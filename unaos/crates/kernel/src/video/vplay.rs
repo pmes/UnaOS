@@ -2736,7 +2736,10 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
     }
     let peaks = NoPeaks;
     let at = timeline_core::face::At { layout: l, peaks: &peaks, split: true, meter: None };
-    let r = timeline_core::face::release(&input, &mut e.face, &mut e.st, &at); // STRIAFACEBINB (SR1310): the release carries the modifier facts (the bin release reads them; the band release reads none)
+    let r = timeline_core::face::release(&input, &mut e.face, &mut e.st, &at);
+    if r.as_ref().is_some_and(|r| r.quiet) {
+        BAND_NOTE.lock().clear(); // STRIAUNITEDK part 3 (SR10259): the host's (nle_face.rs:489): a quiet release's live line goes; the arm's note replaces it
+    } // STRIAFACEBINB (SR1310): the release carries the modifier facts (the bin release reads them; the band release reads none)
     let ms = seek_ms(e.st.timeline.tb, e.st.playhead);
     let back = match r {
         Some(r) => release_arm(path, g, r.arm),
@@ -2778,36 +2781,38 @@ fn release_arm(path: &str, mut g: crate::sync::MutexGuard<'static, Option<Edit>>
     use timeline_core::view::DragKind;
     let e = g.as_mut().filter(|e| e.path == path)?;
     let st = &mut e.st;
-    let mut changed = false;
-    let mut trail: Option<Option<String>> = None;
+    let mut commit_plan: Option<Plan> = None;
     let line: Option<String> = match &arm {
         ReleaseArm::Commit(d) => {
             let d = *d;
             let word = drag_name(&d); // STRIAKROLL (LEDGER SR9003): a rolled drag says roll (file tail)
             let (from, to) = (d.origin_tick, d.origin_tick + d.delta);
-            if d.kind == DragKind::Marquee {
-                let _ = d.finish(st); // the face core's contract: ONE finish on the committed drag
-                edit_say(alloc::format!("drag marquee from={} to={} selected={}", from, to, st.set.len())); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
-                None
-            } else {
-                let snapped = timeline_core::face::perform::snap_word(&d, st.playhead); // STRIAUNITEDK (SR10259): the snap word is the core's
-                let before = st.timeline.clone(); let note = d.finish_note(st, &timeline_core::view::note_ticks); // STRIAKDRAGNOTES (SR9170): every finished drag's note, read before the commit (file tail)
-                match d.finish(st) { // the face core's contract (face/drag.rs `ReleaseArm::Commit`): ONE finish, nothing changing the state between
-                    Ok(()) if st.timeline != before => {
-                        changed = true;
-                        trail = Some(note); // STRIAKOPACITYNOTE (SR9157): the note beside the drag line (file tail)
-                        let clips: usize = st.timeline.tracks.iter().map(|t| t.clips.len()).sum();
-                        Some(alloc::format!("drag {} from={} to={} snapped={} clips={} undo={}", word, from, to, snapped, clips, st.undo_depth())) // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
-                    }
-                    Ok(()) => {
-                        edit_unchanged(alloc::format!("drag {} from={} to={} unchanged", word, from, to)); // STRIAKBANDDRAGREFUSAL (SR9171): serial only (file tail)
-                        drag_note_say(note); // STRIAKOPACITYNOTE (SR9157): a click on a point says its note as the host does (file tail)
-                        None
-                    }
-                    Err(why) => {
-                        drag_refused(word, from, to, why); // STRIAKBANDDRAGREFUSAL (SR9171): the band's note is the host's drag refusal text (file tail)
-                        None
-                    }
+            let snapped = timeline_core::face::perform::snap_word(&d, st.playhead); // STRIAUNITEDK (SR10259): the snap word is the core's
+            let (plan, r) = { // STRIAUNITEDK part 3 (SR10259): THE performer of the Commit arm is the core's (`perform::commit`, STRIAFACENOTES SR1320): the ONE `Drag::finish` and its notes in the host's order on the row; `tc` None reads ticks through `view::note_ticks`, as before
+                let mut ns = BAND_NOTE.lock();
+                let out = timeline_core::face::perform::commit(&mut e.face, st, &mut ns, d, None);
+                if let Some(n) = ns.note.as_ref() {
+                    serial_println!("[nle] note {}", n);
+                }
+                out
+            };
+            commit_plan = Some(plan);
+            match r { // the wire lines, serial only (the row shows the core's notes)
+                Ok(()) if d.kind == DragKind::Marquee => {
+                    serial_println!("[nle] drag marquee from={} to={} selected={}", from, to, st.set.len());
+                    None
+                }
+                Ok(()) if plan.save => {
+                    let clips: usize = st.timeline.tracks.iter().map(|t| t.clips.len()).sum();
+                    Some(alloc::format!("drag {} from={} to={} snapped={} clips={} undo={}", word, from, to, snapped, clips, st.undo_depth()))
+                }
+                Ok(()) => {
+                    serial_println!("[nle] drag {} from={} to={} unchanged", word, from, to);
+                    None
+                }
+                Err(why) => {
+                    serial_println!("[nle] drag {} from={} to={} refused ({})", word, from, to, why);
+                    None
                 }
             }
         }
@@ -2824,38 +2829,63 @@ fn release_arm(path: &str, mut g: crate::sync::MutexGuard<'static, Option<Edit>>
             serial_println!("[nle] drag toggle selected={}", st.set.len());
             None
         }
-        ReleaseArm::EnvDel { s, result, .. } | ReleaseArm::OpacityDel { s, result, .. } => match result { // STRIAGAINENVDEL (SR9110) / STRIAOPACITYDRAGDEL (SR9138): a Shift still-release removes the point
-            Ok(()) => Some(alloc::format!("drag point removed at={} undo={}", s, st.undo_depth())),
-            Err(why) => {
-                drag_refused("point", *s, *s, *why);
-                None
+        ReleaseArm::EnvDel { clip, s, points, result } => { // STRIAGAINENVDEL (SR9110): a Shift still-release removes the point; STRIAUNITEDK part 3: its row text is the core's (`gain_env_del_said`), written as the host writes it (nle_face.rs:11384)
+            band_said(timeline_core::face::notes::gain_env_del_said(clip, *s, *points, result));
+            point_wire(*s, result, st.undo_depth())
+        }
+        ReleaseArm::OpacityDel { clip, s, result } => { // STRIAOPACITYDRAGDEL (SR9138); part 3: `opacity_key_del_said` (nle_face.rs:12129)
+            band_said(timeline_core::face::notes::opacity_key_del_said(clip, *s, result));
+            point_wire(*s, result, st.undo_depth())
+        }
+        ReleaseArm::Track { from, to, names, result, .. } => { // the kernel holds no header column: not reached today
+            band_error_set(timeline_core::face::notes::track_moved_note(*from, *to, names, result)); // part 3: the host writes it on the error line (nle_face.rs:18803)
+            match result {
+                Ok(()) => Some(alloc::format!("drag track from={} to={} undo={}", from, to, st.undo_depth())),
+                Err(why) => {
+                    serial_println!("[nle] drag track from={} to={} refused ({})", from, to, why);
+                    None
+                }
             }
-        },
-        ReleaseArm::Track { from, to, result, .. } => match result { // the kernel holds no header column: not reached today
-            Ok(()) => Some(alloc::format!("drag track from={} to={} undo={}", from, to, st.undo_depth())),
-            Err(why) => {
-                serial_println!("[nle] drag track from={} to={} refused ({})", from, to, why);
-                None
+        }
+        ReleaseArm::Graded { grade, result } => match result { // the kernel arms no grade slider: not reached today; part 3: the host's writes (nle_face.rs:19622)
+            Ok(()) => {
+                BAND_NOTE.lock().error = None;
+                band_note_set(timeline_core::face::notes::grade_slider_line(*grade));
+                Some(alloc::format!("drag grade undo={}", st.undo_depth()))
             }
-        },
-        ReleaseArm::Graded { result, .. } => match result { // the kernel arms no grade slider: not reached today
-            Ok(()) => Some(alloc::format!("drag grade undo={}", st.undo_depth())),
             Err(why) => {
+                band_error_set(timeline_core::editor::drag_refusal_note(why));
                 serial_println!("[nle] drag grade refused ({})", why);
                 None
             }
         },
         ReleaseArm::Badge => None, // STRIAKSNAPSHOW (SR9104): the badge press's release
     };
-    let plan = timeline_core::face::perform::released(&arm, st, changed);
+    let plan = commit_plan.unwrap_or_else(|| timeline_core::face::perform::released(&arm, st, false));
     let tb = st.timeline.tb;
     let tl = plan.save.then(|| st.timeline.clone());
     drop(g);
-    let back = edit_pass_plan(path, plan, tb, tl, line);
-    if let Some(n) = trail {
-        drag_note_say(n);
+    edit_pass_plan(path, plan, tb, tl, line)
+}
+
+/// STRIAUNITEDK part 3 (SR10259): a core `Said` on the row as the host writes it (`Note` -> the ONE writer, `Error` -> the
+/// error line).
+fn band_said(said: timeline_core::face::notes::Said) {
+    match said {
+        timeline_core::face::notes::Said::Note(n) => band_note_set(n),
+        timeline_core::face::notes::Said::Error(e) => band_error_set(e),
     }
-    back
+}
+
+/// A Shift point removal's wire line (serial only): the removal, or its refusal.
+fn point_wire(s: i64, result: &Result<(), timeline_core::EditError>, undo: usize) -> Option<String> {
+    match result {
+        Ok(()) => Some(alloc::format!("drag point removed at={} undo={}", s, undo)),
+        Err(why) => {
+            serial_println!("[nle] drag point from={} to={} refused ({})", s, s, why);
+            None
+        }
+    }
 }
 
 /// STRIAUNITEDK (SR10259): a core plan executed on the pass (the EDIT lock dropped): `save` writes the EDL through
@@ -2865,9 +2895,9 @@ fn edit_pass_plan(path: &str, plan: Plan, tb: timeline_core::Timebase, tl: Optio
     match (tl, line) {
         (Some(tl), line) => {
             let saved = edit_save(path, &tl); // NLE6FACEDRAG (rmbp-ledger B975): the ONE save, shared with the key door
-            edit_say(alloc::format!("{} saved={}", line.unwrap_or_else(|| String::from("edit")), saved));
+            serial_println!("[nle] {} saved={}", line.unwrap_or_else(|| String::from("edit")), saved); // STRIAUNITEDK part 3: the wire only; the row shows the core's notes
         }
-        (None, Some(line)) => edit_say(line),
+        (None, Some(line)) => serial_println!("[nle] {}", line),
         (None, None) => {}
     }
     if plan.repaint {
@@ -3142,7 +3172,7 @@ fn edit_size_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) 
         return;
     }
     let Some(s) = st.selected().and_then(|c| st.timeline.source(c.src)) else { return };
-    edit_say(alloc::format!("edit size {} -> {} at={}", s.reel, s.size_policy.name(), at)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
+    serial_println!("[nle] edit size {} -> {} at={}", s.reel, s.size_policy.name(), at); // KERNELSIZEKEY: the wire line; STRIAUNITEDK part 3: serial only (the host notes no size line)
 }
 
 // ── KERNELPRESENTPOLICY (rmbp-ledger B997): the present by the shown clip's reel's size policy (handlers.md §5 NLEPROBE-HDR's KERNEL-PRESENT-POLICY) ─
@@ -5233,13 +5263,6 @@ fn band_note_store(line: String) {
     BAND_NOTE.lock().set(Some(line));
 }
 
-/// A Player edit's line: serial `[nle] <line>` (the former text, byte for byte), the band's note, and the band marked for
-/// the pass's repaint (a paused Player shows it).
-fn edit_say(line: String) {
-    serial_println!("[nle] {}", line);
-    band_note_store(line);
-    BAND_DIRTY.store(true, Ordering::Release);
-}
 // ---- STRIAKSEQRATE (LEDGER SR9125): the Player's sequence rate (named tail block) ----
 // A sequence reel plays at its source's rate (`timeline_core::seq::source_rate`, the EDL's `* UNA SEQRATE`, folded on the
 // timeline's tick by `seq::rate_tick` in `seq_open`), else one file a tick. Its length in ticks (`Reels::duration`, the
@@ -5304,12 +5327,6 @@ fn snd_pan_ramp(buf: &mut [i32], w: [[i64; 2]; 2], off: u64, n: u64, ch: usize) 
 // nothing. Wire: `[nle] note opacity key: <pct> % at <tick>`. At the fold with STRIAKBANDNOTES / SR9090 the body becomes ONE
 // call `band_note_set(n)` (the same serial text, the note painted on the band): owed NLE-OPACITY-KEYS-DRAG-KERNEL-NOTE-BAND.
 
-/// STRIAKOPACITYNOTE (SR9157): an opacity point drag's note on serial; nothing for `None` (any other drag).
-fn drag_note_say(note: Option<String>) {
-    if let Some(n) = note {
-        serial_println!("[nle] note {}", n);
-    }
-}
 // ---- STRIAKBANDREFUSAL (LEDGER SR9156): a refused key's band note is timeline_core's refusal_note (named tail block) ----
 // [`edit_key`]'s refused arm calls [`edit_refused`]: the serial line keeps its shape (`[nle] edit <verb> at=<tick> refused
 // (<why>)`, byte for byte), and the band's note is timeline_core `editor::refusal_note(verb, &why)`, the host face's message
@@ -5416,13 +5433,6 @@ fn edit_word(st: &mut timeline_core::editor::EditorState, verb: &str, path: &str
 // NLE-KERNEL-BAND-NOTES-DRAGREFUSAL and NLE-KERNEL-BAND-NOTES-UNCHANGED. Owed: NLE-KERNEL-BAND-NOTES-DRAGRESULT (a committed
 // drag's and a marquee's band line where the host row shows nothing; sibling SR9170 answers it at the fold).
 
-/// A refused drag: the serial refused line as before, the band's note the host's drag refusal text, the band marked for
-/// the pass's repaint (a paused Player shows it).
-fn drag_refused(word: &str, from: i64, to: i64, why: timeline_core::EditError) {
-    serial_println!("[nle] drag {} from={} to={} refused ({})", word, from, to, why);
-    BAND_NOTE.lock().error = Some(timeline_core::editor::drag_refusal_note(&why)); // STRIAUNITEDK part 3: the row's error line
-    BAND_DIRTY.store(true, Ordering::Release);
-}
 
 /// A key or drag that changed nothing: the serial line `[nle] <line>` as before, the band's note clear (the host row shows
 /// nothing), the band marked for the pass's repaint.
