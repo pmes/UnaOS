@@ -50,7 +50,7 @@ use gneiss_pal::dsp::audio::resample;
 use gneiss_pal::dsp::audio_track::{AudioTrackDecoder, Timing};
 use gneiss_pal::dsp::demux::{DecodeTime, Demuxer, TrackKind, build};
 use gneiss_pal::dsp::video::{Frame, VideoDecoder, decoder_for, reorder_depth, colour_of};
-use timeline_core::schedule::{AudioRun, Layer, ScheduleError, schedule};
+use timeline_core::schedule::{ScheduleError, schedule};
 use timeline_core::{Kind, SizePolicy, SourceId, SourceIndex, Timebase, Timeline};
 use crate::decode_swap::{DecodeSwap, Swap};
 use gneiss_pal::dsp::demux::Track;
@@ -378,9 +378,6 @@ struct Aud {
     buf_at: i64,
     started: bool,
     done: bool,
-    /// NLE4B: the windowed-sinc converter (its table) for the last output rate asked of `take_at`.
-    rs: Option<resample::Sinc>,
-    kept: Option<Kept>, // STRIASPEEDPITCHPRESERVE (SR9921): a kept-pitch clip's stretch stream on this slot (file tail)
 }
 
 impl Aud {
@@ -396,12 +393,7 @@ impl Aud {
         let mut cursor = m.demux.share();
         cursor.seek_track(i, origin + key_ns);
         let ch = channels.max(1) as usize;
-        Ok(Aud { src, origin, track_id: track.id, rate, ch, cursor, dec, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None, kept: None })
-    }
-    /// Source samples `start..start + n`, interleaved (sample-exact; a hole in the stream is silence).
-    fn take(&mut self, start: i64, n: i64) -> Result<Vec<f32>, RenderError> {
-        self.fill(start + n, false)?;
-        Ok(self.drain(start, n))
+        Ok(Aud { src, origin, track_id: track.id, rate, ch, cursor, dec, buf: Vec::new(), buf_at: 0, started: false, done: false })
     }
     /// Decode until source sample `want` is buffered; at the stream's end `Short`, or (`soft`) whatever there is.
     fn fill(&mut self, want: i64, soft: bool) -> Result<(), RenderError> {
@@ -466,7 +458,8 @@ impl Aud {
 
 /// Render output ticks `range` of `tl` (see the module docs). STRIARENDER (LEDGER SR1361): the video road is
 /// timeline_core's `render` (the ONE engine both faces drive), over this crate's [`Host`] source; this fn drives its steps
-/// in the schedule's order with the sink's stop and frame-wanted per step, and mixes each audio run with `mix_run`.
+/// in the schedule's order with the sink's stop and frame-wanted per step, one PCM call per audio run (STRIARENDER C4,
+/// LEDGER SR1362: the sound is the engine's too, one stream).
 pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sink: &mut dyn RenderSink) -> Result<RenderReport, RenderError> {
     use timeline_core::render::{Budget, Next, Options, Renderer};
     let on = tl.playing(); let tl: &Timeline = &on; // STRIACLIPOFFMORE (SR9219): ONE playing view per render
@@ -482,10 +475,6 @@ pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sin
     if let Some((rate, ch)) = afmt {
         (r.rate, r.channels) = (rate, ch);
     }
-    // NLE4: one audio decoder per track; NLE3b: + the under slots.
-    let mut auds: Vec<Option<Aud>> = (0..2 * tl.tracks.len()).map(|_| None).collect();
-    let mut stand_in_audio: Vec<SourceId> = Vec::new(); // NLESTANDINAUDIOEDITOR (SR713)
-    let mut seeks = 0u64;
     while let Some(n) = rr.next_step() {
         let s = match n {
             Next::Video(s) | Next::Audio(s, _) => s,
@@ -499,116 +488,32 @@ pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sin
                 sink.frame(s.out_t, fw, fh, &rgba);
                 r.frames += 1;
             }
+            Next::Audio(..) if afmt.is_none() => {} // no audio format: the run renders no sound (the host's rule)
             Next::Audio(s, ri) => {
-                let run = rr.audio_run(ri).expect("one mix run per audio step").clone();
-                let Some((rate, ch)) = afmt else { continue };
-                let s0 = samples(tl.tb.to_ns(s.out_t), rate);
-                let n = samples(tl.tb.to_ns(s.out_t + s.len), rate) - s0;
-                let mut taps = sink.taps_tracks().then(Vec::new); // NLE4C: the per-track sums, when the sink meters them
-                let pcm = mix_run(tl, &run, sources, &mut auds, rate, ch, n, &mut seeks, taps.as_mut())?; note_audio_stand_in(&auds, &mut stand_in_audio, &mut r);
-                sink.pcm(s.out_t, rate, ch, &pcm);
-                if let Some(t) = taps {
-                    tap_tracks(tl, sink, s.out_t, rate, ch, t);
+                let (rate, ch) = afmt.expect("checked above");
+                let taps = sink.taps_tracks(); // NLE4C: the per-track sums, when the sink meters them
+                let Some((n, pcm, sums)) = rr.run_pcm(&mut host, ri, taps).map_err(from_core)? else { continue };
+                sink.pcm(s.out_t, rate, ch, &pcm.iter().map(|&v| v as f32 / 32768.0).collect::<Vec<f32>>()); // the one PCM16 stream as the host's f32 (out_f32: i16 / 32768)
+                if let Some(t) = sums {
+                    for (ti, acc) in t.iter().enumerate() {
+                        if tl.tracks.get(ti).is_some_and(|tr| tr.kind == Kind::Audio) {
+                            sink.track_pcm(s.out_t, ti, rate, ch, &acc.iter().map(|&v| v as f32 / 32768.0).collect::<Vec<f32>>());
+                        }
+                    }
                 }
                 r.pcm_frames += n as u64;
             }
         }
     }
-    r.seeks = rr.report().seeks + seeks;
+    r.seeks = rr.report().seeks;
+    r.stand_in_audio = rr.report().stand_in_audio; // NLESTANDINAUDIOEDITOR (SR713): the reels whose audio played the silent stand-in, each once (the engine counts them)
     r.runup_frames = rr.report().runup_frames;
     Ok(r)
 }
 
-impl Aud {
-    /// NLE4: output samples `out_start..out_start + n` at `out_rate` (counted from the source's origin): the source's
-    /// own samples when the rates agree, else NLE4B's windowed sinc (`resample::Sinc`, its table kept in `rs`; the window's
-    /// neighbours past the media's end hold).
-    fn take_at(&mut self, out_start: i64, n: i64, out_rate: u32) -> Result<Vec<f32>, RenderError> {
-        if self.rate == out_rate {
-            return self.take(out_start, n);
-        }
-        if n <= 0 {
-            return Ok(Vec::new());
-        }
-        if self.rs.as_ref().map(|s| s.rates()) != Some((self.rate, out_rate)) {
-            self.rs = Some(resample::Sinc::new(self.rate, out_rate, self.ch));
-        }
-        let h = self.rs.as_ref().expect("built above").delay() as i64;
-        let (i0, _, _) = resample::linear_pos(out_start, self.rate, out_rate);
-        let (i1, _, _) = resample::linear_pos(out_start + n - 1, self.rate, out_rate);
-        self.fill(i1 + 1, false)?;
-        self.fill(i1 + h + 1, true)?;
-        self.seat(i0 - h + 1);
-        Ok(self.rs.as_ref().expect("built above").at(&self.buf, self.buf_at, out_start, n as usize))
-    }
-}
 
-/// NLE4: one mix run's `n` output samples at the project format: each layer on its track's decoder (opened at its
-/// `seek`, or when the track's source changed), x gain x envelope, summed in i64 and clamped to i16 once.
-#[allow(clippy::too_many_arguments)]
-fn mix_run(
-    tl: &Timeline,
-    run: &AudioRun,
-    sources: &Sources,
-    auds: &mut [Option<Aud>],
-    rate: u32,
-    ch: u16,
-    n: i64,
-    seeks: &mut u64,
-    mut taps: Option<&mut Vec<Vec<i64>>>,
-) -> Result<Vec<f32>, RenderError> {
-    let n = n.max(0);
-    let mut acc = vec![0i64; n as usize * ch as usize];
-    if let Some(t) = taps.as_mut() {
-        **t = vec![vec![0i64; acc.len()]; auds.len() / 2]; // NLE4C: one accumulator per track
-    }
-    // NLE3b: a layer followed by another of its own track is a crossfade's UNDER layer: its own slot; a track with no
-    // under layer in this run drops its under slot.
-    let tracks = auds.len() / 2;
-    let under = |li: usize| run.under(li); // NLE6MIXAUDIO (rmbp-ledger B953): timeline_core's one slot rule
-    for t in 0..tracks {
-        if !(0..run.layers.len()).any(|li| under(li) && run.layers[li].track == t) {
-            auds[tracks + t] = None;
-        }
-    }
-    for (li, l) in run.layers.iter().enumerate() {
-        let slot = &mut auds[if under(li) { tracks + l.track } else { l.track }];
-        if !reversed_layer(tl, run, li) && (l.seek.is_some() || slot.as_ref().map(|a| a.src) != Some(l.src)) { // STRIASPEEDREVERSE (SR9067): a reversed layer opens its own slot (file tail)
-            let key = match l.seek {
-                Some(k) => k,
-                None => sources.keyframe_ns(l.src, Kind::Audio, tl.tb.to_ns(l.src_t)).ok_or(RenderError::NoStream(l.src, Kind::Audio))?,
-            };
-            *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
-            *seeks += 1;
-        }
-        let start = samples(tl.tb.to_ns(l.src_t), rate);
-        let kept = take_kept(tl, run, li, sources, slot, rate, ch, n, seeks)?; // STRIASPEEDPITCHPRESERVE (SR9921): a kept-pitch layer re-opens its slot before the run's own tick and is stretched (file tail)
-        let pcm = match kept { Some(p) => p, None => match take_reversed(tl, run, li, sources, slot, rate, ch, n, seeks)? { Some(p) => p, None => take_rated(tl, run, li, slot.as_mut().expect("opened above"), start, n, rate)? } }; // STRIASPEEDPITCHPRESERVE (SR9921): a kept-pitch layer first (file tail); STRIASPEEDREVERSE (SR9067): a reversed layer read forward and reversed (file tail); STRIACLIPSPEED (SR829): a rated clip's layer through the same Sinc at the effective rate (file tail)
-        mix_into(&mut acc, &pcm, l, n, ch.max(1) as usize);
-        if let Some(t) = taps.as_mut() {
-            mix_into(&mut t[l.track], &pcm, l, n, ch.max(1) as usize); // NLE4C: the same terms, the master acc untouched
-        }
-    }
-    Ok(out_f32(acc))
-}
 
-/// NLE4: add one layer into the accumulator: each sample as i16, x its gain (Q16) x its envelope (Q16, linear from
-/// `env[0]` at the run's first sample toward `env[1]` at its end edge).
-fn mix_into(acc: &mut [i64], pcm: &[f32], l: &Layer, n: i64, ch: usize) {
-    let g = gneiss_pal::dsp::audio::ramp::gain_q16(l.gain_cdb); let pw = timeline_core::schedule::pan_edges_q16(l, ch); // STRIAKPANPOINT (SR9134): the one edge pair (schedule.rs tail); STRIAPANAUTOMATION (SR9050): the factor at both edges (file tail); STRIAPAN (SR861): the pan factor per channel (file tail); NLE6MIXAUDIO (rmbp-ledger B953): audio_core's one curve
-    let (e0, e1) = (l.env[0] as i64, l.env[1] as i64);
-    for (j, frame) in pcm.chunks(ch).enumerate() {
-        let e = gneiss_pal::dsp::audio::ramp::at(e0, e1, j as i64, n);
-        for (c, &x) in frame.iter().enumerate() {
-            acc[j * ch + c] += (to_i16(x) * (g * pan_frame(&pw, c.min(1), j as i64, n) >> 16) * e) >> 32;
-        }
-    }
-}
 
-/// NLE4: an `f32` sample (full scale +-1) as a 16-bit value, rounded and clamped.
-fn to_i16(x: f32) -> i64 {
-    (x as f64 * 32768.0).round().clamp(-32768.0, 32767.0) as i64
-}
 
 /// The synthetic sources' audio rate, and sample `i` of the synthetic source whose frame ordinals start at `base`:
 /// `(base / 1000 mod 3) * 10000 + i mod 10000` (so a sample names its source and its index). NLE6UTP1SYNTH (SR749): both
@@ -665,19 +570,7 @@ impl Sources {
 // THE METERS (NLE4C, LEDGER SR301)
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// NLE4: the mix accumulator as the PCM sent: each sum clamped to 16 bits once, as `f32` (full scale +-1).
-fn out_f32(acc: Vec<i64>) -> Vec<f32> {
-    acc.into_iter().map(|a| a.clamp(-32768, 32767) as f32 / 32768.0).collect()
-}
 
-/// NLE4C: hand each AUDIO track's own sum of the run just sent to the sink.
-fn tap_tracks(tl: &Timeline, sink: &mut dyn RenderSink, out_t: i64, rate: u32, ch: u16, taps: Vec<Vec<i64>>) {
-    for (t, acc) in taps.into_iter().enumerate() {
-        if tl.tracks.get(t).is_some_and(|tr| tr.kind == Kind::Audio) {
-            sink.track_pcm(out_t, t, rate, ch, &out_f32(acc));
-        }
-    }
-}
 
 /// NLE4C: one meter's reading. `track` is the audio track's index in [`Timeline::tracks`], `None` the master.
 pub use timeline_core::view::MeterLevel; // STRIAKMETER (SR9058): the reading type lives in timeline_core::view, both faces paint it
@@ -806,18 +699,6 @@ impl Drop for Vid {
 }
 
 // ---- NLESTANDINAUDIOEDITOR (LEDGER SR713): the editor's audio reels on media.rs's silent stand-in (named tail block) ----
-/// NLESTANDINAUDIOEDITOR (LEDGER SR713): the editor's audio reel opens through [`crate::media::AudioSwap::open`] (`Aud::open`),
-/// so a reel whose audio no decoder takes, or whose decoder refuses a packet, renders silence instead of failing the render.
-/// After each mix run, a live slot whose decoder reads "stand-in" (the open-time stand-in, or a refused decoder parked at the
-/// run's end) adds its reel once; [`RenderReport::stand_in_audio`] is their count. Local to one [`render`]: no lock.
-fn note_audio_stand_in(auds: &[Option<Aud>], reels: &mut Vec<SourceId>, r: &mut RenderReport) {
-    for a in auds.iter().flatten() {
-        if a.dec.name() == "stand-in" && !reels.contains(&a.src) {
-            reels.push(a.src);
-        }
-    }
-    r.stand_in_audio = reels.len() as u32;
-}
 
 // ---- STRIAINFOREEL (LEDGER SR743): a reel's one-line summary for a person (named tail block) ----
 /// STRIAINFOREEL (LEDGER SR743): the editor's reels say what they are, as the Player's open does (SR734's `summary_line`).
@@ -1018,18 +899,6 @@ impl Sources {
 // crossfade's UNDER layer and a fade-to-silence tail play the outgoing's rate at its rate (STRIACLIPSPEEDTHREESTRIAREVERSERATE SR9031:SR9152src_atpast its end). The video needs no
 // arm: the schedule names `src_at(t)` and `Vid::show` decodes and drops forward (rate > 1) or holds the last frame (rate < 1).
 // A clip with `keep_pitch` is read at 1x and time-stretched instead (STRIASPEEDPITCHPRESERVE SR9921, file tail).
-/// STRIACLIPSPEED: layer `li`'s `n` output samples at `rate`: exactly `take_at(start, n, rate)` at 1x, else `take_at` at the
-/// effective rate from the layer's `src_t`.
-#[allow(clippy::too_many_arguments)]
-fn take_rated(tl: &Timeline, run: &AudioRun, li: usize, a: &mut Aud, start: i64, n: i64, rate: u32) -> Result<Vec<f32>, RenderError> {
-    let q = run.layer_rate(tl, li); // STRIAKSPEED (SR9012): the rule lifted into timeline_core (schedule.rs `AudioRun::layer_rate`), the kernel Player calls it too
-    if q == 0x1_0000 || q == 0 {
-        return a.take_at(start, n, rate);
-    }
-    let eff = timeline_core::schedule::rated_hz(rate, q); // STRIAKSPEED (SR9012): the effective rate lifted into timeline_core (schedule.rs `rated_hz`)
-    let l = &run.layers[li];
-    a.take_at(samples(tl.tb.to_ns(l.src_t), eff), n, eff)
-}
 // ---- STRIACROP (LEDGER SR867): a step's frame through the clip's crop (named tail block) ----
 
 // ---- STRIALOUDNESSREADOUT (LEDGER SR866): a range's integrated loudness through render (named tail block) ----
@@ -1096,46 +965,7 @@ pub fn loudness_watched(tl: &Timeline, range: std::ops::Range<i64>, sources: &So
 
 // ---- STRIAPAN (LEDGER SR861): the clip's pan in the mix (named tail block) ----
 
-/// STRIAPAN: the per-channel factor (Q16, 65536 = unity) `mix_into` multiplies a layer's gain by: timeline_core's ONE rule
-/// [`timeline_core::schedule::pan_mix_q16`] (STRIAKPAN SR9015 lifted it there; the kernel Player calls it too). A
-/// full-scale clip panned hard can exceed full scale on its side, and `out_f32`'s clamp catches it.
-fn pan_mix(pan_cq8: i8, ch: usize) -> [i64; 2] {
-    timeline_core::schedule::pan_mix_q16(pan_cq8, ch)
-}
 
-#[cfg(test)]
-mod striapan_tests {
-    use super::*;
-    use timeline_core::SourceId;
-    use timeline_core::schedule::ENV_ONE;
-
-    fn layer(pan_cq8: i8) -> Layer {
-        Layer { track: 0, src: SourceId(0), src_t: 0, seek: None, gain_cdb: 0, pan_cq8, pan_to: pan_cq8, env: [ENV_ONE, ENV_ONE] }
-    }
-
-    /// A stereo frame through `mix_into` at centre is the unpanned arithmetic exactly; hard left / right keep their own
-    /// channel at +3.01 dB (x 92681 / 65536) and silence the other; mono ignores pan.
-    #[test]
-    fn striapan_mix_into_stereo_and_mono() {
-        let pcm = [0.5f32, -0.25, 0.125, 0.75];
-        let mix = |p: i8, ch: usize| {
-            let mut acc = vec![0i64; pcm.len()];
-            mix_into(&mut acc, &pcm, &layer(p), (pcm.len() / ch) as i64, ch);
-            acc
-        };
-        let plain: Vec<i64> = pcm.iter().map(|&x| to_i16(x)).collect();
-        assert_eq!(mix(0, 2), plain, "centre is unity");
-        assert_eq!(pan_mix(0, 2), [65536, 65536]);
-        assert_eq!(pan_mix(127, 2), [0, 92681]);
-        assert_eq!(pan_mix(-128, 2), [92681, 0]);
-        let g = |x: i64| (x * (65536 * 92681 >> 16) * 65536) >> 32;
-        assert_eq!(mix(-127, 2), vec![g(plain[0]), 0, g(plain[2]), 0]);
-        assert_eq!(mix(127, 2), vec![0, g(plain[1]), 0, g(plain[3])]);
-        assert_eq!(mix(127, 1), plain, "a mono render ignores pan");
-        assert_eq!(mix(-128, 1), plain);
-        println!("striapan: stereo hard right {:?}, centre {:?}", mix(127, 2), mix(0, 2));
-    }
-}
 
 // ---- STRIANORMALIZE (LEDGER SR878): one source range's exact peak through the audio road (named tail block) ----
 
@@ -1730,44 +1560,7 @@ impl Sources {
 }
 // ---- STRIAPANAUTOMATION (LEDGER SR9050): the pan factor ramped between a run's two edges (named tail block) ----
 
-/// STRIAPANAUTOMATION: channel `c`'s pan factor at frame `j` of a run of `n` frames: the ONE law's factor at the run's first
-/// tick (`pw[0]`, from `Layer::pan_cq8`) ramped to the one at its end edge (`pw[1]`, `Layer::pan_to`) by the envelope's own
-/// interpolation (`ramp::at`). Equal edges (every unautomated layer) give `pw[0][c]` exactly: byte-identical.
-fn pan_frame(pw: &[[i64; 2]; 2], c: usize, j: i64, n: i64) -> i64 {
-    gneiss_pal::dsp::audio::ramp::at(pw[0][c], pw[1][c], j, n)
-}
 
-#[cfg(test)]
-mod striapanautomation_tests {
-    use super::*;
-    use timeline_core::SourceId;
-    use timeline_core::schedule::ENV_ONE;
-
-    /// A stereo layer panned from hard left at its first tick to hard right at its end edge ramps each channel's factor
-    /// linearly over the run; a layer with equal edges mixes exactly as the static pan.
-    #[test]
-    fn striapanautomation_mix_into_ramps_between_edges() {
-        let pcm = [0.5f32; 8];
-        let l = Layer { track: 0, src: SourceId(0), src_t: 0, seek: None, gain_cdb: 0, pan_cq8: -127, pan_to: 127, env: [ENV_ONE, ENV_ONE] };
-        let mut acc = vec![0i64; pcm.len()];
-        mix_into(&mut acc, &pcm, &l, 4, 2);
-        let (hi, x) = (92681i64, to_i16(0.5));
-        let f = |a: i64, b: i64, j: i64| (x * (65536 * (a + (b - a) * j / 4) >> 16) * 65536) >> 32;
-        let want: Vec<i64> = (0..4).flat_map(|j| [f(hi, 0, j), f(0, hi, j)]).collect();
-        assert_eq!(acc, want);
-        assert_eq!((acc[0], acc[1]), (f(hi, 0, 0), 0), "the first frame is the hard-left edge");
-        let flat = Layer { pan_cq8: 64, pan_to: 64, ..l };
-        let (mut a, mut b) = (vec![0i64; 8], vec![0i64; 8]);
-        mix_into(&mut a, &pcm, &flat, 4, 2);
-        let w = pan_mix(64, 2);
-        for (j, fr) in pcm.chunks(2).enumerate() {
-            for (c, &s) in fr.iter().enumerate() {
-                b[j * 2 + c] += (to_i16(s) * (65536 * w[c] >> 16) * 65536) >> 32;
-            }
-        }
-        assert_eq!(a, b, "equal edges are the static pan");
-    }
-}
 
 // ---- STRIANORMALIZELUFS (LEDGER SR9054): one clip's loudness through the one measure (named tail block) ----
 // `normalize lufs` reads the selected clip ALONE at unity: a clone of the timeline with every other clip, every
@@ -1867,26 +1660,6 @@ fn seq_pick_vec(all: Vec<u8>, w: u32, h: u32, i: usize) -> Vec<u8> {
 // re-opens the layer's slot at the keyframe at or before `lo`, reads the run's `n` samples FORWARD from `lo` through THE
 // `take_rated` (the 1x copy or the rated Sinc: a clone of the run whose layer starts at `lo`) and reverses the frames.
 // STRIAKREVERSE (SR9095): the back-cache rule, its size (`BACK_CACHE`) and the frame reversal are timeline_core's, the Player's too.
-use timeline_core::schedule::reverse_frames;
-/// STRIASPEEDREVERSE: layer `li` of `run` plays a reversed clip (timeline_core's `AudioRun::layer_clip`).
-fn reversed_layer(tl: &Timeline, run: &AudioRun, li: usize) -> bool {
-    run.reverse_lo(tl, li).is_some() // STRIAREVERSEHANDLE (SR9130): a reversed clip, or a reversed outgoing's handle (under layer, fade to silence)
-}
-/// STRIASPEEDREVERSE: a reversed layer's `n` output samples: its slot re-opened at the keyframe at or before the run's lowest
-/// source tick, read forward from there through THE `take_rated`, the frames reversed; `None`: not a reversed layer.
-#[allow(clippy::too_many_arguments)]
-fn take_reversed(tl: &Timeline, run: &AudioRun, li: usize, sources: &Sources, slot: &mut Option<Aud>, rate: u32, ch: u16, n: i64, seeks: &mut u64) -> Result<Option<Vec<f32>>, RenderError> {
-    let Some(lo) = run.reverse_lo(tl, li) else { return Ok(None) }; // STRIAKREVERSE (SR9095): timeline_core's ONE reversed-layer read; STRIAREVERSEHANDLE (SR9130): timeline_core's one lowest tick, handles included
-    let l = run.layers[li];
-    let key = sources.keyframe_ns(l.src, Kind::Audio, tl.tb.to_ns(lo)).ok_or(RenderError::NoStream(l.src, Kind::Audio))?;
-    *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
-    *seeks += 1;
-    let mut fwd = run.clone();
-    fwd.layers[li].src_t = lo;
-    let mut pcm = take_rated(tl, &fwd, li, slot.as_mut().expect("opened above"), samples(tl.tb.to_ns(lo), rate), n, rate)?;
-    reverse_frames(&mut pcm, ch.max(1) as usize); // STRIAKREVERSE (SR9095): timeline_core's ONE frame reversal
-    Ok(Some(pcm))
-}
 // ---- STRIANORMALIZELUFSMORE (LEDGER SR9086): clip_alone measures a clip on a fresh track (named tail block) ----
 // `clip_alone` rebuilds every track through `Timeline::add_track` (the ONE `Track` literal) instead of clearing the clone's,
 // so a per-track flag (SR837's mute / solo, SR864's track gain, SR9200's lock; all folded) is at its default: a clip on a muted
@@ -2659,91 +2432,12 @@ impl Sources {
 // heard) that a plain run must not read from: the next non-kept layer on that slot re-opens it at its own keyframe (+1
 // seek), exactly as `mix_run` opens one. An under layer or a handle past the clip's end has no covering clip (`layer_clip`
 // is None) and is heard at tape pitch (NLE-SPEED-PITCH-HANDLE owed).
-use gneiss_pal::dsp::audio::stretch::Wsola;
 
 /// STRIASPEEDPITCHPRESERVE: the source frames a kept stream reads at a time.
-const KEPT_CHUNK: i64 = 4096;
 
-/// STRIASPEEDPITCHPRESERVE: one slot's kept-pitch stream: the stretch, the clip it plays (speed, `at` and `src_in` in
-/// project samples), the next 1x source sample to read, the output sample the next run must start at, and stretched
-/// frames pulled but not yet heard.
-struct Kept {
-    w: Wsola,
-    q: u32,
-    oc: i64,
-    s_in: i64,
-    next: i64,
-    out_next: i64,
-    out: Vec<f32>,
-}
 
-/// STRIASPEEDPITCHPRESERVE: `v / 0x1_0000`, rounded half away from zero.
-fn kept_q16(v: i128) -> i64 {
-    (if v >= 0 { (v + 0x8000) >> 16 } else { -((-v + 0x8000) >> 16) }) as i64
-}
 
-/// STRIASPEEDPITCHPRESERVE: THE MAP: the source sample output sample `x` of the clip at `oc` / `s_in` hears at speed `q`.
-fn kept_map(x: i64, oc: i64, s_in: i64, q: u32) -> i64 {
-    s_in + kept_q16((x - oc) as i128 * q as i128)
-}
 
-/// STRIASPEEDPITCHPRESERVE: layer `li`'s `n` output samples when its covering clip keeps its pitch at a speed other than 1x
-/// (see the block comment); `None` otherwise, after re-opening a slot that last served a kept stream at the layer's own
-/// keyframe so the plain read that follows starts clean.
-#[allow(clippy::too_many_arguments)]
-fn take_kept(tl: &Timeline, run: &AudioRun, li: usize, sources: &Sources, slot: &mut Option<Aud>, rate: u32, ch: u16, n: i64, seeks: &mut u64) -> Result<Option<Vec<f32>>, RenderError> {
-    let l = run.layers[li];
-    let q = run.layer_rate(tl, li);
-    let Some(c) = run.layer_clip(tl, li).filter(|c| c.keep_pitch && q != 0x1_0000 && q != 0) else {
-        if slot.as_ref().is_some_and(|a| a.kept.is_some()) {
-            let key = sources.keyframe_ns(l.src, Kind::Audio, tl.tb.to_ns(l.src_t)).ok_or(RenderError::NoStream(l.src, Kind::Audio))?;
-            *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
-            *seeks += 1;
-        }
-        return Ok(None);
-    };
-    let chn = ch.max(1) as usize;
-    let n = n.max(0);
-    let oc = samples(tl.tb.to_ns(c.at), rate);
-    let window = played_ns(tl.tb, &c); // STRIANORMALIZERATEONE (SR10164): the kept window `played_src` states (file tail)
-    let s_in = samples(window.start, rate);
-    let s_out = samples(window.end, rate);
-    let o = samples(tl.tb.to_ns(run.out_t), rate);
-    let live = slot.as_mut().and_then(|a| a.kept.take()).filter(|k| k.q == q && k.oc == oc && k.s_in == s_in && k.out_next == o);
-    let (mut k, skip) = match live {
-        Some(k) => (k, 0usize),
-        None => {
-            let g = rate.max(1) as i64;
-            let anchor = oc + (o - oc).max(0) / g * g;
-            let s_anchor = kept_map(anchor, oc, s_in, q);
-            let pre = kept_q16((rate / 25) as i128 * q as i128);
-            let in_start = (s_anchor - pre).max(s_in);
-            let back = (((s_anchor - in_start) as i128 * 0x1_0000 + q as i128 / 2) / q as i128) as i64;
-            let at_ns = (in_start as i128 * 1_000_000_000 / rate.max(1) as i128) as i64;
-            let key = sources.keyframe_ns(l.src, Kind::Audio, at_ns).ok_or(RenderError::NoStream(l.src, Kind::Audio))?;
-            *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
-            *seeks += 1;
-            let mut w = Wsola::new(rate, chn as u16);
-            w.set_rate(q as f64 / 65536.0);
-            (Kept { w, q, oc, s_in, next: in_start, out_next: o, out: Vec::new() }, ((o - anchor) + back).max(0) as usize)
-        }
-    };
-    let a = slot.as_mut().expect("opened above or by mix_run");
-    let want = (skip + n as usize) * chn;
-    while k.out.len() < want {
-        let real = (s_out - k.next).clamp(0, KEPT_CHUNK);
-        let mut pcm = if real > 0 { a.take_at(k.next, real, rate)? } else { Vec::new() };
-        pcm.resize(KEPT_CHUNK as usize * chn, 0.0);
-        k.w.push(&pcm);
-        k.next += KEPT_CHUNK;
-        k.w.pull(&mut k.out);
-    }
-    k.out.drain(..skip * chn);
-    let pcm: Vec<f32> = k.out.drain(..n as usize * chn).collect();
-    k.out_next = o + n;
-    a.kept = Some(k);
-    Ok(Some(pcm))
-}
 
 // ---- STRIAWATCHRELINKSAVE (LEDGER SR9931): a relinked movie reel's file read back from the document (named tail block) ----
 // The face's `relink` keeps a movie reel's new file on the document (timeline_core `Source::media_path`, `* UNA MEDIAPATH`);
@@ -2900,14 +2594,7 @@ impl MixMeters {
 /// empty clip and for a kept-pitch clip; else `lo .. lo + ceil(len x rate)` with `lo` = `src_in` forward, `src_at(end - 1)`
 /// reversed (the ceil can only over-read a fraction of a tick: a normalize lands lower, never above its target).
 pub fn played_src(c: &timeline_core::Clip) -> std::ops::Range<i64> {
-    let q = if c.rate_q16 == 0 { 0x1_0000 } else { c.rate_q16 };
-    let len = c.len();
-    if q == 0x1_0000 || len <= 0 || c.keep_pitch {
-        return c.src_in..c.src_out;
-    }
-    let span = ((len as i128 * q as i128 + 0xFFFF) >> 16) as i64;
-    let lo = if c.reverse { c.src_at(c.end() - 1) } else { c.src_in };
-    lo..lo + span
+    timeline_core::render::played_src(c) // STRIARENDER (SR1362): the ONE rule, moved into the render core (its kept-pitch window)
 }
 
 /// STRIANORMALIZERATE (SR10136): [`played_src`] as source time in nanoseconds on timebase `tb` (the range `peak_mix` reads).

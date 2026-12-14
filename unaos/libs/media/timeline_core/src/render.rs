@@ -432,6 +432,30 @@ impl<S: Source> Renderer<S> {
         self.sound.runs.get(ri)
     }
 
+    /// Audio run `ri` mixed whole, for a face that drives the steps: `(frames, PCM16, each track's own sum when `taps`)`
+    /// (the track sums indexed by track; the face keeps the audio tracks'). `None` frames when the range has no sound.
+    pub fn run_pcm(&mut self, src: &mut S, ri: usize, taps: bool) -> Result<Option<(i64, Vec<i16>, Option<Vec<Vec<i16>>>)>, Error> {
+        let Some((rate, ch)) = self.audio else { return Ok(None) };
+        let (s0, n) = self.sound.span(&self.tl, ri, rate);
+        let mut pcm = Vec::with_capacity(n.max(0) as usize * ch.max(1) as usize);
+        let mut sums: Option<Vec<Vec<i64>>> = None;
+        let mut j0 = 0;
+        while j0 < n {
+            let k = (n - j0).min(CHUNK as i64);
+            let (out, t) = self.sound_chunk(src, ri, s0, n, j0, k, taps, false)?;
+            pcm.extend_from_slice(&out);
+            if let Some(t) = t {
+                let all = sums.get_or_insert_with(|| t.iter().map(|_| Vec::new()).collect());
+                for (a, c) in all.iter_mut().zip(t) {
+                    a.extend_from_slice(&c);
+                }
+            }
+            j0 += k;
+        }
+        self.report.pcm_frames += n.max(0) as u64;
+        Ok(Some((n.max(0), pcm, sums.map(|v| v.iter().map(|a| sound::out_i16(a)).collect()))))
+    }
+
     /// Mutable access to the report (a face that drives the steps adds what it rendered itself).
     pub fn report_mut(&mut self) -> &mut Report {
         &mut self.report

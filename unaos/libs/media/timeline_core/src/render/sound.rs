@@ -41,7 +41,7 @@ pub fn played_src(c: &crate::Clip) -> core::ops::Range<i64> {
 }
 
 /// An `f32` sample (full scale +-1) as a 16-bit value, rounded and clamped.
-fn to_i16(x: f32) -> i64 {
+pub(crate) fn to_i16(x: f32) -> i64 {
     libm::round(x as f64 * 32768.0).clamp(-32768.0, 32767.0) as i64
 }
 
@@ -245,7 +245,7 @@ pub(crate) fn mix_chunk<S: Source>(
 
 /// One layer into the acc: each sample as i16, x its gain (Q16) x its pan (Q16, ramped between the run's edges) x its
 /// envelope (Q16, linear from `env[0]` at the run's first frame toward `env[1]` at its end edge); `j0` the chunk's frame.
-fn mix_into(acc: &mut [i64], pcm: &[f32], l: &Layer, n: i64, j0: i64, ch: usize) {
+pub(crate) fn mix_into(acc: &mut [i64], pcm: &[f32], l: &Layer, n: i64, j0: i64, ch: usize) {
     let g = audio_core::ramp::gain_q16(l.gain_cdb);
     let pw = schedule::pan_edges_q16(l, ch);
     let (e0, e1) = (l.env[0] as i64, l.env[1] as i64);
