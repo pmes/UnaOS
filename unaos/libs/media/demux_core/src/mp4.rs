@@ -139,6 +139,43 @@ fn boxes_partial(data: &[u8]) -> Vec<BoxHeader> {
     out
 }
 
+/// DEMUX-TORN-MOOF (SR1405): the top level and where the file stops being whole. After the `moov`, a fragment's box that
+/// runs past the end (`moof`, `mdat`, `mfra`, `sidx`, `free`, `skip`), a header cut short, or zeros from a box boundary to the end
+/// are the tear of a file cut while it was written: the boxes before it, and its offset. A `moov` cut short and a
+/// zero-filled hole with bytes after it are refused by name; any other box past the end is refused as before.
+fn top_whole(data: &[u8]) -> Result<(Vec<BoxHeader>, usize), Error> {
+    let (len, mut out, mut p, mut moov) = (data.len(), Vec::new(), 0usize, false);
+    while p < len {
+        if data[p..len.min(p + 8)].iter().all(|&x| x == 0) {
+            if data[p..].iter().all(|&x| x == 0) {
+                break;
+            }
+            return Err(Error::Invalid("a zero-filled hole inside the file"));
+        }
+        if len - p < 8 {
+            break; // trailing bytes shorter than a header, tolerated at the top level as before
+        }
+        match box_at(data, p, len) {
+            Ok(b) => {
+                moov |= &b.kind == b"moov";
+                p = b.end;
+                out.push(b);
+            }
+            Err(e) => {
+                let kind = &data[p + 4..p + 8];
+                if kind == b"moov" {
+                    return Err(Error::Invalid("the moov is cut short"));
+                }
+                if moov && [b"moof", b"mdat", b"mfra", b"sidx", b"free", b"skip"].iter().any(|k| kind == &k[..]) {
+                    break;
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok((out, p))
+}
+
 /// What `moov` says: the movie timescale and duration, `trex` defaults, `mehd`, and every `trak` with its progressive table.
 struct Moov {
     movie_ts: u32,
@@ -149,13 +186,29 @@ struct Moov {
 }
 
 pub(crate) fn parse(data: &[u8], partial: bool) -> Result<Parsed, Error> {
-    let top = if partial { boxes_partial(data) } else { boxes(data, 0, data.len())? };
+    let (top, whole) = match top_whole(data) {
+        Ok(t) => t,
+        Err(e @ Error::Invalid("the moov is cut short" | "a zero-filled hole inside the file")) => return Err(e),
+        Err(_) if partial => (boxes_partial(data), data.len()),
+        Err(e) => return Err(e),
+    };
     let moov = child(&top, b"moov").ok_or(Error::Invalid("no moov box"))?;
     let Moov { movie_ts, movie_dur, trex, fragment_dur, mut traks } = parse_moov(data, moov)?;
 
-    // Fragments, in file order.
-    for m in top.iter().filter(|b| &b.kind == b"moof") {
+    // Fragments, in file order. DEMUX-TORN-MOOF (SR1405): the LAST one is dropped whole when its samples run past the
+    // whole file (the tear cut its mdat, or came right after its moof); an earlier one past the end refuses as before.
+    let moofs: Vec<&BoxHeader> = top.iter().filter(|b| &b.kind == b"moof").collect();
+    let mut before: Vec<usize> = Vec::new();
+    for (i, m) in moofs.iter().enumerate() {
+        if i + 1 == moofs.len() {
+            before = traks.iter().map(|t| t.samples.len()).collect();
+        }
         parse_moof(data, m, &mut traks, &trex)?;
+    }
+    if traks.iter().zip(&before).any(|(t, &b)| t.samples[b..].iter().any(|s| s.offset + s.size as u64 > whole as u64)) {
+        for (t, &b) in traks.iter_mut().zip(&before) {
+            t.samples.truncate(b);
+        }
     }
 
     let declared = declared_ns(movie_ts, movie_dur, fragment_dur);
@@ -892,6 +945,9 @@ pub(crate) struct Spans {
 /// and the first `moof` must give every `traf` a `tfdt`. `None` for a progressive file or one without a usable index.
 pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
     let len = data.len();
+    if top_whole(data).map_or(true, |(_, whole)| whole < len) {
+        return Ok(None); // DEMUX-TORN-MOOF (SR1405): a file cut short (or refused) opens whole, not by an index it lost
+    }
     let mut top: Vec<BoxHeader> = Vec::new();
     let mut first_moof: Option<usize> = None;
     let mut p = 0usize;
@@ -938,6 +994,9 @@ pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
             }
             pos = pos.saturating_add((w & 0x7FFF_FFFF) as u64);
             t = t.saturating_add(dur as i64);
+        }
+        if pos > len as u64 {
+            return Ok(None); // DEMUX-TORN-MOOF (SR1405): the sidx indexes more than the file holds: cut short, opened whole
         }
     }
     if index.is_empty() && len >= 16 {
