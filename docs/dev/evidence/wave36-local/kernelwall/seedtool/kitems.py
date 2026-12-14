@@ -47,6 +47,8 @@ FILE_WHY = {
     'video/edidsrc.rs': 'EDID read over the display AUX channel',
     'bootwit.rs': 'boot witness notes',
     'video/wcg.rs': 'cycle to microsecond conversion',
+    # Round 8: found once #[path] modules took their declared names (gen7_r11.rs is `quad` under gen7_r10)
+    'drivers/gpu/gen7_r11.rs': 'the GEN7 R11 GPU self-test entry, run by R10 under `tests gen7`',
 }
 APP = {
     'video/wm.rs::DESKTOP_BG': ('DESKTOP', 'the desktop background colour (window policy)'),

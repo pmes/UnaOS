@@ -330,15 +330,15 @@ kfile video/wcpar.rs 7983 0 0 0
 kfile vugras.rs 6779 0 0 0
 kfile wedge2.rs 1099 0 0 0
 kfile wifi/assoc.rs 22046 0 0 2
-kfile wifi/bringup.rs 62386 12 0 26
+kfile wifi/bringup.rs 62386 12 0 39
 kfile wifi/bringup/capture.rs 5671 0 0 2
-kfile wifi/bringup/htphyinit.rs 29825 0 0 1
+kfile wifi/bringup/htphyinit.rs 29825 0 0 3
 kfile wifi/bringup/ident.rs 10858 0 0 1
 kfile wifi/bringup/join.rs 28633 0 0 32
 kfile wifi/bringup/live.rs 7145 0 0 0
 kfile wifi/bringup/phy.rs 3086 0 0 2
 kfile wifi/bringup/phyreset.rs 6561 0 0 2
-kfile wifi/bringup/pmu.rs 6845 0 0 0
+kfile wifi/bringup/pmu.rs 6845 0 0 1
 kfile wifi/bringup/rx.rs 12116 0 0 0
 kfile wifi/bringup/tx.rs 25985 0 0 0
 kfile wifi/bringup/unwind.rs 2271 0 0 3
@@ -386,7 +386,7 @@ mcount arch/aarch64/syscall.rs 72 72
 appfile arch/aarch64/syscall.rs 483015 DESKTOP mixed
 mcount arch/x86_64/sched.rs 20 24
 appfile arch/x86_64/sched.rs 147381 DESKTOP mixed
-mcount arch/x86_64/syscall.rs 198 203
+mcount arch/x86_64/syscall.rs 200 205
 appfile arch/x86_64/syscall.rs 581647 DESKTOP mixed
 mcount boot.rs 5 5
 appfile boot.rs 11741 DESKTOP mixed
@@ -402,7 +402,7 @@ mcount drivers/ehci/tpgest.rs 3 2
 appfile drivers/ehci/tpgest.rs 4009 DESKTOP mixed
 mcount drivers/gpu/gen7_r11.rs 1 1
 appfile drivers/gpu/gen7_r11.rs 17460 DESKTOP mixed
-mcount drivers/hda.rs 6 8
+mcount drivers/hda.rs 13 15
 appfile drivers/hda.rs 91998 DESKTOP mixed
 mcount drivers/hidboot.rs 6 6
 appfile drivers/hidboot.rs 11555 DESKTOP mixed
@@ -678,7 +678,7 @@ mcount bus_route.rs 45 45
 appfile bus_route.rs 41940 PRINCIPIA mixed
 appfile clock/locale.rs 8376 PRINCIPIA pure
 appfile clock/tz.rs 3920 PRINCIPIA pure
-mcount drivers/dwi2c.rs 4 0
+mcount drivers/dwi2c.rs 4 2
 appfile drivers/dwi2c.rs 54331 PRINCIPIA mixed
 mcount drivers/hda_amp.rs 1 1
 appfile drivers/hda_amp.rs 7583 PRINCIPIA mixed
@@ -709,7 +709,7 @@ appfile drivers/uvc.rs 57735 SONDE mixed
 mcount drivers/xhci/isoch.rs 1 1
 appfile drivers/xhci/isoch.rs 32049 SONDE mixed
 appfile sonde.rs 21850 SONDE pure
-mcount audio/mixer.rs 6 4
+mcount audio/mixer.rs 12 10
 appfile audio/mixer.rs 24249 SOUND mixed
 appfile drivers/hda_play.rs 51226 STRIA pure
 appfile soundopeners.rs 3115 STRIA pure
@@ -727,13 +727,13 @@ mcount smallfix3.rs 5 5
 appfile smallfix3.rs 5771 TESTS mixed
 mcount smallfix4.rs 2 0
 appfile smallfix4.rs 1989 TESTS mixed
-mcount smallfix5.rs 8 8
+mcount smallfix5.rs 9 9
 appfile smallfix5.rs 2051 TESTS mixed
 mcount smallfix6.rs 7 7
 appfile smallfix6.rs 2021 TESTS mixed
 mcount smallfix7.rs 4 3
 appfile smallfix7.rs 1372 TESTS mixed
-mcount tests.rs 861 947
+mcount tests.rs 978 1064
 appfile tests.rs 282949 TESTS mixed
 mcount tests_watch.rs 6 6
 appfile tests_watch.rs 7441 TESTS mixed
@@ -1554,6 +1554,7 @@ mname arch/x86_64/syscall.rs :: dialog
 mname arch/x86_64/syscall.rs :: dnd
 mname arch/x86_64/syscall.rs :: dock
 mname arch/x86_64/syscall.rs :: draw
+mname arch/x86_64/syscall.rs :: drivers/hda_play.rs
 mname arch/x86_64/syscall.rs :: fs/appres.rs
 mname arch/x86_64/syscall.rs :: fs/apptrust.rs
 mname arch/x86_64/syscall.rs :: fs/trash.rs
@@ -1569,6 +1570,7 @@ mname arch/x86_64/syscall.rs :: login
 mname arch/x86_64/syscall.rs :: menubar
 mname arch/x86_64/syscall.rs :: motion
 mname arch/x86_64/syscall.rs :: notify
+mname arch/x86_64/syscall.rs :: play
 mname arch/x86_64/syscall.rs :: prefs
 mname arch/x86_64/syscall.rs :: prefs.rs
 mname arch/x86_64/syscall.rs :: prefs_client
@@ -1854,6 +1856,8 @@ mname audio/mixer.rs :: avctp
 mname audio/mixer.rs :: avdtp
 mname audio/mixer.rs :: drivers/bt/avctp.rs
 mname audio/mixer.rs :: drivers/bt/avdtp.rs
+mname audio/mixer.rs :: drivers/hda_play.rs
+mname audio/mixer.rs :: play
 mname audio/mixer.rs :: status
 mname audio/mixer.rs :: video/status.rs
 wideuse audio/mixer.rs :: alias crate::drivers::ehci::bthid::avdtp as a2dp
@@ -2039,6 +2043,7 @@ mitemuse drivers/block.rs fs/unafs.rs::mount_bound_handle
 mitemuse drivers/block.rs install/ahciroot.rs::root_port
 mitemuse drivers/block.rs sync.rs::Mutex
 mname drivers/dwi2c.rs :: prefs_core
+mname drivers/dwi2c.rs :: window
 mitemuse drivers/dwi2c.rs drivers/block.rs::wait
 mitemuse drivers/dwi2c.rs drivers/ehci/mod.rs::lend
 mitemuse drivers/dwi2c.rs drivers/ehci/tpgest.rs::DETENT_PX
@@ -2173,6 +2178,7 @@ mname drivers/ehci/tpgest.rs :: input/gestures.rs
 mname drivers/ehci/tpgest.rs :: prefs_core
 mname drivers/ehci/tpgest.rs :: video/zoom.rs
 mname drivers/ehci/tpgest.rs :: zoom
+wideuse drivers/ehci/tpgest.rs :: alias prefs_core::trackpad as tp
 mitemuse drivers/ehci/tpgest.rs pal.rs::Event
 mitemuse drivers/ehci/tpgest.rs pal.rs::push_event
 mitemuse drivers/ehci/tpgest.rs pal.rs::push_pointer_report
@@ -2210,6 +2216,7 @@ mitemuse drivers/gpu/gen7_blit.rs video/blitter.rs::Rect
 mitemuse drivers/gpu/gen7_blit.rs video/blitter.rs::Surface
 mitemuse drivers/gpu/gen7_blit.rs video/mod.rs::FrameBuffer
 wideuse drivers/gpu/gen7_r10.rs :: glob super::*
+mitemuse drivers/gpu/gen7_r10.rs drivers/gpu/gen7_r11.rs::run
 mname drivers/gpu/gen7_r11.rs :: video/wallpaper.rs
 mname drivers/gpu/gen7_r11.rs :: wallpaper
 wideuse drivers/gpu/gen7_r11.rs :: glob super::*
@@ -2241,9 +2248,11 @@ mitemuse drivers/gpu/kepler_ucode.rs fs/fat.rs::mount_program_source
 mitemuse drivers/gpu/kepler_vblank.rs fs/users.rs::stage_resolved
 mname drivers/hda.rs :: capture
 mname drivers/hda.rs :: desktopbuild
+mname drivers/hda.rs :: drivers/hda_play.rs
 mname drivers/hda.rs :: fs/jobs.rs
 mname drivers/hda.rs :: jobs
 mname drivers/hda.rs :: lag
+mname drivers/hda.rs :: play
 mname drivers/hda.rs :: status
 mname drivers/hda.rs :: video/desktopbuild.rs
 mname drivers/hda.rs :: video/lag.rs
@@ -2255,6 +2264,16 @@ wideuse drivers/hda.rs :: glob super::*
 mitemuse drivers/hda.rs audio/mixer.rs::hda_opens
 mitemuse drivers/hda.rs boot.rs::note_start
 mitemuse drivers/hda.rs boot.rs::services_gate
+mitemuse drivers/hda.rs drivers/hda_amp.rs::TONE
+mitemuse drivers/hda.rs drivers/hda_amp.rs::amp_release
+mitemuse drivers/hda.rs drivers/hda_amp.rs::gpio_now
+mitemuse drivers/hda.rs drivers/hda_amp.rs::held
+mitemuse drivers/hda.rs drivers/hda_amp.rs::note
+mitemuse drivers/hda.rs drivers/hda_amp.rs::ramp
+mitemuse drivers/hda.rs drivers/hda_amp.rs::ramp_prep
+mitemuse drivers/hda.rs drivers/hda_amp.rs::shutdown
+mitemuse drivers/hda.rs drivers/hda_amp.rs::warm
+mitemuse drivers/hda.rs drivers/hda_amp.rs::witness
 mitemuse drivers/hda.rs fs/bootdisk.rs::root_pass_open
 mitemuse drivers/hda.rs hidstall.rs::pump_cpu
 mitemuse drivers/hda.rs hw.rs::Probe
@@ -2367,6 +2386,7 @@ mitemuse drivers/usb/uac.rs drivers/xhci/isoch.rs::out_stats
 mitemuse drivers/usb/uac.rs sync.rs::Mutex
 mname drivers/uvc.rs :: ops
 mname drivers/uvc.rs :: probe_core
+wideuse drivers/uvc.rs :: alias probe_core::StreamKind as K
 mitemuse drivers/uvc.rs drivers/realsense_imu.rs::after_census
 mitemuse drivers/uvc.rs drivers/realsense_imu.rs::arm
 mitemuse drivers/uvc.rs drivers/realsense_imu.rs::note_cfg
@@ -3468,7 +3488,9 @@ mitemuse smallfix4.rs video/wm.rs::app_name_forget
 mitemuse smallfix4.rs video/wm.rs::app_name_of
 mname smallfix5.rs :: assoc
 mname smallfix5.rs :: dialog
+mname smallfix5.rs :: drivers/hda_play.rs
 mname smallfix5.rs :: fs/assoc.rs
+mname smallfix5.rs :: play
 mname smallfix5.rs :: player
 mname smallfix5.rs :: video/dialog.rs
 mname smallfix5.rs :: video/player.rs
@@ -3577,6 +3599,7 @@ mname tests.rs :: dock
 mname tests.rs :: dpi
 mname tests.rs :: draw
 mname tests.rs :: drivers/bt/avdtp.rs
+mname tests.rs :: drivers/hda_play.rs
 mname tests.rs :: drivers/xhci/mtp.rs
 mname tests.rs :: drivers/xhci/ptp.rs
 mname tests.rs :: execname
@@ -3629,6 +3652,7 @@ mname tests.rs :: notify
 mname tests.rs :: openers
 mname tests.rs :: ops
 mname tests.rs :: perfhud
+mname tests.rs :: play
 mname tests.rs :: powerui
 mname tests.rs :: prefs
 mname tests.rs :: prefs.rs
@@ -3699,6 +3723,7 @@ mname tests.rs :: video/facet.rs
 mname tests.rs :: video/filesearch.rs
 mname tests.rs :: video/fileview.rs
 mname tests.rs :: video/fnrow.rs
+mname tests.rs :: video/helpwin.rs
 mname tests.rs :: video/install3.rs
 mname tests.rs :: video/instgui.rs
 mname tests.rs :: video/keymap.rs
@@ -3736,6 +3761,7 @@ mname tests.rs :: video/winlist.rs
 mname tests.rs :: video/zoom.rs
 mname tests.rs :: wallpaper
 mname tests.rs :: wifi/verb.rs
+mname tests.rs :: window
 mname tests.rs :: window2
 mname tests.rs :: window2.rs
 mname tests.rs :: winlist
@@ -3751,6 +3777,7 @@ wideuse tests.rs :: alias crate::video::desktopbuild as db
 wideuse tests.rs :: alias crate::video::launcher::filesearch as fsr
 wideuse tests.rs :: alias crate::video::launcher::filesearch as fsr
 wideuse tests.rs :: alias crate::video::zoom::gestures as g
+wideuse tests.rs :: alias prefs_core::appearance as ap
 mitemuse tests.rs arch/x86_64/syscall.rs::user_input_active
 mitemuse tests.rs arch/x86_64/syscall.rs::user_input_set_active
 mitemuse tests.rs arch/x86_64/syscall.rs::wc_route_event
@@ -4527,6 +4554,7 @@ mname wifi/assoc.rs :: status
 mname wifi/bringup.rs :: capture
 mname wifi/bringup.rs :: live
 mname wifi/bringup.rs :: status
+mname wifi/bringup.rs :: window
 mitemuse wifi/bringup.rs bootpace.rs::origin_hz
 mitemuse wifi/bringup.rs wifi/firmware.rs::FW_SET_LEN
 mitemuse wifi/bringup.rs wifi/firmware.rs::set_headers
@@ -4536,6 +4564,7 @@ mname wifi/bringup/capture.rs :: live
 mname wifi/bringup/capture.rs :: status
 mitemuse wifi/bringup/capture.rs sync.rs::Mutex
 mname wifi/bringup/htphyinit.rs :: live
+mname wifi/bringup/htphyinit.rs :: window
 mname wifi/bringup/ident.rs :: status
 mitemuse wifi/bringup/ident.rs sync.rs::Mutex
 mname wifi/bringup/join.rs :: assoc
@@ -4547,6 +4576,7 @@ mitemuse wifi/bringup/live.rs sync.rs::Mutex
 mname wifi/bringup/phy.rs :: status
 mitemuse wifi/bringup/phy.rs sync.rs::Mutex
 mname wifi/bringup/phyreset.rs :: status
+mname wifi/bringup/pmu.rs :: window
 mitemuse wifi/bringup/rx.rs bootpace.rs::origin_hz
 mname wifi/bringup/unwind.rs :: capture
 mname wifi/bringup/unwind.rs :: status
@@ -4676,6 +4706,7 @@ mitemclass drivers/block.rs::write_block kernel
 mitemclass drivers/block.rs::write_blocks_nvme kernel
 mitemclass drivers/dwi2c.rs::probe kernel
 mitemclass drivers/ehci/mod.rs::init kernel
+mitemclass drivers/gpu/gen7_r11.rs::run kernel
 mitemclass drivers/xhci/ftdi.rs::is_live kernel
 mitemclass drivers/xhci/ftdi.rs::lockowner_release kernel
 mitemclass drivers/xhci/ftdi.rs::mirror kernel
@@ -4829,6 +4860,46 @@ mitemclass wifi/firmware.rs::set_headers kernel
 mitemclass wifi/firmware.rs::stage_attempt kernel
 mitemclass wifi/firmware.rs::staged_count kernel
 mitemclass wifi/firmware.rs::with_staged kernel
+pathapp drivers/ehci/bthid.rs :: drivers/bt/avctp.rs
+pathapp drivers/ehci/bthid.rs :: drivers/bt/avdtp.rs
+pathapp drivers/ehci/bthid.rs :: drivers/bt/sdp.rs
+pathapp drivers/gpu/gen7_r10.rs :: drivers/gpu/gen7_r11.rs
+pathapp drivers/hda.rs :: drivers/hda_amp.rs
+pathapp drivers/hda.rs :: drivers/hda_play.rs
+pathapp drivers/xhci/ptp.rs :: drivers/xhci/mtp.rs
+pathapp fs/vfs.rs :: fs/ptpfs.rs
+pathapp help.rs :: video/helpwin.rs
+pathapp prefs_client.rs :: prefchanged_fx.rs
+pathapp video/blitter.rs :: video/a11yfilter.rs
+pathapp video/crystal.rs :: video/login.rs
+pathapp video/crystal.rs :: video/loginwindow.rs
+pathapp video/draw.rs :: video/motion.rs
+pathapp video/facet.rs :: video/facet_anim.rs
+pathapp video/facet.rs :: video/facet_raw.rs
+pathapp video/fileview.rs :: video/richtext.rs
+pathapp video/instgui.rs :: video/install3.rs
+pathapp video/launcher.rs :: video/filesearch.rs
+pathapp video/quarry/live.rs :: video/quarry/attrcols.rs
+pathapp video/quarry/live.rs :: video/quarry/columns.rs
+pathapp video/quarry/live.rs :: video/quarry/dragdrop.rs
+pathapp video/quarry/live.rs :: video/quarry/folderview.rs
+pathapp video/quarry/live.rs :: video/quarry/getinfo.rs
+pathapp video/quarry/live.rs :: video/quarry/iconview.rs
+pathapp video/quarry/live.rs :: video/quarry/livedir.rs
+pathapp video/quarry/live.rs :: video/quarry/millercols.rs
+pathapp video/quarry/live.rs :: video/quarry/openers.rs
+pathapp video/quarry/live.rs :: video/quarry/openwith.rs
+pathapp video/quarry/live.rs :: video/quarry/ops.rs
+pathapp video/quarry/live.rs :: video/quarry/quicklook.rs
+pathapp video/quarry/live.rs :: video/quarry/sidebar.rs
+pathapp video/quarry/live.rs :: video/quarry/toolbar.rs
+pathapp video/quarry/live.rs :: video/quarry/undo.rs
+pathapp video/wm.rs :: video/a11y.rs
+pathapp video/wm.rs :: video/desktop.rs
+pathapp video/wm.rs :: video/fbdirect.rs
+pathapp video/wm.rs :: video/winmemory.rs
+pathapp video/wm.rs :: video/winsnap.rs
+pathapp video/zoom.rs :: input/gestures.rs
 ledgerid A1
 ledgerid A10
 ledgerid A100

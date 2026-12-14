@@ -42,17 +42,22 @@
 #             (`video::vplay`, `video::{vplay}`, `vplay::` once imported, a child named by its parent), of APP-DEBT
 #             crates and of aliases an APP-DEBT file re-exports are seeded (mentions=) and only go down, with no row
 #             form, raise row or not; the leaf names of pure-app modules where a word can name a module (path position
-#             `leaf::` / `::leaf` / `r#leaf`, a `use` tree, an argument of a macro defined in the file with an
-#             $x:ident or $x:path fragment) likewise (tokens=); the set of app names each file names is seeded (mname)
+#             `leaf::` / `::leaf` / `r#leaf`, a `use` tree, an argument of any invocation, in any file, of a crate
+#             macro whose body puts a fragment of any type in path position) likewise (tokens=); the set of app names each file names is seeded (mname)
 #             and a new name is RED. A `use` glob or alias (`{self as v}` included) of an APP-DEBT module or of a module
-#             holding one is RED unless seeded as it stands. Items of MIXED files named from KERNEL files carry an
+#             holding one, an alias or glob of an APP-DEBT crate, a `pub use` of one (brace entries too) and `extern
+#             crate X as Y` of one are RED unless seeded as they stand. A #[path] or cfg_attr(path) whose target is an
+#             APP-DEBT file is RED unless seeded (module paths take the DECLARED name). Items of MIXED files named from KERNEL files carry an
 #             `mitem` row, kernel (with its reason) or app (with its owner): naming an app item from a file not seeded
 #             for it, or an item with no row, is RED with no row form but classifying the item. In every non-Stria
 #             file, mentions of a Stria crate only go down. One row form admits more mentions or tokens: `repair
-#             <MIXED file> mentions=+N tokens=+N ledger=<fresh id>`, for names the file named at the seed. Raise,
+#             <MIXED file> mentions=+N tokens=+N ledger=<fresh id>`, for names the file named at the seed; seed plus the
+#             repairs must equal the registered counts (an allowance is never stockpiled). Raise,
 #             repair, KERNEL registrations above the seed and new kernel items print in a MERGE REVIEW block when they
-#             differ from the registry at the merge base (`git merge-base HEAD $UNAOS_KERNELWALL_BASE`, default main;
-#             the seed when there is none): the gate admits them on a ledger row and cannot judge them.
+#             differ from the registry at the merge base (`git merge-base HEAD $UNAOS_KERNELWALL_BASE`, default main; a
+#             missing ref or no merge base is NO VERDICT; the seed only when the merge base predates the gate): the gate
+#             admits them on a ledger row and cannot judge them. A ledger id a merge-base row cites is refused on a
+#             changed row.
 #   INCLUDES  include!/include_str!/include_bytes!/#[path]/#[cfg_attr(.., path)] in code, resolved with realpath:
 #             code from outside its crate only as seeded (two on 2026-12-14), size-ratcheted; data from outside, or a
 #             non-literal data include, an `include` row; the one non-literal include! allowed is an OUT_DIR file of a
@@ -87,7 +92,7 @@
 #   unaos/scripts/kernelwall-check.py --selftest       the fixture alone
 import hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile
 
-SEED_SHA256 = '300b1be2c19dba916891551c9240fdcb88676d8a5101ffdd377310aa16ff48b3'
+SEED_SHA256 = '5fd8f94aa412b6f237fe5f3286f21aefd4f3dbe15b362d90e0146c6d3890c8df'
 HARD_OWNERS = {'STRIA'}                     # the media player and editor may only shrink (coordinator ruling 2026-12-14)
 STRIA_CRATES = {'audio_core', 'demux_core', 'vp8_core', 'av1_core', 'yuv_core', 'timeline_core', 'h264enc_core', 'h264_core'}
 SEED_RULING = 'R142'
@@ -110,7 +115,7 @@ TAGS = ('seed', 'reason', 'rename', 'source', 'dep.new', 'dep.class', 'dep.owner
         'crate.ktrip', 'crate.kreg', 'crate.grew', 'crate.shrank', 'crate.names', 'file.new', 'file.class',
         'kfile.trip', 'kfile.shrank', 'kfile.mods', 'kfile.reg', 'ledger.frozen', 'ledger.subject', 'token.grew',
         'token.shrank', 'wide', 'stria.mention', 'mention.new', 'ledger.reused', 'repair.kernel', 'repair.new',
-        'repair.ledger', 'item.app', 'item.unclassified', 'item.class', 'item.stale', 'mention.grew', 'mention.shrank', 'mention.reg', 'appfile.grew',
+        'repair.ledger', 'repair.unused', 'pathmod', 'item.app', 'item.unclassified', 'item.class', 'item.stale', 'mention.grew', 'mention.shrank', 'mention.reg', 'appfile.grew',
         'appfile.shrank', 'appfile.ceiling', 'appfile.owner', 'file.stale', 'raise.hard', 'raise.target', 'raise.ledger',
         'raise.low', 'group', 'total', 'strict', 'include.code', 'include.codesize', 'include.data', 'include.nonlit',
         'include.stale', 'symlink', 'manifest', 'config', 'targetspec', 'buildsites', 'flag.hard', 'flag.new',
@@ -213,7 +218,7 @@ def names_token(text, subject):
 KINDS = {'dep', 'via', 'edge', 'file', 'mitem', 'repair', 'include', 'raise', 'group', 'total', 'buildsites', 'buildflag', 'buildvar',
          'buildenv', 'cargoconfig', 'targetspec'}
 SEEDKINDS = {'direct', 'closure', 'appdep', 'appvia', 'pkgfeat', 'pkgsize', 'appfile', 'kfile', 'item', 'codeinc',
-             'ledgerid', 'ledgerset', 'mcount', 'mname', 'stria', 'wideuse', 'mitemclass', 'mitemuse',
+             'ledgerid', 'ledgerset', 'mcount', 'mname', 'pathapp', 'stria', 'wideuse', 'mitemclass', 'mitemuse',
              'group', 'total', 'buildref'}
 
 
@@ -432,6 +437,22 @@ def paren_arg(text, start, open_='(', close=')'):
     return text[start:i - 1]
 
 
+MODAFTER = re.compile(r'\s*\]?\s*(?:#\s*\[(?:[^\[\]]|\[[^\]]*\])*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)')
+
+
+def path_decls(withstr, codeonly):
+    """[(path literal, declared module name or None)] for every #[path] and #[cfg_attr(.., path = ..)] in code."""
+    out = []
+    for rx, g in ((PATHATTR, 1), (CFGPATH, 2)):
+        for m in rx.finditer(withstr):
+            if codeonly[m.start()] != withstr[m.start()]:
+                continue
+            k = withstr.find(']', m.end() - 1) if rx is CFGPATH else m.end() - 1
+            nm = MODAFTER.match(withstr, k + 1 if k >= 0 else m.end())
+            out.append((m.group(g), nm.group(1) if nm else None))
+    return out
+
+
 def scan_includes(withstr, codeonly):
     out = []
     incode = lambda i: codeonly[i] == withstr[i]
@@ -497,7 +518,7 @@ def module_patterns(appfiles, pathdecl):
     for f in appfiles:
         if f.endswith('.rs') and modsegs(f):
             d = pathdecl.get(f)
-            out[f] = (list(d) + [modsegs(f)[-1]]) if d is not None else modsegs(f)
+            out[f] = list(d) if d is not None else modsegs(f)
     return out
 
 
@@ -623,24 +644,40 @@ MACRO_DEF = re.compile(r'(?<![\w])macro_rules!\s*(\w+)\s*([\{\(\[])')
 CLOSER = {'{': '}', '(': ')', '[': ']'}
 
 
-def token_spans(code):
-    """Spans where a bare word can name a module: `use` trees, and the arguments of invocations of a macro defined in
-    this file that takes an `$x:ident` or `$x:path` fragment."""
-    spans = [(m.start(), m.end()) for m in USE_SPAN.finditer(code)]
-    for m in MACRO_DEF.finditer(code):
-        body = paren_arg(code, m.end(), m.group(2), CLOSER[m.group(2)])
-        if not re.search(r'\$\w+\s*:\s*(?:ident|path)\b', body):
+FRAG_PATH = re.compile(r'\$(?!crate\b)\w+\s*(?:\)\s*[*+?]?\s*)?::|::\s*(?:\$\(\s*)?\$(?!crate\b)\w+')
+
+
+def path_macros(codes):
+    """Names of every `macro_rules!` in the crate whose body puts a fragment in path position (`$x ::`, `:: $x`,
+    `$($p)* ::`; any fragment type, tt included): a word passed to such a macro can name a module."""
+    out = set()
+    for code in codes:
+        if 'macro_rules' not in code:
             continue
-        for inv in re.finditer(r'(?<![\w])' + re.escape(m.group(1)) + r'\s*!\s*([\{\(\[])', code):
+        for m in MACRO_DEF.finditer(code):
+            body = paren_arg(code, m.end(), m.group(2), CLOSER[m.group(2)])
+            if FRAG_PATH.search(body):
+                out.add(m.group(1))
+    return out
+
+
+def token_spans(code, macros=()):
+    """Spans where a bare word can name a module: `use` trees, and the arguments of every invocation of a macro of
+    the crate that puts a fragment in path position (`macros`, from path_macros over every crate file)."""
+    spans = [(m.start(), m.end()) for m in USE_SPAN.finditer(code)]
+    for name in macros:
+        if name not in code:
+            continue
+        for inv in re.finditer(r'(?<![\w$])' + re.escape(name) + r'\s*!\s*([\{\(\[])', code):
             arg = paren_arg(code, inv.end(), inv.group(1), CLOSER[inv.group(1)])
             spans.append((inv.end(), inv.end() + len(arg)))
     return spans
 
 
-def leaf_tokens(code, leaves, kernel_pairs):
+def leaf_tokens(code, leaves, kernel_pairs, macros=()):
     """Count code tokens equal to the leaf name of a pure-app module (`vplay`) where a token can name a module: in path
-    position (`vplay ::` or `:: vplay`, `r#vplay` too), inside a `use` tree, or as an argument of a macro defined in
-    this file that takes an `$x:ident` / `$x:path` fragment. A local binding, field or format argument never counts;
+    position (`vplay ::` or `:: vplay`, `r#vplay` too), inside a `use` tree, or as an argument of any invocation of a
+    crate macro that puts a fragment in path position. A local binding, field or format argument never counts;
     `P::leaf` where P::leaf is a module that is not app code does not count."""
     n, by, spans = 0, {}, None
     for leaf, parents in leaves.items():
@@ -654,7 +691,7 @@ def leaf_tokens(code, leaves, kernel_pairs):
             ok = bool(p) or re.search(r'::\s*$', pre) or re.match(r'\s*::', post)
             if not ok:
                 if spans is None:
-                    spans = token_spans(code)
+                    spans = token_spans(code, macros)
                 ok = any(a <= m.start() < b for a, b in spans)
             if ok:
                 n += 1
@@ -684,13 +721,22 @@ def use_paths(tree, prefix=()):
     return [(segs, 'alias' if m.group(2) else 'plain', m.group(2))]
 
 
-def wide_uses(code, me, appmods, topmods):
+def wide_uses(code, me, appmods, topmods, appcrates=()):
     """The `use` globs and aliases in this file whose target is an APP-DEBT module or an ancestor of one: each reaches
     app code by a name no path wall sees (`use crate::video as vv; vv::vplay::f()`, `use crate::video::*`)."""
     mine = modsegs(me)
     out = []
+    for m in re.finditer(r'\bextern\s+crate\s+(\w+)\s+as\s+(\w+)', code):
+        if m.group(1) in appcrates:
+            out.append('extern crate %s as %s' % (m.group(1), m.group(2)))
     for m in re.finditer(r'(?<![\w])use\s+([^;]+);', code):
+        pub = re.search(r'\bpub(?:\s*\([^)]*\))?\s*$', code[max(0, m.start() - 30):m.start()]) is not None
         for segs, kind, alias in use_paths(m.group(1).replace('::{', '::{').strip().lstrip(':')):
+            if segs and segs[0] in appcrates and (kind != 'plain' or pub) and alias != '_':
+                # an APP-DEBT crate re-exported or renamed: reachable through this file by a name no wall sees
+                out.append('%s%s %s%s' % ('pub ' if pub else '', kind, '::'.join(segs) + ('::*' if kind == 'glob' else ''),
+                                          ' as ' + alias if alias else ''))
+                continue
             if kind == 'plain' or not segs and kind != 'glob':
                 continue
             s, base = list(segs), None
@@ -728,6 +774,7 @@ def call_context(M, appowner, mixed, appnames):
             'leaves': leaves, 'kernel_pairs': kernel_pairs, 'appmods': [tuple(p) for p in pats.values()],
             'topmods': {modsegs(f)[0] for f in rsfiles}, 'childmods': {tuple(modsegs(f)) for f in rsfiles},
             'appnames': appnames, 'aliases': reexport_aliases(M, appowner, appnames),
+            'macros': path_macros(e.get('code', '') for e in M['files'].values()),
             'strianames': sorted(c for c in STRIA_CRATES if c in appnames)}
 
 
@@ -745,13 +792,13 @@ def file_calls(code, f, ctx):
     for a in ctx['aliases']:
         if a in code and re.search(r'\buse\s[^;]*(?<![\w])' + a + r'\b', code):
             al += len(re.findall(r'(?<![\w:])' + a + r'\s*::', code))
-    tok, tokby = leaf_tokens(code, ctx['leaves'], ctx['kernel_pairs'])
+    tok, tokby = leaf_tokens(code, ctx['leaves'], ctx['kernel_pairs'], ctx['macros'])
     detail = ', '.join(['%s %d' % kv for kv in sorted(hit.items())] + ['%s %d' % kv for kv in sorted(cr.items())]
                        + (['re-exported aliases %d' % al] if al else []))
     names = set(hit) | set(cr) | set(tokby) | ({'<re-exported alias>'} if al else set())
     return {'mentions': sum(hit.values()) + sum(cr.values()) + al, 'detail': detail, 'tokens': tok, 'tokby': tokby,
             'names': names,
-            'wide': dict(Counter(wide_uses(code, f, ctx['appmods'], ctx['topmods']))),
+            'wide': dict(Counter(wide_uses(code, f, ctx['appmods'], ctx['topmods'], ctx['appnames']))),
             'items': mixed_items(code, f, {k: v for k, v in ctx['mixed'].items() if k != f}, ctx['childmods']),
             'stria': sum(symbol_counts(code, ctx['strianames']).values())}
 
@@ -983,16 +1030,18 @@ def measure(repo, meta=None, tree=None, min_files=200, min_pkgs=40, min_edges=40
     if len(files) < min_files or 'main.rs' not in files or dirs < min_dirs:
         raise NoVerdict('the kernel scan found %d files in %d directories under %s (control: >= %d files, main.rs, >= %d '
                         'directories)' % (len(files), dirs, KSRC, min_files, min_dirs))
-    fl, pathdecl = {}, {}
+    fl, pathdecl, pathattrs = {}, {}, []
     for f in files:
         t = read_text(os.path.join(ksrc, f))
         if f.endswith('.rs'):
             ws, co = lex2(t)
             fl[f] = {'size': size_of(ws), 'inc': scan_includes(ws, co), 'code': co, 'mods': count_mods(co)}
-            for m in PATHMOD.finditer(ws):
-                if co[m.start()] == ws[m.start()]:
-                    tgt = os.path.relpath(os.path.realpath(os.path.join(ksrc, os.path.dirname(f), m.group(1))), rk)
-                    pathdecl[tgt] = modsegs(f)
+            for lit, name in path_decls(ws, co):
+                tgt = os.path.relpath(os.path.realpath(os.path.join(ksrc, os.path.dirname(f), lit)), rk)
+                pathattrs.append((f, tgt))
+                if name:
+                    # the module path is the DECLARING file's module plus the DECLARED name
+                    pathdecl[tgt] = list(modsegs(f)) + [name]
         else:
             fl[f] = {'size': size_of(t)}
     pc, plinks = {}, []
@@ -1014,7 +1063,7 @@ def measure(repo, meta=None, tree=None, min_files=200, min_pkgs=40, min_edges=40
     shape, tables = manifest_shape(repo)
     if tables < 3:
         raise NoVerdict('parsed %d manifest tables (control: >= 3)' % tables)
-    return {'cl': cl, 'files': fl, 'links': links, 'plinks': plinks, 'dirs': dirs, 'pathdecl': pathdecl,
+    return {'cl': cl, 'files': fl, 'links': links, 'plinks': plinks, 'dirs': dirs, 'pathdecl': pathdecl, 'pathattrs': pathattrs,
             'pathcrates': pc, 'sites': sites, 'words': words, 'refs': refs, 'bvars': bvars, 'env': env,
             'configs': {c: sha256_file(os.path.join(repo, c)) for c in CARGO_CONFIGS},
             'specs': target_specs(repo), 'shape': shape, 'tables': tables}
@@ -1084,6 +1133,7 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
     if fz != [hashlib.sha256('\n'.join(sorted(s_frozen)).encode()).hexdigest()]:
         R('seed', 'the seed\'s frozen ledger id list does not match its ledgerset sha256')
     s_mcount = {r['pos'][0]: (int(r['pos'][1]), int(r['pos'][2])) for r in S('mcount')}
+    s_pathapp = {(r['pos'][0], r['arg']) for r in S('pathapp')}
     s_mname = {}
     for r in S('mname'):
         s_mname.setdefault(r['pos'][0], set()).add(r['arg'])
@@ -1355,6 +1405,10 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
                 elif fc['tokens'] < tk:
                     R('token.shrank', '%s file %s holds %d app-module tokens, registered %d — write tokens=%d' % (
                         kind, f, fc['tokens'], tk, fc['tokens']))
+                if rp and (mn_seed > mn or tk_seed > tk):
+                    R('repair.unused', '%s file %s: seed plus repair rows allow mentions=%d tokens=%d, registered %d %d — a '
+                      'repair grants exactly the growth it ships (lower the repair rows to the registered counts)' % (
+                          kind, f, mn_seed, tk_seed, mn, tk))
                 if mn > mn_seed or tk > tk_seed:
                     R('mention.reg', '%s file %s mentions=%d tokens=%d is above its seed%s %d %d' % (
                         kind, f, mn, tk, ' and repair rows' if rp else '', mn_seed, tk_seed))
@@ -1552,6 +1606,20 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
                              sum(appsize[f] for f, o in appfiles.items() if o == g)) for g in set(appfiles.values())},
               'raised_by': raised_by, 'kedges': kedges, 'kpfiles': kpfiles,
               'headroom': sum(headroom(s_kfile[f][0]) for f, r in filerow.items() if r['pos'][1:2] == ['KERNEL'] and f in s_kfile)}
+    for f, tgt in M.get('pathattrs', []):
+        tr = filerow.get(tgt)
+        if tr and tr['pos'][1:2] == ['APP-DEBT'] and (f, tgt) not in s_pathapp:
+            R('pathmod', '%s compiles APP-DEBT file %s under another module path (#[path] or cfg_attr path; no row form: '
+              'app code is reached by its own module path, which the call walls see)' % (f, tgt))
+    base_cited = {}
+    for r in base_rows or []:
+        if r['kw'].get('ledger'):
+            base_cited.setdefault(r['kw']['ledger'], []).append(r)
+    for r in rows:
+        lid = r['kw'].get('ledger')
+        if lid and lid in base_cited and r['raw'] not in base_raw:
+            R('ledger.reused', 'ledger=%s on registry line %d is already cited by a row of the merge-base registry (%s): '
+              'a changed growth row cites a fresh ledger id' % (lid, r['line'], base_cited[lid][0]['raw'][:60]))
     cited = {}
     for r in rows:
         if r['kw'].get('ledger'):
@@ -1640,22 +1708,26 @@ def report(red, notes, census, strict, out):
 
 
 def merge_base_registry(repo):
-    """(description, registry text) at `git merge-base HEAD <ref>`, ref = $UNAOS_KERNELWALL_BASE or main. Only when
-    repo is itself a git work tree's top; otherwise, or with no merge base or no registry there, the base is the seed."""
+    """(description, registry text) at `git merge-base HEAD <ref>`, ref = $UNAOS_KERNELWALL_BASE or main. A missing ref
+    or no merge base is NO VERDICT. The seed is the base only when the merge base exists and has no registry (it
+    predates the gate), or when repo is not a git work tree's top (a fixture or a harness copy), and the header says so."""
     ref = os.environ.get('UNAOS_KERNELWALL_BASE') or 'main'
     def git(*a):
         p = subprocess.run(['git', '-C', repo] + list(a), capture_output=True, text=True)
         return p.stdout if p.returncode == 0 else None
     top = git('rev-parse', '--show-toplevel')
     if not top or os.path.realpath(top.strip()) != os.path.realpath(repo):
-        return ('the seed (not a git work tree)', None)
+        return ('the seed (not a git work tree: a fixture or a harness copy)', None)
+    if git('rev-parse', '--verify', '--quiet', ref + '^{commit}') is None:
+        raise NoVerdict('the merge-review base ref %r does not exist (set UNAOS_KERNELWALL_BASE to the trunk this branch '
+                        'merges onto, or unset it for main)' % ref)
     mb = git('merge-base', 'HEAD', ref)
     if not mb:
-        return ('the seed (no merge base of HEAD and %s)' % ref, None)
+        raise NoVerdict('HEAD and %s have no merge base, so there is no registry to review against' % ref)
     mb = mb.strip()
     t = git('show', '%s:unaos/scripts/kernelwall.registry' % mb)
     if t is None:
-        return ('the seed (merge base %s of HEAD and %s has no registry)' % (mb[:9], ref), None)
+        return ('the seed (merge base %s of HEAD and %s predates the gate: no registry there)' % (mb[:9], ref), None)
     return ('merge base %s of HEAD and %s' % (mb[:9], ref), t)
 
 
@@ -1786,6 +1858,9 @@ def generate(repo, M, C):
         else:
             W('mitem %s app owner=%s -- %s' % (key, cls_[1], cls_[2]))
         seed.append('mitemclass %s %s' % (key, cls_[0]))
+    for f, tgt in sorted(set(M.get('pathattrs', []))):
+        if C['files'].get(tgt, ('',))[0] == 'APP-DEBT':
+            seed.append('pathapp %s :: %s' % (f, tgt))
     frozen = sorted(C['ledger_frozen']) if 'ledger_frozen' in C else sorted(ledger_rows(repo))
     seed += ['ledgerid %s' % x for x in frozen]
     seed.append('ledgerset %s' % hashlib.sha256('\n'.join(frozen).encode()).hexdigest())
@@ -2130,6 +2205,40 @@ def selftest(scratch_parent):
              dict(F=mod(**{'@video/wm.rs': wm + 'fn w10() { crate::video::vplay::f(); }\n'}),
                   reg=FIX_REG + 'raise video/wm.rs ceiling=%d ledger=SR61 -- a fix\n' % (wmceil + 2000)
                       + 'repair video/wm.rs mentions=+1 tokens=+1 ledger=SR61 -- the window table repair\n')),
+            ('repair.unused', 'a repair allowance stockpiled past the registered counts (case G4)',
+             dict(F=mod(**{'@video/wm.rs': wm + 'fn w10() {' + ' crate::video::vplay::f();' * 10 + ' }\n'}),
+                  reg=rg(wmfile, wmfile.replace('mentions=1 tokens=1', 'mentions=11 tokens=11'))
+                      + 'repair video/wm.rs mentions=+999 tokens=+999 ledger=SR65 -- stockpile\n')),
+            ('ledger.reused', 'a changed growth row cites the ledger id a merge-base row cites (case G1)',
+             dict(F=mod(**{'@drv.rs': dv + pad(9500)}), reg=drvreg(size_of(dv + pad(9500)), 'SR60'),
+                  mbase=('a test base', drvreg(size_of(dv + pad(9000)), 'SR60')))),
+            ('token.grew', 'a same-file $m:tt macro passes vplay into a path (case L1)',
+             dict(F=mod(**{'@main.rs': mn.replace('fn main() {', 'macro_rules! v { ($m:tt) => { crate::video::$m::f() } } fn main() { v!(vplay);')}))),
+            ('token.grew', 'a macro_export $m:tt macro in drv.rs, invoked from main.rs with vplay (case L2)',
+             dict(F=mod(**{'@drv.rs': dv + '#[macro_export] macro_rules! kcall { ($m:tt) => { $crate::video::$m::f() } }\n',
+                           '@main.rs': mn.replace('fn main() {', 'fn main() { kcall!(vplay);')}))),
+            ('token.grew', 'a macro_export $m:ident macro in drv.rs, invoked from main.rs with vplay (case L3)',
+             dict(F=mod(**{'@drv.rs': dv + '#[macro_export] macro_rules! kcall { ($m:ident) => { $crate::video::$m::f() } }\n',
+                           '@main.rs': mn.replace('fn main() {', 'fn main() { kcall!(vplay);')}))),
+            ('wide', 'KERNEL drv.rs re-exports prefs_core as pc; main.rs calls crate::drv::pc (case R2)',
+             dict(F=mod(**{'@drv.rs': dv.replace('pub fn d() {', 'pub use prefs_core as pc; pub fn d() {'),
+                           '@main.rs': mn.replace('fn main() {', 'fn main() { crate::drv::pc::set_theme(1);')}))),
+            ('wide', 'KERNEL drv.rs re-exports prefs_core::*; main.rs calls crate::drv::set_theme (case R3)',
+             dict(F=mod(**{'@drv.rs': dv.replace('pub fn d() {', 'pub use prefs_core::*; pub fn d() {'),
+                           '@main.rs': mn.replace('fn main() {', 'fn main() { crate::drv::set_theme(1);')}))),
+            ('wide', 'KERNEL drv.rs re-exports four prefs_core items in a brace (case R8)',
+             dict(F=mod(**{'@drv.rs': dv.replace('pub fn d() {', 'pub use prefs_core::{get, set_theme, wallpaper, account_store}; pub fn d() {'),
+                           '@main.rs': mn.replace('fn main() {', 'fn main() { crate::drv::set_theme(1); crate::drv::wallpaper();')}))),
+            ('wide', 'extern crate prefs_core as pc in a KERNEL file',
+             dict(F=mod(**{'@main.rs': 'extern crate prefs_core as pc;\n' + mn}))),
+            ('pathmod', 'a new #[cfg_attr(.., path)] module compiling video/vplay.rs (case L8)',
+             dict(F=mod(**{'@main.rs': mn.replace('fn main() {', '#[cfg_attr(all(), path = "video/vplay.rs")] mod pl; fn main() {')}))),
+            ('pathmod', 'cfg_attr path swapped onto the existing mod drv (case L8b)',
+             dict(F=mod(**{'@main.rs': mn.replace('mod drv;', '#[cfg_attr(all(), path = "video/vplay.rs")]\nmod drv;')}))),
+            ('pathmod', 'a plain #[path] onto the existing mod drv (case L8c)',
+             dict(F=mod(**{'@main.rs': mn.replace('mod drv;', '#[path = "video/vplay.rs"]\nmod drv;')}))),
+            ('pathmod', '#[path] mod pl with mods= raised on a ledger row (case L12b)',
+             dict(F=mod(**{'@main.rs': mn.replace('fn main() {', '#[path = "video/vplay.rs"] mod pl; fn main() { crate::pl::f();')}))),
             ('repair.kernel', 'a repair row on a KERNEL file',
              dict(reg=FIX_REG + 'repair drv.rs mentions=+1 ledger=SR60 -- a driver repair\n')),
             ('repair.new', 'a repair row admitting a new app module (dock) in MIXED wm.rs',
@@ -2249,9 +2358,10 @@ def selftest(scratch_parent):
              dict(F=mod(**{'@drv.rs': dv.replace('pub fn d() {', 'pub fn d() { let dock = 3u32; let vplay = dock + 1; '
                                                  'let _ = format_args!("{}", vplay);')})), None),
             ('MIXED sched.rs grows within headroom(seed) with no row', dict(F=mod(**{'@sched.rs': schfix})), None),
-            ('a repair row: MIXED wm.rs names vplay once more (a name it named at the seed) on fresh SR65',
+            ('a repair row: MIXED wm.rs names vplay once more (a name it named at the seed) on fresh SR65, counts written',
              dict(F=mod(**{'@video/wm.rs': wm + 'fn w10() { crate::video::vplay::f(); }\n'}),
-                  reg=FIX_REG + 'repair video/wm.rs mentions=+1 tokens=+1 ledger=SR65 -- the window table repair\n'),
+                  reg=rg(wmfile, wmfile.replace('mentions=1 tokens=1', 'mentions=2 tokens=2'))
+                      + 'repair video/wm.rs mentions=+1 tokens=+1 ledger=SR65 -- the window table repair\n'),
              lambda o: 'REVIEW repair video/wm.rs' in o),
             ('MERGE REVIEW against a base registry that already holds the raise row prints nothing',
              dict(F=mod(**{'@video/wm.rs': wm2}), reg=FIX_REG + raise_wm, mbase=('a test base', FIX_REG + raise_wm)),
