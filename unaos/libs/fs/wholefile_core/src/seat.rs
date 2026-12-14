@@ -15,8 +15,15 @@
 //!
 //! Every clock is an AGE advanced by `now - last` and saturating at the largest wall it is compared to, so the state is
 //! finite once `last` is dropped ([`Seat::canon`]): the host model checker in this file's tests enumerates it.
+//!
+//! READSIDE4 (round 4): the publishing pass names the store's VOLUME ([`Out::pin`]) and [`save_target`] is THE write
+//! gate for it (nothing pinned = nothing written; a native seat bound = never a FAT volume, R99); a key candidate in
+//! doubt holds the boot (never falls through); a rung that answered a read error or damage, or read a FAT volume, and
+//! now answers no volume is `StoreGone` on every path; the found root's native volume that answered and now answers no
+//! volume is `SystemGone`; two stores with no root are doubt; aarch64 (no kernel root pass) settles "no root found" by
+//! this machine's own wall; the person's Retry is [`Seat::retry`].
 
-use crate::presence::{is_absent, may_publish_no_store, presence, settle, Accounts, Answer, NoStoreIn, Presence, RootSeen, Settle, SettleIn, Why};
+use crate::presence::{is_absent, presence, settle, Answer, Presence, RootSeen, Settle, SettleIn, Why};
 
 /// The busy budget (the same 2000 ms as `BUSY_BUDGET`).
 pub const BUDGET_MS: u64 = crate::BUSY_BUDGET.ms;
@@ -105,11 +112,14 @@ pub enum KeyFold {
 /// The fold over the candidates: the first DECIDED candidate decides. Undecided ones before it are skipped and
 /// remembered: a Keyed after them is still the unlock form (on doubt, the safe answer); an Unkeyed after them cannot say
 /// which is the root. A Keyed after an Unkeyed is never reached (the Unkeyed one is the root).
+/// READSIDE4: only Busy, NotStarted and Failed hold (`key_holds`); a Damaged or Foreign candidate cannot be unlocked this
+/// boot and is skipped like Absent (the root rules decide that disk through the store's probe).
 pub fn key_of(c: &[KeyCand]) -> KeyFold {
     let mut und: Option<Answer> = None;
     for (i, k) in c.iter().enumerate() {
         match *k {
             KeyCand::Absent => {}
+            KeyCand::Undecided(a) if !key_holds(a) => {}
             KeyCand::Keyed => return KeyFold::Keyed(i as u8),
             KeyCand::Unkeyed => return und.map_or(KeyFold::Passed, KeyFold::Undecided),
             KeyCand::Undecided(a) => {
@@ -120,6 +130,11 @@ pub fn key_of(c: &[KeyCand]) -> KeyFold {
         }
     }
     und.map_or(KeyFold::Passed, KeyFold::Undecided)
+}
+
+/// READSIDE4: a key candidate's answer that holds the boot (asking again may end it, or it is a read error).
+pub fn key_holds(a: Answer) -> bool {
+    matches!(a, Answer::Busy | Answer::NotStarted | Answer::Failed)
 }
 
 /// The native seat (`/system/USERS.DAT`). `leaf` / `writable` are read only when `bound`.
@@ -233,9 +248,50 @@ pub struct Out {
     pub adopt: Adopt,
     /// On the publishing pass only: write the adopted FAT rows to the native seat (once).
     pub migrate: bool,
-    /// The store may be written (the seat is settled and published).
-    pub may_write: bool,
+    /// On the publishing pass only: the store's volume every later save must find ([`save_target`]).
+    pub pin: Pin,
     pub asks: Asks,
+}
+
+/// READSIDE4: the volume the published store lives on. `Fat` carries the volume identity read by the SAME mount that
+/// read the adopted image (the kernel's `rung_probe`); `Native` whenever a native seat is bound (R99: a FAT volume is
+/// never written then, whatever copy's rows were adopted).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Pin {
+    None,
+    Fat { rung: u8, vol: u64 },
+    Native,
+}
+
+/// Where a save may go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SaveTo {
+    Fat(u8, u64),
+    Native,
+    Refused,
+}
+
+/// THE write gate for the store's volume: a FAT save goes only to the pinned rung and only while that rung's volume NOW
+/// (`now[rung]`, the identity of the volume mounted there, `None` = no FAT volume) is the pinned one; nothing pinned
+/// refuses; a native pin writes the native leaf only when that volume is writable here.
+pub fn save_target(pin: Pin, native_writable: bool, now: [Option<u64>; 4]) -> SaveTo {
+    match pin {
+        Pin::None => SaveTo::Refused,
+        Pin::Native => {
+            if native_writable {
+                SaveTo::Native
+            } else {
+                SaveTo::Refused
+            }
+        }
+        Pin::Fat { rung, vol } => {
+            if (rung as usize) < 4 && now[rung as usize] == Some(vol) {
+                SaveTo::Fat(rung, vol)
+            } else {
+                SaveTo::Refused
+            }
+        }
+    }
 }
 
 /// The time-only pace of one deferred read (the `Deferred` rule without the try count).
@@ -285,8 +341,12 @@ impl Pace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum KeyState {
     Unprobed,
+    /// READSIDE4: the last fold saw no candidate that decides (all Absent, or skipped): not latched, asked again with
+    /// every store ask (a root that appears later, keyed, still gets its unlock form).
+    Absent,
     Undecided(Pace),
     Held(u8),
+    /// A candidate answered Unkeyed, or the keyed root was unlocked: latched.
     Passed,
 }
 
@@ -303,8 +363,12 @@ pub struct Seat {
     acct: Pace,
     screen: Screen,
     done: bool,
-    /// The rung read a FAT volume this boot.
+    /// The rung read a FAT volume this boot (recorded at the top of every store ask).
     seen: [bool; 4],
+    /// READSIDE4: the rung answered a read error or damage (Failed, Damaged) this boot.
+    doubted: [bool; 4],
+    /// READSIDE4: the found root's native probe answered Read or Keyed this boot, or the keyed root was unlocked.
+    root_native_seen: bool,
     /// Age of each reader's run of NotAsked answers (None: it answered last time).
     unasked: [Option<u64>; 2],
     /// The published seat can be written.
@@ -317,8 +381,10 @@ enum Decision {
     Wait(Wait),
     NoAnswer,
     Doubt { busy: bool, why: Why },
-    Publish { screen: Screen, adopt: Adopt, migrate: bool, writable: bool },
+    Publish { screen: Screen, adopt: Adopt, migrate: bool, writable: bool, pin: Pin },
 }
+
+const DESKTOP: Decision = Decision::Publish { screen: Screen::Desktop, adopt: Adopt::None, migrate: false, writable: false, pin: Pin::None };
 
 fn doubt_of(a: Answer, mk: fn(Answer) -> Why) -> Decision {
     Decision::Doubt { busy: matches!(a, Answer::Busy), why: mk(a) }
@@ -359,6 +425,8 @@ impl Seat {
             screen: Screen::Splash(Wait::Disk),
             done: false,
             seen: [false; 4],
+            doubted: [false; 4],
+            root_native_seen: false,
             unasked: [None; 2],
             writable: false,
         }
@@ -396,14 +464,27 @@ impl Seat {
             self.screen = match self.screen {
                 Screen::FirstUser if users_now > 0 => Screen::Login,
                 Screen::Login if users_now == 0 && self.writable => Screen::FirstUser,
-                Screen::Login if users_now == 0 => {
-                    self.done = false; // a seat that cannot save holds no first user: the accounts screen, asked again
-                    Screen::Unreadable(Why::StoreReadOnly)
-                }
+                // READSIDE4 D5: a seat that cannot save holds no first user: the accounts screen, and `done` stays (nothing
+                // changes the seat this boot; the kernel opens the screen with its two controls)
+                Screen::Login if users_now == 0 => Screen::Unreadable(Why::StoreReadOnly),
                 s => s,
             };
         }
         self.screen
+    }
+
+    /// READSIDE4: the person's Retry on the accounts screen: every paced ask is due now. Returns the asks of the next
+    /// pass (the kernel stores them). A published machine is not changed (the kernel answers "unchanged").
+    pub fn retry(&mut self) -> Asks {
+        if self.done {
+            return Asks { key: false, store: false };
+        }
+        self.acct.until = 0;
+        if let KeyState::Undecided(ref mut p) = self.key {
+            p.until = 0;
+            return Asks { key: true, store: false };
+        }
+        Asks { key: self.key_due(), store: true }
     }
 
     fn advance(&mut self, now: u64) {
@@ -424,12 +505,27 @@ impl Seat {
     }
 
     fn out(&self, asks: Asks) -> Out {
-        Out { screen: self.screen, adopt: Adopt::None, migrate: false, may_write: self.done && matches!(self.screen, Screen::Login | Screen::FirstUser), asks }
+        Out { screen: self.screen, adopt: Adopt::None, migrate: false, pin: Pin::None, asks }
+    }
+
+    /// READSIDE4: the history, from EVERY store answer the feeder brings (before any early return of the pass: no disk,
+    /// the key gate, the seat, `settle`, a reader not asked).
+    fn history(&mut self, s: &Store) {
+        for i in 0..4 {
+            match s.rungs[i].mount {
+                Answer::Read => self.seen[i] = true,
+                Answer::Failed | Answer::Damaged => self.doubted[i] = true,
+                _ => {}
+            }
+        }
+        if matches!(s.root, RootSeen::Bound { probe: Answer::Read | Answer::Keyed, .. }) {
+            self.root_native_seen = true;
+        }
     }
 
     fn key_due(&self) -> bool {
         match self.key {
-            KeyState::Unprobed => true,
+            KeyState::Unprobed | KeyState::Absent => true,
             KeyState::Undecided(p) => p.due(),
             KeyState::Held(_) | KeyState::Passed => false,
         }
@@ -437,6 +533,9 @@ impl Seat {
 
     pub(crate) fn step_mu(&mut self, p: &Pass, mu: u8) -> Out {
         self.advance(p.now);
+        if let Probe::Got(s) = p.store {
+            self.history(&s);
+        }
         if p.disks && self.disk_age.is_none() {
             self.disk_age = Some(0);
         }
@@ -456,14 +555,16 @@ impl Seat {
                     return self.out(Asks { key: false, store: false });
                 }
                 self.key = KeyState::Passed;
+                self.root_native_seen = true; // READSIDE4: the person opened a native root: it exists
             }
             KeyState::Passed => {}
-            KeyState::Unprobed | KeyState::Undecided(_) => match p.key {
-                Probe::NotAsked => {
-                    if self.key == KeyState::Unprobed {
-                        return self.out(Asks { key: true, store: false });
-                    }
-                }
+            KeyState::Unprobed | KeyState::Absent | KeyState::Undecided(_) => match p.key {
+                Probe::NotAsked => match self.key {
+                    KeyState::Unprobed => return self.out(Asks { key: true, store: false }),
+                    // READSIDE4 D3: key doubt never falls through, asked or not this pass (M13: today's fall-through)
+                    KeyState::Undecided(pace) if mu != 13 => return self.out(Asks { key: pace.due(), store: false }),
+                    _ => {}
+                },
                 Probe::Got(c) => {
                     let fold = if mu == 7 { key_of_first_failure(&c) } else { key_of(&c) };
                     match fold {
@@ -472,7 +573,13 @@ impl Seat {
                             self.screen = Screen::Unlock(i);
                             return self.out(Asks { key: false, store: false });
                         }
-                        KeyFold::Passed => self.key = KeyState::Passed,
+                        KeyFold::Passed => {
+                            // latched only on an Unkeyed candidate; an all-Absent fold is asked again
+                            self.key = if c.contains(&KeyCand::Unkeyed) { KeyState::Passed } else { KeyState::Absent };
+                            if matches!(self.screen, Screen::Unreadable(Why::Candidate(_))) {
+                                self.screen = Screen::Splash(Wait::SystemDisk); // the hold's cause is no longer true
+                            }
+                        }
                         KeyFold::Undecided(a) => {
                             let mut pace = match self.key {
                                 KeyState::Undecided(p) => p,
@@ -483,6 +590,10 @@ impl Seat {
                             if !past {
                                 self.screen = Screen::Splash(Wait::SystemDisk);
                                 return self.out(Asks { key: true, store: false });
+                            }
+                            if mu != 13 {
+                                self.screen = Screen::Unreadable(Why::Candidate(a));
+                                return self.out(Asks { key: pace.due(), store: false });
                             }
                         }
                     }
@@ -507,35 +618,27 @@ impl Seat {
                     self.screen = Screen::Splash(Wait::Accounts);
                 }
             }
-            Decision::Publish { screen, adopt, migrate, writable } => {
-                if mu != 1 {
-                    self.acct = Pace::FRESH; // the waited state always clears on a settled answer (M1 removes this)
-                }
-                if screen == Screen::Desktop && mu != 3 {
-                    let accounts = if self.acct.fresh() { Accounts::Unasked } else if self.acct.unreadable { Accounts::Unreadable } else { Accounts::Waiting };
-                    let ok = may_publish_no_store(NoStoreIn { fat_store: Answer::NoVolume, accounts, settle: Settle::Settled { native: false }, native_bound: s.native.bound });
-                    if !ok {
-                        self.screen = Screen::Splash(Wait::Accounts);
-                        return self.out(asks(self));
-                    }
-                }
+            Decision::Publish { screen, adopt, migrate, writable, pin } => {
+                // READSIDE4: the pace is not reset here any more — after a publish it is never read again (`done`); the
+                // reset was load-bearing only for the no-store guard that is gone (M1 retired with it)
+                // READSIDE4 D2: no separate no-store guard — a rung that answered and now answers absent is `View::Gone`
+                // (doubt) on every path, so the fold's Desktop is reached only with every rung absent and none answered
                 self.done = true;
                 self.screen = screen;
                 self.writable = writable;
-                return Out { screen, adopt, migrate, may_write: screen != Screen::Desktop, asks: Asks { key: false, store: false } };
+                return Out { screen, adopt, migrate, pin, asks: Asks { key: false, store: false } };
             }
         }
         self.out(asks(self))
     }
 
-    fn view(&mut self, i: usize, r: &Rung) -> View {
+    /// What a rung is this pass. A rung that READ a FAT volume (`seen`, M9 removes the arm) or answered a read error or
+    /// damage (`doubted`, M8 removes the arm) this boot and now answers no volume is Gone.
+    fn view(&self, i: usize, r: &Rung, mu: u8) -> View {
         match presence(r.mount) {
-            Presence::Present => {
-                self.seen[i] = true;
-                View::Read { file: r.file, writable: r.writable, kind: r.kind }
-            }
+            Presence::Present => View::Read { file: r.file, writable: r.writable, kind: r.kind },
             Presence::Absent => {
-                if self.seen[i] {
+                if (self.seen[i] && mu != 9) || (self.doubted[i] && mu != 8) {
                     View::Gone
                 } else {
                     View::Absent
@@ -545,59 +648,81 @@ impl Seat {
         }
     }
 
-    /// The chosen FAT store (rung `i`, read).
-    fn chosen(i: usize, file: File, writable: bool, kind: RungKind) -> Decision {
-        match file {
-            File::Users(n) if n > 0 => Decision::Publish { screen: Screen::Login, adopt: Adopt::Rung(i as u8), migrate: false, writable },
+    /// A doubtful rung's decision (M12: a busy rung said as StoreGone).
+    fn rung_doubt(a: Answer, mu: u8) -> Decision {
+        if mu == 12 && a == Answer::Busy {
+            return Decision::Doubt { busy: true, why: Why::StoreGone };
+        }
+        doubt_of(a, Why::Store)
+    }
+
+    /// The chosen FAT store (rung `i`, read): its volume is the pin.
+    fn chosen(i: usize, r: &Rung) -> Decision {
+        let pin = Pin::Fat { rung: i as u8, vol: r.vol };
+        match r.file {
+            File::Users(n) if n > 0 => Decision::Publish { screen: Screen::Login, adopt: Adopt::Rung(i as u8), migrate: false, writable: r.writable, pin },
             File::Users(_) | File::Absent => {
-                if writable {
-                    Decision::Publish { screen: Screen::FirstUser, adopt: Adopt::Rung(i as u8), migrate: false, writable: true }
+                if r.writable {
+                    Decision::Publish { screen: Screen::FirstUser, adopt: Adopt::Rung(i as u8), migrate: false, writable: true, pin }
                 } else {
-                    Decision::Doubt { busy: false, why: if kind == RungKind::InternalBoot { Why::NoSystemVolume } else { Why::StoreReadOnly } }
+                    Decision::Doubt { busy: false, why: if r.kind == RungKind::InternalBoot { Why::NoSystemVolume } else { Why::StoreReadOnly } }
                 }
             }
             f => file_doubt(f).unwrap_or(Decision::Doubt { busy: false, why: Why::StoreOther }),
         }
     }
 
+    /// READSIDE4: the found root's native volume answered earlier this boot and its probe now answers no volume, the seat
+    /// unbound (the caller is past the native seat): never the FAT copy.
+    fn system_gone(&self, s: &Store) -> bool {
+        self.root_native_seen && matches!(s.root, RootSeen::Bound { probe, .. } if is_absent(probe))
+    }
+
     fn decide(&mut self, s: &Store, mu: u8) -> Decision {
         let wall = self.wall();
-        // "no root found" is settled by the KERNEL's root pass only (its 30 s from its own first call; a machine with no
-        // root pass answers true). The machine's own wall is NOT a second verdict: on the QEMU login lane it fell 0.7 s
-        // before the root bound on a late USB stick and the first-user form opened on the card (run L1, readside3-runs).
-        let pass_verdict = s.root_pass != RootPass::Waiting; // READSIDE4 commit A: NoRootPass reads as Settled, as today
+        // "no root found" is settled by the KERNEL's root pass (its 30 s from its own first call). The machine's own wall
+        // is NOT a second verdict on x86: on the QEMU login lane it fell 0.7 s before the root bound on a late USB stick
+        // and the first-user form opened on the card (run L1, readside3-runs). READSIDE4 D4: a machine with no kernel root
+        // pass (aarch64) settles it by this machine's wall, `ROOT_WALL_MS` from the first pass with a disk (M14: read as
+        // settled from t=0, as before).
+        let pass_verdict = match s.root_pass {
+            RootPass::Waiting => false,
+            RootPass::Settled => true,
+            RootPass::NoRootPass => mu == 14 || wall,
+        };
         // M3: the Desktop at the wall on the FAT rungs alone, the seat not consulted
         if mu == 3 && wall && s.rungs.iter().all(|r| is_absent(r.mount)) {
-            return Decision::Publish { screen: Screen::Desktop, adopt: Adopt::None, migrate: false, writable: false };
+            return DESKTOP;
         }
-        // the native seat
+        // the native seat: every save goes to the native leaf (R99), whatever copy's rows are adopted
         if s.native.bound {
+            let pin = Pin::Native;
             let migrate_from = match (s.native.leaf, s.root_rung) {
                 (File::Absent, Some(i)) if (i as usize) < 4 => Some(i as usize),
                 _ => None,
             };
             match s.native.leaf {
-                File::Users(n) if n > 0 => return Decision::Publish { screen: Screen::Login, adopt: Adopt::Native, migrate: false, writable: s.native.writable },
+                File::Users(n) if n > 0 => return Decision::Publish { screen: Screen::Login, adopt: Adopt::Native, migrate: false, writable: s.native.writable, pin },
                 File::Absent | File::Users(_) => {}
                 f => return file_doubt(f).unwrap(),
             }
             if let Some(i) = migrate_from {
-                match self.view(i, &s.rungs[i]) {
+                match self.view(i, &s.rungs[i], mu) {
                     View::Read { file: File::Users(n), .. } if n > 0 => {
-                        return Decision::Publish { screen: Screen::Login, adopt: Adopt::Rung(i as u8), migrate: s.native.writable, writable: s.native.writable };
+                        return Decision::Publish { screen: Screen::Login, adopt: Adopt::Rung(i as u8), migrate: s.native.writable, writable: s.native.writable, pin };
                     }
                     View::Read { file, .. } => {
                         if let Some(d) = file_doubt(file) {
                             return d;
                         }
                     }
-                    View::Doubt(a) => return doubt_of(a, Why::Store),
+                    View::Doubt(a) => return Self::rung_doubt(a, mu),
                     View::Gone => return Decision::Doubt { busy: true, why: Why::StoreGone },
                     View::Absent => {}
                 }
             }
             return if s.native.writable {
-                Decision::Publish { screen: Screen::FirstUser, adopt: Adopt::Native, migrate: false, writable: true }
+                Decision::Publish { screen: Screen::FirstUser, adopt: Adopt::Native, migrate: false, writable: true, pin }
             } else {
                 Decision::Doubt { busy: false, why: Why::NativeReadOnly }
             };
@@ -626,7 +751,11 @@ impl Seat {
                 Settle::Wait => return Decision::Wait(Wait::SystemDisk),
                 Settle::Doubt { busy, why } => return Decision::Doubt { busy, why },
                 Settle::Settled { native: true } => return Decision::Doubt { busy: true, why: Why::Binding },
-                Settle::Settled { native: false } => {}
+                Settle::Settled { native: false } => {
+                    if self.system_gone(s) {
+                        return Decision::Doubt { busy: true, why: Why::SystemGone };
+                    }
+                }
             }
         } else if !found && !pass_verdict {
             return Decision::Wait(Wait::SystemDisk);
@@ -636,49 +765,65 @@ impl Seat {
             // M6: the old ladder — the first REGISTERED rung, whatever it holds
             for (i, r) in s.rungs.iter().enumerate() {
                 if r.mount != Answer::NoDevice {
-                    return match self.view(i, r) {
-                        View::Read { file, writable, kind } => Self::chosen(i, file, writable, kind),
+                    return match self.view(i, r, mu) {
+                        View::Read { .. } => Self::chosen(i, r),
                         View::Doubt(a) => doubt_of(a, Why::Store),
-                        View::Absent | View::Gone => Decision::Publish { screen: Screen::Desktop, adopt: Adopt::None, migrate: false, writable: false },
+                        View::Absent | View::Gone => DESKTOP,
                     };
                 }
             }
-            return Decision::Publish { screen: Screen::Desktop, adopt: Adopt::None, migrate: false, writable: false };
+            return DESKTOP;
         }
         if found {
+            if self.system_gone(s) {
+                return Decision::Doubt { busy: true, why: Why::SystemGone };
+            }
             if let Some(i) = s.root_rung.map(|i| i as usize).filter(|i| *i < 4) {
-                return match self.view(i, &s.rungs[i]) {
-                    View::Read { file, writable, kind } => Self::chosen(i, file, writable, kind),
-                    View::Doubt(a) => doubt_of(a, Why::Store),
+                if mu == 10 {
+                    // M10: the found-root branch adopts the old fold's pick (the first rung reading users)
+                    if let Some(j) = (0..4).find(|j| s.rungs[*j].mount == Answer::Read && matches!(s.rungs[*j].file, File::Users(n) if n > 0)) {
+                        return Self::chosen(j, &s.rungs[j]);
+                    }
+                }
+                return match self.view(i, &s.rungs[i], mu) {
+                    View::Read { .. } => Self::chosen(i, &s.rungs[i]),
+                    View::Doubt(a) => Self::rung_doubt(a, mu),
                     View::Gone | View::Absent => Decision::Doubt { busy: true, why: Why::StoreGone },
                 };
             }
         }
-        // no root found (settled by the wall or the root pass), or a root on no rung: the fold over every rung
-        let mut reads: [Option<(usize, File, bool, RungKind)>; 4] = [None; 4];
+        // no root found (settled by the root pass, or this machine's wall with no root pass), or a root on no rung: the
+        // fold over every rung
+        let mut reads: [Option<usize>; 4] = [None; 4];
         for i in 0..4 {
             if mu == 5 && i == SDHC {
                 continue; // M5: one rung dropped
             }
-            match self.view(i, &s.rungs[i]) {
+            match self.view(i, &s.rungs[i], mu) {
                 View::Absent => {}
                 View::Gone => return Decision::Doubt { busy: true, why: Why::StoreGone },
-                View::Doubt(a) => return doubt_of(a, Why::Store),
-                View::Read { file, writable, kind } => {
+                View::Doubt(a) => return Self::rung_doubt(a, mu),
+                View::Read { file, .. } => {
                     if let Some(d) = file_doubt(file) {
                         return d;
                     }
-                    reads[i] = Some((i, file, writable, kind));
+                    reads[i] = Some(i);
                 }
             }
         }
-        let pick = reads.iter().flatten().find(|r| matches!(r.1, File::Users(n) if n > 0))
-            .or_else(|| reads.iter().flatten().find(|r| matches!(r.1, File::Users(_))))
-            .or_else(|| reads.iter().flatten().find(|r| r.2))
+        // READSIDE4: exactly one holder of users -> it; more than one -> doubt (which disk is the store is not ours to
+        // guess); else the first writable read rung -> the first-user form; else the first read rung's read-only cause
+        let holds = |i: &usize| matches!(s.rungs[*i].file, File::Users(n) if n > 0);
+        let holders = reads.iter().flatten().filter(|i| holds(i)).count();
+        if holders > 1 {
+            return Decision::Doubt { busy: false, why: Why::TwoStores };
+        }
+        let pick = reads.iter().flatten().find(|i| holds(i))
+            .or_else(|| reads.iter().flatten().find(|i| s.rungs[**i].writable))
             .or_else(|| reads.iter().flatten().next());
         match pick {
-            Some(&(i, file, writable, kind)) => Self::chosen(i, file, writable, kind),
-            None => Decision::Publish { screen: Screen::Desktop, adopt: Adopt::None, migrate: false, writable: false },
+            Some(&i) => Self::chosen(i, &s.rungs[i]),
+            None => DESKTOP,
         }
     }
 }
@@ -716,7 +861,8 @@ pub fn lasting(w: Why) -> bool {
     }
 }
 
-/// THE table of what the accounts screen says.
+/// THE table of what the accounts screen says. READSIDE4: the screen carries two controls, Retry and Shut Down; an
+/// action that restarts says "Shut Down" (the control does that half), and no line advises what no control does.
 pub fn screen_text(w: Why) -> Text {
     let cause = crate::presence::words(w);
     let keeps_trying = !lasting(w);
@@ -731,12 +877,12 @@ pub fn screen_text(w: Why) -> Text {
         Why::NoSystemVolume => ("Install UnaOS on this disk again, or", "start from the UnaOS stick."),
         Why::NativeReadOnly => ("Start a newer UnaOS to create the", "first user."),
         Why::NotOpened => ("Start UnaOS from the internal disk,", "or use a newer UnaOS."),
-        Why::TwoVolumes => ("Remove the disk you did not start", "from, then start again."),
+        Why::TwoVolumes => ("Shut Down, remove the disk you did not", "start from, and start again."),
         Why::SystemDisk(Answer::Foreign) | Why::Reader(Answer::Foreign) | Why::Store(Answer::Foreign) => ("Start UnaOS from that disk, or use a", "newer UnaOS."),
-        Why::SystemDisk(Answer::Keyed) | Why::Reader(Answer::Keyed) => ("Start again; the unlock form opens", "when the disk can be read."),
-        Why::OtherVolume(_) => ("Remove the other disk, then start", "again."),
+        Why::SystemDisk(Answer::Keyed) | Why::Reader(Answer::Keyed) => ("Shut Down and start again if the", "unlock form does not open."),
+        Why::OtherVolume(_) => ("Shut Down, remove the other disk,", "and start again."),
         Why::SystemDisk(Answer::Damaged) | Why::Reader(Answer::Damaged) | Why::Store(Answer::Damaged) => ("Start from the UnaOS stick to repair", "or reinstall."),
-        Why::SystemDisk(Answer::NotStarted) | Why::Reader(Answer::NotStarted) | Why::Store(Answer::NotStarted) => ("Check the disk's connection, then", "start again."),
+        Why::SystemDisk(Answer::NotStarted) | Why::Reader(Answer::NotStarted) | Why::Store(Answer::NotStarted) => ("Shut Down, check the disk's", "connection, and start again."),
         Why::SystemDisk(Answer::Failed) | Why::Reader(Answer::Failed) | Why::Store(Answer::Failed) | Why::StoreOther => ("UnaOS asks again every second. If", "it stays, start from the UnaOS stick."),
         _ if lasting(w) => ("UnaOS asks again every second. If", "it stays, start from the UnaOS stick."),
         _ => ("", ""),
@@ -759,7 +905,7 @@ mod tests {
     fn all_whys() -> alloc::vec::Vec<Why> {
         let mut v = alloc::vec![Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly, Why::SystemGone, Why::TwoStores];
         for a in ANSWERS {
-            v.extend([Why::SystemDisk(a), Why::Reader(a), Why::OtherVolume(a), Why::Store(a)]);
+            v.extend([Why::SystemDisk(a), Why::Reader(a), Why::OtherVolume(a), Why::Store(a), Why::Candidate(a)]);
         }
         v
     }
@@ -795,6 +941,37 @@ mod tests {
         assert_eq!(key_of(&[Undecided(Answer::Failed), Keyed]), KeyFold::Keyed(1)); // finding 5
         assert_eq!(key_of(&[Undecided(Answer::Failed), Unkeyed]), KeyFold::Undecided(Answer::Failed));
         assert_eq!(key_of(&[Absent, Keyed]), KeyFold::Keyed(1));
+        // READSIDE4: Damaged and Foreign candidates do not hold (skipped like Absent); Busy, NotStarted, Failed do
+        assert_eq!(key_of(&[Undecided(Answer::Damaged), Unkeyed]), KeyFold::Passed);
+        assert_eq!(key_of(&[Undecided(Answer::Foreign)]), KeyFold::Passed);
+        assert_eq!(key_of(&[Undecided(Answer::NotStarted)]), KeyFold::Undecided(Answer::NotStarted));
+    }
+
+    /// READSIDE4 D1: THE write gate.
+    #[test]
+    fn the_save_target() {
+        let now = [Some(1), Some(2), None, None];
+        assert_eq!(save_target(Pin::None, true, now), SaveTo::Refused); // nothing pinned = nothing written
+        assert_eq!(save_target(Pin::Fat { rung: 1, vol: 2 }, true, now), SaveTo::Fat(1, 2));
+        assert_eq!(save_target(Pin::Fat { rung: 1, vol: 1 }, true, now), SaveTo::Refused); // another volume on the rung
+        assert_eq!(save_target(Pin::Fat { rung: 2, vol: 2 }, true, now), SaveTo::Refused); // no volume there now
+        assert_eq!(save_target(Pin::Native, true, now), SaveTo::Native);
+        assert_eq!(save_target(Pin::Native, false, now), SaveTo::Refused); // a read-only native seat: nothing written
+    }
+
+    /// READSIDE4: Retry makes the paced asks due now; a published machine is not changed.
+    #[test]
+    fn the_retry() {
+        let mut s = Seat::new();
+        s.key = KeyState::Passed;
+        s.acct = Pace { busy: None, unreadable: true, until: CADENCE_MS };
+        s.screen = Screen::Unreadable(Why::TwoStores);
+        assert!(!s.acct.due());
+        assert_eq!(s.retry(), Asks { key: false, store: true });
+        assert!(s.acct.due());
+        s.key = KeyState::Undecided(Pace { busy: None, unreadable: true, until: CADENCE_MS });
+        assert_eq!(s.retry(), Asks { key: true, store: false });
+        assert_eq!(published(Screen::Unreadable(Why::StoreReadOnly), false).retry(), Asks { key: false, store: false });
     }
 
     fn published(screen: Screen, writable: bool) -> Seat {
@@ -817,7 +994,7 @@ mod tests {
         assert_eq!(published(Screen::Login, true).after_writes(0), Screen::FirstUser);
         let mut ro = published(Screen::Login, false);
         assert_eq!(ro.after_writes(0), Screen::Unreadable(Why::StoreReadOnly));
-        assert!(!ro.done);
+        assert!(ro.done); // READSIDE4 D5: the accounts screen for the rest of the boot (nothing changes the seat)
         // nothing published: nothing changes
         assert_eq!(Seat::new().after_writes(3), Screen::Splash(Wait::Disk));
     }

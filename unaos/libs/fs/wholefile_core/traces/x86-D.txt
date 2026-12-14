@@ -1,6 +1,0 @@
-# READSIDE3: the [seat] lines of run D (tip 26423f262), cut from its serial log with awk 'index($0,"[seat] ")'
-[seat] t=4040 d1 u0 k=- s=- o=Sd/-/00/10
-[seat] t=36019 d1 u0 k=........ s=- o=Sd/-/00/01
-[seat] t=36027 d1 u0 k=- s=w0rCp0g-c0aDDfDa0r,Va0r,Da0i,Da0in0a0 o=Ss/-/00/01
-[seat] t=36582 d1 u0 k=- s=w0rCp0g-c0aDDfVa0r,Va0r,Da0i,Da0in0a0 o=Ss/-/00/01
-[seat] t=37516 d1 u0 k=- s=w0rCp1g-c0aDDfVa0r,Va0r,Da0i,Da0in0a0 o=D/-/00/00

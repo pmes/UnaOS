@@ -844,7 +844,7 @@ pub fn is_open() -> bool {
 pub fn press_swallow(x: i32, y: i32) -> bool {
     if !is_open() {
         return false; // DIALOG2: no session notice lives here any more (the dialog answers its own presses)
-    } if FORM.lock().state == State::Unreadable { let _ = (x, y); return true; } // BUSYACCOUNTS (SR10241): every press is the screen's and does nothing. LINE-NEUTRAL fold
+    } if FORM.lock().state == State::Unreadable { acct_press(x, y); return true; } // BUSYACCOUNTS (SR10241): every press is the screen's; READSIDE4 (SR10256): a press on Retry or Shut Down presses it (this file's tail), every other press does nothing. LINE-NEUTRAL fold
     // LOGINCLOSE — the same belt [`consume_key`] runs, for the same reason and one layer earlier: a
     // press routed into a screen that is not on the glass is a press into nothing, and the row's
     // geometry is exactly what [`local_of`] is about to read.
@@ -956,7 +956,7 @@ fn heal_if_row_gone() -> bool {
 pub fn consume_key(c: u8) -> bool {
     if !is_open() {
         return false;
-    } if FORM.lock().state == State::Unreadable { return true; } // BUSYACCOUNTS (SR10241): every key is the screen's and does nothing (no form, no submit). LINE-NEUTRAL fold
+    } if FORM.lock().state == State::Unreadable { acct_key(c); return true; } // BUSYACCOUNTS (SR10241): every key is the screen's (no form, no submit); READSIDE4 (SR10256): Tab/Left/Right move between Retry and Shut Down, Return or Space presses (this file's tail). LINE-NEUTRAL fold
     // LOGINCLOSE — ahead of reading the key, because a key read into a screen that is not on the glass
     // is a key typed into nothing. See [`heal_if_row_gone`]; on every ordinary press this is one
     // mutex take and one relaxed load, and it answers `false`.
@@ -2172,7 +2172,7 @@ pub fn notice_typing_fixture() {
         if typed { "ok" } else { "lost" }, if modal { "screen" } else { "none" }, if flash { "yes" } else { "none" }, if ok { "PASS" } else { "FAIL" }
     );
     dialog_fixture();
-    dialog2_fixture();
+    dialog2_fixture(); acct_ctl_fixture(); // READSIDE4 (SR10256): the accounts screen's two controls, headless (this file's tail)
 }
 
 /// DIALOG M4 (B395): `tests notice`'s second line — the alert widget's anatomy, the default on the right, Esc,
@@ -4196,15 +4196,15 @@ fn veil_reduce_boot() {
 
 // ── BUSYACCOUNTS (LEDGER SR10241) — TAIL-APPENDED: the accounts-unreadable screen ─────────────────────────────────────
 // `fs::users` opens it when the accounts store is THERE and cannot be read (past the busy budget, or a hard error). It
-// says so, offers nothing (no field, no button: no account can be created or overwritten from it), takes every key and
-// press, and is taken down by `fs::users` the moment a read succeeds; the stage is then read from the real store.
+// says so, takes every key and press, and is taken down by `fs::users` the moment a read succeeds (then the real store's
+// stage). READSIDE4 (SR10256): exactly two controls, Retry and Shut Down (this file's tail); nothing creates, skips or bypasses accounts.
 
 /// Open the unreadable screen (once; a screen already up stays).
 pub fn open_unreadable() {
-    open_as(State::Unreadable);
+    AFOCUS.store(0, Ordering::Relaxed); open_as(State::Unreadable); // READSIDE4: the screen opens with Retry holding the keyboard
     let (c1, c2) = crate::fs::users::unreadable_cause(); // READSIDEFIX (SR10249): the cause the screen shows, on the wire too
     let act = crate::fs::users::unreadable_text().filter(|t| !t.keeps_trying).map(|t| t.action); // READSIDE3 (SR10256): the action a lasting cause gives, on the wire too
-    serial_println!("[login] accounts screen open state=unreadable cause=\"{}{}{}\" action=\"{}{}{}\" (no form, no desktop; it closes by itself when the store reads)", core::str::from_utf8(c1).unwrap_or(""), if c2.is_empty() { "" } else { " " }, core::str::from_utf8(c2).unwrap_or(""), act.map_or("", |a| a.0), if act.map_or(true, |a| a.1.is_empty()) { "" } else { " " }, act.map_or("", |a| a.1));
+    serial_println!("[login] accounts screen open state=unreadable cause=\"{}{}{}\" action=\"{}{}{}\" controls=retry,shutdown (no form, no desktop; it closes by itself when the store reads)", core::str::from_utf8(c1).unwrap_or(""), if c2.is_empty() { "" } else { " " }, core::str::from_utf8(c2).unwrap_or(""), act.map_or("", |a| a.0), if act.map_or(true, |a| a.1.is_empty()) { "" } else { " " }, act.map_or("", |a| a.1));
     repaint();
 }
 
@@ -4239,4 +4239,123 @@ fn unreadable_paint(px: &mut [u32]) {
         }
     }
     text(px, LX, gy(198), b"No account is created or changed here.", theme::text_secondary());
+    acct_paint(px); // READSIDE4 (SR10256): Retry and Shut Down
+}
+
+// ── READSIDE4 (LEDGER SR10256) — TAIL-APPENDED: the accounts screen's two controls ───────────────────────────────────
+// Retry asks the seat machine for a pass now (`fs::users::seat_retry`); Shut Down is the kernel's ordinary clean
+// power-off (`power::shutdown`, no confirm: this screen has no session to lose; on the Pi it halts without cutting
+// power). Keyboard: Retry has it when the screen opens; Tab (Shift-Tab arrives as the same Tab byte: una-abi has no
+// distinct code, and with two controls both move to the other one), Left and Right move; Return or Space presses.
+// Pointer: each control's rect (ONE accessor, `acct_rect`, for paint and press). Wire:
+// `[login] accounts screen retry via=<key|click>`, `[login] accounts screen shutdown via=<key|click>`.
+
+/// The control holding the keyboard: 0 Retry, 1 Shut Down.
+static AFOCUS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// HEADLESS model: the control pressed last (1 Retry, 2 Shut Down); said, not done.
+static ACCT_PICKED: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+const ACC_W: usize = 120;
+const ACC_GAP: usize = 16;
+const ACC_LABEL: [&[u8]; 2] = [b"Retry", b"Shut Down"];
+
+/// THE rect of control `i` (surface pixels): one row under the text, on the power row's band.
+fn acct_rect(i: u8) -> (usize, usize, usize, usize) {
+    let x0 = (W - (2 * ACC_W + ACC_GAP)) / 2;
+    (x0 + i as usize * (ACC_W + ACC_GAP), PWR_Y(), ACC_W, PWR_H())
+}
+
+/// The control under a surface point.
+fn acct_at(lx: i32, ly: i32) -> Option<u8> {
+    (0..2u8).find(|i| {
+        let (x, y, w, h) = acct_rect(*i);
+        lx >= x as i32 && ly >= y as i32 && lx < (x + w) as i32 && ly < (y + h) as i32
+    })
+}
+
+fn acct_paint(px: &mut [u32]) {
+    let k = AFOCUS.load(Ordering::Relaxed);
+    for i in 0..2u8 {
+        let (x, y, w, h) = acct_rect(i);
+        craft_box(px, x, y, w, h, Craft::Button, k == i); // the kit's button; the keyboard ring is the accent focus ring
+        let l = ACC_LABEL[i as usize];
+        let tw = super::super::metrics::ladvance(l, false, FACE);
+        text_to(px, x + w.saturating_sub(tw) / 2, y + h.saturating_sub(CELL()) / 2, l, theme::text_primary(), x + w);
+    }
+}
+
+/// A press on the accounts screen (screen coordinates): a control's rect presses it; anything else does nothing.
+fn acct_press(x: i32, y: i32) {
+    if let Some(i) = local_of(x, y).and_then(|(lx, ly)| acct_at(lx, ly)) {
+        AFOCUS.store(i, Ordering::Relaxed);
+        acct_fire(i, "click");
+    }
+}
+
+/// A key on the accounts screen.
+fn acct_key(c: u8) {
+    match c {
+        b'\t' | una_abi::KEY_LEFT | una_abi::KEY_RIGHT => {
+            AFOCUS.store(AFOCUS.load(Ordering::Relaxed) ^ 1, Ordering::Relaxed);
+            if !HEADLESS.load(Ordering::Relaxed) {
+                repaint();
+            }
+        }
+        b'\n' | b'\r' | b' ' => acct_fire(AFOCUS.load(Ordering::Relaxed), "key"),
+        _ => {}
+    }
+}
+
+/// Press control `i` (0 Retry, 1 Shut Down).
+fn acct_fire(i: u8, via: &str) {
+    ACCT_PICKED.store(i + 1, Ordering::Relaxed);
+    if HEADLESS.load(Ordering::Relaxed) {
+        serial_println!("[login] accounts screen {} via={} (headless: said, not done)", if i == 0 { "retry" } else { "shutdown" }, via);
+        return;
+    }
+    if i == 0 {
+        crate::fs::users::seat_retry(via);
+    } else {
+        serial_println!("[login] accounts screen shutdown via={} (the ordinary clean power-off)", via);
+        crate::power::shutdown();
+    }
+}
+
+/// `tests notice`'s accounts-screen leg (headless; the form is saved and restored): both rects inside the card, each a
+/// press target of its own; a press on each rect presses it; Return presses Retry (focused first), Tab moves to Shut
+/// Down, Return presses it, Left moves back. Said, not done: nothing is retried or powered off.
+fn acct_ctl_fixture() {
+    let was = HEADLESS.swap(true, Ordering::Relaxed);
+    let prev = FORM.lock().state;
+    FORM.lock().state = State::Unreadable;
+    let f0 = AFOCUS.swap(0, Ordering::Relaxed);
+    let inside = |i: u8| {
+        let (x, y, w, h) = acct_rect(i);
+        w > 0 && x + w <= W && y + h <= H() && acct_at((x + w / 2) as i32, (y + h / 2) as i32) == Some(i)
+    };
+    let press = |i: u8| {
+        let (x, y, w, h) = acct_rect(i);
+        ACCT_PICKED.store(0, Ordering::Relaxed);
+        if let Some(j) = acct_at((x + w / 2) as i32, (y + h / 2) as i32) {
+            acct_fire(j, "click");
+        }
+        ACCT_PICKED.load(Ordering::Relaxed) == i + 1
+    };
+    let retry_rect = inside(0) && press(0);
+    let shutdown_rect = inside(1) && press(1);
+    let apart = acct_at(2, 2).is_none();
+    AFOCUS.store(0, Ordering::Relaxed);
+    ACCT_PICKED.store(0, Ordering::Relaxed);
+    acct_key(b'\r');
+    let k1 = ACCT_PICKED.load(Ordering::Relaxed) == 1;
+    acct_key(b'\t');
+    acct_key(b'\r');
+    let k2 = ACCT_PICKED.load(Ordering::Relaxed) == 2;
+    acct_key(una_abi::KEY_LEFT);
+    let k3 = AFOCUS.load(Ordering::Relaxed) == 0;
+    let keys = k1 && k2 && k3;
+    FORM.lock().state = prev;
+    AFOCUS.store(f0, Ordering::Relaxed);
+    HEADLESS.store(was, Ordering::Relaxed);
+    let ok = retry_rect && shutdown_rect && apart && keys;
+    serial_println!(":: ACCTCTL: retry_rect={} shutdown_rect={} keys={} -> {} ::", retry_rect as u8, shutdown_rect as u8, keys as u8, if ok { "PASS" } else { "FAIL" });
 }

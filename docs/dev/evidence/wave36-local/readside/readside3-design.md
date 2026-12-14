@@ -233,7 +233,7 @@ with its property and sequence.
   by the kernel as absent (-> fresh store + first-user form). Stated, not fixed here.
 
 ## 6. Kernel fixes (beside the wiring)
-F1 (review3 1) gone with ACCT_STATE / MOUNT_REFUSALS (the pace resets; M1 proves it is load-bearing). F2 readers asked
+F1 (review3 1) gone with ACCT_STATE / MOUNT_REFUSALS (the pace resets; M1 is caught, so the reset is load-bearing). F2 readers asked
 afresh (`reader_answer`: re-ask the grant, attempt the bind when granted and unbound, report the bind's answer; NotAsked
 when neither can run this pass, never Busy). F3 (a) writability only from a mounted rung (`writable` read only on Read);
 the STOREMOVE pin refusal is now a different rung answer: the pinned volume gone is `NoVolume` on that rung + the store
@@ -262,7 +262,8 @@ authorization.
    is no longer consulted at boot. Order in `seat_act`: adopt the image, set SEAT, `may_write` is now true (the seat is
    settled), THEN the writes that existed after the read (`migrate` = `seat_apply`'s migration, `root_credential_ignition`
    -> `migrate_r100`'s flush, the loginst chain's `create_user`), then the stage. S4 is checked on `Out` and the kernel
-   performs no write before the publishing `Out` (a debug assert in `flush`/`flush_unafs`: `SEAT_DONE` set). The machine
+   performs no write before the publishing `Out` [STRUCK by READSIDE4 D6: no such `SEAT_DONE` assert ever existed; the
+   gates are `acct_known` (RAM) and, since READSIDE4, `save_target` on `Out::pin` — readside4-design.md D6]. The machine
    ENDS at publication: the form's submit (`installer_create_user` -> `stage_resolve("user-created")`, a person's action)
    is after the boot decision and keeps `stage_of_store` (stated boundary).
 2. **The Desktop arm carries the test lane's lines**: `source_done(SRC_LOGIN)` and `:: LOGIN: users+session -> SKIPPED

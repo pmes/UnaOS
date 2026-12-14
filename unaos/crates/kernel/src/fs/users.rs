@@ -578,8 +578,8 @@ pub fn load_once() -> bool {
 /// leaf. A failure anywhere leaves the previous live leaf in place and the RAM table as written.
 /// Always writes v2 (`USERS_VER`): a v1 image adopted at load goes to disk as v2 at its first flush.
 fn flush(t: &mut Table) -> Result<(), UsersError> {
-    let seat = seat_with(t); if seat == SEAT_UNKNOWN { return Err(UsersError::Volume); } if seat == SEAT_UNAFS { return flush_unafs(t); } // BUSYKERNEL (SR10235): an unseated native store (its leaf unreadable) is never written through the FAT body. BOOTFATSEAM (B453, R99): on a native root the store is /system/USERS.DAT; the FAT body below is the FAT-root boot's
-    let fs = store_mount().map_err(|_| UsersError::Volume)?;
+    let seat = seat_with(t); if seat == SEAT_UNKNOWN { return Err(UsersError::Volume); } if seat == SEAT_UNAFS { if !native_save_ok() { return Err(UsersError::Volume); } return flush_unafs(t); } // BUSYKERNEL (SR10235): an unseated native store (its leaf unreadable) is never written through the FAT body. BOOTFATSEAM (B453, R99): on a native root the store is /system/USERS.DAT; the FAT body below is the FAT-root boot's
+    let fs = store_mount_write().map_err(|_| UsersError::Volume)?; // READSIDE4 D1 (SR10256): a FAT save only to the pinned rung's pinned volume (file tail)
     let mut img = [0u8; USERS_IMAGE_MAX];
     t.seq = t.seq.wrapping_add(1);
     let n = serialize_into(t.seq, t.next_uid, &t.rows[..t.count as usize], &mut img);
@@ -874,7 +874,7 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
 /// owned through the SYS_OPEN owner/grants rows exactly as any private create, and that is what the home ACL proof exercises.
 pub fn ensure_home(name: &[u8]) -> Result<&'static str, UsersError> {
     #[cfg(feature = "unafs")] if let Some(v) = ensure_home_native(name) { return v; } // UNAFSX86 (B298): a UnaFS `/` owns /home; the FAT body below is the fallback
-    let fs = store_mount().map_err(|_| UsersError::Volume)?;
+    let fs = store_mount_write().map_err(|_| UsersError::Volume)?; // READSIDE4 D1 (SR10256): every FAT write goes through the pin (file tail)
     let home_fc = match fs.locate_in_dir(0, "HOME") {
         Ok((de, _, _)) if de.is_dir => de.first_cluster(),
         Ok(_) => return Err(UsersError::Volume),
@@ -2950,7 +2950,7 @@ pub fn stage_resolved() -> bool {
 /// installer to run: the stage resolves to Desktop, said once.
 pub fn desktop_allowed() -> bool {
     if !stage_resolved() {
-        return false; // READSIDE3 (SR10256): only the seat machine publishes a stage (no wall here: R77's no-store Desktop is `Seat::step`'s, through `presence::may_publish_no_store`)
+        return false; // READSIDE3 (SR10256): only the seat machine publishes a stage (no wall here: R77's no-store Desktop is `Seat::step`'s; READSIDE4: a rung that answered and now answers absent is doubt there, on every path)
     }
     crate::boot::desktop() // INSTALLBARE (R86): the LOGIN SCREEN is not the Desktop either — the one phase gate answers
 }
@@ -4301,7 +4301,7 @@ fn store_probe() -> seatm::Store {
     *SEAT_IMG.lock() = imgs;
     *SEAT_RUNGS.lock() = [rungs[0].mount, rungs[1].mount, rungs[2].mount, rungs[3].mount];
     *SEAT_RW.lock() = [rungs[0].writable, rungs[1].writable, rungs[2].writable, rungs[3].writable];
-    *SEAT_ROOT_RUNG.lock() = root_rung.map(|i| i as usize);
+    *SEAT_ROOT_RUNG.lock() = root_rung.map(|i| i as usize); SEAT_NATIVE.store(native.bound, core::sync::atomic::Ordering::Release); // READSIDE4 D6: the native seat as THIS pass saw it
     seatm::Store { walk_busy, root, root_pass, root_rung, native_capable: cfg!(any(target_arch = "aarch64", feature = "unafs")), readers, rungs, native }
 }
 
@@ -4456,10 +4456,10 @@ fn seat_unlock(i: u8) {
 }
 
 /// Adopt the image the machine named into TABLE and seat it; the migration if it said so. The machine has published the
-/// seat: writing is allowed from here (`out.may_write`).
+/// seat; the volume a save may write is `out.pin`, checked by `save_target` at every write (`store_mount_write`).
 fn seat_adopt(out: &seatm::Out) {
     use core::sync::atomic::Ordering;
-    debug_assert!(out.may_write);
+    // READSIDE4 D6 (SR10256): `may_write` is gone (it was only a debug_assert); the gates are `acct_known` (RAM) and the pin
     // the keyed root was opened: say the hold's release (KEYBOOT's line)
     #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     if KB_HOLD.load(Ordering::Acquire) == KB_HELD {
@@ -4470,8 +4470,8 @@ fn seat_adopt(out: &seatm::Out) {
     let imgs = core::mem::replace(&mut *SEAT_IMG.lock(), [None, None, None, None, None]);
     let (img, native, rung) = match out.adopt {
         seatm::Adopt::Native => (imgs[4].clone(), true, None),
-        seatm::Adopt::Rung(i) => (imgs[i as usize].clone(), crate::fs::sysleaf::active(), Some(i as usize)),
-        seatm::Adopt::None => (None, crate::fs::sysleaf::active(), None),
+        seatm::Adopt::Rung(i) => (imgs[i as usize].clone(), SEAT_NATIVE.load(Ordering::Acquire), Some(i as usize)), // READSIDE4 D6: the native seat from the pass's own probe
+        seatm::Adopt::None => (None, SEAT_NATIVE.load(Ordering::Acquire), None),
     };
     let mut t = TABLE.lock();
     match img.as_ref().and_then(|b| parse_image(b).ok()) {
@@ -4491,11 +4491,11 @@ fn seat_adopt(out: &seatm::Out) {
         Some(3) => StoreVia::Nvme,
         _ => StoreVia::None,
     };
-    if let Some(i) = rung {
-        if let Some(fs) = rung_source(i).and_then(|s| crate::fs::fat::mount_source(s).ok()) {
-            store_pin_at(via, &fs);
-        }
+    if let seatm::Pin::Fat { rung: pr, vol } = out.pin {
+        if Some(pr as usize) == rung { store_pin_at(via, vol); }
     }
+    // READSIDE4 D1 (SR10256): the pin is the publishing pass's own volume (the mount that read the adopted image), no
+    // second mount that could answer Busy or find another volume (`Out::pin`, `store_pin_at`)
     let ri = rung.or(*SEAT_ROOT_RUNG.lock()).filter(|i| *i < 4);
     match (ri, out.adopt) {
         (Some(i), _) if out.adopt != seatm::Adopt::Native || imgs[i].is_some() => load_line(i, imgs[i].as_deref(), t.next_uid),
@@ -4517,7 +4517,7 @@ fn seat_adopt(out: &seatm::Out) {
 }
 
 /// Pin the store to the rung the machine chose (STOREMOVE: every later mount asks this rung and this volume).
-fn store_pin_at(via: StoreVia, fs: &FatFs) {
+fn store_pin_at(via: StoreVia, vol: u64) {
     use core::sync::atomic::Ordering::{Acquire, Release};
     if STORE_PIN.load(Acquire) != 0 {
         return;
@@ -4529,16 +4529,16 @@ fn store_pin_at(via: StoreVia, fs: &FatFs) {
         StoreVia::Nvme => 4,
         StoreVia::None => return,
     };
-    STORE_PIN_FP.store(store_fp(fs), Release);
+    STORE_PIN_FP.store(vol, Release);
     STORE_PIN.store(code, Release);
-    serial_println!("[users] store pinned via={} vol={:#x} (STOREMOVE B530: chosen by the seat machine; every later mount asks this rung and this volume)", via.name(), store_fp(fs));
+    serial_println!("[users] store pinned via={} vol={:#x} (STOREMOVE B530: chosen by the seat machine from the volume that read the image; every later save asks this rung and this volume)", via.name(), vol);
 }
 
 /// The pass after the post-read writes: the published screen from the store as it stands now (`Seat::after_writes`).
 fn seat_stage_now() -> BootStage {
     let users = user_count() as u32;
     let s = SEAT_M.lock().after_writes(users);
-    serial_println!("[seat] after-writes users={} screen={:?}", users, s);
+    serial_println!("[seat] after-writes users={} screen={:?}", users, s); if let seatm::Screen::Unreadable(_) = s { seat_act(&seatm::Out { screen: s, adopt: seatm::Adopt::None, migrate: false, pin: seatm::Pin::None, asks: seatm::Asks { key: false, store: false } }); } // READSIDE4 D5: a read-only seat that holds no user opens the accounts screen through `seat_act`'s own arm (cause, wire line, stage `store-unreadable`)
     match s {
         seatm::Screen::Login | seatm::Screen::Desktop => BootStage::Desktop,
         seatm::Screen::Unreadable(_) => BootStage::Unreadable,
@@ -4590,4 +4590,70 @@ fn seat_published() {
 /// screen_text`, one table): title, cause, action, and whether UnaOS keeps trying by itself.
 pub fn unreadable_text() -> Option<wholefile_core::seat::Text> {
     (*ACCT_CAUSE.lock()).map(wholefile_core::seat::screen_text)
+}
+
+// ── READSIDE4 (LEDGER SR10256) — TAIL-APPENDED: the write gate, the native seat of the pass, Retry ─────────────────────
+// `store_mount_write` is THE mount every FAT write takes (`flush`, `ensure_home`'s FAT branch): the pinned rung only, its
+// volume checked through the core's `save_target` (`Pin::Fat`), no ladder; nothing pinned refuses by name. The read-only
+// probes (`boot80_store_probe`, the home witness, the `users_reason` lines) keep `store_mount` and its ladder.
+// `native_save_ok` is the native seat's half of the same gate (`Pin::Native`: a read-only native volume writes nothing).
+// The path-syscall authorization (exec-pathauth) is untouched here; a native leaf's safety still depends on it.
+
+/// READSIDE4 D6: the native seat as the last store probe saw it (`store_probe`), read by `seat_adopt`.
+static SEAT_NATIVE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Mount the store's volume for a WRITE: the pinned rung, and only while its volume is the pinned one.
+fn store_mount_write() -> Result<FatFs, FatError> {
+    use core::sync::atomic::Ordering::Acquire;
+    let code = STORE_PIN.load(Acquire);
+    let want = STORE_PIN_FP.load(Acquire);
+    if !(1..=4).contains(&code) {
+        serial_println!("[users] save refused: no store pinned (nothing written)");
+        return Err(FatError::NoDisk);
+    }
+    let rung = code - 1;
+    let fs = match rung_source(rung as usize) {
+        Some(src) => crate::fs::fat::mount_source(src)?,
+        None => {
+            serial_println!("[users] save refused: the pinned rung {} holds no disk now (nothing written)", rung);
+            return Err(FatError::NoDisk);
+        }
+    };
+    let mut now = [None; 4];
+    now[rung as usize] = Some(store_fp(&fs));
+    match seatm::save_target(seatm::Pin::Fat { rung, vol: want }, false, now) {
+        seatm::SaveTo::Fat(..) => Ok(fs),
+        _ => {
+            serial_println!("[users] save refused: rung {} holds volume {:#x}, the store is {:#x} (STOREMOVE B530; nothing written)", rung, store_fp(&fs), want);
+            Err(FatError::NoDisk)
+        }
+    }
+}
+
+/// The native seat's write gate: `save_target(Pin::Native, writable)`; a read-only native volume writes nothing.
+fn native_save_ok() -> bool {
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    let writable = !crate::fs::unafs::root_read_only();
+    #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+    let writable = true;
+    if seatm::save_target(seatm::Pin::Native, writable, [None; 4]) == seatm::SaveTo::Native {
+        return true;
+    }
+    serial_println!("[users] save refused: the native seat is read-only (nothing written)");
+    false
+}
+
+/// The accounts screen's Retry (`login::acct_fire`): the seat machine's paced asks are due now, and the next `service`
+/// pass asks them. A published machine is not stepped: the screen is the boot's for good.
+pub fn seat_retry(via: &str) {
+    use core::sync::atomic::Ordering;
+    if SERVICED.load(Ordering::Relaxed) {
+        serial_println!("[login] accounts screen retry via={} -> unchanged (published)", via);
+        return;
+    }
+    let a = SEAT_M.lock().retry();
+    *SEAT_ASKS.lock() = a;
+    #[cfg(feature = "witness")]
+    serial_println!("[seat] retry");
+    serial_println!("[login] accounts screen retry via={} -> asked again (key={} store={})", via, a.key as u8, a.store as u8);
 }

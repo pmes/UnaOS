@@ -18,9 +18,11 @@
 //! * LIVENESS: from every reachable state, with the final answers fixed, the expected screen is reached within LIVE_PASSES.
 //! * TRUTH: every accounts screen's cause is true for the last asked answers and the path's own history ([`truth`]).
 //!
-//! The FEEDER model: commit A runs today's kernel rule ([`FEEDER_TODAY`] = true: the pin taken by a SECOND mount that may
+//! The FEEDER model: commit A ran today's kernel rule ([`FEEDER_TODAY`] = true: the pin taken by a SECOND mount that may
 //! answer Busy, U:4495; an unpinned save to the ladder's first present rung, U:2675/U:2686/U:2690; a native seat always
-//! written; aarch64 fed `RootPass::Settled` from t=0, bootdisk.rs:3286). Commit B switches it to the core's own rule.
+//! written; aarch64 fed `RootPass::Settled` from t=0, bootdisk.rs:3286) and reproduced D1-D4 red (readside4-red.txt).
+//! Commit B runs the core's own rule: the save goes where [`save_target`] says for the publishing pass's [`Out::pin`];
+//! aarch64 is fed `RootPass::NoRootPass`. M11 puts today's feeder back, M14 today's aarch64 feed.
 
 extern crate std;
 
@@ -37,8 +39,8 @@ pub const DEPTH: usize = 12;
 /// The depth of the quick run that `cargo test` (GATE-HOSTTESTS, debug) makes over the named worlds.
 pub const DEPTH_QUICK: usize = 8;
 pub const LIVE_PASSES: usize = 45;
-/// Commit A: the feeder as the kernel is today (see the module doc).
-pub const FEEDER_TODAY: bool = true;
+/// Commit A's feeder (today's kernel) when true; commit B: false (see the module doc).
+pub const FEEDER_TODAY: bool = false;
 
 #[derive(Clone, Debug)]
 pub struct World {
@@ -136,6 +138,8 @@ pub struct Choice {
     pub arrive: Option<u8>,
     pub unlock: bool,
     pub verdict: bool,
+    /// The person presses Retry on the accounts screen before this pass.
+    pub retry: bool,
 }
 
 /// What the run checks (the "only" tests switch properties off).
@@ -528,7 +532,7 @@ fn users_after(w: &World, screen: Screen) -> u32 {
 }
 
 /// Where the feeder's first save goes after a publish (`out` the publishing pass's outputs, `pass` its inputs).
-pub fn write_of(w: &World, out: &Out, pass: &Pass, noise: Noise) -> Write {
+pub fn write_of(w: &World, out: &Out, pass: &Pass, noise: Noise, mu: u8) -> Write {
     let st = match pass.store {
         Probe::Got(s) => s,
         Probe::NotAsked => return Write::None,
@@ -539,7 +543,7 @@ pub fn write_of(w: &World, out: &Out, pass: &Pass, noise: Noise) -> Write {
         _ => return Write::None,
     }
     let _ = w;
-    if FEEDER_TODAY {
+    if FEEDER_TODAY || mu == 11 {
         // today's kernel: a native seat (`sysleaf::active()`) is written; else the pin from a SECOND mount (U:4495), and
         // an unpinned save to the ladder's first present rung (U:2675, U:2686/2690)
         if out.adopt == Adopt::Native || st.native.bound {
@@ -554,7 +558,12 @@ pub fn write_of(w: &World, out: &Out, pass: &Pass, noise: Noise) -> Write {
             None => (0..4).find_map(|i| now[i].map(|v| Write::Fat(i as u8, v))).unwrap_or(Write::Refused),
         };
     }
-    Write::Refused
+    // the core's rule: the publishing pass's pin through THE write gate, with the volumes as they stand
+    match save_target(out.pin, st.native.bound && st.native.writable, now) {
+        SaveTo::Fat(r, v) => Write::Fat(r, v),
+        SaveTo::Native => Write::Native,
+        SaveTo::Refused => Write::Refused,
+    }
 }
 
 /// One pass of the machine in the world: (out, the inputs).
@@ -585,7 +594,7 @@ fn record(prog: &mut Prog, pass: &Pass) {
     }
 }
 
-fn noises_for(w: &World, p: &Prog, cfg: &Cfg) -> Vec<Noise> {
+fn noises_for(w: &World, p: &Prog, cfg: &Cfg, mu: u8) -> Vec<Noise> {
     let mut v = vec![Noise::None, Noise::WalkBusy, Noise::RootStale];
     for i in 0..4 {
         if w.rungs[i].mount != Answer::NoDevice {
@@ -614,7 +623,7 @@ fn noises_for(w: &World, p: &Prog, cfg: &Cfg) -> Vec<Noise> {
     if w.native_capable {
         v.push(Noise::LeafBusy);
     }
-    if FEEDER_TODAY && w.rungs.iter().any(|r| r.mount == Answer::Read) {
+    if (FEEDER_TODAY || mu == 11) && w.rungs.iter().any(|r| r.mount == Answer::Read) {
         v.push(Noise::PinBusy);
     }
     if let Some(keep) = &cfg.noises {
@@ -720,14 +729,16 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
             let pending: u8 = lates.iter().filter(|i| prog.arrived & (1 << **i) == 0).fold(0, |m, i| m | (1 << *i));
             let arrivals: Vec<Option<u8>> = if pending == 0 { vec![None] } else { core::iter::once(None).chain(lates.iter().filter(|i| pending & (1 << **i) != 0).map(|i| Some(1u8 << *i))).chain(core::iter::once(Some(pending))).collect() };
             let unlocks: &[bool] = if cfg.unlock && matches!(seat.screen(), Screen::Unlock(_)) && !prog.unlocked { &[false, true] } else { &[false] };
-            let noises = noises_for(w, prog, cfg);
+            let noises = noises_for(w, prog, cfg, mu);
+            let retries: &[bool] = if !seat.done && matches!(seat.screen(), Screen::Unreadable(_)) { &[false, true] } else { &[false] };
             for dt in DTS {
                 let verdicts: &[bool] = if !w.a64 && !prog.verdict && prog.now + dt >= ROOT_WALL_MS { &[false, true] } else { &[false] };
                 for n in &noises {
                     for ar in &arrivals {
                         for u in unlocks {
                             for vd in verdicts {
-                                let c = Choice { dt, noise: *n, arrive: *ar, unlock: *u, verdict: *vd };
+                              for rt in retries {
+                                let c = Choice { dt, noise: *n, arrive: *ar, unlock: *u, verdict: *vd, retry: *rt };
                                 stats.transitions += 1;
                                 let mut s = *seat;
                                 let mut p = *prog;
@@ -750,14 +761,23 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
                                 }
                                 let was_done = s.done;
                                 let before = p;
-                                let (out, pass) = run_pass(w, &mut s, &p, c.noise, *asks, mu);
+                                // the person's Retry: the machine's paced asks are due now (the kernel's `seat_retry`)
+                                let asks_now = if c.retry { s.retry() } else { *asks };
+                                let (out, pass) = run_pass(w, &mut s, &p, c.noise, asks_now, mu);
                                 record(&mut p, &pass);
                                 let key = match pass.key {
                                     Probe::Got(k) => Some(k),
                                     Probe::NotAsked => *lastkey,
                                 };
                                 let st = last_seen(&pass, &out, *last, &before, key);
-                                let k = canon(&s, &p, out.asks, st, key);
+                                // only an accounts screen is judged later against the last answers (a key hold against the last
+                                // key ask, any other cause against the last store ask): elsewhere they are dropped from the state
+                                let (st_k, key_k) = match out.screen {
+                                    Screen::Unreadable(Why::Candidate(_)) => (None, key),
+                                    Screen::Unreadable(_) => (st, None),
+                                    _ => (None, None),
+                                };
+                                let k = canon(&s, &p, out.asks, st_k, key_k);
                                 let fresh = !parent.contains_key(&k);
                                 if fresh {
                                     parent.insert(k, (Some(kparent), Some(c)));
@@ -782,7 +802,7 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
                                         Adopt::Native => Copy::Native,
                                         Adopt::Rung(i) => Copy::Rung(i),
                                     };
-                                    let write = write_of(w, &out, &pass, c.noise);
+                                    let write = write_of(w, &out, &pass, c.noise, mu);
                                     if out.screen != want.screen || copy != want.copy || write != want.write {
                                         fail("SAFETY", format!("published ({:?}, {:?}, write {:?}), the world holds ({:?}, {:?}, write {:?})", out.screen, copy, write, want.screen, want.copy, want.write));
                                         continue;
@@ -790,6 +810,13 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
                                 }
                                 // TRUTH
                                 if cfg.truth {
+                                    // a key hold is judged against the last key ask itself (it may come before any store ask)
+                                    if let (Screen::Unreadable(Why::Candidate(a)), Some(k)) = (out.screen, key) {
+                                        if !k.contains(&KeyCand::Undecided(a)) {
+                                            fail("TRUTH", format!("{:?} shown; the last key ask says otherwise", Why::Candidate(a)));
+                                            continue;
+                                        }
+                                    }
                                     if let (Screen::Unreadable(why), Some(sn)) = (out.screen, st) {
                                         if !truth(why, &sn) {
                                             fail("TRUTH", format!("{:?} shown; the last asked answers say otherwise", why));
@@ -805,8 +832,9 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
                                         continue;
                                     }
                                 }
-                                let e = next.entry(k).or_insert((s, p, out.asks, st, key, 0));
+                                let e = next.entry(k).or_insert((s, p, out.asks, st_k, key_k, 0));
                                 e.5 += *count;
+                              }
                             }
                         }
                     }
@@ -1139,6 +1167,7 @@ pub fn worlds() -> Vec<World> {
 }
 
 pub fn run_some(mu: u8, stop_first: bool, named_only: bool, depth: usize, cfg: &Cfg) -> (Stats, Vec<Violation>) {
+    let depth: usize = std::env::var("SEATCHECK_DEPTH").ok().and_then(|x| x.parse().ok()).unwrap_or(depth);
     let only = std::env::var("SEATCHECK_ONLY").ok();
     let limit: usize = std::env::var("SEATCHECK_WORLDS").ok().and_then(|x| x.parse().ok()).unwrap_or(usize::MAX);
     let ws: Vec<World> = worlds().into_iter().filter(|w| !named_only || !w.name.starts_with("gen")).filter(|w| only.as_ref().map_or(true, |o| w.name.contains(o.as_str()))).take(limit).collect();
@@ -1153,7 +1182,8 @@ pub fn run_some(mu: u8, stop_first: bool, named_only: bool, depth: usize, cfg: &
         }
         return (stats, bad);
     }
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(12);
+    // the machine is shared: 4 workers by default (SEATCHECK_THREADS overrides)
+    let threads = std::env::var("SEATCHECK_THREADS").ok().and_then(|x| x.parse().ok()).unwrap_or(4usize).max(1);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let out: std::sync::Mutex<(Stats, Vec<Violation>)> = std::sync::Mutex::new((Stats::default(), Vec::new()));
     std::thread::scope(|sc| {
@@ -1179,10 +1209,42 @@ pub fn run_some(mu: u8, stop_first: bool, named_only: bool, depth: usize, cfg: &
     (s, b)
 }
 
+/// A violation's sequence replayed pass by pass, each pass as its trace line (SEATCHECK_EXPLAIN=1 prints it).
+pub fn explain(w: &World, seq: &[Choice], mu: u8) -> Vec<String> {
+    let mut s = Seat::new();
+    let mut p = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false };
+    let mut asks = Seat::FIRST_ASKS;
+    let mut v = Vec::new();
+    for c in seq {
+        p.now += c.dt;
+        if let Some(m) = c.arrive {
+            p.arrived |= m;
+        }
+        p.unlocked |= c.unlock;
+        p.verdict |= c.verdict;
+        if c.retry {
+            asks = s.retry();
+            v.push(String::from("  [seat] retry"));
+        }
+        let (out, pass) = run_pass(w, &mut s, &p, c.noise, asks, mu);
+        record(&mut p, &pass);
+        v.push(format!("  {:?}: [seat] {}", c.noise, trace::encode(&pass, &out)));
+        asks = out.asks;
+    }
+    v
+}
+
 pub fn report(tag: &str, st: &Stats, bad: &[Violation], depth: usize) {
     std::println!("SEATCHECK {}: worlds={} states={} transitions={} sequences={} depth={} dts={:?} feeder_today={}", tag, st.worlds, st.states, st.transitions, st.sequences, depth, DTS, FEEDER_TODAY);
     for b in bad {
         std::println!("VIOLATION world=\"{}\" property={} detail={} sequence={:?}", b.world, b.property, b.detail, b.sequence);
+        if std::env::var("SEATCHECK_EXPLAIN").is_ok() {
+            if let Some(w) = worlds().into_iter().find(|w| w.name == b.world) {
+                for l in explain(&w, &b.sequence, 0) {
+                    std::println!("{}", l);
+                }
+            }
+        }
     }
 }
 
@@ -1206,42 +1268,130 @@ fn holds_in_order(seq: &[Choice], kinds: &[&str]) -> bool {
     k.peek().is_none()
 }
 
-/// Each defect, run on its own world with its noise subset: on commit A (today's machine and feeder) each is RED with a
-/// sequence that holds its transients; the full-noise result is printed beside it.
+/// Each defect, run on its own world with its noise subset (commit A's red runs, readside4-red.txt), and with every noise:
+/// on the fixed machine and the core's feeder rule each is GREEN.
 #[test]
-fn defects_reproduce_on_todays_machine() {
-    let d = if cfg!(debug_assertions) { DEPTH_QUICK } else { DEPTH };
-    for (name, subset, unlock, need) in DEFECTS {
+fn defects_are_green_on_the_fixed_machine() {
+    let d = DEPTH_QUICK; // the tests run the quick depth in every profile; DEPTH is the enumeration's (enumerate_every_world)
+    for (name, subset, unlock, _need) in DEFECTS {
         let w = defect_world(name);
-        let cfg = Cfg { noises: Some(subset.to_vec()), unlock, need: Some(need.to_vec()), ..Cfg::default() };
-        let mut st = Stats::default();
-        let v = check_world(&w, 0, d, &mut st, &cfg);
-        match &v {
-            Some(b) => std::println!("DEFECT {} RED property={} world=\"{}\" detail={} states={} sequence={:?}", name, b.property, b.world, b.detail, st.states, b.sequence),
-            None => std::println!("DEFECT {} green states={}", name, st.states),
+        for cfg in [Cfg { noises: Some(subset.to_vec()), unlock, ..Cfg::default() }, Cfg::default()] {
+            let mut st = Stats::default();
+            let v = check_world(&w, 0, d, &mut st, &cfg);
+            std::println!("DEFECT {} noises={:?} -> {} states={}", name, cfg.noises, if v.is_none() { "green" } else { "RED" }, st.states);
+            assert!(v.is_none(), "{} still red: {:?}", name, v.map(|b| (b.property, b.detail, b.sequence)));
         }
-        let b = v.unwrap_or_else(|| panic!("{} did not reproduce", name));
-        assert_eq!(b.property, "SAFETY", "{}: {}", name, b.detail);
-        assert!(holds_in_order(&b.sequence, need), "{}: the sequence {:?} lacks {:?}", name, b.sequence, need);
-        let mut st2 = Stats::default();
-        let full = check_world(&w, 0, d, &mut st2, &Cfg { unlock, ..Cfg::default() });
-        std::println!("DEFECT {} full-noise: {:?}", name, full.map(|b| (b.property, b.detail, b.sequence)));
     }
 }
 
-/// Commit A: the named worlds against today's machine — every violation printed, none asserted (the machine is red).
+/// The named worlds against the fixed machine at DEPTH_QUICK: no violation. Ignored by default (READSIDE4: 8.6 M states,
+/// about 170 s and 4 GB in release): `cargo test --release -p wholefile_core -- --ignored enumerate_named --nocapture`.
 #[test]
 #[ignore]
 fn enumerate_named_worlds() {
-    let (st, bad) = run_some(0, false, true, DEPTH_QUICK, &Cfg::default());
-    report("named", &st, &bad, DEPTH_QUICK);
+    let d = std::env::var("SEATCHECK_DEPTH").ok().and_then(|x| x.parse().ok()).unwrap_or(DEPTH_QUICK);
+    let (st, bad) = run_some(0, false, true, d, &Cfg::default());
+    report("named", &st, &bad, d);
+    assert!(bad.is_empty(), "{} violations", bad.len());
 }
 
 /// The whole enumeration (every world, DEPTH): `cargo test --release -p wholefile_core -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn enumerate_every_world() {
-    let (st, bad) = run_some(0, false, false, DEPTH, &Cfg::default());
-    report("all", &st, &bad, DEPTH);
+    let d = std::env::var("SEATCHECK_DEPTH").ok().and_then(|x| x.parse().ok()).unwrap_or(DEPTH);
+    let (st, bad) = run_some(0, false, false, d, &Cfg::default());
+    report("all", &st, &bad, d);
     assert!(bad.is_empty(), "{} violations", bad.len());
+}
+
+pub const MUTATIONS: [&str; 15] = [
+    "",
+    "M1 (retired by READSIDE4: the pace after a publish is never read; the reset and the guard that read it are gone)",
+    "M2 NotAsked reader read as Busy",
+    "M3 Desktop at the wall without the seat",
+    "M4 Unreadable latched as terminal",
+    "M5 the Sdhc rung dropped",
+    "M6 the old ladder (first registered rung)",
+    "M7 key fold stops at the first failure",
+    "M8 the no-store guard removed (doubted-then-absent read as absent)",
+    "M9 the vanished-store check removed (seen-then-absent read as absent)",
+    "M10 the found-root branch adopts the old fold pick",
+    "M11 today's pin (a second mount) and an unpinned save to the ladder",
+    "M12 a busy rung's cause said as StoreGone",
+    "M13 key doubt passes after the budget",
+    "M14 aarch64 NoRootPass read as Settled",
+];
+
+/// (mutation, the world it is aimed at (each the named world the full named run first caught it on; None: the first named world that catches it), the property that must catch it,
+/// whether it must be caught by that property ONLY (re-run with that property off: nothing else fires), the properties
+/// switched off for the aimed run (M13: the LIVENESS check of the first state fires before any publish; SAFETY is
+/// asked for by name, so LIVENESS is off for that run and the first-fired property is printed from the default run)).
+pub const AIMS: [(u8, Option<&str>, Option<&str>, bool, &[&str]); 13] = [
+    (2, Some("zenbook: NVMe grant reader never askable"), None, false, &[]),
+    (3, Some("D2: "), None, false, &[]),
+    (4, Some("D1: "), None, false, &[]),
+    (5, Some("D2: "), None, false, &[]),
+    (6, Some("D1: "), None, false, &[]),
+    (7, Some("keyed root behind a flaky first candidate"), None, false, &[]),
+    (8, Some("D2: "), Some("SAFETY"), false, &[]),
+    (9, Some("(vanish)"), Some("SAFETY"), false, &[]),
+    (10, Some("two stores (Global U1 vol1, Sdhc U2 vol2), root on the card"), Some("SAFETY"), true, &[]),
+    (11, Some("D1: "), Some("SAFETY"), true, &[]),
+    (12, Some("fat-root boot 2 (accounts on the FAT)"), Some("TRUTH"), true, &[]),
+    (13, Some("(M13)"), Some("SAFETY"), false, &["LIVENESS"]),
+    (14, Some("D4: "), Some("SAFETY"), false, &[]),
+];
+
+fn cfg_off(off: &[&str]) -> Cfg {
+    let mut c = Cfg::default();
+    for p in off {
+        match *p {
+            "SAFETY" => c.safety = false,
+            "TRUTH" => c.truth = false,
+            _ => c.liveness = false,
+        }
+    }
+    c
+}
+
+fn named(tag: &str) -> World {
+    worlds().into_iter().find(|w| w.name.contains(tag)).unwrap_or_else(|| panic!("no world {}", tag))
+}
+
+/// Every mutation is caught (the shortest sequence printed), on its aimed world by its property; M10, M11 and M12 by
+/// that property only.
+#[test]
+fn every_mutation_is_caught() {
+    let d = DEPTH_QUICK; // the tests run the quick depth in every profile; DEPTH is the enumeration's (enumerate_every_world)
+    for (mu, world, prop, only, off) in AIMS {
+        let (b, states) = match world {
+            None => {
+                let (st, bad) = run_some(mu, true, true, d, &Cfg::default());
+                (bad.into_iter().next(), st.states)
+            }
+            Some(tag) => {
+                if !off.is_empty() {
+                    let mut st = Stats::default();
+                    let first = check_world(&named(tag), mu, d, &mut st, &Cfg::default());
+                    std::println!("MUTATION {} default run: first fired {:?}", MUTATIONS[mu as usize], first.map(|b| (b.property, b.detail)));
+                }
+                let mut st = Stats::default();
+                (check_world(&named(tag), mu, d, &mut st, &cfg_off(off)), st.states)
+            }
+        };
+        let b = b.unwrap_or_else(|| panic!("{} NOT CAUGHT ({} states)", MUTATIONS[mu as usize], states));
+        std::println!("MUTATION {} -> CAUGHT property={} world=\"{}\" detail={} states={} sequence={:?}", MUTATIONS[mu as usize], b.property, b.world, b.detail, states, b.sequence);
+        if let Some(p) = prop {
+            assert_eq!(b.property, p, "{}: caught by {} ({})", MUTATIONS[mu as usize], b.property, b.detail);
+        }
+        if only {
+            let w = named(world.unwrap());
+            let cfg = cfg_off(&[prop.unwrap()]);
+            let mut st = Stats::default();
+            let other = check_world(&w, mu, d, &mut st, &cfg);
+            std::println!("MUTATION {} with {} off -> {}", MUTATIONS[mu as usize], prop.unwrap(), other.as_ref().map_or(String::from("nothing else fires"), |o| format!("{} fires: {}", o.property, o.detail)));
+            assert!(other.is_none(), "{} is not {}-only: {:?}", MUTATIONS[mu as usize], prop.unwrap(), other.map(|o| (o.property, o.detail)));
+        }
+    }
 }

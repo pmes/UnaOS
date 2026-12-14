@@ -10709,10 +10709,10 @@ test_zenbook() {
     local secs="${1:-219}"   # UNAFSLANEQEMU (Z102): 213 -> 219 s, the typed `tests unafs` costs 5.57 s by the Z55 formula (4 s settle + 11 keys x 0.12 + 0.25 poll). WIFILEAVEBUILD (Z75): 206 -> 213 s, the typed `tests wifileave` (Z68) costs 6.17 s by the Z55 formula (4 s settle + 16 keys x 0.12 + 0.25 poll = 4 + 1.92 + 0.25). MT7925S10 (Z55): 200 -> 206 s, the typed `tests wpa2` costs 5.6 s (4 s settle + 11 keys x 0.12 + 0.25 poll). ZENBOOKSPECPINS (Z54): 180 -> 200 s, the three typed verbs added below cost 18.15 s (3 x 4 s settle + 45 keys x 0.12 s + 3 x 0.25 s poll)
     if [ -z "${UNAOS_ZENBOOKLANE:-}" ]; then
         local _zk="" _zv
-        for _zv in $(compgen -e); do case "$_zv" in UNAOS_QEMU_MACHINE|UNAOS_QMP_PORT|UNAOS_NVME_4K|UNAOS_NVME_DISK|UNAOS_ZENBOOK_BOOT2) ;; UNAOS_*) _zk="${_zk} ${_zv#UNAOS_}"; unset "$_zv" ;; esac; done
+        for _zv in $(compgen -e); do case "$_zv" in UNAOS_QEMU_MACHINE|UNAOS_QMP_PORT|UNAOS_NVME_4K|UNAOS_NVME_DISK|UNAOS_ZENBOOK_BOOT2|UNAOS_ZENBOOK_ACCT) ;; UNAOS_*) _zk="${_zk} ${_zv#UNAOS_}"; unset "$_zv" ;; esac; done
         echo -e "${COLOR_CYAN}⚡ test-zenbook: line=scripts/image-line-zenbook.env (minus [media]) scrubbed=[${_zk# }] platform=zenbook_um5606w${COLOR_RESET}"
         set -a; . <(awk '!index($0, "# [media]")' "$WORKSPACE_DIR/scripts/image-line-zenbook.env") || exit 1; set +a
-        exec env UNAOS_ZENBOOKLANE=1 UNAOS_PLATFORM=zenbook_um5606w UNAOS_CENSUS=1 UNAOS_USBSERIAL=1 "$0" test-zenbook "$secs"
+        exec env UNAOS_ZENBOOKLANE=1 UNAOS_PLATFORM=zenbook_um5606w UNAOS_CENSUS=1 UNAOS_USBSERIAL=1 ${UNAOS_ZENBOOK_ACCT:+UNAOS_ACCTBUSY=seat:600000} "$0" test-zenbook "$secs"   # READSIDE4 (SR10256): UNAOS_ZENBOOK_ACCT=1 holds the native seat busy for the whole run, so the accounts screen opens
     fi
     echo -e "${COLOR_CYAN}⚡ ZENBOOKLANE: the Zenbook line as zenbook_um5606w on a fresh card, the first-user form typed, then twelve typed verbs (${secs}s wall, spec ${X86_ZENBOOK_SPEC#${WORKSPACE_DIR}/})${COLOR_RESET}"
     rm -f "${WORKSPACE_DIR}/target/sdcard.img"; zenbook_bootlist_carry; zenbook_boot2_card; zenbook_unafs_root   # READSIDE3 (SR10256): UNAOS_ZENBOOK_BOOT2=1 boots the card boot 1 WROTE (zenbook_boot2_card, below). ZENBOOKLANELIST (Z19): the lane's own list, staged by the ONE stager, carried onto the ESP by the builder. UNAFSLANEQEMU (Z102): then the lane's native NVMe root, laid over this lane's own ESP (after the carry, so the lane list rides onto p1)
@@ -10730,6 +10730,7 @@ zenbook_lane_typed() { # $1 = the wall (s)
     . "${WORKSPACE_DIR}/scripts/typist.sh"
     TYPIST_PORT="$zport" TYPIST_LOG="$SERIAL_LOG"
     local -a zph=("$FIRSTUSER_PHASE" "[login] recovery words shown|Continue on the recovery words (Enter after the dwell)|ret")   # READSIDE3 (SR10256): ZENBOOKLANE-WORDS — the keyed root's words screen is dismissed, so the lane reaches the desktop
+    if [ -n "${UNAOS_ZENBOOK_ACCT:-}" ]; then zph=("[login] accounts screen open|Retry (Return: Retry has the keyboard when the screen opens)|ret|[login] accounts screen retry via=key" "[login] accounts screen retry via=key|Tab + Return (Shut Down)|tab ret|[login] accounts screen shutdown via=key"); mkdir -p "${WORKSPACE_DIR}/target"; rm -f "$tlog"; typist_start "$tlog" "$secs" "${zph[@]}"; echo -e "${COLOR_CYAN}⚡ ZENBOOKLANE accounts screen (READSIDE4): typist armed on QMP :${zport} — Retry by key, then Tab + Return on Shut Down (QEMU ends by S5; transcript ${tlog#${WORKSPACE_DIR}/})${COLOR_RESET}"; test_x86_64 "$secs" || rc=$?; wait "$typist" 2>/dev/null || true; awk '/^\[typist\]/ { print "ZENBOOKLANE:   " $0 }' "$tlog" 2>/dev/null || true; return "$rc"; fi   # READSIDE4 (SR10256): the screen's two controls, typed
     if [ -n "${UNAOS_ZENBOOK_BOOT2:-}" ]; then   # READSIDE3 (SR10256): boot 2 — the keyed root's unlock form, then the login screen, typed (twoboot's boot-4 phases)
         zph=("[keyboot] unlock form up kdf_pending=1|the root's password + Enter|t:correct-horse ret" \
              "modal=true power_row=1|name + Tab + password + Enter|t:una tab t:correct-horse ret|[users] login ok user=una")

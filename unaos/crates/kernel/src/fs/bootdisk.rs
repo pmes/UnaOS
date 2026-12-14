@@ -3178,8 +3178,8 @@ fn walk_met_busy(b0: u32) -> bool {
 // "no root" is trusted only at the fingerprint it was written for, and the native probe of the last bind
 // (`unafs_state`) must have been conclusive: `present`, or a READ "no UnaFS volume" with every cfg'd grant reader
 // (AHCIROOT, NVMe) answering absence conclusively. Anything else is "not settled": the seat waits (and, past the busy
-// budget, the safe screen holds). The KEYHELD branch of `survey` sits before the busy check: it is covered only because
-// `users::service` returns at `keyboot_hold` before it ever asks the seat — that order is load-bearing.
+// budget, the safe screen holds). The KEYHELD branch of `survey` sits before the busy check: READSIDE4, the seat machine
+// (`wholefile_core::seat`) asks no store while its key gate holds (Held, or a candidate in doubt), so no store ask meets it.
 
 /// READSIDEFIX (SR10249): the last bind's native probe of the boot disk (`None` = never ran) and what stood in its way.
 static NATIVE_PROBE: Mutex<Option<(wholefile_core::presence::Answer, wholefile_core::presence::Other)>> = Mutex::new(None);
@@ -3286,6 +3286,6 @@ pub fn root_seen() -> (bool, wholefile_core::presence::RootSeen, wholefile_core:
     #[cfg(target_arch = "x86_64")]
     let pass = if ROOT_PASS.load(Acquire) != 0 { wholefile_core::seat::RootPass::Settled } else { wholefile_core::seat::RootPass::Waiting };
     #[cfg(not(target_arch = "x86_64"))]
-    let pass = wholefile_core::seat::RootPass::Settled; // no root pass on this arch (READSIDE4 commit A: as today; D4)
+    let pass = wholefile_core::seat::RootPass::NoRootPass; // READSIDE4 D4: no kernel root pass on this arch: the seat machine settles "no root found" by its own wall (30 s from the first disk); compile-only, not shown
     (LAST_WALK_BUSY.load(Acquire), root, pass, found.and_then(rung_of))
 }

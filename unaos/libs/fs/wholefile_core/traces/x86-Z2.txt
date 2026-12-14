@@ -1,7 +1,0 @@
-# READSIDE3: the [seat] lines of run Z2, cut from its serial log with awk 'index($0,"[seat] ")'
-[05:08:42Z] [seat] t=1918 d1 u0 k=- s=- o=Sd/-/00/10
-[seat] t=2361 d1 u0 k=K....... s=- o=L0/-/00/00
-[05:08:44Z] [seat] t=3708 d1 u0 k=- s=- o=L0/-/00/00
-[05:08:50Z] [seat] t=9244 d1 u1 k=- s=- o=L0/-/00/01
-[05:08:50Z] [seat] t=9245 d1 u1 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1r,Da0i,Ra0in1u11 o=I/n/01/00
-[05:08:50Z] [seat] after-writes users=1 screen=Login

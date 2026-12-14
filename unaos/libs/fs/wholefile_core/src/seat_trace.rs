@@ -4,7 +4,8 @@
 //! READSIDE3 (LEDGER SR10256): the compact trace of one pass of [`super::Seat`] — its inputs and its outputs — as the
 //! kernel prints it (`[seat] <line>`, witness builds) and as the host replay reads it back.
 //!
-//! `t=<now> d<disks> u<unlocked> k=<-|8 candidates> s=<-|store> o=<screen>/<adopt>/<migrate><may_write>/<ask key><ask store>`
+//! `t=<now> d<disks> u<unlocked> k=<-|8 candidates> s=<-|store> o=<screen>/<adopt>/<migrate><pin>/<ask key><ask store>`
+//! pin (READSIDE4, in the slot round 3's `may_write` digit had) = `0` none, `n` native, `f<rung>v<hex vol>` a FAT volume.
 //! store = `w<walk_busy> r<root> p<root_pass> g<root rung or -> c<native_capable> a<reader><reader> f<rung>,<rung>,<rung>,<rung> n<bound><leaf><writable>`
 //! Answer letters: R Read, D NoDevice, V NoVolume, B Busy, F Failed, X Damaged, N NotStarted, K Keyed, O Foreign.
 
@@ -169,7 +170,15 @@ pub fn encode(p: &Pass, out: &Out) -> String {
             let _ = write!(o, "{}", i.min(9));
         }
     }
-    let _ = write!(o, "/{}{}/{}{}", out.migrate as u8, out.may_write as u8, out.asks.key as u8, out.asks.store as u8);
+    let _ = write!(o, "/{}", out.migrate as u8);
+    match out.pin {
+        Pin::None => o.push('0'),
+        Pin::Native => o.push('n'),
+        Pin::Fat { rung, vol } => {
+            let _ = write!(o, "f{}v{:x}", rung.min(9), vol);
+        }
+    }
+    let _ = write!(o, "/{}{}", out.asks.key as u8, out.asks.store as u8);
     o
 }
 
@@ -364,16 +373,29 @@ pub fn decode(line: &str) -> Option<(Pass, Out)> {
     };
     r.lit("/")?;
     let migrate = r.bit()?;
-    let may_write = r.bit()?;
+    let pin = match r.c()? {
+        '0' => Pin::None,
+        'n' => Pin::Native,
+        'f' => {
+            let rung = r.c()?.to_digit(10)? as u8;
+            r.lit("v")?;
+            let st = r.i;
+            while r.b.get(r.i).is_some_and(|c| c.is_ascii_hexdigit()) {
+                r.i += 1;
+            }
+            Pin::Fat { rung, vol: u64::from_str_radix(core::str::from_utf8(&r.b[st..r.i]).ok()?, 16).ok()? }
+        }
+        _ => return None,
+    };
     r.lit("/")?;
     let key_a = r.bit()?;
     let store_a = r.bit()?;
-    Some((Pass { now, disks, unlocked, key, store }, Out { screen, adopt, migrate, may_write, asks: Asks { key: key_a, store: store_a } }))
+    Some((Pass { now, disks, unlocked, key, store }, Out { screen, adopt, migrate, pin, asks: Asks { key: key_a, store: store_a } }))
 }
 
 /// Replay a trace (one `[seat]` line per printed pass) through a fresh machine. `after_writes` lines
-/// (`[seat] after-writes users=<n> screen=...`) are applied as the kernel applied them. Returns the number of passes
-/// replayed, or the first line whose outputs differ.
+/// (`[seat] after-writes users=<n> screen=...`) and the person's Retry (`[seat] retry`, READSIDE4) are applied as the
+/// kernel applied them. Returns the number of passes replayed, or the first line whose outputs differ.
 pub fn replay(text: &str) -> Result<usize, (usize, String)> {
     let mut seat = Seat::new();
     let mut n = 0;
@@ -382,6 +404,10 @@ pub fn replay(text: &str) -> Result<usize, (usize, String)> {
             let rest = &line[i + "[seat] after-writes users=".len()..];
             let users: u32 = rest.split(' ').next().and_then(|x| x.parse().ok()).ok_or((ln + 1, String::from("bad after-writes line")))?;
             let _ = seat.after_writes(users);
+            continue;
+        }
+        if line.contains("[seat] retry") {
+            let _ = seat.retry();
             continue;
         }
         let Some(i) = line.find("[seat] t=") else { continue };

@@ -273,7 +273,8 @@ pub enum Why {
     StoreReadOnly,
     /// READSIDE3 (SR10256): a root grant reader could not be asked for longer than the busy budget.
     Unasked,
-    /// READSIDE3: the store's FAT volume was read this boot and now answers "no volume".
+    /// READSIDE3/READSIDE4: a rung that read a FAT volume, or answered a read error or damage, this boot now answers
+    /// "no volume" (or the found root's rung answers absent).
     StoreGone,
     /// READSIDE3: the accounts file did not read for a reason that is not an I/O error, busy or damage.
     StoreOther,
@@ -373,7 +374,7 @@ pub fn words(w: Why) -> (&'static str, &'static str) {
         Why::Binding => ("The system disk is being opened.", ""),
         Why::StoreReadOnly => ("The disk that holds the accounts", "cannot be written here."),
         Why::Unasked => ("A disk did not answer when it was", "asked."),
-        Why::StoreGone => ("The disk that holds the accounts", "stopped answering."),
+        Why::StoreGone => ("A disk that answered earlier now", "shows no volume."),
         Why::StoreOther => ("The accounts could not be read.", ""),
         Why::NoSystemVolume => ("This disk has no UnaOS system volume", "to keep accounts on."),
         Why::NativeReadOnly => ("The system disk opens read-only in", "this build."),
