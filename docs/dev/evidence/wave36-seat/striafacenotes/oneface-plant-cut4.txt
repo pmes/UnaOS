@@ -1,0 +1,32 @@
+PLANT: handlers/stria/src/zz_oneface_plant.rs declares the 27 names of the six STRIAFACENOTES rows
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|audio_line  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|clip_info_note  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|close_gaps_all_refusal  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|db_words  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|drag_note_len  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|drag_note_text  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|export_line  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|export_line_passes  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|find_marker_refusal  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|gain_env_drag_note  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|grade_slider_line  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|info_line  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|marker_info_note  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|marker_move_refusal  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|marks_info_note  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|preset_name_refusal  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|razor_locked_text  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|recover_refusal  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|reel_places_line  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|straddle_refusal  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|track_drag_text  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|track_drag_words  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|track_info_line  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|track_moved_note  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|transition_info_line  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|undo_info_note  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/zz_oneface_plant.rs|view_info_note  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: apps=2 stria=35 aether=12 files=673 kernel_decls=36098 findings=47 baseline=20 new=27 stale=0 -> FAIL
+rc=1
+== plant removed
+ONEFACE: apps=2 stria=8 aether=12 files=672 kernel_decls=36098 findings=20 baseline=20 new=0 stale=0 -> PASS

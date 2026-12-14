@@ -25,6 +25,18 @@ stria | word | HELP_KEY             # census: 1 (video/vplay.rs), but a generic 
 stria | word | help_rows            # census: 1 (video/vplay.rs), generic as HELP_KEY
 stria | word | help_transport       # census: 1 (video/vplay.rs), generic as HELP_KEY
 stria | word | help_verb            # census: 1 (video/vplay.rs), generic as HELP_KEY
+# STRIAFACENOTES (LEDGER SR1322, the seat's word): the editor's note fns live in timeline_core::face (face/info.rs, face/notes.rs).
+# EXACT NAMES BY DESIGN, never widen them to wildcards: measured at SR1322's tree over the stria scope, `*_refusal` / `*_usage`
+# matched 40 declarations (about 25 test fns named `*_refusal`, and the word-road adapters that stay host: usage_refusal,
+# refusal_usage, entry_usage, export_usage, preset_plan_refusal), `*_drag_note` a test fn, `*_info_line` the playhead-info
+# text not moved yet (NOTES-MORE), and `job_line` is the export job's host adapter: a wildcard would be baselined into
+# silence. A name joins its row when its fn moves into the core.
+stria | word | info_line reel_places_line           # census: 1 untied (smolnet.rs `info_line`): generic
+stria | word | grade_slider_line audio_line db_words # census: 0
+stria | word | clip_info_note track_info_line transition_info_line marks_info_note undo_info_note view_info_note marker_info_note # census: 0
+stria | word | drag_note_text drag_note_len gain_env_drag_note track_drag_words track_drag_text track_moved_note # census: 0
+stria | word | export_line export_line_passes       # census: 0
+stria | word | find_marker_refusal marker_move_refusal preset_name_refusal recover_refusal straddle_refusal razor_locked_text close_gaps_all_refusal # census: 0
 
 aether | core | owed                # the ONE paint core under unaos/libs/web/ (QUEUE.md 2026-12-01 row), not built yet
 aether | charter | Aether

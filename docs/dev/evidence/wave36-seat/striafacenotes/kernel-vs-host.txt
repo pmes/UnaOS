@@ -1,0 +1,30 @@
+# STRIAFACENOTES: the notes the kernel Player prints or draws today (unaos/crates/kernel/src/video/vplay.rs, READ-ONLY, at
+# exec-rmbp-striafacenotes's tip) and the timeline_core fn that answers that text now. Sorts: SAME-TEXT (the kernel already
+# calls the core, or prints the same words), HOST-IS-THE-ONE (the kernel's words differ; the core's are the behaviour),
+# ABSENT (the kernel says nothing there today; the core fn is what the bench adds).
+#
+# kernel piece                                   | sort            | the core fn now
+edit_refused -> band note                        | SAME-TEXT       | editor::refusal_note (already shared, SR9156)
+drag_refused -> band note                        | SAME-TEXT       | editor::drag_refusal_note (now also written by face::perform::commit into NoteState.error)
+laid_note (edit_note)                            | SAME-TEXT       | editor::edit_note (already shared, SR9140)
+edit_pan_note `[nle] note <pan>`                 | SAME-TEXT       | EditorState::pan_note (perform::commit writes it after a pan drag)
+edit_label_note `[nle] edit <label note>`        | SAME-TEXT       | EditorState::label_note (the host's label word writes it)
+edit_lock_note `[nle] edit <locked line>`        | SAME-TEXT       | Timeline::locked_line
+snap_word                                        | SAME-TEXT       | face::perform::snap_word (already core, SR10259)
+AUDIO_WORDS (gain step gate)                     | SAME-TEXT       | editor::gain_step_word (already core); its line: face::notes::audio_line / db_words
+release_arm Commit: finish_note -> drag_note_say | HOST-IS-THE-ONE | face::perform::commit (the ONE finish + every note in the host's order; the kernel prints only finish_note and its serial `drag <w> from= to=` line)
+release_arm Commit: move / trim / slip / slide / transition-edge note | ABSENT | face::notes::drag_note_text (via perform::commit)
+drag live line (`<note> ..`)                     | ABSENT          | face::notes::drag_live
+track header drop / release lines                | ABSENT          | face::notes::track_drop_live / track_moved_note
+grade slider lines                               | ABSENT          | face::notes::grade_slider_live / grade_slider_line
+envelope / opacity point delete notes            | ABSENT          | face::notes::gain_env_del_said / opacity_key_del_said
+the note's storage and clear rule                | ABSENT          | face::NoteState (set / clear / clear_on), notes::acting
+edit_size_note `[nle] edit size <reel> -> <policy> at=` | HOST-IS-THE-ONE | serial wire only; the host notes no size line (no core fn: the wire line stays the bench's)
+edit_track_note `[nle] edit track.. tracks=<n>`  | HOST-IS-THE-ONE | Timeline::track_removed_note / face::notes::move_note (the host's words); the count line is serial-only
+edit_audio_note `[nle] edit audio ...`           | HOST-IS-THE-ONE | face::notes::audio_line (the host's `gain <dB>` line); the kernel's field dump is serial-only
+edit_dur_note `[nle] edit dur.. transition at= dur=` | HOST-IS-THE-ONE | face::notes::transition_note (`transition: <tc> (<n> ticks)`)
+edit_opacity_note `[nle] edit opacity.. -> <n>%` | HOST-IS-THE-ONE | EditorState::opacity_key_note / the host's `opacity: <n> %` (editor.rs)
+edit_undo_word                                   | (not a note)    | none: the kernel's targeting gate (striaunitedk (e): goes with that road)
+info words (stats, info, clip-info, track-info, marks-info, marker-info, undo-info, transition-info, sources-info, view-info, doc-info) | ABSENT | face::info::* (stats_said, info_said, clip_info_said, track_info_said, marks_info_note, marker_info_note, undo_info_note, transition_info_line, sources_info_said, view_info_note, doc_info_said; NoFacts for the kernel)
+edit / word notes (close-gaps, marks, selection, link, clipboard, razor, transitions, nudge, goto, save) | ABSENT | face::notes::* (SR1321 list)
+export lines                                     | ABSENT          | face::notes::export_line / export_line_passes / waiting_note / running_note (the kernel exports through export.rs; it shows no progress line)

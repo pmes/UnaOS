@@ -9,7 +9,8 @@
 //! effect. Both Stria faces read it: the host face (`stria::nle_face`: its picture is painted at the playhead and its save
 //! is its dirty flag over the same change, so it reads `repaint` and `sound`) and the on-UnaOS face (the kernel Player's
 //! EDL mode: its document is a file its job re-reads and its picture is a job restarted at a tick, so it performs all
-//! four). The kernel's tick <-> millisecond pair ([`out_ms`], [`ms_tick`]) and the drag's snap word ([`snap_word`]) live
+//! four). A release's `Commit` arm is PERFORMED here ([`commit`]: the ONE `Drag::finish` and its notes, STRIAFACENOTES
+//! SR1320). The kernel's tick <-> millisecond pair ([`out_ms`], [`ms_tick`]) and the drag's snap word ([`snap_word`]) live
 //! here too, so no face carries a second copy.
 
 use super::{Clicked, Effect, Moved, Pressed, ReleaseArm};
@@ -62,7 +63,7 @@ pub fn clicked(c: &Option<Clicked>, ed: &EditorState) -> Plan {
 }
 
 /// After a release's arm. `changed`: read only by `Commit`, whether the timeline after its ONE `Drag::finish` differs
-/// from the timeline before it (the face calls `finish` first: the release's contract).
+/// from the timeline before it ([`commit`] runs the finish and hands it).
 pub fn released(arm: &ReleaseArm, ed: &EditorState, changed: bool) -> Plan {
     let committed = |ok: bool| if ok { Plan { repaint: true, save: true, seek: Some(ed.playhead), sound: None } } else { REPAINT };
     match arm {
@@ -72,6 +73,46 @@ pub fn released(arm: &ReleaseArm, ed: &EditorState, changed: bool) -> Plan {
         ReleaseArm::Click(c) => clicked(c, ed),
         ReleaseArm::Commit(_) => if changed { committed(true) } else { REPAINT },
     }
+}
+
+/// STRIAFACENOTES (LEDGER SR1320): THE performer of a release's `Commit` arm, both faces: the drag's notes read BEFORE the
+/// commit (a transition edge's length, an envelope point's landing, `Drag::finish_note` through [`super::notes::note_tick`] in
+/// the face's tc unit `tc`), the ONE `Drag::finish`, then on success the envelope note, the finish note, the drag's own note
+/// ([`super::notes::drag_note_text`]: it clears the error line and spares its note from the trailing click,
+/// [`super::State::drag_noted`]) and a pan drag's reading, each written through [`super::notes::NoteState::set`] in that order;
+/// a refusal stands `editor::drag_refusal_note` on the error line. Returns [`released`]'s plan with `changed` = the timeline
+/// after the finish differs from before it, and the finish's result. A face with no note row passes a `NoteState` it never
+/// paints. The order is the host face's (`Face::released`'s Commit arm until SR1320), pinned by the host tests
+/// `striadragnote_*`, `striagainenvdrag_*`, `striapanautoptnote_*`, `striakbanddragrefusal_*`.
+pub fn commit(st: &mut super::State, ed: &mut EditorState, notes: &mut super::notes::NoteState, d: Drag, tc: Option<crate::view::TcUnit>) -> (Plan, Result<(), EditError>) {
+    use super::notes;
+    use crate::view::DragKind;
+    let t0 = notes::drag_transition_len(ed, &d);
+    let land = if d.kind == DragKind::GainEnv { d.gain_env_landing(ed).ok().map(|(_, s, v)| (s, v)) } else { None };
+    let fin = d.finish_note(ed, &|t: i64| notes::note_tick(&ed.timeline, t, tc));
+    let before = ed.timeline.clone();
+    let r = d.finish(ed);
+    match &r {
+        Ok(()) => {
+            if let (Some(l), Some(c)) = (land, ed.selected()) {
+                notes.set(Some(notes::gain_env_drag_note(l, &c)));
+            }
+            if let Some(n) = fin {
+                notes.set(Some(n));
+            }
+            if let Some(n) = notes::drag_note_text(ed, &d, t0) {
+                notes.error = None;
+                st.drag_noted = true;
+                notes.set(Some(n));
+            }
+            if d.kind == DragKind::Pan {
+                notes.set(Some(ed.pan_note()));
+            }
+        }
+        Err(e) => notes.error = Some(crate::editor::drag_refusal_note(e)),
+    }
+    let changed = ed.timeline != before;
+    (released(&ReleaseArm::Commit(d), ed, changed), r)
 }
 
 /// After a word through `EditorState::verb` (`r`), the playhead `at` before it, `changed` whether the timeline moved:
@@ -369,5 +410,95 @@ mod perform_magnets_tests {
         magnets(&mut st, &mut ed, &src, false);
         assert!(src.asked.get() > 0);
         assert_eq!(st.magnets_at, None);
+    }
+}
+
+#[cfg(test)]
+mod perform_commit_tests {
+    use super::*;
+    use crate::face::facepress_tests::{fixture, layout, NoPeaks};
+    use crate::face::notes::NoteState;
+    use crate::face::{drag_move, press, release, At, Input, Mods, Moved, State};
+    use crate::view::DragKind;
+    use crate::{Clip, TransitionKind};
+    use alloc::vec;
+
+    /// Press at `a`, move to `b`, release at `b` (the host face's three messages, `mods` at the press), then the ONE
+    /// performer: answers the drag's kind, the plan and the finish's result.
+    fn drive(st: &mut State, ed: &mut EditorState, ns: &mut NoteState, a: (f64, f64), b: (f64, f64), mods: Mods) -> (DragKind, Plan, Result<(), EditError>) {
+        let p = NoPeaks;
+        let at = At { layout: layout(ed, st), peaks: &p, split: true, meter: None };
+        let pr = press(&Input::Press { x: a.0, y: a.1, mods }, st, ed, &at);
+        assert!(st.drag.is_some(), "press at {a:?}: {pr:?} began no drag");
+        let l = layout(ed, st);
+        assert!(matches!(drag_move(&Input::Move { x: b.0, y: b.1 }, st, ed, l), Some(Moved::Drag { changed: true, .. })));
+        let at = At { layout: layout(ed, st), peaks: &p, split: true, meter: None };
+        let r = release(&Input::Release { x: b.0, y: b.1, mods: Mods::Known(0) }, st, ed, &at).expect("a release");
+        let ReleaseArm::Commit(d) = r.arm else { panic!("{r:?}") };
+        let (plan, res) = commit(st, ed, ns, d, None);
+        (d.kind, plan, res)
+    }
+
+    /// Condition (c) of the seat's MEASURE: press -> move -> release -> commit through the core for one trim, one move and
+    /// one transition-edge drag, with the host tests' numbers, asserting the EditorState and the note text:
+    /// - TRIM (the scene of drag.rs `facedrag_commit_as_host` = host `nle2b_drag_trim_is_one_trim`; the note of host
+    ///   `striadragnote_trim_slip_slide_notes`): B's in handle (81, 100) -> 105 is `trim_in(0, 1, 3)`, one undo step,
+    ///   `trim: B in by +00:00:00:03, duration 00:00:00:07`;
+    /// - MOVE (host `striadragnote_move_along_row_notes`' first drag, Alt held: no snap): a lone V1 clip at 0 dragged from
+    ///   tick 5 to tick 10 lands at 5, `move: 1 clip by +00:00:00:05, at 00:00:00:05`;
+    /// - TRANSITION EDGE (host `striadragnote_transition_edge_notes_length`): the 4-tick dissolve on V1's cut at 10, its
+    ///   right edge (110, 113) -> 134 lands 7 ticks, `transition: out by +00:00:00:03, duration 00:00:00:07`.
+    /// Each: the error line clear, the drag note's spare set, the plan saves and shows the playhead (`released`'s).
+    #[test]
+    fn perform_commit_trim_move_edge_as_host() {
+        let tl0 = fixture();
+        let (mut st, mut ed, mut ns) = (State::default(), EditorState::new(tl0.clone()), NoteState { error: Some("stale".into()), ..NoteState::default() });
+        ed.select(0, 1).unwrap();
+        let (kind, plan, res) = drive(&mut st, &mut ed, &mut ns, (81.0, 100.0), (105.0, 100.0), Mods::Known(0));
+        assert_eq!((kind, res, &ed.timeline, ed.undo_depth()), (DragKind::TrimIn, Ok(()), &tl0.trim_in(0, 1, 3).unwrap(), 1));
+        assert_eq!((ns.error.as_deref(), ns.note.as_deref(), st.drag_noted), (None, Some("trim: B in by +00:00:00:03, duration 00:00:00:07"), true));
+        assert_eq!(plan, Plan { repaint: true, save: true, seek: Some(ed.playhead), sound: None });
+
+        let mut tl = fixture();
+        let a = tl.sources[0].id;
+        tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0)];
+        let (mut st, mut ed, mut ns) = (State::default(), EditorState::new(tl), NoteState::default());
+        let l = layout(&ed, &st);
+        let (kind, plan, res) = drive(&mut st, &mut ed, &mut ns, l.point(0, 5), l.point(0, 10), Mods::Known(crate::keys::ALT));
+        assert_eq!((kind, res, ed.timeline.tracks[0].clips[0].at, ed.undo_depth()), (DragKind::Move, Ok(()), 5, 1));
+        assert_eq!((ns.error.as_deref(), ns.note.as_deref()), (None, Some("move: 1 clip by +00:00:00:05, at 00:00:00:05")));
+        assert!(plan.save);
+
+        let tl = fixture().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        let (mut st, mut ed, mut ns) = (State::default(), EditorState::new(tl), NoteState::default());
+        let (kind, plan, res) = drive(&mut st, &mut ed, &mut ns, (110.0, 113.0), (134.0, 113.0), Mods::Known(0));
+        assert_eq!((kind, res, ed.selected_transition().map(|x| x.dur)), (DragKind::TransitionOut, Ok(()), Some(7)));
+        assert_eq!((ns.error.as_deref(), ns.note.as_deref()), (None, Some("transition: out by +00:00:00:03, duration 00:00:00:07")));
+        assert!(plan.save && st.drag_noted);
+        // the trailing click keeps it (the host test's last line): the press noted the surface's buttons, so the click
+        // is the release's twin under the one clear rule
+        assert!(st.buttons);
+        ns.clear_on(Some(&Input::Click { x: 134.0, y: 113.0 }), &mut st);
+        assert_eq!(ns.note.as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07"));
+    }
+
+    /// A refused commit stands the drag refusal on the error line and writes no note; the plan only repaints.
+    #[test]
+    fn perform_commit_refusal() {
+        let tl0 = fixture();
+        let (mut st, mut ed, mut ns) = (State::default(), EditorState::new(tl0), NoteState::default());
+        ed.select(0, 1).unwrap();
+        let p = NoPeaks;
+        let at = At { layout: layout(&ed, &st), peaks: &p, split: true, meter: None };
+        press(&Input::Press { x: 81.0, y: 100.0, mods: Mods::Known(0) }, &mut st, &mut ed, &at);
+        let l = layout(&ed, &st);
+        drag_move(&Input::Move { x: 105.0, y: 100.0 }, &mut st, &mut ed, l);
+        let at = At { layout: layout(&ed, &st), peaks: &p, split: true, meter: None };
+        let ReleaseArm::Commit(d) = release(&Input::Release { x: 105.0, y: 100.0, mods: Mods::Known(0) }, &mut st, &mut ed, &at).unwrap().arm else { panic!() };
+        ed.timeline.tracks[0].locked = true; // the track locks between the release and the commit
+        let (plan, res) = commit(&mut st, &mut ed, &mut ns, d, None);
+        let e = res.expect_err("a locked track refuses");
+        assert_eq!((ns.error, ns.note, st.drag_noted), (Some(crate::editor::drag_refusal_note(&e)), None, false));
+        assert_eq!(plan, Plan { repaint: true, ..Plan::default() });
     }
 }

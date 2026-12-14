@@ -1,0 +1,30 @@
+SUITES commit 1 (SR1319), CARGO_TARGET_DIR tgt-striafacepress
+== base
+rc=0 timeline_core
+rc=101 stria
+rc=0 stria-view
+rc=0 nle
+DONE
+timeline_core: 1707 passed 0 failed
+stria: 1806 passed 1 failed
+stria-view: 391 passed 0 failed
+nle: 60 passed 0 failed
+== c1
+rc=0 timeline_core
+rc=101 stria
+rc=0 stria-view
+rc=0 nle
+DONE
+timeline_core: 1710 passed 0 failed
+stria: 1806 passed 1 failed
+stria-view: 391 passed 0 failed
+nle: 60 passed 0 failed
+== name-set diff base -> c1 (names.sh)
+3502a3503,3505
+> timeline_core|unittests|face::info::faceinfo_tests::faceinfo_host_table|ok
+> timeline_core|unittests|face::info::faceinfo_tests::faceinfo_no_facts_table|ok
+> timeline_core|unittests|face::info::faceinfo_tests::faceinfo_stats_cap|ok
+== not ok at c1
+stria|tests/nle.rs|striaentryusage_bare_word_refused_with_usage|FAILED
+== goldens: git diff --exit-code handlers/stria/tests/face_goldens.txt rc=0
+== ledger-check: GATE-LEDGER RED 2960 at the cut and before the row; GATE-BRANCH RED 2454 at the cut, 2456 at c1 (repo-wide refs)

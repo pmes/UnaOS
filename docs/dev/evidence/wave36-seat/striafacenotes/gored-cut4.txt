@@ -1,0 +1,21 @@
+GO-RED commit 4 host table: export_line_passes' pass count dropped (the design's go-red)
+  mutation in unaos/libs/media/timeline_core/src/face/notes.rs: '    let pass = format!("(pass {k}/{n})");' -> '    let pass = format!("(pass {k})");'
+  sha256 before 034c62b0bc8054ee4f3af04a6301d5ce8b7893b3443ef8e0158582aa361a9398
+  test face::notes::facenotes_export_tests::facenotes_export_no_facts ... ok
+  test face::notes::facenotes_export_tests::facenotes_export_host_table ... FAILED
+  thread 'face::notes::facenotes_export_tests::facenotes_export_host_table' (32262) panicked at unaos/libs/media/timeline_core/src/face/notes.rs:1277:9:
+  test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 830 filtered out; finished in 0.13s
+  error: test failed, to rerun pass `-p timeline_core --lib`
+  rc=101
+  restored sha256 034c62b0bc8054ee4f3af04a6301d5ce8b7893b3443ef8e0158582aa361a9398 equal=yes
+GO-RED commit 4 NoFacts table: export_line with no total answers empty
+  mutation in unaos/libs/media/timeline_core/src/face/notes.rs: '        return "export: starting".to_string();' -> '        return String::new();'
+  sha256 before 034c62b0bc8054ee4f3af04a6301d5ce8b7893b3443ef8e0158582aa361a9398
+  test face::notes::facenotes_export_tests::facenotes_export_no_facts ... FAILED
+  test face::notes::facenotes_export_tests::facenotes_export_host_table ... FAILED
+  thread 'face::notes::facenotes_export_tests::facenotes_export_no_facts' (32440) panicked at unaos/libs/media/timeline_core/src/face/notes.rs:1289:9:
+  thread 'face::notes::facenotes_export_tests::facenotes_export_host_table' (32439) panicked at unaos/libs/media/timeline_core/src/face/notes.rs:1275:13:
+  test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 830 filtered out; finished in 0.18s
+  error: test failed, to rerun pass `-p timeline_core --lib`
+  rc=101
+  restored sha256 034c62b0bc8054ee4f3af04a6301d5ce8b7893b3443ef8e0158582aa361a9398 equal=yes
