@@ -164,9 +164,50 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
                 s.id, s.line
             )
         }
+        // VUGSTUDYLIFT (SR1387): every other refusal that names an entity of the body by its brep Id names it by its
+        // durable word as the document writes it (a face by its source word, else its piece word).
+        MeshRefusal::UnsupportedSurface { face, kind } => alloc::format!(
+            "study {} (line {}) did not mesh: UnsupportedSurface: {} is a {kind:?}; the general mesher takes planes and cylinders",
+            s.id, s.line, word_of(s, *face, "face")
+        ),
+        MeshRefusal::UnsupportedCurve { edge } => alloc::format!(
+            "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line nor a circle",
+            s.id, s.line, word_of(s, *edge, "edge")
+        ),
+        MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(
+            "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees, under {}",
+            s.id, s.line, word_of(s, *edge, "edge"), volmesh_core::MIN_EDGE_DIHEDRAL_DEG
+        ),
+        MeshRefusal::SharpFaceCorner { face, vertex, degrees } => alloc::format!(
+            "study {} (line {}) did not mesh: SharpFaceCorner: {} has a {degrees:.2} degree corner at {}, under {}",
+            s.id, s.line, word_of(s, *face, "face"), word_of(s, *vertex, "vertex"), volmesh_core::MIN_CORNER_DEG
+        ),
+        MeshRefusal::NotSwept { id, op } => alloc::format!(
+            "study {} (line {}) did not mesh: NotSwept: the body holds {}, which the {op:?} did not make",
+            s.id, s.line, word_of(s, *id, "entity")
+        ),
         other => alloc::format!("study {} (line {}) did not mesh: {other}", s.id, s.line),
     };
     StudyFault::Mesh { study: s.id.clone(), line: s.line, refusal, said }
+}
+
+/// VUGSTUDYLIFT (SR1387): the entity of the study's body carrying `id`, as `the face [word]` / `the edge [word]` /
+/// `the vertex [word]` spelled with the document's ids (a face by its source word, else its piece word); one that no
+/// word names alone (or an Id the body does not carry) is `a <kind> of the body no word names alone`.
+fn word_of(s: &StudyOut, id: volmesh_core::Id, kind: &str) -> String {
+    use brep_core::Entity;
+    let spell = |r: &brep_core::Ref| r.to_word_with(&|e: volmesh_core::EntityId| s.entities.get(&e.0).cloned().unwrap_or_else(|| alloc::format!("{}", e.0)));
+    let b = &s.body;
+    let (what, r) = match b.find(id) {
+        Some(Entity::Face(f)) => ("face", b.face_ref(f).or_else(|_| b.piece_ref(f))),
+        Some(Entity::Edge(e)) => ("edge", b.edge_ref(e)),
+        Some(Entity::Vertex(v)) => ("vertex", b.vertex_ref(v)),
+        None => (kind, Err(brep_core::NameRefusal::NoSuch { kind: brep_core::RefKind::Face })),
+    };
+    match r {
+        Ok(r) => alloc::format!("the {what} {}", spell(&r)),
+        Err(_) => alloc::format!("a {what} of the body no word names alone"),
+    }
 }
 
 /// fea_core's refusal at the statement it names: the support or load by its index, else the study; the sentence with

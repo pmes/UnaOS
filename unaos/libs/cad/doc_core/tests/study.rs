@@ -11,7 +11,7 @@
 //! |---|---|---|
 //! | a cut keeps the face | `[operand 0 ..]` / `[operand 1 ..]` resolve; the index word a cutter side shares with a plate side is the plate's side (VUGSTUDYLIFT SR1386: the body's own lineage; SR1370 refused it `AmbiguousFace` 2) | both |
 //! | a boolean added after the word was written | brep_core wraps a kept face's source in its operand; VUGSTUDYLIFT (SR1386) peels operand 0, so the plain body's word `[swept extrude s1l4]` resolves to the same face, as written (SR1370 refused it `SourceGone`) | it resolves |
-//! | a groove splits the face | both pieces keep one source: `AmbiguousFace` 2 (VUG-BREP-NAMES-SPLIT owed) | the count |
+//! | a groove splits the face | both pieces keep one source: `AmbiguousFace` 2; VUGSTUDYLIFT (SR1387) the card offers each piece by its own piece word with its area and the faces only it touches (SR1370's card offered neither) | the count, two distinct words |
 //! | a cut removes the face | `SourceGone` naming the source and its entity | the fault |
 //! | the sketch entity is deleted | the word reads the id as gone: `SourceGone` naming the id as written | the fault |
 //! | a pattern's count drops below the instance | `SourceGone`; at a count that keeps it, it resolves | both |
@@ -230,7 +230,9 @@ fn what_an_edit_does_to_a_study_face_is_a_fix_card() {
         rect("s3", 5.0, 40.0, -1.0, 60.0, 21.0)
     );
     let f = the_failure(&canonical(&format!("{groove}{}", tail("[operand 0 [extrude cap_end 0 0]]"))));
-    assert!(matches!(&f.fault, Fault::AmbiguousFace { count: 2, .. }), "{f:?}");
+    let Fault::AmbiguousFace { count: 2, choices, .. } = &f.fault else { panic!("{f:?}") };
+    assert_eq!(choices.len(), 2);
+    assert!(choices[0].word.is_some() && choices[0].word != choices[1].word, "two distinct piece words: {choices:?}");
     writeln!(shown, "{f}").unwrap();
     // A cut that removes the x = 100 end.
     let trim = format!(
@@ -281,6 +283,59 @@ fn what_an_edit_does_to_a_study_face_is_a_fix_card() {
     assert_eq!(shown, PIN_FIX);
 }
 
+/// VUGSTUDYLIFT (SR1387, seat condition 6a): a mesh refusal that names an entity of the body by its brep Id names it by
+/// its durable word, as the document writes it: a triangular prism notched at its right-angle corner (the cut takes it
+/// to the general road; its 26.57 degree corners are under the mesher's limit), and a box extruded 25 degrees off
+/// the vertical (its 65 degree cap-to-side edges are under the mesher's 90). `UnsupportedSurface` and
+/// `UnsupportedCurve` are mapped the same way and no document reaches them: the general road's bodies are booleans,
+/// and brep_core refuses a boolean that meets a cone, sphere or torus face, or sections a curved face obliquely (the
+/// only road to an ellipse edge), before any mesh (measured: "classification against a cone, sphere or torus face",
+/// "section on a cone, sphere or torus face", "oblique section of a curved face").
+#[test]
+fn a_mesh_refusal_names_the_bodys_entity_by_its_word() {
+    let study = "material m1 of=part lib=steel-s235\nstudy t1 of=part h=5\n";
+    let notch = |z: f64, x0: f64, y0: f64, x1: f64, y1: f64, len: f64| {
+        format!("{}extrude notch sketch=s6 outer=s6l1 dir=[0 0 1] length={len} as=cut into=part\n", rect("s6", z, x0, y0, x1, y1))
+    };
+    let tri = |sk: &str, a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+        format!(
+            "sketch {sk} o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint {sk}a sketch={sk} x={} y={}\npoint {sk}b sketch={sk} x={} y={}\npoint {sk}c sketch={sk} x={} y={}\n\
+             line {sk}l1 sketch={sk} a={sk}a b={sk}b\nline {sk}l2 sketch={sk} a={sk}b b={sk}c\nline {sk}l3 sketch={sk} a={sk}c b={sk}a\n",
+            a.0, a.1, b.0, b.1, c.0, c.1
+        )
+    };
+    let prism = format!(
+        "{HEAD}{}extrude part sketch=s5 outer=s5l1 dir=[0 0 1] length=10\n{}{study}",
+        tri("s5", (0.0, 0.0), (20.0, 0.0), (0.0, 10.0)),
+        notch(-1.0, -1.0, -1.0, 3.0, 3.0, 12.0)
+    );
+    let lim = doc_core::Limits { elements: 50_000_000, bytes: 1 << 34 };
+    let mut shown = String::new();
+    // A 20 x 10 box extruded 25 degrees off the vertical: every face corner 65 degrees or more (at the 60 limit or
+    // over), its cap-to-side edges 65 degrees (under 90).
+    let leaning = format!(
+        "{HEAD}{}extrude part sketch=s5 outer=s5l1 dir=[{} 0 1] length=10\n{}{study}",
+        rect("s5", 0.0, 0.0, 0.0, 20.0, 10.0),
+        (25.0f64).to_radians().tan(),
+        notch(5.0, 8.0, -1.0, 12.0, 3.0, 3.0)
+    );
+    for text in [prism, leaning] {
+        let d = canonical(&text);
+        let r = replay(&d, d.tol);
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+        let e = doc_core::solve_study(&r.studies[0], lim, d.tol).unwrap_err();
+        let doc_core::StudyFault::Mesh { said, .. } = &e else { panic!("{e}") };
+        assert!(!said.contains("Id("), "no brep Id in the sentence: {said}");
+        writeln!(shown, "{said}").unwrap();
+    }
+    print!("{shown}");
+    assert_eq!(shown, PIN_MESH);
+}
+
+const PIN_MESH: &str = r#"study t1 (line 21) did not mesh: SharpFaceCorner: the face [operand 0 [extrude cap_start 0 0]] has a 26.57 degree corner at the vertex [vertex [operand 0 [extrude cap_start 0 0]] [operand 0 [swept extrude s5l1]] [operand 0 [swept extrude s5l2]]], under 60
+study t1 (line 23) did not mesh: SharpEdge: the faces at the edge [edge [operand 0 [extrude cap_start 0 0]] [operand 0 [swept extrude s5l4]]] meet at 65.00 degrees, under 90
+"#;
+
 const PIN_READ: &str = r#"line 13, column 16: SecondMaterial: body plate already has its material from m1; a body has one material (edit m1 instead)
 line 14, column 1: LoadKind: load l carries 0 of the load keys; a load carries exactly one of force, pressure, bearing, remote, moment, gravity
 line 14, column 1: LoadKind: load l carries 2 of the load keys (force, pressure); a load carries exactly one of force, pressure, bearing, remote, moment, gravity
@@ -292,7 +347,7 @@ line 14, column 17: WrongTarget("m1")
 line 12, column 13: NoMaterial: study t1 is of body plate, which has no material, and no body it was made from has one; write `material <id> of=plate lib=<library id>` before the study
 line 25, column 13: NoMaterial: study t1 is of body u, which has no material (a has steel-s235, b has al-6061-t6; a joined, cut or mirrored body takes none of theirs); write `material <id> of=u lib=<library id>` before the study
 "#;
-const PIN_FIX: &str = r#"line 24, hold: AmbiguousFace: the face [operand 0 [extrude cap_end 0 0]] is 2 faces of the body; name one by its source word: [operand 0 [extrude cap_start 0 0]], [operand 0 [swept extrude s1l1]], [operand 0 [swept extrude s1l2]], [operand 0 [swept extrude s1l3]], [operand 0 [swept extrude s1l4]], [operand 1 [extrude cap_start 0 0]], [operand 1 [swept extrude s3l2]], [operand 1 [swept extrude s3l4]]
+const PIN_FIX: &str = r#"line 24, hold: AmbiguousFace: the face [operand 0 [extrude cap_end 0 0]] is 2 faces of the body; choose one: [piece [operand 0 [extrude cap_end 0 0]] [touch [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l3]] [operand 0 [swept extrude s1l4]] [operand 1 [swept extrude s3l4]]]] (800.0 mm^2, touches [operand 0 [swept extrude s1l4]], [operand 1 [swept extrude s3l4]]) or [piece [operand 0 [extrude cap_end 0 0]] [touch [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l2]] [operand 0 [swept extrude s1l3]] [operand 1 [swept extrude s3l2]]]] (800.0 mm^2, touches [operand 0 [swept extrude s1l2]], [operand 1 [swept extrude s3l2]]); the body's other faces are [operand 0 [extrude cap_start 0 0]], [operand 0 [swept extrude s1l1]], [operand 0 [swept extrude s1l2]], [operand 0 [swept extrude s1l3]], [operand 0 [swept extrude s1l4]], [operand 1 [extrude cap_start 0 0]], [operand 1 [swept extrude s3l2]], [operand 1 [swept extrude s3l4]]
 line 24, hold: SourceGone: the word [operand 0 [swept extrude s1l2]] (entity s1l2) is on no face of the body (a later edit removed it, or its entity is gone)
 line 14, hold: SourceGone: the word [swept extrude s1l9] (entity s1l9) is on no face of the body (a later edit removed it, or its entity is gone)
 line 20, hold: SourceGone: the word [operand 1 [instance 2 [swept extrude s2o]]] (entity s2o) is on no face of the body (a later edit removed it, or its entity is gone)

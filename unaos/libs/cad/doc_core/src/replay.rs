@@ -96,13 +96,27 @@ pub enum Fault {
     /// material_core's refusal of a `material` statement's `lib=` (`UnknownMaterial`), passed through by its own name.
     Material(material_core::MaterialError),
     /// No face of the study's body is where the face word says (brep_core `NoSuch`): `name` the word without its outer
-    /// brackets, `faces` the body's face words that resolve to one face (the fix card's choices).
-    NoSuchFace { name: String, faces: Vec<String> },
-    /// The face word names `count` faces of the body (a face a boolean split, or an index word two operands share);
-    /// `faces` as for `NoSuchFace`.
-    AmbiguousFace { name: String, faces: Vec<String>, count: u32 },
+    /// brackets, `faces` the body's face words that resolve to one face (the fix card's choices: a face's source word,
+    /// else a split piece's piece word, VUGSTUDYLIFT SR1387). VUGSTUDYLIFT (SR1387): `unsplit` is set for a piece word
+    /// whose source is ONE face again (the split it was written for is gone): that face's word.
+    NoSuchFace { name: String, faces: Vec<String>, unsplit: Option<String> },
+    /// The face word names `count` faces of the body (a face a boolean split, or an index word two faces of the body's
+    /// own lineage carry); `faces` as for `NoSuchFace`. VUGSTUDYLIFT (SR1387): `choices` are the `count` faces it names,
+    /// each with its own word (a piece word for a split piece) and a hint a person can tell them apart by.
+    AmbiguousFace { name: String, faces: Vec<String>, count: u32, choices: Vec<FaceChoice> },
     /// A stored face word that does not read (only a Doc built in code can hold one): brep_core's named reason.
     BadFaceWord { name: String, what: &'static str },
+}
+
+/// VUGSTUDYLIFT (SR1387): one face an ambiguous face word names, as a fix card offers it: its word (outer brackets
+/// off; None when no word tells it apart: two pieces of one source touching the same faces), its area in mm^2 (the
+/// tessellation's at 0.01 mm chord, exact on a planar face with straight edges), and the words (outer brackets off) of
+/// the faces it shares an edge with that the other choices do not (what tells it apart where a person looks).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceChoice {
+    pub word: Option<String>,
+    pub area: f64,
+    pub touches: Vec<String>,
 }
 
 /// VUGDOCBOOL (SR1332): a live body after replay — `id` the statement that opened it (an extrude / revolve with
@@ -742,8 +756,8 @@ fn name_fault(e: brep_core::NameRefusal, name: String, index: bool, src: &Brep, 
     use brep_core::NameRefusal as N;
     let cands = || if index { unique_edges(src) } else { minted_edges(src, spell) };
     match e {
-        N::NoSuch { kind: brep_core::RefKind::Face } => Fault::NoSuchFace { name, faces: minted_faces(src, spell) }, // VUGSTUDY (SR1370)
-        N::Ambiguous { kind: brep_core::RefKind::Face, count } => Fault::AmbiguousFace { name, faces: minted_faces(src, spell), count },
+        N::NoSuch { kind: brep_core::RefKind::Face } => Fault::NoSuchFace { name, faces: minted_faces(src, spell), unsplit: None }, // VUGSTUDY (SR1370)
+        N::Ambiguous { kind: brep_core::RefKind::Face, count } => Fault::AmbiguousFace { name, faces: minted_faces(src, spell), count, choices: Vec::new() },
         N::NoSuch { .. } => Fault::NoSuchEdge { name, edges: cands() },
         N::Ambiguous { count, .. } => Fault::AmbiguousEdge { name, edges: cands(), count },
         N::SourceGone { src: s } => {
@@ -765,9 +779,75 @@ fn minted_edges(b: &Brep, spell: &dyn Fn(u32) -> Option<String>) -> Vec<String> 
 }
 
 /// VUGSTUDY (SR1370): the words (outer brackets off) of every face of `b` whose reference mints and spells, in face
-/// order: a face fix card's choices.
+/// order: a face fix card's choices. VUGSTUDYLIFT (SR1387): a face a boolean split mints no source word; its piece word
+/// (`Brep::piece_ref`) stands in, so every piece a person can name is offered.
 fn minted_faces(b: &Brep, spell: &dyn Fn(u32) -> Option<String>) -> Vec<String> {
-    (0..b.faces.len() as u32).filter_map(|f| b.face_ref(f).ok()).filter_map(|r| spell_word(&r, &[], spell)).map(|w| unbracket(&w)).collect()
+    (0..b.faces.len() as u32).filter_map(|f| minted_face(b, f, spell)).collect()
+}
+
+/// VUGSTUDYLIFT (SR1387): the word (outer brackets off) of face slot `f`: its source word, else its piece word; None
+/// when neither mints or an entity has no spelling.
+fn minted_face(b: &Brep, f: u32, spell: &dyn Fn(u32) -> Option<String>) -> Option<String> {
+    b.face_ref(f).or_else(|_| b.piece_ref(f)).ok().and_then(|r| spell_word(&r, &[], spell)).map(|w| unbracket(&w))
+}
+
+/// VUGSTUDYLIFT (SR1387): the slots of the faces face slot `f` shares an edge with (itself excluded), in slot order.
+fn neighbours(b: &Brep, f: u32) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    let Some(face) = b.faces.get(f as usize) else { return out };
+    for &lp in core::iter::once(&face.outer).chain(face.inner.iter()) {
+        let Some(l) = b.loops.get(lp as usize) else { continue };
+        for &ce in &l.coedges {
+            let Some(c) = b.coedges.get(ce as usize) else { continue };
+            for (k, o) in b.coedges.iter().enumerate() {
+                if o.edge == c.edge && k as u32 != ce {
+                    if let Some(g) = b.loops.get(o.loop_ as usize).map(|x| x.face) {
+                        if g != f && !out.contains(&g) {
+                            out.push(g);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// VUGSTUDYLIFT (SR1387): the fix card's choices for the faces `slots` an ambiguous word names ([`FaceChoice`]).
+pub(crate) fn face_choices(b: &Brep, slots: &[u32], spell: &dyn Fn(u32) -> Option<String>, tol: Tol) -> Vec<FaceChoice> {
+    let area = |f: u32| -> f64 {
+        let Some(id) = b.faces.get(f as usize).map(|x| x.id) else { return 0.0 };
+        match brep_core::tessellate(b, 0.01, tol) {
+            Ok(t) => t
+                .mesh
+                .triangles
+                .iter()
+                .zip(t.face_of.iter())
+                .filter(|(_, g)| **g == id)
+                .map(|(tri, _)| {
+                    let p = |k: usize| t.mesh.positions[tri[k] as usize];
+                    0.5 * (p(1) - p(0)).cross(p(2) - p(0)).mag()
+                })
+                .sum(),
+            Err(_) => 0.0,
+        }
+    };
+    let rings: Vec<Vec<u32>> = slots.iter().map(|&f| neighbours(b, f)).collect();
+    let word_of = |g: u32| -> String {
+        minted_face(b, g, spell).unwrap_or_else(|| {
+            spell_word(&brep_core::Ref::Face(b.faces[g as usize].src.clone()), &[], spell).map(|w| unbracket(&w)).unwrap_or_default()
+        })
+    };
+    slots
+        .iter()
+        .zip(rings.iter())
+        .map(|(&f, ring)| FaceChoice {
+            word: minted_face(b, f, spell),
+            area: area(f),
+            touches: ring.iter().filter(|g| !rings.iter().all(|r| r.contains(g))).map(|&g| word_of(g)).collect(),
+        })
+        .collect()
 }
 
 /// VUGSTUDY (SR1370): the canonical word of a face a person picked on a body this document replayed (`Brep::face_ref`
@@ -1298,7 +1378,7 @@ fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>, work: &[W
                 };
                 let rf = match face {
                     None => None,
-                    Some(w) => match study_face(&outs[k].0.body, w, i, ids) {
+                    Some(w) => match study_face(&outs[k].0.body, w, i, ids, tol) {
                         Ok(rf) => Some(rf),
                         Err(f) => {
                             fail(r, line, id, f);
@@ -1340,11 +1420,30 @@ fn study_sweep(doc: &Doc, of: &str, by_id: &BTreeMap<String, usize>, work: &[Wor
 
 /// A support's / load's face word (statement index `at`) read with the entities declared before it (THE word road,
 /// [`read_word`]) and resolved on `body` by brep_core's `resolve_face`; a refusal by name ([`name_fault`]).
-fn study_face(body: &Brep, w: &str, at: usize, ids: &Ids) -> Result<brep_core::Ref, Fault> {
+fn study_face(body: &Brep, w: &str, at: usize, ids: &Ids, tol: Tol) -> Result<brep_core::Ref, Fault> {
     let (rf, gone) = read_word(w, &|x: &str| ids.look(x, at)).map_err(|(e, _)| Fault::BadFaceWord { name: unbracket(w), what: e.what })?;
+    let spell = |k: u32| ids.name(k, usize::MAX);
     match body.resolve_face(&rf) {
         Ok(_) => Ok(rf),
-        Err(e) => Err(name_fault(e, unbracket(w), matches!(rf, brep_core::Ref::Name(_)), body, &gone, &|k| ids.name(k, usize::MAX))),
+        Err(e) => Err(match name_fault(e, unbracket(w), matches!(rf, brep_core::Ref::Name(_)), body, &gone, &spell) {
+            // VUGSTUDYLIFT (SR1387): the faces the word names, each with its word and a hint.
+            Fault::AmbiguousFace { name, faces, count, .. } => {
+                let slots = body.face_matches(&rf).unwrap_or_default();
+                Fault::AmbiguousFace { name, faces, count, choices: face_choices(body, &slots, &spell, tol) }
+            }
+            // VUGSTUDYLIFT (SR1387): a piece word whose source is one face again: the split is gone; that face's word.
+            Fault::NoSuchFace { name, faces, .. } => {
+                let unsplit = match &rf {
+                    brep_core::Ref::Piece { of, .. } => match body.face_matches(&brep_core::Ref::Face(of.clone())).as_deref() {
+                        Ok([one]) => minted_face(body, *one, &spell),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                Fault::NoSuchFace { name, faces, unsplit }
+            }
+            other => other,
+        }),
     }
 }
 
@@ -1387,10 +1486,36 @@ impl core::fmt::Display for Failure {
         write!(f, "line {}, {}: ", self.line, self.id)?;
         let list = |xs: &[String]| xs.iter().map(|x| alloc::format!("[{x}]")).collect::<Vec<_>>().join(", ");
         match &self.fault {
-            Fault::NoSuchFace { name, faces } => {
+            Fault::NoSuchFace { name, faces, unsplit: Some(one) } => write!(
+                f,
+                "NoSuchFace: the piece [{name}] is not split off any more: its face is one face again, [{one}]; its faces are {}",
+                list(faces)
+            ),
+            Fault::NoSuchFace { name, faces, .. } => {
                 write!(f, "NoSuchFace: the face [{name}] is no face of the body; its faces are {}", list(faces))
             }
-            Fault::AmbiguousFace { name, faces, count } => write!(
+            Fault::AmbiguousFace { name, faces, count, choices } if !choices.is_empty() => {
+                // VUGSTUDYLIFT (SR1387): the faces it names as a person's choice, each with its hint.
+                let hint = |c: &FaceChoice| {
+                    let t = if c.touches.is_empty() { String::new() } else { alloc::format!(", touches {}", list(&c.touches)) };
+                    alloc::format!("{:.1} mm^2{t}", c.area)
+                };
+                let named: Vec<String> = choices
+                    .iter()
+                    .map(|c| match &c.word {
+                        Some(w) => alloc::format!("[{w}] ({})", hint(c)),
+                        None => alloc::format!("a face no word tells apart ({})", hint(c)),
+                    })
+                    .collect();
+                let mut rest: Vec<String> = faces.clone();
+                rest.retain(|x| !choices.iter().any(|c| c.word.as_deref() == Some(x.as_str())));
+                write!(f, "AmbiguousFace: the face [{name}] is {count} faces of the body; choose one: {}", named.join(" or "))?;
+                if choices.iter().all(|c| c.word.is_none()) {
+                    write!(f, "; they have one source and touch the same faces, so no word tells them apart: change the model so they differ, or name another face")?;
+                }
+                write!(f, "; the body's other faces are {}", list(&rest))
+            }
+            Fault::AmbiguousFace { name, faces, count, .. } => write!(
                 f,
                 "AmbiguousFace: the face [{name}] is {count} faces of the body; name one by its source word: {}",
                 list(faces)

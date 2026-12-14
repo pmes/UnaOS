@@ -1,0 +1,4 @@
+load-gate: load 0.59 avail 15059 MB at 20:56:52
+test a_mesh_refusal_names_the_bodys_entity_by_its_word ... FAILED
+no brep Id in the sentence: study t1 (line 21) did not mesh: SharpFaceCorner: face Id(11) has a 26.57 degree corner at vertex Id(4), under 60
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
