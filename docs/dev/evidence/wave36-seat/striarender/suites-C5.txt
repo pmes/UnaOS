@@ -1,0 +1,9 @@
+C5 runs, ONCE each on this commit's tree (no test file under handlers/ edited):
+cargo build -p timeline_core --no-default-features --features render -> rc=0
+cargo test -p timeline_core -> rc=0; passed 1768 failed 0 (C2's 1759 + the 2 pan tests C4 moved + 7 raster tests)
+cargo test -p stria --test nle --test nle_export -> rc=101: nle 1394 passed, 1 failed (striaentryusage_bare_word_refused_with_usage, tests/nle.rs:19890, the known container-font red); cargo stopped there without --no-fail-fast, so nle_export ran separately:
+cargo test -p stria --test nle_export -> rc=0; 41 passed (started at load 6.19, above the brief's 6: noted)
+cargo test -p nle -> rc=0; 3 + 57 passed
+
+by name: cargo test -p timeline_core --lib render::tests -> rc=0; test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 849 filtered out; finished in 0.04s
+         cargo test -p timeline_core --lib striarender_raster_split (with the 33x25 case) -> test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 867 filtered out; finished in 0.00s

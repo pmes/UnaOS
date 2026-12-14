@@ -1,0 +1,3 @@
+C2 go-reds (by name, each restored and cmp-checked):
+1. open() ignores the pre-roll -> striarender_sound_preroll rc=101 panicked tests.rs:410 (a reversed window's seam hears the garbage)
+2. to_i16 truncates instead of rounding -> striarender_sound_gain rc=101 panicked tests.rs:372 (after the samples were moved 0.6 LSB off the grid: the first rounding mutant passed, rc=0, because every sample was exact; the test was made to discriminate)

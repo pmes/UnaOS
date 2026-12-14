@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! STRIARENDER: the video road, moved from Stria's render (`handlers/stria/src/nle.rs` `vid_frame`, `Vid::show`,
+//! `vid_back`, `reel_rgba`, `cropped`, `vmix_frame`, `stack_rgba`, `shows_alone`, `xformed`) and generic over the face's
+//! [`Source`]: the step's own run (`live`), the transition / opacity layer's (`mix`) and one run per stack layer, moved
+//! between slots by timeline_core's handoff (`vmix::hand_on`, `take_outgoing`, `take_stack`). A run opens at the
+//! keyframe at or before its target and only reads forward; the picture shown is the first within half a tick of the
+//! target, earlier ones decoded unseen, a later one holding the last (a slower source repeats); a run stepping
+//! backwards is served from its cache of the last pictures it decoded (`schedule::back_step`).
+
+use alloc::collections::VecDeque;
+use alloc::vec::Vec;
+
+use super::{Budget, Error, Event, Picture, Refusal, Report, Source, VideoRun};
+use crate::schedule::{self, back_keep, back_pick, back_step, BackStep, Step, BACK_CACHE, STACK_UNDER};
+use crate::view::{Canvas, Order, Still, FIELD};
+use crate::{vmix, Grade, Kind, SizePolicy, SourceId, Timeline};
+
+/// One decode run from a keyframe.
+pub(crate) struct Run<V: VideoRun> {
+    src: SourceId,
+    origin: i64,
+    v: V,
+    peeked: Option<Held<V::Pic>>,
+    last: Option<Held<V::Pic>>,
+    back: VecDeque<Held<V::Pic>>,
+    /// STRIARENDER C5 (SR1385): under a caller's raster, each picture is fitted into the `w x h` box by this policy as it
+    /// is pulled (the source picture dropped at once); `None`: the run holds source pictures (today's road).
+    fit: Option<(SizePolicy, u32, u32)>,
+    /// The size of the last frame this run showed (the size event's one line per change).
+    size: Option<(u32, u32)>,
+    track: (u32, u32),
+    done: bool,
+}
+
+impl<V: VideoRun> Run<V> {
+    fn held(&self) -> usize {
+        self.peeked.iter().chain(self.last.iter()).chain(self.back.iter()).map(|p| p.bytes()).sum()
+    }
+}
+
+/// STRIARENDER C5 (SR1385): a picture a run holds: the source's own, or (under a caller's raster) already fitted into
+/// the raster box at pull time.
+#[derive(Clone)]
+pub(crate) enum Held<P> {
+    Src(P),
+    Fit(Fitted),
+}
+
+/// A picture fitted into the raster box at pull: its time, its own size (the size events read it), the box's RGBA (bars
+/// `FIELD`) and the rect the picture covers in the box (the grade is applied there only, so the bars stay `FIELD`).
+#[derive(Clone)]
+pub(crate) struct Fitted {
+    pts: i64,
+    now: (u32, u32),
+    rgba: Vec<u8>,
+    dst: yuv_core::scale::Rect,
+}
+
+impl<P: Picture> Held<P> {
+    fn pts_ns(&self) -> i64 {
+        match self {
+            Held::Src(p) => p.pts_ns(),
+            Held::Fit(f) => f.pts,
+        }
+    }
+    fn bytes(&self) -> usize {
+        match self {
+            Held::Src(p) => p.bytes(),
+            Held::Fit(f) => f.rgba.len(),
+        }
+    }
+}
+
+/// STRIARENDER C5: source picture `p` fitted into a `w x h` box by `fit` NOW, through the same road `reel_rgba` fits a
+/// frame by at show time (`Canvas::blit_policy`: `SizePolicy::place` + yuv_core::scale's ONE `nearest_rows`, bars
+/// `FIELD`); one transient full-size conversion, dropped on return. A picture of the box's size is converted only.
+fn fit_pic<P: Picture>(p: &P, fit: SizePolicy, w: u32, h: u32) -> Fitted {
+    let (sw, sh) = p.size();
+    let mut full = alloc::vec![0u8; sw as usize * sh as usize * 4];
+    p.rgba_into(&mut full);
+    let whole = yuv_core::scale::Rect { w: w as usize, h: h as usize, x: 0, y: 0 };
+    if (sw, sh) == (w, h) {
+        return Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: full, dst: whole };
+    }
+    let dst = fit.place(sw as usize, sh as usize, w as usize, h as usize).dst;
+    let mut c = Canvas::new(w, h, Order::Rgba);
+    c.rect(0, 0, w as i64, h as i64, FIELD);
+    c.blit_policy(&Still { width: sw, height: sh, rgba: full }, 0, 0, w, h, fit);
+    Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: c.px, dst }
+}
+
+/// The runs a step decodes on.
+pub(crate) struct Runs<V: VideoRun> {
+    live: Option<Run<V>>,
+    mix: Option<Run<V>>,
+    stack: [Option<Run<V>>; STACK_UNDER],
+}
+
+impl<V: VideoRun> Default for Runs<V> {
+    fn default() -> Self {
+        Runs { live: None, mix: None, stack: Default::default() }
+    }
+}
+
+impl<V: VideoRun> Runs<V> {
+    /// The runs moved for step `s`: timeline_core's handoff, the outgoing rule, then the unused stack runs dropped (the
+    /// host's order).
+    pub(crate) fn hand(&mut self, s: &Step) {
+        vmix::hand_on(s, &mut self.live, &mut self.mix, &mut self.stack, |r| r.src);
+        vmix::take_outgoing(s, &mut self.live, &mut self.mix, |r| r.src);
+        vmix::take_stack(s, &mut self.stack);
+    }
+    /// Bytes every run holds.
+    pub(crate) fn held(&self) -> usize {
+        self.live.iter().chain(self.mix.iter()).chain(self.stack.iter().flatten()).map(|r| r.held()).sum()
+    }
+}
+
+/// A picture the road hands on: a source picture, or RGBA the core made (a title card, a sequence file).
+pub(crate) enum Shot<P> {
+    Pic(Held<P>),
+    Rgba { w: u32, h: u32, px: Vec<u8> },
+}
+
+impl<P: Picture> Shot<P> {
+    fn size(&self) -> (u32, u32) {
+        match self {
+            Shot::Pic(Held::Src(p)) => p.size(),
+            Shot::Pic(Held::Fit(f)) => f.now,
+            Shot::Rgba { w, h, .. } => (*w, *h),
+        }
+    }
+    fn rgba(&self) -> Vec<u8> {
+        match self {
+            Shot::Pic(Held::Fit(f)) => f.rgba.clone(),
+            Shot::Pic(Held::Src(p)) => {
+                let (w, h) = p.size();
+                let mut out = alloc::vec![0u8; w as usize * h as usize * 4];
+                p.rgba_into(&mut out);
+                out
+            }
+            Shot::Rgba { px, .. } => px.clone(),
+        }
+    }
+}
+
+/// The step's context.
+pub(crate) struct Cx<'a> {
+    pub tl: &'a Timeline,
+    pub w: u32,
+    pub h: u32,
+    pub tol: i64,
+    pub proxy: bool,
+    pub report: &'a mut Report,
+    pub budget: &'a mut Budget,
+    pub refusals: &'a mut Vec<Refusal>,
+    /// A clock drives this render: a layer that does not fit is a named refusal (else `Error::Room`).
+    pub live: bool,
+    pub out_t: i64,
+    /// STRIARENDER C5 (SR1385): the raster is the caller's: Adopt fits as Letterbox (a frame never leaves the raster).
+    pub fixed: bool,
+    /// Under `fixed`, runs fit each picture at pull (the default; false only for the test's show-time reference road).
+    pub fit_pull: bool,
+}
+
+impl Cx<'_> {
+    fn raster(&self) -> usize {
+        self.w as usize * self.h as usize * 4
+    }
+    /// `what` (a layer of `need` bytes) beside `held`: Ok(true) fits; Ok(false) refused by name (live); Err offline.
+    fn layer(&mut self, held: usize, need: usize, what: &'static str) -> Result<bool, Error> {
+        match self.budget.fits(held, need) {
+            Ok(()) => Ok(true),
+            Err((need, free)) if self.live => {
+                self.refusals.push(Refusal { out_t: self.out_t, what, need, free });
+                Ok(false)
+            }
+            Err((need, free)) => Err(Error::Room { what, need, free }),
+        }
+    }
+}
+
+fn pic_bytes<S: Source>(cx: &Cx, src: &S, id: SourceId) -> usize {
+    if cx.fixed && cx.fit_pull {
+        return cx.raster(); // STRIARENDER C5: a run holds raster-box pictures
+    }
+    src.facts(cx.tl, id).and_then(|f| f.video).map_or(cx.w as usize * cx.h as usize * 4, |v| v.pic_bytes)
+}
+
+/// A step that shows its own frame alone: no mix, or a kept opaque tick (`MixFor::OpacityRun`).
+fn shows_alone(tl: &Timeline, s: &Step) -> bool {
+    s.vmix.is_none() || schedule::mix_for(tl, s) == Some(schedule::MixFor::OpacityRun)
+}
+
+/// The step's own frame `(w, h, RGBA)`, graded, fitted and cropped (`show` false: its run pulled, nothing converted).
+pub(crate) fn own<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mut S, s: &Step, id: SourceId, show: bool) -> Result<(u32, u32, Vec<u8>), Error> {
+    let held = runs.held();
+    if let Err((need, free)) = cx.budget.fits(held, cx.raster() + pic_bytes(cx, src, id)) {
+        return Err(Error::Room { what: "picture", need, free });
+    }
+    let f = frame(cx, &mut runs.live, src, id, s.src_t, s.seek, cx.proxy)?;
+    if !show {
+        return Ok((0, 0, Vec::new()));
+    }
+    let tl = cx.tl;
+    let (rgba, fw, fh) = reel_rgba(cx, src, id, &f, &mut runs.live, tl.reel_fit(id, shows_alone(tl, s)), tl.grade_at(s.track, s.out_t, false));
+    Ok((fw, fh, cropped(tl, s.track, s.out_t, false, rgba, fw, fh, tl.reel_fit(id, s.vmix.is_none()))))
+}
+
+/// The RGBA a video step shows: its own `b`, or inside a mix `b` over the outgoing / lower layer (composited over the
+/// stack under it). `show` false pulls the layers' runs only.
+pub(crate) fn mixed<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mut S, s: &Step, b: &[u8], show: bool) -> Result<Vec<u8>, Error> {
+    let Some(m) = s.vmix else { return Ok(b.to_vec()) };
+    let (w, h) = (cx.w, cx.h);
+    let tl = cx.tl;
+    let a = match m.src {
+        Some(o) => {
+            let what = if schedule::mix_for(tl, s).is_some_and(|f| f.is_opacity()) { "opacity" } else { "transition" };
+            let need = cx.raster() + pic_bytes(cx, src, o);
+            if !cx.layer(runs.held(), need, what)? {
+                runs.mix = None;
+                runs.stack = Default::default();
+                return Ok(b.to_vec());
+            }
+            let f = frame(cx, &mut runs.mix, src, o, m.src_t, m.seek, cx.proxy)?;
+            if !show {
+                stack(cx, runs, src, s, Vec::new(), false)?;
+                return Ok(Vec::new());
+            }
+            let fit = tl.reel_fit(o, false);
+            let (ra, _, _) = reel_rgba(cx, src, o, &f, &mut runs.mix, fit, tl.grade_at(s.track, s.out_t, true));
+            stack(cx, runs, src, s, cropped(tl, s.track, s.out_t, true, ra, w, h, fit), true)?
+        }
+        None => [0u8, 0, 0, 255].repeat(w as usize * h as usize),
+    };
+    if !show {
+        return Ok(Vec::new());
+    }
+    let placed = tl.place_step(s, a.as_chunks::<4>().0, b.as_chunks::<4>().0, w as usize, h as usize).map(|p| p.into_flattened());
+    Ok(placed.unwrap_or_else(|| {
+        if shows_alone(tl, s) {
+            b.to_vec()
+        } else {
+            let mut out = a;
+            vmix::mix_step(m.kind, m.t, &mut out, b, w, h);
+            out
+        }
+    }))
+}
+
+/// `top` composited over `s.stack` (timeline_core's ONE order); each layer on its own run, fitted, ungraded.
+fn stack<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mut S, s: &Step, mut top: Vec<u8>, show: bool) -> Result<Vec<u8>, Error> {
+    if s.stack == schedule::NO_STACK {
+        return Ok(top);
+    }
+    let layers = s.stack.iter().take_while(|m| m.is_some()).flatten().filter_map(|m| m.src).collect::<Vec<_>>();
+    let need: usize = layers.iter().map(|&o| cx.raster() + pic_bytes(cx, src, o)).sum();
+    if !cx.layer(runs.held(), need, "stack")? {
+        runs.stack = Default::default();
+        return Ok(top);
+    }
+    if !show {
+        for (j, m) in s.stack.iter().enumerate() {
+            let Some(m) = m else { break };
+            if let Some(o) = m.src {
+                frame(cx, &mut runs.stack[j], src, o, m.src_t, m.seek, false)?;
+            }
+        }
+        return Ok(top);
+    }
+    let (w, h) = (cx.w, cx.h);
+    vmix::stack_composite(s, &mut top, w, h, |j, m| -> Result<Vec<u8>, Error> {
+        let o = m.src.expect("stack_composite asks only for a layer with a source");
+        let f = frame(cx, &mut runs.stack[j], src, o, m.src_t, m.seek, false)?;
+        Ok(reel_rgba(cx, src, o, &f, &mut runs.stack[j], cx.tl.reel_fit(o, false), Grade::IDENTITY).0)
+    })?;
+    Ok(top)
+}
+
+/// The picture of `id` at source tick `src_t` on `slot`: a title's card, a sequence's file, a backward step's cached
+/// picture, else the run (opened at `seek`, or at the keyframe before the target when the run is on another source).
+fn frame<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: SourceId, src_t: i64, seek: Option<i64>, proxy: bool) -> Result<Shot<<S::V as VideoRun>::Pic>, Error> {
+    let tl = cx.tl;
+    if let Some(text) = tl.source(id).and_then(|x| x.title.as_deref()) {
+        *slot = None;
+        let style = tl.source(id).map(|x| x.title_style).unwrap_or(crate::TitleStyle::DEFAULT);
+        let st: Still = src.title(text, &style, cx.w, cx.h);
+        return Ok(Shot::Rgba { w: st.width, h: st.height, px: st.rgba });
+    }
+    if let Some(q) = src.facts(tl, id).and_then(|f| f.seq) {
+        *slot = None;
+        return super::seq::frame(tl, src, id, q, src_t);
+    }
+    if let Some(p) = back(cx, slot, src, id, src_t, seek)? {
+        return Ok(Shot::Pic(p));
+    }
+    let target = tl.tb.to_ns(src_t);
+    if seek.is_some() || slot.as_ref().map(|r| r.src) != Some(id) {
+        let key = match seek {
+            Some(k) => k,
+            None => src.keyframe_ns(id, Kind::Video, target).ok_or(Error::NoStream(id, Kind::Video))?,
+        };
+        *slot = None;
+        let v = src.open_video(id, key, proxy)?;
+        let track = v.track_size();
+        let size = v.proxied().then_some(track);
+        let fit = run_fit(cx, id);
+        *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size, track, done: false });
+        cx.report.seeks += 1;
+    }
+    let r = slot.as_mut().expect("opened above");
+    let f = show(r, target, cx.tol, &mut cx.report.runup_frames);
+    if r.v.stood_in() {
+        src.event(Event::StandIn(id));
+    }
+    f.map(Shot::Pic)
+}
+
+/// STRIARENDER C5: the fit a run of `id` applies at pull: under a caller's raster the reel's policy as a mix places it
+/// (`reel_fit(.., false)`: Adopt is Letterbox), into the raster; else none.
+fn run_fit(cx: &Cx, id: SourceId) -> Option<(SizePolicy, u32, u32)> {
+    (cx.fixed && cx.fit_pull).then(|| (cx.tl.reel_fit(id, false), cx.w, cx.h))
+}
+
+/// The next picture of run `r`: the source's own, or under a caller's raster fitted at once (the source picture dropped).
+fn pull<V: VideoRun>(r: &mut Run<V>) -> Result<Option<Held<V::Pic>>, Error> {
+    if r.done {
+        return Ok(None);
+    }
+    let p = r.v.pull()?;
+    r.done = p.is_none();
+    Ok(p.map(|p| match r.fit {
+        Some((fit, w, h)) => Held::Fit(fit_pic(&p, fit, w, h)),
+        None => Held::Src(p),
+    }))
+}
+
+/// The picture on screen at source time `target` (ns): the first within `tol`; earlier ones decoded unseen; a later
+/// one (a source slower than the timeline) holds the last.
+fn show<V: VideoRun>(r: &mut Run<V>, target: i64, tol: i64, runup: &mut u64) -> Result<Held<V::Pic>, Error> {
+    loop {
+        if r.peeked.is_none() {
+            r.peeked = pull(r)?;
+        }
+        let Some(f) = r.peeked.as_ref() else { return Err(Error::Short(r.src)) };
+        let rel = f.pts_ns() - r.origin;
+        if rel < target - tol {
+            *runup += 1;
+            r.last = r.peeked.take();
+            continue;
+        }
+        if rel <= target + tol {
+            r.last = r.peeked.take();
+            return Ok(r.last.clone().expect("just set"));
+        }
+        return Ok(r.last.clone().unwrap_or_else(|| f.clone()));
+    }
+}
+
+/// The picture at `src_t` when `slot`'s run of `id` (no `seek`) steps backwards; `None`: the forward road.
+fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: SourceId, src_t: i64, seek: Option<i64>) -> Result<Option<Held<<S::V as VideoRun>::Pic>>, Error> {
+    let target = cx.tl.tb.to_ns(src_t);
+    let tol = cx.tol;
+    let Some(r) = slot.as_mut().filter(|r| r.src == id && seek.is_none()) else { return Ok(None) };
+    let Some(shown) = r.last.as_ref().map(|f| f.pts_ns() - r.origin) else { return Ok(None) };
+    let origin = r.origin;
+    match back_step(target, shown, tol, r.back.front().map(|f| f.pts_ns() - origin)) {
+        BackStep::Forward => return Ok(None),
+        BackStep::Hold => return Ok(r.last.clone()),
+        BackStep::Drop => {
+            *slot = None;
+            return Ok(None);
+        }
+        BackStep::Cached => {
+            let f = back_pick(&r.back, target, tol, |f| f.pts_ns() - origin).cloned().expect("the front qualifies");
+            r.last = Some(f.clone());
+            if r.v.stood_in() {
+                src.event(Event::StandIn(id));
+            }
+            return Ok(Some(f));
+        }
+        BackStep::Refill => {}
+    }
+    // The cache's depth is what the budget holds beside the other runs (never a pixel changed: a shallower cache refills
+    // more often); not one picture is `Error::Room`.
+    let per = pic_bytes(cx, src, id).max(1);
+    let depth = BACK_CACHE.min(cx.budget.free(0).saturating_sub(cx.raster()) / per);
+    if depth == 0 {
+        return Err(Error::Room { what: "reverse", need: per, free: cx.budget.free(0) });
+    }
+    let key = src.keyframe_ns(id, Kind::Video, target).ok_or(Error::NoStream(id, Kind::Video))?;
+    *slot = None;
+    let v = src.open_video(id, key, false)?;
+    let track = v.track_size();
+    let fit = run_fit(cx, id);
+    *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size: None, track, done: false });
+    cx.report.seeks += 1;
+    let r = slot.as_mut().expect("opened above");
+    loop {
+        if r.peeked.is_none() {
+            r.peeked = pull(r)?;
+        }
+        let rel = match r.peeked.as_ref() {
+            Some(f) => f.pts_ns() - r.origin,
+            None => break,
+        };
+        if rel > target + tol {
+            break;
+        }
+        let f = r.peeked.take().expect("just seen");
+        back_keep(&mut r.back, f);
+        while r.back.len() > depth {
+            r.back.pop_front();
+        }
+        cx.report.runup_frames += 1;
+    }
+    let f = match r.back.back() {
+        Some(f) => {
+            cx.report.runup_frames = cx.report.runup_frames.saturating_sub(1);
+            f.clone()
+        }
+        None => r.peeked.clone().ok_or(Error::Short(id))?,
+    };
+    r.last = Some(f.clone());
+    if r.v.stood_in() {
+        src.event(Event::StandIn(id));
+    }
+    Ok(Some(f))
+}
+
+/// A frame of `id` as RGBA at the programme size: graded on its own size, then a frame whose size is not the
+/// programme's fitted into its reel's box by the reel's policy over `FIELD` (Adopt: handed on at its own size), the size
+/// event named once per change of the run's frame size. Returns the RGBA and its size.
+fn reel_rgba<S: Source>(cx: &mut Cx, src: &mut S, id: SourceId, f: &Shot<<S::V as VideoRun>::Pic>, slot: &mut Option<Run<S::V>>, fit: SizePolicy, g: Grade) -> (Vec<u8>, u32, u32) {
+    let (w, h) = (cx.w, cx.h);
+    let now = f.size();
+    let reel = src.facts(cx.tl, id).and_then(|x| x.video).map(|v| (v.w, v.h)).filter(|&(rw, rh)| rw > 0 && rh > 0).unwrap_or(now);
+    let last = slot.as_mut().and_then(|r| r.size.replace(now));
+    let rt = slot.as_ref().map(|r| r.track);
+    if let Shot::Pic(Held::Fit(fz)) = f {
+        // STRIARENDER C5 (SR1385): fitted at pull into the raster box; the same events at show, the grade on the picture's
+        // rect only (the bars stay FIELD, as a grade before the fit leaves them)
+        let mut rgba = fz.rgba.clone();
+        if g != Grade::IDENTITY {
+            let (bw, d) = (w as usize, fz.dst);
+            for y in d.y..d.y + d.h {
+                g.apply(&mut rgba[(y * bw + d.x) * 4..(y * bw + d.x + d.w) * 4]);
+            }
+        }
+        if now != (w, h) && last != Some(now) {
+            let bx = crate::reel_box(reel, (w, h));
+            src.event(Event::Size { src: id, from: now, to: bx, fit: cx.tl.reel_fit(id, false), adopted: false, switch: reel == bx });
+        }
+        return (rgba, w, h);
+    }
+    let mut rgba = f.rgba();
+    if g != Grade::IDENTITY {
+        g.apply(&mut rgba);
+    }
+    if now == (w, h) {
+        return (rgba, w, h);
+    }
+    let bx = crate::reel_box(reel, (w, h));
+    let fit = if fit == SizePolicy::Adopt && (cx.fixed || rt.is_some_and(|t| t != reel)) { SizePolicy::Letterbox } else { fit }; // STRIARENDER C5: under a caller's raster Adopt fits
+    if fit == SizePolicy::Adopt {
+        if last != Some(now) {
+            src.event(Event::Size { src: id, from: now, to: now, fit, adopted: true, switch: reel == bx });
+        }
+        return (rgba, now.0, now.1);
+    }
+    if last != Some(now) {
+        src.event(Event::Size { src: id, from: now, to: bx, fit, adopted: false, switch: reel == bx });
+    }
+    let mut c = Canvas::new(bx.0, bx.1, Order::Rgba);
+    c.rect(0, 0, bx.0 as i64, bx.1 as i64, FIELD);
+    c.blit_policy(&Still { width: now.0, height: now.1, rgba }, 0, 0, bx.0, bx.1, fit);
+    (c.px, bx.0, bx.1)
+}
+
+/// `rgba` (`w x h`) through the clip's crop by timeline_core's ONE crop pass, bars `FIELD`; a placed clip's own crop is
+/// applied inside its rect (`place_step`), so its own frame is not cropped here.
+#[allow(clippy::too_many_arguments)]
+fn cropped(tl: &Timeline, track: Option<usize>, out_t: i64, outgoing: bool, rgba: Vec<u8>, w: u32, h: u32, fit: SizePolicy) -> Vec<u8> {
+    let crop = track.map_or(crate::Crop::NONE, |ti| tl.crop_at(ti, out_t, outgoing));
+    if crop == crate::Crop::NONE || (!outgoing && track.is_some_and(|ti| tl.xform_at(ti, out_t) != crate::Xform::NONE)) {
+        return rgba;
+    }
+    let (px, _) = rgba.as_chunks::<4>();
+    crate::crop_frame(px, w as usize, h as usize, crop, fit, FIELD).into_flattened()
+}

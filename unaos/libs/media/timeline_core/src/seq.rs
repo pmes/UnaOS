@@ -164,6 +164,13 @@ pub fn file_at(first: u64, k: u64, rate: Rate) -> Option<u64> {
     first.checked_add(u64::try_from(off).ok()?)
 }
 
+/// STRIARENDER (LEDGER SR1359): the canvas of file `n` an animated sequence file shows at source tick `k` of a reel starting
+/// at file `first`: `k` minus the file's first tick (`ticks(n - first)`, the inverse of [`file_at`]); 0 at one file per tick.
+/// Moved from Stria's `Seq::frame_in`, the render core's pick (both faces).
+pub fn frame_in(first: u64, k: i64, n: u64, rate: Rate) -> usize {
+    usize::try_from(k.saturating_sub(ticks(n.saturating_sub(first), rate))).unwrap_or(0)
+}
+
 // ---- STRIAKSEQRATEFACE (LEDGER SR9151): the rate word's rule (named tail block) ----
 // The `seqrate` word's ladder, its next-above pick and the reel's length at the new rate (STRIASEQFACE SR9088's, moved from
 // Stria's `Sources::seq_rerate`): ONE rule the host face's `seqrate` / `@` and the kernel Player's `@` key call; both commit

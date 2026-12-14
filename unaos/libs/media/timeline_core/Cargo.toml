@@ -16,8 +16,14 @@ libm = { version = "0.2", default-features = false }
 # NLESIZEPOLICY (LEDGER SR394): yuv_core::scale, the ONE letterbox `fit` + `nearest_rows` (no deps, no alloc; already in both locks
 # through av1_core / the kernel): `SizePolicy::place` and `view::Canvas::blit_policy` (VIEW-SCALE-ONE: the f64 fit retired).
 yuv_core = { path = "../yuv_core" }
+# STRIARENDER (LEDGER SR1360): the render core's sound road mixes through audio_core's ONE ramp, sinc and stretch (no_std, in-tree,
+# already in the kernel's closure under `videoplayer`); optional, pulled only by the `render` feature.
+audio_core = { path = "../audio_core", optional = true }
 
 [features]
-default = ["std"]
+default = ["std", "render"]
 # The seam only: nothing in `src/` is std-gated (midden_core's spelling, so a kernel `default-features = false` is honest).
 std = []
+# STRIARENDER (LEDGER SR1359): `render`, THE EDL render engine (`src/render.rs`) both faces drive; default on. The kernel's
+# `default-features = false` (unaos/crates/kernel/Cargo.toml:4036) leaves it off, so the kernel build is unchanged.
+render = ["dep:audio_core"]
