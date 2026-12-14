@@ -58,14 +58,29 @@ FLAG_WHY = {
     'RUSTFLAGS="-C panic=abort -C force-frame-pointers=yes"': "the builder's copy of KERNEL_FP_RUSTFLAGS",
 }
 cites = json.load(open(os.path.join(HERE, 'cites.json')))['first']
+import subprocess, kitems
+class Items(dict):
+    def get(self, k, d=None):
+        return kitems.classify(k)
+# the ledger ids frozen at the seed: every ledger row at base 99a98dab6
+LDIR = os.path.join(HERE, 'r6', 'ledger-99a98dab6')
+os.makedirs(os.path.join(LDIR, 'docs/dev/OS'), exist_ok=True)
+names = subprocess.run(['git', '-C', repo, 'ls-tree', '--name-only', '99a98dab6', 'docs/dev/OS/'], capture_output=True,
+                       text=True, check=True).stdout.split()
+for pth in ['docs/dev/LEDGER.md'] + [n for n in names if n.endswith('-ledger.md')]:
+    open(os.path.join(LDIR, pth), 'w').write(subprocess.run(['git', '-C', repo, 'show', '99a98dab6:' + pth],
+                                                            capture_output=True, text=True, check=True).stdout)
+frozen = sorted(set(kw.ledger_rows(LDIR)) | {'SR10264'})   # and the gate's own row, written on this branch
+assert len(frozen) > 1000, len(frozen)
+print('ledger ids frozen at 99a98dab6', len(frozen))
 C = {'deps': DEPS, 'files': files, 'via_why': VIA_WHY, 'inc_why': INC_WHY, 'flag_why': FLAG_WHY, 'env_why': ENV_WHY,
-     'cfg_why': CFG_WHY, 'var_why': VAR_WHY, 'cites': cites}
+     'cfg_why': CFG_WHY, 'var_why': VAR_WHY, 'cites': cites, 'items': Items(), 'ledger_frozen': frozen}
 reg, seed = kw.generate(repo, M, C)
 head = ('# GATE-KERNELWALL registry (SR10264, R142). One row per kernel dependency, resolution crate, kernel source file and\n'
         '# build input; the gate (unaos/scripts/kernelwall-check.py) reads this file, kernelwall.seed, RULINGS.md, QUEUE.md\n'
         '# and the ledgers. Seeded 2026-12-14 at base 99a98dab6 in Round 5 units: sizes are BYTES of code with comments and\n'
-        '# whitespace removed. How to merge through it: docs/dev/evidence/wave36-local/kernelwall/README.md.\n'
-        '# Row forms: dep / via / edge / file / include / raise / group / total / buildsites / buildflag / buildvar /\n'
+        '# whitespace removed (Round 6 rows). How to merge through it: docs/dev/evidence/wave36-local/kernelwall/README.md.\n'
+        '# Row forms: dep / via / edge / file / mitem / include / raise / group / total / buildsites / buildflag / buildvar /\n'
         '#            buildenv / cargoconfig / targetspec.  `-- ` starts the reason; ` :: ` starts a verbatim argument.\n\n')
 st = ('# GATE-KERNELWALL seed: the debt inventory of 2026-12-14 at base 99a98dab6 (R142), in bytes of code. Frozen: its\n'
       '# sha256 is pinned in the gate as SEED_SHA256.\n' + seed)
