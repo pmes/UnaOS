@@ -1,0 +1,4 @@
+[qmp] waiting up to 220s for '[crispy] theme=' in /home/pmes/src/github.com/pmes/exec/vugf2/unaos/target/serial.log
+[qmp] marker '[crispy] theme=' seen at +8.8s
+[qmp] waiting up to 211s for ':: zeolite: resolver bound :53' in /home/pmes/src/github.com/pmes/exec/vugf2/unaos/target/serial.log
+[qmp] marker ':: zeolite: resolver bound :53' not seen within 220s — nothing typed

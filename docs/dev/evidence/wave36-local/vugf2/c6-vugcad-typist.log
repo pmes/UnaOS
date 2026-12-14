@@ -1,0 +1,10 @@
+[qmp] waiting up to 220s for '[crispy] theme=' in /home/pmes/src/github.com/pmes/exec/vugf2/unaos/target/serial.log
+[qmp] marker '[crispy] theme=' seen at +37.8s
+[qmp] waiting up to 182s for ':: zeolite: resolver bound :53' in /home/pmes/src/github.com/pmes/exec/vugf2/unaos/target/serial.log
+[qmp] marker ':: zeolite: resolver bound :53' seen at +101.2s
+[qmp] boot 4.0s, then type 'login una correct-horse' (enter=True)
+[qmp] waiting up to 30s for 'logged in as' in /home/pmes/src/github.com/pmes/exec/vugf2/unaos/target/serial.log
+[qmp] marker 'logged in as' not seen within 30s — nothing typed
+[typist] 'logged in as' not on the wire within 30 s — launching without a session
+[qmp] boot 1.0s, then type 'bg /apps/VUGCAD.ELF --selftest' (enter=True)
+[typist] vugcad sequence typed: login / bg /apps/VUGCAD.ELF --selftest
