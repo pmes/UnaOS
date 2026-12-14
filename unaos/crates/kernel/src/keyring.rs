@@ -377,8 +377,18 @@ fn ring_state(home: &str) -> &'static str {
     if ring_root(home) == "none" { "none" } else { "unafs" }
 }
 
-/// The login path's launch (called by `fs::users::login` once the session is open).
+/// The login path's launch (called by `fs::users::login` once the session is open). MEMROOM (third review 2): a new
+/// session starts the backstop's restart count again.
 pub fn after_login(name: &[u8]) {
+    use core::sync::atomic::Ordering::Release;
+    HOLO_OOM_MS.store(0, Release);
+    HOLO_RESTARTS.store(0, Release);
+    HOLO_STOPPED_SAID.store(false, Release);
+    holocron_start(name);
+}
+
+/// Start HOLOCRON.ELF for the session if it has something to serve and is not running.
+fn holocron_start(name: &[u8]) {
     let _ = name;
     let Some((user, _uid, home)) = session() else { return };
     if ring_state(&home) != "unafs" && !door_create_pending() {
@@ -405,12 +415,16 @@ pub fn after_login(name: &[u8]) {
     }
 }
 
-/// MEMROOM (SBRKCEIL R8, 2): the usermem slot + 1 of the Holocron `after_login` started (0 = none), the time its end
-/// was attributed to memory (0 = no restart pending) and the last restart (at most one per 30 s).
+/// MEMROOM (SBRKCEIL R8, 2): the usermem slot + 1 of the Holocron `holocron_start` started (0 = none), the time its end
+/// was attributed to memory (0 = no restart pending), the last restart (at most one per 30 s), and the restarts this
+/// session (third review 2: at most `HOLO_RESTART_MAX`, then it stays stopped and that is said once).
 static HOLO_SLOT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 static HOLO_OOM_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static HOLO_RESTART_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static HOLO_RESTARTS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static HOLO_STOPPED_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 const HOLO_RESTART_GAP_MS: u64 = 30_000;
+const HOLO_RESTART_MAX: u32 = 2;
 
 /// `usermem::on_exit` attributed slot `s`'s end to memory: if it was Holocron, a restart is pending.
 pub fn note_oom_end(s: usize) {
@@ -422,10 +436,11 @@ pub fn note_oom_end(s: usize) {
 }
 
 /// The backstop (desktop notice pass): a Holocron closed by memory is started again once the old slot's verbs are gone,
-/// at most once per 30 s; the ring is served LOCKED (the password was dropped at the door), so the card says to unlock
-/// again. One line either way.
+/// at most once per 30 s and at most `HOLO_RESTART_MAX` times a session; the ring is served LOCKED (the password was
+/// dropped at the door), so the card says to unlock again. Past the cap it stays stopped, said once (a line and a
+/// card) until the next login. One line either way.
 pub fn holocron_backstop() {
-    use core::sync::atomic::Ordering::{Acquire, Release};
+    use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
     if HOLO_OOM_MS.load(Acquire) == 0 || holocron_verbs_live() > 0 {
         return;
     }
@@ -434,10 +449,19 @@ pub fn holocron_backstop() {
         return;
     }
     HOLO_OOM_MS.store(0, Release);
+    let n = HOLO_RESTARTS.load(Acquire);
+    if n >= HOLO_RESTART_MAX {
+        if !HOLO_STOPPED_SAID.swap(true, AcqRel) {
+            serial_println!("[holocron] restart after oom -> refused restarts={} max={} (stays stopped until the next login)", n, HOLO_RESTART_MAX);
+            let _ = crate::video::notify(b"system", b"Keyring stopped", b"Your keyring stopped: there is not enough memory to run it. Quit some apps, then log out and log in again.", b"", 0, b"");
+        }
+        return;
+    }
+    HOLO_RESTARTS.store(n + 1, Release);
     HOLO_RESTART_MS.store(now.max(1), Release);
-    after_login(b"");
+    holocron_start(b"");
     let started = HOLO_SLOT.load(Acquire) != 0;
-    serial_println!("[holocron] restart after oom -> {}", if started { "started (ring locked)" } else { "not started" });
+    serial_println!("[holocron] restart after oom -> {} restarts={} max={}", if started { "started (ring locked)" } else { "not started" }, n + 1, HOLO_RESTART_MAX);
     if started {
         let _ = crate::video::notify(b"system", b"Keyring restarted", b"It ran out of memory. Unlock it again to use your passwords.", b"", 0, b"");
     }
@@ -890,7 +914,7 @@ pub fn ring_rekey_at(name: &[u8], old: &[u8], new: &[u8], at: &'static str) {
             "[holocron] door kdf=kernel mode=rekey m_kib={} t={} p={} ms={} at={} -> posted (both passwords are dropped here; HOLOCRON.ELF re-wraps, the salt and parameters kept)",
             m, t, p, crate::arch::ms().saturating_sub(t0), at
         );
-        after_login(name); // HOLOCRON.ELF takes the door at its start when it is not already running
+        holocron_start(name); // HOLOCRON.ELF takes the door at its start when it is not already running (MEMROOM: not a new session, so the restart count stays)
     }
     #[cfg(not(all(feature = "lumen", feature = "login")))]
     let _ = (name, old, new, at);
