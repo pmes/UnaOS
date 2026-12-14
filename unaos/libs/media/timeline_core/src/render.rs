@@ -406,6 +406,37 @@ impl<S: Source> Renderer<S> {
         Ok(())
     }
 
+    /// The face drives the steps itself (Stria's host adapter: its sink's stop and frame-wanted per step, one PCM call
+    /// per run): the next step in the schedule's order, an audio step with its run's index; `None` at the end.
+    pub fn next_step(&mut self) -> Option<Next> {
+        let s = *self.steps.get(self.next)?;
+        self.next += 1;
+        Some(match s.kind {
+            Kind::Audio => {
+                self.sound.steps += 1;
+                Next::Audio(s, self.sound.steps - 1)
+            }
+            Kind::Video => Next::Video(s),
+        })
+    }
+
+    /// Video step `s`'s picture `(w, h, RGBA)`, offline (no drop: a budget drop is `Error::Room`).
+    pub fn frame(&mut self, src: &mut S, s: &Step) -> Result<(u32, u32, Vec<u8>), Error> {
+        let f = self.step(src, s, true, false)?.expect("shown");
+        self.report.frames += 1;
+        Ok(f)
+    }
+
+    /// Audio run `ri` of the range (the schedule's `audio_runs`).
+    pub fn audio_run(&self, ri: usize) -> Option<&schedule::AudioRun> {
+        self.sound.runs.get(ri)
+    }
+
+    /// Mutable access to the report (a face that drives the steps adds what it rendered itself).
+    pub fn report_mut(&mut self) -> &mut Report {
+        &mut self.report
+    }
+
     /// Offline: every video step (the sound not rendered).
     pub fn render_video_all(&mut self, src: &mut S, frames: &mut dyn FrameSink) -> Result<(), Error> {
         self.render_all(src, frames, None)
@@ -507,6 +538,14 @@ impl<S: Source> Renderer<S> {
     }
 }
 
+/// A step handed to a face that drives the steps ([`Renderer::next_step`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    Video(Step),
+    /// An audio step and its run's index ([`Renderer::audio_run`]).
+    Audio(Step, usize),
+}
+
 /// What [`Renderer::sound`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sound {
@@ -540,6 +579,12 @@ impl<A: AudioRun> SoundState<A> {
         let s0 = samples(tl.tb.to_ns(r.out_t), rate);
         (s0, samples(tl.tb.to_ns(r.out_t + r.len), rate) - s0)
     }
+}
+
+/// The sound format a render of `steps` gives (the first scheduled audio reel's, its rate replaced by `rate`): the face's
+/// export check asks it before any job (Stria's `mix_format`).
+pub fn format_of<S: Source>(tl: &Timeline, steps: &[Step], src: &S, rate: Option<u32>) -> Result<Option<(u32, u16)>, Error> {
+    format_walk(tl, steps, src, &mut Report::default(), rate)
 }
 
 /// The programme's size (the first scheduled video reel's track, else a sequence's first file) and the sound format
