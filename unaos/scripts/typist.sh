@@ -14,7 +14,7 @@ TYPIST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # qmp_type.py's dir
 # instead of the screen's key-taken line, and stops the chain if it never comes; three-field phases are unchanged.
 # READSIDE5 (SR10256 round 5): a marker or done field may be `N*<text>` (the text at least N times: a second boot's line) or
 # several such joined by ` && ` (all of them); a key token `click:N` presses the N-th control of the LAST
-# `[login] accounts screen controls painted ... panel_centers=(x, y),...` line with the absolute pointer (usb-tablet:
+# `[login] accounts screen open ... panel_centers=((x, y), (x, y), (x, y))` line (printed after the window is registered) with the absolute pointer (usb-tablet:
 # move to the centre, scaled as the kernel's `pal::set_abs` reads it against the `[display] gop WxH` panel, then a
 # left press and release).
 typist_start() { # <out log> <cap> <phase>...
@@ -46,12 +46,14 @@ def wait_all(spec, timeout):  # READSIDE5: `N*text` and ` && `
 def click(n):  # READSIDE5: press the n-th painted control at its panel centre
     with open(log, "rb") as f:
         b = f.read().decode("utf-8", "replace")
-    cs = re.findall(r"panel_centers=\((-?\d+), (-?\d+)\),\((-?\d+), (-?\d+)\),\((-?\d+), (-?\d+)\)", b)
+    cs = re.findall(r"panel_centers=\(\((-?\d+), (-?\d+)\), \((-?\d+), (-?\d+)\), \((-?\d+), (-?\d+)\)\)", b)
     g = re.search(r"\[display\] gop (\d+)x(\d+)", b)
     if not cs or not g:
         raise SystemExit("[typist] click: no painted control centres or no panel size in the log")
     v = [int(x) for x in cs[-1]]
     x, y, w, h = v[2 * n], v[2 * n + 1], int(g.group(1)), int(g.group(2))
+    if x < 0 or y < 0 or x >= w or y >= h:   # READSIDE5: no window when the line printed -> no click, the chain FAILS here
+        raise SystemExit(f"[typist] click {n} REFUSED: control centre ({x},{y}) is not on the {w}x{h} panel (no window at the open line) — nothing clicked, the chain stops")
     ax, ay = min(q.ABS_MAX, ((2 * x + 1) * q.ABS_MAX + w) // (2 * w)), min(q.ABS_MAX, ((2 * y + 1) * q.ABS_MAX + h) // (2 * h))
     for ev in ([q.move_event("abs", "x", ax), q.move_event("abs", "y", ay)], [q.btn_event("left", True)], [q.btn_event("left", False)]):
         r = qmp.execute("input-send-event", {"events": ev})

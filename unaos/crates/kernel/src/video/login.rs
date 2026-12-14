@@ -4204,7 +4204,7 @@ pub fn open_unreadable() {
     AFOCUS.store(0, Ordering::Relaxed); ACCT_PAINT_SAID.store(false, Ordering::Relaxed); open_as(State::Unreadable); // READSIDE4: the screen opens with Retry holding the keyboard
     let (c1, c2) = crate::fs::users::unreadable_cause(); // READSIDEFIX (SR10249): the cause the screen shows, on the wire too
     let act = crate::fs::users::unreadable_text().filter(|t| !t.keeps_trying).map(|t| t.action); // READSIDE3 (SR10256): the action a lasting cause gives, on the wire too
-    serial_println!("[login] accounts screen open state=unreadable cause=\"{}{}{}\" action=\"{}{}{}\" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads)", core::str::from_utf8(c1).unwrap_or(""), if c2.is_empty() { "" } else { " " }, core::str::from_utf8(c2).unwrap_or(""), act.map_or("", |a| a.0), if act.map_or(true, |a| a.1.is_empty()) { "" } else { " " }, act.map_or("", |a| a.1));
+    serial_println!("[login] accounts screen open state=unreadable cause=\"{}{}{}\" action=\"{}{}{}\" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers={:?}", core::str::from_utf8(c1).unwrap_or(""), if c2.is_empty() { "" } else { " " }, core::str::from_utf8(c2).unwrap_or(""), act.map_or("", |a| a.0), if act.map_or(true, |a| a.1.is_empty()) { "" } else { " " }, act.map_or("", |a| a.1), { let c = |i: u8| acct_panel_center(i).unwrap_or((-1, -1)); (c(0), c(1), c(2)) });
     repaint();
 }
 
@@ -4304,8 +4304,7 @@ fn acct_paint(px: &mut [u32]) {
     }
     if !ACCT_PAINT_SAID.swap(true, Ordering::Relaxed) {
         let r = |i: u8| acct_rect(i);
-        let c = |i: u8| acct_panel_center(i).unwrap_or((-1, -1));
-        serial_println!("[login] accounts screen controls painted n={} retry={:?} restart={:?} shutdown={:?} focus={} panel_centers={:?},{:?},{:?}", ACC_N, r(0), r(1), r(2), acct_word(wholefile_core::seat::CONTROLS[k as usize % ACC_N as usize]), c(0), c(1), c(2));
+        serial_println!("[login] accounts screen controls painted n={} retry={:?} restart={:?} shutdown={:?} focus={}", ACC_N, r(0), r(1), r(2), acct_word(wholefile_core::seat::CONTROLS[k as usize % ACC_N as usize]));
     }
 }
 

@@ -69,4 +69,4 @@ test seat::check::enumerate_every_world ... memory allocation of 4706009104 byte
 	Elapsed (wall clock) time (h:mm:ss or m:ss): 57:38.39
 	Maximum resident set size (kbytes): 11051420
 rc=101 end=2026-12-14T16:45:14Z
-Neither run reached a result: there is no full-enumeration evidence for round 4 (QUEUE SEAT-ENUM-MEMORY). The release named-world run was not repeated (R143).
+Neither run reached a result: there is no full-enumeration evidence for round 4 (QUEUE SEAT-ENUM-MEMORY). The release named-world run (`enumerate_named_worlds`): NOT SHOWN. No log of it exists; b67f428a1's message ("53 worlds, 8 593 411 states, depth 8, 0 violations") is struck — it was never run with its output kept, and round 5 does not run it (the seat's decision).
