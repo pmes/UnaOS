@@ -586,3 +586,41 @@ pub fn try_zeroed(n: usize) -> Option<alloc::vec::Vec<u8>> {
     v.resize(n, 0);
     Some(v)
 }
+
+/// A grant cancelled when it goes out of scope — for a transient charge that lives while one buffer does (A3's image
+/// copy): every early return of the holder ends the charge.
+pub struct Held(Option<Grant>);
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Some(g) = self.0.take() {
+            cancel(g);
+        }
+    }
+}
+pub fn hold(g: Grant) -> Held { Held(Some(g)) }
+
+/// MEMROOM (SBRKCEIL A3): the launcher's checks on an image's first 64 bytes, BEFORE the whole file is read:
+/// ELF magic, ELF64, little-endian, `machine`. `Err((errno, why))` in `spawn_path_checked`'s words.
+pub fn image_head_ok(head: &[u8], machine: u16) -> Result<(), (i64, &'static str)> {
+    if !(head.len() >= 20 && head[0..4] == [0x7F, b'E', b'L', b'F']) {
+        return Err((una_abi::ENOEXEC, "not-elf"));
+    }
+    if head[4] != 2 {
+        return Err((una_abi::ENOEXEC, "not-elf64"));
+    }
+    if head[5] != 1 {
+        return Err((una_abi::ENOEXEC, "not-little-endian"));
+    }
+    if u16::from_le_bytes([head[18], head[19]]) != machine {
+        return Err((una_abi::ENOEXEC, if machine == 62 { "not-x86-64" } else { "not-aarch64" }));
+    }
+    Ok(())
+}
+
+/// A3: the image copy's charge — `size` bytes of heap for the launcher's whole-file read, named by `path`.
+/// Refused: the line and the card, `(-ENOMEM, "memory")`.
+pub fn image_copy_charge(path: &str, size: u64) -> Result<Held, (i64, &'static str)> {
+    ask(Ask { slot: SLOT_NONE, pool: Pool::Heap, bytes: size, kernel_extra: 0, limit: u64::MAX, what: What::Image(path) })
+        .map(hold)
+        .map_err(|r| (refuse(r), "memory"))
+}

@@ -26581,6 +26581,11 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ca
     if !crate::fs::apptrust::launch_gate(&mt, path) {
         return Err((una_abi::EACCES, "apptrust"));
     }
+    // MEMROOM (SBRKCEIL A3): the head first — a file that is not this arch's ELF64 costs 64 bytes, never its size —
+    // then the whole-file copy is charged (held while `bytes` lives; refused = -ENOMEM, the line and the card).
+    let head = mt.read(path, 0, 64).map_err(|e| (crate::fs::attrsys::errno_of(&e), "read"))?;
+    crate::usermem::image_head_ok(&head, 183)?;
+    let _copy = crate::usermem::image_copy_charge(path, st.size)?;
     let bytes = mt.read(path, 0, st.size as usize).map_err(|e| (crate::fs::attrsys::errno_of(&e), "read"))?;
     if bytes.len() as u64 != st.size {
         return Err((EIO, "short-read"));
