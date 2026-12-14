@@ -1,0 +1,22 @@
+# dw1 — temporary DOCK witness (dockw-temporary.diff on 86155c8b8, detached worktree, never committed)
+# head: 86155c8b859c7d995e990fc1167abd4a20db3682  cmd: wt: /home/pmes/src/github.com/pmes/exec/stor1mv-dockw  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL= UNAOS_QEMU_FULL=1 ./arroyo test 1200
+mode=fast
+completion_at=156.2
+completion=complete
+complete_line=5230
+2321: [wm] alloc win=5 gen=6 owner=0xd0c1 title="dockA" from=declared
+2324: [wm] alloc win=6 gen=4 owner=0xd0c2 title="dockB" from=declared
+2327: [wm] alloc win=7 gen=1 owner=0xffffff50 title="dockC" from=declared
+2336: [dock] tile add win=5 gen=6 owner=0xd0c1 seq=23 label=dockA
+2337: [dock] tile add win=6 gen=4 owner=0xd0c2 seq=24 label=dockB
+2338: [dock] tile add win=7 gen=1 owner=0xffffff50 seq=25 label=dockC
+2339: [dock] census tiles=9 win:gen=5:6,6:4,2:3,3:2,editor:pin,1:2,shell:pin,7:1,4294967287:0
+2340: [dock] group left=7 minimized=1 trash=empty separator=1 position=bottom autohide=0
+2343: [dock] press at (964,762) tile=7/9 win=7 owner=0xffffff50 was_hidden=true -> raised=true unhid=true
+2344: [dock] press tile=7/9 -> win=7 gen=1 raised=yes
+2345: [wm] close win=5 gen=6 route=kept holders-cleared=0 names=,,, hooked=0
+2348: [wm] close win=6 gen=4 route=kept holders-cleared=0 names=,,, hooked=0
+2351: [wm] close win=7 gen=1 route=kept holders-cleared=0 names=,,, hooked=0
+2353: [dock] vacate settle folds=0 wait_ms=0 reconciles=0 budget_ms=250 -> SETTLED
+2354: [dockw] before=0x2e0013600340294 model_before=0x2e00094003403d8 scan_before=6 after=0x2e0013600340294 model_after=0x2e0013600340294 scan_after=3 shown=true t_ms=14381
+# decode (strip::pack_rect: y<<48|x<<32|h<<16|w): 0x2e0013600340294 = y736 x310 h52 w660; 0x2e00094003403d8 = y736 x148 h52 w984

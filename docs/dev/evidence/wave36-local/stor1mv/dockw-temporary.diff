@@ -1,0 +1,19 @@
+diff --git a/unaos/crates/kernel/src/video/dock.rs b/unaos/crates/kernel/src/video/dock.rs
+index 3c73e346c..b25ee9edf 100644
+--- a/unaos/crates/kernel/src/video/dock.rs
++++ b/unaos/crates/kernel/src/video/dock.rs
+@@ -1428,12 +1428,13 @@ pub fn selftest() {
+     // removes it), and the rect it reports as painted must FOLLOW: a strip that shrank without
+     // erasing what it vacated would still be claiming — and still be showing — the wide rect. This is
+     // the defect the leg was written for, found by review rather than by the panel.
+-    let rect_before = SLOT.packed();
++    let rect_before = SLOT.packed(); let model_before = strip::pack_rect(strip_rect(pw, ph)); let (nb0, _) = { let mut t = ModelBuf::take(); wm::dock_scan(&mut t, (0,0,0,0)) }; // DOCKW (measurement only)
+     for &i in w.iter() {
+         wm::close(i);
+     }
+     let rect_after = vacate_settle(pw, ph); // DOCKVAC — ⚠ SAME-LINE fold, line-NEUTRAL (B94). WAS `SLOT.packed()` read straight after the three closes, and that read is FIXTURE_FLAKES §1e's red (rmbp-ledger B187): each `wm::close` ends in `wm::composite()`, which on x86 DECLINES when a sibling core holds `COMP_GATE` and returns identically whether a pass ran or not, so with all three declined [`compose`] never re-packed the strip and the after-sample WAS the before-sample. Class 6 — the fixture scored the value a declined step was to publish. [`vacate_settle`] waits the holder out, bounded, until [`SLOT`] holds the rect the post-close model demands; the verdict expression on the next line is unchanged, so a strip that repacks WITHOUT re-publishing its rect still reds.
+     let vacate_ok = rect_before == 0 || rect_after != rect_before;
++    { let model_after = strip::pack_rect(strip_rect(pw, ph)); let (na0, _) = { let mut t = ModelBuf::take(); wm::dock_scan(&mut t, (0,0,0,0)) }; serial_println!("[dockw] before={:#x} model_before={:#x} scan_before={} after={:#x} model_after={:#x} scan_after={} shown={} t_ms={}", rect_before, model_before, nb0, rect_after, model_after, na0, shown(), crate::arch::ms()); }
+     focus_set(saved_focus);
+     wm::focus_changed(saved_focus);
+ 

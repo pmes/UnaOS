@@ -186,3 +186,53 @@ tree, whole, to its end: rc=1. Kernel cfg coverage OK, 98 of 98 legs rc=0; both 
 Red, each inherited and the same as round 1: GATE-FAMILY (`current`, `release`, `sample` — none of them this
 arc's), GATE-ROOTS (crates/user-linux-rust), gate=status, gate=deps (90 crates, 25 failing). `GATES: 25 run 23
 green`. The commit after 4de5dc816 adds only this record (check.txt, this section, the row's check cell).
+
+## ROUND 3 (commits 297643698 .. the tip; DESIGN.md sections 10-12, each with its MEASURE record)
+
+Run list: runs-round3.txt (tag, head, command, host load, completion). A truncated run is not scored.
+
+**A — NETYIELD (297643698, smolnet.rs).** `pump_until` (every SYS_RECVFROM, TCP recv, connect) and the ping/arp
+`pump` spun with `spin_loop` up to RECV_MS = 2 s, interrupts masked; they park one tick between polls. zeolite-held.txt:
+`100%*(zeolite-resolver)` lines per capture — 9-10 in every capture before (f1, i1..i3), 0 at 86155c8b8 and after (r3a,
+bt1..bt3, bx1..bx3); go-red r3g (the spin restored by gored-spin-temporary.diff, never committed) 9. On the FAT lane the
+same: fatreplace's base capture 10, r3fat3 0. SOCK-1/2/3/5 and ring-3 SOCK-2/3 lines in r3a as before; SOCK-4 as in i1;
+SOCK-6/7 PENDING as before. Aether pair (r3ae tip, r3ae-pre 28f0f817f): both complete, the tip's only FAIL `clip
+refused` is on the pre tree too; no `AETHER: net` line in either (the hermetic lane does not fetch). Lumen: the pair
+r3lu / r3lu-pre are both truncated and the 600 s retry never ran — Lumen's lane is NOT shown on round 3. zeolite's own
+verdict stays `FAIL witness=0x0` (its launcher's 40 s deadline; predates this arc). The launcher core reads `c3=100%`
+with a rising switch count while it waits (a yield poll, the same on the base FAT capture); that is dispatch, not a hold.
+
+**C — test-fat leg (86155c8b8 = f478fc799 cherry-picked; it did not apply alone: a LEDGER positional conflict, resolved
+by row id, only its SR10254 row added).** `sfdisk` is absent here, so the `part` layout cannot be built; `test-fat sf`
+(superfloppy, no sfdisk) ran: r3fat3, `./arroyo test-fat sf 900`, complete. `:: U4x: ... -> PASS ::`, `:: U6x: ... ->
+PASS ::`, `:: U7x: ... -> PASS ::`, `[place] u4x cpus=[2] apart launcher=c3 pool=[2, 3, 4]`, `[place] u6x-spawn cpus=[2]
+apart launcher=c3 pool=[2, 3, 4]`, four `[task] terminate ... name=u4x-child cause=exit`, none kill/fault, no
+`EXCEPTION:`. x86-fat.spec replay: COUNT>=22 PASS, 25/40 required — the same 15 short lines as fatreplace's base
+capture (U9x..U11m2, U6gx, the [vfs]/X86BIND root lines): USB storage arrives ~123 s, after the root pass gives up,
+so the FAT battery (and U6gx on this lane) is skipped on base and tip alike. U6gx PASS is shown on the installdemo lane.
+
+**B — the desktop timing tests.** armscore.txt (runs with a FAIL line per name; DOCK's boot time from SMPLOAD):
+arms F = fd08fb354 (f1..f4), I = b5012592f (i1..i6), U = fd08fb354 + 3707e1733 + 9a674c9d2 (bu1, bu2), T = 86155c8b8
+(bt1..bt3), D = 86155c8b8 + a 400 s sleep before the `winx` battery (bd1..bd3; measurement only, ea9b00c70, never
+merged), X = 08cb0bb91 (bx1..bx3). Fewer runs than planned: the host's processes were stopped (bx4 and later never ran).
+- DOCK: early (~13 s) before the fix 9 of 11 red (I 5/6, U 2/2, T 2/3); late D 0/3; F 1/4 (late, and f3 red late); after
+  the fix X 0/3 (early). Mechanism (temporary witness dw1, capture-dw1.txt, dockw-temporary.diff): the slot BEFORE the
+  closes held x=310 w=660 (the strip from before the fixture's windows), the model demanded x=148 w=984; after the
+  closes the model was x=310 w=660 = the stale slot, so the after-settle was met at once. Fixed in the fixture
+  (DOCKVAC2): both samples settle, the verdict reds if either did not. The rate rose during this arc (0/2 on another
+  base, 1/4 at fd08fb354, 5/6 at b5012592f); the placement changes are not ruled out as the cause (QUEUE).
+- STARFIELD, DESKTOPCRAFT, ZOOM, PREEMPTAUDIT: these run in another chain (D does not move them: they ran at ~133 s
+  there, ~84 s on T/U/X, ~565-711 s on F). STARFIELD gen_ms sits in two clusters, ~326 ms and ~420 ms, across arms and
+  start times (f1 326, f3 422 late; bd1 327; bt1 416); the host has 8 threads at 5.09 GHz and 12 at 3.32 GHz, and the
+  400 ms budget lies between the clusters. A reading, not a measurement of the cause: the verdict follows where the
+  host put the vCPU thread. PREEMPTAUDIT's reds are `reason=switched`. Rates: armscore.txt.
+- 54 ms start-up frames (`DESKTOPCRAFT: cost frame_us=`): 23 ms on fd08fb354 (f1) up to 54 ms (i3) on QEMU TCG. A 54 ms
+  frame on metal would be seen as a hitch at login; this lane cannot say whether metal does it. QUEUE line STARTFRAMES.
+
+**D — wording (82a00c019).** `[place]` fallback line names the core used; skip lines print the snapshot's pool and the
+launcher's core; tier wording in the helper doc; budget comments say ~30 s calibrated, ~24 s before calibration.
+
+**After the review of 08cb0bb91 (2026-12-14).** DOCK's verdict requires both samples SETTLED and `rect_before != 0`;
+the settle parks one tick between folds; the census banner is said on the tegra path too (aarch64 type-checked with
+`tegra,census` and `tegra`; NOT run on aarch64); `place_pick`'s 64-bit mask comment; LEDGER and QUEUE rows. The final
+run at the tip: capture-final.txt.

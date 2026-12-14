@@ -1,0 +1,16 @@
+# zeolite-resolver held-core lines (`100%*(zeolite-resolver)`, a 250 ms window with no dispatch) per capture
+r3g    9
+r3a    0
+bt1    0
+bt2    0
+bt3    0
+bx1    0
+bx2    0
+bx3    0
+i1     9
+i2     10
+i3     10
+f1     10
+# FAT lane: base (fatreplace's base-testfat-sf-serial.log) vs tip r3fat3
+base   10
+r3fat3 0

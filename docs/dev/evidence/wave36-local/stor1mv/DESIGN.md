@@ -167,7 +167,7 @@ C1 (item 3) — smp.rs tail: `pub fn worker_pool_snapshot() -> Vec<usize>` (ONE 
    minus this task's core, the first n, plus one `[place] <name> cpus=[..] launcher=c<me> pool=[..]` line;
    `stor_mv_fixture_cpu` / `busx86_fixture_cpus` rebuilt on it (stor keeps its fallback, busx86 strict).
    Doc corrected: the launcher is pinned at spawn but `rehome_dead_core` can move it, so placement is a
-   first defence and the sleeping waits are the guarantee. Skip text at :26200: "need 2 pool cores apart
+   first defence and the sleeping waits are what makes a misplacement survivable. Skip text at :26200: "need 2 pool cores apart
    from the launcher". Line-neutral above the tail (same-line edits).
 C2 (item 1) — u6gx: `(cpu_a, cpu_b)` from `fixture_cpus("u6gx", 2)` (strict, same skip); A's and B's seven
    GO waits become SYS_SLEEP_MS(1) x 30000 in r13 (A writes r13 only after its last wait; B never uses it).
@@ -201,3 +201,147 @@ four but the `PUMPWEDGE ... last_step=net` follows in three (f1, f2, f4), not fo
 :16369 and :20045. Also stale: "the entry stub scrubs r8/r9/r10" (:443, :17245, :18112, :18750, :19638,
 :19842, :25780) — false since B367; corrected with C5. Risk noted: a fixture whose GO never comes now waits
 its whole >= 30 s budget before exiting (failing runs only).
+
+## 10. Round 3, part A — network waits release the core (smolnet.rs), design before any code
+
+### ALIGN
+
+Shared places (one home each) and every caller:
+| capability | ONE home | callers |
+|---|---|---|
+| "drive the persistent stack until a check answers or a wall budget passes" | smolnet.rs `pump_until` (:688) | `dhcp_acquire` (:596, DHCP_WAIT_MS; from `smolnet::init` on launcher tasks, the BSP boot path, the wifi verb), `stack_recvfrom_bounded` (:875, RECV_MS = 2000; SYS_RECVFROM), `tcp_pump_chunked` (:1158 -> `stack_connect` CONNECT_MS, `stack_send` SEND_MS, `stack_recv` RECV_MS; SYS_CONNECT / SYS_SEND / SYS_RECV, tests.rs:1377, netring3 resolve), `stack_accept` (:1322, ACCEPT_E1000_MS; SYS_ACCEPT and the SOCK-6/7 witness inside `usb_pump`'s `service_net` step) |
+| "block the current task one tick, legal from the IF-masked syscall handler, a no-op off a scheduled task" | arch `sched::sleep_ticks` (x86 sched.rs:3756; aarch64 :5156) | SYS_SLEEP_MS, the fixtures' new GO waits — and now `pump_until` and `ping` |
+| "wait for an ICMP echo until a wall deadline" | smolnet.rs `ping` (:192-205), its own loop (not `pump_until`) | shell `ping` (render task), the SOCK-1 witness |
+
+Lines outside the shared places, and why they stay: smolnet.rs :2214 (NETCLOCK's measurement window) and :2513
+(LEASERENEW's renew probe) spin on purpose — they are witness instruments that MEASURE polls per second over a fixed
+window; making them sleep changes what they measure. Listed, not changed.
+
+Private copies deleted: none (the change is inside the one home).
+
+Laws: LAWS §5 verification by execution (go-red by restoring the spin, on the same lane); "a fixture must live on an
+entry point the gate's own boot executes" (the zeolite / SOCK lanes do); B94 line-neutrality (the edit replaces
+one line in place).
+
+### The defect (measured)
+`pump_until` waits between polls with `core::hint::spin_loop()`; inside a syscall that is IF-masked, so for up to
+RECV_MS = 2 s per SYS_RECVFROM / SYS_RECV (CONNECT_MS per connect) the calling task holds its core with no tick: every
+task queued there stalls, and on the USB pump's core input stops. Wire: zeolite-resolver `100%*` for 9-10 windows in
+every installdemo capture (kb, k4, f1-f4, i1-i6), sock2/sock3/sock4 single windows (i2, i4, i6).
+
+### The fix
+- `pump_until`: `core::hint::spin_loop()` -> `crate::arch::sched::sleep_ticks(1)`. `STACK` is already released
+  between iterations (the guard drops at the end of the `if first || due` block), so the sleep never holds it.
+  Contexts: a ring-3 task in an IF-masked syscall (SYS_SLEEP_MS's own path: the task parks, IF restored on switch,
+  re-masked on resume); a kernel task (launchers, `usb_pump`'s net step, a test task, the render/shell task via the
+  wifi verb) — parks one tick; the BSP before the GUI handoff (not a scheduled task) — `sleep_ticks` is a no-op and
+  the loop spins exactly as today. No caller holds a lock across these calls (the syscall handlers take none around
+  them; the preempt-off sleep check would count one on the wire if a span were held). Deadline is wall-clock
+  (`now_ms`), so budgets are unchanged; added latency <= 1 tick per poll.
+- `ping`: its `core::hint::spin_loop(); continue;` -> `sleep_ticks(1); continue;` (same reasoning; its callers are the
+  render task and the pump task).
+- What it does NOT change: the pump task's own net step still lasts as long as the pumps it calls (it now sleeps
+  instead of spinning, so other tasks on its core run; its keyboard/mouse handling still waits for that step).
+- A blocking wait woken by the RX path is the better end state (no 1 ms polling); not small here (the RX path has no
+  waiter list), so not this arc — recorded.
+
+### How it is shown
+- go-red: the installdemo lane with the spin restored (temporary) shows `100%*(zeolite-resolver)`; with the fix, zero
+  such lines, and SOCK-2/3/4, zeolite verdict lines as before (zeolite's own FAIL `witness=0x0` predates: its
+  launcher's 40 s deadline vs ~150 s of RECVFROM budget — unchanged by sleeping, recorded).
+- Aether lane (`UNAOS_WC=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300`, x86-aether.spec) and the Lumen path
+  (`UNAOS_LUMEN=1`, `tests lumen`) before and after the change, the same verdict lines.
+
+### Measure of section 10
+Independent read-only Opus measurer (a70f8cb568c9f2380): `MEASURE: PASS`. Corrections taken: the caller table also
+has the `net-tick` task (net_tick.rs:53/61: dhcp_link_tick, witness_tick_sntp, witness_ladder), shell `arp` (shares
+`pump`'s loop with `ping`, fixed by the same edit), shell `resolve` and the netgrant test — all kernel tasks; smolnet is
+x86-only (lib.rs:42), so aarch64 does not apply; the preempt-off sleep check counts only `preemptoff` holds, NOT a plain
+`crate::sync::Mutex` — "no lock held" rests on reading every caller, not on that instrument; the `pump_until` doc line
+(:686) is updated in place. Add to the showing: `sleep_in_span=` and the SOCK-1/6/7 lines in the fixed run.
+
+## 11. Round 3, parts D and C (design before commit)
+
+D (review items 4, 5) — syscall.rs, the placement helpers at the tail and four skip lines, line-neutral above the tail:
+- `place_pick(n)` takes the ONE snapshot and records it (pool as a core mask, launcher core) in two atomics;
+  `fixture_cpus` prints `[place] <name> cpus=[..] launcher=c<me> pool=[..]`; `fixture_cpu` prints the core actually
+  USED with `apart` or `fallback` (was `cpus=[]` on a fallback); `fixture_pair` unchanged in behaviour.
+- The four skip lines (U7x, SOCK-4, U6gx, BUSX86-EQ) print `place_last()` = the snapshot's `pool=[..] launcher=c<n>`
+  instead of a fresh `online_aps().len()` / `worker_pool_len()`; the second argument line becomes a comment (same
+  line count).
+- Doc says what holds in which tier (Exclusive with a core apart: off launcher and service; short pool or
+  SvcShared/RenderShared: single falls back, pair skips) and no longer makes the unconditional promise the review flagged. Budget comments say
+  "30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration)".
+C (review item 3) — `git cherry-pick f478fc799` (exec-fatreplace CENSUSBANNER: main.rs calls `census::boot_banner()`
+after the heap line; census.rs). It also carries LEDGER/QUEUE rows and an evidence log; if it does not apply alone
+that is said and the code half is taken only if the coordinator allows it. Then `./arroyo test-fat sf 300` (the
+superfloppy layout needs no sfdisk) for the review's list: U4x PASS, U6x PASS, `[place] u4x`, `[place] u6x-spawn`, four
+`[task] terminate ... name=u4x-child cause=exit` and none kill/fault, spec COUNT 22 PASS, U6gx PASS, U7x PASS, no
+`EXCEPTION:`.
+
+### Measure of section 11
+Independent read-only measurer (a71803e8aaab039a0): `MEASURE: PASS`.
+
+## 12. Round 3, part B — DOCK's before-sample (design before code)
+
+### What was measured
+- Arms (installdemo lane, one QEMU at a time, `UNAOS_QEMU_FULL=` — the run still waits out output quiet, so each is
+  ~the full wall): U = fd08fb354 + 3707e1733 + 9a674c9d2, D = the tip + a 400 s sleep before the `winx` battery is
+  registered (measurement only, never committed), T = the tip, F = fd08fb354 alone (and the earlier f1..f4).
+  DOCK's start time (the SMPLOAD bracket): F 489..635 s; U, T 13 s; D 409 s. Running tallies in armscore.txt.
+- Temporary witness (detached worktree stor1mv-dockw, never committed) at leg 6 of `dock::selftest`, run dw1:
+  `before=0x2e0013600340294 model_before=0x2e00094003403d8 scan_before=6 after=0x2e0013600340294
+  model_after=0x2e0013600340294 scan_after=3` above `vacate=false :: FAIL ::` and `vacate settle folds=0 ... SETTLED`.
+  Decoded (y, x, h, w): the slot BEFORE the closes held x=310 w=660 — the strip from before the three fixture windows
+  existed — while the model with them demands x=148 w=984 (the `:: DOCK: strip ... x=148 w=984` the line prints). After
+  the closes the model is again x=310 w=660, equal to the stale slot, so DOCKVAC's after-settle is satisfied at once
+  (`folds=0`) and `rect_after == rect_before`.
+- Mechanism: the slot's one writer is `compose`, which keeps the OLD rect when its paint declines (dock.rs:903-906,
+  DOCKGONE: "the slot keeps the old rect so the next pass retries"); `[dock] census tiles=9` prints before that, so the
+  wire shows nine tiles while the slot still says six. Early in the boot (desktop start-up compositing on sibling
+  cores) a declined paint is common; 400 s in it is not. DOCKVAC (FIXTURE_FLAKES §1e) settled only the AFTER-sample;
+  the BEFORE-sample is the same Class 6 read — the fixture scores a value a declined step was to publish.
+
+### The change (video/dock.rs only, line-neutral)
+- `vacate_settle(pw, ph)` gains `leg: &'static str` and prints `[dock] vacate settle leg=<before|after> folds=...`
+  (the token goes on the format line and the argument on the `folds,` line: no line added). Its predicate, budget,
+  pacing and return are unchanged (slot == `strip::pack_rect(strip_rect(pw, ph))`, the live model).
+- Leg 6: `let rect_before = SLOT.packed();` becomes `let rect_before = vacate_settle(pw, ph, "before");` (same line),
+  `vacate_settle(pw, ph)` at :1435 becomes `vacate_settle(pw, ph, "after")`.
+- Verdict expression unchanged. A strip that never re-publishes still reds: then the before-settle reports
+  `UNSETTLED why=pass-ran` (or no-pass) and the samples are what they were.
+- FIXTURE_FLAKES §1e gains a dated paragraph naming the before-sample and the `leg=` token. No spec pins the line.
+
+### ALIGN
+- Shared place, one home: `vacate_settle` (dock.rs tail, DOCKVAC block) — callers: `dock::selftest` leg 6 only (two
+  calls after this change). `strip_rect` (dock.rs:698) — callers unchanged (`strip::TENANTS`, `vacate_settle`).
+- Caller-only lines: the two call sites at dock.rs:1431 and :1435.
+- Private copies deleted: none made (no second settle loop).
+- Laws: LAWS §5 (the wait is reported, never gated on; no PASS/FAIL token on the settle line); B94 line-neutral;
+  witness-gated as before.
+
+### How it is shown
+- Five tip runs after the change: DOCK line and `leg=before` / `leg=after` settle lines; DOCK's rate against arm D and F.
+- Go-red: `leg=before` replaced by a bare `SLOT.packed()` again (= the tip before this change, i.e. the bt runs).
+
+### Measure of section 12
+Independent read-only measurer (a61ac6e6cc46f131e): `MEASURE: PASS`. Corrections taken:
+- The mechanism text was wrong on the cause: the declined-PAINT arm (dock.rs:903-906) latches `[dock] paint declined
+  ... -> OWED` and that line is in no capture. The slot kept its old rect because (a) the pass declined at the silent
+  `panel_snapshot` refusal (dock.rs:844-847, LOCKFIX B1), after `settle(.., true)` had already printed `census tiles=9`
+  (fits i1 and dw1), or (b) no pass reached `compose` at all (f3: no `[dock]` line for the fixture's creates or closes).
+- "400 s in it is not" is contradicted by f3 (late DOCK, red, the no-pass variant): F reads 3 PASS / 1 FAIL. The start
+  time is stated as a tally, not a cause.
+- i3 (green, `folds=0`, no reconcile between the closes and the verdict) is UNDECODED on the wire; not claimed.
+- Doc edits in place (line-neutral): dock.rs DOCKVAC block (format with `leg=`, "after-sample" wording), FIXTURE_FLAKES
+  §1e format line (:971) beside the new paragraph; the before line carries a same-line DOCKVAC2 comment.
+- The proof reports the `leg=before` outcome of every run. A COMP_GATE held past the 250 ms budget still reds the leg
+  (`UNSETTLED why=no-pass`), honestly.
+
+### Amendment after the review of 08cb0bb91 (2026-12-14; directed by the coordinator, no separate MEASURE)
+- The verdict reads the settle outcome: `vacate_settle` returns `(rect, settled)` and
+  `vacate_ok = before_ok && after_ok && rect_before != 0 && rect_after != rect_before` (was
+  `rect_before == 0 || rect_after != rect_before`, which passed an unpublished slot and an UNSETTLED sample).
+- Between folds the fixture parks one tick (`sched::sleep_ticks(1)`, both arches have it) instead of a
+  `DOCKID_FOLD_SPIN_MAX` `spin_loop`.
+- Both edits line-neutral (same-line folds; the five spin lines become five park lines).

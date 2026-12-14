@@ -1019,6 +1019,9 @@ after its `census` line printed, or no pass reached `compose` at all (f3). The b
 `vacate_settle(pw, ph, "before")`, the same predicate, budget and report; the line carries `leg=before|after`. The
 verdict is unchanged. Still red, honestly: a gate held past the 250 ms budget (`leg=before ... UNSETTLED why=no-pass`).
 One green on the old code (i3: `folds=0`, no reconcile between the closes and the verdict) is not decoded.
+Amended 2026-12-14 after review: the verdict now also requires both samples SETTLED and `rect_before != 0` (was
+`rect_before == 0 || ...`, which passed an unpublished slot), and the fixture parks one tick between folds
+(`sched::sleep_ticks(1)`) instead of a `DOCKID_FOLD_SPIN_MAX` spin.
 
 ## Class 2 — the evidence taps lose lines to a margin-tight serial ring
 
