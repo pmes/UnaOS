@@ -2561,3 +2561,23 @@ pub fn cursor_pin(on: bool) {
 pub fn cursor_pin_held() -> bool {
     CURSOR_PIN.load(core::sync::atomic::Ordering::Relaxed)
 }
+
+/// READSIDE6 (SR10256 round 6, the seat's decision 6): a click or key queued BEFORE the accounts screen opened (or
+/// reopened) must not press one of its controls. Called at each open: every queued press edge still in the event ring —
+/// a primary-button press (`Button` with bit 0) or a key press (`Key`) — becomes `Event::None` IN ITS OWN SLOT, so the
+/// ring's order, its K2P stamp slots, the release census (releases stay) and the push/pop accounting are all unchanged;
+/// motion, releases and actions stay. The serial inbox is not this ring (QUEUE SERIALPRESSESSEAT). Returns the count.
+pub fn neuter_queued_presses() -> usize {
+    crate::arch::without_interrupts(|| {
+        let mut q = EVENT_QUEUE.lock();
+        let (mut i, head, mut n) = (q.tail, q.head, 0usize);
+        while i != head {
+            if matches!(q.buffer[i], Event::Button(m) if m & 0x01 != 0) || matches!(q.buffer[i], Event::Key(_)) {
+                q.buffer[i] = Event::None;
+                n += 1;
+            }
+            i = (i + 1) % QUEUE_SIZE;
+        }
+        n
+    })
+}

@@ -4025,7 +4025,7 @@ fn acct_on_known() {
     if was == 2 {
         ACCT_UNREAD_PENDING.store(false, Ordering::Release);
         #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-        crate::video::crystal::login::close_unreadable();
+        crate::video::crystal::login::close_unreadable("the store read");
         let ms = now.saturating_sub(ACCT_UNREAD_T0.load(Ordering::Acquire));
         serial_println!("[users] accounts readable after {} ms (no reboot); the stage is read from the store now", ms);
         acct_verdict(ms);
@@ -4386,9 +4386,9 @@ fn seat_act(out: &seatm::Out) {
     // leaving the accounts screen or the splash words
     if let Some(Screen::Unreadable(_)) = prev {
         if !matches!(out.screen, Screen::Unreadable(_)) {
-            #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-            crate::video::crystal::login::close_unreadable();
-            ACCT_UNREAD_PENDING.store(false, Ordering::Release);
+            // READSIDE6 (decision 2): to Splash (a Retry, or the next answer is a wait) the screen STAYS up and says
+            seat_leave_unreadable(out.screen); // "Asking again…"; it closes only on Login/FirstUser/Desktop/Unlock, saying why (tail)
+            // (ACCT_UNREAD_PENDING is cleared there only when the screen closes)
         }
     }
     match out.screen {
@@ -4403,7 +4403,7 @@ fn seat_act(out: &seatm::Out) {
         }
         Screen::Unlock(i) => seat_unlock(i),
         Screen::Unreadable(why) => {
-            *ACCT_CAUSE.lock() = Some(why);
+            *ACCT_CAUSE.lock() = Some(why); ACCT_ASKING.store(false, Ordering::Release); // READSIDE6: a cause again, not "Asking again…"
             let now = crate::arch::ms();
             if ACCT_STATE.swap(2, Ordering::AcqRel) != 2 {
                 ACCT_UNREAD_T0.store(now, Ordering::Release);
@@ -4447,7 +4447,7 @@ fn seat_unlock(i: u8) {
         KB_HOLD_T0.store(crate::arch::ms(), Release);
         KB_HOLD.store(KB_HELD, Release);
         serial_println!("[keyboot] hold OPEN root=keyed cand={} (the unlock form is up; nothing binds the root until its password or its recovery words open it)", i);
-        crate::video::crystal::login::close_unreadable();
+        crate::video::crystal::login::close_unreadable("the system disk is keyed: the unlock form");
         crate::video::crystal::login::open_unlock();
         keyboot_form_up();
     }
@@ -4667,4 +4667,40 @@ pub fn seat_press(c: seatm::Control, via: &str) {
             crate::power::shutdown();
         }
     }
+}
+
+// ── READSIDE6 (LEDGER SR10256 round 6) — TAIL-APPENDED: leaving the accounts screen ───────────────────────────────────
+/// The accounts screen is waiting on a re-ask (it left Unreadable for a Splash): the screen's action line says
+/// "Asking again…" instead of the cause's action, and the screen stays up (decision 2: every wait says what it waits for).
+static ACCT_ASKING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Whether the accounts screen is asking again (`video/login.rs` paints "Asking again…").
+pub fn accounts_asking() -> bool {
+    ACCT_ASKING.load(core::sync::atomic::Ordering::Acquire)
+}
+
+/// The machine's screen left Unreadable. To a Splash (after a Retry, or a busy answer within the budget) the screen stays
+/// up and asks again; to anything else it closes, and the close line names what the seat published.
+fn seat_leave_unreadable(next: seatm::Screen) {
+    use core::sync::atomic::Ordering;
+    use seatm::Screen;
+    let why = match next {
+        Screen::Splash(_) => {
+            ACCT_ASKING.store(true, Ordering::Release);
+            #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+            crate::video::crystal::login::asking_again();
+            return;
+        }
+        Screen::Login => "the store read: the login screen",
+        Screen::FirstUser => "the store read: the first-user form",
+        Screen::Desktop => "the seat decided: no accounts store on any disk, the desktop",
+        Screen::Unlock(_) => "the system disk is keyed: the unlock form",
+        Screen::Unreadable(_) => return,
+    };
+    ACCT_ASKING.store(false, Ordering::Release);
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    crate::video::crystal::login::close_unreadable(why);
+    #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    let _ = why;
+    ACCT_UNREAD_PENDING.store(false, Ordering::Release);
 }

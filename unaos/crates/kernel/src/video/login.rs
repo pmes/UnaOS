@@ -4201,21 +4201,21 @@ fn veil_reduce_boot() {
 
 /// Open the unreadable screen (once; a screen already up stays).
 pub fn open_unreadable() {
-    AFOCUS.store(0, Ordering::Relaxed); ACCT_PAINT_SAID.store(false, Ordering::Relaxed); open_as(State::Unreadable); // READSIDE4: the screen opens with Retry holding the keyboard
+    let dropped = crate::pal::neuter_queued_presses(); AFOCUS.store(0, Ordering::Relaxed); ACCT_PAINT_SAID.store(false, Ordering::Relaxed); open_as(State::Unreadable); // READSIDE4: the screen opens with Retry holding the keyboard. READSIDE6 (decision 6): presses queued before this open never press a control
     let (c1, c2) = crate::fs::users::unreadable_cause(); // READSIDEFIX (SR10249): the cause the screen shows, on the wire too
     let act = crate::fs::users::unreadable_text().filter(|t| !t.keeps_trying).map(|t| t.action); // READSIDE3 (SR10256): the action a lasting cause gives, on the wire too
-    serial_println!("[login] accounts screen open state=unreadable cause=\"{}{}{}\" action=\"{}{}{}\" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers={:?}", core::str::from_utf8(c1).unwrap_or(""), if c2.is_empty() { "" } else { " " }, core::str::from_utf8(c2).unwrap_or(""), act.map_or("", |a| a.0), if act.map_or(true, |a| a.1.is_empty()) { "" } else { " " }, act.map_or("", |a| a.1), { let c = |i: u8| acct_panel_center(i).unwrap_or((-1, -1)); (c(0), c(1), c(2)) });
+    serial_println!("[login] accounts screen open state=unreadable cause=\"{}{}{}\" action=\"{}{}{}\" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers={:?} queued_presses_dropped={}", core::str::from_utf8(c1).unwrap_or(""), if c2.is_empty() { "" } else { " " }, core::str::from_utf8(c2).unwrap_or(""), act.map_or("", |a| a.0), if act.map_or(true, |a| a.1.is_empty()) { "" } else { " " }, act.map_or("", |a| a.1), { let c = |i: u8| acct_panel_center(i).unwrap_or((-1, -1)); (c(0), c(1), c(2)) }, dropped);
     repaint();
 }
 
 /// Take the unreadable screen down (the store read). A no-op for any other screen.
-pub fn close_unreadable() {
+pub fn close_unreadable(why: &str) {
     if FORM.lock().state != State::Unreadable {
         return;
     }
     take_down();
     FORM.lock().state = State::Closed;
-    serial_println!("[login] accounts screen closed (the store reads again)");
+    serial_println!("[login] accounts screen closed ({})", why); // READSIDE6 (decision 2): the close line says why
 }
 
 fn unreadable_paint(px: &mut [u32]) {
@@ -4229,8 +4229,8 @@ fn unreadable_paint(px: &mut [u32]) {
     text(px, LX, gy(60), c1, theme::text_primary());
     text(px, LX, gy(84), c2, theme::text_primary());
     match t {
-        Some(t) if !t.keeps_trying => {
-            text(px, LX, gy(116), t.action.0.as_bytes(), theme::text_secondary());
+        _ if crate::fs::users::accounts_asking() => text(px, LX, gy(116), "Asking again…".as_bytes(), theme::text_secondary()), // READSIDE6 (decision 2)
+        Some(t) if !t.keeps_trying => { text(px, LX, gy(116), t.action.0.as_bytes(), theme::text_secondary());
             text(px, LX, gy(140), t.action.1.as_bytes(), theme::text_secondary());
         }
         _ => {
@@ -4396,4 +4396,14 @@ fn acct_ctl_fixture() {
     HEADLESS.store(was, Ordering::Relaxed);
     let ok = rect.iter().all(|b| *b) && apart && keys && ACC_N == 3;
     serial_println!(":: ACCTCTL: controls={} retry_rect={} restart_rect={} shutdown_rect={} keys={} -> {} ::", ACC_N, rect[0] as u8, rect[1] as u8, rect[2] as u8, keys as u8, if ok { "PASS" } else { "FAIL" });
+}
+
+/// READSIDE6 (SR10256 round 6, decision 2): the seat is asking again (Retry, or a busy answer inside the budget): the
+/// accounts screen stays up, its action line says "Asking again…", and the wire says so. A no-op for any other screen.
+pub fn asking_again() {
+    if FORM.lock().state != State::Unreadable {
+        return;
+    }
+    serial_println!("[login] accounts screen asking again (the screen stays up; action line \"Asking again…\")");
+    repaint();
 }
