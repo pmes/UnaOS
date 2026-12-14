@@ -7106,7 +7106,7 @@ pub mod replace;
 
 /// The owner of [`DIR_MUTATION`] plus one (0 = none), and its nesting depth. See [`with_dir_lock`].
 static DIR_OWNER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
-static DIR_DEPTH: AtomicU32 = AtomicU32::new(0);
+static DIR_DEPTH: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// The owner-keyed re-entrant body of [`with_dir_lock`]; the caller is already preempt-off. `irq` = the caller is
 /// in IRQ context (aarch64): never nest there (no ISR takes this lock; the plain path keeps a violation visible).
