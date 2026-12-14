@@ -6005,8 +6005,10 @@ fn nleplan_fixture() {
     };
 
     // (9) the row (STRIAUNITEDK part 3, SR1320's NoteState): `v` (gain-) writes the core's `audio_line` and clears the error
-    // line; a not-a-word line stands on the error line, `h` puts the history note beside it, and the next acting key (`l`)
-    // clears the note through the core's `clear_on` and keeps the error; a band drag's commit writes the note
+    // line, and the next acting key (`l`, which writes no note) clears it through the core's `clear_on` (face_walk's
+    // Road::Rest arm; a go-red: run C in mutations.md); a not-a-word line stands on the error line, `h` puts the history
+    // note beside it, and the next key (`l`) clears that note (the history road's `Picked::Clear`) and keeps the error;
+    // a band drag's commit writes the note
     // `perform::commit` writes on a clone of the same state
     let notes = {
         let ms20 = seek_ms(tb, 20);
@@ -6022,6 +6024,9 @@ fn nleplan_fixture() {
             let n = BAND_NOTE.lock();
             ((n.error.clone(), n.note.clone()), want)
         };
+        let _ = door(b'l', ms20).flatten();
+        shuttle_close();
+        let gain_l = BAND_NOTE.lock().note.clone();
         let _ = edit_entry_open(&path, "enter");
         for b in *b"qz" {
             let _ = door(b, ms20).flatten();
@@ -6054,8 +6059,8 @@ fn nleplan_fixture() {
         let _ = edit_drag_end(&path);
         let drag_note = BAND_NOTE.lock().note.clone();
         let nw = timeline_core::face::not_a_word_note("qz");
-        serial_println!("[nleplan] notes gain: error={} note={} want={} qz+h: error={} note={} key=l: error={} note={} drag: pressed={} note={} want={}", gain.0.as_deref().unwrap_or("-"), gain.1.as_deref().unwrap_or("-"), want_gain.as_deref().unwrap_or("-"), both.0.as_deref().unwrap_or("-"), both.1 as u8, kept.0.as_deref().unwrap_or("-"), kept.1.as_deref().unwrap_or("-"), pressed as u8, drag_note.as_deref().unwrap_or("-"), want_drag.as_deref().unwrap_or("-"));
-        gain.0.is_none() && want_gain.is_some() && gain.1 == want_gain && both == (Some(nw.clone()), true) && kept == (Some(nw), None) && pressed && want_drag.is_some() && drag_note == want_drag
+        serial_println!("[nleplan] notes gain: error={} note={} want={} key=l: note={} qz+h: error={} note={} key=l: error={} note={} drag: pressed={} note={} want={}", gain.0.as_deref().unwrap_or("-"), gain.1.as_deref().unwrap_or("-"), want_gain.as_deref().unwrap_or("-"), gain_l.as_deref().unwrap_or("-"), both.0.as_deref().unwrap_or("-"), both.1 as u8, kept.0.as_deref().unwrap_or("-"), kept.1.as_deref().unwrap_or("-"), pressed as u8, drag_note.as_deref().unwrap_or("-"), want_drag.as_deref().unwrap_or("-"));
+        gain.0.is_none() && want_gain.is_some() && gain.1 == want_gain && gain_l.is_none() && both == (Some(nw.clone()), true) && kept == (Some(nw), None) && pressed && want_drag.is_some() && drag_note == want_drag
     };
 
     // (8) the snap-off badge (STRIAUNITEDK review round): a press on it answers `Pressed::Verb("snap")`, posted for the pass;
