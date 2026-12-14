@@ -193,7 +193,7 @@ pkgfeat vp8_core path:unaos/libs/media/vp8_core default
 pkgfeat wifi_core path:unaos/libs/sys/wifi_core -
 pkgfeat x86_64 crates.io abi_x86_interrupt,asm_const,const_fn,default,instructions,nightly,step_trait
 pkgfeat yuv_core path:unaos/libs/media/yuv_core -
-kfile allocator.rs 20646 3 0 8
+kfile allocator.rs 20646 3 0 1
 kfile arch/aarch64/boot.rs 19628 0 0 0
 kfile arch/aarch64/boot_tegra.rs 8548 0 0 0
 kfile arch/aarch64/boot_virt.rs 4106 0 0 0
@@ -211,25 +211,25 @@ kfile arch/aarch64/mmu_tegra.rs 32194 0 0 0
 kfile arch/aarch64/mmu_tegra_el0.rs 16304 0 0 0
 kfile arch/aarch64/mmu_wxn.rs 8815 0 0 0
 kfile arch/aarch64/mod.rs 5844 40 0 1
-kfile arch/aarch64/pci.rs 2823 0 0 0
+kfile arch/aarch64/pci.rs 2823 0 0 1
 kfile arch/aarch64/pcie_probe.rs 26458 0 0 0
-kfile arch/aarch64/percpu.rs 2088 0 0 2
-kfile arch/aarch64/piusb.rs 51721 0 0 27
-kfile arch/aarch64/rtl8168_tegra.rs 99251 1 0 14
-kfile arch/aarch64/serial.rs 17486 4 0 6
-kfile arch/aarch64/smmu_tegra.rs 12304 0 0 2
-kfile arch/aarch64/smp.rs 9588 1 0 0
-kfile arch/aarch64/smp_virt.rs 15771 0 0 0
-kfile arch/aarch64/smpprobe.rs 36258 0 0 4
-kfile arch/aarch64/timer.rs 11656 0 0 3
+kfile arch/aarch64/percpu.rs 2088 0 0 0
+kfile arch/aarch64/piusb.rs 51721 0 0 1
+kfile arch/aarch64/rtl8168_tegra.rs 99251 1 0 0
+kfile arch/aarch64/serial.rs 17486 4 0 4
+kfile arch/aarch64/smmu_tegra.rs 12304 0 0 0
+kfile arch/aarch64/smp.rs 9588 1 0 1
+kfile arch/aarch64/smp_virt.rs 15771 0 0 2
+kfile arch/aarch64/smpprobe.rs 36258 0 0 2
+kfile arch/aarch64/timer.rs 11656 0 0 0
 kfile arch/aarch64/v3d.rs 508376 0 0 0
 kfile arch/aarch64/virtio_net.rs 12389 0 0 0
-kfile arch/aarch64/wdt_tegra.rs 2261 0 0 1
-kfile arch/aarch64/xusb_tegra.rs 34653 1 0 0
-kfile arch/aarch64/xwin.rs 15830 0 0 1
+kfile arch/aarch64/wdt_tegra.rs 2261 0 0 0
+kfile arch/aarch64/xusb_tegra.rs 34653 1 0 1
+kfile arch/aarch64/xwin.rs 15830 0 0 0
 kfile arch/mod.rs 213 2 0 0
 kfile arch/x86_64/acpi.rs 8713 0 0 0
-kfile arch/x86_64/acpi_power.rs 18462 0 0 1
+kfile arch/x86_64/acpi_power.rs 18462 0 0 0
 kfile arch/x86_64/apic.rs 7946 0 0 0
 kfile arch/x86_64/gdt.rs 3988 0 0 0
 kfile arch/x86_64/ioapic.rs 15693 0 0 0
@@ -239,69 +239,69 @@ kfile arch/x86_64/linuxabi/fd.rs 2769 0 0 0
 kfile arch/x86_64/linuxabi/fpu.rs 3354 0 0 0
 kfile arch/x86_64/linuxabi/remap.rs 6477 0 0 0
 kfile arch/x86_64/linuxabi/signal.rs 8098 0 0 0
-kfile arch/x86_64/linuxabi/thread.rs 11744 0 0 0
-kfile arch/x86_64/memory.rs 67357 0 0 2
+kfile arch/x86_64/linuxabi/thread.rs 11744 0 0 1
+kfile arch/x86_64/memory.rs 67357 0 0 0
 kfile arch/x86_64/mod.rs 3426 18 0 0
-kfile arch/x86_64/pci.rs 19173 0 0 0
-kfile arch/x86_64/percpu.rs 2162 0 0 5
+kfile arch/x86_64/pci.rs 19173 0 0 1
+kfile arch/x86_64/percpu.rs 2162 0 0 0
 kfile arch/x86_64/rtc.rs 3128 0 0 0
-kfile arch/x86_64/serial.rs 4228 0 0 0
-kfile arch/x86_64/smp.rs 13400 0 0 6
+kfile arch/x86_64/serial.rs 4228 0 0 4
+kfile arch/x86_64/smp.rs 13400 0 0 0
 kfile arch/x86_64/stackguard.rs 18227 0 0 0
 kfile boot_ring.rs 8734 0 0 0
 kfile bootlog.rs 1242 0 0 0
-kfile bus.rs 12826 1 0 11
-kfile bus/attr.rs 4152 0 0 6
+kfile bus.rs 12826 1 0 0
+kfile bus/attr.rs 4152 0 0 0
 kfile census.rs 2836 0 0 0
-kfile clock.rs 8943 2 0 2
+kfile clock.rs 8943 2 0 0
 kfile dma.rs 2935 0 0 0
-kfile drivers/ahci.rs 22239 2 0 7
-kfile drivers/bcma.rs 68290 0 0 1
-kfile drivers/bench_ride.rs 3783 0 0 1
+kfile drivers/ahci.rs 22239 2 0 4
+kfile drivers/bcma.rs 68290 0 0 0
+kfile drivers/bench_ride.rs 3783 0 0 0
 kfile drivers/bt/l2cap.rs 1591 0 0 0
 kfile drivers/e1000.rs 24955 0 0 0
-kfile drivers/ec.rs 38416 0 0 1
+kfile drivers/ec.rs 38416 0 0 0
 kfile drivers/ehci/bt_name.rs 6096 0 0 0
 kfile drivers/ehci/finemotion.rs 7080 0 0 0
 kfile drivers/ehci/qh.rs 2849 0 0 0
-kfile drivers/ehci_scout.rs 14164 0 0 1
-kfile drivers/emmc2.rs 13831 0 0 2
+kfile drivers/ehci_scout.rs 14164 0 0 0
+kfile drivers/emmc2.rs 13831 0 0 1
 kfile drivers/gpu/detect.rs 2537 0 0 0
-kfile drivers/gpu/gen7.rs 162660 5 0 3
+kfile drivers/gpu/gen7.rs 162660 5 0 1
 kfile drivers/gpu/gen7_blit.rs 16600 0 0 0
 kfile drivers/gpu/gen7_r10.rs 18978 1 0 0
-kfile drivers/gpu/gen7_r9.rs 10664 1 0 2
-kfile drivers/gpu/igpu.rs 65370 1 0 18
+kfile drivers/gpu/gen7_r9.rs 10664 1 0 1
+kfile drivers/gpu/igpu.rs 65370 1 0 0
 kfile drivers/gpu/kepler.rs 84491 2 0 0
 kfile drivers/gpu/kepler_ce.rs 30460 0 0 0
 kfile drivers/gpu/kepler_ctx.rs 15920 0 0 0
-kfile drivers/gpu/kepler_display.rs 36344 0 0 7
+kfile drivers/gpu/kepler_display.rs 36344 0 0 0
 kfile drivers/gpu/kepler_fifo.rs 71461 7 0 0
-kfile drivers/gpu/kepler_gpublit.rs 23207 1 0 5
+kfile drivers/gpu/kepler_gpublit.rs 23207 1 0 0
 kfile drivers/gpu/kepler_gr.rs 2149 0 0 0
 kfile drivers/gpu/kepler_ucode.rs 8033 0 0 0
 kfile drivers/gpu/kepler_vblank.rs 75990 0 0 0
 kfile drivers/gpu/mod.rs 807 10 0 0
-kfile drivers/gpu/pcihealth.rs 19638 0 0 1
-kfile drivers/hda_stream.rs 12835 0 0 2
+kfile drivers/gpu/pcihealth.rs 19638 0 0 0
+kfile drivers/hda_stream.rs 12835 0 0 0
 kfile drivers/mod.rs 1172 25 0 0
-kfile drivers/mt7925.rs 76073 0 0 7
-kfile drivers/nvme.rs 19938 0 0 5
-kfile drivers/pci.rs 11121 0 0 6
+kfile drivers/mt7925.rs 76073 0 0 2
+kfile drivers/nvme.rs 19938 0 0 4
+kfile drivers/pci.rs 11121 0 0 0
 kfile drivers/realsense_xu.rs 5457 0 0 1
-kfile drivers/sdhc.rs 71689 1 0 4
-kfile drivers/smart.rs 8226 0 0 1
-kfile drivers/smc.rs 28216 2 0 5
+kfile drivers/sdhc.rs 71689 1 0 0
+kfile drivers/smart.rs 8226 0 0 0
+kfile drivers/smc.rs 28216 2 0 0
 kfile drivers/xhci/context.rs 574 0 0 0
 kfile drivers/xhci/dma_coherency.rs 1249 0 0 0
 kfile drivers/xhci/event.rs 1725 0 0 0
 kfile drivers/xhci/irqstorage.rs 12048 0 0 0
-kfile drivers/xhci/ring.rs 6677 0 0 13
+kfile drivers/xhci/ring.rs 6677 0 0 0
 kfile drivers/xhci/trb.rs 327 0 0 0
-kfile flight_recorder.rs 12893 1 0 0
+kfile flight_recorder.rs 12893 1 0 1
 kfile fs/exfat.rs 5313 0 0 0
 kfile fs/fatperf.rs 639 0 0 0
-kfile fs/mod.rs 1303 30 0 10
+kfile fs/mod.rs 1303 30 0 0
 kfile fs/sdhc4c.rs 7592 0 0 0
 kfile fs/unafsgrow.rs 2666 0 0 0
 kfile gui_watchdog.rs 1985 0 0 0
@@ -309,33 +309,33 @@ kfile hash.rs 2213 1 0 0
 kfile input/layouts.rs 11584 0 0 0
 kfile install/abslot.rs 2912 0 0 0
 kfile loaderstage.rs 2539 0 0 0
-kfile lockowner.rs 2170 0 0 4
+kfile lockowner.rs 2170 0 0 0
 kfile logts.rs 6549 1 0 0
 kfile origin.rs 1525 0 0 0
 kfile perf.rs 1219 0 0 0
 kfile pipe.rs 2939 0 0 0
 kfile rand.rs 5319 0 0 0
 kfile rtpi.rs 1434 2 0 0
-kfile rtwit.rs 4647 2 0 2
+kfile rtwit.rs 4647 2 0 0
 kfile sched_spread.rs 1064 1 0 0
-kfile serial_line.rs 13613 0 0 13
+kfile serial_line.rs 13613 0 0 0
 kfile serial_ring.rs 44412 0 0 0
-kfile termring.rs 4668 0 0 1
+kfile termring.rs 4668 0 0 0
 kfile user.rs 203 0 0 0
 kfile video/beam.rs 9487 0 0 0
 kfile video/cursorshape.rs 1721 0 0 0
 kfile video/lidsleep.rs 10639 0 0 0
 kfile video/vperf.rs 5440 0 0 0
-kfile video/wcpar.rs 7983 0 0 1
+kfile video/wcpar.rs 7983 0 0 0
 kfile vugras.rs 6779 0 0 0
 kfile wedge2.rs 1099 0 0 0
 kfile wifi/assoc.rs 22046 0 0 2
-kfile wifi/bringup.rs 62386 12 0 29
+kfile wifi/bringup.rs 62386 12 0 26
 kfile wifi/bringup/capture.rs 5671 0 0 2
-kfile wifi/bringup/htphyinit.rs 29825 0 0 5
+kfile wifi/bringup/htphyinit.rs 29825 0 0 1
 kfile wifi/bringup/ident.rs 10858 0 0 1
 kfile wifi/bringup/join.rs 28633 0 0 32
-kfile wifi/bringup/live.rs 7145 0 0 3
+kfile wifi/bringup/live.rs 7145 0 0 0
 kfile wifi/bringup/phy.rs 3086 0 0 2
 kfile wifi/bringup/phyreset.rs 6561 0 0 2
 kfile wifi/bringup/pmu.rs 6845 0 0 0
@@ -346,15 +346,15 @@ kfile wifi/bringup/window.rs 2962 0 0 0
 kfile wifi/bus.rs 4166 0 0 0
 kfile wifi/data.rs 32344 0 0 50
 kfile wifi/htphy_tables.rs 25816 0 0 0
-kfile wifi/ladder.rs 4468 0 0 13
-kfile wifi/mod.rs 4375 10 0 3
+kfile wifi/ladder.rs 4468 0 0 12
+kfile wifi/mod.rs 4375 10 0 0
 kfile wifi/radio2059.rs 9628 0 0 0
 kfile wifi/status.rs 3879 0 0 0
 appfile aether.rs 11060 AETHER pure
 appfile arch/x86_64/linuxabi/ldso.rs 5980 AULE pure
-mcount arch/x86_64/linuxabi/mod.rs 9 16
+mcount arch/x86_64/linuxabi/mod.rs 9 9
 appfile arch/x86_64/linuxabi/mod.rs 25255 AULE mixed
-mcount arch/x86_64/linuxabi/proc.rs 4 7
+mcount arch/x86_64/linuxabi/proc.rs 4 4
 appfile arch/x86_64/linuxabi/proc.rs 10887 AULE mixed
 appfile arch/x86_64/linuxabi/selfbuild.rs 3646 AULE pure
 appfile arch/x86_64/linuxabi/selfbuild2.rs 4400 AULE pure
@@ -368,7 +368,7 @@ appfile selfhost/mod.rs 6347 AULE pure
 appfile selfhost/tar.rs 3259 AULE pure
 mcount drivers/xhci/uvc.rs 19 17
 appfile drivers/xhci/uvc.rs 28020 CAMERA mixed
-mcount drivers/block.rs 6 10
+mcount drivers/block.rs 6 8
 appfile drivers/block.rs 93873 COMSCAN mixed
 appfile drivers/bt/avctp.rs 18675 COMSCAN pure
 appfile drivers/bt/avdtp.rs 28870 COMSCAN pure
@@ -376,61 +376,61 @@ appfile drivers/bt/sdp.rs 11141 COMSCAN pure
 appfile drivers/xhci/mtp.rs 31859 COMSCAN pure
 appfile drivers/xhci/ptp.rs 49861 COMSCAN pure
 appfile fs/ptpfs.rs 7265 COMSCAN pure
-mcount hw.rs 4 7
+mcount hw.rs 4 4
 appfile hw.rs 19996 COMSCAN mixed
-mcount arch/aarch64/display_tegra.rs 59 78
+mcount arch/aarch64/display_tegra.rs 59 60
 appfile arch/aarch64/display_tegra.rs 102918 DESKTOP mixed
-mcount arch/aarch64/sched.rs 8 16
+mcount arch/aarch64/sched.rs 8 9
 appfile arch/aarch64/sched.rs 145916 DESKTOP mixed
-mcount arch/aarch64/syscall.rs 72 218
+mcount arch/aarch64/syscall.rs 72 72
 appfile arch/aarch64/syscall.rs 483015 DESKTOP mixed
-mcount arch/x86_64/sched.rs 20 69
+mcount arch/x86_64/sched.rs 20 24
 appfile arch/x86_64/sched.rs 147381 DESKTOP mixed
-mcount arch/x86_64/syscall.rs 198 370
+mcount arch/x86_64/syscall.rs 198 203
 appfile arch/x86_64/syscall.rs 581647 DESKTOP mixed
 mcount boot.rs 5 5
 appfile boot.rs 11741 DESKTOP mixed
 mcount bootpace.rs 2 2
 appfile bootpace.rs 5411 DESKTOP mixed
-mcount console.rs 63 76
+mcount console.rs 63 63
 appfile console.rs 19729 DESKTOP mixed
 mcount deadman.rs 4 4
 appfile deadman.rs 4446 DESKTOP mixed
-mcount drivers/ehci/mod.rs 3 98
+mcount drivers/ehci/mod.rs 3 3
 appfile drivers/ehci/mod.rs 380064 DESKTOP mixed
 mcount drivers/ehci/tpgest.rs 3 2
 appfile drivers/ehci/tpgest.rs 4009 DESKTOP mixed
 mcount drivers/gpu/gen7_r11.rs 1 1
 appfile drivers/gpu/gen7_r11.rs 17460 DESKTOP mixed
-mcount drivers/hda.rs 6 19
+mcount drivers/hda.rs 6 8
 appfile drivers/hda.rs 91998 DESKTOP mixed
 mcount drivers/hidboot.rs 6 6
 appfile drivers/hidboot.rs 11555 DESKTOP mixed
 mcount drivers/i8042.rs 2 2
 appfile drivers/i8042.rs 12766 DESKTOP mixed
-mcount drivers/usb/uac.rs 2 6
+mcount drivers/usb/uac.rs 2 2
 appfile drivers/usb/uac.rs 39851 DESKTOP mixed
-mcount drivers/xhci/ftdi.rs 1 5
+mcount drivers/xhci/ftdi.rs 1 1
 appfile drivers/xhci/ftdi.rs 19564 DESKTOP mixed
-mcount drivers/xhci/mod.rs 27 64
+mcount drivers/xhci/mod.rs 27 29
 appfile drivers/xhci/mod.rs 382425 DESKTOP mixed
 mcount drivers/xhci/usbnet.rs 1 3
 appfile drivers/xhci/usbnet.rs 81002 DESKTOP mixed
 mcount flightring.rs 2 2
 appfile flightring.rs 4788 DESKTOP mixed
-mcount fs/bootstep.rs 9 12
+mcount fs/bootstep.rs 9 9
 appfile fs/bootstep.rs 12444 DESKTOP mixed
-mcount fs/removable.rs 3 5
+mcount fs/removable.rs 3 3
 appfile fs/removable.rs 16185 DESKTOP mixed
-mcount hidstall.rs 3 6
+mcount hidstall.rs 3 3
 appfile hidstall.rs 44117 DESKTOP mixed
 appfile input/gestures.rs 4966 DESKTOP pure
 appfile loginfurn.rs 5211 DESKTOP pure
-mcount main.rs 200 261
+mcount main.rs 200 245
 appfile main.rs 172066 DESKTOP mixed
-mcount pal.rs 10 12
+mcount pal.rs 10 10
 appfile pal.rs 29728 DESKTOP mixed
-mcount pointerfeel.rs 4 3
+mcount pointerfeel.rs 4 4
 appfile pointerfeel.rs 13816 DESKTOP mixed
 mcount procslot.rs 2 3
 appfile procslot.rs 2815 DESKTOP mixed
@@ -438,12 +438,12 @@ mcount prof.rs 1 1
 appfile prof.rs 25307 DESKTOP mixed
 mcount queuesleep.rs 17 17
 appfile queuesleep.rs 5259 DESKTOP mixed
-mcount sessionwedge.rs 12 25
+mcount sessionwedge.rs 12 13
 appfile sessionwedge.rs 23943 DESKTOP mixed
 appfile splash.rs 25942 DESKTOP pure
-mcount sync.rs 1 3
+mcount sync.rs 1 2
 appfile sync.rs 41692 DESKTOP mixed
-mcount termcolor.rs 6 9
+mcount termcolor.rs 6 6
 appfile termcolor.rs 5406 DESKTOP mixed
 appfile ui.rs 3251 DESKTOP pure
 appfile ui_status.rs 12918 DESKTOP pure
@@ -452,25 +452,25 @@ appfile video/a11yfilter.rs 5526 DESKTOP pure
 appfile video/appmenu.rs 7462 DESKTOP pure
 appfile video/appswitch.rs 9655 DESKTOP pure
 appfile video/bezel.rs 8604 DESKTOP pure
-mcount video/blitter.rs 3 4
+mcount video/blitter.rs 3 3
 appfile video/blitter.rs 11776 DESKTOP mixed
 mcount video/brightkeys.rs 10 10
 appfile video/brightkeys.rs 1402 DESKTOP mixed
 appfile video/capture.rs 1413 DESKTOP pure
 appfile video/ceramic.rs 3245 DESKTOP pure
 appfile video/clipboard.rs 8038 DESKTOP pure
-mcount video/colour.rs 7 3
+mcount video/colour.rs 7 4
 appfile video/colour.rs 3579 DESKTOP mixed
 appfile video/crystal.rs 37199 DESKTOP pure
-mcount video/cursor.rs 16 23
+mcount video/cursor.rs 16 20
 appfile video/cursor.rs 56496 DESKTOP mixed
 appfile video/desktop.rs 90430 DESKTOP pure
 appfile video/desktop_firmware.rs 5582 DESKTOP pure
-mcount video/desktop_uefi.rs 34 34
+mcount video/desktop_uefi.rs 34 35
 appfile video/desktop_uefi.rs 14544 DESKTOP mixed
 appfile video/desktopbuild.rs 18798 DESKTOP pure
 appfile video/dialog.rs 34533 DESKTOP pure
-mcount video/dimidle.rs 3 3
+mcount video/dimidle.rs 3 4
 appfile video/dimidle.rs 6207 DESKTOP mixed
 appfile video/dnd.rs 13819 DESKTOP pure
 appfile video/dock.rs 110729 DESKTOP pure
@@ -478,7 +478,7 @@ appfile video/dpi.rs 4237 DESKTOP pure
 appfile video/draw.rs 28634 DESKTOP pure
 mcount video/edidsrc.rs 7 7
 appfile video/edidsrc.rs 2136 DESKTOP mixed
-mcount video/fbcon.rs 23 28
+mcount video/fbcon.rs 23 24
 appfile video/fbcon.rs 51771 DESKTOP mixed
 mcount video/fbdirect.rs 3 3
 appfile video/fbdirect.rs 2502 DESKTOP mixed
@@ -498,7 +498,7 @@ appfile video/loginrender.rs 6114 DESKTOP pure
 appfile video/loginwindow.rs 5632 DESKTOP pure
 appfile video/menubar.rs 58257 DESKTOP pure
 appfile video/metrics.rs 8052 DESKTOP pure
-mcount video/mod.rs 7 75
+mcount video/mod.rs 7 9
 appfile video/mod.rs 16136 DESKTOP mixed
 appfile video/motion.rs 5062 DESKTOP pure
 appfile video/notify.rs 40355 DESKTOP pure
@@ -509,7 +509,7 @@ appfile video/png.rs 33 DESKTOP pure
 appfile video/powerui.rs 6000 DESKTOP pure
 appfile video/prtscr.rs 40270 DESKTOP pure
 appfile video/rowstore.rs 2323 DESKTOP pure
-mcount video/screen.rs 9 23
+mcount video/screen.rs 9 9
 appfile video/screen.rs 34882 DESKTOP mixed
 appfile video/shortcuts.rs 8304 DESKTOP pure
 appfile video/shotmask.rs 13242 DESKTOP pure
@@ -532,7 +532,7 @@ appfile video/veilcost.rs 3365 DESKTOP pure
 appfile video/wallpaper.rs 21545 DESKTOP pure
 mcount video/wcf.rs 14 14
 appfile video/wcf.rs 12811 DESKTOP mixed
-mcount video/wcg.rs 1 2
+mcount video/wcg.rs 1 1
 appfile video/wcg.rs 48033 DESKTOP mixed
 appfile video/wincap.rs 4251 DESKTOP pure
 appfile video/winlist.rs 7735 DESKTOP pure
@@ -541,7 +541,7 @@ appfile video/winmenu.rs 55059 DESKTOP pure
 appfile video/winsnap.rs 12093 DESKTOP pure
 mcount video/witness.rs 2 2
 appfile video/witness.rs 2377 DESKTOP mixed
-mcount video/wm.rs 182 268
+mcount video/wm.rs 182 194
 appfile video/wm.rs 436693 DESKTOP mixed
 appfile video/zoom.rs 17844 DESKTOP pure
 appfile window2.rs 6392 DESKTOP pure
@@ -549,24 +549,24 @@ appfile video/facet.rs 42769 FACET pure
 appfile video/facet_anim.rs 11268 FACET pure
 appfile video/facet_raw.rs 12442 FACET pure
 appfile fs/geodew.rs 13056 GEODE pure
-mcount drivers/ehci/btbond.rs 1 33
+mcount drivers/ehci/btbond.rs 1 34
 appfile drivers/ehci/btbond.rs 11927 HOLOCRON mixed
-mcount drivers/ehci/bthid.rs 18 29
+mcount drivers/ehci/bthid.rs 18 18
 appfile drivers/ehci/bthid.rs 71445 HOLOCRON mixed
 appfile drivers/ehci/btkeyseal.rs 3700 HOLOCRON pure
-mcount fs/bootfat.rs 2 3
+mcount fs/bootfat.rs 2 2
 appfile fs/bootfat.rs 7589 HOLOCRON mixed
 appfile fs/holocron.rs 26425 HOLOCRON pure
-mcount fs/users.rs 70 82
+mcount fs/users.rs 70 71
 appfile fs/users.rs 100292 HOLOCRON mixed
 appfile keyring.rs 29208 HOLOCRON pure
-mcount arch/aarch64/sdmmc_tegra.rs 33 41
+mcount arch/aarch64/sdmmc_tegra.rs 33 36
 appfile arch/aarch64/sdmmc_tegra.rs 69163 INSTALLER mixed
 appfile arch/aarch64/selfup_tegra.rs 12314 INSTALLER pure
-mcount fs/bootdisk.rs 2 7
+mcount fs/bootdisk.rs 2 2
 appfile fs/bootdisk.rs 43449 INSTALLER mixed
 appfile install/abimage.rs 20566 INSTALLER pure
-mcount install/ahciroot.rs 7 8
+mcount install/ahciroot.rs 7 7
 appfile install/ahciroot.rs 5527 INSTALLER mixed
 appfile install/clone.rs 4156 INSTALLER pure
 appfile install/fat32.rs 6916 INSTALLER pure
@@ -592,7 +592,7 @@ appfile fs/attrfacts.rs 13124 MATRIX pure
 appfile fs/filetype.rs 14220 MATRIX pure
 appfile fs/search.rs 3427 MATRIX pure
 appfile fs/trash.rs 11099 MATRIX pure
-mcount fs/unafs.rs 8 12
+mcount fs/unafs.rs 8 7
 appfile fs/unafs.rs 120979 MATRIX mixed
 mcount netring3.rs 1 1
 appfile netring3.rs 6603 MATRIX mixed
@@ -622,30 +622,30 @@ mcount arch/x86_64/elf.rs 6 1
 appfile arch/x86_64/elf.rs 15604 MIDDEN mixed
 mcount arch/x86_64/linuxabi/exec.rs 3 3
 appfile arch/x86_64/linuxabi/exec.rs 4380 MIDDEN mixed
-mcount arch/x86_64/linuxabi/sys.rs 12 12
+mcount arch/x86_64/linuxabi/sys.rs 12 13
 appfile arch/x86_64/linuxabi/sys.rs 20940 MIDDEN mixed
 mcount arch/x86_64/linuxabi/sys2.rs 2 2
 appfile arch/x86_64/linuxabi/sys2.rs 2634 MIDDEN mixed
-mcount arch/x86_64/linuxabi/sys3.rs 3 3
+mcount arch/x86_64/linuxabi/sys3.rs 3 7
 appfile arch/x86_64/linuxabi/sys3.rs 11512 MIDDEN mixed
 mcount arch/x86_64/linuxabi/vm.rs 3 3
 appfile arch/x86_64/linuxabi/vm.rs 15556 MIDDEN mixed
 appfile execname.rs 1934 MIDDEN pure
-mcount fs/attrsys.rs 1 4
+mcount fs/attrsys.rs 1 1
 appfile fs/attrsys.rs 8240 MIDDEN mixed
 mcount fs/bootlog.rs 1 1
 appfile fs/bootlog.rs 4762 MIDDEN mixed
-mcount fs/fat.rs 2 5
+mcount fs/fat.rs 2 3
 appfile fs/fat.rs 104880 MIDDEN mixed
-mcount fs/nameindex.rs 3 6
+mcount fs/nameindex.rs 3 3
 appfile fs/nameindex.rs 8570 MIDDEN mixed
 mcount fs/rootdisk.rs 4 4
 appfile fs/rootdisk.rs 8586 MIDDEN mixed
-mcount fs/sysleaf.rs 5 7
+mcount fs/sysleaf.rs 5 5
 appfile fs/sysleaf.rs 2883 MIDDEN mixed
 mcount fs/unafstime.rs 1 1
 appfile fs/unafstime.rs 3323 MIDDEN mixed
-mcount fs/vfs.rs 1 4
+mcount fs/vfs.rs 1 1
 appfile fs/vfs.rs 67749 MIDDEN mixed
 mcount fs/volumes.rs 4 4
 appfile fs/volumes.rs 6188 MIDDEN mixed
@@ -657,7 +657,7 @@ mcount pwwire.rs 6 2
 appfile pwwire.rs 3162 MIDDEN mixed
 mcount ring3abi.rs 2 2
 appfile ring3abi.rs 3210 MIDDEN mixed
-mcount serialdoor.rs 7 8
+mcount serialdoor.rs 7 7
 appfile serialdoor.rs 7206 MIDDEN mixed
 appfile shell.rs 169202 MIDDEN pure
 appfile shelltask.rs 14487 MIDDEN pure
@@ -668,13 +668,13 @@ mcount wifi/firmware.rs 4 4
 appfile wifi/firmware.rs 14839 MIDDEN mixed
 appfile wifi/verb.rs 18634 MIDDEN pure
 appfile net_dns.rs 3673 NET pure
-mcount net_phy.rs 15 16
+mcount net_phy.rs 15 15
 appfile net_phy.rs 41900 NET mixed
-mcount arch/x86_64/clockcore.rs 1 2
+mcount arch/x86_64/clockcore.rs 1 1
 appfile arch/x86_64/clockcore.rs 9374 PRINCIPIA mixed
-mcount audio/mod.rs 20 25
+mcount audio/mod.rs 20 22
 appfile audio/mod.rs 17739 PRINCIPIA mixed
-mcount bus_route.rs 45 87
+mcount bus_route.rs 45 45
 appfile bus_route.rs 41940 PRINCIPIA mixed
 appfile clock/locale.rs 8376 PRINCIPIA pure
 appfile clock/tz.rs 3920 PRINCIPIA pure
@@ -684,7 +684,7 @@ mcount drivers/hda_amp.rs 1 1
 appfile drivers/hda_amp.rs 7583 PRINCIPIA mixed
 mcount fs/rootacl.rs 8 6
 appfile fs/rootacl.rs 10676 PRINCIPIA mixed
-mcount lib.rs 1 32
+mcount lib.rs 1 1
 appfile lib.rs 3883 PRINCIPIA mixed
 appfile prefchanged_fx.rs 2501 PRINCIPIA pure
 appfile prefs.rs 66484 PRINCIPIA pure
@@ -695,7 +695,7 @@ appfile video/backlight.rs 10777 PRINCIPIA mixed
 appfile video/loginitems.rs 3409 PRINCIPIA pure
 appfile video/look.rs 2135 PRINCIPIA pure
 appfile video/notifypane.rs 6682 PRINCIPIA pure
-mcount video/renderwedge.rs 5 5
+mcount video/renderwedge.rs 5 6
 appfile video/renderwedge.rs 11352 PRINCIPIA mixed
 appfile video/settings.rs 182909 PRINCIPIA pure
 appfile video/settingsfiles.rs 2370 PRINCIPIA pure
@@ -721,7 +721,7 @@ appfile unaapp.rs 16257 TABULA pure
 appfile video/fileview.rs 13495 TABULA pure
 appfile video/richtext.rs 5401 TABULA pure
 appfile video/textedit.rs 17484 TABULA pure
-mcount selftest.rs 6 7
+mcount selftest.rs 6 6
 appfile selftest.rs 17760 TESTS mixed
 mcount smallfix3.rs 5 5
 appfile smallfix3.rs 5771 TESTS mixed
@@ -731,13 +731,13 @@ mcount smallfix5.rs 8 8
 appfile smallfix5.rs 2051 TESTS mixed
 mcount smallfix6.rs 7 7
 appfile smallfix6.rs 2021 TESTS mixed
-mcount smallfix7.rs 4 5
+mcount smallfix7.rs 4 3
 appfile smallfix7.rs 1372 TESTS mixed
-mcount tests.rs 861 1002
+mcount tests.rs 861 947
 appfile tests.rs 282949 TESTS mixed
-mcount tests_watch.rs 6 8
+mcount tests_watch.rs 6 6
 appfile tests_watch.rs 7441 TESTS mixed
-mcount bootwit.rs 7 3
+mcount bootwit.rs 7 1
 appfile bootwit.rs 4264 VEIN mixed
 appfile selfdiag.rs 9931 VEIN pure
 appfile rast_demo.rs 17424 VUG pure
@@ -745,10 +745,11 @@ mcount arch/aarch64/genet.rs 5 5
 appfile arch/aarch64/genet.rs 114754 ZIRCON mixed
 appfile net_sntp.rs 1493 ZIRCON pure
 appfile net_sntp_client.rs 6357 ZIRCON pure
-mcount net_tick.rs 2 2
+mcount net_tick.rs 2 3
 appfile net_tick.rs 6577 ZIRCON mixed
-mcount smolnet.rs 12 24
+mcount smolnet.rs 12 25
 appfile smolnet.rs 44192 ZIRCON mixed
+mname allocator.rs :: ops
 mitemuse allocator.rs sync.rs::Mutex
 mitemuse allocator.rs sync.rs::here
 mitemuse allocator.rs sync.rs::here_tid
@@ -760,6 +761,19 @@ mitemuse arch/aarch64/boot.rs arch/aarch64/syscall.rs::clear_hidden
 mitemuse arch/aarch64/boot.rs arch/aarch64/syscall.rs::slot_tables_warm
 mitemuse arch/aarch64/boot.rs procslot.rs::SLOT_ID_MAX
 mitemuse arch/aarch64/boot.rs procslot.rs::SlotVec
+mname arch/aarch64/display_tegra.rs :: dock
+mname arch/aarch64/display_tegra.rs :: ops
+mname arch/aarch64/display_tegra.rs :: prtscr
+mname arch/aarch64/display_tegra.rs :: rast_demo
+mname arch/aarch64/display_tegra.rs :: rast_demo.rs
+mname arch/aarch64/display_tegra.rs :: theme
+mname arch/aarch64/display_tegra.rs :: ui
+mname arch/aarch64/display_tegra.rs :: ui.rs
+mname arch/aarch64/display_tegra.rs :: video/dock.rs
+mname arch/aarch64/display_tegra.rs :: video/prtscr.rs
+mname arch/aarch64/display_tegra.rs :: video/theme.rs
+mname arch/aarch64/display_tegra.rs :: video/wincap.rs
+mname arch/aarch64/display_tegra.rs :: wincap
 wideuse arch/aarch64/display_tegra.rs :: alias crate::arch::aarch64::syscall as sc
 wideuse arch/aarch64/display_tegra.rs :: alias crate::arch::aarch64::syscall as sc
 wideuse arch/aarch64/display_tegra.rs :: alias crate::arch::aarch64::syscall as sc
@@ -821,14 +835,21 @@ mitemuse arch/aarch64/exceptions.rs arch/aarch64/sched.rs::current_name
 mitemuse arch/aarch64/exceptions.rs arch/aarch64/sched.rs::exit
 mitemuse arch/aarch64/exceptions.rs arch/aarch64/syscall.rs::note_el0_irq
 mitemuse arch/aarch64/exceptions.rs arch/aarch64/syscall.rs::record_el0_kill
+mname arch/aarch64/fdt_tegra.rs :: capture
+mname arch/aarch64/ga10b_fw.rs :: shell
+mname arch/aarch64/ga10b_fw.rs :: shell.rs
 mitemuse arch/aarch64/ga10b_fw.rs fs/fat.rs::BlockSource
 mitemuse arch/aarch64/ga10b_fw.rs fs/fat.rs::source_present
 mitemuse arch/aarch64/ga10b_fw.rs fs/vfs.rs::MountTable
 mitemuse arch/aarch64/ga10b_fw.rs fs/vfs.rs::VfsError
+mname arch/aarch64/ga10b_ignite.rs :: shell
+mname arch/aarch64/ga10b_ignite.rs :: shell.rs
 mitemuse arch/aarch64/ga10b_ignite.rs arch/aarch64/ga10b_fw.rs::Outcome
 mitemuse arch/aarch64/ga10b_ignite.rs arch/aarch64/ga10b_fw.rs::Placed
 mitemuse arch/aarch64/ga10b_ignite.rs arch/aarch64/ga10b_fw.rs::ROLE
 mitemuse arch/aarch64/ga10b_probe.rs power.rs::shutdown
+mname arch/aarch64/genet.rs :: net_sntp
+mname arch/aarch64/genet.rs :: net_sntp.rs
 wideuse arch/aarch64/genet.rs :: glob super::*
 mitemuse arch/aarch64/genet.rs fs/fat.rs::BlockSource
 mitemuse arch/aarch64/genet.rs fs/fat.rs::FatTimestamp
@@ -855,13 +876,16 @@ mitemuse arch/aarch64/mmu_tegra_el0.rs procslot.rs::SLOT_ID_MAX
 mitemuse arch/aarch64/mmu_tegra_el0.rs procslot.rs::SlotVec
 mitemuse arch/aarch64/mmu_wxn.rs tests.rs::defer
 mitemuse arch/aarch64/mmu_wxn.rs tests.rs::register
+mname arch/aarch64/mod.rs :: install
 mitemuse arch/aarch64/mod.rs arch/aarch64/display_tegra.rs::beam_position
+mname arch/aarch64/pci.rs :: install
 mitemuse arch/aarch64/pci.rs drivers/xhci/mod.rs::COMMAND_RING
 mitemuse arch/aarch64/pci.rs drivers/xhci/mod.rs::EVENT_RING
 mitemuse arch/aarch64/pci.rs drivers/xhci/mod.rs::XhciController
 mitemuse arch/aarch64/pci.rs drivers/xhci/mod.rs::init
 mitemuse arch/aarch64/pci.rs drivers/xhci/mod.rs::install
 mitemuse arch/aarch64/pcie_probe.rs sync.rs::Mutex
+mname arch/aarch64/piusb.rs :: install
 mitemuse arch/aarch64/piusb.rs drivers/xhci/mod.rs::COMMAND_RING
 mitemuse arch/aarch64/piusb.rs drivers/xhci/mod.rs::EVENT_RING
 mitemuse arch/aarch64/piusb.rs drivers/xhci/mod.rs::XHCI_IR0_BASE
@@ -878,6 +902,13 @@ mitemuse arch/aarch64/rtl8168_tegra.rs net_phy.rs::fmt_mac
 mitemuse arch/aarch64/rtl8168_tegra.rs net_phy.rs::net6
 mitemuse arch/aarch64/rtl8168_tegra.rs net_phy.rs::tx_emission_counts
 mitemuse arch/aarch64/rtl8168_tegra.rs sync.rs::Mutex
+mname arch/aarch64/sched.rs :: desktop
+mname arch/aarch64/sched.rs :: ops
+mname arch/aarch64/sched.rs :: rowstore
+mname arch/aarch64/sched.rs :: ui_status
+mname arch/aarch64/sched.rs :: ui_status.rs
+mname arch/aarch64/sched.rs :: video/desktop.rs
+mname arch/aarch64/sched.rs :: video/rowstore.rs
 mitemuse arch/aarch64/sched.rs arch/aarch64/syscall.rs::kill_wake_parked_semaphores
 mitemuse arch/aarch64/sched.rs arch/aarch64/syscall.rs::note_killed_task_retired
 mitemuse arch/aarch64/sched.rs arch/aarch64/syscall.rs::user_input_wake_backstop
@@ -903,6 +934,12 @@ mitemuse arch/aarch64/sched.rs video/wm.rs::composite
 mitemuse arch/aarch64/sched.rs video/wm.rs::desktop
 mitemuse arch/aarch64/sched.rs video/wm.rs::drain_release_dead
 mitemuse arch/aarch64/sched.rs video/wm.rs::wmtable_leg
+mname arch/aarch64/sdmmc_tegra.rs :: fat32
+mname arch/aarch64/sdmmc_tegra.rs :: gpt
+mname arch/aarch64/sdmmc_tegra.rs :: install
+mname arch/aarch64/sdmmc_tegra.rs :: install/fat32.rs
+mname arch/aarch64/sdmmc_tegra.rs :: install/gpt.rs
+mname arch/aarch64/sdmmc_tegra.rs :: install/mod.rs
 mitemuse arch/aarch64/sdmmc_tegra.rs drivers/block.rs::BlockError
 mitemuse arch/aarch64/sdmmc_tegra.rs drivers/block.rs::info
 mitemuse arch/aarch64/sdmmc_tegra.rs drivers/block.rs::register_tegra_sd
@@ -910,12 +947,15 @@ mitemuse arch/aarch64/sdmmc_tegra.rs fs/fat.rs::DirEntry
 mitemuse arch/aarch64/sdmmc_tegra.rs fs/fat.rs::FatFs
 mitemuse arch/aarch64/sdmmc_tegra.rs fs/fat.rs::mount
 mitemuse arch/aarch64/sdmmc_tegra.rs sync.rs::Mutex
+mname arch/aarch64/serial.rs :: capture
 mitemuse arch/aarch64/serial.rs pal.rs::Event
 mitemuse arch/aarch64/serial.rs pal.rs::push_event
 mitemuse arch/aarch64/serial.rs selftest.rs::capture
 mitemuse arch/aarch64/serial.rs sync.rs::Mutex
 mitemuse arch/aarch64/serial.rs video/fbcon.rs::_print
+mname arch/aarch64/smp.rs :: install
 mitemuse arch/aarch64/smp.rs arch/aarch64/sched.rs::wait_and_run
+mname arch/aarch64/smp_virt.rs :: install
 mitemuse arch/aarch64/smp_virt.rs arch/aarch64/sched.rs::arm_secondary_work
 mitemuse arch/aarch64/smp_virt.rs arch/aarch64/sched.rs::el1_core_mask
 mitemuse arch/aarch64/smp_virt.rs arch/aarch64/sched.rs::mark_el1_core
@@ -925,6 +965,65 @@ mitemuse arch/aarch64/smp_virt.rs arch/aarch64/sched.rs::secondary_run
 mitemuse arch/aarch64/smp_virt.rs arch/aarch64/sched.rs::secondary_work_done
 mitemuse arch/aarch64/smp_virt.rs arch/aarch64/sched.rs::secondary_work_go
 mitemuse arch/aarch64/smp_virt.rs arch/aarch64/sched.rs::stage_secondary_work
+mname arch/aarch64/smpprobe.rs :: install
+mname arch/aarch64/syscall.rs :: a11y
+mname arch/aarch64/syscall.rs :: appmenu
+mname arch/aarch64/syscall.rs :: appres
+mname arch/aarch64/syscall.rs :: apptrust
+mname arch/aarch64/syscall.rs :: ceramic
+mname arch/aarch64/syscall.rs :: clipboard
+mname arch/aarch64/syscall.rs :: crystal
+mname arch/aarch64/syscall.rs :: desktop_firmware
+mname arch/aarch64/syscall.rs :: dialog
+mname arch/aarch64/syscall.rs :: dnd
+mname arch/aarch64/syscall.rs :: dock
+mname arch/aarch64/syscall.rs :: draw
+mname arch/aarch64/syscall.rs :: fs/appres.rs
+mname arch/aarch64/syscall.rs :: fs/apptrust.rs
+mname arch/aarch64/syscall.rs :: holocron_core
+mname arch/aarch64/syscall.rs :: keymap
+mname arch/aarch64/syscall.rs :: keyring
+mname arch/aarch64/syscall.rs :: keyring.rs
+mname arch/aarch64/syscall.rs :: knurl
+mname arch/aarch64/syscall.rs :: lock
+mname arch/aarch64/syscall.rs :: login
+mname arch/aarch64/syscall.rs :: midden_core
+mname arch/aarch64/syscall.rs :: paper
+mname arch/aarch64/syscall.rs :: prefs
+mname arch/aarch64/syscall.rs :: prefs.rs
+mname arch/aarch64/syscall.rs :: prefs_client
+mname arch/aarch64/syscall.rs :: prefs_client.rs
+mname arch/aarch64/syscall.rs :: pulsewin
+mname arch/aarch64/syscall.rs :: quarry
+mname arch/aarch64/syscall.rs :: rowstore
+mname arch/aarch64/syscall.rs :: selfdiag
+mname arch/aarch64/syscall.rs :: selfdiag.rs
+mname arch/aarch64/syscall.rs :: shell
+mname arch/aarch64/syscall.rs :: shell.rs
+mname arch/aarch64/syscall.rs :: strip
+mname arch/aarch64/syscall.rs :: theme
+mname arch/aarch64/syscall.rs :: video/a11y.rs
+mname arch/aarch64/syscall.rs :: video/appmenu.rs
+mname arch/aarch64/syscall.rs :: video/ceramic.rs
+mname arch/aarch64/syscall.rs :: video/clipboard.rs
+mname arch/aarch64/syscall.rs :: video/crystal.rs
+mname arch/aarch64/syscall.rs :: video/desktop_firmware.rs
+mname arch/aarch64/syscall.rs :: video/dialog.rs
+mname arch/aarch64/syscall.rs :: video/dnd.rs
+mname arch/aarch64/syscall.rs :: video/dock.rs
+mname arch/aarch64/syscall.rs :: video/draw.rs
+mname arch/aarch64/syscall.rs :: video/keymap.rs
+mname arch/aarch64/syscall.rs :: video/knurl.rs
+mname arch/aarch64/syscall.rs :: video/login.rs
+mname arch/aarch64/syscall.rs :: video/paper.rs
+mname arch/aarch64/syscall.rs :: video/pulsewin.rs
+mname arch/aarch64/syscall.rs :: video/quarry.rs
+mname arch/aarch64/syscall.rs :: video/rowstore.rs
+mname arch/aarch64/syscall.rs :: video/strip.rs
+mname arch/aarch64/syscall.rs :: video/theme.rs
+mname arch/aarch64/syscall.rs :: video/wincap.rs
+mname arch/aarch64/syscall.rs :: wincap
+mname arch/aarch64/syscall.rs :: zoom
 mitemuse arch/aarch64/syscall.rs arch/aarch64/display_tegra.rs::orin_tenant_note_close
 mitemuse arch/aarch64/syscall.rs arch/aarch64/display_tegra.rs::orin_tenant_note_create
 mitemuse arch/aarch64/syscall.rs arch/aarch64/display_tegra.rs::orin_tenant_note_reap_done
@@ -1149,6 +1248,7 @@ mitemuse arch/aarch64/virtio_net.rs net_phy.rs::fmt_mac
 mitemuse arch/aarch64/virtio_net.rs net_phy.rs::net4j_repro
 mitemuse arch/aarch64/virtio_net.rs net_phy.rs::net6
 mitemuse arch/aarch64/virtio_net.rs sync.rs::Mutex
+mname arch/aarch64/xusb_tegra.rs :: install
 mitemuse arch/aarch64/xusb_tegra.rs arch/aarch64/sched.rs::yield_now
 mitemuse arch/aarch64/xusb_tegra.rs arch/aarch64/syscall.rs::user_input_active
 mitemuse arch/aarch64/xusb_tegra.rs arch/aarch64/syscall.rs::user_input_enqueue
@@ -1169,16 +1269,23 @@ mitemuse arch/x86_64/acpi_power.rs drivers/xhci/mod.rs::ftdi_flush_sync
 mitemuse arch/x86_64/apic.rs arch/x86_64/clockcore.rs::boot_witness
 mitemuse arch/x86_64/apic.rs arch/x86_64/clockcore.rs::ms
 mitemuse arch/x86_64/apic.rs arch/x86_64/clockcore.rs::start
+mname arch/x86_64/clockcore.rs :: clock/locale.rs
+mname arch/x86_64/clockcore.rs :: locale
 mitemuse arch/x86_64/clockcore.rs hidstall.rs::MaskWho
 mitemuse arch/x86_64/clockcore.rs hidstall.rs::MaskedBy
 mitemuse arch/x86_64/clockcore.rs hidstall.rs::SiteTop
 mitemuse arch/x86_64/clockcore.rs tests.rs::register
 mitemuse arch/x86_64/clockcore.rs tests.rs::tally
+mname arch/x86_64/elf.rs :: midden_core
+mname arch/x86_64/elf.rs :: prefs
+mname arch/x86_64/elf.rs :: prefs.rs
 mitemuse arch/x86_64/elf.rs arch/x86_64/syscall.rs::RunOutcome
 mitemuse arch/x86_64/elf.rs arch/x86_64/syscall.rs::run_user_image_argv
 mitemuse arch/x86_64/elf.rs arch/x86_64/syscall.rs::user_base
 mitemuse arch/x86_64/elf.rs arch/x86_64/syscall.rs::user_window_size
 mitemuse arch/x86_64/elf.rs procslot.rs::SlotVec
+mname arch/x86_64/interrupts.rs :: lumen
+mname arch/x86_64/interrupts.rs :: lumen.rs
 mitemuse arch/x86_64/interrupts.rs arch/x86_64/clockcore.rs::isr_tick
 mitemuse arch/x86_64/interrupts.rs arch/x86_64/elf.rs::fault_seg
 mitemuse arch/x86_64/interrupts.rs arch/x86_64/linuxabi/vm.rs::fault
@@ -1199,12 +1306,20 @@ mitemuse arch/x86_64/linuxabi/cow.rs arch/x86_64/linuxabi/vm.rs::SWN
 mitemuse arch/x86_64/linuxabi/cow.rs sync.rs::Mutex
 mitemuse arch/x86_64/linuxabi/elf.rs arch/x86_64/linuxabi/vm.rs::MMAP2_LIMIT
 mitemuse arch/x86_64/linuxabi/elf.rs arch/x86_64/linuxabi/vm.rs::add_stack_vma
+mname arch/x86_64/linuxabi/exec.rs :: shell
+mname arch/x86_64/linuxabi/exec.rs :: shell.rs
 mitemuse arch/x86_64/linuxabi/exec.rs arch/x86_64/linuxabi/vm.rs::Vma
 mitemuse arch/x86_64/linuxabi/exec.rs fs/vfs.rs::NodeKind
 mitemuse arch/x86_64/linuxabi/fd.rs arch/x86_64/linuxabi/sys3.rs::Ext
 mitemuse arch/x86_64/linuxabi/fd.rs arch/x86_64/linuxabi/sys3.rs::flock_drop
 mitemuse arch/x86_64/linuxabi/fd.rs sync.rs::Mutex
 mitemuse arch/x86_64/linuxabi/fd.rs sync.rs::MutexGuard
+mname arch/x86_64/linuxabi/mod.rs :: arch/x86_64/linuxabi/ldso.rs
+mname arch/x86_64/linuxabi/mod.rs :: arch/x86_64/linuxabi/selfbuild.rs
+mname arch/x86_64/linuxabi/mod.rs :: ldso
+mname arch/x86_64/linuxabi/mod.rs :: selfbuild
+mname arch/x86_64/linuxabi/mod.rs :: shell
+mname arch/x86_64/linuxabi/mod.rs :: shell.rs
 mitemuse arch/x86_64/linuxabi/mod.rs arch/x86_64/linuxabi/exec.rs::begin
 mitemuse arch/x86_64/linuxabi/mod.rs arch/x86_64/linuxabi/exec.rs::image
 mitemuse arch/x86_64/linuxabi/mod.rs arch/x86_64/linuxabi/exec.rs::load
@@ -1232,6 +1347,8 @@ mitemuse arch/x86_64/linuxabi/mod.rs fs/vfs.rs::NodeKind
 mitemuse arch/x86_64/linuxabi/mod.rs pal.rs::Event
 mitemuse arch/x86_64/linuxabi/mod.rs pal.rs::pump_and_poll
 mitemuse arch/x86_64/linuxabi/mod.rs sync.rs::Mutex
+mname arch/x86_64/linuxabi/proc.rs :: arch/x86_64/linuxabi/ldso.rs
+mname arch/x86_64/linuxabi/proc.rs :: ldso
 mitemuse arch/x86_64/linuxabi/proc.rs arch/x86_64/linuxabi/exec.rs::begin
 mitemuse arch/x86_64/linuxabi/proc.rs arch/x86_64/linuxabi/exec.rs::image
 mitemuse arch/x86_64/linuxabi/proc.rs arch/x86_64/linuxabi/exec.rs::load
@@ -1247,6 +1364,11 @@ mitemuse arch/x86_64/linuxabi/remap.rs sync.rs::Mutex
 mitemuse arch/x86_64/linuxabi/signal.rs arch/x86_64/linuxabi/proc.rs::ProcInfo
 mitemuse arch/x86_64/linuxabi/signal.rs arch/x86_64/linuxabi/sys.rs::RETRY
 mitemuse arch/x86_64/linuxabi/signal.rs sync.rs::Mutex
+mname arch/x86_64/linuxabi/sys.rs :: arch/x86_64/linuxabi/ldso.rs
+mname arch/x86_64/linuxabi/sys.rs :: clone
+mname arch/x86_64/linuxabi/sys.rs :: ldso
+mname arch/x86_64/linuxabi/sys.rs :: shell
+mname arch/x86_64/linuxabi/sys.rs :: shell.rs
 mitemuse arch/x86_64/linuxabi/sys.rs arch/x86_64/linuxabi/proc.rs::ProcInfo
 mitemuse arch/x86_64/linuxabi/sys.rs arch/x86_64/linuxabi/sys2.rs::handle
 mitemuse arch/x86_64/linuxabi/sys.rs arch/x86_64/linuxabi/sys2.rs::readlink
@@ -1268,11 +1390,16 @@ mitemuse arch/x86_64/linuxabi/sys.rs fs/users.rs::whoami
 mitemuse arch/x86_64/linuxabi/sys.rs fs/vfs.rs::KERNEL_PRINCIPAL
 mitemuse arch/x86_64/linuxabi/sys.rs fs/vfs.rs::MountTable
 mitemuse arch/x86_64/linuxabi/sys.rs fs/vfs.rs::NodeKind
+mname arch/x86_64/linuxabi/sys2.rs :: shell
+mname arch/x86_64/linuxabi/sys2.rs :: shell.rs
 mitemuse arch/x86_64/linuxabi/sys2.rs arch/x86_64/linuxabi/proc.rs::ProcInfo
 mitemuse arch/x86_64/linuxabi/sys2.rs arch/x86_64/linuxabi/proc.rs::snapshot
 mitemuse arch/x86_64/linuxabi/sys2.rs arch/x86_64/linuxabi/sys.rs::AT_FDCWD
 mitemuse arch/x86_64/linuxabi/sys2.rs arch/x86_64/linuxabi/sys.rs::resolve
 mitemuse arch/x86_64/linuxabi/sys2.rs arch/x86_64/linuxabi/sys3.rs::handle
+mname arch/x86_64/linuxabi/sys3.rs :: install
+mname arch/x86_64/linuxabi/sys3.rs :: shell
+mname arch/x86_64/linuxabi/sys3.rs :: shell.rs
 mitemuse arch/x86_64/linuxabi/sys3.rs arch/x86_64/linuxabi/proc.rs::ProcInfo
 mitemuse arch/x86_64/linuxabi/sys3.rs arch/x86_64/linuxabi/sys.rs::AT_FDCWD
 mitemuse arch/x86_64/linuxabi/sys3.rs arch/x86_64/linuxabi/sys.rs::RETRY
@@ -1291,9 +1418,12 @@ mitemuse arch/x86_64/linuxabi/sys3.rs arch/x86_64/linuxabi/sys.rs::write_desc
 mitemuse arch/x86_64/linuxabi/sys3.rs fs/vfs.rs::KERNEL_PRINCIPAL
 mitemuse arch/x86_64/linuxabi/sys3.rs fs/vfs.rs::VfsError
 mitemuse arch/x86_64/linuxabi/sys3.rs sync.rs::Mutex
+mname arch/x86_64/linuxabi/thread.rs :: clone
 mitemuse arch/x86_64/linuxabi/thread.rs arch/x86_64/linuxabi/proc.rs::ProcInfo
 mitemuse arch/x86_64/linuxabi/thread.rs arch/x86_64/linuxabi/sys.rs::RETRY
 mitemuse arch/x86_64/linuxabi/thread.rs sync.rs::Mutex
+mname arch/x86_64/linuxabi/vm.rs :: shell
+mname arch/x86_64/linuxabi/vm.rs :: shell.rs
 mitemuse arch/x86_64/linuxabi/vm.rs arch/x86_64/linuxabi/proc.rs::cur_info
 mitemuse arch/x86_64/linuxabi/vm.rs arch/x86_64/linuxabi/sys.rs::get
 mitemuse arch/x86_64/linuxabi/vm.rs fs/vfs.rs::KERNEL_PRINCIPAL
@@ -1318,6 +1448,7 @@ mitemuse arch/x86_64/mod.rs arch/x86_64/interrupts.rs::disable_legacy_pic
 mitemuse arch/x86_64/mod.rs arch/x86_64/interrupts.rs::init_idt
 mitemuse arch/x86_64/mod.rs arch/x86_64/syscall.rs::init
 mitemuse arch/x86_64/mod.rs bootpace.rs::record
+mname arch/x86_64/pci.rs :: install
 mitemuse arch/x86_64/pci.rs bootpace.rs::cycles_of
 mitemuse arch/x86_64/pci.rs bootpace.rs::last_stamp
 mitemuse arch/x86_64/pci.rs bootpace.rs::origin_hz
@@ -1336,6 +1467,16 @@ mitemuse arch/x86_64/pci.rs hw.rs::Probe
 mitemuse arch/x86_64/pci.rs hw.rs::gate
 mitemuse arch/x86_64/pci.rs hw.rs::platform_say
 mitemuse arch/x86_64/pci.rs sync.rs::Mutex
+mname arch/x86_64/sched.rs :: drivers/xhci/ptp.rs
+mname arch/x86_64/sched.rs :: lag
+mname arch/x86_64/sched.rs :: look
+mname arch/x86_64/sched.rs :: notify
+mname arch/x86_64/sched.rs :: ops
+mname arch/x86_64/sched.rs :: ptp
+mname arch/x86_64/sched.rs :: shell
+mname arch/x86_64/sched.rs :: shell.rs
+mname arch/x86_64/sched.rs :: video/lag.rs
+mname arch/x86_64/sched.rs :: video/notify.rs
 mitemuse arch/x86_64/sched.rs arch/x86_64/syscall.rs::user_input_wake_backstop
 mitemuse arch/x86_64/sched.rs audio/mod.rs::slot_gone
 mitemuse arch/x86_64/sched.rs drivers/block.rs::hold
@@ -1373,6 +1514,7 @@ mitemuse arch/x86_64/sched.rs video/wm.rs::comp_death_publish_fixture
 mitemuse arch/x86_64/sched.rs video/wm.rs::drain_release_dead
 mitemuse arch/x86_64/sched.rs video/wm.rs::owner_rows
 mitemuse arch/x86_64/sched.rs video/wm.rs::pump_gate_released_steps
+mname arch/x86_64/serial.rs :: capture
 mitemuse arch/x86_64/serial.rs drivers/xhci/ftdi.rs::mirror
 mitemuse arch/x86_64/serial.rs selftest.rs::capture
 mitemuse arch/x86_64/serial.rs sync.rs::Mutex
@@ -1399,6 +1541,98 @@ mitemuse arch/x86_64/stackguard.rs sync.rs::ensure_tests
 mitemuse arch/x86_64/stackguard.rs sync.rs::release_task
 mitemuse arch/x86_64/stackguard.rs tests.rs::arg
 mitemuse arch/x86_64/stackguard.rs tests.rs::register
+mname arch/x86_64/syscall.rs :: a11y
+mname arch/x86_64/syscall.rs :: activity
+mname arch/x86_64/syscall.rs :: appmenu
+mname arch/x86_64/syscall.rs :: appres
+mname arch/x86_64/syscall.rs :: appswitch
+mname arch/x86_64/syscall.rs :: apptrust
+mname arch/x86_64/syscall.rs :: capture
+mname arch/x86_64/syscall.rs :: clipboard
+mname arch/x86_64/syscall.rs :: crystal
+mname arch/x86_64/syscall.rs :: dialog
+mname arch/x86_64/syscall.rs :: dnd
+mname arch/x86_64/syscall.rs :: dock
+mname arch/x86_64/syscall.rs :: draw
+mname arch/x86_64/syscall.rs :: fs/appres.rs
+mname arch/x86_64/syscall.rs :: fs/apptrust.rs
+mname arch/x86_64/syscall.rs :: fs/trash.rs
+mname arch/x86_64/syscall.rs :: holocron_core
+mname arch/x86_64/syscall.rs :: keymap
+mname arch/x86_64/syscall.rs :: keyring
+mname arch/x86_64/syscall.rs :: keyring.rs
+mname arch/x86_64/syscall.rs :: lag
+mname arch/x86_64/syscall.rs :: launcher
+mname arch/x86_64/syscall.rs :: live
+mname arch/x86_64/syscall.rs :: lock
+mname arch/x86_64/syscall.rs :: login
+mname arch/x86_64/syscall.rs :: menubar
+mname arch/x86_64/syscall.rs :: motion
+mname arch/x86_64/syscall.rs :: notify
+mname arch/x86_64/syscall.rs :: prefs
+mname arch/x86_64/syscall.rs :: prefs.rs
+mname arch/x86_64/syscall.rs :: prefs_client
+mname arch/x86_64/syscall.rs :: prefs_client.rs
+mname arch/x86_64/syscall.rs :: quarry
+mname arch/x86_64/syscall.rs :: rowstore
+mname arch/x86_64/syscall.rs :: selfdiag
+mname arch/x86_64/syscall.rs :: selfdiag.rs
+mname arch/x86_64/syscall.rs :: shell
+mname arch/x86_64/syscall.rs :: shell.rs
+mname arch/x86_64/syscall.rs :: shortcuts
+mname arch/x86_64/syscall.rs :: shotsel
+mname arch/x86_64/syscall.rs :: softy
+mname arch/x86_64/syscall.rs :: sonde
+mname arch/x86_64/syscall.rs :: sonde.rs
+mname arch/x86_64/syscall.rs :: startmenu
+mname arch/x86_64/syscall.rs :: strip
+mname arch/x86_64/syscall.rs :: sysmenu
+mname arch/x86_64/syscall.rs :: termsel
+mname arch/x86_64/syscall.rs :: textedit
+mname arch/x86_64/syscall.rs :: theme
+mname arch/x86_64/syscall.rs :: trash
+mname arch/x86_64/syscall.rs :: ui
+mname arch/x86_64/syscall.rs :: ui.rs
+mname arch/x86_64/syscall.rs :: ui_status
+mname arch/x86_64/syscall.rs :: ui_status.rs
+mname arch/x86_64/syscall.rs :: video/a11y.rs
+mname arch/x86_64/syscall.rs :: video/activity.rs
+mname arch/x86_64/syscall.rs :: video/appmenu.rs
+mname arch/x86_64/syscall.rs :: video/appswitch.rs
+mname arch/x86_64/syscall.rs :: video/capture.rs
+mname arch/x86_64/syscall.rs :: video/clipboard.rs
+mname arch/x86_64/syscall.rs :: video/crystal.rs
+mname arch/x86_64/syscall.rs :: video/dialog.rs
+mname arch/x86_64/syscall.rs :: video/dnd.rs
+mname arch/x86_64/syscall.rs :: video/dock.rs
+mname arch/x86_64/syscall.rs :: video/draw.rs
+mname arch/x86_64/syscall.rs :: video/keymap.rs
+mname arch/x86_64/syscall.rs :: video/lag.rs
+mname arch/x86_64/syscall.rs :: video/launcher.rs
+mname arch/x86_64/syscall.rs :: video/login.rs
+mname arch/x86_64/syscall.rs :: video/menubar.rs
+mname arch/x86_64/syscall.rs :: video/notify.rs
+mname arch/x86_64/syscall.rs :: video/quarry.rs
+mname arch/x86_64/syscall.rs :: video/quarry/live.rs
+mname arch/x86_64/syscall.rs :: video/rowstore.rs
+mname arch/x86_64/syscall.rs :: video/shortcuts.rs
+mname arch/x86_64/syscall.rs :: video/shotsel.rs
+mname arch/x86_64/syscall.rs :: video/softy/mod.rs
+mname arch/x86_64/syscall.rs :: video/softy/startmenu.rs
+mname arch/x86_64/syscall.rs :: video/strip.rs
+mname arch/x86_64/syscall.rs :: video/sysmenu.rs
+mname arch/x86_64/syscall.rs :: video/termsel.rs
+mname arch/x86_64/syscall.rs :: video/textedit.rs
+mname arch/x86_64/syscall.rs :: video/theme.rs
+mname arch/x86_64/syscall.rs :: video/wincap.rs
+mname arch/x86_64/syscall.rs :: video/winlist.rs
+mname arch/x86_64/syscall.rs :: video/winmenu.rs
+mname arch/x86_64/syscall.rs :: video/winsnap.rs
+mname arch/x86_64/syscall.rs :: wincap
+mname arch/x86_64/syscall.rs :: winlist
+mname arch/x86_64/syscall.rs :: winmenu
+mname arch/x86_64/syscall.rs :: winsnap
+mname arch/x86_64/syscall.rs :: zoom
 mitemuse arch/x86_64/syscall.rs arch/x86_64/elf.rs::Mapped
 mitemuse arch/x86_64/syscall.rs arch/x86_64/elf.rs::app_flags
 mitemuse arch/x86_64/syscall.rs arch/x86_64/elf.rs::map_image_into_slot
@@ -1615,6 +1849,13 @@ mitemuse arch/x86_64/syscall.rs video/wm.rs::winsnap
 mitemuse arch/x86_64/syscall.rs video/wm.rs::zoom
 mitemuse arch/x86_64/syscall.rs video/wm.rs::zoom_titled
 stria audio/mixer.rs 2
+mname audio/mixer.rs :: audio_core
+mname audio/mixer.rs :: avctp
+mname audio/mixer.rs :: avdtp
+mname audio/mixer.rs :: drivers/bt/avctp.rs
+mname audio/mixer.rs :: drivers/bt/avdtp.rs
+mname audio/mixer.rs :: status
+mname audio/mixer.rs :: video/status.rs
 wideuse audio/mixer.rs :: alias crate::drivers::ehci::bthid::avdtp as a2dp
 mitemuse audio/mixer.rs drivers/ehci/bthid.rs::avctp
 mitemuse audio/mixer.rs drivers/ehci/bthid.rs::avdtp
@@ -1625,6 +1866,19 @@ mitemuse audio/mixer.rs drivers/usb/uac.rs::queued
 mitemuse audio/mixer.rs drivers/usb/uac.rs::volume_want
 mitemuse audio/mixer.rs drivers/usb/uac.rs::write
 mitemuse audio/mixer.rs sync.rs::Mutex
+mname audio/mod.rs :: apptrust
+mname audio/mod.rs :: avctp
+mname audio/mod.rs :: avdtp
+mname audio/mod.rs :: dialog
+mname audio/mod.rs :: drivers/bt/avctp.rs
+mname audio/mod.rs :: drivers/bt/avdtp.rs
+mname audio/mod.rs :: fs/apptrust.rs
+mname audio/mod.rs :: prefs
+mname audio/mod.rs :: prefs.rs
+mname audio/mod.rs :: status
+mname audio/mod.rs :: text
+mname audio/mod.rs :: video/dialog.rs
+mname audio/mod.rs :: video/status.rs
 wideuse audio/mod.rs :: alias crate::drivers::ehci::bthid::avdtp as a2dp
 mitemuse audio/mod.rs audio/mixer.rs::level_changed
 mitemuse audio/mod.rs boot.rs::Phase
@@ -1649,6 +1903,14 @@ mitemuse audio/mod.rs sync.rs::Mutex
 mitemuse audio/mod.rs video/wm.rs::MAX_TITLE
 mitemuse audio/mod.rs video/wm.rs::app_name_of
 mitemuse audio/mod.rs video/wm.rs::program_name
+mname boot.rs :: lag
+mname boot.rs :: loginfurn
+mname boot.rs :: loginfurn.rs
+mname boot.rs :: shell
+mname boot.rs :: shell.rs
+mname boot.rs :: video/lag.rs
+mname boot.rs :: video/wincap.rs
+mname boot.rs :: wincap
 mitemuse boot.rs drivers/xhci/usbnet.rs::link_up
 mitemuse boot.rs flightring.rs::diet_line
 mitemuse boot.rs fs/bootdisk.rs::BUILD_SHA
@@ -1669,6 +1931,10 @@ mitemuse boot.rs tests.rs::register
 mitemuse boot_ring.rs sync.rs::Mutex
 mitemuse bootlog.rs sync.rs::Mutex
 mitemuse bootlog.rs video/fbcon.rs::milestone
+mname bootpace.rs :: dock
+mname bootpace.rs :: splash
+mname bootpace.rs :: splash.rs
+mname bootpace.rs :: video/dock.rs
 mitemuse bootpace.rs bootwit.rs::mark_desktop
 mitemuse bootpace.rs drivers/xhci/ftdi.rs::console_watch
 mitemuse bootpace.rs drivers/xhci/ftdi.rs::late_verdict
@@ -1681,10 +1947,15 @@ mitemuse bootpace.rs tests.rs::register
 mitemuse bootpace.rs video/brightkeys.rs::service
 mitemuse bootpace.rs video/dimidle.rs::service
 mitemuse bootpace.rs video/wm.rs::paygo_service
+mname bootwit.rs :: diag_core
+mname bootwit.rs :: shell
+mname bootwit.rs :: shell.rs
 mitemuse bootwit.rs fs/vfs.rs::KERNEL_PRINCIPAL
 mitemuse bootwit.rs fs/vfs.rs::MountTable
 mitemuse bootwit.rs fs/vfs.rs::NodeKind
 mitemuse bootwit.rs sync.rs::Mutex
+mname bus_route.rs :: prefs_client
+mname bus_route.rs :: prefs_client.rs
 mitemuse bus_route.rs sync.rs::Mutex
 mitemuse bus_route.rs video/wm.rs::ARMFORGET_CLEARED
 mitemuse bus_route.rs video/wm.rs::MAX_TITLE
@@ -1706,6 +1977,24 @@ mitemuse bus_route.rs video/wm.rs::program_name
 mitemuse census.rs console.rs::Console
 mitemuse clock.rs bootpace.rs::origin_cycles
 mitemuse clock.rs sync.rs::Mutex
+mname console.rs :: clipboard
+mname console.rs :: keymap
+mname console.rs :: shelltask
+mname console.rs :: shelltask.rs
+mname console.rs :: shellux
+mname console.rs :: shellux.rs
+mname console.rs :: termsel
+mname console.rs :: text
+mname console.rs :: theme
+mname console.rs :: ui
+mname console.rs :: ui.rs
+mname console.rs :: ui_status
+mname console.rs :: ui_status.rs
+mname console.rs :: video/clipboard.rs
+mname console.rs :: video/keymap.rs
+mname console.rs :: video/termsel.rs
+mname console.rs :: video/text.rs
+mname console.rs :: video/theme.rs
 wideuse console.rs :: alias crate::termcolor as tc
 mitemuse console.rs pal.rs::GneissPal
 mitemuse console.rs pal.rs::TargetPal
@@ -1714,9 +2003,12 @@ mitemuse console.rs termcolor.rs::Span
 mitemuse console.rs termcolor.rs::needs_parse
 mitemuse console.rs termcolor.rs::parse_line
 mitemuse console.rs video/font.rs::blend
+mname deadman.rs :: rowstore
+mname deadman.rs :: video/rowstore.rs
 mitemuse deadman.rs pal.rs::event_queue_stats
 mitemuse deadman.rs video/wm.rs::deadman_damage_sample
 mitemuse deadman.rs video/wm.rs::deadman_gate_sample
+mname drivers/ahci.rs :: gpt
 mitemuse drivers/ahci.rs drivers/block.rs::hold
 mitemuse drivers/ahci.rs drivers/block.rs::register_ahci
 mitemuse drivers/ahci.rs drivers/block.rs::wait
@@ -1724,6 +2016,11 @@ mitemuse drivers/ahci.rs fs/bootdisk.rs::ahciboot_selftest
 mitemuse drivers/ahci.rs sync.rs::Mutex
 mitemuse drivers/bcma.rs bootpace.rs::origin_cycles
 mitemuse drivers/bcma.rs bootpace.rs::origin_hz
+mname drivers/block.rs :: drivers/xhci/ptp.rs
+mname drivers/block.rs :: install
+mname drivers/block.rs :: install/mod.rs
+mname drivers/block.rs :: ops
+mname drivers/block.rs :: ptp
 mitemuse drivers/block.rs arch/aarch64/sdmmc_tegra.rs::tegra_sd_read_block_512
 mitemuse drivers/block.rs arch/aarch64/sdmmc_tegra.rs::tegra_sd_read_blocks_512
 mitemuse drivers/block.rs arch/aarch64/sdmmc_tegra.rs::tegra_sd_write_block_512
@@ -1741,6 +2038,7 @@ mitemuse drivers/block.rs fs/fat.rs::volume_serials
 mitemuse drivers/block.rs fs/unafs.rs::mount_bound_handle
 mitemuse drivers/block.rs install/ahciroot.rs::root_port
 mitemuse drivers/block.rs sync.rs::Mutex
+mname drivers/dwi2c.rs :: prefs_core
 mitemuse drivers/dwi2c.rs drivers/block.rs::wait
 mitemuse drivers/dwi2c.rs drivers/ehci/mod.rs::lend
 mitemuse drivers/dwi2c.rs drivers/ehci/tpgest.rs::DETENT_PX
@@ -1768,7 +2066,20 @@ mitemuse drivers/ec.rs hw.rs::Probe
 mitemuse drivers/ec.rs hw.rs::gate
 mitemuse drivers/ec.rs hw.rs::platform
 mitemuse drivers/ec.rs sync.rs::Mutex
+mname drivers/ehci/btbond.rs :: fs/holocron.rs
+mname drivers/ehci/btbond.rs :: holocron
 mitemuse drivers/ehci/btbond.rs fs/fat.rs::mount
+mname drivers/ehci/bthid.rs :: avdtp
+mname drivers/ehci/bthid.rs :: btkeyseal
+mname drivers/ehci/bthid.rs :: drivers/bt/avdtp.rs
+mname drivers/ehci/bthid.rs :: drivers/bt/sdp.rs
+mname drivers/ehci/bthid.rs :: drivers/ehci/btkeyseal.rs
+mname drivers/ehci/bthid.rs :: prefs
+mname drivers/ehci/bthid.rs :: prefs.rs
+mname drivers/ehci/bthid.rs :: sdp
+mname drivers/ehci/bthid.rs :: shell
+mname drivers/ehci/bthid.rs :: shell.rs
+wideuse drivers/ehci/bthid.rs :: alias super::btkeyseal as ks
 wideuse drivers/ehci/bthid.rs :: glob super::*
 mitemuse drivers/ehci/bthid.rs drivers/hidboot.rs::Transport
 mitemuse drivers/ehci/bthid.rs fs/bootdisk.rs::root_pass_open
@@ -1782,6 +2093,12 @@ mitemuse drivers/ehci/bthid.rs pal.rs::push_pointer_report
 mitemuse drivers/ehci/bthid.rs sync.rs::Mutex
 mitemuse drivers/ehci/bthid.rs tests.rs::register
 mitemuse drivers/ehci/finemotion.rs pointerfeel.rs::note_fine
+mname drivers/ehci/mod.rs :: clipboard
+mname drivers/ehci/mod.rs :: keymap
+mname drivers/ehci/mod.rs :: termsel
+mname drivers/ehci/mod.rs :: video/clipboard.rs
+mname drivers/ehci/mod.rs :: video/keymap.rs
+mname drivers/ehci/mod.rs :: video/termsel.rs
 mitemuse drivers/ehci/mod.rs boot.rs::hid_pass
 mitemuse drivers/ehci/mod.rs boot.rs::note_start
 mitemuse drivers/ehci/mod.rs boot.rs::services_gate
@@ -1851,10 +2168,16 @@ mitemuse drivers/ehci/mod.rs sync.rs::Mutex
 mitemuse drivers/ehci/mod.rs tests.rs::boot_word
 mitemuse drivers/ehci/mod.rs tests.rs::defer
 mitemuse drivers/ehci/mod.rs tests.rs::register
+mname drivers/ehci/tpgest.rs :: gestures
+mname drivers/ehci/tpgest.rs :: input/gestures.rs
+mname drivers/ehci/tpgest.rs :: prefs_core
+mname drivers/ehci/tpgest.rs :: video/zoom.rs
+mname drivers/ehci/tpgest.rs :: zoom
 mitemuse drivers/ehci/tpgest.rs pal.rs::Event
 mitemuse drivers/ehci/tpgest.rs pal.rs::push_event
 mitemuse drivers/ehci/tpgest.rs pal.rs::push_pointer_report
 mitemuse drivers/ehci/tpgest.rs sync.rs::Mutex
+mname drivers/emmc2.rs :: ops
 mitemuse drivers/emmc2.rs drivers/block.rs::BlockDeviceInfo
 mitemuse drivers/emmc2.rs drivers/block.rs::BlockError
 mitemuse drivers/emmc2.rs drivers/block.rs::info
@@ -1865,6 +2188,7 @@ mitemuse drivers/emmc2.rs fs/fat.rs::fat_reason
 mitemuse drivers/emmc2.rs fs/fat.rs::mount
 mitemuse drivers/emmc2.rs fs/unafs.rs::locate
 mitemuse drivers/emmc2.rs sync.rs::Mutex
+mname drivers/gpu/gen7.rs :: draw
 wideuse drivers/gpu/gen7.rs :: glob super::*
 mitemuse drivers/gpu/gen7.rs sync.rs::Mutex
 mitemuse drivers/gpu/gen7.rs sync.rs::MutexGuard
@@ -1872,6 +2196,7 @@ mitemuse drivers/gpu/gen7.rs sync.rs::here
 mitemuse drivers/gpu/gen7.rs video/blitter.rs::Rect
 mitemuse drivers/gpu/gen7.rs video/blitter.rs::selected
 mitemuse drivers/gpu/gen7.rs video/mod.rs::WRITER
+wideuse drivers/gpu/gen7_blit.rs :: alias crate::video::blitter as kb
 wideuse drivers/gpu/gen7_blit.rs :: glob super::*
 mitemuse drivers/gpu/gen7_blit.rs sync.rs::Mutex
 mitemuse drivers/gpu/gen7_blit.rs sync.rs::MutexGuard
@@ -1885,12 +2210,15 @@ mitemuse drivers/gpu/gen7_blit.rs video/blitter.rs::Rect
 mitemuse drivers/gpu/gen7_blit.rs video/blitter.rs::Surface
 mitemuse drivers/gpu/gen7_blit.rs video/mod.rs::FrameBuffer
 wideuse drivers/gpu/gen7_r10.rs :: glob super::*
+mname drivers/gpu/gen7_r11.rs :: video/wallpaper.rs
+mname drivers/gpu/gen7_r11.rs :: wallpaper
 wideuse drivers/gpu/gen7_r11.rs :: glob super::*
 mitemuse drivers/gpu/gen7_r11.rs sync.rs::Mutex
 mitemuse drivers/gpu/gen7_r11.rs video/wm.rs::WindowInfo
 mitemuse drivers/gpu/gen7_r11.rs video/wm.rs::info
 mitemuse drivers/gpu/gen7_r11.rs video/wm.rs::slots
 mitemuse drivers/gpu/gen7_r11.rs video/wm.rs::thumb
+mname drivers/gpu/gen7_r9.rs :: draw
 wideuse drivers/gpu/gen7_r9.rs :: glob super::*
 mitemuse drivers/gpu/gen7_r9.rs sync.rs::Mutex
 mitemuse drivers/gpu/igpu.rs hw.rs::Probe
@@ -1911,6 +2239,15 @@ mitemuse drivers/gpu/kepler_gpublit.rs video/blitter.rs::selected
 mitemuse drivers/gpu/kepler_ucode.rs fs/fat.rs::DirEntry
 mitemuse drivers/gpu/kepler_ucode.rs fs/fat.rs::mount_program_source
 mitemuse drivers/gpu/kepler_vblank.rs fs/users.rs::stage_resolved
+mname drivers/hda.rs :: capture
+mname drivers/hda.rs :: desktopbuild
+mname drivers/hda.rs :: fs/jobs.rs
+mname drivers/hda.rs :: jobs
+mname drivers/hda.rs :: lag
+mname drivers/hda.rs :: status
+mname drivers/hda.rs :: video/desktopbuild.rs
+mname drivers/hda.rs :: video/lag.rs
+mname drivers/hda.rs :: video/status.rs
 wideuse drivers/hda.rs :: glob super::*
 wideuse drivers/hda.rs :: glob super::*
 wideuse drivers/hda.rs :: glob super::*
@@ -1925,10 +2262,18 @@ mitemuse drivers/hda.rs hw.rs::gate
 mitemuse drivers/hda.rs sessionwedge.rs::gatesteal2_rehome
 mitemuse drivers/hda.rs sync.rs::Mutex
 mitemuse drivers/hda.rs sync.rs::MutexGuard
+mname drivers/hda_amp.rs :: prefs
+mname drivers/hda_amp.rs :: prefs.rs
 wideuse drivers/hda_amp.rs :: glob super::*
 mitemuse drivers/hda_amp.rs sync.rs::Mutex
 wideuse drivers/hda_stream.rs :: glob super::*
 mitemuse drivers/hda_stream.rs sync.rs::Mutex
+mname drivers/hidboot.rs :: fnrow
+mname drivers/hidboot.rs :: keymap
+mname drivers/hidboot.rs :: prtscr
+mname drivers/hidboot.rs :: video/fnrow.rs
+mname drivers/hidboot.rs :: video/keymap.rs
+mname drivers/hidboot.rs :: video/prtscr.rs
 mitemuse drivers/hidboot.rs boot.rs::key_stamp
 mitemuse drivers/hidboot.rs drivers/ehci/bthid.rs::queue_led
 mitemuse drivers/hidboot.rs drivers/ehci/mod.rs::EHCI_HID
@@ -1948,11 +2293,14 @@ mitemuse drivers/hidboot.rs pal.rs::push_event
 mitemuse drivers/hidboot.rs pal.rs::typematic_note_keys
 mitemuse drivers/hidboot.rs pwwire.rs::key_class
 mitemuse drivers/hidboot.rs pwwire.rs::withhold
+mname drivers/i8042.rs :: keymap
+mname drivers/i8042.rs :: video/keymap.rs
 mitemuse drivers/i8042.rs drivers/hidboot.rs::Transport
 mitemuse drivers/i8042.rs drivers/hidboot.rs::decode_boot_keyboard
 mitemuse drivers/i8042.rs hw.rs::Platform
 mitemuse drivers/i8042.rs hw.rs::platform
 mitemuse drivers/i8042.rs sync.rs::Mutex
+mname drivers/mt7925.rs :: ops
 mitemuse drivers/mt7925.rs boot.rs::services_gate
 mitemuse drivers/mt7925.rs drivers/block.rs::program_source
 mitemuse drivers/mt7925.rs fs/fat.rs::DirEntry
@@ -1962,6 +2310,7 @@ mitemuse drivers/mt7925.rs hw.rs::Platform
 mitemuse drivers/mt7925.rs hw.rs::platform
 mitemuse drivers/mt7925.rs net_phy.rs::RawNic
 mitemuse drivers/mt7925.rs sync.rs::Mutex
+mname drivers/nvme.rs :: gpt
 mitemuse drivers/nvme.rs drivers/block.rs::BlockError
 mitemuse drivers/nvme.rs drivers/block.rs::BlockHandle
 mitemuse drivers/nvme.rs drivers/block.rs::hold
@@ -1976,12 +2325,14 @@ mitemuse drivers/nvme.rs drivers/block.rs::write_blocks_nvme
 mitemuse drivers/nvme.rs fs/unafs.rs::mount_bound_handle
 mitemuse drivers/nvme.rs fs/unafs.rs::nvme_read_leg
 mitemuse drivers/nvme.rs sync.rs::Mutex
+mname drivers/realsense_imu.rs :: probe_core
 mitemuse drivers/realsense_imu.rs drivers/uvc.rs::IsoEp
 mitemuse drivers/realsense_imu.rs drivers/uvc.rs::IsoHost
 mitemuse drivers/realsense_imu.rs drivers/uvc.rs::Xfer
 mitemuse drivers/realsense_imu.rs drivers/uvc.rs::hwmon
 mitemuse drivers/realsense_imu.rs drivers/xhci/isoch.rs::imu_stats
 mitemuse drivers/realsense_imu.rs sync.rs::Mutex
+mname drivers/realsense_xu.rs :: ops
 mitemuse drivers/sdhc.rs drivers/block.rs::BlockError
 mitemuse drivers/sdhc.rs drivers/block.rs::register_sdhc
 mitemuse drivers/sdhc.rs drivers/block.rs::wait
@@ -1998,6 +2349,8 @@ mitemuse drivers/smc.rs hw.rs::Probe
 mitemuse drivers/smc.rs hw.rs::gate
 mitemuse drivers/smc.rs sync.rs::Mutex
 mitemuse drivers/smc.rs sync.rs::MutexGuard
+mname drivers/usb/uac.rs :: menubar
+mname drivers/usb/uac.rs :: video/menubar.rs
 mitemuse drivers/usb/uac.rs audio/mod.rs::KERNEL_RECORDER
 mitemuse drivers/usb/uac.rs audio/mod.rs::Sink
 mitemuse drivers/usb/uac.rs audio/mod.rs::mic_grant
@@ -2012,6 +2365,8 @@ mitemuse drivers/usb/uac.rs drivers/uvc.rs::IsoHost
 mitemuse drivers/usb/uac.rs drivers/xhci/isoch.rs::ain_stats
 mitemuse drivers/usb/uac.rs drivers/xhci/isoch.rs::out_stats
 mitemuse drivers/usb/uac.rs sync.rs::Mutex
+mname drivers/uvc.rs :: ops
+mname drivers/uvc.rs :: probe_core
 mitemuse drivers/uvc.rs drivers/realsense_imu.rs::after_census
 mitemuse drivers/uvc.rs drivers/realsense_imu.rs::arm
 mitemuse drivers/uvc.rs drivers/realsense_imu.rs::note_cfg
@@ -2022,6 +2377,8 @@ mitemuse drivers/uvc.rs drivers/xhci/uvc.rs::census
 mitemuse drivers/uvc.rs drivers/xhci/uvc.rs::disarm
 mitemuse drivers/uvc.rs sync.rs::Mutex
 mitemuse drivers/uvc.rs tests.rs::defer
+mname drivers/xhci/ftdi.rs :: splash
+mname drivers/xhci/ftdi.rs :: splash.rs
 mitemuse drivers/xhci/ftdi.rs bootpace.rs::cycles_of
 mitemuse drivers/xhci/ftdi.rs bootpace.rs::origin_cycles
 mitemuse drivers/xhci/ftdi.rs bootpace.rs::origin_hz
@@ -2047,6 +2404,8 @@ mitemuse drivers/xhci/irqstorage.rs fs/vfs.rs::el0_mkdir
 mitemuse drivers/xhci/irqstorage.rs fs/vfs.rs::el0_rmdir
 mitemuse drivers/xhci/irqstorage.rs fs/vfs.rs::el0_root_leaf
 mitemuse drivers/xhci/irqstorage.rs sync.rs::Mutex
+mname drivers/xhci/isoch.rs :: sonde
+mname drivers/xhci/isoch.rs :: sonde.rs
 wideuse drivers/xhci/isoch.rs :: alias crate::drivers::usb::uac as ac
 mitemuse drivers/xhci/isoch.rs boot.rs::services_up
 mitemuse drivers/xhci/isoch.rs drivers/realsense_imu.rs::power_down
@@ -2056,6 +2415,15 @@ mitemuse drivers/xhci/isoch.rs drivers/realsense_imu.rs::push_report
 mitemuse drivers/xhci/isoch.rs drivers/uvc.rs::IsoEp
 mitemuse drivers/xhci/isoch.rs drivers/uvc.rs::IsoHost
 mitemuse drivers/xhci/isoch.rs sync.rs::Mutex
+mname drivers/xhci/mod.rs :: appswitch
+mname drivers/xhci/mod.rs :: drivers/xhci/ptp.rs
+mname drivers/xhci/mod.rs :: keymap
+mname drivers/xhci/mod.rs :: lag
+mname drivers/xhci/mod.rs :: ops
+mname drivers/xhci/mod.rs :: ptp
+mname drivers/xhci/mod.rs :: video/appswitch.rs
+mname drivers/xhci/mod.rs :: video/keymap.rs
+mname drivers/xhci/mod.rs :: video/lag.rs
 mitemuse drivers/xhci/mod.rs boot.rs::key_stamp
 mitemuse drivers/xhci/mod.rs bootpace.rs::record
 mitemuse drivers/xhci/mod.rs bootpace.rs::record_once
@@ -2185,6 +2553,9 @@ mitemuse drivers/xhci/mod.rs pwwire.rs::withhold
 mitemuse drivers/xhci/mod.rs sessionwedge.rs::stamp_live
 mitemuse drivers/xhci/mod.rs sync.rs::Mutex
 mitemuse drivers/xhci/mod.rs tests.rs::defer
+mname drivers/xhci/usbnet.rs :: desktopbuild
+mname drivers/xhci/usbnet.rs :: ops
+mname drivers/xhci/usbnet.rs :: video/desktopbuild.rs
 mitemuse drivers/xhci/usbnet.rs boot.rs::note_start
 mitemuse drivers/xhci/usbnet.rs boot.rs::services_gate
 mitemuse drivers/xhci/usbnet.rs drivers/xhci/ftdi.rs::is_live
@@ -2195,6 +2566,18 @@ mitemuse drivers/xhci/usbnet.rs smolnet.rs::leased
 mitemuse drivers/xhci/usbnet.rs smolnet.rs::usbnet7_poll
 mitemuse drivers/xhci/usbnet.rs sync.rs::Mutex
 mitemuse drivers/xhci/usbnet.rs sync.rs::MutexGuard
+mname drivers/xhci/uvc.rs :: dialog
+mname drivers/xhci/uvc.rs :: drivers/xhci/ptp.rs
+mname drivers/xhci/uvc.rs :: menubar
+mname drivers/xhci/uvc.rs :: pixel_core
+mname drivers/xhci/uvc.rs :: prefs
+mname drivers/xhci/uvc.rs :: prefs.rs
+mname drivers/xhci/uvc.rs :: ptp
+mname drivers/xhci/uvc.rs :: ui_status
+mname drivers/xhci/uvc.rs :: ui_status.rs
+mname drivers/xhci/uvc.rs :: video/dialog.rs
+mname drivers/xhci/uvc.rs :: video/menubar.rs
+wideuse drivers/xhci/uvc.rs :: alias crate::drivers::uvc as class
 wideuse drivers/xhci/uvc.rs :: glob super::*
 mitemuse drivers/xhci/uvc.rs boot.rs::Phase
 mitemuse drivers/xhci/uvc.rs boot.rs::phase
@@ -2215,6 +2598,7 @@ mitemuse drivers/xhci/uvc.rs video/wm.rs::focus_asid
 mitemuse drivers/xhci/uvc.rs video/wm.rs::present
 mitemuse drivers/xhci/uvc.rs video/wm.rs::spawn_geometry_native
 mitemuse drivers/xhci/uvc.rs video/wm.rs::winid_register_holder
+mname flight_recorder.rs :: capture
 mitemuse flight_recorder.rs bootpace.rs::origin_hz
 mitemuse flight_recorder.rs bootpace.rs::record_once
 mitemuse flight_recorder.rs drivers/block.rs::default_writable
@@ -2227,6 +2611,10 @@ mitemuse flight_recorder.rs fs/fat.rs::FatFs
 mitemuse flight_recorder.rs fs/fat.rs::mount
 mitemuse flight_recorder.rs fs/removable.rs::service
 mitemuse flight_recorder.rs hidstall.rs::pump_cpu
+mname flightring.rs :: keymap
+mname flightring.rs :: loginfurn
+mname flightring.rs :: loginfurn.rs
+mname flightring.rs :: video/keymap.rs
 mitemuse flightring.rs boot.rs::session_fold
 mitemuse flightring.rs pal.rs::Event
 mitemuse flightring.rs pal.rs::cursor
@@ -2241,11 +2629,15 @@ mitemuse flightring.rs video/wm.rs::WIN_NONE
 mitemuse flightring.rs video/wm.rs::focus_asid
 mitemuse flightring.rs video/wm.rs::hit_test
 stria fs/attrfacts.rs 2
+mname fs/attrsys.rs :: shell
+mname fs/attrsys.rs :: shell.rs
 mitemuse fs/attrsys.rs fs/vfs.rs::AttrValue
 mitemuse fs/attrsys.rs fs/vfs.rs::KERNEL_PRINCIPAL
 mitemuse fs/attrsys.rs fs/vfs.rs::MountTable
 mitemuse fs/attrsys.rs fs/vfs.rs::NodeKind
 mitemuse fs/attrsys.rs fs/vfs.rs::VfsError
+mname fs/bootdisk.rs :: install
+mname fs/bootdisk.rs :: install/mod.rs
 mitemuse fs/bootdisk.rs bootpace.rs::record_once
 mitemuse fs/bootdisk.rs drivers/block.rs::BlockDeviceInfo
 mitemuse fs/bootdisk.rs drivers/block.rs::BlockHandle
@@ -2289,6 +2681,10 @@ mitemuse fs/bootdisk.rs install/ahciroot.rs::ensure_root_grant
 mitemuse fs/bootdisk.rs sync.rs::Mutex
 mitemuse fs/bootdisk.rs tests.rs::defer
 mitemuse fs/bootdisk.rs tests.rs::root_release
+mname fs/bootfat.rs :: fs/holocron.rs
+mname fs/bootfat.rs :: holocron
+mname fs/bootfat.rs :: shell
+mname fs/bootfat.rs :: shell.rs
 mitemuse fs/bootfat.rs fs/fat.rs::BlockSource
 mitemuse fs/bootfat.rs fs/fat.rs::FatError
 mitemuse fs/bootfat.rs fs/fat.rs::mount_source
@@ -2297,10 +2693,16 @@ mitemuse fs/bootfat.rs fs/users.rs::seat_word
 mitemuse fs/bootfat.rs fs/vfs.rs::KERNEL_PRINCIPAL
 mitemuse fs/bootfat.rs fs/vfs.rs::MountTable
 mitemuse fs/bootfat.rs fs/vfs.rs::NodeKind
+mname fs/bootlog.rs :: shell
+mname fs/bootlog.rs :: shell.rs
 mitemuse fs/bootlog.rs fs/vfs.rs::KERNEL_PRINCIPAL
 mitemuse fs/bootlog.rs fs/vfs.rs::MountTable
 mitemuse fs/bootlog.rs fs/vfs.rs::NodeKind
 mitemuse fs/bootlog.rs hidstall.rs::pump_cpu
+mname fs/bootstep.rs :: assoc
+mname fs/bootstep.rs :: fs/assoc.rs
+mname fs/bootstep.rs :: splash
+mname fs/bootstep.rs :: splash.rs
 mitemuse fs/bootstep.rs fs/unafs.rs::force_remount
 mitemuse fs/bootstep.rs fs/unafs.rs::ra_window_bound
 mitemuse fs/bootstep.rs fs/unafs.rs::with_unafs_read
@@ -2327,6 +2729,11 @@ mitemuse fs/exfat.rs fs/vfs.rs::VfsError
 mitemuse fs/exfat.rs fs/vfs.rs::VfsTime
 mitemuse fs/exfat.rs fs/vfs.rs::volid_mix
 mitemuse fs/exfat.rs sync.rs::Mutex
+mname fs/fat.rs :: gpt
+mname fs/fat.rs :: prtscr
+mname fs/fat.rs :: shell
+mname fs/fat.rs :: shell.rs
+mname fs/fat.rs :: video/prtscr.rs
 mitemuse fs/fat.rs bootpace.rs::record
 mitemuse fs/fat.rs drivers/block.rs::BlockDeviceInfo
 mitemuse fs/fat.rs drivers/block.rs::BlockError
@@ -2385,6 +2792,8 @@ mitemuse fs/fat.rs fs/bootfat.rs::raw_guard
 mitemuse fs/fat.rs fs/bootfat.rs::veto_source
 mitemuse fs/fat.rs sync.rs::Mutex
 stria fs/filetype.rs 11
+mname fs/nameindex.rs :: shell
+mname fs/nameindex.rs :: shell.rs
 mitemuse fs/nameindex.rs fs/unafs.rs::KernelUnaFS
 mitemuse fs/nameindex.rs fs/unafs.rs::with_unafs
 mitemuse fs/nameindex.rs fs/unafs.rs::with_unafs_read
@@ -2393,6 +2802,8 @@ mitemuse fs/nameindex.rs fs/vfs.rs::MountTable
 mitemuse fs/nameindex.rs fs/vfs.rs::NodeKind
 mitemuse fs/nameindex.rs hidstall.rs::now_us
 mitemuse fs/nameindex.rs tests.rs::register
+mname fs/removable.rs :: notify
+mname fs/removable.rs :: video/notify.rs
 mitemuse fs/removable.rs drivers/block.rs::BlockDeviceInfo
 mitemuse fs/removable.rs drivers/block.rs::MAX_USB_DISKS
 mitemuse fs/removable.rs drivers/block.rs::boot_medium_kept
@@ -2422,6 +2833,13 @@ mitemuse fs/removable.rs fs/vfs.rs::VfsBackend
 mitemuse fs/removable.rs fs/vfs.rs::VfsError
 mitemuse fs/removable.rs sync.rs::Mutex
 mitemuse fs/removable.rs tests.rs::defer
+mname fs/rootacl.rs :: dialog
+mname fs/rootacl.rs :: prefs
+mname fs/rootacl.rs :: prefs.rs
+mname fs/rootacl.rs :: prefs_core
+mname fs/rootacl.rs :: shell
+mname fs/rootacl.rs :: shell.rs
+mname fs/rootacl.rs :: video/dialog.rs
 mitemuse fs/rootacl.rs fs/unafs.rs::KernelUnaFS
 mitemuse fs/rootacl.rs fs/users.rs::NAME_MAX
 mitemuse fs/rootacl.rs fs/users.rs::Role
@@ -2434,6 +2852,8 @@ mitemuse fs/rootacl.rs fs/vfs.rs::MountTable
 mitemuse fs/rootacl.rs fs/vfs.rs::NodeKind
 mitemuse fs/rootacl.rs fs/vfs.rs::VfsError
 mitemuse fs/rootacl.rs tests.rs::register
+mname fs/rootdisk.rs :: shell
+mname fs/rootdisk.rs :: shell.rs
 mitemuse fs/rootdisk.rs fs/bootfat.rs::posture
 mitemuse fs/rootdisk.rs fs/bootfat.rs::unlock_path
 mitemuse fs/rootdisk.rs fs/fat.rs::BlockSource
@@ -2451,11 +2871,23 @@ mitemuse fs/rootdisk.rs fs/volumes.rs::view
 mitemuse fs/rootdisk.rs sync.rs::Mutex
 mitemuse fs/sdhc4c.rs drivers/block.rs::sdhc_writes_admitted
 mitemuse fs/sdhc4c.rs fs/fat.rs::FatError
+mname fs/sysleaf.rs :: shell
+mname fs/sysleaf.rs :: shell.rs
 mitemuse fs/sysleaf.rs fs/bootfat.rs::sacred
 mitemuse fs/sysleaf.rs fs/unafs.rs::with_unafs_read
 mitemuse fs/sysleaf.rs fs/unafs.rs::with_unafs_write
 mitemuse fs/sysleaf.rs fs/vfs.rs::KERNEL_PRINCIPAL
 mitemuse fs/sysleaf.rs fs/vfs.rs::NodeKind
+mname fs/unafs.rs :: fs/trash.rs
+mname fs/unafs.rs :: gpt
+mname fs/unafs.rs :: install
+mname fs/unafs.rs :: install/mod.rs
+mname fs/unafs.rs :: notify
+mname fs/unafs.rs :: shell
+mname fs/unafs.rs :: shell.rs
+mname fs/unafs.rs :: trash
+mname fs/unafs.rs :: type_core
+mname fs/unafs.rs :: video/notify.rs
 wideuse fs/unafs.rs :: glob super::*
 wideuse fs/unafs.rs :: glob super::*
 wideuse fs/unafs.rs :: glob super::*
@@ -2477,12 +2909,38 @@ mitemuse fs/unafs.rs video/renderwedge.rs::W_UNAFS
 mitemuse fs/unafs.rs video/renderwedge.rs::wait_unlocked
 mitemuse fs/unafsgrow.rs fs/unafs.rs::KernelUnaFS
 mitemuse fs/unafsgrow.rs fs/unafs.rs::with_unafs
+mname fs/unafstime.rs :: shell
+mname fs/unafstime.rs :: shell.rs
 mitemuse fs/unafstime.rs console.rs::Console
 mitemuse fs/unafstime.rs fs/unafs.rs::with_unafs_read
 mitemuse fs/unafstime.rs fs/vfs.rs::KERNEL_PRINCIPAL
 mitemuse fs/unafstime.rs fs/vfs.rs::MountTable
 mitemuse fs/unafstime.rs fs/vfs.rs::NodeKind
 mitemuse fs/unafstime.rs fs/vfs.rs::VfsTime
+mname fs/users.rs :: crystal
+mname fs/users.rs :: desktop
+mname fs/users.rs :: desktopbuild
+mname fs/users.rs :: dialog
+mname fs/users.rs :: keyring
+mname fs/users.rs :: keyring.rs
+mname fs/users.rs :: login
+mname fs/users.rs :: loginitems
+mname fs/users.rs :: loginwindow
+mname fs/users.rs :: prefs_core
+mname fs/users.rs :: shell
+mname fs/users.rs :: shell.rs
+mname fs/users.rs :: splash
+mname fs/users.rs :: splash.rs
+mname fs/users.rs :: strip
+mname fs/users.rs :: toast
+mname fs/users.rs :: video/crystal.rs
+mname fs/users.rs :: video/desktopbuild.rs
+mname fs/users.rs :: video/dialog.rs
+mname fs/users.rs :: video/login.rs
+mname fs/users.rs :: video/loginitems.rs
+mname fs/users.rs :: video/loginwindow.rs
+mname fs/users.rs :: video/strip.rs
+mname fs/users.rs :: video/toast.rs
 wideuse fs/users.rs :: alias crate::video::crystal::login as screen
 mitemuse fs/users.rs arch/x86_64/syscall.rs::wc_click_route_at
 mitemuse fs/users.rs boot.rs::desktop
@@ -2531,6 +2989,8 @@ mitemuse fs/users.rs tests.rs::register
 mitemuse fs/users.rs tests.rs::source_done
 mitemuse fs/users.rs video/wm.rs::MAX_TITLE
 mitemuse fs/users.rs video/wm.rs::app_name_of
+mname fs/vfs.rs :: shell
+mname fs/vfs.rs :: shell.rs
 mitemuse fs/vfs.rs bootpace.rs::boot_lines
 mitemuse fs/vfs.rs drivers/block.rs::native_mount_write_veto
 mitemuse fs/vfs.rs fs/attrsys.rs::errno_of
@@ -2573,6 +3033,10 @@ mitemuse fs/vfs.rs fs/users.rs::kernel_owned_leaf
 mitemuse fs/vfs.rs fs/users.rs::whoami
 mitemuse fs/vfs.rs hidstall.rs::now_us
 mitemuse fs/vfs.rs sync.rs::Mutex
+mname fs/volumes.rs :: filetype
+mname fs/volumes.rs :: fs/filetype.rs
+mname fs/volumes.rs :: shell
+mname fs/volumes.rs :: shell.rs
 mitemuse fs/volumes.rs fs/fat.rs::BlockSource
 mitemuse fs/volumes.rs fs/vfs.rs::DirEnt
 mitemuse fs/volumes.rs fs/vfs.rs::FatBackend
@@ -2581,6 +3045,8 @@ mitemuse fs/volumes.rs fs/vfs.rs::MountTable
 mitemuse fs/volumes.rs fs/vfs.rs::NativeBackend
 mitemuse fs/volumes.rs fs/vfs.rs::NodeKind
 mitemuse fs/volumes.rs sync.rs::Mutex
+mname hidstall.rs :: lag
+mname hidstall.rs :: video/lag.rs
 mitemuse hidstall.rs drivers/block.rs::wait
 mitemuse hidstall.rs fs/unafs.rs::lockcensus
 mitemuse hidstall.rs fs/unafs.rs::with_unafs_write
@@ -2591,6 +3057,8 @@ mitemuse hidstall.rs sync.rs::here_tid
 mitemuse hidstall.rs tests.rs::register
 mitemuse hidstall.rs tests.rs::tally
 mitemuse hidstall.rs video/renderwedge.rs::ensure_tests
+mname hw.rs :: drivers/xhci/ptp.rs
+mname hw.rs :: ptp
 mitemuse hw.rs arch/aarch64/genet.rs::netinfo
 mitemuse hw.rs arch/aarch64/sdmmc_tegra.rs::tegra_sd_card_blocks
 mitemuse hw.rs console.rs::Console
@@ -2610,11 +3078,17 @@ mitemuse hw.rs drivers/xhci/usbnet.rs::bringup_pending
 mitemuse hw.rs drivers/xhci/usbnet.rs::slot
 mitemuse hw.rs sync.rs::Mutex
 mitemuse hw.rs video/mod.rs::WRITER
+mname install/ahciroot.rs :: install/partition.rs
+mname install/ahciroot.rs :: install/selfinstall.rs
+mname install/ahciroot.rs :: partition
+mname install/ahciroot.rs :: selfinstall
 mitemuse install/ahciroot.rs drivers/block.rs::BlockError
 mitemuse install/ahciroot.rs drivers/block.rs::BlockHandle
 mitemuse install/ahciroot.rs drivers/block.rs::GrantKind
 mitemuse install/ahciroot.rs fs/unafs.rs::SdSectorDevice
 mitemuse install/ahciroot.rs fs/unafs.rs::bind_root_on
+mname lib.rs :: prefs
+mname lib.rs :: prefs.rs
 mitemuse loaderstage.rs bootpace.rs::origin_cycles
 mitemuse loaderstage.rs bootpace.rs::origin_hz
 mitemuse loaderstage.rs sync.rs::Mutex
@@ -2624,6 +3098,57 @@ mitemuse lockowner.rs fs/unafs.rs::bind_release_dead
 mitemuse lockowner.rs fs/unafs.rs::lockowner_release
 mitemuse lockowner.rs fs/unafs.rs::splitwrite
 mitemuse logts.rs drivers/xhci/ftdi.rs::peek_recent
+mname main.rs :: aether
+mname main.rs :: capture
+mname main.rs :: crystal
+mname main.rs :: desktop
+mname main.rs :: desktop_firmware
+mname main.rs :: dialog
+mname main.rs :: dock
+mname main.rs :: draw
+mname main.rs :: fs/holocron.rs
+mname main.rs :: holocron
+mname main.rs :: install
+mname main.rs :: install/pi.rs
+mname main.rs :: install/selfguard.rs
+mname main.rs :: instgui
+mname main.rs :: lag
+mname main.rs :: login
+mname main.rs :: loginrender
+mname main.rs :: menubar
+mname main.rs :: net_fetch
+mname main.rs :: pi
+mname main.rs :: prtscr
+mname main.rs :: pulsewin
+mname main.rs :: quarry
+mname main.rs :: rast_demo
+mname main.rs :: selfguard
+mname main.rs :: selfhost
+mname main.rs :: selfup_tegra
+mname main.rs :: shell
+mname main.rs :: shelltask
+mname main.rs :: shellux
+mname main.rs :: splash
+mname main.rs :: strip
+mname main.rs :: termsel
+mname main.rs :: ui_status
+mname main.rs :: video/capture.rs
+mname main.rs :: video/crystal.rs
+mname main.rs :: video/desktop_firmware.rs
+mname main.rs :: video/dialog.rs
+mname main.rs :: video/dock.rs
+mname main.rs :: video/instgui.rs
+mname main.rs :: video/lag.rs
+mname main.rs :: video/login.rs
+mname main.rs :: video/loginrender.rs
+mname main.rs :: video/menubar.rs
+mname main.rs :: video/prtscr.rs
+mname main.rs :: video/pulsewin.rs
+mname main.rs :: video/quarry.rs
+mname main.rs :: video/strip.rs
+mname main.rs :: video/termsel.rs
+mname main.rs :: video/wincap.rs
+mname main.rs :: wincap
 mitemuse main.rs arch/aarch64/syscall.rs::arm_resize_hover
 mitemuse main.rs arch/aarch64/syscall.rs::arm_resize_hover_at
 mitemuse main.rs arch/aarch64/syscall.rs::register_fb_present_hook
@@ -2732,16 +3257,23 @@ mitemuse main.rs video/wm.rs::wedgeinj_drive_maybe
 mitemuse main.rs video/wm.rs::wedgeinj_park_maybe
 mitemuse main.rs video/wm.rs::winid_gen
 mitemuse main.rs video/wm.rs::winid_register_holder
+mname net_phy.rs :: net_dns
+mname net_phy.rs :: net_dns.rs
 wideuse net_phy.rs :: glob super::*
 mitemuse net_phy.rs net_tick.rs::service_tick
 mitemuse net_phy.rs netring3.rs::selftest
 mitemuse net_phy.rs sync.rs::Mutex
+mname net_tick.rs :: desktop
+mname net_tick.rs :: net_sntp_client
+mname net_tick.rs :: net_sntp_client.rs
 mitemuse net_tick.rs boot.rs::desktop
 mitemuse net_tick.rs boot.rs::services_gate
 mitemuse net_tick.rs smolnet.rs::dhcp_link_tick
 mitemuse net_tick.rs smolnet.rs::sntp_done
 mitemuse net_tick.rs smolnet.rs::witness_tick_sntp
 mitemuse net_tick.rs tests.rs::arg
+mname netring3.rs :: apptrust
+mname netring3.rs :: fs/apptrust.rs
 mitemuse netring3.rs drivers/xhci/mod.rs::XhciClaimError
 mitemuse netring3.rs drivers/xhci/mod.rs::claim
 mitemuse netring3.rs net_phy.rs::net6
@@ -2750,6 +3282,14 @@ mitemuse netring3.rs net_tick.rs::scope
 mitemuse netring3.rs smolnet.rs::pump_capped
 mitemuse netring3.rs smolnet.rs::resolve
 mitemuse netring3.rs smolnet.rs::stack_lock_free
+mname pal.rs :: keymap
+mname pal.rs :: lag
+mname pal.rs :: theme
+mname pal.rs :: ui
+mname pal.rs :: ui.rs
+mname pal.rs :: video/keymap.rs
+mname pal.rs :: video/lag.rs
+mname pal.rs :: video/theme.rs
 mitemuse pal.rs drivers/ehci/mod.rs::service_ehci_hid
 mitemuse pal.rs drivers/xhci/mod.rs::claim_noted
 mitemuse pal.rs pwwire.rs::key_class
@@ -2764,10 +3304,20 @@ mitemuse pal.rs video/mod.rs::Screen
 mitemuse pal.rs video/mod.rs::WRITER
 mitemuse pal.rs video/wm.rs::wci_rollup_live
 mitemuse pipe.rs sync.rs::Mutex
+mname pointerfeel.rs :: lag
+mname pointerfeel.rs :: notify
+mname pointerfeel.rs :: video/lag.rs
+mname pointerfeel.rs :: video/notify.rs
 mitemuse pointerfeel.rs hidstall.rs::HID_GAP_STALL_MS
 mitemuse pointerfeel.rs hidstall.rs::HolderName
 mitemuse pointerfeel.rs hidstall.rs::holder_between
 mitemuse pointerfeel.rs tests.rs::register
+mname power.rs :: abimage
+mname power.rs :: install
+mname power.rs :: install/abimage.rs
+mname power.rs :: install/mod.rs
+mname power.rs :: lock
+mname power.rs :: video/lock.rs
 mitemuse power.rs bootwit.rs::flush
 mitemuse power.rs drivers/ehci/mod.rs::suspend
 mitemuse power.rs drivers/hda.rs::powerdown
@@ -2778,12 +3328,28 @@ mitemuse power.rs fs/fat.rs::flush_pending_dirent_by
 mitemuse power.rs hw.rs::platform
 mitemuse power.rs video/backlight.rs::gmux_absent
 mitemuse power.rs video/wm.rs::close_all_furniture
+mname procslot.rs :: ops
+mname procslot.rs :: rowstore
+mname procslot.rs :: strip
+mname procslot.rs :: video/rowstore.rs
+mname procslot.rs :: video/strip.rs
+mname prof.rs :: lag
+mname prof.rs :: video/lag.rs
 mitemuse prof.rs console.rs::Console
 mitemuse prof.rs tests.rs::register
 mitemuse prof.rs tests.rs::tally
 mitemuse prof.rs video/wm.rs::prof_comp2
+mname pwwire.rs :: crystal
+mname pwwire.rs :: login
+mname pwwire.rs :: midden_core
+mname pwwire.rs :: video/crystal.rs
+mname pwwire.rs :: video/login.rs
 mitemuse pwwire.rs fs/users.rs::secret_input
 mitemuse pwwire.rs tests.rs::register
+mname queuesleep.rs :: lag
+mname queuesleep.rs :: prtscr
+mname queuesleep.rs :: video/lag.rs
+mname queuesleep.rs :: video/prtscr.rs
 mitemuse queuesleep.rs boot.rs::Phase
 mitemuse queuesleep.rs boot.rs::phase
 mitemuse queuesleep.rs pal.rs::Event
@@ -2793,12 +3359,18 @@ mitemuse queuesleep.rs tests_watch.rs::arm
 mitemuse queuesleep.rs tests_watch.rs::disarm
 mitemuse queuesleep.rs tests_watch.rs::stamp
 mitemuse rand.rs sync.rs::Mutex
+mname ring3abi.rs :: shell
+mname ring3abi.rs :: shell.rs
 mitemuse ring3abi.rs fs/users.rs::HOME_MAX
 mitemuse ring3abi.rs fs/users.rs::NAME_MAX
 mitemuse ring3abi.rs fs/users.rs::home_of
 mitemuse ring3abi.rs fs/users.rs::id_of
 mitemuse ring3abi.rs fs/users.rs::whoami
 wideuse sched_spread.rs :: glob super::*
+mname selftest.rs :: net_sntp_client
+mname selftest.rs :: net_sntp_client.rs
+mname selftest.rs :: theme
+mname selftest.rs :: video/theme.rs
 mitemuse selftest.rs console.rs::Console
 mitemuse selftest.rs fs/fat.rs::mount
 mitemuse selftest.rs pal.rs::Event
@@ -2824,6 +3396,10 @@ mitemuse serial_ring.rs drivers/xhci/ftdi.rs::staged_in_flight
 mitemuse serial_ring.rs tests.rs::defer
 mitemuse serial_ring.rs tests.rs::defer_polled
 mitemuse serial_ring.rs tests.rs::register
+mname serialdoor.rs :: shell
+mname serialdoor.rs :: shell.rs
+mname serialdoor.rs :: shelltask
+mname serialdoor.rs :: shelltask.rs
 mitemuse serialdoor.rs console.rs::Console
 mitemuse serialdoor.rs fs/users.rs::prompt_key
 mitemuse serialdoor.rs pal.rs::TargetPal
@@ -2835,6 +3411,17 @@ mitemuse serialdoor.rs tests.rs::register
 mitemuse serialdoor.rs video/desktop_uefi.rs::is_active
 mitemuse serialdoor.rs video/mod.rs::FrameBuffer
 mitemuse serialdoor.rs video/mod.rs::Screen
+mname sessionwedge.rs :: desktop
+mname sessionwedge.rs :: desktopbuild
+mname sessionwedge.rs :: lag
+mname sessionwedge.rs :: text
+mname sessionwedge.rs :: theme
+mname sessionwedge.rs :: video/desktopbuild.rs
+mname sessionwedge.rs :: video/lag.rs
+mname sessionwedge.rs :: video/text.rs
+mname sessionwedge.rs :: video/theme.rs
+mname sessionwedge.rs :: video/wallpaper.rs
+mname sessionwedge.rs :: wallpaper
 mitemuse sessionwedge.rs boot.rs::desktop
 mitemuse sessionwedge.rs boot.rs::ignite_from
 mitemuse sessionwedge.rs boot.rs::ignite_ms
@@ -2863,8 +3450,15 @@ mitemuse sessionwedge.rs video/wm.rs::comp_svc_masked_declined
 mitemuse sessionwedge.rs video/wm.rs::composite
 mitemuse sessionwedge.rs video/wm.rs::fbdirect
 mitemuse sessionwedge.rs video/wm.rs::paygo_service
+mname smallfix3.rs :: clipboard
+mname smallfix3.rs :: keymap
+mname smallfix3.rs :: theme
+mname smallfix3.rs :: video/clipboard.rs
+mname smallfix3.rs :: video/keymap.rs
+mname smallfix3.rs :: video/theme.rs
 mitemuse smallfix3.rs fs/bootfat.rs::writers
 mitemuse smallfix3.rs tests.rs::register
+mname smallfix4.rs :: midden_core
 mitemuse smallfix4.rs smallfix3.rs::ACTIONS
 mitemuse smallfix4.rs smallfix3.rs::action_codes_unique
 mitemuse smallfix4.rs tests.rs::register
@@ -2872,12 +3466,39 @@ mitemuse smallfix4.rs video/wm.rs::MAX_TITLE
 mitemuse smallfix4.rs video/wm.rs::app_name_arm_launch
 mitemuse smallfix4.rs video/wm.rs::app_name_forget
 mitemuse smallfix4.rs video/wm.rs::app_name_of
+mname smallfix5.rs :: assoc
+mname smallfix5.rs :: dialog
+mname smallfix5.rs :: fs/assoc.rs
+mname smallfix5.rs :: player
+mname smallfix5.rs :: video/dialog.rs
+mname smallfix5.rs :: video/player.rs
 mitemuse smallfix5.rs drivers/hda.rs::play
 mitemuse smallfix5.rs tests.rs::register
+mname smallfix6.rs :: assoc
+mname smallfix6.rs :: fs/assoc.rs
+mname smallfix6.rs :: lag
+mname smallfix6.rs :: live
+mname smallfix6.rs :: openers
+mname smallfix6.rs :: quarry
+mname smallfix6.rs :: shell
+mname smallfix6.rs :: shell.rs
+mname smallfix6.rs :: video/lag.rs
+mname smallfix6.rs :: video/quarry.rs
+mname smallfix6.rs :: video/quarry/live.rs
+mname smallfix6.rs :: video/quarry/openers.rs
+mname smallfix6.rs :: video/wincap.rs
+mname smallfix6.rs :: wincap
 mitemuse smallfix6.rs fs/bootstep.rs::overlaps
 mitemuse smallfix6.rs fs/bootstep.rs::spans
 mitemuse smallfix6.rs tests.rs::register
 mitemuse smallfix6.rs wifi/firmware.rs::boot_root_reach
+mname smallfix7.rs :: loginfurn
+mname smallfix7.rs :: loginfurn.rs
+mname smallfix7.rs :: midden_core
+mname smallfix7.rs :: prtscr
+mname smallfix7.rs :: video/prtscr.rs
+mname smallfix7.rs :: video/winmemory.rs
+mname smallfix7.rs :: winmemory
 mitemuse smallfix7.rs tests.rs::announced
 mitemuse smallfix7.rs tests.rs::boot_verdicts
 mitemuse smallfix7.rs tests.rs::boot_word
@@ -2885,6 +3506,12 @@ mitemuse smallfix7.rs tests.rs::register
 mitemuse smallfix7.rs tests.rs::registered
 mitemuse smallfix7.rs tests.rs::running_is
 mitemuse smallfix7.rs video/wm.rs::winmemory
+mname smolnet.rs :: net_dns
+mname smolnet.rs :: net_dns.rs
+mname smolnet.rs :: net_sntp
+mname smolnet.rs :: net_sntp.rs
+mname smolnet.rs :: notify
+mname smolnet.rs :: video/notify.rs
 mitemuse smolnet.rs drivers/xhci/usbnet.rs::KIND_AX88179
 mitemuse smolnet.rs drivers/xhci/usbnet.rs::is_up
 mitemuse smolnet.rs drivers/xhci/usbnet.rs::kind
@@ -2909,13 +3536,210 @@ mitemuse smolnet.rs net_tick.rs::note_poll
 mitemuse smolnet.rs net_tick.rs::note_send
 mitemuse smolnet.rs net_tick.rs::polls
 mitemuse smolnet.rs sync.rs::Mutex
+mname sync.rs :: lag
+mname sync.rs :: ops
+mname sync.rs :: video/lag.rs
 mitemuse sync.rs fs/unafs.rs::bind_dead_leg
 mitemuse sync.rs fs/unafs.rs::poison_leg
 mitemuse sync.rs hidstall.rs::HOLD_OVER_MS
 mitemuse sync.rs hidstall.rs::note_hold
 mitemuse sync.rs hidstall.rs::pump_cpu
 mitemuse sync.rs tests.rs::register
+mname termcolor.rs :: theme
+mname termcolor.rs :: video/theme.rs
 mitemuse termcolor.rs console.rs::Console
+mname tests.rs :: a11y
+mname tests.rs :: a11yfilter
+mname tests.rs :: abimage
+mname tests.rs :: activity
+mname tests.rs :: aether
+mname tests.rs :: aether.rs
+mname tests.rs :: appearance
+mname tests.rs :: appres
+mname tests.rs :: appswitch
+mname tests.rs :: apptrust
+mname tests.rs :: arch/x86_64/linuxabi/selfbuild.rs
+mname tests.rs :: arch/x86_64/linuxabi/selfbuild2.rs
+mname tests.rs :: arch/x86_64/linuxabi/selfbuild3.rs
+mname tests.rs :: arch/x86_64/linuxabi/selfbuild4.rs
+mname tests.rs :: arch/x86_64/linuxabi/selfbuild5.rs
+mname tests.rs :: arch/x86_64/linuxabi/selfbuild6.rs
+mname tests.rs :: avdtp
+mname tests.rs :: clipboard
+mname tests.rs :: clock/locale.rs
+mname tests.rs :: clock/tz.rs
+mname tests.rs :: crystal
+mname tests.rs :: desktop
+mname tests.rs :: desktopbuild
+mname tests.rs :: dialog
+mname tests.rs :: dnd
+mname tests.rs :: dock
+mname tests.rs :: dpi
+mname tests.rs :: draw
+mname tests.rs :: drivers/bt/avdtp.rs
+mname tests.rs :: drivers/xhci/mtp.rs
+mname tests.rs :: drivers/xhci/ptp.rs
+mname tests.rs :: execname
+mname tests.rs :: execname.rs
+mname tests.rs :: facet
+mname tests.rs :: filesearch
+mname tests.rs :: filetype
+mname tests.rs :: fileview
+mname tests.rs :: fnrow
+mname tests.rs :: fs/appres.rs
+mname tests.rs :: fs/apptrust.rs
+mname tests.rs :: fs/filetype.rs
+mname tests.rs :: fs/geodew.rs
+mname tests.rs :: fs/search.rs
+mname tests.rs :: fs/trash.rs
+mname tests.rs :: geodew
+mname tests.rs :: gestures
+mname tests.rs :: getinfo
+mname tests.rs :: help
+mname tests.rs :: help.rs
+mname tests.rs :: help/index.rs
+mname tests.rs :: iconview
+mname tests.rs :: index
+mname tests.rs :: install
+mname tests.rs :: install/abimage.rs
+mname tests.rs :: install/mod.rs
+mname tests.rs :: install/selfinstall.rs
+mname tests.rs :: install/uninstall.rs
+mname tests.rs :: install3
+mname tests.rs :: instgui
+mname tests.rs :: keymap
+mname tests.rs :: keyring
+mname tests.rs :: keyring.rs
+mname tests.rs :: launcher
+mname tests.rs :: live
+mname tests.rs :: locale
+mname tests.rs :: lock
+mname tests.rs :: login
+mname tests.rs :: look
+mname tests.rs :: lumen
+mname tests.rs :: lumen.rs
+mname tests.rs :: menubar
+mname tests.rs :: metrics
+mname tests.rs :: midden_core
+mname tests.rs :: middenapp
+mname tests.rs :: middenapp.rs
+mname tests.rs :: motion
+mname tests.rs :: mtp
+mname tests.rs :: notify
+mname tests.rs :: openers
+mname tests.rs :: ops
+mname tests.rs :: perfhud
+mname tests.rs :: powerui
+mname tests.rs :: prefs
+mname tests.rs :: prefs.rs
+mname tests.rs :: prefs_client
+mname tests.rs :: prefs_client.rs
+mname tests.rs :: prefs_core
+mname tests.rs :: ptp
+mname tests.rs :: quarry
+mname tests.rs :: search
+mname tests.rs :: selfbuild
+mname tests.rs :: selfbuild2
+mname tests.rs :: selfbuild3
+mname tests.rs :: selfbuild4
+mname tests.rs :: selfbuild5
+mname tests.rs :: selfbuild6
+mname tests.rs :: selfdiag
+mname tests.rs :: selfdiag.rs
+mname tests.rs :: selfinstall
+mname tests.rs :: settings
+mname tests.rs :: shell
+mname tests.rs :: shell.rs
+mname tests.rs :: shelltask
+mname tests.rs :: shelltask.rs
+mname tests.rs :: shellux
+mname tests.rs :: shellux.rs
+mname tests.rs :: shortcuts
+mname tests.rs :: shotmask
+mname tests.rs :: softy
+mname tests.rs :: sonde
+mname tests.rs :: sonde.rs
+mname tests.rs :: soundopeners
+mname tests.rs :: soundopeners.rs
+mname tests.rs :: startmenu
+mname tests.rs :: status
+mname tests.rs :: statusmenu
+mname tests.rs :: striaapp
+mname tests.rs :: striaapp.rs
+mname tests.rs :: sysmenu
+mname tests.rs :: taskbar
+mname tests.rs :: text
+mname tests.rs :: textedit
+mname tests.rs :: theme
+mname tests.rs :: trash
+mname tests.rs :: tz
+mname tests.rs :: ui
+mname tests.rs :: ui.rs
+mname tests.rs :: unaapp
+mname tests.rs :: unaapp.rs
+mname tests.rs :: undo
+mname tests.rs :: uninstall
+mname tests.rs :: veilcost
+mname tests.rs :: verb
+mname tests.rs :: video/a11y.rs
+mname tests.rs :: video/a11yfilter.rs
+mname tests.rs :: video/activity.rs
+mname tests.rs :: video/appearance.rs
+mname tests.rs :: video/appswitch.rs
+mname tests.rs :: video/clipboard.rs
+mname tests.rs :: video/crystal.rs
+mname tests.rs :: video/desktop.rs
+mname tests.rs :: video/desktopbuild.rs
+mname tests.rs :: video/dialog.rs
+mname tests.rs :: video/dnd.rs
+mname tests.rs :: video/dock.rs
+mname tests.rs :: video/dpi.rs
+mname tests.rs :: video/draw.rs
+mname tests.rs :: video/facet.rs
+mname tests.rs :: video/filesearch.rs
+mname tests.rs :: video/fileview.rs
+mname tests.rs :: video/fnrow.rs
+mname tests.rs :: video/install3.rs
+mname tests.rs :: video/instgui.rs
+mname tests.rs :: video/keymap.rs
+mname tests.rs :: video/launcher.rs
+mname tests.rs :: video/lock.rs
+mname tests.rs :: video/login.rs
+mname tests.rs :: video/look.rs
+mname tests.rs :: video/menubar.rs
+mname tests.rs :: video/metrics.rs
+mname tests.rs :: video/motion.rs
+mname tests.rs :: video/notify.rs
+mname tests.rs :: video/perfhud.rs
+mname tests.rs :: video/powerui.rs
+mname tests.rs :: video/quarry.rs
+mname tests.rs :: video/quarry/getinfo.rs
+mname tests.rs :: video/quarry/iconview.rs
+mname tests.rs :: video/quarry/live.rs
+mname tests.rs :: video/quarry/openers.rs
+mname tests.rs :: video/quarry/ops.rs
+mname tests.rs :: video/settings.rs
+mname tests.rs :: video/shortcuts.rs
+mname tests.rs :: video/shotmask.rs
+mname tests.rs :: video/softy/mod.rs
+mname tests.rs :: video/softy/startmenu.rs
+mname tests.rs :: video/softy/taskbar.rs
+mname tests.rs :: video/status.rs
+mname tests.rs :: video/statusmenu.rs
+mname tests.rs :: video/sysmenu.rs
+mname tests.rs :: video/text.rs
+mname tests.rs :: video/textedit.rs
+mname tests.rs :: video/theme.rs
+mname tests.rs :: video/veilcost.rs
+mname tests.rs :: video/wallpaper.rs
+mname tests.rs :: video/winlist.rs
+mname tests.rs :: video/zoom.rs
+mname tests.rs :: wallpaper
+mname tests.rs :: wifi/verb.rs
+mname tests.rs :: window2
+mname tests.rs :: window2.rs
+mname tests.rs :: winlist
+mname tests.rs :: zoom
 wideuse tests.rs :: alias crate::arch::aarch64::syscall as a
 wideuse tests.rs :: alias crate::arch::x86_64::syscall as sc
 wideuse tests.rs :: alias crate::arch::x86_64::syscall as sc
@@ -2926,6 +3750,7 @@ wideuse tests.rs :: alias crate::video::blitter::a11yfilter as af
 wideuse tests.rs :: alias crate::video::desktopbuild as db
 wideuse tests.rs :: alias crate::video::launcher::filesearch as fsr
 wideuse tests.rs :: alias crate::video::launcher::filesearch as fsr
+wideuse tests.rs :: alias crate::video::zoom::gestures as g
 mitemuse tests.rs arch/x86_64/syscall.rs::user_input_active
 mitemuse tests.rs arch/x86_64/syscall.rs::user_input_set_active
 mitemuse tests.rs arch/x86_64/syscall.rs::wc_route_event
@@ -3167,6 +3992,10 @@ mitemuse tests.rs video/wm.rs::verify_admits
 mitemuse tests.rs video/wm.rs::winid_register_close_hook
 mitemuse tests.rs video/wm.rs::wl_fixture_mint
 mitemuse tests.rs video/wm.rs::wl_focused
+mname tests_watch.rs :: text
+mname tests_watch.rs :: theme
+mname tests_watch.rs :: video/text.rs
+mname tests_watch.rs :: video/theme.rs
 mitemuse tests_watch.rs arch/x86_64/sched.rs::sleeping
 mitemuse tests_watch.rs sync.rs::Mutex
 mitemuse tests_watch.rs sync.rs::here_tid
@@ -3178,19 +4007,47 @@ mitemuse tests_watch.rs video/fbdirect.rs::note
 mitemuse tests_watch.rs video/font.rs::Face
 mitemuse tests_watch.rs video/mod.rs::WRITER
 mitemuse tests_watch.rs video/wm.rs::fbdirect
+mname video/backlight.rs :: prefs_core
+mname video/backlight.rs :: settings
+mname video/backlight.rs :: video/settings.rs
 mitemuse video/backlight.rs video/brightkeys.rs::selftest
+mname video/blitter.rs :: a11yfilter
+mname video/blitter.rs :: video/a11yfilter.rs
 mitemuse video/blitter.rs tests.rs::register
 mitemuse video/blitter.rs video/wcg.rs::blit_note
 mitemuse video/blitter.rs video/wm.rs::kcomp_row
+mname video/brightkeys.rs :: bezel
+mname video/brightkeys.rs :: fnrow
+mname video/brightkeys.rs :: keymap
+mname video/brightkeys.rs :: video/bezel.rs
+mname video/brightkeys.rs :: video/fnrow.rs
+mname video/brightkeys.rs :: video/keymap.rs
 mitemuse video/brightkeys.rs video/backlight.rs::STEPS
 mitemuse video/brightkeys.rs video/backlight.rs::level
 mitemuse video/brightkeys.rs video/backlight.rs::seed_from_hw
 mitemuse video/brightkeys.rs video/backlight.rs::set_level_via
 mitemuse video/brightkeys.rs video/backlight.rs::stage
 mitemuse video/brightkeys.rs video/backlight.rs::stage_step
+mname video/colour.rs :: icc_core
+mname video/colour.rs :: prefs
+mname video/colour.rs :: prefs.rs
+mname video/colour.rs :: shell
+mname video/colour.rs :: shell.rs
+mname video/colour.rs :: text
 mitemuse video/colour.rs fs/vfs.rs::NodeKind
 mitemuse video/colour.rs sync.rs::Mutex
 mitemuse video/colour.rs video/edidsrc.rs::name
+mname video/cursor.rs :: a11yfilter
+mname video/cursor.rs :: ops
+mname video/cursor.rs :: settings
+mname video/cursor.rs :: theme
+mname video/cursor.rs :: ui
+mname video/cursor.rs :: ui.rs
+mname video/cursor.rs :: video/a11yfilter.rs
+mname video/cursor.rs :: video/settings.rs
+mname video/cursor.rs :: video/theme.rs
+mname video/cursor.rs :: video/zoom.rs
+mname video/cursor.rs :: zoom
 mitemuse video/cursor.rs pal.rs::cursor
 mitemuse video/cursor.rs sync.rs::Mutex
 mitemuse video/cursor.rs tests.rs::defer_fast
@@ -3198,6 +4055,36 @@ mitemuse video/cursor.rs video/blitter.rs::a11yfilter
 mitemuse video/cursor.rs video/screen.rs::request_present_rect
 mitemuse video/cursor.rs video/wm.rs::damage_intersecting
 mitemuse video/cursorshape.rs tests.rs::register
+mname video/desktop_uefi.rs :: assoc
+mname video/desktop_uefi.rs :: desktop
+mname video/desktop_uefi.rs :: desktopbuild
+mname video/desktop_uefi.rs :: dnd
+mname video/desktop_uefi.rs :: dock
+mname video/desktop_uefi.rs :: fs/assoc.rs
+mname video/desktop_uefi.rs :: instgui
+mname video/desktop_uefi.rs :: loginfurn
+mname video/desktop_uefi.rs :: loginfurn.rs
+mname video/desktop_uefi.rs :: menubar
+mname video/desktop_uefi.rs :: powerui
+mname video/desktop_uefi.rs :: shell
+mname video/desktop_uefi.rs :: shell.rs
+mname video/desktop_uefi.rs :: splash
+mname video/desktop_uefi.rs :: splash.rs
+mname video/desktop_uefi.rs :: status
+mname video/desktop_uefi.rs :: theme
+mname video/desktop_uefi.rs :: ui_status
+mname video/desktop_uefi.rs :: ui_status.rs
+mname video/desktop_uefi.rs :: video/desktop.rs
+mname video/desktop_uefi.rs :: video/desktopbuild.rs
+mname video/desktop_uefi.rs :: video/dnd.rs
+mname video/desktop_uefi.rs :: video/dock.rs
+mname video/desktop_uefi.rs :: video/instgui.rs
+mname video/desktop_uefi.rs :: video/menubar.rs
+mname video/desktop_uefi.rs :: video/powerui.rs
+mname video/desktop_uefi.rs :: video/status.rs
+mname video/desktop_uefi.rs :: video/theme.rs
+mname video/desktop_uefi.rs :: video/wincap.rs
+mname video/desktop_uefi.rs :: wincap
 mitemuse video/desktop_uefi.rs boot.rs::desktop
 mitemuse video/desktop_uefi.rs boot.rs::note_start
 mitemuse video/desktop_uefi.rs boot.rs::phase
@@ -3231,6 +4118,13 @@ mitemuse video/desktop_uefi.rs video/wm.rs::pace_service
 mitemuse video/desktop_uefi.rs video/wm.rs::present
 mitemuse video/desktop_uefi.rs video/wm.rs::spawn_geometry
 mitemuse video/desktop_uefi.rs video/wm.rs::svc_redrive
+mname video/dimidle.rs :: crystal
+mname video/dimidle.rs :: lag
+mname video/dimidle.rs :: lock
+mname video/dimidle.rs :: login
+mname video/dimidle.rs :: video/crystal.rs
+mname video/dimidle.rs :: video/lag.rs
+mname video/dimidle.rs :: video/login.rs
 mitemuse video/dimidle.rs pal.rs::Event
 mitemuse video/dimidle.rs pal.rs::next_event
 mitemuse video/dimidle.rs pal.rs::push_event
@@ -3238,7 +4132,24 @@ mitemuse video/dimidle.rs tests.rs::register
 mitemuse video/dimidle.rs video/wm.rs::DESKTOP_BG
 mitemuse video/dimidle.rs video/wm.rs::composite
 mitemuse video/dimidle.rs video/wm.rs::damage_intersecting
+mname video/edidsrc.rs :: dpi
+mname video/edidsrc.rs :: text
+mname video/edidsrc.rs :: video/dpi.rs
+mname video/edidsrc.rs :: video/text.rs
 mitemuse video/edidsrc.rs video/fbcon.rs::regrid_panel
+mname video/fbcon.rs :: capture
+mname video/fbcon.rs :: loginfurn
+mname video/fbcon.rs :: loginfurn.rs
+mname video/fbcon.rs :: pulsewin
+mname video/fbcon.rs :: splash
+mname video/fbcon.rs :: splash.rs
+mname video/fbcon.rs :: text
+mname video/fbcon.rs :: theme
+mname video/fbcon.rs :: ui_status
+mname video/fbcon.rs :: ui_status.rs
+mname video/fbcon.rs :: video/pulsewin.rs
+mname video/fbcon.rs :: video/text.rs
+mname video/fbcon.rs :: video/theme.rs
 mitemuse video/fbcon.rs sync.rs::Mutex
 mitemuse video/fbcon.rs video/mod.rs::FrameBuffer
 mitemuse video/fbcon.rs video/mod.rs::PanelOwner
@@ -3260,12 +4171,20 @@ mitemuse video/fbcon.rs video/wm.rs::present_outcome_owned
 mitemuse video/fbcon.rs video/wm.rs::present_rows_outcome_owned
 mitemuse video/fbcon.rs video/wm.rs::spawn_geometry
 mitemuse video/fbcon.rs video/wm.rs::winid_register_holder
+mname video/fbdirect.rs :: desktopbuild
+mname video/fbdirect.rs :: strip
+mname video/fbdirect.rs :: video/desktopbuild.rs
+mname video/fbdirect.rs :: video/strip.rs
 mitemuse video/fbdirect.rs boot.rs::session_fold
 mitemuse video/fbdirect.rs boot.rs::shot_bare_held
 mitemuse video/fbdirect.rs video/mod.rs::panel_info_nonblocking
 mitemuse video/fbdirect.rs video/screen.rs::request_present_rect
 mitemuse video/fbdirect.rs video/wm.rs::damage_intersecting
+mname video/font.rs :: ui
+mname video/font.rs :: ui.rs
 mitemuse video/font.rs video/framebuffer.rs::FrameBuffer
+mname video/framebuffer.rs :: video/zoom.rs
+mname video/framebuffer.rs :: zoom
 mitemuse video/lidsleep.rs pal.rs::Event
 mitemuse video/lidsleep.rs pal.rs::push_event
 mitemuse video/lidsleep.rs power.rs::sleep
@@ -3279,6 +4198,19 @@ mitemuse video/lidsleep.rs video/dimidle.rs::last_activity_ms
 mitemuse video/lidsleep.rs video/wm.rs::DESKTOP_BG
 mitemuse video/lidsleep.rs video/wm.rs::composite
 mitemuse video/lidsleep.rs video/wm.rs::damage_intersecting
+mname video/mod.rs :: dock
+mname video/mod.rs :: menubar
+mname video/mod.rs :: notify
+mname video/mod.rs :: ops
+mname video/mod.rs :: strip
+mname video/mod.rs :: theme
+mname video/mod.rs :: ui_status
+mname video/mod.rs :: ui_status.rs
+mname video/mod.rs :: video/dock.rs
+mname video/mod.rs :: video/menubar.rs
+mname video/mod.rs :: video/notify.rs
+mname video/mod.rs :: video/strip.rs
+mname video/mod.rs :: video/theme.rs
 mitemuse video/mod.rs sync.rs::Mutex
 mitemuse video/mod.rs sync.rs::MutexGuard
 mitemuse video/mod.rs video/dimidle.rs::blanked
@@ -3287,6 +4219,18 @@ mitemuse video/mod.rs video/edidsrc.rs::set
 mitemuse video/mod.rs video/framebuffer.rs::FrameBuffer
 mitemuse video/mod.rs video/screen.rs::Screen
 mitemuse video/mod.rs video/wm.rs::reserve_stage
+mname video/panicscreen.rs :: dialog
+mname video/panicscreen.rs :: fileview
+mname video/panicscreen.rs :: notify
+mname video/panicscreen.rs :: shell
+mname video/panicscreen.rs :: shell.rs
+mname video/panicscreen.rs :: theme
+mname video/panicscreen.rs :: video/dialog.rs
+mname video/panicscreen.rs :: video/fileview.rs
+mname video/panicscreen.rs :: video/notify.rs
+mname video/panicscreen.rs :: video/theme.rs
+mname video/panicscreen.rs :: video/zoom.rs
+mname video/panicscreen.rs :: zoom
 mitemuse video/panicscreen.rs bootwit.rs::state
 mitemuse video/panicscreen.rs fs/vfs.rs::KERNEL_PRINCIPAL
 mitemuse video/panicscreen.rs fs/vfs.rs::MountTable
@@ -3304,6 +4248,13 @@ mitemuse video/panicscreen.rs video/wm.rs::DESKTOP_BG
 mitemuse video/panicscreen.rs video/wm.rs::composite
 mitemuse video/panicscreen.rs video/wm.rs::damage_intersecting
 stria video/quarry/quicklook.rs 1
+mname video/renderwedge.rs :: lag
+mname video/renderwedge.rs :: look
+mname video/renderwedge.rs :: prefs
+mname video/renderwedge.rs :: prefs.rs
+mname video/renderwedge.rs :: shelltask
+mname video/renderwedge.rs :: shelltask.rs
+mname video/renderwedge.rs :: video/lag.rs
 mitemuse video/renderwedge.rs boot.rs::Phase
 mitemuse video/renderwedge.rs boot.rs::phase
 mitemuse video/renderwedge.rs hidstall.rs::now_us
@@ -3314,6 +4265,14 @@ mitemuse video/renderwedge.rs sync.rs::here_tid
 mitemuse video/renderwedge.rs sync.rs::name_task
 mitemuse video/renderwedge.rs sync.rs::waits_on
 mitemuse video/renderwedge.rs tests.rs::register
+mname video/screen.rs :: a11yfilter
+mname video/screen.rs :: menubar
+mname video/screen.rs :: strip
+mname video/screen.rs :: video/a11yfilter.rs
+mname video/screen.rs :: video/menubar.rs
+mname video/screen.rs :: video/strip.rs
+mname video/screen.rs :: video/zoom.rs
+mname video/screen.rs :: zoom
 mitemuse video/screen.rs pal.rs::cursor
 mitemuse video/screen.rs sync.rs::Mutex
 mitemuse video/screen.rs video/blitter.rs::a11yfilter
@@ -3343,12 +4302,24 @@ mitemuse video/screen.rs video/wm.rs::wp_paint
 mitemuse video/screen.rs video/wm.rs::wp_take_stale
 mitemuse video/vperf.rs drivers/xhci/ftdi.rs::mirror
 mitemuse video/vperf.rs video/fbcon.rs::clear
+mname video/wcf.rs :: ceramic
+mname video/wcf.rs :: knurl
+mname video/wcf.rs :: paper
+mname video/wcf.rs :: theme
+mname video/wcf.rs :: ui
+mname video/wcf.rs :: ui.rs
+mname video/wcf.rs :: video/ceramic.rs
+mname video/wcf.rs :: video/knurl.rs
+mname video/wcf.rs :: video/paper.rs
+mname video/wcf.rs :: video/theme.rs
 mitemuse video/wcf.rs video/wm.rs::BORDER
 mitemuse video/wcf.rs video/wm.rs::DESKTOP_BG
 mitemuse video/wcf.rs video/wm.rs::RS_EDGE
 mitemuse video/wcf.rs video/wm.rs::TITLE_H
 mitemuse video/wcf.rs video/wm.rs::Window
 mitemuse video/wcf.rs video/wm.rs::outer_box
+mname video/wcg.rs :: rowstore
+mname video/wcg.rs :: video/rowstore.rs
 mitemuse video/wcg.rs bootpace.rs::origin_cycles
 mitemuse video/wcg.rs bootpace.rs::origin_hz
 mitemuse video/wcg.rs video/blitter.rs::selected
@@ -3359,6 +4330,81 @@ mitemuse video/wcg.rs video/wm.rs::paygo_svc_progress
 mitemuse video/wcg.rs video/wm.rs::slots
 mitemuse video/wcg.rs video/wm.rs::winid_register_holder
 mitemuse video/wcpar.rs video/wcg.rs::cycles_to_us
+mname video/witness.rs :: theme
+mname video/witness.rs :: video/theme.rs
+mname video/wm.rs :: a11yfilter
+mname video/wm.rs :: appmenu
+mname video/wm.rs :: appres
+mname video/wm.rs :: ceramic
+mname video/wm.rs :: chrome
+mname video/wm.rs :: crystal
+mname video/wm.rs :: desktop
+mname video/wm.rs :: dock
+mname video/wm.rs :: dpi
+mname video/wm.rs :: draw
+mname video/wm.rs :: facet
+mname video/wm.rs :: fs/appres.rs
+mname video/wm.rs :: gestures
+mname video/wm.rs :: input/gestures.rs
+mname video/wm.rs :: keymap
+mname video/wm.rs :: knurl
+mname video/wm.rs :: lag
+mname video/wm.rs :: lock
+mname video/wm.rs :: look
+mname video/wm.rs :: menubar
+mname video/wm.rs :: metrics
+mname video/wm.rs :: motion
+mname video/wm.rs :: ops
+mname video/wm.rs :: paint
+mname video/wm.rs :: perfhud
+mname video/wm.rs :: pulsewin
+mname video/wm.rs :: rowstore
+mname video/wm.rs :: softy
+mname video/wm.rs :: strip
+mname video/wm.rs :: svclatch
+mname video/wm.rs :: text
+mname video/wm.rs :: theme
+mname video/wm.rs :: ui
+mname video/wm.rs :: ui.rs
+mname video/wm.rs :: ui_status
+mname video/wm.rs :: ui_status.rs
+mname video/wm.rs :: veilcost
+mname video/wm.rs :: video/a11yfilter.rs
+mname video/wm.rs :: video/appmenu.rs
+mname video/wm.rs :: video/ceramic.rs
+mname video/wm.rs :: video/crystal.rs
+mname video/wm.rs :: video/desktop.rs
+mname video/wm.rs :: video/dock.rs
+mname video/wm.rs :: video/dpi.rs
+mname video/wm.rs :: video/draw.rs
+mname video/wm.rs :: video/facet.rs
+mname video/wm.rs :: video/keymap.rs
+mname video/wm.rs :: video/knurl.rs
+mname video/wm.rs :: video/lag.rs
+mname video/wm.rs :: video/lock.rs
+mname video/wm.rs :: video/look.rs
+mname video/wm.rs :: video/menubar.rs
+mname video/wm.rs :: video/metrics.rs
+mname video/wm.rs :: video/perfhud.rs
+mname video/wm.rs :: video/pulsewin.rs
+mname video/wm.rs :: video/rowstore.rs
+mname video/wm.rs :: video/softy/chrome.rs
+mname video/wm.rs :: video/softy/mod.rs
+mname video/wm.rs :: video/strip.rs
+mname video/wm.rs :: video/svclatch.rs
+mname video/wm.rs :: video/text.rs
+mname video/wm.rs :: video/theme.rs
+mname video/wm.rs :: video/veilcost.rs
+mname video/wm.rs :: video/wallpaper.rs
+mname video/wm.rs :: video/wincap.rs
+mname video/wm.rs :: video/winmemory.rs
+mname video/wm.rs :: video/winsnap.rs
+mname video/wm.rs :: video/zoom.rs
+mname video/wm.rs :: wallpaper
+mname video/wm.rs :: wincap
+mname video/wm.rs :: winmemory
+mname video/wm.rs :: winsnap
+mname video/wm.rs :: zoom
 wideuse video/wm.rs :: alias crate::arch::aarch64::syscall as sc
 wideuse video/wm.rs :: alias crate::arch::aarch64::syscall as sc
 wideuse video/wm.rs :: alias crate::arch::aarch64::syscall as sc
@@ -3476,22 +4522,42 @@ mitemuse vugras.rs drivers/xhci/mod.rs::vugras_dump
 mitemuse vugras.rs pal.rs::cursor
 mitemuse vugras.rs video/mod.rs::Screen
 mitemuse vugras.rs video/mod.rs::WRITER
+mname wifi/assoc.rs :: ops
+mname wifi/assoc.rs :: status
+mname wifi/bringup.rs :: capture
+mname wifi/bringup.rs :: live
+mname wifi/bringup.rs :: status
 mitemuse wifi/bringup.rs bootpace.rs::origin_hz
 mitemuse wifi/bringup.rs wifi/firmware.rs::FW_SET_LEN
 mitemuse wifi/bringup.rs wifi/firmware.rs::set_headers
 mitemuse wifi/bringup.rs wifi/firmware.rs::staged_count
 mitemuse wifi/bringup.rs wifi/firmware.rs::with_staged
+mname wifi/bringup/capture.rs :: live
+mname wifi/bringup/capture.rs :: status
 mitemuse wifi/bringup/capture.rs sync.rs::Mutex
+mname wifi/bringup/htphyinit.rs :: live
+mname wifi/bringup/ident.rs :: status
 mitemuse wifi/bringup/ident.rs sync.rs::Mutex
+mname wifi/bringup/join.rs :: assoc
+mname wifi/bringup/join.rs :: status
 mitemuse wifi/bringup/join.rs smolnet.rs::dhcp_reset
 mitemuse wifi/bringup/join.rs sync.rs::Mutex
 mitemuse wifi/bringup/live.rs bootpace.rs::origin_hz
 mitemuse wifi/bringup/live.rs sync.rs::Mutex
+mname wifi/bringup/phy.rs :: status
 mitemuse wifi/bringup/phy.rs sync.rs::Mutex
+mname wifi/bringup/phyreset.rs :: status
 mitemuse wifi/bringup/rx.rs bootpace.rs::origin_hz
+mname wifi/bringup/unwind.rs :: capture
+mname wifi/bringup/unwind.rs :: status
 mitemuse wifi/bringup/unwind.rs tests.rs::boot_word
 mitemuse wifi/bus.rs sync.rs::Mutex
+mname wifi/data.rs :: assoc
 mitemuse wifi/data.rs smolnet.rs::lease_of
+mname wifi/firmware.rs :: dialog
+mname wifi/firmware.rs :: shell
+mname wifi/firmware.rs :: shell.rs
+mname wifi/firmware.rs :: video/dialog.rs
 mitemuse wifi/firmware.rs drivers/block.rs::BlockHandle
 mitemuse wifi/firmware.rs drivers/block.rs::program_source
 mitemuse wifi/firmware.rs fs/fat.rs::DirEntry
@@ -3501,6 +4567,7 @@ mitemuse wifi/firmware.rs fs/unafs.rs::mount_bound_handle
 mitemuse wifi/firmware.rs fs/vfs.rs::NodeKind
 mitemuse wifi/firmware.rs fs/vfs.rs::VfsError
 mitemuse wifi/firmware.rs sync.rs::Mutex
+mname wifi/ladder.rs :: status
 mitemuse wifi/ladder.rs wifi/firmware.rs::refusal
 mitemuse wifi/ladder.rs wifi/firmware.rs::staged_count
 mitemuse wifi/mod.rs boot.rs::services_gate
@@ -3533,7 +4600,7 @@ mitemclass arch/aarch64/syscall.rs::note_el0_irq kernel
 mitemclass arch/aarch64/syscall.rs::record_el0_kill kernel
 mitemclass arch/aarch64/syscall.rs::slot_tables_warm kernel
 mitemclass arch/aarch64/syscall.rs::user_input_active kernel
-mitemclass arch/aarch64/syscall.rs::user_input_enqueue kernel
+mitemclass arch/aarch64/syscall.rs::user_input_enqueue app
 mitemclass arch/x86_64/clockcore.rs::ap_sync kernel
 mitemclass arch/x86_64/clockcore.rs::boot_witness kernel
 mitemclass arch/x86_64/clockcore.rs::bsp_publish kernel
@@ -3579,7 +4646,7 @@ mitemclass bootpace.rs::origin_hz kernel
 mitemclass bootpace.rs::record kernel
 mitemclass bootpace.rs::record_once kernel
 mitemclass bootwit.rs::note kernel
-mitemclass console.rs::Console kernel
+mitemclass console.rs::Console app
 mitemclass drivers/block.rs::BlockDeviceInfo kernel
 mitemclass drivers/block.rs::BlockError kernel
 mitemclass drivers/block.rs::BlockHandle kernel

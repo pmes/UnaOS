@@ -81,7 +81,7 @@ via unicode-ident crates.io parent=proc-macro2 features=- -- syn's identifiers (
 #    min(size=, seed), never re-armed; a shrink is written down; size=/mods= above the seed carry ledger=<id> whose
 #    row names the file (not an id frozen at the seed). mentions= (app code named) and tokens= (app module leaf
 #    names) only go down, no row form ──
-file allocator.rs KERNEL size=20646 mods=3 mentions=0 tokens=8 -- the heap
+file allocator.rs KERNEL size=20646 mods=3 mentions=0 tokens=1 -- the heap
 file arch/aarch64/boot.rs KERNEL size=19628 mods=0 mentions=0 tokens=0 -- aarch64 boot entry and early bring-up (boot path)
 file arch/aarch64/boot_tegra.rs KERNEL size=8548 mods=0 mentions=0 tokens=0 -- Orin boot entry (boot path)
 file arch/aarch64/boot_virt.rs KERNEL size=4106 mods=0 mentions=0 tokens=0 -- QEMU virt boot entry (boot path)
@@ -99,25 +99,25 @@ file arch/aarch64/mmu_tegra.rs KERNEL size=32194 mods=0 mentions=0 tokens=0 -- t
 file arch/aarch64/mmu_tegra_el0.rs KERNEL size=16304 mods=0 mentions=0 tokens=0 -- the Orin EL0 address space (memory)
 file arch/aarch64/mmu_wxn.rs KERNEL size=8815 mods=0 mentions=0 tokens=0 -- the aarch64 W^X map of the kernel image (memory protection)
 file arch/aarch64/mod.rs KERNEL size=5844 mods=40 mentions=0 tokens=1 -- the aarch64 arch module root
-file arch/aarch64/pci.rs KERNEL size=2823 mods=0 mentions=0 tokens=0 -- aarch64 PCI configuration access (bus driver)
+file arch/aarch64/pci.rs KERNEL size=2823 mods=0 mentions=0 tokens=1 -- aarch64 PCI configuration access (bus driver)
 file arch/aarch64/pcie_probe.rs KERNEL size=26458 mods=0 mentions=0 tokens=0 -- the Pi PCIe root complex probe (bus driver)
-file arch/aarch64/percpu.rs KERNEL size=2088 mods=0 mentions=0 tokens=2 -- aarch64 per-CPU data (scheduling)
-file arch/aarch64/piusb.rs KERNEL size=51721 mods=0 mentions=0 tokens=27 -- the Pi's USB controller bring-up (driver)
-file arch/aarch64/rtl8168_tegra.rs KERNEL size=99251 mods=1 mentions=0 tokens=14 -- the Orin RTL8168 NIC driver
-file arch/aarch64/serial.rs KERNEL size=17486 mods=4 mentions=0 tokens=6 -- aarch64 UART (boot console)
-file arch/aarch64/smmu_tegra.rs KERNEL size=12304 mods=0 mentions=0 tokens=2 -- the Orin SMMU (memory protection for DMA)
-file arch/aarch64/smp.rs KERNEL size=9588 mods=1 mentions=0 tokens=0 -- aarch64 secondary CPU start (scheduling)
-file arch/aarch64/smp_virt.rs KERNEL size=15771 mods=0 mentions=0 tokens=0 -- QEMU virt secondary CPU start (scheduling)
-file arch/aarch64/smpprobe.rs KERNEL size=36258 mods=0 mentions=0 tokens=4 -- aarch64 CPU count probe (scheduling)
-file arch/aarch64/timer.rs KERNEL size=11656 mods=0 mentions=0 tokens=3 -- the generic timer (scheduling tick)
+file arch/aarch64/percpu.rs KERNEL size=2088 mods=0 mentions=0 tokens=0 -- aarch64 per-CPU data (scheduling)
+file arch/aarch64/piusb.rs KERNEL size=51721 mods=0 mentions=0 tokens=1 -- the Pi's USB controller bring-up (driver)
+file arch/aarch64/rtl8168_tegra.rs KERNEL size=99251 mods=1 mentions=0 tokens=0 -- the Orin RTL8168 NIC driver
+file arch/aarch64/serial.rs KERNEL size=17486 mods=4 mentions=0 tokens=4 -- aarch64 UART (boot console)
+file arch/aarch64/smmu_tegra.rs KERNEL size=12304 mods=0 mentions=0 tokens=0 -- the Orin SMMU (memory protection for DMA)
+file arch/aarch64/smp.rs KERNEL size=9588 mods=1 mentions=0 tokens=1 -- aarch64 secondary CPU start (scheduling)
+file arch/aarch64/smp_virt.rs KERNEL size=15771 mods=0 mentions=0 tokens=2 -- QEMU virt secondary CPU start (scheduling)
+file arch/aarch64/smpprobe.rs KERNEL size=36258 mods=0 mentions=0 tokens=2 -- aarch64 CPU count probe (scheduling)
+file arch/aarch64/timer.rs KERNEL size=11656 mods=0 mentions=0 tokens=0 -- the generic timer (scheduling tick)
 file arch/aarch64/v3d.rs KERNEL size=508376 mods=0 mentions=0 tokens=0 -- the Pi V3D GPU register probe (driver)
 file arch/aarch64/virtio_net.rs KERNEL size=12389 mods=0 mentions=0 tokens=0 -- the virtio-net driver
-file arch/aarch64/wdt_tegra.rs KERNEL size=2261 mods=0 mentions=0 tokens=1 -- the Orin watchdog driver
-file arch/aarch64/xusb_tegra.rs KERNEL size=34653 mods=1 mentions=0 tokens=0 -- the Orin XUSB controller driver
-file arch/aarch64/xwin.rs KERNEL size=15830 mods=0 mentions=0 tokens=1 -- the aarch64 EL0 address space: args page, ELF window, sbrk (memory)
+file arch/aarch64/wdt_tegra.rs KERNEL size=2261 mods=0 mentions=0 tokens=0 -- the Orin watchdog driver
+file arch/aarch64/xusb_tegra.rs KERNEL size=34653 mods=1 mentions=0 tokens=1 -- the Orin XUSB controller driver
+file arch/aarch64/xwin.rs KERNEL size=15830 mods=0 mentions=0 tokens=0 -- the aarch64 EL0 address space: args page, ELF window, sbrk (memory)
 file arch/mod.rs KERNEL size=213 mods=2 mentions=0 tokens=0 -- the arch module root
 file arch/x86_64/acpi.rs KERNEL size=8713 mods=0 mentions=0 tokens=0 -- ACPI table reader (boot path)
-file arch/x86_64/acpi_power.rs KERNEL size=18462 mods=0 mentions=0 tokens=1 -- ACPI sleep and power-off (power driver)
+file arch/x86_64/acpi_power.rs KERNEL size=18462 mods=0 mentions=0 tokens=0 -- ACPI sleep and power-off (power driver)
 file arch/x86_64/apic.rs KERNEL size=7946 mods=0 mentions=0 tokens=0 -- the local APIC driver (interrupts and the tick)
 file arch/x86_64/gdt.rs KERNEL size=3988 mods=0 mentions=0 tokens=0 -- the GDT and TSS (boot path, privilege boundary)
 file arch/x86_64/ioapic.rs KERNEL size=15693 mods=0 mentions=0 tokens=0 -- the IO-APIC driver (interrupts)
@@ -127,69 +127,69 @@ file arch/x86_64/linuxabi/fd.rs KERNEL size=2769 mods=0 mentions=0 tokens=0 -- L
 file arch/x86_64/linuxabi/fpu.rs KERNEL size=3354 mods=0 mentions=0 tokens=0 -- Linux personality FPU state (scheduling)
 file arch/x86_64/linuxabi/remap.rs KERNEL size=6477 mods=0 mentions=0 tokens=0 -- Linux personality mremap (memory)
 file arch/x86_64/linuxabi/signal.rs KERNEL size=8098 mods=0 mentions=0 tokens=0 -- Linux personality signal delivery (the syscall boundary)
-file arch/x86_64/linuxabi/thread.rs KERNEL size=11744 mods=0 mentions=0 tokens=0 -- Linux personality threads (scheduling)
-file arch/x86_64/memory.rs KERNEL size=67357 mods=0 mentions=0 tokens=2 -- x86 page tables and the frame allocator (memory); its mentions are syscall hand-offs
+file arch/x86_64/linuxabi/thread.rs KERNEL size=11744 mods=0 mentions=0 tokens=1 -- Linux personality threads (scheduling)
+file arch/x86_64/memory.rs KERNEL size=67357 mods=0 mentions=0 tokens=0 -- x86 page tables and the frame allocator (memory); its mentions are syscall hand-offs
 file arch/x86_64/mod.rs KERNEL size=3426 mods=18 mentions=0 tokens=0 -- the x86 arch module root
-file arch/x86_64/pci.rs KERNEL size=19173 mods=0 mentions=0 tokens=0 -- x86 PCI configuration access (bus driver)
-file arch/x86_64/percpu.rs KERNEL size=2162 mods=0 mentions=0 tokens=5 -- x86 per-CPU data (scheduling)
+file arch/x86_64/pci.rs KERNEL size=19173 mods=0 mentions=0 tokens=1 -- x86 PCI configuration access (bus driver)
+file arch/x86_64/percpu.rs KERNEL size=2162 mods=0 mentions=0 tokens=0 -- x86 per-CPU data (scheduling)
 file arch/x86_64/rtc.rs KERNEL size=3128 mods=0 mentions=0 tokens=0 -- the CMOS real-time clock driver
-file arch/x86_64/serial.rs KERNEL size=4228 mods=0 mentions=0 tokens=0 -- the x86 UART (boot console)
-file arch/x86_64/smp.rs KERNEL size=13400 mods=0 mentions=0 tokens=6 -- x86 secondary CPU start (scheduling)
+file arch/x86_64/serial.rs KERNEL size=4228 mods=0 mentions=0 tokens=4 -- the x86 UART (boot console)
+file arch/x86_64/smp.rs KERNEL size=13400 mods=0 mentions=0 tokens=0 -- x86 secondary CPU start (scheduling)
 file arch/x86_64/stackguard.rs KERNEL size=18227 mods=0 mentions=0 tokens=0 -- kernel stack guard pages (memory protection)
 file boot_ring.rs KERNEL size=8734 mods=0 mentions=0 tokens=0 -- the boot text ring both arches' serial writes into (boot path)
 file bootlog.rs KERNEL size=1242 mods=0 mentions=0 tokens=0 -- the boot log ring (boot path)
-file bus.rs KERNEL size=12826 mods=1 mentions=0 tokens=11 -- IPC: the message bus codec
-file bus/attr.rs KERNEL size=4152 mods=0 mentions=0 tokens=6 -- the bus attribute surface (IPC)
+file bus.rs KERNEL size=12826 mods=1 mentions=0 tokens=0 -- IPC: the message bus codec
+file bus/attr.rs KERNEL size=4152 mods=0 mentions=0 tokens=0 -- the bus attribute surface (IPC)
 file census.rs KERNEL size=2836 mods=0 mentions=0 tokens=0 -- the boot census of what runs at boot (boot path)
-file clock.rs KERNEL size=8943 mods=2 mentions=0 tokens=2 -- the kernel wall clock
+file clock.rs KERNEL size=8943 mods=2 mentions=0 tokens=0 -- the kernel wall clock
 file dma.rs KERNEL size=2935 mods=0 mentions=0 tokens=0 -- the kernel DMA allocator (memory)
-file drivers/ahci.rs KERNEL size=22239 mods=2 mentions=0 tokens=7 -- the AHCI SATA driver (block)
-file drivers/bcma.rs KERNEL size=68290 mods=0 mentions=0 tokens=1 -- Broadcom Wi-Fi backplane read-only probe (driver)
-file drivers/bench_ride.rs KERNEL size=3783 mods=0 mentions=0 tokens=1 -- read-only driver evidence probes on the rMBP (driver self-test)
+file drivers/ahci.rs KERNEL size=22239 mods=2 mentions=0 tokens=4 -- the AHCI SATA driver (block)
+file drivers/bcma.rs KERNEL size=68290 mods=0 mentions=0 tokens=0 -- Broadcom Wi-Fi backplane read-only probe (driver)
+file drivers/bench_ride.rs KERNEL size=3783 mods=0 mentions=0 tokens=0 -- read-only driver evidence probes on the rMBP (driver self-test)
 file drivers/bt/l2cap.rs KERNEL size=1591 mods=0 mentions=0 tokens=0 -- the Bluetooth L2CAP link (driver protocol state machine)
 file drivers/e1000.rs KERNEL size=24955 mods=0 mentions=0 tokens=0 -- the e1000 NIC driver
-file drivers/ec.rs KERNEL size=38416 mods=0 mentions=0 tokens=1 -- the ACPI embedded controller transport (driver)
+file drivers/ec.rs KERNEL size=38416 mods=0 mentions=0 tokens=0 -- the ACPI embedded controller transport (driver)
 file drivers/ehci/bt_name.rs KERNEL size=6096 mods=0 mentions=0 tokens=0 -- the Bluetooth remote-name exchange (driver protocol)
 file drivers/ehci/finemotion.rs KERNEL size=7080 mods=0 mentions=0 tokens=0 -- the trackpad vendor lane sub-pixel stage (input driver)
 file drivers/ehci/qh.rs KERNEL size=2849 mods=0 mentions=0 tokens=0 -- EHCI queue heads and transfer descriptors (driver)
-file drivers/ehci_scout.rs KERNEL size=14164 mods=0 mentions=0 tokens=1 -- EHCI read-only probe (driver)
-file drivers/emmc2.rs KERNEL size=13831 mods=0 mentions=0 tokens=2 -- the Pi EMMC2 SD driver (block)
+file drivers/ehci_scout.rs KERNEL size=14164 mods=0 mentions=0 tokens=0 -- EHCI read-only probe (driver)
+file drivers/emmc2.rs KERNEL size=13831 mods=0 mentions=0 tokens=1 -- the Pi EMMC2 SD driver (block)
 file drivers/gpu/detect.rs KERNEL size=2537 mods=0 mentions=0 tokens=0 -- GPU detection (driver)
-file drivers/gpu/gen7.rs KERNEL size=162660 mods=5 mentions=0 tokens=3 -- Ivy Bridge render engine bring-up (driver)
+file drivers/gpu/gen7.rs KERNEL size=162660 mods=5 mentions=0 tokens=1 -- Ivy Bridge render engine bring-up (driver)
 file drivers/gpu/gen7_blit.rs KERNEL size=16600 mods=0 mentions=0 tokens=0 -- the Ivy Bridge blitter (compositor device side)
 file drivers/gpu/gen7_r10.rs KERNEL size=18978 mods=1 mentions=0 tokens=0 -- Ivy Bridge 3D pipeline rung R10 (driver self-test)
-file drivers/gpu/gen7_r9.rs KERNEL size=10664 mods=1 mentions=0 tokens=2 -- Ivy Bridge 3D pipeline rung R9 (driver self-test)
-file drivers/gpu/igpu.rs KERNEL size=65370 mods=1 mentions=0 tokens=18 -- the Intel integrated GPU driver
+file drivers/gpu/gen7_r9.rs KERNEL size=10664 mods=1 mentions=0 tokens=1 -- Ivy Bridge 3D pipeline rung R9 (driver self-test)
+file drivers/gpu/igpu.rs KERNEL size=65370 mods=1 mentions=0 tokens=0 -- the Intel integrated GPU driver
 file drivers/gpu/kepler.rs KERNEL size=84491 mods=2 mentions=0 tokens=0 -- the GK107 GPU driver
 file drivers/gpu/kepler_ce.rs KERNEL size=30460 mods=0 mentions=0 tokens=0 -- the GK107 copy engine (driver)
 file drivers/gpu/kepler_ctx.rs KERNEL size=15920 mods=0 mentions=0 tokens=0 -- the GK107 golden context image (driver)
-file drivers/gpu/kepler_display.rs KERNEL size=36344 mods=0 mentions=0 tokens=7 -- the GK107 display engine (scan-out driver)
+file drivers/gpu/kepler_display.rs KERNEL size=36344 mods=0 mentions=0 tokens=0 -- the GK107 display engine (scan-out driver)
 file drivers/gpu/kepler_fifo.rs KERNEL size=71461 mods=7 mentions=0 tokens=0 -- the GK107 channel FIFO (driver)
-file drivers/gpu/kepler_gpublit.rs KERNEL size=23207 mods=1 mentions=0 tokens=5 -- the GK107 copy engine as the compositor blitter (device side)
+file drivers/gpu/kepler_gpublit.rs KERNEL size=23207 mods=1 mentions=0 tokens=0 -- the GK107 copy engine as the compositor blitter (device side)
 file drivers/gpu/kepler_gr.rs KERNEL size=2149 mods=0 mentions=0 tokens=0 -- the GK107 GR engine (driver)
 file drivers/gpu/kepler_ucode.rs KERNEL size=8033 mods=0 mentions=0 tokens=0 -- the GK107 context-switch firmware loader (driver)
 file drivers/gpu/kepler_vblank.rs KERNEL size=75990 mods=0 mentions=0 tokens=0 -- the GK107 vblank edge (scan-out driver)
 file drivers/gpu/mod.rs KERNEL size=807 mods=10 mentions=0 tokens=0 -- the GPU driver module root
-file drivers/gpu/pcihealth.rs KERNEL size=19638 mods=0 mentions=0 tokens=1 -- GPU PCI link health (driver)
-file drivers/hda_stream.rs KERNEL size=12835 mods=0 mentions=0 tokens=2 -- the HDA stream discipline (audio driver device side)
+file drivers/gpu/pcihealth.rs KERNEL size=19638 mods=0 mentions=0 tokens=0 -- GPU PCI link health (driver)
+file drivers/hda_stream.rs KERNEL size=12835 mods=0 mentions=0 tokens=0 -- the HDA stream discipline (audio driver device side)
 file drivers/mod.rs KERNEL size=1172 mods=25 mentions=0 tokens=0 -- the driver module root
-file drivers/mt7925.rs KERNEL size=76073 mods=0 mentions=0 tokens=7 -- the MT7925 Wi-Fi radio driver
-file drivers/nvme.rs KERNEL size=19938 mods=0 mentions=0 tokens=5 -- the NVMe driver (block)
-file drivers/pci.rs KERNEL size=11121 mods=0 mentions=0 tokens=6 -- PCI enumeration (bus driver)
+file drivers/mt7925.rs KERNEL size=76073 mods=0 mentions=0 tokens=2 -- the MT7925 Wi-Fi radio driver
+file drivers/nvme.rs KERNEL size=19938 mods=0 mentions=0 tokens=4 -- the NVMe driver (block)
+file drivers/pci.rs KERNEL size=11121 mods=0 mentions=0 tokens=0 -- PCI enumeration (bus driver)
 file drivers/realsense_xu.rs KERNEL size=5457 mods=0 mentions=0 tokens=1 -- the D435i extension unit register data (driver)
-file drivers/sdhc.rs KERNEL size=71689 mods=1 mentions=0 tokens=4 -- the SDHCI card reader driver (block)
-file drivers/smart.rs KERNEL size=8226 mods=0 mentions=0 tokens=1 -- the AHCI driver SMART half
-file drivers/smc.rs KERNEL size=28216 mods=2 mentions=0 tokens=5 -- the Apple SMC driver
+file drivers/sdhc.rs KERNEL size=71689 mods=1 mentions=0 tokens=0 -- the SDHCI card reader driver (block)
+file drivers/smart.rs KERNEL size=8226 mods=0 mentions=0 tokens=0 -- the AHCI driver SMART half
+file drivers/smc.rs KERNEL size=28216 mods=2 mentions=0 tokens=0 -- the Apple SMC driver
 file drivers/xhci/context.rs KERNEL size=574 mods=0 mentions=0 tokens=0 -- xHCI device contexts (driver)
 file drivers/xhci/dma_coherency.rs KERNEL size=1249 mods=0 mentions=0 tokens=0 -- the xHCI DMA coherency seam (driver)
 file drivers/xhci/event.rs KERNEL size=1725 mods=0 mentions=0 tokens=0 -- the xHCI event ring (driver)
 file drivers/xhci/irqstorage.rs KERNEL size=12048 mods=0 mentions=0 tokens=0 -- xHCI interrupt storage (driver)
-file drivers/xhci/ring.rs KERNEL size=6677 mods=0 mentions=0 tokens=13 -- xHCI transfer rings (driver)
+file drivers/xhci/ring.rs KERNEL size=6677 mods=0 mentions=0 tokens=0 -- xHCI transfer rings (driver)
 file drivers/xhci/trb.rs KERNEL size=327 mods=0 mentions=0 tokens=0 -- xHCI transfer request blocks (driver)
-file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=0 -- the serial boot log capture ring (boot path)
+file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the serial boot log capture ring (boot path)
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
-file fs/mod.rs KERNEL size=1303 mods=30 mentions=0 tokens=10 -- the filesystem layer root
+file fs/mod.rs KERNEL size=1303 mods=30 mentions=0 tokens=0 -- the filesystem layer root
 file fs/sdhc4c.rs KERNEL size=7592 mods=0 mentions=0 tokens=0 -- the SD card write permit (block)
 file fs/unafsgrow.rs KERNEL size=2666 mods=0 mentions=0 tokens=0 -- the unafs grow path (filesystem)
 file gui_watchdog.rs KERNEL size=1985 mods=0 mentions=0 tokens=0 -- the input path watchdog and mode-transition witnesses (kernel instrument)
@@ -197,33 +197,33 @@ file hash.rs KERNEL size=2213 mods=1 mentions=0 tokens=0 -- a hash function the 
 file input/layouts.rs KERNEL size=11584 mods=0 mentions=0 tokens=0 -- scancode to character tables per keyboard layout (HID input driver data)
 file install/abslot.rs KERNEL size=2912 mods=0 mentions=0 tokens=0 -- the A/B kernel slots' records the loader reads (boot path)
 file loaderstage.rs KERNEL size=2539 mods=0 mentions=0 tokens=0 -- the loader's stage record off the boot-info seam (boot path)
-file lockowner.rs KERNEL size=2170 mods=0 mentions=0 tokens=4 -- lock owner tracking (kernel instrument)
+file lockowner.rs KERNEL size=2170 mods=0 mentions=0 tokens=0 -- lock owner tracking (kernel instrument)
 file logts.rs KERNEL size=6549 mods=1 mentions=0 tokens=0 -- opt-in timestamps on the kernel serial log (boot console)
 file origin.rs KERNEL size=1525 mods=0 mentions=0 tokens=0 -- the build origin record (boot path)
 file perf.rs KERNEL size=1219 mods=0 mentions=0 tokens=0 -- the kernel performance budget line (kernel instrument)
 file pipe.rs KERNEL size=2939 mods=0 mentions=0 tokens=0 -- IPC: a launched program's console pipe
 file rand.rs KERNEL size=5319 mods=0 mentions=0 tokens=0 -- the kernel's entropy source
 file rtpi.rs KERNEL size=1434 mods=2 mentions=0 tokens=0 -- the priority-inheritance witness (scheduling self-test)
-file rtwit.rs KERNEL size=4647 mods=2 mentions=0 tokens=2 -- the worst-case latency ruler (scheduling self-test)
+file rtwit.rs KERNEL size=4647 mods=2 mentions=0 tokens=0 -- the worst-case latency ruler (scheduling self-test)
 file sched_spread.rs KERNEL size=1064 mods=1 mentions=0 tokens=0 -- work-stealing across CPUs (scheduling)
-file serial_line.rs KERNEL size=13613 mods=0 mentions=0 tokens=13 -- the serial line lock (boot console)
+file serial_line.rs KERNEL size=13613 mods=0 mentions=0 tokens=0 -- the serial line lock (boot console)
 file serial_ring.rs KERNEL size=44412 mods=0 mentions=0 tokens=0 -- the serial staging ring (boot console); its mentions are test hand-offs
-file termring.rs KERNEL size=4668 mods=0 mentions=0 tokens=1 -- the console output channel
+file termring.rs KERNEL size=4668 mods=0 mentions=0 tokens=0 -- the console output channel
 file user.rs KERNEL size=203 mods=0 mentions=0 tokens=0 -- the session identity (identity enforcement)
 file video/beam.rs KERNEL size=9487 mods=0 mentions=0 tokens=0 -- present against the raster (device side)
 file video/cursorshape.rs KERNEL size=1721 mods=0 mentions=0 tokens=0 -- the sprite shape seam (device side)
 file video/lidsleep.rs KERNEL size=10639 mods=0 mentions=0 tokens=0 -- the lid sleep driver
 file video/vperf.rs KERNEL size=5440 mods=0 mentions=0 tokens=0 -- the video-path instrument
-file video/wcpar.rs KERNEL size=7983 mods=0 mentions=0 tokens=1 -- the compositor's band workers (device side)
+file video/wcpar.rs KERNEL size=7983 mods=0 mentions=0 tokens=0 -- the compositor's band workers (device side)
 file vugras.rs KERNEL size=6779 mods=0 mentions=0 tokens=0 -- the idle-path localizer (scheduling instrument)
 file wedge2.rs KERNEL size=1099 mods=0 mentions=0 tokens=0 -- focus-chain breadcrumbs (kernel instrument)
 file wifi/assoc.rs KERNEL size=22046 mods=0 mentions=0 tokens=2 -- the 802.11 join and RSN handshake (driver protocol state machine)
-file wifi/bringup.rs KERNEL size=62386 mods=12 mentions=0 tokens=29 -- the BCM4331 bring-up root (driver)
+file wifi/bringup.rs KERNEL size=62386 mods=12 mentions=0 tokens=26 -- the BCM4331 bring-up root (driver)
 file wifi/bringup/capture.rs KERNEL size=5671 mods=0 mentions=0 tokens=2 -- BCM4331 pre-image captures (driver)
-file wifi/bringup/htphyinit.rs KERNEL size=29825 mods=0 mentions=0 tokens=5 -- the BCM4331 HT-PHY and radio init (driver)
+file wifi/bringup/htphyinit.rs KERNEL size=29825 mods=0 mentions=0 tokens=1 -- the BCM4331 HT-PHY and radio init (driver)
 file wifi/bringup/ident.rs KERNEL size=10858 mods=0 mentions=0 tokens=1 -- the BCM4331 SPROM identity (driver)
 file wifi/bringup/join.rs KERNEL size=28633 mods=0 mentions=0 tokens=32 -- the station join rungs (driver protocol state machine)
-file wifi/bringup/live.rs KERNEL size=7145 mods=0 mentions=0 tokens=3 -- BCM4331 bring-up rungs (driver)
+file wifi/bringup/live.rs KERNEL size=7145 mods=0 mentions=0 tokens=0 -- BCM4331 bring-up rungs (driver)
 file wifi/bringup/phy.rs KERNEL size=3086 mods=0 mentions=0 tokens=2 -- BCM4331 per-boot PHY, MAC and DMA steps (driver)
 file wifi/bringup/phyreset.rs KERNEL size=6561 mods=0 mentions=0 tokens=2 -- BCM4331 PHY reset (driver)
 file wifi/bringup/pmu.rs KERNEL size=6845 mods=0 mentions=0 tokens=0 -- BCM4331 PMU PLL step (driver)
@@ -234,8 +234,8 @@ file wifi/bringup/window.rs KERNEL size=2962 mods=0 mentions=0 tokens=0 -- the B
 file wifi/bus.rs KERNEL size=4166 mods=0 mentions=0 tokens=0 -- the Wi-Fi bus access (driver)
 file wifi/data.rs KERNEL size=32344 mods=0 mentions=0 tokens=50 -- the station data path (network driver)
 file wifi/htphy_tables.rs KERNEL size=25816 mods=0 mentions=0 tokens=0 -- HT-PHY table contents (driver data)
-file wifi/ladder.rs KERNEL size=4468 mods=0 mentions=0 tokens=13 -- the BCM4331 rung ledger line (driver self-test)
-file wifi/mod.rs KERNEL size=4375 mods=10 mentions=0 tokens=3 -- the Wi-Fi driver root
+file wifi/ladder.rs KERNEL size=4468 mods=0 mentions=0 tokens=12 -- the BCM4331 rung ledger line (driver self-test)
+file wifi/mod.rs KERNEL size=4375 mods=10 mentions=0 tokens=0 -- the Wi-Fi driver root
 file wifi/radio2059.rs KERNEL size=9628 mods=0 mentions=0 tokens=0 -- the 2059 radio tables (driver data)
 file wifi/status.rs KERNEL size=3879 mods=0 mentions=0 tokens=0 -- the bring-up verdict record (driver)
 
@@ -243,8 +243,8 @@ file wifi/status.rs KERNEL size=3879 mods=0 mentions=0 tokens=0 -- the bring-up 
 #    file (split owed) also carries mentions= and tokens=, which only go down with no row form ──
 file aether.rs APP-DEBT ceiling=11060 owner=AETHER queue=KWOUT-AETHER ruled:R142 -- Aether's ring-3 witness fixture
 file arch/x86_64/linuxabi/ldso.rs APP-DEBT ceiling=5980 owner=AULE queue=KWOUT-AULE ruled:R142 -- dynamic linking run in ring 0 (the ring-3 loader's job)
-file arch/x86_64/linuxabi/mod.rs APP-DEBT ceiling=25255 owner=AULE queue=KWOUT-AULE ruled:R142 mentions=9 tokens=16 -- mixed by the mention rule: names app code (shell.rs 4, arch/x86_64/linuxabi/ldso.rs 4, arch/x86_64/linuxabi/selfbuild.rs 1) (split owed: the kernel part stays)
-file arch/x86_64/linuxabi/proc.rs APP-DEBT ceiling=10887 owner=AULE queue=KWOUT-AULE ruled:R142 mentions=4 tokens=7 -- mixed by the mention rule: names app code (arch/x86_64/linuxabi/ldso.rs 4) (split owed: the kernel part stays)
+file arch/x86_64/linuxabi/mod.rs APP-DEBT ceiling=25255 owner=AULE queue=KWOUT-AULE ruled:R142 mentions=9 tokens=9 -- mixed by the mention rule: names app code (shell.rs 4, arch/x86_64/linuxabi/ldso.rs 4, arch/x86_64/linuxabi/selfbuild.rs 1) (split owed: the kernel part stays)
+file arch/x86_64/linuxabi/proc.rs APP-DEBT ceiling=10887 owner=AULE queue=KWOUT-AULE ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (arch/x86_64/linuxabi/ldso.rs 4) (split owed: the kernel part stays)
 file arch/x86_64/linuxabi/selfbuild.rs APP-DEBT ceiling=3646 owner=AULE queue=KWOUT-AULE ruled:R142 -- test fixtures exercising apps (compilers run by `tests`)
 file arch/x86_64/linuxabi/selfbuild2.rs APP-DEBT ceiling=4400 owner=AULE queue=KWOUT-AULE ruled:R142 -- test fixtures exercising apps (compilers run by `tests`)
 file arch/x86_64/linuxabi/selfbuild3.rs APP-DEBT ceiling=4817 owner=AULE queue=KWOUT-AULE ruled:R142 -- test fixtures exercising apps (compilers run by `tests`)
@@ -256,49 +256,49 @@ file selfhost/inflate.rs APP-DEBT ceiling=29 owner=AULE queue=KWOUT-AULE ruled:R
 file selfhost/mod.rs APP-DEBT ceiling=6347 owner=AULE queue=KWOUT-AULE ruled:R142 -- the source-tree reader and extractor (tar, inflate)
 file selfhost/tar.rs APP-DEBT ceiling=3259 owner=AULE queue=KWOUT-AULE ruled:R142 -- the source-tree reader and extractor (tar, inflate)
 file drivers/xhci/uvc.rs APP-DEBT ceiling=28020 owner=CAMERA queue=KWOUT-CAMERA ruled:R142 mentions=19 tokens=17 -- the camera picture decoded and shown in a window: a viewer and media decoding (the isochronous stream assembly stays kernel; split owed)
-file drivers/block.rs APP-DEBT ceiling=93873 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 mentions=6 tokens=10 -- mixed by the mention rule: names app code (drivers/xhci/ptp.rs 5, install/mod.rs 1) (split owed: the kernel part stays)
+file drivers/block.rs APP-DEBT ceiling=93873 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 mentions=6 tokens=8 -- mixed by the mention rule: names app code (drivers/xhci/ptp.rs 5, install/mod.rs 1) (split owed: the kernel part stays)
 file drivers/bt/avctp.rs APP-DEBT ceiling=18675 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 -- Bluetooth A2DP, AVRCP and SDP: device profiles that are services
 file drivers/bt/avdtp.rs APP-DEBT ceiling=28870 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 -- Bluetooth A2DP, AVRCP and SDP: device profiles that are services
 file drivers/bt/sdp.rs APP-DEBT ceiling=11141 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 -- Bluetooth A2DP, AVRCP and SDP: device profiles that are services
 file drivers/xhci/mtp.rs APP-DEBT ceiling=31859 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 -- MTP and PTP: device profiles that are services
 file drivers/xhci/ptp.rs APP-DEBT ceiling=49861 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 -- MTP and PTP: device profiles that are services
 file fs/ptpfs.rs APP-DEBT ceiling=7265 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 -- a camera card shown as a volume over PTP: a device profile that is a service
-file hw.rs APP-DEBT ceiling=19996 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 mentions=4 tokens=7 -- mixed by the mention rule: names app code (drivers/xhci/ptp.rs 4) (split owed: the kernel part stays)
-file arch/aarch64/display_tegra.rs APP-DEBT ceiling=102918 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=59 tokens=78 -- the Orin display hand-over holding an app fixture (scan-out stays kernel; split owed)
-file arch/aarch64/sched.rs APP-DEBT ceiling=145916 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=8 tokens=16 -- mixed by the mention rule: names app code (video/desktop.rs 5, video/rowstore.rs 2, ui_status.rs 1) (split owed: the kernel part stays)
-file arch/aarch64/syscall.rs APP-DEBT ceiling=483015 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=72 tokens=218 -- the aarch64 syscall boundary mixed with app syscalls and the ring-3 test blob: the boundary stays kernel, the app services move (split owed)
-file arch/x86_64/sched.rs APP-DEBT ceiling=147381 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=20 tokens=69 -- mixed by the mention rule: names app code (video/lag.rs 14, drivers/xhci/ptp.rs 3, shell.rs 2, video/notify.rs 1) (split owed: the kernel part stays)
-file arch/x86_64/syscall.rs APP-DEBT ceiling=581647 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=198 tokens=370 -- the x86 syscall boundary mixed with app syscalls (window, desktop, prefs and app-service numbers): the boundary stays kernel, the app services move (split owed)
+file hw.rs APP-DEBT ceiling=19996 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (drivers/xhci/ptp.rs 4) (split owed: the kernel part stays)
+file arch/aarch64/display_tegra.rs APP-DEBT ceiling=102918 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=59 tokens=60 -- the Orin display hand-over holding an app fixture (scan-out stays kernel; split owed)
+file arch/aarch64/sched.rs APP-DEBT ceiling=145916 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=8 tokens=9 -- mixed by the mention rule: names app code (video/desktop.rs 5, video/rowstore.rs 2, ui_status.rs 1) (split owed: the kernel part stays)
+file arch/aarch64/syscall.rs APP-DEBT ceiling=483015 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=72 tokens=72 -- the aarch64 syscall boundary mixed with app syscalls and the ring-3 test blob: the boundary stays kernel, the app services move (split owed)
+file arch/x86_64/sched.rs APP-DEBT ceiling=147381 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=20 tokens=24 -- mixed by the mention rule: names app code (video/lag.rs 14, drivers/xhci/ptp.rs 3, shell.rs 2, video/notify.rs 1) (split owed: the kernel part stays)
+file arch/x86_64/syscall.rs APP-DEBT ceiling=581647 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=198 tokens=203 -- the x86 syscall boundary mixed with app syscalls (window, desktop, prefs and app-service numbers): the boundary stays kernel, the app services move (split owed)
 file boot.rs APP-DEBT ceiling=11741 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=5 tokens=5 -- mixed by the mention rule: names app code (loginfurn.rs 2, shell.rs 1, video/lag.rs 1, video/wincap.rs 1) (split owed: the kernel part stays)
 file bootpace.rs APP-DEBT ceiling=5411 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (video/dock.rs 1, splash.rs 1) (split owed: the kernel part stays)
-file console.rs APP-DEBT ceiling=19729 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=63 tokens=76 -- mixed by the mention rule: names app code (ui.rs 17, video/termsel.rs 16, video/theme.rs 12, video/text.rs 7, video/keymap.rs 5, video/clipboard.rs 2, ui_status.rs 2, shelltask.rs 1, shellux.rs 1) (split owed: the kernel part stays)
+file console.rs APP-DEBT ceiling=19729 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=63 tokens=63 -- mixed by the mention rule: names app code (ui.rs 17, video/termsel.rs 16, video/theme.rs 12, video/text.rs 7, video/keymap.rs 5, video/clipboard.rs 2, ui_status.rs 2, shelltask.rs 1, shellux.rs 1) (split owed: the kernel part stays)
 file deadman.rs APP-DEBT ceiling=4446 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (video/rowstore.rs 4) (split owed: the kernel part stays)
-file drivers/ehci/mod.rs APP-DEBT ceiling=380064 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=98 -- mixed by the mention rule: names app code (video/termsel.rs 1, video/clipboard.rs 1, video/keymap.rs 1) (split owed: the kernel part stays)
+file drivers/ehci/mod.rs APP-DEBT ceiling=380064 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (video/termsel.rs 1, video/clipboard.rs 1, video/keymap.rs 1) (split owed: the kernel part stays)
 file drivers/ehci/tpgest.rs APP-DEBT ceiling=4009 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=2 -- the trackpad gesture stage, driven by preferences: how the desktop behaves (the report path stays the driver's; split owed)
 file drivers/gpu/gen7_r11.rs APP-DEBT ceiling=17460 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (video/wallpaper.rs 1) (split owed: the kernel part stays)
-file drivers/hda.rs APP-DEBT ceiling=91998 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=6 tokens=19 -- mixed by the mention rule: names app code (video/lag.rs 3, fs/jobs.rs 1, video/desktopbuild.rs 1, video/status.rs 1) (split owed: the kernel part stays)
+file drivers/hda.rs APP-DEBT ceiling=91998 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=6 tokens=8 -- mixed by the mention rule: names app code (video/lag.rs 3, fs/jobs.rs 1, video/desktopbuild.rs 1, video/status.rs 1) (split owed: the kernel part stays)
 file drivers/hidboot.rs APP-DEBT ceiling=11555 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=6 tokens=6 -- mixed by the mention rule: names app code (video/fnrow.rs 3, video/prtscr.rs 2, video/keymap.rs 1) (split owed: the kernel part stays)
 file drivers/i8042.rs APP-DEBT ceiling=12766 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (video/keymap.rs 2) (split owed: the kernel part stays)
-file drivers/usb/uac.rs APP-DEBT ceiling=39851 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=6 -- mixed by the mention rule: names app code (video/menubar.rs 2) (split owed: the kernel part stays)
-file drivers/xhci/ftdi.rs APP-DEBT ceiling=19564 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=5 -- mixed by the mention rule: names app code (splash.rs 1) (split owed: the kernel part stays)
-file drivers/xhci/mod.rs APP-DEBT ceiling=382425 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=27 tokens=64 -- mixed by the mention rule: names app code (drivers/xhci/ptp.rs 12, video/keymap.rs 11, video/lag.rs 3, video/appswitch.rs 1) (split owed: the kernel part stays)
+file drivers/usb/uac.rs APP-DEBT ceiling=39851 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (video/menubar.rs 2) (split owed: the kernel part stays)
+file drivers/xhci/ftdi.rs APP-DEBT ceiling=19564 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (splash.rs 1) (split owed: the kernel part stays)
+file drivers/xhci/mod.rs APP-DEBT ceiling=382425 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=27 tokens=29 -- mixed by the mention rule: names app code (drivers/xhci/ptp.rs 12, video/keymap.rs 11, video/lag.rs 3, video/appswitch.rs 1) (split owed: the kernel part stays)
 file drivers/xhci/usbnet.rs APP-DEBT ceiling=81002 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=3 -- mixed by the mention rule: names app code (video/desktopbuild.rs 1) (split owed: the kernel part stays)
 file flightring.rs APP-DEBT ceiling=4788 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (video/keymap.rs 1, loginfurn.rs 1) (split owed: the kernel part stays)
-file fs/bootstep.rs APP-DEBT ceiling=12444 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=9 tokens=12 -- mixed by the mention rule: names app code (splash.rs 5, fs/assoc.rs 4) (split owed: the kernel part stays)
-file fs/removable.rs APP-DEBT ceiling=16185 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=5 -- mixed by the mention rule: names app code (video/notify.rs 3) (split owed: the kernel part stays)
-file hidstall.rs APP-DEBT ceiling=44117 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=6 -- mixed by the mention rule: names app code (video/lag.rs 3) (split owed: the kernel part stays)
+file fs/bootstep.rs APP-DEBT ceiling=12444 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=9 tokens=9 -- mixed by the mention rule: names app code (splash.rs 5, fs/assoc.rs 4) (split owed: the kernel part stays)
+file fs/removable.rs APP-DEBT ceiling=16185 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (video/notify.rs 3) (split owed: the kernel part stays)
+file hidstall.rs APP-DEBT ceiling=44117 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (video/lag.rs 3) (split owed: the kernel part stays)
 file input/gestures.rs APP-DEBT ceiling=4966 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the trackpad gesture recogniser: how the desktop behaves
 file loginfurn.rs APP-DEBT ceiling=5211 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the bare login
-file main.rs APP-DEBT ceiling=172066 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=200 tokens=261 -- the kernel entry mixed with desktop, app and fixture ignition (split owed: boot stays kernel)
-file pal.rs APP-DEBT ceiling=29728 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=10 tokens=12 -- mixed by the mention rule: names app code (ui.rs 5, video/lag.rs 2, video/theme.rs 2, video/keymap.rs 1) (split owed: the kernel part stays)
-file pointerfeel.rs APP-DEBT ceiling=13816 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=4 tokens=3 -- mixed by the mention rule: names app code (video/lag.rs 3, video/notify.rs 1) (split owed: the kernel part stays)
+file main.rs APP-DEBT ceiling=172066 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=200 tokens=245 -- the kernel entry mixed with desktop, app and fixture ignition (split owed: boot stays kernel)
+file pal.rs APP-DEBT ceiling=29728 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=10 tokens=10 -- mixed by the mention rule: names app code (ui.rs 5, video/lag.rs 2, video/theme.rs 2, video/keymap.rs 1) (split owed: the kernel part stays)
+file pointerfeel.rs APP-DEBT ceiling=13816 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (video/lag.rs 3, video/notify.rs 1) (split owed: the kernel part stays)
 file procslot.rs APP-DEBT ceiling=2815 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (video/rowstore.rs 1, video/strip.rs 1) (split owed: the kernel part stays)
 file prof.rs APP-DEBT ceiling=25307 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (video/lag.rs 1) (split owed: the kernel part stays)
 file queuesleep.rs APP-DEBT ceiling=5259 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=17 tokens=17 -- mixed by the mention rule: names app code (video/lag.rs 16, video/prtscr.rs 1) (split owed: the kernel part stays)
-file sessionwedge.rs APP-DEBT ceiling=23943 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=12 tokens=25 -- mixed by the mention rule: names app code (video/lag.rs 4, video/text.rs 4, video/theme.rs 2, video/desktopbuild.rs 1, video/wallpaper.rs 1) (split owed: the kernel part stays)
+file sessionwedge.rs APP-DEBT ceiling=23943 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=12 tokens=13 -- mixed by the mention rule: names app code (video/lag.rs 4, video/text.rs 4, video/theme.rs 2, video/desktopbuild.rs 1, video/wallpaper.rs 1) (split owed: the kernel part stays)
 file splash.rs APP-DEBT ceiling=25942 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- a picture drawn at boot; booting does not need it (the boot console is kernel)
-file sync.rs APP-DEBT ceiling=41692 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=3 -- mixed by the mention rule: names app code (video/lag.rs 1) (split owed: the kernel part stays)
-file termcolor.rs APP-DEBT ceiling=5406 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=6 tokens=9 -- mixed by the mention rule: names app code (video/theme.rs 6) (split owed: the kernel part stays)
+file sync.rs APP-DEBT ceiling=41692 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=2 -- mixed by the mention rule: names app code (video/lag.rs 1) (split owed: the kernel part stays)
+file termcolor.rs APP-DEBT ceiling=5406 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=6 tokens=6 -- mixed by the mention rule: names app code (video/theme.rs 6) (split owed: the kernel part stays)
 file ui.rs APP-DEBT ceiling=3251 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file ui_status.rs APP-DEBT ceiling=12918 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/a11y.rs APP-DEBT ceiling=7699 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
@@ -306,26 +306,26 @@ file video/a11yfilter.rs APP-DEBT ceiling=5526 owner=DESKTOP queue=KWOUT-DESKTOP
 file video/appmenu.rs APP-DEBT ceiling=7462 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/appswitch.rs APP-DEBT ceiling=9655 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/bezel.rs APP-DEBT ceiling=8604 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
-file video/blitter.rs APP-DEBT ceiling=11776 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=4 -- mixed by the mention rule: names app code (video/a11yfilter.rs 3) (split owed: the kernel part stays)
+file video/blitter.rs APP-DEBT ceiling=11776 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (video/a11yfilter.rs 3) (split owed: the kernel part stays)
 file video/brightkeys.rs APP-DEBT ceiling=1402 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=10 tokens=10 -- mixed by the mention rule: names app code (video/bezel.rs 8, video/keymap.rs 1, video/fnrow.rs 1) (split owed: the kernel part stays)
 file video/capture.rs APP-DEBT ceiling=1413 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/ceramic.rs APP-DEBT ceiling=3245 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/clipboard.rs APP-DEBT ceiling=8038 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
-file video/colour.rs APP-DEBT ceiling=3579 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=7 tokens=3 -- a software ICC colour transform in the scan-out copy: colour management (a panel gamma table would be scan-out; split owed)
+file video/colour.rs APP-DEBT ceiling=3579 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=7 tokens=4 -- a software ICC colour transform in the scan-out copy: colour management (a panel gamma table would be scan-out; split owed)
 file video/crystal.rs APP-DEBT ceiling=37199 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
-file video/cursor.rs APP-DEBT ceiling=56496 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=16 tokens=23 -- mixed by the mention rule: names app code (ui.rs 8, video/theme.rs 4, video/a11yfilter.rs 2, video/settings.rs 1, video/zoom.rs 1) (split owed: the kernel part stays)
+file video/cursor.rs APP-DEBT ceiling=56496 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=16 tokens=20 -- mixed by the mention rule: names app code (ui.rs 8, video/theme.rs 4, video/a11yfilter.rs 2, video/settings.rs 1, video/zoom.rs 1) (split owed: the kernel part stays)
 file video/desktop.rs APP-DEBT ceiling=90430 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/desktop_firmware.rs APP-DEBT ceiling=5582 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
-file video/desktop_uefi.rs APP-DEBT ceiling=14544 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=34 tokens=34 -- mixed by the mention rule: names app code (video/menubar.rs 6, video/theme.rs 6, splash.rs 4, video/dock.rs 3, video/status.rs 3, video/wincap.rs 2, loginfurn.rs 2, fs/assoc.rs 1, shell.rs 1, video/instgui.rs 1, video/desktop.rs 1, video/desktopbuild.rs 1, video/dnd.rs 1, video/powerui.rs 1, ui_status.rs 1) (split owed: the kernel part stays)
+file video/desktop_uefi.rs APP-DEBT ceiling=14544 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=34 tokens=35 -- mixed by the mention rule: names app code (video/menubar.rs 6, video/theme.rs 6, splash.rs 4, video/dock.rs 3, video/status.rs 3, video/wincap.rs 2, loginfurn.rs 2, fs/assoc.rs 1, shell.rs 1, video/instgui.rs 1, video/desktop.rs 1, video/desktopbuild.rs 1, video/dnd.rs 1, video/powerui.rs 1, ui_status.rs 1) (split owed: the kernel part stays)
 file video/desktopbuild.rs APP-DEBT ceiling=18798 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/dialog.rs APP-DEBT ceiling=34533 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
-file video/dimidle.rs APP-DEBT ceiling=6207 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (video/crystal.rs 1, video/lag.rs 1, video/login.rs 1) (split owed: the kernel part stays)
+file video/dimidle.rs APP-DEBT ceiling=6207 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=4 -- mixed by the mention rule: names app code (video/crystal.rs 1, video/lag.rs 1, video/login.rs 1) (split owed: the kernel part stays)
 file video/dnd.rs APP-DEBT ceiling=13819 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/dock.rs APP-DEBT ceiling=110729 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/dpi.rs APP-DEBT ceiling=4237 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/draw.rs APP-DEBT ceiling=28634 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the GUI drawing kit: how the desktop looks
 file video/edidsrc.rs APP-DEBT ceiling=2136 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=7 tokens=7 -- mixed by the mention rule: names app code (video/dpi.rs 6, video/text.rs 1) (split owed: the kernel part stays)
-file video/fbcon.rs APP-DEBT ceiling=51771 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=23 tokens=28 -- mixed by the mention rule: names app code (video/text.rs 9, ui_status.rs 5, video/theme.rs 4, video/pulsewin.rs 2, splash.rs 2, loginfurn.rs 1) (split owed: the kernel part stays)
+file video/fbcon.rs APP-DEBT ceiling=51771 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=23 tokens=24 -- mixed by the mention rule: names app code (video/text.rs 9, ui_status.rs 5, video/theme.rs 4, video/pulsewin.rs 2, splash.rs 2, loginfurn.rs 1) (split owed: the kernel part stays)
 file video/fbdirect.rs APP-DEBT ceiling=2502 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (video/strip.rs 2, video/desktopbuild.rs 1) (split owed: the kernel part stays)
 file video/filesearch.rs APP-DEBT ceiling=11272 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/fnrow.rs APP-DEBT ceiling=4371 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the F-row key bindings (what a key does is desktop behaviour)
@@ -341,7 +341,7 @@ file video/loginrender.rs APP-DEBT ceiling=6114 owner=DESKTOP queue=KWOUT-DESKTO
 file video/loginwindow.rs APP-DEBT ceiling=5632 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the login users list
 file video/menubar.rs APP-DEBT ceiling=58257 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/metrics.rs APP-DEBT ceiling=8052 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
-file video/mod.rs APP-DEBT ceiling=16136 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=7 tokens=75 -- mixed by the mention rule: names app code (ui_status.rs 2, video/dock.rs 1, video/menubar.rs 1, video/notify.rs 1, video/strip.rs 1, video/theme.rs 1) (split owed: the kernel part stays)
+file video/mod.rs APP-DEBT ceiling=16136 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=7 tokens=9 -- mixed by the mention rule: names app code (ui_status.rs 2, video/dock.rs 1, video/menubar.rs 1, video/notify.rs 1, video/strip.rs 1, video/theme.rs 1) (split owed: the kernel part stays)
 file video/motion.rs APP-DEBT ceiling=5062 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/notify.rs APP-DEBT ceiling=40355 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/panicscreen.rs APP-DEBT ceiling=12778 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=12 tokens=12 -- mixed by the mention rule: names app code (shell.rs 3, video/dialog.rs 3, video/notify.rs 2, video/theme.rs 2, video/fileview.rs 1, video/zoom.rs 1) (split owed: the kernel part stays)
@@ -350,7 +350,7 @@ file video/png.rs APP-DEBT ceiling=33 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R1
 file video/powerui.rs APP-DEBT ceiling=6000 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/prtscr.rs APP-DEBT ceiling=40270 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the screenshot tool
 file video/rowstore.rs APP-DEBT ceiling=2323 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
-file video/screen.rs APP-DEBT ceiling=34882 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=9 tokens=23 -- mixed by the mention rule: names app code (video/strip.rs 4, video/a11yfilter.rs 3, video/menubar.rs 1, video/zoom.rs 1) (split owed: the kernel part stays)
+file video/screen.rs APP-DEBT ceiling=34882 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=9 tokens=9 -- mixed by the mention rule: names app code (video/strip.rs 4, video/a11yfilter.rs 3, video/menubar.rs 1, video/zoom.rs 1) (split owed: the kernel part stays)
 file video/shortcuts.rs APP-DEBT ceiling=8304 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/shotmask.rs APP-DEBT ceiling=13242 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the screenshot tool
 file video/shotsel.rs APP-DEBT ceiling=9439 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the screenshot tool
@@ -371,32 +371,32 @@ file video/toast.rs APP-DEBT ceiling=3259 owner=DESKTOP queue=KWOUT-DESKTOP rule
 file video/veilcost.rs APP-DEBT ceiling=3365 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/wallpaper.rs APP-DEBT ceiling=21545 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/wcf.rs APP-DEBT ceiling=12811 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=14 tokens=14 -- mixed by the mention rule: names app code (video/knurl.rs 5, video/theme.rs 5, video/ceramic.rs 2, video/paper.rs 1, ui.rs 1) (split owed: the kernel part stays)
-file video/wcg.rs APP-DEBT ceiling=48033 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=2 -- mixed by the mention rule: names app code (video/rowstore.rs 1) (split owed: the kernel part stays)
+file video/wcg.rs APP-DEBT ceiling=48033 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (video/rowstore.rs 1) (split owed: the kernel part stays)
 file video/wincap.rs APP-DEBT ceiling=4251 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/winlist.rs APP-DEBT ceiling=7735 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/winmemory.rs APP-DEBT ceiling=7987 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/winmenu.rs APP-DEBT ceiling=55059 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/winsnap.rs APP-DEBT ceiling=12093 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/witness.rs APP-DEBT ceiling=2377 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (video/theme.rs 2) (split owed: the kernel part stays)
-file video/wm.rs APP-DEBT ceiling=436693 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=182 tokens=268 -- the window table and window policy with the compositor (scan-out, surface memory and input delivery stay kernel; split owed)
+file video/wm.rs APP-DEBT ceiling=436693 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=182 tokens=194 -- the window table and window policy with the compositor (scan-out, surface memory and input delivery stay kernel; split owed)
 file video/zoom.rs APP-DEBT ceiling=17844 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file window2.rs APP-DEBT ceiling=6392 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/facet.rs APP-DEBT ceiling=42769 owner=FACET queue=KWOUT-FACET ruled:R142 -- the image viewer
 file video/facet_anim.rs APP-DEBT ceiling=11268 owner=FACET queue=KWOUT-FACET ruled:R142 -- the image viewer
 file video/facet_raw.rs APP-DEBT ceiling=12442 owner=FACET queue=KWOUT-FACET ruled:R142 -- the image viewer
 file fs/geodew.rs APP-DEBT ceiling=13056 owner=GEODE queue=KWOUT-GEODE ruled:R142 -- the .geode archive writer
-file drivers/ehci/btbond.rs APP-DEBT ceiling=11927 owner=HOLOCRON queue=KWOUT-HOLOCRON ruled:R142 mentions=1 tokens=33 -- mixed by the mention rule: names app code (fs/holocron.rs 1) (split owed: the kernel part stays)
-file drivers/ehci/bthid.rs APP-DEBT ceiling=71445 owner=HOLOCRON queue=KWOUT-HOLOCRON ruled:R142 mentions=18 tokens=29 -- mixed by the mention rule: names app code (drivers/ehci/btkeyseal.rs 6, shell.rs 5, drivers/bt/avdtp.rs 4, drivers/bt/sdp.rs 2, prefs.rs 1) (split owed: the kernel part stays)
+file drivers/ehci/btbond.rs APP-DEBT ceiling=11927 owner=HOLOCRON queue=KWOUT-HOLOCRON ruled:R142 mentions=1 tokens=34 -- mixed by the mention rule: names app code (fs/holocron.rs 1) (split owed: the kernel part stays)
+file drivers/ehci/bthid.rs APP-DEBT ceiling=71445 owner=HOLOCRON queue=KWOUT-HOLOCRON ruled:R142 mentions=18 tokens=18 -- mixed by the mention rule: names app code (drivers/ehci/btkeyseal.rs 6, shell.rs 5, drivers/bt/avdtp.rs 4, drivers/bt/sdp.rs 2, prefs.rs 1) (split owed: the kernel part stays)
 file drivers/ehci/btkeyseal.rs APP-DEBT ceiling=3700 owner=HOLOCRON queue=KWOUT-HOLOCRON ruled:R142 -- sealing Bluetooth link keys into the keyring: a key store client
-file fs/bootfat.rs APP-DEBT ceiling=7589 owner=HOLOCRON queue=KWOUT-HOLOCRON ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (fs/holocron.rs 1, shell.rs 1) (split owed: the kernel part stays)
+file fs/bootfat.rs APP-DEBT ceiling=7589 owner=HOLOCRON queue=KWOUT-HOLOCRON ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (fs/holocron.rs 1, shell.rs 1) (split owed: the kernel part stays)
 file fs/holocron.rs APP-DEBT ceiling=26425 owner=HOLOCRON queue=KWOUT-HOLOCRON ruled:R142 -- the keyring and its classed-record store
-file fs/users.rs APP-DEBT ceiling=100292 owner=HOLOCRON queue=KWOUT-HOLOCRON ruled:R142 mentions=70 tokens=82 -- the user record store, its format and the login session: an account store (who a process is stays kernel; split owed)
+file fs/users.rs APP-DEBT ceiling=100292 owner=HOLOCRON queue=KWOUT-HOLOCRON ruled:R142 mentions=70 tokens=71 -- the user record store, its format and the login session: an account store (who a process is stays kernel; split owed)
 file keyring.rs APP-DEBT ceiling=29208 owner=HOLOCRON queue=KWOUT-HOLOCRON ruled:R142 -- the keyring and its classed-record store
-file arch/aarch64/sdmmc_tegra.rs APP-DEBT ceiling=69163 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 mentions=33 tokens=41 -- mixed by the mention rule: names app code (install/mod.rs 22, install/fat32.rs 8, install/gpt.rs 3) (split owed: the kernel part stays)
+file arch/aarch64/sdmmc_tegra.rs APP-DEBT ceiling=69163 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 mentions=33 tokens=36 -- mixed by the mention rule: names app code (install/mod.rs 22, install/fat32.rs 8, install/gpt.rs 3) (split owed: the kernel part stays)
 file arch/aarch64/selfup_tegra.rs APP-DEBT ceiling=12314 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the OS writing its own boot files: a self-updater
-file fs/bootdisk.rs APP-DEBT ceiling=43449 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 mentions=2 tokens=7 -- mixed by the mention rule: names app code (install/mod.rs 2) (split owed: the kernel part stays)
+file fs/bootdisk.rs APP-DEBT ceiling=43449 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (install/mod.rs 2) (split owed: the kernel part stays)
 file install/abimage.rs APP-DEBT ceiling=20566 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the A/B update image staging and promotion: an updater
-file install/ahciroot.rs APP-DEBT ceiling=5527 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 mentions=7 tokens=8 -- mixed by the mention rule: names app code (install/partition.rs 4, install/selfinstall.rs 3) (split owed: the kernel part stays)
+file install/ahciroot.rs APP-DEBT ceiling=5527 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 mentions=7 tokens=7 -- mixed by the mention rule: names app code (install/partition.rs 4, install/selfinstall.rs 3) (split owed: the kernel part stays)
 file install/clone.rs APP-DEBT ceiling=4156 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
 file install/fat32.rs APP-DEBT ceiling=6916 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
 file install/gpt.rs APP-DEBT ceiling=10287 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
@@ -419,7 +419,7 @@ file fs/attrfacts.rs APP-DEBT ceiling=13124 owner=MATRIX queue=KWOUT-MATRIX rule
 file fs/filetype.rs APP-DEBT ceiling=14220 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 -- file typing by sniffing content with the media cores: a file-type table and media decoding
 file fs/search.rs APP-DEBT ceiling=3427 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 -- find-files-by-name serving the launcher and Quarry (an app service over the VFS, not the VFS lookup)
 file fs/trash.rs APP-DEBT ceiling=11099 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 -- the Trash
-file fs/unafs.rs APP-DEBT ceiling=120979 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 mentions=8 tokens=12 -- mixed by the mention rule: names app code (install/mod.rs 2, fs/trash.rs 1, shell.rs 1, video/notify.rs 1; type_core 3) (split owed: the kernel part stays)
+file fs/unafs.rs APP-DEBT ceiling=120979 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 mentions=8 tokens=7 -- mixed by the mention rule: names app code (install/mod.rs 2, fs/trash.rs 1, shell.rs 1, video/notify.rs 1; type_core 3) (split owed: the kernel part stays)
 file netring3.rs APP-DEBT ceiling=6603 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (fs/apptrust.rs 1) (split owed: the kernel part stays)
 file video/quarry.rs APP-DEBT ceiling=1420 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 -- Quarry, the file manager (R50 keeps it always running; it is an application)
 file video/quarry/attrcols.rs APP-DEBT ceiling=12691 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 -- Quarry, the file manager (R50 keeps it always running; it is an application)
@@ -443,19 +443,19 @@ file arch/aarch64/ga10b_fw.rs APP-DEBT ceiling=8757 owner=MIDDEN queue=KWOUT-MID
 file arch/aarch64/ga10b_ignite.rs APP-DEBT ceiling=41246 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
 file arch/x86_64/elf.rs APP-DEBT ceiling=15604 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=6 tokens=1 -- mixed by the mention rule: names app code (prefs.rs 1; midden_core 5) (split owed: the kernel part stays)
 file arch/x86_64/linuxabi/exec.rs APP-DEBT ceiling=4380 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)
-file arch/x86_64/linuxabi/sys.rs APP-DEBT ceiling=20940 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=12 tokens=12 -- mixed by the mention rule: names app code (shell.rs 11, arch/x86_64/linuxabi/ldso.rs 1) (split owed: the kernel part stays)
+file arch/x86_64/linuxabi/sys.rs APP-DEBT ceiling=20940 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=12 tokens=13 -- mixed by the mention rule: names app code (shell.rs 11, arch/x86_64/linuxabi/ldso.rs 1) (split owed: the kernel part stays)
 file arch/x86_64/linuxabi/sys2.rs APP-DEBT ceiling=2634 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (shell.rs 2) (split owed: the kernel part stays)
-file arch/x86_64/linuxabi/sys3.rs APP-DEBT ceiling=11512 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)
+file arch/x86_64/linuxabi/sys3.rs APP-DEBT ceiling=11512 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=3 tokens=7 -- mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)
 file arch/x86_64/linuxabi/vm.rs APP-DEBT ceiling=15556 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)
 file execname.rs APP-DEBT ceiling=1934 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 -- the program-name note reader of the interpreter
-file fs/attrsys.rs APP-DEBT ceiling=8240 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=4 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
+file fs/attrsys.rs APP-DEBT ceiling=8240 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
 file fs/bootlog.rs APP-DEBT ceiling=4762 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
-file fs/fat.rs APP-DEBT ceiling=104880 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=2 tokens=5 -- mixed by the mention rule: names app code (shell.rs 1, video/prtscr.rs 1) (split owed: the kernel part stays)
-file fs/nameindex.rs APP-DEBT ceiling=8570 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=3 tokens=6 -- mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)
+file fs/fat.rs APP-DEBT ceiling=104880 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (shell.rs 1, video/prtscr.rs 1) (split owed: the kernel part stays)
+file fs/nameindex.rs APP-DEBT ceiling=8570 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)
 file fs/rootdisk.rs APP-DEBT ceiling=8586 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (shell.rs 4) (split owed: the kernel part stays)
-file fs/sysleaf.rs APP-DEBT ceiling=2883 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=5 tokens=7 -- mixed by the mention rule: names app code (shell.rs 5) (split owed: the kernel part stays)
+file fs/sysleaf.rs APP-DEBT ceiling=2883 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=5 tokens=5 -- mixed by the mention rule: names app code (shell.rs 5) (split owed: the kernel part stays)
 file fs/unafstime.rs APP-DEBT ceiling=3323 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
-file fs/vfs.rs APP-DEBT ceiling=67749 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=4 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
+file fs/vfs.rs APP-DEBT ceiling=67749 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
 file fs/volumes.rs APP-DEBT ceiling=6188 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (shell.rs 3, fs/filetype.rs 1) (split owed: the kernel part stays)
 file help.rs APP-DEBT ceiling=19043 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 -- the shell, its task, its line editor and its help
 file help/index.rs APP-DEBT ceiling=5892 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 -- the shell, its task, its line editor and its help
@@ -463,7 +463,7 @@ file middenapp.rs APP-DEBT ceiling=6846 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R1
 file net_fetch.rs APP-DEBT ceiling=2379 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 -- the shell fetch verb (HTTP)
 file pwwire.rs APP-DEBT ceiling=3162 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=6 tokens=2 -- the shell's password table applied to the console wire (the wire stays kernel; split owed)
 file ring3abi.rs APP-DEBT ceiling=3210 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (shell.rs 2) (split owed: the kernel part stays)
-file serialdoor.rs APP-DEBT ceiling=7206 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=7 tokens=8 -- mixed by the mention rule: names app code (shelltask.rs 6, shell.rs 1) (split owed: the kernel part stays)
+file serialdoor.rs APP-DEBT ceiling=7206 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=7 tokens=7 -- mixed by the mention rule: names app code (shelltask.rs 6, shell.rs 1) (split owed: the kernel part stays)
 file shell.rs APP-DEBT ceiling=169202 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 -- the shell, its task, its line editor and its help
 file shelltask.rs APP-DEBT ceiling=14487 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 -- the shell, its task, its line editor and its help
 file shellux.rs APP-DEBT ceiling=6548 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 -- the shell, its task, its line editor and its help
@@ -472,16 +472,16 @@ file video/termsel.rs APP-DEBT ceiling=21476 owner=MIDDEN queue=KWOUT-MIDDEN rul
 file wifi/firmware.rs APP-DEBT ceiling=14839 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (shell.rs 2, video/dialog.rs 2) (split owed: the kernel part stays)
 file wifi/verb.rs APP-DEBT ceiling=18634 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 -- the shell wifi verb
 file net_dns.rs APP-DEBT ceiling=3673 owner=NET queue=KWOUT-NET ruled:R142 -- the DNS resolver: a client of the stack, not the stack the kernel serves sockets from
-file net_phy.rs APP-DEBT ceiling=41900 owner=NET queue=KWOUT-NET ruled:R142 mentions=15 tokens=16 -- mixed by the mention rule: names app code (net_dns.rs 15) (split owed: the kernel part stays)
-file arch/x86_64/clockcore.rs APP-DEBT ceiling=9374 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 mentions=1 tokens=2 -- mixed by the mention rule: names app code (clock/locale.rs 1) (split owed: the kernel part stays)
-file audio/mod.rs APP-DEBT ceiling=17739 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 mentions=20 tokens=25 -- mixed by the mention rule: names app code (prefs.rs 9, fs/apptrust.rs 3, video/status.rs 3, drivers/bt/avctp.rs 2, video/dialog.rs 2, drivers/bt/avdtp.rs 1) (split owed: the kernel part stays)
-file bus_route.rs APP-DEBT ceiling=41940 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 mentions=45 tokens=87 -- mixed by the mention rule: names app code (prefs_client.rs 45) (split owed: the kernel part stays)
+file net_phy.rs APP-DEBT ceiling=41900 owner=NET queue=KWOUT-NET ruled:R142 mentions=15 tokens=15 -- mixed by the mention rule: names app code (net_dns.rs 15) (split owed: the kernel part stays)
+file arch/x86_64/clockcore.rs APP-DEBT ceiling=9374 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (clock/locale.rs 1) (split owed: the kernel part stays)
+file audio/mod.rs APP-DEBT ceiling=17739 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 mentions=20 tokens=22 -- mixed by the mention rule: names app code (prefs.rs 9, fs/apptrust.rs 3, video/status.rs 3, drivers/bt/avctp.rs 2, video/dialog.rs 2, drivers/bt/avdtp.rs 1) (split owed: the kernel part stays)
+file bus_route.rs APP-DEBT ceiling=41940 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 mentions=45 tokens=45 -- mixed by the mention rule: names app code (prefs_client.rs 45) (split owed: the kernel part stays)
 file clock/locale.rs APP-DEBT ceiling=8376 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 -- the locale and the time-zone table (owed B701 per its CHARTER)
 file clock/tz.rs APP-DEBT ceiling=3920 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 -- the locale and the time-zone table (owed B701 per its CHARTER)
 file drivers/dwi2c.rs APP-DEBT ceiling=54331 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 mentions=4 tokens=0 -- mixed by the mention rule: names app code (prefs_core 4) (split owed: the kernel part stays)
 file drivers/hda_amp.rs APP-DEBT ceiling=7583 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (prefs.rs 1) (split owed: the kernel part stays)
 file fs/rootacl.rs APP-DEBT ceiling=10676 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 mentions=8 tokens=6 -- mixed by the mention rule: names app code (video/dialog.rs 3, prefs.rs 2, shell.rs 1; prefs_core 2) (split owed: the kernel part stays)
-file lib.rs APP-DEBT ceiling=3883 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 mentions=1 tokens=32 -- mixed by the mention rule: names app code (prefs.rs 1) (split owed: the kernel part stays)
+file lib.rs APP-DEBT ceiling=3883 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (prefs.rs 1) (split owed: the kernel part stays)
 file prefchanged_fx.rs APP-DEBT ceiling=2501 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 -- the preference store and its client
 file prefs.rs APP-DEBT ceiling=66484 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 -- the preference store and its client
 file prefs_client.rs APP-DEBT ceiling=53080 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 -- the preference store and its client
@@ -490,7 +490,7 @@ file video/backlight.rs APP-DEBT ceiling=10777 owner=PRINCIPIA queue=KWOUT-PRINC
 file video/loginitems.rs APP-DEBT ceiling=3409 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 -- the Settings window and its panes
 file video/look.rs APP-DEBT ceiling=2135 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 -- the Settings window and its panes
 file video/notifypane.rs APP-DEBT ceiling=6682 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 -- the Settings window and its panes
-file video/renderwedge.rs APP-DEBT ceiling=11352 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 mentions=5 tokens=5 -- mixed by the mention rule: names app code (prefs.rs 2, video/lag.rs 2, shelltask.rs 1) (split owed: the kernel part stays)
+file video/renderwedge.rs APP-DEBT ceiling=11352 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 mentions=5 tokens=6 -- mixed by the mention rule: names app code (prefs.rs 2, video/lag.rs 2, shelltask.rs 1) (split owed: the kernel part stays)
 file video/settings.rs APP-DEBT ceiling=182909 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 -- the Settings window and its panes
 file video/settingsfiles.rs APP-DEBT ceiling=2370 owner=PRINCIPIA queue=KWOUT-PRINCIPIA ruled:R142 -- the Settings window and its panes
 file video/activity.rs APP-DEBT ceiling=12787 owner=PULSE queue=KWOUT-PULSE ruled:R142 -- the core-load window, the activity window and the perf HUD
@@ -511,22 +511,22 @@ file unaapp.rs APP-DEBT ceiling=16257 owner=TABULA queue=KWOUT-TABULA ruled:R142
 file video/fileview.rs APP-DEBT ceiling=13495 owner=TABULA queue=KWOUT-TABULA ruled:R142 -- the text viewer, text editor and rich text
 file video/richtext.rs APP-DEBT ceiling=5401 owner=TABULA queue=KWOUT-TABULA ruled:R142 -- the text viewer, text editor and rich text
 file video/textedit.rs APP-DEBT ceiling=17484 owner=TABULA queue=KWOUT-TABULA ruled:R142 -- the text viewer, text editor and rich text
-file selftest.rs APP-DEBT ceiling=17760 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=6 tokens=7 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
+file selftest.rs APP-DEBT ceiling=17760 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=6 tokens=6 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
 file smallfix3.rs APP-DEBT ceiling=5771 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=5 tokens=5 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
 file smallfix4.rs APP-DEBT ceiling=1989 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=2 tokens=0 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
 file smallfix5.rs APP-DEBT ceiling=2051 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=8 tokens=8 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
 file smallfix6.rs APP-DEBT ceiling=2021 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=7 tokens=7 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
-file smallfix7.rs APP-DEBT ceiling=1372 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=4 tokens=5 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
-file tests.rs APP-DEBT ceiling=282949 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=861 tokens=1002 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
-file tests_watch.rs APP-DEBT ceiling=7441 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=6 tokens=8 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
-file bootwit.rs APP-DEBT ceiling=4264 owner=VEIN queue=KWOUT-VEIN ruled:R142 mentions=7 tokens=3 -- mixed by the mention rule: names app code (shell.rs 1; diag_core 6) (split owed: the kernel part stays)
+file smallfix7.rs APP-DEBT ceiling=1372 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=4 tokens=3 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
+file tests.rs APP-DEBT ceiling=282949 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=861 tokens=947 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
+file tests_watch.rs APP-DEBT ceiling=7441 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=6 tokens=6 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
+file bootwit.rs APP-DEBT ceiling=4264 owner=VEIN queue=KWOUT-VEIN ruled:R142 mentions=7 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1; diag_core 6) (split owed: the kernel part stays)
 file selfdiag.rs APP-DEBT ceiling=9931 owner=VEIN queue=KWOUT-VEIN ruled:R142 -- self-diagnosis (crates/user-diag is its ring-3 program)
 file rast_demo.rs APP-DEBT ceiling=17424 owner=VUG queue=KWOUT-VUG ruled:R142 -- a spinning-cube 3D demo
 file arch/aarch64/genet.rs APP-DEBT ceiling=114754 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=5 tokens=5 -- mixed by the mention rule: names app code (net_sntp.rs 5) (split owed: the kernel part stays)
 file net_sntp.rs APP-DEBT ceiling=1493 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 -- the SNTP time client: a service; the kernel clock only takes the time
 file net_sntp_client.rs APP-DEBT ceiling=6357 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 -- the SNTP time client: a service; the kernel clock only takes the time
-file net_tick.rs APP-DEBT ceiling=6577 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (net_sntp_client.rs 2) (split owed: the kernel part stays)
-file smolnet.rs APP-DEBT ceiling=44192 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=12 tokens=24 -- mixed by the mention rule: names app code (net_sntp.rs 6, net_dns.rs 5, video/notify.rs 1) (split owed: the kernel part stays)
+file net_tick.rs APP-DEBT ceiling=6577 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (net_sntp_client.rs 2) (split owed: the kernel part stays)
+file smolnet.rs APP-DEBT ceiling=44192 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=12 tokens=25 -- mixed by the mention rule: names app code (net_sntp.rs 6, net_dns.rs 5, video/notify.rs 1) (split owed: the kernel part stays)
 
 # ── items of MIXED files named by KERNEL files: kernel (any file may name it) or app (only the seeded namers) ──
 mitem arch/aarch64/display_tegra.rs::beam_position kernel -- Orin scan-out: beam position and EL0 fault note
@@ -547,14 +547,14 @@ mitem arch/aarch64/sched.rs::spawn kernel -- the aarch64 scheduler: tasks, secon
 mitem arch/aarch64/sched.rs::stage_secondary_work kernel -- the aarch64 scheduler: tasks, secondary cores, yields
 mitem arch/aarch64/sched.rs::wait_and_run kernel -- the aarch64 scheduler: tasks, secondary cores, yields
 mitem arch/aarch64/sched.rs::yield_now kernel -- the aarch64 scheduler: tasks, secondary cores, yields
-mitem arch/aarch64/syscall.rs::clear_detached kernel -- the aarch64 syscall boundary: handle rows, EL0 faults, input delivery to ring 3
-mitem arch/aarch64/syscall.rs::clear_handle_row kernel -- the aarch64 syscall boundary: handle rows, EL0 faults, input delivery to ring 3
-mitem arch/aarch64/syscall.rs::clear_hidden kernel -- the aarch64 syscall boundary: handle rows, EL0 faults, input delivery to ring 3
-mitem arch/aarch64/syscall.rs::note_el0_irq kernel -- the aarch64 syscall boundary: handle rows, EL0 faults, input delivery to ring 3
-mitem arch/aarch64/syscall.rs::record_el0_kill kernel -- the aarch64 syscall boundary: handle rows, EL0 faults, input delivery to ring 3
-mitem arch/aarch64/syscall.rs::slot_tables_warm kernel -- the aarch64 syscall boundary: handle rows, EL0 faults, input delivery to ring 3
-mitem arch/aarch64/syscall.rs::user_input_active kernel -- the aarch64 syscall boundary: handle rows, EL0 faults, input delivery to ring 3
-mitem arch/aarch64/syscall.rs::user_input_enqueue kernel -- the aarch64 syscall boundary: handle rows, EL0 faults, input delivery to ring 3
+mitem arch/aarch64/syscall.rs::clear_detached kernel -- resets the address space's detached flag at slot teardown (slot lifecycle)
+mitem arch/aarch64/syscall.rs::clear_handle_row kernel -- clears the slot's handle row at teardown before the slot is released
+mitem arch/aarch64/syscall.rs::clear_hidden kernel -- resets the slot's hidden flag at teardown, at the one funnel every launcher passes
+mitem arch/aarch64/syscall.rs::note_el0_irq kernel -- counts an IRQ taken while EL0 ran (preemption accounting)
+mitem arch/aarch64/syscall.rs::record_el0_kill kernel -- records an EL0 task killed by a fault (the fault handler's bookkeeping)
+mitem arch/aarch64/syscall.rs::slot_tables_warm kernel -- allocates the slot's ASID-keyed rows at claim so the dispatch paths never allocate
+mitem arch/aarch64/syscall.rs::user_input_active kernel -- reads which ASID receives input (the delivery target, not the routing policy)
+mitem arch/aarch64/syscall.rs::user_input_enqueue app owner=DESKTOP -- key routing to the strip, quarry and focus policy
 mitem arch/x86_64/clockcore.rs::ap_sync kernel -- the x86 clock: AP sync, masks, ms
 mitem arch/x86_64/clockcore.rs::boot_witness kernel -- the x86 clock: AP sync, masks, ms
 mitem arch/x86_64/clockcore.rs::bsp_publish kernel -- the x86 clock: AP sync, masks, ms
@@ -600,7 +600,7 @@ mitem bootpace.rs::origin_hz kernel -- boot timing stamps
 mitem bootpace.rs::record kernel -- boot timing stamps
 mitem bootpace.rs::record_once kernel -- boot timing stamps
 mitem bootwit.rs::note kernel -- boot witness notes
-mitem console.rs::Console kernel -- the kernel console
+mitem console.rs::Console app owner=DESKTOP -- the console struct holds the shell session, history, line editor and window chrome
 mitem drivers/block.rs::BlockDeviceInfo kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::BlockError kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::BlockHandle kernel -- the block layer: block devices register and move blocks through it

@@ -61,6 +61,19 @@ APP = {
     'pointerfeel.rs::note_fine': ('DESKTOP', 'pointer feel (acceleration) policy'),
     'pwwire.rs::key_class': ('MIDDEN', "the shell's password table on the console wire"),
     'pwwire.rs::wire_note': ('MIDDEN', "the shell's password table on the console wire"),
+    # Round 7 (review of 158d7f122): two items reclassified app
+    'console.rs::Console': ('DESKTOP', 'the console struct holds the shell session, history, line editor and window chrome'),
+    'arch/aarch64/syscall.rs::user_input_enqueue': ('DESKTOP', 'key routing to the strip, quarry and focus policy'),
+}
+# per-item kernel reasons where Round 7 touched a file
+ITEM_WHY = {
+    'arch/aarch64/syscall.rs::clear_detached': 'resets the address space\'s detached flag at slot teardown (slot lifecycle)',
+    'arch/aarch64/syscall.rs::clear_handle_row': 'clears the slot\'s handle row at teardown before the slot is released',
+    'arch/aarch64/syscall.rs::clear_hidden': 'resets the slot\'s hidden flag at teardown, at the one funnel every launcher passes',
+    'arch/aarch64/syscall.rs::note_el0_irq': 'counts an IRQ taken while EL0 ran (preemption accounting)',
+    'arch/aarch64/syscall.rs::record_el0_kill': 'records an EL0 task killed by a fault (the fault handler\'s bookkeeping)',
+    'arch/aarch64/syscall.rs::slot_tables_warm': 'allocates the slot\'s ASID-keyed rows at claim so the dispatch paths never allocate',
+    'arch/aarch64/syscall.rs::user_input_active': 'reads which ASID receives input (the delivery target, not the routing policy)',
 }
 
 
@@ -68,5 +81,7 @@ def classify(key):
     if key in APP:
         o, why = APP[key]
         return ('app', o, why)
+    if key in ITEM_WHY:
+        return ('kernel', ITEM_WHY[key])
     mf = key.split('::')[0]
     return ('kernel', FILE_WHY[mf])   # KeyError: an unclassified mixed file is a seedgen failure
