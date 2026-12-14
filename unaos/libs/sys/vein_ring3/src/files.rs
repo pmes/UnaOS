@@ -15,8 +15,39 @@
 //!
 //! Neither present ⇒ [`Files::None`] and the caller says "history off" with the reason.
 
-use crate::sys::sys;
-use una_abi::{ENOENT, ENOSYS, O_CREAT, SYS_CLOSE, SYS_OPEN, SYS_READ, SYS_SEEK, SYS_WRITE};
+use crate::sys::{now_ms, sleep_ms, sys};
+use una_abi::{EAGAIN, ENOENT, ENOSYS, ENOTDIR, O_CREAT, SYS_CLOSE, SYS_OPEN, SYS_READ, SYS_SEEK, SYS_WRITE};
+
+/// BLKBUSY (SR10274): how long a call answered -EAGAIN (the storage device stayed busy past the kernel's own wait;
+/// nothing was written) is re-tried: 20 ms apart, for 2 s of `SYS_GETINFO` time (`now_ms`, through the per-arch
+/// `GETINFO_TICK_HZ`), with a 100-try backstop. On QEMU raspi4b the ticks are frozen and `SYS_SLEEP_MS` is a yield, so
+/// only the backstop bounds it there and the retry is nearly instant (stated in SR10274).
+const BUSY_RETRY_MS: u64 = 2000;
+const BUSY_RETRY_SLEEP_MS: u64 = 20;
+const BUSY_RETRY_MAX: u32 = 100;
+
+/// BLKBUSY: `call` again while it answers -EAGAIN, within the bound above; the last answer.
+fn retry_busy(mut call: impl FnMut() -> i64) -> i64 {
+    let t0 = now_ms();
+    let mut r = call();
+    let mut n = 0u32;
+    while r == EAGAIN && n < BUSY_RETRY_MAX && now_ms().saturating_sub(t0) < BUSY_RETRY_MS {
+        sleep_ms(BUSY_RETRY_SLEEP_MS);
+        r = call();
+        n += 1;
+    }
+    r
+}
+
+/// BLKBUSY: the words a person reads after a failed file call's code (`history: append failed (-11, the disk stayed busy)`);
+/// empty when there are none to add.
+pub fn why(code: i64) -> &'static [u8] {
+    match code {
+        EAGAIN => b"the disk stayed busy",
+        una_abi::EIO => b"the disk reported an error",
+        _ => b"",
+    }
+}
 
 /// The merge12 numbers (SELFDIAG B324, RING3ABI2 B333), verbatim from that branch's una-abi tail.
 pub mod next {
@@ -114,7 +145,7 @@ pub fn path_read(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
     let mut req = [0u8; next::PATH_IO_HDR_LEN + next::PATH_IO_PATH_MAX];
     let Some(n) = path_req(path, 0, offset, &[], &mut req) else { return una_abi::EINVAL };
     let cap = out.len().min(next::PATH_IO_MAX);
-    sys(next::SYS_PATH_READ, req.as_ptr() as u64, n as u64, out.as_mut_ptr() as u64, cap as u64)
+    retry_busy(|| sys(next::SYS_PATH_READ, req.as_ptr() as u64, n as u64, out.as_mut_ptr() as u64, cap as u64))
 }
 
 /// Read a whole file (or its first `out.len()` bytes from `offset`) through `f`: bytes read or -errno.
@@ -126,7 +157,7 @@ pub fn read(f: Files, path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
             while got < out.len() {
                 let r = path_read(path, offset + got as u64, &mut out[got..]);
                 if r < 0 {
-                    return if got == 0 { r } else { got as i64 };
+                    return r; // BLKBUSY (SR10274): an errno after some bytes is the errno, never a short count reported as success
                 }
                 if r == 0 {
                     break;
@@ -149,8 +180,12 @@ pub fn read(f: Files, path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
             }
             let mut got = 0usize;
             while got < out.len() {
-                let k = sys(SYS_READ, h as u64, out[got..].as_mut_ptr() as u64, (out.len() - got) as u64, 0);
-                if k <= 0 {
+                let k = retry_busy(|| sys(SYS_READ, h as u64, out[got..].as_mut_ptr() as u64, (out.len() - got) as u64, 0));
+                if k < 0 {
+                    sys(SYS_CLOSE, h as u64, 0, 0, 0);
+                    return k; // BLKBUSY (SR10274): the errno, never the bytes so far as success
+                }
+                if k == 0 {
                     break;
                 }
                 got += k as usize;
@@ -169,7 +204,7 @@ pub fn size(f: Files, path: &[u8], scratch: &mut [u8]) -> i64 {
     loop {
         let r = read(f, path, off, scratch);
         if r < 0 {
-            return if off == 0 { r } else { off as i64 };
+            return r; // BLKBUSY (SR10274): an errno part-way is the errno, never a short size
         }
         off += r as u64;
         if (r as usize) < scratch.len() {
@@ -190,7 +225,7 @@ pub fn append(f: Files, path: &[u8], offset: u64, create: bool, data: &[u8], req
                 let flags = if first { next::PATH_W_TRUNC | next::PATH_W_MKDIRS } else { 0 };
                 let at = if first { 0 } else { offset + done as u64 };
                 let Some(n) = path_req(path, flags, at, &data[done..done + step], req) else { return una_abi::EINVAL };
-                let r = sys(next::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, 0, 0);
+                let r = retry_busy(|| sys(next::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, 0, 0)); // BLKBUSY (SR10274): a refused TRUNC mutated nothing (the swap kept the old file); a refused later chunk reuses the clusters it linked
                 if r < 0 {
                     return r;
                 }
@@ -218,7 +253,7 @@ pub fn append(f: Files, path: &[u8], offset: u64, create: bool, data: &[u8], req
             let mut done = 0usize;
             while done < data.len() {
                 let step = (data.len() - done).min(4096);
-                let k = sys(SYS_WRITE, h as u64, data[done..].as_ptr() as u64, step as u64, 0);
+                let k = retry_busy(|| sys(SYS_WRITE, h as u64, data[done..].as_ptr() as u64, step as u64, 0)); // BLKBUSY (SR10274): an EAGAIN never advanced the file offset
                 if k <= 0 {
                     sys(SYS_CLOSE, h as u64, 0, 0, 0);
                     return if k < 0 { k } else { una_abi::EIO };
@@ -232,9 +267,13 @@ pub fn append(f: Files, path: &[u8], offset: u64, create: bool, data: &[u8], req
     }
 }
 
-/// Does the file exist (a read of one byte answers anything but ENOENT)?
+/// Does the file exist? BLKBUSY (SR10274): only ENOENT / ENOTDIR (and no file surface) answer false, so a device that stayed
+/// busy (-EAGAIN after the retry) is never read as an absent file.
 pub fn exists(f: Files, path: &[u8]) -> bool {
+    if matches!(f, Files::None(_)) {
+        return false;
+    }
     let mut one = [0u8; 1];
     let r = read(f, path, 0, &mut one);
-    r >= 0
+    r >= 0 || (r != ENOENT && r != ENOTDIR)
 }

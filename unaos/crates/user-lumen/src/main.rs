@@ -1212,7 +1212,7 @@ fn hist_fail(op: &[u8], code: i64) {
     if !a.hist.failed {
         a.hist.failed = true;
         let mut w = Line::new(b"history: ");
-        w.put(op).put(b" failed (").dec(code).put(b"); this conversation is not being saved");
+        w.put(op).put(b" failed (").dec(code); let why = files::why(code); if !why.is_empty() { w.put(b", ").put(why); } w.put(b"); this conversation is not being saved"); // BLKBUSY (SR10274): the code's words for a person (-11: the disk stayed busy)
         a.note(w.s());
     }
 }
