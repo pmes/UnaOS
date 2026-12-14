@@ -638,3 +638,17 @@ session measures this section once, then builds.
 4. **Self-test fixtures added:** a top-level `export RUSTFLAGS="-C link-arg=/x/editor.o"`, an
    `export CARGO_TARGET_AARCH64_UNAOS_LINKER=/x/wrap.sh`, a `rustc-wrapper` line in the kernel's config, a
    `--manifest-path …/crates/kernel/Cargo.toml` cargo line in a fixture script; each RED naming its token.
+5. **Features: the closure is the kernel's own feature set, and dependency features are pinned** (coordinator,
+   2026-12-14: the cloud seat adds `audio_core` to `timeline_core` as an OPTIONAL dependency under a feature
+   `render` the kernel leaves off). `--all-features` on `cargo metadata` turns on every feature of the
+   WORKSPACE MEMBERS only, i.e. every kernel knob in `[features]` (the union of every image any knob can build);
+   the shared cores are outside the workspace (`exclude = ["libs"]`), so their own optional features are on only
+   when a kernel feature or a dependency asks for them. Measured: in the `--all-features` resolve `timeline_core`
+   has features `[]` (its `std` is off), `midden_core` `[installdemo, login, uvc]` (std off), `pixel_core`
+   `[default, svg]`. So `timeline_core/render` and its `audio_core` edge are NOT in the closure while no kernel
+   feature enables them. Per target, the edge's `dep_kinds[].target` cfg (`target_arch = "x86_64"` /
+   `"aarch64"`) attributes each edge to its arch; the walls hold the union. To make "enabling it later" RED:
+   every closure package's row carries `features=<sorted list>` (the resolve node's features); a package whose
+   resolved feature list differs from its row is RED `features changed: <pkg> +<added> -<removed>`, and an added
+   feature on an APP-DEBT package needs a ruling other than R142. Self-test fixture: a metadata fixture where
+   `timeline_core` gains `render` and an `audio_core` edge, RED naming `render`.
