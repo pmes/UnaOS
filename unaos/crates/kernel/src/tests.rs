@@ -108,18 +108,20 @@ pub fn source_done(bit: u32) {
     }
 }
 
-/// KERNEL8CERT (LEDGER SR10267): on a build WITHOUT `login` (`fs::users` is not compiled) nothing ever called
-/// [`source_done`] on aarch64 and nothing called `census::boot_banner` on any arch — both live behind
-/// `users::service` (its `source_done(SRC_LOGIN)` lines; `stage_witness` -> `bootpace::boot_line`). So the linker
-/// dropped `:: TESTS: deferred=` and `:: CENSUS: armed=all` from every login-less image that armed `tests-at-boot` /
-/// `census` (the bare `./arroyo kernel8-test` lane), and banner-cert said MISSING for both. Called from the same
-/// storage-ready passes in `main.rs` as `users::service`, under `not(login)`; once per boot: the login source is done
-/// at once (the `not(loginst)` arm's rule — nothing registers from it) and the census banner is said, since no
-/// BOOT line will say it on this build.
-#[cfg(not(feature = "login"))]
+/// KERNEL8CERT (LEDGER SR10267): on a Pi baremetal build WITHOUT `login` (`fs::users` is not compiled) nothing ever
+/// called [`source_done`] and nothing called `census::boot_banner` — both live behind `users::service` (its
+/// `source_done(SRC_LOGIN)` lines; `stage_witness` -> `bootpace::boot_line`), so the linker dropped
+/// `:: TESTS: deferred=` and `:: CENSUS: armed=all` from the bare `./arroyo kernel8-test` image and banner-cert said
+/// MISSING for both. (With `login` the strings link, but `users::service` has no caller on the Pi path either —
+/// pi-queue PILOGINSERVICE.) Called from the top of the Pi `render_pass` loop (main.rs, the Pi's own render core,
+/// the first pass runs before the first `w.wait()`), under `not(login)`. Once per boot: the census banner is said
+/// (no BOOT line will say it on this build) and the login source is done at once (the `not(loginst)` arm's rule —
+/// nothing registers from it), which on a `tests-at-boot` build runs `ensure_shellux`'s battery there. Every later
+/// pass costs one relaxed load. Pi-only by cfg: x86, virt and Orin are as they were (virt: pi-queue VIRTLOGINLESS).
+#[cfg(all(target_arch = "aarch64", feature = "baremetal", not(feature = "login")))]
 pub fn loginless_source() {
     static DONE: AtomicBool = AtomicBool::new(false);
-    if DONE.swap(true, Ordering::AcqRel) {
+    if DONE.load(Ordering::Relaxed) || DONE.swap(true, Ordering::AcqRel) {
         return;
     }
     crate::census::boot_banner();
