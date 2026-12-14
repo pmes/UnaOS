@@ -4993,6 +4993,7 @@ dependencies = [
 name = "timeline_core"
 version = "0.1.0"
 dependencies = [
+ "audio_core",
  "demux_core",
  "libm",
  "pixel_core",

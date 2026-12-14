@@ -67,8 +67,48 @@ impl VideoRun for Run {
 }
 
 /// The synthetic source: `opens` (source, key tick) and `pulls` (source, tick) in order.
+/// Sound: 1000 Hz stereo, sample `i` of source `s` channel `c` is `(1000 s + i % 997 + c + 0.6) / 32768` (0.6 LSB off
+/// the grid, so the rounding rule shows); every frame is an
+/// audio keyframe; the first `pre` frames after any open are garbage (0.5), a decoder's pre-roll.
+const RATE: u32 = 1000;
+
+fn smp(s: u32, i: i64, c: usize) -> f32 {
+    ((1000 * s as i64 + i.rem_euclid(997) + c as i64) as f32 + 0.6) / 32768.0
+}
+
+struct ARun {
+    s: u32,
+    next: i64,
+    garbage: i64,
+}
+
+impl AudioRun for ARun {
+    fn rate(&self) -> u32 {
+        RATE
+    }
+    fn origin_ns(&self) -> i64 {
+        0
+    }
+    fn read(&mut self, out: &mut [f32]) -> Result<Option<(Option<i64>, usize)>, Error> {
+        if self.next >= 4000 {
+            return Ok(None);
+        }
+        let k = (out.len() / 2).min(64).min((4000 - self.next) as usize);
+        for f in 0..k {
+            for c in 0..2 {
+                out[f * 2 + c] = if self.garbage > 0 { 0.5 } else { smp(self.s, self.next + f as i64, c) };
+            }
+            self.garbage -= 1;
+        }
+        let pts = self.next * 1_000_000;
+        self.next += k as i64;
+        Ok(Some((Some(pts), k)))
+    }
+}
+
 #[derive(Default)]
 struct Synth {
+    pre: u32,
     opens: Vec<(u32, i64)>,
     pulls: alloc::rc::Rc<core::cell::RefCell<Vec<(u32, i64)>>>,
 }
@@ -77,15 +117,26 @@ impl SourceIndex for Synth {
     fn duration(&self, _: SourceId) -> Option<i64> {
         Some(100)
     }
-    fn keyframe_ns(&self, _: SourceId, _: Kind, t_ns: i64) -> Option<i64> {
-        Some(t_ns.div_euclid(TICK_NS * KEY) * TICK_NS * KEY)
+    fn keyframe_ns(&self, _: SourceId, kind: Kind, t_ns: i64) -> Option<i64> {
+        match kind {
+            Kind::Video => Some(t_ns.div_euclid(TICK_NS * KEY) * TICK_NS * KEY),
+            Kind::Audio => Some(t_ns.max(0) / 1_000_000 * 1_000_000),
+        }
     }
 }
 
 impl Source for Synth {
     type V = Run;
+    type A = ARun;
     fn facts(&self, _: &Timeline, _: SourceId) -> Option<Facts> {
-        Some(Facts { video: Some(VideoFacts { w: W, h: H, origin_ns: 0, pic_bytes: (W * H * 4) as usize }), audio: None, seq: None })
+        Some(Facts {
+            video: Some(VideoFacts { w: W, h: H, origin_ns: 0, pic_bytes: (W * H * 4) as usize }),
+            audio: Some(AudioFacts { rate: RATE, channels: 2, origin_ns: 0, preroll: self.pre }),
+            seq: None,
+        })
+    }
+    fn open_audio(&mut self, src: SourceId, key_ns: i64, _: u16) -> Result<ARun, Error> {
+        Ok(ARun { s: src.0, next: key_ns / 1_000_000, garbage: self.pre as i64 })
     }
     fn open_video(&mut self, src: SourceId, key_ns: i64, _: bool) -> Result<Run, Error> {
         self.opens.push((src.0, key_ns / TICK_NS));
@@ -268,5 +319,98 @@ fn striarender_budget_refuses_by_name_live_and_room_offline() {
     match all(&tl, Budget::bytes(pic)) {
         Err(Error::Room { what: "picture", .. }) => {}
         other => panic!("the top picture alone must be Room, got {:?}", other.map(|x| x.2)),
+    }
+}
+
+/// The stream a sink took, frame-addressed: `took` cycles through `sizes` (0 = full).
+struct Pcm {
+    got: Vec<i16>,
+    sizes: Vec<usize>,
+    i: usize,
+}
+
+impl PcmSink for Pcm {
+    fn write(&mut self, at: u64, pcm: &[i16]) -> usize {
+        assert_eq!(at as usize, self.got.len() / 2, "the stream continues at the next unsent frame");
+        let n = if self.sizes.is_empty() { pcm.len() / 2 } else { self.sizes[self.i % self.sizes.len()].min(pcm.len() / 2) };
+        self.i += 1;
+        self.got.extend_from_slice(&pcm[..n * 2]);
+        n
+    }
+}
+
+/// One audio track: `clips` as (source, src_in, src_out, at), a video track under it so the range is sized.
+fn atl(clips: &[(u32, i64, i64, i64)]) -> (Timeline, Vec<SourceId>) {
+    let (mut tl, ids) = tl_of(&[(2, 0, 10, 0)], 1);
+    tl.add_track(Kind::Audio);
+    tl.tracks[1].clips = clips.iter().map(|&(s, i, o, at)| Clip::new(ids[s as usize], i, o, at)).collect();
+    (tl, ids)
+}
+
+fn stream(tl: &Timeline, pre: u32, budget: Budget) -> Result<Vec<i16>, Error> {
+    let mut src = Synth { pre, ..Default::default() };
+    let mut r = Renderer::new(tl, 0..tl.end_playing(), &src, &Synth::default(), budget, Options::default())?;
+    let mut p = Pcm { got: Vec::new(), sizes: Vec::new(), i: 0 };
+    r.render_all(&mut src, &mut Frames::default(), Some(&mut p))?;
+    Ok(p.got)
+}
+
+/// The host's term: a sample as i16, x gain (Q16) x pan (Q16) x envelope (Q16), >> 32, clamped once.
+fn term(x: f32, cdb: i32) -> i16 {
+    let v = libm::round(x as f64 * 32768.0) as i64;
+    ((v * (audio_core::ramp::gain_q16(cdb) * 65536 >> 16) * 65536) >> 32).clamp(-32768, 32767) as i16
+}
+
+#[test]
+fn striarender_sound_gain_is_the_hosts_term() {
+    let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+    let tl = tl.set_gain(1, 0, -600).unwrap();
+    let got = stream(&tl, 0, Budget::UNBOUNDED).unwrap();
+    assert_eq!(got.len(), 400 * 2, "10 ticks at 40 frames a tick, stereo");
+    for j in 0..400 {
+        for c in 0..2 {
+            assert_eq!(got[j * 2 + c], term(smp(ids[0].0, 800 + j as i64, c), -600), "frame {j} ch {c}");
+        }
+    }
+}
+
+#[test]
+fn striarender_sound_reverse_and_r2_underrun_and_chunks() {
+    let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+    let rev = tl.set_reverse(1, 0, true).unwrap();
+    let got = stream(&rev, 0, Budget::UNBOUNDED).unwrap();
+    for j in 0..400 {
+        assert_eq!(got[j * 2], term(smp(ids[0].0, 800 + 399 - j as i64, 0), 0), "reversed frame {j}");
+    }
+    // R2: a sink taking [0, 0, 7, 1024, 0, 1] frames per offer gets the offline stream byte for byte
+    for t in [&tl, &rev] {
+        let whole = stream(t, 0, Budget::UNBOUNDED).unwrap();
+        let mut src = Synth::default();
+        let mut r = Renderer::new(t, 0..t.end_playing(), &src, &Synth::default(), Budget::UNBOUNDED, Options::default()).unwrap();
+        let mut p = Pcm { got: Vec::new(), sizes: alloc::vec![0, 0, 7, 1024, 0, 1], i: 0 };
+        let mut fulls = 0;
+        loop {
+            match r.sound(&mut src, &mut p).unwrap() {
+                Sound::End => break,
+                Sound::Full => fulls += 1,
+                Sound::Wrote(_) => {}
+            }
+            assert!(fulls < 100_000);
+        }
+        assert_eq!(p.got, whole, "underruns never skip or repeat a frame");
+        assert_eq!(r.report().pcm_frames, 400);
+    }
+}
+
+#[test]
+fn striarender_sound_preroll_makes_reverse_windows_exact() {
+    let (tl, _) = atl(&[(0, 20, 30, 0)]);
+    let rev = tl.set_reverse(1, 0, true).unwrap();
+    const P: u32 = 30;
+    let one = stream(&rev, P, Budget::UNBOUNDED).unwrap();
+    assert!(one.iter().all(|&v| v != 16384), "no garbage in the one-window read");
+    for frames in [1000usize, 100, P as usize + 1] {
+        let got = stream(&rev, P, Budget::bytes(frames * 2 * 4)).unwrap();
+        assert_eq!(got, one, "windows of {frames} frames");
     }
 }
