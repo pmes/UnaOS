@@ -1,0 +1,6 @@
+# READSIDE4: the [seat] lines of run L1a at d0557132, cut from its serial log with awk 'index($0,"[seat] ")'. Fresh card, global boot volume found as root: the first-user form on it.
+[seat] t=2459 d1 u0 k=- s=- o=Sd/-/00/10
+[seat] t=28743 d1 u0 k=........ s=- o=Sd/-/00/11
+[seat] t=28748 d1 u0 k=........ s=w0rCp0g-c0aDDfDa0r,Ra1rv4c43344300001fe7,Da0i,Da0in0a0 o=Ss/-/00/11
+[seat] t=29364 d1 u0 k=........ s=w0rBVnp0g0c0aDDfRa1rvacf5de2e0001e83e,Ra1rv4c43344300001fe7,Da0i,Da0in0a0 o=F/0/0f0vacf5de2e0001e83e/00
+[seat] after-writes users=0 screen=FirstUser

@@ -1,0 +1,5 @@
+# READSIDE4: the [seat] lines of run Z1 at d0557132, cut from its serial log with awk 'index($0,"[seat] ")'. test-zenbook: native root, the first-user form.
+[13:25:10Z] [seat] t=2256 d1 u0 k=- s=- o=Sd/-/00/10
+[seat] t=2410 d1 u0 k=U....... s=- o=Sd/-/00/01
+[13:25:11Z] [seat] t=3638 d1 u0 k=- s=w0rBRnp1g3c1aDRfDa0r,Ra1rv4c43344300001fe7,Da0i,Ra0ive1249eae0003f01en1a1 o=F/n/0n/00
+[13:25:11Z] [seat] after-writes users=0 screen=FirstUser

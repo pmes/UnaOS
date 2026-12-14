@@ -1,0 +1,7 @@
+# READSIDE4: the [seat] lines of run LW2 at d6134094, cut from its serial log with awk 'index($0,"[seat] ")'. Blank card, a stick whose USERS.DAT holds one user: the login screen.
+[seat] t=2787 d1 u0 k=- s=- o=Sd/-/00/10
+[seat] t=29974 d1 u0 k=........ s=- o=Sd/-/00/11
+[seat] t=29978 d1 u0 k=........ s=w0rCp0g-c0aDDfDa0r,Va0r,Da0i,Da0in0a0 o=Ss/-/00/11
+[seat] t=30578 d1 u0 k=........ s=w0rCp0g-c0aDDfRu11rv4c43344300001fe7,Va0r,Da0i,Da0in0a0 o=Ss/-/00/11
+[seat] t=35681 d1 u0 k=........ s=w0rCp1g-c0aDDfRu11rv4c43344300001fe7,Va0r,Da0i,Da0in0a0 o=I/0/0f0v4c43344300001fe7/00
+[seat] after-writes users=1 screen=Login

@@ -1,0 +1,18 @@
+# READSIDE4: the [seat] lines of run ACCTS at d0557132, cut from its serial log with awk 'index($0,"[seat] ")'. test-zenbook ACCT=shutdown: the busy screen, Shut Down by key.
+[14:17:35Z] [seat] t=2132 d1 u0 k=- s=- o=Sd/-/00/10
+[seat] t=2317 d1 u0 k=U....... s=- o=Sd/-/00/01
+[14:17:36Z] [seat] t=3543 d1 u0 k=- s=w0rBRnp1g3c1aDRfDa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv394057760003f01en1bB1 o=Sa/-/00/01
+[14:17:44Z] [seat] t=11333 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv394057760003f01en1bB1 o=ESB/-/00/00
+[14:17:44Z] [seat] t=11588 d1 u0 k=- s=- o=ESB/-/00/00
+[14:17:45Z] [seat] t=12333 d1 u0 k=- s=- o=ESB/-/00/01
+[14:17:45Z] [seat] t=12334 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv394057760003f01en1bB1 o=ESB/-/00/00
+[14:17:45Z] [seat] t=12337 d1 u0 k=- s=- o=ESB/-/00/00
+[14:17:46Z] [seat] t=13334 d1 u0 k=- s=- o=ESB/-/00/01
+[14:17:46Z] [seat] t=13335 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv394057760003f01en1bB1 o=ESB/-/00/00
+[14:17:46Z] [seat] t=13338 d1 u0 k=- s=- o=ESB/-/00/00
+[14:17:47Z] [seat] t=14335 d1 u0 k=- s=- o=ESB/-/00/01
+[14:17:47Z] [seat] t=14336 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv394057760003f01en1bB1 o=ESB/-/00/00
+[14:17:47Z] [seat] t=14339 d1 u0 k=- s=- o=ESB/-/00/00
+[14:17:48Z] [seat] t=15336 d1 u0 k=- s=- o=ESB/-/00/01
+[14:17:48Z] [seat] t=15337 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv394057760003f01en1bB1 o=ESB/-/00/00
+[14:17:48Z] [seat] t=15340 d1 u0 k=- s=- o=ESB/-/00/00
