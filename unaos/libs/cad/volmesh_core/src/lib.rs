@@ -48,6 +48,9 @@
 extern crate alloc;
 
 mod cdt;
+// VUGVOLGENERAL (SR1341): the 3D Delaunay tetrahedralization the general road builds on.
+#[allow(dead_code)]
+mod del3;
 mod profile;
 pub mod quadratic;
 pub mod rule;

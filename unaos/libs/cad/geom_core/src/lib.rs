@@ -43,7 +43,7 @@ pub use intersect::{
 };
 pub use mat::{Mat3, Mat4};
 pub use polygon::{area, centroid, is_ccw};
-pub use predicates::{Predicate, Unsure, incircle, orient2d, orient3d};
+pub use predicates::{Predicate, Unsure, incircle, insphere, orient2d, orient3d};
 pub use prim::{Arc2, Circle2, Circle3, Line, Line2, Plane, Ray, Segment, Segment2};
 pub use quat::Quat;
 pub use tol::{Degenerate, Tol};

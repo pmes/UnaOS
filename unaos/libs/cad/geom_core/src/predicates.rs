@@ -1,4 +1,4 @@
-//! Exact orientation predicates: `orient2d`, `orient3d`, `incircle` (after J. R. Shewchuk, "Adaptive Precision
+//! Exact orientation predicates: `orient2d`, `orient3d`, `incircle`, `insphere` (after J. R. Shewchuk, "Adaptive Precision
 //! Floating-Point Arithmetic and Fast Robust Geometric Predicates", 1997).
 //!
 //! A predicate that lies is the one thing this crate must not do. Each predicate:
@@ -170,12 +170,86 @@ pub fn incircle(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Predicate {
     Predicate::of(sign(&e))
 }
 
+/// VUGVOLGENERAL (SR1341): positive when `e` lies inside the sphere through `a`, `b`, `c`, `d` given
+/// orient3d(a, b, c, d) > 0, negative outside, zero when the five are cospherical; for orient3d(a, b, c, d) < 0 the sign is
+/// reversed (Shewchuk's convention, his `insphere`). The same three steps as its siblings: the one power-of-two rescale
+/// (degree 5: T = floor(1074 / 5) - 54 = 160), Shewchuk's stage-A filter (isperrboundA = (16 + 224 eps) eps against the
+/// permanent), then `insphereexact`'s determinant as a nonoverlapping expansion.
+pub fn insphere(a: Vec3, b: Vec3, c: Vec3, d: Vec3, e: Vec3) -> Predicate {
+    let mut v = [a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z, e.x, e.y, e.z];
+    let wide = match prepare(&mut v, 160) {
+        Prep::AllZero => return Predicate::Zero,
+        Prep::Refuse(u) => return Predicate::Uncertain(u),
+        Prep::Ready { wide } => wide,
+    };
+    let [ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, ex, ey, ez] = v;
+    let (aex, aey, aez) = (ax - ex, ay - ey, az - ez);
+    let (bex, bey, bez) = (bx - ex, by - ey, bz - ez);
+    let (cex, cey, cez) = (cx - ex, cy - ey, cz - ez);
+    let (dex, dey, dez) = (dx - ex, dy - ey, dz - ez);
+    let (aexbey, bexaey) = (aex * bey, bex * aey);
+    let (bexcey, cexbey) = (bex * cey, cex * bey);
+    let (cexdey, dexcey) = (cex * dey, dex * cey);
+    let (dexaey, aexdey) = (dex * aey, aex * dey);
+    let (aexcey, cexaey) = (aex * cey, cex * aey);
+    let (bexdey, dexbey) = (bex * dey, dex * bey);
+    let ab = aexbey - bexaey;
+    let bc = bexcey - cexbey;
+    let cd = cexdey - dexcey;
+    let da = dexaey - aexdey;
+    let ac = aexcey - cexaey;
+    let bd = bexdey - dexbey;
+    let abc = aez * bc - bez * ac + cez * ab;
+    let bcd = bez * cd - cez * bd + dez * bc;
+    let cda = cez * da + dez * ac + aez * cd;
+    let dab = dez * ab + aez * bd + bez * da;
+    let alift = aex * aex + aey * aey + aez * aez;
+    let blift = bex * bex + bey * bey + bez * bez;
+    let clift = cex * cex + cey * cey + cez * cez;
+    let dlift = dex * dex + dey * dey + dez * dez;
+    let det = (dlift * abc - clift * dab) + (blift * cda - alift * bcd);
+    let (p_ab, p_bc, p_cd) = (aexbey.abs() + bexaey.abs(), bexcey.abs() + cexbey.abs(), cexdey.abs() + dexcey.abs());
+    let (p_da, p_ac, p_bd) = (dexaey.abs() + aexdey.abs(), aexcey.abs() + cexaey.abs(), bexdey.abs() + dexbey.abs());
+    let permanent = (p_cd * bez.abs() + p_bd * cez.abs() + p_bc * dez.abs()) * alift
+        + (p_da * cez.abs() + p_ac * dez.abs() + p_cd * aez.abs()) * blift
+        + (p_ab * dez.abs() + p_bd * aez.abs() + p_da * bez.abs()) * clift
+        + (p_bc * aez.abs() + p_ac * bez.abs() + p_ab * cez.abs()) * dlift;
+    let bound = ISP_ERRBOUND_A * permanent + ABS_UNDERFLOW;
+    if det > bound || -det > bound {
+        return Predicate::of(det);
+    }
+    if wide {
+        return Predicate::Uncertain(Unsure::Range);
+    }
+    let (aex, aey, aez) = (diff(ax, ex), diff(ay, ey), diff(az, ez));
+    let (bex, bey, bez) = (diff(bx, ex), diff(by, ey), diff(bz, ez));
+    let (cex, cey, cez) = (diff(cx, ex), diff(cy, ey), diff(cz, ez));
+    let (dex, dey, dez) = (diff(dx, ex), diff(dy, ey), diff(dz, ez));
+    let m2 = |p: &[f64], q: &[f64], r: &[f64], s: &[f64]| sub(&mul(p, q), &mul(r, s));
+    let ab = m2(&aex, &bey, &bex, &aey);
+    let bc = m2(&bex, &cey, &cex, &bey);
+    let cd = m2(&cex, &dey, &dex, &cey);
+    let da = m2(&dex, &aey, &aex, &dey);
+    let ac = m2(&aex, &cey, &cex, &aey);
+    let bd = m2(&bex, &dey, &dex, &bey);
+    let abc = add(&sub(&mul(&aez, &bc), &mul(&bez, &ac)), &mul(&cez, &ab));
+    let bcd = add(&sub(&mul(&bez, &cd), &mul(&cez, &bd)), &mul(&dez, &bc));
+    let cda = add(&add(&mul(&cez, &da), &mul(&dez, &ac)), &mul(&aez, &cd));
+    let dab = add(&add(&mul(&dez, &ab), &mul(&aez, &bd)), &mul(&bez, &da));
+    let lift = |x: &[f64], y: &[f64], z: &[f64]| add(&add(&mul(x, x), &mul(y, y)), &mul(z, z));
+    let (alift, blift) = (lift(&aex, &aey, &aez), lift(&bex, &bey, &bez));
+    let (clift, dlift) = (lift(&cex, &cey, &cez), lift(&dex, &dey, &dez));
+    let e = add(&sub(&mul(&dlift, &abc), &mul(&clift, &dab)), &sub(&mul(&blift, &cda), &mul(&alift, &bcd)));
+    Predicate::of(sign(&e))
+}
+
 // ---- the stage-A filter constants (Shewchuk's exactinit with epsilon = 2^-53) ----
 
 const EPSILON: f64 = 1.1102230246251565e-16; // 2^-53
 const CCW_ERRBOUND_A: f64 = (3.0 + 16.0 * EPSILON) * EPSILON;
 const O3D_ERRBOUND_A: f64 = (7.0 + 56.0 * EPSILON) * EPSILON;
 const ICC_ERRBOUND_A: f64 = (10.0 + 96.0 * EPSILON) * EPSILON;
+const ISP_ERRBOUND_A: f64 = (16.0 + 224.0 * EPSILON) * EPSILON;
 /// An absolute allowance for subnormal rounding in the filter: each operation can lose at most half of 2^-1074,
 /// amplified by factors of at most 8 after the rescale; 1024 * 2^-1074 covers every term of the three filters.
 const ABS_UNDERFLOW: f64 = 1024.0 * f64::from_bits(1);
