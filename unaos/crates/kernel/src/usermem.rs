@@ -534,7 +534,7 @@ impl core::fmt::Display for WhatFmt<'_> {
 }
 
 /// Printable ASCII into a fixed buffer (a card carries printable ASCII only); cut at the end, never the heap.
-fn fill(b: &mut [u8], a: core::fmt::Arguments) -> usize {
+pub fn fill(b: &mut [u8], a: core::fmt::Arguments) -> usize {
     struct W<'a> { b: &'a mut [u8], n: usize }
     impl core::fmt::Write for W<'_> {
         fn write_str(&mut self, s: &str) -> core::fmt::Result {

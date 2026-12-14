@@ -995,7 +995,7 @@ fn epoch_proof(name: &[u8]) -> &'static str {
 pub fn logout() -> (usize, usize) {
     // SECLOGIN M3: the session's programs are ENDED first (windows closed, then killed through the close
     // box's own path), THEN the stamps — a program cannot outlive the session that started it.
-    #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let (ended, windows) = arch_session_logout(root); // LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
+    #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let (ended, windows) = arch_session_logout(root); #[cfg(feature = "lumen")] crate::keyring::kdf_relogout(); // MEMROOM (CONDITIONS-R3 6): the ring KDF's run goes back and is taken again here, the session's programs ended, before the login screen takes input. LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
     {
         let mut s = SESSION_LOCAL.lock();
         s.1 = 0;

@@ -3694,7 +3694,7 @@ pub fn exit() -> ! {
     x86_64::instructions::interrupts::disable();
     let cpu = percpu::this_cpu().cpu_index as usize;
     let raw = SCHED[cpu].current.load(Ordering::Acquire) as *mut Task;
-    assert!(!raw.is_null(), "exit: no current task");
+    assert!(!raw.is_null(), "exit: no current task"); #[cfg(feature = "lumen")] crate::keyring::kdf_task_gone(unsafe { (*raw).id } as u64); // MEMROOM: a task that ends while it is the SYS_KDF waiter leaves the waiter word (condition 2). SAME-LINE fold
     unsafe {
         // WINX-7: signal completion to any joiner FIRST — before the address space is torn down and
         // before the state flip. This is the single terminus every task reaches (a kernel thread via
@@ -6583,7 +6583,7 @@ fn run() -> ! {
 /// Teardown MIRRORS `exit`: restore the kernel CR3 first (this task ran under its own CR3, which is
 /// still live on this core; that `mov cr3` full-flush retires the slot's user TLB entries) BEFORE the
 /// slot is freed, so no core is left standing on a dead or reused root.
-fn reap_killed(task: Box<Task>) {
+fn reap_killed(task: Box<Task>) { #[cfg(feature = "lumen")] crate::keyring::kdf_task_gone(task.id as u64); // MEMROOM: a killed SYS_KDF waiter leaves the one waiter word (condition 2). SAME-LINE fold
     // WINX-7: post the completion here too. A REAPED task never runs `exit()` — the scheduler drops
     // it where it stands — so without this a joiner parked on a killed thread would wait forever,
     // which is the one way a `kill` could leave a process MORE stuck than before it was killed.

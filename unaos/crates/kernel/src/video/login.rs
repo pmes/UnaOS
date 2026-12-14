@@ -1265,6 +1265,7 @@ fn apply_user(n: &[u8], verified: bool, session: bool) {
         true => {
             LOGINS.fetch_add(1, Ordering::Relaxed);
             serial_println!("[login] session open user={}", core::str::from_utf8(n).unwrap_or("?"));
+            ring_refused_words(); // MEMROOM (CONDITIONS-R3 6): a keyring the memory could not open is said on this screen and as a notice
             close_into_session(); session_line(); // CONTINUEREST (rmbp-ledger B1121): the press's ONE `[session] opened` line (file tail). LINE-NEUTRAL, code first
         }
         false => {
@@ -1913,11 +1914,24 @@ fn apply_unlock(n: &[u8], verified: bool) {
     }
     UNLOCKS.fetch_add(1, Ordering::Relaxed);
     serial_println!("[login] unlocked user={}", core::str::from_utf8(n).unwrap_or("?"));
+    ring_refused_words(); // MEMROOM (CONDITIONS-R3 6): said on the lock screen's line and as a notice
     take_down(); // clears LOCKED, closes the row, resumes the console
     if SWEPT.load(Ordering::Acquire) {
         LOCK_REIGNITED.fetch_add(1, Ordering::Relaxed); // never on this path: a lock sweeps nothing
     }
     FORM.lock().state = State::Session; crate::video::lock::opened(); // AUTOLOCK (B712): the row is down — the veil lifts, every row repaints in one composite (video/lock.rs). LINE-NEUTRAL fold, code first.
+}
+
+/// MEMROOM (SBRKCEIL §S2, CONDITIONS-R3 6): the login's ring KDF found no memory in one piece (`keyring`): the
+/// person is signed in and the keyring stays locked. Said on this surface's own status line and as one notice.
+fn ring_refused_words() {
+    #[cfg(feature = "lumen")]
+    if let Some(m) = crate::keyring::door_refused_take() {
+        FORM.lock().message = "Your keyring did not open: not enough memory in one piece. You are signed in; it stays locked.";
+        let mut l = [0u8; 128];
+        let n = crate::usermem::fill(&mut l, format_args!("It needs {} MB in one piece and this computer could not set that aside. You are signed in; your keyring stays locked.", m.div_ceil(1024)));
+        let _ = crate::video::notify(b"system", b"Your keyring did not open", &l[..n], b"", 0, b"");
+    }
 }
 
 /// SCREENLOCK: is the locked screen up?

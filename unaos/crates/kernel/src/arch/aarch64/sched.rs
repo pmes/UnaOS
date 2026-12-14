@@ -4990,7 +4990,7 @@ pub fn kill_check_current() {
 /// is: **the address-space slot is torn down, the joiner is released, and the task will never execute
 /// again.** Kernel-stack reclamation is scheduler-internal and is NOT part of the confirmation contract.
 fn retire_killed(idx: usize, task: Box<Task>) {
-    let tid = task.id;
+    let tid = task.id; #[cfg(feature = "lumen")] crate::keyring::kdf_task_gone(tid as u64); // MEMROOM: a killed SYS_KDF waiter leaves the one waiter word (condition 2). SAME-LINE fold
     let ttbr0 = task.user_ttbr0;
     // SPREAD-3: the off-CPU reap arm — release this task's committed EL0 residency. Mirrors the
     // `exit()` arm exactly (same `user_entry != 0` EL0 test, same recorded `cpu`), because a killed
@@ -5047,7 +5047,7 @@ pub fn exit() -> ! {
     let cpu = percpu::this_cpu().cpu_index as usize;
     mask_irq();
     let raw = SCHED[cpu].current.load(Ordering::Acquire) as *mut Task;
-    assert!(!raw.is_null(), "exit: no current task");
+    assert!(!raw.is_null(), "exit: no current task"); #[cfg(feature = "lumen")] crate::keyring::kdf_task_gone(unsafe { (*raw).id } as u64); // MEMROOM: a task that ends while it is the SYS_KDF waiter leaves the waiter word (condition 2). SAME-LINE fold
     unsafe {
         // M6d (baremetal only): if this task owns a private address-space slot (ASID != 0), tear it down
         // HERE — repoint this core's TTBR0 off the dead slot root and broadcast-invalidate its ASID (see

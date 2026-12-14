@@ -30219,7 +30219,14 @@ fn sys_kdf(a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     if let Err(e) = copy_from_user(&mut inb, a0) {
         return e;
     }
-    let r = crate::keyring::kdf(&inb);
+    // MEMROOM: the ring's fulfiller (SYS_RINGKEY's trust) borrows the kernel's KDF run; every other caller is charged
+    // on the heap pool for `m` (`usermem`, What::Kdf) — refused = -ENOMEM, said.
+    let row = caller_row();
+    #[cfg(feature = "busreg")]
+    let holder = matches!(crate::bus_route::fulfiller_row(holocron_core::wire::VERB_UNLOCK), Some((r, g)) if r == row && row < BUSX_MBOX.len() && SLOT_GEN[row].load(Ordering::Acquire) == g);
+    #[cfg(not(feature = "busreg"))]
+    let holder = { let _ = row; false };
+    let r = crate::keyring::kdf_for(&inb, crate::arch::memory::current_slot().unwrap_or(crate::usermem::SLOT_NONE), holder);
     crate::keyring::wipe(&mut inb);
     match r {
         Ok(mut key) => {
