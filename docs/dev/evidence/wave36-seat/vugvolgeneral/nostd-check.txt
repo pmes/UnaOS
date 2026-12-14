@@ -1,0 +1,7 @@
+START 2026-12-14T14:31:18Z load 5.67 cmd: cargo check --offline -p volmesh_core --no-default-features
+    Checking volmesh_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/volmesh_core)
+    Finished `dev` profile [unoptimized] target(s) in 0.96s
+EXIT 0 WALL 1 s
+START 2026-12-14T14:31:19Z load 5.67 cmd: cargo check --offline -p geom_core --no-default-features
+    Finished `dev` profile [unoptimized] target(s) in 0.13s
+EXIT 0 WALL 1 s

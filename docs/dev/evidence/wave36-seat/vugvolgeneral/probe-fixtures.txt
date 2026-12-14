@@ -1,0 +1,30 @@
+b1 plate 40x30x10 minus r5 through: solids 1 shells 1 faces 7 edges 15 verts 10; validate Ok([1]); volume Ok(11214.60183660255) expect 11214.601836602551 rel 1.6219830450056505e-16
+   faces ["Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Cylinder[uv]r"]
+   edges LLLLCLLLLCLLLLL
+   cyl r 5 u [0.0000, 6.2832] v [1.0000, 11.0000] name Name { op: Extrude, role: Side, a: 0, b: 0 }
+b2 kirsch quarter by difference then intersection: REFUSED Contact { what: "vertex on face", a: Id(9), b: Id(23) }
+b2' quarter plate minus corner cylinder: REFUSED Contact { what: "edge meets edge", a: Id(9), b: Id(8) }
+c L bracket: solids 1 shells 1 faces 12 edges 30 verts 20; validate Ok([0]); volume Ok(15600.0) expect 15600 rel 0e0
+   faces ["Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Plane"]
+   edges LLLLLLLLLLLLLLLLLLLLLLLLLLLLLL
+d boss: solids 1 shells 1 faces 8 edges 15 verts 10; validate Ok([0]); volume Ok(12785.398163397445) expect 12785.398163397449 rel 2.845416904971067e-16
+   faces ["Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Cylinder[uv]"]
+   edges LLLLLLLLCLLLLCL
+   cyl r 5 u [0.0000, 6.2832] v [5.0000, 15.0000] name Name { op: Extrude, role: Side, a: 0, b: 0 }
+e fillet one box edge r3: solids 1 shells 1 faces 7 edges 15 verts 10; validate Ok([0]); volume Ok(11980.685834705768) expect 11980.68583470577 rel 1.5182681764983686e-16
+   faces ["Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Cylinder[uv]"]
+   edges LLLLLLLLLLLLLCC
+   cyl r 3 u [0.0000, 1.5708] v [0.0000, 10.0000] name Name { op: Fillet, role: Blend, a: 17, b: 0 }
+f blind round pocket: solids 1 shells 1 faces 8 edges 15 verts 10; validate Ok([0]); volume Ok(11528.761101961527) expect 11528.76110196153 rel 3.155567866240839e-16
+   faces ["Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Planer", "Cylinder[uv]r"]
+   edges LLLLLLLLCLLLLCL
+   cyl r 5 u [0.0000, 6.2832] v [0.0000, 6.0000] name Name { op: Extrude, role: Side, a: 0, b: 0 }
+f' blind square pocket: solids 1 shells 1 faces 11 edges 24 verts 16; validate Ok([0]); volume Ok(11000.0) expect 11000 rel 0e0
+   faces ["Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Planer", "Planer", "Planer", "Planer", "Planer"]
+   edges LLLLLLLLLLLLLLLLLLLLLLLL
+g disjoint: solids 2 shells 2 faces 12 edges 24 verts 16; validate Ok([0, 0]); volume Ok(1999.9999999999998) expect 2000 rel 1.1368683772161603e-16
+   faces ["Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Plane", "Plane"]
+   edges LLLLLLLLLLLLLLLLLLLLLLLL
+h thin wall: solids 1 shells 1 faces 6 edges 12 verts 8; validate Ok([0]); volume Ok(600.0) expect 600 rel 0e0
+   faces ["Plane", "Plane", "Plane", "Plane", "Plane", "Plane"]
+   edges LLLLLLLLLLLL

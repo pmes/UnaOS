@@ -1,0 +1,29 @@
+START 2026-12-14T14:32:41Z load 4.71 cmd: cargo test --offline -p volmesh_core --test general_budget
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 1.74s
+     Running tests/general_budget.rs (/root/unaos-bench/scratch/cloud/wave36/vugvolgeneral/tgt/debug/build/volmesh_core/54c1724b4f6055a9/out/general_budget-54c1724b4f6055a9)
+
+running 1 test
+test past_the_budget_refuses_too_large_before_meshing ... FAILED
+
+failures:
+
+---- past_the_budget_refuses_too_large_before_meshing stdout ----
+TooLarge: the mesh needs 1527350648 elements, the budget is 100000; peak 11852 bytes against 4000000 bytes
+estimate 5042 against the real 17127 T10 at h 5 (ratio 0.294)
+budget 11084 between them: TooLarge: the mesh needs 17127 elements, the budget is 11085
+
+thread 'past_the_budget_refuses_too_large_before_meshing' (21343) panicked at unaos/libs/cad/volmesh_core/tests/general_budget.rs:66:5:
+assertion `left == right` failed
+  left: 11085
+ right: 11084
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    past_the_budget_refuses_too_large_before_meshing
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.09s
+
+error: test failed, to rerun pass `-p volmesh_core --test general_budget`
+EXIT 101 WALL 10 s
