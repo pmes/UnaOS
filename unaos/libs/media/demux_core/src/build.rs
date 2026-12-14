@@ -12,9 +12,11 @@ use alloc::vec::Vec;
 use crate::TrackKind;
 
 // DEMUX-STREAM-TABLE (LEDGER SR1396): the ONE moov writer and the ONE sample table it reads.
+mod fmp4;
 mod frag;
 mod moov;
 mod table;
+pub use fmp4::{Fmp4Stream, FragRule}; // STREAM-FMP4 (SR1404): the streamed fragmented MP4
 #[cfg(test)]
 use moov::udta_chpl;
 use table::Table;
@@ -1597,6 +1599,8 @@ impl<S: Sink> MkvStream<S> {
 pub enum MuxStream<S: Sink> {
     Mp4(Mp4Stream<S>),
     Mkv(MkvStream<S>),
+    /// STREAM-FMP4 (SR1404): the fragmented MP4, begun by [`MuxStream::begin_fragmented`] (the kernel never begins it).
+    Fmp4(Fmp4Stream<S>),
 }
 
 impl<S: Sink> MuxStream<S> {
@@ -1607,11 +1611,36 @@ impl<S: Sink> MuxStream<S> {
         })
     }
 
+    /// STREAM-FMP4 (SR1404): an MP4 written fragmented by `rule` ([`Fmp4Stream`]): whole up to its last fragment at every
+    /// moment, every write at the end.
+    pub fn begin_fragmented(sink: S, rule: FragRule) -> Result<Self, S::Error> {
+        Ok(MuxStream::Fmp4(Fmp4Stream::begin(sink, rule)?))
+    }
+
+    /// STREAM-FMP4 (SR1404): what the fragmented moov carries ([`Fmp4Stream::extras`]), before the first fragment; the
+    /// other layouts take their extras at [`MuxStream::finish`] (a no-op here).
+    pub fn extras_first(&mut self, x: &Mp4Extras) -> Result<(), alloc::string::String> {
+        match self {
+            MuxStream::Fmp4(m) => m.extras(x),
+            _ => Ok(()),
+        }
+    }
+
+    /// STREAM-FMP4 (SR1404): the fragments written whole ([`Fmp4Stream::fragments`]); 0 on the other layouts (whole only
+    /// at finish).
+    pub fn fragments(&self) -> u64 {
+        match self {
+            MuxStream::Fmp4(m) => m.fragments(),
+            _ => 0,
+        }
+    }
+
     /// [`Mp4Stream::track`] (never refused) or [`MkvStream::track`] (refuses a codec it does not write, by name).
     pub fn track(&mut self, spec: TrackSpec) -> Result<usize, alloc::string::String> {
         match self {
             MuxStream::Mp4(m) => Ok(m.track(spec)),
             MuxStream::Mkv(m) => m.track(spec),
+            MuxStream::Fmp4(m) => m.track(spec),
         }
     }
 
@@ -1623,6 +1652,7 @@ impl<S: Sink> MuxStream<S> {
                 Ok(())
             }
             MuxStream::Mkv(m) => m.respec(track, spec),
+            MuxStream::Fmp4(m) => m.respec(track, spec),
         }
     }
 
@@ -1630,6 +1660,7 @@ impl<S: Sink> MuxStream<S> {
         match self {
             MuxStream::Mp4(m) => m.push(track, s),
             MuxStream::Mkv(m) => m.push(track, s),
+            MuxStream::Fmp4(m) => m.push(track, s),
         }
     }
 
@@ -1637,6 +1668,7 @@ impl<S: Sink> MuxStream<S> {
         match self {
             MuxStream::Mp4(m) => m.len(),
             MuxStream::Mkv(m) => m.len(),
+            MuxStream::Fmp4(m) => m.len(),
         }
     }
 
@@ -1644,6 +1676,7 @@ impl<S: Sink> MuxStream<S> {
         match self {
             MuxStream::Mp4(m) => m.video_bytes(),
             MuxStream::Mkv(m) => m.video_bytes(),
+            MuxStream::Fmp4(m) => m.video_bytes(),
         }
     }
 
@@ -1657,6 +1690,14 @@ impl<S: Sink> MuxStream<S> {
             MuxStream::Mp4(m) => m.finish(opts, x),
             MuxStream::Mkv(m) => {
                 mkv_refuses_extras(x)?;
+                m.finish()
+            }
+            // STREAM-FMP4 (SR1404): the moov is out; `x` must be what [`MuxStream::extras_first`] set (refused by name
+            // otherwise: the file could not carry it). `opts` is not read (one sample per trun entry, movie timescale 1000).
+            MuxStream::Fmp4(m) => {
+                if alloc::format!("{:?}", x) != alloc::format!("{:?}", m.extras_set()) {
+                    return Err(alloc::string::String::from("fragmented: finish's extras differ from those the moov carries (set them before the first fragment)").into());
+                }
                 m.finish()
             }
         }

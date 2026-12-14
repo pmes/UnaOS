@@ -43,7 +43,6 @@ pub(crate) enum Fields {
     /// Duration, size, flags and composition offset per sample; `trun` version 1 (the one-shot's bytes).
     All,
     /// What varies (see the module).
-    #[allow(dead_code)] // the streamed writer's (SR1404)
     Varying,
 }
 

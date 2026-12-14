@@ -1,0 +1,36 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 5.08s
+     Running tests/fmp4_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/f5b1be3b14804378/out/fmp4_heap-f5b1be3b14804378)
+
+running 2 tests
+test streamfmp4_memory_independent_of_length ... FAILED
+test streamfmp4_mfra_adds_its_index_exactly ... FAILED
+
+failures:
+
+---- streamfmp4_memory_independent_of_length stdout ----
+no mfra: 10 s (149880, 65101, 10), 2 h (59406280, 46117069, 7200), 20 h (593455480, 461161069, 72000)
+
+thread 'streamfmp4_memory_independent_of_length' (11536) panicked at unaos/libs/media/demux_core/tests/fmp4_heap.rs:111:5:
+assertion `left == right` failed: 10 s and 2 h peaks
+  left: 149880
+ right: 59406280
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- streamfmp4_mfra_adds_its_index_exactly stdout ----
+mfra: 2 h 7200 fragments peak 59529544 (no mfra 59406280); 20 h 72000 fragments peak 594616696; closed form 2 h 123264, 20 h 1161216
+
+thread 'streamfmp4_mfra_adds_its_index_exactly' (11539) panicked at unaos/libs/media/demux_core/tests/fmp4_heap.rs:125:5:
+assertion `left == right` failed: the index's growth is its closed form
+  left: 535087152
+ right: 1037952
+
+
+failures:
+    streamfmp4_memory_independent_of_length
+    streamfmp4_mfra_adds_its_index_exactly
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.47s
+
+error: test failed, to rerun pass `-p demux_core --test fmp4_heap`
