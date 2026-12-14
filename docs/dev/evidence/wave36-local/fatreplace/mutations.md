@@ -47,3 +47,34 @@ xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true … -> PASS ::` (README).
 
 The script is `exec/scratch/fatreplace/mut/c1.py`. The good file was restored by copy afterwards, and the tree read
 clean.
+
+## R14: every mutation on the tip 44529177a (code 9a7300fc9), the same lane
+
+Each run applied one mutation by `exec/scratch/fatreplace/mut/apply14.py`, ran the lane once, and restored the good
+files by copy (checked by `cmp`); the tree read clean before each run and after the last. The runner waited for no
+`qemu-system` and at least 6 GB free before each run, but other seats' QEMUs started during some runs, so these runs
+did not all hold one QEMU at a time. Excerpts: `r14-mutation-<id>-excerpt.log` (the KELF line, the `[fatreplace]`
+lines and the witness). Every field listed is the one that differs from the PASS; the rest read as in the PASS.
+
+| id | mutation | red on |
+|---|---|---|
+| M1 | deferred publish | `mixed=1 desc_mixed=1 stale_refused=0 contended=unfinished fence=false dirrace=lost-answer lostpub=nocb stalewriters=ok,setup,ok caller=trash:bad` |
+| M2 | swap compare skipped | `clobbered=2 nametie=false` |
+| M3 | old chain freed before the publish | `mixed=41 desc_mixed=2 stale_refused=0 clobbered=2 contended=unfinished nametie=false fence=false dirrace=lost-answer lostpub=nocb stalewriters=ok,setup,ok` |
+| M4 | `write_grow` without its compare | NOT SHOWN: the run stalled early in the boot (serial log 723 lines, `completion verdict 'truncated'` at 300.8 s), no witness line. Not re-run (no repeat runs, R113). M4 was red at a08e83b94 (R12 table above). |
+| L1 | `vol_lock` always grants | `contended=nowait` |
+| G1 | name dropped from the publish compare | `nametie=false` |
+| R1 | `seq_read` never re-runs | `fence=false` |
+| P1 | x86 `with_fat_lock` without `FAT_MUTATION` | `xclaim=bad` (xclaim_dup=90) |
+| C1 | `publish_staged` re-runs the choice | `stagechoice=false` |
+| D1a | `dir_lock_body` without `DIR_MUTATION` | `dirrace=lost-entry lostpub=nocb stalewriters=ok,setup,ok` |
+| D1b | no read-back before the old chain's free | `lostpub=chain-freed stalewriters=ok,setup,ok` |
+| K1 | volume slot keyed by the source's name | `alias=split` |
+| B1 | `claim_run` without its rollback | `claimfault=diverged` |
+| B2 | `set_fat_entry_inner` without its rollback | `claimfault=tail` |
+| S1 | `create_slot_write` without its free re-check | `stalewriters=erased,ok,ok` |
+| S2 | both delete compares off | `stalewriters=ok,erased,ok` |
+| S3 | `move_entry` without its source re-check | `stalewriters=ok,ok,moved` |
+
+`stalewriters=…,setup,…` under M1/M3/D1a/D1b: leg (b)'s setup failed on the state the earlier mutated legs left; it is
+red, but it is not leg (b)'s own compare that shows it.

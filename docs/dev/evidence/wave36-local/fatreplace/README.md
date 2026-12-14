@@ -172,3 +172,64 @@ zeolite metrics line, not a marker). Full capture: `r13-testfat-sf-serial.log`.
   characters, which matches nothing. The witness line is a property of this kernel's own run; timing-sensitive
   legs (contended, xclaim) answered the same as at a08e83b94.
 - aarch64: compile-only, unshown.
+
+## R14 (review2 D1 / D2 / B / A / E): the witness at 9a7300fc9
+
+Lane `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300`, clean tree at 9a7300fc9 (the README commit after it is docs
+only). Full capture: `r14-testfat-sf-serial.log`; the FATREPLACE PASS is its line 1963.
+
+```
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=90 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+```
+
+What changed in the code (design scratch §24-§29, measured PASS before code):
+- **D1, the x86 directory lock is real.** `DIR_MUTATION` is taken on both arches: preempt-off, interrupts as the
+  caller had them, re-entrant by owner (the task id, or `cpu | 1<<63` outside a task). Every direct FAT directory
+  writer runs under it and re-checks the bytes it overwrites, answering `Stale` when they moved: the two 8.3
+  creates and the LFN create (free re-check, bounded retry), `write_dir_entry_name`, `delete_located`,
+  `move_entry`, `create_dir`, `rename_lfn_in_dir`, and the PEND defer and flush paths. The swap reads its slot
+  back under the lock before it frees the old chain. If the slot still names the old first cluster, the answer is
+  `Unsure("publish-lost")`; if the read fails, `Unsure("readback-failed")`. In both the old chain is kept.
+- **D2.** The volume lock slot is keyed by `source_unit`: two names for one card share one slot.
+- **B.** `claim_run` and `set_fat_entry_inner` put the written FAT copies back when a copy write fails (the tail
+  link included). removable.rs `fat1_set` runs under the FAT-table lock with the same rollback; it has no leg.
+- **A.** `contended=blocked` needs the contender to be seen WAITING on the slot (`VOL_WAITER`), not a timer; a
+  contender that never waited is `nowait` → FAIL. A fixture skip is FAIL (the spec FORBIDs `-> SKIP`).
+- **E.** A refused post-publish rekey is logged (`[fatreplace] owner row left at 0 (rekey refused)`).
+
+The new legs:
+- `dirrace=ok`: just before the publish (at `publish_if`'s entry, before the lock), a racer task on another CPU
+  starts ONE read-modify-write of the directory sector that holds FRPL.TXT and FRPLR.TXT, under the directory lock,
+  holding it 200 ms between its read and its write (it flips a byte of FRPLR.TXT's last-write time). The publish
+  waits for it: the answer is Replaced, FRPL.TXT reads NEW, and FRPLR.TXT carries the racer's byte. The racer's
+  `[lock]` held-too-long / spin-wait diagnostics in the capture are expected. The leg shows that the lock orders two
+  holders on two CPUs; that every real writer takes it is D1.1's write-site table in the design, not this leg.
+- `lostpub=ok`: right after the publish's write, a RAW write (outside the lock) puts the pre-publish sector back.
+  The read-back keeps the old chain: the answer is Unsure, FRPL.TXT reads OLD whole, the new chain is the only loss,
+  and the capture carries `[fatreplace] old chain kept: publish-lost`.
+- `stalewriters=ok,ok,ok`: a directory write whose located facts went stale answers `Stale` and writes nothing.
+  (a) the create slot write into a slot taken since the scan (the occupant stays); (b) a delete whose located name
+  or first cluster moved (`delete_located_named`); (c) `move_entry` after a raw write bumped the source slot's size
+  between its locate and its source re-check: the destination entry is withdrawn.
+- `claimfault=ok`: a claim whose copy-1 write fails (case 1), and a claim whose tail link's copy-1 write fails
+  (case 2), each answer Err and leave both FAT copies byte-identical to before: no copy-0 claim, no diverged copy.
+  The allocator's hint is pinned so the claim lands where the leg looks.
+- `alias=same`: `Default` and the `Usb` unit it names map to one volume slot.
+
+The capture has no `:: FATRACE:` line (the spec now FORBIDs it). The R12/R13 captures had one, from the fixture's
+nested write inside the publish; since R14 the tripwire counts only at the lock's depth 0, inside the lock.
+
+Red on this run, none from this code: the six base reds under "The lane", plus `PWRDRAIN`, a registered flake
+(docs/dev/FIXTURE_FLAKES.md). The spec replay (`r14-x86-fat-spec-replay.txt`): the FATREPLACE REQUIRE is green and
+its three FORBIDs (FAIL, SKIP, `:: FATRACE:`) have 0 hits; the other rows are as described under "The witness".
+
+The lane run started with no other `qemu-system` running and 16 GB available; whether another seat's QEMU started
+during it was not recorded. Mutations: `mutations.md` (R14): 16 of 17 red on their own fields; M4's run truncated
+before the fixture and was not re-run.
+
+Not done in this round: C (the TRASH / RESTORE bus verb) stops before its una-abi lines. Every live FAT mount has
+the kernel as its mounting principal, so a move "as the calling principal" (`FatBackend::authorize_write`) answers
+-EACCES for every ring-3 caller on every FAT home; which check counts on FAT is the seat's to rule (readings in
+exec scratch `fatreplace/design.md` §30). The move-entry crash window found in review: `move-window.md`.
+
+aarch64: compile-only (x86 and aarch64 witness builds type-check), unshown.

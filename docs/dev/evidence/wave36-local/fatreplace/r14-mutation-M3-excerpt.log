@@ -1,0 +1,5 @@
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0x766989 pg=1895
+:: KELFHASH: slot=A hash=ok sha=5818a1b5 why=ok bad=0 -> PASS ::
+:: KELFHASH: slot=A hash=ok sha=5818a1b5 why=ok bad=0 -> PASS ::
+:: FATREPLACE: writes=13 publish_at=12 cases=13 replaced=8 kept=4 unsure=1 mixed=41 reader_mixed=0 desc_mixed=2 desc_reverts=0 stale_refused=0 clobbered=2 lost_clusters=12 lost_max=3 reader_leg_lost=-2 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=unfinished nametie=false fence=false fence_attempts=1 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=lost-answer lostpub=nocb stalewriters=ok,setup,ok claimfault=ok alias=same barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> FAIL ::
+[fatreplace] first bad case: mode=1 k=12 answer=unsure medium=chain-freed
