@@ -1,0 +1,28 @@
+load-gate: load 2.73 avail 15218 MB at 22:54:34
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.39s
+     Running tests/road_cost.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/8a79eb96da8dcd41/out/road_cost-8a79eb96da8dcd41)
+
+running 2 tests
+test ic0_on_the_sr1349_lug_retries_with_a_shift_and_says_so ... ok
+test auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree has been running for over 60 seconds
+test auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree ... FAILED
+
+failures:
+
+---- auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree stdout ----
+h 3.1: DOF 21105, plan 1.8125e9 multiply-adds (ENVELOPE_FLOPS 2.0e9): road Envelope
+
+thread 'auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree' (12881) panicked at unaos/libs/cad/fea_core/tests/road_cost.rs:64:5:
+assertion `left == right` failed: Auto past the cost never starts the factor
+  left: Some(2021059807.5)
+ right: None
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 63.09s
+
+error: test failed, to rerun pass `-p fea_core --test road_cost`

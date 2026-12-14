@@ -152,6 +152,66 @@ impl Load {
     }
 }
 
+/// FEAROUNDHOLE (LEDGER SR1407): the stage a study is in, as [`run_watched`] reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    /// Element stiffnesses into K.
+    Assembling,
+    /// The envelope Cholesky (the direct road).
+    Factoring,
+    /// PCG (with its incomplete factor first under IC(0)).
+    Iterating,
+    /// Stresses, the reactions, the balance and the error estimate.
+    Recovering,
+}
+
+impl Stage {
+    /// The stage in the words a face shows ("assembling the stiffness", ...).
+    pub fn words(&self) -> &'static str {
+        match self {
+            Stage::Assembling => "assembling the stiffness",
+            Stage::Factoring => "factoring the stiffness (the direct solve)",
+            Stage::Iterating => "solving (iterating)",
+            Stage::Recovering => "recovering the stresses and the error estimate",
+        }
+    }
+}
+
+/// FEAROUNDHOLE (LEDGER SR1407): what [`run_watched`] tells its caller: the stage, the fraction of it done (never
+/// decreasing within a stage; None where the stage cannot tell), and on the direct road the factor's predicted
+/// multiply-adds (geom_core `EnvelopePlan::flops`), stated BEFORE the factor starts, so a caller who forced the envelope
+/// on a large study sees its cost up front ([`Progress::words`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Progress {
+    pub stage: Stage,
+    pub fraction: Option<f64>,
+    pub work: Option<f64>,
+}
+
+impl Progress {
+    /// The stage, its percentage, and for the direct road its predicted work in words: "about N multiply-adds: <class>"
+    /// with the class from the measured release rate (1.6e9 multiply-adds a second on the SR1407 machine; a debug build
+    /// about 23 times slower): up to [`crate::ENVELOPE_FLOPS`] "seconds", up to 100 x it "minutes", past that "tens of
+    /// minutes or more".
+    pub fn words(&self) -> alloc::string::String {
+        let mut s = alloc::string::String::from(self.stage.words());
+        if let Some(f) = self.fraction {
+            s.push_str(&alloc::format!(", {:.0} %", 100.0 * f));
+        }
+        if let Some(w) = self.work {
+            let class = if w <= crate::ENVELOPE_FLOPS {
+                "seconds"
+            } else if w <= 100.0 * crate::ENVELOPE_FLOPS {
+                "minutes"
+            } else {
+                "tens of minutes or more"
+            };
+            s.push_str(&alloc::format!(" (about {w:.1e} multiply-adds: {class})"));
+        }
+        s
+    }
+}
+
 /// Which of geom_core's sparse roads solves the constrained system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Road {
@@ -422,6 +482,14 @@ fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, boo
 /// Run the study: resolve, connectivity, rigid-mode check, D, loads, assembly, the constrained solve, the results and
 /// the balance, in that order; the first refusal returns.
 pub fn run(s: &Study) -> Result<StudyResult, FeaError> {
+    run_watched(s, &mut |_| true)
+}
+
+/// FEAROUNDHOLE (LEDGER SR1407): [`run`] with `watch` asked at each stage's start, every 256th element of the assembly,
+/// every 64th column of the envelope factor, every 1,024 rows of IC(0) and every PCG iteration, and twice in the
+/// recovery; false stops the study: `FeaError::Stopped { stage }`, no result, every buffer dropped (no thread: the
+/// caller's closure is the only seam). A watch that always continues is [`run`], bit for bit.
+pub fn run_watched(s: &Study, watch: &mut dyn FnMut(Progress) -> bool) -> Result<StudyResult, FeaError> {
     // FEA-RESULT-BYTES (VUGFEASUPPORTS): the resolution stage's vectors (the active connectivity and faces, the node
     // frames) are checked against the budget BEFORE they are allocated, from the mesh's counts; once built, their exact
     // capacities (with the load lists, the fits, the prescribed values and the load vector) are the BASE every later
@@ -467,6 +535,6 @@ pub fn run(s: &Study) -> Result<StudyResult, FeaError> {
     if f.iter().all(|&v| v == 0.0) && !moving {
         return Err(FeaError::NoLoad);
     }
-    let solved = solve::solve(s, &a, &frames, &d, &f, base)?;
-    result::results(s, &a, &frames, &d, &f, solved, d.recalled || rho_recalled, base)
+    let solved = solve::solve(s, &a, &frames, &d, &f, base, watch)?;
+    result::results(s, &a, &frames, &d, &f, solved, d.recalled || rho_recalled, base, watch)
 }

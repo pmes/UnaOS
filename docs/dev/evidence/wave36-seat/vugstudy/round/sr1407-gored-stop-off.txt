@@ -1,0 +1,33 @@
+load-gate: load 5.85 avail 15156 MB at 22:57:39
+   Compiling geom_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/geom_core)
+   Compiling mesh_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/mesh_core)
+   Compiling sketch_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/sketch_core)
+   Compiling brep_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/brep_core)
+   Compiling material_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/material_core)
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/volmesh_core)
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 5.47s
+     Running tests/stop.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/0e97b7a7e4dcca32/out/stop-0e97b7a7e4dcca32)
+
+running 1 test
+test a_watched_study_reports_its_stages_and_stops_promptly_inside_each_holding_nothing ... FAILED
+
+failures:
+
+---- a_watched_study_reports_its_stages_and_stops_promptly_inside_each_holding_nothing stdout ----
+Envelope: 240 progress calls; e.g. "factoring the stiffness (the direct solve), 41 % (about 7.6e8 multiply-adds: seconds)"
+Pcg: 404 progress calls; e.g. "solving (iterating), 0 %"
+stop inside Assembling (Envelope): returned 0.0000 s after the stop, asked again 0 times, heap +0 bytes against before
+stop inside Factoring (Envelope): returned 6.3988 s after the stop, asked again 137 times, heap +0 bytes against before
+
+thread 'a_watched_study_reports_its_stages_and_stops_promptly_inside_each_holding_nothing' (26022) panicked at unaos/libs/cad/fea_core/tests/stop.rs:105:9:
+Factoring: Some(Stopped { stage: Recovering })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_watched_study_reports_its_stages_and_stops_promptly_inside_each_holding_nothing
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.10s
+
+error: test failed, to rerun pass `-p fea_core --test stop`

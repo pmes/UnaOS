@@ -27,16 +27,40 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use geom_core::Vec3;
-use geom_core::linalg::{EnvelopeFactor, Pcg, Precond, Solution, SolveRefusal, SymCsr, rcm, rcm_bytes, solve_pcg};
+use geom_core::linalg::{EnvelopeFactor, Pcg, Precond, Solution, SolveRefusal, SymCsr, rcm, rcm_bytes, solve_pcg_watched};
 use material_core::{Derived, Voigt6};
 
 use crate::FeaError;
-use crate::assemble::assemble;
-use crate::study::{Active, Road, Study};
+use crate::assemble::assemble_watched;
+use crate::study::{Active, Progress, Road, Stage, Study};
 use crate::support::Frames;
 
 const W: usize = core::mem::size_of::<usize>();
 const F: usize = core::mem::size_of::<f64>();
+
+/// FEAROUNDHOLE (LEDGER SR1407): the most multiply-adds (geom_core `EnvelopePlan::flops`, Σ w_i² / 2 after RCM) for
+/// which `Road::Auto` takes the envelope Cholesky; past it Auto takes PCG. DERIVATION (measured at SR1407, release, one
+/// core of the 4-core seat machine; the evidence's tables): the factor runs at 1.6e9 multiply-adds a second, so 2e9 is
+/// about 1.3 s (about 30 s in a debug build, 23 times slower). The envelope / IC(0) wall-time ratio by factor cost:
+///
+/// | study (h 5) | Σ w² / 2 | envelope | PCG IC(0) | ratio |
+/// |---|---|---|---|---|
+/// | the lug through a document, with SR1408's octree | 6.2e8 | 0.42 s | 1.08 s | 0.39 |
+/// | the plain cantilever bar | 7.3e8 | 0.46 s | 0.85 s | 0.54 |
+/// | the lug through a document | 1.05e9 | 0.64 s | 1.65 s | 0.39 |
+/// | the bar with one round hole, with SR1408's octree and grade 1.6 | 3.6e11 | 220 s, then Unbalanced | 5.9 s | 37 |
+/// | the bar with one round hole, at SR1407's cut | 1.8e12 | 1,345 s (3.7 GB), then Unbalanced | 21.3 s | 63 |
+///
+/// Under it the direct road is the faster one and exact to rounding; past a few 1e11 it is 37 to 63 times slower and its
+/// rounding then fails the balance check (owed FEA-ENVELOPE-DRIFT). 2e9 sits past the last measured envelope win and
+/// two orders below the first measured loss.
+pub const ENVELOPE_FLOPS: f64 = 2e9;
+
+/// FEAROUNDHOLE (LEDGER SR1407): the IC(0) diagonal shifts PCG tries in order after a breakdown (the diagonal scaled by
+/// 1 + alpha; geom_core `solve_pcg_watched`). Measured: the SR1349 lug (swept, h 5) breaks down unshifted and holds at
+/// 1e-3 (573 iterations, 0.59 s; block-Jacobi 2,006, 0.82 s); three round holes in the cantilever hold at 1e-1 (868
+/// iterations, 32.5 s; block-Jacobi 59.8 s). A study whose factor holds unshifted is bit-identical to SR1342's.
+pub const IC0_SHIFTS: [f64; 4] = [0.0, 1e-3, 1e-2, 1e-1];
 
 /// The solved study before its results.
 pub(crate) struct Solved {
@@ -50,6 +74,8 @@ pub(crate) struct Solved {
     pub iterations: usize,
     pub residual: f64,
     pub bytes: usize,
+    /// The IC(0) shift used (0 when none).
+    pub shift: f64,
     pub constrained: usize,
     pub elements: usize,
     /// Σ_i |(K_fc ū_c)_i| over the nodes (the free part, per node): the LIFTING forces the prescribed motion puts on
@@ -233,14 +259,15 @@ fn constrained(
     Ok((SymCsr::from_parts(n, row_start, col, val)?, peak))
 }
 
-/// THE ROAD CHOICE: the study's road, with Auto resolved by bytes: the envelope when the bytes it needs fit what is left
-/// of the budget (`needed <= left`, the boundary included), else PCG; `needed = None` (its factor alone did not fit)
-/// is PCG. Pure, so both outcomes and the boundary are unit-tested; since VUGFEASTREAM the assembly no longer masks the
-/// branch and a study reaches it (tests/auto_road.rs).
-pub(crate) fn choose_road(road: Road, needed: Option<usize>, left: usize) -> Road {
+/// THE ROAD CHOICE: the study's road, with Auto resolved by bytes AND cost: the envelope when the bytes it needs fit
+/// what is left of the budget (`needed <= left`, the boundary included) and its factor's predicted multiply-adds are at
+/// most [`ENVELOPE_FLOPS`] (the boundary included; FEAROUNDHOLE SR1407: until then Auto looked at bytes alone and took a
+/// 22-minute factor for one round hole), else PCG; `needed = None` (its plan alone did not fit) is PCG. Pure, so every
+/// outcome and both boundaries are unit-tested; tests/auto_road.rs and tests/road_cost.rs reach them through studies.
+pub(crate) fn choose_road(road: Road, needed: Option<usize>, left: usize, flops: f64) -> Road {
     match road {
         Road::Auto => match needed {
-            Some(b) if b <= left => Road::Envelope,
+            Some(b) if b <= left && flops <= ENVELOPE_FLOPS => Road::Envelope,
             _ => Road::Pcg,
         },
         r => r,
@@ -251,11 +278,20 @@ pub(crate) fn choose_road(road: Road, needed: Option<usize>, left: usize) -> Roa
 /// frames, the load vector: `crate::study::run`). Every stage's figure below is base + what the stage adds, checked
 /// against the budget before what it counts is allocated; `held_k` is base + the frames' Q list, the held flags, the
 /// right-hand side and the prescribed values (when any) + K.
-pub(crate) fn solve(s: &Study, a: &Active, fr: &Frames, d: &Derived<Voigt6>, f: &[f64], base: usize) -> Result<Solved, FeaError> {
+pub(crate) fn solve(
+    s: &Study,
+    a: &Active,
+    fr: &Frames,
+    d: &Derived<Voigt6>,
+    f: &[f64],
+    base: usize,
+    watch: &mut dyn FnMut(Progress) -> bool,
+) -> Result<Solved, FeaError> {
     let elements = a.elements();
     let n = a.dofs();
     let too_large = |bytes: usize| FeaError::TooLarge { elements, dofs: n, bytes, budget: s.budget };
-    let asm = assemble(a.order, a.nodes, &a.cells, d, s.tol, s.budget.saturating_sub(base)).map_err(|e| match e {
+    let mut asm_watch = |x: f64| watch(Progress { stage: Stage::Assembling, fraction: Some(x), work: None });
+    let asm = assemble_watched(a.order, a.nodes, &a.cells, d, s.tol, s.budget.saturating_sub(base), &mut asm_watch).map_err(|e| match e {
         FeaError::Solve(SolveRefusal::TooLarge { bytes, .. }) => too_large(base.saturating_add(bytes)),
         e => e,
     })?;
@@ -363,12 +399,13 @@ pub(crate) fn solve(s: &Study, a: &Active, fr: &Frames, d: &Derived<Voigt6>, f: 
             // THE BOUNDARY (VUGFEASTREAM): the envelope is taken when its factor AND the solve's three n-vectors fit
             // what is left; SR1333's count omitted the vectors, so a budget inside them chose the envelope and then
             // refused TooLarge instead of taking PCG.
-            // The attempt's own allocation counts in the peak whether or not it is used: the factor's bytes, or, when it
-            // refused past its ordering stage, that stage (geom_core checks the ordering first, then the factor).
-            let fac = match EnvelopeFactor::factor(&kc, rem) {
-                Ok(fac) => {
-                    peak = peak.max(held_now.saturating_add(fac.bytes()));
-                    Some(fac)
+            // The attempt's own allocation counts in the peak whether or not it is used: the PLAN's (FEAROUNDHOLE SR1407:
+            // the order and envelope, before any factor value), then the factor's bytes when it is taken, or, when the
+            // plan refused past its ordering stage, that stage (geom_core checks the ordering first, then the index).
+            let plan = match EnvelopeFactor::plan(&kc, rem) {
+                Ok(plan) => {
+                    peak = peak.max(held_now.saturating_add(plan.plan_bytes));
+                    Some(plan)
                 }
                 Err(SolveRefusal::TooLarge { .. }) => {
                     // geom_core's own stages (EnvelopeFactor::factor): the ordering, then perm + inverse + first +
@@ -387,8 +424,12 @@ pub(crate) fn solve(s: &Study, a: &Active, fr: &Frames, d: &Derived<Voigt6>, f: 
                 }
                 Err(e) => return Err(FeaError::Solve(e)),
             };
-            road = choose_road(Road::Auto, fac.as_ref().map(|x| x.bytes().saturating_add(solve_vectors)), rem);
-            if let (Road::Envelope, Some(fac)) = (road, fac) {
+            let needed = plan.as_ref().map(|x| x.bytes.saturating_add(solve_vectors));
+            let flops = plan.as_ref().map_or(f64::INFINITY, |x| x.flops);
+            road = choose_road(Road::Auto, needed, rem, flops);
+            if let (Road::Envelope, Some(plan)) = (road, plan) {
+                let fac = factor_watched(&kc, plan, rem, watch)?;
+                peak = peak.max(held_now.saturating_add(fac.bytes()));
                 nat = Some((kc, fac));
             } else {
                 kc_nat = Some(kc);
@@ -425,8 +466,10 @@ pub(crate) fn solve(s: &Study, a: &Active, fr: &Frames, d: &Derived<Voigt6>, f: 
             }
             let rhs: Vec<f64> = perm.iter().map(|&old| fp[old]).collect();
             let p = Pcg { precond: Precond::Ic0, rel_tol: s.pcg_rel_tol, max_iter: s.pcg_max_iter };
-            let sol = solve_pcg(&kc, &rhs, &p, s.budget.saturating_sub(held_now)).map_err(|e| match e {
+            let mut it_watch = |x: f64| watch(Progress { stage: Stage::Iterating, fraction: Some(x), work: None });
+            let sol = solve_pcg_watched(&kc, &rhs, &p, &IC0_SHIFTS, s.budget.saturating_sub(held_now), &mut it_watch).map_err(|e| match e {
                 SolveRefusal::TooLarge { bytes, .. } => too_large(held_now.saturating_add(bytes)),
+                SolveRefusal::Stopped { .. } => FeaError::Stopped { stage: Stage::Iterating },
                 e => FeaError::Solve(e),
             })?;
             let stage = held_now.saturating_add(sol.bytes);
@@ -439,16 +482,23 @@ pub(crate) fn solve(s: &Study, a: &Active, fr: &Frames, d: &Derived<Voigt6>, f: 
             };
             let held_now = held_k.saturating_add(SymCsr::csr_bytes(n, kc.nnz()));
             let rem = s.budget.saturating_sub(held_now);
-            let run = || -> Result<(Solution, usize), SolveRefusal> {
+            let run = || -> Result<(Solution, usize), FeaError> {
                 if road == Road::Pcg {
                     let p = Pcg { precond: Precond::Jacobi3, rel_tol: s.pcg_rel_tol, max_iter: s.pcg_max_iter };
-                    let sol = solve_pcg(&kc, &fp, &p, rem)?;
+                    let mut it_watch = |x: f64| watch(Progress { stage: Stage::Iterating, fraction: Some(x), work: None });
+                    let sol = solve_pcg_watched(&kc, &fp, &p, &[0.0], rem, &mut it_watch).map_err(|e| match e {
+                        SolveRefusal::Stopped { .. } => FeaError::Stopped { stage: Stage::Iterating },
+                        e => FeaError::Solve(e),
+                    })?;
                     let b = sol.bytes;
                     return Ok((sol, b));
                 }
                 let fac = match fac {
                     Some(f) => f,
-                    None => EnvelopeFactor::factor(&kc, rem)?,
+                    None => {
+                        let plan = EnvelopeFactor::plan(&kc, rem)?;
+                        factor_watched(&kc, plan, rem, watch)?
+                    }
                 };
                 // A refusal of the solve's vectors names the whole stage, the factor it sits beside included.
                 let sol = fac.solve(&kc, &fp, rem.saturating_sub(fac.bytes())).map_err(|e| match e {
@@ -461,8 +511,8 @@ pub(crate) fn solve(s: &Study, a: &Active, fr: &Frames, d: &Derived<Voigt6>, f: 
                 Ok((sol, b))
             };
             let (sol, road_bytes) = run().map_err(|e| match e {
-                SolveRefusal::TooLarge { bytes, .. } => too_large(held_now.saturating_add(bytes)),
-                e => FeaError::Solve(e),
+                FeaError::Solve(SolveRefusal::TooLarge { bytes, .. }) => too_large(held_now.saturating_add(bytes)),
+                e => e,
             })?;
             let stage = held_now.saturating_add(road_bytes);
             (kc, fp, sol, None, stage)
@@ -514,7 +564,21 @@ pub(crate) fn solve(s: &Study, a: &Active, fr: &Frames, d: &Derived<Voigt6>, f: 
         u[3 * i + 1] = g.y;
         u[3 * i + 2] = g.z;
     }
-    Ok(Solved { u, k, road, precond, iterations: sol.iterations, residual, bytes: peak, constrained: constrained_dofs, elements, lift })
+    Ok(Solved { u, k, road, precond, iterations: sol.iterations, residual, bytes: peak, shift: sol.shift, constrained: constrained_dofs, elements, lift })
+}
+
+/// FEAROUNDHOLE (LEDGER SR1407): the envelope factor from its plan, its predicted work stated to the caller BEFORE the
+/// factor starts (`Progress::work`), then the fraction every 64th column; a stop is `FeaError::Stopped { Factoring }`.
+fn factor_watched(kc: &SymCsr, plan: geom_core::linalg::EnvelopePlan, rem: usize, watch: &mut dyn FnMut(Progress) -> bool) -> Result<EnvelopeFactor, FeaError> {
+    let work = Some(plan.flops);
+    if !watch(Progress { stage: Stage::Factoring, fraction: Some(0.0), work }) {
+        return Err(FeaError::Stopped { stage: Stage::Factoring });
+    }
+    let mut w = |x: f64| watch(Progress { stage: Stage::Factoring, fraction: Some(x), work });
+    EnvelopeFactor::factor_watched(kc, plan, rem, &mut w).map_err(|e| match e {
+        SolveRefusal::Stopped { .. } => FeaError::Stopped { stage: Stage::Factoring },
+        e => FeaError::Solve(e),
+    })
 }
 
 #[cfg(test)]
@@ -524,11 +588,15 @@ mod tests {
 
     #[test]
     fn auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not() {
-        assert_eq!(choose_road(Road::Auto, Some(100), 101), Road::Envelope);
-        assert_eq!(choose_road(Road::Auto, Some(100), 100), Road::Envelope, "the boundary fits");
-        assert_eq!(choose_road(Road::Auto, Some(101), 100), Road::Pcg);
-        assert_eq!(choose_road(Road::Auto, None, usize::MAX), Road::Pcg, "an ordering that did not fit");
-        assert_eq!(choose_road(Road::Envelope, Some(usize::MAX), 0), Road::Envelope, "an explicit road is kept");
-        assert_eq!(choose_road(Road::Pcg, Some(0), usize::MAX), Road::Pcg);
+        assert_eq!(choose_road(Road::Auto, Some(100), 101, 0.0), Road::Envelope);
+        assert_eq!(choose_road(Road::Auto, Some(100), 100, 0.0), Road::Envelope, "the boundary fits");
+        assert_eq!(choose_road(Road::Auto, Some(101), 100, 0.0), Road::Pcg);
+        assert_eq!(choose_road(Road::Auto, None, usize::MAX, 0.0), Road::Pcg, "an ordering that did not fit");
+        assert_eq!(choose_road(Road::Envelope, Some(usize::MAX), 0, f64::INFINITY), Road::Envelope, "an explicit road is kept");
+        assert_eq!(choose_road(Road::Pcg, Some(0), usize::MAX, 0.0), Road::Pcg);
+        // FEAROUNDHOLE (SR1407): the cost boundary, inclusive, bytes fitting.
+        let at = super::ENVELOPE_FLOPS;
+        assert_eq!(choose_road(Road::Auto, Some(1), 1, at), Road::Envelope, "the cost boundary admits the envelope");
+        assert_eq!(choose_road(Road::Auto, Some(1), 1, f64::from_bits(at.to_bits() + 1)), Road::Pcg, "one ulp past it is PCG");
     }
 }

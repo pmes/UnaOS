@@ -1,0 +1,24 @@
+load-gate: load 3.15 at 22:11:42 (release)
+
+running 1 test
+test probe ... [release] hole: grade 1.6
+[release] hole h 5 q 4: general stats: mesh: 17860 nodes (2488 corners), 11823 T10, dihedral 10.09 .. 163.08 deg, min face angle 22.29 deg, volume 9874.337824 mm3 (body 9874.336294); 2 round(s), 116 quality insertions, 16 relocations, 0 peeled, 0 untangling moves, 17 bad left
+[release] hole: restart log: [("tiling", 10, 2.351205042360362)]
+[release] hole h 5 q 4: MESH 0.702 s, 11823 tets, 17860 nodes, heap peak 7 MB
+[release] hole: region 0..4 mm from a hole axis: 7404 tets, mean edge 0.785 mm
+[release] hole: region 4..8 mm from a hole axis: 1958 tets, mean edge 1.724 mm
+[release] hole: region 8..15 mm from a hole axis: 404 tets, mean edge 3.466 mm
+[release] hole: region 15..30 mm from a hole axis: 982 tets, mean edge 3.200 mm
+[release] hole: region 30..inf mm from a hole axis: 1075 tets, mean edge 3.447 mm
+[release] hole: segments round the hole's y = 0 rim: 30
+[release] hole: K pattern DOF 53580, nnz upper 2175603, RCM envelope profile 121793250 (974.3 MB as f64), max row width 9113, factor flops sum w^2/2 = 3.587e11 (0.11 s to compute)
+[release] hole h 5 q 4: RUN env: 219.674 s, heap peak 1052 MB: refused Unbalanced: reactions miss the applied loads by 5.600967175004501e-9 (force) and 1.339441944047975e-11 (moment), relative, past 1e-9
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 220.49s
+
+
+real	3m40.497s
+user	3m37.758s
+sys	0m0.626s
+exit=0

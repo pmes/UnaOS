@@ -1,0 +1,24 @@
+load-gate: load 5.66 at 22:17:37 (release)
+
+running 1 test
+test probe ... [release] hole: grade 1.6
+[release] hole h 5 q 4: general stats: mesh: 17860 nodes (2488 corners), 11823 T10, dihedral 10.09 .. 163.08 deg, min face angle 22.29 deg, volume 9874.337824 mm3 (body 9874.336294); 2 round(s), 116 quality insertions, 16 relocations, 0 peeled, 0 untangling moves, 17 bad left
+[release] hole: restart log: [("tiling", 10, 2.351205042360362)]
+[release] hole h 5 q 4: MESH 0.695 s, 11823 tets, 17860 nodes, heap peak 7 MB
+[release] hole: region 0..4 mm from a hole axis: 7404 tets, mean edge 0.785 mm
+[release] hole: region 4..8 mm from a hole axis: 1958 tets, mean edge 1.724 mm
+[release] hole: region 8..15 mm from a hole axis: 404 tets, mean edge 3.466 mm
+[release] hole: region 15..30 mm from a hole axis: 982 tets, mean edge 3.200 mm
+[release] hole: region 30..inf mm from a hole axis: 1075 tets, mean edge 3.447 mm
+[release] hole: segments round the hole's y = 0 rim: 30
+[release] hole: PROBE_SHIFT index 0
+[release] hole h 5 q 4: RUN ic0: 5.924 s, heap peak 95 MB, Cost.bytes 95 MB, DOF 53580, road Pcg, iterations 518, residual 9.46e-10, energy 9.803855, peak vm 90.236
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.62s
+
+
+real	0m6.628s
+user	0m6.431s
+sys	0m0.076s
+exit=0

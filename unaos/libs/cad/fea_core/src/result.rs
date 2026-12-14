@@ -218,6 +218,9 @@ pub struct Cost {
     pub iterations: usize,
     /// The TRUE relative residual |K_ff u − f| / |f| recomputed after the solve.
     pub residual: f64,
+    /// FEAROUNDHOLE (LEDGER SR1407): the IC(0) diagonal shift alpha PCG's preconditioner was factored with (the diagonal
+    /// scaled by 1 + alpha after a breakdown, `crate::solve::IC0_SHIFTS`); 0 on every other road and when none was needed.
+    pub shift: f64,
 }
 
 /// A study's result.
@@ -311,7 +314,12 @@ pub(crate) fn results(
     sv: Solved,
     recalled_in: bool,
     base: usize,
+    watch: &mut dyn FnMut(crate::Progress) -> bool,
 ) -> Result<StudyResult, FeaError> {
+    let stop = FeaError::Stopped { stage: crate::Stage::Recovering };
+    if !watch(crate::Progress { stage: crate::Stage::Recovering, fraction: Some(0.0), work: None }) {
+        return Err(stop);
+    }
     let nn = a.nodes.len();
     let m = a.order.nodes();
     let u = &sv.u;
@@ -472,6 +480,9 @@ pub(crate) fn results(
         }
     }
     // The estimate's bytes were counted in the result stage above.
+    if !watch(crate::Progress { stage: crate::Stage::Recovering, fraction: Some(0.5), work: None }) {
+        return Err(stop);
+    }
     let (recovered, patches) = estimate::recover(a, &gauss, s.tol)?;
     let sc = estimate::compliance(s.material, s.build.as_ref())?;
     let eta2 = estimate::eta_squared(a, &displacement, &d.value, &sc.value, &recovered)?;
@@ -502,6 +513,7 @@ pub(crate) fn results(
         precond: sv.precond,
         iterations: sv.iterations,
         residual: sv.residual,
+        shift: sv.shift,
     };
     Ok(StudyResult {
         order: a.order,

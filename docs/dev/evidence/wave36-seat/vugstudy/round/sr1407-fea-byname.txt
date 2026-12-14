@@ -1,0 +1,72 @@
+load-gate: load 5.60 avail 15075 MB at 22:50:35
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.21s
+     Running tests/auto_road.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/43dc6ef2c368b2d8/out/auto_road-43dc6ef2c368b2d8)
+
+running 2 tests
+cantilever h 5: 5043 DOF; envelope road peak 12103203 bytes; PCG (IC(0)) road peak 8199211 bytes; the envelope solve's vectors 121032 bytes
+cantilever h 5: 5043 DOF; envelope road peak 12103203 bytes; PCG (IC(0)) road peak 8199211 bytes; the envelope solve's vectors 121032 bytes
+Auto at the envelope road's peak 12103203: road Envelope, peak 12103203
+Auto at 12103202 (1 short of the envelope road): road Pcg, peak 9451683
+Auto at 12042687 (60516 short of the envelope road): road Pcg, peak 9451683
+Auto at 11982171 (121032 short of the envelope road): road Pcg, peak 9451683
+test auto_takes_pcg_when_the_envelope_solve_vectors_do_not_fit ... ok
+PCG at 8199210: TooLarge: 960 elements, 5043 DOF need 8199211 bytes, past the budget of 8199210
+test the_auto_boundary_is_exact_and_pcg_refuses_one_byte_short ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.59s
+
+     Running tests/precond.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/875f36e6229944bc/out/precond-875f36e6229944bc)
+
+running 2 tests
+Solve: IcBreakdown: the incomplete Cholesky preconditioner met the pivot -5 at row 3 (it can on a sound body); set the study's preconditioner to Jacobi3
+test an_ic0_breakdown_names_the_way_out ... ok
+  cost cantilever h 5 envelope: nodes 1681 elements 960 DOF 5043 held 123 bytes 12103203 road Envelope iterations 0 residual 3.07e-10 balance force 2.79e-11 moment 2.86e-12 time 1470 ms
+  cost cantilever h 5 block-Jacobi: nodes 1681 elements 960 DOF 5043 held 123 bytes 6785371 road Pcg iterations 1055 residual 7.35e-10 balance force 3.53e-10 moment 5.42e-11 time 2999 ms
+  cost cantilever h 5 IC(0): nodes 1681 elements 960 DOF 5043 held 123 bytes 8199211 road Pcg iterations 227 residual 6.22e-10 balance force 7.91e-11 moment 1.14e-11 time 1853 ms
+  cost Kirsch h 7.86 envelope: nodes 4122 elements 1959 DOF 12366 held 1548 bytes 41523094 road Envelope iterations 0 residual 1.46e-12 balance force 3.51e-13 moment 5.95e-14 time 12578 ms
+  cost Kirsch h 7.86 block-Jacobi: nodes 4122 elements 1959 DOF 12366 held 1548 bytes 14137846 road Pcg iterations 785 residual 9.59e-10 balance force 8.84e-11 moment 1.27e-11 time 4554 ms
+  cost Kirsch h 7.86 IC(0): nodes 4122 elements 1959 DOF 12366 held 1548 bytes 16667382 road Pcg iterations 205 residual 9.66e-10 balance force 5.11e-11 moment 2.81e-11 time 3133 ms
+  cost Kirsch graded n 16 envelope: nodes 4140 elements 1941 DOF 12420 held 1614 bytes 39626148 road Envelope iterations 0 residual 1.50e-12 balance force 4.85e-13 moment 1.12e-13 time 10719 ms
+  cost Kirsch graded n 16 block-Jacobi: nodes 4140 elements 1941 DOF 12420 held 1614 bytes 14065676 road Pcg iterations 806 residual 9.87e-10 balance force 7.22e-11 moment 1.90e-11 time 4656 ms
+  cost Kirsch graded n 16 IC(0): nodes 4140 elements 1941 DOF 12420 held 1614 bytes 16566764 road Pcg iterations 214 residual 8.82e-10 balance force 4.83e-11 moment 2.18e-11 time 3326 ms
+  cost Lame h 2.5 envelope: nodes 3267 elements 1944 DOF 9801 held 579 bytes 40682121 road Envelope iterations 0 residual 3.25e-13 balance force 2.58e-14 moment 2.16e-15 time 13317 ms
+test ic0_after_rcm_is_the_default_and_beats_block_jacobi_on_iterations has been running for over 60 seconds
+  cost Lame h 2.5 block-Jacobi: nodes 3267 elements 1944 DOF 9801 held 579 bytes 13143313 road Pcg iterations 406 residual 9.67e-10 balance force 5.99e-11 moment 2.21e-11 time 2712 ms
+  cost Lame h 2.5 IC(0): nodes 3267 elements 1944 DOF 9801 held 579 bytes 15789265 road Pcg iterations 97 residual 9.32e-10 balance force 6.99e-11 moment 1.92e-11 time 2198 ms
+| system | DOF | block-Jacobi it | ms | true residual | study bytes | vs envelope | IC(0)+RCM it | ms | true residual | study bytes | vs envelope |
+| cantilever h 5 | 5043 | 1055 | 2999 | 7.35e-10 | 6785371 | 7.11e-12 | 227 | 1853 | 6.22e-10 | 8199211 | 5.43e-12 |
+| Kirsch h 7.86 | 12366 | 785 | 4554 | 9.59e-10 | 14137846 | 7.06e-11 | 205 | 3133 | 9.66e-10 | 16667382 | 8.07e-11 |
+| Kirsch graded n 16 | 12420 | 806 | 4656 | 9.87e-10 | 14065676 | 7.75e-11 | 214 | 3326 | 8.82e-10 | 16566764 | 5.25e-11 |
+| Lame h 2.5 | 9801 | 406 | 2712 | 9.67e-10 | 13143313 | 2.00e-10 | 97 | 2198 | 9.32e-10 | 15789265 | 1.49e-10 |
+test ic0_after_rcm_is_the_default_and_beats_block_jacobi_on_iterations ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 63.84s
+
+     Running tests/road_cost.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/8a79eb96da8dcd41/out/road_cost-8a79eb96da8dcd41)
+
+running 2 tests
+lug h 5: IC(0) shift 0.001 (572 iterations), max |u_pcg - u_env| / max |u_env| = 1.709e-10
+test ic0_on_the_sr1349_lug_retries_with_a_shift_and_says_so ... ok
+h 3.1: DOF 21105, plan 1.8125e9 multiply-adds (ENVELOPE_FLOPS 2.0e9): road Envelope
+test auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree has been running for over 60 seconds
+h 3.05: DOF 21909, plan 2.0211e9: Auto took Pcg (432 iterations); forced: factoring the stiffness (the direct solve), 0 % (about 2.0e9 multiply-adds: minutes)
+h 3.05: |energy_pcg - energy_env| / energy_env = 2.509e-10; max |u_pcg - u_env| / max |u_env| = 1.148e-10
+test auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 77.06s
+
+     Running tests/stop.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/0e97b7a7e4dcca32/out/stop-0e97b7a7e4dcca32)
+
+running 1 test
+Envelope: 240 progress calls; e.g. "factoring the stiffness (the direct solve), 41 % (about 7.6e8 multiply-adds: seconds)"
+Pcg: 404 progress calls; e.g. "solving (iterating), 0 %"
+stop inside Assembling (Envelope): returned 0.0000 s after the stop, asked again 0 times, heap +0 bytes against before
+stop inside Factoring (Envelope): returned 0.0000 s after the stop, asked again 0 times, heap +0 bytes against before
+stop inside Iterating (Pcg): returned 0.0000 s after the stop, asked again 0 times, heap +0 bytes against before
+stop inside Recovering (Pcg): returned 0.0000 s after the stop, asked again 0 times, heap +0 bytes against before
+test a_watched_study_reports_its_stages_and_stops_promptly_inside_each_holding_nothing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.58s
+
+DONE

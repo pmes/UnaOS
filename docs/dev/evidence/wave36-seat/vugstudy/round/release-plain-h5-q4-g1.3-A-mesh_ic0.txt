@@ -1,0 +1,17 @@
+load-gate: load 3.94 at 22:08:56 (release)
+
+running 1 test
+test probe ... [release] plain: grade 1.3
+[release] plain h 5 q 4: general stats: mesh: 4428 nodes (668 corners), 2697 T10, dihedral 10.19 .. 163.42 deg, min face angle 28.00 deg, volume 10000.000000 mm3 (body 10000.000000); 1 round(s), 24 quality insertions, 1 relocations, 0 peeled, 0 untangling moves, 0 bad left
+[release] plain: restart log: []
+[release] plain h 5 q 4: MESH 0.213 s, 2697 tets, 4428 nodes, heap peak 4 MB
+[release] plain h 5 q 4: RUN ic0: 0.928 s, heap peak 22 MB, Cost.bytes 22 MB, DOF 13284, road Pcg, iterations 346, residual 8.79e-10, energy 9.515938, peak vm 53.935
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.14s
+
+
+real	0m1.149s
+user	0m1.125s
+sys	0m0.020s
+exit=0

@@ -63,6 +63,20 @@ pub fn assemble(
     tol: Tol,
     budget: usize,
 ) -> Result<Assembled, FeaError> {
+    assemble_watched(order, nodes, cells, d, tol, budget, &mut |_| true)
+}
+
+/// FEAROUNDHOLE (LEDGER SR1407): [`assemble`] with `watch(fraction of the elements done)` asked before every 256th
+/// element; false stops it (`FeaError::Stopped { Assembling }`), every buffer dropped. The same bits otherwise.
+pub(crate) fn assemble_watched(
+    order: Order,
+    nodes: &[Vec3],
+    cells: &[usize],
+    d: &Derived<Voigt6>,
+    tol: Tol,
+    budget: usize,
+    watch: &mut dyn FnMut(f64) -> bool,
+) -> Result<Assembled, FeaError> {
     let m = order.nodes();
     if cells.len() % m != 0 {
         return Err(FeaError::Connectivity { len: cells.len(), stride: m });
@@ -199,6 +213,9 @@ pub fn assemble(
     let mut non_finite: Option<usize> = None;
     let mut coords = [Vec3::ZERO; 10];
     for (e, c) in cells.chunks(m).enumerate() {
+        if e % 256 == 0 && !watch(e as f64 / elements.max(1) as f64) {
+            return Err(FeaError::Stopped { stage: crate::Stage::Assembling });
+        }
         for (slot, &node) in c.iter().enumerate() {
             coords[slot] = nodes[node];
         }

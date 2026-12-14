@@ -28,6 +28,16 @@
 //!   the caller's relative residual and returning the TRUE residual it reached.
 //! * Every allocating road takes a byte budget and refuses [`SolveRefusal::TooLarge`] before the allocation that would
 //!   pass it; every unsupported input is a named [`SolveRefusal`], never a panic and never a partial answer.
+//! * FEAROUNDHOLE (LEDGER SR1407): [`EnvelopeFactor::plan`] states what the envelope factor will cost BEFORE its values
+//!   are allocated (the RCM order, the envelope, the multiply-adds Σ w_i² / 2 with w_i = i − first_i, the bytes), so a
+//!   caller can choose a road by cost, not only by bytes; [`EnvelopeFactor::factor_watched`] and [`solve_pcg_watched`]
+//!   call the caller's `watch` (the fraction done so far, never decreasing) at every 64th column of the factor and every
+//!   PCG iteration, and stop with [`SolveRefusal::Stopped`] when it answers false, holding nothing afterwards (every
+//!   buffer is a local, dropped on return). [`solve_pcg_watched`] takes the IC(0) diagonal-shift schedule explicitly
+//!   (`shifts`, tried in order on a breakdown, Manteuffel's shifted incomplete factorization, Math. Comp. 34 (1980)
+//!   473-497, recalled) and reports the shift it used in [`Solution::shift`]; [`solve_pcg`] is the schedule `[0]`, so it
+//!   still refuses `IcBreakdown` and never shifts. The un-watched fns are the watched ones with a watch that always
+//!   continues: the same bits.
 //!
 //! Slice-shaped, row-major, pure; never panics on a short slice (a named empty or `false` answer). Mat3 / Mat4 stay the
 //! fixed-size types.
@@ -162,13 +172,39 @@ fn factor_by(
     first: impl Fn(usize) -> usize,
     at: impl Fn(usize, usize) -> usize,
 ) -> Result<(), (usize, f64)> {
+    match factor_watched_by(a, m, first, at, &mut |_| true) {
+        Ok(()) => Ok(()),
+        Err(Factored::Pivot(j, d)) => Err((j, d)),
+        // A watch that always continues never stops.
+        Err(Factored::Stopped) => Ok(()),
+    }
+}
+
+/// Why [`factor_watched_by`] did not finish.
+enum Factored {
+    Pivot(usize, f64),
+    Stopped,
+}
+
+/// FEAROUNDHOLE (SR1407): `factor_by`'s loop with `watch(j)` asked before every 64th column `j` (false stops it). The
+/// arithmetic is `factor_by`'s, flop for flop: the check reads no value.
+fn factor_watched_by(
+    a: &mut [f64],
+    m: usize,
+    first: impl Fn(usize) -> usize,
+    at: impl Fn(usize, usize) -> usize,
+    watch: &mut dyn FnMut(usize) -> bool,
+) -> Result<(), Factored> {
     for j in 0..m {
+        if j % 64 == 0 && !watch(j) {
+            return Err(Factored::Stopped);
+        }
         let mut d = a[at(j, j)];
         for k in first(j)..j {
             d -= a[at(j, k)] * a[at(j, k)];
         }
         if !(d > 0.0) || !d.is_finite() {
-            return Err((j, d));
+            return Err(Factored::Pivot(j, d));
         }
         let l = libm::sqrt(d);
         a[at(j, j)] = l;
@@ -256,8 +292,12 @@ pub enum SolveRefusal {
     /// Conjugate gradient met a search direction with pᵀAp <= 0 (or NaN): the matrix is not positive definite.
     Indefinite { iteration: usize, curvature: f64 },
     /// IC(0) met a non-positive pivot. This does NOT prove the matrix indefinite (zero fill can break down on an SPD
-    /// matrix); the caller may take block-Jacobi. No silent diagonal shift is applied.
+    /// matrix); the caller may take block-Jacobi, or pass a shift schedule to [`solve_pcg_watched`] (the last shift's
+    /// breakdown is what this names). No shift is ever applied silently.
     IcBreakdown { pivot: usize, value: f64 },
+    /// FEAROUNDHOLE (SR1407): the caller's watch answered false; `at` is "factor" (the envelope factor), "ic0" (the
+    /// incomplete factor) or "iterate" (PCG). Nothing is returned and nothing is held.
+    Stopped { at: &'static str },
     /// PCG reached `max_iter`; `residual` is the TRUE relative residual ‖b − A x‖₂ / ‖b‖₂ at the last iterate.
     NotConverged { iterations: usize, residual: f64 },
     /// The road would allocate `bytes` (for an `n`-row matrix), past the caller's `budget`; checked before allocating.
@@ -746,6 +786,9 @@ pub struct Solution {
     pub iterations: usize,
     pub residual: f64,
     pub bytes: usize,
+    /// FEAROUNDHOLE (SR1407): the IC(0) diagonal shift alpha the preconditioner was factored with (the diagonal scaled by
+    /// 1 + alpha); 0 on every other road and whenever the unshifted factor held.
+    pub shift: f64,
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -770,6 +813,22 @@ fn check_rhs(n: usize, b: &[f64]) -> Result<(), SolveRefusal> {
     }
 }
 
+/// FEAROUNDHOLE (SR1407): [`EnvelopeFactor::plan`]'s answer: the order and envelope the factor will use, and its cost.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnvelopePlan {
+    n: usize,
+    perm: Vec<usize>,
+    first: Vec<usize>,
+    /// The envelope size Σ (i − first[i]) after RCM.
+    pub profile: usize,
+    /// The factor's multiply-adds Σ w_i² / 2 (w_i = i − first_i), the cost a road is chosen by.
+    pub flops: f64,
+    /// The peak bytes [`EnvelopeFactor::factor_watched`] will allow itself (its RCM stage or its factor stage).
+    pub bytes: usize,
+    /// The peak bytes the plan itself allowed (the RCM stage or perm + inverse + first).
+    pub plan_bytes: usize,
+}
+
 /// The envelope (profile) Cholesky of a [`SymCsr`] after [`rcm`]: the factor `L` in PACKED envelope storage (row `i`
 /// holds columns `first[i] ..= i`), factored and applied by the same `factor_by` / `substitute_by` pair as
 /// [`cholesky_profile`] through the accessor `start[i] + k − first[i]`. Exact to rounding and deterministic.
@@ -789,6 +848,15 @@ impl EnvelopeFactor {
     /// values against `budget` BEFORE the values are allocated, scatter, factor. A pivot that is not positive and
     /// finite refuses [`SolveRefusal::NotPositiveDefinite`] naming its ORIGINAL row.
     pub fn factor(a: &SymCsr, budget: usize) -> Result<EnvelopeFactor, SolveRefusal> {
+        let plan = Self::plan(a, budget)?;
+        Self::factor_watched(a, plan, budget, &mut |_| true)
+    }
+
+    /// FEAROUNDHOLE (SR1407): what [`EnvelopeFactor::factor`] will cost, BEFORE its values are allocated: the RCM order
+    /// (its bytes checked first), the envelope `first`, the profile, the multiply-adds Σ w_i² / 2 (w_i = i − first_i:
+    /// row i's dot products, the factor's leading term) and the peak bytes the factor would allow itself. Bytes: the
+    /// ordering stage, then perm + inverse + first (the inverse dropped on return), each checked against `budget`.
+    pub fn plan(a: &SymCsr, budget: usize) -> Result<EnvelopePlan, SolveRefusal> {
         let n = a.n;
         let s1 = rcm_bytes(a);
         let perm = rcm(a, budget)?;
@@ -798,6 +866,31 @@ impl EnvelopeFactor {
         invert(&perm, &mut inv)?;
         let mut first = alloc::vec![0usize; n];
         a.envelope_first(|i| inv[i], &mut first);
+        let (mut profile, mut w2) = (0usize, 0u128);
+        for (i, &f) in first.iter().enumerate() {
+            let w = i - f;
+            profile += w;
+            w2 += (w as u128) * (w as u128);
+        }
+        let packed = n.saturating_add(profile);
+        let s2 = index.saturating_add(bytes_of(&[(packed, F)]));
+        Ok(EnvelopePlan { n, perm, first, profile, flops: w2 as f64 / 2.0, bytes: s1.max(s2), plan_bytes: s1.max(index) })
+    }
+
+    /// FEAROUNDHOLE (SR1407): [`EnvelopeFactor::factor`] from its [`EnvelopePlan`] (made for `a`), with `watch(fraction)`
+    /// asked before every 64th column, the fraction the multiply-adds of the rows done over the plan's (never
+    /// decreasing); false stops it: [`SolveRefusal::Stopped`] `"factor"`, the packed values dropped.
+    pub fn factor_watched(a: &SymCsr, plan: EnvelopePlan, budget: usize, watch: &mut dyn FnMut(f64) -> bool) -> Result<EnvelopeFactor, SolveRefusal> {
+        let n = a.n;
+        if plan.n != n {
+            return Err(SolveRefusal::Dimension { what: "matrix", expected: plan.n, got: n });
+        }
+        let s1 = rcm_bytes(a);
+        let EnvelopePlan { perm, first, .. } = plan;
+        let index = bytes_of(&[(n, W), (n, W), (n, W), (n.saturating_add(1), W)]);
+        within(n, index, budget)?;
+        let mut inv = alloc::vec![0usize; n];
+        invert(&perm, &mut inv)?;
         let mut start = alloc::vec![0usize; n + 1];
         for i in 0..n {
             start[i + 1] = start[i] + (i - first[i] + 1);
@@ -814,8 +907,22 @@ impl EnvelopeFactor {
             }
         }
         drop(inv);
-        factor_by(&mut l, n, |i| first[i], |i, k| start[i] + k - first[i])
-            .map_err(|(j, d)| SolveRefusal::NotPositiveDefinite { pivot: perm[j], value: d })?;
+        let total = plan.flops.max(1.0);
+        let (mut done, mut row) = (0.0f64, 0usize);
+        let mut tick = |j: usize| -> bool {
+            while row < j {
+                let w = (row - first[row]) as f64;
+                done += w * w / 2.0;
+                row += 1;
+            }
+            watch((done / total).min(1.0))
+        };
+        match factor_watched_by(&mut l, n, |i| first[i], |i, k| start[i] + k - first[i], &mut tick) {
+            Ok(()) => {}
+            Err(Factored::Pivot(j, d)) => return Err(SolveRefusal::NotPositiveDefinite { pivot: perm[j], value: d }),
+            Err(Factored::Stopped) => return Err(SolveRefusal::Stopped { at: "factor" }),
+        }
+        let _ = watch(1.0);
         Ok(EnvelopeFactor { n, perm, first, start, l, profile: packed - n, bytes: s1.max(s2) })
     }
 
@@ -850,7 +957,7 @@ impl EnvelopeFactor {
             x[self.perm[i]] = y[i];
         }
         let residual = true_residual(a, &x, b, &mut y);
-        Ok(Solution { x, iterations: 0, residual, bytes })
+        Ok(Solution { x, iterations: 0, residual, bytes, shift: 0.0 })
     }
 }
 
@@ -916,6 +1023,23 @@ impl Pre {
 /// preconditioner (3n values for Jacobi3, nnz for IC(0)), checked against `budget` before allocating. Every dot product
 /// sums in index order: the same input gives the same bits.
 pub fn solve_pcg(a: &SymCsr, b: &[f64], p: &Pcg, budget: usize) -> Result<Solution, SolveRefusal> {
+    solve_pcg_watched(a, b, p, &[0.0], budget, &mut |_| true)
+}
+
+/// FEAROUNDHOLE (SR1407): [`solve_pcg`] with IC(0)'s diagonal-shift schedule and a watch. Under `Precond::Ic0` the
+/// incomplete factor is tried with the diagonal scaled by 1 + alpha for each alpha of `shifts` in order (an empty list
+/// is `[0]`), the first that does not break down is used and reported in [`Solution::shift`]; the last breakdown is
+/// `IcBreakdown`. The retry reuses the factor's one buffer (the same bytes). `watch(fraction)` is asked every 1,024
+/// rows of the incomplete factor (fraction 0) and before every iteration, the fraction ln(1 / r) / ln(1 / rel_tol) of
+/// the recursive relative residual r, clamped to [0, 1] and never decreasing; false stops it ([`SolveRefusal::Stopped`]).
+pub fn solve_pcg_watched(
+    a: &SymCsr,
+    b: &[f64],
+    p: &Pcg,
+    shifts: &[f64],
+    budget: usize,
+    watch: &mut dyn FnMut(f64) -> bool,
+) -> Result<Solution, SolveRefusal> {
     let n = a.n;
     check_rhs(n, b)?;
     if !(p.rel_tol > 0.0) || !p.rel_tol.is_finite() {
@@ -930,7 +1054,7 @@ pub fn solve_pcg(a: &SymCsr, b: &[f64], p: &Pcg, budget: usize) -> Result<Soluti
     };
     let bytes = bytes_of(&[(n.saturating_mul(5), F), (pre_words, F)]);
     within(n, bytes, budget)?;
-    let pre = match p.precond {
+    let (pre, shift) = match p.precond {
         Precond::Jacobi3 => {
             let mut blk = alloc::vec![0.0f64; 3 * n];
             for bk in 0..n / 3 {
@@ -948,15 +1072,29 @@ pub fn solve_pcg(a: &SymCsr, b: &[f64], p: &Pcg, budget: usize) -> Result<Soluti
                 factor_by(&mut blk[9 * bk..9 * bk + 9], 3, |_| 0, |i, k| i * 3 + k)
                     .map_err(|(j, d)| SolveRefusal::NotPositiveDefinite { pivot: base + j, value: d })?;
             }
-            Pre::Blocks(blk)
+            (Pre::Blocks(blk), 0.0)
         }
         Precond::Ic0 => {
+            let schedule: &[f64] = if shifts.is_empty() { &[0.0] } else { shifts };
             let mut u = a.val.clone();
+            let mut used = None;
+            let mut last = SolveRefusal::IcBreakdown { pivot: 0, value: 0.0 };
+            'shift: for &alpha in schedule {
+                u.copy_from_slice(&a.val);
+                if alpha != 0.0 {
+                    for k in 0..n {
+                        u[a.row_start[k]] *= 1.0 + alpha;
+                    }
+                }
             for k in 0..n {
+                if k % 1024 == 0 && !watch(0.0) {
+                    return Err(SolveRefusal::Stopped { at: "ic0" });
+                }
                 let (dk, ek) = (a.row_start[k], a.row_start[k + 1]);
                 let d = u[dk];
                 if !(d > 0.0) || !d.is_finite() {
-                    return Err(SolveRefusal::IcBreakdown { pivot: k, value: d });
+                    last = SolveRefusal::IcBreakdown { pivot: k, value: d };
+                    continue 'shift;
                 }
                 let s = libm::sqrt(d);
                 u[dk] = s;
@@ -974,7 +1112,13 @@ pub fn solve_pcg(a: &SymCsr, b: &[f64], p: &Pcg, budget: usize) -> Result<Soluti
                     }
                 }
             }
-            Pre::Ic(u)
+                used = Some(alpha);
+                break;
+            }
+            match used {
+                Some(alpha) => (Pre::Ic(u), alpha),
+                None => return Err(last),
+            }
         }
     };
     let mut x = alloc::vec![0.0f64; n];
@@ -984,8 +1128,10 @@ pub fn solve_pcg(a: &SymCsr, b: &[f64], p: &Pcg, budget: usize) -> Result<Soluti
     let mut q = alloc::vec![0.0f64; n];
     let bnorm = libm::sqrt(dot(b, b));
     if bnorm == 0.0 {
-        return Ok(Solution { x, iterations: 0, residual: 0.0, bytes });
+        return Ok(Solution { x, iterations: 0, residual: 0.0, bytes, shift });
     }
+    let goal = libm::log(1.0 / p.rel_tol).max(f64::MIN_POSITIVE);
+    let mut reached = 0.0f64;
     pre.apply(a, &r, &mut z);
     d.copy_from_slice(&z);
     let mut rz = dot(&r, &z);
@@ -994,6 +1140,13 @@ pub fn solve_pcg(a: &SymCsr, b: &[f64], p: &Pcg, budget: usize) -> Result<Soluti
         if it >= p.max_iter {
             let residual = true_residual(a, &x, b, &mut q);
             return Err(SolveRefusal::NotConverged { iterations: it, residual });
+        }
+        let rel = libm::sqrt(dot(&r, &r)) / bnorm;
+        if rel > 0.0 {
+            reached = reached.max((libm::log(1.0 / rel) / goal).clamp(0.0, 1.0));
+        }
+        if !watch(reached) {
+            return Err(SolveRefusal::Stopped { at: "iterate" });
         }
         let _ = a.mul(&d, &mut q);
         let dq = dot(&d, &q);
@@ -1013,7 +1166,8 @@ pub fn solve_pcg(a: &SymCsr, b: &[f64], p: &Pcg, budget: usize) -> Result<Soluti
             }
             let residual = libm::sqrt(dot(&r, &r)) / bnorm;
             if residual <= p.rel_tol {
-                return Ok(Solution { x, iterations: it, residual, bytes });
+                let _ = watch(1.0);
+                return Ok(Solution { x, iterations: it, residual, bytes, shift });
             }
             pre.apply(a, &r, &mut z);
             d.copy_from_slice(&z);

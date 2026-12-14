@@ -1,0 +1,39 @@
+load-gate: load 3.10 avail 15131 MB at 21:29:17
+   Compiling libm v0.2.16
+   Compiling yuv_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/media/yuv_core)
+   Compiling vp8_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/media/vp8_core)
+   Compiling raw_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/media/raw_core)
+   Compiling geom_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/geom_core)
+   Compiling pixel_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/media/pixel_core)
+   Compiling crypto_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/sys/crypto_core)
+   Compiling font_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/text/font_core)
+   Compiling git_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/vcs/git_core)
+   Compiling zip_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/fs/zip_core)
+   Compiling svg_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/media/svg_core)
+   Compiling mesh_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/mesh_core)
+   Compiling sketch_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/sketch_core)
+   Compiling probe_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/media/probe_core)
+   Compiling brep_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/brep_core)
+   Compiling palette_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/sys/palette_core)
+   Compiling material_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/material_core)
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/volmesh_core)
+   Compiling scan_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/scan_core)
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+   Compiling make_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/make_core)
+   Compiling doc_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 13.00s
+     Running tests/zz_probe.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/doc_core/c61a4e86e9b26d71/out/zz_probe-c61a4e86e9b26d71)
+
+running 1 test
+[dev] plain h 5 q 4: general stats: mesh: 4428 nodes (668 corners), 2697 T10, dihedral 10.19 .. 163.42 deg, min face angle 28.00 deg, volume 10000.000000 mm3 (body 10000.000000); 1 round(s), 24 quality insertions, 1 relocations, 0 peeled, 0 untangling moves, 0 bad left
+[dev] plain: restart log: []
+[dev] plain h 5 q 4: MESH 1.202 s, 2697 tets, 4428 nodes, heap peak 4 MB
+[dev] plain: K pattern DOF 13284, nnz upper 513567, RCM envelope profile 3439836 (27.5 MB as f64), max row width 704, factor flops sum w^2/2 = 7.307e8 (0.10 s to compute)
+[dev] plain h 5 q 4: RUN asm: 0.554 s, heap peak 18 MB: refused Solve: NotConverged { iterations: 1, residual: 1.1283475816299025 }
+[dev] plain h 5 q 4: RUN jac: 11.278 s, heap peak 18 MB, Cost.bytes 18 MB, DOF 13284, road Pcg, iterations 1486, residual 7.11e-10, energy 9.515938, peak vm 53.935
+[dev] plain h 5 q 4: RUN ic0: 6.979 s, heap peak 22 MB, Cost.bytes 22 MB, DOF 13284, road Pcg, iterations 346, residual 8.79e-10, energy 9.515938, peak vm 53.935
+[dev] plain h 5 q 4: RUN env: 10.928 s, heap peak 45 MB, Cost.bytes 45 MB, DOF 13284, road Envelope, iterations 0, residual 4.39e-10, energy 9.515938, peak vm 53.935
+test probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.05s
+

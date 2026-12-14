@@ -1,0 +1,20 @@
+load-gate: load 5.73 at 22:07:14 (release)
+
+running 1 test
+test probe ... [release] lug: grade 1.3
+[release] lug h 5 q 4: general stats: mesh: 4956 nodes (821 corners), 2616 T10, dihedral 10.14 .. 165.67 deg, min face angle 24.32 deg, volume 2242.921416 mm3 (body 2242.920367); 3 round(s), 45 quality insertions, 10 relocations, 0 peeled, 0 untangling moves, 6 bad left
+[release] lug: restart log: [("protection vertex", 1012, 1.4631774151209616), ("protection vertex", 2, 1.4416142934871008)]
+[release] lug h 5 q 4: MESH 0.834 s, 2616 tets, 4956 nodes, heap peak 2 MB
+[release] lug: K pattern DOF 14868, nnz upper 532233, RCM envelope profile 4113306 (32.9 MB as f64), max row width 965, factor flops sum w^2/2 = 1.053e9 (0.02 s to compute)
+[release] lug h 5 q 4: RUN jac: 3.022 s, heap peak 19 MB, Cost.bytes 19 MB, DOF 14868, road Pcg, iterations 2779, residual 9.49e-10, energy 21.634372, peak vm 297.196
+[release] lug h 5 q 4: RUN ic0: 1.650 s, heap peak 23 MB, Cost.bytes 23 MB, DOF 14868, road Pcg, iterations 626, residual 7.29e-10, energy 21.634372, peak vm 297.196
+[release] lug h 5 q 4: RUN env: 0.638 s, heap peak 51 MB, Cost.bytes 52 MB, DOF 14868, road Envelope, iterations 0, residual 1.74e-12, energy 21.634372, peak vm 297.196
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.17s
+
+
+real	0m6.179s
+user	0m6.080s
+sys	0m0.052s
+exit=0

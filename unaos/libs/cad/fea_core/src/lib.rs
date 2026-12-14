@@ -75,6 +75,8 @@ pub use study::{
     BALANCE_REL, LINEAR_DISPLACEMENT, LINEAR_STRAIN, Load, MIN_ACROSS, MIN_PER_QUARTER, PCG_REL_TOL, ROLLER_EDGE_DEG, Road,
     Study, Support, free_modes, roller_edges, run,
 };
+pub use study::{Progress, Stage, run_watched}; // FEAROUNDHOLE (SR1407)
+pub use solve::{ENVELOPE_FLOPS, IC0_SHIFTS}; // FEAROUNDHOLE (SR1407)
 pub use result::{
     Balance, Cost, Criterion, ErrorEstimate, Exceeds, OutsideLinear, Peak, PinReaction, Reaction, Safety, StudyResult, Tripped,
     Work, Worst,
@@ -168,6 +170,9 @@ pub enum FeaError {
     NotSameStudy { what: &'static str },
     /// A Richardson level is refined by `ratio` (h_coarse / h_fine from the meshes), below `richardson::MIN_RATIO`.
     NotRefined { ratio: f64 },
+    /// FEAROUNDHOLE (LEDGER SR1407): the caller's watch ([`run_watched`]) answered false during `stage`. No result and
+    /// nothing held: every buffer of the study was dropped on the way out.
+    Stopped { stage: Stage },
 }
 
 impl From<MaterialError> for FeaError {
@@ -194,6 +199,7 @@ impl fmt::Display for FeaError {
                 "Solve: IcBreakdown: the incomplete Cholesky preconditioner met the pivot {} at row {} (it can on a sound body); set the study's preconditioner to Jacobi3",
                 value, pivot
             ),
+            FeaError::Stopped { stage } => write!(f, "Stopped: the study was stopped while {}; it holds no result", stage.words()),
             FeaError::Solve(e) => write!(f, "Solve: {:?}", e),
             FeaError::NodeOutOfRange { element, slot, node, nodes } => {
                 write!(f, "NodeOutOfRange: element {} slot {} names node {} of {}", element, slot, node, nodes)
