@@ -608,3 +608,33 @@ JSONs can carry link arguments. Item 8 is REPLACED by this:
    (c) A `via` package's class is computed, not copied: KERNEL if any KERNEL package in the closure depends on it,
    otherwise APP-DEBT; the row's `parent=` must be a real parent and is only its provenance (libm: KERNEL,
    reached from unafs).
+
+## Round 4 (written, NOT yet measured) — the round-3 FAIL answered
+
+Round 3: `MEASURE: FAIL — Round 3 checks build flags only inside each kernel build site's text, but cargo also
+takes flags from the environment and from config keys the gate doesn't pin`. The measurer said it would PASS with
+(a)-(c) and the site-finder widening below. The three-round limit was reached; no code was written. The next
+session measures this section once, then builds.
+
+1. **Build environment.** The gate scans all of `unaos/arroyo`, `unaos/builder/src/main.rs` and every
+   `unaos/scripts/*.sh` for assignments and `export`s of RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, CARGO_BUILD_*,
+   CARGO_TARGET_*_{RUSTFLAGS,LINKER,RUNNER}, RUSTC, RUSTC_WRAPPER, RUSTC_WORKSPACE_WRAPPER, RUSTDOCFLAGS (and the
+   builder's `.env(<one of those>, …)`). One that is not inside a registered kernel build site and not a
+   `buildenv <file> "<line as written>"` row is RED. A non-exported `VAR=… cargo …` prefix on a line that is not a
+   kernel site (the ring-3 builds) is not this gate's. Today's rows: `export RUSTUP_TOOLCHAIN` (arroyo:15178) and
+   `export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER` (arroyo:15248), each registered with its reason (a
+   toolchain pin; a ring-3 musl linker, not a kernel target). The developer's own shell environment is NAMED
+   OPEN, like `~/.cargo`.
+2. **The three `.cargo/config.toml` files pinned whole** (`unaos/crates/kernel/.cargo/config.toml`,
+   `unaos/.cargo/config.toml`, `<repo>/.cargo/config.toml`): a `cargoconfig <path> sha256=<hex>` row each; any
+   byte change is RED `cargo config changed`, with the new digest printed for a deliberate re-registration.
+3. **Site finder widened.** Besides the `cd "$WORKSPACE_DIR/crates/kernel"` blocks, `_cfg_slot_worker` and the
+   builder's `current_dir(...crates/kernel)` chain, any non-comment line in `unaos/arroyo` or `unaos/scripts/*.sh`
+   that runs cargo and names `crates/kernel`, `unaos-kernel` or `-p unaos-kernel` (a `--manifest-path`, a
+   subshell `cd`) is a kernel site and counts against `buildsites`. Measured by the measurer: no script file has
+   such a line today (the hits in foldleg.sh, banner-cert.sh, twoboot.sh, test-roots.sh, check-roots.sh,
+   knob-hygiene.sh are comments or strings). `--target "$_ftgt"` (the cfg-leg feed) is registered as a
+   `cargo check`-only token: it builds no image.
+4. **Self-test fixtures added:** a top-level `export RUSTFLAGS="-C link-arg=/x/editor.o"`, an
+   `export CARGO_TARGET_AARCH64_UNAOS_LINKER=/x/wrap.sh`, a `rustc-wrapper` line in the kernel's config, a
+   `--manifest-path …/crates/kernel/Cargo.toml` cargo line in a fixture script; each RED naming its token.
