@@ -8997,6 +8997,93 @@ impl crate::fs::vfs::VfsBackend for MemroomVol {
     }
 }
 
+/// (g2) a scratch directory's entry names: `n` files, names of `base..base + spread` bytes (so a FAT name takes a varying
+/// run of LFN slots and a UnaFS entry a varying record length).
+fn memroom_vol_name(i: usize, base: usize, spread: usize) -> MrString {
+    let mut s = format!("mr-g2-{:04}-", i);
+    while s.len() < base + (i * 7) % spread.max(1) {
+        s.push((b'a' + (s.len() % 26) as u8) as char);
+    }
+    s
+}
+
+fn memroom_vol_clean(mt: &crate::fs::vfs::MountTable, dir: &str, n: usize, base: usize, spread: usize) {
+    let k = crate::fs::vfs::KERNEL_PRINCIPAL;
+    for i in 0..n {
+        let _ = mt.unlink(&format!("{}/{}", dir, memroom_vol_name(i, base, spread)), k);
+    }
+    let _ = mt.remove_dir(dir, k);
+}
+
+/// (g2) make `dir` with `n` files (after clearing what an interrupted run left).
+fn memroom_vol_fixture(mt: &crate::fs::vfs::MountTable, dir: &str, n: usize, base: usize, spread: usize) -> Result<(), &'static str> {
+    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as K};
+    memroom_vol_clean(mt, dir, n, base, spread);
+    mt.create(dir, NodeKind::Dir, K).map_err(|_| "mkdir")?;
+    for i in 0..n {
+        mt.create(&format!("{}/{}", dir, memroom_vol_name(i, base, spread)), NodeKind::File, K).map_err(|_| "create")?;
+    }
+    Ok(())
+}
+
+/// (g2) REVIEW-1c05f9fb5 condition 5: `dir` through the backend's own `list_window` (`list_window_as`) against the old
+/// body, `listing_window(list_as(..))`, byte for byte:
+/// - every window of `SMALL` bytes paged from 0 (each window edge, names cut mid-way), summing to the whole listing;
+/// - `PATH_IO_MAX` windows at 0, at the edge `SMALL` and either side of it, at the last byte and at the end.
+/// A control (the window one byte on, against the window at 0) must DIFFER, so the comparison can fail.
+/// `(entries, listing bytes, windows compared)`.
+fn memroom_vol_cmp(mt: &crate::fs::vfs::MountTable, dir: &str) -> Result<(usize, usize, usize), &'static str> {
+    use crate::fs::vfs::{listing_window, KERNEL_PRINCIPAL as K};
+    const SMALL: usize = 61;
+    let ents = mt.list_as(dir, K).map_err(|_| "old-list")?;
+    let len = listing_window(&ents, 0, usize::MAX).len();
+    let mut windows = 0usize;
+    let mut off = 0usize;
+    loop {
+        let got = mt.list_window_as(dir, K, off as u64, SMALL).map_err(|_| "new-list")?;
+        windows += 1;
+        if got != listing_window(&ents, off as u64, SMALL) {
+            return Err("page-differs");
+        }
+        if got.is_empty() {
+            break;
+        }
+        off += got.len();
+    }
+    if off != len {
+        return Err("pages-short");
+    }
+    let big = una_abi::PATH_IO_MAX;
+    for o in [0, SMALL - 1, SMALL, SMALL + 1, len.saturating_sub(1), len] {
+        let got = mt.list_window_as(dir, K, o as u64, big).map_err(|_| "new-list")?;
+        windows += 1;
+        if got != listing_window(&ents, o as u64, big) {
+            return Err("window-differs");
+        }
+    }
+    let shifted = mt.list_window_as(dir, K, 1, SMALL).map_err(|_| "new-list")?;
+    if len > 1 && shifted == listing_window(&ents, 0, SMALL) {
+        return Err("control-equal");
+    }
+    Ok((ents.len(), len, windows))
+}
+
+/// (g2) one backend's half: build the fixture, compare, clean up; the verdict word, and one line.
+fn memroom_vol_leg(fs: &str, mt: &crate::fs::vfs::MountTable, dir: &str, n: usize, base: usize, spread: usize) -> &'static str {
+    let r = memroom_vol_fixture(mt, dir, n, base, spread).and_then(|_| memroom_vol_cmp(mt, dir));
+    memroom_vol_clean(mt, dir, n, base, spread);
+    match r {
+        Ok((e, b, w)) => {
+            serial_println!("[memroom] leg=vol fs={} dir={} entries={} bytes={} windows={} equal=true control=differs", fs, dir, e, b, w);
+            "ok"
+        }
+        Err(why) => {
+            serial_println!("[memroom] leg=vol fs={} dir={} -> FAIL reason={}", fs, dir, why);
+            "FAIL"
+        }
+    }
+}
+
 /// The model listing's bytes `[off, off + cap)`, recomputed entry by entry (no copy of the whole listing).
 fn memroom_model_eq(got: &[u8], off: u64, cap: usize) -> bool {
     let (mut pos, mut k) = (0u64, 0usize);
@@ -9193,29 +9280,36 @@ pub fn memroom_selftest() {
     serial_println!("[memroom] leg=query cap={} hits={} more={} rise_kb={}", qcap, q.as_ref().map_or(0, |v| v.0.len()), q.as_ref().map_or(false, |v| v.1), rise_h >> 10);
     drop(q);
     drop(mt);
-    // (g2) REVIEW-4b8110515 condition 11: the boot volume's own `list_window` (x86: FAT's `visit_dir`; raspi4b: UnaFS's
-    // `ls_visit`) equals the whole-listing window over the same root, at offset 0 and past the first entry.
-    let vol = {
-        let mt = crate::shell::vfs_mount_table();
+    // (g2) REVIEW-4b8110515 condition 11 / REVIEW-1c05f9fb5 condition 5: the kernel's FAT (`visit_dir`) and UnaFS
+    // (`ls_visit`) `list_window` overrides against the old whole-listing body, on a scratch directory the leg makes and
+    // removes on each volume this lane has, mounted here at `/` (the shell's table did not list `/` as the kernel).
+    // FAT: 40 names of 11..50 bytes, a run of LFN slots each, so the directory spans several sectors and clusters.
+    // UnaFS: 300 names of 200..216 bytes, so the directory blob passes ls_visit's 64 KiB piece.
+    let (vol_fat, vol_una) = {
         let k = crate::fs::vfs::KERNEL_PRINCIPAL;
-        match mt.list_as("/", k) {
-            Ok(ents) => {
-                let mut ok = true;
-                let mut n0 = 0;
-                for off in [0u64, 5] {
-                    let want = crate::fs::vfs::listing_window(&ents, off, una_abi::PATH_IO_MAX);
-                    let got = mt.list_window_as("/", k, off, una_abi::PATH_IO_MAX);
-                    if off == 0 { n0 = want.len(); }
-                    ok &= matches!(&got, Ok(b) if *b == want);
-                }
-                serial_println!("[memroom] leg=vol path=/ entries={} bytes={} equal={}", ents.len(), n0, ok);
-                if ok { "ok" } else { "FAIL" }
-            }
-            Err(_) => {
-                serial_println!("[memroom] leg=vol path=/ -> SKIP reason=no-root-listing");
-                "-"
-            }
-        }
+        let fat = if crate::fs::fat::mount().is_err() {
+            serial_println!("[memroom] leg=vol fs=fat -> SKIP reason=no-fat-volume");
+            "-"
+        } else {
+            let mut mt = crate::fs::vfs::MountTable::new();
+            mt.mount("/", alloc::boxed::Box::new(crate::fs::vfs::FatBackend::new("fat", k, true)));
+            memroom_vol_leg("fat", &mt, "/MRG2DIR", 40, 11, 40)
+        };
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        let una = if crate::fs::unafs::locate().is_err() {
+            serial_println!("[memroom] leg=vol fs=unafs -> SKIP reason=no-unafs-volume");
+            "-"
+        } else {
+            let mut mt = crate::fs::vfs::MountTable::new();
+            mt.mount("/", alloc::boxed::Box::new(crate::fs::vfs::NativeBackend::new("native")));
+            memroom_vol_leg("unafs", &mt, "/memroom-g2", 300, 200, 17)
+        };
+        #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+        let una = {
+            serial_println!("[memroom] leg=vol fs=unafs -> SKIP reason=no-unafs-build");
+            "-"
+        };
+        (fat, una)
     };
     // (k) REVIEW B1/B2: a task killed while it holds a pending grant on each pool (and, on lumen builds, the KDF run):
     // after its slot ends, held_total, the pending totals and K are back at their values before the leg, and the run
@@ -9243,10 +9337,10 @@ pub fn memroom_selftest() {
     };
     let leaked_kb = (um::leaked() - leak0) >> 10;
     let drift = um::drift() - drift0;
-    let ok = cap && global && second && kdf != "FAIL" && oom_ok && elf_ok && list && vol != "FAIL" && query && kill && leaked_kb == 0 && drift == 0;
+    let ok = cap && global && second && kdf != "FAIL" && oom_ok && elf_ok && list && vol_fat != "FAIL" && vol_una != "FAIL" && query && kill && leaked_kb == 0 && drift == 0;
     serial_println!(
-        ":: MEMROOM: cap={} global={} second={} kdf={} read=- oom={} elf={} list={} vol={} query={} kill={} leaked_kb={} drift={} cards={} pool={} -> {} ::",
-        word(cap), word(global), word(second), kdf, word(oom_ok), word(elf_ok), word(list), vol, word(query), word(kill), leaked_kb, drift, um::cards() - cards0, p.word(), if ok { "PASS" } else { "FAIL" }
+        ":: MEMROOM: cap={} global={} second={} kdf={} read=- oom={} elf={} list={} vol=fat:{},unafs:{} query={} kill={} leaked_kb={} drift={} cards={} pool={} -> {} ::",
+        word(cap), word(global), word(second), kdf, word(oom_ok), word(elf_ok), word(list), vol_fat, vol_una, word(query), word(kill), leaked_kb, drift, um::cards() - cards0, p.word(), if ok { "PASS" } else { "FAIL" }
     );
 }
 } // mod memroom_t
