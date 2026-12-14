@@ -79,7 +79,7 @@ set -u
 U="${1:?usage: twoboot.sh <unaos dir> [--judge <boot1 log> [<boot2 log>]]}"; shift
 U="$(cd "$U" && pwd)"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CAP1="${UNAOS_TWOBOOT_CAP1:-120}" CAP2="${UNAOS_TWOBOOT_CAP2:-120}"   # READSIDE5: the native root (mounts + one Argon2id seal/unlock under TCG), as CAP3/CAP4 GRACE="${UNAOS_TWOBOOT_GRACE:-5}"
+CAP1="${UNAOS_TWOBOOT_CAP1:-120}" CAP2="${UNAOS_TWOBOOT_CAP2:-120}" GRACE="${UNAOS_TWOBOOT_GRACE:-5}"   # READSIDE5: CAP1/CAP2 120 s, the native root (mounts + one Argon2id seal/unlock under TCG), as CAP3/CAP4
 CAP3="${UNAOS_TWOBOOT_CAP3:-120}" CAP4="${UNAOS_TWOBOOT_CAP4:-120}"
 CARD=0; if [ "${1:-}" = "--card" ]; then CARD=1; shift; fi   # KEYBOOT4 (B864): boots 3-4 on a native card
 
