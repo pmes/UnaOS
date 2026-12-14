@@ -51,6 +51,23 @@ fn cause_at_risk(cause: &str) -> bool {
     cause.contains("VolumeAtRisk")
 }
 
+// UNAFSCONTRACT5 (SR10261): the two calls of this arc's API, in one place.
+fn doubt_damaged(d: &Doubt) -> bool {
+    d.damaged()
+}
+
+fn versions_dropped(fs: &UnaFS<Dev>) -> u64 {
+    fs.commit_stats().versions_dropped
+}
+
+std::thread_local! {
+    /// UNAFSCONTRACT5 (SR10261): the write indices of the healthy run's root-slot writes (the census), so a run can say
+    /// whether its faulted write was a root-slot write (a not-at-risk Unknown after one is WHOLE).
+    static SLOTS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// UNAFSCONTRACT5 (SR10261): the drop doubt a NotLanded answer's cause carried (`DropInDoubt` / `DropVolumeAtRisk`).
+    static DROP_DOUBT: std::cell::RefCell<Option<Doubt>> = const { std::cell::RefCell::new(None) };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum V {
     Data { keep: bool },
@@ -145,7 +162,12 @@ fn of_commit(r: Result<(), CommitError>) -> A {
 fn of_replace<T>(r: Replaced<T>) -> A {
     match r {
         Replaced::Landed(_) => A::Landed,
-        Replaced::NotLanded { cause, .. } => A::NotLanded(format!("{cause:?}")),
+        Replaced::NotLanded { cause, .. } => {
+            if let FileSystemError::DropInDoubt(d) | FileSystemError::DropVolumeAtRisk(d) = &cause {
+                DROP_DOUBT.with(|x| *x.borrow_mut() = Some((**d).clone()));
+            }
+            A::NotLanded(format!("{cause:?}"))
+        }
         Replaced::Unknown { cause, doubt } => A::Unknown(doubt, format!("{cause:?}")),
         Replaced::Staged(_) | Replaced::RunAgain => panic!("a final answer is never Staged or RunAgain here"),
     }
@@ -247,6 +269,25 @@ struct Out {
     at_risk_answers: u64,
     unmountable_said: Vec<String>,
     falses: Vec<String>,
+    /// UNAFSCONTRACT5 (SR10261): per state, (answers, FALSE, answers whose every image mounts whole).
+    states: BTreeMap<&'static str, (u64, u64, u64)>,
+    /// Version identity checks run, and the two populations left out of it (with their reason).
+    version_checked: u64,
+    version_skip_unmountable: u64,
+    version_skip_drop_in_doubt: u64,
+}
+
+/// UNAFSCONTRACT5 (SR10261): every kept version on a fresh mount of the image (`None`: it does not mount).
+fn versions_on(sc: &Sc, img: Arc<Vec<u8>>) -> Option<u64> {
+    let mut m = UnaFS::mount(Dev::over(img, sc.blocks)).ok()?;
+    m.version_census().ok().map(|c| c.versions)
+}
+
+/// The doc's ring length on the base image (what `replace_fresh` releases with the old inode).
+fn doc_ring(sc: &Sc) -> u64 {
+    let Ok(mut m) = UnaFS::mount(Dev::over(sc.base.clone(), sc.blocks)) else { return 0 };
+    let Ok(id) = m.resolve_path(DOC) else { return 0 };
+    m.versions(id).map(|v| v.len() as u64).unwrap_or(0)
 }
 
 fn census(sc: &Sc, through: bool, rmw: bool) -> (u64, u64, Vec<u64>) {
@@ -286,7 +327,12 @@ fn one(sc: &Sc, through: bool, rmw: bool, f: Fault, o: &mut Out) {
             Fault::R(j) => d.read_fault = Some(j),
         }
     }
+    let v0 = versions_dropped(&fs);
+    DROP_DOUBT.with(|x| *x.borrow_mut() = None);
     let a = exec(sc, &mut fs);
+    let reported = versions_dropped(&fs) - v0;
+    let drop_doubt = DROP_DOUBT.with(|x| x.borrow_mut().take());
+    let falses0 = o.falses.len();
     let (img_a, img_b) = {
         let d = fs.test_device_mut();
         (d.medium().flatten(), with_cache(d))
@@ -340,7 +386,7 @@ fn one(sc: &Sc, through: bool, rmw: bool, f: Fault, o: &mut Out) {
             // The resolve on the same medium: the instance's own (power back), and through a fresh device of each image.
             fs.test_device_mut().revive();
             let own = fs.resolve_doubt(d);
-            for (img, s, by) in [(img_a.clone(), &sa, "own"), (img_a, &sa, "fresh"), (img_b, &sb, "fresh+cache")] {
+            for (img, s, by) in [(img_a.clone(), &sa, "own"), (img_a.clone(), &sa, "fresh"), (img_b.clone(), &sb, "fresh+cache")] {
                 let l = if by == "own" { own.clone() } else { d.resolve(&mut Dev::over(img, sc.blocks)) };
                 match (s, &l) {
                     (Seen::New, Landing::Landed) | (Seen::Old, Landing::NotLanded) => {}
@@ -352,6 +398,61 @@ fn one(sc: &Sc, through: bool, rmw: bool, f: Fault, o: &mut Out) {
                 }
             }
         }
+    }
+    // UNAFSCONTRACT5 (SR10261): the per-state counts, and the version identity (R-1b (ii)).
+    let slot_err = match f {
+        Fault::W(k, m, _) => !matches!(m, Mode::CutBefore | Mode::CutAfter) && SLOTS.with(|x| x.borrow().contains(&k)),
+        Fault::R(_) => false,
+    };
+    let split_drop = sc.verb == V::Split && matches!(a, A::NotLanded(_)) && matches!(fs.standing(), Standing::Unknown);
+    let st = state_of(&a, slot_err, &drop_doubt, split_drop);
+    let mounts = !matches!(sa, Seen::NoMount(_)) && !matches!(sb, Seen::NoMount(_));
+    let drop_in_doubt = st.starts_with("NotLanded drop-in-doubt") || st.starts_with("NotLanded split drop");
+    if !matches!(a, A::Unknown(..)) {
+        if !mounts {
+            o.version_skip_unmountable += 1;
+        } else if drop_in_doubt {
+            o.version_skip_drop_in_doubt += 1;
+        } else {
+            o.version_checked += 1;
+            let before = versions_on(sc, sc.base.clone()).expect("the base mounts");
+            let landed = matches!(a, A::Landed);
+            let pushed = u64::from(landed && sc.verb == (V::Data { keep: true }) && sc.old.as_ref().is_some_and(|o| !o.is_empty()));
+            // M4-2: released at the release, after the call's landed drops: the doc's ring less what those drops took.
+            let released = if landed && sc.verb == V::Fresh { doc_ring(sc).saturating_sub(reported) } else { 0 };
+            for (img, by) in [(img_a.clone(), "fresh"), (img_b.clone(), "fresh+cache")] {
+                let after = versions_on(sc, img).expect("it mounts");
+                if before + pushed != after + released + reported {
+                    o.falses.push(format!(
+                        "{what}: {st}: versions before={before} pushed={pushed} released={released} after={after} ({by}) but the answer reports {reported} dropped"
+                    ));
+                }
+            }
+        }
+    }
+    let e = o.states.entry(st).or_default();
+    e.0 += 1;
+    e.1 += (o.falses.len() - falses0) as u64;
+    e.2 += u64::from(mounts);
+}
+
+/// UNAFSCONTRACT5 (SR10261): the state of an answer, for the per-state counts.
+fn state_of(a: &A, slot_err: bool, drop_doubt: &Option<Doubt>, split_drop: bool) -> &'static str {
+    match a {
+        A::Landed => "Landed",
+        A::NotLanded(c) if c.starts_with("DropVolumeAtRisk(") => match drop_doubt {
+            Some(d) if doubt_damaged(d) => "NotLanded drop-in-doubt DAMAGED",
+            _ => "NotLanded drop-in-doubt UNCHECKED",
+        },
+        A::NotLanded(c) if c.starts_with("DropInDoubt(") => "NotLanded drop-in-doubt (not at risk)",
+        A::NotLanded(c) if split_drop && cause_at_risk(c) => "NotLanded split drop flip in doubt, VolumeAtRisk",
+        A::NotLanded(_) if split_drop => "NotLanded split drop flip in doubt",
+        A::NotLanded(c) if cause_at_risk(c) => "NotLanded VolumeAtRisk (no doubt)",
+        A::NotLanded(_) => "NotLanded",
+        A::Unknown(d, _) if doubt_damaged(d) => "Unknown DAMAGED",
+        A::Unknown(d, _) if doubt_at_risk(d) => "Unknown UNCHECKED",
+        A::Unknown(_, _) if slot_err => "Unknown WHOLE",
+        A::Unknown(_, _) => "Unknown (write Ok, flush or read failed)",
     }
 }
 
@@ -368,6 +469,7 @@ fn fault_kinds_every_write_and_read_index() {
     for sc in scenes() {
         for (through, rmw) in shapes() {
             let (nw, nr, slots) = census(&sc, through, rmw);
+            SLOTS.with(|x| *x.borrow_mut() = slots.clone());
             let mut o = Out::default();
             for k in 0..nw {
                 for m in ERR_KINDS {
@@ -391,8 +493,32 @@ fn fault_kinds_every_write_and_read_index() {
             total.at_risk_answers += o.at_risk_answers;
             total.unmountable_said.extend(o.unmountable_said);
             total.falses.extend(o.falses);
+            for (k, (n, f, m)) in o.states {
+                let e = total.states.entry(k).or_default();
+                e.0 += n;
+                e.1 += f;
+                e.2 += m;
+            }
+            total.version_checked += o.version_checked;
+            total.version_skip_unmountable += o.version_skip_unmountable;
+            total.version_skip_drop_in_doubt += o.version_skip_drop_in_doubt;
         }
+        SLOTS.with(|x| x.borrow_mut().clear());
     }
+    // UNAFSCONTRACT5 (SR10261): R-3 — per state, answers and FALSE; the at-risk population split; the version identity.
+    for (k, (n, f, m)) in &total.states {
+        eprintln!("[fk5] STATE {k}: answers={n} FALSE={f} every-image-mounts={m}");
+    }
+    let at_risk: u64 = total.states.iter().filter(|(k, _)| k.contains("DAMAGED") || k.contains("UNCHECKED") || k.contains("VolumeAtRisk")).map(|(_, v)| v.0).sum();
+    let at_risk_whole: u64 = total.states.iter().filter(|(k, _)| k.contains("DAMAGED") || k.contains("UNCHECKED") || k.contains("VolumeAtRisk")).map(|(_, v)| v.2).sum();
+    eprintln!("[fk5] AT-RISK answers={at_risk}, of them on a volume every image of which mounts={at_risk_whole} (review 5: 5,315 of 5,798 at review-4 code)");
+    eprintln!(
+        "[fk5] VERSION identity checked={} left out: image unmountable (only under an at-risk answer)={} NotLanded with the drop in doubt (the count is the drop doubt's to settle)={} Unknown (the call's own commit in doubt; not part of the identity)={}",
+        total.version_checked,
+        total.version_skip_unmountable,
+        total.version_skip_drop_in_doubt,
+        total.unknown
+    );
     eprintln!(
         "[fk] TOTAL runs={} Landed={} NotLanded={} Unknown={} at-risk answers={} unmountable-and-said={} FALSE={}",
         total.runs, total.landed, total.not_landed, total.unknown, total.at_risk_answers, total.unmountable_said.len(), total.falses.len()
@@ -727,9 +853,62 @@ fn drop_commit_doubt_answers_mustremount() {
             if fs.standing() == Standing::Unknown && issued == 1 {
                 hits += 1;
                 eprintln!("[fk m14] flush {f} fails for good: the drop commit is in doubt -> NotLanded({cause})");
-                assert_eq!(cause, "MustRemount", "the drop commit's own cause leaked into the replace's answer");
+                // UNAFSCONTRACT5 (SR10261): CHANGED from `MustRemount` — the drop's own doubt is handed back in the cause
+                // (not at risk: its slot write returned Ok), never the flush's I/O error and never as the replace's doubt.
+                assert!(cause.starts_with("DropInDoubt("), "the drop commit's own cause leaked into the replace's answer: {cause}");
             }
         }
     }
     assert!(hits > 0, "no run reached a drop commit in doubt");
+}
+
+// ---------------------------------------------------------------- UNAFSCONTRACT5 (SR10261): M16 in the quick stage
+
+/// The held blocks of a split replace are in the doubt's identity. A split replace (`hold_fresh`, `Staged`) committed
+/// WHOLE (`commit_answer` after Staged: the held blocks are written by the commit itself), its root-slot write lands and
+/// answers Err, every later flush fails: Unknown, the doubt UNCHECKED. Then one of the NEW file's blocks (a held block)
+/// is zeroed on the medium: a fresh mount reads neither file, so a resolve through that medium must not answer Landed.
+/// Under review 4's M16 (the commit skips noting held blocks into the identity) it answers Landed.
+#[test]
+fn m16_a_held_block_is_in_the_doubts_identity() {
+    let sc = scene_named("v7/split");
+    let run = |fault: Option<u64>| {
+        let mut fs = mounted(&sc, false);
+        let id = fs.resolve_path(DOC).unwrap();
+        fs.set_autocommit(false);
+        fs.hold_fresh(true);
+        let r = fs.replace_data(id, &sc.new, false);
+        fs.hold_fresh(false);
+        assert!(matches!(r, Replaced::Staged(_)), "the split replace stages: {:?}", of_replace(r));
+        if let Some(k) = fault {
+            let d = fs.test_device_mut();
+            d.fault = Some((k, Mode::ErrAfter));
+            d.fail_flushes_after_fault = true;
+        }
+        let a = of_commit(fs.commit_answer());
+        fs.set_autocommit(true);
+        (fs, a)
+    };
+    let (mut probe, a) = run(None);
+    assert!(matches!(a, A::Landed), "the healthy run: {a:?}");
+    let k = *probe.test_device_mut().slot_writes.last().expect("a root-slot write");
+    let (mut fs, a) = run(Some(k));
+    let A::Unknown(doubt, cause) = a else { panic!("the slot write landed and erred, flushes fail: {a:?}") };
+    eprintln!("[m16] slot write {k} ErrAfter, flushes fail: Unknown({cause}) at_risk={} damaged={}", doubt_at_risk(&doubt), doubt_damaged(&doubt));
+    let img = with_cache(fs.test_device_mut());
+    assert_eq!(look(&sc, img.clone()), Seen::New, "the commit's every block reached the medium");
+    assert!(matches!(doubt.resolve(&mut Dev::over(img.clone(), sc.blocks)), Landing::Landed), "the whole medium resolves Landed");
+    // A held block: one holding the new file's first block of bytes.
+    let first = &sc.new[..BLK];
+    let held = (0..sc.blocks).find(|b| &img[(*b as usize) * BLK..(*b as usize + 1) * BLK] == first).expect("the new file's first block on the medium");
+    let mut bad = (*img).clone();
+    bad[held as usize * BLK..(held as usize + 1) * BLK].fill(0);
+    let bad = Arc::new(bad);
+    assert!(look(&sc, bad.clone()) != Seen::New, "zeroing block {held} spoils the new file");
+    let l = doubt.resolve(&mut Dev::over(bad, sc.blocks));
+    eprintln!("[m16] held block {held} zeroed: resolve -> {}", match &l {
+        Landing::Unknown(u) => format!("Unknown(why={})", doubt_why(u)),
+        l => format!("{l:?}"),
+    });
+    assert!(matches!(l, Landing::Unknown(_)), "a held block is not in the doubt's identity: the resolve answers {l:?} for a medium that reads neither file");
 }

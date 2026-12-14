@@ -38,9 +38,25 @@ std = [
 # UNAFSCONTRACT3 (SR10250): `UnaFS::test_device_mut`, the ungated mutable device for this crate's own tests (fault
 # injection on any standing). NOT default and enabled by no consumer: only the self dev-dependency below turns it on.
 test-device = []
+# UNAFSCONTRACT5 (SR10261): an empty feature that only turns on the target below (seat ruling R-2). Not default.
+review5-heavy = []
 
 # GATE-ATTRKEYS (B452): host-only pin of this core's mirrored keys to `una_abi::attr_keys` (dev-dep; the release shape stays dependency-free).
 [dev-dependencies]
 una-abi = { path = "../../../crates/una-abi" }
 # UNAFSCONTRACT3 (SR10250): the tests link the crate with `test-device` on (crypto_core's self-reference shape).
 unafs = { path = ".", features = ["test-device"] }
+
+# UNAFSCONTRACT5 (SR10261): review 5's file, UNEDITED. Its enumerations are heavy, so it runs in the heavy (release)
+# stage only:
+#   cargo test --release -p unafs --features review5-heavy --test zz_review5_faults -- --skip r5_notlanded_after_a_version_drop_landed
+# The ONE skip, by name: `r5_notlanded_after_a_version_drop_landed` asserts the kept version count is unchanged after a
+# NotLanded save, and that cannot hold: the scene leaves 4 free blocks for a save that needs 6, so the room drop must
+# LAND before the save spends its room (K8a: a freed block is reused only after the flip that lands its release). The
+# seat accepted this (UNAFSCONTRACT5 ruling R-1): the answer tells the count instead (`CommitStats::versions_dropped`),
+# and `bench5_notlanded_after_a_version_drop_tells_the_count` in zz_review5_bench.rs (not gated) asserts it. The three
+# survivor killers (X8, X10+X11, X12) are copied there too, so the debug leg of `./arroyo check` runs them.
+[[test]]
+name = "zz_review5_faults"
+path = "tests/zz_review5_faults.rs"
+required-features = ["review5-heavy"]

@@ -1554,7 +1554,9 @@ fn r4_notlanded_after_a_version_drop_landed() {
     fs.set_versioning(true);
     h.0.borrow_mut().arm(Plan { w: BTreeMap::from([(*slots.last().unwrap(), WF::ErrNever)]), post: Some(Post::Healthy), ..Plan::default() });
     let id = fs.resolve_path("/doc.txt").unwrap();
+    let st0 = fs.commit_stats().clone();
     let ans = fin_of(fs.replace_data(id, &sc.new, false)).unwrap();
+    let st1 = fs.commit_stats().clone();
     let img = h.0.borrow().med.clone();
     let seen = look(&img, &sc.old, &sc.new, &sc.other);
     let after = versions(&img);
@@ -1565,8 +1567,13 @@ fn r4_notlanded_after_a_version_drop_landed() {
     // release), so on a full volume the drop and the replace cannot be one commit; NotLanded is true of the contents and
     // the caller is told that a drop landed by `commits` moving across the call (rustdoc of `Replaced::NotLanded`, FOR-S3
     // section 8). The test now holds that: the version count changes only together with a landed commit.
-    let landed = fs.commit_stats().commits;
-    assert!(before == after || landed > 0, "NotLanded, versions {before} -> {after}, and no landed commit says so");
+    // UNAFSCONTRACT5 (SR10261): STRENGTHENED (review 5: the old form read `commits` since mount, not across the call).
+    // Measured across the call: the versions gone from the medium are exactly the count the answer's stats report, a
+    // commit landed for them, and the scene does drop one (the assertion is not vacuous).
+    let (landed, dropped) = (st1.commits - st0.commits, st1.versions_dropped - st0.versions_dropped);
+    assert!(before > after, "the scene's room drop did not land: versions {before} -> {after}");
+    assert_eq!((before - after) as u64, dropped, "NotLanded, versions {before} -> {after}, reported dropped {dropped}");
+    assert!(landed >= 1, "versions {before} -> {after} with no landed commit across the call");
 }
 
 
