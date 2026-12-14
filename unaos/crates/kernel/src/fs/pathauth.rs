@@ -191,10 +191,13 @@ static STAMP_STATE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8:
 /// The latched failure's reason, an index into [`STAMP_WHY`].
 static STAMP_WHY_IX: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 /// Every reason a stamp can fail with (bounded, kernel-built).
-const STAMP_WHY: [&str; 10] = [
+const STAMP_WHY: [&str; 13] = [
     "unknown", "tree-create", "tree-row-read", "tree-row-write", "scratch-create", "scratch-row", "varlog-create",
-    "varlog-row-write", "hold-full", "forced",
+    "varlog-row-write", "hold-full", "forced", "tree-stat", "varlog-list", "varlog-hold",
 ];
+/// PATHAUTH3 rev2: the glass notices of trees held aside, until the glass takes them.
+static HELD_NOTES: crate::sync::Mutex<alloc::vec::Vec<alloc::string::String>> = crate::sync::Mutex::new(alloc::vec::Vec::new());
+static HELD_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// How many times the stamp's body ran this boot (the latch's evidence: one attempt, never one per call).
 static STAMP_RUNS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// `tests pathauth`'s forced-failure leg (test images only): the next stamp fails with `forced`.
@@ -218,7 +221,12 @@ pub fn stamp_trees_once(mt: &crate::fs::vfs::MountTable) -> Result<(), &'static 
     #[allow(non_snake_case)]
     let STATE = &STAMP_STATE;
     match STATE.load(Ordering::Acquire) {
-        2 => return Ok(()),
+        2 => {
+            if HELD_PENDING.load(Ordering::Relaxed) {
+                post_held_notes(); // a tree held at boot is said on the glass once the glass takes it
+            }
+            return Ok(());
+        }
         3 => return Err(STAMP_WHY[STAMP_WHY_IX.load(Ordering::Acquire) as usize % STAMP_WHY.len()]),
         _ => {}
     }
@@ -263,23 +271,51 @@ fn hold_tree(mt: &crate::fs::vfs::MountTable, d: &str, tag: &str) -> Result<(), 
     mt.rename(d, &to, K).map_err(|_| "hold-full")?;
     serial_println!("[pathauth] tree held={} to={} (what was on disk could not be stamped; a fresh one is made)", d, to);
     mt.create(d, NodeKind::Dir, K).map_err(|_| "tree-create")?;
+    note_held(d, &to);
     Ok(())
 }
 
-/// Make `d` a directory: absent → create; present but not a directory → hold it aside and create.
+/// Queue the glass notice naming a held tree (and post it now if the glass takes it).
+fn note_held(_d: &str, _to: &str) {
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    {
+        if let Some(mut g) = HELD_NOTES.try_lock() {
+            g.push(alloc::format!("The system folder {} could not be used and was set aside at {}.\nA fresh one was made.", _d, _to));
+        }
+        HELD_PENDING.store(true, core::sync::atomic::Ordering::Release);
+        post_held_notes();
+    }
+}
+
+/// Post every pending held-tree notice the glass takes; the rest wait for the next call.
+fn post_held_notes() {
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    if let Some(mut g) = HELD_NOTES.try_lock() {
+        g.retain(|m| !crate::video::dialog::notice(b"System folder set aside", m.as_bytes()));
+        HELD_PENDING.store(!g.is_empty(), core::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Make `d` a directory, healing ONLY on positive evidence (`pathauth_core::tree_act`): absent → create; the volume
+/// answered "exists, not a directory" → hold it aside and create; a stat with no answer (a mount error, busy — it
+/// arrives as `Backend`) → latch, never a rename.
 fn ensure_tree_dir(mt: &crate::fs::vfs::MountTable, d: &str, tag: &str, healed: &mut usize) -> Result<(), &'static str> {
     use crate::fs::vfs::{NodeKind, VfsError, KERNEL_PRINCIPAL as K};
-    match mt.stat(d) {
-        Ok(st) if st.kind == NodeKind::Dir => Ok(()),
-        Ok(_) => {
+    use pathauth_core::{TreeAct, TreeFound};
+    let found = match mt.stat(d) {
+        Ok(st) if st.kind == NodeKind::Dir => TreeFound::Dir,
+        Ok(_) => TreeFound::NotDir,
+        Err(VfsError::NoSuchPath) => TreeFound::Absent,
+        Err(_) => TreeFound::Unreadable,
+    };
+    match pathauth_core::tree_act(found) {
+        TreeAct::Keep => Ok(()),
+        TreeAct::Create => mt.create(d, NodeKind::Dir, K).map(|_| ()).map_err(|_| "tree-create"),
+        TreeAct::Hold => {
             *healed += 1;
             hold_tree(mt, d, tag)
         }
-        Err(VfsError::NoSuchPath) => mt.create(d, NodeKind::Dir, K).map(|_| ()).map_err(|_| "tree-create"),
-        Err(_) => {
-            *healed += 1;
-            hold_tree(mt, d, tag)
-        }
+        TreeAct::Latch => Err("tree-stat"),
     }
 }
 
@@ -320,14 +356,16 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, 
     // `/var/log`: a listing that fails or overflows is healed by holding the whole directory aside (a fresh one is
     // `machine`); then each direct entry: row-less → `machine`; another row → held as `.held-<k>`; no free held name →
     // the whole directory is held aside.
-    let ents = match mt.read_dir("/var/log") {
-        Ok(e) if e.len() <= 512 => e,
-        _ => {
+    let listed = mt.read_dir("/var/log");
+    let ents = match pathauth_core::varlog_act(listed.as_ref().ok().map(|e| e.len()), 512) {
+        pathauth_core::TreeAct::Keep => listed.unwrap_or_default(),
+        pathauth_core::TreeAct::Hold => {
             healed += 1;
             hold_tree(mt, "/var/log", "varlog").map_err(|_| "varlog-create")?;
             mt.set_attr("/var/log", "owner", machine(), K).map_err(|_| "varlog-row-write")?;
             alloc::vec::Vec::new()
         }
+        _ => return Err("varlog-list"), // not listed: no evidence, so no rename — latch
     };
     let (mut logs, mut held) = (0usize, 0usize);
     for e in ents.iter() {
@@ -349,7 +387,8 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, 
                     serial_println!("[pathauth] varlog held={} to={} (a direct entry of /var/log that is not the kernel's)", p, to);
                     held += 1;
                 }
-                _ => {
+                Some((false, _)) => return Err("varlog-hold"), // the rename had no answer: latch, never move the directory
+                None => {
                     healed += 1;
                     hold_tree(mt, "/var/log", "varlog").map_err(|_| "varlog-create")?;
                     mt.set_attr("/var/log", "owner", machine(), K).map_err(|_| "varlog-row-write")?;
@@ -366,12 +405,17 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, 
 /// The first refusal of the boot is shown on the glass once (a "Storage read-only" error notice — the same alert surface
 /// as `dialog::refused_by`, but not remembered across boots: a disk that fails the stamp every boot says so every boot).
 pub fn unstamped_refuses(mt: &crate::fs::vfs::MountTable) -> bool {
-    let Err(_why) = stamp_trees_once(mt) else { return false };
+    let Err(why) = stamp_trees_once(mt) else { return false };
+    if why == "stamp-busy" {
+        return true; // a stamp still running past its wait: refused for this call only, and the one notice is not spent
+    }
     use core::sync::atomic::{AtomicBool, Ordering};
     static SHOWN: AtomicBool = AtomicBool::new(false);
-    if !SHOWN.swap(true, Ordering::AcqRel) {
-        let _shown = show_unstamped();
-        serial_println!("[pathauth] write refused reason=unstamped:{} notice={} (shown once per boot)", _why, if _shown { "posted" } else { "no-glass" });
+    static SAID: AtomicBool = AtomicBool::new(false);
+    // PATHAUTH3 rev2: the notice is spent only when the glass TOOK it; until then each refusal tries again.
+    let shown = SHOWN.load(Ordering::Acquire) || (show_unstamped() && { SHOWN.store(true, Ordering::Release); true });
+    if !SAID.swap(true, Ordering::AcqRel) {
+        serial_println!("[pathauth] write refused reason=unstamped:{} notice={} (said once per boot; the notice retries until the glass takes it)", why, if shown { "posted" } else { "pending" });
     }
     true
 }

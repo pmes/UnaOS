@@ -280,6 +280,51 @@ pub const KERNEL_TREES: [&str; 4] = ["/", "/home", "/var", "/var/log"];
 /// The one kernel-made directory that carries NO row: the public scratch (as `/tmp` is elsewhere).
 pub const PUBLIC_SCRATCH: &str = "/var/tmp";
 
+/// PATHAUTH3 rev2 (SR10257): what the tree stamp FOUND at a kernel tree's path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeFound {
+    /// It is a directory.
+    Dir,
+    /// It exists and is NOT a directory (positive evidence: the stat answered).
+    NotDir,
+    /// The volume says no such path.
+    Absent,
+    /// The question had no answer (a mount error, busy, an I/O error): no evidence either way.
+    Unreadable,
+}
+
+/// PATHAUTH3 rev2 (SR10257): what the stamp does about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeAct {
+    Keep,
+    Create,
+    /// Rename the tree aside and make it fresh.
+    Hold,
+    /// Fail closed for the boot.
+    Latch,
+}
+
+/// The stamp heals ONLY on positive evidence: a tree is held aside only when the volume answered that it exists and is
+/// not a directory; a question with no answer latches (never moves `/home` because the mount was busy).
+pub fn tree_act(found: TreeFound) -> TreeAct {
+    match found {
+        TreeFound::Dir => TreeAct::Keep,
+        TreeFound::Absent => TreeAct::Create,
+        TreeFound::NotDir => TreeAct::Hold,
+        TreeFound::Unreadable => TreeAct::Latch,
+    }
+}
+
+/// `/var/log`'s listing: `Some(n)` = listed with `n` entries (positive evidence), `None` = not listed. Over `max` is
+/// held aside; an unlisted directory latches.
+pub fn varlog_act(listed: Option<usize>, max: usize) -> TreeAct {
+    match listed {
+        Some(n) if n <= max => TreeAct::Keep,
+        Some(_) => TreeAct::Hold,
+        None => TreeAct::Latch,
+    }
+}
+
 /// The row an object the KERNEL creates at `path` takes, given its parent directory's own row: the parent's, except
 /// under a `system` tree (the parent walk already covers it) and for [`PUBLIC_SCRATCH`] itself (no row).
 pub fn create_row<'a>(path: &str, parent_row: Option<&'a str>) -> Option<&'a str> {
@@ -633,6 +678,18 @@ mod tests2 {
     use std::vec::Vec;
 
     const UNA: &str = "user:una#1001";
+
+    #[test]
+    fn the_stamp_heals_only_on_positive_evidence() {
+        // PATHAUTH3 rev2: a stat that answers an error (a mount error arrives as Backend) latches; it never renames.
+        assert_eq!(tree_act(TreeFound::Unreadable), TreeAct::Latch);
+        assert_eq!(tree_act(TreeFound::NotDir), TreeAct::Hold);
+        assert_eq!(tree_act(TreeFound::Absent), TreeAct::Create);
+        assert_eq!(tree_act(TreeFound::Dir), TreeAct::Keep);
+        assert_eq!(varlog_act(None, 512), TreeAct::Latch, "an unlisted /var/log is no evidence");
+        assert_eq!(varlog_act(Some(513), 512), TreeAct::Hold);
+        assert_eq!(varlog_act(Some(512), 512), TreeAct::Keep);
+    }
 
     #[test]
     fn machine_reads_public_and_rows() {
