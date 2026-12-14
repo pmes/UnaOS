@@ -610,6 +610,31 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         let _ = mt.unlink(rf, KERNEL_PRINCIPAL);
         let _ = mt.unlink("/var/tmp/pawit-r/x", KERNEL_PRINCIPAL);
         let _ = mt.remove_dir(rd, KERNEL_PRINCIPAL);
+        // PATHAUTH3 R2.9 (SR10269) rowcache-regen: a row-less folder the kernel made directly in the scratch, holding
+        // one file. The stranger reads it (the scratch reads open: served, and the holder is cached); the kernel sets
+        // an owner on the folder; the stranger's second read must be refused (the cache answered at the old generation).
+        let (cd, cf) = ("/var/tmp/pawit-c", "/var/tmp/pawit-c/f");
+        let laid = crate::fs::unafs::with_unafs_write(|fs| {
+            let t = fs.resolve_path("/var/tmp").ok()?;
+            let d = fs.mkdir(t, String::from("pawit-c")).ok()?;
+            let id = fs.create_file(d, String::from("f")).ok()?;
+            fs.write_data(id, 0, b"pawit-cache").ok()
+        })
+        .ok()
+        .flatten()
+        .is_some();
+        if laid {
+            let first = door(una_abi::SYS_PATH_READ, cf, 0, 0, &[], STRANGER).is_some_and(|(r, _)| r > 0);
+            let set = mt.set_attr(cd, "owner", AttrValue::Str(String::from("user:pawitb#4243")), KERNEL_PRINCIPAL).is_ok();
+            let second = door(una_abi::SYS_PATH_READ, cf, 0, 0, &[], STRANGER).is_some_and(|(r, _)| r > 0);
+            let ok = first && set && !second;
+            serial_println!("[pathauth] probe=rowcache-regen path={} as={} first={} owner-set={} second={} -> {}", cf, STRANGER, if first { "served" } else { "refused" }, set, if second { "served" } else { "refused" }, if ok { "refused" } else if second { "SERVED (hole: a stale cached row)" } else { "REFUSED (control broken)" });
+            if ok { t.refused += 1 } else if second { t.hole("rowcache-regen") } else { t.public_bad += 1 }
+        } else {
+            serial_println!("[pathauth] probe=rowcache-regen skip (could not lay the folder)");
+        }
+        let _ = mt.unlink(cf, KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(cd, KERNEL_PRINCIPAL);
     }
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
     {

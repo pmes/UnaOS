@@ -461,6 +461,13 @@ pub fn nearest_row(levels: impl IntoIterator<Item = Result<bool, ()>>, max: usiz
     Eff::None
 }
 
+/// PATHAUTH3 R2.9 (SR10269): may a row-cache entry filled at root generation `entry_gen` be used now (`now_gen`), or a
+/// fill be made? Only with nothing staged and the same generation: every committed change flips the generation, so a
+/// direct writer cannot leave a stale holder behind. The same predicate guards a fill (`cache_use(g, g, staged)`).
+pub fn cache_use(entry_gen: u64, now_gen: u64, staged: bool) -> bool {
+    !staged && entry_gen == now_gen
+}
+
 /// PATHAUTH3 R1b (SR10269): may a key from a home archive (program-writable data) be restored verbatim? Never the
 /// ACL rows (`owner`, `grants:*`) nor the trash origin the kernel's restore follows: restored objects carry no row of
 /// their own and take the home owner's by inheritance.
@@ -911,6 +918,15 @@ mod tests2 {
         assert_eq!(nearest_row(core::iter::repeat(Ok(false)).take(WALK_MAX), WALK_MAX), Eff::None);
         assert!(!restore_attr_ok("owner") && !restore_attr_ok("grants:user:a#1") && !restore_attr_ok("una:trash-origin"));
         assert!(restore_attr_ok("una:tags") && restore_attr_ok("ownerx"));
+    }
+
+    #[test]
+    fn the_row_cache_is_used_only_at_its_generation_with_nothing_staged() {
+        // PATHAUTH3 R2.9 (SR10269). Go-red: ignore the generation; fill while staged.
+        assert!(cache_use(7, 7, false));
+        assert!(!cache_use(7, 8, false));
+        assert!(!cache_use(7, 7, true));
+        assert!(!cache_use(8, 8, true)); // never filled while staged
     }
 
     #[test]

@@ -6408,21 +6408,16 @@ fn rowcache_staged(fs: &KernelUnaFS) -> bool {
     fs.has_staged()
 }
 
-/// May a cache entry of generation `entry_gen` be used (or filled) now?
-fn cache_ok(entry_gen: u64, now_gen: u64, staged: bool) -> bool {
-    !staged && entry_gen == now_gen
-}
-
 fn rowcache_get(fs: &KernelUnaFS, id: u64) -> Option<u64> {
     let (tag, rgen, staged) = (rowcache_tag(fs), fs.root_generation(), rowcache_staged(fs));
     let g = ROWCACHE.try_lock()?;
     let e = g[(id as usize) & 63];
-    (e.0 == tag && e.1 == id && cache_ok(e.3, rgen, staged)).then_some(e.2)
+    (e.0 == tag && e.1 == id && pathauth_core::cache_use(e.3, rgen, staged)).then_some(e.2)
 }
 
 fn rowcache_put(fs: &KernelUnaFS, id: u64, holder: u64) {
     let (tag, rgen, staged) = (rowcache_tag(fs), fs.root_generation(), rowcache_staged(fs));
-    if !cache_ok(rgen, rgen, staged) {
+    if !pathauth_core::cache_use(rgen, rgen, staged) {
         return; // never filled while staged
     }
     if let Some(mut g) = ROWCACHE.try_lock() {
