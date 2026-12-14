@@ -20,36 +20,12 @@ pub const SYSTEM_OWNER: &str = "system";
 /// The trees [`stamp`] owns on the root volume (the order `tests rootacl` reports them in).
 pub const TREES: [&str; 4] = ["/system", "/system/types", "/apps", "/lib"];
 
-/// The parent chain is walked at most this deep (a cycle on a damaged volume stops here, failing to "not system").
-#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-const WALK_MAX: usize = 64;
-
-/// Is the object `ino` (already read) system-owned — its nearest `owner` row, up the parent chain, `system`?
+/// Is the object `ino` (already read) system-owned — its effective row (its own `owner` row, else its nearest
+/// ancestor's: `unafs::effective_row`, the one walk every evaluator asks) `system`? PATHAUTH3 R1b (SR10269): a walk
+/// that cannot decide (Doubt) is not system here; `native_write_authz` then refuses it on the same walk.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 pub fn system_owned(fs: &mut crate::fs::unafs::KernelUnaFS, ino: &::unafs::inode::Inode) -> bool {
-    use ::unafs::inode::AttributeValue;
-    let verdict = |i: &::unafs::inode::Inode| match i.attributes.get("owner") {
-        Some(AttributeValue::String(s)) => Some(s == SYSTEM_OWNER),
-        Some(_) => Some(false),
-        None => None,
-    };
-    if let Some(v) = verdict(ino) {
-        return v;
-    }
-    let mut parent = ino.parent;
-    let mut seen = ino.id;
-    for _ in 0..WALK_MAX {
-        if parent == 0 || parent == seen {
-            return false;
-        }
-        let Ok(p) = fs.read_inode(parent) else { return false };
-        if let Some(v) = verdict(&p) {
-            return v;
-        }
-        seen = p.id;
-        parent = p.parent;
-    }
-    false
+    crate::fs::unafs::effective_row(fs, ino, None).owner().as_deref() == Some(SYSTEM_OWNER)
 }
 
 /// Is the live object `id` system-owned? (`create`'s parent: an admin's new object takes no personal owner row.)

@@ -1726,7 +1726,7 @@ fn native_write_authz(
     id: u64,
     principal: &str, want: pathauth_core::Want, // PATHAUTH3 R2.1 (SR10269): what the write does to `id`
 ) -> Result<(), VfsError> {
-    use ::unafs::inode::AttributeValue;
+    #[allow(unused_imports)] use ::unafs::inode::AttributeValue;
     let ino = match fs.read_inode(id) {
         Ok(i) => i,
         // FAIL CLOSED, BUT NOT IN AN ACL'S CLOTHES (rmbp 15 — the N1 class this round kept finding
@@ -1751,22 +1751,22 @@ fn native_write_authz(
         return Ok(());
     }
     if let Some(v) = crate::fs::rootacl::write_verdict(fs, &ino, principal) { return v; } // ROOTACL (B456): a system-owned object (nearest owner row `system`) is the kernel's and the administrator's
-    let owner = match ino.attributes.get("owner") { Some(AttributeValue::String(s)) => Some(s.clone()), _ => None }; // no owner row -> public object, writable
+    let eff = crate::fs::unafs::effective_row(fs, &ino, None); if let crate::fs::unafs::EffRow::Doubt = eff { serial_println!("[pathauth] write refused id={} principal={} reason=doubt", id, principal); return Err(VfsError::Denied); } // PATHAUTH3 R1b (SR10269): Doubt refuses
+    let owner = eff.owner(); // the row that governs `id`: its own, else its nearest ancestor's (None: no row anywhere -> public)
     // PATHAUTH3 R2.1 (SR10269): the owner-row half is the core's (`owner_write`: public, owner, the scratch arm)
     if pathauth_core::owner_write(owner.as_deref(), principal, want).permitted() {
         return Ok(());
     }
     // A `grants:<p>` row counts only where `grants_count` says so: a grantee of a scratch entry is not its owner.
     if !pathauth_core::grants_count(owner.as_deref()) { return Err(VfsError::Denied); }
-    if let Some(AttributeValue::String(rights)) =
-        ino.attributes.get(&alloc::format!("grants:{}", principal))
-    {
-        if crate::fs::unafs::rights_from_native(rights.as_bytes()) & crate::fs::unafs::RIGHT_WRITE
-            != 0
-        {
-            return Ok(());
-        }
+    if eff.rights(principal) & crate::fs::unafs::RIGHT_WRITE != 0 {
+        return Ok(()); // R1b: the grant is read from the inode that holds the row (owner and grants never mixed)
     }
+    //
+    //
+    //
+    //
+    //
     Err(VfsError::Denied)
 }
 
@@ -1900,7 +1900,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_read(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            if !matches!(crate::fs::unafs::read_authz(fs, id, principal), crate::fs::unafs::ReadAuthz::Permit) {
+            if !matches!(crate::fs::unafs::read_authz_at(fs, id, principal, Some(&path)), crate::fs::unafs::ReadAuthz::Permit) {
                 return Err(VfsError::Denied);
             }
             let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
@@ -1921,7 +1921,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_read(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            match crate::fs::unafs::read_authz(fs, id, principal) {
+            match crate::fs::unafs::read_authz_at(fs, id, principal, Some(&path)) {
                 crate::fs::unafs::ReadAuthz::Permit => Ok(()),
                 _ => Err(VfsError::Denied),
             }

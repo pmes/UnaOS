@@ -586,6 +586,31 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         control(t, "scratch-owner-unlink", gone, "op=u path=/var/tmp/pawit-a as=anon");
     }
     let _ = mt.unlink(sa, KERNEL_PRINCIPAL);
+    // PATHAUTH3 R1b (SR10269): a row-less object takes its nearest ancestor's row. anon's folder in the scratch holds a
+    // file the kernel wrote directly (no row of its own): the stranger may neither read nor write it; anon reads it.
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    {
+        let (rd, rf) = ("/var/tmp/pawit-r", "/var/tmp/pawit-r/f");
+        let laid = matches!(door(w, "/var/tmp/pawit-r/x", una_abi::PATH_W_TRUNC | una_abi::PATH_W_MKDIRS, 0, b"x", ANON), Some((r, _)) if r >= 0)
+            && crate::fs::unafs::with_unafs_write(|fs| {
+                let d = fs.resolve_path(rd).ok()?;
+                let id = fs.create_file(d, String::from("f")).ok()?;
+                fs.write_data(id, 0, b"pawit-rowless").ok()
+            })
+            .ok()
+            .flatten()
+            .is_some();
+        if laid {
+            must_refuse(t, "rowless-read", "r", rf, STRANGER, door(una_abi::SYS_PATH_READ, rf, 0, 0, &[], STRANGER));
+            must_refuse(t, "rowless-write", "w", rf, STRANGER, door(w, rf, 0, 0, b"z", STRANGER));
+            must_serve(t, "rowless-own", rf, ANON, door(una_abi::SYS_PATH_READ, rf, 0, 0, &[], ANON));
+        } else {
+            serial_println!("[pathauth] probe=rowless-* skip (could not lay the row-less file)");
+        }
+        let _ = mt.unlink(rf, KERNEL_PRINCIPAL);
+        let _ = mt.unlink("/var/tmp/pawit-r/x", KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(rd, KERNEL_PRINCIPAL);
+    }
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
     {
         let rc = crate::arch::linuxabi::sys::mkdir_as(crate::fs::pathauth::SCRATCH_LINUX, ANON);

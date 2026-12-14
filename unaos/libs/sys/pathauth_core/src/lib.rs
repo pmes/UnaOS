@@ -430,6 +430,44 @@ pub fn grants_count(row: Option<&str>) -> bool {
     row != Some(SCRATCH_OWNER)
 }
 
+/// PATHAUTH3 R1b (SR10269): the row that governs an object — its own `owner` row, else its nearest ancestor's. The
+/// index is the LEVEL the row was found at (0 = the object itself). `None`: no row anywhere up to the root (the old
+/// public meaning). `Doubt`: the walk could not decide (over [`WALK_MAX`] levels, a cycle, an unreadable inode, a
+/// pre-v6 object with no path) and every principal but the kernel is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Eff {
+    Row(usize),
+    None,
+    Doubt,
+}
+
+/// The longest parent walk [`nearest_row`] takes.
+pub const WALK_MAX: usize = 64;
+
+/// PATHAUTH3 R1b (SR10269): the nearest row, one level at a time (the object first): `Ok(true)` = this level carries
+/// an `owner` row, `Ok(false)` = it does not, `Err(())` = the level could not be read (or names an inode already
+/// seen). The walk ends at the root (the iterator ends). More than `max` levels is a Doubt.
+pub fn nearest_row(levels: impl IntoIterator<Item = Result<bool, ()>>, max: usize) -> Eff {
+    for (n, l) in levels.into_iter().enumerate() {
+        if n >= max {
+            return Eff::Doubt;
+        }
+        match l {
+            Err(()) => return Eff::Doubt,
+            Ok(true) => return Eff::Row(n),
+            Ok(false) => {}
+        }
+    }
+    Eff::None
+}
+
+/// PATHAUTH3 R1b (SR10269): may a key from a home archive (program-writable data) be restored verbatim? Never the
+/// ACL rows (`owner`, `grants:*`) nor the trash origin the kernel's restore follows: restored objects carry no row of
+/// their own and take the home owner's by inheritance.
+pub fn restore_attr_ok(key: &str) -> bool {
+    !(key == "owner" || key.starts_with("grants:") || key == "una:trash-origin")
+}
+
 /// PATHAUTH3 R2.1 (SR10269): the named scratch trees (each carries the `scratch` row, stamped every boot).
 pub const SCRATCH_TREES: [&str; 2] = [PUBLIC_SCRATCH, "/var/tmp/linux"];
 
@@ -860,6 +898,19 @@ mod tests2 {
         assert_eq!(create_row("/var/tmp/unafsgrow.img", s), Some(MACHINE_OWNER));
         assert_eq!(create_row("/var/tmp/linux/x", s), Some(MACHINE_OWNER));
         assert_eq!(create_row("/var/tmp", Some(MACHINE_OWNER)), None);
+    }
+
+    #[test]
+    fn the_nearest_row_governs_and_doubt_refuses() {
+        // PATHAUTH3 R1b (SR10269). Go-red: an overflow answering None.
+        assert_eq!(nearest_row([Ok(true)], WALK_MAX), Eff::Row(0));
+        assert_eq!(nearest_row([Ok(false), Ok(false), Ok(true), Ok(true)], WALK_MAX), Eff::Row(2));
+        assert_eq!(nearest_row([Ok(false), Ok(false)], WALK_MAX), Eff::None);
+        assert_eq!(nearest_row([Ok(false), Err(()), Ok(true)], WALK_MAX), Eff::Doubt);
+        assert_eq!(nearest_row(core::iter::repeat(Ok(false)).take(WALK_MAX + 1), WALK_MAX), Eff::Doubt);
+        assert_eq!(nearest_row(core::iter::repeat(Ok(false)).take(WALK_MAX), WALK_MAX), Eff::None);
+        assert!(!restore_attr_ok("owner") && !restore_attr_ok("grants:user:a#1") && !restore_attr_ok("una:trash-origin"));
+        assert!(restore_attr_ok("una:tags") && restore_attr_ok("ownerx"));
     }
 
     #[test]

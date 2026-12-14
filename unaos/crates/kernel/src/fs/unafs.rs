@@ -1409,27 +1409,27 @@ pub fn read_authz(fs: &mut KernelUnaFS, live_id: u64, principal: &str) -> ReadAu
     if principal == KERNEL_PRINCIPAL {
         return ReadAuthz::Permit;
     }
-    let owner = match ino.attributes.get("owner") {
-        Some(AttributeValue::String(s)) if !pathauth_core::owner_reads_public(Some(s.as_str())) => s.clone(), // ROOTACL (B456): `system` reads for everyone; PATHAUTH2 (SR10257): so does `machine`, the kernel's own directories
-        // No owner row: a public live object, readable by all (unchanged public
-        // semantics). Only ABSENCE OF THE OBJECT (above) fails closed.
-        _ => return ReadAuthz::Permit,
-    };
-    if principal == owner {
-        return ReadAuthz::Permit;
-    }
-    if let Some(AttributeValue::String(rights)) = ino
-        .attributes
-        .get(&alloc::format!("grants:{}", principal))
-    {
-        // Rights-aware (lens A): the grant admits a READ iff it carries the
-        // read right — the same decoder + bit (CAP_READ, const-asserted) the
-        // syscall layer uses.
-        if rights_from_native(rights.as_bytes()) & RIGHT_READ != 0 {
-            return ReadAuthz::Permit;
-        }
-    }
-    ReadAuthz::DenyAcl
+    read_verdict(fs, &ino, principal, None) // PATHAUTH3 R1b (SR10269): the effective row (own, else the nearest ancestor's); `read_authz_at` passes the path
+    // (LINE-NEUTRAL: the old owner / public / grants rule moved into `read_verdict` at the file tail, over the row
+    // that governs the object rather than the object's own row only.)
+    //
+    //
+    //
+    //
+    //
+    //
+    //
+    //
+    //
+    //
+    //
+    //
+    //
+    //
+    //
+    //
+    //
+    //
 }
 
 /// The result of a current-ACL snapshot read.
@@ -1476,7 +1476,7 @@ pub enum SnapReadResult {
         };
 
         // Phase 2: CURRENT-ACL — authorize against the LIVE inode of that id.
-        match read_authz(fs, sid, principal) {
+        match read_authz_at(fs, sid, principal, Some(path)) {
             ReadAuthz::Permit => {}
             deny => return SnapReadResult::Refused(deny),
         }
@@ -3864,7 +3864,7 @@ pub fn versions_arm<D: ::unafs::BlockDevice>(fs: &mut UnaFS<D>) {
 
 /// FILEVERSIONS (B714): `mount_on` / `keyboot_bind`'s fold — the bound mount keeps versions.
 fn versions_armed(mut fs: KernelUnaFS) -> KernelUnaFS {
-    versions_arm(&mut fs);
+    versions_arm(&mut fs); rowcache_new_mount(); // PATHAUTH3 R1b: a new mount voids the row cache
     fs
 }
 
@@ -6349,4 +6349,222 @@ pub mod execread {
             r.n, bytes, r.first_us, r.last_us, at, r.hold.fills, r.hold.warm
         );
     }
+}
+
+// =====================================================================================================================
+// PATHAUTH3 R1b (LEDGER SR10269) — the effective row: the object's own `owner` row, else its nearest ancestor's. Every
+// evaluator (read_authz, native_write_authz, rootacl's system test) asks this ONE walk; the pure decision is
+// `pathauth_core::nearest_row`. The ROW is the unit: owner and grants come from the one inode that holds the row.
+// =====================================================================================================================
+
+/// What governs an object: the inode that holds the nearest `owner` row, no row anywhere (public), or doubt.
+pub enum EffRow {
+    Row(::unafs::inode::Inode),
+    None,
+    Doubt,
+}
+
+impl EffRow {
+    /// The governing `owner` row's text (`""` for a row that is not a string: nobody's).
+    pub fn owner(&self) -> Option<String> {
+        match self {
+            EffRow::Row(i) => Some(match i.attributes.get("owner") {
+                Some(AttributeValue::String(s)) => s.clone(),
+                _ => String::new(),
+            }),
+            _ => None,
+        }
+    }
+    /// `principal`'s `grants:` rights on the holder (0 without one).
+    pub fn rights(&self, principal: &str) -> u32 {
+        match self {
+            EffRow::Row(i) => match i.attributes.get(&format!("grants:{}", principal)) {
+                Some(AttributeValue::String(r)) => rights_from_native(r.as_bytes()),
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+}
+
+/// The holder cache (R1b decision 5): 64 entries, direct-mapped by object id, `(mount tag, id, holder id or 0 for
+/// no row, root generation)`. Used and filled only when `pathauth_core::cache_use` says so (no staged change, the
+/// same generation); a Doubt is never cached.
+static ROWCACHE: Mutex<[(usize, u64, u64, u64); 64]> = Mutex::new([(0, 0, 0, 0); 64]);
+/// Bumped at every mount of a kernel UnaFS volume: a cached holder never outlives the mount it was read on.
+static MOUNT_EPOCH: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(1);
+
+/// Note a new kernel UnaFS mount (the cache's epoch).
+pub fn rowcache_new_mount() {
+    MOUNT_EPOCH.fetch_add(1, Ordering::AcqRel);
+}
+
+fn rowcache_tag(fs: &KernelUnaFS) -> usize {
+    (fs as *const KernelUnaFS as usize) ^ MOUNT_EPOCH.load(Ordering::Acquire).rotate_left(40)
+}
+
+/// The kernel's own "a split write is in flight" flag joins the crate's staged test.
+fn rowcache_staged(fs: &KernelUnaFS) -> bool {
+    fs.has_staged()
+}
+
+/// May a cache entry of generation `entry_gen` be used (or filled) now?
+fn cache_ok(entry_gen: u64, now_gen: u64, staged: bool) -> bool {
+    !staged && entry_gen == now_gen
+}
+
+fn rowcache_get(fs: &KernelUnaFS, id: u64) -> Option<u64> {
+    let (tag, rgen, staged) = (rowcache_tag(fs), fs.root_generation(), rowcache_staged(fs));
+    let g = ROWCACHE.try_lock()?;
+    let e = g[(id as usize) & 63];
+    (e.0 == tag && e.1 == id && cache_ok(e.3, rgen, staged)).then_some(e.2)
+}
+
+fn rowcache_put(fs: &KernelUnaFS, id: u64, holder: u64) {
+    let (tag, rgen, staged) = (rowcache_tag(fs), fs.root_generation(), rowcache_staged(fs));
+    if !cache_ok(rgen, rgen, staged) {
+        return; // never filled while staged
+    }
+    if let Some(mut g) = ROWCACHE.try_lock() {
+        g[(id as usize) & 63] = (tag, id, holder, rgen);
+    }
+}
+
+/// The effective row of `ino` (already read). `path` = the object's absolute path on the volume when the caller has
+/// it: a pre-v6 object (no parent id) is walked by path prefixes; without a path it is a Doubt.
+pub fn effective_row(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Option<&str>) -> EffRow {
+    use ::unafs::superblock::ROOT_INODE_ID;
+    if ino.attributes.contains_key("owner") {
+        return EffRow::Row(ino.clone());
+    }
+    if let Some(h) = rowcache_get(fs, ino.id) {
+        if h == 0 {
+            return EffRow::None;
+        }
+        if let Ok(i) = fs.read_inode(h) {
+            if i.attributes.contains_key("owner") {
+                return EffRow::Row(i);
+            }
+        }
+    }
+    // The levels above the object: by parent id (v6), else by the path's prefixes (pre-v6).
+    enum Next {
+        Parent(u64),
+        Prefix(usize),
+        End,
+        NoWay,
+    }
+    let after = |i: &::unafs::inode::Inode, by_path: bool| -> Next {
+        if i.id == ROOT_INODE_ID {
+            Next::End
+        } else if i.parent != 0 && !by_path {
+            Next::Parent(i.parent)
+        } else if path.is_some() {
+            Next::Prefix(0)
+        } else {
+            Next::NoWay
+        }
+    };
+    let prefixes: Vec<String> = match path {
+        Some(p) => {
+            let mut v = Vec::new();
+            let mut t = p.trim_end_matches('/');
+            while let Some(i) = t.rfind('/') {
+                t = &t[..i];
+                v.push(String::from(if t.is_empty() { "/" } else { t }));
+                if t.is_empty() {
+                    break;
+                }
+            }
+            v
+        }
+        None => Vec::new(),
+    };
+    let mut next = after(ino, false);
+    let mut by_path = matches!(next, Next::Prefix(_));
+    let mut seen: Vec<u64> = alloc::vec![ino.id];
+    let mut held: Option<::unafs::inode::Inode> = None;
+    let mut first = true;
+    let verdict = {
+        let levels = core::iter::from_fn(|| {
+            if first {
+                first = false;
+                return Some(Ok(false)); // level 0: the object, row-less (tested above)
+            }
+            let read = match next {
+                Next::End => return None,
+                Next::NoWay => return Some(Err(())),
+                Next::Parent(id) => {
+                    if seen.contains(&id) {
+                        return Some(Err(())); // a cycle
+                    }
+                    fs.read_inode(id).map_err(|_| ())
+                }
+                Next::Prefix(k) => {
+                    let Some(pp) = prefixes.get(k) else { return None };
+                    let r = fs.resolve_path(pp).map_err(|_| ()).and_then(|id| fs.read_inode(id).map_err(|_| ()));
+                    next = if pp == "/" { Next::End } else { Next::Prefix(k + 1) };
+                    r
+                }
+            };
+            let Ok(i) = read else { return Some(Err(())) };
+            seen.push(i.id);
+            if !by_path {
+                next = after(&i, false);
+                by_path = matches!(next, Next::Prefix(_));
+                if by_path {
+                    // a pre-v6 ancestor: continue by path from the prefix of that same depth
+                    let depth = seen.len() - 1;
+                    next = Next::Prefix(depth);
+                }
+            }
+            let has = i.attributes.contains_key("owner");
+            if has {
+                held = Some(i);
+            }
+            Some(Ok(has))
+        });
+        pathauth_core::nearest_row(levels, pathauth_core::WALK_MAX)
+    };
+    match (verdict, held) {
+        (pathauth_core::Eff::Row(_), Some(h)) => {
+            rowcache_put(fs, ino.id, h.id);
+            EffRow::Row(h)
+        }
+        (pathauth_core::Eff::None, _) => {
+            rowcache_put(fs, ino.id, 0);
+            EffRow::None
+        }
+        _ => EffRow::Doubt,
+    }
+}
+
+/// PATHAUTH3 R1b (SR10269): [`read_authz`] with the object's path (a pre-v6 object is walked by path).
+pub fn read_authz_at(fs: &mut KernelUnaFS, live_id: u64, principal: &str, path: Option<&str>) -> ReadAuthz {
+    let ino = match fs.read_inode(live_id) {
+        Ok(i) => i,
+        Err(_) => return ReadAuthz::DenyNoLiveObject,
+    };
+    if principal == KERNEL_PRINCIPAL {
+        return ReadAuthz::Permit;
+    }
+    read_verdict(fs, &ino, principal, path)
+}
+
+/// The read rule over the effective row: no row anywhere → public; a public row (`system`, `machine`, `scratch`) →
+/// everyone; the row's owner; a `grants:` row ON THE HOLDER carrying READ; else denied. A Doubt is denied.
+fn read_verdict(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, principal: &str, path: Option<&str>) -> ReadAuthz {
+    let eff = effective_row(fs, ino, path);
+    if let EffRow::Doubt = eff {
+        serial_println!("[pathauth] read refused id={} principal={} reason=doubt", ino.id, principal);
+        return ReadAuthz::DenyAcl;
+    }
+    let owner = eff.owner();
+    if pathauth_core::owner_reads_public(owner.as_deref()) || owner.as_deref() == Some(principal) {
+        return ReadAuthz::Permit;
+    }
+    if eff.rights(principal) & RIGHT_READ != 0 {
+        return ReadAuthz::Permit;
+    }
+    ReadAuthz::DenyAcl
 }
