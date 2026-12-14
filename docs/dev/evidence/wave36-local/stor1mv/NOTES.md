@@ -241,7 +241,12 @@ run at the tip: capture-final.txt.
 at 385ecfa76, clean tree, no other QEMU at start, full wall, completion=complete at line 5342. `[dock] vacate settle
 leg=before folds=5 wait_ms=3 reconciles=0 -> SETTLED`, `leg=after folds=0 -> SETTLED`, `:: DOCK: strip ... vacate=true
 :: PASS ::`; STOR1-MV, STOR2-MV PASS [w=0x7f/0x7f]; U6gx, BUSX86-EQ PASS; every ladder fixture `apart launcher=c3`;
-0 `100%*(zeolite-resolver)` lines and 0 `100%*` lines of any name. rc=1 from the fault-text scan: 37 FAIL-line names
-(30-37 in each earlier complete tip capture); the one not seen in bx1-3, bt1-3 or r3a is DONGLEBOOT (`hold_ms=1001`
-against its 1000 ms AHCI bound; ahci is not touched by this arc). Not run: the whole `./arroyo check` (the seat runs it
+0 `100%*(zeolite-resolver)` lines and 0 `100%*` lines of any name. rc=1 from the fault-text scan: 37 FAIL-line names by
+failnames-final.txt's rule A (lines starting `:: ` with FAIL; 39 sources counting the bracket-tagged `[wc-d] verify` and
+`[vugres] selftest` lines; the reviewer's 38 is not reproduced by either rule). The comparison captures bx1-3, bt1-3
+(fast mode) and r3a (full) are tips of THIS branch, not the base line (the base has no complete capture): 30-37 by
+rule A (failnames-<tag>.txt). The one name not in them is DONGLEBOOT, and its failing term is `refused_us=3599`
+against a bound under 1000 us (desktopbuild.rs:406), NOT hold_ms: `hold_ms=1001` is within HOLD_CEIL_MS = 1500
+(ahci.rs:1178). This arc does not touch that path; an indirect effect through serial-sink or PORTS contention is
+neither excluded nor shown (QUEUE DONGLEBOOT-REFUSED-US). Not run: the whole `./arroyo check` (the seat runs it
 on the merge), aarch64 at runtime, Lumen's lane, the `part` FAT layout (no sfdisk).

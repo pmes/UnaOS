@@ -13,7 +13,7 @@
 #   complete_line=5342
 #   artifact=/home/pmes/src/github.com/pmes/exec/stor1mv/unaos/target/x86_64_esp
 #   log_bytes=1058139
-# rc=1 (the harness's fault-text scan: 37 FAIL-line names, 30-37 in each earlier complete tip capture; the one name not in bx1-3/bt1-3/r3a is DONGLEBOOT, ahci hold_ms=1001 against its 1000 ms bound)
+# rc=1 (the harness's fault-text scan). FAIL-line names by failnames-final.txt's rule A: 37 (plus 2 bracket-tagged FAIL sources, [wc-d] verify and [vugres] selftest: 39); the reviewer counts 38, not reproduced by either rule. bx1-3, bt1-3 (fast mode) and r3a (full) — captures of THIS branch's tips, not the base, which has no complete capture — read 30-37 by rule A (failnames-<tag>.txt). The one name not in them is DONGLEBOOT: its failing term is refused_us=3599 against a bound under 1000 us (desktopbuild.rs:406); hold_ms=1001 is within HOLD_CEIL_MS = 1500 (ahci.rs:1178)
 # zeolite-resolver 100%* lines: 0; any 100%* line: 0
 # lines:
 1884: :: U6gx: UnaFS owner/grants — non-owner open -EACCES, owner grant admits R|W (content crossed), non-owner grant -EACCES, grantee unlink -EACCES (delete owner-only), revoke re-denies, owner unlink defers while grantee holds + re-create -EBUSY, ownership dies at last close -> PASS ::
