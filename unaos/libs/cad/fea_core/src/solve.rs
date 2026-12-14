@@ -1,0 +1,534 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! The constrained system and geom_core's two sparse roads.
+//!
+//! K is assembled once by [`crate::assemble`] (the FULL stiffness, kept for the reactions and the energy). The
+//! constrained system Kc is built from K's rows: each 3x3 nodal block K_ij becomes Q_iᵀ K_ij Q_j where a node's frame Q
+//! is not the global one (an oblique roller); a held local DOF has its row and column dropped and its diagonal set to
+//! the mean diagonal of K. This is the Dirichlet elimination of fea_core's test helper (`tests/common` `solve_dirichlet`)
+//! kept IN PLACE instead of renumbered, because geom_core's 3x3 block-Jacobi (`Precond::Jacobi3`) needs whole node-major
+//! 3-DOF blocks; supports are homogeneous, so the held unknowns are exactly zero and the free block is exactly K_ff.
+//!
+//! VUGFEASTREAM (LEDGER SR1342): Kc is written straight into its exactly sized CSR (a count pass, then a write pass of the
+//! same per-node walk) and handed to `SymCsr::from_parts`, the same bits SR1333's triplet list gave; under
+//! `Precond::Ic0` the same walk writes it in the reverse Cuthill-McKee order of K's pattern (K's pattern contains Kc's),
+//! where IC(0) measured 4.0 to 4.5 times fewer iterations than block-Jacobi and 1.2 to 2.2 times less time on the four
+//! benchmark systems (the arc's results.md). VUGFEASUPPORTS (LEDGER SR1349, FEA-RESULT-BYTES): the per-node blocks sit in one
+//! exactly sized scratch, counted, and every stage's figure includes what the study holds beside it (`base`, `held_k`).
+//!
+//! The road is the study's: the envelope Cholesky after RCM (`EnvelopeFactor`), PCG with the study's preconditioner
+//! (`solve_pcg`), or Auto: the envelope factor is attempted under what is left of the budget (geom_core refuses
+//! `TooLarge` before its large allocation) and taken when the factor AND its solve's three vectors fit, else PCG. Every
+//! stage's bytes are exact and checked before what they count is allocated. Whichever road ran, the TRUE relative
+//! residual |K_ff u − f| / |f| is recomputed afterwards with `SymCsr::mul`, never taken from a recurrence.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use geom_core::Vec3;
+use geom_core::linalg::{EnvelopeFactor, Pcg, Precond, Solution, SolveRefusal, SymCsr, rcm, rcm_bytes, solve_pcg};
+use material_core::{Derived, Voigt6};
+
+use crate::FeaError;
+use crate::assemble::assemble;
+use crate::study::{Active, Road, Study};
+use crate::support::Frames;
+
+const W: usize = core::mem::size_of::<usize>();
+const F: usize = core::mem::size_of::<f64>();
+
+/// The solved study before its results.
+pub(crate) struct Solved {
+    /// The displacements, node-major, global frame.
+    pub u: Vec<f64>,
+    /// The full stiffness.
+    pub k: SymCsr,
+    pub road: Road,
+    /// The preconditioner PCG ran with (None on the envelope road).
+    pub precond: Option<Precond>,
+    pub iterations: usize,
+    pub residual: f64,
+    pub bytes: usize,
+    pub constrained: usize,
+    pub elements: usize,
+    /// Σ_i |(K_fc ū_c)_i| over the nodes (the free part, per node): the LIFTING forces the prescribed motion puts on
+    /// the free system, which PCG's stop is relative to (zero when nothing is prescribed). The balance's scale.
+    pub lift: f64,
+}
+
+fn rot_t(q: &Option<geom_core::Mat3>, v: Vec3) -> Vec3 {
+    match q {
+        None => v,
+        Some(m) => m.transpose().mul_vec3(v),
+    }
+}
+
+/// Q_iᵀ B Q_j (B row-major 3x3).
+fn transform(qi: &Option<geom_core::Mat3>, qj: &Option<geom_core::Mat3>, b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    if qi.is_none() && qj.is_none() {
+        return *b;
+    }
+    let col = |m: &Option<geom_core::Mat3>, k: usize| -> [f64; 3] {
+        match m {
+            None => {
+                let mut e = [0.0; 3];
+                e[k] = 1.0;
+                e
+            }
+            Some(m) => [m.cols[k].x, m.cols[k].y, m.cols[k].z],
+        }
+    };
+    let mut out = [[0.0; 3]; 3];
+    for a in 0..3 {
+        let ca = col(qi, a);
+        for bb in 0..3 {
+            let cb = col(qj, bb);
+            let mut s = 0.0;
+            for r in 0..3 {
+                for c in 0..3 {
+                    s += ca[r] * b[r][c] * cb[c];
+                }
+            }
+            out[a][bb] = s;
+        }
+    }
+    out
+}
+
+/// The most 3x3 blocks one node's rows of K hold (K stores the upper triangle: node i's row 3i holds its diagonal block
+/// and one whole block per neighbour j > i, so its length over 3; at least one): the size of `walk`'s scratch.
+fn most_blocks(k: &SymCsr) -> usize {
+    (0..k.n() / 3).map(|i| (k.row(3 * i).0.len() / 3).max(1)).max().unwrap_or(1)
+}
+
+/// The bytes of `walk`'s scratch for `blocks` blocks.
+fn walk_bytes(blocks: usize) -> usize {
+    blocks.saturating_mul(core::mem::size_of::<(usize, [[f64; 3]; 3])>())
+}
+
+/// The entries of Kc in SR1333's order: node by node, K's 3x3 blocks (j ascending; the diagonal block mirrored from its
+/// upper half) transformed by the node frames, held rows and columns dropped, a held diagonal `dmean`. Each emitted
+/// (row, column, value) has column >= row, and node i's rows receive their columns ascending, the diagonal first.
+/// FEA-RESULT-BYTES (VUGFEASUPPORTS): the node's blocks sit in ONE scratch of `blocks` entries (`most_blocks`, counted by
+/// the caller) kept sorted by j: row 3i lists every j of the node in ascending order and rows 3i + 1, 3i + 2 a subset, so
+/// the blocks, their values and the order they are emitted in are SR1342's BTreeMap's, bit for bit.
+fn walk(k: &SymCsr, qs: &[Option<geom_core::Mat3>], held: &[bool], dmean: f64, blocks_cap: usize, emit: &mut impl FnMut(usize, usize, f64)) {
+    let mut blocks: Vec<(usize, [[f64; 3]; 3])> = Vec::with_capacity(blocks_cap);
+    for i in 0..qs.len() {
+        blocks.clear();
+        for ar in 0..3 {
+            let (cols, vals) = k.row(3 * i + ar);
+            for (&c, &v) in cols.iter().zip(vals) {
+                let j = c / 3;
+                let at = match blocks.binary_search_by_key(&j, |b| b.0) {
+                    Ok(p) => p,
+                    Err(p) => {
+                        blocks.insert(p, (j, [[0.0; 3]; 3]));
+                        p
+                    }
+                };
+                blocks[at].1[ar][c % 3] = v;
+            }
+        }
+        if let Ok(p) = blocks.binary_search_by_key(&i, |b| b.0) {
+            let b = &mut blocks[p].1;
+            for ar in 0..3 {
+                for bc in 0..ar {
+                    b[ar][bc] = b[bc][ar];
+                }
+            }
+        }
+        for (j, b) in blocks.iter() {
+            let (j, b) = (*j, b);
+            let tb = transform(&qs[i], &qs[j], b);
+            for ar in 0..3 {
+                let r = 3 * i + ar;
+                for bc in 0..3 {
+                    let c = 3 * j + bc;
+                    if c < r || held[r] || held[c] {
+                        continue;
+                    }
+                    emit(r, c, tb[ar][bc]);
+                }
+            }
+        }
+        for ar in 0..3 {
+            if held[3 * i + ar] {
+                emit(3 * i + ar, 3 * i + ar, dmean);
+            }
+        }
+    }
+}
+
+/// Kc built in place, exactly sized: the walk counts each row, then writes each value into its slot (a diagonal as
+/// `0.0 + v`, an off-diagonal as `v`: what SR1333's `from_triplets` stored). With `inv` (`inv[old] = new`) the entry
+/// (r, c) is stored at (min, max) of (inv[r], inv[c]) and each row's pairs are sorted by column through one scratch of
+/// the longest row. `base` is what the caller already holds; every allocation here is checked against `budget` first.
+/// Returns Kc and this stage's peak (base included); a stage past `budget` refuses `too_large` with its figure.
+fn constrained(
+    k: &SymCsr,
+    qs: &[Option<geom_core::Mat3>],
+    held: &[bool],
+    dmean: f64,
+    inv: Option<&[usize]>,
+    base: usize,
+    budget: usize,
+    too_large: &dyn Fn(usize) -> FeaError,
+) -> Result<(SymCsr, usize), FeaError> {
+    let n = k.n();
+    let at = |r: usize, c: usize| -> (usize, usize) {
+        match inv {
+            None => (r, c),
+            Some(p) => {
+                let (a, b) = (p[r], p[c]);
+                if a <= b { (a, b) } else { (b, a) }
+            }
+        }
+    };
+    let blocks = most_blocks(k);
+    let starts = base.saturating_add(n.saturating_add(1).saturating_mul(W)).saturating_add(n.saturating_mul(W)).saturating_add(walk_bytes(blocks));
+    if starts > budget {
+        return Err(too_large(starts));
+    }
+    let mut row_start = vec![0usize; n + 1];
+    walk(k, qs, held, dmean, blocks, &mut |r, c, _| row_start[at(r, c).0 + 1] += 1);
+    let longest = row_start[1..].iter().copied().max().unwrap_or(0);
+    for r in 0..n {
+        row_start[r + 1] += row_start[r];
+    }
+    let nnz = row_start[n];
+    let scratch = if inv.is_some() { longest.saturating_mul(W + F) } else { 0 };
+    let peak = starts.saturating_add(nnz.saturating_mul(W + F)).saturating_add(scratch);
+    if peak > budget {
+        return Err(too_large(peak));
+    }
+    let mut next = vec![0usize; n];
+    next.copy_from_slice(&row_start[..n]);
+    let mut col = vec![0usize; nnz];
+    let mut val = vec![0.0f64; nnz];
+    walk(k, qs, held, dmean, blocks, &mut |r, c, v| {
+        let (pr, pc) = at(r, c);
+        let q = next[pr];
+        col[q] = pc;
+        val[q] = if pr == pc { 0.0 + v } else { v };
+        next[pr] += 1;
+    });
+    drop(next);
+    if inv.is_some() {
+        let mut row: Vec<(usize, f64)> = Vec::with_capacity(longest);
+        for r in 0..n {
+            let (s, e) = (row_start[r], row_start[r + 1]);
+            row.clear();
+            row.extend(col[s..e].iter().copied().zip(val[s..e].iter().copied()));
+            row.sort_unstable_by_key(|x| x.0);
+            for (q, &(c, v)) in row.iter().enumerate() {
+                col[s + q] = c;
+                val[s + q] = v;
+            }
+        }
+    }
+    // The walk's own form (columns >= row, each row's columns distinct, its diagonal present) makes these parts valid;
+    // `from_parts` checks it again, and a refusal there would be a defect of this fn, passed through by its name.
+    Ok((SymCsr::from_parts(n, row_start, col, val)?, peak))
+}
+
+/// THE ROAD CHOICE: the study's road, with Auto resolved by bytes: the envelope when the bytes it needs fit what is left
+/// of the budget (`needed <= left`, the boundary included), else PCG; `needed = None` (its factor alone did not fit)
+/// is PCG. Pure, so both outcomes and the boundary are unit-tested; since VUGFEASTREAM the assembly no longer masks the
+/// branch and a study reaches it (tests/auto_road.rs).
+pub(crate) fn choose_road(road: Road, needed: Option<usize>, left: usize) -> Road {
+    match road {
+        Road::Auto => match needed {
+            Some(b) if b <= left => Road::Envelope,
+            _ => Road::Pcg,
+        },
+        r => r,
+    }
+}
+
+/// `base` (FEA-RESULT-BYTES, VUGFEASUPPORTS): what the study already holds when the solve starts (the active view, the
+/// frames, the load vector: `crate::study::run`). Every stage's figure below is base + what the stage adds, checked
+/// against the budget before what it counts is allocated; `held_k` is base + the frames' Q list, the held flags, the
+/// right-hand side and the prescribed values (when any) + K.
+pub(crate) fn solve(s: &Study, a: &Active, fr: &Frames, d: &Derived<Voigt6>, f: &[f64], base: usize) -> Result<Solved, FeaError> {
+    let elements = a.elements();
+    let n = a.dofs();
+    let too_large = |bytes: usize| FeaError::TooLarge { elements, dofs: n, bytes, budget: s.budget };
+    let asm = assemble(a.order, a.nodes, &a.cells, d, s.tol, s.budget.saturating_sub(base)).map_err(|e| match e {
+        FeaError::Solve(SolveRefusal::TooLarge { bytes, .. }) => too_large(base.saturating_add(bytes)),
+        e => e,
+    })?;
+    let k = asm.k;
+    let mut peak = base.saturating_add(asm.bytes);
+    let nodes = a.nodes.len();
+    let moving = fr.moved.is_some();
+    let side = nodes
+        .saturating_mul(core::mem::size_of::<Option<geom_core::Mat3>>())
+        .saturating_add(n)
+        .saturating_add(n.saturating_mul(F))
+        .saturating_add(if moving { n.saturating_mul(F) } else { 0 });
+    let held_k = base.saturating_add(side).saturating_add(SymCsr::csr_bytes(n, k.nnz()));
+    if held_k > s.budget {
+        return Err(too_large(held_k));
+    }
+    peak = peak.max(held_k);
+    let qs: Vec<Option<geom_core::Mat3>> = fr.nodes.iter().map(|nf| nf.rotation()).collect();
+    // held[3 i + local]: held in the node's own frame (rotated: the first n locals; global: the held axes).
+    let mut held = vec![false; n];
+    let mut constrained_dofs = 0;
+    for (i, nf) in fr.nodes.iter().enumerate() {
+        for c in 0..3 {
+            let h = if qs[i].is_some() { c < nf.n } else { nf.holds_axis(c) };
+            held[3 * i + c] = h;
+            constrained_dofs += h as usize;
+        }
+    }
+    let mut diag = 0.0;
+    for r in 0..n {
+        diag += k.row(r).1[0];
+    }
+    let dmean = diag / n as f64;
+    let mut fp = vec![0.0f64; n];
+    for i in 0..nodes {
+        let v = rot_t(&qs[i], Vec3::new(f[3 * i], f[3 * i + 1], f[3 * i + 2]));
+        for (c, x) in [v.x, v.y, v.z].into_iter().enumerate() {
+            fp[3 * i + c] = if held[3 * i + c] { 0.0 } else { x };
+        }
+    }
+    // PRESCRIBED DISPLACEMENT (FEA-PRESCRIBED, VUGFEASUPPORTS): the SAME elimination, non-homogeneous by its right-hand
+    // side alone. Split the local DOF into free (f) and held (c) with the held values ū_c (the node frames' prescribed
+    // values). The full system K u = f + r (r the reactions, zero on the free rows) restricted to the free rows reads
+    // K_ff u_f = f_f − K_fc ū_c. With ū the prescribed field in the GLOBAL frame (Σ w_k d_k per node, zero on free
+    // nodes) and y = K ū, the local y_i = Q_iᵀ y_i is (Qᵀ K Q ū_local)_i, and because ū_local is zero on every free local
+    // DOF its free rows are exactly K_fc ū_c: so fp_f −= Q_iᵀ y_i. A held row of Kc carries only the diagonal dmean (its
+    // row and column were dropped by `walk`), so it is decoupled: its right-hand side stays ZERO, as for a homogeneous
+    // study (a dmean · ū_c there would inflate the norm PCG stops against and loosen the free rows, measured: an
+    // Unbalanced 1.4e-7 on the guided cantilever), the true residual below is the free system's, and only then are the
+    // held unknowns SET to ū_c, exactly. No penalty: a penalty would spread K's diagonal by many orders and cost both
+    // roads their accuracy. A homogeneous study runs none of this.
+    let mut lift = 0.0f64;
+    let pres: Option<Vec<f64>> = match &fr.moved {
+        None => None,
+        Some(_) => {
+            let lifting = held_k.saturating_add(n.saturating_mul(2 * F));
+            if lifting > s.budget {
+                return Err(too_large(lifting));
+            }
+            peak = peak.max(lifting);
+            let mut ug = vec![0.0f64; n];
+            for i in 0..nodes {
+                let g = fr.moved_at(i);
+                ug[3 * i] = g.x;
+                ug[3 * i + 1] = g.y;
+                ug[3 * i + 2] = g.z;
+            }
+            let mut y = vec![0.0f64; n];
+            k.mul(&ug, &mut y)?;
+            let mut pl = vec![0.0f64; n];
+            for i in 0..nodes {
+                let ul = rot_t(&qs[i], Vec3::new(ug[3 * i], ug[3 * i + 1], ug[3 * i + 2]));
+                let yl = rot_t(&qs[i], Vec3::new(y[3 * i], y[3 * i + 1], y[3 * i + 2]));
+                let mut free2 = 0.0;
+                for (c, yc) in [yl.x, yl.y, yl.z].into_iter().enumerate() {
+                    if !held[3 * i + c] {
+                        free2 += yc * yc;
+                    }
+                }
+                lift += libm::sqrt(free2);
+                for (c, (uc, yc)) in [(ul.x, yl.x), (ul.y, yl.y), (ul.z, yl.z)].into_iter().enumerate() {
+                    let r = 3 * i + c;
+                    if held[r] {
+                        pl[r] = uc;
+                    } else {
+                        fp[r] -= yc;
+                    }
+                }
+            }
+            Some(pl)
+        }
+    };
+    let solve_vectors = n.saturating_mul(3).saturating_mul(F);
+    // The natural-order Kc: the envelope's, block-Jacobi's, and Auto's to try the envelope factor on.
+    let natural = s.road != Road::Pcg || s.precond == Precond::Jacobi3;
+    let mut road = s.road;
+    let mut nat: Option<(SymCsr, EnvelopeFactor)> = None;
+    let mut kc_nat: Option<SymCsr> = None;
+    if natural {
+        let (kc, stage) = constrained(&k, &qs, &held, dmean, None, held_k, s.budget, &too_large)?;
+        peak = peak.max(stage);
+        let held_now = held_k.saturating_add(SymCsr::csr_bytes(n, kc.nnz()));
+        let rem = s.budget.saturating_sub(held_now);
+        if s.road == Road::Auto {
+            // THE BOUNDARY (VUGFEASTREAM): the envelope is taken when its factor AND the solve's three n-vectors fit
+            // what is left; SR1333's count omitted the vectors, so a budget inside them chose the envelope and then
+            // refused TooLarge instead of taking PCG.
+            // The attempt's own allocation counts in the peak whether or not it is used: the factor's bytes, or, when it
+            // refused past its ordering stage, that stage (geom_core checks the ordering first, then the factor).
+            let fac = match EnvelopeFactor::factor(&kc, rem) {
+                Ok(fac) => {
+                    peak = peak.max(held_now.saturating_add(fac.bytes()));
+                    Some(fac)
+                }
+                Err(SolveRefusal::TooLarge { .. }) => {
+                    // geom_core's own stages (EnvelopeFactor::factor): the ordering, then perm + inverse + first +
+                    // start (4n + 1 words), each allocated only when it fit `rem`, then the refused packed values.
+                    let ordering = rcm_bytes(&kc);
+                    let index = n.saturating_mul(4).saturating_add(1).saturating_mul(W);
+                    let mut tried = 0;
+                    if ordering <= rem {
+                        tried = ordering;
+                        if index <= rem {
+                            tried = tried.max(index);
+                        }
+                    }
+                    peak = peak.max(held_now.saturating_add(tried));
+                    None
+                }
+                Err(e) => return Err(FeaError::Solve(e)),
+            };
+            road = choose_road(Road::Auto, fac.as_ref().map(|x| x.bytes().saturating_add(solve_vectors)), rem);
+            if let (Road::Envelope, Some(fac)) = (road, fac) {
+                nat = Some((kc, fac));
+            } else {
+                kc_nat = Some(kc);
+            }
+        } else {
+            kc_nat = Some(kc);
+        }
+    }
+    let precond = if road == Road::Pcg { Some(s.precond) } else { None };
+    // (the system solved, its right-hand side, the answer in node-major global DOF order, the road's peak)
+    let (kc, rhs, mut sol, perm, stage) = match (road, precond) {
+        (Road::Pcg, Some(Precond::Ic0)) => {
+            drop(kc_nat.take());
+            // The RCM order of K's pattern, its bytes from geom_core's own count.
+            let rstage = held_k.saturating_add(rcm_bytes(&k));
+            if rstage > s.budget {
+                return Err(too_large(rstage));
+            }
+            peak = peak.max(rstage);
+            let perm = rcm(&k, usize::MAX)?;
+            let pw = n.saturating_mul(W);
+            let base = held_k.saturating_add(pw).saturating_add(pw);
+            let mut inv = vec![0usize; n];
+            for (new, &old) in perm.iter().enumerate() {
+                inv[old] = new;
+            }
+            let (kc, stage) = constrained(&k, &qs, &held, dmean, Some(&inv), base, s.budget, &too_large)?;
+            drop(inv);
+            peak = peak.max(stage);
+            // FEA-RESULT-BYTES: the permuted right-hand side is held beside the solve (SR1342's figure left it out).
+            let held_now = held_k.saturating_add(pw).saturating_add(SymCsr::csr_bytes(n, kc.nnz())).saturating_add(n.saturating_mul(F));
+            if held_now > s.budget {
+                return Err(too_large(held_now));
+            }
+            let rhs: Vec<f64> = perm.iter().map(|&old| fp[old]).collect();
+            let p = Pcg { precond: Precond::Ic0, rel_tol: s.pcg_rel_tol, max_iter: s.pcg_max_iter };
+            let sol = solve_pcg(&kc, &rhs, &p, s.budget.saturating_sub(held_now)).map_err(|e| match e {
+                SolveRefusal::TooLarge { bytes, .. } => too_large(held_now.saturating_add(bytes)),
+                e => FeaError::Solve(e),
+            })?;
+            let stage = held_now.saturating_add(sol.bytes);
+            (kc, rhs, sol, Some(perm), stage)
+        }
+        _ => {
+            let (kc, fac) = match nat.take() {
+                Some((kc, fac)) => (kc, Some(fac)),
+                None => (kc_nat.take().ok_or(FeaError::Solve(SolveRefusal::Parameter { name: "road" }))?, None),
+            };
+            let held_now = held_k.saturating_add(SymCsr::csr_bytes(n, kc.nnz()));
+            let rem = s.budget.saturating_sub(held_now);
+            let run = || -> Result<(Solution, usize), SolveRefusal> {
+                if road == Road::Pcg {
+                    let p = Pcg { precond: Precond::Jacobi3, rel_tol: s.pcg_rel_tol, max_iter: s.pcg_max_iter };
+                    let sol = solve_pcg(&kc, &fp, &p, rem)?;
+                    let b = sol.bytes;
+                    return Ok((sol, b));
+                }
+                let fac = match fac {
+                    Some(f) => f,
+                    None => EnvelopeFactor::factor(&kc, rem)?,
+                };
+                // A refusal of the solve's vectors names the whole stage, the factor it sits beside included.
+                let sol = fac.solve(&kc, &fp, rem.saturating_sub(fac.bytes())).map_err(|e| match e {
+                    SolveRefusal::TooLarge { n, bytes, budget } => {
+                        SolveRefusal::TooLarge { n, bytes: fac.bytes().saturating_add(bytes), budget }
+                    }
+                    e => e,
+                })?;
+                let b = fac.bytes().saturating_add(sol.bytes);
+                Ok((sol, b))
+            };
+            let (sol, road_bytes) = run().map_err(|e| match e {
+                SolveRefusal::TooLarge { bytes, .. } => too_large(held_now.saturating_add(bytes)),
+                e => FeaError::Solve(e),
+            })?;
+            let stage = held_now.saturating_add(road_bytes);
+            (kc, fp, sol, None, stage)
+        }
+    };
+    peak = peak.max(stage);
+    // After the road (FEA-RESULT-BYTES): K, Kc, the right-hand side (its IC(0) copy and the ordering too) and the answer
+    // are held while the residual vector, the renumbered answer and u are made: counted by that bound.
+    let post = held_k
+        .saturating_add(SymCsr::csr_bytes(n, kc.nnz()))
+        .saturating_add(if perm.is_some() { n.saturating_mul(W + F) } else { 0 })
+        .saturating_add(n.saturating_mul(4 * F));
+    if post > s.budget {
+        return Err(too_large(post));
+    }
+    peak = peak.max(post);
+    // The TRUE relative residual of the free block, on whichever road ran (a renumbering keeps the 2-norm).
+    let mut y = vec![0.0f64; n];
+    kc.mul(&sol.x, &mut y)?;
+    let rr: f64 = rhs.iter().zip(&y).map(|(b, ax)| (b - ax) * (b - ax)).sum();
+    let bb: f64 = rhs.iter().map(|b| b * b).sum();
+    let residual = if bb > 0.0 { libm::sqrt(rr / bb) } else { libm::sqrt(rr) };
+    if let Some(pl) = &pres {
+        for j in 0..n {
+            let old = perm.as_ref().map_or(j, |p| p[j]);
+            if held[old] {
+                sol.x[j] = pl[old];
+            }
+        }
+    }
+    let x: Vec<f64> = match &perm {
+        None => sol.x,
+        Some(perm) => {
+            let mut x = vec![0.0f64; n];
+            for (new, &old) in perm.iter().enumerate() {
+                x[old] = sol.x[new];
+            }
+            x
+        }
+    };
+    let mut u = vec![0.0f64; n];
+    for i in 0..nodes {
+        let v = Vec3::new(x[3 * i], x[3 * i + 1], x[3 * i + 2]);
+        let g = match &qs[i] {
+            None => v,
+            Some(m) => m.mul_vec3(v),
+        };
+        u[3 * i] = g.x;
+        u[3 * i + 1] = g.y;
+        u[3 * i + 2] = g.z;
+    }
+    Ok(Solved { u, k, road, precond, iterations: sol.iterations, residual, bytes: peak, constrained: constrained_dofs, elements, lift })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choose_road;
+    use crate::study::Road;
+
+    #[test]
+    fn auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not() {
+        assert_eq!(choose_road(Road::Auto, Some(100), 101), Road::Envelope);
+        assert_eq!(choose_road(Road::Auto, Some(100), 100), Road::Envelope, "the boundary fits");
+        assert_eq!(choose_road(Road::Auto, Some(101), 100), Road::Pcg);
+        assert_eq!(choose_road(Road::Auto, None, usize::MAX), Road::Pcg, "an ordering that did not fit");
+        assert_eq!(choose_road(Road::Envelope, Some(usize::MAX), 0), Road::Envelope, "an explicit road is kept");
+        assert_eq!(choose_road(Road::Pcg, Some(0), usize::MAX), Road::Pcg);
+    }
+}

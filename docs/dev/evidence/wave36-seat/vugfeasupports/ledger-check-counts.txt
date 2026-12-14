@@ -1,0 +1,5 @@
+ledger-check before (b22ded29f + nothing): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3742 rows:
+ledger-check after part 1: GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3743 rows:
+the SR1349 row adds no finding: 2960 before, 2960 after (rows +1)
+ledger-check after part 2: GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3743 rows:
+ledger-check after part 3: GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3743 rows:

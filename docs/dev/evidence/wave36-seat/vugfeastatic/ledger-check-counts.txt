@@ -1,0 +1,7 @@
+ledger-check.sh at the cut (before) and after the commit's tree, the summary lines:
+--- before
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3738 rows:
+rc=1
+--- after
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3739 rows:
+rc=1

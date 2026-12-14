@@ -1,0 +1,13 @@
+MUTATION cost-estimate-bytes-inflated: src/result.rs
+  - let need = held_k.saturating_add(est_bytes);
+  + let need = held_k.saturating_add(est_bytes.saturating_mul(1000));
+command: cargo test --offline --locked -p fea_core --test estimate_cost -- --test-threads=1
+sha256 before: 66556294aef156b493430f85d7364f2165cc1fb0573100eafd5245278c44876f
+test the_estimate_keeps_the_peak_and_the_accounted_bytes ... FAILED
+thread 'the_estimate_keeps_the_peak_and_the_accounted_bytes' (11924) panicked at unaos/libs/cad/fea_core/tests/estimate_cost.rs:83:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.11s
+error: test failed, to rerun pass `-p fea_core --test estimate_cost`
+assertion `left == right` failed: cantilever h 5 envelope: the accounted peak is SR1333's
+rc=101
+sha256 after restore: 66556294aef156b493430f85d7364f2165cc1fb0573100eafd5245278c44876f
+restored byte-identical

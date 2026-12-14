@@ -1,0 +1,25 @@
+START 2026-12-14T14:34:32Z load 4.36 cmd: cargo test --offline -p fea_core --test general_bracket
+   Compiling fea_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 0.81s
+     Running tests/general_bracket.rs (/root/unaos-bench/scratch/cloud/wave36/vugvolgeneral/tgt/debug/build/fea_core/9fcf127b326dfdb9/out/general_bracket-9fcf127b326dfdb9)
+
+running 1 test
+test bracket_study_runs_and_reports_its_re_entrant_corner ... FAILED
+
+failures:
+
+---- bracket_study_runs_and_reports_its_re_entrant_corner stdout ----
+bracket general mesh: mesh: 12172 nodes (1697 corners), 8076 T10, dihedral 10.05 .. 163.93 deg, min face angle 25.56 deg, volume 15600.000000 mm3 (body 15600.000000); 2 round(s), 63 quality insertions, 6 relocations, 0 peeled, 0 untangling moves, 3 bad left
+
+thread 'bracket_study_runs_and_reports_its_re_entrant_corner' (25608) panicked at unaos/libs/cad/fea_core/tests/general_bracket.rs:55:5:
+the fixed face holds the bracket
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    bracket_study_runs_and_reports_its_re_entrant_corner
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.05s
+
+error: test failed, to rerun pass `-p fea_core --test general_bracket`
+EXIT 101 WALL 5 s

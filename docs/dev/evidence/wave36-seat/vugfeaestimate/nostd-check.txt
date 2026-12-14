@@ -1,0 +1,3 @@
+    Checking fea_core v0.1.0 (/home/user/exec/vugfeaestimate/unaos/libs/cad/fea_core)
+    Finished `dev` profile [unoptimized] target(s) in 0.80s
+nostd rc=0

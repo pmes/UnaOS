@@ -1,0 +1,31 @@
+   Compiling feaprobe v0.0.0 (/root/unaos-bench/scratch/cloud/wave36/vugfeastatic/probe)
+    Finished `dev` profile [unoptimized] target(s) in 0.64s
+     Running `/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/feaprobe`
+bar h 10: nodes 273 T10 120 dof 819 nnz 24603 | mesh 0.01s asm 0.08s | env profile 35205 (0.4 MB) 0.04s res 1.5e-10
+   Jacobi3 tol 1e-6: it 431 res 9.2e-7 0.24s  |u-u_env|/|u| 1.2e-10
+   Jacobi3 tol 1e-8: it 480 res 8.6e-9 0.29s  |u-u_env|/|u| 1.6e-11
+   Jacobi3 tol 1e-9: it 523 res 9.5e-10 0.36s  |u-u_env|/|u| 1.6e-11
+   Ic0 tol 1e-6: it 141 res 5.1e-7 0.26s  |u-u_env|/|u| 5.4e-11
+   Ic0 tol 1e-8: it 155 res 4.6e-9 0.24s  |u-u_env|/|u| 1.9e-11
+   Ic0 tol 1e-9: it 167 res 8.6e-10 0.27s  |u-u_env|/|u| 1.8e-11
+bar h 5: nodes 1681 T10 960 dof 5043 nnz 181773 | mesh 0.05s asm 0.47s | env profile 664728 (5.5 MB) 1.95s res 9.6e-10
+   Jacobi3 tol 1e-6: it 871 res 8.9e-7 4.46s  |u-u_env|/|u| 4.5e-11
+   Jacobi3 tol 1e-8: it 965 res 9.1e-9 5.35s  |u-u_env|/|u| 1.1e-11
+   Jacobi3 tol 1e-9: it 1042 res 9.4e-10 6.22s  |u-u_env|/|u| 1.1e-11
+   Ic0 tol 1e-6: it 271 res 8.7e-7 4.25s  |u-u_env|/|u| 7.8e-11
+   Ic0 tol 1e-8: it 309 res 7.7e-9 4.06s  |u-u_env|/|u| 9.3e-12
+   Ic0 tol 1e-9: it 328 res 6.9e-10 4.81s  |u-u_env|/|u| 9.5e-12
+plate h 7.86: nodes 4122 T10 1959 dof 12366 nnz 328678 | mesh 0.21s asm 1.82s | env profile 3426608 (27.9 MB) 26.60s res 7.7e-12
+   Jacobi3 tol 1e-6: it 649 res 9.7e-7 6.47s  |u-u_env|/|u| 2.6e-8
+   Jacobi3 tol 1e-8: it 765 res 9.8e-9 8.12s  |u-u_env|/|u| 1.2e-10
+   Jacobi3 tol 1e-9: it 807 res 9.4e-10 7.17s  |u-u_env|/|u| 1.0e-11
+   Ic0 tol 1e-6: it 172 res 8.5e-7 4.03s  |u-u_env|/|u| 1.4e-8
+   Ic0 tol 1e-8: it 197 res 9.9e-9 4.69s  |u-u_env|/|u| 1.1e-10
+   Ic0 tol 1e-9: it 208 res 8.7e-10 4.20s  |u-u_env|/|u| 6.3e-12
+plate h 3.93: nodes 16389 T10 7992 dof 49167 nnz 1340767 | mesh 0.45s asm 4.52s | env profile 28138273 (227.1 MB) 394.39s res 2.4e-11
+   Jacobi3 tol 1e-6: it 967 res 9.7e-7 39.61s  |u-u_env|/|u| 2.0e-8
+   Jacobi3 tol 1e-8: it 1113 res 9.8e-9 42.07s  |u-u_env|/|u| 1.2e-10
+   Jacobi3 tol 1e-9: it 1164 res 9.9e-10 46.74s  |u-u_env|/|u| 1.7e-11
+   Ic0 tol 1e-6: it 291 res 9.2e-7 31.34s  |u-u_env|/|u| 1.8e-8
+   Ic0 tol 1e-8: it 336 res 9.5e-9 30.31s  |u-u_env|/|u| 1.1e-10
+   Ic0 tol 1e-9: it 352 res 8.5e-10 30.06s  |u-u_env|/|u| 1.2e-11

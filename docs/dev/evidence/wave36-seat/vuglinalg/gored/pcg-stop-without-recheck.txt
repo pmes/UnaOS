@@ -1,0 +1,37 @@
+mutation pcg-stop-without-recheck on unaos/libs/cad/geom_core/src/linalg.rs
+sha256 before 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6
+sha256 after restore 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6 IDENTICAL
+command cargo test -p geom_core --test sparse -- pcg_and_envelope_agree_on_three_dof_nodes --exact
+rc 101
+--- output ---
+
+running 1 test
+test pcg_and_envelope_agree_on_three_dof_nodes ... FAILED
+
+failures:
+
+---- pcg_and_envelope_agree_on_three_dof_nodes stdout ----
+kron3 k=8: n 1536 nnz 15168 envelope profile 173022
+kron3 envelope: iterations 0 residual 7.152e-16 forward error 1.487e-15 bound 2.758e-11 vs envelope 0.000e0 (kappa 80.9)
+kron3 pcg-jacobi3: iterations 35 residual 9.147e-10 forward error 1.530e-9 bound 7.397e-8 vs envelope 1.530e-9 (kappa 80.9)
+
+thread 'pcg_and_envelope_agree_on_three_dof_nodes' (4071) panicked at unaos/libs/cad/geom_core/tests/sparse.rs:318:9:
+pcg-jacobi3 residual 0.0000000009146652068193123
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: sparse::pcg_and_envelope_agree_on_three_dof_nodes
+   3: sparse::pcg_and_envelope_agree_on_three_dof_nodes::{closure#0}
+   4: <sparse::pcg_and_envelope_agree_on_three_dof_nodes::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    pcg_and_envelope_agree_on_three_dof_nodes
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.77s
+
+   Compiling geom_core v0.1.0 (/home/user/exec/vuglinalg/unaos/libs/cad/geom_core)
+    Finished `test` profile [unoptimized] target(s) in 1.72s
+     Running tests/sparse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugB/debug/build/geom_core/fd48260f9ca0b1b9/out/sparse-fd48260f9ca0b1b9)
+error: test failed, to rerun pass `-p geom_core --test sparse`

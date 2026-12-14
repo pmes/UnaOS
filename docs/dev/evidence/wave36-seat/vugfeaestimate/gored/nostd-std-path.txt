@@ -1,0 +1,8 @@
+MUTATION nostd: a std:: path appended to src/richardson.rs
+sha256 before: 757277607ea4f7ee1ca4ecdfbc26361bf4562a76ac47801dd9f444a02e2f4875
+error[E0433]: cannot find module or crate `std` in this scope
+error[E0433]: cannot find module or crate `std` in this scope
+error: could not compile `fea_core` (lib) due to 2 previous errors
+rc=101
+sha256 after restore: 757277607ea4f7ee1ca4ecdfbc26361bf4562a76ac47801dd9f444a02e2f4875
+restored byte-identical

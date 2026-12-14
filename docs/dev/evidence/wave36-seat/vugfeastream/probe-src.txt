@@ -1,0 +1,786 @@
+// VUGFEASTREAM design probe (scratch only; never in the tree). Measures, at 629f6cd40:
+//   asm  : today's `assemble` (triplets) vs a two-pass streamed prototype: heap peak, time, K bits compared row by row
+//   pcg  : Jacobi3 vs IC(0) vs IC(0) after RCM on the four benchmark constrained systems
+//   sums : displacement checksums of a set of studies (to pin bit identity after the change)
+//   auto : the study-level stages (K, Kc, envelope, pcg, estimate) of a few studies
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::BTreeMap;
+use std::f64::consts::{FRAC_PI_2, PI};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::time::Instant;
+
+use fea_core::{Load, Name, Order, Road, Study, Support, VolMesh, assemble, constitutive, face_pressure, face_traction, run, stiffness};
+use geom_core::linalg::{EnvelopeFactor, Pcg, Precond, SolveRefusal, SymCsr, profile, rcm, solve_pcg};
+use geom_core::{Arc2, Mat3, Quat, Tol, Vec2, Vec3};
+use material_core::{Basis, Isotropic, Material, Model, Provenance, Sourced, Unit};
+use sketch_core::{Edge, EntityId, Loop, Profile};
+use volmesh_core::{Frame, MeshParams, SizeField, Sweep, mesh_sweep, mesh_sweep_sized};
+
+struct Counting;
+static CUR: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let p = unsafe { System.alloc(l) };
+        if !p.is_null() {
+            let c = CUR.fetch_add(l.size(), Relaxed) + l.size();
+            PEAK.fetch_max(c, Relaxed);
+        }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { System.dealloc(p, l) };
+        CUR.fetch_sub(l.size(), Relaxed);
+    }
+}
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+fn peak_of<R>(f: impl FnOnce() -> R) -> (R, usize, f64) {
+    let base = CUR.load(Relaxed);
+    PEAK.store(base, Relaxed);
+    let t = Instant::now();
+    let r = f();
+    let s = t.elapsed().as_secs_f64();
+    (r, PEAK.load(Relaxed) - base, s)
+}
+
+const T: Tol = Tol::DEFAULT;
+
+fn lines(pts: &[(f64, f64)]) -> Loop {
+    let n = pts.len();
+    let mut area = 0.0;
+    let edges = (0..n)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            area += (a.0 * b.1 - b.0 * a.1) / 2.0;
+            Edge::Line { from: Vec2::new(a.0, a.1), to: Vec2::new(b.0, b.1), src: EntityId(i as u32) }
+        })
+        .collect();
+    Loop { edges, area }
+}
+fn rect(w: f64, d: f64) -> Profile {
+    Profile { outer: lines(&[(0.0, 0.0), (w, 0.0), (w, d), (0.0, d)]), holes: vec![] }
+}
+fn quarter_plate() -> Profile {
+    let p = |x: f64, y: f64| Vec2::new(x, y);
+    let mut edges = vec![
+        Edge::Line { from: p(10.0, 0.0), to: p(100.0, 0.0), src: EntityId(0) },
+        Edge::Line { from: p(100.0, 0.0), to: p(100.0, 100.0), src: EntityId(1) },
+        Edge::Line { from: p(100.0, 100.0), to: p(0.0, 100.0), src: EntityId(2) },
+        Edge::Line { from: p(0.0, 100.0), to: p(0.0, 10.0), src: EntityId(3) },
+    ];
+    edges.push(Edge::Arc { arc: Arc2 { centre: p(0.0, 0.0), radius: 10.0, start: FRAC_PI_2, sweep: -FRAC_PI_2 }, src: EntityId(4) });
+    Profile { outer: Loop { edges, area: 1e4 - 25.0 * PI }, holes: vec![] }
+}
+fn quarter_annulus(ri: f64, ro: f64) -> Profile {
+    let p = |x: f64, y: f64| Vec2::new(x, y);
+    let edges = vec![
+        Edge::Line { from: p(ri, 0.0), to: p(ro, 0.0), src: EntityId(0) },
+        Edge::Arc { arc: Arc2 { centre: p(0.0, 0.0), radius: ro, start: 0.0, sweep: FRAC_PI_2 }, src: EntityId(1) },
+        Edge::Line { from: p(0.0, ro), to: p(0.0, ri), src: EntityId(2) },
+        Edge::Arc { arc: Arc2 { centre: p(0.0, 0.0), radius: ri, start: FRAC_PI_2, sweep: -FRAC_PI_2 }, src: EntityId(3) },
+    ];
+    Profile { outer: Loop { edges, area: PI * (ro * ro - ri * ri) / 4.0 }, holes: vec![] }
+}
+fn mesh(p: &Profile, length: f64, h: f64) -> VolMesh {
+    let sw = Sweep::Extrude { profile: p, frame: Frame::WORLD, dir: Vec3::Z, length };
+    mesh_sweep(&sw, &MeshParams { h, max_elements: 10_000_000 }, T).expect("mesh").mesh
+}
+fn graded(p: &Profile, length: f64, h_far: f64, n: u32) -> VolMesh {
+    let sw = Sweep::Extrude { profile: p, frame: Frame::WORLD, dir: Vec3::Z, length };
+    let f = SizeField { per_quarter_turn: Some(n), faces: vec![], grade: volmesh_core::DEFAULT_GRADE };
+    mesh_sweep_sized(&sw, &MeshParams { h: h_far, max_elements: 10_000_000 }, &f, T).expect("graded").mesh
+}
+fn name_where(m: &VolMesh, on: impl Fn(Vec3) -> bool) -> Name {
+    let mut names: Vec<Name> = Vec::new();
+    for b in &m.boundary {
+        if b.nodes[..3].iter().all(|&i| on(m.nodes[i as usize])) && !names.contains(&b.name) {
+            names.push(b.name);
+        }
+    }
+    let whole: Vec<Name> = names
+        .into_iter()
+        .filter(|n| m.boundary.iter().filter(|b| b.name == *n).all(|b| b.nodes[..3].iter().all(|&i| on(m.nodes[i as usize]))))
+        .collect();
+    assert_eq!(whole.len(), 1, "expected one face, got {:?}", whole);
+    whole[0]
+}
+fn src(v: f64, u: Unit, what: &'static str) -> Option<Sourced> {
+    Sourced::new(v, u, Basis::Typical, what, Provenance::Recalled).ok()
+}
+fn iso() -> Material {
+    let s = "test fixture (plan §3.3 benchmark figures)";
+    Material {
+        id: "iso-benchmark".into(),
+        model: Model::Isotropic(Isotropic {
+            young: src(200000.0, Unit::MPa, s),
+            poisson: src(0.3, Unit::One, s),
+            yield_strength: src(235.0, Unit::MPa, s),
+            ..Isotropic::default()
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The streamed prototype: pattern from connectivity alone, then the values summed in element order.
+// ---------------------------------------------------------------------------------------------------------------------
+struct Parts {
+    row_start: Vec<usize>,
+    col: Vec<usize>,
+    val: Vec<f64>,
+}
+
+fn stream(order: Order, nodes: &[Vec3], cells: &[usize], d: &material_core::Voigt6) -> Parts {
+    let m = order.nodes();
+    let nn = nodes.len();
+    let n = 3 * nn;
+    let ne = cells.len() / m;
+    // node -> elements incidence
+    let mut inc_start = vec![0usize; nn + 1];
+    for &c in cells {
+        inc_start[c + 1] += 1;
+    }
+    for i in 0..nn {
+        inc_start[i + 1] += inc_start[i];
+    }
+    let mut inc = vec![0usize; cells.len()];
+    {
+        let mut cur = inc_start.clone(); // probe only
+        for (e, c) in cells.chunks(m).enumerate() {
+            for &x in c {
+                inc[cur[x]] = e;
+                cur[x] += 1;
+            }
+        }
+    }
+    // pass 1: neighbour counts (j > i), marker by stamp
+    let mut mark = vec![usize::MAX; nn];
+    let mut row_start = vec![0usize; n + 1];
+    let mut deg = vec![0usize; nn]; // probe only (the core reuses row_start)
+    for i in 0..nn {
+        let mut cnt = 0;
+        for &e in &inc[inc_start[i]..inc_start[i + 1]] {
+            for &j in &cells[e * m..e * m + m] {
+                if j > i && mark[j] != i {
+                    mark[j] = i;
+                    cnt += 1;
+                }
+            }
+        }
+        deg[i] = cnt;
+    }
+    for i in 0..nn {
+        let used = inc_start[i + 1] > inc_start[i];
+        for ar in 0..3 {
+            let r = 3 * i + ar;
+            let len = if used { (3 - ar) + 3 * deg[i] } else { 1 };
+            row_start[r + 1] = row_start[r] + len;
+        }
+    }
+    drop(deg);
+    let nnz = row_start[n];
+    let mut col = vec![0usize; nnz];
+    mark.iter_mut().for_each(|x| *x = usize::MAX);
+    for i in 0..nn {
+        let used = inc_start[i + 1] > inc_start[i];
+        let r0 = 3 * i;
+        if !used {
+            for ar in 0..3 {
+                col[row_start[r0 + ar]] = r0 + ar;
+            }
+            continue;
+        }
+        let tail = row_start[r0] + 3;
+        let mut k = 0;
+        for &e in &inc[inc_start[i]..inc_start[i + 1]] {
+            for &j in &cells[e * m..e * m + m] {
+                if j > i && mark[j] != i {
+                    mark[j] = i;
+                    col[tail + k] = j;
+                    k += 1;
+                }
+            }
+        }
+        col[tail..tail + k].sort_unstable();
+        for q in (0..k).rev() {
+            let j = col[tail + q];
+            for bc in (0..3).rev() {
+                col[tail + 3 * q + bc] = 3 * j + bc;
+            }
+        }
+        for bc in 0..3 {
+            col[row_start[r0] + bc] = r0 + bc;
+        }
+        for ar in 1..3 {
+            let s = row_start[r0 + ar];
+            for bc in ar..3 {
+                col[s + bc - ar] = r0 + bc;
+            }
+            let t2 = s + (3 - ar);
+            for q in 0..3 * k {
+                col[t2 + q] = col[tail + q];
+            }
+        }
+    }
+    drop(inc);
+    drop(inc_start);
+    drop(mark);
+    // pass 2: values. Diagonal from +0.0 (from_triplets' `0.0 + v`), off-diagonal from -0.0 (the IEEE additive identity:
+    // -0.0 + v == v bit for bit, -0.0 included), each entry summed in element order.
+    let mut val = vec![-0.0f64; nnz];
+    for r in 0..n {
+        val[row_start[r]] = 0.0;
+    }
+    let em = 3 * m;
+    let mut coords = [Vec3::ZERO; 10];
+    for (e, c) in cells.chunks(m).enumerate() {
+        for (slot, &node) in c.iter().enumerate() {
+            coords[slot] = nodes[node];
+        }
+        let ke = stiffness(order, &coords[..m], d, e, T).unwrap();
+        for a in 0..m {
+            let i = c[a];
+            for b in 0..m {
+                let j = c[b];
+                if j < i {
+                    continue;
+                }
+                if i == j {
+                    for ar in 0..3 {
+                        let s = row_start[3 * i + ar];
+                        for bc in ar..3 {
+                            val[s + bc - ar] += ke.k[(3 * a + ar) * em + 3 * b + bc];
+                        }
+                    }
+                } else {
+                    let s0 = row_start[3 * i] + 3;
+                    let e0 = row_start[3 * i + 1];
+                    let off = col[s0..e0].binary_search(&(3 * j)).unwrap();
+                    for ar in 0..3 {
+                        let s = row_start[3 * i + ar] + (3 - ar) + off;
+                        for bc in 0..3 {
+                            val[s + bc] += ke.k[(3 * a + ar) * em + 3 * b + bc];
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Parts { row_start, col, val }
+}
+
+fn compare(k: &SymCsr, p: &Parts) -> (bool, usize) {
+    let mut bad = 0usize;
+    if p.row_start.len() != k.n() + 1 || p.col.len() != k.nnz() {
+        return (false, usize::MAX);
+    }
+    for r in 0..k.n() {
+        let (c, v) = k.row(r);
+        let (s, e) = (p.row_start[r], p.row_start[r + 1]);
+        if c != &p.col[s..e] {
+            bad += 1;
+            continue;
+        }
+        for (x, y) in v.iter().zip(&p.val[s..e]) {
+            if x.to_bits() != y.to_bits() {
+                bad += 1;
+            }
+        }
+    }
+    (bad == 0, bad)
+}
+
+fn csr_bytes(n: usize, nnz: usize) -> usize {
+    (n + 1) * 8 + nnz * 16
+}
+
+struct Case {
+    label: &'static str,
+    m: VolMesh,
+    order: Order,
+    kind: u8, // 0 cantilever, 1 kirsch, 2 lame
+}
+
+fn cases(which: &str) -> Vec<Case> {
+    let mut v = Vec::new();
+    let want = |s: &str| which == "all" || which == s;
+    if want("cant3") || want("cant3t4") {
+        let m = mesh(&rect(10.0, 10.0), 100.0, 10.0 / 3.0);
+        if want("cant3") {
+            v.push(Case { label: "cantilever h 3.333 T10", m: m.clone(), order: Order::T10, kind: 0 });
+        }
+        if want("cant3t4") {
+            v.push(Case { label: "cantilever h 3.333 T4", m, order: Order::T4, kind: 0 });
+        }
+    }
+    if want("kirsch393") {
+        v.push(Case { label: "Kirsch uniform h 3.93", m: mesh(&quarter_plate(), 2.0, 3.93), order: Order::T10, kind: 1 });
+    }
+    if want("kirschg16") {
+        v.push(Case { label: "Kirsch graded n 16", m: graded(&quarter_plate(), 2.0, 10.0, 16), order: Order::T10, kind: 1 });
+    }
+    if want("lame25") {
+        v.push(Case { label: "Lame h 2.5", m: mesh(&quarter_annulus(10.0, 20.0), 10.0, 2.5), order: Order::T10, kind: 2 });
+    }
+    v
+}
+
+fn active(c: &Case) -> (Vec<Vec3>, Vec<usize>) {
+    let (nn, k) = match c.order {
+        Order::T10 => (c.m.nodes.len(), 10),
+        Order::T4 => (c.m.corners as usize, 4),
+    };
+    let nodes = c.m.nodes[..nn].to_vec();
+    let mut cells = Vec::new();
+    for t in &c.m.tets {
+        for &x in &t[..k] {
+            cells.push(x as usize);
+        }
+    }
+    (nodes, cells)
+}
+
+fn cmd_asm(which: &str) {
+    let mat = iso();
+    let d = constitutive(&mat, None).unwrap();
+    println!("| case | nodes | elements | DOF | nnz | K bytes | triplet assemble: heap peak | ratio to K | time s | streamed: heap peak | ratio to K | time s | bit-identical |");
+    for c in cases(which) {
+        let (nodes, cells) = active(&c);
+        let (asm, pk_old, t_old) = peak_of(|| assemble(c.order, &nodes, &cells, &d, T, usize::MAX).unwrap());
+        let kb = csr_bytes(asm.k.n(), asm.k.nnz());
+        let (parts, pk_new, t_new) = peak_of(|| stream(c.order, &nodes, &cells, &d.value));
+        let (same, bad) = compare(&asm.k, &parts);
+        println!(
+            "| {} | {} | {} | {} | {} | {} | {} (accounted {}) | {:.3} | {:.3} | {} | {:.3} | {:.3} | {} (bad {}) |",
+            c.label, nodes.len(), asm.elements, asm.dofs, asm.k.nnz(), kb, pk_old, asm.bytes, pk_old as f64 / kb as f64, t_old,
+            pk_new, pk_new as f64 / kb as f64, t_new, same, bad
+        );
+    }
+}
+
+// The study set-up of each benchmark (the suite's), for `run`.
+fn study_of<'a>(c: &'a Case, mat: &'a Material) -> Study<'a> {
+    let m = &c.m;
+    let mut s = Study::new(m, mat, T);
+    s.order = c.order;
+    match c.kind {
+        0 => {
+            s.supports = vec![Support::Fixed { face: name_where(m, |x| x.z == 0.0) }];
+            s.loads = vec![Load::Force { face: name_where(m, |x| x.z == 100.0), total: Vec3::new(0.0, -100.0, 0.0) }];
+        }
+        1 => {
+            s.supports = vec![
+                Support::Roller { face: name_where(m, |x| x.x.abs() <= 1e-9) },
+                Support::Roller { face: name_where(m, |x| x.y.abs() <= 1e-9) },
+                Support::Roller { face: name_where(m, |x| x.z.abs() <= 1e-9) },
+            ];
+            s.loads = vec![Load::Force { face: name_where(m, |x| (x.x - 100.0).abs() <= 1e-9), total: Vec3::new(20000.0, 0.0, 0.0) }];
+        }
+        _ => {
+            s.supports = vec![
+                Support::Roller { face: name_where(m, |x| x.x.abs() <= 1e-9) },
+                Support::Roller { face: name_where(m, |x| x.y.abs() <= 1e-9) },
+                Support::Roller { face: name_where(m, |x| x.z.abs() <= 1e-9) },
+            ];
+            s.loads = vec![Load::Pressure { face: name_where(m, |x| ((x.x * x.x + x.y * x.y).sqrt() - 10.0).abs() <= 1e-9), p: 100.0 }];
+        }
+    }
+    s
+}
+
+// The constrained system as solve.rs builds it (global frames: every benchmark support here is axis aligned).
+fn constrained(c: &Case, s: &Study) -> (SymCsr, Vec<f64>) {
+    let (nodes, cells) = active(c);
+    let nn = nodes.len();
+    let n = 3 * nn;
+    let mat = s.material;
+    let d = constitutive(mat, None).unwrap();
+    let k = assemble(c.order, &nodes, &cells, &d, T, usize::MAX).unwrap().k;
+    let fk = if c.order == Order::T10 { 6 } else { 3 };
+    let mut held = vec![false; n];
+    for sup in &s.supports {
+        match *sup {
+            Support::Fixed { face } => {
+                for b in c.m.boundary.iter().filter(|b| b.name == face) {
+                    for &x in &b.nodes[..fk] {
+                        for cc in 0..3 {
+                            held[3 * x as usize + cc] = true;
+                        }
+                    }
+                }
+            }
+            Support::Roller { face } => {
+                let tris: Vec<_> = c.m.boundary.iter().filter(|b| b.name == face).collect();
+                let p = c.m.nodes[tris[0].nodes[0] as usize];
+                let q = c.m.nodes[tris[0].nodes[1] as usize];
+                let r = c.m.nodes[tris[0].nodes[2] as usize];
+                let nrm = (q - p).cross(r - p);
+                let axis = if nrm.x.abs() > nrm.y.abs().max(nrm.z.abs()) { 0 } else if nrm.y.abs() > nrm.z.abs() { 1 } else { 2 };
+                for b in tris {
+                    for &x in &b.nodes[..fk] {
+                        held[3 * x as usize + axis] = true;
+                    }
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+    // loads
+    let mut f = vec![0.0f64; n];
+    for l in &s.loads {
+        match *l {
+            Load::Force { face, total } => {
+                let tris: Vec<_> = c.m.boundary.iter().filter(|b| b.name == face).collect();
+                let co = |b: &volmesh_core::BoundaryTri| -> Vec<Vec3> { b.nodes[..fk].iter().map(|&i| c.m.nodes[i as usize]).collect() };
+                let mut area = 0.0;
+                for b in &tris {
+                    area += face_traction(&co(b), Vec3::X).unwrap().chunks(3).map(|x| x[0]).sum::<f64>();
+                }
+                let tr = total * (1.0 / area);
+                for b in &tris {
+                    let fe = face_traction(&co(b), tr).unwrap();
+                    for (kk, &node) in b.nodes[..fk].iter().enumerate() {
+                        for cc in 0..3 {
+                            f[3 * node as usize + cc] += fe[3 * kk + cc];
+                        }
+                    }
+                }
+            }
+            Load::Pressure { face, p } => {
+                for b in c.m.boundary.iter().filter(|b| b.name == face) {
+                    let co: Vec<Vec3> = b.nodes[..fk].iter().map(|&i| c.m.nodes[i as usize]).collect();
+                    let fe = face_pressure(&co, p).unwrap();
+                    for (kk, &node) in b.nodes[..fk].iter().enumerate() {
+                        for cc in 0..3 {
+                            f[3 * node as usize + cc] += fe[3 * kk + cc];
+                        }
+                    }
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+    let mut diag = 0.0;
+    for r in 0..n {
+        diag += k.row(r).1[0];
+    }
+    let dmean = diag / n as f64;
+    let mut t = Vec::new();
+    for i in 0..nn {
+        let mut blocks: BTreeMap<usize, [[f64; 3]; 3]> = BTreeMap::new();
+        for ar in 0..3 {
+            let (cols, vals) = k.row(3 * i + ar);
+            for (&cc, &v) in cols.iter().zip(vals) {
+                blocks.entry(cc / 3).or_insert([[0.0; 3]; 3])[ar][cc % 3] = v;
+            }
+        }
+        if let Some(b) = blocks.get_mut(&i) {
+            for ar in 0..3 {
+                for bc in 0..ar {
+                    b[ar][bc] = b[bc][ar];
+                }
+            }
+        }
+        for (&j, b) in &blocks {
+            for ar in 0..3 {
+                let r = 3 * i + ar;
+                for bc in 0..3 {
+                    let cc = 3 * j + bc;
+                    if cc < r || held[r] || held[cc] {
+                        continue;
+                    }
+                    t.push((r, cc, b[ar][bc]));
+                }
+            }
+        }
+        for ar in 0..3 {
+            if held[3 * i + ar] {
+                t.push((3 * i + ar, 3 * i + ar, dmean));
+            }
+        }
+    }
+    let kc = SymCsr::from_triplets(n, &t, usize::MAX).unwrap();
+    for i in 0..n {
+        if held[i] {
+            f[i] = 0.0;
+        }
+    }
+    (kc, f)
+}
+
+fn permuted(a: &SymCsr, perm: &[usize]) -> SymCsr {
+    let n = a.n();
+    let mut inv = vec![0usize; n];
+    for (new, &old) in perm.iter().enumerate() {
+        inv[old] = new;
+    }
+    let mut t = Vec::with_capacity(a.nnz());
+    for r in 0..n {
+        let (c, v) = a.row(r);
+        for (&cc, &x) in c.iter().zip(v) {
+            let (p, q) = (inv[r], inv[cc]);
+            t.push((p.min(q), p.max(q), x));
+        }
+    }
+    SymCsr::from_triplets(n, &t, usize::MAX).unwrap()
+}
+
+fn norm(v: &[f64]) -> f64 {
+    v.iter().map(|x| x * x).sum::<f64>().sqrt()
+}
+
+fn power_norm(a: &SymCsr, its: usize) -> f64 {
+    let n = a.n();
+    let mut x: Vec<f64> = (0..n).map(|i| 1.0 + ((i * 7919) % 13) as f64 * 0.01).collect();
+    let mut y = vec![0.0; n];
+    let mut lam = 0.0;
+    for _ in 0..its {
+        let nx = norm(&x);
+        x.iter_mut().for_each(|v| *v /= nx);
+        a.mul(&x, &mut y).unwrap();
+        lam = norm(&y);
+        std::mem::swap(&mut x, &mut y);
+    }
+    lam
+}
+
+fn pcg_row(label: &str, a: &SymCsr, f: &[f64], pre: Precond, tol: f64, cap: usize) -> Option<(usize, f64, Vec<f64>)> {
+    let p = Pcg { precond: pre, rel_tol: tol, max_iter: cap };
+    let (r, pk, s) = peak_of(|| solve_pcg(a, f, &p, usize::MAX));
+    match r {
+        Ok(sol) => {
+            println!("  {} {:?} tol {:.0e}: it {} true res {:.3e} time {:.2} s heap {} B ({:.2} ms/it)", label, pre, tol, sol.iterations, sol.residual, s, pk, 1e3 * s / sol.iterations.max(1) as f64);
+            Some((sol.iterations, s, sol.x))
+        }
+        Err(SolveRefusal::NotConverged { iterations, residual }) => {
+            println!("  {} {:?} tol {:.0e}: NOT CONVERGED at the cap {}: true res {:.3e} time {:.2} s", label, pre, tol, iterations, residual, s);
+            None
+        }
+        Err(e) => {
+            println!("  {} {:?} tol {:.0e}: refused {:?} time {:.2} s", label, pre, tol, e, s);
+            None
+        }
+    }
+}
+
+fn cmd_pcg(which: &str) {
+    let mat = iso();
+    for c in cases(which) {
+        let s = study_of(&c, &mat);
+        let (kc, f) = constrained(&c, &s);
+        let n = kc.n();
+        println!("== {}: DOF {} nnz(Kc) {} Kc bytes {}", c.label, n, kc.nnz(), csr_bytes(n, kc.nnz()));
+        let knorm = power_norm(&kc, 60);
+        let t0 = Instant::now();
+        let perm = rcm(&kc, usize::MAX).unwrap();
+        let kr = permuted(&kc, &perm);
+        let prof_nat = profile(&kc, None, usize::MAX).unwrap();
+        let prof_rcm = profile(&kc, Some(&perm), usize::MAX).unwrap();
+        println!("  ||Kc||_2 ~ {:.4e} (power, 60 it); RCM + permute {:.2} s; profile natural {} rcm {}", knorm, t0.elapsed().as_secs_f64(), prof_nat, prof_rcm);
+        let mut fr = vec![0.0; n];
+        for (new, &old) in perm.iter().enumerate() {
+            fr[new] = f[old];
+        }
+        let mut base = Vec::new();
+        for (lab, a, rhs, pre) in [("nat", &kc, &f, Precond::Jacobi3), ("nat", &kc, &f, Precond::Ic0), ("rcm", &kr, &fr, Precond::Ic0)] {
+            let (_, pk0, s0) = peak_of(|| solve_pcg(a, rhs, &Pcg { precond: pre, rel_tol: 1e-9, max_iter: 0 }, usize::MAX));
+            println!("  {} {:?} setup only: {:.2} s heap {} B", lab, pre, s0, pk0);
+            let r9 = pcg_row(lab, a, rhs, pre, 1e-9, 4 * n);
+            if let Some((it, _, x)) = &r9 {
+                if base.is_empty() {
+                    base = x.clone();
+                }
+                let cap = 2 * it;
+                for tol in [1e-10, 1e-11] {
+                    if pcg_row(lab, a, rhs, pre, tol, cap).is_none() {
+                        break;
+                    }
+                }
+                let un = norm(x);
+                let fnrm = norm(rhs);
+                println!("    eps ||K|| ||u|| / ||f|| = {:.3e}", f64::EPSILON * knorm * un / fnrm);
+            }
+        }
+        if c.kind != 1 || n < 20000 {
+            let ((fac, sol), pk, sec) = peak_of(|| {
+                let fac = EnvelopeFactor::factor(&kc, usize::MAX).unwrap();
+                let sol = fac.solve(&kc, &f, usize::MAX).unwrap();
+                (fac, sol)
+            });
+            println!("  envelope: profile {} bytes {} heap {} time {:.2} s true res {:.3e}", fac.profile(), fac.bytes(), pk, sec, sol.residual);
+            // lambda_min by inverse iteration on the envelope factor
+            let mut x: Vec<f64> = (0..n).map(|i| 1.0 + ((i * 104729) % 17) as f64 * 0.01).collect();
+            let mut mu = 0.0;
+            for _ in 0..40 {
+                let nx = norm(&x);
+                x.iter_mut().for_each(|v| *v /= nx);
+                let y = fac.solve(&kc, &x, usize::MAX).unwrap().x;
+                mu = norm(&y);
+                x = y;
+            }
+            let lmin = 1.0 / mu;
+            println!("  lambda_min ~ {:.4e} (inverse iteration, 40 it); cond_2(Kc) ~ {:.4e}; eps cond = {:.3e}", lmin, knorm / lmin, f64::EPSILON * knorm / lmin);
+            println!("  envelope u vs Jacobi3 u at 1e-9: {:.3e}", {
+                let d: f64 = sol.x.iter().zip(&base).map(|(a, b)| (a - b) * (a - b)).sum::<f64>().sqrt();
+                d / norm(&sol.x)
+            });
+        }
+    }
+}
+
+fn fnv(bits: impl Iterator<Item = u64>) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in bits {
+        for k in 0..8 {
+            h ^= (b >> (8 * k)) & 0xff;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    }
+    h
+}
+
+fn cmd_sums() {
+    let mat = iso();
+    let bar10 = mesh(&rect(10.0, 10.0), 100.0, 10.0);
+    let bar5 = mesh(&rect(10.0, 10.0), 100.0, 5.0);
+    let ann5 = mesh(&quarter_annulus(10.0, 20.0), 10.0, 5.0);
+    let plate = mesh(&quarter_plate(), 2.0, 7.86);
+    let q = Quat::from_axis_angle(Vec3::new(0.3, -0.5, 0.8), 0.7).unwrap();
+    let rot = Mat3::from_quat(q).unwrap();
+    let mut annr = ann5.clone();
+    for x in &mut annr.nodes {
+        *x = rot.mul_vec3(*x);
+    }
+    let back = rot.transpose();
+    let list: Vec<(&str, Case)> = vec![
+        ("cantilever h 10", Case { label: "", m: bar10, order: Order::T10, kind: 0 }),
+        ("cantilever h 5", Case { label: "", m: bar5.clone(), order: Order::T10, kind: 0 }),
+        ("cantilever h 5 T4", Case { label: "", m: bar5, order: Order::T4, kind: 0 }),
+        ("lame h 5", Case { label: "", m: ann5, order: Order::T10, kind: 2 }),
+        ("kirsch h 7.86", Case { label: "", m: plate, order: Order::T10, kind: 1 }),
+    ];
+    println!("| study | road | K checksum (fnv of the CSR bits) | u checksum (fnv of the displacement bits) | cost.bytes | heap peak | iterations | residual |");
+    for (lab, c) in &list {
+        for road in [Road::Envelope, Road::Pcg] {
+            let mut s = study_of(c, &mat);
+            s.road = road;
+            let (r, pk, _) = peak_of(|| run(&s).unwrap());
+            let (nodes, cells) = active(c);
+            let d = constitutive(&mat, None).unwrap();
+            let k = assemble(c.order, &nodes, &cells, &d, T, usize::MAX).unwrap().k;
+            let kh = fnv((0..k.n()).flat_map(|i| {
+                let (cc, v) = k.row(i);
+                cc.iter().map(|x| *x as u64).chain(v.iter().map(|x| x.to_bits())).collect::<Vec<_>>()
+            }));
+            let uh = fnv(r.displacement.iter().flat_map(|u| [u.x.to_bits(), u.y.to_bits(), u.z.to_bits()]));
+            println!("| {} | {:?} | {:016x} | {:016x} | {} | {} | {} | {:.3e} |", lab, road, kh, uh, r.cost.bytes, pk, r.cost.iterations, r.cost.residual);
+        }
+    }
+    // the oblique-roller study (every frame rotated): the rotated Lame h 5
+    let mut s = Study::new(&annr, &mat, T);
+    s.supports = vec![
+        Support::Roller { face: name_where(&annr, |x| back.mul_vec3(x).x.abs() <= 1e-9) },
+        Support::Roller { face: name_where(&annr, |x| back.mul_vec3(x).y.abs() <= 1e-9) },
+        Support::Roller { face: name_where(&annr, |x| back.mul_vec3(x).z.abs() <= 1e-9) },
+    ];
+    s.loads = vec![Load::Pressure { face: name_where(&annr, |x| { let y = back.mul_vec3(x); ((y.x * y.x + y.y * y.y).sqrt() - 10.0).abs() <= 1e-9 }), p: 100.0 }];
+    for road in [Road::Envelope, Road::Pcg] {
+        s.road = road;
+        let r = run(&s).unwrap();
+        let uh = fnv(r.displacement.iter().flat_map(|u| [u.x.to_bits(), u.y.to_bits(), u.z.to_bits()]));
+        println!("| lame h 5 rotated | {:?} | - | {:016x} | {} | - | {} | {:.3e} |", road, uh, r.cost.bytes, r.cost.iterations, r.cost.residual);
+    }
+}
+
+fn cmd_study(which: &str) {
+    let mat = iso();
+    println!("| case | road | cost.bytes | heap peak of run | time s | iterations | residual |");
+    for c in cases(which) {
+        let mut s = study_of(&c, &mat);
+        s.road = if c.kind == 1 && c.m.nodes.len() > 10000 { Road::Pcg } else { Road::Envelope };
+        if c.kind == 1 {
+            s.road = Road::Pcg;
+        }
+        let (r, pk, sec) = peak_of(|| run(&s).unwrap());
+        println!("| {} | {:?} | {} | {} | {:.2} | {} | {:.3e} |", c.label, r.cost.road, r.cost.bytes, pk, sec, r.cost.iterations, r.cost.residual);
+    }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let which = a.get(2).map(|s| s.as_str()).unwrap_or("all");
+    match a.get(1).map(|s| s.as_str()) {
+        Some("asm") => cmd_asm(which),
+        Some("pcg") => cmd_pcg(which),
+        Some("sums") => cmd_sums(),
+        Some("study") => cmd_study(which),
+        Some("agree") => cmd_agree(),
+        Some("peaks") => cmd_peaks(which),
+        _ => eprintln!("asm|pcg|sums|study [case]"),
+    }
+}
+
+fn infcross(a: &[f64], b: &[f64]) -> f64 {
+    let um = a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    a.iter().zip(b).fold(0.0f64, |m, (x, y)| m.max((x - y).abs())) / um
+}
+
+fn cmd_agree() {
+    let mat = iso();
+    let list = vec![
+        Case { label: "cantilever h 10", m: mesh(&rect(10.0, 10.0), 100.0, 10.0), order: Order::T10, kind: 0 },
+        Case { label: "cantilever h 5", m: mesh(&rect(10.0, 10.0), 100.0, 5.0), order: Order::T10, kind: 0 },
+        Case { label: "cantilever h 3.333", m: mesh(&rect(10.0, 10.0), 100.0, 10.0 / 3.0), order: Order::T10, kind: 0 },
+        Case { label: "Kirsch h 7.86", m: mesh(&quarter_plate(), 2.0, 7.86), order: Order::T10, kind: 1 },
+        Case { label: "Lame h 5", m: mesh(&quarter_annulus(10.0, 20.0), 10.0, 5.0), order: Order::T10, kind: 2 },
+        Case { label: "Lame h 2.5", m: mesh(&quarter_annulus(10.0, 20.0), 10.0, 2.5), order: Order::T10, kind: 2 },
+        Case { label: "Kirsch graded n 16", m: graded(&quarter_plate(), 2.0, 10.0, 16), order: Order::T10, kind: 1 },
+    ];
+    println!("| case | DOF | Jacobi3 it | vs envelope | IC0+RCM it | vs envelope | IC0 natural it | vs envelope |");
+    for c in &list {
+        let s = study_of(c, &mat);
+        let (kc, f) = constrained(c, &s);
+        let n = kc.n();
+        let env = EnvelopeFactor::factor(&kc, usize::MAX).unwrap().solve(&kc, &f, usize::MAX).unwrap().x;
+        let p = |pre| Pcg { precond: pre, rel_tol: 1e-9, max_iter: 4 * n };
+        let j = solve_pcg(&kc, &f, &p(Precond::Jacobi3), usize::MAX).unwrap();
+        let i0 = solve_pcg(&kc, &f, &p(Precond::Ic0), usize::MAX).unwrap();
+        let perm = rcm(&kc, usize::MAX).unwrap();
+        let kr = permuted(&kc, &perm);
+        let mut fr = vec![0.0; n];
+        for (new, &old) in perm.iter().enumerate() { fr[new] = f[old]; }
+        let ir = solve_pcg(&kr, &fr, &p(Precond::Ic0), usize::MAX).unwrap();
+        let mut x = vec![0.0; n];
+        for (new, &old) in perm.iter().enumerate() { x[old] = ir.x[new]; }
+        println!("| {} | {} | {} | {:.3e} | {} | {:.3e} | {} | {:.3e} |", c.label, n, j.iterations, infcross(&env, &j.x), ir.iterations, infcross(&env, &x), i0.iterations, infcross(&env, &i0.x));
+    }
+}
+
+fn cmd_peaks(which: &str) {
+    use fea_core::Precond;
+    let mat = iso();
+    let bar = |h: f64| mesh(&rect(10.0, 10.0), 100.0, h);
+    let all = vec![
+        Case { label: "cantilever h 10", m: bar(10.0), order: Order::T10, kind: 0 },
+        Case { label: "cantilever h 5", m: bar(5.0), order: Order::T10, kind: 0 },
+        Case { label: "cantilever h 3.333", m: bar(10.0 / 3.0), order: Order::T10, kind: 0 },
+        Case { label: "Kirsch h 7.86", m: mesh(&quarter_plate(), 2.0, 7.86), order: Order::T10, kind: 1 },
+        Case { label: "Kirsch h 5.24", m: mesh(&quarter_plate(), 2.0, 5.24), order: Order::T10, kind: 1 },
+        Case { label: "Kirsch h 3.93", m: mesh(&quarter_plate(), 2.0, 3.93), order: Order::T10, kind: 1 },
+        Case { label: "Kirsch graded n 16", m: graded(&quarter_plate(), 2.0, 10.0, 16), order: Order::T10, kind: 1 },
+        Case { label: "Lame h 5", m: mesh(&quarter_annulus(10.0, 20.0), 10.0, 5.0), order: Order::T10, kind: 2 },
+        Case { label: "Lame h 2.5", m: mesh(&quarter_annulus(10.0, 20.0), 10.0, 2.5), order: Order::T10, kind: 2 },
+    ];
+    println!("| study | DOF | run | road | precond | iterations | true residual | Cost.bytes | heap peak of run | time s |");
+    for c in all.iter().filter(|c| which == "all" || c.label.contains(which)) {
+        for (lab, road, pre) in [("PCG + block-Jacobi (leanest)", Road::Pcg, Precond::Jacobi3), ("PCG + IC(0) (default preconditioner)", Road::Pcg, Precond::Ic0), ("default study (Auto, unlimited budget)", Road::Auto, Precond::Ic0)] {
+            let mut s = study_of(c, &mat);
+            s.road = road;
+            s.precond = pre;
+            let (r, pk, sec) = peak_of(|| run(&s).unwrap());
+            println!("| {} | {} | {} | {:?} | {:?} | {} | {:.2e} | {} | {} | {:.2} |", c.label, r.cost.dofs, lab, r.cost.road, r.cost.precond, r.cost.iterations, r.cost.residual, r.cost.bytes, pk, sec);
+        }
+    }
+}

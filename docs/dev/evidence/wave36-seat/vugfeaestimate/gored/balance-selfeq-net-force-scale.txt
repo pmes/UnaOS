@@ -1,0 +1,10 @@
+MUTATION: result.rs balance scale back to |sum f| (the SR1333 form)
+sha256 before: 7085e0b5bb7643536d4715a9ce35c4324321a50fbc97e289c7a8fa0a94579250
+command: cargo test --offline --locked -p fea_core --test balance_selfeq
+test a_bar_hung_by_a_traction_equal_to_its_weight_is_balanced ... FAILED
+thread 'a_bar_hung_by_a_traction_equal_to_its_weight_is_balanced' (16391) panicked at unaos/libs/cad/fea_core/tests/bench/mod.rs:172:39:
+traction-hung h 10: Unbalanced: reactions miss the applied loads by 6.195796767336905e0 (force) and 8.618669854246161e-16 (moment), relative, past 1e-9
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+rc=101
+restored byte-identical
+sha256 after restore: 7085e0b5bb7643536d4715a9ce35c4324321a50fbc97e289c7a8fa0a94579250

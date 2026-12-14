@@ -1,0 +1,39 @@
+GO-RED refuse-nosuchface-removed
+file src/support.rs
+mutation: '                if t.is_empty() {\n                    return Err(FeaError::NoSuchFace { name: *face, item: "support", index: si });' -> '                if false && t.is_empty() {\n                    return Err(FeaError::NoSuchFace { name: *face, item: "support", index: si });'
+command: timeout 3000 cargo test --offline -p fea_core --test refuse faces_supports_and_loads_refuse_by_name -- --nocapture --test-threads=1
+rc=101
+sha256 before a9790fbe6ba899665ca3a6342bd114f36f35d85166426560bb3ebd2fc427983a
+sha256 after restore a9790fbe6ba899665ca3a6342bd114f36f35d85166426560bb3ebd2fc427983a
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test faces_supports_and_loads_refuse_by_name ... support on a missing face: Unconstrained: the supports leave 6 rigid motion(s) free: free to translate in any direction; free to rotate about any axis through (5.000, 5.000, 50.000)
+FAILED
+
+failures:
+
+failures:
+    faces_supports_and_loads_refuse_by_name
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.16s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.36s
+     Running tests/refuse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/ebcb74a7e2bbb6ed/out/refuse-ebcb74a7e2bbb6ed)
+
+thread 'faces_supports_and_loads_refuse_by_name' (9280) panicked at unaos/libs/cad/fea_core/tests/refuse.rs:40:5:
+assertion `left == right` failed
+  left: Unconstrained { modes: [TranslateAny, RotateAny { through: Vec3 { x: 5.0, y: 5.0, z: 50.0 } }] }
+ right: NoSuchFace { name: Name { op: Extrude, role: CapStart, a: 0, b: 99 }, item: "support", index: 0 }
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<fea_core::FeaError, fea_core::FeaError>
+   4: refuse::faces_supports_and_loads_refuse_by_name
+   5: refuse::faces_supports_and_loads_refuse_by_name::{closure#0}
+   6: <refuse::faces_supports_and_loads_refuse_by_name::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+error: test failed, to rerun pass `-p fea_core --test refuse`

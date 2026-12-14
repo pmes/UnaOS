@@ -1,0 +1,9 @@
+./unaos/libs/cad/fea_core/tests/refuse.rs:15:fn bar() -> VolMesh {
+./unaos/libs/cad/fea_core/tests/refuse.rs:156:    let m = VolMesh { nodes, corners: 8, tets: tets.clone(), boundary: vec![face(0, na), face(1, nb)] };
+./unaos/libs/cad/fea_core/tests/bench/mod.rs:69:pub fn mesh(p: &Profile, length: f64, h: f64) -> VolMesh {
+./unaos/libs/cad/volmesh_core/src/lib.rs:208:pub struct VolMesh {
+./unaos/libs/cad/volmesh_core/src/lib.rs:215:impl VolMesh {
+./unaos/libs/cad/volmesh_core/src/lib.rs:225:pub struct SweptMesh {
+./unaos/libs/cad/volmesh_core/src/lib.rs:232:impl SweptMesh {
+./unaos/libs/cad/volmesh_core/src/lib.rs:301:    let mesh = VolMesh { nodes, corners, tets, boundary };
+./unaos/libs/cad/volmesh_core/src/lib.rs:303:    Ok(SweptMesh { mesh, plane, body, stats })

@@ -1,0 +1,10 @@
+    Finished `test` profile [unoptimized] target(s) in 0.18s
+     Running tests/kirsch_graded.rs (<scratch>)
+
+running 2 tests
+test graded_lame_toward_the_bore ... ok
+test graded_hole_in_a_plate_meets_heywood has been running for over 60 seconds
+test graded_hole_in_a_plate_meets_heywood ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 63.19s
+

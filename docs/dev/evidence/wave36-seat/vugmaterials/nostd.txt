@@ -1,0 +1,2 @@
+    Checking material_core v0.1.0 (/home/user/exec/vugmaterials/unaos/libs/cad/material_core)
+    Finished `dev` profile [unoptimized] target(s) in 0.55s

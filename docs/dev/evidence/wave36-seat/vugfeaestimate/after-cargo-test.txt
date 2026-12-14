@@ -1,0 +1,1539 @@
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeaestimate/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 15.14s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/brep_core/be8d65db9967ad7a/out/brep_core-be8d65db9967ad7a)
+
+running 3 tests
+test quad::tests::gl16_is_exact_to_degree_31 ... ok
+test quad::tests::gl4_is_exact_to_degree_7 ... ok
+test quad::tests::trig_on_pieces_is_tight ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/bool.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/brep_core/884e1874993873ee/out/bool-884e1874993873ee)
+
+running 7 tests
+test coplanar_union_refuses_by_name ... ok
+test cube_intersect_an_offset_cube ... ok
+test cube_minus_a_cube_through_one_face ... ok
+test cube_union_an_offset_cube ... ok
+test disjoint_intersection_is_empty ... ok
+test disjoint_union_is_two_solids ... ok
+test plate_minus_a_through_cylinder_keeps_the_cylinder_name ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/curves.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/brep_core/2b6da07d80fa7ff1/out/curves-2b6da07d80fa7ff1)
+
+running 5 tests
+test bad_nurbs_are_refused ... ok
+test clamped_cubic_interpolates_its_ends ... ok
+test closed_form_intersections ... ok
+test degenerate_and_refused_intersections ... ok
+test rational_quadratic_is_a_quarter_circle ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/fillet.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/brep_core/6ed59da7dd9d9b78/out/fillet-6ed59da7dd9d9b78)
+
+running 19 tests
+test a_plane_cone_edge_refuses_by_pair ... ok
+test all_twelve_edges_chamfered_cut_the_corners_with_triangles ... ok
+test all_twelve_edges_filleted_is_the_minkowski_box ... ok
+test boss_base_filleted_adds_the_concave_torus ... ok
+test boss_rim_radius_at_r_refuses ... ok
+test boss_top_rim_chamfered_is_a_cone_frustum ... ok
+test boss_top_rim_filleted_is_a_torus_quarter ... ok
+test concave_edge_of_an_l_block_filleted ... ok
+test four_vertical_edges_filleted_together ... ok
+test hole_rim_filleted_is_the_outer_torus ... ok
+test oblique_corner_refuses_by_reason ... ok
+test one_cube_edge_chamfered ... ok
+test one_cube_edge_filleted_r2 ... ok
+test one_cube_edge_filleted_r6_is_a_valid_part ... ok
+test radius_past_the_face_refuses ... ok
+test three_edges_at_one_vertex_filleted_r2 ... ok
+test two_edges_at_one_vertex_refuse_by_vertex ... ok
+test two_parallel_fillets_that_meet_refuse ... ok
+test unequal_chamfer_at_a_corner_refuses_by_reason ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/primitives.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/brep_core/4eb0cc041500c226/out/primitives-4eb0cc041500c226)
+
+running 9 tests
+test bad_primitive_parameters_are_refused ... ok
+test box_closed_form ... ok
+test cone_closed_form ... ok
+test cylinder_closed_form ... ok
+test edges_named_finds_one_edge_per_box_name ... ok
+test frustum_closed_form ... ok
+test ids_are_deterministic_and_resolve ... ok
+test sphere_closed_form ... ok
+test torus_closed_form ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/sweep.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/brep_core/1322e658f694f1e5/out/sweep-1322e658f694f1e5)
+
+running 7 tests
+test extrude_below_the_plane_and_oblique ... ok
+test extruded_rectangle_with_a_rectangular_hole ... ok
+test extruded_square_with_a_circular_hole ... ok
+test named_refusals ... ok
+test partial_revolves_validate ... ok
+test revolved_rectangle_is_the_cylinder ... ok
+test washer_has_genus_one ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/validate.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/brep_core/e3885cbdc2514e28/out/validate-e3885cbdc2514e28)
+
+running 5 tests
+test a_dropped_face_leaves_single_coedges ... ok
+test a_flipped_coedge_breaks_its_loop ... ok
+test a_moved_vertex_is_off_its_curve ... ok
+test a_reversed_face_loop_breaks_the_pairing ... ok
+test flipped_faces_are_refused ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/6eaf1d75d59cfee3/out/fea_core-6eaf1d75d59cfee3)
+
+running 1 test
+test solve::tests::auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/assembly.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/f7ffff626a93aec9/out/assembly-f7ffff626a93aec9)
+
+running 3 tests
+test one_element_lands_node_major_bit_for_bit ... ok
+test recalled_is_carried_to_the_assembled_model ... ok
+test refusals_by_name_before_any_answer ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/balance.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/9c64fe549d411ed6/out/balance-9c64fe549d411ed6)
+
+running 3 tests
+test a_loose_pcg_stop_is_refused_unbalanced ... pcg stop 1e-3: Unbalanced: reactions miss the applied loads by 7.765514695612029e-5 (force) and 1.4835815690036153e-5 (moment), relative, past 1e-9
+ok
+test a_roller_reaction_is_normal_and_a_printed_part_says_so ...   cost roller reaction: nodes 369 elements 192 DOF 1107 held 44 bytes 13894880 road Envelope iterations 0 residual 6.11e-14 balance force 2.05e-15 moment 1.62e-15 time 470 ms
+roller reaction Vec3 { x: 0.0, y: 0.0, z: -100.00000000000016 }; points Vec3 { x: 1.9964585540321877e-13, y: 1.4815926263622714e-13, z: 1.120215031846783e-13 } Vec3 { x: 0.0, y: -1.3407451075290547e-13, z: -1.3655743202889425e-14 }
+safety: MaxPrincipal Some(49.99999999999739) note Some("printed: no interlayer data, factor of safety is an upper bound") recalled true
+ok
+test energy_is_half_the_work_and_reactions_add_up ...   cost clapeyron h 5: nodes 1681 elements 960 DOF 5043 held 123 bytes 69442784 road Envelope iterations 0 residual 3.07e-10 balance force 2.79e-11 moment 2.86e-12 time 2269 ms
+strain energy 9.969024402773e0 N mm, half the work 9.969024402612e0 N mm, rel 1.62e-11
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.14s
+
+     Running tests/balance_selfeq.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/c680e33a070fb783/out/balance_selfeq-c680e33a070fb783)
+
+running 1 test
+test a_bar_hung_by_a_traction_equal_to_its_weight_is_balanced ... traction-hung bar: weight 7.700849999999999e-1 N, sigma_zz(50) 3.8504249999999993e-3 MPa
+| h | force_rel | moment_rel | max |reaction| / weight | mid-height sigma_zz / (rho g 50) - 1 |
+  cost traction-hung h 10: nodes 273 elements 120 DOF 819 held 6 bytes 8692448 road Envelope iterations 0 residual 7.83e-14 balance force 2.14e-15 moment 8.62e-16 time 110 ms
+| 10 | 2.14e-15 | 8.62e-16 | 5.74e-14 | +1.20e-14 |
+  cost traction-hung h 5: nodes 1681 elements 960 DOF 5043 held 6 bytes 69442784 road Envelope iterations 0 residual 3.70e-13 balance force 3.06e-14 moment 2.50e-15 time 2173 ms
+| 5 | 3.06e-14 | 2.50e-15 | 1.04e-13 | +9.35e-14 |
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.32s
+
+     Running tests/bar.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/47c9c93d9d8268c3/out/bar-47c9c93d9d8268c3)
+
+running 1 test
+test uniaxial_bar_is_exact_for_t4_and_t10 ... T4 bar (30 elements, 72 DOF): tip u_x 5.000000e-3 mm (exact 5.000000e-3), displacement error 1.61e-14, stress error 1.58e-14
+T10 bar (30 elements, 297 DOF): tip u_x 5.000000e-3 mm (exact 5.000000e-3), displacement error 1.69e-12, stress error 2.73e-13
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/cantilever.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/c0e92e72ad6b2f86/out/cantilever-c0e92e72ad6b2f86)
+
+running 1 test
+test t4_locks_in_bending_and_t10_converges_to_timoshenko ... cantilever L 100 b 10 h 10, E 200000 nu 0.3, P 100: Euler-Bernoulli 0.20000 mm, Timoshenko 0.20156 mm
+mesh 10x1x2 cubes (120 tets, 2 through h): T4 0.07347 mm = 0.367 x EB (198 DOF); T10 0.19788 mm = 0.9818 x Timoshenko, -1.82 % (945 DOF)
+mesh 20x2x4 cubes (960 tets, 4 through h): T4 0.13582 mm = 0.679 x EB (945 DOF); T10 0.19949 mm = 0.9897 x Timoshenko, -1.03 % (5535 DOF)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.18s
+
+     Running tests/cantilever_study.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/452aa0dd28e7dfcc/out/cantilever_study-452aa0dd28e7dfcc)
+
+running 1 test
+test cantilever_t10_converges_to_timoshenko_and_t4_locks ... cantilever: Euler-Bernoulli 0.20000 mm, Timoshenko (k 5/6) 0.20156 mm, Cowper (k 0.8497) 0.20153 mm, mid-span sigma_zz 30.000 MPa
+| h | order | tip (mm) | tip / Timoshenko - 1 | mid-span sigma_zz / 30 - 1 | root peak von Mises (MPa) | worst point, von Mises | worst on support |
+  cost cantilever h 10.000 T10 envelope: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.74e-11 balance force 4.32e-11 moment 5.97e-12 time 148 ms
+  cost cantilever h 10.000 T10 pcg: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Pcg iterations 526 residual 7.91e-10 balance force 7.20e-10 moment 6.63e-11 time 423 ms
+  roads cantilever h 10.000 T10: max |u_pcg - u_env| / max |u_env| = 1.49e-11
+  cost cantilever determinism: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.74e-11 balance force 4.32e-11 moment 5.97e-12 time 150 ms
+| 10.000 | T10 | 0.19740 | -2.0625 % | +2.4591 % | 47.46 | (0.00, 10.00, 10.00) 56.01 | true |
+  cost cantilever h 10.000 T4: nodes 55 elements 120 DOF 165 held 15 bytes 1392992 road Envelope iterations 0 residual 3.88e-12 balance force 6.10e-12 moment 6.85e-13 time 42 ms
+| 10.000 | T4 | 0.05531 | -72.5605 % | -84.5175 % | 16.92 | (10.00, 10.00, 0.00) 16.92 | true |
+  cost cantilever h 5.000 T10 envelope: nodes 1681 elements 960 DOF 5043 held 123 bytes 69442784 road Envelope iterations 0 residual 3.07e-10 balance force 2.79e-11 moment 2.86e-12 time 2084 ms
+  cost cantilever h 5.000 T10 pcg: nodes 1681 elements 960 DOF 5043 held 123 bytes 69442784 road Pcg iterations 1055 residual 7.35e-10 balance force 3.53e-10 moment 5.42e-11 time 4255 ms
+  roads cantilever h 5.000 T10: max |u_pcg - u_env| / max |u_env| = 7.11e-12
+| 5.000 | T10 | 0.19938 | -1.0813 % | +0.2248 % | 49.12 | (0.00, 0.00, 5.00) 60.90 | true |
+  cost cantilever h 5.000 T4: nodes 273 elements 960 DOF 819 held 39 bytes 11111648 road Envelope iterations 0 residual 2.92e-11 balance force 8.72e-12 moment 2.93e-13 time 129 ms
+| 5.000 | T4 | 0.11279 | -44.0411 % | -53.4943 % | 29.29 | (10.00, 10.00, 0.00) 29.29 | true |
+  cost cantilever h 3.333 T10 envelope: nodes 5856 elements 3330 DOF 17568 held 288 bytes 240884384 road Envelope iterations 0 residual 7.93e-10 balance force 1.92e-10 moment 4.19e-11 time 23853 ms
+  cost cantilever h 3.333 T10 pcg: nodes 5856 elements 3330 DOF 17568 held 288 bytes 240884384 road Pcg iterations 1747 residual 8.07e-10 balance force 2.98e-10 moment 9.73e-11 time 24631 ms
+  roads cantilever h 3.333 T10: max |u_pcg - u_env| / max |u_env| = 1.70e-10
+| 3.333 | T10 | 0.19978 | -0.8821 % | +0.1132 % | 56.72 | (10.00, 0.00, 3.33) 61.88 | true |
+  cost cantilever h 3.333 T4: nodes 930 elements 3330 DOF 2790 held 90 bytes 38540192 road Envelope iterations 0 residual 1.08e-10 balance force 1.36e-11 moment 2.33e-12 time 955 ms
+| 3.333 | T4 | 0.14876 | -26.1934 % | -34.4580 % | 38.05 | (0.00, 0.00, 0.00) 38.05 | true |
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 56.90s
+
+     Running tests/coarse.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/00aca726c068b382/out/coarse-00aca726c068b382)
+
+running 1 test
+test edges_per_quarter_turn_and_across_match_the_mesher ... | mesh | hole (or arc) per quarter turn | Across flags at the defaults |
+  kirsch h 7.86 defaults: 6 flag(s) ["Side Across 0 0: have 1.000 want 2", "Side Across 0 1: have 1.000 want 2", "Side Across 0 3: have 1.000 want 2", "Side Across 0 2: have 1.000 want 2", "Side Across 0 4: have 1.000 want 2", "Side PerQuarterTurn 0 4: have 2.000 want 4"]
+| kirsch h 7.86 | 2.000 | 5 |
+  kirsch h 5.24 defaults: 6 flag(s) ["Side Across 0 0: have 1.000 want 2", "Side Across 0 1: have 1.000 want 2", "Side Across 0 3: have 1.000 want 2", "Side Across 0 2: have 1.000 want 2", "Side Across 0 4: have 1.000 want 2", "Side PerQuarterTurn 0 4: have 3.000 want 4"]
+| kirsch h 5.24 | 3.000 | 5 |
+  kirsch h 3.93 defaults: 5 flag(s) ["Side Across 0 2: have 1.000 want 2", "Side Across 0 0: have 1.000 want 2", "Side Across 0 1: have 1.000 want 2", "Side Across 0 4: have 1.000 want 2", "Side Across 0 3: have 1.000 want 2"]
+| kirsch h 3.93 | 4.000 | 5 |
+| lame h 10 | inner 2.000, outer 4.000 | 4 |
+  lame h 10 defaults: 5 flag(s) ["Side Across 0 1: have 1.000 want 2", "Side Across 0 0: have 1.000 want 2", "Side Across 0 2: have 1.000 want 2", "Side Across 0 3: have 1.000 want 2", "Side PerQuarterTurn 0 3: have 2.000 want 4"]
+| lame h 5 | inner 4.000, outer 7.000 | 0 |
+  lame h 5 defaults: 0 flag(s) []
+| lame h 2.5 | inner 7.000, outer 13.000 | 0 |
+  lame h 2.5 defaults: 0 flag(s) []
+  bar h 10 defaults: 6 flag(s) ["CapStart Across 0 0: have 1.000 want 2", "Side Across 0 0: have 1.000 want 2", "Side Across 0 3: have 1.000 want 2", "Side Across 0 1: have 1.000 want 2", "Side Across 0 2: have 1.000 want 2", "CapEnd Across 0 0: have 1.000 want 2"]
+  bar h 5 defaults: 0 flag(s) []
+  cost cantilever h 10: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.74e-11 balance force 4.32e-11 moment 5.97e-12 time 119 ms
+  cost cantilever h 5: nodes 1681 elements 960 DOF 5043 held 123 bytes 69442784 road Envelope iterations 0 residual 3.07e-10 balance force 2.79e-11 moment 2.86e-12 time 2004 ms
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.15s
+
+     Running tests/convention.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/d0f8c09a49e0148e/out/convention-d0f8c09a49e0148e)
+
+running 2 tests
+test a_general_linear_field_gives_its_engineering_strain_everywhere ... general linear field: worst relative error 9.26e-16
+ok
+test pure_shear_gives_the_engineering_strain_and_g_gamma ... pure shear: worst relative error 1.78e-15 (G = 80769.23076923077 MPa)
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/determinism.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/de979f82f7064d97/out/determinism-de979f82f7064d97)
+
+running 1 test
+test same_input_same_bits ... determinism: 27816 words compared
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/effectivity.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/f4c9b3aab5ef3fd5/out/effectivity-f4c9b3aab5ef3fd5)
+
+running 2 tests
+test hanging_bars_on_their_own_and_on_a_roller_top ... traction-hung (exact boundary conditions): | h | eta / |u|_E | true / |u|_E | theta (a ratio of rounding residues) |
+  cost traction-hung h 10: nodes 273 elements 120 DOF 819 held 6 bytes 8692448 road Envelope iterations 0 residual 7.83e-14 balance force 2.14e-15 moment 8.62e-16 time 128 ms
+| 10 | 1.29e-13 | 1.81e-13 | 0.712 |
+  cost traction-hung h 5: nodes 1681 elements 960 DOF 5043 held 6 bytes 69442784 road Envelope iterations 0 residual 3.70e-13 balance force 3.06e-14 moment 2.50e-15 time 2044 ms
+| 5 | 1.84e-13 | 4.23e-13 | 0.434 |
+roller top (SR1333's set-up): | h | eta | true vs rho g z | theta vs closed form | theta vs the finest | largest true-error element centroid z |
+  cost hanging h 10.000: nodes 273 elements 120 DOF 819 held 16 bytes 8692448 road Envelope iterations 0 residual 2.84e-13 balance force 3.91e-15 moment 1.39e-15 time 115 ms
+  cost hanging h 5.000: nodes 1681 elements 960 DOF 5043 held 44 bytes 69442784 road Envelope iterations 0 residual 2.02e-12 balance force 4.82e-14 moment 4.77e-15 time 1870 ms
+  cost hanging h 3.333: nodes 5856 elements 3330 DOF 17568 held 99 bytes 240884384 road Envelope iterations 0 residual 6.74e-12 balance force 1.05e-13 moment 1.17e-14 time 22711 ms
+| 10.000 | 1.7489e-6 | 2.1805e-6 | 0.8021 | 1.1185 | 97.50 |
+| 5.000 | 6.9739e-7 | 1.6230e-6 | 0.4297 | 1.2249 | 98.75 |
+| 3.333 | 3.7739e-7 | 1.5198e-6 | 0.2483 | NaN | 97.50 |
+ok
+test lame_effectivity_rates_recovery_and_richardson ...   cost lame h 10: nodes 105 elements 36 DOF 315 held 65 bytes 2612192 road Envelope iterations 0 residual 1.91e-14 balance force 2.54e-15 moment 6.42e-16 time 46 ms
+  cost lame h 5: nodes 490 elements 234 DOF 1470 held 188 bytes 16942112 road Envelope iterations 0 residual 5.88e-14 balance force 8.62e-15 moment 2.00e-15 time 543 ms
+  cost lame h 2.5: nodes 3267 elements 1944 DOF 9801 held 579 bytes 140595296 road Envelope iterations 0 residual 3.25e-13 balance force 2.58e-14 moment 2.16e-15 time 21448 ms
+Lame effectivity: | h | size | eta | true | theta | relative (estimate) | relative (true) | patches |
+| 10 | 4.0302 | 9.223660e-1 | 8.936888e-1 | 1.0321 | 7.4244e-2 | 7.1948e-2 | Patches { full: 24, degree_one: 0, grown: 0 } |
+| 5 | 2.1594 | 2.904667e-1 | 2.849104e-1 | 1.0195 | 2.3372e-2 | 2.2925e-2 | Patches { full: 87, degree_one: 3, grown: 0 } |
+| 2.5 | 1.0662 | 8.741964e-2 | 8.913630e-2 | 0.9807 | 7.0340e-3 | 7.1721e-3 | Patches { full: 496, degree_one: 9, grown: 0 } |
+rates (in h): eta 1.6670, 1.7323; true 1.6493, 1.6764
+recovery at the Lame sample points: | h | field | hoop r_i | hoop r_o | sigma_r r_i | sigma_r r_o |
+| 10 | average | -4.6047 % | -1.6754 % | -103.291 | -0.204 |
+| 10 | recovered | -8.9653 % | -1.4031 % | -110.000 | -0.199 |
+  peaks h 10: reported 243.2906 at Vec3 { x: 10.0, y: 0.0, z: 10.0 }, recovered 259.5799 at Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 10.0 }, gap +6.6954 %
+| 5 | average | -1.0912 % | -0.3705 % | -98.913 | 0.325 |
+| 5 | recovered | -1.0452 % | +0.3595 % | -98.285 | 0.171 |
+  peaks h 5: reported 237.2220 at Vec3 { x: 10.0, y: 0.0, z: 10.0 }, recovered 238.9717 at Vec3 { x: 10.0, y: 0.0, z: 10.0 }, gap +0.7376 %
+| 2.5 | average | -0.4374 % | -0.0528 % | -99.299 | 0.051 |
+| 2.5 | recovered | -0.0533 % | +0.0785 % | -99.624 | 0.050 |
+  peaks h 2.5: reported 234.5806 at Vec3 { x: 4.3388373911755815, y: 9.009688679024192, z: 10.0 }, recovered 235.0971 at Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 10.0 }, gap +0.2202 %
+Richardson inner hoop, two levels: e 0.3512 MPa, p 2.0000 (observed false), extrapolated 166.2889, true error 0.7291, true / e 2.0756
+Richardson inner hoop, three levels: e 0.1806 MPa, p 2.7638 (observed true), extrapolated 166.1182, true error 0.7291, true / e 4.0364
+Richardson Lame (h 2.5, 5, 10): ratio 2.0253 / Some(1.8663702005072438)
+  peak von Mises: 234.58062 +/- 1.48130 (0.631 %), p 1.4504 observed true, closed form 233.33333, true / e 0.8420
+  factor of safety: 1.00179 +/- 0.00666 (0.665 %), p 1.3945 observed true, closed form 1.00714, true / e 0.8044
+  peak displacement: Bound { fine: 0.009886823426003622, coarse: 0.00989873539534891, error: 8.109427575067295e-7, relative: 8.202257920110572e-5, p: 3.900871159119114, observed: true, extrapolated: 0.009886012483246116 }; unconverged false
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.91s
+
+     Running tests/estimate.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/a2bbbe02badcd7b2/out/estimate-a2bbbe02badcd7b2)
+
+running 3 tests
+test a_uniform_stress_has_a_zero_estimate_and_is_recovered_exactly ... | case | eta / |u|_E | max |sigma* - sigma| / sigma | patches |
+  cost isotropic T10: nodes 369 elements 192 DOF 1107 held 44 bytes 13894880 road Envelope iterations 0 residual 5.31e-14 balance force 1.45e-14 moment 1.33e-15 time 597 ms
+| isotropic T10 | 2.03e-14 | 8.70e-13 | Patches { full: 62, degree_one: 3, grown: 0 } |
+  cost isotropic T4: nodes 65 elements 192 DOF 195 held 16 bytes 2224352 road Envelope iterations 0 residual 9.92e-15 balance force 1.46e-15 moment 3.84e-16 time 33 ms
+| isotropic T4 | 7.13e-15 | 9.10e-14 | Patches { full: 65, degree_one: 0, grown: 6 } |
+  cost transverse T10, across the build axis: nodes 369 elements 192 DOF 1107 held 44 bytes 13894880 road Envelope iterations 0 residual 5.66e-14 balance force 1.27e-14 moment 1.08e-15 time 566 ms
+| transverse T10, across the build axis | 1.74e-14 | 3.62e-13 | Patches { full: 62, degree_one: 3, grown: 0 } |
+ok
+test the_energy_integral_of_the_stress_is_the_assembled_energy ...   cost cantilever h 10: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.74e-11 balance force 4.32e-11 moment 5.97e-12 time 116 ms
+sum int sigma_h : S : sigma_h = 1.974027461863e1; u'Ku = 1.974027461892e1; relative 1.48e-11
+  cost cantilever h 10 again: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.74e-11 balance force 4.32e-11 moment 5.97e-12 time 116 ms
+ok
+test the_part_frame_compliance_inverts_the_part_frame_stiffness ... | material, build | max |S' D' - I| |
+| isotropic, none | 1.11e-16 |
+| transverse, none | 1.11e-16 |
+| transverse, rotated | 5.55e-16 |
+| isotropic, rotated | 6.66e-16 |
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.46s
+
+     Running tests/estimate_cost.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/18d084063efaef2a/out/estimate_cost-18d084063efaef2a)
+
+running 1 test
+test the_estimate_keeps_the_peak_and_the_accounted_bytes ... | study | heap peak before (2d2d5901b) | heap peak after | accounted bytes before | after | run time (ms) |
+| cantilever h 5 envelope | 48955952 | 48955952 | 69442784 | 69442784 | 2775 |
+| Lame h 5 envelope | 11949056 | 11949056 | 16942112 | 16942112 | 727 |
+| Kirsch h 7.86 PCG | 100046752 | 100046752 | 141839456 | 141839456 | 9335 |
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.03s
+
+     Running tests/estimate_reference.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/c6ec61804dd3f6a4/out/estimate_reference-c6ec61804dd3f6a4)
+
+running 2 tests
+test cantilever_against_its_finest_mesh ...   cost cantilever h 10.000: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.74e-11 balance force 4.32e-11 moment 5.97e-12 time 182 ms
+  cost cantilever h 5.000: nodes 1681 elements 960 DOF 5043 held 123 bytes 69442784 road Envelope iterations 0 residual 3.07e-10 balance force 2.79e-11 moment 2.86e-12 time 3226 ms
+  cost cantilever h 3.333: nodes 5856 elements 3330 DOF 17568 held 288 bytes 240884384 road Envelope iterations 0 residual 7.93e-10 balance force 1.92e-10 moment 4.19e-11 time 28513 ms
+cantilever: | h | eta | relative | theta vs the finest | mid-span sigma_zz: average | recovered | peak gap | worst (reported) on_support |
+| 10.000 | 5.9619e-1 | 1.3299e-1 | 1.2222 | +2.4591 % | -5.2861 % | +12.487 % | true |
+| 5.000 | 2.2567e-1 | 5.0476e-2 | 1.1261 | +0.2248 % | -0.4917 % | -0.740 % | true |
+| 3.333 | 1.2872e-1 | 2.8785e-2 | NaN | +0.1132 % | -0.1215 % | -2.083 % | true |
+A singular point defeats the bound: the clamp's peak rises with refinement and theta is read against a mesh that is itself in error.
+Richardson tip, two levels (h 5, 10/3): e 3.1099e-4 mm, p 2.0000 (observed false), extrapolated 0.200093, Timoshenko 0.201560, true / e 5.7167
+Richardson tip, three levels: e 3.4277e-4 mm, p 1.8706 (observed true), extrapolated 0.200125, Timoshenko 0.201560, true / e 5.1868
+Richardson cantilever: von Mises OnSupport { at: Vec3 { x: 10.0, y: 0.0, z: 3.3333333333333335 } }; displacement Bound { fine: 0.20035189090564495, coarse: 0.19994848316755448, error: 0.00034803476520484263, relative: 0.001737117446866266, p: 1.8564781727976034, observed: true, extrapolated: 0.2006999256708498 }; safety OnSupport { at: Vec3 { x: 10.0, y: 0.0, z: 3.3333333333333335 } }; unconverged true
+ok
+test kirsch_against_its_finest_mesh_and_where_the_estimate_points ...   cost kirsch h 7.86: nodes 4122 elements 1959 DOF 12366 held 1548 bytes 141839456 road Pcg iterations 785 residual 9.59e-10 balance force 8.84e-11 moment 1.27e-11 time 7041 ms
+  cost kirsch h 5.24: nodes 9147 elements 4428 DOF 27441 held 3325 bytes 320572256 road Pcg iterations 963 residual 9.97e-10 balance force 9.91e-11 moment 2.42e-11 time 20179 ms
+  cost kirsch h 3.93: nodes 16389 elements 7992 DOF 49167 held 5853 bytes 578570720 road Pcg iterations 1184 residual 9.80e-10 balance force 5.37e-11 moment 2.06e-11 time 43779 ms
+Kirsch: | h | eta | relative | theta vs the finest | Kt average | Kt recovered | factor (reported) | factor (recovered) | peak gap |
+| 7.86 | 5.7190e-1 | 1.7869e-2 | 1.1415 | 2.6269 (-13.368 %) | 2.7888 (-8.027 %) | 0.88621 | 0.80767 | +9.724 % |
+  top-5 eta_e at h 7.86: ["(1.4, 12.8, 0.5) r 12.9", "(5.0, 9.5, 1.0) r 10.7", "(9.5, 5.0, 0.5) r 10.7", "(4.6, 11.1, 1.5) r 12.1", "(3.2, 10.2, 0.5) r 10.7"]
+| 5.24 | 2.4881e-1 | 7.7745e-3 | 1.3665 | 2.8351 (-6.499 %) | 2.9294 (-3.391 %) | 0.82480 | 0.77385 | +6.583 % |
+  top-5 eta_e at h 5.24: ["(0.8, 11.9, 1.5) r 11.9", "(3.3, 10.0, 1.0) r 10.5", "(2.9, 10.9, 0.5) r 11.3", "(2.1, 10.3, 1.5) r 10.5", "(5.3, 10.0, 1.5) r 11.3"]
+| 3.93 | 1.5824e-1 | 4.9445e-3 | NaN | 2.9239 (-3.571 %) | 2.9982 (-1.123 %) | 0.77766 | 0.75088 | +3.566 % |
+  top-5 eta_e at h 3.93: ["(9.1, 5.5, 1.0) r 10.6", "(0.6, 11.5, 0.5) r 11.5", "(6.2, 8.4, 1.5) r 10.4", "(5.4, 8.9, 1.0) r 10.4", "(2.5, 10.1, 0.5) r 10.4"]
+Richardson Kirsch (h 3.93 / 7.86, ratio 1.5979): factor 0.77766 +/- 0.06989 (8.99 %), p 2, Heywood's factor 0.77501, true / e 0.0379; von Mises Bound { fine: 302.18994146279823, coarse: 265.17521002061045, error: 23.831494850653698, relative: 0.0788626343262571, p: 2.0, observed: false, extrapolated: 326.02143631345194 }; unconverged false
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 104.03s
+
+     Running tests/gravity.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/717b03d622c82d68/out/gravity-717b03d622c82d68)
+
+running 2 tests
+test bar_hanging_under_its_own_weight ... hanging bar: elongation 1.833535714285714e-6 mm, sigma_zz(50) 3.8504249999999993e-3 MPa, weight 7.700849999999999e-1 N
+| h | elongation / closed form - 1 | mid-height sigma_zz / (rho g 50) - 1 | reaction / weight - 1 |
+  cost hanging h 10 envelope: nodes 273 elements 120 DOF 819 held 16 bytes 8692448 road Envelope iterations 0 residual 2.84e-13 balance force 3.91e-15 moment 1.39e-15 time 112 ms
+  cost hanging h 10 pcg: nodes 273 elements 120 DOF 819 held 16 bytes 8692448 road Pcg iterations 481 residual 8.88e-10 balance force 1.52e-10 moment 1.15e-12 time 359 ms
+  roads hanging h 10: max |u_pcg - u_env| / max |u_env| = 3.67e-10
+| 10.000 | +2.220e-16 | +4.511e-8 | -2.998e-15 |
+  cost hanging h 5.000: nodes 1681 elements 960 DOF 5043 held 44 bytes 69442784 road Envelope iterations 0 residual 2.02e-12 balance force 4.82e-14 moment 4.77e-15 time 2879 ms
+| 5.000 | +7.372e-14 | +3.261e-12 | +6.128e-14 |
+ok
+test cantilever_under_its_own_weight ... gravity cantilever: w 7.700849999999999e-3 N/mm, Euler-Bernoulli 5.500607142857142e-4 mm, Timoshenko 5.557813457142856e-4 mm, weight 7.700849999999999e-1 N
+| h | tip / Timoshenko - 1 | reaction / weight - 1 |
+  cost gravity cantilever h 10 envelope: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 8.04e-11 balance force 5.22e-12 moment 2.22e-12 time 148 ms
+  cost gravity cantilever h 10 pcg: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Pcg iterations 518 residual 8.63e-10 balance force 5.60e-11 moment 4.80e-12 time 550 ms
+  roads gravity cantilever h 10: max |u_pcg - u_env| / max |u_env| = 1.50e-11
+  cost gravity determinism: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 8.04e-11 balance force 5.22e-12 moment 2.22e-12 time 164 ms
+| 10.000 | -2.6619 % | +7.208e-12 |
+  cost gravity cantilever h 5.000: nodes 1681 elements 960 DOF 5043 held 123 bytes 69442784 road Envelope iterations 0 residual 6.34e-10 balance force 2.90e-12 moment 2.84e-12 time 2720 ms
+| 5.000 | -1.4173 % | -1.460e-12 |
+  cost gravity cantilever h 3.333: nodes 5856 elements 3330 DOF 17568 held 288 bytes 240884384 road Envelope iterations 0 residual 1.97e-9 balance force 1.37e-11 moment 7.27e-12 time 30273 ms
+| 3.333 | -1.1596 % | -1.882e-11 |
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 37.53s
+
+     Running tests/kirsch.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/dcbc7475a48d9396/out/kirsch-dcbc7475a48d9396)
+
+running 1 test
+test hole_in_a_plate_kirsch_and_heywood ... plate with a hole: Kirsch 3, Heywood gross 3.0322
+| h | pieces per quarter circle | Kt (FE) | Kt / 3 - 1 | Kt / Heywood - 1 | worst point | on support |
+  hole-face nodes (corners and mid-edge): largest |r - 10| = 0.00e0 mm
+  cost kirsch h 7.86 envelope: nodes 4122 elements 1959 DOF 12366 held 1548 bytes 141839456 road Envelope iterations 0 residual 1.46e-12 balance force 3.51e-13 moment 5.95e-14 time 20558 ms
+  cost kirsch h 7.86 pcg: nodes 4122 elements 1959 DOF 12366 held 1548 bytes 141839456 road Pcg iterations 785 residual 9.59e-10 balance force 8.84e-11 moment 1.27e-11 time 9595 ms
+  roads kirsch h 7.86: max |u_pcg - u_env| / max |u_env| = 7.06e-11
+| 7.86 | 2 | 2.6269 | -12.438 % | -13.368 % | (0.00, 10.00, 0.00) | false |
+  hole-face nodes (corners and mid-edge): largest |r - 10| = 0.00e0 mm
+  cost kirsch h 5.24 (pcg): nodes 9147 elements 4428 DOF 27441 held 3325 bytes 320572256 road Pcg iterations 963 residual 9.97e-10 balance force 9.91e-11 moment 2.42e-11 time 27088 ms
+| 5.24 | 3 | 2.8351 | -5.495 % | -6.499 % | (0.00, 10.00, 1.00) | false |
+  hole-face nodes (corners and mid-edge): largest |r - 10| = 0.00e0 mm
+  cost kirsch h 3.93 (pcg): nodes 16389 elements 7992 DOF 49167 held 5853 bytes 578570720 road Pcg iterations 1184 residual 9.80e-10 balance force 5.37e-11 moment 2.06e-11 time 54997 ms
+| 3.93 | 4 | 2.9239 | -2.535 % | -3.571 % | (0.00, 10.00, 0.00) | false |
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 113.15s
+
+     Running tests/lame.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/1bb6d39744ec7639/out/lame-1bb6d39744ec7639)
+
+running 2 tests
+test a_rigidly_rotated_study_gives_the_rotated_answer ...   cost lame unrotated: nodes 490 elements 234 DOF 1470 held 188 bytes 16942112 road Envelope iterations 0 residual 5.88e-14 balance force 8.62e-15 moment 2.00e-15 time 602 ms
+  cost lame rotated: nodes 490 elements 234 DOF 1470 held 188 bytes 16942112 road Envelope iterations 0 residual 6.03e-14 balance force 1.31e-14 moment 2.61e-15 time 755 ms
+rotated study: max |R u - u_rot| / max |u| = 7.91e-14; max |von Mises difference| / peak = 5.89e-14
+ok
+test thick_cylinder_open_ends_lame ... Lame: hoop 166.6667 / 66.6667 MPa, radial -100.0 / 0, u_r 9.833333e-3 / 6.666667e-3 mm
+| h | hoop r_i | hoop r_o | sigma_r r_i (MPa) | sigma_r r_o (MPa) | u_r r_i | u_r r_o |
+  cost lame h 5 envelope: nodes 490 elements 234 DOF 1470 held 188 bytes 16942112 road Envelope iterations 0 residual 5.88e-14 balance force 8.62e-15 moment 2.00e-15 time 531 ms
+  cost lame h 5 pcg: nodes 490 elements 234 DOF 1470 held 188 bytes 16942112 road Pcg iterations 205 residual 8.61e-10 balance force 9.58e-11 moment 4.28e-11 time 435 ms
+  roads lame h 5: max |u_pcg - u_env| / max |u_env| = 2.59e-10
+  cost lame determinism: nodes 490 elements 234 DOF 1470 held 188 bytes 16942112 road Envelope iterations 0 residual 5.88e-14 balance force 8.62e-15 moment 2.00e-15 time 492 ms
+| 5 | -1.0912 % | -0.3705 % | -98.913 | 0.325 | -0.0804 % | -0.0540 % |
+  cost lame h 2.5: nodes 3267 elements 1944 DOF 9801 held 579 bytes 140595296 road Envelope iterations 0 residual 3.25e-13 balance force 2.58e-14 moment 2.16e-15 time 24730 ms
+| 2.5 | -0.4374 % | -0.0528 % | -99.299 | 0.051 | -0.0065 % | -0.0040 % |
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.67s
+
+     Running tests/loads.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/9e52b43e22ebbe4f/out/loads-9e52b43e22ebbe4f)
+
+running 3 tests
+test body_force_pattern_and_gravity_total ... T4: V = 0.1840833333333333 mm^3, rho g V = Vec3 { x: 0.0, y: 0.0, z: -1.4175981374999994e-5 } N
+T10: V = 0.18408333333333324 mm^3, rho g V = Vec3 { x: 0.0, y: 0.0, z: -1.4175981374999991e-5 } N
+body force: worst relative error 2.39e-16
+ok
+test face_tractions_distribute_as_the_closed_form ... flat face loads: worst relative error 8.24e-17
+ok
+test follower_pressure_on_curved_faces ... curved face: z total error 0.00e0; closed curved T10: |net| / sum |face| = 3.41e-17
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/order.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/61cf6686ae18f2a3/out/order-61cf6686ae18f2a3)
+
+running 1 test
+test c3d10_node_and_face_order_are_the_literals ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/orthotropic.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/4046659e5ee76e8b/out/orthotropic-4046659e5ee76e8b)
+
+running 1 test
+test rotated_material_on_the_rotated_element_is_the_rotated_stiffness ... quarter turn (x and an oblique axis): |Ke(R x, R D) - P Ke Pt| / |Ke| = 1.16e-15
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/outside.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/c9538ff698f07807/out/outside-c9538ff698f07807)
+
+running 1 test
+test each_test_trips_alone_together_or_not_at_all ... | case | strain value / limit | displacement value / limit (mm) | tripped |
+  cost E 200 GPa, S_y 235, P 100 N: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.74e-11 balance force 4.32e-11 moment 5.97e-12 time 205 ms
+| E 200 GPa, S_y 235, P 100 N | - | - | none |
+  cost E 200 GPa, S_y 235, P 10 kN (SR1333's case): nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 6.06e-11 balance force 4.31e-11 moment 5.98e-12 time 220 ms
+| E 200 GPa, S_y 235, P 10 kN (SR1333's case) | 2.800e-2 / 1.175e-3 | 19.7979 / 1.0100 | Both |
+  cost E 200 GPa, S_y 20, P 100 N: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.74e-11 balance force 4.32e-11 moment 5.97e-12 time 129 ms
+| E 200 GPa, S_y 20, P 100 N | 2.800e-4 / 1.000e-4 | 0.1980 / 1.0100 | Strain |
+  cost E 2 GPa, S_y 235, P 100 N: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.76e-11 balance force 1.10e-11 moment 1.21e-12 time 153 ms
+| E 2 GPa, S_y 235, P 100 N | 2.800e-2 / 1.175e-1 | 19.7979 / 1.0100 | Displacement |
+  cost E 2 GPa, S_y 235, P 100 N, limit 50 % of the diagonal: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.76e-11 balance force 1.10e-11 moment 1.21e-12 time 156 ms
+| E 2 GPa, S_y 235, P 100 N, limit 50 % of the diagonal | - | - | none |
+  cost transversely isotropic, 100 kN: nodes 369 elements 192 DOF 1107 held 44 bytes 13894880 road Envelope iterations 0 residual 6.39e-14 balance force 9.73e-15 moment 1.07e-15 time 453 ms
+transversely isotropic: tripped Displacement, displacement 10.0995 / 0.2449 mm, yield NaN, strain None
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+
+     Running tests/patch.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/58d30c29121feaf3/out/patch-58d30c29121feaf3)
+
+running 1 test
+test patch_test_t4_and_t10_on_a_distorted_cube ... T4: 162 elements, 64 nodes (8 interior), 192 DOF: interior u error 5.97e-16, stress error 6.25e-15, PCG vs envelope 1.03e-14
+T10: 162 elements, 343 nodes (125 interior), 1029 DOF: interior u error 4.09e-15, stress error 2.96e-14, PCG vs envelope 1.71e-14
+T10: 162 elements, 343 nodes (125 interior), 1029 DOF: interior u error 3.36e-15, stress error 5.95e-14, PCG vs envelope 1.31e-14
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+
+     Running tests/quadrature.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/77a845c3a6eb8417/out/quadrature-77a845c3a6eb8417)
+
+running 2 tests
+test tetrahedron_rules_integrate_their_degree_exactly_and_no_more ... TET1 degree 1: within 0.00e0, beyond 3.75e-1 (the centroid rule (Zienkiewicz, Taylor & Zhu, The Finite Element Method: Its Basis and Fundamentals, 6th ed., Table 5.4))
+TET4 degree 2: within 2.78e-16, beyond 8.54e-2 (Hammer, Marlowe & Stroud, Math. Tables Aids Comput. 10 (1956) 130-137; Zienkiewicz, Taylor & Zhu 6th ed. Table 5.4)
+TET5 degree 3: within 2.78e-16, beyond 1.98e-1 (Hammer, Marlowe & Stroud 1956; Zienkiewicz, Taylor & Zhu 6th ed. Table 5.4)
+TET11 degree 4: within 3.64e-16, beyond 4.76e-2 (Keast, Comput. Methods Appl. Mech. Eng. 55 (1986) 339-348, rule 4 (weights normalised to volume 1))
+ok
+test triangle_rules_integrate_their_degree_exactly_and_no_more ... TRI1 degree 1: within 0.00e0, beyond 3.33e-1 (the centroid rule (Strang & Fix, An Analysis of the Finite Element Method, 1973, Table 4.1))
+TRI3 degree 2: within 1.67e-16, beyond 1.11e-1 (Strang & Fix 1973, Table 4.1)
+TRI6 degree 4: within 2.78e-16, beyond 4.22e-2 (Dunavant, IJNME 21 (1985) 1129-1148, the 6-point degree-4 rule)
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/refuse.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/534979bab8014750/out/refuse-534979bab8014750)
+
+running 5 tests
+test a_disconnected_mesh_refuses ... two islands: Disconnected: the mesh is 2 separate pieces; a study is one connected body
+ok
+test a_load_past_yield_is_flagged_outside_linear_with_the_numbers ... outside linear: peak 5600.5 MPa past yield 235.0; factor of safety 0.042
+ok
+test a_material_lacking_poisson_and_a_small_budget_refuse ... steel-a36: MaterialField: steel-a36 has no sourced poisson
+budget 100000: TooLarge: 120 elements, 819 DOF need 2592000 bytes, past the budget of 100000
+pcg stop 1e-15: Solve: NotConverged { iterations: 3276, residual: 5.535297150273444e-11 }
+ok
+test a_roller_on_a_curved_face_refuses ... roller on the cylinder: RollerNotPlanar: roller 0 on [extrude side 0 3]: a node lies 7.856949583871025 mm off the face's plane
+ok
+test faces_supports_and_loads_refuse_by_name ... support on a missing face: NoSuchFace: support 0 names [extrude cap_start 0 99], which the mesh does not carry
+load on a missing face: NoSuchFace: load 0 names [extrude cap_start 0 99], which the mesh does not carry
+load on a held face: LoadOnSupport: load 0 is on [extrude cap_start 0 0], held by support 0
+point on no node: NoSuchNode: point support 0 at (3.3, 3.3, 3.3) is on no mesh node
+no load: NoLoad: the study has no load
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.19s
+
+     Running tests/richardson.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/6b4e9da913d047b1/out/richardson-6b4e9da913d047b1)
+
+running 2 tests
+test manufactured_sequences_are_estimated_exactly ... | case | e | true error of the fine value | p | observed |
+| p 2, two levels, r 2 | 0.500000000000000 | 0.500000000000000 | 2.000000000000 | false |
+| p 2, three levels, r 1.5 then 2 | 0.500000000000067 | 0.500000000000000 | 2.000000000000 | true |
+cubic: observed p 3.000000000000
+ok
+test refusals_by_name_and_a_coarse_study_says_unconverged ...   cost lame T4 h 5: nodes 90 elements 234 DOF 270 held 60 bytes 2712992 road Envelope iterations 0 residual 1.15e-14 balance force 2.89e-15 moment 7.69e-16 time 72 ms
+  cost lame T4 h 2.5: nodes 505 elements 1944 DOF 1515 held 166 bytes 22491872 road Envelope iterations 0 residual 5.50e-14 balance force 1.50e-14 moment 3.14e-15 time 752 ms
+T4 Lame h 2.5 / 5: ratio 2.0236; factor of safety Bound { fine: 1.068887438265084, coarse: 1.215401281256309, error: 0.14313604247042333, relative: 0.13391124017955353, p: 1.0, observed: false, extrapolated: 0.9257513957946606 }; unconverged true
+  cost lame T4 h 5, 50 MPa: nodes 90 elements 234 DOF 270 held 60 bytes 2712992 road Envelope iterations 0 residual 1.15e-14 balance force 2.89e-15 moment 7.69e-16 time 44 ms
+NotSameStudy: the two levels differ in loads
+  cost lame T10 h 5: nodes 490 elements 234 DOF 1470 held 188 bytes 16942112 road Envelope iterations 0 residual 5.88e-14 balance force 8.62e-15 moment 2.00e-15 time 521 ms
+NotSameStudy: the two levels differ in order
+NotRefined: the levels' element sizes differ by 1 (h_coarse / h_fine), below 1.3
+NotRefined: the levels' element sizes differ by 0.4941691664828069 (h_coarse / h_fine), below 1.3
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.60s
+
+     Running tests/rigid.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/f92b077cdff66e61/out/rigid-f92b077cdff66e61)
+
+running 3 tests
+test a_roller_on_one_face_leaves_a_slide_plane_and_a_turn ... roller on one face: [SlidePlane { normal: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, Rotate { axis: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, through: Vec3 { x: 5.0, y: 5.0, z: 50.0 } }]
+Unconstrained: the supports leave 3 rigid motion(s) free: free to slide in the plane normal to z; free to rotate about the axis along z through (5.000, 5.000, 50.000)
+ok
+test a_small_fixed_face_still_holds_the_body ... chamfer face 0.99 x 1 mm Fixed on a 100 x 10 x 1 body: free modes []
+ok
+test held_free_and_pinned_bodies ... one point: [RotateAny { through: Vec3 { x: 2.6645352591003757e-15, y: -1.7763568394002505e-15, z: 2.1316282072803006e-14 } }]
+no support: [TranslateAny, RotateAny { through: Vec3 { x: 5.0, y: 5.0, z: 50.0 } }]
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+
+     Running tests/roller_edge.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/d0efd3a165493836/out/roller_edge-d0efd3a165493836)
+
+running 2 tests
+test a_half_supported_bar_peaks_on_the_roller_edge_and_says_so ... | h | worst von Mises (MPa) | at | on_support | max on the roller edge line x = 5, y = 0 |
+  cost half roller h 5: nodes 369 elements 192 DOF 1107 held 113 bytes 13894880 road Envelope iterations 0 residual 3.87e-14 balance force 1.74e-14 moment 1.95e-15 time 502 ms
+| 5 | 1.8002 | (3.750, 1.250, 17.500) | true | 1.7533 |
+  cost half roller h 2.5: nodes 2601 elements 1584 DOF 7803 held 425 bytes 114547424 road Envelope iterations 0 residual 2.48e-13 balance force 2.99e-14 moment 9.36e-15 time 36624 ms
+| 2.5 | 2.9764 | (5.000, 0.000, 18.750) | true | 2.9764 |
+ok
+test the_angle_decides_and_the_threshold_is_the_callers ... | profile | flagged edges | angles (degrees) |
+| trapezoid, side 65 | 0 | [] |
+| trapezoid, side 120 | 16 | [119.99998843242653] |
+| split bottom, roller on one half | 8 | [180.0] |
+kirsch h 7.86: at roller_edge_deg 0, 2 edges past 90 degrees, the largest by 0.8061 degrees
+lame h 10: at roller_edge_deg 0, 2 edges past 90 degrees, the largest by 0.8061 degrees
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 37.70s
+
+     Running tests/shape.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/6a31cdafc11fe65b/out/shape-6a31cdafc11fe65b)
+
+running 2 tests
+test linear_completeness_and_derivatives ... linear completeness 4.58e-16 mm, central difference 2.00e-10
+ok
+test partition_of_unity_and_kronecker ... partition of unity / derivative sum worst 2.22e-16
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/stiffness.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/f0a5bba71fe96965/out/stiffness-f0a5bba71fe96965)
+
+running 3 tests
+test refusals_by_name ... ok
+test six_rigid_modes_and_symmetry ... T4 TET1 (4): zero eigenvalues 6 (largest |zero| / max 2.97e-17), smallest positive / max 1.55e-1, |Ke u_rigid| / (|Ke| |u|) 2.33e-17
+T10 TET4 (10): zero eigenvalues 6 (largest |zero| / max 6.55e-17), smallest positive / max 5.41e-3, |Ke u_rigid| / (|Ke| |u|) 3.14e-17
+T10 TET11 (10): zero eigenvalues 6 (largest |zero| / max 3.95e-17), smallest positive / max 5.59e-3, |Ke u_rigid| / (|Ke| |u|) 2.30e-17
+ok
+test the_rule_switch_is_continuous_at_the_tolerance ... rule switch: |K(0.5 Tol, TET4) - K(2 Tol, TET11)| / |K| = 2.51e-6; straight vs 2 Tol 3.40e-6
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/stress.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/89573e7e50e51853/out/stress-89573e7e50e51853)
+
+running 1 test
+test principal_recovers_the_eigenpairs_and_von_mises_its_forms ... principal / von Mises: worst relative error 1.15e-15
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/transverse.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/fea_core/d607b12de3be7504/out/transverse-d607b12de3be7504)
+
+running 1 test
+test elongation_ratio_is_the_modulus_ratio ...   cost transverse along the build axis envelope: nodes 369 elements 192 DOF 1107 held 44 bytes 13894880 road Envelope iterations 0 residual 5.88e-14 balance force 9.48e-15 moment 9.87e-16 time 671 ms
+  cost transverse along the build axis pcg: nodes 369 elements 192 DOF 1107 held 44 bytes 13894880 road Pcg iterations 289 residual 8.43e-10 balance force 3.00e-12 moment 4.99e-12 time 658 ms
+  roads transverse along the build axis: max |u_pcg - u_env| / max |u_env| = 7.15e-11
+  cost transverse across the build axis: nodes 369 elements 192 DOF 1107 held 44 bytes 13894880 road Envelope iterations 0 residual 5.66e-14 balance force 1.27e-14 moment 1.08e-15 time 747 ms
+transverse: along 1.000000000000e-2 mm (closed form 1.000000000000e-2), across 6.666666666667e-3 mm (6.666666666667e-3), ratio 1.499999999999972 (E_xy / E_z = 1.5), rel 1.83e-14
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.09s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/geom_core/34ac8d6fc6b8f8a7/out/geom_core-34ac8d6fc6b8f8a7)
+
+running 3 tests
+test predicates::tests::expansions_carry_what_doubles_drop ... ok
+test predicates::tests::exponent_and_scale ... ok
+test predicates::tests::two_product_is_exact ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/dense_bits.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/geom_core/8cddf936ecb8023e/out/dense_bits-8cddf936ecb8023e)
+
+running 2 tests
+test dense_callers_bits_pinned_at_cut ... solve x   = [
+    0x3fe620be7a3032b6,
+    0xbfec86ea72dbe9b0,
+    0x3fb937e69a32e431,
+    0x3fe9fd59a526c084,
+    0xbfd2693ef7c0099b,
+    0x3fd42f307255e89f,
+]
+solve L   = [
+    0x3ff7102dc1d0ba1c,
+    0x3fd82d82d82d82d8,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x3fd0c5f2bb80875b,
+    0x3ffd6470387b248f,
+    0x3fdf49f49f49f4a0,
+    0x3fe2222222222222,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x3fd1084bc1fd4ae9,
+    0x40002fa7cd00ea3e,
+    0x3fe3333333333334,
+    0x0000000000000000,
+    0x3fe82d82d82d82d8,
+    0x0000000000000000,
+    0x3fd3bdfab81fc55f,
+    0x3fd061e4f792bf6d,
+    0x400221534b3adb2f,
+    0x3fe6c16c16c16c17,
+    0x3fe93e93e93e93ea,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x3fd414f9250b0583,
+    0x4000bba3694f06af,
+    0x3fea4fa4fa4fa4fa,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x3fd7e6539c51378d,
+    0x3fd394340fa7333d,
+    0x3fd638ae2c6bfb0a,
+    0x40025a656a50d858,
+]
+profile x = [
+    0x3fe620be7a3032b6,
+    0xbfec86ea72dbe9b0,
+    0x3fb937e69a32e431,
+    0x3fe9fd59a526c084,
+    0xbfd2693ef7c0099b,
+    0x3fd42f307255e89f,
+]
+profile L = [
+    0x3ff7102dc1d0ba1c,
+    0x3fd82d82d82d82d8,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x3fd0c5f2bb80875b,
+    0x3ffd6470387b248f,
+    0x3fdf49f49f49f4a0,
+    0x3fe2222222222222,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x3fd1084bc1fd4ae9,
+    0x40002fa7cd00ea3e,
+    0x3fe3333333333334,
+    0x0000000000000000,
+    0x3fe82d82d82d82d8,
+    0x0000000000000000,
+    0x3fd3bdfab81fc55f,
+    0x3fd061e4f792bf6d,
+    0x400221534b3adb2f,
+    0x3fe6c16c16c16c17,
+    0x3fe93e93e93e93ea,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x3fd414f9250b0583,
+    0x4000bba3694f06af,
+    0x3fea4fa4fa4fa4fa,
+    0x0000000000000000,
+    0x0000000000000000,
+    0x3fd7e6539c51378d,
+    0x3fd394340fa7333d,
+    0x3fd638ae2c6bfb0a,
+    0x40025a656a50d858,
+]
+ok
+test dense_callers_bits_pinned_at_cut_16 ... solve16 x   = [
+    0xbf979a27b200f841,
+    0x3f8f6396fba11d8a,
+    0x3f987012b31f0bc7,
+    0x3f881bfcc0e6627d,
+    0x3fb730a3315da96c,
+    0xbf91c6159f0f0b59,
+    0xbfb137c5f6ddc704,
+    0xbfbc34e38e782777,
+    0x3fa6061d6587cac3,
+    0x3f8875e2f1b3195b,
+    0xbfb31d7088ef80aa,
+    0x3fa7e01f88155fbf,
+    0x3f961da604843bea,
+    0xbf7dcb49df895a1a,
+    0x3fb1edc258c8f397,
+    0x3fb35b4ac9a2bd31,
+]
+solve16 L   = [
+    0x40107c775c3e6bc2,
+    0xbfb15f461a3c0e75,
+    0x40108e26f3e6299e,
+    0x3fb3eae7d952b443,
+    0x3fb3c0c1fb17ba55,
+    0x4010d8a1a9ef3b13,
+    0x3fa2d772e896a4e6,
+    0x3f965e8201550e0d,
+    0xbf8b0da30a22965f,
+    0x4010942fac1d4a64,
+    0xbf850459c87d558d,
+    0x3fa9f0c7ff130b8a,
+    0x3f9946881c9a9a7b,
+    0x3f97c59692fcda17,
+    0x401099f7a20b586b,
+    0x3fc75233723c53e2,
+    0xbfb80073405b1c2f,
+    0x3fc28bbd7e416baf,
+    0xbfb0b49ac91ee44a,
+    0xbfaa11e3543f121b,
+    0x4010a05a2543c0b8,
+    0xbf5e6ae30d4e78c8,
+    0xbfc0e1e2cf4ec010,
+    0xbfbcc0d1037fcfe1,
+    0x3f70470493725384,
+    0x3f73fbee27f37298,
+    0xbf95304b34d51f11,
+    0x4010ad96b7f31f78,
+    0x3fa9194424cfb565,
+    0xbfaf5939c75e08e7,
+    0x3fba16ea3c6074f3,
+    0x3fc02cd7294e9a08,
+    0x3fb39f4b1a90cdad,
+    0x3fab5c5d2dba98ca,
+    0x3f9b18bdad447db1,
+    0x401093e03e0be012,
+    0xbfbea9dfa940cfc7,
+    0x3fc3520bd4e716e0,
+    0x3f79c72a6d7b9289,
+    0xbfa0c22f95eeb025,
+    0xbf8a6abf320e6b2f,
+    0xbfc199c25d9833c0,
+    0xbfc0b519bdaf8421,
+    0xbfb4bfce9dd0cc64,
+    0x401088240d2d61ea,
+    0x3fb6352f8af5b1c1,
+    0xbfab0749911dabc3,
+    0xbfbe4915c43d1209,
+    0x3f945269289215b1,
+    0x3fac1ad3fe860503,
+    0x3fab53b2e33b97dd,
+    0x3fc2337e06865963,
+    0xbfac20c19b40f819,
+    0xbfc0171a07cde3ab,
+    0x4010c40fff290183,
+    0x3fba0966ef224151,
+    0xbfa13e3e3033759c,
+    0x3fc13977995fb7bd,
+    0xbf904518d412e8ee,
+    0xbfafaf2ec6b3059f,
+    0x3face4b9e43747ac,
+    0xbf99c95c77f09b3b,
+    0xbfb2465b81742852,
+    0xbf97dce33db39bb7,
+    0x3fc04e2ad53c6aba,
+    0x401095046acb9bad,
+    0xbfa1bc1d595b9f7a,
+    0x3fb430f2d186bdd7,
+    0x3f82762a67c6c823,
+    0x3f93939eebd1eb15,
+    0xbfbb40482f30ac06,
+    0x3f6d8a0f9e08ccd9,
+    0xbfa09f91d487fec4,
+    0xbfb6bdcd07180c58,
+    0x3f8b8d394a181a87,
+    0x3fbee8251b0ced90,
+    0x3fbe8b1c46b21c11,
+    0x401085c785cc6a41,
+    0xbf9b6cd3627f2e43,
+    0xbfb47338da74df35,
+    0xbfb8accbe825e0c2,
+    0xbfbb244644ff84aa,
+    0xbfa04509530a5a6f,
+    0xbfb4d7b55b696002,
+    0x3fa97f32d34040e4,
+    0xbfa69fc4a920617b,
+    0x3fb6dc5d74f44eac,
+    0xbfb3a747c9e05533,
+    0xbfa1149ae7e3214b,
+    0xbf95095a7d6e28e9,
+    0x4010adcd084be86c,
+    0xbfaf8887540309e2,
+    0x3f9449c2c0602d26,
+    0xbfc25fc16309705f,
+    0x3fa3fcfdfc1c24b4,
+    0xbfb6bd826774774b,
+    0xbfbb6be2f71a5667,
+    0x3fb0e1a7f7053679,
+    0x3f74d524345137ef,
+    0x3fa274646f8dc8e4,
+    0x3fb6cb320c09515b,
+    0xbf9090d71ca1c3da,
+    0x3fb2e53fa4a3c304,
+    0x3f87acb0ea2674f0,
+    0x4010adff3dcd920b,
+    0xbfc22fedbbb1384d,
+    0x3fa0ebd5923def64,
+    0xbfc006e2a268ee82,
+    0xbf752507b6ea5808,
+    0x3f8bd3f1423bbfba,
+    0xbfcd3229f3926fb0,
+    0x3fb0701754e4270b,
+    0xbf8151e125560874,
+    0x3fc262ce5b6b51a2,
+    0xbfb6de9e88fd4371,
+    0xbfbb80b1070a87cf,
+    0xbfb99e2e452cf431,
+    0x3fb50a5ed2afac8e,
+    0x3fbd0e5e16fab1a6,
+    0x4010939c80785981,
+    0x3f9a680bb41ac7a2,
+    0xbf952eda8a00578e,
+    0x3fbdc51d827f054b,
+    0x3fa476ed5a9b52ad,
+    0x3f700fb022d61b34,
+    0x3f992bce8d44269b,
+    0x3f9dfb1be7a96915,
+    0x3fb820dec4116ba0,
+    0xbf9a5dcbec231747,
+    0x3f8d19b00af2959a,
+    0x3fa4bbb79f879b19,
+    0xbf891380675e9030,
+    0x3f8a4981f8e30f94,
+    0x3f925eab6163a04d,
+    0xbf88b92c155ab94e,
+    0x40104240d8995d8b,
+]
+profile16 x = [
+    0xbf9ede4d4e44d185,
+    0x3f94fa71cacaedb3,
+    0x3f9a122b0237dae2,
+    0x3f874b4e8b3636f8,
+    0x3fb6f52416d18ad1,
+    0xbf96c43bc363fd6e,
+    0xbfb109e93ad34305,
+    0xbfbbe8c04221ae73,
+    0x3fa7a2eefba67f11,
+    0x3f88b6617a529a9a,
+    0xbfb33f31a799bfba,
+    0x3fa710e3dd4ae90f,
+    0x3f9500919102a442,
+    0xbf84ea16412c7b79,
+    0x3fb28b8583f61fc9,
+    0x3fb29d41c2d28ccf,
+]
+profile16 L = [
+    0x40107c775c3e6bc2,
+    0xbfb15f461a3c0e75,
+    0x40108e26f3e6299e,
+    0x3fb3eae7d952b443,
+    0x3fb3c0c1fb17ba55,
+    0x4010d8a1a9ef3b13,
+    0x3f95c056666f68c1,
+    0xbf89a369ab514461,
+    0x4010945be1cc0b70,
+    0xbf850459c87d558d,
+    0x3fa9f0c7ff130b8a,
+    0x3f9946881c9a9a7b,
+    0x3f97ae4f99444818,
+    0x401099f7c34fc465,
+    0x3fc2c1beebabacf5,
+    0xbfb06c0efcd70511,
+    0xbfaae53a1467f5ae,
+    0x4010a5756e6e3fe5,
+    0x3f6da807ade4acda,
+    0x3f655c5ff8ed7991,
+    0xbf963dfa2461f0c5,
+    0x4010b1451664640c,
+    0xbfafc29300960bf9,
+    0x3fba533ab7023afc,
+    0x3fc03a4f974afc04,
+    0x3fb397a91bbb2483,
+    0x3fad18a90562901b,
+    0x3f9a4f0b0ba2c3e4,
+    0x40109415de6aa004,
+    0xbf8655c728022274,
+    0xbfc296f7990b5ec2,
+    0xbfc1554382b47947,
+    0xbfb5d9829992733f,
+    0x40108c5c9af88888,
+    0x3fc2c745686cdaa1,
+    0xbfab829dc6fee828,
+    0xbfc0e5e74e88884e,
+    0x4010c773e659990c,
+    0x3fc162d0f576cc29,
+    0xbf8f173fba375018,
+    0xbfb003c999502dde,
+    0x3faf77db587ea9b1,
+    0xbf9c6ca8ca31e896,
+    0xbfb1e21c9ee5346f,
+    0xbf9b9e08fb6582ca,
+    0x3fc01c14145b934f,
+    0x40109658b887efb2,
+    0x3f5a9e480ef73db1,
+    0xbfa20f9499be7150,
+    0xbfb76eae26a5cfb5,
+    0x3f9195e585f3ca8e,
+    0x3fbe200501ad50a5,
+    0x3fbea717e95e3f37,
+    0x40108823a87352b5,
+    0x3fb7014ff716effb,
+    0xbfb2b510657ba6f8,
+    0xbfa2979aba25bdbd,
+    0xbf95e5457cd69484,
+    0x4010b2b2ee164f2e,
+    0xbf4cc16b5bc42404,
+    0x3fa449dbb8f53932,
+    0x3fb76b0924b25dac,
+    0xbf97d4c2e5e71979,
+    0x3fb38424414e9b34,
+    0x3f91a20194143e7d,
+    0x4010b3f3c8b16457,
+    0xbfb806bdf33c3e1d,
+    0xbfbe943f47f8cb09,
+    0xbfb93570fb4d37d7,
+    0x3fb7ee2418a73a21,
+    0x3fc04f9891debf3d,
+    0x4010a09e86f4d9aa,
+    0x3fa681e739e75796,
+    0xbf8dbbddf1155dc4,
+    0x3f7e6aac4ceae3cc,
+    0x3f8c76413d668e8f,
+    0xbf9308305801b0af,
+    0x401045ab21bc4ca1,
+]
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kat.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/geom_core/1be521a90362ece2/out/kat-1be521a90362ece2)
+
+running 14 tests
+test bounds ... ok
+test incircle_cocircular_and_one_ulp ... ok
+test lines_planes_segments ... ok
+test orient2d_kettner_grid ... ok
+test orient2d_near_1e300 ... ok
+test orient2d_near_1e_minus_300 ... ok
+test orient3d_coplanar_and_one_ulp ... ok
+test predicate_refusals_are_named ... ok
+test ray_box_and_sphere ... ok
+test ray_triangle_edges ... ok
+test three_four_five ... ok
+test tol_default_and_refusals ... ok
+test transforms_and_matrices ... ok
+test unit_circle ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/linalg.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/geom_core/d30f26c593e32ffd/out/linalg-d30f26c593e32ffd)
+
+running 5 tests
+test cholesky_profile_keeps_the_envelope ... ok
+test cholesky_solves_spd_and_refuses ... ok
+test jacobi_3x3_known_eigenpairs ... ok
+test jacobi_9x9_dlt_shape_reconstructs ... ok
+test splitmix64_reference_words ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/prop.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/geom_core/fdebf9f9a606eaae/out/prop-fdebf9f9a606eaae)
+
+running 6 tests
+test directions_are_unit_and_normalize_holds ... ok
+test orient3d_is_antisymmetric ... ok
+test plane_distances ... ok
+test rays_from_every_direction ... ok
+test rotations_keep_lengths_and_axes ... ok
+test transform_round_trips ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/sparse.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/geom_core/fd48260f9ca0b1b9/out/sparse-fd48260f9ca0b1b9)
+
+running 9 tests
+test bad_parameters_and_dimensions_refuse ... capped at 1 iteration: NotConverged residual 2.741e0
+ok
+test full_triplets_keep_the_upper_and_refuse_asymmetry ... ok
+test indefinite_refuses_by_name ... indefinite: envelope Err(NotPositiveDefinite { pivot: 2, value: -3.0 })
+shifted poisson2d: envelope refuses NotPositiveDefinite pivot 808 value -3.830e0
+ok
+test pcg_and_envelope_agree_on_three_dof_nodes ... kron3 k=8: n 1536 nnz 15168 envelope profile 173022
+kron3 envelope: iterations 0 residual 7.152e-16 forward error 1.487e-15 bound 2.758e-11 vs envelope 0.000e0 (kappa 80.9)
+kron3 pcg-jacobi3: iterations 43 residual 6.028e-13 forward error 1.078e-12 bound 4.875e-11 vs envelope 1.077e-12 (kappa 80.9)
+kron3 pcg-ic0: iterations 18 residual 2.331e-13 forward error 5.168e-13 bound 2.758e-11 vs envelope 5.169e-13 (kappa 80.9)
+ok
+test poisson_2d_manufactured_both_roads ... poisson2d k=30: n 900 nnz 2640 envelope profile 18415
+poisson2d envelope: iterations 0 residual 3.534e-14 forward error 1.416e-15 bound 7.770e-11 (kappa 388.8)
+poisson2d pcg-jacobi3: iterations 42 residual 4.291e-13 forward error 2.576e-15 bound 1.668e-10 (kappa 388.8)
+poisson2d pcg-ic0: iterations 42 residual 8.157e-13 forward error 2.470e-14 bound 3.171e-10 (kappa 388.8)
+ok
+test poisson_3d_manufactured_both_roads ... poisson3d k=12: n 1728 nnz 6480 envelope profile 141867
+poisson3d envelope: iterations 0 residual 1.599e-14 forward error 1.420e-15 bound 2.602e-11 (kappa 67.8)
+poisson3d pcg-jacobi3: iterations 18 residual 7.144e-13 forward error 1.717e-14 bound 4.845e-11 (kappa 67.8)
+poisson3d pcg-ic0: iterations 24 residual 4.700e-13 forward error 4.547e-14 bound 3.188e-11 (kappa 67.8)
+ok
+test rcm_profile_beats_natural_on_a_3d_grid ... profile k=10 grid: natural 90909 (closed form 90909) rcm 57462 shuffled 370595 rcm-of-shuffled 57462
+ok
+test same_bits_every_run ... ok
+test triplets_sum_duplicates_and_refuse_by_name ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.89s
+
+     Running tests/sparse_budget.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/geom_core/98fb2c913b67817d/out/sparse_budget-98fb2c913b67817d)
+
+running 1 test
+test budget_refuses_before_allocating ... from_triplets: bound 262672 measured peak 169352
+from_full_triplets: bound 739616 measured peak 438920
+rcm: bound 131336 measured peak 131336
+envelope factor: bound 1204064 measured peak 1204064 profile 141867
+envelope solve: bound 41472 measured peak 27648
+pcg jacobi3: bound 110592 measured peak 110592
+pcg ic0: bound 120960 measured peak 120960
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/material_core/605780c315c44c45/out/material_core-605780c315c44c45)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/library.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/material_core/5602f5305185b8d5/out/library-5602f5305185b8d5)
+
+running 6 tests
+test a_checked_figure_is_reported_checked ... ok
+test bad_entries_are_refused_by_name ... ok
+test derived_shear_modulus_agrees_with_the_published_figure ... library: steel-s235 G derived 80769.23076923077 MPa vs published 81000 rel 2.8490028490028903e-3
+library: al-6061-t6 G derived 25902.255639097744 MPa vs published 26000 rel 3.7593984962406048e-3
+ok
+test library_lookup_and_add_refuse_by_name ... ok
+test no_builtin_figure_claims_checked ... ok
+test the_starting_set_carries_exactly_its_sourced_fields ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/matrix.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/material_core/984466fb16fd60f6/out/matrix-984466fb16fd60f6)
+
+running 6 tests
+test bond_rotation ... matrix: isotropic rotated rel 2.059046508503609e-16
+matrix: transverse about z rel 2.2698417021763334e-16
+ok
+test compliance_and_stiffness_are_symmetric_bitwise ... ok
+test isotropic_eigenvalues_are_the_bulk_and_shear_moduli ... matrix: eigenvalues [80769.23076923077, 80769.23076923077, 80769.23076923077, 161538.4615384615, 161538.4615384615, 524999.9999999999] worst rel 2.217434701465425e-16
+ok
+test isotropic_stiffness_is_the_closed_form_and_inverts_the_compliance ... matrix: steel-s235 rel(C, K/G) 2.0590465085036095e-16  |CS-I| 2.220446049250313e-16
+matrix: al-6061-t6 rel(C, K/G) 0e0  |CS-I| 2.220446049250313e-16
+matrix: iso-fixture rel(C, K/G) 2.1221543041368323e-16  |CS-I| 1.1102230246251565e-16
+matrix: isotropic worst rel 2.1221543041368323e-16 |CS-I| 2.220446049250313e-16
+ok
+test positive_definiteness_matches_the_closed_form_condition ... matrix: pd nu_xy 0.3 nu_xz 0.828293 closed true core true
+matrix: pd nu_xy 0.3 nu_xz -0.828293 closed true core true
+matrix: pd nu_xy 0.3 nu_xz 0.845027 closed false core false
+matrix: pd nu_xy 0.3 nu_xz -0.845027 closed false core false
+matrix: pd nu_xy 0.99 nu_xz 0.010000 closed true core true
+matrix: pd nu_xy -0.99 nu_xz 0.010000 closed true core true
+matrix: pd nu_xy 1.01 nu_xz 0.010000 closed false core false
+matrix: pd nu_xy -1.01 nu_xz 0.010000 closed false core false
+ok
+test transverse_compliance_and_stiffness ... matrix: transverse 3000.0 |CS-I| 2.220446049250313e-16
+matrix: transverse 1000.0 |CS-I| 1.7763568394002505e-15
+matrix: transverse 181000.0 |CS-I| 2.220446049250313e-16
+matrix: transverse 10.0 |CS-I| 1.7763568394002505e-15
+matrix: transverse worst |CS-I| 1.7763568394002505e-15
+matrix: isotropic limit rel 4.209195777996263e-16
+ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/strength.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/material_core/c8f587503ee290da/out/strength-c8f587503ee290da)
+
+running 3 tests
+test a_printed_part_uses_its_weakest_known_strength_and_says_so ... ok
+test bulk_metals_use_their_yield ... ok
+test infill_below_solid_is_refused_by_name ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/units.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/material_core/46b167ad6ac8aafa/out/units-46b167ad6ac8aafa)
+
+running 4 tests
+test a_unit_of_the_wrong_kind_is_refused_by_name ... ok
+test every_builtin_figure_and_every_unit_round_trips ... units: round trip 162 figures, worst rel 2.067951531382569e-16
+ok
+test factors_are_the_exact_definitions ... units: exact-definition worst rel 4.0343123960790285e-16
+ok
+test factors_match_nist_sp811_appendix_b ... units: Psi ours 6.894757293168361e3 NIST 6.894757e3 rel 4.252047768583762e-8
+units: Ksi ours 6.894757293168361e6 NIST 6.894757e6 rel 4.252047770483281e-8
+units: LbPerIn3 ours 2.767990471020312e4 NIST 2.76799e4 rel 1.7016691246498106e-7
+units: LbPerFt3 ours 1.6018463373960145e1 NIST 1.601846e1 rel 2.1062949522985244e-7
+units: NIST worst rel 2.1062949522985244e-7
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/mesh_core/7cd9bb2983b34371/out/mesh_core-7cd9bb2983b34371)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/formats.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/mesh_core/e047db332b0332e1/out/formats-e047db332b0332e1)
+
+running 11 tests
+test obj_reads_the_statements ... ok
+test obj_refusals_are_named ... ok
+test obj_round_trip_is_value_exact ... ok
+test ply_ascii_with_a_quad_and_skipped_data ... ok
+test ply_big_endian_read ... ok
+test ply_binary_round_trip ... ok
+test ply_refusals_are_named ... ok
+test stl_ascii_round_trip ... ok
+test stl_binary_round_trip_is_byte_exact ... ok
+test stl_refusals_are_named ... ok
+test stl_soup_welds_to_the_cube ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mesh.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/mesh_core/4ba4e213df1288ba/out/mesh-4ba4e213df1288ba)
+
+running 10 tests
+test bvh_pick_on_a_tessellated_sphere ... ok
+test cube_face_normals_and_vertex_normals ... ok
+test cube_minus_a_face_has_one_boundary_loop ... ok
+test empty_mesh_is_harmless ... ok
+test f32_buffers_for_the_viewport ... ok
+test half_edge_refusals_are_named ... ok
+test remove_degenerate_drops_slivers ... ok
+test unit_cube_measures ... ok
+test validate_names_every_refusal ... ok
+test weld_a_soup_of_duplicated_vertices ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/threemf.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/mesh_core/222dd72fe032c4fb/out/threemf-222dd72fe032c4fb)
+
+running 9 tests
+test components_compose_through_transforms ... ok
+test hand_written_cube_reads ... ok
+test refusals_by_name ... ok
+test rels_name_the_model_part ... ok
+test stored_and_deflated_packages_read_alike ... ok
+test support_objects_are_ignored_by_name ... ok
+test unit_scales_to_millimetres ... ok
+test write_read_is_bit_exact ... ok
+test write_refuses_what_read_would ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/sketch_core/33944dc6a5545c18/out/sketch_core-33944dc6a5545c18)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/drag.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/sketch_core/23e5e3a8df232a41/out/drag-23e5e3a8df232a41)
+
+running 3 tests
+test drag_a_fixed_point_stays_fixed ... ok
+test drag_an_arc_end_moves_the_arc ... ok
+test drag_one_corner_keeps_the_rest_still ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/erase.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/sketch_core/4383b50a8253c4a8/out/erase-4383b50a8253c4a8)
+
+running 4 tests
+test ids_stay_stable_across_a_removal ... ok
+test removing_a_constraint_gives_back_its_dof ... ok
+test removing_a_point_cascades_its_lines_and_constraints_and_still_solves ... ok
+test set_radius_then_solve_holds_a_radius_constraint ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/profile.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/sketch_core/b63103a433992d2e/out/profile-b63103a433992d2e)
+
+running 3 tests
+test a_branch_bounds_nothing ... ok
+test semicircle_area_is_exact ... ok
+test square_with_a_circular_hole_and_an_island ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/solve.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/sketch_core/c97d13c7a41acb71/out/solve-c97d13c7a41acb71)
+
+running 10 tests
+test a_circle_in_a_point_slot_is_refused_as_wanting_a_point ... ok
+test angle_perpendicular_midpoint_symmetric ... ok
+test bad_references_are_refused_by_name ... ok
+test circles_tangent_diameter_point_on_circle_and_line_distances ... ok
+test conflicting_pair_is_refused_by_name_and_the_sketch_is_unchanged ... ok
+test degenerate_zero_length_line_does_not_panic ... ok
+test rectangle_fully_constrained_has_no_dof ... ok
+test redundant_constraint_is_named_not_refused_and_strict_refuses_it ... ok
+test slot_two_lines_two_tangent_arcs ... ok
+test under_constrained_rectangle_names_its_free_entities ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/volmesh_core/24e5d99d788bb1d0/out/volmesh_core-24e5d99d788bb1d0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/budget.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/volmesh_core/1f916c3602824f5b/out/budget-1f916c3602824f5b)
+
+running 1 test
+test a_refused_mesh_allocates_less_than_its_budget ... estimate refusal: peak 512 bytes against budget 1000000 x 40 = 40000000 bytes
+refinement refusal: estimate 4224, reached 4236 > 4224; peak 82852 bytes against 168960 bytes (19.61 bytes per budgeted element)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+
+     Running tests/plane.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/volmesh_core/465d8bef844204bc/out/plane-465d8bef844204bc)
+
+running 3 tests
+test ninety_and_sixty_one_degree_corners_mesh ... 61 deg parallelogram: 371 triangles, min angle 27.554 deg
+90 deg square: 177 triangles, min angle 26.318 deg
+ok
+test quality_triangulations_of_the_fixtures ... rectangle 30x20: h 3: 163 nodes, 275 triangles, 49 boundary edges, min angle 24.689 deg
+  linear area 599.9999999999998 vs chord polygon 600 (rel 3.789561257387201e-16)
+  six-node area 599.9999999999999 vs quadratic closed form 600 (rel 1.8947806286936006e-16); exact 600 (rel 1.8947806286936006e-16)
+plate 60x40 hole r8: h 3: 554 nodes, 988 triangles, 120 boundary edges, min angle 24.689 deg
+  linear area 2201.682411193746 vs chord polygon 2201.6824111937444 (rel 6.196361681064187e-16)
+  six-node area 2198.9419919703446 vs quadratic closed form 2198.9419919703396 (rel 2.274830749522827e-15); exact 2198.938070170253 (rel 1.783497291159106e-6)
+slot: h 1.5: 277 nodes, 495 triangles, 57 boundary edges, min angle 25.740 deg
+  linear area 277.4764531313931 vs chord polygon 277.47645313139316 (rel 2.0485853202790871e-16)
+  six-node area 278.53873035661144 vs quadratic closed form 278.538730356612 (rel 2.0407725269671337e-15); exact 278.53981633974485 (rel 3.898843431715132e-6)
+quarter plate: h 6: 603 nodes, 1113 triangles, 91 boundary edges, min angle 26.112 deg
+  linear area 9924.11809548975 vs chord polygon 9924.118095489746 (rel 3.6657955619704684e-16)
+  six-node area 9921.468571550738 vs quadratic closed form 9921.46857155073 (rel 9.166936277768946e-16); exact 9921.460183660256 (rel 8.4542903234098e-7)
+ok
+test triangulation_is_deterministic ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/quadratic.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/volmesh_core/a366e34e8251bc0c/out/quadratic-a366e34e8251bc0c)
+
+running 5 tests
+test a_straight_t10_has_its_corner_tetrahedrons_volume ... ok
+test an_inverted_t10_refuses_by_its_element_index ... ok
+test face_order_is_stri65_and_t6_area_is_exact_on_a_flat_quadratic_triangle ... hand T6 area 0.54 vs 0.54
+ok
+test node_order_is_c3d10_pinned_by_one_element_built_by_hand ... hand T10 volume 0.16612746944444448 vs int det Df 0.16612746944444448
+ok
+test rules_integrate_every_monomial_to_the_dirichlet_closed_form ... tet rule degree 0: worst relative error 0e0
+tet rule degree 1: worst relative error 1.6653345369377348e-16
+tet rule degree 2: worst relative error 4.163336342344337e-16
+tet rule degree 3: worst relative error 6.245004513516506e-16
+tet rule degree 4: worst relative error 4.9999999999999926e-2 (not exact, as stated)
+tri rule degree 0: worst relative error 0e0
+tri rule degree 1: worst relative error 1.6653345369377348e-16
+tri rule degree 2: worst relative error 3.3306690738754696e-16
+tri rule degree 3: worst relative error 4.163336342344337e-16
+tri rule degree 4: worst relative error 4.163336342344337e-16
+tri rule degree 5: worst relative error 4.9999999999999746e-2 (not exact, as stated)
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/refuse.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/volmesh_core/292e0f4b80e9a6d7/out/refuse-292e0f4b80e9a6d7)
+
+running 7 tests
+test a_vertex_on_the_axis_is_collapsed_and_conforms ... kite revolved: mesh: 13453 nodes (1939 corners), 8626 T10, min 2D angle 29.45 deg, min dihedral 6.78 deg, volume 3015.925112 mm3 (body 3015.928947); volume rel 1.271630058190682e-6
+ok
+test brep_refusals_come_back_by_name ... ok
+test crowded_curves_refuse_and_a_smaller_h_meshes ... crowded profile at h 0.5: 5056 triangles, min angle 20.01
+ok
+test mesh_too_coarse_names_the_entity ... ok
+test not_swept_names_the_fillet_face_and_the_boolean_edge ... ok
+test profile_refusals_name_what_and_where ... ok
+test too_large_refuses_with_its_count ... bar at h 1e-4: estimate 69283232304000000 elements against 1000000
+ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+
+     Running tests/sweep.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeaestimate/tgt/debug/build/volmesh_core/45136cdf5162e9d5/out/sweep-45136cdf5162e9d5)
+
+running 7 tests
+test cantilever_bar ... cantilever bar h 5: mesh: 1681 nodes (273 corners), 960 T10, min 2D angle 45.00 deg, min dihedral 26.57 deg, volume 10000.000000 mm3 (body 10000.000000)
+  volume T10 9999.999999999989 vs quadratic closed form 10000 (rel 1.0913936421275138e-15); vs exact 10000 (rel 1.0913936421275138e-15); linear 9999.999999999989
+  face None: area 99.99999999999999 vs quadratic closed form 100 (rel 1.4210854715202004e-16, flat true); exact 100 (rel 1.4210854715202004e-16)
+  face None: area 99.99999999999999 vs quadratic closed form 100 (rel 1.4210854715202004e-16, flat true); exact 100 (rel 1.4210854715202004e-16)
+  face Some(0): area 999.9999999999998 vs quadratic closed form 1000 (rel 2.2737367544323206e-16, flat true); exact 1000 (rel 2.2737367544323206e-16)
+  face Some(1): area 999.9999999999997 vs quadratic closed form 1000 (rel 3.410605131648481e-16, flat true); exact 1000 (rel 3.410605131648481e-16)
+  face Some(2): area 999.9999999999997 vs quadratic closed form 1000 (rel 3.410605131648481e-16, flat true); exact 1000 (rel 3.410605131648481e-16)
+  face Some(3): area 999.9999999999997 vs quadratic closed form 1000 (rel 3.410605131648481e-16, flat true); exact 1000 (rel 3.410605131648481e-16)
+  total area 4199.999999999999 vs brep 4199.999999999998 (rel 2.16546357564983e-16)
+cantilever bar h 2.5: mesh: 12393 nodes (1804 corners), 7920 T10, min 2D angle 28.36 deg, min dihedral 20.42 deg, volume 10000.000000 mm3 (body 10000.000000)
+  volume T10 10000.000000000438 vs quadratic closed form 10000 (rel 4.383764462545514e-14); vs exact 10000 (rel 4.383764462545514e-14); linear 10000.000000000426
+  face None: area 99.99999999999997 vs quadratic closed form 100 (rel 2.842170943040401e-16, flat true); exact 100 (rel 2.842170943040401e-16)
+  face None: area 99.99999999999999 vs quadratic closed form 100 (rel 1.4210854715202004e-16, flat true); exact 100 (rel 1.4210854715202004e-16)
+  face Some(0): area 1000 vs quadratic closed form 1000 (rel 0e0, flat true); exact 1000 (rel 0e0)
+  face Some(1): area 1000 vs quadratic closed form 1000 (rel 0e0, flat true); exact 1000 (rel 0e0)
+  face Some(2): area 1000 vs quadratic closed form 1000 (rel 0e0, flat true); exact 1000 (rel 0e0)
+  face Some(3): area 1000 vs quadratic closed form 1000 (rel 0e0, flat true); exact 1000 (rel 0e0)
+  total area 4200 vs brep 4199.999999999998 (rel 4.33092715129966e-16)
+cantilever bar h 1.25: mesh: 92897 nodes (12636 corners), 63840 T10, min 2D angle 26.57 deg, min dihedral 19.99 deg, volume 10000.000000 mm3 (body 10000.000000)
+  volume T10 10000.000000000746 vs quadratic closed form 10000 (rel 7.457856554538012e-14); vs exact 10000 (rel 7.457856554538012e-14); linear 10000.000000000753
+  face None: area 100 vs quadratic closed form 100 (rel 0e0, flat true); exact 100 (rel 0e0)
+  face None: area 100.00000000000001 vs quadratic closed form 100 (rel 1.4210854715202004e-16, flat true); exact 100 (rel 1.4210854715202004e-16)
+  face Some(0): area 1000 vs quadratic closed form 1000 (rel 0e0, flat true); exact 1000 (rel 0e0)
+  face Some(1): area 1000 vs quadratic closed form 1000 (rel 0e0, flat true); exact 1000 (rel 0e0)
+  face Some(2): area 1000 vs quadratic closed form 1000 (rel 0e0, flat true); exact 1000 (rel 0e0)
+  face Some(3): area 1000 vs quadratic closed form 1000 (rel 0e0, flat true); exact 1000 (rel 0e0)
+  total area 4200 vs brep 4199.999999999998 (rel 4.33092715129966e-16)
+TABLE | cantilever bar | 5 | 1681 | 960 | 45.00 | 26.57 | 129.23 | 1.091e-15 | 62.1 |
+TABLE | cantilever bar | 2.5 | 12393 | 7920 | 28.36 | 20.42 | 143.31 | 4.384e-14 | 592.9 |
+TABLE | cantilever bar | 1.25 | 92897 | 63840 | 26.57 | 19.99 | 144.74 | 7.458e-14 | 4068.1 |
+ok
+test hemisphere_revolved ... hemisphere (revolved) h 7.86: mesh: 133 nodes (27 corners), 56 T10, min 2D angle 38.82 deg, min dihedral 30.62 deg, volume 2081.215940 mm3 (body 2094.395102)
+  volume T10 2081.2159402079737 vs quadratic closed form 2094.3951023931954 (rel 6.292586422763449e-3); vs exact 2094.3951023931954 (rel 6.292586422763449e-3); linear 1609.4757082487304
+  total area 939.8440475042493 vs brep 942.477796076938 (rel 2.7944940280309485e-3)
+hemisphere (revolved) h 3.93: mesh: 1707 nodes (262 corners), 1024 T10, min 2D angle 26.57 deg, min dihedral 16.59 deg, volume 2094.077976 mm3 (body 2094.395102)
+  volume T10 2094.0779755388253 vs quadratic closed form 2094.3951023931954 (rel 1.5141691938057636e-4); vs exact 2094.3951023931954 (rel 1.5141691938057636e-4); linear 2002.5300781332774
+  total area 942.4068584256001 vs brep 942.477796076938 (rel 7.526718574502602e-5)
+hemisphere (revolved) h 1.965: mesh: 11661 nodes (1639 corners), 7744 T10, min 2D angle 28.68 deg, min dihedral 7.82 deg, volume 2094.377696 mm3 (body 2094.395102)
+  volume T10 2094.377695980585 vs quadratic closed form 2094.3951023931954 (rel 8.310949825326091e-6); vs exact 2094.3951023931954 (rel 8.310949825326091e-6); linear 2072.2983370244197
+  total area 942.473888611421 vs brep 942.477796076938 (rel 4.145949679992523e-6)
+  hemisphere (revolved): h 7.86 -> 3.93: volume error 6.292586422763449e-3 -> 1.5141691938057636e-4, observed rate 5.377
+  hemisphere (revolved): h 3.93 -> 1.965: volume error 1.5141691938057636e-4 -> 8.310949825326091e-6, observed rate 4.187
+TABLE | hemisphere (revolved) | 7.86 | 133 | 56 | 38.82 | 30.62 | 111.68 | 6.293e-3 | 3.1 |
+TABLE | hemisphere (revolved) | 3.93 | 1707 | 1024 | 26.57 | 16.59 | 136.19 | 1.514e-4 | 75.2 |
+TABLE | hemisphere (revolved) | 1.965 | 11661 | 7744 | 28.68 | 7.82 | 136.63 | 8.311e-6 | 540.4 |
+ok
+test plate_with_a_hole_quarter_model ... plate with hole (quarter) h 7.86: mesh: 4122 nodes (722 corners), 1959 T10, min 2D angle 24.55 deg, min dihedral 12.31 deg, volume 19843.042621 mm3 (body 19842.920367)
+  volume T10 19843.04262148445 vs quadratic closed form 19843.04262148439 (rel 2.933404015896484e-15); vs exact 19842.920367320512 (rel 6.161097342185876e-6); linear 19858.57864376276
+  face None: area 9921.52131074219 vs quadratic closed form 9921.521310742195 (rel 5.500132529805908e-16, flat true); exact 9921.460183660256 (rel 6.161097338702437e-6)
+  face None: area 9921.52131074219 vs quadratic closed form 9921.521310742195 (rel 5.500132529805908e-16, flat true); exact 9921.460183660256 (rel 6.161097338702437e-6)
+  face Some(0): area 180 vs quadratic closed form 180 (rel 0e0, flat true); exact 180 (rel 0e0)
+  face Some(1): area 199.99999999999994 vs quadratic closed form 200 (rel 2.842170943040401e-16, flat true); exact 200 (rel 2.842170943040401e-16)
+  face Some(2): area 200.00000000000003 vs quadratic closed form 200 (rel 1.4210854715202004e-16, flat true); exact 200 (rel 1.4210854715202004e-16)
+  face Some(3): area 180 vs quadratic closed form 180 (rel 0e0, flat true); exact 180 (rel 0e0)
+  face Some(4): area 31.40395536146025 vs quadratic closed form 31.404047158996157 (rel 2.923111643666415e-6, flat false); exact 31.41592653589793 (rel 3.8105431727451544e-4)
+  total area 20634.44657684584 vs brep 20634.336293856402 (rel 5.344634683982788e-6)
+plate with hole (quarter) h 3.93: mesh: 16389 nodes (2800 corners), 7992 T10, min 2D angle 26.61 deg, min dihedral 19.61 deg, volume 19842.928114 mm3 (body 19842.920367)
+  volume T10 19842.92811416494 vs quadratic closed form 19842.928114164817 (rel 6.233519505259991e-15); vs exact 19842.920367320512 (rel 3.9040848248952317e-7); linear 19846.926627054072
+  face None: area 9921.4640570824 vs quadratic closed form 9921.464057082409 (rel 9.166940448911752e-16, flat true); exact 9921.460183660256 (rel 3.9040847533930683e-7)
+  face None: area 9921.464057082403 vs quadratic closed form 9921.464057082409 (rel 5.500164269347051e-16, flat true); exact 9921.460183660256 (rel 3.904084757059846e-7)
+  face Some(0): area 180.00000000000003 vs quadratic closed form 180 (rel 1.5789838572446671e-16, flat true); exact 180 (rel 1.5789838572446671e-16)
+  face Some(1): area 199.99999999999997 vs quadratic closed form 200 (rel 1.4210854715202004e-16, flat true); exact 200 (rel 1.4210854715202004e-16)
+  face Some(2): area 199.99999999999997 vs quadratic closed form 200 (rel 1.4210854715202004e-16, flat true); exact 200 (rel 1.4210854715202004e-16)
+  face Some(3): area 180 vs quadratic closed form 180 (rel 0e0, flat true); exact 180 (rel 0e0)
+  face Some(4): area 31.415156764538782 vs quadratic closed form 31.415157616689555 (rel 2.7125465466505416e-8, flat false); exact 31.41592653589793 (rel 2.4502583371826595e-5)
+  total area 20634.34327092934 vs brep 20634.336293856402 (rel 3.3812926373746055e-7)
+plate with hole (quarter) h 1.965: mesh: 108320 nodes (16455 corners), 64170 T10, min 2D angle 25.95 deg, min dihedral 19.60 deg, volume 19842.920796 mm3 (body 19842.920367)
+  volume T10 19842.920796235656 vs quadratic closed form 19842.920796235925 (rel 1.3567076867829571e-14); vs exact 19842.920367320512 (rel 2.1615525130232133e-8); linear 19843.83334652251
+  face None: area 9921.460398117983 vs quadratic closed form 9921.460398117963 (rel 2.0167276425152064e-15, flat true); exact 9921.460183660256 (rel 2.161554071403698e-8)
+  face None: area 9921.460398117979 vs quadratic closed form 9921.460398117963 (rel 1.6500498893306236e-15, flat true); exact 9921.460183660256 (rel 2.161554034735922e-8)
+  face Some(0): area 180.00000000000006 vs quadratic closed form 180 (rel 3.1579677144893343e-16, flat true); exact 180 (rel 3.1579677144893343e-16)
+  face Some(1): area 199.99999999999986 vs quadratic closed form 200 (rel 7.105427357601002e-16, flat true); exact 200 (rel 7.105427357601002e-16)
+  face Some(2): area 200.00000000000014 vs quadratic closed form 200 (rel 7.105427357601002e-16, flat true); exact 200 (rel 7.105427357601002e-16)
+  face Some(3): area 179.9999999999999 vs quadratic closed form 180 (rel 6.315935428978669e-16, flat true); exact 180 (rel 6.315935428978669e-16)
+  face Some(4): area 31.415883710368757 vs quadratic closed form 31.41588372466732 (rel 4.551380516880763e-10, flat false); exact 31.41592653589793 (rel 1.3631789317279975e-6)
+  total area 20634.33667994633 vs brep 20634.336293856402 (rel 1.8711041702884832e-8)
+  plate with hole (quarter): h 7.86 -> 3.93: volume error 6.161097342185876e-6 -> 3.9040848248952317e-7, observed rate 3.980
+  plate with hole (quarter): h 3.93 -> 1.965: volume error 3.9040848248952317e-7 -> 2.1615525130232133e-8, observed rate 4.175
+TABLE | plate with hole (quarter) | 7.86 | 4122 | 1959 | 24.55 | 12.31 | 122.79 | 6.161e-6 | 156.3 |
+TABLE | plate with hole (quarter) | 3.93 | 16389 | 7992 | 26.61 | 19.61 | 136.91 | 3.904e-7 | 430.5 |
+TABLE | plate with hole (quarter) | 1.965 | 108320 | 64170 | 25.95 | 19.60 | 138.60 | 2.162e-8 | 4736.0 |
+ok
+test stepped_shaft_revolved ... stepped shaft (revolved) h 7.86: mesh: 979 nodes (166 corners), 528 T10, min 2D angle 30.21 deg, min dihedral 26.55 deg, volume 12807.722087 mm3 (body 12817.698027)
+  volume T10 12807.722086873913 vs quadratic closed form 12807.722086873888 (rel 1.9883201303798514e-15); vs exact 12817.698026646356 (rel 7.78294179789863e-4); linear 11539.98266896441
+  face Some(0): area 313.9147570312228 vs quadratic closed form 313.91475703122273 (rel 1.8107915473102218e-16, flat true); exact 314.1592653589793 (rel 7.78294179791715e-4)
+  face Some(1): area 1884.239830420465 vs quadratic closed form 1884.2428295397694 (rel 1.5916840745571842e-6, flat false); exact 1884.9555921538758 (rel 3.797233931611596e-4)
+  face Some(2): area 200.9054444999826 vs quadratic closed form 200.90544449998254 (rel 2.829361792672222e-16, flat true); exact 201.06192982974676 (rel 7.782941797916358e-4)
+  face Some(3): area 1130.542643885854 vs quadratic closed form 1130.5456977238616 (rel 2.701207048767111e-6, flat false); exact 1130.9733552923256 (rel 3.8083249658896364e-4)
+  face Some(4): area 113.0093125312402 vs quadratic closed form 113.0093125312402 (rel 0e0, flat true); exact 113.09733552923255 (rel 7.7829417979173e-4)
+  total area 3642.6119883687643 vs brep 3644.247478164155 (rel 4.487866988151263e-4)
+stepped shaft (revolved) h 3.93: mesh: 6871 nodes (980 corners), 4512 T10, min 2D angle 26.44 deg, min dihedral 13.62 deg, volume 12817.065884 mm3 (body 12817.698027)
+  volume T10 12817.065884151836 vs quadratic closed form 12817.065884151627 (rel 1.6320722956291454e-14); vs exact 12817.698026646356 (rel 4.931794252024008e-5); linear 12490.787232396844
+  face Some(0): area 314.143771670383 vs quadratic closed form 314.14377167038305 (rel 1.8094714581975308e-16, flat true); exact 314.1592653589793 (rel 4.931794253666998e-5)
+  face Some(1): area 1884.9093988080194 vs quadratic closed form 1884.9094570013733 (rel 3.0873288721392994e-8, flat false); exact 1884.9555921538758 (rel 2.4506331103336713e-5)
+  face Some(2): area 201.0520138690451 vs quadratic closed form 201.05201386904514 (rel 1.413649576716821e-16, flat true); exact 201.06192982974676 (rel 4.93179425366304e-5)
+  face Some(3): area 1130.945628688355 vs quadratic closed form 1130.945674200824 (rel 4.024284271577917e-8, flat false); exact 1130.9733552923256 (rel 2.4515700428047175e-5)
+  face Some(4): area 113.09175780133786 vs quadratic closed form 113.09175780133789 (rel 2.513154803052126e-16, flat true); exact 113.09733552923255 (rel 4.931794253674034e-5)
+  total area 3644.1425708371403 vs brep 3644.247478164155 (rel 2.8787102863687055e-5)
+stepped shaft (revolved) h 1.965: mesh: 61007 nodes (8104 corners), 43136 T10, min 2D angle 26.06 deg, min dihedral 6.01 deg, volume 12817.658381 mm3 (body 12817.698027)
+  volume T10 12817.658381498155 vs quadratic closed form 12817.658381498957 (rel 6.258353149133568e-14); vs exact 12817.698026646356 (rel 3.0930006401049305e-6); linear 12735.496221212947
+  face Some(0): area 314.15829366419024 vs quadratic closed form 314.1582936641901 (rel 3.618775630451383e-16, flat true); exact 314.1592653589793 (rel 3.0930005771951942e-6)
+  face Some(1): area 1884.9526816343532 vs quadratic closed form 1884.9526825642656 (rel 4.933346134797075e-10, flat false); exact 1884.9555921538758 (rel 1.5440785633064042e-6)
+  face Some(2): area 201.06130794508158 vs quadratic closed form 201.0613079450817 (rel 5.654336922580286e-16, flat true); exact 201.06192982974676 (rel 3.0930005780094165e-6)
+  face Some(3): area 1130.9716089299473 vs quadratic closed form 1130.9716095385593 (rel 5.381320109369651e-10, flat false); exact 1130.9733552923256 (rel 1.5441233607553382e-6)
+  face Some(4): area 113.09698571910852 vs quadratic closed form 113.09698571910843 (rel 7.539115896773715e-16, flat true); exact 113.09733552923255 (rel 3.0930005768785526e-6)
+  total area 3644.240877892681 vs brep 3644.247478164155 (rel 1.8111479841639436e-6)
+  stepped shaft (revolved): h 7.86 -> 3.93: volume error 7.78294179789863e-4 -> 4.931794252024008e-5, observed rate 3.980
+  stepped shaft (revolved): h 3.93 -> 1.965: volume error 4.931794252024008e-5 -> 3.0930006401049305e-6, observed rate 3.995
+TABLE | stepped shaft (revolved) | 7.86 | 979 | 528 | 30.21 | 26.55 | 128.37 | 7.783e-4 | 38.4 |
+TABLE | stepped shaft (revolved) | 3.93 | 6871 | 4512 | 26.44 | 13.62 | 146.06 | 4.932e-5 | 361.3 |
+TABLE | stepped shaft (revolved) | 1.965 | 61007 | 43136 | 26.06 | 6.01 | 146.41 | 3.093e-6 | 2797.3 |
+ok
+test the_sweep_map_agrees_with_brep_at_the_profile_vertices ... extrude +z: 8 brep vertices on the map; mesh: 533 nodes (91 corners), 288 T10, min 2D angle 45.00 deg, min dihedral 26.57 deg, volume 3000.000000 mm3 (body 3000.000000)
+extrude -z (reversed loops): 8 brep vertices on the map; mesh: 533 nodes (91 corners), 288 T10, min 2D angle 45.00 deg, min dihedral 26.57 deg, volume 3000.000000 mm3 (body 3000.000000)
+revolve about +y: 4 brep vertices on the map; mesh: 4680 nodes (702 corners), 2886 T10, min 2D angle 29.74 deg, min dihedral 19.14 deg, volume 18849.422222 mm3 (body 18849.555922)
+revolve about -y (reversed loops): 4 brep vertices on the map; mesh: 4680 nodes (702 corners), 2886 T10, min 2D angle 29.74 deg, min dihedral 19.14 deg, volume 18849.422222 mm3 (body 18849.555922)
+partial revolve 90 deg: 8 brep vertices on the map; mesh: 1350 nodes (216 corners), 777 T10, min 2D angle 29.74 deg, min dihedral 18.49 deg, volume 4712.364124 mm3 (body 4712.388980)
+oblique extrude frame: 8 brep vertices on the map; mesh: 369 nodes (65 corners), 192 T10, min 2D angle 45.00 deg, min dihedral 26.57 deg, volume 2000.000000 mm3 (body 2000.000000)
+ok
+test thick_cylinder_extruded_annulus ... thick cylinder (extruded annulus) h 7.86: mesh: 735 nodes (129 corners), 366 T10, min 2D angle 33.93 deg, min dihedral 27.52 deg, volume 9426.639601 mm3 (body 9424.777961)
+  volume T10 9426.6396014876 vs quadratic closed form 9426.639601487612 (rel 1.1577759289272943e-15); vs exact 9424.77796076938 (rel 1.9752621504408432e-4); linear 9432.437134271007
+  face None: area 942.6639601487611 vs quadratic closed form 942.6639601487611 (rel 0e0, flat true); exact 942.4777960769379 (rel 1.975262150451941e-4)
+  face None: area 942.6639601487611 vs quadratic closed form 942.6639601487611 (rel 0e0, flat true); exact 942.4777960769379 (rel 1.975262150451941e-4)
+  face Some(0): area 1256.6080660618425 vs quadratic closed form 1256.6081057327026 (rel 3.1569794872339874e-8, flat false); exact 1256.6370614359173 (rel 2.3073785554045906e-5)
+  face Some(1): area 628.0798040994413 vs quadratic closed form 628.0809431799231 (rel 1.813588669109559e-6, flat false); exact 628.3185307179587 (rel 3.7994521384653545e-4)
+  total area 3770.015790458806 vs brep 3769.9111843077544 (rel 2.774764336276872e-5)
+thick cylinder (extruded annulus) h 3.93: mesh: 3514 nodes (556 corners), 2016 T10, min 2D angle 26.90 deg, min dihedral 21.84 deg, volume 9424.839572 mm3 (body 9424.777961)
+  volume T10 9424.839572386922 vs quadratic closed form 9424.839572387009 (rel 9.263976399768884e-15); vs exact 9424.77796076938 (rel 6.537195655844385e-6); linear 9401.821515109921
+  face None: area 942.4839572387008 vs quadratic closed form 942.4839572387009 (rel 1.2062469270532402e-16, flat true); exact 942.4777960769379 (rel 6.5371956649877965e-6)
+  face None: area 942.4839572387009 vs quadratic closed form 942.4839572387009 (rel 0e0, flat true); exact 942.4777960769379 (rel 6.5371956651084225e-6)
+  face Some(0): area 1256.6351211083697 vs quadratic closed form 1256.6351217095096 (rel 4.783726278792268e-10, flat false); exact 1256.6370614359173 (rel 1.5440636020676515e-6)
+  face Some(1): area 628.3085441582642 vs quadratic closed form 628.3085555291525 (rel 1.8097618078836223e-8, flat false); exact 628.3185307179587 (rel 1.58941033985011e-5)
+  total area 3769.911579744036 vs brep 3769.9111843077544 (rel 1.048927314513705e-7)
+thick cylinder (extruded annulus) h 1.965: mesh: 26962 nodes (3857 corners), 17496 T10, min 2D angle 26.27 deg, min dihedral 21.38 deg, volume 9424.780692 mm3 (body 9424.777961)
+  volume T10 9424.780692345523 vs quadratic closed form 9424.780692345685 (rel 1.7177063551946615e-14); vs exact 9424.77796076938 (rel 2.898292304530052e-7); linear 9420.03584854756
+  face None: area 942.478069234565 vs quadratic closed form 942.4780692345685 (rel 3.618763388752797e-15, flat true); exact 942.4777960769379 (rel 2.8982924401130927e-7)
+  face None: area 942.478069234565 vs quadratic closed form 942.4780692345685 (rel 3.618763388752797e-15, flat true); exact 942.4777960769379 (rel 2.8982924401130927e-7)
+  face Some(0): area 1256.6369683972011 vs quadratic closed form 1256.6369684045483 (rel 5.846657196409888e-12, flat false); exact 1256.6370614359173 (rel 7.403785787801924e-8)
+  face Some(1): area 628.3180720921596 vs quadratic closed form 628.3180722284162 (rel 2.1685932155967558e-10, flat false); exact 628.3185307179587 (rel 7.299256295138497e-7)
+  total area 3769.911178958491 vs brep 3769.9111843077544 (rel 1.4189362329232478e-9)
+  thick cylinder (extruded annulus): h 7.86 -> 3.93: volume error 1.9752621504408432e-4 -> 6.537195655844385e-6, observed rate 4.917
+  thick cylinder (extruded annulus): h 3.93 -> 1.965: volume error 6.537195655844385e-6 -> 2.898292304530052e-7, observed rate 4.495
+TABLE | thick cylinder (extruded annulus) | 7.86 | 735 | 366 | 33.93 | 27.52 | 131.48 | 1.975e-4 | 21.8 |
+TABLE | thick cylinder (extruded annulus) | 3.93 | 3514 | 2016 | 26.90 | 21.84 | 140.80 | 6.537e-6 | 104.1 |
+TABLE | thick cylinder (extruded annulus) | 1.965 | 26962 | 17496 | 26.27 | 21.38 | 144.15 | 2.898e-7 | 960.1 |
+ok
+test thick_cylinder_revolved ... thick cylinder (revolved) h 7.86: mesh: 1248 nodes (208 corners), 672 T10, min 2D angle 43.83 deg, min dihedral 24.92 deg, volume 18848.626300 mm3 (body 18849.555922)
+  volume T10 18848.626300222917 vs quadratic closed form 18848.626300222983 (rel 3.474185199739259e-15); vs exact 18849.55592153876 (rel 4.9317942539914805e-5); linear 18368.8047535244
+  face Some(0): area 942.4313150111492 vs quadratic closed form 942.4313150111491 (rel 1.2063143054650204e-16, flat true); exact 942.4777960769379 (rel 4.9317942536368414e-5)
+  face Some(1): area 2513.212509766192 vs quadratic closed form 2513.2126093351644 (rel 3.96182050429657e-8, flat false); exact 2513.2741228718346 (rel 2.4515075805682757e-5)
+  face Some(2): area 942.4313150111492 vs quadratic closed form 942.4313150111491 (rel 1.2063143054650204e-16, flat true); exact 942.4777960769379 (rel 4.9317942536368414e-5)
+  face Some(3): area 1256.6062674418608 vs quadratic closed form 1256.6063046675822 (rel 2.9624012893252317e-8, flat false); exact 1256.6370614359173 (rel 2.450508185814548e-5)
+  total area 5654.681407230351 vs brep 5654.86677646164 (rel 3.2780477174185325e-5)
+thick cylinder (revolved) h 3.93: mesh: 8192 nodes (1216 corners), 5088 T10, min 2D angle 26.57 deg, min dihedral 21.42 deg, volume 18849.497620 mm3 (body 18849.555922)
+  volume T10 18849.49761985134 vs quadratic closed form 18849.49761985141 (rel 3.6670259721907345e-15); vs exact 18849.55592153876 (rel 3.09300058110346e-6); linear 18728.670913548245
+  face Some(0): area 942.47488099257 vs quadratic closed form 942.4748809925704 (rel 4.825034173935177e-16, flat true); exact 942.4777960769379 (rel 3.0930005779189475e-6)
+  face Some(1): area 2513.270242429472 vs quadratic closed form 2513.2702434190205 (rel 3.9372941609208425e-10, flat false); exact 2513.2741228718346 (rel 1.5439789584437039e-6)
+  face Some(2): area 942.4748809925704 vs quadratic closed form 942.4748809925704 (rel 0e0, flat true); exact 942.4777960769379 (rel 3.0930005774364453e-6)
+  face Some(3): area 1256.6351211146239 vs quadratic closed form 1256.6351217095103 (rel 4.733962762814707e-10, flat false); exact 1256.6370614359173 (rel 1.5440586251809206e-6)
+  total area 5654.855125529236 vs brep 5654.86677646164 (rel 2.060337204199629e-6)
+thick cylinder (revolved) h 1.965: mesh: 57216 nodes (7872 corners), 38784 T10, min 2D angle 24.50 deg, min dihedral 18.42 deg, volume 18849.552275 mm3 (body 18849.555922)
+  volume T10 18849.552274546993 vs quadratic closed form 18849.552274546146 (rel 4.496918811153983e-14); vs exact 18849.55592153876 (rel 1.9347892227072421e-7); linear 18819.290943275682
+  face Some(0): area 942.4776137273072 vs quadratic closed form 942.4776137273072 (rel 0e0, flat true); exact 942.4777960769379 (rel 1.9347896728815383e-7)
+  face Some(1): area 2513.2738798329224 vs quadratic closed form 2513.273879853944 (rel 8.364231991560833e-12, flat false); exact 2513.2741228718346 (rel 9.670211061309688e-8)
+  face Some(2): area 942.4776137273078 vs quadratic closed form 942.4776137273072 (rel 6.031275229552016e-16, flat true); exact 942.4777960769379 (rel 1.9347896668502643e-7)
+  face Some(3): area 1256.6369399177465 vs quadratic closed form 1256.636939926972 (rel 7.341388124377296e-12, flat false); exact 1256.6370614359173 (rel 9.670108776932859e-8)
+  total area 5654.866047205283 vs brep 5654.86677646164 (rel 1.2896083775096756e-7)
+  thick cylinder (revolved): h 7.86 -> 3.93: volume error 4.9317942539914805e-5 -> 3.09300058110346e-6, observed rate 3.995
+  thick cylinder (revolved): h 3.93 -> 1.965: volume error 3.09300058110346e-6 -> 1.9347892227072421e-7, observed rate 3.999
+TABLE | thick cylinder (revolved) | 7.86 | 1248 | 672 | 43.83 | 24.92 | 130.90 | 4.932e-5 | 38.2 |
+TABLE | thick cylinder (revolved) | 3.93 | 8192 | 5088 | 26.57 | 21.42 | 145.72 | 3.093e-6 | 279.9 |
+TABLE | thick cylinder (revolved) | 1.965 | 57216 | 38784 | 24.50 | 18.42 | 149.63 | 1.935e-7 | 2315.1 |
+ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.79s
+
+   Doc-tests brep_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests fea_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests geom_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests material_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mesh_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests sketch_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests volmesh_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+real	8m26.136s
+user	6m48.872s
+sys	0m5.229s
+rc=0

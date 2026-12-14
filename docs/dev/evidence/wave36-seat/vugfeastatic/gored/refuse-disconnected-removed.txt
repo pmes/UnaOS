@@ -1,0 +1,39 @@
+GO-RED refuse-disconnected-removed
+file src/support.rs
+mutation: '    if pieces > 1 { Err(' -> '    if false && pieces > 1 { Err('
+command: timeout 3000 cargo test --offline -p fea_core --test refuse a_disconnected_mesh_refuses -- --nocapture --test-threads=1
+rc=101
+sha256 before a9790fbe6ba899665ca3a6342bd114f36f35d85166426560bb3ebd2fc427983a
+sha256 after restore a9790fbe6ba899665ca3a6342bd114f36f35d85166426560bb3ebd2fc427983a
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test a_disconnected_mesh_refuses ... two islands: Solve: NotPositiveDefinite { pivot: 17, value: -1.9554542112538405e-11 }
+FAILED
+
+failures:
+
+failures:
+    a_disconnected_mesh_refuses
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.14s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.89s
+     Running tests/refuse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/ebcb74a7e2bbb6ed/out/refuse-ebcb74a7e2bbb6ed)
+
+thread 'a_disconnected_mesh_refuses' (9438) panicked at unaos/libs/cad/fea_core/tests/refuse.rs:163:5:
+assertion `left == right` failed
+  left: Solve(NotPositiveDefinite { pivot: 17, value: -1.9554542112538405e-11 })
+ right: Disconnected { pieces: 2 }
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<fea_core::FeaError, fea_core::FeaError>
+   4: refuse::a_disconnected_mesh_refuses
+   5: refuse::a_disconnected_mesh_refuses::{closure#0}
+   6: <refuse::a_disconnected_mesh_refuses::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+error: test failed, to rerun pass `-p fea_core --test refuse`

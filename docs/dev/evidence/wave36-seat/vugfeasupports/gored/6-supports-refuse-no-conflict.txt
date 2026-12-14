@@ -1,0 +1,13 @@
+mutation of /home/user/exec/vugfeasupports/unaos/libs/cad/fea_core/src/support.rs
+--- old
+if gap <= tol.lin { Ok(()) }
+--- new
+if true { Ok(()) }
+command: cargo test --offline --locked -p fea_core --test supports_refuse
+rc=101
+thread 'every_new_support_refusal_names_what_and_where' (24754) panicked at unaos/libs/cad/fea_core/tests/supports_refuse.rs:100:28:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.36s
+error: test failed, to rerun pass `-p fea_core --test supports_refuse`
+sha256 before b93c6c19523087c56d39e45e805c75444ca03c8d780015d080a227406829a9f8
+sha256 after  b93c6c19523087c56d39e45e805c75444ca03c8d780015d080a227406829a9f8
+restored byte-identical: True

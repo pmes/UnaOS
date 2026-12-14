@@ -1,0 +1,292 @@
+start I 12:43:43 load 5.97
+    Finished `test` profile [unoptimized] target(s) in 0.14s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/79c530260205d0af/out/fea_core-79c530260205d0af)
+
+running 1 test
+test solve::tests::auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/assembly.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/2b752ef187bf8564/out/assembly-2b752ef187bf8564)
+
+running 3 tests
+test recalled_is_carried_to_the_assembled_model ... ok
+test one_element_lands_node_major_bit_for_bit ... ok
+test refusals_by_name_before_any_answer ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/auto_road.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/43dc6ef2c368b2d8/out/auto_road-43dc6ef2c368b2d8)
+
+running 2 tests
+test the_auto_boundary_is_exact_and_pcg_refuses_one_byte_short ... ok
+test auto_takes_pcg_when_the_envelope_solve_vectors_do_not_fit ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.11s
+
+     Running tests/balance.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/0d0bb1bb0e9ad22a/out/balance-0d0bb1bb0e9ad22a)
+
+running 3 tests
+test a_loose_pcg_stop_is_refused_unbalanced ... ok
+test a_roller_reaction_is_normal_and_a_printed_part_says_so ... ok
+test energy_is_half_the_work_and_reactions_add_up ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+
+     Running tests/balance_selfeq.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/a82b450bfff5955a/out/balance_selfeq-a82b450bfff5955a)
+
+running 1 test
+test a_bar_hung_by_a_traction_equal_to_its_weight_is_balanced ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+
+     Running tests/bar.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/098dfd503a9c1b74/out/bar-098dfd503a9c1b74)
+
+running 1 test
+test uniaxial_bar_is_exact_for_t4_and_t10 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/cantilever.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/4c7c57c307c42243/out/cantilever-4c7c57c307c42243)
+
+running 1 test
+test t4_locks_in_bending_and_t10_converges_to_timoshenko ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.56s
+
+     Running tests/cantilever_study.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/22a58541a8ac6d5b/out/cantilever_study-22a58541a8ac6d5b)
+
+running 1 test
+test cantilever_t10_converges_to_timoshenko_and_t4_locks ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.60s
+
+     Running tests/coarse.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/4538f6097a768454/out/coarse-4538f6097a768454)
+
+running 1 test
+test edges_per_quarter_turn_and_across_match_the_mesher ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.28s
+
+     Running tests/convention.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/b289c12d2495666a/out/convention-b289c12d2495666a)
+
+running 2 tests
+test a_general_linear_field_gives_its_engineering_strain_everywhere ... ok
+test pure_shear_gives_the_engineering_strain_and_g_gamma ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/determinism.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/d422ea3b48fb1c0c/out/determinism-d422ea3b48fb1c0c)
+
+running 1 test
+test same_input_same_bits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/effectivity.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/75129f564c2ac065/out/effectivity-75129f564c2ac065)
+
+running 2 tests
+test lame_effectivity_rates_recovery_and_richardson ... ok
+test hanging_bars_on_their_own_and_on_a_roller_top ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.60s
+
+     Running tests/estimate.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/4fdec9fdd7383d17/out/estimate-4fdec9fdd7383d17)
+
+running 3 tests
+test the_part_frame_compliance_inverts_the_part_frame_stiffness ... ok
+test the_energy_integral_of_the_stress_is_the_assembled_energy ... ok
+test a_uniform_stress_has_a_zero_estimate_and_is_recovered_exactly ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+
+     Running tests/estimate_cost.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/427f2d5616bd094c/out/estimate_cost-427f2d5616bd094c)
+
+running 1 test
+test the_estimate_keeps_the_peak_and_the_accounted_bytes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.05s
+
+     Running tests/estimate_reference.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/a36c17e690a99805/out/estimate_reference-a36c17e690a99805)
+
+running 2 tests
+test cantilever_against_its_finest_mesh ... ok
+test kirsch_against_its_finest_mesh_and_where_the_estimate_points ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 42.88s
+
+     Running tests/gravity.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/3947f6aa673cb53a/out/gravity-3947f6aa673cb53a)
+
+running 2 tests
+test bar_hanging_under_its_own_weight ... ok
+test cantilever_under_its_own_weight ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.06s
+
+     Running tests/kirsch.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/49a22c53aff509e6/out/kirsch-49a22c53aff509e6)
+
+running 1 test
+test hole_in_a_plate_kirsch_and_heywood ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 42.47s
+
+     Running tests/kirsch_graded.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/baa7e427db935201/out/kirsch_graded-baa7e427db935201)
+
+running 2 tests
+test graded_lame_toward_the_bore ... ok
+test graded_hole_in_a_plate_meets_heywood ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.93s
+
+     Running tests/lame.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/9887c79f99a714d5/out/lame-9887c79f99a714d5)
+
+running 2 tests
+test a_rigidly_rotated_study_gives_the_rotated_answer ... ok
+test thick_cylinder_open_ends_lame ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.46s
+
+     Running tests/loads.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/3f5f8865e3e7f0ac/out/loads-3f5f8865e3e7f0ac)
+
+running 3 tests
+test body_force_pattern_and_gravity_total ... ok
+test face_tractions_distribute_as_the_closed_form ... ok
+test follower_pressure_on_curved_faces ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/order.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/ed639e8ee20ef834/out/order-ed639e8ee20ef834)
+
+running 1 test
+test c3d10_node_and_face_order_are_the_literals ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/orthotropic.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/9cce3c2d225752f2/out/orthotropic-9cce3c2d225752f2)
+
+running 1 test
+test rotated_material_on_the_rotated_element_is_the_rotated_stiffness ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/outside.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/1d5f11d773cf9fa2/out/outside-1d5f11d773cf9fa2)
+
+running 1 test
+test each_test_trips_alone_together_or_not_at_all ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
+
+     Running tests/patch.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/2d2ff129ff9dcbd1/out/patch-2d2ff129ff9dcbd1)
+
+running 1 test
+test patch_test_t4_and_t10_on_a_distorted_cube ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/precond.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/875f36e6229944bc/out/precond-875f36e6229944bc)
+
+running 2 tests
+test an_ic0_breakdown_names_the_way_out ... ok
+test ic0_after_rcm_is_the_default_and_beats_block_jacobi_on_iterations has been running for over 60 seconds
+test ic0_after_rcm_is_the_default_and_beats_block_jacobi_on_iterations ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 72.17s
+
+     Running tests/quadrature.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/277543c4510a6ce6/out/quadrature-277543c4510a6ce6)
+
+running 2 tests
+test tetrahedron_rules_integrate_their_degree_exactly_and_no_more ... ok
+test triangle_rules_integrate_their_degree_exactly_and_no_more ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/refuse.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/ebcb74a7e2bbb6ed/out/refuse-ebcb74a7e2bbb6ed)
+
+running 5 tests
+test a_disconnected_mesh_refuses ... ok
+test a_roller_on_a_curved_face_refuses ... ok
+test faces_supports_and_loads_refuse_by_name ... ok
+test a_load_past_yield_is_flagged_outside_linear_with_the_numbers ... ok
+test a_material_lacking_poisson_and_a_small_budget_refuse ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.80s
+
+     Running tests/richardson.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/a1a6d238374ab208/out/richardson-a1a6d238374ab208)
+
+running 2 tests
+test manufactured_sequences_are_estimated_exactly ... ok
+test refusals_by_name_and_a_coarse_study_says_unconverged ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
+
+     Running tests/rigid.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/f1b415b34d24d33d/out/rigid-f1b415b34d24d33d)
+
+running 3 tests
+test a_roller_on_one_face_leaves_a_slide_plane_and_a_turn ... ok
+test held_free_and_pinned_bodies ... ok
+test a_small_fixed_face_still_holds_the_body ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+
+     Running tests/roller_edge.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/df59ee03df40cf01/out/roller_edge-df59ee03df40cf01)
+
+running 2 tests
+test the_angle_decides_and_the_threshold_is_the_callers ... ok
+test a_half_supported_bar_peaks_on_the_roller_edge_and_says_so ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.79s
+
+     Running tests/shape.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/6769730dfcb6b98e/out/shape-6769730dfcb6b98e)
+
+running 2 tests
+test partition_of_unity_and_kronecker ... ok
+test linear_completeness_and_derivatives ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/stiffness.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/505382961d83a1bc/out/stiffness-505382961d83a1bc)
+
+running 3 tests
+test refusals_by_name ... ok
+test the_rule_switch_is_continuous_at_the_tolerance ... ok
+test six_rigid_modes_and_symmetry ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/stream_identity.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/be333473ff79b432/out/stream_identity-be333473ff79b432)
+
+running 3 tests
+test unused_nodes_keep_a_lone_positive_zero_diagonal ... ok
+test the_streamed_stiffness_is_the_triplet_stiffness_bit_for_bit ... ok
+test envelope_and_block_jacobi_studies_are_the_cuts_bit_for_bit ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 35.72s
+
+     Running tests/stream_peak.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/e303d2964e79c31d/out/stream_peak-e303d2964e79c31d)
+
+running 1 test
+test the_assembly_peak_is_the_matrix_and_refusals_allocate_nothing_past_the_budget ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.46s
+
+     Running tests/stress.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/0cf04eaa33f2c4c6/out/stress-0cf04eaa33f2c4c6)
+
+running 1 test
+test principal_recovers_the_eigenpairs_and_von_mises_its_forms ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/transverse.rs (/root/unaos-bench/scratch/cloud/wave36/vugfeastream/tgt/debug/build/fea_core/590d23e1ae1b606b/out/transverse-590d23e1ae1b606b)
+
+running 1 test
+test elongation_ratio_is_the_modulus_ratio ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+
+   Doc-tests fea_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+rc=0

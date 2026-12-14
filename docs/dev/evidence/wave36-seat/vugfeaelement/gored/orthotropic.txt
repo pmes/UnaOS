@@ -1,0 +1,40 @@
+GO-RED orthotropic: src/assemble.rs
+mutation: 'Some(r) => Derived { value: rotate_stiffness(&d.value, r), recalled: d.recalled },' -> 'Some(r) => Derived { value: { let _ = (r, rotate_stiffness); d.value }, recalled: d.recalled },'
+command: cargo test --offline --locked -p fea_core --test orthotropic
+rc=101
+sha256 before a85b4e39e2fb319cc2c431ac0e900ac0abbe0bb939d3a0014f2aaec881d2ecee
+sha256 after restore a85b4e39e2fb319cc2c431ac0e900ac0abbe0bb939d3a0014f2aaec881d2ecee
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test rotated_material_on_the_rotated_element_is_the_rotated_stiffness ... FAILED
+
+failures:
+
+---- rotated_material_on_the_rotated_element_is_the_rotated_stiffness stdout ----
+
+thread 'rotated_material_on_the_rotated_element_is_the_rotated_stiffness' (18773) panicked at unaos/libs/cad/fea_core/tests/orthotropic.rs:74:9:
+assertion `left == right` failed
+  left: [[3941.2997903563946, 1719.0775681341722, 1132.0754716981132, 0.0, 0.0, 0.0], [1719.0775681341722, 3941.2997903563946, 1132.0754716981132, 0.0, 0.0, 0.0], [1132.0754716981132, 1132.0754716981132, 2452.830188679245, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 900.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 900.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 1111.111111111111]]
+ right: [[3941.2997903563946, 1132.0754716981132, 1719.0775681341722, 1.3034064859330985e-13, 0.0, 0.0], [1132.0754716981132, 2452.830188679245, 1132.0754716981132, 1.0641382953010939e-13, 0.0, 0.0], [1719.0775681341722, 1132.0754716981132, 3941.2997903563946, 2.24092815117212e-13, 0.0, 0.0], [1.3034064859330985e-13, 1.0641382953010939e-13, 2.24092815117212e-13, 900.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 1111.111111111111, 4.687608326195105e-14], [0.0, 0.0, 0.0, 0.0, 4.687608326195105e-14, 900.0]]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<[[f64; 6]; 6], [[f64; 6]; 6]>
+   4: orthotropic::rotated_material_on_the_rotated_element_is_the_rotated_stiffness
+   5: orthotropic::rotated_material_on_the_rotated_element_is_the_rotated_stiffness::{closure#0}
+   6: <orthotropic::rotated_material_on_the_rotated_element_is_the_rotated_stiffness::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    rotated_material_on_the_rotated_element_is_the_rotated_stiffness
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.07s
+     Running tests/orthotropic.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/44ef65453dbc8a89/out/orthotropic-44ef65453dbc8a89)
+error: test failed, to rerun pass `-p fea_core --test orthotropic`

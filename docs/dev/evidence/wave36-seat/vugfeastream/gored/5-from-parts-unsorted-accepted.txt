@@ -1,0 +1,17 @@
+GO-RED 5-from-parts-unsorted-accepted
+file: unaos/libs/cad/geom_core/src/linalg.rs
+mutation: replace
+  OLD:                 if p > s && c <= col[p - 1] {
+  NEW:                 if false && p > s && c <= col[p - 1] {
+command: cargo test --offline --locked -p geom_core --test sparse_parts
+rc=101
+test every_malformed_form_is_refused_by_name ... FAILED
+thread 'every_malformed_form_is_refused_by_name' (16415) panicked at unaos/libs/cad/geom_core/tests/sparse_parts.rs:92:5:
+assertion `left == right` failed: a duplicate column
+  left: Ok(SymCsr { n: 3, row_start: [0, 2, 4, 5], col: [0, 0, 1, 2, 2], val: [2.0, -1.0, 2.0, -1.0, 2.0] })
+ right: Err(Pattern { row: 0, entry: 1, why: "columns not ascending" })
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p geom_core --test sparse_parts`
+sha256 before 7a6d3542049eba92fb3ebc3b81aff99def3960fa385434289649470ed41469c6
+sha256 after  7a6d3542049eba92fb3ebc3b81aff99def3960fa385434289649470ed41469c6
+restored byte-identical

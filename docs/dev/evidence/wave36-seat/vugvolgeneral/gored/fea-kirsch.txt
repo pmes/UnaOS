@@ -1,0 +1,28 @@
+START 2026-12-14T14:33:00Z load 4.51 cmd: cargo test --offline -p fea_core --test general_kirsch
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/volmesh_core)
+   Compiling material_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/material_core)
+   Compiling fea_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 3.11s
+     Running tests/general_kirsch.rs (/root/unaos-bench/scratch/cloud/wave36/vugvolgeneral/tgt/debug/build/fea_core/0b541bb63d7aee97/out/general_kirsch-0b541bb63d7aee97)
+
+running 1 test
+test kirsch_on_both_roads_meets_heywood ... FAILED
+
+failures:
+
+---- kirsch_on_both_roads_meets_heywood stdout ----
+Kirsch 3, Heywood gross 3.0322; thickness 5 (mid-plane roller)
+| mesh | DOF | bytes | Kt | Kt / Heywood - 1 | ZZ relative eta | worst point, on_support | ms |
+
+thread 'kirsch_on_both_roads_meets_heywood' (22335) panicked at unaos/libs/cad/fea_core/tests/general_kirsch.rs:96:54:
+called `Result::unwrap()` on an `Err` value: Untagged { triangle: 16 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    kirsch_on_both_roads_meets_heywood
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.75s
+
+error: test failed, to rerun pass `-p fea_core --test general_kirsch`
+EXIT 101 WALL 8 s

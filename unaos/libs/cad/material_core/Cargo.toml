@@ -1,0 +1,18 @@
+[package]
+name = "material_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "Vug's materials core: the materials library as sourced, unit-tagged data, the isotropic and transversely isotropic compliance / stiffness matrices, and the design strength — shared by Ring 0 and Ring 3."
+
+# VUGMATERIALS (LEDGER SR1323): `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, the timeline_core / midden_core shape: a
+# shared core under `unaos/libs/cad/`, a member of the ROOT host workspace, linkable by path with `default-features =
+# false`. geom_core (SR464) by path is its one dependency: `linalg::jacobi_sym` for positive-definiteness and `Mat3` for
+# the Bond rotation; no libm (every formula here is + - * /), no private stand-in.
+[dependencies]
+geom_core = { path = "../geom_core", default-features = false }
+
+[features]
+default = ["std"]
+# The seam only: nothing in `src/` is std-gated (midden_core's spelling, so a kernel `default-features = false` is honest).
+std = []

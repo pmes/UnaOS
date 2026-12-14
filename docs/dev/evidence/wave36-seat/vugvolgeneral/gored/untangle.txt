@@ -1,0 +1,24 @@
+START 2026-12-14T14:31:32Z load 5.72 cmd: cargo test --offline -p volmesh_core --test general a_curved
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 2.47s
+     Running tests/general.rs (/root/unaos-bench/scratch/cloud/wave36/vugvolgeneral/tgt/debug/build/volmesh_core/bcf1ff0e6df050ae/out/general-bcf1ff0e6df050ae)
+
+running 1 test
+test a_curved_element_its_wall_inverts_is_untangled ... FAILED
+
+failures:
+
+---- a_curved_element_its_wall_inverts_is_untangled stdout ----
+
+thread 'a_curved_element_its_wall_inverts_is_untangled' (19811) panicked at unaos/libs/cad/volmesh_core/tests/general.rs:260:120:
+bar minus r 2: NotConforming: the mesh did not conform to the body within 3 rounds; last at (6.820, 4.193, 5.268)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_curved_element_its_wall_inverts_is_untangled
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 44.53s
+
+error: test failed, to rerun pass `-p volmesh_core --test general`
+EXIT 101 WALL 47 s

@@ -1,0 +1,62 @@
+GO-RED rigid-rotation-rows-dropped
+file src/support.rs
+mutation: '            let m = r.cross(*d) * (1.0 / l);' -> '            let m = Vec3::ZERO * (r.cross(*d).x / l);'
+command: timeout 3000 cargo test --offline -p fea_core --test rigid -- --nocapture --test-threads=1
+rc=101
+sha256 before a9790fbe6ba899665ca3a6342bd114f36f35d85166426560bb3ebd2fc427983a
+sha256 after restore a9790fbe6ba899665ca3a6342bd114f36f35d85166426560bb3ebd2fc427983a
+restored byte-identical: True
+--- output (tail) ---
+
+running 3 tests
+test a_roller_on_one_face_leaves_a_slide_plane_and_a_turn ... roller on one face: [SlidePlane { normal: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, RotateAny { through: Vec3 { x: 5.0, y: 5.0, z: 50.0 } }]
+FAILED
+test a_small_fixed_face_still_holds_the_body ... chamfer face 0.99 x 1 mm Fixed on a 100 x 10 x 1 body: free modes [RotateAny { through: Vec3 { x: 50.0, y: 5.0, z: 0.5 } }]
+FAILED
+test held_free_and_pinned_bodies ... FAILED
+
+failures:
+
+failures:
+    a_roller_on_one_face_leaves_a_slide_plane_and_a_turn
+    a_small_fixed_face_still_holds_the_body
+    held_free_and_pinned_bodies
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.38s
+     Running tests/rigid.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/f1b415b34d24d33d/out/rigid-f1b415b34d24d33d)
+
+thread 'a_roller_on_one_face_leaves_a_slide_plane_and_a_turn' (9153) panicked at unaos/libs/cad/fea_core/tests/rigid.rs:46:18:
+expected a turn about z, got RotateAny { through: Vec3 { x: 5.0, y: 5.0, z: 50.0 } }
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: rigid::a_roller_on_one_face_leaves_a_slide_plane_and_a_turn
+   3: rigid::a_roller_on_one_face_leaves_a_slide_plane_and_a_turn::{closure#0}
+   4: <rigid::a_roller_on_one_face_leaves_a_slide_plane_and_a_turn::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+thread 'a_small_fixed_face_still_holds_the_body' (9158) panicked at unaos/libs/cad/fea_core/tests/rigid.rs:103:5:
+assertion failed: modes.is_empty()
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: rigid::a_small_fixed_face_still_holds_the_body
+   4: rigid::a_small_fixed_face_still_holds_the_body::{closure#0}
+   5: <rigid::a_small_fixed_face_still_holds_the_body::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+thread 'held_free_and_pinned_bodies' (9176) panicked at unaos/libs/cad/fea_core/tests/rigid.rs:67:5:
+assertion failed: free_modes(&s(vec![Support::Fixed { face: start }])).unwrap().is_empty()
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: rigid::held_free_and_pinned_bodies
+   4: rigid::held_free_and_pinned_bodies::{closure#0}
+   5: <rigid::held_free_and_pinned_bodies::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+error: test failed, to rerun pass `-p fea_core --test rigid`

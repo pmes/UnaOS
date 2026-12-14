@@ -1,0 +1,13 @@
+mutation of /home/user/exec/vugfeasupports/unaos/libs/cad/fea_core/src/load.rs
+--- old
+    m * (cf * (p0 + p1 * m.dot(g)))
+--- new
+    m * (cf * p0)
+command: cargo test --offline --locked -p fea_core --test bearing
+rc=101
+thread 'a_pin_loaded_lug_carries_its_bearing_load_exactly_and_its_kt_converges' (31040) panicked at unaos/libs/cad/fea_core/tests/bearing.rs:86:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.37s
+error: test failed, to rerun pass `-p fea_core --test bearing`
+sha256 before 50f8ad0f9e6983f825b4a63d14cb04c7437280450718bbef492d47c685777af0
+sha256 after  50f8ad0f9e6983f825b4a63d14cb04c7437280450718bbef492d47c685777af0
+restored byte-identical: True

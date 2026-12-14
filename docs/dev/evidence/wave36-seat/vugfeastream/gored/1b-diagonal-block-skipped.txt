@@ -1,0 +1,19 @@
+GO-RED 1b-diagonal-block-skipped
+file: unaos/libs/cad/fea_core/src/assemble.rs
+mutation: replace
+  OLD:                 if j == i {
+                    for ar in 0..3 {
+  NEW:                 if j == i {
+                    for ar in 0..0 {
+command: cargo test --offline --locked -p fea_core --test stream_identity the_streamed
+rc=101
+test the_streamed_stiffness_is_the_triplet_stiffness_bit_for_bit ... FAILED
+thread 'the_streamed_stiffness_is_the_triplet_stiffness_bit_for_bit' (15590) panicked at unaos/libs/cad/fea_core/tests/stream_identity.rs:100:9:
+assertion `left == right` failed: cantilever h 10: not the triplet road's matrix
+  left: (26100, 0, 1638)
+ right: (26100, 0, 0)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.87s
+error: test failed, to rerun pass `-p fea_core --test stream_identity`
+sha256 before 48abedd44faa57dc7aeb4fc515429dc37e00a592efc61471479363e3a31be07f
+sha256 after  48abedd44faa57dc7aeb4fc515429dc37e00a592efc61471479363e3a31be07f
+restored byte-identical

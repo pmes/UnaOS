@@ -1,0 +1,51 @@
+go-red refuse-no-such-face
+file unaos/libs/cad/volmesh_core/src/size.rs
+sha256 before d9e0169681944916ef986900d92eb2afa12c8f159b587e278c335d3adc83a5be
+mutation: replace
+  'let none = Refusal::NoSuchFace { name: f.name };'
+with
+  'let none = Refusal::BadParam("face");'
+command: timeout 3000 cargo test --offline --locked -p volmesh_core --test graded_refuse -- --test-threads=1
+
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 1.59s
+     Running tests/graded_refuse.rs (<scratch>)
+
+running 7 tests
+test a_face_the_body_does_not_carry_refuses_no_such_face ... FAILED
+test a_field_past_the_budget_refuses_too_large_before_allocating ... ok
+test a_flat_element_refuses_aspect ... ok
+test a_revolve_without_the_curvature_rule_keeps_mesh_too_coarse ... ok
+test a_size_at_or_below_tol_lin_refuses ... ok
+test bad_parameters_refuse_by_name ... ok
+test thin_revolve_layers_refuse_aspect ... ok
+
+failures:
+
+---- a_face_the_body_does_not_carry_refuses_no_such_face stdout ----
+
+thread 'a_face_the_body_does_not_carry_refuses_no_such_face' (22482) panicked at unaos/libs/cad/volmesh_core/tests/graded_refuse.rs:74:5:
+assertion `left == right` failed
+  left: BadParam("face")
+ right: NoSuchFace { name: Name { op: Extrude, role: Side, a: 0, b: 99 } }
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<volmesh_core::Refusal, volmesh_core::Refusal>
+   4: graded_refuse::a_face_the_body_does_not_carry_refuses_no_such_face
+   5: graded_refuse::a_face_the_body_does_not_carry_refuses_no_such_face::{closure#0}
+   6: <graded_refuse::a_face_the_body_does_not_carry_refuses_no_such_face::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    a_face_the_body_does_not_carry_refuses_no_such_face
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+
+error: test failed, to rerun pass `-p volmesh_core --test graded_refuse`
+
+rc=101
+sha256 after restore d9e0169681944916ef986900d92eb2afa12c8f159b587e278c335d3adc83a5be
+restored byte-identical: True

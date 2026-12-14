@@ -1,0 +1,4 @@
+cargo check --offline --locked -p fea_core --no-default-features rc=0
+    Finished `dev` profile [unoptimized] target(s) in 1.54s
+cargo check --offline --locked -p geom_core --no-default-features rc=0
+    Finished `dev` profile [unoptimized] target(s) in 0.08s

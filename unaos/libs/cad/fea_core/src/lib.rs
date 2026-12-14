@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! `fea_core` — the finite-element layer a Vug study runs on (VUGFEAELEMENT, LEDGER SR1330; plan arc A3).
+//!
+//! CHARTER: Vug — shared-core. Vug (`handlers/vug`, CODEX §2 3D, "CAD viewing, editing, and CAM/Slicing") owns CAD and
+//! its materials analysis; this crate is the part both faces link through the face core (BP-handlers-4, BP-vug-4):
+//! pure, f64 (BP-vug-1), its one geometric comparison taking the caller's `Tol` (BP-vug-2).
+//!
+//! * [`shape`]: the 4-node (T4) and 10-node (T10) tetrahedron in volume coordinates, T10 in the C3D10 node order
+//!   (mid-edge nodes 4:(0,1) 5:(1,2) 6:(2,0) 7:(0,3) 8:(1,3) 9:(2,3)), the 3- and 6-node faces, the outward face tables.
+//! * [`quad`]: the tetrahedron and triangle Gauss rules with their sources; each rule's degree is proven by the
+//!   monomial tests (tests/quadrature.rs), and which rule integrates which integrand is argued by its degree there.
+//! * [`element`]: the Jacobian, the strain-displacement matrix B in material_core's Voigt order [xx, yy, zz, yz, zx, xy]
+//!   with ENGINEERING shear strain (tests/convention.rs proves it), the element stiffness Σ w Bᵀ D B det J mirrored to
+//!   bitwise symmetry, the element volume and the Gauss-point strain and stress.
+//! * [`load`]: consistent nodal loads: a body force (gravity = ρ g), a traction on a 3- or 6-node face, and a pressure
+//!   that follows the (curved) face normal.
+//! * [`assemble`]: D from material_core (rotated by a build orientation), and the element triplets into geom_core's
+//!   `SymCsr` through `from_full_triplets`, node-major DOF (3 per node), under the caller's byte budget, with
+//!   material_core's `recalled` carried to the assembled model.
+//! * [`stress`]: von Mises and the principal stresses (geom_core's `jacobi_sym`).
+//! * [`study`] (VUGFEASTATIC, LEDGER SR1333; plan arc A5): the linear static study on one solid body meshed by
+//!   volmesh_core — supports and loads on the brep face `Name`s the mesh carries, the connectivity and rigid-mode
+//!   checks before any solve ([`free_modes`]), the solve on both of geom_core's sparse roads chosen by the byte budget,
+//!   the recovered nodal stress, von Mises, principal stresses, the factor of safety against material_core's design
+//!   strength, the reactions and THE BALANCE CHECK ([`run`]).
+//! * [`estimate`] (VUGFEAESTIMATE, LEDGER SR1335; plan arc A6, §3.3): every result carries how wrong it may be — the
+//!   superconvergent patch recovery (Zienkiewicz-Zhu 1992) BESIDE the reported averaged field, the energy-norm error
+//!   estimate per element and its relative global value; [`energy_error`] integrates a caller's field the same way (the
+//!   tests' true error from a closed form). [`coarse`]: `MeshTooCoarse` flags read from the mesh alone. [`roller_edges`]:
+//!   the singular-suspect roller edges (`on_support`). [`richardson`]: the same study on two or three meshes gives each
+//!   reported quantity an error estimate, or says `OnSupport` / `Moved` where no bound exists, and `unconverged`.
+//!
+//! * [`cylinder`] and the supports of VUGFEASUPPORTS (LEDGER SR1349): a pin or bearing on a cylindrical face (`Support::
+//!   Cylinder`, its axis and radius FITTED from the face's own nodes, `NotCylindrical` otherwise), a `Roller` on a plane
+//!   OR a cylinder (the normal direction held), and PRESCRIBED displacement (`Moved`, `CylinderMoved`, `PointMoved`)
+//!   through the same elimination, with the balance and the energy identity restated for it (`StudyResult::work`);
+//!   loads through a pin (`Load::Bearing`, the cosine bearing pressure) and off the face (`Load::Remote`,
+//!   `Load::Moment`, the least-squares traction), their resultants exact to rounding on any mesh ([`load`]).
+//!
+//! Every unsupported input is a named [`FeaError`], never a wrong number and never a panic.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+pub mod assemble;
+pub mod element;
+pub mod load;
+pub mod quad;
+pub mod shape;
+pub mod stress;
+pub mod study;
+pub mod estimate;
+pub mod richardson;
+pub mod coarse;
+pub mod cylinder;
+
+mod result;
+mod solve;
+mod support;
+
+use alloc::string::String;
+use core::fmt;
+
+pub use assemble::{Assembled, assemble, constitutive};
+pub use element::{BMatrix, ElementMatrix, GaussStress, b_matrix, gauss_stress, is_straight, jacobian, stiffness, volume};
+pub use load::{BearingPressure, bearing_pressure, body_force, face_pressure, face_traction, face_traction_field};
+pub use quad::Rule;
+pub use shape::{Order, Shape, T4_FACES, T10_EDGES, T10_FACES, face_shape, shape};
+pub use stress::{Principal, principal, von_mises};
+pub use study::{
+    BALANCE_REL, LINEAR_DISPLACEMENT, LINEAR_STRAIN, Load, MIN_ACROSS, MIN_PER_QUARTER, PCG_REL_TOL, ROLLER_EDGE_DEG, Road,
+    Study, Support, free_modes, roller_edges, run,
+};
+pub use result::{
+    Balance, Cost, Criterion, ErrorEstimate, Exceeds, OutsideLinear, Peak, PinReaction, Reaction, Safety, StudyResult, Tripped,
+    Work, Worst,
+};
+pub use estimate::{Patches, compliance, energy_error};
+pub use richardson::{Extrapolated, Level, MIN_RATIO, Richardson, UNCONVERGED, extrapolate, richardson};
+pub use coarse::{Measure, MeshTooCoarse, coarse};
+pub use support::{FreeMode, RollerEdge};
+pub use cylinder::{Cylinder, cylinder};
+pub use volmesh_core::{Name, VolMesh};
+
+pub use geom_core::linalg::{Precond, SolveRefusal};
+use geom_core::Vec3;
+pub use material_core::MaterialError;
+
+/// Why an element, a load or an assembly cannot be answered: the named refusal every fn returns.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FeaError {
+    /// det J is not positive (or not finite) at quadrature point `point` of element `element`: the element is inverted,
+    /// flat, or so curved that its map folds.
+    ElementInverted { element: usize, point: usize, det_j: f64 },
+    /// material_core's refusal, passed through whole (a material lacking Poisson's ratio arrives as `MaterialField`).
+    Material(MaterialError),
+    /// geom_core's refusal, passed through from assembly (`TooLarge`, `Asymmetric`, ...).
+    Solve(SolveRefusal),
+    /// Slot `slot` of element `element` names node `node`, past the `nodes` coordinates given.
+    NodeOutOfRange { element: usize, slot: usize, node: usize, nodes: usize },
+    /// A value that is not finite: `what` is "node" (a coordinate), "load" or "displacement", `index` the entry.
+    NonFinite { what: &'static str, index: usize },
+    /// Element `element` names node `node` twice.
+    RepeatedNode { element: usize, node: usize },
+    /// A flat connectivity of `len` entries is not a whole number of `stride`-node elements.
+    Connectivity { len: usize, stride: usize },
+    /// A count that does not match: `what` is "nodes", "face nodes" or "displacement".
+    Dimension { what: &'static str, expected: usize, got: usize },
+    /// The study's elements form `pieces` > 1 separate bodies (no shared node joins them): a piece the supports do not
+    /// reach would be free while the rigid-mode check, which reads only the supports, says held. Refused before it.
+    Disconnected { pieces: usize },
+    /// The supports leave the body free to move: each [`FreeMode`] names a rigid motion in words. Checked before any
+    /// assembly, never left to a zero pivot.
+    Unconstrained { modes: alloc::vec::Vec<FreeMode> },
+    /// The reactions do not balance the applied loads: |F + R| / Σ |f_i| = `force_rel` or the moment's `moment_rel` exceeds
+    /// the study's `tolerance`. The balance sees only the RIGID-BODY PROJECTION of the solve's residual (the sum of the
+    /// free residual and its moment): a residual that is self-equilibrated passes it, so it does not prove the field
+    /// accurate; `Cost::residual` is the true relative residual that bounds the rest.
+    Unbalanced { force_rel: f64, moment_rel: f64, tolerance: f64 },
+    /// A support or a load (`item`, its index in the study) names a face no boundary triangle of the mesh carries.
+    NoSuchFace { name: Name, item: &'static str, index: usize },
+    /// Load `load` (a force or pressure) is on a face support `support` holds: the load would go straight into the
+    /// reaction.
+    LoadOnSupport { load: usize, support: usize, name: Name },
+    /// Roller `support` is on a face that is NEITHER planar NOR cylindrical: a node lies `deviation` mm off the plane of
+    /// its first triangle, past `Tol.lin`, and no cylinder fits its nodes within `Tol.lin` (a cone, a sphere, a torus).
+    /// A roller on a cylinder holds the radial direction (VUGFEASUPPORTS).
+    RollerNotPlanar { support: usize, name: Name, deviation: f64 },
+    /// A support or a load (`item` "support", "load" or "face", `index` its place in the study) needs a cylindrical face
+    /// and `name` is not one: `deviation` is the largest distance (mm) of a face node from the best-fit cylinder, past
+    /// `Tol.lin`, or infinity for a planar face (a plane's fit runs off to an infinite radius).
+    NotCylindrical { name: Name, item: &'static str, index: usize, deviation: f64 },
+    /// Supports `other` (first) and `support` prescribe different displacements at node `node`: along a direction both
+    /// hold they differ by `gap` mm, past `Tol.lin` (a moved face sharing nodes with a fixed one).
+    SupportsConflict { node: usize, support: usize, other: usize, gap: f64 },
+    /// Moved cylinder `support`'s displacement is not along its fitted axis: `angle` radians off it, past `Tol.ang`.
+    MovedOffAxis { support: usize, angle: f64 },
+    /// Moved point `support` has a non-zero displacement on axis `axis` (0 x, 1 y, 2 z), which it does not hold.
+    MovedFree { support: usize, axis: usize },
+    /// Bearing `load` on `name` pushes along the fitted axis by `axial` N, past `Tol.ang` x |F|: a pin carries an axial
+    /// force through a shoulder, a collar, a nut or friction, never by the hole wall's bearing pressure, so it is refused
+    /// rather than invented as a wall shear (put the axial part on the shoulder face as a Force).
+    BearingAlongAxis { load: usize, name: Name, axial: f64 },
+    /// The traction load `load` on `name` cannot be built: a Bearing whose face has no area facing the force (the
+    /// half of the wall it would press is not part of the face), or a Remote / Moment face whose area second-moment
+    /// tensor is not positive definite (a face of no area).
+    FaceSingular { load: usize, name: Name },
+    /// Point support `support` names a point no mesh node lies within `Tol.lin` of.
+    NoSuchNode { support: usize, at: Vec3 },
+    /// The study has no load, or every load assembles to zero.
+    NoLoad,
+    /// The study needs `bytes` (assembly, the constrained system or the solve road) past the caller's `budget`, for
+    /// `elements` elements and `dofs` DOF; checked before the allocation (geom_core's `TooLarge`, with the counts).
+    TooLarge { elements: usize, dofs: usize, bytes: usize, budget: usize },
+    /// No patch around vertex `node` (three rings grown, full degree and degree 1) gave a well-conditioned fit: the
+    /// recovered stress there cannot be formed.
+    Recovery { node: usize },
+    /// Two Richardson levels differ in `what`: "material", "order", "build", "process", "supports" or "loads".
+    NotSameStudy { what: &'static str },
+    /// A Richardson level is refined by `ratio` (h_coarse / h_fine from the meshes), below `richardson::MIN_RATIO`.
+    NotRefined { ratio: f64 },
+}
+
+/// The doc_core-style words of a face name: `[extrude side 0 3]`.
+pub(crate) fn name_words(n: &Name) -> String {
+    use volmesh_core::OpKind;
+    let op = match n.op {
+        OpKind::Extrude => "extrude",
+        OpKind::Revolve => "revolve",
+        OpKind::Boolean => "boolean",
+        OpKind::Import => "import",
+        OpKind::Fillet => "fillet",
+        OpKind::Chamfer => "chamfer",
+    };
+    let role = alloc::format!("{:?}", n.role);
+    let role = match role.as_str() {
+        "CapStart" => String::from("cap_start"),
+        "CapEnd" => String::from("cap_end"),
+        r => r.to_lowercase(),
+    };
+    alloc::format!("[{} {} {} {}]", op, role, n.a, n.b)
+}
+
+impl From<MaterialError> for FeaError {
+    fn from(e: MaterialError) -> Self {
+        FeaError::Material(e)
+    }
+}
+
+impl From<SolveRefusal> for FeaError {
+    fn from(e: SolveRefusal) -> Self {
+        FeaError::Solve(e)
+    }
+}
+
+impl fmt::Display for FeaError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FeaError::ElementInverted { element, point, det_j } => {
+                write!(f, "ElementInverted: element {} has det J = {} at quadrature point {}", element, det_j, point)
+            }
+            FeaError::Material(e) => write!(f, "{}", e),
+            FeaError::Solve(SolveRefusal::IcBreakdown { pivot, value }) => write!(
+                f,
+                "Solve: IcBreakdown: the incomplete Cholesky preconditioner met the pivot {} at row {} (it can on a sound body); set the study's preconditioner to Jacobi3",
+                value, pivot
+            ),
+            FeaError::Solve(e) => write!(f, "Solve: {:?}", e),
+            FeaError::NodeOutOfRange { element, slot, node, nodes } => {
+                write!(f, "NodeOutOfRange: element {} slot {} names node {} of {}", element, slot, node, nodes)
+            }
+            FeaError::NonFinite { what, index } => write!(f, "NonFinite: {} {}", what, index),
+            FeaError::RepeatedNode { element, node } => write!(f, "RepeatedNode: element {} names node {} twice", element, node),
+            FeaError::Connectivity { len, stride } => {
+                write!(f, "Connectivity: {} entries is not a whole number of {}-node elements", len, stride)
+            }
+            FeaError::Dimension { what, expected, got } => {
+                write!(f, "Dimension: {} expected {}, got {}", what, expected, got)
+            }
+            FeaError::Disconnected { pieces } => {
+                write!(f, "Disconnected: the mesh is {} separate pieces; a study is one connected body", pieces)
+            }
+            FeaError::Unconstrained { modes } => {
+                write!(f, "Unconstrained: the supports leave {} rigid motion(s) free:", modes.iter().map(|m| m.count()).sum::<usize>())?;
+                for (i, m) in modes.iter().enumerate() {
+                    write!(f, "{} {}", if i == 0 { "" } else { ";" }, m)?;
+                }
+                Ok(())
+            }
+            FeaError::Unbalanced { force_rel, moment_rel, tolerance } => write!(
+                f,
+                "Unbalanced: reactions miss the applied loads by {:e} (force) and {:e} (moment), relative, past {:e}",
+                force_rel, moment_rel, tolerance
+            ),
+            FeaError::NoSuchFace { name, item, index } => {
+                write!(f, "NoSuchFace: {} {} names {}, which the mesh does not carry", item, index, name_words(name))
+            }
+            FeaError::LoadOnSupport { load, support, name } => {
+                write!(f, "LoadOnSupport: load {} is on {}, held by support {}", load, name_words(name), support)
+            }
+            FeaError::RollerNotPlanar { support, name, deviation } => write!(
+                f,
+                "RollerNotPlanar: roller {} on {}: a node lies {} mm off the face's plane",
+                support,
+                name_words(name),
+                deviation
+            ),
+            FeaError::NotCylindrical { name, item, index, deviation } => write!(
+                f,
+                "NotCylindrical: {} {} names {}, which is not a cylinder: {}",
+                item,
+                index,
+                name_words(name),
+                if deviation.is_finite() {
+                    alloc::format!("a node lies {:e} mm off the best-fit cylinder", deviation)
+                } else {
+                    String::from("the face is planar")
+                }
+            ),
+            FeaError::SupportsConflict { node, support, other, gap } => write!(
+                f,
+                "SupportsConflict: supports {} and {} hold node {} to displacements {:e} mm apart",
+                other, support, node, gap
+            ),
+            FeaError::MovedOffAxis { support, angle } => {
+                write!(f, "MovedOffAxis: moved cylinder {} is moved {:e} rad off its axis", support, angle)
+            }
+            FeaError::MovedFree { support, axis } => write!(
+                f,
+                "MovedFree: moved point {} moves along {}, which it does not hold",
+                support,
+                ["x", "y", "z"][(*axis).min(2)]
+            ),
+            FeaError::BearingAlongAxis { load, name, axial } => write!(
+                f,
+                "BearingAlongAxis: bearing {} on {} pushes {} N along the pin's axis; put that part on the shoulder face as a force",
+                load,
+                name_words(name),
+                axial
+            ),
+            FeaError::FaceSingular { load, name } => write!(
+                f,
+                "FaceSingular: load {} on {} cannot be carried by that face (no area faces it)",
+                load,
+                name_words(name)
+            ),
+            FeaError::NoSuchNode { support, at } => {
+                write!(f, "NoSuchNode: point support {} at ({}, {}, {}) is on no mesh node", support, at.x, at.y, at.z)
+            }
+            FeaError::NoLoad => write!(f, "NoLoad: the study has no load"),
+            FeaError::TooLarge { elements, dofs, bytes, budget } => write!(
+                f,
+                "TooLarge: {} elements, {} DOF need {} bytes, past the budget of {}",
+                elements, dofs, bytes, budget
+            ),
+            FeaError::Recovery { node } => {
+                write!(f, "Recovery: no well-conditioned stress patch around vertex {} after three rings", node)
+            }
+            FeaError::NotSameStudy { what } => write!(f, "NotSameStudy: the two levels differ in {}", what),
+            FeaError::NotRefined { ratio } => write!(
+                f,
+                "NotRefined: the levels' element sizes differ by {} (h_coarse / h_fine), below {}",
+                ratio,
+                richardson::MIN_RATIO
+            ),
+        }
+    }
+}

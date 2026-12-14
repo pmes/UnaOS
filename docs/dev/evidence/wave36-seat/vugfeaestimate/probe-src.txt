@@ -1,0 +1,1016 @@
+// Measurement probe for the VUGFEAESTIMATE design (scratch only; links the cut's crates by path).
+#![allow(dead_code, clippy::needless_range_loop)]
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::{FRAC_PI_2, PI};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::time::Instant;
+
+use fea_core::{Load, Name, Order, Road, Study, StudyResult, Support, T10_EDGES, VolMesh, b_matrix, face_shape, face_traction, run, shape};
+use geom_core::linalg::{EnvelopeFactor, SymCsr, cholesky_solve, jacobi_sym};
+use geom_core::{Arc2, Tol, Vec2, Vec3};
+use material_core::{Basis, Isotropic, Material, Model, Provenance, Sourced, Unit, Voigt6};
+use sketch_core::{Edge, EntityId, Loop, Profile};
+use volmesh_core::{Frame, MeshParams, Sweep, mesh_sweep};
+
+struct Count;
+static CUR: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for Count {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let p = unsafe { System.alloc(l) };
+        if !p.is_null() {
+            let c = CUR.fetch_add(l.size(), Relaxed) + l.size();
+            PEAK.fetch_max(c, Relaxed);
+        }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { System.dealloc(p, l) };
+        CUR.fetch_sub(l.size(), Relaxed);
+    }
+}
+#[global_allocator]
+static A: Count = Count;
+fn heap_mark() -> usize {
+    let c = CUR.load(Relaxed);
+    PEAK.store(c, Relaxed);
+    c
+}
+fn heap_peak_since(base: usize) -> usize {
+    PEAK.load(Relaxed) - base
+}
+
+const T: Tol = Tol::DEFAULT;
+const G: f64 = 9810.0;
+
+fn lines(pts: &[(f64, f64)]) -> Loop {
+    let n = pts.len();
+    let mut area = 0.0;
+    let edges = (0..n)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            area += (a.0 * b.1 - b.0 * a.1) / 2.0;
+            Edge::Line { from: Vec2::new(a.0, a.1), to: Vec2::new(b.0, b.1), src: EntityId(i as u32) }
+        })
+        .collect();
+    Loop { edges, area }
+}
+fn rect(w: f64, d: f64) -> Profile {
+    Profile { outer: lines(&[(0.0, 0.0), (w, 0.0), (w, d), (0.0, d)]), holes: vec![] }
+}
+fn quarter_plate() -> Profile {
+    let p = |x: f64, y: f64| Vec2::new(x, y);
+    let mut edges = vec![
+        Edge::Line { from: p(10.0, 0.0), to: p(100.0, 0.0), src: EntityId(0) },
+        Edge::Line { from: p(100.0, 0.0), to: p(100.0, 100.0), src: EntityId(1) },
+        Edge::Line { from: p(100.0, 100.0), to: p(0.0, 100.0), src: EntityId(2) },
+        Edge::Line { from: p(0.0, 100.0), to: p(0.0, 10.0), src: EntityId(3) },
+    ];
+    edges.push(Edge::Arc { arc: Arc2 { centre: p(0.0, 0.0), radius: 10.0, start: FRAC_PI_2, sweep: -FRAC_PI_2 }, src: EntityId(4) });
+    Profile { outer: Loop { edges, area: 1e4 - 25.0 * PI }, holes: vec![] }
+}
+fn quarter_annulus(ri: f64, ro: f64) -> Profile {
+    let p = |x: f64, y: f64| Vec2::new(x, y);
+    let edges = vec![
+        Edge::Line { from: p(ri, 0.0), to: p(ro, 0.0), src: EntityId(0) },
+        Edge::Arc { arc: Arc2 { centre: p(0.0, 0.0), radius: ro, start: 0.0, sweep: FRAC_PI_2 }, src: EntityId(1) },
+        Edge::Line { from: p(0.0, ro), to: p(0.0, ri), src: EntityId(2) },
+        Edge::Arc { arc: Arc2 { centre: p(0.0, 0.0), radius: ri, start: FRAC_PI_2, sweep: -FRAC_PI_2 }, src: EntityId(3) },
+    ];
+    Profile { outer: Loop { edges, area: PI * (ro * ro - ri * ri) / 4.0 }, holes: vec![] }
+}
+fn mesh(p: &Profile, length: f64, h: f64) -> VolMesh {
+    let sw = Sweep::Extrude { profile: p, frame: Frame::WORLD, dir: Vec3::Z, length };
+    mesh_sweep(&sw, &MeshParams { h, max_elements: 10_000_000 }, T).expect("mesh").mesh
+}
+fn name_where(m: &VolMesh, on: impl Fn(Vec3) -> bool) -> Name {
+    let mut names: Vec<Name> = Vec::new();
+    for b in &m.boundary {
+        if b.nodes[..3].iter().all(|&i| on(m.nodes[i as usize])) && !names.contains(&b.name) {
+            names.push(b.name);
+        }
+    }
+    let whole: Vec<Name> = names
+        .into_iter()
+        .filter(|n| m.boundary.iter().filter(|b| b.name == *n).all(|b| b.nodes[..3].iter().all(|&i| on(m.nodes[i as usize]))))
+        .collect();
+    assert_eq!(whole.len(), 1, "expected one face, got {:?}", whole);
+    whole[0]
+}
+fn face_nodes(m: &VolMesh, name: Name) -> Vec<usize> {
+    let mut v: Vec<usize> = m.boundary.iter().filter(|b| b.name == name).flat_map(|b| b.nodes.iter().map(|&i| i as usize)).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+fn face_mean(m: &VolMesh, name: Name, r: &StudyResult) -> Vec3 {
+    let (mut s, mut w) = (Vec3::ZERO, 0.0);
+    for b in m.boundary.iter().filter(|b| b.name == name) {
+        let coords: Vec<Vec3> = b.nodes.iter().map(|&i| m.nodes[i as usize]).collect();
+        let fe = face_traction(&coords, Vec3::X).unwrap();
+        for j in 0..6 {
+            s += r.displacement[b.nodes[j] as usize] * fe[3 * j];
+            w += fe[3 * j];
+        }
+    }
+    s * (1.0 / w)
+}
+fn src(v: f64, u: Unit, what: &'static str) -> Option<Sourced> {
+    Sourced::new(v, u, Basis::Typical, what, Provenance::Recalled).ok()
+}
+fn iso_fixture() -> Material {
+    let s = "test fixture (plan §3.3 benchmark figures)";
+    Material {
+        id: "iso-benchmark".into(),
+        model: Model::Isotropic(Isotropic {
+            young: src(200000.0, Unit::MPa, s),
+            poisson: src(0.3, Unit::One, s),
+            yield_strength: src(235.0, Unit::MPa, s),
+            ..Isotropic::default()
+        }),
+    }
+}
+fn s235() -> Material {
+    material_core::Library::builtin().get("steel-s235").unwrap().clone()
+}
+fn mean(ids: &[usize], f: impl Fn(usize) -> f64) -> f64 {
+    ids.iter().map(|&i| f(i)).sum::<f64>() / ids.len() as f64
+}
+
+// ---------------------------------------------------------------- recovery candidates
+fn gauss_offsets(r: &StudyResult, ne: usize) -> Vec<usize> {
+    let mut off = vec![0usize; ne + 1];
+    for (e, _) in &r.gauss {
+        off[*e as usize + 1] += 1;
+    }
+    for e in 0..ne {
+        off[e + 1] += off[e];
+    }
+    off
+}
+fn basis(deg: usize, x: Vec3) -> [f64; 10] {
+    let mut b = [0.0; 10];
+    b[0] = 1.0;
+    b[1] = x.x;
+    b[2] = x.y;
+    b[3] = x.z;
+    if deg >= 2 {
+        b[4] = x.x * x.x;
+        b[5] = x.y * x.y;
+        b[6] = x.z * x.z;
+        b[7] = x.x * x.y;
+        b[8] = x.y * x.z;
+        b[9] = x.z * x.x;
+    }
+    b
+}
+struct Fit {
+    xv: Vec3,
+    s: f64,
+    deg: usize,
+    c: [[f64; 10]; 6],
+}
+impl Fit {
+    fn at(&self, x: Vec3) -> [f64; 6] {
+        let nb = if self.deg >= 2 { 10 } else { 4 };
+        let b = basis(self.deg, (x - self.xv) * (1.0 / self.s));
+        core::array::from_fn(|c| (0..nb).map(|k| self.c[c][k] * b[k]).sum())
+    }
+}
+#[derive(Default, Debug)]
+struct SprStats {
+    rings: [usize; 4],
+    deg1: usize,
+}
+fn spr(m: &VolMesh, r: &StudyResult, deg: usize, cond: f64) -> (Vec<[f64; 6]>, SprStats) {
+    let ne = m.tets.len();
+    let off = gauss_offsets(r, ne);
+    let nc = m.corners as usize;
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nc];
+    for (e, t) in m.tets.iter().enumerate() {
+        for k in 0..4 {
+            adj[t[k] as usize].push(e);
+        }
+    }
+    let mut st = SprStats::default();
+    let mut fits: Vec<Fit> = Vec::with_capacity(nc);
+    for v in 0..nc {
+        let xv = m.nodes[v];
+        let mut patch: BTreeSet<usize> = adj[v].iter().copied().collect();
+        let mut done = None;
+        for ring in 0..4 {
+            for d in [deg, 1] {
+                if d > deg {
+                    continue;
+                }
+                let nb = if d >= 2 { 10 } else { 4 };
+                let pts: Vec<(Vec3, [f64; 6])> =
+                    patch.iter().flat_map(|&e| r.gauss[off[e]..off[e + 1]].iter().map(|(_, g)| (g.point, g.stress))).collect();
+                if pts.len() < nb {
+                    continue;
+                }
+                let s = pts.iter().fold(0.0f64, |a, (p, _)| a.max(p.dist(xv)));
+                let mut a = vec![0.0f64; nb * nb];
+                let mut rhs = vec![[0.0f64; 10]; 6];
+                for (p, sg) in &pts {
+                    let b = basis(d, (*p - xv) * (1.0 / s));
+                    for i in 0..nb {
+                        for j in 0..nb {
+                            a[i * nb + j] += b[i] * b[j];
+                        }
+                        for c in 0..6 {
+                            rhs[c][i] += b[i] * sg[c];
+                        }
+                    }
+                }
+                let (ev, _) = jacobi_sym(&a, nb);
+                if !(ev[0] > cond * ev[nb - 1]) {
+                    continue;
+                }
+                let mut c = [[0.0f64; 10]; 6];
+                for comp in 0..6 {
+                    let mut aa = a.clone();
+                    let mut bb = rhs[comp][..nb].to_vec();
+                    assert!(cholesky_solve(&mut aa, nb, &mut bb));
+                    c[comp][..nb].copy_from_slice(&bb);
+                }
+                if d < deg {
+                    st.deg1 += 1;
+                }
+                st.rings[ring] += 1;
+                done = Some(Fit { xv, s, deg: d, c });
+                break;
+            }
+            if done.is_some() {
+                break;
+            }
+            let more: Vec<usize> = patch.iter().flat_map(|&e| m.tets[e][..4].iter().flat_map(|&n| adj[n as usize].iter().copied())).collect();
+            patch.extend(more);
+        }
+        fits.push(done.expect("no fit"));
+    }
+    let mut out = vec![[0.0f64; 6]; m.nodes.len()];
+    let mut set = vec![false; m.nodes.len()];
+    for v in 0..nc {
+        out[v] = fits[v].c.map(|c| c[0]);
+        set[v] = true;
+    }
+    for t in &m.tets {
+        for k in 4..10 {
+            let n = t[k] as usize;
+            if set[n] {
+                continue;
+            }
+            let (a, b) = T10_EDGES[k - 4];
+            let (pa, pb) = (fits[t[a] as usize].at(m.nodes[n]), fits[t[b] as usize].at(m.nodes[n]));
+            out[n] = core::array::from_fn(|c| 0.5 * (pa[c] + pb[c]));
+            set[n] = true;
+        }
+    }
+    (out, st)
+}
+
+
+fn elem_ue(m: &VolMesh, r: &StudyResult, e: usize) -> Vec<f64> {
+    m.tets[e].iter().flat_map(|&i| { let u = r.displacement[i as usize]; [u.x, u.y, u.z] }).collect()
+}
+fn sigma_h(d: &Voigt6, bm: &fea_core::BMatrix, ue: &[f64]) -> [f64; 6] {
+    let strain: [f64; 6] = core::array::from_fn(|i| (0..30).map(|c| bm.b[i][c] * ue[c]).sum());
+    core::array::from_fn(|i| (0..6).map(|j| d[i][j] * strain[j]).sum())
+}
+
+fn l2proj(m: &VolMesh, r: &StudyResult, d: &Voigt6) -> Vec<[f64; 6]> {
+    let nn = m.nodes.len();
+    let mut t = Vec::new();
+    let mut rhs = vec![[0.0f64; 6]; nn];
+    for e in 0..m.tets.len() {
+        let coords = m.element(e);
+        let ue = elem_ue(m, r, e);
+        let tet = &m.tets[e];
+        let mut me = [[0.0f64; 10]; 10];
+        for (q, (p, w)) in fea_core::quad::TET11.points.iter().enumerate() {
+            let xi = [p[1], p[2], p[3]];
+            let sh = shape(Order::T10, xi);
+            let bm = b_matrix(Order::T10, &coords, xi, e, q).unwrap();
+            let f = w * bm.det_j / 6.0;
+            let sg = sigma_h(d, &bm, &ue);
+            for k in 0..10 {
+                for l in 0..10 {
+                    me[k][l] += f * sh.n[k] * sh.n[l];
+                }
+                for c in 0..6 {
+                    rhs[tet[k] as usize][c] += f * sh.n[k] * sg[c];
+                }
+            }
+        }
+        for k in 0..10 {
+            for l in 0..10 {
+                let (gi, gj) = (tet[k] as usize, tet[l] as usize);
+                if gi < gj || k == l {
+                    t.push((gi, gj, me[k][l]));
+                }
+            }
+        }
+    }
+    let mm = SymCsr::from_triplets(nn, &t, usize::MAX).unwrap();
+    let fac = EnvelopeFactor::factor(&mm, usize::MAX).unwrap();
+    let mut out = vec![[0.0f64; 6]; nn];
+    for c in 0..6 {
+        let b: Vec<f64> = rhs.iter().map(|v| v[c]).collect();
+        let x = fac.solve(&mm, &b, usize::MAX).unwrap().x;
+        for i in 0..nn {
+            out[i][c] = x[i];
+        }
+    }
+    out
+}
+
+/// Per element: ∫ (f − σ_h) : S : (f − σ_h) dV on TET11; f(x, e, N).
+fn energy_err(m: &VolMesh, r: &StudyResult, d: &Voigt6, s: &Voigt6, f: &dyn Fn(Vec3, usize, &[f64; 10]) -> [f64; 6]) -> Vec<f64> {
+    let mut out = vec![0.0f64; m.tets.len()];
+    for e in 0..m.tets.len() {
+        let coords = m.element(e);
+        let ue = elem_ue(m, r, e);
+        for (q, (p, w)) in fea_core::quad::TET11.points.iter().enumerate() {
+            let xi = [p[1], p[2], p[3]];
+            let sh = shape(Order::T10, xi);
+            let bm = b_matrix(Order::T10, &coords, xi, e, q).unwrap();
+            let x = coords.iter().zip(sh.n.iter()).fold(Vec3::ZERO, |a, (c, n)| a + *c * *n);
+            let sg = sigma_h(d, &bm, &ue);
+            let fv = f(x, e, &sh.n);
+            let df: [f64; 6] = core::array::from_fn(|i| fv[i] - sg[i]);
+            let mut v = 0.0;
+            for i in 0..6 {
+                for j in 0..6 {
+                    v += df[i] * s[i][j] * df[j];
+                }
+            }
+            out[e] += w * bm.det_j / 6.0 * v;
+        }
+    }
+    out
+}
+fn interp<'a>(m: &'a VolMesh, ns: &'a [[f64; 6]]) -> impl Fn(Vec3, usize, &[f64; 10]) -> [f64; 6] + 'a {
+    move |_x, e, n| {
+        let t = &m.tets[e];
+        core::array::from_fn(|c| (0..10).map(|k| n[k] * ns[t[k] as usize][c]).sum())
+    }
+}
+
+fn vm(s: &[f64; 6]) -> f64 {
+    fea_core::von_mises(s)
+}
+
+struct Est {
+    eta: f64,
+    unorm2: f64,
+}
+fn estimate(m: &VolMesh, r: &StudyResult, d: &Voigt6, s: &Voigt6, ns: &[[f64; 6]]) -> (Est, Vec<f64>) {
+    let f = interp(m, ns);
+    let per = energy_err(m, r, d, s, &f);
+    let eta = per.iter().sum::<f64>().sqrt();
+    (Est { eta, unorm2: 2.0 * r.energy }, per)
+}
+
+fn study_run(label: &str, s: &Study) -> (StudyResult, f64, usize) {
+    let base = heap_mark();
+    let t = Instant::now();
+    let r = run(s).unwrap_or_else(|e| panic!("{}: {}", label, e));
+    let ms = t.elapsed().as_secs_f64() * 1e3;
+    let pk = heap_peak_since(base);
+    println!("  run {}: nodes {} elements {} DOF {} road {:?} accounted bytes {} MEASURED heap peak {} time {:.0} ms", label, r.cost.nodes, r.cost.elements, r.cost.dofs, r.cost.road, r.cost.bytes, pk, ms);
+    (r, ms, pk)
+}
+
+fn compliance(mat: &Material) -> Voigt6 {
+    mat.compliance().unwrap().value
+}
+
+fn node_names(m: &VolMesh) -> Vec<Vec<Name>> {
+    let mut v: Vec<Vec<Name>> = vec![Vec::new(); m.nodes.len()];
+    for b in &m.boundary {
+        for &n in &b.nodes {
+            if !v[n as usize].contains(&b.name) {
+                v[n as usize].push(b.name);
+            }
+        }
+    }
+    v
+}
+
+fn peaks(label: &str, m: &VolMesh, r: &StudyResult, rec: &[[f64; 6]]) {
+    let (mut iu, mut um) = (0usize, 0.0f64);
+    for (i, u) in r.displacement.iter().enumerate() {
+        if u.mag() > um {
+            um = u.mag();
+            iu = i;
+        }
+    }
+    let (mut ir, mut rv) = (0usize, 0.0f64);
+    for (i, s) in rec.iter().enumerate() {
+        if vm(s) > rv {
+            rv = vm(s);
+            ir = i;
+        }
+    }
+    let sf = r.safety.as_ref().ok();
+    let hrep = ({
+        let mut v = 0.0;
+        for e in 0..m.tets.len() {
+            v += fea_core::volume(Order::T10, &m.element(e), e, T).unwrap();
+        }
+        v
+    } / m.tets.len() as f64)
+        .cbrt();
+    println!(
+        "  peaks {}: h_rep {:.4} | avg vM {:.6} at {:?} on_support {} | SPR vM {:.6} at {:?} | |u| {:.8e} at {:?} | FoS {:?} at {:?}",
+        label, hrep, r.worst.von_mises, r.worst.point, r.worst.on_support, rv, m.nodes[ir], um, m.nodes[iu],
+        sf.and_then(|s| s.factor), sf.map(|s| s.at)
+    );
+}
+
+// ---------------------------------------------------------------- P1/P2/P6: benchmarks
+fn p_cantilever() {
+    println!("== cantilever (iso fixture), sample: mid-span sigma_zz on y = 10 (30 MPa), tip mean (Timoshenko 0.20156)");
+    let mat = iso_fixture();
+    let d = mat.stiffness().unwrap().value;
+    let sc = compliance(&mat);
+    let p = rect(10.0, 10.0);
+    let (l, b, h_, e_, nu, pp) = (100.0, 10.0, 10.0, 200000.0, 0.3, 100.0);
+    let i = b * h_ * h_ * h_ / 12.0;
+    let gm = e_ / (2.0 * (1.0 + nu));
+    let timo = pp * l * l * l / (3.0 * e_ * i) + pp * l / (5.0 / 6.0 * gm * b * h_);
+    let mut energies = Vec::new();
+    for h in [10.0, 5.0, 10.0 / 3.0] {
+        let m = mesh(&p, l, h);
+        let root = name_where(&m, |x| x.z == 0.0);
+        let tip = name_where(&m, |x| x.z == l);
+        let mut s = Study::new(&m, &mat, T);
+        s.road = Road::Envelope;
+        s.supports = vec![Support::Fixed { face: root }];
+        s.loads = vec![Load::Force { face: tip, total: Vec3::new(0.0, -pp, 0.0) }];
+        let (r, _, _) = study_run(&format!("cantilever h {:.3}", h), &s);
+        let base = heap_mark();
+        let t0 = Instant::now();
+        let (rs, st) = spr(&m, &r, 2, 1e-9);
+        let tspr = t0.elapsed().as_secs_f64() * 1e3;
+        let (est, per) = estimate(&m, &r, &d, &sc, &rs);
+        let pk_spr = heap_peak_since(base);
+        let rl = l2proj(&m, &r, &d);
+        let (estl, _) = estimate(&m, &r, &d, &sc, &rl);
+        let mids: Vec<usize> = (0..m.nodes.len()).filter(|&k| m.nodes[k].z == 50.0 && m.nodes[k].y == 10.0).collect();
+        let sa = mean(&mids, |k| r.nodal_stress[k][2]) / 30.0 - 1.0;
+        let ss = mean(&mids, |k| rs[k][2]) / 30.0 - 1.0;
+        let sl = mean(&mids, |k| rl[k][2]) / 30.0 - 1.0;
+        let w = -face_mean(&m, tip, &r).y;
+        println!("  h {:.3}: mid-span err avg {:+.4} % SPR {:+.4} % L2 {:+.4} % | tip {:.6} ({:+.4} %) | SPR {:?} {:.0} ms extra heap {}", h, 100.0 * sa, 100.0 * ss, 100.0 * sl, w, 100.0 * (w / timo - 1.0), st, tspr, pk_spr);
+        println!("  h {:.3}: eta SPR {:.6e} L2 {:.6e} |u|_E^2 {:.10e} rel SPR {:.4e}", h, est.eta, estl.eta, est.unorm2, est.eta / (est.unorm2 + est.eta * est.eta).sqrt());
+        let mut idx: Vec<usize> = (0..per.len()).collect();
+        idx.sort_by(|a, b| per[*b].partial_cmp(&per[*a]).unwrap());
+        let top: Vec<String> = idx[..5].iter().map(|&e| { let c = m.element(e); let x = c[..4].iter().fold(Vec3::ZERO, |a, p| a + *p) * 0.25; format!("({:.1},{:.1},{:.1})", x.x, x.y, x.z) }).collect();
+        println!("  h {:.3}: top-5 eta_e centroids {:?}", h, top);
+        peaks(&format!("cantilever h {:.3}", h), &m, &r, &rs);
+        energies.push((h, est.unorm2, est.eta, estl.eta, w));
+    }
+    // effectivity against the finest as reference: ||e||^2 ~ |u_ref|^2 - |u_h|^2
+    let uref = energies.last().unwrap().1;
+    for (h, u2, eta, etal, _) in &energies[..energies.len() - 1] {
+        let tr = (uref - u2).max(0.0).sqrt();
+        println!("  cantilever ref-finest h {:.3}: true~ {:.4e} theta SPR {:.4} L2 {:.4}", h, tr, eta / tr, etal / tr);
+    }
+}
+
+fn hoop(s: &[f64; 6], x: Vec3) -> f64 {
+    let r2 = x.x * x.x + x.y * x.y;
+    (s[0] * x.y * x.y - 2.0 * s[5] * x.x * x.y + s[1] * x.x * x.x) / r2
+}
+fn radial_stress(s: &[f64; 6], x: Vec3) -> f64 {
+    let r2 = x.x * x.x + x.y * x.y;
+    (s[0] * x.x * x.x + 2.0 * s[5] * x.x * x.y + s[1] * x.y * x.y) / r2
+}
+
+fn p_lame() {
+    println!("== Lame (iso fixture), samples: hoop / radial at r_i, r_o (face node means)");
+    let (ri, ro, p, e_, nu) = (10.0, 20.0, 100.0, 200000.0, 0.3);
+    let k = p * ri * ri / (ro * ro - ri * ri);
+    let st = |r: f64| k * (1.0 + ro * ro / (r * r));
+    let sr = |r: f64| k * (1.0 - ro * ro / (r * r));
+    let exact = |x: Vec3| -> [f64; 6] {
+        let r2 = x.x * x.x + x.y * x.y;
+        let r = r2.sqrt();
+        let (c, s) = (x.x / r, x.y / r);
+        let (a, b) = (sr(r), st(r));
+        [a * c * c + b * s * s, a * s * s + b * c * c, 0.0, 0.0, 0.0, (a - b) * s * c]
+    };
+    let u = |r: f64| p * ri * ri / (e_ * (ro * ro - ri * ri)) * ((1.0 - nu) * r + (1.0 + nu) * ro * ro / r);
+    let _ = u;
+    let mat = iso_fixture();
+    let d = mat.stiffness().unwrap().value;
+    let sc = compliance(&mat);
+    let pr = quarter_annulus(ri, ro);
+    let mut rows = Vec::new();
+    for h in [10.0, 5.0, 2.5] {
+        let m = mesh(&pr, 10.0, h);
+        let on_r = |rr: f64| name_where(&m, |x| ((x.x * x.x + x.y * x.y).sqrt() - rr).abs() <= 1e-9);
+        let mut s = Study::new(&m, &mat, T);
+        s.road = Road::Envelope;
+        s.supports = vec![
+            Support::Roller { face: name_where(&m, |x| x.x.abs() <= 1e-9) },
+            Support::Roller { face: name_where(&m, |x| x.y.abs() <= 1e-9) },
+            Support::Roller { face: name_where(&m, |x| x.z.abs() <= 1e-9) },
+        ];
+        s.loads = vec![Load::Pressure { face: on_r(ri), p }];
+        let (r, _, _) = study_run(&format!("lame h {}", h), &s);
+        let (rs, stt) = spr(&m, &r, 2, 1e-9);
+        let rl = l2proj(&m, &r, &d);
+        let (es, _) = estimate(&m, &r, &d, &sc, &rs);
+        let (el, _) = estimate(&m, &r, &d, &sc, &rl);
+        let truth = energy_err(&m, &r, &d, &sc, &|x, _, _| exact(x)).iter().sum::<f64>().sqrt();
+        let ni = face_nodes(&m, on_r(ri));
+        let no = face_nodes(&m, on_r(ro));
+        for (lbl, f) in [("avg", &r.nodal_stress), ("SPR", &rs), ("L2", &rl)] {
+            println!(
+                "  h {}: {} hoop_i {:+.4} % hoop_o {:+.4} % sr_i {:.3} sr_o {:.3}",
+                h, lbl,
+                100.0 * (mean(&ni, |k| hoop(&f[k], m.nodes[k])) / st(ri) - 1.0),
+                100.0 * (mean(&no, |k| hoop(&f[k], m.nodes[k])) / st(ro) - 1.0),
+                mean(&ni, |k| radial_stress(&f[k], m.nodes[k])),
+                mean(&no, |k| radial_stress(&f[k], m.nodes[k]))
+            );
+        }
+        // pointwise: max nodal error of the recovered fields vs exact over all nodes (relative to peak vM exact)
+        let pk = vm(&exact(Vec3::new(ri, 0.0, 0.0)));
+        let mx = |f: &Vec<[f64; 6]>| (0..m.nodes.len()).map(|k| { let ex = exact(m.nodes[k]); (0..6).map(|c| (f[k][c] - ex[c]).abs()).fold(0.0, f64::max) }).fold(0.0, f64::max) / pk;
+        println!("  h {}: max nodal |err|/peak avg {:.4e} SPR {:.4e} L2 {:.4e}; SPR {:?}", h, mx(&r.nodal_stress), mx(&rs), mx(&rl), stt);
+        println!("  h {}: eta SPR {:.6e} L2 {:.6e} TRUE {:.6e} theta SPR {:.4} L2 {:.4} |u|_E^2 {:.8e} rel SPR {:.4e} rel TRUE {:.4e}", h, es.eta, el.eta, truth, es.eta / truth, el.eta / truth, es.unorm2, es.eta / (es.unorm2 + es.eta * es.eta).sqrt(), truth / (es.unorm2 + truth * truth).sqrt());
+        peaks(&format!("lame h {}", h), &m, &r, &rs);
+        let hm = mean(&ni, |k| hoop(&r.nodal_stress[k], m.nodes[k]));
+        rows.push((h, es.eta, truth, hm));
+    }
+    for w in rows.windows(2) {
+        println!("  lame rate h {} -> {}: eta {:.3} true {:.3}", w[0].0, w[1].0, (w[0].1 / w[1].1).ln() / 2f64.ln(), (w[0].2 / w[1].2).ln() / 2f64.ln());
+    }
+    let q: Vec<f64> = rows.iter().map(|r| r.3).collect();
+    println!("  lame hoop_i values {:?} exact {}", q, st(ri));
+}
+
+fn p_hanging() {
+    println!("== hanging bar (s235), sample: mid-height sigma_zz vs rho g 50");
+    let mat = s235();
+    let d = mat.stiffness().unwrap().value;
+    let sc = compliance(&mat);
+    let rho = mat.density().unwrap().value;
+    let l = 100.0;
+    let p = rect(10.0, 10.0);
+    for h in [10.0, 5.0, 10.0 / 3.0] {
+        let m = mesh(&p, l, h);
+        let top = name_where(&m, |x| x.z == l);
+        let mut s = Study::new(&m, &mat, T);
+        s.road = Road::Envelope;
+        s.supports = vec![
+            Support::Point { at: Vec3::new(0.0, 0.0, l), axes: [true, true, false] },
+            Support::Point { at: Vec3::new(10.0, 0.0, l), axes: [false, true, false] },
+            Support::Roller { face: top },
+        ];
+        s.loads = vec![Load::Gravity { g: Vec3::new(0.0, 0.0, -G) }];
+        let (r, _, _) = study_run(&format!("hanging h {:.3}", h), &s);
+        let (rs, stt) = spr(&m, &r, 2, 1e-9);
+        let rl = l2proj(&m, &r, &d);
+        let (es, _) = estimate(&m, &r, &d, &sc, &rs);
+        let (el, _) = estimate(&m, &r, &d, &sc, &rl);
+        let truth = energy_err(&m, &r, &d, &sc, &|x, _, _| [0.0, 0.0, rho * G * x.z, 0.0, 0.0, 0.0]).iter().sum::<f64>().sqrt();
+        let zero = energy_err(&m, &r, &d, &sc, &|_, _, _| [0.0; 6]).iter().sum::<f64>();
+        let mids: Vec<usize> = (0..m.nodes.len()).filter(|&k| m.nodes[k].z == 50.0).collect();
+        let r0 = rho * G * 50.0;
+        println!("  h {:.3}: mid sigma_zz err avg {:+.3e} SPR {:+.3e} L2 {:+.3e} {:?}", h, mean(&mids, |k| r.nodal_stress[k][2]) / r0 - 1.0, mean(&mids, |k| rs[k][2]) / r0 - 1.0, mean(&mids, |k| rl[k][2]) / r0 - 1.0, stt);
+        println!("  h {:.3}: eta SPR {:.4e} L2 {:.4e} TRUE {:.4e} theta SPR {:.4} L2 {:.4} | energy identity int sh:S:sh {:.12e} vs u'Ku {:.12e} rel {:.2e}", h, es.eta, el.eta, truth, es.eta / truth, el.eta / truth, zero, 2.0 * r.energy, (zero / (2.0 * r.energy) - 1.0).abs());
+        // where is the true error?
+        let per = energy_err(&m, &r, &d, &sc, &|x, _, _| [0.0, 0.0, rho * G * x.z, 0.0, 0.0, 0.0]);
+        let mut idx: Vec<usize> = (0..per.len()).collect();
+        idx.sort_by(|a, b| per[*b].partial_cmp(&per[*a]).unwrap());
+        let top: Vec<String> = idx[..3].iter().map(|&e| { let c = m.element(e); let x = c[..4].iter().fold(Vec3::ZERO, |a, p| a + *p) * 0.25; format!("({:.1},{:.1},{:.1}) {:.2e}", x.x, x.y, x.z, per[e].sqrt()) }).collect();
+        println!("  h {:.3}: true top-3 {:?}", h, top);
+    }
+}
+
+fn p_transverse() {
+    println!("== transverse (uniform stress, iso fixture for compliance simplicity) ");
+    let mat = iso_fixture();
+    let d = mat.stiffness().unwrap().value;
+    let sc = compliance(&mat);
+    let m = mesh(&rect(10.0, 10.0), 20.0, 5.0);
+    let start = name_where(&m, |x| x.z == 0.0);
+    let end = name_where(&m, |x| x.z == 20.0);
+    let mut s = Study::new(&m, &mat, T);
+    s.supports = vec![
+        Support::Point { at: Vec3::ZERO, axes: [true, true, false] },
+        Support::Point { at: Vec3::new(10.0, 0.0, 0.0), axes: [false, true, false] },
+        Support::Roller { face: start },
+    ];
+    s.loads = vec![Load::Force { face: end, total: Vec3::new(0.0, 0.0, 100.0) }];
+    let (r, _, _) = study_run("transverse", &s);
+    let (rs, _) = spr(&m, &r, 2, 1e-9);
+    let rl = l2proj(&m, &r, &d);
+    let (es, _) = estimate(&m, &r, &d, &sc, &rs);
+    let (el, _) = estimate(&m, &r, &d, &sc, &rl);
+    let truth = energy_err(&m, &r, &d, &sc, &|_, _, _| [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]).iter().sum::<f64>().sqrt();
+    println!("  eta SPR {:.4e} L2 {:.4e} TRUE {:.4e} |u|_E {:.4e} rel SPR {:.2e}", es.eta, el.eta, truth, es.unorm2.sqrt(), es.eta / es.unorm2.sqrt());
+    let mx = |f: &Vec<[f64; 6]>| f.iter().map(|v| (v[2] - 1.0).abs().max(v[0].abs()).max(v[1].abs())).fold(0.0, f64::max);
+    println!("  max nodal |err| avg {:.2e} SPR {:.2e} L2 {:.2e}", mx(&r.nodal_stress), mx(&rs), mx(&rl));
+}
+
+fn p_kirsch() {
+    println!("== Kirsch (iso fixture), sample: sigma_xx at (0,10,z) / 100");
+    let mat = iso_fixture();
+    let d = mat.stiffness().unwrap().value;
+    let sc = compliance(&mat);
+    let p = quarter_plate();
+    let mut en = Vec::new();
+    for h in [7.86, 5.24, 3.93] {
+        let m = mesh(&p, 2.0, h);
+        let mut s = Study::new(&m, &mat, T);
+        s.road = Road::Pcg;
+        s.supports = vec![
+            Support::Roller { face: name_where(&m, |x| x.x.abs() <= 1e-9) },
+            Support::Roller { face: name_where(&m, |x| x.y.abs() <= 1e-9) },
+            Support::Roller { face: name_where(&m, |x| x.z.abs() <= 1e-9) },
+        ];
+        s.loads = vec![Load::Force { face: name_where(&m, |x| (x.x - 100.0).abs() <= 1e-9), total: Vec3::new(100.0 * 100.0 * 2.0, 0.0, 0.0) }];
+        let (r, _, _) = study_run(&format!("kirsch h {}", h), &s);
+        let (rs, stt) = spr(&m, &r, 2, 1e-9);
+        let rl = l2proj(&m, &r, &d);
+        let (es, per) = estimate(&m, &r, &d, &sc, &rs);
+        let (el, _) = estimate(&m, &r, &d, &sc, &rl);
+        let edge: Vec<usize> = (0..m.nodes.len()).filter(|&k| m.nodes[k].x.abs() <= 1e-9 && (m.nodes[k].y - 10.0).abs() <= 1e-9).collect();
+        let kt = |f: &Vec<[f64; 6]>| mean(&edge, |k| f[k][0]) / 100.0;
+        let hw = (2.0 + 0.9f64.powi(3)) / 0.9;
+        println!("  h {}: Kt avg {:.4} ({:+.3} %) SPR {:.4} ({:+.3} %) L2 {:.4} ({:+.3} %) {:?}", h, kt(&r.nodal_stress), 100.0 * (kt(&r.nodal_stress) / hw - 1.0), kt(&rs), 100.0 * (kt(&rs) / hw - 1.0), kt(&rl), 100.0 * (kt(&rl) / hw - 1.0), stt);
+        let mut idx: Vec<usize> = (0..per.len()).collect();
+        idx.sort_by(|a, b| per[*b].partial_cmp(&per[*a]).unwrap());
+        let top: Vec<String> = idx[..5].iter().map(|&e| { let c = m.element(e); let x = c[..4].iter().fold(Vec3::ZERO, |a, p| a + *p) * 0.25; format!("({:.1},{:.1},{:.1}) r={:.1}", x.x, x.y, x.z, (x.x * x.x + x.y * x.y).sqrt()) }).collect();
+        println!("  h {}: eta SPR {:.4e} L2 {:.4e} |u|_E^2 {:.8e} rel SPR {:.4e}; top-5 {:?}", h, es.eta, el.eta, es.unorm2, es.eta / (es.unorm2 + es.eta * es.eta).sqrt(), top);
+        peaks(&format!("kirsch h {}", h), &m, &r, &rs);
+        en.push((h, es.unorm2, es.eta, el.eta));
+    }
+    let uref = en.last().unwrap().1;
+    for (h, u2, eta, etal) in &en[..en.len() - 1] {
+        let tr = (uref - u2).max(0.0).sqrt();
+        println!("  kirsch ref-finest h {}: true~ {:.4e} theta SPR {:.4} L2 {:.4}", h, tr, eta / tr, etal / tr);
+    }
+}
+
+fn p_gravity_cantilever() {
+    println!("== gravity cantilever (s235): mid-span sigma_zz on y = 10 vs beam w(L-z)^2/2 c / I");
+    let mat = s235();
+    let rho = mat.density().unwrap().value;
+    let p = rect(10.0, 10.0);
+    let w = rho * G * 100.0;
+    let sig = w * 50.0 * 50.0 / 2.0 * 5.0 / (10.0f64.powi(4) / 12.0);
+    for h in [10.0, 5.0, 10.0 / 3.0] {
+        let m = mesh(&p, 100.0, h);
+        let root = name_where(&m, |x| x.z == 0.0);
+        let mut s = Study::new(&m, &mat, T);
+        s.road = Road::Envelope;
+        s.supports = vec![Support::Fixed { face: root }];
+        s.loads = vec![Load::Gravity { g: Vec3::new(0.0, -G, 0.0) }];
+        let (r, _, _) = study_run(&format!("gravity cantilever h {:.3}", h), &s);
+        let (rs, _) = spr(&m, &r, 2, 1e-9);
+        let d = mat.stiffness().unwrap().value;
+        let rl = l2proj(&m, &r, &d);
+        let mids: Vec<usize> = (0..m.nodes.len()).filter(|&k| m.nodes[k].z == 50.0 && m.nodes[k].y == 10.0).collect();
+        println!("  h {:.3}: mid sigma_zz err avg {:+.4} % SPR {:+.4} % L2 {:+.4} %", h, 100.0 * (mean(&mids, |k| r.nodal_stress[k][2]) / sig - 1.0), 100.0 * (mean(&mids, |k| rs[k][2]) / sig - 1.0), 100.0 * (mean(&mids, |k| rl[k][2]) / sig - 1.0));
+    }
+}
+
+// ---------------------------------------------------------------- P4: roller edges
+/// Interior dihedral angle (degrees) at every edge shared by a roller-face triangle and a boundary triangle of a face no
+/// support names, using the free triangle's quadratic normal at the shared edge's mid node.
+fn roller_edges(m: &VolMesh, rollers: &[Name], held: &[Name]) -> Vec<(f64, Vec3)> {
+    let mut edges: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
+    for (ti, b) in m.boundary.iter().enumerate() {
+        for k in 0..3 {
+            let (a, c) = (b.nodes[k], b.nodes[(k + 1) % 3]);
+            edges.entry((a.min(c), a.max(c))).or_default().push(ti);
+        }
+    }
+    let mut out = Vec::new();
+    for (&(a, c), tris) in &edges {
+        for &tr in tris {
+            for &tf in tris {
+                let (br, bf) = (&m.boundary[tr], &m.boundary[tf]);
+                if !rollers.contains(&br.name) || rollers.contains(&bf.name) || held.contains(&bf.name) || br.name == bf.name {
+                    continue;
+                }
+                let x = |i: u32| m.nodes[i as usize];
+                let nr = (x(br.nodes[1]) - x(br.nodes[0])).cross(x(br.nodes[2]) - x(br.nodes[0]));
+                let nr = nr * (1.0 / nr.mag());
+                // the free tri's local index of the shared edge and its mid node's (s,t)
+                let ka = (0..3).find(|&k| bf.nodes[k] == a).unwrap();
+                let kc = (0..3).find(|&k| bf.nodes[k] == c).unwrap();
+                let corner_st = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+                let st = [(corner_st[ka][0] + corner_st[kc][0]) * 0.5, (corner_st[ka][1] + corner_st[kc][1]) * 0.5];
+                let (_, dn) = face_shape(true, st);
+                let (mut xs, mut xt) = (Vec3::ZERO, Vec3::ZERO);
+                for j in 0..6 {
+                    xs += x(bf.nodes[j]) * dn[j][0];
+                    xt += x(bf.nodes[j]) * dn[j][1];
+                }
+                let nf = xs.cross(xt);
+                let nf = nf * (1.0 / nf.mag());
+                let theta = nr.dot(nf).clamp(-1.0, 1.0).acos();
+                let kopp = 3 - ka - kc;
+                let mid = (x(a) + x(c)) * 0.5;
+                let convex = (x(bf.nodes[kopp]) - mid).dot(nr) < 0.0;
+                let alpha = if convex { PI - theta } else { PI + theta };
+                out.push((alpha.to_degrees(), mid));
+            }
+        }
+    }
+    out
+}
+
+fn p_roller() {
+    println!("== roller-edge detection");
+    let summarize = |lbl: &str, v: &[(f64, Vec3)]| {
+        let mut bins: BTreeMap<i64, (usize, f64, f64)> = BTreeMap::new();
+        for (a, _) in v {
+            let k = (a / 5.0).round() as i64 * 5;
+            let e = bins.entry(k).or_insert((0, f64::INFINITY, f64::NEG_INFINITY));
+            e.0 += 1;
+            e.1 = e.1.min(*a);
+            e.2 = e.2.max(*a);
+        }
+        println!("  {}: {} edges; by nearest 5 deg: {:?}", lbl, v.len(), bins);
+    };
+    // benchmarks
+    for h in [7.86, 3.93] {
+        let m = mesh(&quarter_plate(), 2.0, h);
+        let rs = [name_where(&m, |x| x.x.abs() <= 1e-9), name_where(&m, |x| x.y.abs() <= 1e-9), name_where(&m, |x| x.z.abs() <= 1e-9)];
+        summarize(&format!("kirsch h {}", h), &roller_edges(&m, &rs, &[]));
+    }
+    for h in [10.0, 5.0, 2.5] {
+        let m = mesh(&quarter_annulus(10.0, 20.0), 10.0, h);
+        let rs = [name_where(&m, |x| x.x.abs() <= 1e-9), name_where(&m, |x| x.y.abs() <= 1e-9), name_where(&m, |x| x.z.abs() <= 1e-9)];
+        summarize(&format!("lame h {}", h), &roller_edges(&m, &rs, &[]));
+    }
+    {
+        let m = mesh(&rect(10.0, 10.0), 100.0, 5.0);
+        summarize("hanging h 5", &roller_edges(&m, &[name_where(&m, |x| x.z == 100.0)], &[]));
+    }
+    // trapezoids: bottom roller, the side angle 65 / 90 / 120 degrees
+    for (lbl, pts) in [
+        ("trapezoid 65", vec![(0.0, 0.0), (10.0, 0.0), (10.0 - 4.663, 10.0), (4.663, 10.0)]),
+        ("trapezoid 120", vec![(0.0, 0.0), (10.0, 0.0), (10.0 + 5.7735, 10.0), (-5.7735, 10.0)]),
+        ("split bottom 180", vec![(0.0, 0.0), (5.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]),
+    ] {
+        let pr = Profile { outer: lines(&pts), holes: vec![] };
+        let m = mesh(&pr, 20.0, 2.5);
+        let split = lbl == "split bottom 180";
+        let bottom = name_where(&m, |x| x.y.abs() <= 1e-9 && (!split || x.x <= 5.0 + 1e-9));
+        let v = roller_edges(&m, &[bottom], &[]);
+        summarize(lbl, &v);
+    }
+    // the singular-suspect study: split bottom, roller on the left half
+    let mat = iso_fixture();
+    for h in [5.0, 2.5, 1.25] {
+        let pr = Profile { outer: lines(&[(0.0, 0.0), (5.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]), holes: vec![] };
+        let m = mesh(&pr, 20.0, h);
+        let left = name_where(&m, |x| x.y.abs() <= 1e-9 && x.x <= 5.0 + 1e-9);
+        let top = name_where(&m, |x| (x.y - 10.0).abs() <= 1e-9);
+        let mut s = Study::new(&m, &mat, T);
+        s.road = Road::Envelope;
+        s.supports = vec![
+            Support::Roller { face: left },
+            Support::Roller { face: name_where(&m, |x| x.z.abs() <= 1e-9) },
+            Support::Roller { face: name_where(&m, |x| x.x.abs() <= 1e-9) },
+        ];
+        s.loads = vec![Load::Pressure { face: top, p: 1.0 }];
+        let (r, _, _) = study_run(&format!("half roller h {}", h), &s);
+        let near: Vec<usize> = (0..m.nodes.len()).filter(|&k| (m.nodes[k].x - 5.0).abs() <= 1e-9 && m.nodes[k].y.abs() <= 1e-9).collect();
+        let pk_edge = near.iter().map(|&k| r.nodal_von_mises[k]).fold(0.0, f64::max);
+        println!("  half roller h {}: worst {:.4} at {:?} on_support {} | max vM on the roller edge line {:.4}", h, r.worst.von_mises, r.worst.point, r.worst.on_support, pk_edge);
+    }
+}
+
+// ---------------------------------------------------------------- P5: coarse measures
+fn coarse(m: &VolMesh, lbl: &str) {
+    let mut names: Vec<Name> = Vec::new();
+    for b in &m.boundary {
+        if !names.contains(&b.name) {
+            names.push(b.name);
+        }
+    }
+    for n in names {
+        let tris: Vec<&volmesh_core::BoundaryTri> = m.boundary.iter().filter(|b| b.name == n).collect();
+        let x = |i: u32| m.nodes[i as usize];
+        // planarity (all six nodes vs the first triangle's plane)
+        let t0 = tris[0];
+        let nv = (x(t0.nodes[1]) - x(t0.nodes[0])).cross(x(t0.nodes[2]) - x(t0.nodes[0]));
+        let nv = nv * (1.0 / nv.mag());
+        let dev = tris.iter().flat_map(|t| t.nodes.iter()).map(|&i| (x(i) - x(t0.nodes[0])).dot(nv).abs()).fold(0.0, f64::max);
+        // per-edge arc angle from the sagitta of the mid node
+        let mut phimax = 0.0f64;
+        for t in &tris {
+            for k in 0..3 {
+                let (a, b, mm) = (x(t.nodes[k]), x(t.nodes[(k + 1) % 3]), x(t.nodes[3 + k]));
+                let c = a.dist(b);
+                let s = mm.dist((a + b) * 0.5);
+                phimax = phimax.max(4.0 * (2.0 * s / c).atan());
+            }
+        }
+        // dominant normal: top eigenvector of sum a n n^T (corner normals of each tri)
+        let mut nn = [0.0f64; 9];
+        for t in &tris {
+            let v = (x(t.nodes[1]) - x(t.nodes[0])).cross(x(t.nodes[2]) - x(t.nodes[0]));
+            let a = v.mag();
+            let u = v * (1.0 / a);
+            let uu = [u.x, u.y, u.z];
+            for i in 0..3 {
+                for j in 0..3 {
+                    nn[3 * i + j] += a * uu[i] * uu[j];
+                }
+            }
+        }
+        let (_, ve) = jacobi_sym(&nn, 3);
+        let nbar = Vec3::new(ve[2], ve[5], ve[8]);
+        // boundary edges of the face (corner pairs used once), candidate directions
+        let mut cnt: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+        for t in &tris {
+            for k in 0..3 {
+                let (a, b) = (t.nodes[k], t.nodes[(k + 1) % 3]);
+                *cnt.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        let nodes: Vec<u32> = {
+            let mut v: Vec<u32> = tris.iter().flat_map(|t| t.nodes[..3].iter().copied()).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        let mut best = (f64::INFINITY, Vec3::ZERO);
+        for (&(a, b), &c) in &cnt {
+            if c != 1 {
+                continue;
+            }
+            let e = x(b) - x(a);
+            let ep = e - nbar * e.dot(nbar);
+            if ep.mag() <= 1e-12 {
+                continue;
+            }
+            let dvec = nbar.cross(ep * (1.0 / ep.mag()));
+            let (lo, hi) = nodes.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &i| (lo.min(x(i).dot(dvec)), hi.max(x(i).dot(dvec))));
+            if hi - lo < best.0 {
+                best = (hi - lo, dvec);
+            }
+        }
+        // BFS hops across d
+        let d = best.1;
+        let (lo, hi) = nodes.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &i| (lo.min(x(i).dot(d)), hi.max(x(i).dot(d))));
+        let mut adjm: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for &(a, b) in cnt.keys() {
+            adjm.entry(a).or_default().push(b);
+            adjm.entry(b).or_default().push(a);
+        }
+        let mut dist: BTreeMap<u32, usize> = BTreeMap::new();
+        let mut q = std::collections::VecDeque::new();
+        for &i in &nodes {
+            if x(i).dot(d) <= lo + 1e-6 {
+                dist.insert(i, 0);
+                q.push_back(i);
+            }
+        }
+        while let Some(i) = q.pop_front() {
+            let di = dist[&i];
+            for &j in &adjm[&i] {
+                if !dist.contains_key(&j) {
+                    dist.insert(j, di + 1);
+                    q.push_back(j);
+                }
+            }
+        }
+        let hops = nodes.iter().filter(|&&i| x(i).dot(d) >= hi - 1e-6).map(|i| dist[i]).min().unwrap();
+        let curved = dev > T.lin;
+        println!(
+            "  {} face {:?} {} {}: tris {} planar-dev {:.2e} width {:.3} along ({:.3},{:.3},{:.3}) hops {} | max edge arc {:.3} deg -> per quarter {:.3}",
+            lbl, n.op, format!("{:?}", n.role), n.a * 100 + n.b, tris.len(), dev, best.0, d.x, d.y, d.z, hops, phimax.to_degrees(),
+            if curved { FRAC_PI_2 / phimax } else { f64::INFINITY }
+        );
+    }
+}
+fn p_coarse() {
+    println!("== coarse measures");
+    for h in [7.86, 5.24, 3.93] {
+        coarse(&mesh(&quarter_plate(), 2.0, h), &format!("kirsch {}", h));
+    }
+    for h in [10.0, 5.0, 2.5] {
+        coarse(&mesh(&quarter_annulus(10.0, 20.0), 10.0, h), &format!("lame {}", h));
+    }
+    for h in [10.0, 5.0] {
+        coarse(&mesh(&rect(10.0, 10.0), 100.0, h), &format!("bar {}", h));
+    }
+}
+
+
+fn p_unconv() {
+    println!("== unconverged candidates and the traction-hung bar");
+    let mat = iso_fixture();
+    let d = mat.stiffness().unwrap().value;
+    let sc = compliance(&mat);
+    let pr = quarter_annulus(10.0, 20.0);
+    for (order, hs) in [(Order::T10, vec![20.0, 10.0]), (Order::T4, vec![10.0, 5.0, 2.5])] {
+        for h in hs {
+            let m = match std::panic::catch_unwind(|| mesh(&pr, 10.0, h)) { Ok(m) => m, Err(_) => { println!("  lame {:?} h {}: mesh refused", order, h); continue; } };
+            let mut s = Study::new(&m, &mat, T);
+            s.order = order;
+            s.road = Road::Envelope;
+            s.supports = vec![
+                Support::Roller { face: name_where(&m, |x| x.x.abs() <= 1e-9) },
+                Support::Roller { face: name_where(&m, |x| x.y.abs() <= 1e-9) },
+                Support::Roller { face: name_where(&m, |x| x.z.abs() <= 1e-9) },
+            ];
+            s.loads = vec![Load::Pressure { face: name_where(&m, |x| ((x.x * x.x + x.y * x.y).sqrt() - 10.0).abs() <= 1e-9), p: 100.0 }];
+            let (r, _, _) = study_run(&format!("lame {:?} h {}", order, h), &s);
+            let sf = r.safety.as_ref().unwrap();
+            println!("  lame {:?} h {}: FoS {:?} at {:?} worst vM {:.4} on_support {}", order, h, sf.factor, sf.at, r.worst.von_mises, r.worst.on_support);
+        }
+    }
+    let p = quarter_plate();
+    for h in [15.72, 7.86] {
+        let m = match std::panic::catch_unwind(|| mesh(&p, 2.0, h)) { Ok(m) => m, Err(_) => { println!("  kirsch h {}: mesh refused", h); continue; } };
+        let mut s = Study::new(&m, &mat, T);
+        s.road = Road::Pcg;
+        s.supports = vec![
+            Support::Roller { face: name_where(&m, |x| x.x.abs() <= 1e-9) },
+            Support::Roller { face: name_where(&m, |x| x.y.abs() <= 1e-9) },
+            Support::Roller { face: name_where(&m, |x| x.z.abs() <= 1e-9) },
+        ];
+        s.loads = vec![Load::Force { face: name_where(&m, |x| (x.x - 100.0).abs() <= 1e-9), total: Vec3::new(20000.0, 0.0, 0.0) }];
+        let (r, _, _) = study_run(&format!("kirsch h {}", h), &s);
+        let sf = r.safety.as_ref().unwrap();
+        println!("  kirsch h {}: FoS {:?} at {:?}", h, sf.factor, sf.at);
+    }
+    // traction-hung bar: top traction = weight, 3-2-1 points, gravity
+    let st = s235();
+    let rho = st.density().unwrap().value;
+    let ds = st.stiffness().unwrap().value;
+    let ss = compliance(&st);
+    for h in [10.0, 5.0] {
+        let m = mesh(&rect(10.0, 10.0), 100.0, h);
+        let top = name_where(&m, |x| x.z == 100.0);
+        let mut s = Study::new(&m, &st, T);
+        s.road = Road::Envelope;
+        s.supports = vec![
+            Support::Point { at: Vec3::new(0.0, 0.0, 100.0), axes: [true, true, true] },
+            Support::Point { at: Vec3::new(10.0, 0.0, 100.0), axes: [false, true, true] },
+            Support::Point { at: Vec3::new(0.0, 10.0, 100.0), axes: [false, false, true] },
+        ];
+        s.loads = vec![Load::Gravity { g: Vec3::new(0.0, 0.0, -G) }, Load::Force { face: top, total: Vec3::new(0.0, 0.0, rho * G * 100.0 * 100.0) }];
+        match run(&s) {
+            Ok(r) => {
+                let (rs, _) = spr(&m, &r, 2, 1e-9);
+                let (es, _) = estimate(&m, &r, &ds, &ss, &rs);
+                let truth = energy_err(&m, &r, &ds, &ss, &|x, _, _| [0.0, 0.0, rho * G * x.z, 0.0, 0.0, 0.0]).iter().sum::<f64>().sqrt();
+                println!("  traction-hung h {}: eta {:.3e} true {:.3e} |u|_E {:.3e} reactions {:?}", h, es.eta, truth, (2.0 * r.energy).sqrt(), r.reactions.iter().map(|x| x.force).collect::<Vec<_>>());
+            }
+            Err(e) => println!("  traction-hung h {}: {}", h, e),
+        }
+    }
+    let _ = d; let _ = sc;
+}
+
+fn main() {
+    let which: Vec<String> = std::env::args().skip(1).collect();
+    let all = which.is_empty();
+    let on = |s: &str| all || which.iter().any(|w| w == s);
+    let t = Instant::now();
+    if on("roller") {
+        p_roller();
+    }
+    if on("coarse") {
+        p_coarse();
+    }
+    if on("transverse") {
+        p_transverse();
+    }
+    if on("hanging") {
+        p_hanging();
+    }
+    if on("lame") {
+        p_lame();
+    }
+    if on("cantilever") {
+        p_cantilever();
+    }
+    if on("gravity") {
+        p_gravity_cantilever();
+    }
+    if which.iter().any(|w| w == "unconv") {
+        p_unconv();
+    }
+    if on("kirsch") {
+        p_kirsch();
+    }
+    println!("probe wall {:.1} s", t.elapsed().as_secs_f64());
+}

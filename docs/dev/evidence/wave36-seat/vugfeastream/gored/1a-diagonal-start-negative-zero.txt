@@ -1,0 +1,17 @@
+GO-RED 1a-diagonal-start-negative-zero
+file: unaos/libs/cad/fea_core/src/assemble.rs
+mutation: replace
+  OLD:         val[row_start[r]] = 0.0;
+  NEW:         val[row_start[r]] = -0.0;
+command: cargo test --offline --locked -p fea_core --test stream_identity unused_nodes
+rc=101
+test unused_nodes_keep_a_lone_positive_zero_diagonal ... FAILED
+thread 'unused_nodes_keep_a_lone_positive_zero_diagonal' (15523) panicked at unaos/libs/cad/fea_core/tests/stream_identity.rs:122:5:
+assertion `left == right` failed
+  left: (0, 12, 12)
+ right: (0, 0, 0)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p fea_core --test stream_identity`
+sha256 before 48abedd44faa57dc7aeb4fc515429dc37e00a592efc61471479363e3a31be07f
+sha256 after  48abedd44faa57dc7aeb4fc515429dc37e00a592efc61471479363e3a31be07f
+restored byte-identical

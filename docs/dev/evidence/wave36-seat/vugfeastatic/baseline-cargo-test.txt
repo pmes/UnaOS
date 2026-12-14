@@ -1,0 +1,560 @@
+   Compiling geom_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/geom_core)
+   Compiling yuv_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/media/yuv_core)
+   Compiling vp8_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/media/vp8_core)
+   Compiling raw_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/media/raw_core)
+   Compiling crypto_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/sys/crypto_core)
+   Compiling pixel_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/media/pixel_core)
+   Compiling git_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/vcs/git_core)
+   Compiling font_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/text/font_core)
+   Compiling svg_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/media/svg_core)
+   Compiling zip_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/fs/zip_core)
+   Compiling sketch_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/sketch_core)
+   Compiling mesh_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/mesh_core)
+   Compiling material_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/material_core)
+   Compiling brep_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/brep_core)
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/fea_core)
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 48.74s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/brep_core/be8d65db9967ad7a/out/brep_core-be8d65db9967ad7a)
+
+running 3 tests
+test quad::tests::gl16_is_exact_to_degree_31 ... ok
+test quad::tests::gl4_is_exact_to_degree_7 ... ok
+test quad::tests::trig_on_pieces_is_tight ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/bool.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/brep_core/884e1874993873ee/out/bool-884e1874993873ee)
+
+running 7 tests
+test coplanar_union_refuses_by_name ... ok
+test cube_intersect_an_offset_cube ... ok
+test cube_minus_a_cube_through_one_face ... ok
+test cube_union_an_offset_cube ... ok
+test disjoint_intersection_is_empty ... ok
+test disjoint_union_is_two_solids ... ok
+test plate_minus_a_through_cylinder_keeps_the_cylinder_name ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/curves.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/brep_core/2b6da07d80fa7ff1/out/curves-2b6da07d80fa7ff1)
+
+running 5 tests
+test bad_nurbs_are_refused ... ok
+test clamped_cubic_interpolates_its_ends ... ok
+test closed_form_intersections ... ok
+test degenerate_and_refused_intersections ... ok
+test rational_quadratic_is_a_quarter_circle ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/fillet.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/brep_core/6ed59da7dd9d9b78/out/fillet-6ed59da7dd9d9b78)
+
+running 19 tests
+test a_plane_cone_edge_refuses_by_pair ... ok
+test all_twelve_edges_chamfered_cut_the_corners_with_triangles ... ok
+test all_twelve_edges_filleted_is_the_minkowski_box ... ok
+test boss_base_filleted_adds_the_concave_torus ... ok
+test boss_rim_radius_at_r_refuses ... ok
+test boss_top_rim_chamfered_is_a_cone_frustum ... ok
+test boss_top_rim_filleted_is_a_torus_quarter ... ok
+test concave_edge_of_an_l_block_filleted ... ok
+test four_vertical_edges_filleted_together ... ok
+test hole_rim_filleted_is_the_outer_torus ... ok
+test oblique_corner_refuses_by_reason ... ok
+test one_cube_edge_chamfered ... ok
+test one_cube_edge_filleted_r2 ... ok
+test one_cube_edge_filleted_r6_is_a_valid_part ... ok
+test radius_past_the_face_refuses ... ok
+test three_edges_at_one_vertex_filleted_r2 ... ok
+test two_edges_at_one_vertex_refuse_by_vertex ... ok
+test two_parallel_fillets_that_meet_refuse ... ok
+test unequal_chamfer_at_a_corner_refuses_by_reason ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests/primitives.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/brep_core/4eb0cc041500c226/out/primitives-4eb0cc041500c226)
+
+running 9 tests
+test bad_primitive_parameters_are_refused ... ok
+test box_closed_form ... ok
+test cone_closed_form ... ok
+test cylinder_closed_form ... ok
+test edges_named_finds_one_edge_per_box_name ... ok
+test frustum_closed_form ... ok
+test ids_are_deterministic_and_resolve ... ok
+test sphere_closed_form ... ok
+test torus_closed_form ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/sweep.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/brep_core/1322e658f694f1e5/out/sweep-1322e658f694f1e5)
+
+running 7 tests
+test extrude_below_the_plane_and_oblique ... ok
+test extruded_rectangle_with_a_rectangular_hole ... ok
+test extruded_square_with_a_circular_hole ... ok
+test named_refusals ... ok
+test partial_revolves_validate ... ok
+test revolved_rectangle_is_the_cylinder ... ok
+test washer_has_genus_one ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/validate.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/brep_core/e3885cbdc2514e28/out/validate-e3885cbdc2514e28)
+
+running 5 tests
+test a_dropped_face_leaves_single_coedges ... ok
+test a_flipped_coedge_breaks_its_loop ... ok
+test a_moved_vertex_is_off_its_curve ... ok
+test a_reversed_face_loop_breaks_the_pairing ... ok
+test flipped_faces_are_refused ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/fbfce87e604b841d/out/fea_core-fbfce87e604b841d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/assembly.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/540e5560e21559ea/out/assembly-540e5560e21559ea)
+
+running 3 tests
+test one_element_lands_node_major_bit_for_bit ... ok
+test recalled_is_carried_to_the_assembled_model ... ok
+test refusals_by_name_before_any_answer ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/bar.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/c00b99cc225737e6/out/bar-c00b99cc225737e6)
+
+running 1 test
+test uniaxial_bar_is_exact_for_t4_and_t10 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/cantilever.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/28749aa41cf76519/out/cantilever-28749aa41cf76519)
+
+running 1 test
+test t4_locks_in_bending_and_t10_converges_to_timoshenko ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.53s
+
+     Running tests/convention.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/417375cebe29f6a9/out/convention-417375cebe29f6a9)
+
+running 2 tests
+test a_general_linear_field_gives_its_engineering_strain_everywhere ... ok
+test pure_shear_gives_the_engineering_strain_and_g_gamma ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/determinism.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/3ea2e3d3aaacda62/out/determinism-3ea2e3d3aaacda62)
+
+running 1 test
+test same_input_same_bits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/loads.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/8dd3afd3b8232656/out/loads-8dd3afd3b8232656)
+
+running 3 tests
+test body_force_pattern_and_gravity_total ... ok
+test face_tractions_distribute_as_the_closed_form ... ok
+test follower_pressure_on_curved_faces ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/order.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/bba59fdbefec5cbe/out/order-bba59fdbefec5cbe)
+
+running 1 test
+test c3d10_node_and_face_order_are_the_literals ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/orthotropic.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/c15058225814453c/out/orthotropic-c15058225814453c)
+
+running 1 test
+test rotated_material_on_the_rotated_element_is_the_rotated_stiffness ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/patch.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/6204c8025584fb94/out/patch-6204c8025584fb94)
+
+running 1 test
+test patch_test_t4_and_t10_on_a_distorted_cube ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+     Running tests/quadrature.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/0b5d7e901dcab7f8/out/quadrature-0b5d7e901dcab7f8)
+
+running 2 tests
+test tetrahedron_rules_integrate_their_degree_exactly_and_no_more ... ok
+test triangle_rules_integrate_their_degree_exactly_and_no_more ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/shape.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/2928a2bc762fe56b/out/shape-2928a2bc762fe56b)
+
+running 2 tests
+test linear_completeness_and_derivatives ... ok
+test partition_of_unity_and_kronecker ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/stiffness.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/1e358b68b7303675/out/stiffness-1e358b68b7303675)
+
+running 3 tests
+test refusals_by_name ... ok
+test six_rigid_modes_and_symmetry ... ok
+test the_rule_switch_is_continuous_at_the_tolerance ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/stress.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/58e671087b46699f/out/stress-58e671087b46699f)
+
+running 1 test
+test principal_recovers_the_eigenpairs_and_von_mises_its_forms ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/34ac8d6fc6b8f8a7/out/geom_core-34ac8d6fc6b8f8a7)
+
+running 3 tests
+test predicates::tests::expansions_carry_what_doubles_drop ... ok
+test predicates::tests::exponent_and_scale ... ok
+test predicates::tests::two_product_is_exact ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/dense_bits.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/8cddf936ecb8023e/out/dense_bits-8cddf936ecb8023e)
+
+running 2 tests
+test dense_callers_bits_pinned_at_cut ... ok
+test dense_callers_bits_pinned_at_cut_16 ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/1be521a90362ece2/out/kat-1be521a90362ece2)
+
+running 14 tests
+test bounds ... ok
+test incircle_cocircular_and_one_ulp ... ok
+test lines_planes_segments ... ok
+test orient2d_kettner_grid ... ok
+test orient2d_near_1e300 ... ok
+test orient2d_near_1e_minus_300 ... ok
+test orient3d_coplanar_and_one_ulp ... ok
+test predicate_refusals_are_named ... ok
+test ray_box_and_sphere ... ok
+test ray_triangle_edges ... ok
+test three_four_five ... ok
+test tol_default_and_refusals ... ok
+test transforms_and_matrices ... ok
+test unit_circle ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/linalg.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/d30f26c593e32ffd/out/linalg-d30f26c593e32ffd)
+
+running 5 tests
+test cholesky_profile_keeps_the_envelope ... ok
+test cholesky_solves_spd_and_refuses ... ok
+test jacobi_3x3_known_eigenpairs ... ok
+test jacobi_9x9_dlt_shape_reconstructs ... ok
+test splitmix64_reference_words ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/prop.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/fdebf9f9a606eaae/out/prop-fdebf9f9a606eaae)
+
+running 6 tests
+test directions_are_unit_and_normalize_holds ... ok
+test orient3d_is_antisymmetric ... ok
+test plane_distances ... ok
+test rays_from_every_direction ... ok
+test rotations_keep_lengths_and_axes ... ok
+test transform_round_trips ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/sparse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/fd48260f9ca0b1b9/out/sparse-fd48260f9ca0b1b9)
+
+running 9 tests
+test bad_parameters_and_dimensions_refuse ... ok
+test full_triplets_keep_the_upper_and_refuse_asymmetry ... ok
+test indefinite_refuses_by_name ... ok
+test pcg_and_envelope_agree_on_three_dof_nodes ... ok
+test poisson_2d_manufactured_both_roads ... ok
+test poisson_3d_manufactured_both_roads ... ok
+test rcm_profile_beats_natural_on_a_3d_grid ... ok
+test same_bits_every_run ... ok
+test triplets_sum_duplicates_and_refuse_by_name ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.28s
+
+     Running tests/sparse_budget.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/98fb2c913b67817d/out/sparse_budget-98fb2c913b67817d)
+
+running 1 test
+test budget_refuses_before_allocating ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/605780c315c44c45/out/material_core-605780c315c44c45)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/library.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/5602f5305185b8d5/out/library-5602f5305185b8d5)
+
+running 6 tests
+test a_checked_figure_is_reported_checked ... ok
+test bad_entries_are_refused_by_name ... ok
+test derived_shear_modulus_agrees_with_the_published_figure ... ok
+test library_lookup_and_add_refuse_by_name ... ok
+test no_builtin_figure_claims_checked ... ok
+test the_starting_set_carries_exactly_its_sourced_fields ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/matrix.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/984466fb16fd60f6/out/matrix-984466fb16fd60f6)
+
+running 6 tests
+test bond_rotation ... ok
+test compliance_and_stiffness_are_symmetric_bitwise ... ok
+test isotropic_eigenvalues_are_the_bulk_and_shear_moduli ... ok
+test isotropic_stiffness_is_the_closed_form_and_inverts_the_compliance ... ok
+test positive_definiteness_matches_the_closed_form_condition ... ok
+test transverse_compliance_and_stiffness ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/strength.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/c8f587503ee290da/out/strength-c8f587503ee290da)
+
+running 3 tests
+test a_printed_part_uses_its_weakest_known_strength_and_says_so ... ok
+test bulk_metals_use_their_yield ... ok
+test infill_below_solid_is_refused_by_name ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/units.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/46b167ad6ac8aafa/out/units-46b167ad6ac8aafa)
+
+running 4 tests
+test a_unit_of_the_wrong_kind_is_refused_by_name ... ok
+test every_builtin_figure_and_every_unit_round_trips ... ok
+test factors_are_the_exact_definitions ... ok
+test factors_match_nist_sp811_appendix_b ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/mesh_core/7cd9bb2983b34371/out/mesh_core-7cd9bb2983b34371)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/formats.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/mesh_core/e047db332b0332e1/out/formats-e047db332b0332e1)
+
+running 11 tests
+test obj_reads_the_statements ... ok
+test obj_refusals_are_named ... ok
+test obj_round_trip_is_value_exact ... ok
+test ply_ascii_with_a_quad_and_skipped_data ... ok
+test ply_big_endian_read ... ok
+test ply_binary_round_trip ... ok
+test ply_refusals_are_named ... ok
+test stl_ascii_round_trip ... ok
+test stl_binary_round_trip_is_byte_exact ... ok
+test stl_refusals_are_named ... ok
+test stl_soup_welds_to_the_cube ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/mesh.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/mesh_core/4ba4e213df1288ba/out/mesh-4ba4e213df1288ba)
+
+running 10 tests
+test bvh_pick_on_a_tessellated_sphere ... ok
+test cube_face_normals_and_vertex_normals ... ok
+test cube_minus_a_face_has_one_boundary_loop ... ok
+test empty_mesh_is_harmless ... ok
+test f32_buffers_for_the_viewport ... ok
+test half_edge_refusals_are_named ... ok
+test remove_degenerate_drops_slivers ... ok
+test unit_cube_measures ... ok
+test validate_names_every_refusal ... ok
+test weld_a_soup_of_duplicated_vertices ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+     Running tests/threemf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/mesh_core/222dd72fe032c4fb/out/threemf-222dd72fe032c4fb)
+
+running 9 tests
+test components_compose_through_transforms ... ok
+test hand_written_cube_reads ... ok
+test refusals_by_name ... ok
+test rels_name_the_model_part ... ok
+test stored_and_deflated_packages_read_alike ... ok
+test support_objects_are_ignored_by_name ... ok
+test unit_scales_to_millimetres ... ok
+test write_read_is_bit_exact ... ok
+test write_refuses_what_read_would ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/sketch_core/33944dc6a5545c18/out/sketch_core-33944dc6a5545c18)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/drag.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/sketch_core/23e5e3a8df232a41/out/drag-23e5e3a8df232a41)
+
+running 3 tests
+test drag_a_fixed_point_stays_fixed ... ok
+test drag_an_arc_end_moves_the_arc ... ok
+test drag_one_corner_keeps_the_rest_still ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/erase.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/sketch_core/4383b50a8253c4a8/out/erase-4383b50a8253c4a8)
+
+running 4 tests
+test ids_stay_stable_across_a_removal ... ok
+test removing_a_constraint_gives_back_its_dof ... ok
+test removing_a_point_cascades_its_lines_and_constraints_and_still_solves ... ok
+test set_radius_then_solve_holds_a_radius_constraint ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/profile.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/sketch_core/b63103a433992d2e/out/profile-b63103a433992d2e)
+
+running 3 tests
+test a_branch_bounds_nothing ... ok
+test semicircle_area_is_exact ... ok
+test square_with_a_circular_hole_and_an_island ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/solve.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/sketch_core/c97d13c7a41acb71/out/solve-c97d13c7a41acb71)
+
+running 10 tests
+test a_circle_in_a_point_slot_is_refused_as_wanting_a_point ... ok
+test angle_perpendicular_midpoint_symmetric ... ok
+test bad_references_are_refused_by_name ... ok
+test circles_tangent_diameter_point_on_circle_and_line_distances ... ok
+test conflicting_pair_is_refused_by_name_and_the_sketch_is_unchanged ... ok
+test degenerate_zero_length_line_does_not_panic ... ok
+test rectangle_fully_constrained_has_no_dof ... ok
+test redundant_constraint_is_named_not_refused_and_strict_refuses_it ... ok
+test slot_two_lines_two_tangent_arcs ... ok
+test under_constrained_rectangle_names_its_free_entities ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/volmesh_core/24e5d99d788bb1d0/out/volmesh_core-24e5d99d788bb1d0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/budget.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/volmesh_core/1f916c3602824f5b/out/budget-1f916c3602824f5b)
+
+running 1 test
+test a_refused_mesh_allocates_less_than_its_budget ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+     Running tests/plane.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/volmesh_core/465d8bef844204bc/out/plane-465d8bef844204bc)
+
+running 3 tests
+test ninety_and_sixty_one_degree_corners_mesh ... ok
+test quality_triangulations_of_the_fixtures ... ok
+test triangulation_is_deterministic ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/quadratic.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/volmesh_core/a366e34e8251bc0c/out/quadratic-a366e34e8251bc0c)
+
+running 5 tests
+test a_straight_t10_has_its_corner_tetrahedrons_volume ... ok
+test an_inverted_t10_refuses_by_its_element_index ... ok
+test face_order_is_stri65_and_t6_area_is_exact_on_a_flat_quadratic_triangle ... ok
+test node_order_is_c3d10_pinned_by_one_element_built_by_hand ... ok
+test rules_integrate_every_monomial_to_the_dirichlet_closed_form ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/refuse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/volmesh_core/292e0f4b80e9a6d7/out/refuse-292e0f4b80e9a6d7)
+
+running 7 tests
+test a_vertex_on_the_axis_is_collapsed_and_conforms ... ok
+test brep_refusals_come_back_by_name ... ok
+test crowded_curves_refuse_and_a_smaller_h_meshes ... ok
+test mesh_too_coarse_names_the_entity ... ok
+test not_swept_names_the_fillet_face_and_the_boolean_edge ... ok
+test profile_refusals_name_what_and_where ... ok
+test too_large_refuses_with_its_count ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+
+     Running tests/sweep.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/volmesh_core/45136cdf5162e9d5/out/sweep-45136cdf5162e9d5)
+
+running 7 tests
+test cantilever_bar ... ok
+test hemisphere_revolved ... ok
+test plate_with_a_hole_quarter_model ... ok
+test stepped_shaft_revolved ... ok
+test the_sweep_map_agrees_with_brep_at_the_profile_vertices ... ok
+test thick_cylinder_extruded_annulus ... ok
+test thick_cylinder_revolved ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.32s
+
+   Doc-tests brep_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests fea_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests geom_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests material_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mesh_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests sketch_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests volmesh_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+real	1m14.284s
+user	0m50.654s
+sys	0m4.292s

@@ -1,0 +1,11 @@
+GO-RED budget: tests/budget.rs
+mutation in src/cdt.rs:
+  - let want = (2 * len).max(len + extra).max(64).min(self.cap_tris);
+  + let want = (2 * len).max(len + extra).max(1 << 22);
+command: cargo test --offline --locked -p volmesh_core --test budget -- --test-threads=1
+rc=101
+test a_refused_mesh_allocates_less_than_its_budget ... FAILED
+thread 'a_refused_mesh_allocates_less_than_its_budget' (17818) panicked at unaos/libs/cad/volmesh_core/tests/budget.rs:70:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+error: test failed, to rerun pass `-p volmesh_core --test budget`
+restored: sha256 before 0b9cec476f2f6ead69995f97081312a46972debfc9698957a7fc6fd0bcbceefe after 0b9cec476f2f6ead69995f97081312a46972debfc9698957a7fc6fd0bcbceefe identical=True

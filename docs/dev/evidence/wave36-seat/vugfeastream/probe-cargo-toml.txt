@@ -1,0 +1,14 @@
+[package]
+name = "feastreamprobe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+fea_core = { path = "/home/user/exec/vugfeastream/unaos/libs/cad/fea_core" }
+geom_core = { path = "/home/user/exec/vugfeastream/unaos/libs/cad/geom_core" }
+material_core = { path = "/home/user/exec/vugfeastream/unaos/libs/cad/material_core" }
+volmesh_core = { path = "/home/user/exec/vugfeastream/unaos/libs/cad/volmesh_core" }
+sketch_core = { path = "/home/user/exec/vugfeastream/unaos/libs/cad/sketch_core" }
