@@ -319,3 +319,52 @@ fn demuxstreamtable_two_hour_finish_writes() {
 
 /// Measured at SR1396 (moov bytes, appends, the largest append, box sizes written back, the furthest reach back).
 const TWO_HOUR_FINISH: (u64, usize, usize, usize, u64) = (4_169_821, 64, 65_536, 14, 4_128_765);
+
+/// STREAM-FMP4 (LEDGER SR1403): the one-shot's FRAGMENTED files, pinned on e7074884f BEFORE `mp4_fragmented` moved onto
+/// the one fragment emitter (`build/frag.rs`): B pictures and not, AAC with its priming edit list, colour + btrt,
+/// chapters, sdtp, sidx, mfra, a movie timescale, video only, and fragments of 1 and 7 samples.
+fn fragmented() -> Vec<(&'static str, Vec<MediaTrack>, Mp4Options, Mp4Extras)> {
+    let f = |n: usize| Mp4Options { fragment: n, ..Mp4Options::default() };
+    let e = Mp4Extras::default;
+    let vb = || video(30, true);
+    let sdtp: Vec<u8> = (0..30u8).map(|i| if i % 10 == 0 { 0x20 } else { 0x10 | (i & 0x0c) }).collect();
+    vec![
+        ("frag_b_pcm", vec![vb(), pcm(2)], f(5), e()),
+        ("frag_no_b_aac", vec![video(30, false), aac(2)], f(5), e()),
+        ("frag_aac_edit", vec![vb(), aac(2)], f(5), Mp4Extras { edit_lists: vec![build::mp4a_edit_list(2, 48_000, 1024, 39 * 1024)], ..e() }),
+        ("frag_colour_btrt", vec![vb(), aac(2)], f(5), Mp4Extras { colour: vec![(1, colour())], btrt: vec![(1, (5_000, 40_000, 39_000))], ..e() }),
+        ("frag_chapters", vec![vb(), pcm(2)], f(5), Mp4Extras { chapters: chapters(), ..e() }),
+        ("frag_sdtp", vec![vb()], f(5), Mp4Extras { sdtp: vec![(1, sdtp)], ..e() }),
+        ("frag_sidx", vec![vb(), aac(2)], f(5), Mp4Extras { sidx: true, ..e() }),
+        ("frag_mfra", vec![vb(), aac(2)], f(5), Mp4Extras { mfra: true, ..e() }),
+        ("frag_movie_ts", vec![vb(), pcm(2)], Mp4Options { fragment: 5, movie_timescale: 90_000, ..Mp4Options::default() }, e()),
+        ("frag_video_only", vec![video(30, false)], f(5), e()),
+        ("frag_1", vec![vb(), aac(2)], f(1), Mp4Extras { mfra: true, ..e() }),
+        ("frag_7", vec![vb(), pcm(2)], f(7), Mp4Extras { sidx: true, mfra: true, ..e() }),
+    ]
+}
+
+/// Measured on e7074884f, in `fragmented` order.
+const FRAGMENTED: [(&str, u64); 12] = [
+    ("frag_b_pcm", 0x6541_6d5f_d553_0e9e),
+    ("frag_no_b_aac", 0x0563_cd10_86ab_ddb4),
+    ("frag_aac_edit", 0x2ae5_e1d9_7691_a410),
+    ("frag_colour_btrt", 0xe59a_7057_6a45_d9f9),
+    ("frag_chapters", 0xccee_5867_a8db_23bd),
+    ("frag_sdtp", 0xd6f4_8f81_5c15_8a32),
+    ("frag_sidx", 0x6ce3_e2d6_163d_9492),
+    ("frag_mfra", 0xdf8b_f361_185f_3f82),
+    ("frag_movie_ts", 0x2843_1a6c_e627_039b),
+    ("frag_video_only", 0x5764_4f4c_bf4c_d209),
+    ("frag_1", 0xa406_ebfc_ed67_4214),
+    ("frag_7", 0x4aa9_5c20_60e9_1f74),
+];
+
+#[test]
+fn streamfmp4_one_shot_fragmented_bytes_unchanged() {
+    let got: Vec<(&str, u64)> = fragmented().into_iter().map(|(n, t, o, x)| (n, fnv(&build::mp4_with(&t, &o, &x)))).collect();
+    for g in &got {
+        println!("(\"{}\", {:#018x}),", g.0, g.1);
+    }
+    assert_eq!(got, FRAGMENTED.to_vec(), "a fragmented one-shot file moved");
+}

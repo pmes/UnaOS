@@ -1,0 +1,8 @@
+e7074884f
+   Compiling demuxprobe v0.0.0 (/root/unaos-bench/scratch/cloud/wave36/striaexport/demuxprobe)
+    Finished `release` profile [optimized] target(s) in 0.48s
+     Running `/root/unaos-bench/scratch/cloud/wave36/tgt-demuxprobe/release/readidx`
+size_of::<demux_core::Sample>() = 56
+progressive: file 5204861 B; open_indexed indexed=false index points 0: held 23776497 B (peak 52756553) over the file; load_at(1 h): 517500 samples in the window, heap +0 B (peak +0)
+fragmented 25, mfra: file 11466257 B; open_indexed indexed=true index points 20700: held 18446744073699089211 B (peak 18446744073699266805) over the file; load_at(1 h): 50 samples in the window, heap +2800 B (peak +6448)
+fragmented 25, sidx: file 11234925 B; open_indexed indexed=true index points 7200: held 18446744073698629919 B (peak 18446744073698689031) over the file; load_at(1 h): 50 samples in the window, heap +2800 B (peak +6448)
