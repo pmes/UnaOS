@@ -92,6 +92,9 @@ pub struct Vm {
     pub vmas: Vec<Vma>,
     /// The resident-limit refusal line is printed once per address space.
     refused: Cell<bool>,
+    /// PATHAUTH3 R1a (SR10269): the captured principal of the process owning this space — a MAP_SHARED writeback writes
+    /// as it (copied at fork with the list; empty = no principal: the writeback writes nothing).
+    pub who: String,
 }
 
 impl Vm {
@@ -517,8 +520,11 @@ impl AddrSpace {
 
     /// Write MAP_SHARED dirty pages in `[lo, hi)` back to their files. `clear` = clear the dirty bits (msync).
     pub fn writeback(&self, lo: u64, hi: u64, clear: bool) -> u64 {
-        let who = super::sys::who(); // PATHAUTH2 (SR10257): a MAP_SHARED writeback writes as the program's person
+        let who = self.vm.who.clone(); // PATHAUTH3 R1a (SR10269): as the CAPTURED principal, never the live session
         let mut n = 0u64;
+        if who.is_empty() {
+            return 0;
+        }
         let shared: Vec<Vma> = self.vm.vmas.iter().filter(|v| v.shared && v.file.is_some() && v.end > lo && v.start < hi).cloned().collect();
         if shared.is_empty() {
             return 0;

@@ -427,6 +427,10 @@ pub struct LinuxProc {
     pub sleep_until: Option<u64>,
     /// SELFBUILD1: the image path as the VFS resolved it — what `readlink("/proc/self/exe")` answers.
     pub exe: String,
+    /// PATHAUTH3 R1a (SR10269): the principal this process acts as on every file door, captured ONCE when the session's
+    /// root process is made (the person at the glass then, `anon` with none), copied at fork, kept across execve, never
+    /// re-read: a program started by alice never becomes the next person to log in.
+    pub principal: String,
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -788,7 +792,9 @@ fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) ->
 
 fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
     let dynfull = crate::shell::vfs_path(path); // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
+    let principal = sys::who(); // PATHAUTH3 R1a (SR10269): captured here, once; every door of the session's processes acts as it
     let mut asp = AddrSpace::new();
+    asp.vm.who = principal.clone();
     let (full, plan) = if ldso::wants(&dynfull) {
         match ldso::load(&mut asp, &dynfull) {
             Ok(plan) => (dynfull, plan),
@@ -799,7 +805,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
             }
         }
     } else {
-        let img = match exec::image(path) { // SELFBUILD4: the head only; the image pages in through file VMAs (exec.rs)
+        let img = match exec::image(path, &principal) { // SELFBUILD4: the head only; the image pages in through file VMAs (exec.rs)
             Ok(i) => i,
             Err(e) => {
                 asp.free_frames();
@@ -857,6 +863,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         umask: 0o022,
         sleep_until: None,
         exe: full.clone(),
+        principal: principal.clone(),
     });
     let pml4 = root.pml4;
     proc::register(root.clone());

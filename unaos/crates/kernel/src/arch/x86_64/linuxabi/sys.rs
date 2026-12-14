@@ -87,6 +87,7 @@ pub fn home_prefix() -> String {
     String::from("/var/tmp/linux/")
 }
 
+/// PATHAUTH3 R1a (SR10269): read ONCE, by `run_inner`, to capture `LinuxProc::principal`; no door calls it.
 /// PATHAUTH2 (SR10257): the principal a Linux program acts as — the person who runs it (the session's
 /// `user:<name>#<uid>`), `anon` with no session. Every file operation below goes through the volume's ACL as it, the
 /// same authorization a native app of that user gets (the lexical `may_write` fence, which wrote as the KERNEL under
@@ -143,24 +144,24 @@ fn mount_ancestor(mt: &crate::fs::vfs::MountTable, path: &str) -> bool {
 }
 
 /// `(is_dir, size)`.
-pub fn stat_full(path: &str) -> Result<(bool, u64), i64> {
+pub fn stat_full(path: &str, who: &str) -> Result<(bool, u64), i64> {
     use crate::fs::vfs::NodeKind;
     let mt = crate::shell::vfs_mount_table();
-    match mt.open_read(path, &who()) { // PATHAUTH2 (SR10257): as the program's person; no ENOENT oracle on another home
+    match mt.open_read(path, who) { // PATHAUTH2 (SR10257): as the program's person; no ENOENT oracle on another home
         Ok(s) => Ok((matches!(s.kind, NodeKind::Dir), s.size)),
         Err(_) if path == "/" || mount_ancestor(&mt, path) => Ok((true, 0)),
-        Err(e) => Err(crate::fs::pathauth::hide_absent(&mt, path, &who(), acl_errno(e))),
+        Err(e) => Err(crate::fs::pathauth::hide_absent(&mt, path, who, acl_errno(e))),
     }
 }
 
 /// A directory listing: `.`, `..`, the backend's entries, and the first components of deeper mount prefixes.
-fn list_dir(path: &str) -> Result<Vec<(String, bool)>, i64> {
+fn list_dir(path: &str, who: &str) -> Result<Vec<(String, bool)>, i64> {
     use crate::fs::vfs::NodeKind;
     let mt = crate::shell::vfs_mount_table();
     let mut v: Vec<(String, bool)> = Vec::new();
     v.push((String::from("."), true));
     v.push((String::from(".."), true));
-    match mt.list_as(path, &who()) { // PATHAUTH2 (SR10257): as the program's person
+    match mt.list_as(path, who) { // PATHAUTH2 (SR10257): as the program's person
         Ok(es) => {
             for e in es {
                 v.push((e.name, matches!(e.kind, NodeKind::Dir)));
@@ -198,7 +199,7 @@ pub fn file_read(path: &str, off: u64, cnt: usize) -> Result<Vec<u8>, i64> {
 
 fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) -> i64 {
     use crate::fs::vfs::NodeKind;
-    let who = who();
+    let who = p.principal.clone(); // PATHAUTH3 R1a (SR10269): the captured principal
     let full = match resolve(p, dirfd, path_va) {
         Ok(f) => f,
         Err(e) => return e,
@@ -207,12 +208,12 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
     let want_write = acc != 0 || flags & O_TRUNC != 0;
     let fl = (flags as u32) & (fd::O_NONBLOCK | O_APPEND);
     let cloexec = flags & O_CLOEXEC != 0;
-    match stat_full(&full) {
+    match stat_full(&full, &p.principal) {
         Ok((true, _)) => {
             if want_write {
                 return -EISDIR;
             }
-            let ents = match list_dir(&full) {
+            let ents = match list_dir(&full, &who) {
                 Ok(e) => e,
                 Err(e) => return e,
             };
@@ -273,7 +274,7 @@ fn stat_path(p: &LinuxProc, dirfd: i64, path_va: u64, buf: u64) -> i64 {
         Ok(f) => f,
         Err(e) => return e,
     };
-    match stat_full(&full) {
+    match stat_full(&full, &p.principal) {
         Ok((dir, size)) => put_stat(p, buf, if dir { 0o040755 } else { 0o100644 }, size, ino_of(&full)),
         Err(e) => e,
     }
@@ -365,12 +366,11 @@ pub fn do_write(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>
     if !p.asp.copy_in(buf, &mut v) {
         return -EFAULT;
     }
-    write_desc(&d, &v, off)
+    write_desc(&d, &v, off, &p.principal)
 }
 
 /// SELFBUILD2: the body of `write` on a description, from kernel bytes (`sendfile` shares it).
-pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>) -> i64 {
-    let who = who(); // PATHAUTH2 (SR10257)
+pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
     let cnt = v.len();
     let nb = d.nonblock();
     let append = d.flags.load(Ordering::Relaxed) & O_APPEND != 0;
@@ -389,7 +389,7 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>) -> i64 {
             let mut done = 0usize;
             while done < v.len() {
                 let n = (v.len() - done).min(4096);
-                match mt.write(path, (at + done) as u64, &v[done..done + n], &who) {
+                match mt.write(path, (at + done) as u64, &v[done..done + n], who) {
                     Ok(w) if w > 0 => done += w,
                     _ => break,
                 }
@@ -690,10 +690,10 @@ fn do_access(p: &LinuxProc, dirfd: i64, path_va: u64, mode: u64) -> i64 {
         Ok(f) => f,
         Err(e) => return e,
     };
-    if let Err(e) = stat_full(&full) {
+    if let Err(e) = stat_full(&full, &p.principal) {
         return e;
     }
-    if mode & 2 != 0 && !crate::fs::pathauth::may_write_at(&crate::shell::vfs_mount_table(), &full, &who()) {
+    if mode & 2 != 0 && !crate::fs::pathauth::may_write_at(&crate::shell::vfs_mount_table(), &full, &p.principal) {
         return -EACCES; // PATHAUTH2 (SR10257)
     }
     0
@@ -706,13 +706,13 @@ fn do_mkdir(p: &LinuxProc, dirfd: i64, path_va: u64) -> i64 {
         Err(e) => return e,
     };
     let mt = crate::shell::vfs_mount_table();
-    if !crate::fs::pathauth::may_write_at(&mt, &full, &who()) {
+    if !crate::fs::pathauth::may_write_at(&mt, &full, &p.principal) {
         return -EACCES; // PATHAUTH2 (SR10257): authorized first, as the person
     }
-    if stat_full(&full).is_ok() {
+    if stat_full(&full, &p.principal).is_ok() {
         return -EEXIST;
     }
-    match mt.create(&full, NodeKind::Dir, &who()) {
+    match mt.create(&full, NodeKind::Dir, &p.principal) {
         Ok(_) => 0,
         Err(e) => acl_errno(e),
     }
@@ -723,11 +723,11 @@ fn do_unlink(p: &LinuxProc, dirfd: i64, path_va: u64, rmdir: bool) -> i64 {
         Ok(f) => f,
         Err(e) => return e,
     };
-    let who = who();
+    let who = p.principal.clone();
     if !crate::fs::pathauth::may_write_at(&crate::shell::vfs_mount_table(), &full, &who) {
         return -EACCES; // PATHAUTH2 (SR10257)
     }
-    let (dir, _) = match stat_full(&full) {
+    let (dir, _) = match stat_full(&full, &p.principal) {
         Ok(v) => v,
         Err(e) => return e,
     };
@@ -745,7 +745,7 @@ fn do_unlink(p: &LinuxProc, dirfd: i64, path_va: u64, rmdir: bool) -> i64 {
 }
 
 fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
-    let who = who();
+    let who = p.principal.clone();
     let (f, t) = match (resolve(p, AT_FDCWD, from_va), resolve(p, AT_FDCWD, to_va)) {
         (Ok(f), Ok(t)) => (f, t),
         (Err(e), _) | (_, Err(e)) => return e,
@@ -754,7 +754,7 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
     if !crate::fs::pathauth::may_write_at(&mt, &f, &who) || !crate::fs::pathauth::may_write_at(&mt, &t, &who) {
         return -EACCES; // PATHAUTH2 (SR10257)
     }
-    if let Err(e) = stat_full(&f) {
+    if let Err(e) = stat_full(&f, &p.principal) {
         return e;
     }
     match mt.rename(&f, &t, &who) {
@@ -918,7 +918,7 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
                 Ok(f) => f,
                 Err(e) => return e,
             };
-            match stat_full(&full) {
+            match stat_full(&full, &p.principal) {
                 Ok((true, _)) => {
                     p.cwd = full;
                     0
@@ -1013,4 +1013,11 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
             }
         },
     }
+}
+
+/// PATHAUTH3 R1a (SR10269): the witness's `linux-captured` leg — one `write` through the description body every Linux
+/// write takes, as the principal `who` a process captured at its start (the live session is not consulted).
+pub fn pathwit_captured_write(path: &str, who: &str) -> i64 {
+    let d = Desc::new(Kind::File { path: String::from(path), pos: 0, read: false, write: true }, 0);
+    write_desc(&d, b"c", Some(0), who)
 }

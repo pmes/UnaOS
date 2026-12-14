@@ -221,6 +221,7 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -
     let (brk, brk_mapped, mmap_next, fs_base, cwd, umask) = (p.brk, p.brk_mapped, p.mmap_next, p.fs_base, p.cwd.clone(), p.umask);
     let fs_base = super::fs_tab_get(super::thread::key_for(info.pml4)).unwrap_or(fs_base); // SELFBUILD2: the calling thread's FS
     let exe = p.exe.clone();
+    let principal = p.principal.clone(); // PATHAUTH3 R1a: the child acts as its parent's captured principal
     let cinfo = make_info(pid, info.pid, info.pgid.load(Ordering::Acquire), casp, kill.clone(), |asp| LinuxProc {
         asp,
         brk,
@@ -232,6 +233,7 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -
         umask,
         sleep_until: None,
         exe,
+        principal,
     });
     let pml4 = cinfo.pml4;
     register(cinfo);
@@ -307,7 +309,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     };
     let dynamic = super::ldso::wants(&full); // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
     // SELFBUILD4: read the head only; the image pages in through file VMAs (exec.rs).
-    let img = if dynamic { None } else { Some(match super::exec::image(&full) {
+    let img = if dynamic { None } else { Some(match super::exec::image(&full, &p.principal) {
         Ok(v) => v,
         Err(e) if e.contains("-ENOENT") || e.contains("-EISDIR") => return -ENOENT,
         Err(_) => return -ENOEXEC,

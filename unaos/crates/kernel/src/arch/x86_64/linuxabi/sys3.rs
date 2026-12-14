@@ -186,7 +186,7 @@ fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
             Ok(f) => f,
             Err(e) => return e,
         };
-        let (dir, size) = match sys::stat_full(&full) {
+        let (dir, size) = match sys::stat_full(&full, &p.principal) {
             Ok(v) => v,
             Err(e) => return e,
         };
@@ -212,14 +212,13 @@ fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
 // ---------------------------------------------------------------------------------------------
 
 /// Set `path` to `len` bytes through the mount table; `cur` is the caller's view of the contents (kept in step).
-fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
+fn set_len(path: &str, len: u64, cur: &mut Vec<u8>, who: &str) -> i64 {
     use crate::fs::vfs::VfsError;
     if len > MAX_FILE {
         return -EFBIG;
     }
-    let who = sys::who(); // PATHAUTH2 (SR10257): as the program's person; the volume's ACL decides
     let mt = crate::shell::vfs_mount_table();
-    match mt.truncate(path, len, &who) {
+    match mt.truncate(path, len, who) {
         Ok(()) => {}
         Err(VfsError::Denied) => return -EACCES, // PATHAUTH2 (SR10257): the volume refused the person
         Err(VfsError::Unsupported) => {
@@ -227,7 +226,7 @@ fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
             // grow = write zeros from the old end.
             let old = cur.len() as u64;
             let (from, bytes): (u64, Vec<u8>) = if len < old {
-                if mt.truncate(path, 0, &who).is_err() {
+                if mt.truncate(path, 0, who).is_err() {
                     return -EIO;
                 }
                 (0, cur[..len as usize].to_vec())
@@ -237,7 +236,7 @@ fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
             let mut done = 0usize;
             while done < bytes.len() {
                 let n = (bytes.len() - done).min(4096);
-                match mt.write(path, from + done as u64, &bytes[done..done + n], &who) {
+                match mt.write(path, from + done as u64, &bytes[done..done + n], who) {
                     Ok(w) if w > 0 => done += w,
                     _ => return -EIO,
                 }
@@ -259,7 +258,7 @@ fn ftruncate(p: &mut LinuxProc, fdn: u64, len: i64) -> i64 {
         Kind::File { path, write: true, .. } => {
             let path = path.clone();
             let mut cur = prefix(&path, len as u64); // SELFBUILD3: no slurped copy — the kept prefix from the VFS
-            set_len(&path, len as u64, &mut cur)
+            set_len(&path, len as u64, &mut cur, &p.principal)
         }
         Kind::File { .. } => -EINVAL, // not open for writing
         _ => -EINVAL,
@@ -278,7 +277,7 @@ fn truncate_path(p: &mut LinuxProc, path_va: u64, len: i64) -> i64 {
     let Ok(st) = mt.stat(&full) else { return -ENOENT };
     let _ = (mt, st);
     let mut cur = prefix(&full, len as u64);
-    set_len(&full, len as u64, &mut cur)
+    set_len(&full, len as u64, &mut cur, &p.principal)
 }
 
 fn fallocate(p: &mut LinuxProc, fdn: u64, mode: u64, off: i64, len: i64) -> i64 {
@@ -302,7 +301,7 @@ fn fallocate(p: &mut LinuxProc, fdn: u64, mode: u64, off: i64, len: i64) -> i64 
                 return 0;
             }
             let mut cur = prefix(&path, end);
-            set_len(&path, end, &mut cur)
+            set_len(&path, end, &mut cur, &p.principal)
         }
         Kind::File { .. } => -EBADF,
         _ => -EINVAL,
@@ -527,7 +526,7 @@ fn sendfile(p: &mut LinuxProc, out: u64, inp: u64, offp: u64, count: u64) -> i64
     if chunk.is_empty() {
         return 0;
     }
-    let rc = sys::write_desc(&dout, &chunk, None);
+    let rc = sys::write_desc(&dout, &chunk, None, &p.principal);
     if rc > 0 {
         let next = start + rc as u64;
         if offp != 0 {

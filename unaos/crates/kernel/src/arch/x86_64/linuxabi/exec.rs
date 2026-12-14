@@ -50,11 +50,11 @@ pub struct Image {
 }
 
 /// Resolve `path`, read the head only, parse it. Errors read as `read_image`'s did (`-ENOENT`, `-EISDIR`, `-E2BIG`, `-EIO`).
-pub fn image(path: &str) -> Result<Image, String> {
+pub fn image(path: &str, who: &str) -> Result<Image, String> {
     use crate::fs::vfs::NodeKind;
     let full = crate::shell::vfs_path(path);
     let mt = crate::shell::vfs_mount_table();
-    let st = mt.open_read(&full, &super::sys::who()).map_err(|_| alloc::format!("{}: no such file or not readable (-ENOENT)", full))?; // PATHAUTH2 (SR10257): the image is read as the person who runs it
+    let st = mt.open_read(&full, who).map_err(|_| alloc::format!("{}: no such file or not readable (-ENOENT)", full))?; // PATHAUTH2 (SR10257): the image is read as the person who runs it
     if matches!(st.kind, NodeKind::Dir) {
         return Err(alloc::format!("{}: is a directory (-EISDIR)", full));
     }

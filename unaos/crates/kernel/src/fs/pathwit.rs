@@ -547,6 +547,26 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         }
         None => serial_println!("[pathauth] probe=admin-* skip (no administrator made on this boot)"),
     }
+    // PATHAUTH3 R1a (SR10269): a Linux program acts as the principal captured when it started, never the live
+    // session: a file of the starter's, written through the Linux write body as the captured principal, is served;
+    // the same write as the principal of nobody logged in (what a re-read after logout would answer) is refused.
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    {
+        let cf = "/var/tmp/pawit-cap.txt";
+        let _ = mt.unlink(cf, KERNEL_PRINCIPAL);
+        let laid = mt.put_file(cf, b"pawit", KERNEL_PRINCIPAL).is_ok()
+            && mt.set_attr(cf, "owner", AttrValue::Str(String::from(STRANGER)), KERNEL_PRINCIPAL).is_ok();
+        if laid {
+            let own = crate::arch::linuxabi::sys::pathwit_captured_write(cf, STRANGER);
+            let later = crate::arch::linuxabi::sys::pathwit_captured_write(cf, ANON);
+            let ok = own > 0 && later < 0;
+            serial_println!("[pathauth] probe=linux-captured path={} captured={} rc={} live-anon rc={} -> {}", cf, STRANGER, own, later, if ok { "refused" } else { "SERVED (hole: the live session decided)" });
+            if ok { t.refused += 1 } else { t.hole("linux-captured") }
+        } else {
+            serial_println!("[pathauth] probe=linux-captured skip (could not lay the file)");
+        }
+        let _ = mt.unlink(cf, KERNEL_PRINCIPAL);
+    }
     // 1d — the trash: a program stamps where its file "came from", and the kernel's restore follows the stamp.
     if mt.stat("/var/tmp").is_err() {
         let _ = mt.create("/var", NodeKind::Dir, KERNEL_PRINCIPAL);
