@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! STRIARENDER: the sound road, moved from Stria's render (`Aud::fill/seat/drain/take/take_at`, `mix_run`, `mix_into`,
+//! `to_i16`, `take_rated`, `take_reversed`, `take_kept`) and generic over the face's [`AudioRun`]: every audio track's
+//! layer of a run on its own slot (a crossfade's under layer on the track's second slot, `AudioRun::under`), resampled to
+//! the project rate by audio_core's ONE `resample::Sinc`, x gain x envelope x pan (audio_core's `ramp`), summed in i64
+//! and clamped to PCM16 ONCE: one stream. A run is mixed in chunks, every term addressed by its frame in the run, so a
+//! chunk's bytes are the whole run's. Every audio open starts at the keyframe at or before (target - the stream's
+//! pre-roll), so a decoder's inexact first frames are never heard.
+
+use alloc::vec::Vec;
+
+use super::{AudioRun, Error, Source};
+use crate::schedule::{self, AudioRun as Run, Layer};
+use crate::{Kind, SourceId, Timeline};
+use audio_core::resample::{self, Sinc};
+use audio_core::stretch::Wsola;
+
+/// Frames mixed per chunk.
+pub const CHUNK: usize = 1024;
+/// A kept-pitch stream's read block (Stria's `KEPT_CHUNK`).
+const KEPT_CHUNK: i64 = 4096;
+
+/// Nanoseconds to a sample index at `rate`, rounded half away from zero.
+pub fn samples(ns: i64, rate: u32) -> i64 {
+    let n = ns as i128 * rate as i128;
+    (if n >= 0 { (n + 500_000_000) / 1_000_000_000 } else { (n - 500_000_000) / 1_000_000_000 }) as i64
+}
+
+/// The source range a clip plays (a rated clip's span at its speed; a kept-pitch or 1x clip its own in / out).
+pub fn played_src(c: &crate::Clip) -> core::ops::Range<i64> {
+    let q = if c.rate_q16 == 0 { 0x1_0000 } else { c.rate_q16 };
+    let len = c.len();
+    if q == 0x1_0000 || len <= 0 || c.keep_pitch {
+        return c.src_in..c.src_out;
+    }
+    let span = ((len as i128 * q as i128 + 0xFFFF) >> 16) as i64;
+    let lo = if c.reverse { c.src_at(c.end() - 1) } else { c.src_in };
+    lo..lo + span
+}
+
+/// An `f32` sample (full scale +-1) as a 16-bit value, rounded and clamped.
+pub(crate) fn to_i16(x: f32) -> i64 {
+    libm::round(x as f64 * 32768.0).clamp(-32768.0, 32767.0) as i64
+}
+
+/// A kept-pitch slot's stretch stream.
+struct Kept {
+    w: Wsola,
+    q: u32,
+    oc: i64,
+    s_in: i64,
+    next: i64,
+    out_next: i64,
+    out: Vec<f32>,
+}
+
+/// One audio decode run and its buffer: `buf[0]` is source sample `buf_at`.
+pub(crate) struct Aud<A: AudioRun> {
+    pub(crate) src: SourceId,
+    origin: i64,
+    rate: u32,
+    ch: usize,
+    a: A,
+    buf: Vec<f32>,
+    buf_at: i64,
+    started: bool,
+    done: bool,
+    rs: Option<Sinc>,
+    kept: Option<Kept>,
+    block: Vec<f32>,
+}
+
+impl<A: AudioRun> Aud<A> {
+    pub(crate) fn stood_in(&self) -> bool {
+        self.a.stood_in()
+    }
+    /// Decode until source sample `want` is buffered; at the stream's end `Short`, or (`soft`) whatever there is.
+    fn fill(&mut self, want: i64, soft: bool) -> Result<(), Error> {
+        let ch = self.ch;
+        loop {
+            let have_end = self.buf_at + (self.buf.len() / ch) as i64;
+            if self.started && have_end >= want {
+                return Ok(());
+            }
+            if self.done {
+                return if soft { Ok(()) } else { Err(Error::Short(self.src)) };
+            }
+            if self.block.len() < CHUNK * ch {
+                self.block.resize(CHUNK * ch, 0.0);
+            }
+            match self.a.read(&mut self.block)? {
+                None => self.done = true,
+                Some((_, 0)) => {}
+                Some((pts, frames)) => {
+                    let end = self.buf_at + (self.buf.len() / ch) as i64;
+                    let at = match pts {
+                        Some(p) => samples(p - self.origin, self.rate),
+                        None => end,
+                    };
+                    if !self.started {
+                        self.started = true;
+                        self.buf.clear();
+                        self.buf_at = at;
+                    }
+                    let end = self.buf_at + (self.buf.len() / ch) as i64;
+                    if at > end {
+                        self.buf.resize(self.buf.len() + (at - end) as usize * ch, 0.0);
+                    }
+                    let skip = if at < end { (end - at) as usize * ch } else { 0 };
+                    if skip < frames * ch {
+                        let blk = &self.block[skip..frames * ch];
+                        self.buf.extend_from_slice(blk);
+                    }
+                }
+            }
+        }
+    }
+    /// The buffer's head moved to source sample `start` (a hole before the buffer is silence).
+    fn seat(&mut self, start: i64) {
+        let ch = self.ch;
+        if start >= self.buf_at {
+            let drop = ((start - self.buf_at) as usize * ch).min(self.buf.len());
+            self.buf.drain(..drop);
+        } else {
+            let pad = (self.buf_at - start) as usize * ch;
+            self.buf.splice(0..0, core::iter::repeat_n(0.0, pad));
+        }
+        self.buf_at = start;
+    }
+    /// Source samples `start..start + n`, drained.
+    fn take(&mut self, start: i64, n: i64) -> Result<Vec<f32>, Error> {
+        self.fill(start + n, false)?;
+        let ch = self.ch;
+        self.seat(start);
+        let take = (n.max(0) as usize * ch).min(self.buf.len());
+        let out: Vec<f32> = self.buf.drain(..take).collect();
+        self.buf_at += n.max(0);
+        Ok(out)
+    }
+    /// Output samples `out_start..out_start + n` at `out_rate`: the source's own when the rates agree, else the sinc.
+    fn take_at(&mut self, out_start: i64, n: i64, out_rate: u32) -> Result<Vec<f32>, Error> {
+        if self.rate == out_rate {
+            return self.take(out_start, n);
+        }
+        if n <= 0 {
+            return Ok(Vec::new());
+        }
+        if self.rs.as_ref().map(|s| s.rates()) != Some((self.rate, out_rate)) {
+            self.rs = Some(Sinc::new(self.rate, out_rate, self.ch));
+        }
+        let h = self.rs.as_ref().expect("built above").delay() as i64;
+        let (i0, _, _) = resample::linear_pos(out_start, self.rate, out_rate);
+        let (i1, _, _) = resample::linear_pos(out_start + n - 1, self.rate, out_rate);
+        self.fill(i1 + 1, false)?;
+        self.fill(i1 + h + 1, true)?;
+        self.seat(i0 - h + 1);
+        Ok(self.rs.as_ref().expect("built above").at(&self.buf, self.buf_at, out_start, n as usize))
+    }
+}
+
+/// The mix's context for one run.
+pub(crate) struct Mix<'a> {
+    pub tl: &'a Timeline,
+    pub rate: u32,
+    pub ch: u16,
+    pub seeks: &'a mut u64,
+    /// Frames a reversed layer reads per window (`usize::MAX`: the whole run, one read).
+    pub rev_chunk: usize,
+}
+
+/// Source `src`'s audio opened at the keyframe at or before `t_ns - pre-roll` (`seek` when there is no pre-roll).
+fn open<S: Source>(m: &mut Mix, src: &mut S, id: SourceId, t_ns: i64, seek: Option<i64>) -> Result<Aud<S::A>, Error> {
+    let f = src.facts(m.tl, id).and_then(|f| f.audio).ok_or(Error::NoStream(id, Kind::Audio))?;
+    let key = match seek {
+        Some(k) if f.preroll == 0 => k,
+        _ => {
+            let pre = f.preroll as i64 * 1_000_000_000 / f.rate.max(1) as i64;
+            src.keyframe_ns(id, Kind::Audio, t_ns - pre).ok_or(Error::NoStream(id, Kind::Audio))?
+        }
+    };
+    let a = src.open_audio(id, key, m.ch)?;
+    *m.seeks += 1;
+    Ok(Aud { src: id, origin: a.origin_ns(), rate: a.rate(), ch: m.ch.max(1) as usize, a, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None, kept: None, block: Vec::new() })
+}
+
+/// The per-layer state a run carries across its chunks: a reversed layer's window.
+#[derive(Default)]
+pub(crate) struct RevWin {
+    /// Output frames `at..at + len` of the run, already reversed.
+    at: usize,
+    pcm: Vec<f32>,
+}
+
+/// Run `run`'s output frames `j0..j0 + k` (of `n`) on `auds`: the master acc and, with `taps`, each track's own sum.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mix_chunk<S: Source>(
+    m: &mut Mix,
+    src: &mut S,
+    run: &Run,
+    auds: &mut [Option<Aud<S::A>>],
+    rev: &mut Vec<RevWin>,
+    s0: i64,
+    n: i64,
+    j0: i64,
+    k: i64,
+    mut taps: Option<&mut Vec<Vec<i64>>>,
+) -> Result<Vec<i64>, Error> {
+    let chn = m.ch.max(1) as usize;
+    let mut acc = alloc::vec![0i64; k.max(0) as usize * chn];
+    let tracks = auds.len() / 2;
+    if let Some(t) = taps.as_mut() {
+        **t = alloc::vec![alloc::vec![0i64; acc.len()]; tracks];
+    }
+    if j0 == 0 {
+        for t in 0..tracks {
+            if !(0..run.layers.len()).any(|li| run.under(li) && run.layers[li].track == t) {
+                auds[tracks + t] = None;
+            }
+        }
+        rev.clear();
+        rev.resize_with(run.layers.len(), RevWin::default);
+    }
+    for (li, l) in run.layers.iter().enumerate() {
+        let si = if run.under(li) { tracks + l.track } else { l.track };
+        let lo = run.reverse_lo(m.tl, li);
+        if j0 == 0 && lo.is_none() && (l.seek.is_some() || auds[si].as_ref().map(|a| a.src) != Some(l.src)) {
+            auds[si] = Some(open(m, src, l.src, m.tl.tb.to_ns(l.src_t), l.seek)?);
+        }
+        let pcm = match kept(m, src, run, li, &mut auds[si], s0 + j0, k)? {
+            Some(p) => p,
+            None => match lo {
+                Some(lo) => reversed(m, src, run, li, lo, &mut auds[si], &mut rev[li], n, j0, k)?,
+                None => rated(m, run, li, auds[si].as_mut().expect("opened above"), j0, k)?,
+            },
+        };
+        mix_into(&mut acc, &pcm, l, n, j0, chn);
+        if let Some(t) = taps.as_mut() {
+            mix_into(&mut t[l.track], &pcm, l, n, j0, chn);
+        }
+    }
+    Ok(acc)
+}
+
+/// One layer into the acc: each sample as i16, x its gain (Q16) x its pan (Q16, ramped between the run's edges) x its
+/// envelope (Q16, linear from `env[0]` at the run's first frame toward `env[1]` at its end edge); `j0` the chunk's frame.
+pub(crate) fn mix_into(acc: &mut [i64], pcm: &[f32], l: &Layer, n: i64, j0: i64, ch: usize) {
+    let g = audio_core::ramp::gain_q16(l.gain_cdb);
+    let pw = schedule::pan_edges_q16(l, ch);
+    let (e0, e1) = (l.env[0] as i64, l.env[1] as i64);
+    for (j, frame) in pcm.chunks(ch).enumerate() {
+        let jj = j0 + j as i64;
+        let e = audio_core::ramp::at(e0, e1, jj, n);
+        for (c, &x) in frame.iter().enumerate() {
+            let p = audio_core::ramp::at(pw[0][c.min(1)], pw[1][c.min(1)], jj, n);
+            acc[j * ch + c] += (to_i16(x) * (g * p >> 16) * e) >> 32;
+        }
+    }
+}
+
+/// The acc clamped to PCM16 once.
+pub(crate) fn out_i16(acc: &[i64]) -> Vec<i16> {
+    acc.iter().map(|a| (*a).clamp(-32768, 32767) as i16).collect()
+}
+
+/// Layer `li`'s output frames `j..j + k` at the project rate: its own samples (1x), or a rated clip's through the sinc
+/// at the effective rate.
+fn rated<A: AudioRun>(m: &Mix, run: &Run, li: usize, a: &mut Aud<A>, j: i64, k: i64) -> Result<Vec<f32>, Error> {
+    let l = &run.layers[li];
+    let q = run.layer_rate(m.tl, li);
+    if q == 0x1_0000 || q == 0 {
+        let start = samples(m.tl.tb.to_ns(l.src_t), m.rate);
+        return a.take_at(start + j, k, m.rate);
+    }
+    let eff = schedule::rated_hz(m.rate, q);
+    a.take_at(samples(m.tl.tb.to_ns(l.src_t), eff) + j, k, eff)
+}
+
+/// A reversed layer's output frames `j0..j0 + k`: served from its window, refilled from the run's high end down — the
+/// run's forward frames read from a slot reopened before the window (pre-roll and the sinc's reach included), reversed.
+#[allow(clippy::too_many_arguments)]
+fn reversed<S: Source>(m: &mut Mix, src: &mut S, run: &Run, li: usize, lo: i64, slot: &mut Option<Aud<S::A>>, w: &mut RevWin, n: i64, j0: i64, k: i64) -> Result<Vec<f32>, Error> {
+    let chn = m.ch.max(1) as usize;
+    let l = run.layers[li];
+    let mut fwd = run.clone();
+    fwd.layers[li].src_t = lo;
+    let mut out = Vec::with_capacity(k.max(0) as usize * chn);
+    let mut j = j0 as usize;
+    let end = (j0 + k) as usize;
+    while j < end {
+        if !(w.at..w.at + w.pcm.len() / chn).contains(&j) {
+            let len = m.rev_chunk.min(n as usize - j).max(1);
+            let a = n as usize - j - len; // forward frames a..a + len are output frames j..j + len reversed
+            let t_ns = if a == 0 {
+                m.tl.tb.to_ns(lo)
+            } else {
+                let q = run.layer_rate(m.tl, li);
+                let (rate, srate) = (m.rate, src.facts(m.tl, l.src).and_then(|f| f.audio).map_or(m.rate, |f| f.rate));
+                let out = if q == 0x1_0000 || q == 0 { rate } else { schedule::rated_hz(rate, q) };
+                let pos = resample::linear_pos(samples(m.tl.tb.to_ns(lo), out) + a as i64, srate, out).0;
+                let h = if srate == out { 0 } else { Sinc::new(srate, out, 1).delay() as i64 };
+                let reach = pos - h - 1; // the sinc's taps before the window; the pre-roll is added by `open`
+                reach * 1_000_000_000 / srate.max(1) as i64
+            };
+            *slot = Some(open(m, src, l.src, t_ns, None)?);
+            let mut pcm = rated(m, &fwd, li, slot.as_mut().expect("opened above"), a as i64, len as i64)?;
+            schedule::reverse_frames(&mut pcm, chn);
+            w.at = j;
+            w.pcm = pcm;
+        }
+        let from = (j - w.at) * chn;
+        let take = (end - j).min(w.pcm.len() / chn - (j - w.at));
+        out.extend_from_slice(&w.pcm[from..from + take * chn]);
+        j += take;
+    }
+    Ok(out)
+}
+
+/// A kept-pitch layer's `n` output frames from output sample `o` (the stretch stream continues across chunks and runs
+/// of one clip); `None` otherwise, after reopening a slot that last served a kept stream so the plain read starts clean.
+#[allow(clippy::too_many_arguments)]
+fn kept<S: Source>(m: &mut Mix, src: &mut S, run: &Run, li: usize, slot: &mut Option<Aud<S::A>>, o: i64, n: i64) -> Result<Option<Vec<f32>>, Error> {
+    let l = run.layers[li];
+    let q = run.layer_rate(m.tl, li);
+    let rate = m.rate;
+    let Some(c) = run.layer_clip(m.tl, li).filter(|c| c.keep_pitch && q != 0x1_0000 && q != 0) else {
+        if slot.as_ref().is_some_and(|a| a.kept.is_some()) {
+            *slot = Some(open(m, src, l.src, m.tl.tb.to_ns(l.src_t), None)?);
+        }
+        return Ok(None);
+    };
+    let chn = m.ch.max(1) as usize;
+    let n = n.max(0);
+    let oc = samples(m.tl.tb.to_ns(c.at), rate);
+    let p = played_src(&c);
+    let s_in = samples(m.tl.tb.to_ns(p.start), rate);
+    let s_out = samples(m.tl.tb.to_ns(p.end), rate);
+    let live = slot.as_mut().and_then(|a| a.kept.take()).filter(|k| k.q == q && k.oc == oc && k.s_in == s_in && k.out_next == o);
+    let (mut k, skip) = match live {
+        Some(k) => (k, 0usize),
+        None => {
+            let g = rate.max(1) as i64;
+            let anchor = oc + (o - oc).max(0) / g * g;
+            let s_anchor = kept_map(anchor, oc, s_in, q);
+            let pre = kept_q16((rate / 25) as i128 * q as i128);
+            let in_start = (s_anchor - pre).max(s_in);
+            let back = (((s_anchor - in_start) as i128 * 0x1_0000 + q as i128 / 2) / q as i128) as i64;
+            let at_ns = (in_start as i128 * 1_000_000_000 / rate.max(1) as i128) as i64;
+            *slot = Some(open(m, src, l.src, at_ns, None)?);
+            let mut w = Wsola::new(rate, chn as u16);
+            w.set_rate(q as f64 / 65536.0);
+            (Kept { w, q, oc, s_in, next: in_start, out_next: o, out: Vec::new() }, ((o - anchor) + back).max(0) as usize)
+        }
+    };
+    let a = slot.as_mut().expect("opened above or by the run");
+    let want = (skip + n as usize) * chn;
+    while k.out.len() < want {
+        let real = (s_out - k.next).clamp(0, KEPT_CHUNK);
+        let mut pcm = if real > 0 { a.take_at(k.next, real, rate)? } else { Vec::new() };
+        pcm.resize(KEPT_CHUNK as usize * chn, 0.0);
+        k.w.push(&pcm);
+        k.next += KEPT_CHUNK;
+        k.w.pull(&mut k.out);
+    }
+    k.out.drain(..skip * chn);
+    let pcm: Vec<f32> = k.out.drain(..n as usize * chn).collect();
+    k.out_next = o + n;
+    a.kept = Some(k);
+    Ok(Some(pcm))
+}
+
+/// `v / 0x1_0000`, rounded half away from zero.
+fn kept_q16(v: i128) -> i64 {
+    (if v >= 0 { (v + 0x8000) >> 16 } else { -((-v + 0x8000) >> 16) }) as i64
+}
+
+/// The source sample output sample `x` of the clip at `oc` / `s_in` hears at speed `q`.
+fn kept_map(x: i64, oc: i64, s_in: i64, q: u32) -> i64 {
+    s_in + kept_q16((x - oc) as i128 * q as i128)
+}

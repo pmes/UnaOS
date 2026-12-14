@@ -1,0 +1,24 @@
+C3 full suites, ONCE, on this commit's tree (no test file edited):
+cargo test -p stria --no-fail-fast > log 2>&1; echo rc=$? -> rc=101
+     Running unittests src/lib.rs (<tgt>/debug/build/stria/b22ca8bb62d026f0/out/stria-b22ca8bb62d026f0)
+test result: ok. 309 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.42s
+     Running tests/audio.rs (<tgt>/debug/build/stria/d5289b63f389fa7b/out/audio-d5289b63f389fa7b)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+     Running tests/media.rs (<tgt>/debug/build/stria/4a476311224a9be5/out/media-4a476311224a9be5)
+test result: ok. 54 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.47s
+     Running tests/nle.rs (<tgt>/debug/build/stria/b17f69c98188ece6/out/nle-b17f69c98188ece6)
+test result: FAILED. 1394 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 74.35s
+     Running tests/nle_export.rs (<tgt>/debug/build/stria/e2a8edf4b4c08ac7/out/nle_export-e2a8edf4b4c08ac7)
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.01s
+     Running tests/onekeys.rs (<tgt>/debug/build/stria/ddd316ae2316210a/out/onekeys-ddd316ae2316210a)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/wordroad.rs (<tgt>/debug/build/stria/c519e2e82e33e860/out/wordroad-c519e2e82e33e860)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.91s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+total: 1809 passed, 1 failed: striaentryusage_bare_word_refused_with_usage (tests/nle.rs:19890, the known container-font red; STRIAWORDROAD suites-C.md records the same 1809 / 1)
+
+cargo test -p nle > log 2>&1; echo rc=$? -> rc=0
+     Running unittests src/main.rs (<tgt>/debug/build/nle/39996a9fb046654a/out/nle-39996a9fb046654a)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/cli.rs (<tgt>/debug/build/nle/8f430141357a19ec/out/cli-8f430141357a19ec)
+test result: ok. 57 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.73s

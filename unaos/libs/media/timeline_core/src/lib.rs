@@ -60,6 +60,7 @@ pub mod edl;
 pub mod editor;
 pub mod schedule;
 pub mod vmix;
+#[cfg(feature = "render")] pub mod render; // STRIARENDER (LEDGER SR1359): THE EDL render engine both faces drive (feature `render`, default on; the kernel links timeline_core with default-features = false)
 pub mod view;
 pub mod keys; pub mod face; // ONEKEYS (LEDGER SR1301): the editor's ONE key table, its help rows and the ring-key-name map; STRIAFACECORE (LEDGER SR1304): `face`, the face core's key road (Input -> word -> Route, Effect)
 

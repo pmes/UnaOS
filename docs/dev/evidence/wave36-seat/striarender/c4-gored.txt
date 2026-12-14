@@ -1,0 +1,4 @@
+C4 go-reds (by name; each mutation in the CORE, run against the HOST's pinned tests; restored and cmp-checked):
+1. video hold removed (render/video.rs show returns the later picture) -> cargo test -p stria --test nle striaspeed rc=101 (7 passed, 1 failed)
+2. clip gain ignored (render/sound.rs mix_into g = 65536) -> cargo test -p stria --test nle gain rc=101 (54 passed, 4 failed)
+Not discriminating on the host (recorded, not counted): to_i16 truncation against striapan and a_48k_source_on_a_44k1_project_is_resampled rc=0 (exact synthetic samples / no sample pin), the pan factor forced to unity against striapan rc=0 (the host's pan tests are face words; the mix values moved to timeline_core render::tests, where C2's go-reds bite).

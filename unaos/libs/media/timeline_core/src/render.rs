@@ -1,0 +1,666 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! CHARTER: Stria — shared-core. THE EDL render engine (STRIARENDER, LEDGER SR1359+): one no_std + alloc module both
+//! faces drive — Stria's host render (`handlers/stria/src/nle.rs` `render`, its adapter) and the UnaOS ring-3 app
+//! STRIA.ELF. The face supplies a [`Source`] (facts, keyframes, decode runs that only read FORWARD from a keyframe,
+//! image-sequence files, title cards), a clock (`now` in timeline ticks, or none offline) and the sinks
+//! ([`FrameSink`]; the one mixed PCM stream, `render/sound.rs`). The renderer owns the step walk, the seek and keyframe
+//! policy, the frame pick by presentation time, transition / opacity / stack mixing, crop / grade / placement / fit,
+//! image sequences, reverse serving, and the drop rule under a clock.
+//!
+//! The rules are the host render's, moved (the design's D-V1..D-V5: the pts pick, the programme raster, the crop under a
+//! placement, the kept opaque tick, the fitted stack layer). No thread, no lock, no static, no std, no decoder crate.
+//!
+//! Memory: every buffer the renderer holds is asked of a caller-given [`Budget`] first. A live face (`video(Some(now))`)
+//! that cannot fit a stack layer or a mix gets a named [`Refusal`] and the picture without it; the top picture not
+//! fitting, a reverse cache of depth 0, or ANY drop under [`Renderer::render_all`] (offline, the export) is
+//! [`Error::Room`]: an export never quietly becomes a different film. [`Budget::UNBOUNDED`] (the host) never refuses.
+
+mod budget;
+mod seq;
+mod sound;
+#[cfg(test)]
+mod tests;
+mod video;
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::ops::Range;
+
+use crate::schedule::{self, ScheduleError, Step};
+use crate::{Kind, SourceId, SourceIndex, Timeline};
+
+pub use budget::Budget;
+pub use sound::{played_src, samples, CHUNK};
+
+/// A decoded picture the source holds until the renderer converts it.
+pub trait Picture: Clone {
+    /// Presentation time on the reel's own clock (the stream's origin NOT subtracted: [`VideoFacts::origin_ns`] is).
+    fn pts_ns(&self) -> i64;
+    /// Its size (each side > 0).
+    fn size(&self) -> (u32, u32);
+    /// What holding it costs, counted against the [`Budget`].
+    fn bytes(&self) -> usize;
+    /// Straight RGBA at its own size into `out` (`w * h * 4`, a buffer the renderer counted), the track's colour applied.
+    fn rgba_into(&self, out: &mut [u8]);
+}
+
+/// One video decode run, opened at a keyframe: pictures in presentation order, forward only.
+pub trait VideoRun {
+    type Pic: Picture;
+    /// The next picture; `Ok(None)` at the stream's end.
+    fn pull(&mut self) -> Result<Option<Self::Pic>, Error>;
+    /// The run's own track size (a proxy's differs from its reel's).
+    fn track_size(&self) -> (u32, u32);
+    /// The run's stream origin (source time 0 on its own clock; a proxy's is its own).
+    fn origin_ns(&self) -> i64;
+    /// The run decodes the source's attached proxy.
+    fn proxied(&self) -> bool {
+        false
+    }
+    /// The run drew a stand-in picture (a decoder refusal).
+    fn stood_in(&self) -> bool {
+        false
+    }
+}
+
+/// One audio decode run, opened at a keyframe: blocks in order, forward only.
+pub trait AudioRun {
+    /// The decoder's own rate.
+    fn rate(&self) -> u32;
+    /// The run's stream origin (source time 0 on its own clock).
+    fn origin_ns(&self) -> i64;
+    /// The next decoded frames, interleaved at the decoder's rate and the project's channels, into `out` (at most its
+    /// length): `(pts_ns of the first frame, frames)`; `pts` `None` continues the previous frames with no gap (a block cut
+    /// to fit `out`); a pts past the buffered end is a hole (silence). `Ok(None)` at the stream's end.
+    fn read(&mut self, out: &mut [f32]) -> Result<Option<(Option<i64>, usize)>, Error>;
+    /// The run plays a silent stand-in (no decoder, or a refused one).
+    fn stood_in(&self) -> bool {
+        false
+    }
+}
+
+/// A reel's video facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VideoFacts {
+    /// The track's size (0 when the container states none).
+    pub w: u32,
+    pub h: u32,
+    /// The stream's first presentation time: source time 0.
+    pub origin_ns: i64,
+    /// What one decoded picture of it costs (the budget's estimate before a run opens).
+    pub pic_bytes: usize,
+}
+
+/// A reel's audio facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioFacts {
+    pub rate: u32,
+    pub channels: u16,
+    pub origin_ns: i64,
+    /// Frames the decoder needs after an open before its output is exact (0 for PCM): every audio open starts at least
+    /// this far before the frame it needs and discards them.
+    pub preroll: u32,
+}
+
+/// An image-sequence reel's facts: files `first..=last`, its first file's size, its rate on the tick, its hole policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeqFacts {
+    pub first: u64,
+    pub last: u64,
+    pub w: u32,
+    pub h: u32,
+    pub rate: crate::seq::Rate,
+    pub hold: bool,
+}
+
+/// What a source is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Facts {
+    pub video: Option<VideoFacts>,
+    pub audio: Option<AudioFacts>,
+    pub seq: Option<SeqFacts>,
+}
+
+/// A picture event the face names on its wire the moment it happens (the host's log lines).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    /// A run drew the stand-in for this source.
+    StandIn(SourceId),
+    /// A frame of another size than the programme's: `adopted` kept at its own size, else fitted from `from` into `to`
+    /// by `fit`; `switch` is true when the reel's own size is the box (a mid-stream switch), false for a reel fitted.
+    Size { src: SourceId, from: (u32, u32), to: (u32, u32), fit: crate::SizePolicy, adopted: bool, switch: bool },
+}
+
+/// The face's media behind a timeline. The [`SourceIndex`] half (duration, keyframe at or before) is the schedule's.
+pub trait Source: SourceIndex {
+    type V: VideoRun;
+    type A: AudioRun;
+    /// Source `src`'s facts on `tl` (`None`: no such source).
+    fn facts(&self, tl: &Timeline, src: SourceId) -> Option<Facts>;
+    /// A video run of `src` from the keyframe `key_ns` (ns from source time 0); `proxy`: its attached proxy when it has one.
+    fn open_video(&mut self, src: SourceId, key_ns: i64, proxy: bool) -> Result<Self::V, Error>;
+    /// An audio run of `src` from the keyframe `key_ns`, delivering `channels`; `Err(Error::Format)` names a reel of
+    /// another channel count (the host's refusal; owed STRIA-CHANNEL-MAP).
+    fn open_audio(&mut self, src: SourceId, key_ns: i64, channels: u16) -> Result<Self::A, Error>;
+    /// Title source `text` as a `w x h` opaque card (the face's glyphs).
+    fn title(&mut self, text: &str, style: &crate::TitleStyle, w: u32, h: u32) -> crate::view::Still;
+    /// Sequence file `n` exists and is not recorded skipped at its current stamp.
+    fn seq_usable(&self, src: SourceId, n: u64) -> bool;
+    /// Sequence file `n` exists.
+    fn seq_exists(&self, src: SourceId, n: u64) -> bool;
+    /// Sequence file `n` is recorded skipped at its current stamp.
+    fn seq_skipped(&self, src: SourceId, n: u64) -> bool;
+    /// Record file `n` skipped after `e` (named once by the face); false when it already was (no progress).
+    fn seq_skip(&mut self, src: SourceId, n: u64, e: &Error) -> bool;
+    /// Canvas `i` of file `n` from the face's kept set when its file is unchanged: `(w, h, RGBA)`.
+    fn seq_kept(&mut self, src: SourceId, n: u64, i: usize) -> Option<(u32, u32, Vec<u8>)>;
+    /// File `n` read, decoded upright and kept; canvas `i` handed on. The face's words name a missing or bad file.
+    fn seq_read(&mut self, src: SourceId, n: u64, i: usize) -> Result<(u32, u32, Vec<u8>), Error>;
+    /// A picture event, the moment it happens.
+    fn event(&mut self, _e: Event) {}
+}
+
+/// Where pictures go.
+pub trait FrameSink {
+    fn present(&mut self, out_t: i64, w: u32, h: u32, rgba: &[u8]);
+    /// False: the step costs no decode (the frame is not wanted).
+    fn wanted(&mut self, _out_t: i64) -> bool {
+        true
+    }
+    /// True: stop before the next step.
+    fn stop(&self) -> bool {
+        false
+    }
+}
+
+/// Where the one mixed PCM16 stream goes.
+pub trait PcmSink {
+    /// Frames `at..` of the stream (interleaved): returns the frames taken (0: full, the rest is offered again).
+    fn write(&mut self, at: u64, pcm: &[i16]) -> usize;
+    /// True: the sink wants each audio track's own sum beside the stream ([`PcmSink::track`]).
+    fn taps(&self) -> bool {
+        false
+    }
+    /// Track `track`'s own sum of the frames written at `at` (the same terms, clamped once).
+    fn track(&mut self, _at: u64, _track: usize, _pcm: &[i16]) {}
+}
+
+/// Why a render stopped. The source's words are carried verbatim; the core adds none but the sequence hold's range tail.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Error {
+    Schedule(ScheduleError),
+    NoSource(SourceId),
+    NoStream(SourceId, Kind),
+    Demux(String),
+    Decode(String),
+    Format { src: SourceId, rate: u32, channels: u16 },
+    Short(SourceId),
+    NoSize,
+    /// The caller's budget cannot hold `what` (`need` bytes, `free` left).
+    Room { what: &'static str, need: usize, free: usize },
+}
+
+/// A layer a live face showed without (the budget), named for the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refusal {
+    pub out_t: i64,
+    /// `stack`, `transition` or `opacity`.
+    pub what: &'static str,
+    pub need: usize,
+    pub free: usize,
+}
+
+/// What a render did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report {
+    pub frames: u64,
+    pub pcm_frames: u64,
+    /// Decoder opens at a keyframe, video and audio.
+    pub seeks: u64,
+    /// Pictures decoded and not shown.
+    pub runup_frames: u64,
+    pub width: u32,
+    pub height: u32,
+    pub rate: u32,
+    pub channels: u16,
+    /// The step at which the sink's stop ended the render.
+    pub stopped: Option<i64>,
+    /// Reels whose audio played a silent stand-in, each counted once.
+    pub stand_in_audio: u32,
+    /// Steps a clock found late: their runs advanced, nothing converted or shown.
+    pub dropped: u64,
+}
+
+/// The face's choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Options {
+    /// The project's audio rate (`None`: the first scheduled audio source's).
+    pub rate: Option<u32>,
+    /// Decode attached proxies (a preview; never an export).
+    pub proxy: bool,
+    /// STRIARENDER C5 (LEDGER SR1385): the caller's raster `(w, h)`: every frame is fitted into it by its reel's policy
+    /// (Adopt as Letterbox), and the mixes, stack, crop, titles and sequences happen at it; the runs hold their pictures
+    /// fitted into it. `None`: the programme raster is the first scheduled reel's size (byte-identical to before C5).
+    pub raster: Option<(u32, u32)>,
+}
+
+/// What [`Renderer::video`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Video {
+    Shown(i64),
+    /// Skipped: the sink did not want it.
+    Skipped(i64),
+    NotDue,
+    End,
+}
+
+/// One render of output ticks `range`: the schedule walked step by step, the runs it holds.
+pub struct Renderer<S: Source> {
+    tl: Timeline,
+    steps: Vec<Step>,
+    next: usize,
+    pub(crate) runs: video::Runs<S::V>,
+    sound: SoundState<S::A>,
+    budget: Budget,
+    report: Report,
+    refusals: Vec<Refusal>,
+    audio: Option<(u32, u16)>,
+    proxy: bool,
+    black: Vec<u8>,
+    /// STRIARENDER C5: a caller's raster is in force; runs fit each picture at pull (`fit_pull`).
+    fixed: bool,
+    fit_pull: bool,
+}
+
+impl<S: Source> Renderer<S> {
+    /// The playing view of `tl` over `range`, scheduled against `idx` (the source, or a face's rated view of it), sized
+    /// (the first scheduled video reel, a sequence's first file, else the title rule) and its sound format found.
+    pub fn new(tl: &Timeline, range: Range<i64>, src: &S, idx: &dyn SourceIndex, budget: Budget, opt: Options) -> Result<Renderer<S>, Error> {
+        let tl = tl.playing().into_owned();
+        let steps = schedule::schedule(&tl, range.clone(), idx).map_err(Error::Schedule)?;
+        let audio_runs = schedule::audio_runs(&tl, range, idx).map_err(Error::Schedule)?;
+        let mut report = Report::default();
+        let audio = format_walk(&tl, &steps, src, &mut report, opt.rate)?;
+        if report.width == 0 {
+            let size = crate::view::title_size(&tl, &steps, |id| {
+                let f = src.facts(&tl, id)?;
+                if let Some(q) = f.seq {
+                    return Some((q.w, q.h));
+                }
+                f.video.filter(|v| v.w > 0 && v.h > 0).map(|v| (v.w, v.h))
+            });
+            if let Some((w, h)) = size {
+                (report.width, report.height) = (w, h);
+            }
+        }
+        if let Some((rate, ch)) = audio {
+            (report.rate, report.channels) = (rate, ch);
+        }
+        let fixed = opt.raster.is_some_and(|(w, h)| w > 0 && h > 0); // STRIARENDER C5 (SR1385): the caller's raster
+        if let Some((w, h)) = opt.raster.filter(|_| fixed) {
+            (report.width, report.height) = (w, h);
+        }
+        let black = [0u8, 0, 0, 255].repeat(report.width as usize * report.height as usize);
+        let sound = SoundState::new(audio_runs, tl.tracks.len());
+        Ok(Renderer { tl, steps, next: 0, runs: video::Runs::default(), sound, budget, report, refusals: Vec::new(), audio, proxy: opt.proxy, black, fixed, fit_pull: true })
+    }
+
+    /// STRIARENDER C5 (test only): under a caller's raster, hold source pictures and fit at show time (the reference
+    /// road the fit-at-pull road is proven equal to).
+    #[cfg(test)]
+    pub(crate) fn fit_at_show(&mut self) {
+        self.fit_pull = false;
+    }
+
+    /// The programme raster.
+    pub fn size(&self) -> (u32, u32) {
+        (self.report.width, self.report.height)
+    }
+    /// The one PCM stream's `(rate, channels)`; `None`: no audio track in the range (a face clocks by the wall).
+    pub fn format(&self) -> Option<(u32, u16)> {
+        self.audio
+    }
+    pub fn report(&self) -> &Report {
+        &self.report
+    }
+    pub fn refusals(&self) -> &[Refusal] {
+        &self.refusals
+    }
+    /// The playing view rendered.
+    pub fn timeline(&self) -> &Timeline {
+        &self.tl
+    }
+    /// Every scheduled step (video and audio, the schedule's order).
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+
+    /// The next video step under clock `now` (timeline ticks; `None` offline: the next step, never dropped). With a
+    /// clock: the NEWEST step with `out_t <= now` is shown and every earlier unshown step is DROPPED (its runs advance,
+    /// nothing is converted, mixed or presented; counted in [`Report::dropped`]); no step due is [`Video::NotDue`].
+    pub fn video(&mut self, src: &mut S, now: Option<i64>, sink: &mut dyn FrameSink) -> Result<Video, Error> {
+        let idx: Vec<usize> = (self.next..self.steps.len()).filter(|&i| self.steps[i].kind == Kind::Video).collect();
+        let Some(&first) = idx.first() else {
+            self.next = self.steps.len();
+            return Ok(Video::End);
+        };
+        let pick = match now {
+            None => first,
+            Some(t) => match idx.iter().copied().take_while(|&i| self.steps[i].out_t <= t).last() {
+                Some(i) => i,
+                None => return Ok(Video::NotDue),
+            },
+        };
+        for &i in idx.iter().take_while(|&&i| i < pick) {
+            let s = self.steps[i];
+            self.step(src, &s, false, true)?;
+            self.report.dropped += 1;
+        }
+        self.next = pick + 1;
+        let s = self.steps[pick];
+        if !sink.wanted(s.out_t) {
+            return Ok(Video::Skipped(s.out_t));
+        }
+        let (fw, fh, rgba) = self.step(src, &s, true, now.is_some())?.expect("shown");
+        sink.present(s.out_t, fw, fh, &rgba);
+        self.report.frames += 1;
+        Ok(Video::Shown(s.out_t))
+    }
+
+    /// One video step: the runs moved by timeline_core's handoff, the step's own picture and its mix; `show` false
+    /// pulls the runs only (a dropped step). `live`: a budget drop is a named refusal, else (offline) `Error::Room`.
+    fn step(&mut self, src: &mut S, s: &Step, show: bool, live: bool) -> Result<Option<(u32, u32, Vec<u8>)>, Error> {
+        let (w, h) = self.size();
+        if w == 0 {
+            return Err(Error::NoSize);
+        }
+        let mut cx = video::Cx { tl: &self.tl, w, h, tol: self.tl.tb.to_ns(1) / 2, proxy: self.proxy, report: &mut self.report, budget: &mut self.budget, refusals: &mut self.refusals, live, out_t: s.out_t, fixed: self.fixed, fit_pull: self.fit_pull };
+        self.runs.hand(s);
+        let own = match s.src {
+            None => None,
+            Some(id) => Some(video::own(&mut cx, &mut self.runs, src, s, id, show)?),
+        };
+        if !show {
+            if s.vmix.is_some() {
+                video::mixed(&mut cx, &mut self.runs, src, s, &[], false)?;
+            }
+            return Ok(None);
+        }
+        Ok(Some(match (own, s.vmix) {
+            (None, None) => (w, h, self.black.clone()),
+            (None, Some(_)) => (w, h, video::mixed(&mut cx, &mut self.runs, src, s, &self.black, true)?),
+            (Some((fw, fh, b)), _) => (fw, fh, video::mixed(&mut cx, &mut self.runs, src, s, &b, true)?),
+        }))
+    }
+
+    /// Offline: every step in the schedule's order, no clock, no drop (the export's road; a budget drop is `Error::Room`):
+    /// a video step to `frames`, an audio step's run to `pcm` whole (`pcm` `None`: the sound is not rendered). The sink's
+    /// stop ends it before the step (`Report::stopped`).
+    pub fn render_all(&mut self, src: &mut S, frames: &mut dyn FrameSink, mut pcm: Option<&mut dyn PcmSink>) -> Result<(), Error> {
+        while self.next < self.steps.len() {
+            let s = self.steps[self.next];
+            if frames.stop() {
+                self.report.stopped = Some(s.out_t);
+                return Ok(());
+            }
+            self.next += 1;
+            if s.kind == Kind::Audio {
+                let ri = self.sound.steps;
+                self.sound.steps += 1;
+                if let Some(p) = pcm.as_deref_mut() {
+                    self.run_whole(src, ri, p)?;
+                }
+                continue;
+            }
+            if !frames.wanted(s.out_t) {
+                continue;
+            }
+            let (fw, fh, rgba) = self.step(src, &s, true, false)?.expect("shown");
+            frames.present(s.out_t, fw, fh, &rgba);
+            self.report.frames += 1;
+        }
+        Ok(())
+    }
+
+    /// The face drives the steps itself (Stria's host adapter: its sink's stop and frame-wanted per step, one PCM call
+    /// per run): the next step in the schedule's order, an audio step with its run's index; `None` at the end.
+    pub fn next_step(&mut self) -> Option<Next> {
+        let s = *self.steps.get(self.next)?;
+        self.next += 1;
+        Some(match s.kind {
+            Kind::Audio => {
+                self.sound.steps += 1;
+                Next::Audio(s, self.sound.steps - 1)
+            }
+            Kind::Video => Next::Video(s),
+        })
+    }
+
+    /// Video step `s`'s picture `(w, h, RGBA)`, offline (no drop: a budget drop is `Error::Room`).
+    pub fn frame(&mut self, src: &mut S, s: &Step) -> Result<(u32, u32, Vec<u8>), Error> {
+        let f = self.step(src, s, true, false)?.expect("shown");
+        self.report.frames += 1;
+        Ok(f)
+    }
+
+    /// Audio run `ri` of the range (the schedule's `audio_runs`).
+    pub fn audio_run(&self, ri: usize) -> Option<&schedule::AudioRun> {
+        self.sound.runs.get(ri)
+    }
+
+    /// Audio run `ri` mixed whole, for a face that drives the steps: `(frames, PCM16, each track's own sum when `taps`)`
+    /// (the track sums indexed by track; the face keeps the audio tracks'). `None` frames when the range has no sound.
+    pub fn run_pcm(&mut self, src: &mut S, ri: usize, taps: bool) -> Result<Option<(i64, Vec<i16>, Option<Vec<Vec<i16>>>)>, Error> {
+        let Some((rate, ch)) = self.audio else { return Ok(None) };
+        let (s0, n) = self.sound.span(&self.tl, ri, rate);
+        let mut pcm = Vec::with_capacity(n.max(0) as usize * ch.max(1) as usize);
+        let mut sums: Option<Vec<Vec<i64>>> = None;
+        let mut j0 = 0;
+        while j0 < n {
+            let k = (n - j0).min(CHUNK as i64);
+            let (out, t) = self.sound_chunk(src, ri, s0, n, j0, k, taps, false)?;
+            pcm.extend_from_slice(&out);
+            if let Some(t) = t {
+                let all = sums.get_or_insert_with(|| t.iter().map(|_| Vec::new()).collect());
+                for (a, c) in all.iter_mut().zip(t) {
+                    a.extend_from_slice(&c);
+                }
+            }
+            j0 += k;
+        }
+        self.report.pcm_frames += n.max(0) as u64;
+        Ok(Some((n.max(0), pcm, sums.map(|v| v.iter().map(|a| sound::out_i16(a)).collect()))))
+    }
+
+    /// Mutable access to the report (a face that drives the steps adds what it rendered itself).
+    pub fn report_mut(&mut self) -> &mut Report {
+        &mut self.report
+    }
+
+    /// Offline: every video step (the sound not rendered).
+    pub fn render_video_all(&mut self, src: &mut S, frames: &mut dyn FrameSink) -> Result<(), Error> {
+        self.render_all(src, frames, None)
+    }
+
+    /// Run `ri` mixed whole into `pcm` (chunk by chunk; a sink that takes less is offered the rest again).
+    fn run_whole(&mut self, src: &mut S, ri: usize, pcm: &mut dyn PcmSink) -> Result<(), Error> {
+        let Some((rate, ch)) = self.audio else { return Ok(()) };
+        let (s0, n) = self.sound.span(&self.tl, ri, rate);
+        let mut j0 = 0;
+        while j0 < n {
+            let k = (n - j0).min(CHUNK as i64);
+            let (out, taps) = self.sound_chunk(src, ri, s0, n, j0, k, pcm.taps(), false)?;
+            let at = (s0 + j0) as u64;
+            if let Some(t) = taps {
+                for (ti, acc) in t.iter().enumerate() {
+                    if self.tl.tracks.get(ti).is_some_and(|tr| tr.kind == Kind::Audio) {
+                        pcm.track(at, ti, &sound::out_i16(acc));
+                    }
+                }
+            }
+            let mut off = 0;
+            while off < out.len() {
+                let took = pcm.write(at + (off / ch.max(1) as usize) as u64, &out[off..]);
+                off += took * ch.max(1) as usize;
+            }
+            j0 += k;
+        }
+        self.report.pcm_frames += n.max(0) as u64;
+        Ok(())
+    }
+
+    /// Run `ri`'s frames `j0..j0 + k` (of `n`, the run starting at stream frame `s0`): the stream's PCM16 and, with `taps`,
+    /// each track's own sum. `live` bounds a reversed layer's read to the budget (offline it is `Error::Room` past it).
+    #[allow(clippy::too_many_arguments)]
+    fn sound_chunk(&mut self, src: &mut S, ri: usize, s0: i64, n: i64, j0: i64, k: i64, taps: bool, live: bool) -> Result<(Vec<i16>, Option<Vec<Vec<i64>>>), Error> {
+        let (rate, ch) = self.audio.expect("a format");
+        let chn = ch.max(1) as usize;
+        let free = self.budget.free(self.runs.held());
+        let rev_chunk = if free == usize::MAX { usize::MAX } else { free / (chn * 4) };
+        let run = self.sound.runs[ri].clone();
+        if rev_chunk == 0 && (0..run.layers.len()).any(|li| run.reverse_lo(&self.tl, li).is_some()) {
+            let _ = live;
+            return Err(Error::Room { what: "reverse sound", need: chn * 4, free });
+        }
+        let mut t = taps.then(Vec::new);
+        let mut m = sound::Mix { tl: &self.tl, rate, ch, seeks: &mut self.report.seeks, rev_chunk };
+        let acc = sound::mix_chunk(&mut m, src, &run, &mut self.sound.auds, &mut self.sound.rev, s0, n, j0, k, t.as_mut())?;
+        for a in self.sound.auds.iter().flatten() {
+            if a.stood_in() && !self.sound.stand_in.contains(&a.src) {
+                self.sound.stand_in.push(a.src);
+            }
+        }
+        self.report.stand_in_audio = self.sound.stand_in.len() as u32;
+        Ok((sound::out_i16(&acc), t))
+    }
+
+    /// Live: write the stream from the next unsent frame as far as `pcm` takes (never skipped or repeated: a sink that
+    /// takes 0 leaves the rest pending). [`Sound::Full`] when the sink stopped taking, [`Sound::End`] after the last run.
+    pub fn sound(&mut self, src: &mut S, pcm: &mut dyn PcmSink) -> Result<Sound, Error> {
+        let Some((rate, ch)) = self.audio else { return Ok(Sound::End) };
+        let chn = ch.max(1) as usize;
+        let mut wrote = 0usize;
+        loop {
+            if self.sound.pending.is_empty() {
+                let ri = self.sound.ri;
+                if ri >= self.sound.runs.len() {
+                    return Ok(if wrote > 0 { Sound::Wrote(wrote) } else { Sound::End });
+                }
+                let (s0, n) = self.sound.span(&self.tl, ri, rate);
+                if self.sound.j0 >= n {
+                    self.sound.ri += 1;
+                    self.sound.j0 = 0;
+                    self.report.pcm_frames += n.max(0) as u64;
+                    continue;
+                }
+                let k = (n - self.sound.j0).min(CHUNK as i64);
+                let (out, taps) = self.sound_chunk(src, ri, s0, n, self.sound.j0, k, pcm.taps(), true)?;
+                let at = (s0 + self.sound.j0) as u64;
+                if let Some(t) = taps {
+                    for (ti, acc) in t.iter().enumerate() {
+                        if self.tl.tracks.get(ti).is_some_and(|tr| tr.kind == Kind::Audio) {
+                            pcm.track(at, ti, &sound::out_i16(acc));
+                        }
+                    }
+                }
+                self.sound.pending = out;
+                self.sound.at = at;
+                self.sound.j0 += k;
+            }
+            let took = pcm.write(self.sound.at, &self.sound.pending).min(self.sound.pending.len() / chn);
+            if took == 0 {
+                return Ok(if wrote > 0 { Sound::Wrote(wrote) } else { Sound::Full });
+            }
+            self.sound.pending.drain(..took * chn);
+            self.sound.at += took as u64;
+            wrote += took;
+        }
+    }
+}
+
+/// A step handed to a face that drives the steps ([`Renderer::next_step`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    Video(Step),
+    /// An audio step and its run's index ([`Renderer::audio_run`]).
+    Audio(Step, usize),
+}
+
+/// What [`Renderer::sound`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sound {
+    Wrote(usize),
+    Full,
+    End,
+}
+
+/// The sound road's state: the runs, their slots (two per track: the layer, a crossfade's under layer), the live cursor.
+struct SoundState<A: AudioRun> {
+    runs: Vec<schedule::AudioRun>,
+    auds: Vec<Option<sound::Aud<A>>>,
+    rev: Vec<sound::RevWin>,
+    stand_in: Vec<SourceId>,
+    /// Offline: audio steps met (the k-th audio step is the k-th run).
+    steps: usize,
+    /// Live: the run and its next frame, the frames made and not taken, their stream frame.
+    ri: usize,
+    j0: i64,
+    pending: Vec<i16>,
+    at: u64,
+}
+
+impl<A: AudioRun> SoundState<A> {
+    fn new(runs: Vec<schedule::AudioRun>, tracks: usize) -> SoundState<A> {
+        SoundState { runs, auds: (0..2 * tracks).map(|_| None).collect(), rev: Vec::new(), stand_in: Vec::new(), steps: 0, ri: 0, j0: 0, pending: Vec::new(), at: 0 }
+    }
+    /// Run `ri`'s first stream frame and its frame count at `rate`.
+    fn span(&self, tl: &Timeline, ri: usize, rate: u32) -> (i64, i64) {
+        let r = &self.runs[ri];
+        let s0 = samples(tl.tb.to_ns(r.out_t), rate);
+        (s0, samples(tl.tb.to_ns(r.out_t + r.len), rate) - s0)
+    }
+}
+
+/// The sound format a render of `steps` gives (the first scheduled audio reel's, its rate replaced by `rate`): the face's
+/// export check asks it before any job (Stria's `mix_format`).
+pub fn format_of<S: Source>(tl: &Timeline, steps: &[Step], src: &S, rate: Option<u32>) -> Result<Option<(u32, u16)>, Error> {
+    format_walk(tl, steps, src, &mut Report::default(), rate)
+}
+
+/// The programme's size (the first scheduled video reel's track, else a sequence's first file) and the sound format
+/// (the first scheduled audio reel's, its rate replaced by `rate`); a title sizes no frame.
+fn format_walk<S: Source>(tl: &Timeline, steps: &[Step], src: &S, r: &mut Report, rate: Option<u32>) -> Result<Option<(u32, u16)>, Error> {
+    let mut afmt: Option<(u32, u16)> = None;
+    for s in steps {
+        let Some(id) = s.src.or(s.vmix.and_then(|m| m.src)) else { continue };
+        if tl.source(id).is_some_and(|x| x.title.is_some()) {
+            continue;
+        }
+        let f = src.facts(tl, id).ok_or(Error::NoSource(id))?;
+        if let Some(q) = f.seq {
+            if s.kind == Kind::Video && r.width == 0 {
+                (r.width, r.height) = (q.w, q.h);
+            }
+            continue;
+        }
+        match s.kind {
+            Kind::Video if r.width == 0 => {
+                if let Some(v) = f.video {
+                    (r.width, r.height) = (v.w, v.h);
+                }
+            }
+            Kind::Audio if afmt.is_none() => {
+                if let Some(a) = f.audio {
+                    afmt = Some((a.rate, a.channels.max(1)));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(hz) = rate.filter(|&hz| hz > 0) {
+        afmt = afmt.map(|(_, ch)| (hz, ch));
+    }
+    Ok(afmt)
+}

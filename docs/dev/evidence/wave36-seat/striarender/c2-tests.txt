@@ -1,0 +1,111 @@
+   Compiling timeline_core v0.1.0 (/home/user/exec/striarender/unaos/libs/media/timeline_core)
+warning: unused imports: `String`, `ToString`, and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/face/words.rs:540:13
+    |
+540 |         let mut probe = f.ed.clone();
+    |             ----^^^^^
+    |             |
+    |             help: remove this `mut`
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:570:106
+    |
+559 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+570 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6901:9
+     |
+6901 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6901 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `editor::EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6901:9
+     |
+6901 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6901 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6907:9
+     |
+6907 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6907 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `editor::EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6907:9
+     |
+6907 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6907 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib test) generated 9 warnings (run `cargo fix --lib -p timeline_core --tests` to apply 4 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 22.23s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/timeline_core/3a1a28ea1f56d9ce/out/timeline_core-3a1a28ea1f56d9ce)
+
+running 10 tests
+test render::tests::striarender_dissolve_blends_at_the_incoming_weight ... ok
+test render::tests::striarender_opacity_mixes_the_track_below ... ok
+test render::tests::striarender_r2_clock_drops_to_the_newest_due ... ok
+test render::tests::striarender_r1_runs_open_at_a_keyframe_and_read_forward ... ok
+test render::tests::striarender_cut_is_a_function_of_source_and_tick ... ok
+test render::tests::striarender_budget_refuses_by_name_live_and_room_offline ... ok
+test render::tests::striarender_sound_gain_is_the_hosts_term ... ok
+test render::tests::striarender_speed_and_reverse_pick_by_source_tick ... ok
+test render::tests::striarender_sound_reverse_and_r2_underrun_and_chunks ... ok
+test render::tests::striarender_sound_preroll_makes_reverse_windows_exact ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 849 filtered out; finished in 0.01s
+
