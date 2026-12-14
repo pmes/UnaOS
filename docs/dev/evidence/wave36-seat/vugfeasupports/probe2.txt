@@ -1,0 +1,12 @@
+start 14:59:42 load=4 avail=15149: cargo run --offline --manifest-path /root/unaos-bench/scratch/cloud/wave36/vugfeasupports/probe2/Cargo.toml
+     Locking 17 packages to highest Rust 1.101.0-nightly compatible versions
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/cad/fea_core)
+   Compiling bytes_probe v0.1.0 (/root/unaos-bench/scratch/cloud/wave36/vugfeasupports/probe2)
+    Finished `dev` profile [unoptimized] target(s) in 1.77s
+     Running `/root/unaos-bench/scratch/cloud/wave36/vugfeasupports/tgt/debug/bytes_probe`
+force: heap 8202027 cost 8202027 diff 0 iterations 223
+remote: heap 8202027 cost 8202027 diff 0 iterations 215
+remote again: heap 8202027 cost 8202027 diff 0 iterations 215
+moment: heap 8202027 cost 8202027 diff 0 iterations 208
+force again: heap 8202027 cost 8202027 diff 0 iterations 223
+rc=0 end 14:59:57

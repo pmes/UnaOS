@@ -1,0 +1,16 @@
+mutation of /home/user/exec/vugfeasupports/unaos/libs/cad/fea_core/src/cylinder.rs
+--- old
+    if !(deviation <= tol.lin) {
+        return Err(deviation);
+--- new
+    if !(deviation <= 10.0) {
+        return Err(deviation);
+command: cargo test --offline --locked -p fea_core --test cylinder_fit
+rc=101
+thread 'a_partly_cylindrical_face_and_a_perturbed_one_refuse_and_a_coarse_hole_fits' (25188) panicked at unaos/libs/cad/fea_core/tests/cylinder_fit.rs:110:35:
+thread 'cylinders_fit_to_rounding_and_everything_else_refuses_by_name' (25189) panicked at unaos/libs/cad/fea_core/tests/cylinder_fit.rs:82:38:
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+error: test failed, to rerun pass `-p fea_core --test cylinder_fit`
+sha256 before 3c35f085e2fe6aea35e842e59acc709b67fb5efad9f5d5b8902366e71dafc3fd
+sha256 after  3c35f085e2fe6aea35e842e59acc709b67fb5efad9f5d5b8902366e71dafc3fd
+restored byte-identical: True

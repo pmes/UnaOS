@@ -6,7 +6,7 @@
 
 mod bench;
 
-use bench::{T, iso_fixture, mesh, name_where, quarter_annulus, rect};
+use bench::{T, iso_fixture, mesh, name_where, rect};
 use fea_core::{FeaError, Load, Road, SolveRefusal, Study, Support, T10_EDGES, T10_FACES, VolMesh, free_modes, run};
 use geom_core::Vec3;
 use material_core::{Field, Library, MaterialError};
@@ -56,9 +56,11 @@ fn faces_supports_and_loads_refuse_by_name() {
 
 #[test]
 fn a_roller_on_a_curved_face_refuses() {
+    // VUGFEASUPPORTS (SR1349, PIN EDIT 1 approved by the seat's MEASURE): a roller on a CYLINDER is now a legal radial
+    // support (lame_bore.rs), so the curved face that refuses is one that is neither plane nor cylinder: the cone.
     let mat = iso_fixture();
-    let m = mesh(&quarter_annulus(10.0, 20.0), 10.0, 5.0);
-    let inner = name_where(&m, |x| ((x.x * x.x + x.y * x.y).sqrt() - 10.0).abs() <= 1e-9);
+    let m = bench::cone_ring(5.0);
+    let inner = bench::cone_face(&m);
     let mut s = Study::new(&m, &mat, T);
     s.supports = vec![Support::Roller { face: inner }];
     let e = free_modes(&s).unwrap_err();

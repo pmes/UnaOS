@@ -150,6 +150,35 @@ pub struct Reaction {
     pub support: usize,
     pub force: Vec3,
     pub moment: Vec3,
+    /// For a support on a cylinder (Cylinder, CylinderMoved, a Roller on a cylinder): the force split along the fitted
+    /// axis, what a bolt or a pin is sized by (VUGFEASUPPORTS). None for every other support.
+    pub pin: Option<PinReaction>,
+}
+
+/// A pin's reaction split along its fitted axis: `axial` = force · axis (N, signed along `axis`), `radial` the rest
+/// (N, perpendicular to the axis: the shear the pin carries), its magnitude `shear` and unit direction `direction`
+/// (zero when there is no radial force).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PinReaction {
+    pub axis: Vec3,
+    pub point: Vec3,
+    pub axial: f64,
+    pub radial: Vec3,
+    pub shear: f64,
+    pub direction: Vec3,
+}
+
+/// The two work terms of the energy identity (Clapeyron's theorem restated for prescribed displacement, VUGFEASUPPORTS).
+/// K u = f + r with r the reactions (zero on every free DOF up to the solve's residual), so the strain energy
+/// U = ½ uᵀ K u = ½ (fᵀ u + Σ_i r_i · u_i) = ½ (`loads` + `supports`). With homogeneous supports r_i · u_i = 0 at every
+/// held node (the reaction lies along the held directions, the displacement across them) and U = ½ fᵀ u alone; with a
+/// moved support the reactions do work on its prescribed motion and `supports` carries it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Work {
+    /// fᵀ u (N mm): the work of the applied loads.
+    pub loads: f64,
+    /// Σ_i r_i · u_i over the held nodes (N mm): the work of the reactions on the supports' displacement.
+    pub supports: f64,
 }
 
 /// THE BALANCE CHECK: the applied force and moment (about `centre`) and the reactions'. The reactions are r = K u − f
@@ -163,9 +192,11 @@ pub struct Balance {
     pub applied_moment: Vec3,
     pub reaction_force: Vec3,
     pub reaction_moment: Vec3,
-    /// |F + R| / Σ |f_i| (the sum of the nodal force magnitudes: one scale whether or not the loads have a net force).
+    /// |F + R| / S, S = Σ |f_i| (the sum of the nodal force magnitudes: one scale whether or not the loads have a net
+    /// force) plus, VUGFEASUPPORTS, the reaction magnitudes at moved nodes (zero when nothing is prescribed).
     pub force_rel: f64,
-    /// |M_F + M_R| / (Σ |f_i| L + |M_F|), L the active nodes' bounding-box diagonal.
+    /// |M_F + M_R| / (S L + |M_F|), L the active nodes' bounding-box diagonal, S the force scale (Σ |f_i| plus the moved
+    /// nodes' reaction magnitudes, VUGFEASUPPORTS).
     pub moment_rel: f64,
 }
 
@@ -210,6 +241,8 @@ pub struct StudyResult {
     pub balance: Balance,
     /// ½ uᵀ K u (N mm).
     pub energy: f64,
+    /// The two work terms whose half-sum is `energy` (the identity, [`Work`]).
+    pub work: Work,
     pub cost: Cost,
     /// A figure the study used (stiffness, density or strength) is still recalled.
     pub recalled: bool,
@@ -241,6 +274,34 @@ fn v3(u: &[f64], i: usize) -> Vec3 {
     Vec3::new(u[3 * i], u[3 * i + 1], u[3 * i + 2])
 }
 
+/// THE RESULT STAGE'S BYTES (FEA-RESULT-BYTES, VUGFEASUPPORTS): everything `results` holds at once, counted before it is
+/// allocated: `base` (the study's resolution vectors and the load vector), K and u (from the solve), K u, the result's
+/// own vectors (displacement, the Gauss points at their exact count, the averaging sums, the nodal stress and its von
+/// Mises, the singular-suspect flags, the reactions), the coarse-mesh flags, the estimate's exact bytes
+/// (`estimate::bytes`), and, BY BOUND, one element's transients (its coordinates, displacements, Gauss list) and the two
+/// factor-of-safety note lines.
+fn result_bytes(s: &Study, a: &Active, held: usize, gauss: usize, coarse: usize) -> usize {
+    const F: usize = core::mem::size_of::<f64>();
+    let nn = a.nodes.len();
+    let m = a.order.nodes();
+    let n = 3 * nn;
+    let element = m.saturating_mul(core::mem::size_of::<Vec3>()).saturating_mul(2).saturating_add(3 * m * F * 2).saturating_add(11 * core::mem::size_of::<GaussStress>());
+    held.saturating_add(n.saturating_mul(F)) // K u
+        .saturating_add(nn.saturating_mul(core::mem::size_of::<Vec3>())) // displacement
+        .saturating_add(gauss.saturating_mul(core::mem::size_of::<(u32, GaussStress)>()))
+        .saturating_add(nn.saturating_mul(6 * F + F)) // the averaging sums
+        .saturating_add(nn.saturating_mul(6 * F + F)) // nodal stress and its von Mises
+        .saturating_add(nn) // suspect
+        .saturating_add(s.supports.len().saturating_mul(core::mem::size_of::<Reaction>()))
+        .saturating_add(coarse)
+        .saturating_add(estimate::bytes(a, gauss))
+        .saturating_add(element)
+        .saturating_add(2 * NOTE_BOUND)
+}
+
+/// The bound counted for one factor-of-safety note line (material_core `StrengthNote::line`, at most about 70 bytes).
+const NOTE_BOUND: usize = 256;
+
 pub(crate) fn results(
     s: &Study,
     a: &Active,
@@ -249,12 +310,27 @@ pub(crate) fn results(
     f: &[f64],
     sv: Solved,
     recalled_in: bool,
+    base: usize,
 ) -> Result<StudyResult, FeaError> {
     let nn = a.nodes.len();
     let m = a.order.nodes();
     let u = &sv.u;
+    // The coarse-mesh flags first (they read the mesh alone; their transients sit beside K and u only).
+    let coarse = coarse(s)?;
+    // The result stage, counted and checked before its vectors exist.
+    let mut gauss_count = 0usize;
+    for e in 0..a.elements() {
+        gauss_count += crate::element::stiffness_rule(a.order, &a.coords(e), s.tol).points.len();
+    }
+    let held = base
+        .saturating_add(SymCsr::csr_bytes(u.len(), sv.k.nnz()))
+        .saturating_add(sv.u.capacity().saturating_mul(core::mem::size_of::<f64>()));
+    let need = result_bytes(s, a, held, gauss_count, coarse.capacity().saturating_mul(core::mem::size_of::<MeshTooCoarse>()));
+    if need > s.budget {
+        return Err(FeaError::TooLarge { elements: a.elements(), dofs: 3 * nn, bytes: need, budget: s.budget });
+    }
     // Gauss points and the recovered nodal field.
-    let mut gauss = Vec::new();
+    let mut gauss = Vec::with_capacity(gauss_count);
     let mut sum = vec![[0.0f64; 6]; nn];
     let mut wsum = vec![0.0f64; nn];
     let mut total_volume = 0.0f64;
@@ -283,6 +359,8 @@ pub(crate) fn results(
     }
     let nodal_stress: Vec<[f64; 6]> =
         (0..nn).map(|i| if wsum[i] > 0.0 { core::array::from_fn(|r| sum[i][r] / wsum[i]) } else { [0.0; 6] }).collect();
+    drop(sum);
+    drop(wsum);
     let nodal_von_mises: Vec<f64> = nodal_stress.iter().map(von_mises).collect();
     // Singular-suspect: on a Fixed face, a Point support or a singular roller edge, or in an element touching one.
     let mut suspect = vec![false; nn];
@@ -321,9 +399,12 @@ pub(crate) fn results(
     sv.k.mul(u, &mut ku)?;
     let (c, l) = centre(a);
     let mut reactions: Vec<Reaction> =
-        (0..s.supports.len()).map(|si| Reaction { support: si, force: Vec3::ZERO, moment: Vec3::ZERO }).collect();
+        (0..s.supports.len()).map(|si| Reaction { support: si, force: Vec3::ZERO, moment: Vec3::ZERO, pin: None }).collect();
     let (mut fsum, mut msum, mut fabs) = (Vec3::ZERO, Vec3::ZERO, 0.0f64);
     let (mut rsum, mut rmom) = (Vec3::ZERO, Vec3::ZERO);
+    // The reaction magnitudes at MOVED nodes (VUGFEASUPPORTS) join the balance scale: a study held at a moved face may
+    // carry no load at all, and there the reactions are the only forces. Zero when nothing is prescribed.
+    let (mut movedabs, mut wsup) = (0.0f64, 0.0f64);
     for i in 0..nn {
         let fi = v3(f, i);
         let x = a.nodes[i] - c;
@@ -345,6 +426,10 @@ pub(crate) fn results(
         }
         rsum += p;
         rmom += x.cross(p);
+        wsup += p.dot(v3(u, i));
+        if fr.is_moved(i) {
+            movedabs += p.mag();
+        }
         let re = &mut reactions[nf.owner];
         re.force += p;
         re.moment += x.cross(p);
@@ -352,9 +437,16 @@ pub(crate) fn results(
     // ONE scale for every load set (FEA-BALANCE-SELFEQ, LEDGER SR1335): the sum of the nodal force magnitudes Σ |f_i|,
     // never |Σ f|, which a self-equilibrated set (a traction balancing gravity) makes a rounding residue, so the quotient
     // refused a correct result. For loads all along one direction Σ |f_i| = |Σ f|.
-    let fscale = fabs;
+    // BALANCE WITH PRESCRIBED MOTION: K annihilates the rigid motions (vᵀ K u = uᵀ K v = 0 for every rigid v and ANY u),
+    // so Σ_i (K u)_i = 0 and Σ_i x_i × (K u)_i = 0 whether or not u_c is zero; F + R is therefore still exactly the
+    // rigid projection of the free residual. Only the SCALE changes, to the forces the solve was given: the loads Σ |f_i|,
+    // the reactions at moved nodes (a moved-only study has no load), and the lifting forces Σ |(K_fc ū_c)_i| on the free
+    // system, which PCG's relative stop is measured against (without them a PCG study measured Unbalanced 1.5e-9 to
+    // 6.6e-9 at its own converged stop). All three extra terms are zero, and the scale SR1335's bit for bit, when nothing
+    // is prescribed.
+    let fscale = fabs + movedabs + sv.lift;
     let force_rel = (fsum + rsum).mag() / fscale;
-    let mden = fabs * l + msum.mag();
+    let mden = fscale * l + msum.mag();
     let moment_rel = (msum + rmom).mag() / if mden > 0.0 { mden } else { 1.0 };
     if !(force_rel <= s.balance_rel) || !(moment_rel <= s.balance_rel) {
         return Err(FeaError::Unbalanced { force_rel, moment_rel, tolerance: s.balance_rel });
@@ -369,17 +461,17 @@ pub(crate) fn results(
         moment_rel,
     };
     let energy = 0.5 * u.iter().zip(&ku).map(|(a, b)| a * b).sum::<f64>();
-    // The estimate's bytes, beside the full K still held, counted before they are allocated.
-    let held_k = SymCsr::csr_bytes(u.len(), sv.k.nnz());
-    let vertices = match a.order {
-        Order::T10 => s.mesh.corners as usize,
-        Order::T4 => nn,
-    };
-    let est_bytes = estimate::bytes(nn, vertices, a.elements(), 4);
-    let need = held_k.saturating_add(est_bytes);
-    if need > s.budget {
-        return Err(FeaError::TooLarge { elements: a.elements(), dofs: 3 * nn, bytes: need, budget: s.budget });
+    let work = Work { loads: u.iter().zip(f).map(|(a, b)| a * b).sum::<f64>(), supports: wsup };
+    for re in reactions.iter_mut() {
+        if let Some(c) = fr.fits.get(re.support).copied().flatten() {
+            let axial = re.force.dot(c.axis);
+            let radial = re.force - c.axis * axial;
+            let shear = radial.mag();
+            let direction = if shear > 0.0 { radial * (1.0 / shear) } else { Vec3::ZERO };
+            re.pin = Some(PinReaction { axis: c.axis, point: c.point, axial, radial, shear, direction });
+        }
     }
+    // The estimate's bytes were counted in the result stage above.
     let (recovered, patches) = estimate::recover(a, &gauss, s.tol)?;
     let sc = estimate::compliance(s.material, s.build.as_ref())?;
     let eta2 = estimate::eta_squared(a, &displacement, &d.value, &sc.value, &recovered)?;
@@ -400,7 +492,6 @@ pub(crate) fn results(
         relative: eta / libm::sqrt(un2 + eta * eta),
         patches,
     };
-    let coarse = coarse(s)?;
     let cost = Cost {
         nodes: nn,
         elements: sv.elements,
@@ -425,6 +516,7 @@ pub(crate) fn results(
         reactions,
         balance,
         energy,
+        work,
         cost,
         recalled,
         peak_displacement: pd,

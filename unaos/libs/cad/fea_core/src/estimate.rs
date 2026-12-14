@@ -28,7 +28,6 @@
 //! 4: exact on a straight T10, where the integrand is quadratic squared); η = sqrt(Σ η_e²); the relative error
 //! η / sqrt(|u|_E² + η²) with |u|_E² = uᵀ K u = 2 × the strain energy (Zienkiewicz & Zhu, IJNME 24 (1987) 337-357).
 
-use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -140,17 +139,30 @@ fn conditioned(a: &[f64], t: usize, ratio: f64) -> bool {
     ev[0] > ratio * ev[t - 1]
 }
 
-/// The bytes the recovery and the estimate keep (recovered stress and its von Mises per node, η_e per element, the
-/// vertex-to-element lists, the Gauss offsets), counted before they are allocated. Each fit's own scratch (one patch's
-/// points and a 10 x 10 matrix) is freed before the next and is not counted.
-pub(crate) fn bytes(nodes: usize, vertices: usize, elements: usize, verts_per_element: usize) -> usize {
+/// The bytes the recovery and the estimate hold at once (FEA-RESULT-BYTES, VUGFEASUPPORTS; SR1335's count left out the
+/// per-node fits and sized the adjacency by push), counted before they are allocated: the Gauss offsets, the
+/// vertex-to-element adjacency (exactly sized: its starts and its entries), the per-node fits (`Option<Fit>`, about 520
+/// bytes each), the recovered field, its flags and its von Mises, η_e² and η_e; and BY BOUND one patch's scratch (its
+/// element list, its vertices and their elements, each at most the whole mesh's; its points at most every Gauss point;
+/// its normal matrices) and one element's energy-integral transients.
+pub(crate) fn bytes(a: &Active, gauss: usize) -> usize {
     const W: usize = core::mem::size_of::<usize>();
-    nodes
-        .saturating_mul(56)
-        .saturating_add(elements.saturating_mul(8))
-        .saturating_add(elements.saturating_mul(verts_per_element).saturating_mul(W))
-        .saturating_add(vertices.saturating_mul(3 * W))
-        .saturating_add((elements + 1).saturating_mul(W))
+    const F: usize = core::mem::size_of::<f64>();
+    let nn = a.nodes.len();
+    let ne = a.elements();
+    let vpe = 4usize;
+    let m = a.order.nodes();
+    (ne + 1)
+        .saturating_mul(W)
+        .saturating_add((nn + 1).saturating_mul(W))
+        .saturating_add(ne.saturating_mul(vpe).saturating_mul(W))
+        .saturating_add(nn.saturating_mul(core::mem::size_of::<Option<Fit>>()))
+        .saturating_add(nn.saturating_mul(6 * F + 1 + F))
+        .saturating_add(ne.saturating_mul(2 * F))
+        .saturating_add(ne.saturating_mul(1 + 2 * vpe).saturating_mul(W))
+        .saturating_add(gauss.saturating_mul(core::mem::size_of::<(Vec3, [f64; 6])>()))
+        .saturating_add(4 * 100 * F)
+        .saturating_add(m.saturating_mul(core::mem::size_of::<Vec3>() + 3 * F))
 }
 
 /// SPR over the active mesh: the recovered nodal stress (Voigt, MPa, per active node) and the fit counts. `gauss` is the
@@ -169,21 +181,38 @@ pub(crate) fn recover(a: &Active, gauss: &[(u32, crate::GaussStress)], tol: Tol)
     for e in 0..ne {
         off[e + 1] += off[e];
     }
-    // Vertices: the corner nodes of the active cells (T10: the first four of each cell; T4: all four).
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nn];
+    // Vertices: the corner nodes of the active cells (T10: the first four of each cell; T4: all four). The adjacency is
+    // one exactly sized list (starts, then the elements of each vertex in element order: SR1335's push order).
+    let mut adj_start = vec![0usize; nn + 1];
     for e in 0..ne {
         for &v in &a.cell(e)[..vpe] {
-            adj[v].push(e);
+            adj_start[v + 1] += 1;
         }
     }
+    for v in 0..nn {
+        adj_start[v + 1] += adj_start[v];
+    }
+    let mut adj_list = vec![0usize; adj_start[nn]];
+    let mut fill = adj_start.clone();
+    for e in 0..ne {
+        for &v in &a.cell(e)[..vpe] {
+            adj_list[fill[v]] = e;
+            fill[v] += 1;
+        }
+    }
+    drop(fill);
+    let adj = |v: usize| &adj_list[adj_start[v]..adj_start[v + 1]];
     let mut fits: Vec<Option<Fit>> = (0..nn).map(|_| None).collect();
     let mut patches = Patches::default();
     for v in 0..nn {
-        if adj[v].is_empty() {
+        if adj(v).is_empty() {
             continue;
         }
         let xv = a.nodes[v];
-        let mut patch: BTreeSet<usize> = adj[v].iter().copied().collect();
+        // The patch: its elements ascending and distinct (SR1335's BTreeSet order, as a sorted list).
+        let mut patch: Vec<usize> = adj(v).to_vec();
+        patch.sort_unstable();
+        patch.dedup();
         let mut fit = None;
         'rings: for ring in 0..4 {
             let tries: &[usize] = if terms == 10 { &[10, 4] } else { &[4] };
@@ -235,8 +264,13 @@ pub(crate) fn recover(a: &Active, gauss: &[(u32, crate::GaussStress)], tol: Tol)
                 fit = Some(Fit { xv, s, terms: t, c });
                 break 'rings;
             }
-            let more: Vec<usize> = patch.iter().flat_map(|&e| a.cell(e)[..vpe].iter().flat_map(|&n| adj[n].iter().copied())).collect();
+            let mut verts: Vec<usize> = patch.iter().flat_map(|&e| a.cell(e)[..vpe].iter().copied()).collect();
+            verts.sort_unstable();
+            verts.dedup();
+            let more: Vec<usize> = verts.iter().flat_map(|&n| adj(n).iter().copied()).collect();
             patch.extend(more);
+            patch.sort_unstable();
+            patch.dedup();
         }
         match fit {
             Some(f) => fits[v] = Some(f),

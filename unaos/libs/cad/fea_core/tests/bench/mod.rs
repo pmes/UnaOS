@@ -217,3 +217,65 @@ pub fn rel(a: f64, b: f64) -> f64 {
 pub fn mean(ids: &[usize], f: impl Fn(usize) -> f64) -> f64 {
     ids.iter().map(|&i| f(i)).sum::<f64>() / ids.len() as f64
 }
+
+// VUGFEASUPPORTS (LEDGER SR1349): the fixtures of the pin, prescribed and bearing benchmarks (append-only).
+
+/// A full circle as ONE arc (sweep +TAU counter-clockwise for an outer loop, -TAU clockwise for a hole), sketch entity
+/// `src` (volmesh_core's tests/common `circle`).
+pub fn circle(cx: f64, cy: f64, r: f64, sweep: f64, src: u32) -> Loop {
+    let arc = Arc2 { centre: Vec2::new(cx, cy), radius: r, start: 0.0, sweep };
+    Loop { edges: vec![Edge::Arc { arc, src: EntityId(src) }], area: sweep.signum() * PI * r * r }
+}
+
+/// The profile extruded `length` along z, meshed at the far field `h` with `per_quarter_turn` element edges per quarter
+/// circle on every arc (volmesh_core's SizeField, SR1336; None: the uniform mesh).
+pub fn extrude_sized(p: &Profile, length: f64, h: f64, per_quarter_turn: Option<u32>) -> VolMesh {
+    let sw = Sweep::Extrude { profile: p, frame: Frame::WORLD, dir: Vec3::Z, length };
+    let f = volmesh_core::SizeField { per_quarter_turn, faces: vec![], grade: volmesh_core::DEFAULT_GRADE };
+    volmesh_core::mesh_sweep_sized(&sw, &MeshParams { h, max_elements: 10_000_000 }, &f, T).expect("mesh").mesh
+}
+
+/// The ring (5, 0) (10, 0) (8, 10) (5, 10) revolved a full turn about the y axis: an inner CYLINDER r 5, two annular
+/// planes and an outer CONE (r = 10 - y / 5), the face that is neither plane nor cylinder.
+pub fn cone_ring(h: f64) -> VolMesh {
+    let p = Profile { outer: lines(&[(5.0, 0.0), (10.0, 0.0), (8.0, 10.0), (5.0, 10.0)]), holes: vec![] };
+    let sw = Sweep::Revolve { profile: &p, frame: Frame::WORLD, axis_o: Vec2::ZERO, axis_d: Vec2::Y, angle: 2.0 * PI };
+    let f = volmesh_core::SizeField { per_quarter_turn: Some(4), faces: vec![], grade: volmesh_core::DEFAULT_GRADE };
+    volmesh_core::mesh_sweep_sized(&sw, &MeshParams { h, max_elements: 10_000_000 }, &f, T).expect("mesh").mesh
+}
+
+/// The cone face of [`cone_ring`].
+pub fn cone_face(m: &VolMesh) -> Name {
+    name_where(m, |x| ((x.x * x.x + x.z * x.z).sqrt() - (10.0 - x.y / 5.0)).abs() <= 1e-9)
+}
+
+/// The plate 80 x 30 x 5 with two holes r 5 at (15, 15) and (45, 15) (a bracket held by two pins).
+pub fn two_hole_plate() -> Profile {
+    Profile {
+        outer: lines(&[(0.0, 0.0), (80.0, 0.0), (80.0, 30.0), (0.0, 30.0)]),
+        holes: vec![circle(15.0, 15.0, 5.0, -2.0 * PI, 4), circle(45.0, 15.0, 5.0, -2.0 * PI, 5)],
+    }
+}
+
+/// The face of the cylinder of radius `r` about the axis through (cx, cy) along z.
+pub fn hole_at(m: &VolMesh, cx: f64, cy: f64, r: f64) -> Name {
+    name_where(m, |x| (((x.x - cx).powi(2) + (x.y - cy).powi(2)).sqrt() - r).abs() <= 1e-9)
+}
+
+/// An isotropic fixture E (MPa), nu, no strength (the prescribed-displacement bar takes nu 0).
+pub fn iso_nu(e: f64, nu: f64) -> Material {
+    let s = "test fixture (VUGFEASUPPORTS)";
+    Material {
+        id: "iso-nu-fixture".into(),
+        model: Model::Isotropic(Isotropic { young: src(e, Unit::MPa, s), poisson: src(nu, Unit::One, s), ..Isotropic::default() }),
+    }
+}
+
+/// The mesh moved rigidly by the rotation `rot` (the rotated-study fixtures: nothing may depend on the axes).
+pub fn rotated(m: &VolMesh, rot: geom_core::Mat3) -> VolMesh {
+    let mut r = m.clone();
+    for x in &mut r.nodes {
+        *x = rot.mul_vec3(*x);
+    }
+    r
+}
