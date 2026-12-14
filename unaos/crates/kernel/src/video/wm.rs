@@ -34151,7 +34151,9 @@ pub fn app_mint_restore(owner: u64, note: Option<(u64, u64)>) -> Option<(u64, u6
 // started after the close, whose row free and queued damage precede the owe, and covers it). So the bound runs from
 // the first taker that finds the gate free. A refusing taker never steals from a wedged holder (round 1's unchecked
 // taker could); the render lane and the other composites keep that duty. A Print Screen takes a close owed before its
-// capture opens (T2, T4, T5).
+// capture opens (T2, T4, T5). An owe made BEFORE ANY TAKER EXISTS (a masked close before the usb pump spawns, or
+// before the inline loop's first pass, e.g. the tests-at-boot chain) waits for the first taker to start: measured
+// 2853 ms on the `UNAOS_SMP=2` inline-loop machine (run x2), owed by the boot chain and taken by the loop's first pass.
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 static CLOSE_PASS_OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 

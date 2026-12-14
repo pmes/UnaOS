@@ -880,13 +880,6 @@ fn probe_on(rsp: u64, (lo, top, paint, kind): (u64, u64, u8, u8)) -> Probe {
     Probe { lo, top, paint, life, entry: rsp, kind }
 }
 
-/// Start a probe on whatever known stack RSP is on.
-pub fn probe_begin() -> Option<Probe> {
-    let rsp = rsp_now();
-    let k = stack_kind(rsp)?;
-    Some(probe_on(rsp, k))
-}
-
 /// End a probe: the deepest point since the paint (bytes from the top), then the lifetime reading is put back (the bytes
 /// between the lifetime high and this reading are written non-paint), so every lifetime reader (`[stack] ap-room`,
 /// `room kind=`, STACKHIGH, `tests stackroom`) reads the maximum, as before. A task slab in a non-`witness` build has no
