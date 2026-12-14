@@ -2057,7 +2057,26 @@ fn main() {
     // Exercises the hub-downstream mass-storage path end to end (interface-level MSC detect +
     // Configure-Endpoint + BOT). NOTE: `is_ok()` — an EMPTY value is ON, like the other knobs.
     let hubstorage = std::env::var("UNAOS_HUBSTORAGE").is_ok();
-    cmd.arg("-drive").arg(format!("if=none,id=esp,format=raw,file=fat:rw:{}", esp_dir.display()))
+    // READSIDE5 (SR10256 round 5, the seat's decision 1): UNAOS_BOOT_DISK=<path> boots a WHOLE DISK IMAGE in the ESP's place —
+    // the installed machine's shape (the GPT card `esp_x86_unafs_card` lays: p1 ESP + p2 UnaFS), on the same `ide-hd` at
+    // bootindex=0, so the kernel's root ladder finds a real system volume on the disk it booted from (R99: no accounts on
+    // the boot FAT). The file is attached IN PLACE and WRITABLE, so a second boot reads what the first wrote; for the same
+    // reason as AHCIWRITE it must lie under target/ (the leg's own copy, never an operator's file) or the builder refuses.
+    // BUILDER KNOB, not a kernel feature (UNAOS_AHCI_DISK's standing). UNSET => the command line is byte-identical.
+    let esp_drive = match std::env::var("UNAOS_BOOT_DISK") {
+        Ok(d) => {
+            let p = { let p = std::path::PathBuf::from(&d); if p.is_relative() { workspace_dir.join(p) } else { p } };
+            let canon = p.canonicalize().unwrap_or_else(|_| panic!("UNAOS_BOOT_DISK set but {} is missing", p.display()));
+            let tgt = target_dir.canonicalize().unwrap_or_else(|_| target_dir.to_path_buf());
+            if !canon.starts_with(&tgt) {
+                panic!("UNAOS_BOOT_DISK must be a file under {} (the leg's own copy); refused {}", tgt.display(), canon.display());
+            }
+            println!("   UNAOS_BOOT_DISK: the boot disk is the WHOLE image {} on ide.0 at bootindex=0 (in place of the ESP directory)", canon.display());
+            format!("if=none,id=esp,format=raw,file={}", canon.display())
+        }
+        Err(_) => format!("if=none,id=esp,format=raw,file=fat:rw:{}", esp_dir.display()),
+    };
+    cmd.arg("-drive").arg(esp_drive)
        .arg("-device").arg("ide-hd,drive=esp,bootindex=0")
        .arg("-device").arg("isa-debug-exit,iobase=0xf4,iosize=0x04")
        .arg("-device").arg(xhci_dev);

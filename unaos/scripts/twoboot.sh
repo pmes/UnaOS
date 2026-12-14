@@ -8,6 +8,13 @@
 # test` is one boot, no user, the QEMU lane's knobs; `bootleg` is one boot of an older feature list. "A kernel build AND
 # a two-boot metal-shaped leg in every fold" (§3) — this is the second half.
 #
+# WHAT IT SHOWS (READSIDE5, SR10256 round 5 — the seat's decision 1, fix (a)): boots 1-2 boot the INSTALLED MACHINE'S
+# shape — the GPT system disk `esp_x86_unafs_card` lays (p1 ESP + p2 UnaFS with /apps /lib /system), attached WHOLE as the
+# boot disk (builder knob UNAOS_BOOT_DISK, ide.0, bootindex=0) — so boot 1's first-user form opens on a real system volume
+# and the first user is written to it (R99: no accounts on the boot FAT), and boot 2 reads that same disk back. Before
+# round 5 boot 1 booted the bare ESP directory, found no UnaFS volume and (design table row 9) correctly refused accounts
+# with NoSystemVolume: the leg was measuring a machine no one installs.
+#
 # WHAT IT RUNS.
 #   knobs  `scripts/image-line.env` (the image's line, FOLDBUILD B517) minus/plus `scripts/twoboot-knobs.env` (one
 #          list: each dropped metal-only knob and each fixture addition, with its reason). The caller's UNAOS_* are
@@ -20,6 +27,9 @@
 #          `twoboot) --boot <n>` arm), with X86_TEST_SPEC = this leg's spec, so FASTTEST's `qemu_test_wall` ends the run
 #          at the spec's COMPLETE marker + grace. Boot 2 re-enters the same path; every cargo build is then a
 #          fingerprint no-op (same tree, same env) and the leg proves it: kernel.elf's sha256 before and after boot 2.
+#   stage  READSIDE5: `./arroyo twoboot --stage` (esp-x86 under the line, SELFBUILD stubbed) lays target/unaos-x86-card.img;
+#          its sparse copy target/twoboot-sys.img is THE SYSTEM DISK of boots 1-2 (attached in place, so boot 2 reads what
+#          boot 1 wrote). The staged kernel.elf must equal boot 1's (same tree, same env), else NO VERDICT.
 #   boot 1 FRESH volumes: target/sdcard.img is deleted first, so the builder stages a new card, and the DEFAULTMEDIUM
 #          stick is rebuilt fresh as every run. BOTH matter: on the first run under this line the store LOADED from the
 #          card (`[boot] step=users-load end … via=sdhc users=0`, at 2.4 s, before the USB stick enumerates) and the
@@ -37,9 +47,10 @@
 #          `[boot] step=stage-resolve end`, the `store-has-users` stage, COMPLETE the login window's open line.
 #          Run only when boot 1 wrote the user (`create-user user=una`); else boot2=not-run.
 #
-# KNOWN DIFFERENCES FROM THE METAL BOOT (said, not hidden): QEMU's users store is the emulated SD card's FAT16
-# (`via=sdhc`, `seat store=fat:/USERS.DAT`), the bench card's is SDHC/UnaFS `/system`; the builder re-stages the ESP directory each run, so boot-1 writes to the ESP (not to the
-# stick) do not reach boot 2; no LIB/TCC/rustc payload on the ESP (the selfbuild staging is not entered).
+# KNOWN DIFFERENCES FROM THE METAL BOOT (said, not hidden): the system disk is a q35 SATA disk (ide.0), the bench card is
+# SDHC; the emulated SD card and the stick are still attached beside it (the line's media), so the seat sees them too; no
+# LIB/TCC/rustc payload (the selfbuild staging is not entered). `store_on_volume` below reads only the FAT media (an 8.3
+# directory entry), so a store on the system disk's UnaFS volume reads there as `none`.
 #
 # usage: ./arroyo twoboot [--card] [--judge <boot1 log> [<boot2 log> [<boot3 log> <boot4 log>]]]      (= twoboot.sh <unaos dir> …)
 #        `--judge` reads captured logs only (no build, no QEMU).
@@ -196,7 +207,8 @@ echo "TWOBOOT: line=image-line.env @${_sha} knobs=${nk} dropped=${nd}($(printf '
 T="$U/target" LOG="$U/target/serial.log" VOL="$U/target/twoboot-vol.img"
 mkdir -p "$T"
 rm -f "$T/sdcard.img"   # a FRESH card: the builder stages a new one (it keeps a staged image across runs, which boot 2 relies on)
-rm -f "$T"/twoboot-1.log "$T"/twoboot-2.log "$T"/twoboot-1.log.run "$T"/twoboot-2.log.run "$T"/twoboot-typist.log "$VOL"
+SYS="$T/twoboot-sys.img"   # READSIDE5: boots 1-2's system disk (GPT ESP + UnaFS), the leg's own copy
+rm -f "$SYS" "$T"/twoboot-stage.out "$T"/twoboot-1.log "$T"/twoboot-2.log "$T"/twoboot-1.log.run "$T"/twoboot-2.log.run "$T"/twoboot-typist.log "$VOL"
 # The QMP socket the typist rides: the first free port from 4470 (arroyo's own idiom; 4464.. are its battery verbs').
 port="${UNAOS_TWOBOOT_QMP_PORT:-4470}"
 while lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do port=$((port + 1)); done
@@ -206,6 +218,17 @@ t0=$(date +%s)
 
 # --- the typist: ONE helper, scripts/typist.sh (ZENBOOKLANETYPED, zenbook-ledger Z16, lifted it from here verbatim) ---
 . "$HERE/typist.sh"; TYPIST_PORT="$port" TYPIST_LOG="$LOG"
+
+# --- READSIDE5: the stage — the installed machine's system disk, laid once by the one x86 card builder ------------------
+echo "TWOBOOT: stage — esp-x86 under the line -> target/unaos-x86-card.img (GPT ESP + UnaFS), the system disk of boots 1-2 (output: target/twoboot-stage.out)"
+if ! ( cd "$U" && ./arroyo twoboot --stage ) > "$T/twoboot-stage.out" 2>&1 || [ ! -s "$T/unaos-x86-card.img" ]; then
+    awk '/^error(\[E[0-9]+\])?:/ || index($0,"❌") { n++; if (n <= 8) print "TWOBOOT:   " $0 }' "$T/twoboot-stage.out"
+    echo "TWOBOOT: the stage laid no system disk (target/twoboot-stage.out) -> NO VERDICT rc=2"; rm -f "$stamp"; exit 2
+fi
+sha0="$(sha256sum "$T/x86_64_esp/kernel.elf" 2>/dev/null | cut -c1-16)"
+cp --sparse=always "$T/unaos-x86-card.img" "$SYS" || { echo "TWOBOOT: system disk copy failed -> NO VERDICT rc=2"; rm -f "$stamp"; exit 2; }
+export UNAOS_BOOT_DISK="$SYS"
+echo "TWOBOOT: system disk target/twoboot-sys.img ($(du -h --apparent-size "$SYS" | cut -f1) apparent, $(du -h "$SYS" | cut -f1) on disk) kernel.elf=${sha0:-none} — boot disk of boots 1-2"
 
 # --- boot 1: the fresh volume, the typist on the first-user form -------------------------------------------------------
 typist_start "$T/twoboot-typist.log" "$CAP1" "$FIRSTUSER_PHASE"
@@ -224,6 +247,9 @@ elf="$T/x86_64_esp/kernel.elf"
 sha1="$(sha256sum "$elf" 2>/dev/null | cut -c1-16)"
 banner="$(sed 's/\x1b\[[0-9;]*m//g' "$T/twoboot-1.out" | awk 'index($0,"⚡ kernel features:") { print; exit }')"
 echo "TWOBOOT: boot 1 arroyo rc=${rc1run} typist rc=${trc} qemu_wall=${qw1:--} verb_wall=${vw1:--} kernel.elf=${sha1:-none} ${banner}"
+if [ -n "$sha1" ] && [ "$sha1" != "$sha0" ]; then   # READSIDE5: the system disk's kernel is the stage's; boot 1 must have built the same one
+    echo "TWOBOOT: boot 1 built a DIFFERENT kernel.elf than the stage laid on the system disk (${sha0:-none} -> ${sha1}) -> NO VERDICT rc=2"; rm -f "$stamp"; exit 2
+fi
 if [ ! -s "$T/twoboot-1.log" ]; then
     awk '/^error(\[E[0-9]+\])?:/ { n++; if (n <= 8) print "TWOBOOT:   " $0 }' "$T/twoboot-1.out"
     echo "TWOBOOT: boot 1 left no serial capture (the build or QEMU did not start; target/twoboot-1.out) -> NO VERDICT rc=2"; rm -f "$stamp"; exit 2
@@ -265,6 +291,7 @@ fi
 # --- KEYBOOT4 (B864) `--card`: boots 3-4 on a native card, keyed at boot 3's first-user form, unlocked at boot 4 --------
 b3="" r3=1 b4="" r4=1 qw3="" qw4=""
 if [ "$CARD" = 1 ]; then
+    unset UNAOS_BOOT_DISK   # READSIDE5: boots 3-4 keep KEYBOOT4's shape (the ESP directory boots, the card is the second SATA disk)
     CARDIMG="$T/twoboot-card.img"
     rm -f "$CARDIMG" "$T"/twoboot-3.log "$T"/twoboot-4.log "$T"/twoboot-3.log.run "$T"/twoboot-4.log.run "$T"/twoboot-typist-3.log "$T"/twoboot-typist-4.log
     echo "TWOBOOT: card — esp_x86_unafs_card over boot 1's ESP (output: target/twoboot-card.out)"
@@ -314,6 +341,7 @@ fi
 rm -f "$stamp"
 t1=$(date +%s)
 wall="$(awk -v a="${qw1:-0}" -v b="${qw2:-0}" -v c="${qw3:-0}" -v d="${qw4:-0}" 'BEGIN { a += 0; b += 0; c += 0; d += 0; printf "%.0f", a + b + c + d }')"
+echo "TWOBOOT: system_disk=target/twoboot-sys.img (boots 1-2)"
 echo "TWOBOOT: build_s=$(awk -v v="${vw1:-0}" -v q="${qw1:-0}" 'BEGIN { printf "%.0f", v - q }') total_s=$((t1 - t0)) logs=target/twoboot-1.log,target/twoboot-2.log volume=target/twoboot-vol.img"
 [ "$r1" -ne 0 ] && echo "TWOBOOT: boot-1 last line: $(last_line "$T/twoboot-1.log")"
 [ "$r2" -ne 0 ] && [ -s "$T/twoboot-2.log" ] && echo "TWOBOOT: boot-2 last line: $(last_line "$T/twoboot-2.log")"
