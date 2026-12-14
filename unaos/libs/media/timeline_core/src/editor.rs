@@ -54,12 +54,12 @@ pub struct EditorState {
     pub target: Option<usize>, // STRIAINSERTMARKSKEYSNEXT (SR985): the insert words' target track, session state like `selection` (file tail)
     pub source: Option<SourceMon>, // STRIASOURCEVIEWER (SR9045): the loaded source monitor, session state (file tail)
     snapshots: Vec<(alloc::string::String, Timeline)>, // STRIASNAPSHOT (SR9239): the named versions kept this session, oldest first (file tail)
-    pub attrs: Option<crate::ClipAttrs>, pub magnets: Vec<(usize, usize, i64)>, // STRIASNAPMAGNETAUDIO (SR9989): `magnets` is session data, never in undo, never dirty: each audio onset as (track, clip index, timeline tick), set by a snapping press (view.rs `magnets_of`), read by `view::snap_targets`; STRIAATTRSCLIP (SR9358): the attrs clipboard slot (`attrs-copy` / `attrs-paste`); not the document: no undo step, not dirty
+    pub attrs: Option<crate::ClipAttrs>, pub magnets: Vec<(usize, usize, i64)>, acted: Option<Acted>, // STRIANOSEL (SR1338): what the last nothing-selected word acted on (file tail `Acted`); STRIASNAPMAGNETAUDIO (SR9989): `magnets` is session data, never in undo, never dirty: each audio onset as (track, clip index, timeline tick), set by a snapping press (view.rs `magnets_of`), read by `view::snap_targets`; STRIAATTRSCLIP (SR9358): the attrs clipboard slot (`attrs-copy` / `attrs-paste`); not the document: no undo step, not dirty
 }
 
 impl EditorState {
     pub fn new(timeline: Timeline) -> EditorState {
-        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, squeeze: 1, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new(), hist: UndoNames::default(), commits: 0, track_maps: (Vec::new(), Vec::new()), target: None, source: None, snapshots: Vec::new(), edits: 0, attrs: None, magnets: Vec::new(), clip_from: Vec::new(), clip_joins: Vec::new() } // STRIASOURCEVIEWER (SR9045): no source loaded; STRIASNAPMAGNETAUDIO (SR9989): no onsets; STRIACLIPBOARDSTALETRACK (SR9831): no clipboard tracks followed; STRIACOPYPASTETRANS (SR10147): no joins recorded
+        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, squeeze: 1, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new(), hist: UndoNames::default(), commits: 0, track_maps: (Vec::new(), Vec::new()), target: None, source: None, snapshots: Vec::new(), edits: 0, attrs: None, magnets: Vec::new(), clip_from: Vec::new(), clip_joins: Vec::new(), acted: None } // STRIASOURCEVIEWER (SR9045): no source loaded; STRIASNAPMAGNETAUDIO (SR9989): no onsets; STRIACLIPBOARDSTALETRACK (SR9831): no clipboard tracks followed; STRIACOPYPASTETRANS (SR10147): no joins recorded
     }
     /// Open a CMX 3600 EDL (`fps` when it carries no `* UNA FPS` line).
     pub fn open(text: &str, fps: u32) -> Result<EditorState, edl::EdlError> {
@@ -790,7 +790,7 @@ mod striaclipgainface_tests {
         assert_eq!(st.selected().unwrap().gain_cdb, -350);
         assert_eq!(st.verb("gainx"), None);
         st.deselect();
-        assert_eq!(st.verb("gain+"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("gain+"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(st.undo());
     }
 
     #[test]
@@ -1223,7 +1223,7 @@ mod striamultiselect_tests {
         assert_eq!(st.undo_depth(), 0, "no change commits nothing");
         st.deselect();
         assert_eq!(st.gain_set(|_| 0), Err(EditError::NoClip));
-        assert_eq!(st.verb("gain+"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("gain+"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(st.undo());
     }
 }
 
@@ -1637,8 +1637,8 @@ mod striatrackgain_tests {
         let mut none = state();
         none.selection = None;
         let tl0 = none.timeline.clone();
-        assert_eq!(none.verb("track-gain -6"), Some(Err(EditError::NoTrack)));
-        assert_eq!(none.verb("track-gain"), Some(Err(EditError::NoTrack)));
+        assert_eq!(none.verb("track-gain -6"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(none.undo());
+        assert_eq!(none.verb("track-gain"), Some(Ok(())), "R136 (STRIANOSEL SR1338): bare track-gain takes the track of the clip under the playhead"); while none.undo() {}
         let mut st = state();
         for bad in ["track-gain x", "track-gain 1 2", "track-gain 30", "track-gain -145", "track-gain inf"] {
             assert_eq!(st.verb(bad), Some(Err(EditError::Gain)), "{bad}");
@@ -2144,16 +2144,17 @@ impl EditorState {
     /// THE verb dispatch both faces call (see `verb_unnamed`), with `v` armed as the name of any undo step it commits.
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         let armed = self.arm_word(v);
-        let r = self.verb_unnamed(v);
+        let r = self.nosel(v); // STRIANOSEL (SR1338, R136): the nothing-selected rule, else the arm as before (file tail)
         self.disarm_word(armed);
         r
     }
     /// Arm `v` as the next commit's name; false (nothing armed) when a word is already armed (the outer word wins).
     pub fn arm_word(&mut self, v: &str) -> bool {
+        self.acted = None; // STRIANOSEL (SR1338): a new word has acted on nothing yet
         if self.hist.word.is_some() {
             return false;
         }
-        let Some(w) = self.entry_word(v) else { return false }; self.hist.word = Some(clip_word(&self.counted_word(&w))); // STRIAHISTORYRIPPLE (SR9072): a set edit's word carries its clip count (file tail); STRIAHISTORYNAMES (SR9106): the word names what it commits, a bare cycle arms nothing (file tail)
+        let Some(w) = self.nosel_armed(v) else { return false }; self.hist.word = Some(clip_word(&w)); // STRIANOSEL (SR1338): `entry_word` + `counted_word` read with the clip a nothing-selected word will act on lent, its name appended (file tail `nosel_armed`); // STRIAHISTORYRIPPLE (SR9072): a set edit's word carries its clip count (file tail); STRIAHISTORYNAMES (SR9106): the word names what it commits, a bare cycle arms nothing (file tail)
         true
     }
     /// Drop the armed word when this caller armed it ([`EditorState::arm_word`]'s result).
@@ -2337,7 +2338,7 @@ mod striacropface_tests {
         assert_eq!(st.verb("crop-l"), None);
         st.deselect();
         assert_eq!(st.verb("crop"), Some(Err(EditError::NoClip)));
-        assert_eq!(st.verb("crop-t+"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("crop-t+"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(st.undo());
     }
 
     #[test]
@@ -2850,8 +2851,8 @@ mod striatrackgainstep_tests {
         let mut none = state();
         none.selection = None;
         let tl0 = none.timeline.clone();
-        assert_eq!(none.verb("track-gain-"), Some(Err(EditError::NoTrack)));
-        assert_eq!(none.verb("track-gain+"), Some(Err(EditError::NoTrack)));
+        assert_eq!(none.verb("track-gain-"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(none.undo());
+        assert_eq!(none.verb("track-gain+"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(none.undo());
         let mut st = state();
         assert_eq!(st.verb("track-gain+ 3"), Some(Err(EditError::Gain)));
         assert_eq!((&st.timeline, st.undo_depth(), &none.timeline), (&tl0, 0, &tl0));
@@ -3625,7 +3626,7 @@ mod striatrackgainkeysnext_tests {
             assert_eq!(st.verb(bad), Some(Err(EditError::NoTrack)), "{bad}");
         }
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0));
-        assert_eq!(st.verb("mute"), Some(Err(EditError::NoTrack)), "bare: SR837's word, nothing selected");
+        assert_eq!(st.verb("mute"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(st.undo());
         assert_eq!(st.verb("muteA2"), None, "not this word");
     }
 }
@@ -5126,7 +5127,7 @@ mod striagainenvelope_tests {
         assert_eq!(st.verb("env"), Some(Err(EditError::NoClip)), "the playhead past the clip");
         st.deselect();
         st.seek(10);
-        assert_eq!(st.verb("env"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("env"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(st.undo());
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0));
         assert_eq!(st.verb("envelope"), None);
     }
@@ -5724,7 +5725,7 @@ mod striagainenvcurve_tests {
 impl EditorState {
     /// The selected (laid) clip as `<w>: <reel> <length> at <record in>`; `None` with no clip selected.
     pub fn laid_line(&self, w: &str) -> Option<alloc::string::String> {
-        let c = self.selected()?;
+        let c = self.acting()?; // STRIANOSEL (SR1338)
         let fps = self.timeline.fps();
         let tc = |t: i64| fps.map_or_else(|| alloc::format!("{t}"), |f| edl::timecode(t, f));
         let name = self.timeline.source(c.src).map_or_else(|| alloc::format!("{}", c.src.0), |x| x.reel.clone());
@@ -6459,7 +6460,11 @@ mod striakhelptransport_tests {
 
 /// The note both faces show for a refused `verb` (as the face spelled it): `<verb>: <why>`.
 pub fn refusal_note(verb: &str, e: &EditError) -> alloc::string::String {
-    alloc::format!("{verb}: {e}")
+    match (nosel_kind(verb), e) { // STRIANOSEL (SR1338): a kind-2 `NoClip` says what it needs, a kind-1 one that nothing is there to cut
+        (Some(NoSel::Need), EditError::NoClip) => crate::face::notes::needs_selection_note(verb),
+        (Some(NoSel::Cut(f)), EditError::NoClip) if f != CutForm::AllTracks => crate::face::notes::nothing_to_cut_note(verb),
+        _ => alloc::format!("{verb}: {e}"),
+    }
 }
 
 #[cfg(test)]
@@ -6467,15 +6472,18 @@ mod striakbandrefusal_tests {
     use super::*;
     use crate::Kind;
 
-    /// The note is the word, a colon and the EditError's text.
+    /// The note is the word, a colon and the EditError's text; STRIANOSEL (SR1338): a kind-1 word's `NoClip` adds that nothing
+    /// is there to cut, a kind-2 word's what it needs.
     #[test]
     fn striakbandrefusal_note_is_word_colon_why() {
-        assert_eq!(refusal_note("split", &EditError::NoClip), "split: no such clip");
-        assert_eq!(refusal_note("[", &EditError::NoClip), "[: no such clip");
+        assert_eq!(refusal_note("split", &EditError::NoClip), "split: no such clip; nothing to cut at the playhead (it is on an edit or in a gap)");
+        assert_eq!(refusal_note("[", &EditError::NoClip), "[: no such clip; select the clip it acts on");
+        assert_eq!(refusal_note("opacity-", &EditError::NoClip), "opacity-: no such clip");
         assert_eq!(refusal_note("size", &EditError::Policy), "size: no such size policy (letterbox, fill, stretch, adopt)");
     }
 
-    /// A word the editor refuses notes `<word>: <its EditError>`.
+    /// A word the editor refuses notes `<word>: <its EditError>` (STRIANOSEL SR1338: a kind-2 `NoClip` names what it needs;
+    /// `size`, a kind-3 word, now acts on the clip under the playhead with nothing selected).
     #[test]
     fn striakbandrefusal_note_of_a_refused_verb() {
         let mut tl = Timeline::new(25);
@@ -6484,12 +6492,12 @@ mod striakbandrefusal_tests {
         tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
         let mut st = EditorState::new(tl);
         st.deselect();
-        for w in ["size", "delete"] {
-            match st.verb(w) {
-                Some(Err(e)) => assert_eq!(refusal_note(w, &e), alloc::format!("{w}: {e}"), "{w}"),
-                other => panic!("{w}: {other:?}"),
-            }
+        match st.verb("delete") {
+            Some(Err(e)) => assert_eq!(refusal_note("delete", &e), "delete: no such clip; select the clip it acts on"),
+            other => panic!("delete: {other:?}"),
         }
+        assert_eq!(st.verb("size"), Some(Ok(())));
+        assert_eq!(st.selection, None);
     }
 }
 // ---- STRIAPANSET (LEDGER SR9158): the pan value as the face reads it — side words and a percent (named tail block) ----
@@ -6653,7 +6661,7 @@ impl EditorState {
     /// The pan reading of the selected clip at the playhead ([`pan_line`] of `Clip::pan_at`, ` keys <n>` when keyed;
     /// `pan: centre` with nothing selected).
     pub fn pan_note(&self) -> alloc::string::String {
-        let Some(c) = self.selected() else { return pan_line(0) };
+        let Some(c) = self.acting() else { return pan_line(0) }; // STRIANOSEL (SR1338): the clip a nothing-selected pan word acted on too
         let n = c.pan_keys.n;
         let line = pan_line(c.pan_at(self.playhead));
         if n > 0 { alloc::format!("{line} keys {n}") } else { line }
@@ -7541,13 +7549,7 @@ impl EditorState {
         let ph = self.playhead;
         let under = |tl: &Timeline, (t, i): (usize, usize)| tl.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| c.at < ph && ph < c.end());
         let mut picks: Vec<(usize, usize)> = if self.set.is_empty() {
-            let mut all = Vec::new();
-            for (t, tr) in self.timeline.tracks.iter().enumerate() {
-                for i in 0..tr.clips.len() {
-                    all.push((t, i));
-                }
-            }
-            all
+            self.cut_tracks()?.into_iter().filter_map(|t| self.timeline.spanning(t, ph).map(|i| (t, i))).collect() // STRIANOSEL (SR1338): nothing selected, the target tracks (file tail `cut_tracks`)
         } else {
             self.set.clone()
         };
@@ -7981,8 +7983,8 @@ impl EditorState {
     /// STRIACLIPLABELMORE: what the `label` / `select-label` word `v` just did; `None` for any other word.
     pub fn label_note(&self, v: &str) -> Option<alloc::string::String> {
         let word = v.split_ascii_whitespace().next().filter(|&w| w == "label" || w == "select-label")?;
-        let name = crate::clip_label_name(self.selected().map_or(0, |c| c.label));
-        let n = self.set.len();
+        let name = crate::clip_label_name(self.acting().map_or(0, |c| c.label)); // STRIANOSEL (SR1338): the clip a nothing-selected `label` acted on too
+        let n = match (&self.acted, self.set.is_empty()) { (Some(Acted::Clip { mates, .. }), true) => 1 + mates.len(), _ => self.set.len() };
         let clips = if n == 1 { "clip" } else { "clips" };
         Some(if word == "label" { alloc::format!("label: {name} on {n} {clips}") } else { alloc::format!("select-label: {n} {clips} of {name}") })
     }
@@ -8349,8 +8351,8 @@ mod striafadeboth_tests {
         assert_eq!(st.verb("fade-in"), Some(Ok(())));
         assert_eq!(fades(&st), [(0, 0), (5, 0), (15, 0)], "bare fade-in is still playhead-relative");
         st.deselect();
-        assert_eq!(st.verb("fade-both 2"), Some(Err(EditError::NoClip)));
-        assert_eq!(st.verb("fade-both"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("fade-both 2"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(st.undo());
+        assert_eq!(st.verb("fade-both"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(st.undo());
     }
 }
 
@@ -16163,5 +16165,509 @@ mod striaunitedk_gain_tests {
         assert!(gain_step_word(" gain+ "));
         assert!(!gain_step_word("gain"));
         assert!(!gain_step_word("gain+ 3"));
+    }
+}
+// ---- STRIANOSEL (LEDGER SR1338, R136): what an editor word does with NOTHING selected (named tail block) ----
+// Peter (R136): "whatever others do on nothing selected". The seat's reading, built ONCE here behind THE dispatch
+// (`EditorState::verb` -> `nosel`): every `Answer::Editor` word of `crate::keys` ROWS has ONE kind in [`NOSEL`].
+// KIND 1 (`NoSel::Cut`): with nothing selected the word cuts at the playhead on the TARGET TRACKS ([`EditorState::cut_tracks`]:
+// the `target` track when set, else every unlocked track the playhead falls strictly inside; a locked one is left as is and
+// named in the note); the selection stays nothing. KIND 2 (`NoSel::Need`): needs a selection; it refuses as before, and a
+// `NoClip` refusal says so ([`refusal_note`] -> `face::notes::needs_selection_note`). KIND 3 (`NoSel::Attr`) and the TRACK words
+// (`NoSel::Track`): the word acts on THE clip [`EditorState::acting_clip`] picks (the one the schedule shows / plays at the
+// playhead on the target tracks, `schedule::top_in`; else the highest target track's clip under the playhead anyway; a track
+// word reads the second rule only, so a second `mute` reaches the track the first one muted), lent as the selection through
+// `select` (the click's rule: a linked clip brings its mates, as a click does) for that ONE word, then nothing is selected
+// again (FCP's rule; the selection never moves). The edit is the arm's ONE commit (one undo step); the history entry and the
+// face note name the clip ([`Acted`], `face::notes::acted_tail`). `NoSel::Transition` (xfade, dur) and `NoSel::Same`: as before.
+// With a selection every word runs exactly as before (`nosel` is `verb_unnamed`).
+
+/// STRIANOSEL: the form a kind-1 word takes with nothing selected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CutForm {
+    Split,
+    Top,
+    Tail,
+    TopRipple,
+    TailRipple,
+    /// `split-all`: every unlocked track by its name, `target` ignored (unchanged).
+    AllTracks,
+}
+
+/// STRIANOSEL: which tracks a kind-3 / track word looks on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aim {
+    Video,
+    Audio,
+    /// The video rule, then the audio rule.
+    Either,
+}
+
+/// STRIANOSEL: why a word is unchanged by the rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    Navigation,
+    View,
+    Undo,
+    Marks,
+    Markers,
+    Select,
+    Source,
+    WholeTimeline,
+}
+
+/// STRIANOSEL: a word's kind with nothing selected (R136).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoSel {
+    Cut(CutForm),
+    Need,
+    Attr(Aim),
+    Track(Aim),
+    /// A transition word: unchanged, its nothing-selected rule owed (NOSEL-TRANSITION).
+    Transition,
+    Same(Why),
+}
+
+/// STRIANOSEL: what the last nothing-selected word acted on (session state, never undo, never in the EDL).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Acted {
+    /// The clip the rule picked and the linked mates the word changed with it.
+    Clip { at: (usize, usize), mates: Vec<(usize, usize)> },
+    /// The tracks a kind-1 word cut and the locked tracks it left as they were.
+    Cut { tracks: Vec<usize>, skipped: Vec<usize> },
+}
+
+/// STRIANOSEL: THE word -> kind table, one row per `Answer::Editor` word of `crate::keys` ROWS (the coverage test holds it to them).
+pub const NOSEL: &[(&str, NoSel)] = &[
+    ("mark-in", NoSel::Cut(CutForm::Top)),
+    ("mark-out", NoSel::Cut(CutForm::Tail)),
+    ("zoom+", NoSel::Same(Why::View)),
+    ("zoom-", NoSel::Same(Why::View)),
+    ("redo", NoSel::Same(Why::Undo)),
+    ("delete", NoSel::Need),
+    ("home", NoSel::Same(Why::Navigation)),
+    ("end", NoSel::Same(Why::Navigation)),
+    ("undo", NoSel::Same(Why::Undo)),
+    ("prev", NoSel::Same(Why::Navigation)),
+    ("next", NoSel::Same(Why::Navigation)),
+    ("prev 10", NoSel::Same(Why::Navigation)),
+    ("next 10", NoSel::Same(Why::Navigation)),
+    ("nudge-", NoSel::Need),
+    ("nudge+", NoSel::Need),
+    ("[", NoSel::Need),
+    ("]", NoSel::Need),
+    ("mark in", NoSel::Same(Why::Marks)),
+    ("mark out", NoSel::Same(Why::Marks)),
+    ("mark clear", NoSel::Same(Why::Marks)),
+    ("slip-", NoSel::Need),
+    ("slip+", NoSel::Need),
+    ("slide-", NoSel::Need),
+    ("slide+", NoSel::Need),
+    ("slip-10", NoSel::Need),
+    ("slip+10", NoSel::Need),
+    ("slide-10", NoSel::Need),
+    ("slide+10", NoSel::Need),
+    ("mark", NoSel::Same(Why::Marks)),
+    ("roll-", NoSel::Need),
+    ("roll+", NoSel::Need),
+    ("copy", NoSel::Need),
+    ("cut", NoSel::Need),
+    ("paste", NoSel::Same(Why::Source)),
+    ("paste-insert", NoSel::Same(Why::Source)),
+    ("track-up", NoSel::Need),
+    ("track-down", NoSel::Need),
+    ("cut-", NoSel::Same(Why::Navigation)),
+    ("cut+", NoSel::Same(Why::Navigation)),
+    ("marker-", NoSel::Same(Why::Navigation)),
+    ("marker+", NoSel::Same(Why::Navigation)),
+    ("insert", NoSel::Same(Why::Source)),
+    ("overwrite", NoSel::Same(Why::Source)),
+    ("insert-marked", NoSel::Same(Why::Marks)),
+    ("overwrite-marked", NoSel::Same(Why::Marks)),
+    ("xfade", NoSel::Transition),
+    ("xfade-curve", NoSel::Transition),
+    ("gain-", NoSel::Attr(Aim::Audio)),
+    ("gain+", NoSel::Attr(Aim::Audio)),
+    ("track-gain-", NoSel::Track(Aim::Audio)),
+    ("track-gain+", NoSel::Track(Aim::Audio)),
+    ("mute", NoSel::Track(Aim::Either)),
+    ("solo", NoSel::Track(Aim::Either)),
+    ("bright-", NoSel::Attr(Aim::Video)),
+    ("bright+", NoSel::Attr(Aim::Video)),
+    ("contrast-", NoSel::Attr(Aim::Video)),
+    ("contrast+", NoSel::Attr(Aim::Video)),
+    ("sat-", NoSel::Attr(Aim::Video)),
+    ("sat+", NoSel::Attr(Aim::Video)),
+    ("opacity-", NoSel::Attr(Aim::Video)),
+    ("opacity+", NoSel::Attr(Aim::Video)),
+    ("clip-off", NoSel::Attr(Aim::Either)),
+    ("select-fwd", NoSel::Same(Why::Select)),
+    ("select-back", NoSel::Same(Why::Select)),
+    ("select-track", NoSel::Same(Why::Select)),
+    ("select-invert", NoSel::Same(Why::Select)),
+    ("select-under", NoSel::Same(Why::Select)),
+    ("select-same", NoSel::Same(Why::Select)),
+    ("pan-", NoSel::Attr(Aim::Audio)),
+    ("pan", NoSel::Attr(Aim::Audio)),
+    ("pan+", NoSel::Attr(Aim::Audio)),
+    ("unmark all", NoSel::Same(Why::Markers)),
+    ("crop-l+", NoSel::Attr(Aim::Video)),
+    ("crop-l-", NoSel::Attr(Aim::Video)),
+    ("crop-t+", NoSel::Attr(Aim::Video)),
+    ("crop-t-", NoSel::Attr(Aim::Video)),
+    ("crop-r+", NoSel::Attr(Aim::Video)),
+    ("crop-r-", NoSel::Attr(Aim::Video)),
+    ("crop-b+", NoSel::Attr(Aim::Video)),
+    ("crop-b-", NoSel::Attr(Aim::Video)),
+    ("link-av", NoSel::Same(Why::WholeTimeline)),
+    ("unlink", NoSel::Need),
+    ("link", NoSel::Need),
+    ("unlink-all", NoSel::Same(Why::WholeTimeline)),
+    ("pip key", NoSel::Attr(Aim::Video)),
+    ("pip unkey", NoSel::Attr(Aim::Video)),
+    ("source", NoSel::Same(Why::Source)),
+    ("unload", NoSel::Same(Why::Source)),
+    ("src-prev", NoSel::Same(Why::Source)),
+    ("src-next", NoSel::Same(Why::Source)),
+    ("src-in", NoSel::Same(Why::Source)),
+    ("src-out", NoSel::Same(Why::Source)),
+    ("match", NoSel::Same(Why::Source)),
+    ("match-back", NoSel::Same(Why::Source)),
+    ("dur-", NoSel::Transition),
+    ("dur+", NoSel::Transition),
+    ("env", NoSel::Attr(Aim::Audio)),
+    ("env-del", NoSel::Attr(Aim::Audio)),
+    ("env-", NoSel::Attr(Aim::Audio)),
+    ("env+", NoSel::Attr(Aim::Audio)),
+    ("reverse", NoSel::Attr(Aim::Either)),
+    ("opacity-key", NoSel::Attr(Aim::Video)),
+    ("opacity-unkey", NoSel::Attr(Aim::Video)),
+    ("point prev", NoSel::Attr(Aim::Either)),
+    ("point next", NoSel::Attr(Aim::Either)),
+    ("target", NoSel::Same(Why::View)),
+    ("pan-key", NoSel::Attr(Aim::Audio)),
+    ("pan-unkey", NoSel::Attr(Aim::Audio)),
+    ("track-lock", NoSel::Track(Aim::Either)),
+    ("split-all", NoSel::Cut(CutForm::AllTracks)),
+    ("label", NoSel::Attr(Aim::Either)),
+    ("top", NoSel::Cut(CutForm::Top)),
+    ("tail", NoSel::Cut(CutForm::Tail)),
+    ("top-ripple", NoSel::Cut(CutForm::TopRipple)),
+    ("tail-ripple", NoSel::Cut(CutForm::TailRipple)),
+    ("extend-in", NoSel::Need),
+    ("extend-out", NoSel::Need),
+    ("dup", NoSel::Need),
+    ("dup-ripple", NoSel::Need),
+    ("split-marks", NoSel::Same(Why::Marks)),
+    ("swap-prev", NoSel::Need),
+    ("swap-next", NoSel::Need),
+    ("fade-both", NoSel::Attr(Aim::Audio)),
+    ("extend-in-ripple", NoSel::Need),
+    ("extend-out-ripple", NoSel::Need),
+    ("reverse-order", NoSel::Need),
+    ("select-marks", NoSel::Same(Why::Select)),
+    ("snapshot", NoSel::Same(Why::WholeTimeline)),
+    ("snapshot-restore", NoSel::Same(Why::WholeTimeline)),
+    ("trim-marks", NoSel::Same(Why::Marks)),
+    ("crop-marks", NoSel::Same(Why::Marks)),
+    ("lift-marks", NoSel::Same(Why::Marks)),
+    ("extract-marks", NoSel::Same(Why::Marks)),
+    ("replace", NoSel::Need),
+    ("heal", NoSel::Same(Why::WholeTimeline)),
+    ("swap-prev sync", NoSel::Need),
+    ("swap-next sync", NoSel::Need),
+    ("gap-next", NoSel::Same(Why::Navigation)),
+    ("gap-prev", NoSel::Same(Why::Navigation)),
+    ("gap-close", NoSel::Same(Why::WholeTimeline)),
+    ("transition-next", NoSel::Same(Why::Navigation)),
+    ("transition-prev", NoSel::Same(Why::Navigation)),
+    ("transition-first", NoSel::Same(Why::Navigation)),
+    ("transition-last", NoSel::Same(Why::Navigation)),
+    ("clips-up", NoSel::Need),
+    ("clips-down", NoSel::Need),
+    ("marker-left", NoSel::Same(Why::Markers)),
+    ("marker-right", NoSel::Same(Why::Markers)),
+    ("align-start", NoSel::Need),
+    ("align-end", NoSel::Need),
+    ("align-here", NoSel::Need),
+    ("align-end-here", NoSel::Need),
+    ("purge-unused", NoSel::Same(Why::WholeTimeline)),
+    ("in-", NoSel::Same(Why::Marks)),
+    ("in+", NoSel::Same(Why::Marks)),
+    ("out-", NoSel::Same(Why::Marks)),
+    ("out+", NoSel::Same(Why::Marks)),
+    ("marks-here", NoSel::Same(Why::Marks)),
+    ("marks-all", NoSel::Same(Why::Marks)),
+    ("goto-edit", NoSel::Same(Why::Navigation)),
+    ("goto-redo", NoSel::Same(Why::Navigation)),
+    ("clip-center", NoSel::Need),
+    ("mark-selection", NoSel::Same(Why::Marks)),
+    ("mark-clip", NoSel::Same(Why::Marks)),
+    ("mark-track", NoSel::Same(Why::Marks)),
+    ("select-linked", NoSel::Same(Why::Select)),
+    ("alone", NoSel::Same(Why::Select)),
+    ("undo-all", NoSel::Same(Why::Undo)),
+    ("redo-all", NoSel::Same(Why::Undo)),
+    ("marker-first", NoSel::Same(Why::Navigation)),
+    ("marker-last", NoSel::Same(Why::Navigation)),
+    ("copy-here", NoSel::Need),
+    ("attrs-copy", NoSel::Need),
+    ("attrs-paste", NoSel::Need),
+    ("mark-markers", NoSel::Same(Why::Marks)),
+    ("gap-close-all", NoSel::Same(Why::WholeTimeline)),
+    ("gap-close-tracks", NoSel::Same(Why::WholeTimeline)),
+    ("gap-close-sync", NoSel::Same(Why::WholeTimeline)),
+    ("fill-gap", NoSel::Need),
+    ("fill-gap-before", NoSel::Need),
+    ("butt", NoSel::Need),
+    ("track-dup", NoSel::Need),
+    ("goto-in", NoSel::Same(Why::Navigation)),
+    ("goto-out", NoSel::Same(Why::Navigation)),
+    ("clip-center-marks", NoSel::Same(Why::Marks)),
+    ("marker-clips", NoSel::Same(Why::Markers)),
+    ("marker-selection", NoSel::Same(Why::Markers)),
+    ("split", NoSel::Cut(CutForm::Split)),
+    ("{", NoSel::Need),
+    ("}", NoSel::Need),
+    ("zoom0", NoSel::Same(Why::View)),
+    ("size", NoSel::Attr(Aim::Video)),
+    ("unmark", NoSel::Same(Why::Markers)),
+    ("gap", NoSel::Need),
+    ("close-gaps sync", NoSel::Same(Why::WholeTimeline)),
+    ("track+ video", NoSel::Same(Why::WholeTimeline)),
+    ("track-", NoSel::Need),
+    ("freeze", NoSel::Same(Why::WholeTimeline)),
+];
+
+/// STRIANOSEL: a word's kind: the exact word, else its first token, else the row whose word less a trailing `-` / `+` it is
+/// (`nudge` for `nudge-`, `gain 3` takes `gain-`'s row); `None`: no row (unchanged).
+pub fn nosel_kind(word: &str) -> Option<NoSel> {
+    let find = |w: &str| NOSEL.iter().find(|r| r.0 == w).map(|r| r.1);
+    let head = word.split_ascii_whitespace().next()?;
+    find(word).or_else(|| find(head)).or_else(|| NOSEL.iter().find(|r| r.0 != head && r.0.trim_end_matches(['-', '+']) == head).map(|r| r.1))
+}
+
+impl Aim {
+    fn kinds(self) -> &'static [crate::Kind] {
+        match self {
+            Aim::Video => &[crate::Kind::Video],
+            Aim::Audio => &[crate::Kind::Audio],
+            Aim::Either => &[crate::Kind::Video, crate::Kind::Audio],
+        }
+    }
+}
+
+impl EditorState {
+    /// STRIANOSEL: the TARGET TRACKS a kind-1 word cuts with nothing selected: the `target` track when set (no clip strictly
+    /// under the playhead there `NoClip`, locked `Locked`), else every unlocked track the playhead falls strictly inside
+    /// (none `NoClip`; only locked ones `Locked`). THE one place kind 1 reads its tracks.
+    pub fn cut_tracks(&self) -> Result<Vec<usize>, EditError> {
+        let (tl, ph) = (&self.timeline, self.playhead);
+        if let Some(t) = self.target {
+            let tr = tl.tracks.get(t).ok_or(EditError::NoTrack)?;
+            if tl.spanning(t, ph).is_none() {
+                return Err(EditError::NoClip);
+            }
+            return if tr.locked { Err(EditError::Locked) } else { Ok(alloc::vec![t]) };
+        }
+        let under: Vec<usize> = (0..tl.tracks.len()).filter(|&k| tl.spanning(k, ph).is_some()).collect();
+        let open: Vec<usize> = under.iter().copied().filter(|&k| !tl.tracks[k].locked).collect();
+        match (open.is_empty(), under.is_empty()) {
+            (false, _) => Ok(open),
+            (true, true) => Err(EditError::NoClip),
+            (true, false) => Err(EditError::Locked),
+        }
+    }
+    /// STRIANOSEL: the locked tracks the playhead falls strictly inside that a kind-1 word with no target leaves as they are.
+    fn cut_skipped(&self) -> Vec<usize> {
+        if self.target.is_some() {
+            return Vec::new();
+        }
+        (0..self.timeline.tracks.len()).filter(|&k| self.timeline.tracks[k].locked && self.timeline.spanning(k, self.playhead).is_some()).collect()
+    }
+    /// STRIANOSEL: THE clip a kind-3 (`NoSel::Attr`) or track (`NoSel::Track`) word acts on: the selection when there is one;
+    /// with nothing selected, on the target tracks (`[target]` when set: a track of another kind than the aim's is
+    /// `EditError::Kind`; else every track), for each kind of the aim in turn: the clip the schedule shows / plays at the
+    /// playhead (`schedule::top_in`: the highest active track whose clip there is on; a track word skips this), else the
+    /// highest target track's clip under the playhead anyway (switched off, or on a muted track). None: `NoClip`
+    /// (`NoTrack` for a track word, its refusal before this rule).
+    pub fn acting_clip(&self, kind: NoSel) -> Result<(usize, usize), EditError> {
+        if let Some(p) = self.selection {
+            return Ok(p);
+        }
+        let (aim, shown, none) = match kind {
+            NoSel::Attr(a) => (a, true, EditError::NoClip),
+            NoSel::Track(a) => (a, false, EditError::NoTrack),
+            _ => return Err(EditError::NoClip),
+        };
+        let (tl, ph) = (&self.timeline, self.playhead);
+        let only = match self.target {
+            Some(t) => {
+                let k = tl.tracks.get(t).ok_or(EditError::NoTrack)?.kind;
+                if !aim.kinds().contains(&k) {
+                    return Err(EditError::Kind);
+                }
+                Some(t)
+            }
+            None => None,
+        };
+        let on = |i: usize| only.is_none_or(|t| t == i);
+        for &k in aim.kinds() {
+            if shown {
+                if let Some(p) = crate::schedule::top_in(tl, k, ph, on) {
+                    return Ok(p);
+                }
+            }
+            if let Some(p) = (0..tl.tracks.len()).rev().filter(|&i| on(i) && tl.tracks[i].kind == k).find_map(|i| tl.clip_at(i, ph).map(|c| (i, c))) {
+                return Ok(p);
+            }
+        }
+        Err(none)
+    }
+    /// STRIANOSEL: what the last nothing-selected word acted on (`None` after any other word).
+    pub fn acted(&self) -> Option<&Acted> {
+        self.acted.as_ref()
+    }
+    /// STRIANOSEL: the clip a word acted on: the selected clip, else the one the last nothing-selected word took.
+    pub fn acting(&self) -> Option<Clip> {
+        self.selected().or_else(|| match &self.acted {
+            Some(Acted::Clip { at: (t, i), .. }) => self.timeline.tracks.get(*t)?.clips.get(*i).copied(),
+            _ => None,
+        })
+    }
+    /// STRIANOSEL: the history name of `w` (the armed word of `v`) with the clip a nothing-selected kind-3 / track word will
+    /// act on, ` (V1 clip 1)` (`face::notes::clip_words`); `w` unchanged otherwise, and for an argument form (it may name its own target).
+    fn nosel_name(&self, v: &str, w: String) -> String {
+        if self.selection.is_some() || !NOSEL.iter().any(|r| r.0 == v) { // an argument form may name its own target: no name
+            return w;
+        }
+        match nosel_kind(v) {
+            Some(k @ (NoSel::Attr(_) | NoSel::Track(_))) => match self.acting_clip(k) {
+                Ok(p) => alloc::format!("{w} ({})", crate::face::notes::clip_words(&self.timeline, p)),
+                Err(_) => w,
+            },
+            _ => w,
+        }
+    }
+    /// STRIANOSEL: the armed name of `v` read with the clip a nothing-selected kind-3 / track word will act on lent as the
+    /// selection (so the name is the one a click on that clip then the word would give), then nothing selected again.
+    fn nosel_armed(&mut self, v: &str) -> Option<String> {
+        let lent = match (self.selection, nosel_kind(v)) {
+            (None, Some(k @ (NoSel::Attr(_) | NoSel::Track(_)))) if NOSEL.iter().any(|r| r.0 == v) => self.acting_clip(k).ok(),
+            _ => None,
+        };
+        if let Some((t, i)) = lent {
+            let _ = self.select(t, i);
+        }
+        let w = self.entry_word(v).map(|w| self.counted_word(&w));
+        if lent.is_some() {
+            self.deselect();
+        }
+        w.map(|w| self.nosel_name(v, w))
+    }
+    /// STRIANOSEL: THE rule, run by [`EditorState::verb`] in place of `verb_unnamed` (see the block comment).
+    fn nosel(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        self.acted = None;
+        if self.selection.is_some() {
+            return self.verb_unnamed(v);
+        }
+        let exact = NOSEL.iter().any(|r| r.0 == v);
+        match nosel_kind(v) {
+            Some(NoSel::Cut(f)) if exact && f != CutForm::AllTracks => Some(self.cut_word(f)),
+            Some(k @ (NoSel::Attr(_) | NoSel::Track(_))) => {
+                let (t, i) = match self.acting_clip(k) {
+                    Ok(p) => p,
+                    Err(e) if exact => return Some(Err(e)),
+                    Err(_) => return self.verb_unnamed(v), // an argument form that names its own target (`size A fill`)
+                };
+                let before = self.timeline.clone();
+                let _ = self.select(t, i);
+                let r = self.verb_unnamed(v);
+                let set = core::mem::take(&mut self.set);
+                self.deselect();
+                let changed = |&(mt, mi): &(usize, usize)| before.tracks.get(mt).and_then(|x| x.clips.get(mi)) != self.timeline.tracks.get(mt).and_then(|x| x.clips.get(mi));
+                // an exact word always acted on the lent clip; an argument form (`track-gain A2 -6`) only when that clip, or for a
+                // track word its track, changed (else it named its own target and the note must not name the lent clip)
+                let hit = exact || if matches!(k, NoSel::Track(_)) { before.tracks.get(t) != self.timeline.tracks.get(t) } else { changed(&(t, i)) };
+                if matches!(r, Some(Ok(()))) && hit {
+                    let mates = set.into_iter().filter(|&m| m != (t, i)).filter(changed).collect();
+                    self.acted = Some(Acted::Clip { at: (t, i), mates });
+                }
+                r
+            }
+            _ => self.verb_unnamed(v),
+        }
+    }
+    /// STRIANOSEL: a kind-1 word's form with nothing selected over [`EditorState::cut_tracks`]; nothing selected after.
+    fn cut_word(&mut self, f: CutForm) -> Result<(), EditError> {
+        let tracks = self.cut_tracks()?;
+        let skipped = self.cut_skipped();
+        let r = match f {
+            CutForm::Split => self.split_tracks(&tracks),
+            CutForm::Top => self.top_tail(Edge::In, false),
+            CutForm::Tail => self.top_tail(Edge::Out, false),
+            CutForm::TopRipple => self.top_tail(Edge::In, true),
+            CutForm::TailRipple => self.top_tail(Edge::Out, true),
+            CutForm::AllTracks => self.split_all(),
+        };
+        self.deselect();
+        if r.is_ok() {
+            self.acted = Some(Acted::Cut { tracks, skipped });
+        }
+        r
+    }
+}
+
+#[cfg(test)]
+mod strianosel_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// SR1312's fixture: V1 and A1 hold A[0,20)@0 and B[0,10)@30, V2 holds B[0,10)@30; playhead 5.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Video);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        tl.tracks[2].clips = alloc::vec![Clip::new(b, 0, 10, 30)];
+        let mut st = EditorState::new(tl);
+        st.seek(5);
+        st
+    }
+
+    /// WITH a selection every NOSEL word runs exactly the arm (`verb_unnamed`) it ran before the rule: same answer, same
+    /// timeline, same selection, on V1 clip 1 and on A1 clip 1.
+    #[test]
+    fn strianosel_with_a_selection_every_word_is_its_arm() {
+        for &(w, _) in NOSEL {
+            for p in [(0, 0), (1, 0)] {
+                let mut a = state();
+                a.select(p.0, p.1).unwrap();
+                let mut b = a.clone();
+                let ra = a.verb(w);
+                let armed = b.arm_word(w);
+                let rb = b.verb_unnamed(w);
+                b.disarm_word(armed);
+                assert_eq!(ra, rb, "{w} on {p:?}");
+                assert_eq!((&a.timeline, a.selection, &a.set), (&b.timeline, b.selection, &b.set), "{w} on {p:?}");
+            }
+        }
+    }
+
+    /// The lookup: exact, first token, the trimmed row; none for a word with no row.
+    #[test]
+    fn strianosel_kind_lookup() {
+        assert_eq!(nosel_kind("split"), Some(NoSel::Cut(CutForm::Split)));
+        assert_eq!(nosel_kind("gain 3"), Some(NoSel::Attr(Aim::Audio)));
+        assert_eq!(nosel_kind("nudge"), Some(NoSel::Need));
+        assert_eq!(nosel_kind("label red"), Some(NoSel::Attr(Aim::Either)));
+        assert_eq!(nosel_kind("mark in"), Some(NoSel::Same(Why::Marks)));
+        assert_eq!(nosel_kind("split-every 10"), None);
+        assert_eq!(nosel_kind(""), None);
     }
 }

@@ -548,6 +548,7 @@ impl Face {
         self.help_cancel_grab(act); // STRIATRACKORDERDRAGSTALE (SR10022): Escape dismissing the help drops a held header too (file tail)
         let Some(route) = timeline_core::face::route(act, self.help.shown) else { return false }; // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
         let effects = route.effects();
+        let editor = matches!(route, timeline_core::face::Route::Editor(_)); // STRIANOSEL (SR1338): only the editor's word names an acted clip
         let r = match route {
             timeline_core::face::Route::Dismiss => {
                 self.help.hide(); // STRIAFACEHELP (SR1316): the core's HelpState
@@ -581,6 +582,7 @@ impl Face {
         if let Err(e) = r {
             self.notes.error = Some(timeline_core::editor::refusal_note(act.trim_end_matches(['-', '+']), &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
         }
+        let t = timeline_core::face::notes::acted_tail(&self.state); if editor && r.is_ok() && !t.is_empty() { let n = self.notes.note.take().unwrap_or_else(|| act.to_string()); self.notes.set(Some(format!("{n}{t}"))); } // STRIANOSEL (SR1338): the key road's word names the clip it acted on too
         true
     }
 }
@@ -1077,7 +1079,7 @@ mod tests {
         assert_eq!(face.state.undo_depth(), 2);
         face.state.deselect();
         assert!(face.on(&SMessage::BrowserText("b".into())));
-        assert_eq!(face.notes.error.take().as_deref(), Some("nudge: no such clip"));
+        assert_eq!(face.notes.error.take().as_deref(), Some("nudge: no such clip; select the clip it acts on")); // STRIANOSEL (SR1338, G2): a kind-2 refusal says what it needs
     }
 
     /// NLE2c M1: a marquee from an empty spot selects the clips its rect crosses (shift adds), a press that barely moves
@@ -3213,7 +3215,7 @@ impl Face {
         let word = v.split_ascii_whitespace().next().filter(|w| matches!(*w, "gain-" | "gain+" | "gain" | "fade-in" | "fade-out" | "fade-both"))?; // STRIAFADEBOTH (SR9233): the message line prints both fades
         if let Some(r) = self.tc_amount_verb(v) { return Some(r); } // STRIATCENTRYFADE (SR9904): a timecode length through the typed reader, its fault named (file tail)
         match self.state.verb(v) {
-            Some(Ok(())) => self.track_gain_note(self.state.selected().map(|c| audio_line(word, &c, &self.set_clips()))), // STRIAFADESLINE (SR9254): the line names the set (file tail); STRIACLIPGAINMSG (SR9893): the success line is the face note (file tail)
+            Some(Ok(())) => self.track_gain_note(self.state.acting().map(|c| audio_line(word, &c, &self.set_clips()))), // STRIANOSEL (SR1338): the clip a nothing-selected word acted on too; // STRIAFADESLINE (SR9254): the line names the set (file tail); STRIACLIPGAINMSG (SR9893): the success line is the face note (file tail)
             Some(Err(e)) => self.notes.error = Some(format!("{word}: {e}")),
             None => return None,
         }
@@ -3578,7 +3580,7 @@ impl Face {
         let r = self.state.verb(&w).unwrap_or(Err(EditError::NoClip));
         self.notes.error = match r {
             Ok(()) => self.nudge_line(),
-            Err(e) => Some(format!("nudge: {e}")),
+            Err(e) => Some(timeline_core::editor::refusal_note("nudge", &e)), // STRIANOSEL (SR1338, G2): the refusal text both faces show (a kind-2 `NoClip` says what it needs)
         };
         Some(true)
     }
@@ -4768,7 +4770,7 @@ impl Face {
             return None;
         }
         self.notes.error = Some(match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
-            Ok(()) => { self.notes.error = None; self.notes.set(Some(format!("opacity: {} %", self.state.selected().map_or(timeline_core::OPAQUE, |c| c.opacity_at(self.state.playhead))))); return Some(true); } // STRIAOPACITYKEYSFACE (SR9085): a keyed clip names its curve at the playhead; STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error (file tail)
+            Ok(()) => { self.notes.error = None; self.notes.set(Some(format!("opacity: {} %", self.state.acting().map_or(timeline_core::OPAQUE, |c| c.opacity_at(self.state.playhead))))); return Some(true); } // STRIAOPACITYKEYSFACE (SR9085): a keyed clip names its curve at the playhead; STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error (file tail)
             Err(e) => format!("opacity: {e}"),
         });
         Some(true)
@@ -5049,6 +5051,7 @@ impl Face {
         let armed = self.state.arm_word(v);
         let before = self.duration_before(); // STRIACLIPDURNOTEALL (SR9818): the set, its lengths and the note before the word (file tail)
         let r = self.verb_unnamed(v);
+        let t = timeline_core::face::notes::acted_tail(&self.state); if !t.is_empty() { let n = self.notes.note.take().unwrap_or_else(|| v.to_string()); self.notes.set(Some(format!("{n}{t}"))); } // STRIANOSEL (SR1338): a word that acted with nothing selected names the clip (or the locked track a cut left)
         self.duration_after(v, r, before); // STRIACLIPDURNOTEALL (SR9818): a word that changed the selection's lengths leaves the length note (file tail)
         self.meters_follow(mark); // STRIATRACKDUPMETERS (SR10121): a track-list word, or its plain undo / redo, moves the meters, holds and latches with its tracks (file tail)
         self.state.disarm_word(armed);
@@ -5979,7 +5982,7 @@ impl Face {
         };
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => self.track_gain_note(self.state.track_move_line(up)), // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
-            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // STRIANOSEL (SR1338, G2): the refusal text both faces show
         }
         Some(true)
     }
@@ -9920,7 +9923,7 @@ impl Face {
         match self.state.verb(v) {
             Some(Ok(())) => {
                 let ph = self.state.playhead;
-                self.notes.set(self.state.selected().map(|c| format!("env: {} at {ph}, {} points", db_words(c.gain_env.at(c.key_tick(ph))), c.gain_env.points().len())));
+                self.notes.set(self.state.acting().map(|c| format!("env: {} at {ph}, {} points", db_words(c.gain_env.at(c.key_tick(ph))), c.gain_env.points().len())));
             }
             Some(Err(e)) => self.notes.error = Some(format!("{v}: {e}")),
             None => return None,
@@ -10253,7 +10256,7 @@ impl Face {
         v.split_ascii_whitespace().next().filter(|w| *w == "env-curve")?;
         match self.state.verb(v) {
             Some(Ok(())) => {
-                self.notes.set(self.state.selected().map(|c| {
+                self.notes.set(self.state.acting().map(|c| { // STRIANOSEL (SR1338): the clip a nothing-selected word acted on too
                     let name = if c.gain_env.curve() == timeline_core::Curve::EqualPower { "equal-power" } else { "linear" };
                     format!("env curve: {name}, {} points", c.gain_env.points().len())
                 }));

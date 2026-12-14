@@ -1,0 +1,2 @@
+ONEFACE: NEW   oneface|unaos/crates/kernel/src/video/zz_plant_nosel.rs|acting_clip  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: apps=2 stria=9 aether=12 files=673 kernel_decls=36099 findings=21 baseline=20 new=1 stale=0 -> FAIL

@@ -1,0 +1,3 @@
+before: GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3756 rows:
+after:  GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3757 rows:
+SR1338 findings: 0

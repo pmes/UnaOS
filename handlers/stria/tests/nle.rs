@@ -1074,7 +1074,7 @@ fn nlesizepolicyui_refuses_an_unknown_reel_and_an_unknown_policy_by_name() {
     assert_eq!(st.verb("size A huge"), Some(Err(EditError::Policy)));
     assert_eq!(st.verb("size A"), Some(Err(EditError::Policy)));
     assert_eq!(st.verb("size A fill extra"), Some(Err(EditError::Policy)));
-    assert_eq!(st.verb("size"), Some(Err(EditError::NoClip)), "a bare size cycles the selected clip's reel");
+    assert_eq!(st.verb("size"), Some(Ok(())), "R136 (STRIANOSEL SR1338): a bare size with nothing selected cycles the reel of the clip under the playhead"); assert_eq!(st.verb("undo"), Some(Ok(())));
     assert_eq!(st.verb("sizes"), None, "not a size verb");
     assert_eq!(st.timeline, tl0);
     assert_eq!(st.undo_depth(), 0);
@@ -1090,7 +1090,7 @@ fn nlesizepolicyui_face_size_button_cycles_through_the_verb() {
     let b = tl0.source_by_reel("B").unwrap().id;
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("size"));
-    assert_eq!(face.notes.error.take().as_deref(), Some("size: no such clip"));
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0);
     face.state.select(0, 1).unwrap();
     let labels = nlesizepolicyui_labels(&face.state);
@@ -2094,7 +2094,7 @@ fn nle3eslipface_no_selection_names_the_refusal() {
     for v in ["slip-", "slip+", "slide-", "slide+"] {
         assert!(VERBS.contains(&v), "{v}");
         assert!(face.verb(v), "{v}");
-        assert_eq!(face.notes.error.take(), Some(format!("{v}: {}", EditError::NoClip)));
+        assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note(v))); // STRIANOSEL (SR1338)
     }
     assert_eq!(face.state.timeline, tl);
     println!("nle3eslipface: no selection -> slip+: {}", EditError::NoClip);
@@ -4058,7 +4058,7 @@ fn striaclipgainface_gain_absolute_and_out_of_range_refused_by_name() {
     assert_eq!(face.state.selected().unwrap().gain_cdb, -300);
     face.state.deselect();
     assert!(face.verb("gain+"));
-    assert_eq!(face.notes.error.take(), Some(format!("gain+: {}", timeline_core::EditError::NoClip)));
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead");
 }
 
 #[test]
@@ -4207,7 +4207,7 @@ fn striatrackmutesolo_face_mute_then_undo() {
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(VERBS.contains(&"mute") && VERBS.contains(&"solo"));
     assert!(face.verb("mute"));
-    assert_eq!(face.notes.error.take(), Some(format!("mute: {}", timeline_core::EditError::NoTrack)));
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0);
     face.state.select(1, 0).unwrap();
     assert!(face.verb("mute"));
@@ -4671,10 +4671,10 @@ fn striarolledit_refusals_read_on_the_message_row() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(face.verb("roll+"));
-    assert_eq!(face.notes.error.take(), Some(format!("roll+: {}", EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("roll+"))); // STRIANOSEL (SR1338)
     face.state.select(0, 1).unwrap();
     assert!(face.verb("roll+"));
-    assert_eq!(face.notes.error.take(), Some(format!("roll+: {}", EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("roll+"))); // STRIANOSEL (SR1338)
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striarolledit: no selection / no butted next clip -> roll+: {}", EditError::NoClip);
 }
@@ -5028,7 +5028,7 @@ fn striacopypaste_face_refusals_name_the_error() {
     assert!(face.verb("paste"));
     assert_eq!(face.notes.error.take(), Some(format!("paste: {}", EditError::NoClip)));
     assert!(face.verb("copy"));
-    assert_eq!(face.notes.error.take(), Some(format!("copy: {}", EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("copy"))); // STRIANOSEL (SR1338)
     face.state.select(0, 1).unwrap();
     assert!(face.verb("copy"));
     face.state.seek(12);
@@ -5095,7 +5095,7 @@ fn strianudge_shift_arrows_step_ten_through_one_commit() {
     assert_eq!((&f.state.timeline, f.state.undo_depth()), (&tl0, 2));
     f.state.deselect();
     assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Left".into())));
-    assert_eq!(f.notes.error.take().as_deref(), Some("nudge: no such clip"));
+    assert_eq!(f.notes.error.take().as_deref(), Some("nudge: no such clip; select the clip it acts on")); // STRIANOSEL (SR1338, G2)
     assert_eq!(f.state.timeline, tl0);
     println!("strianudge: Ctrl+Right 25 -> 35, Ctrl+Left back, overlap and no-clip refused, undo depth 2");
 }
@@ -5464,7 +5464,7 @@ fn striatrackgain_face_word_and_refusal() {
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(VERBS.contains(&"track-gain"));
     assert!(face.verb("track-gain -6"));
-    assert_eq!(face.notes.error.take(), Some(format!("track-gain -6: {}", EditError::NoTrack)));
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl);
     face.state.select(1, 0).unwrap();
     assert!(face.verb("track-gain -6"));
@@ -5593,7 +5593,7 @@ fn striacliplink_face_link_word() {
     assert!(VERBS.contains(&"link") && VERBS.contains(&"unlink"));
     assert_eq!(VERBS.last(), Some(&"help"), "help stays last");
     assert!(face.verb("link"));
-    assert_eq!(face.notes.error.take().as_deref(), Some("link: no such clip"), "nothing selected, on the message row");
+    assert_eq!(face.notes.error.take().as_deref(), Some(timeline_core::face::notes::needs_selection_note("link").as_str()), "nothing selected, on the message row"); // STRIANOSEL (SR1338)
     face.state.select(0, 2).unwrap();
     face.state.select_add(1, 2).unwrap();
     assert!(face.verb("link"));
@@ -5818,7 +5818,7 @@ fn striapanface_face_words_read_the_pan() {
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("pan+"));
-    assert_eq!(face.notes.error.take(), Some(format!("pan: {}", EditError::NoClip)));
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(face.verb("undo"));
     face.state.select(1, 1).unwrap();
     let d0 = face.state.undo_depth();
     for _ in 0..2 {
@@ -6071,7 +6071,7 @@ fn striatrackreorder_refusals_name_the_reason() {
     assert_eq!(face.notes.error.take(), Some(format!("track-down: {}", EditError::NoTrack)), "A1 is the only audio track");
     face.state.deselect();
     assert!(face.verb("track-down"));
-    assert_eq!(face.notes.error.take(), Some(format!("track-down: {}", EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("track-down"))); // STRIANOSEL (SR1338)
     assert_eq!(face.state.timeline, tl);
     assert_eq!(face.state.undo_depth(), 0);
 }
@@ -6410,7 +6410,7 @@ fn striaopacityface_face_buttons_step_and_name_the_percent() {
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("opacity-"));
-    assert_eq!(face.notes.error.take(), Some(format!("opacity: {}", EditError::NoClip)), "nothing selected");
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0);
     face.state.select(0, 1).unwrap();
     for _ in 0..5 {
@@ -6796,7 +6796,7 @@ fn striagradeface_verbs_before_help() {
     let mut face = nlefaceexport_face(tl.clone(), src);
     for v in words {
         assert!(face.verb(v), "{v}");
-        assert_eq!(face.notes.error.take(), Some(format!("{v}: {}", EditError::NoClip)));
+        assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(face.verb("undo"));
     }
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
 }
@@ -7938,7 +7938,7 @@ fn striatrackgainstep_face_steps_and_line() {
     let mut face = nlefaceexport_face(tl.clone(), src);
     { let w = ["track-gain-", "track-gain+", "env", "env-", "env+", "env-del", "env-curve", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 8..], &["track-gain-", "track-gain+", "env", "env-", "env+", "env-del", "env-curve", "help"]); ; STRIAGAINENVELOPE (SR9047): the env words sit between the track gain words and help; STRIAGAINENVCURVE (SR9083): env-curve before help
     assert!(face.verb("track-gain-"));
-    assert_eq!(face.notes.error.take(), Some(format!("track-gain-: {}", EditError::NoTrack)));
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(face.verb("undo"));
     face.state.select(1, 0).unwrap();
     assert!(face.verb("track-gain-"));
     assert_eq!(face.notes.note.take().as_deref(), Some("track-gain: A1 -1.0 dB"));
@@ -8978,9 +8978,9 @@ fn striatrackgainkeys_keys_drive_the_audio_words() {
     assert!(!face.on(&bandy::SMessage::BrowserKey("v".into())), "a one-char key is read from the text only");
     face.state.deselect();
     assert!(nle5drangekeys_press(&mut face, "v"));
-    assert_eq!(face.notes.error.take(), Some(format!("gain-: {}", EditError::NoClip)));
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(face.verb("undo"));
     assert!(nle5drangekeys_press(&mut face, "Q"));
-    assert_eq!(face.notes.error.take(), Some(format!("mute: {}", EditError::NoTrack)));
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead");
     println!("striatrackgainkeys: v / V / : / \" / Q / S each one commit; Ctrl+z undoes S; no selection refused");
 }
 
@@ -10105,7 +10105,7 @@ fn striagrademore_digit_keys_step_the_grade() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(face.on(&bandy::SMessage::BrowserText("2".into())));
-    assert_eq!(face.notes.error.take(), Some(format!("bright+: {}", EditError::NoClip)));
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(face.verb("undo"));
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     face.state.select(0, 1).unwrap();
     assert!(!face.on(&bandy::SMessage::BrowserKey("2".into())), "a one-char BrowserKey alone is not taken");
@@ -11989,8 +11989,8 @@ fn striaopacitynext_step_note_is_not_an_error() {
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("opacity+"));
-    assert!(face.notes.error.take().is_some_and(|e| e.starts_with("opacity: ")), "nothing selected: a refusal");
-    assert_eq!(face.notes.note, None);
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead");
+    assert_eq!(face.notes.note.take().as_deref(), Some("opacity: 100 % on V1 clip 1"), "R136 (STRIANOSEL SR1338): the note names the clip");
     face.state.select(0, 1).unwrap();
     assert!(face.verb("opacity-"));
     assert_eq!(face.notes.error, None);
@@ -12241,7 +12241,7 @@ fn striapannext_note_reads_after_last_error() {
     let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     let input = |f: &mut Face, v: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: v.into() });
     assert!(input(&mut face, "pan+"));
-    assert_eq!((face.notes.note.clone(), face.notes.error.take()), (None, Some(format!("pan: {}", EditError::NoClip))), "a refusal: no note");
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(face.verb("undo"));
     face.state.select(1, 1).unwrap();
     assert!(input(&mut face, "pan+"));
     assert_eq!((face.notes.note.as_deref(), face.notes.error.as_deref()), (Some("pan: R 13"), None));
@@ -12907,7 +12907,7 @@ fn strialinkautothree_keys_drive_the_link_words() {
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.clone(), 4), "Ctrl+Shift+L: every link parted");
     face.state.deselect();
     assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+l".into())));
-    assert_eq!(face.notes.error.take().as_deref(), Some("link: no such clip"), "nothing selected, on the message row");
+    assert_eq!(face.notes.error.take().as_deref(), Some(timeline_core::face::notes::needs_selection_note("link").as_str()), "nothing selected, on the message row"); // STRIANOSEL (SR1338)
     assert_eq!(face.state.undo_depth(), 4);
     println!("strialinkautothree: y, Y, Ctrl+l, Ctrl+Shift+L: four steps");
 }
@@ -13575,7 +13575,7 @@ fn striapanautomation_face_words_set_and_clear_a_point() {
     assert!(VERBS.contains(&"pan-key") && VERBS.contains(&"pan-unkey"));
     assert_eq!(VERBS.last(), Some(&"help"));
     assert!(input(&mut face, "pan-key 1"));
-    assert!(face.notes.error.take().is_some(), "nothing selected: refused");
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(face.verb("undo"));
     face.state.select(1, 1).unwrap();
     let c = face.state.selected().unwrap();
     face.state.seek(c.at);
@@ -17439,12 +17439,12 @@ fn striaentryargs_tab_completes_policy_and_ease() {
 fn striakbandrefusal_face_refusal_is_refusal_note() {
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
-    for w in ["size", "delete"] {
+    for w in ["delete"] { // STRIANOSEL (SR1338): size, a kind-3 word, acts on the clip under the playhead (below)
         assert!(face.verb(w), "{w}");
         assert_eq!(face.notes.error.take(), Some(timeline_core::editor::refusal_note(w, &EditError::NoClip)), "{w}");
     }
     assert!(face.verb("size"));
-    assert_eq!(face.notes.error.take().as_deref(), Some("size: no such clip"));
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead");
     println!("striakbandrefusal: size / delete refused -> message row == editor::refusal_note");
 }
 // ---- STRIAKSTACKPAINT (LEDGER SR9143): one one-tick schedule per paint for the note and the badges (named tail block) ----
@@ -18112,7 +18112,7 @@ fn striapankeynote_face_pan_key_words_leave_the_note() {
     assert_eq!((face.notes.note.as_deref(), face.notes.error.take(), face.state.undo_depth()), (Some("pan: R 25 keys 2"), None, d0), "the note's value types back");
     face.state.deselect();
     assert!(input(&mut face, "pan-unkey"));
-    assert_eq!((face.notes.note.clone(), face.notes.error.take()), (None, Some(format!("pan: {}", EditError::NoClip))), "a refusal: no note");
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead");
     println!("striapankeynote face: pan-key L 50 / R 25 / centre -> keys 3; pan-unkey -> keys 2");
 }
 // ---- STRIAKDRAGNOTES (LEDGER SR9170): a finished trim drag says what it did on the face's message row (named tail block) ----
@@ -19505,7 +19505,7 @@ fn striaclipdisable_face_word() {
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("clip-off"));
-    assert!(face.notes.error.take().is_some(), "nothing selected: a refusal");
+    assert!(face.notes.error.take().is_none() && face.state.acted().is_some(), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(face.verb("undo"));
     face.state.select(0, 1).unwrap();
     let d0 = face.state.undo_depth();
     assert!(face.verb("clip-off"));
@@ -19792,7 +19792,7 @@ fn striaclipdup_face_refusals_name_the_error() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(face.verb("dup"));
-    assert_eq!(face.notes.error.take(), Some(format!("dup: {}", EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("dup"))); // STRIANOSEL (SR1338)
     face.state.select(0, 0).unwrap();
     assert!(face.verb("dup"));
     assert_eq!(face.notes.error.take(), Some(format!("dup: {}", EditError::Overlap)));
@@ -19854,7 +19854,7 @@ fn striatoptail_face_words_and_refusal() {
     face.state.seek(10);
     for w in ["top", "tail", "top-ripple", "tail-ripple"] {
         assert!(face.verb(w), "{w}");
-        assert_eq!(face.notes.error.take(), Some(format!("{w}: {}", timeline_core::EditError::NoClip)));
+        assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::nothing_to_cut_note(w))); // STRIANOSEL (SR1338)
     }
     assert_eq!(face.state.timeline, tl0);
     println!("striatoptail: face top at 15 -> B[5,10)@15 on both tracks; at 10 -> {}", timeline_core::EditError::NoClip);
@@ -20188,8 +20188,8 @@ fn striatracklockall_key_help_and_note() {
     face.state.set.clear();
     face.notes.note = None;
     assert!(face.verb("track-lock others"));
-    assert_eq!(face.notes.error.take().as_deref(), Some("track-lock: no such track"));
-    assert_eq!(face.notes.note, None);
+    assert_eq!(face.notes.error.take(), None, "R136 (STRIANOSEL SR1338): nothing selected, the track of the clip under the playhead");
+    assert_eq!(face.notes.note.as_deref(), Some("track-lock: A1 locked"), "R136 (STRIANOSEL SR1338): every track but the one under the playhead (V1) locked");
     println!("striatracklockall: Ctrl+k locks, the note names the locked tracks");
 }
 // ---- STRIAFINDNEXT (LEDGER SR9225): `find-next` / `find-prev` on the face, the position note and Escape (named tail block) ----
@@ -20448,7 +20448,7 @@ fn striatoptailkeys_keys_fire_the_words_and_help_names_them() {
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(15);
     assert!(face.on(&bandy::SMessage::BrowserKey("Alt+y".into())));
-    assert_eq!(face.notes.error.take(), Some(format!("extend-in: {}", timeline_core::EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("extend-in"))); // STRIANOSEL (SR1338)
     assert_eq!(face.state.timeline, tl0);
     println!("striatoptailkeys: six Alt chords == their words, help rows carry them; Alt+y with nothing selected -> {}", timeline_core::EditError::NoClip);
 }
@@ -21464,7 +21464,7 @@ fn striaextendkeys_keys_fire_the_ripple_words_and_help_names_them() {
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(15);
     assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+y".into())));
-    assert_eq!(face.notes.error.take(), Some(format!("extend-in-ripple: {}", timeline_core::EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("extend-in-ripple"))); // STRIANOSEL (SR1338)
     assert_eq!(face.state.timeline, tl0);
     println!("striaextendkeys: two Ctrl+Alt chords == their words, help rows carry them; Ctrl+Alt+y with nothing selected -> {}", timeline_core::EditError::NoClip);
 }
@@ -22767,7 +22767,7 @@ fn striamovetracks_words_before_help() {
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     for v in ["clips-up", "clips-down"] {
         assert!(face.verb(v), "{v}");
-        assert_eq!(face.notes.error.take(), Some(format!("{v}: {}", timeline_core::EditError::NoClip)));
+        assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note(v))); // STRIANOSEL (SR1338)
     }
     assert_eq!(face.state.timeline, tl);
     println!("striamovetracks: VERBS[{}..{}] = clips-up clips-down; no selection -> NoClip", n - 3, n - 1);
@@ -22799,7 +22799,7 @@ fn striapastehere_face_refusal_names_the_error() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(face.verb("copy-here insert"));
-    assert_eq!(face.notes.error.take(), Some(format!("copy-here insert: {}", EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("copy-here insert"))); // STRIANOSEL (SR1338)
     assert!(!face.verb("copy-here sideways"));
     assert_eq!((face.state.timeline == tl, face.state.undo_depth()), (true, 0));
     println!("striapastehere: copy-here insert with nothing selected -> {}", EditError::NoClip);
@@ -24567,7 +24567,7 @@ fn striacopyherekeys_chord_copies_here_one_undo() {
     let (tl3, src3) = synth_fixture();
     let mut bare = nlefaceexport_face(tl3.clone(), src3);
     assert!(bare.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+D".into())));
-    assert_eq!(bare.notes.error.take(), Some(format!("copy-here: {}", EditError::NoClip)));
+    assert_eq!(bare.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("copy-here"))); // STRIANOSEL (SR1338)
     assert_eq!((bare.state.timeline == tl3, bare.state.undo_depth()), (true, 0));
     face.state.select(0, 1).unwrap();
     assert!(face.verb("help") && face.help_shown());
@@ -25203,7 +25203,7 @@ fn strialinknote_face_notes() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("link"));
-    assert_eq!((face.notes.error.take().as_deref(), face.notes.note.as_deref()), (Some("link: no such clip"), None), "a refusal stays the error, no note");
+    assert_eq!((face.notes.error.take().as_deref(), face.notes.note.as_deref()), (Some(timeline_core::face::notes::needs_selection_note("link").as_str()), None), "a refusal stays the error, no note"); // STRIANOSEL (SR1338)
     face.state.select(0, 2).unwrap();
     face.state.select_add(1, 2).unwrap();
     assert!(face.verb("link"));
@@ -34215,7 +34215,7 @@ fn strialinknotecountunlink_face_unlink_note() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("unlink"));
-    assert_eq!((face.notes.error.take().as_deref(), face.notes.note.as_deref()), (Some("unlink: no such clip"), None), "a refusal stays the error, no note");
+    assert_eq!((face.notes.error.take().as_deref(), face.notes.note.as_deref()), (Some(timeline_core::face::notes::needs_selection_note("unlink").as_str()), None), "a refusal stays the error, no note"); // STRIANOSEL (SR1338)
     face.state.select(0, 0).unwrap();
     assert!(face.verb("unlink"));
     assert_eq!((face.notes.error.take(), face.notes.note.as_deref()), (None, Some("unlink: 1 clip selected, 0 linked")), "a no-op keeps today's note");
@@ -34265,12 +34265,12 @@ fn striatrackgainmsg_track_gain_line_on_note() {
     assert_eq!(face.notes.error.clone(), Some(format!("track-gain A2 -6: {}", EditError::NoTrack)));
     assert_eq!(face.notes.note, None);
     assert!(face.verb("track-gain A1 -6"));
-    assert_eq!((face.notes.error.as_deref(), face.notes.note.as_deref()), (None, Some("track-gain: A1 -6.0 dB")));
-    assert_eq!(face.message_text().as_deref(), Some("track-gain: A1 -6.0 dB"));
+    assert_eq!((face.notes.error.as_deref(), face.notes.note.as_deref()), (None, Some("track-gain: A1 -6.0 dB on A1 clip 1"))); // STRIANOSEL (SR1338): the clip whose track it acted on
+    assert_eq!(face.message_text().as_deref(), Some("track-gain: A1 -6.0 dB on A1 clip 1")); // STRIANOSEL (SR1338): the clip whose track it acted on
     assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-600, 1));
     assert!(face.verb("track-gain A1 x"));
     assert_eq!(face.notes.error.clone(), Some(format!("track-gain A1 x: {}", EditError::Gain)));
-    assert_eq!(face.notes.note.as_deref(), Some("track-gain: A1 -6.0 dB"));
+    assert_eq!(face.notes.note.as_deref(), Some("track-gain: A1 -6.0 dB on A1 clip 1")); // STRIANOSEL (SR1338)
     println!("striatrackgainmsg: track-gain A1 -6 -> note track-gain: A1 -6.0 dB, no error line");
 }
 

@@ -415,7 +415,7 @@ fn striapan_set_pan_and_split() {
 #[test]
 fn striapan_verb_one_undo_step_and_refusals() {
     let mut st = EditorState::new(two_tracks());
-    assert_eq!(st.verb("pan 0.5"), Some(Err(EditError::NoClip)));
+    { let d = st.undo_depth(); assert_eq!(st.verb("pan 0.5"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); if st.undo_depth() > d { assert!(st.undo()); } } // STRIANOSEL (SR1338)
     st.select(1, 0).unwrap();
     let d0 = st.undo_depth();
     assert_eq!(st.verb("pan -0.5"), Some(Ok(())));
@@ -469,7 +469,7 @@ use timeline_core::view::{self, HANDLE_W, Order, TICK, clip_colour};
 fn striapanface_step_words_on_the_eighth_grid() {
     let mut st = EditorState::new(two_tracks());
     for w in ["pan", "pan-", "pan+"] {
-        assert_eq!(st.verb(w), Some(Err(EditError::NoClip)), "{w}");
+        { let d = st.undo_depth(); assert_eq!(st.verb(w), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); if st.undo_depth() > d { assert!(st.undo()); } } // STRIANOSEL (SR1338)
     }
     st.select(1, 0).unwrap();
     let d0 = st.undo_depth();
@@ -700,7 +700,7 @@ fn striapanautomation_runs_split_at_the_pan_and_carry_both_edges() {
 #[test]
 fn striapanautomation_words_one_undo_step_and_refusals() {
     let mut st = EditorState::new(two_tracks());
-    assert_eq!(st.verb("pan-key"), Some(Err(EditError::NoClip)));
+    { let d = st.undo_depth(); assert_eq!(st.verb("pan-key"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); if st.undo_depth() > d { assert!(st.undo()); } } // STRIANOSEL (SR1338)
     st.select(1, 0).unwrap();
     st.seek(2);
     assert_eq!(st.verb("pan-key"), Some(Err(EditError::NoClip)), "the playhead is off the clip");

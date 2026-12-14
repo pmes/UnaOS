@@ -1416,7 +1416,7 @@ mod striatrackgain_tests {
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (0, 2));
         let (tl, src) = nle_face::synth_fixture();
         let mut none = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!(drive(&mut none, "track-gain:-6"), vec![format!("track-gain -6: {}", timeline_core::EditError::NoTrack)]);
+        assert_eq!(drive(&mut none, "track-gain:-6"), Vec::<String>::new(), "nothing selected: track-gain -6 takes the track of the clip under the playhead"); // STRIANOSEL (SR1338, R136)
         println!("striatrackgain witness: track-gain:-6 -> A1 -600 cdB; Track 0 dB -> 0; no selection -> {}", timeline_core::EditError::NoTrack);
     }
 }
@@ -3318,10 +3318,10 @@ mod striatrackgainthree_tests {
     fn striatrackgainthree_witness_track_gain_channel() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!((drive(&mut face, "track-gain:A1:-6"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -6.0 dB")));
-        assert_eq!((drive(&mut face, "track-gain+:A1"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -5.0 dB")));
+        assert_eq!((drive(&mut face, "track-gain:A1:-6"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -6.0 dB on A1 clip 1"))); // STRIANOSEL (SR1338, R136)
+        assert_eq!((drive(&mut face, "track-gain+:A1"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -5.0 dB on A1 clip 1"))); // STRIANOSEL (SR1338, R136)
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth(), face.state.selection), (-500, 2, None));
-        assert_eq!((drive(&mut face, "track-gain:A1"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB")));
+        assert_eq!((drive(&mut face, "track-gain:A1"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB on A1 clip 1"))); // STRIANOSEL (SR1338, R136)
         assert_eq!(drive(&mut face, "track-gain:A9:-6"), vec![format!("track-gain A9 -6: {}", timeline_core::EditError::NoTrack)]);
         assert_eq!(face.state.undo_depth(), 3);
         println!("striatrackgainthree witness: track-gain:A1:-6 -> A1 -6.0 dB, +1 step, unity; A9 -> {}", timeline_core::EditError::NoTrack);
@@ -4390,7 +4390,7 @@ mod striatoptail_tests {
         let c = face.state.timeline.tracks[0].clips[1];
         assert_eq!((c.src_in, c.at, face.state.undo_depth()), (3, 13, d0 + 1));
         let tl1 = face.state.timeline.clone();
-        assert_eq!(drive(&mut face, "tail-ripple"), vec![format!("tail-ripple: {}", timeline_core::EditError::NoClip)], "13 is B's head now: not strictly inside");
+        assert_eq!(drive(&mut face, "tail-ripple"), vec![timeline_core::face::notes::nothing_to_cut_note("tail-ripple")], "13 is B's head now: not strictly inside"); // STRIANOSEL (SR1338, R136)
         assert_eq!(face.state.timeline, tl1);
         assert_eq!(drive(&mut face, "toptail"), vec!["bad token toptail".to_string()]);
         println!("striatoptail: --do top -> B src_in {} at {}", c.src_in, c.at);
@@ -4715,7 +4715,7 @@ mod striatoptailkeys_tests {
         let c = face.state.timeline.tracks[0].clips[2];
         assert_eq!((c.src_in, c.at, c.src_out, face.state.undo_depth()), (20, 22, 33, d0 + 1));
         let tl1 = face.state.timeline.clone();
-        assert_eq!(drive(&mut face, "extend-out"), vec![format!("extend-out: {}", timeline_core::EditError::NoClip)]);
+        assert_eq!(drive(&mut face, "extend-out"), vec![timeline_core::face::notes::needs_selection_note("extend-out")]); // STRIANOSEL (SR1338, R136)
         assert_eq!(face.state.timeline, tl1);
         println!("striatoptailkeys: --do extend-in at 22 -> A src_in {} at {}", c.src_in, c.at);
     }
@@ -4952,7 +4952,7 @@ mod striaextendripple_tests {
         let cl = &face.state.timeline.tracks[0].clips;
         assert_eq!((cl[0].src_in, cl[0].src_out, cl[0].at, cl[1].at, cl[2].at, face.state.undo_depth()), (13, 28, 0, 15, 30, d0 + 1));
         let tl1 = face.state.timeline.clone();
-        assert_eq!(drive(&mut face, "extend-in-ripple"), vec![format!("extend-in-ripple: {}", timeline_core::EditError::NoClip)]);
+        assert_eq!(drive(&mut face, "extend-in-ripple"), vec![timeline_core::face::notes::needs_selection_note("extend-in-ripple")]); // STRIANOSEL (SR1338, R136)
         assert_eq!(face.state.timeline, tl1);
         println!("striaextendripple: --do extend-out-ripple at 15 -> A src_out 28, B at 15, A2 at 30");
     }
@@ -9964,7 +9964,7 @@ mod striatrackgainmsg_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(drive(&mut face, "track-gain:A1:-6").is_empty());
-        assert_eq!(note_json(&face), r#","note":"track-gain: A1 -6.0 dB""#);
+        assert_eq!(note_json(&face), r#","note":"track-gain: A1 -6.0 dB on A1 clip 1""#); // STRIANOSEL (SR1338, R136)
         assert_eq!(drive(&mut face, "track-gain:A9:-6"), vec![format!("track-gain A9 -6: {}", timeline_core::EditError::NoTrack)]);
         assert_eq!(note_json(&face), "");
         println!("striatrackgainmsg witness: track-gain:A1:-6 -> note track-gain: A1 -6.0 dB, no errors");
@@ -9985,8 +9985,8 @@ mod striaclipgainmsg_tests {
         assert!(drive(&mut face, "at:12:1,key:v").is_empty());
         assert_eq!(note_json(&face), r#","note":"gain -1.0 dB""#);
         face.state.deselect();
-        assert_eq!(drive(&mut face, "key:v"), vec![format!("gain-: {}", timeline_core::EditError::NoClip)]);
-        assert_eq!(note_json(&face), "");
+        assert_eq!(drive(&mut face, "key:v"), Vec::<String>::new(), "nothing selected: gain- acts on the clip under the playhead"); // STRIANOSEL (SR1338, R136)
+        assert_eq!(note_json(&face), r#","note":"gain -2.0 dB on A1 clip 2""#, "the note names the clip it acted on"); // STRIANOSEL (SR1338, R136)
         println!("striaclipgainmsg witness: key:v -> note gain -1.0 dB, no errors");
     }
 }

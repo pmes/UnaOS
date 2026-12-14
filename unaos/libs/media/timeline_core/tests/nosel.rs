@@ -1,0 +1,553 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! STRIANOSEL (LEDGER SR1338, R136): what every editor word does with NOTHING selected, through THE dispatch both faces call
+//! (`EditorState::verb`). The table is the per-word table measured at 3644fd3ee (the evidence copy names each row's kind and
+//! gloss): SR1312's fixture (V1 and A1 hold A[0,20)@0 and B[0,10)@30, V2 holds B[0,10)@30), playhead 5, nothing selected.
+
+use timeline_core::editor::{nosel_kind, refusal_note, Acted, CutForm, EditorState, NoSel, NOSEL};
+use timeline_core::face::notes::{acted_tail, clip_words, needs_selection_note, nothing_to_cut_note};
+use timeline_core::face::{self, Event, Input, KeyIn, Keymap, Road, Route, Surfaces, KEYS};
+use timeline_core::keys;
+use timeline_core::{Clip, EditError, Kind, Timeline};
+
+/// (word, the answer after this arc, the timeline changed, the clip / tracks it acted on: `V1 clip 1` or `V1 A1`).
+const TABLE: &[(&str, &str, bool, &str)] = &[
+    ("mark-in", "Ok", true, "V1 A1"),
+    ("mark-out", "Ok", true, "V1 A1"),
+    ("zoom+", "Ok", false, ""),
+    ("zoom-", "Ok", false, ""),
+    ("redo", "Ok", false, ""),
+    ("delete", "Err(NoClip)", false, ""),
+    ("home", "Ok", false, ""),
+    ("end", "Ok", false, ""),
+    ("undo", "Ok", false, ""),
+    ("prev", "Ok", false, ""),
+    ("next", "Ok", false, ""),
+    ("prev 10", "Ok", false, ""),
+    ("next 10", "Ok", false, ""),
+    ("nudge-", "Err(NoClip)", false, ""),
+    ("nudge+", "Err(NoClip)", false, ""),
+    ("[", "Err(NoClip)", false, ""),
+    ("]", "Err(NoClip)", false, ""),
+    ("mark in", "Ok", true, ""),
+    ("mark out", "Ok", true, ""),
+    ("mark clear", "Ok", false, ""),
+    ("slip-", "Err(NoClip)", false, ""),
+    ("slip+", "Err(NoClip)", false, ""),
+    ("slide-", "Err(NoClip)", false, ""),
+    ("slide+", "Err(NoClip)", false, ""),
+    ("slip-10", "Err(NoClip)", false, ""),
+    ("slip+10", "Err(NoClip)", false, ""),
+    ("slide-10", "Err(NoClip)", false, ""),
+    ("slide+10", "Err(NoClip)", false, ""),
+    ("mark", "Ok", true, ""),
+    ("roll-", "Err(NoClip)", false, ""),
+    ("roll+", "Err(NoClip)", false, ""),
+    ("copy", "Err(NoClip)", false, ""),
+    ("cut", "Err(NoClip)", false, ""),
+    ("paste", "Err(NoClip)", false, ""),
+    ("paste-insert", "Err(NoClip)", false, ""),
+    ("track-up", "Err(NoClip)", false, ""),
+    ("track-down", "Err(NoClip)", false, ""),
+    ("cut-", "Ok", false, ""),
+    ("cut+", "Ok", false, ""),
+    ("marker-", "Ok", false, ""),
+    ("marker+", "Ok", false, ""),
+    ("insert", "Err(NoClip)", false, ""),
+    ("overwrite", "Err(NoClip)", false, ""),
+    ("insert-marked", "Err(NoMarks(Both))", false, ""),
+    ("overwrite-marked", "Err(NoMarks(Both))", false, ""),
+    ("xfade", "Err(NoClip)", false, ""),
+    ("xfade-curve", "Err(NoClip)", false, ""),
+    ("gain-", "Ok", true, "A1 clip 1"),
+    ("gain+", "Ok", true, "A1 clip 1"),
+    ("track-gain-", "Ok", true, "A1 clip 1"),
+    ("track-gain+", "Ok", true, "A1 clip 1"),
+    ("mute", "Ok", true, "V1 clip 1"),
+    ("solo", "Ok", true, "V1 clip 1"),
+    ("bright-", "Ok", true, "V1 clip 1"),
+    ("bright+", "Ok", true, "V1 clip 1"),
+    ("contrast-", "Ok", true, "V1 clip 1"),
+    ("contrast+", "Ok", true, "V1 clip 1"),
+    ("sat-", "Ok", true, "V1 clip 1"),
+    ("sat+", "Ok", true, "V1 clip 1"),
+    ("opacity-", "Ok", true, "V1 clip 1"),
+    ("opacity+", "Ok", false, "V1 clip 1"),
+    ("clip-off", "Ok", true, "V1 clip 1"),
+    ("select-fwd", "Ok", false, ""),
+    ("select-back", "Err(Select)", false, ""),
+    ("select-track", "Err(NoClip)", false, ""),
+    ("select-invert", "Ok", false, ""),
+    ("select-under", "Ok", false, ""),
+    ("select-same", "Err(NoClip)", false, ""),
+    ("pan-", "Ok", true, "A1 clip 1"),
+    ("pan", "Ok", false, "A1 clip 1"),
+    ("pan+", "Ok", true, "A1 clip 1"),
+    ("unmark all", "Err(Marker)", false, ""),
+    ("crop-l+", "Ok", true, "V1 clip 1"),
+    ("crop-l-", "Ok", false, "V1 clip 1"),
+    ("crop-t+", "Ok", true, "V1 clip 1"),
+    ("crop-t-", "Ok", false, "V1 clip 1"),
+    ("crop-r+", "Ok", true, "V1 clip 1"),
+    ("crop-r-", "Ok", false, "V1 clip 1"),
+    ("crop-b+", "Ok", true, "V1 clip 1"),
+    ("crop-b-", "Ok", false, "V1 clip 1"),
+    ("link-av", "Ok", true, ""),
+    ("unlink", "Err(NoClip)", false, ""),
+    ("link", "Err(NoClip)", false, ""),
+    ("unlink-all", "Ok", false, ""),
+    ("pip key", "Ok", true, "V1 clip 1"),
+    ("pip unkey", "Err(XKey)", false, "V1 clip 1"),
+    ("source", "Err(NoClip)", false, ""),
+    ("unload", "Ok", false, ""),
+    ("src-prev", "Err(NoSource)", false, ""),
+    ("src-next", "Err(NoSource)", false, ""),
+    ("src-in", "Err(NoSource)", false, ""),
+    ("src-out", "Err(NoSource)", false, ""),
+    ("match", "Ok", false, ""),
+    ("match-back", "Err(NoSource)", false, ""),
+    ("dur-", "Err(Transition)", false, ""),
+    ("dur+", "Err(Transition)", false, ""),
+    ("env", "Ok", true, "A1 clip 1"),
+    ("env-del", "Err(Gain)", false, "A1 clip 1"),
+    ("env-", "Ok", true, "A1 clip 1"),
+    ("env+", "Ok", true, "A1 clip 1"),
+    ("reverse", "Ok", true, "V1 clip 1"),
+    ("opacity-key", "Ok", true, "V1 clip 1"),
+    ("opacity-unkey", "Err(OpacityKey)", false, "V1 clip 1"),
+    ("point prev", "Err(NoPoint)", false, "V1 clip 1"),
+    ("point next", "Err(NoPoint)", false, "V1 clip 1"),
+    ("target", "Ok", false, ""),
+    ("pan-key", "Ok", true, "A1 clip 1"),
+    ("pan-unkey", "Err(PanKey)", false, "A1 clip 1"),
+    ("track-lock", "Ok", true, "V1 clip 1"),
+    ("split-all", "Ok", true, ""),
+    ("label", "Ok", true, "V1 clip 1"),
+    ("top", "Ok", true, "V1 A1"),
+    ("tail", "Ok", true, "V1 A1"),
+    ("top-ripple", "Ok", true, "V1 A1"),
+    ("tail-ripple", "Ok", true, "V1 A1"),
+    ("extend-in", "Err(NoClip)", false, ""),
+    ("extend-out", "Err(NoClip)", false, ""),
+    ("dup", "Err(NoClip)", false, ""),
+    ("dup-ripple", "Err(NoClip)", false, ""),
+    ("split-marks", "Err(NoMarks(Both))", false, ""),
+    ("swap-prev", "Err(NoClip)", false, ""),
+    ("swap-next", "Err(NoClip)", false, ""),
+    ("fade-both", "Ok", false, "A1 clip 1"),
+    ("extend-in-ripple", "Err(NoClip)", false, ""),
+    ("extend-out-ripple", "Err(NoClip)", false, ""),
+    ("reverse-order", "Err(NoClip)", false, ""),
+    ("select-marks", "Err(NoMarks(Both))", false, ""),
+    ("snapshot", "Ok", false, ""),
+    ("snapshot-restore", "Err(Snapshot)", false, ""),
+    ("trim-marks", "Err(NoMarks(Both))", false, ""),
+    ("crop-marks", "Err(NoMarks(Both))", false, ""),
+    ("lift-marks", "Err(NoMarks(Both))", false, ""),
+    ("extract-marks", "Err(NoMarks(Both))", false, ""),
+    ("replace", "Err(NoClip)", false, ""),
+    ("heal", "Err(Heal)", false, ""),
+    ("swap-prev sync", "Err(NoClip)", false, ""),
+    ("swap-next sync", "Err(NoClip)", false, ""),
+    ("gap-next", "Err(Gap)", false, ""),
+    ("gap-prev", "Ok", false, ""),
+    ("gap-close", "Ok", true, ""),
+    ("transition-next", "Err(NoTransition)", false, ""),
+    ("transition-prev", "Err(NoTransition)", false, ""),
+    ("transition-first", "Err(NoTransition)", false, ""),
+    ("transition-last", "Err(NoTransition)", false, ""),
+    ("clips-up", "Err(NoClip)", false, ""),
+    ("clips-down", "Err(NoClip)", false, ""),
+    ("marker-left", "Err(Marker)", false, ""),
+    ("marker-right", "Err(Marker)", false, ""),
+    ("align-start", "Err(Align)", false, ""),
+    ("align-end", "Err(Align)", false, ""),
+    ("align-here", "Err(AlignNone)", false, ""),
+    ("align-end-here", "Err(AlignNone)", false, ""),
+    ("purge-unused", "Err(NothingUnused)", false, ""),
+    ("in-", "Err(MarkUnset)", false, ""),
+    ("in+", "Err(MarkUnset)", false, ""),
+    ("out-", "Err(MarkUnset)", false, ""),
+    ("out+", "Err(MarkUnset)", false, ""),
+    ("marks-here", "Err(MarkUnset)", false, ""),
+    ("marks-all", "Ok", true, ""),
+    ("goto-edit", "Err(NoUndo)", false, ""),
+    ("goto-redo", "Err(NoRedo)", false, ""),
+    ("clip-center", "Err(Center)", false, ""),
+    ("mark-selection", "Err(NoClip)", false, ""),
+    ("mark-clip", "Ok", true, ""),
+    ("mark-track", "Ok", true, ""),
+    ("select-linked", "Err(NoClip)", false, ""),
+    ("alone", "Err(NoClip)", false, ""),
+    ("undo-all", "Ok", false, ""),
+    ("redo-all", "Ok", false, ""),
+    ("marker-first", "Ok", false, ""),
+    ("marker-last", "Ok", false, ""),
+    ("copy-here", "Err(NoClip)", false, ""),
+    ("attrs-copy", "Err(Attrs)", false, ""),
+    ("attrs-paste", "Err(Attrs)", false, ""),
+    ("mark-markers", "Err(Marker)", false, ""),
+    ("gap-close-all", "Ok", true, ""),
+    ("gap-close-tracks", "Ok", true, ""),
+    ("gap-close-sync", "Ok", true, ""),
+    ("fill-gap", "Err(NoClip)", false, ""),
+    ("fill-gap-before", "Err(NoClip)", false, ""),
+    ("butt", "Err(AlignNone)", false, ""),
+    ("track-dup", "Err(TrackDup)", false, ""),
+    ("goto-in", "Err(MarkUnset)", false, ""),
+    ("goto-out", "Err(MarkUnset)", false, ""),
+    ("clip-center-marks", "Err(CenterMarks)", false, ""),
+    ("marker-clips", "Ok", true, ""),
+    ("marker-selection", "Err(NoClip)", false, ""),
+    ("split", "Ok", true, "V1 A1"),
+    ("{", "Err(NoClip)", false, ""),
+    ("}", "Err(NoClip)", false, ""),
+    ("zoom0", "Ok", false, ""),
+    ("size", "Ok", true, "V1 clip 1"),
+    ("unmark", "Err(Marker)", false, ""),
+    ("gap", "Err(NoClip)", false, ""),
+    ("close-gaps sync", "Ok", true, ""),
+    ("track+ video", "Ok", true, ""),
+    ("track-", "Err(NoTrack)", false, ""),
+    ("freeze", "Ok", true, ""),
+];
+
+fn fixture() -> EditorState {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.add_track(Kind::Video);
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+    }
+    tl.tracks[2].clips = vec![Clip::new(b, 0, 10, 30)];
+    let mut st = EditorState::new(tl);
+    st.seek(5);
+    st
+}
+
+/// Two video and two audio tracks, each holding A[0,20)@0; playhead 5. The tracks' labels name them (no index assumed).
+fn stacked() -> EditorState {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    for k in [Kind::Video, Kind::Video, Kind::Audio, Kind::Audio] {
+        tl.add_track(k);
+    }
+    for t in 0..4 {
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 20, 0)];
+    }
+    let mut st = EditorState::new(tl);
+    st.seek(5);
+    st
+}
+
+/// V1 and A1 hold A[0,10)@0, B[0,10)@10 (butted) and A[10,20)@25 (a gap 20..25).
+fn butted() -> EditorState {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 10, 20, 25)];
+    }
+    EditorState::new(tl)
+}
+
+fn track(st: &EditorState, label: &str) -> usize {
+    (0..st.timeline.tracks.len()).find(|&t| st.timeline.track_label(t) == label).unwrap()
+}
+
+fn res(r: Option<Result<(), EditError>>) -> String {
+    match r {
+        None => "None".into(),
+        Some(Ok(())) => "Ok".into(),
+        Some(Err(e)) => format!("Err({e:?})"),
+    }
+}
+
+/// The acted clip's words, or the cut tracks' labels.
+fn acted_on(st: &EditorState) -> String {
+    match st.acted() {
+        Some(Acted::Clip { at, .. }) => clip_words(&st.timeline, *at),
+        Some(Acted::Cut { tracks, .. }) => tracks.iter().map(|&t| st.timeline.track_label(t)).collect::<Vec<_>>().join(" "),
+        None => String::new(),
+    }
+}
+
+fn kind(w: &str) -> NoSel {
+    NOSEL.iter().find(|r| r.0 == w).unwrap().1
+}
+
+/// The per-word table: every row's answer, change and target; nothing selected after a kind-1 / 2 / 3 / track word; a kind-2
+/// `NoClip` says what it needs; a kind-1 `NoClip` that nothing is there to cut.
+#[test]
+fn strianosel_per_word_table() {
+    assert_eq!(TABLE.len(), 198);
+    assert_eq!(TABLE.len(), NOSEL.len());
+    for &(w, want, changed, on) in TABLE {
+        let mut st = fixture();
+        let tl0 = st.timeline.clone();
+        let r = st.verb(w);
+        assert_eq!(res(r), want, "{w}");
+        assert_eq!(st.timeline != tl0, changed, "{w}");
+        let k = kind(w);
+        if !matches!(k, NoSel::Same(_) | NoSel::Cut(CutForm::AllTracks)) {
+            assert_eq!((st.selection, st.set.len()), (None, 0), "{w}: nothing selected after");
+        }
+        if r == Some(Ok(())) {
+            assert_eq!(acted_on(&st), on, "{w}");
+        } else {
+            assert_eq!(st.acted(), None, "{w}");
+        }
+        if let Some(Err(e)) = r {
+            let note = refusal_note(w, &e);
+            match (k, e) {
+                (NoSel::Need, EditError::NoClip) => assert_eq!(note, needs_selection_note(w), "{w}"),
+                _ => assert_eq!(note, format!("{w}: {e}"), "{w}"),
+            }
+        }
+    }
+}
+
+/// THE DRIFT GATE: every `Answer::Editor` word of keys ROWS has exactly one NOSEL row, and every row is such a word.
+#[test]
+fn strianosel_table_covers_keys_rows() {
+    let mut words: Vec<&str> = Vec::new();
+    for r in keys::ROWS {
+        if r.answer == keys::Answer::Editor && !words.contains(&r.verb) {
+            words.push(r.verb);
+        }
+    }
+    for w in &words {
+        assert_eq!(NOSEL.iter().filter(|r| r.0 == *w).count(), 1, "{w}: one kind");
+    }
+    for r in NOSEL {
+        assert!(words.contains(&r.0), "{}: not an Answer::Editor word of ROWS", r.0);
+    }
+    assert_eq!(words.len(), NOSEL.len());
+}
+
+/// Kind 3: stacked clips: the video word takes the clip the schedule shows (V2), V1 when V2's clip is off or V2 is muted, V2's
+/// off clip when nothing is shown; the audio word the highest heard (A2); the either word the video rule.
+#[test]
+fn strianosel_kind3_stacked_takes_the_shown_clip() {
+    let on = |st: &mut EditorState, w: &str| {
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        acted_on(st)
+    };
+    let mut st = stacked();
+    assert_eq!(on(&mut st, "opacity-"), "V2 clip 1");
+    assert_eq!(on(&mut st, "gain-"), "A2 clip 1");
+    assert_eq!(on(&mut st, "label"), "V2 clip 1");
+    let mut st = stacked();
+    let v2 = track(&st, "V2");
+    st.timeline.tracks[v2].clips[0].off = true;
+    assert_eq!(on(&mut st, "opacity-"), "V1 clip 1");
+    let mut st = stacked();
+    st.timeline.tracks[v2].muted = true;
+    assert_eq!(on(&mut st, "bright-"), "V1 clip 1");
+    let mut st = stacked();
+    let v1 = track(&st, "V1");
+    st.timeline.tracks[v1].clips.clear();
+    st.timeline.tracks[v2].clips[0].off = true;
+    assert_eq!(on(&mut st, "clip-off"), "V2 clip 1");
+    assert!(!st.timeline.tracks[v2].clips[0].off, "clip-off switched the off clip back on");
+}
+
+/// The target: kind 1 cuts only the target track; kind 3 takes the target's clip; a video word with an audio target refuses
+/// `Kind`; a locked target refuses `Locked` for both kinds; a track word takes the target track.
+#[test]
+fn strianosel_target_tracks() {
+    let mut st = stacked();
+    let (v1, v2, a1) = (track(&st, "V1"), track(&st, "V2"), track(&st, "A1"));
+    st.set_target(Some(v1)).unwrap();
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("split"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[v1].clips.len(), 2);
+    for t in [v2, a1] {
+        assert_eq!(st.timeline.tracks[t], tl0.tracks[t], "untargeted track untouched");
+    }
+    assert_eq!(acted_on(&st), "V1");
+    let mut st = stacked();
+    st.set_target(Some(v1)).unwrap();
+    assert_eq!(st.verb("opacity-"), Some(Ok(())));
+    assert_eq!(acted_on(&st), "V1 clip 1");
+    assert_eq!(st.verb("gain-"), Some(Err(EditError::Kind)));
+    assert_eq!(st.verb("mute"), Some(Ok(())));
+    assert!(st.timeline.tracks[v1].muted);
+    let mut st = stacked();
+    st.set_target(Some(a1)).unwrap();
+    assert_eq!(st.verb("opacity-"), Some(Err(EditError::Kind)));
+    assert_eq!(st.verb("label"), Some(Ok(())));
+    assert_eq!(acted_on(&st), "A1 clip 1");
+    let mut st = stacked();
+    st.set_target(Some(v1)).unwrap();
+    st.timeline.tracks[v1].locked = true;
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("split"), Some(Err(EditError::Locked)));
+    assert_eq!(st.verb("top"), Some(Err(EditError::Locked)));
+    assert_eq!(st.verb("opacity-"), Some(Err(EditError::Locked)));
+    assert_eq!(st.timeline, tl0);
+}
+
+/// Kind 1 with no target skips a locked track (as split-all does) and the note names it; every other track is cut.
+#[test]
+fn strianosel_kind1_skips_a_locked_track() {
+    for w in ["split", "top", "tail", "top-ripple", "tail-ripple", "mark-in", "mark-out"] {
+        let mut st = stacked();
+        let v2 = track(&st, "V2");
+        st.timeline.tracks[v2].locked = true;
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline.tracks[v2], tl0.tracks[v2], "{w}: the locked track left as is");
+        assert_eq!(acted_on(&st), "V1 A1 A2", "{w}");
+        assert_eq!(acted_tail(&st), "; V2 locked: left as is", "{w}");
+        assert_eq!((st.selection, st.set.len()), (None, 0), "{w}");
+    }
+    let mut st = stacked();
+    for t in 0..4 {
+        st.timeline.tracks[t].locked = true;
+    }
+    assert_eq!(st.verb("split"), Some(Err(EditError::Locked)));
+}
+
+/// Boundaries (the schedule's half-open rule): on a clip's first frame that clip; on the end of one = the next one's first
+/// frame, the next; the timeline's first frame its first clip; in a gap nothing. Kind 1 refuses on an edit and in a gap,
+/// and its note says nothing is there to cut. Kind 2 refuses everywhere; a track word in a gap `NoTrack`.
+#[test]
+fn strianosel_boundaries() {
+    for (ph, clip) in [(0, Some(1)), (9, Some(1)), (10, Some(2)), (19, Some(2)), (20, None), (24, None), (25, Some(3))] {
+        for (w, tr) in [("opacity-", "V1"), ("gain-", "A1"), ("label", "V1"), ("mute", "V1")] {
+            let mut st = butted();
+            st.seek(ph);
+            let r = st.verb(w);
+            match clip {
+                Some(n) => {
+                    assert_eq!(r, Some(Ok(())), "{w} at {ph}");
+                    assert_eq!(acted_on(&st), format!("{tr} clip {n}"), "{w} at {ph}");
+                }
+                None => assert_eq!(r, Some(Err(if w == "mute" { EditError::NoTrack } else { EditError::NoClip })), "{w} at {ph}"),
+            }
+        }
+        let mut st = butted();
+        st.seek(ph);
+        let r = st.verb("split");
+        if matches!(ph, 0 | 10 | 20 | 24 | 25) {
+            assert_eq!(r, Some(Err(EditError::NoClip)), "split at {ph}");
+            assert_eq!(refusal_note("split", &EditError::NoClip), nothing_to_cut_note("split"));
+        } else {
+            assert_eq!(r, Some(Ok(())), "split at {ph}");
+        }
+        let mut st = butted();
+        st.seek(ph);
+        assert_eq!(st.verb("delete"), Some(Err(EditError::NoClip)), "delete at {ph}");
+    }
+}
+
+/// A linked pair: the word with nothing selected does EXACTLY what a click on the picked clip then the word does (the click
+/// brings the mate); the note names the picked clip and the mate when the word changed it.
+#[test]
+fn strianosel_linked_pair_is_click_then_word() {
+    let linked = || {
+        let mut st = fixture();
+        st.timeline.tracks[0].clips[0].group = 1;
+        st.timeline.tracks[1].clips[0].group = 1;
+        st
+    };
+    for (w, picked) in [("opacity-", (0, 0)), ("gain-", (1, 0)), ("label", (0, 0)), ("reverse", (0, 0)), ("mute", (0, 0))] {
+        let mut a = linked();
+        let ra = a.verb(w);
+        let mut b = linked();
+        b.select(picked.0, picked.1).unwrap();
+        let before = b.timeline.clone();
+        let set = b.set.clone();
+        let rb = b.verb(w);
+        assert_eq!(ra, rb, "{w}");
+        assert_eq!(a.timeline, b.timeline, "{w}: the same edit as click-then-word");
+        let mates: Vec<(usize, usize)> = set.into_iter().filter(|&m| m != picked && before.tracks[m.0].clips[m.1] != b.timeline.tracks[m.0].clips[m.1]).collect();
+        eprintln!("linked {w}: {ra:?} mates={mates:?}");
+        if ra != Some(Ok(())) {
+            assert_eq!((a.acted(), acted_tail(&a)), (None, String::new()), "{w}");
+            continue;
+        }
+        assert_eq!(a.acted(), Some(&Acted::Clip { at: picked, mates: mates.clone() }), "{w}");
+        let mut tail = format!(" on {}", clip_words(&a.timeline, picked));
+        for m in mates {
+            tail.push_str(&format!(" and {}", clip_words(&a.timeline, m)));
+        }
+        assert_eq!(acted_tail(&a), tail, "{w}");
+    }
+}
+
+/// Every kind-3 and track word, wherever its arm puts the selection, leaves nothing selected; undo leaves nothing selected
+/// and restores the timeline, redo re-applies it, one step each.
+#[test]
+fn strianosel_selection_stays_nothing_and_undo_is_one_step() {
+    for &(w, k) in NOSEL {
+        if !matches!(k, NoSel::Attr(_) | NoSel::Track(_) | NoSel::Cut(_)) || k == NoSel::Cut(CutForm::AllTracks) {
+            continue;
+        }
+        for st0 in [fixture(), stacked()] {
+            let mut st = st0.clone();
+            let tl0 = st.timeline.clone();
+            let r = st.verb(w);
+            assert_eq!((st.selection, st.set.len()), (None, 0), "{w}");
+            if r == Some(Ok(())) && st.timeline != tl0 {
+                let after = st.timeline.clone();
+                assert_eq!(st.undo_depth(), 1, "{w}: one step");
+                assert_eq!(st.verb("undo"), Some(Ok(())));
+                assert_eq!((&st.timeline, st.selection, st.set.len()), (&tl0, None, 0), "{w}: undo");
+                assert_eq!(st.verb("redo"), Some(Ok(())));
+                assert_eq!((&st.timeline, st.selection), (&after, None), "{w}: redo");
+            }
+        }
+    }
+}
+
+/// The history entry names the clip the word acted on, as the note does.
+#[test]
+fn strianosel_history_names_the_clip() {
+    let mut st = fixture();
+    assert_eq!(st.verb("gain-"), Some(Ok(())));
+    assert_eq!(st.history_line(1), "history: 1 gain step -1.0 dB (A1 clip 1)");
+    assert_eq!(st.verb("opacity-"), Some(Ok(())));
+    assert_eq!(st.history_line(1), "history: 2 opacity step -10 % (V1 clip 1)");
+    assert_eq!(st.verb("split"), Some(Ok(())));
+    assert_eq!(st.history_line(1), "history: 3 split");
+}
+
+/// Through the face: a key reaches the rule by the ONE key table (`face::word` -> `face::route` -> `EditorState::verb`), the
+/// input order's Band row answering it.
+#[test]
+fn strianosel_through_the_face() {
+    for (name, text, w, want) in [("s", true, "split", Some(Ok(()))), ("Delete", false, "delete", Some(Err(EditError::NoClip))), ("8", true, "opacity-", Some(Ok(()))), ("Q", true, "mute", Some(Ok(())))] {
+        let mut st = fixture();
+        let input = Input::Key(KeyIn::Host { name, text });
+        let ev = Event { input: Some(input), from: Surfaces::default() };
+        let mut got = None;
+        let mut fired = None;
+        let took = face::dispatch(&ev, |road| {
+            if road != Road::Band {
+                return None;
+            }
+            let word = face::word(&input, &Keymap::default(), KEYS)?;
+            fired = Some(word);
+            match face::route(word, false)? {
+                Route::Editor(v) | Route::Verb(v) => {
+                    got = Some(st.verb(v));
+                    Some(true)
+                }
+                _ => Some(false),
+            }
+        });
+        assert!(took, "{name}");
+        assert_eq!(fired, Some(w), "{name}");
+        assert_eq!(got, Some(want), "{name}");
+        assert_eq!(nosel_kind(w), Some(kind(w)));
+        assert_eq!(st.selection, None, "{name}");
+    }
+}
