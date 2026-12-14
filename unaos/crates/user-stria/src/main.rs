@@ -44,11 +44,12 @@
 // opens the file here (the path arrives in the mailbox: `notice_path`).
 //
 // HEAP. The file is read whole (SYS_STAT-sized, one allocation, at most FILE_CAP) and a picture's decoder state is
-// budgeted per codec (media.rs `bytes_per_px`): file + frames + WORK over HEAP_BUDGET is refused BY NAME on the window
-// and the wire before any decoder exists.
+// budgeted per codec (media.rs `bytes_per_px`): file (its class) + frames + budget::SIDE over budget::room() (STRIAHOME
+// C3: THE one budget rule, budget.rs; the room is the capacity less the heap's live bytes) is refused BY NAME on the
+// window and the wire before any decoder exists.
 //
 // WIRE (read by the kernel's `tests stria`, striaapp.rs):
-//   `:: STRIA: open path=<p> tracks=v:<codec|none> a:<codec|none> dur_ms=<n> size=<w>x<h> bytes=<n> ::`
+//   `:: STRIA: open path=<p> tracks=v:<codec|none> a:<codec|none> dur_ms=<n> size=<w>x<h> bytes=<n> need_kib=<n> room_kib=<n> ::`
 //   `:: STRIA: open path=<p> -> FAIL reason=<r> ::` (and the window says why)
 //   `:: STRIA: audio handle=<h> rate=<r> underruns=<u> state=<open|refused|end> ::` (h < 0 = the open's errno)
 //   `:: STRIA: frame n=<n> pts_ms=<p> late_ms=<l> ::` every 30th picture shown
@@ -57,6 +58,7 @@
 extern crate alloc;
 
 mod bar;
+mod budget;
 mod heap;
 mod media;
 mod sys;
@@ -86,11 +88,7 @@ pub const BAR_H: i32 = 28;
 pub const VID_W: usize = MAX_W as usize;
 pub const VID_H: usize = (MAX_H - BAR_H) as usize;
 /// The largest file read whole (the heap's top size class is 32 MiB).
-const FILE_CAP: usize = 24 << 20;
-/// What the heap may hold for one file (the 64 MiB ELF window less the image, the stack and the guard).
-const HEAP_BUDGET: usize = 52 << 20;
-/// The working set beside the file and the frames (the sound's blocks, the demuxer's tables, the back buffer).
-const WORK: usize = 4 << 20;
+pub const FILE_CAP: usize = 24 << 20;
 /// How long the picture holds for the sound's stream to run.
 const AUDIO_WAIT_MS: u64 = 2_000;
 /// Work bounds per pass (the window stays live while a slow decoder catches up).
@@ -108,12 +106,12 @@ pub const ACCENT: u32 = 0x4F_9DFF;
 
 // ---- console lines --------------------------------------------------------------------------------------------
 pub struct Line {
-    b: [u8; 320],
+    b: [u8; 512],
     n: usize,
 }
 impl Line {
     pub fn new(s: &[u8]) -> Line {
-        let mut l = Line { b: [0; 320], n: 0 };
+        let mut l = Line { b: [0; 512], n: 0 };
         l.put(s);
         l
     }
@@ -146,6 +144,49 @@ impl Line {
     pub fn wire(&mut self) {
         self.b[self.n] = b'\n';
         write(&self.b[..self.n + 1]);
+    }
+}
+
+/// STRIAHOME R4.2: a no-alloc line for the panic handler (nothing may allocate there): a fixed buffer and a length;
+/// `s` appends bytes, `u` a decimal; it truncates at `N`, never panics.
+pub struct StackLine<const N: usize> {
+    b: [u8; N],
+    n: usize,
+}
+impl<const N: usize> StackLine<N> {
+    pub const fn new() -> Self {
+        StackLine { b: [0; N], n: 0 }
+    }
+    pub fn s(&mut self, t: &str) -> &mut Self {
+        for &c in t.as_bytes() {
+            if self.n < N {
+                self.b[self.n] = c;
+                self.n += 1;
+            }
+        }
+        self
+    }
+    pub fn u(&mut self, mut v: usize) -> &mut Self {
+        let mut d = [0u8; 20];
+        let mut i = d.len();
+        loop {
+            i -= 1;
+            d[i] = b'0' + (v % 10) as u8;
+            v /= 10;
+            if v == 0 || i == 0 {
+                break;
+            }
+        }
+        for &c in &d[i..] {
+            if self.n < N {
+                self.b[self.n] = c;
+                self.n += 1;
+            }
+        }
+        self
+    }
+    pub fn bytes(&self) -> &[u8] {
+        &self.b[..self.n]
     }
 }
 
@@ -237,6 +278,9 @@ pub struct Session {
     by_audio: u64,
     errs: u64,
     pub note: Option<String>,
+    /// STRIAHOME C3: the open's admission, `need` against `room` (bytes; the open line's `need_kib=` / `room_kib=`).
+    pub need: usize,
+    pub room: usize,
 }
 
 /// Why a file did not open: the wire's reason and the window's words.
@@ -252,6 +296,7 @@ fn refuse(reason: String, say: String) -> Refusal {
 impl Session {
     /// Read, budget, demux and open the decoders of `path`.
     pub fn open(path: &str) -> Result<Session, Refusal> {
+        let room = budget::room(); // before the read: the file is one of the parts admitted
         let bytes = match sys::read_file(path.as_bytes(), FILE_CAP) {
             Ok(b) if !b.is_empty() => b,
             Ok(_) => return Err(refuse(String::from("empty-file"), String::from("The file is empty."))),
@@ -302,6 +347,8 @@ impl Session {
             by_audio: 0,
             errs: 0,
             note: None,
+            need: budget::class(len) + budget::SIDE,
+            room,
         };
         if demux_core::probe(&bytes).is_none() {
             // A bare sound file: audio_core sniffs it (WAV, AIFF, FLAC, Ogg, MP3, ADTS).
@@ -317,11 +364,13 @@ impl Session {
         if let Some(v) = d.video_track().cloned() {
             s.v_codec = media::tok(&v.codec);
             s.size = (v.width, v.height);
-            let need = len + v.width as usize * v.height as usize * media::bytes_per_px(&v.codec) + WORK;
-            if need > HEAP_BUDGET {
+            // STRIAHOME C3: THE one budget rule (budget.rs): the file's class, the decoder state (raw), SIDE.
+            let need = budget::class(len) + v.width as usize * v.height as usize * media::bytes_per_px(&v.codec) + budget::SIDE;
+            s.need = need;
+            if let Err((need, room)) = budget::admit(need, room) {
                 return Err(refuse(
-                    alloc::format!("frame-over-heap size={}x{} need_kib={} heap_kib={}", v.width, v.height, need / 1024, HEAP_BUDGET / 1024),
-                    alloc::format!("{}x{} needs {} MiB; the heap holds {} MiB.", v.width, v.height, need >> 20, HEAP_BUDGET >> 20),
+                    alloc::format!("frame-over-heap size={}x{} need_kib={} room_kib={}", v.width, v.height, need / 1024, room / 1024),
+                    alloc::format!("{}x{} needs {} MiB; the room is {} MiB.", v.width, v.height, need >> 20, room >> 20),
                 ));
             }
             match VDec::new(&v) {
@@ -699,7 +748,8 @@ fn open(win: &mut Win, path: &str) -> Option<Session> {
             let mut l = Line::new(b":: STRIA: open path=");
             l.put(path.as_bytes()).put(b" tracks=v:").put(s.v_codec.as_bytes()).put(b" a:").put(s.a_codec.as_bytes());
             l.put(b" dur_ms=").dec(s.dur_ms as i64).put(b" size=").dec(s.size.0 as i64).put(b"x").dec(s.size.1 as i64);
-            l.put(b" bytes=").dec(sys::stat_size(path.as_bytes()).unwrap_or(0) as i64).put(b" ::");
+            l.put(b" bytes=").dec(sys::stat_size(path.as_bytes()).unwrap_or(0) as i64);
+            l.put(b" need_kib=").dec((s.need / 1024) as i64).put(b" room_kib=").dec((s.room / 1024) as i64).put(b" ::");
             l.wire();
             if let Some(n) = &s.note {
                 Line::new(b":: STRIA: note ").put(ui::fit(n, 120).as_bytes()).put(b" ::").wire();
@@ -763,6 +813,7 @@ fn notice_path() -> Option<String> {
 #[no_mangle]
 #[link_section = ".text.entry"]
 pub extern "C" fn _start() -> ! {
+    budget::init(); // STRIAHOME C3: the break before any allocation (budget.rs; heap::Sbrk::grow refuses before it)
     let _ = &APP_NOTE;
     let base = landmark_base();
     // The window first (a launch during the desktop's own start may meet a busy compositor: retry for 5 s).
@@ -957,6 +1008,17 @@ impl Transport {
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
+    // STRIAHOME R4.2: an allocation the heap could not grow for ends here, named (exit 4); no allocation from here on.
+    let need = budget::OOM_NEED.load(core::sync::atomic::Ordering::Relaxed);
+    if need != 0 {
+        let mut l = StackLine::<200>::new();
+        l.s(":: STRIA: oom need=").u(need).s(" used=").u(budget::OOM_USED.load(core::sync::atomic::Ordering::Relaxed));
+        #[cfg(target_arch = "aarch64")]
+        l.s(" cap=").u(budget::AARCH64_INTERIM_ROOM);
+        l.s(" ::\n");
+        write(l.bytes());
+        exit(4)
+    }
     write(b":: STRIA: panic ::\n");
     exit(3)
 }

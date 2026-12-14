@@ -107,6 +107,7 @@ pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
     };
     let mut v: Vec<u8> = Vec::new();
     if v.try_reserve_exact(size).is_err() {
+        crate::budget::clear_oom(); // a refusal handled here, not an oom end
         return Err(una_abi::ENOMEM);
     }
     v.resize(size, 0);
@@ -147,6 +148,7 @@ fn read_open(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
         }
         let k = (k as usize).min(max - v.len());
         if v.try_reserve(k).is_err() {
+            crate::budget::clear_oom(); // a refusal handled here, not an oom end
             break;
         }
         v.extend_from_slice(&buf[..k]);
