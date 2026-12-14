@@ -30299,6 +30299,11 @@ fn appquit_bound_task(arg: usize) {
             serial_println!("[sysmenu] quit owner={:#x} answer=closed after_ms={}", owner, waited);
             return;
         }
+        if crate::video::dialog::blocks_owner(owner) {
+            APPQUIT_PENDING.fetch_and(!(1u64 << owner), Ordering::AcqRel);
+            serial_println!("[sysmenu] quit owner={:#x} answer=asked after_ms={}", owner, waited);
+            return;
+        }
         crate::arch::sched::sleep_ms(step);
         waited += step;
     }
