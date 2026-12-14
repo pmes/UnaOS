@@ -1323,6 +1323,99 @@ pub mod fixture {
         Some((a, b))
     }
 
+    /// MOVEWIN (R15, QUEUE MOVEWIN): `move_entry`'s window between naming the chain at the destination and retiring the
+    /// source. Three legs, each one `fs.move_entry` with the write hook armed (writes counted from 0: the destination's
+    /// create slot write is 0):
+    /// - `same`: source and destination in ONE directory sector, every write from index 2 refused (a cut after two
+    ///   writes). `one` = exactly one live name holds the chain afterwards; `two` = both do.
+    /// - `stub`: across two directories, write 1 (the destination's head+size) refused. `withdrawn` = no destination
+    ///   entry is left and the source still holds the chain; `left` = a 0-length destination entry is left.
+    /// - `cross`: across two directories, every write from index 2 refused (the source's retire). TODAY'S STATE, asserted
+    ///   plainly until the cross-sector design lands: `dup` = both names hold the chain (the hazard); `one` would be the
+    ///   fixed answer and is reported as such, so the field cannot read green by accident.
+    fn movewin(src: BlockSource, mt: &MountTable) -> (&'static str, &'static str, &'static str) {
+        let Ok(fs) = crate::fs::fat::mount_source(src) else { return ("mount", "mount", "mount") };
+        let holds = |dc: u32, name: &str, head: u32| fs.locate_in_dir(dc, name).ok().is_some_and(|(d, _, _)| head != 0 && d.first_cluster() == head);
+        let dir = |name: &str| -> Option<u32> {
+            let _ = fs.create_dir(0, name);
+            fs.locate_in_dir(0, name).ok().map(|(d, _, _)| d.first_cluster())
+        };
+        // Clean a leftover pair without freeing a shared chain twice: retire the destination's entry, then unlink the source.
+        let clean = |dp: &str, dc: u32| {
+            if fs.locate_in_dir(dc, "SRC.TXT").is_err() {
+                let _ = mt.unlink(&alloc::format!("/{}/DST.TXT", dp), K);
+                return;
+            }
+            if let Ok((_, l, o)) = fs.locate_in_dir(dc, "DST.TXT") {
+                let _ = fs.mark_dir_deleted(l, o);
+            }
+            let _ = mt.unlink(&alloc::format!("/{}/SRC.TXT", dp), K);
+        };
+        let body: &[u8] = b"move window\n";
+        // same
+        let mut same = "setup";
+        if let Some(dc) = dir("FRMW1") {
+            clean("FRMW1", dc);
+            if mt.put_file("/FRMW1/SRC.TXT", body, K).is_ok() {
+                if let Ok((de, sl, _)) = fs.locate_in_dir(dc, "SRC.TXT") {
+                    let head = de.first_cluster();
+                    fx::arm(src, fx::CUT, 2, None);
+                    let _ = fs.move_entry(dc, "SRC.TXT", dc, "DST.TXT");
+                    fx::disarm();
+                    let same_sector = fs.locate_in_dir(dc, "DST.TXT").ok().is_none_or(|(_, dl, _)| dl == sl);
+                    let n = holds(dc, "SRC.TXT", head) as u32 + holds(dc, "DST.TXT", head) as u32;
+                    same = if !same_sector { "nosector" } else { match n { 1 => "one", 2 => "two", _ => "none" } };
+                }
+            }
+            clean("FRMW1", dc);
+        }
+        // stub and cross
+        let mut stub = "setup";
+        let mut cross = "setup";
+        if let (Some(ac), Some(bc)) = (dir("FRMWA"), dir("FRMWB")) {
+            for leg in 0..2 {
+                clean("FRMWA", ac);
+                clean("FRMWB", bc);
+                if mt.put_file("/FRMWA/SRC.TXT", body, K).is_err() {
+                    continue;
+                }
+                let Ok((de, _, _)) = fs.locate_in_dir(ac, "SRC.TXT") else { continue };
+                let head = de.first_cluster();
+                if leg == 0 {
+                    fx::arm(src, fx::ERR, 1, None);
+                } else {
+                    fx::arm(src, fx::CUT, 2, None);
+                }
+                let _ = fs.move_entry(ac, "SRC.TXT", bc, "DST.TXT");
+                fx::disarm();
+                let s = holds(ac, "SRC.TXT", head);
+                let d = fs.locate_in_dir(bc, "DST.TXT").ok().map(|(x, _, _)| x.first_cluster());
+                if leg == 0 {
+                    stub = match d {
+                        None if s => "withdrawn",
+                        Some(0) if s => "left",
+                        _ => "bad",
+                    };
+                } else {
+                    cross = match (s, d == Some(head)) {
+                        (true, true) => "dup",
+                        (true, false) | (false, true) => "one",
+                        _ => "none",
+                    };
+                }
+                if fs.locate_in_dir(ac, "SRC.TXT").is_err() {
+                    let _ = mt.unlink("/FRMWB/DST.TXT", K);
+                } else {
+                    if let Ok((_, l, o)) = fs.locate_in_dir(bc, "DST.TXT") {
+                        let _ = fs.mark_dir_deleted(l, o);
+                    }
+                    let _ = mt.unlink("/FRMWA/SRC.TXT", K);
+                }
+            }
+        }
+        (same, stub, cross)
+    }
+
     /// claimfault: a claim whose copy-1 write fails, and a claim whose tail link's copy-1 write fails, must leave both
     /// FAT copies byte-identical to before (no copy-0 claim, no diverged copy). The allocator's hint is pinned.
     fn claimfault(src: BlockSource) -> &'static str {
@@ -1971,6 +2064,8 @@ pub mod fixture {
 
         // R14 — claimfault (B): see `claimfault`.
         let claimf = claimfault(src);
+        // R15 — MOVEWIN: see `movewin`.
+        let (mw_same, mw_stub, mw_cross) = movewin(src, &mt);
 
         // R14 — alias (D2): `Default` and `Usb` name one card on this lane: one volume slot.
         let alias = if crate::fs::fat::source_unit(BlockSource::Default) == Some(0) {
@@ -2019,10 +2114,13 @@ pub mod fixture {
             && stale_b == "ok"
             && stale_c == "ok"
             && claimf == "ok"
-            && alias == "same";
+            && alias == "same"
+            && mw_same == "one"
+            && mw_stub == "withdrawn"
+            && mw_cross == "dup"; // MOVEWIN: today's cross-sector state, asserted plainly until its design lands (QUEUE MOVEWIN)
         serial_println!(
-            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} contended={} nametie={} fence={} fence_attempts={} xclaim={} xclaim_claims={} xclaim_dup={} spacer={} stagechoice={} dirrace={} lostpub={} stalewriters={},{},{} claimfault={} alias={} barrier={} order={} src={} caller=trash:{} -> {} ::",
-            n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, cn, c.cases, c.replaced, c.kept, c.unsure, c.mixed, c.lost, contended, nametie, fence, attempts, xclaim, XC_CLAIMS.load(Ordering::SeqCst), XC_DUP.load(Ordering::SeqCst), spacer, stagechoice, dirrace, lostpub, stale_a, stale_b, stale_c, claimf, alias, barrier, order, src.name(),
+            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} contended={} nametie={} fence={} fence_attempts={} xclaim={} xclaim_claims={} xclaim_dup={} spacer={} stagechoice={} dirrace={} lostpub={} stalewriters={},{},{} claimfault={} alias={} movewin={},{},{} barrier={} order={} src={} caller=trash:{} -> {} ::",
+            n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, cn, c.cases, c.replaced, c.kept, c.unsure, c.mixed, c.lost, contended, nametie, fence, attempts, xclaim, XC_CLAIMS.load(Ordering::SeqCst), XC_DUP.load(Ordering::SeqCst), spacer, stagechoice, dirrace, lostpub, stale_a, stale_b, stale_c, claimf, alias, mw_same, mw_stub, mw_cross, barrier, order, src.name(),
             if caller_ok { "ok" } else { "bad" }, if pass { "PASS" } else { "FAIL" }
         );
         if let Some(b) = t.first_bad.or(c.first_bad) {
