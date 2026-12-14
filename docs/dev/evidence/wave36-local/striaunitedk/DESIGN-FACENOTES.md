@@ -51,7 +51,7 @@ What I will NOT duplicate:
 
 (d) Data and locks:
 - `BAND_NOTE` keeps its place and lock order: EDIT -> BAND -> BAND_NOTE (never reversed). Router depth (`face_history` under
-  `edit_press`) only `try_lock`s it, as today; the pass locks it.
+  `edit_press`) only `try_lock`s it; the pass locks it.
 - `perform::commit` takes `&mut face::State` (in `Edit`), `&mut EditorState` (in `Edit`) and `&mut NoteState` (the BAND_NOTE
   guard): all under EDIT, BAND_NOTE taken after.
 - `NoteState::clear_on` takes `&mut face::State`: under EDIT in `face_walk`. `face_walk` gains its depth from its caller
@@ -88,3 +88,13 @@ clear `error` on the host; the pan word does not; the served host takes `error` 
 the host's named clearing writers clear it; the serve loop's take is copied, decided out loud. Its minor points are taken: the
 Player-close reset (2296), the router-depth wording and the depth rule for `clear_on`, the `tc = None` tick text, the older
 refusal under a later finish note (kept), the marquee wire text byte-identical, the audio / lock refusal wording as a QUEUE row.
+
+Re-measure: `MEASURE: PASS` (acb121c0f96fe0ded, opus, read-only, at f92c6dbdb's text). Its points, to take in the cut:
+- the take runs inside `view_band`'s EDIT `try_lock`, under the same BAND_NOTE guard `band_note_paint` reads (EDIT ->
+  BAND_NOTE), so the error taken is the one painted; a busy try keeps it for the next paint;
+- the take writes `[nle] error <e>` once, inside the take, not at each refusal site;
+- one edge is not copied, on the record: the host also takes `error` after a message that painted no frame (`face.on`
+  false), so that refusal is never shown; the kernel's stands until its next paint;
+- the opacity step stays serial-only, so its `Ok` does not clear `error` as the host's 4771 does: listed with the
+  opacity-step QUEUE row;
+- the `notes` leg gains a paint-path assertion (the take: `error` None after, the `[nle] error <e>` wire line).
