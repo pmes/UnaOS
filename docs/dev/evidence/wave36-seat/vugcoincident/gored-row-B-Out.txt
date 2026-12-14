@@ -1,0 +1,25 @@
+VUGCOINCIDENT go-red: row-B-Out
+mutation in unaos/libs/cad/brep_core/src/bool.rs:
+  old: (Op::Union, 0, Class::Out | Class::OnSame) | (Op::Union, 1, Class::Out) => Some(false),
+  new: (Op::Union, 0, Class::Out | Class::OnSame) => Some(false),
+command: cargo test --offline --locked -p brep_core --test coincident --test bool --no-fail-fast
+rc=101
+failed tests (15):
+test cube_union_an_offset_cube ... FAILED
+test disjoint_union_is_two_solids ... FAILED
+test coplanar_union_keeps_one_skin ... FAILED
+test a_boss_standing_on_the_top_face_joins ... FAILED
+test a_circle_profile_is_seamed_on_its_sketch_frame_x_axis ... FAILED
+test boxes_sharing_a_full_a_partial_wall_and_an_l_unite ... FAILED
+test coaxial_cylinders_of_one_radius_stack_and_cut ... FAILED
+test kept_fragments_carry_the_operand_they_were_kept_from ... FAILED
+test overhang_open_slot_side_coplanar_cutter_and_twin_pockets ... FAILED
+test solids_meeting_only_along_an_edge_or_at_a_vertex_refuse_by_name ... FAILED
+test the_near_coincident_band_never_returns_a_wrong_body ... FAILED
+test the_table_is_pinned_and_every_result_is_regularised ... FAILED
+test union_commutes_and_a_is_its_difference_united_with_its_common ... FAILED
+test flush_booleans_chain ... FAILED
+test five_rigid_motions_give_the_same_results ... FAILED
+test result: FAILED. 4 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+test result: FAILED. 4 passed; 12 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+restored: sha256 5edd1deccdfcaab5d46b3ba41a2b134ba4f3feca7c7e841d4578c35b63260e8b == pre-mutation 5edd1deccdfcaab5d46b3ba41a2b134ba4f3feca7c7e841d4578c35b63260e8b: True

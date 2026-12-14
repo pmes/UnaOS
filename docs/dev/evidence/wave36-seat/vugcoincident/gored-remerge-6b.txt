@@ -1,0 +1,16 @@
+VUGCOINCIDENT go-red: remerge-6b
+mutation in unaos/libs/cad/brep_core/src/bool.rs:
+  old:                     if !(own == 2 && other == 0) {
+  new:                     if true {
+command: cargo test --offline --locked -p brep_core --test coincident --test bool --no-fail-fast
+rc=101
+failed tests (6):
+test coplanar_union_keeps_one_skin ... FAILED
+test kept_fragments_carry_the_operand_they_were_kept_from ... FAILED
+test coaxial_cylinders_of_one_radius_stack_and_cut ... FAILED
+test overhang_open_slot_side_coplanar_cutter_and_twin_pockets ... FAILED
+test the_table_is_pinned_and_every_result_is_regularised ... FAILED
+test union_commutes_and_a_is_its_difference_united_with_its_common ... FAILED
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+test result: FAILED. 11 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.34s
+restored: sha256 5edd1deccdfcaab5d46b3ba41a2b134ba4f3feca7c7e841d4578c35b63260e8b == pre-mutation 5edd1deccdfcaab5d46b3ba41a2b134ba4f3feca7c7e841d4578c35b63260e8b: True

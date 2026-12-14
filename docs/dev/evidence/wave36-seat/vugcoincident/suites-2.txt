@@ -1,0 +1,4 @@
+VUGCOINCIDENT 2/2 (SR1337, tess.rs) suites: cargo test --offline --locked --no-fail-fast -p geom_core -p sketch_core -p brep_core -p mesh_core -p doc_core -p step_core -p make_core -p scan_core -p photo_core -p pump_core -p vug-view (private target dir, default jobs)
+after 2/2: EXIT 0, 70 test binaries, 571 passed / 0 failed / 0 ignored
+name set vs commit 1 (names-after.txt): one added, a_cylinder_side_off_its_u_grid_tessellates_watertight_and_converges; none removed
+vug-view cube_front_view_pixels_and_png ok; the PNG it writes (vug-cube-front.png in the target tmpdir) sha256 ca3c101ed7c4857bbc9e1456254d372ef06ecd11c63955bbf1d6d1f6f37fa1b2, the seat's ca3c101e...

@@ -1,0 +1,93 @@
+
+running 17 tests
+test a_boss_standing_on_the_top_face_joins ... box boss: volume 12399.999999999996 rel 2.9338538766868653e-16, area 3980.0000000000005 rel 1.142581283634332e-16, faces 11
+cylinder boss: volume 12471.238898038466 rel 2.917094954907736e-16, area 3988.4955592153874 rel 0e0, faces 8
+ok
+test a_circle_profile_is_seamed_on_its_sketch_frame_x_axis ... circle profile: start 0 sweep 6.283185307179586
+ok
+test a_corner_notch_flush_on_three_faces ... notch: volume 6.999999999999998 rel 2.5376526277146434e-16, area 23.999999999999996 rel 1.4802973661668753e-16, faces 9
+ok
+test a_hole_exactly_as_long_as_the_plate_is_thick_cuts_through ... hole up: volume 11214.60183660255 rel 1.6219830450056505e-16, area 3957.0796326794907 rel 3.447598176677612e-16, faces 7
+hole down: volume 11214.60183660255 rel 1.6219830450056505e-16, area 3957.0796326794907 rel 3.447598176677612e-16, faces 7
+pocket: volume 11685.840734641017 rel 3.1131511114193433e-16, area 3925.6637061435927 rel 2.3167921907054485e-16, faces 8
+ok
+test a_sliver_thinner_than_the_tolerance_refuses_by_name ... ok
+test boxes_sharing_a_full_a_partial_wall_and_an_l_unite ... full wall: volume 2 rel 0e0, area 9.999999999999998 rel 1.7763568394002506e-16, faces 10
+partial wall: volume 15.999999999999996 rel 2.220446049250313e-16, area 44.00000000000001 rel 1.6148698540002277e-16, faces 12
+L: volume 3 rel 0e0, area 13.999999999999998 rel 1.2688263138573217e-16, faces 11
+ok
+test coaxial_cylinders_of_one_radius_stack_and_cut ... stacked: volume 87.96459430051422 rel 1.615519838203691e-16, area 113.09733552923231 rel 2.1360762305137694e-15, faces 4
+stacked, seams 1 rad apart: volume rel 1.453967854383322e-15, area rel 2.1360762305137694e-15
+cylinder minus coaxial: volume 62.83185307179573 rel 2.148641384810909e-15, area 87.96459430051466 rel 5.169663482251811e-15, faces 3
+cylinder common coaxial: volume 62.83185307179573 rel 2.148641384810909e-15, area 87.96459430051466 rel 5.169663482251811e-15, faces 3
+cylinder union coaxial: volume 188.4955592153872 rel 1.960164070353812e-15, area 213.62830044410728 rel 6.386054889840473e-15, faces 4
+ok
+test five_rigid_motions_give_the_same_results ... rigid motions: worst relative volume 1.572075802869221e-13, area 9.912071163853401e-14
+ok
+test flush_booleans_chain ... hole 2: volume 10931.858497779469 rel 0e0, area 4089.0265241302577 rel 6.672698475339765e-16, faces 8
+boss beside hole: volume 11091.858497779465 rel 4.919796093440991e-16, area 4201.026524130256 rel 1.0824672214622844e-15, faces 13
+boss then cut: volume 12075.884991765375 rel 3.0125980908003625e-16, area 4226.194671058468 rel 6.456124995859281e-16, faces 12
+two notches: volume 5.999999999999998 rel 2.9605947323337506e-16, area 21.999999999999996 rel 1.6148698540002277e-16, faces 10
+ok
+test identical_and_wall_sharing_boxes_give_the_empty_brep_or_the_box ... box union itself: volume 0.9999999999999999 rel 1.1102230246251565e-16, area 5.999999999999999 rel 1.4802973661668753e-16, faces 6
+box common itself: volume 0.9999999999999999 rel 1.1102230246251565e-16, area 5.999999999999999 rel 1.4802973661668753e-16, faces 6
+box minus wall-sharing box: volume 0.9999999999999999 rel 1.1102230246251565e-16, area 5.999999999999999 rel 1.4802973661668753e-16, faces 6
+ok
+test kept_fragments_carry_the_operand_they_were_kept_from ... ok
+test overhang_open_slot_side_coplanar_cutter_and_twin_pockets ... overhang: volume 12500 rel 0e0, area 4100.000000000002 rel 4.4365595208435524e-16, faces 12
+open slot: volume 11399.999999999995 rel 4.786814219857517e-16, area 3880.0000000000005 rel 1.172029254862021e-16, faces 10
+rebate: volume 11000.000000000002 rel 1.653626730496233e-16, area 3900.0000000000005 rel 1.166018848426831e-16, faces 10
+twin pockets: volume 11299.999999999995 rel 4.829175407643867e-16, area 4039.9999999999977 rel 5.628061273347328e-16, faces 16
+ok
+test solids_meeting_only_along_an_edge_or_at_a_vertex_refuse_by_name ... edge contact, difference: volume 0.9999999999999999 rel 1.1102230246251565e-16, area 5.999999999999999 rel 1.4802973661668753e-16, faces 6
+ok
+test the_near_coincident_band_never_returns_a_wrong_body ...      s       cutter V (faces)         boss V (faces)
+     0    11214.601836603 (7)   12400.000000000 (11)
+   0.5    11214.601836603 (7)   12400.000013333 (11)
+   0.9    11214.601836603 (7)   12400.000024000 (11)
+     1    11214.601836603 (7)   12400.000026667 (11)
+   1.1 Contact { what: "sliver thinner than the tolerance: make the offset zero or more than twice the tolerance", a: Id(22), b: Id(8) }   12400.000000000 (12)
+     2 Contact { what: "sliver thinner than the tolerance: make the offset zero or more than twice the tolerance", a: Id(22), b: Id(8) }   12400.000000000 (12)
+     5    11214.602229302 (8)   12400.000000000 (12)
+    10    11214.602622001 (8)   12400.000000000 (12)
+    -0    11214.601836603 (7)   12400.000000000 (11)
+  -0.5    11214.601836603 (7)   12399.999986667 (11)
+  -0.9    11214.601836603 (7)   12399.999976000 (11)
+    -1    11214.601836603 (7)   12399.999973333 (11)
+  -1.1 Contact { what: "sliver thinner than the tolerance: make the offset zero or more than twice the tolerance", a: Id(21), b: Id(8) } Contact { what: "sub-face sample on a boundary", a: Id(23), b: Id(23) }
+    -2 Contact { what: "sliver thinner than the tolerance: make the offset zero or more than twice the tolerance", a: Id(21), b: Id(8) } Contact { what: "sub-face sample on a boundary", a: Id(23), b: Id(23) }
+    -5    11214.602229302 (8)   12399.999600000 (11)
+   -10    11214.602622001 (8)   12399.999200000 (11)
+ok
+test the_table_is_pinned_and_every_result_is_regularised ... L operand: volume 11.999999999999998 rel 1.4802973661668753e-16, area 36 rel 0e0, faces 12
+all four: union: volume 16 rel 0e0, area 40 rel 0e0, faces 14
+all four: intersection: volume 4.000000000000002 rel 4.440892098500626e-16, area 15.999999999999996 rel 2.220446049250313e-16, faces 6
+all four: difference: volume 4 rel 0e0, area 15.999999999999996 rel 2.220446049250313e-16, faces 6
+ok
+test union_commutes_and_a_is_its_difference_united_with_its_common ... hole: faces A u B 6 B u A 8
+hole: V(A) 11999.999999999996 V((A-B) u (A n B)) 11999.999999999998 rel 1.5158245029548808e-16
+pocket: faces A u B 6 B u A 7
+pocket: V(A) 11999.999999999996 V((A-B) u (A n B)) 11999.999999999998 rel 1.5158245029548808e-16
+box boss: faces A u B 11 B u A 11
+box boss: V(A) 11999.999999999996 V((A-B) u (A n B)) 11999.999999999996 rel 0e0
+cylinder boss: faces A u B 8 B u A 8
+cylinder boss: V(A) 11999.999999999996 V((A-B) u (A n B)) 11999.999999999996 rel 0e0
+notch: faces A u B 6 B u A 9
+notch: V(A) 7.999999999999999 V((A-B) u (A n B)) 7.999999999999999 rel 0e0
+overlap boxes: faces A u B 12 B u A 12
+overlap boxes: V(A) 7.999999999999999 V((A-B) u (A n B)) 8 rel 1.1102230246251568e-16
+coaxial: faces A u B 4 B u A 4
+coaxial: V(A) 125.66370614359144 V((A-B) u (A n B)) 125.66370614359144 rel 0e0
+stacked: faces A u B 4 B u A 4
+stacked: V(A) 37.69911184307753 V((A-B) u (A n B)) 37.69911184307753 rel 0e0
+full wall: faces A u B 10 B u A 10
+full wall: V(A) 0.9999999999999999 V((A-B) u (A n B)) 0.9999999999999999 rel 0e0
+partial wall: faces A u B 12 B u A 12
+partial wall: V(A) 7.999999999999999 V((A-B) u (A n B)) 7.999999999999997 rel 2.2204460492503136e-16
+L: faces A u B 11 B u A 11
+L: V(A) 1.9999999999999998 V((A-B) u (A n B)) 1.9999999999999998 rel 0e0
+ok
+test what_the_road_does_not_settle_refuses_by_name ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.18s
+
