@@ -906,7 +906,7 @@ fn read_sectors(source: BlockSource, lba: u64, buf: &mut [u8]) -> Result<(), Fat
         };
         match r {
             Ok(n) if n == take => { #[cfg(all(feature = "fatperf", target_arch = "aarch64"))] crate::fs::fatperf::note_sectors((take / SECTOR_SIZE) as u64); } // FATFIX M2: read funnel #2
-            _ => return Err(FatError::Io), // short read == error, exactly as `read_sector`
+            Err(crate::drivers::block::BlockError::Busy) => return Err(FatError::Busy), _ => return Err(FatError::Io), // short read == error, exactly as `read_sector`. BLKBUSY (SR10274): Busy stays Busy anywhere in the run (a read mutates nothing), so it reaches ring 3 as -EAGAIN, never -EIO. LINE-NEUTRAL
         }
         off += take;
     }
@@ -955,7 +955,7 @@ fn write_sectors(source: BlockSource, lba: u64, buf: &[u8]) -> Result<(), FatErr
             #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
             BlockSource::SdMmc => crate::drivers::block::write_blocks_tegra_sd(at, chunk), #[cfg(all(target_arch = "x86_64", feature = "ahci"))] BlockSource::Ahci(p) => crate::drivers::block::write_blocks_ahci_port(p, at, chunk), #[cfg(all(target_arch = "x86_64", feature = "nvme"))] BlockSource::Nvme => crate::drivers::block::write_blocks_nvme(at, chunk), // AHCIBOOT: refuses, as the single-sector twin does.
         };
-        if r.is_ok() { SECTOR_WRITES.fetch_add((take / SECTOR_SIZE) as u64, core::sync::atomic::Ordering::Relaxed); } if off + take >= buf.len() { replace::fx::after(fx); if fx & 0x7f == 2 && r.is_ok() { return Err(FatError::Io); } } r.map_err(|_| FatError::Io)?; // LFNMV2 M2: counted on device Ok, folded onto this line. FATREPLACE: the hook's callback after the run's last chunk; err-after = the whole run written, then Io
+        if r.is_ok() { SECTOR_WRITES.fetch_add((take / SECTOR_SIZE) as u64, core::sync::atomic::Ordering::Relaxed); } if off + take >= buf.len() { replace::fx::after(fx); if fx & 0x7f == 2 && r.is_ok() { return Err(FatError::Io); } } r.map_err(|e| if off == 0 && e == crate::drivers::block::BlockError::Busy { FatError::Busy } else { FatError::Io })?; /* BLKBUSY (SR10274): Busy only when the FIRST chunk was refused (nothing written: fatswap_core's Busy contract); a later refusal stays Io */ // LFNMV2 M2: counted on device Ok, folded onto this line. FATREPLACE: the hook's callback after the run's last chunk; err-after = the whole run written, then Io
         off += take;
     }
     Ok(())
