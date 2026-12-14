@@ -1615,7 +1615,7 @@ pub fn select_heap_region(
     // span the heap sits in. We search for `heap + one 2 MiB block + up to 2 MiB alignment slack`, seat
     // the heap at the TOP of the found window, and place the NC block 2 MiB-aligned just below it — no
     // overlap by construction, and nothing else double-uses it (the block is outside the heap span, and
-    // the kernel hands out no DRAM but the heap). The heap stays high-DRAM (the RAS-2 / NET-4A
+    // the only other DRAM the kernel hands out is frames, whose init cuts this block, NET-4A and GA10B4 out). The heap stays high-DRAM (the RAS-2 / NET-4A
     // proven-reachable placement); the NC block is contiguous just below, so it is equally clean and
     // equally inside the (degraded or derived) inbound-DMA window. `install_net4b_nc` maps it NC.
     const NC_BYTES: u64 = NET4B_NC_SIZE;

@@ -292,7 +292,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     };
 
     // 4. Global Heap Allocation (Phase 3 Memory Translation)
-    unaos_kernel::arch::memory::init(boot_info);
+    unaos_kernel::frames::stage(&*boot_info); unaos_kernel::arch::memory::init(boot_info); unaos_kernel::frames::init(); // FRAMES (BIGWIN F1): staged before memory::init consumes boot_info, built after the heap; SAME-LINE fold
     unaos_kernel::bootlog_println!(":: KERNEL HEAP ALLOCATED ::"); #[cfg(feature = "witness")] unaos_kernel::fs::bootdisk::unafsroot_selftest(); // UNAFSROOT (orin 26): HOMESOIL leg 6 on the boot path — the ONE heap-up line x86, virt and the Pi all pass through, so `test`/`test-arm` execute the root layout rule (nothing under walk_and_witness runs on a headless boot: measured `[vfs]` 0 lines on both captures). Same-line append, code before the comment; witness-free media compile none of it. The tegra path has its own heap line (tegra_early_stop) and is untouched.
     unaos_kernel::bootpace::record("heap");
 
@@ -2333,7 +2333,7 @@ fn tegra_early_stop(boot_info: &'static mut BootInfo) -> ! {
     //     unchanged, after the JM6 drop (EL1) — the allocator state lives in RAM the reused L1 also maps.
     // (dtb fields are Copy; grabbed before `memory::init` consumes the &'static mut borrow.)
     let (dtb_addr, dtb_size) = (boot_info.dtb_addr, boot_info.dtb_size);
-    unaos_kernel::arch::memory::init(boot_info);
+    unaos_kernel::frames::stage(&*boot_info); unaos_kernel::arch::memory::init(boot_info); unaos_kernel::frames::init(); // FRAMES (BIGWIN F1): staged before memory::init consumes boot_info, built after every Orin seat (heap, NET-4B, NET-4A, GA10B4); SAME-LINE fold
     unaos_kernel::bootlog_println!(":: KERNEL HEAP ALLOCATED ::"); #[cfg(feature = "orindesk")] unaos_kernel::arch::display_tegra::orin_wm1(); // ORIN-WM1 — one wm window on the JD1 scanout (tail block)
     // XCARVE-2 temporal bracket: heap carved + span-B top published (`select_heap_region`). span-B now
     // covers the 0x26b900000 target, so this is the first bracket whose bisect can fire on the target.

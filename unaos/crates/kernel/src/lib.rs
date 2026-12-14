@@ -350,3 +350,4 @@ pub mod pointerfeel;
 pub mod pipe; #[cfg(all(feature = "stria", any(target_arch = "x86_64", feature = "aarch64_el0")))] pub mod striaapp; // STRIAMETAL (LEDGER SR139): `tests stria` — APPS/STRIA.ELF (Stria, the A/V handler, as a ring-3 program) validated, spawned on the staged TEST.WEBM, its end line read back; both arches through the launch facade (ARMTESTS A109). SAME-LINE fold, so no existing line moves.
 // HWREPORT (rmbp-ledger B725): `hw::census` — every device the kernel enumerated, read from the drivers' registries; Settings > About lists it, `tests hwreport`. Tail statement, so no existing line moves.
 pub mod hw;
+pub mod frames; // BIGWIN F1: the physical-frames allocator (granule bitmaps, split-granule page maps), both arches. Tail statement, so no existing line moves.
