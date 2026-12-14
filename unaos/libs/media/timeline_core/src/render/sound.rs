@@ -89,12 +89,17 @@ impl<A: AudioRun> Aud<A> {
             if self.done {
                 return if soft { Ok(()) } else { Err(Error::Short(self.src)) };
             }
+            // bounded: ch <= u16::MAX, so CHUNK * ch <= 1024 * 65535 < 2^26
             if self.block.len() < CHUNK * ch {
                 self.block.resize(CHUNK * ch, 0.0);
             }
             match self.a.read(&mut self.block)? {
                 None => self.done = true,
                 Some((_, 0)) => {}
+                // RENDERGUARD (SR1400): a read claiming more frames than `block` holds is refused, never sliced
+                Some((_, frames)) if frames > self.block.len() / ch => {
+                    return Err(Error::Count { src: self.src, what: "audio read", said: frames, room: self.block.len() / ch });
+                }
                 Some((pts, frames)) => {
                     let end = self.buf_at + (self.buf.len() / ch) as i64;
                     let at = match pts {

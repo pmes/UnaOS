@@ -18,6 +18,9 @@
 //! [`Error::Room`]: an export never quietly becomes a different film. [`Budget::UNBOUNDED`] (the host) never refuses.
 
 mod budget;
+mod guard;
+#[cfg(test)]
+mod lies;
 mod seq;
 mod sound;
 #[cfg(test)]
@@ -32,6 +35,7 @@ use crate::schedule::{self, ScheduleError, Step};
 use crate::{Kind, SourceId, SourceIndex, Timeline};
 
 pub use budget::Budget;
+pub use guard::{MAX_RASTER_SIDE, MAX_SOURCE_SIDE};
 pub use sound::{played_src, samples, CHUNK};
 pub use sound::to_i16; // STRIAEXPORT (SR1376): the ONE f32 -> i16 rule, public (the ring-3 self-test and the host's `pcm16` read it)
 
@@ -214,8 +218,15 @@ pub enum Error {
     Format { src: SourceId, rate: u32, channels: u16 },
     Short(SourceId),
     NoSize,
-    /// The caller's budget cannot hold `what` (`need` bytes, `free` left).
+    /// The caller's budget cannot hold `what` (`need` bytes, `free` left; `free` 0 with a budget that held it: the
+    /// allocator refused).
     Room { what: &'static str, need: usize, free: usize },
+    /// RENDERGUARD (LEDGER SR1400): `src`'s picture (`None`: the caller's raster) is `w x h`, a side 0 or above `max`
+    /// ([`MAX_SOURCE_SIDE`] for what a source states, [`MAX_RASTER_SIDE`] for what the renderer makes).
+    Size { src: Option<SourceId>, w: u32, h: u32, max: u32 },
+    /// RENDERGUARD (SR1400): `src` handed `what` (`audio read`, `title card`, `sequence file`, `planes`) claiming `said`
+    /// where its buffer holds `room`: refused, never indexed.
+    Count { src: SourceId, what: &'static str, said: usize, room: usize },
 }
 
 /// A layer a live face showed without (the budget), named for the person.
@@ -303,6 +314,7 @@ impl<S: Source> Renderer<S> {
         let audio_runs = schedule::audio_runs(&tl, range, idx).map_err(Error::Schedule)?;
         let mut report = Report::default();
         let audio = format_walk(&tl, &steps, &audio_runs, src, &mut report, opt.rate, opt.channels)?;
+        admit(&tl, &steps, src)?; // RENDERGUARD (SR1400): every scheduled reel's stated size, before any buffer
         if report.width == 0 {
             let size = crate::view::title_size(&tl, &steps, |id| {
                 let f = src.facts(&tl, id)?;
@@ -318,10 +330,18 @@ impl<S: Source> Renderer<S> {
         if let Some((rate, ch)) = audio {
             (report.rate, report.channels) = (rate, ch);
         }
-        let fixed = opt.raster.is_some_and(|(w, h)| w > 0 && h > 0); // STRIARENDER C5 (SR1385): the caller's raster
-        if let Some((w, h)) = opt.raster.filter(|_| fixed) {
-            (report.width, report.height) = (w, h);
+        let fixed = opt.raster.is_some(); // STRIARENDER C5 (SR1385): the caller's raster; RENDERGUARD (SR1400): `None` is the only "none"
+        if let Some((w, h)) = opt.raster {
+            let d = guard::Dims::raster(None, w, h)?; // a zero side or above MAX_RASTER_SIDE: refused by name
+            (report.width, report.height) = (d.w, d.h);
+        } else if report.width > 0 || report.height > 0 {
+            // RENDERGUARD (SR1400): a reel's own size as the raster, fitted into MAX_RASTER_SIDE (a panorama opens); one
+            // zero side is refused
+            let (w, h) = guard::raster_of_reel(report.width, report.height);
+            let d = guard::Dims::raster(None, w, h)?;
+            (report.width, report.height) = (d.w, d.h);
         }
+        // the raster is checked: w * h <= 2^28 (guard.rs's bound)
         let black = [0u8, 0, 0, 255].repeat(report.width as usize * report.height as usize);
         let sound = SoundState::new(audio_runs, tl.tracks.len());
         Ok(Renderer { tl, steps, next: 0, runs: video::Runs::default(), sound, budget, report, refusals: Vec::new(), audio, proxy: opt.proxy, black, fixed, fit_pull: true })
@@ -706,6 +726,26 @@ fn project_channels<S: Source>(tl: &Timeline, runs: &[schedule::AudioRun], src: 
         (lo, hi) if lo == hi => hi,
         (_, hi) => hi.min(2),
     }
+}
+
+/// RENDERGUARD (LEDGER SR1400): every reel a scheduled VIDEO step shows (its own, its mix's, its stack layers') states a
+/// size each side of which is in `1..=MAX_SOURCE_SIDE`, else `Error::Size` naming it; `(0, 0)` is "the container states
+/// none" (the facts' own words) and stays admitted. A title states no size (its card is checked when drawn).
+fn admit<S: Source>(tl: &Timeline, steps: &[Step], src: &S) -> Result<(), Error> {
+    for s in steps.iter().filter(|s| s.kind == Kind::Video) {
+        let layers = s.stack.iter().flatten().filter_map(|m| m.src);
+        for id in s.src.into_iter().chain(s.vmix.and_then(|m| m.src)).chain(layers) {
+            if tl.source(id).is_some_and(|x| x.title.is_some()) {
+                continue;
+            }
+            let Some(f) = src.facts(tl, id) else { continue };
+            let sizes = f.video.map(|v| (v.w, v.h)).into_iter().chain(f.seq.map(|q| (q.w, q.h)));
+            for (w, h) in sizes.filter(|&wh| wh != (0, 0)) {
+                guard::Dims::source(Some(id), w, h)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 // ---- STRIAEXPORT (LEDGER SR1365): the planes road an export sink takes (named tail block) ----

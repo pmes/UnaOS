@@ -12,6 +12,7 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+use super::guard::{self, Dims, MAX_RASTER_SIDE};
 use super::{Budget, Error, Event, Picture, Refusal, Report, Source, VideoRun};
 use crate::schedule::{self, back_keep, back_pick, back_step, BackStep, Step, BACK_CACHE, STACK_UNDER};
 use crate::view::{Canvas, Order, Still, FIELD};
@@ -36,7 +37,8 @@ pub(crate) struct Run<V: VideoRun> {
 
 impl<V: VideoRun> Run<V> {
     fn held(&self) -> usize {
-        self.peeked.iter().chain(self.last.iter()).chain(self.back.iter()).map(|p| p.bytes()).sum()
+        // RENDERGUARD (SR1400): `Picture::bytes` is the source's estimate: summed saturating (a liar meets the budget)
+        self.peeked.iter().chain(self.last.iter()).chain(self.back.iter()).fold(0usize, |a, p| a.saturating_add(p.bytes()))
     }
 }
 
@@ -44,7 +46,8 @@ impl<V: VideoRun> Run<V> {
 /// the raster box at pull time.
 #[derive(Clone)]
 pub(crate) enum Held<P> {
-    Src(P),
+    /// RENDERGUARD (SR1400): with its size as checked at pull (never asked of the source again).
+    Src(P, Dims),
     Fit(Fitted),
 }
 
@@ -61,13 +64,13 @@ pub(crate) struct Fitted {
 impl<P: Picture> Held<P> {
     fn pts_ns(&self) -> i64 {
         match self {
-            Held::Src(p) => p.pts_ns(),
+            Held::Src(p, _) => p.pts_ns(),
             Held::Fit(f) => f.pts,
         }
     }
     fn bytes(&self) -> usize {
         match self {
-            Held::Src(p) => p.bytes(),
+            Held::Src(p, _) => p.bytes(),
             Held::Fit(f) => f.rgba.len(),
         }
     }
@@ -76,19 +79,20 @@ impl<P: Picture> Held<P> {
 /// STRIARENDER C5: source picture `p` fitted into a `w x h` box by `fit` NOW, through the same road `reel_rgba` fits a
 /// frame by at show time (`Canvas::blit_policy`: `SizePolicy::place` + yuv_core::scale's ONE `nearest_rows`, bars
 /// `FIELD`); one transient full-size conversion, dropped on return. A picture of the box's size is converted only.
-fn fit_pic<P: Picture>(p: &P, fit: SizePolicy, w: u32, h: u32) -> Fitted {
-    let (sw, sh) = p.size();
-    let mut full = alloc::vec![0u8; sw as usize * sh as usize * 4];
+/// RENDERGUARD (SR1400): `d` is the picture's checked size; its conversion through `guard::rgba_buf` (`budget`).
+fn fit_pic<P: Picture>(p: &P, d: Dims, fit: SizePolicy, w: u32, h: u32, budget: &Budget) -> Result<Fitted, Error> {
+    let (sw, sh) = (d.w, d.h);
+    let mut full = guard::rgba_buf(d, "picture", budget, 0)?;
     p.rgba_into(&mut full);
     let whole = yuv_core::scale::Rect { w: w as usize, h: h as usize, x: 0, y: 0 };
     if (sw, sh) == (w, h) {
-        return Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: full, dst: whole };
+        return Ok(Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: full, dst: whole });
     }
     let dst = fit.place(sw as usize, sh as usize, w as usize, h as usize).dst;
     let mut c = Canvas::new(w, h, Order::Rgba);
     c.rect(0, 0, w as i64, h as i64, FIELD);
     c.blit_policy(&Still { width: sw, height: sh, rgba: full }, 0, 0, w, h, fit);
-    Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: c.px, dst }
+    Ok(Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: c.px, dst })
 }
 
 /// The runs a step decodes on.
@@ -114,35 +118,48 @@ impl<V: VideoRun> Runs<V> {
     }
     /// Bytes every run holds.
     pub(crate) fn held(&self) -> usize {
-        self.live.iter().chain(self.mix.iter()).chain(self.stack.iter().flatten()).map(|r| r.held()).sum()
+        self.live.iter().chain(self.mix.iter()).chain(self.stack.iter().flatten()).fold(0usize, |a, r| a.saturating_add(r.held()))
     }
 }
 
 /// A picture the road hands on: a source picture, or RGBA the core made (a title card, a sequence file).
 pub(crate) enum Shot<P> {
     Pic(Held<P>),
+    /// RENDERGUARD (SR1400): built only through [`Shot::rgba_of`] (its size checked, `px` exactly its RGBA).
     Rgba { w: u32, h: u32, px: Vec<u8> },
 }
 
 impl<P: Picture> Shot<P> {
     fn size(&self) -> (u32, u32) {
         match self {
-            Shot::Pic(Held::Src(p)) => p.size(),
+            Shot::Pic(Held::Src(_, d)) => (d.w, d.h),
             Shot::Pic(Held::Fit(f)) => f.now,
             Shot::Rgba { w, h, .. } => (*w, *h),
         }
     }
-    fn rgba(&self) -> Vec<u8> {
-        match self {
+    /// RENDERGUARD (SR1400): a source picture's conversion through `guard::rgba_buf` (`budget`), never an abort.
+    fn rgba(&self, budget: &Budget) -> Result<Vec<u8>, Error> {
+        Ok(match self {
             Shot::Pic(Held::Fit(f)) => f.rgba.clone(),
-            Shot::Pic(Held::Src(p)) => {
-                let (w, h) = p.size();
-                let mut out = alloc::vec![0u8; w as usize * h as usize * 4];
+            Shot::Pic(Held::Src(p, d)) => {
+                let mut out = guard::rgba_buf(*d, "picture", budget, 0)?;
                 p.rgba_into(&mut out);
                 out
             }
             Shot::Rgba { px, .. } => px.clone(),
+        })
+    }
+}
+
+impl<P> Shot<P> {
+    /// RENDERGUARD (SR1400): RGBA a face handed (`what`: `title card`, `sequence file`), its size checked under `max_side`
+    /// (`Dims::source` or `Dims::raster`) and `px` exactly `w * h * 4`, else refused by name.
+    pub(crate) fn rgba_of(src: SourceId, what: &'static str, d: Result<Dims, Error>, px: Vec<u8>) -> Result<Shot<P>, Error> {
+        let d = d?;
+        if px.len() as u64 != d.len() {
+            return Err(Error::Count { src, what, said: px.len(), room: d.len_usize() });
         }
+        Ok(Shot::Rgba { w: d.w, h: d.h, px })
     }
 }
 
@@ -166,6 +183,7 @@ pub(crate) struct Cx<'a> {
 }
 
 impl Cx<'_> {
+    /// The programme raster's RGBA bytes: its sides were checked at `Renderer::new` (guard.rs: at most 2^30, no overflow).
     fn raster(&self) -> usize {
         self.w as usize * self.h as usize * 4
     }
@@ -186,6 +204,7 @@ fn pic_bytes<S: Source>(cx: &Cx, src: &S, id: SourceId) -> usize {
     if cx.fixed && cx.fit_pull {
         return cx.raster(); // STRIARENDER C5: a run holds raster-box pictures
     }
+    // the programme raster is checked (guard.rs: w * h * 4 <= 2^30); `pic_bytes` is the source's estimate
     src.facts(cx.tl, id).and_then(|f| f.video).map_or(cx.w as usize * cx.h as usize * 4, |v| v.pic_bytes)
 }
 
@@ -197,7 +216,7 @@ fn shows_alone(tl: &Timeline, s: &Step) -> bool {
 /// The step's own frame `(w, h, RGBA)`, graded, fitted and cropped (`show` false: its run pulled, nothing converted).
 pub(crate) fn own<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mut S, s: &Step, id: SourceId, show: bool) -> Result<(u32, u32, Vec<u8>), Error> {
     let held = runs.held();
-    if let Err((need, free)) = cx.budget.fits(held, cx.raster() + pic_bytes(cx, src, id)) {
+    if let Err((need, free)) = cx.budget.fits(held, cx.raster().saturating_add(pic_bytes(cx, src, id))) {
         return Err(Error::Room { what: "picture", need, free });
     }
     let f = frame(cx, &mut runs.live, src, id, s.src_t, s.seek, cx.proxy)?;
@@ -205,7 +224,7 @@ pub(crate) fn own<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mut S, s:
         return Ok((0, 0, Vec::new()));
     }
     let tl = cx.tl;
-    let (rgba, fw, fh) = reel_rgba(cx, src, id, &f, &mut runs.live, tl.reel_fit(id, shows_alone(tl, s)), tl.grade_at(s.track, s.out_t, false));
+    let (rgba, fw, fh) = reel_rgba(cx, src, id, &f, &mut runs.live, tl.reel_fit(id, shows_alone(tl, s)), tl.grade_at(s.track, s.out_t, false))?;
     Ok((fw, fh, cropped(tl, s.track, s.out_t, false, rgba, fw, fh, tl.reel_fit(id, s.vmix.is_none()))))
 }
 
@@ -218,7 +237,7 @@ pub(crate) fn mixed<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mut S, 
     let a = match m.src {
         Some(o) => {
             let what = if schedule::mix_for(tl, s).is_some_and(|f| f.is_opacity()) { "opacity" } else { "transition" };
-            let need = cx.raster() + pic_bytes(cx, src, o);
+            let need = cx.raster().saturating_add(pic_bytes(cx, src, o));
             if !cx.layer(runs.held(), need, what)? {
                 runs.mix = None;
                 runs.stack = Default::default();
@@ -230,7 +249,7 @@ pub(crate) fn mixed<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mut S, 
                 return Ok(Vec::new());
             }
             let fit = tl.reel_fit(o, false);
-            let (ra, _, _) = reel_rgba(cx, src, o, &f, &mut runs.mix, fit, tl.grade_at(s.track, s.out_t, true));
+            let (ra, _, _) = reel_rgba(cx, src, o, &f, &mut runs.mix, fit, tl.grade_at(s.track, s.out_t, true))?;
             stack(cx, runs, src, s, cropped(tl, s.track, s.out_t, true, ra, w, h, fit), true)?
         }
         None => [0u8, 0, 0, 255].repeat(w as usize * h as usize),
@@ -256,7 +275,7 @@ fn stack<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mut S, s: &Step, m
         return Ok(top);
     }
     let layers = s.stack.iter().take_while(|m| m.is_some()).flatten().filter_map(|m| m.src).collect::<Vec<_>>();
-    let need: usize = layers.iter().map(|&o| cx.raster() + pic_bytes(cx, src, o)).sum();
+    let need: usize = layers.iter().fold(0usize, |a, &o| a.saturating_add(cx.raster().saturating_add(pic_bytes(cx, src, o))));
     if !cx.layer(runs.held(), need, "stack")? {
         runs.stack = Default::default();
         return Ok(top);
@@ -274,7 +293,7 @@ fn stack<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mut S, s: &Step, m
     vmix::stack_composite(s, &mut top, w, h, |j, m| -> Result<Vec<u8>, Error> {
         let o = m.src.expect("stack_composite asks only for a layer with a source");
         let f = frame(cx, &mut runs.stack[j], src, o, m.src_t, m.seek, false)?;
-        Ok(reel_rgba(cx, src, o, &f, &mut runs.stack[j], cx.tl.reel_fit(o, false), Grade::IDENTITY).0)
+        Ok(reel_rgba(cx, src, o, &f, &mut runs.stack[j], cx.tl.reel_fit(o, false), Grade::IDENTITY)?.0)
     })?;
     Ok(top)
 }
@@ -287,7 +306,8 @@ fn frame<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: 
         *slot = None;
         let style = tl.source(id).map(|x| x.title_style).unwrap_or(crate::TitleStyle::DEFAULT);
         let st: Still = src.title(text, &style, cx.w, cx.h);
-        return Ok(Shot::Rgba { w: st.width, h: st.height, px: st.rgba });
+        // RENDERGUARD (SR1400): the card is made at the raster: its size under MAX_RASTER_SIDE, its bytes exactly it
+        return Shot::rgba_of(id, "title card", Dims::raster(Some(id), st.width, st.height), st.rgba);
     }
     if let Some(q) = src.facts(tl, id).and_then(|f| f.seq) {
         *slot = None;
@@ -311,7 +331,7 @@ fn frame<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: 
         cx.report.seeks += 1;
     }
     let r = slot.as_mut().expect("opened above");
-    let f = show(r, target, cx.tol, &mut cx.report.runup_frames);
+    let f = show(r, target, cx.tol, &mut cx.report.runup_frames, cx.budget);
     if r.v.stood_in() {
         src.event(Event::StandIn(id));
     }
@@ -325,24 +345,29 @@ fn run_fit(cx: &Cx, id: SourceId) -> Option<(SizePolicy, u32, u32)> {
 }
 
 /// The next picture of run `r`: the source's own, or under a caller's raster fitted at once (the source picture dropped).
-fn pull<V: VideoRun>(r: &mut Run<V>) -> Result<Option<Held<V::Pic>>, Error> {
+/// RENDERGUARD (SR1400): its size is asked ONCE here and checked (`Dims::source`: a side 0 or above MAX_SOURCE_SIDE is
+/// `Error::Size` naming the reel, before any buffer); a size other than its facts' is a size switch, admitted.
+fn pull<V: VideoRun>(r: &mut Run<V>, budget: &Budget) -> Result<Option<Held<V::Pic>>, Error> {
     if r.done {
         return Ok(None);
     }
     let p = r.v.pull()?;
     r.done = p.is_none();
-    Ok(p.map(|p| match r.fit {
-        Some((fit, w, h)) => Held::Fit(fit_pic(&p, fit, w, h)),
-        None => Held::Src(p),
+    let Some(p) = p else { return Ok(None) };
+    let (w, h) = p.size();
+    let d = Dims::source(Some(r.src), w, h)?;
+    Ok(Some(match r.fit {
+        Some((fit, w, h)) => Held::Fit(fit_pic(&p, d, fit, w, h, budget)?),
+        None => Held::Src(p, d),
     }))
 }
 
 /// The picture on screen at source time `target` (ns): the first within `tol`; earlier ones decoded unseen; a later
 /// one (a source slower than the timeline) holds the last.
-fn show<V: VideoRun>(r: &mut Run<V>, target: i64, tol: i64, runup: &mut u64) -> Result<Held<V::Pic>, Error> {
+fn show<V: VideoRun>(r: &mut Run<V>, target: i64, tol: i64, runup: &mut u64, budget: &Budget) -> Result<Held<V::Pic>, Error> {
     loop {
         if r.peeked.is_none() {
-            r.peeked = pull(r)?;
+            r.peeked = pull(r, budget)?;
         }
         let Some(f) = r.peeked.as_ref() else { return Err(Error::Short(r.src)) };
         let rel = f.pts_ns() - r.origin;
@@ -400,7 +425,7 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
     let r = slot.as_mut().expect("opened above");
     loop {
         if r.peeked.is_none() {
-            r.peeked = pull(r)?;
+            r.peeked = pull(r, cx.budget)?;
         }
         let rel = match r.peeked.as_ref() {
             Some(f) => f.pts_ns() - r.origin,
@@ -433,7 +458,9 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
 /// A frame of `id` as RGBA at the programme size: graded on its own size, then a frame whose size is not the
 /// programme's fitted into its reel's box by the reel's policy over `FIELD` (Adopt: handed on at its own size), the size
 /// event named once per change of the run's frame size. Returns the RGBA and its size.
-fn reel_rgba<S: Source>(cx: &mut Cx, src: &mut S, id: SourceId, f: &Shot<<S::V as VideoRun>::Pic>, slot: &mut Option<Run<S::V>>, fit: SizePolicy, g: Grade) -> (Vec<u8>, u32, u32) {
+/// RENDERGUARD (SR1400): an Adopt frame above MAX_RASTER_SIDE fits as Letterbox (no frame the renderer hands on is larger
+/// than it); the source picture's conversion is `Shot::rgba`'s (budget, then `try_reserve`).
+fn reel_rgba<S: Source>(cx: &mut Cx, src: &mut S, id: SourceId, f: &Shot<<S::V as VideoRun>::Pic>, slot: &mut Option<Run<S::V>>, fit: SizePolicy, g: Grade) -> Result<(Vec<u8>, u32, u32), Error> {
     let (w, h) = (cx.w, cx.h);
     let now = f.size();
     let reel = src.facts(cx.tl, id).and_then(|x| x.video).map(|v| (v.w, v.h)).filter(|&(rw, rh)| rw > 0 && rh > 0).unwrap_or(now);
@@ -441,7 +468,7 @@ fn reel_rgba<S: Source>(cx: &mut Cx, src: &mut S, id: SourceId, f: &Shot<<S::V a
     let rt = slot.as_ref().map(|r| r.track);
     if let Shot::Pic(Held::Fit(fz)) = f {
         // STRIARENDER C5 (SR1385): fitted at pull into the raster box; the same events at show, the grade on the picture's
-        // rect only (the bars stay FIELD, as a grade before the fit leaves them)
+        // rect only (the bars stay FIELD, as a grade before the fit leaves them); `dst` lies inside the checked raster
         let mut rgba = fz.rgba.clone();
         if g != Grade::IDENTITY {
             let (bw, d) = (w as usize, fz.dst);
@@ -453,22 +480,23 @@ fn reel_rgba<S: Source>(cx: &mut Cx, src: &mut S, id: SourceId, f: &Shot<<S::V a
             let bx = crate::reel_box(reel, (w, h));
             src.event(Event::Size { src: id, from: now, to: bx, fit: cx.tl.reel_fit(id, false), adopted: false, switch: reel == bx });
         }
-        return (rgba, w, h);
+        return Ok((rgba, w, h));
     }
-    let mut rgba = f.rgba();
+    let mut rgba = f.rgba(cx.budget)?;
     if g != Grade::IDENTITY {
         g.apply(&mut rgba);
     }
     if now == (w, h) {
-        return (rgba, w, h);
+        return Ok((rgba, w, h));
     }
     let bx = crate::reel_box(reel, (w, h));
-    let fit = if fit == SizePolicy::Adopt && (cx.fixed || rt.is_some_and(|t| t != reel)) { SizePolicy::Letterbox } else { fit }; // STRIARENDER C5: under a caller's raster Adopt fits
+    let over = now.0 > MAX_RASTER_SIDE || now.1 > MAX_RASTER_SIDE; // RENDERGUARD (SR1400): never handed on above the raster limit
+    let fit = if fit == SizePolicy::Adopt && (cx.fixed || over || rt.is_some_and(|t| t != reel)) { SizePolicy::Letterbox } else { fit }; // STRIARENDER C5: under a caller's raster Adopt fits
     if fit == SizePolicy::Adopt {
         if last != Some(now) {
             src.event(Event::Size { src: id, from: now, to: now, fit, adopted: true, switch: reel == bx });
         }
-        return (rgba, now.0, now.1);
+        return Ok((rgba, now.0, now.1));
     }
     if last != Some(now) {
         src.event(Event::Size { src: id, from: now, to: bx, fit, adopted: false, switch: reel == bx });
@@ -476,7 +504,7 @@ fn reel_rgba<S: Source>(cx: &mut Cx, src: &mut S, id: SourceId, f: &Shot<<S::V a
     let mut c = Canvas::new(bx.0, bx.1, Order::Rgba);
     c.rect(0, 0, bx.0 as i64, bx.1 as i64, FIELD);
     c.blit_policy(&Still { width: now.0, height: now.1, rgba }, 0, 0, bx.0, bx.1, fit);
-    (c.px, bx.0, bx.1)
+    Ok((c.px, bx.0, bx.1))
 }
 
 /// `rgba` (`w x h`) through the clip's crop by timeline_core's ONE crop pass, bars `FIELD`; a placed clip's own crop is
@@ -497,7 +525,7 @@ fn cropped(tl: &Timeline, track: Option<usize>, out_t: i64, outgoing: bool, rgba
 /// recorded as `reel_rgba` records it); else `own`'s own RGBA to `present`.
 pub(crate) fn own_planes<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mut S, s: &Step, id: SourceId, sink: &mut dyn super::FrameSink) -> Result<(), Error> {
     let held = runs.held();
-    if let Err((need, free)) = cx.budget.fits(held, cx.raster() + pic_bytes(cx, src, id)) {
+    if let Err((need, free)) = cx.budget.fits(held, cx.raster().saturating_add(pic_bytes(cx, src, id))) {
         return Err(Error::Room { what: "picture", need, free });
     }
     let f = frame(cx, &mut runs.live, src, id, s.src_t, s.seek, cx.proxy)?;
@@ -507,19 +535,20 @@ pub(crate) fn own_planes<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mu
     let uncropped = crop == crate::Crop::NONE || s.track.is_some_and(|ti| tl.xform_at(ti, s.out_t) != crate::Xform::NONE);
     // STRIARENDER C5 (SR1385): under a caller's raster a run holds fitted RGBA (`Held::Fit`), never the source picture:
     // planes are offered only for a source picture the run really holds (`Held::Src`), at the raster's size.
-    if let Shot::Pic(Held::Src(p)) = &f {
-        if g == Grade::IDENTITY && uncropped && p.size() == (cx.w, cx.h) {
+    if let Shot::Pic(Held::Src(p, d)) = &f {
+        if g == Grade::IDENTITY && uncropped && (d.w, d.h) == (cx.w, cx.h) {
             if let Some(pl) = p.planes() {
+                guard::planes_cover(id, *d, &pl)?; // RENDERGUARD (SR1400): planes that do not cover their size are refused
                 if sink.present_planes(cx.out_t, &pl) {
                     if let Some(r) = runs.live.as_mut() {
-                        r.size = Some(p.size());
+                        r.size = Some((d.w, d.h));
                     }
                     return Ok(());
                 }
             }
         }
     }
-    let (rgba, fw, fh) = reel_rgba(cx, src, id, &f, &mut runs.live, tl.reel_fit(id, shows_alone(tl, s)), g);
+    let (rgba, fw, fh) = reel_rgba(cx, src, id, &f, &mut runs.live, tl.reel_fit(id, shows_alone(tl, s)), g)?;
     let px = cropped(tl, s.track, s.out_t, false, rgba, fw, fh, tl.reel_fit(id, s.vmix.is_none()));
     sink.present(cx.out_t, fw, fh, &px);
     Ok(())

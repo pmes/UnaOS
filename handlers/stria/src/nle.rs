@@ -2872,6 +2872,25 @@ pub(crate) fn from_core(e: timeline_core::render::Error) -> RenderError { // STR
         E::Short(s) => RenderError::Short(s),
         E::NoSize => RenderError::NoSize,
         E::Room { what, need, free } => RenderError::Decode(format!("room: {what} need={need} free={free}")),
+        // RENDERGUARD (LEDGER SR1400): the core's two refusals of a crafted file's numbers, worded for the person
+        E::Size { src: Some(s), w, h, max } => RenderError::Demux(format!("source {} states a {w}x{h} picture; Stria opens a side of 1 to {max} pixels", s.0)),
+        E::Size { src: None, w, h, max } => RenderError::Demux(format!("the render size {w}x{h} is refused; a side is 1 to {max} pixels")),
+        E::Count { src, what, said, room } => RenderError::Decode(format!("source {}'s {what} claims {said} where {room} fit; refused", src.0)),
+    }
+}
+
+/// RENDERGUARD (SR1400): the two refusals' sentences, pinned.
+#[cfg(test)]
+mod renderguard_words {
+    use timeline_core::render::Error as E;
+    use timeline_core::SourceId;
+
+    #[test]
+    fn renderguard_from_core_words_name_the_reel() {
+        let w = |e| super::from_core(e).to_string();
+        assert_eq!(w(E::Size { src: Some(SourceId(3)), w: 70000, h: 2, max: 65536 }), "demux: source 3 states a 70000x2 picture; Stria opens a side of 1 to 65536 pixels");
+        assert_eq!(w(E::Size { src: None, w: 0, h: 2, max: 16384 }), "demux: the render size 0x2 is refused; a side is 1 to 16384 pixels");
+        assert_eq!(w(E::Count { src: SourceId(1), what: "audio read", said: 1025, room: 1024 }), "decode: source 1's audio read claims 1025 where 1024 fit; refused");
     }
 }
 

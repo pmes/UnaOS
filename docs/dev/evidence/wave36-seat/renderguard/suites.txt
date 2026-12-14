@@ -1,0 +1,37 @@
+# SR1400 whole binaries, once on the commit's tree (load and memory checked before each)
+== no_std
+start: load=4.41 avail=15031 21:16:40
+    Finished `dev` profile [unoptimized] target(s) in 6.04s
+rc=0
+== timeline_core lib
+start: load=4.30 avail=14772 21:16:46
+test result: ok. 899 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 764.05s
+rc=0
+(the first export_core / stria attempt did not compile: export_core's DriveFail match was exhaustive; its two arms added, then:)
+== export_core
+start: load=2.99 avail=14762 21:30:28
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.93s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.81s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+== stria
+start: load=3.07 avail=14765 21:30:37
+test result: ok. 308 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.64s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+test result: ok. 54 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.60s
+test striaentryusage_bare_word_refused_with_usage ... FAILED
+---- striaentryusage_bare_word_refused_with_usage stdout ----
+test result: FAILED. 1394 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 157.42s
+error: test failed, to rerun pass `-p stria --test nle`
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.87s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.42s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: 1 target failed:
+rc=101
+
+stria: 308+7+54+1394+41+1+1+3 = 1808 passed (1807 at c14639468 + renderguard_from_core_words_name_the_reel), 1 failed: striaentryusage_bare_word_refused_with_usage (the known container-font red). export_core: 19 passed (18 + renderguard_drive_words_name_the_reel). timeline_core lib: 899 passed, 1 ignored (the release timing).
