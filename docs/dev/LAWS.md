@@ -38,8 +38,9 @@ seat. Peter's own words are never paraphrased here: they live verbatim in
   GATE-CHARTER (`unaos/scripts/charter-check.sh`, in `./arroyo check`) enforces both; brief head step 11.
 - **Only kernel stuff goes in the kernel** (R142, Peter 2026-12-14): every dependency, closure crate, build input and file
   under `unaos/crates/kernel/src` is registered KERNEL with its reason or APP-DEBT with its ring-3 owner; debt only shrinks
-  (the Stria player and editor with no exception; other owners grow only by a counted `raise` row with a ledger id); a new
-  dependency or new debt cites a later ruling; enforcer GATE-KERNELWALL (`unaos/scripts/kernelwall-check.py` with
+  (the Stria player and editor with no exception; other owners grow only by a `raise` row whose ledger row names the file);
+  a KERNEL file never names more app code, and grows past its headroom only with a ledger row naming it; a new dependency
+  or new debt cites a later ruling whose text names it; enforcer GATE-KERNELWALL (`unaos/scripts/kernelwall-check.py` with
   `kernelwall.registry` / `kernelwall.seed`, the `kernelwall` row of `./arroyo gates`, so in `./arroyo check`).
 - **A status word without a flight and a line is a lie the gate refuses** (Peter 2026-10-06, B425): every
   flew / unflown / confirmed / refuted claim is a row of `docs/dev/STATUS.tsv`, cited `ST<n>`; see `docs/dev/STATUS.md`.

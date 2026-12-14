@@ -78,10 +78,12 @@ DEPS = {
     'uart_16550': ('KERNEL', None, 'the x86 serial port driver'),
 }
 
-# File classes. APP-DEBT: path -> (owner, reason). Anything not here is KERNEL with the reason of its rule.
+# File classes. APP-DEBT: path -> (owner, reason). Every other file is KERNEL with its own reason in kreasons.py
+# (Round 5: no path-prefix default; arch/ and drivers/ are judged file by file).
 APP = {}
 def app(owner, reason, *paths):
     for p in paths:
+        assert p not in APP, p
         APP[p] = (owner, reason)
 
 app('STRIA', 'the media player job and the timeline editor (an application in ring 0)', 'video/vplay.rs')
@@ -116,7 +118,7 @@ app('PRINCIPIA', 'the Settings window and its panes', 'video/settings.rs', 'vide
     'video/appearance.rs', 'video/loginitems.rs', 'video/notifypane.rs', 'video/look.rs')
 app('PRINCIPIA', 'the preference store and its client', 'prefs.rs', 'prefs_client.rs', 'prefchanged_fx.rs')
 app('PRINCIPIA', 'the locale and the time-zone table (owed B701 per its CHARTER)', 'clock/locale.rs', 'clock/tz.rs')
-app('INSTALLER', 'the A/B update images and slot choice: an updater', 'install/abimage.rs', 'install/abslot.rs')
+app('INSTALLER', 'the A/B update image staging and promotion: an updater', 'install/abimage.rs')
 app('HOLOCRON', 'the keyring and its classed-record store', 'keyring.rs', 'fs/holocron.rs')
 app('HOLOCRON', 'sealing Bluetooth link keys into the keyring: a key store client', 'drivers/ehci/btkeyseal.rs')
 app('HOLOCRON', 'the user record store, its format and the login session: an account store (who a process is stays kernel; split owed)', 'fs/users.rs')
@@ -153,6 +155,10 @@ app('INSTALLER', 'the installer engine and its windows', 'install/mod.rs', 'inst
     'install/unafsmirror.rs', 'install/uninstall.rs', 'video/install3.rs', 'video/instgui.rs')
 app('TESTS', 'the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)', 'tests.rs', 'tests_watch.rs',
     'selftest.rs', 'smallfix3.rs', 'smallfix4.rs', 'smallfix5.rs', 'smallfix6.rs', 'smallfix7.rs')
+app('DESKTOP', 'the x86 syscall boundary mixed with app syscalls (window, desktop, prefs and app-service numbers): the boundary stays kernel, the app services move (split owed)', 'arch/x86_64/syscall.rs')
+app('DESKTOP', 'the aarch64 syscall boundary mixed with app syscalls and the ring-3 test blob: the boundary stays kernel, the app services move (split owed)', 'arch/aarch64/syscall.rs')
+app('DESKTOP', 'the kernel entry mixed with desktop, app and fixture ignition (split owed: boot stays kernel)', 'main.rs')
+app('DESKTOP', 'the Orin display hand-over holding an app fixture (scan-out stays kernel; split owed)', 'arch/aarch64/display_tegra.rs')
 DESKTOP_FILES = [
     'video/a11y.rs', 'video/a11yfilter.rs', 'video/appmenu.rs', 'video/appswitch.rs', 'video/bezel.rs',
     'video/capture.rs', 'video/ceramic.rs', 'video/clipboard.rs', 'video/colour.rs', 'video/crystal.rs',
@@ -166,7 +172,7 @@ DESKTOP_FILES = [
     'video/statusmenu.rs', 'video/strip.rs', 'video/svclatch.rs', 'video/sysmenu.rs', 'video/text.rs',
     'video/theme.rs', 'video/toast.rs', 'video/veilcost.rs', 'video/wallpaper.rs', 'video/wincap.rs',
     'video/winlist.rs', 'video/winmemory.rs', 'video/winmenu.rs', 'video/winsnap.rs', 'video/zoom.rs',
-    'video/filesearch.rs', 'video/wm.rs', 'ui.rs', 'ui_status.rs', 'splash.rs', 'window2.rs', 'loginfurn.rs',
+    'video/filesearch.rs', 'video/wm.rs', 'video/fnrow.rs', 'ui.rs', 'ui_status.rs', 'splash.rs', 'window2.rs', 'loginfurn.rs',
     'input/gestures.rs',
 ]
 DESKTOP_WHY = {
@@ -174,7 +180,7 @@ DESKTOP_WHY = {
     'video/text.rs': 'UI text layout over the outline fonts, beyond the boot console',
     'video/draw.rs': 'the GUI drawing kit: how the desktop looks',
     'video/colour.rs': 'a software ICC colour transform in the scan-out copy: colour management (a panel gamma table would be scan-out; split owed)',
-    'video/keymap.rs': "the desktop's key bindings",
+    'video/keymap.rs': "the desktop's key bindings", 'video/fnrow.rs': "the F-row key bindings (what a key does is desktop behaviour)",
     'input/gestures.rs': 'the trackpad gesture recogniser: how the desktop behaves',
     'splash.rs': 'a picture drawn at boot; booting does not need it (the boot console is kernel)',
     'video/login.rs': 'the login screen', 'loginfurn.rs': 'the bare login', 'video/loginwindow.rs': 'the login users list',
@@ -183,37 +189,104 @@ DESKTOP_WHY = {
 for p in DESKTOP_FILES:
     app('DESKTOP', DESKTOP_WHY.get(p, 'desktop furniture or window-server policy (an application face)'), p)
 
-# KERNEL reasons by rule (first prefix match wins); explicit files first.
-KERNEL_FILE = {
-    'main.rs': 'the kernel entry', 'lib.rs': 'the crate root', 'allocator.rs': 'the heap',
-    'pipe.rs': 'IPC: a launched program\'s console pipe', 'bus.rs': 'IPC: the message bus codec',
-    'bus_route.rs': 'IPC: verb routing to ring-3 fulfillers', 'netring3.rs': 'ring-3 sockets',
-    'smolnet.rs': 'the TCP/IP adapter', 'net_phy.rs': 'the NIC to stack adapter', 'net_tick.rs': 'the network drive seam',
-    'console.rs': 'the boot console', 'termcolor.rs': 'the boot console cell attributes',
-    'termring.rs': 'the console output channel', 'pal.rs': 'the platform event layer', 'user.rs': 'the session identity',
-    'video/mod.rs': 'the video module root', 'video/framebuffer.rs': 'the framebuffer surface',
-    'video/screen.rs': 'the double-buffered scan-out surface', 'video/blitter.rs': "the compositor's blitter (device side)",
-    'video/beam.rs': 'present against the raster (device side)', 'video/cursor.rs': 'the pointer sprite in the scan-out (device side)',
-    'video/cursorshape.rs': 'the sprite shape seam (device side)', 'video/fbcon.rs': 'the framebuffer console',
-    'video/font.rs': 'the console glyph face', 'video/panicscreen.rs': 'the panic screen',
-    'video/witness.rs': 'the render-path witness', 'video/edidsrc.rs': 'the EDID source (driver)',
-    'video/backlight.rs': 'the panel backlight driver', 'video/lidsleep.rs': 'the lid sleep driver',
-    'video/brightkeys.rs': 'brightness keys to the backlight driver', 'video/dimidle.rs': 'display idle blanking (power)',
-    'video/desktop_uefi.rs': 'compositor bring-up on the x86 panel (device side)', 'video/wcf.rs': 'the scan-out read instrument',
-    'video/wcg.rs': 'the window-path garble instrument', 'video/wcpar.rs': "the compositor's band workers (device side)",
-    'video/vperf.rs': 'the video-path instrument', 'video/fbdirect.rs': 'the direct-framebuffer paint registry',
-    'video/renderwedge.rs': "the render task's bounded waits", 'drivers/smart.rs': 'the AHCI driver SMART half',
+# Round 5 re-judge (r5/rejudge.py, the mention rule): KERNEL files naming pure-app code are mixed. Mentions of a
+# MIXED file are the device side handing off and keep a file KERNEL; the owner is the group named most.
+MOVED = {
+    'arch/aarch64/ga10b_fw.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)'),
+    'arch/aarch64/ga10b_ignite.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)'),
+    'arch/aarch64/genet.rs': ('ZIRCON', 'mixed by the mention rule: names app code (net_sntp.rs 5) (split owed: the kernel part stays)'),
+    'arch/aarch64/sched.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/desktop.rs 5, video/rowstore.rs 2, ui_status.rs 1) (split owed: the kernel part stays)'),
+    'arch/aarch64/sdmmc_tegra.rs': ('INSTALLER', 'mixed by the mention rule: names app code (install/mod.rs 22, install/fat32.rs 8, install/gpt.rs 3) (split owed: the kernel part stays)'),
+    'arch/x86_64/clockcore.rs': ('PRINCIPIA', 'mixed by the mention rule: names app code (clock/locale.rs 1) (split owed: the kernel part stays)'),
+    'arch/x86_64/elf.rs': ('MIDDEN', 'mixed by the mention rule: names app code (prefs.rs 1; midden_core 5) (split owed: the kernel part stays)'),
+    'arch/x86_64/interrupts.rs': ('LUMEN', 'mixed by the mention rule: names app code (lumen.rs 1) (split owed: the kernel part stays)'),
+    'arch/x86_64/linuxabi/exec.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)'),
+    'arch/x86_64/linuxabi/mod.rs': ('AULE', 'mixed by the mention rule: names app code (shell.rs 4, arch/x86_64/linuxabi/ldso.rs 4, arch/x86_64/linuxabi/selfbuild.rs 1) (split owed: the kernel part stays)'),
+    'arch/x86_64/linuxabi/proc.rs': ('AULE', 'mixed by the mention rule: names app code (arch/x86_64/linuxabi/ldso.rs 4) (split owed: the kernel part stays)'),
+    'arch/x86_64/linuxabi/sys.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 11, arch/x86_64/linuxabi/ldso.rs 1) (split owed: the kernel part stays)'),
+    'arch/x86_64/linuxabi/sys2.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 2) (split owed: the kernel part stays)'),
+    'arch/x86_64/linuxabi/sys3.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)'),
+    'arch/x86_64/linuxabi/vm.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)'),
+    'arch/x86_64/sched.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/lag.rs 14, drivers/xhci/ptp.rs 3, shell.rs 2, video/notify.rs 1) (split owed: the kernel part stays)'),
+    'audio/mod.rs': ('PRINCIPIA', 'mixed by the mention rule: names app code (prefs.rs 9, fs/apptrust.rs 3, video/status.rs 3, drivers/bt/avctp.rs 2, video/dialog.rs 2, drivers/bt/avdtp.rs 1) (split owed: the kernel part stays)'),
+    'boot.rs': ('DESKTOP', 'mixed by the mention rule: names app code (loginfurn.rs 2, shell.rs 1, video/lag.rs 1, video/wincap.rs 1) (split owed: the kernel part stays)'),
+    'bootpace.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/dock.rs 1, splash.rs 1) (split owed: the kernel part stays)'),
+    'bootwit.rs': ('VEIN', 'mixed by the mention rule: names app code (shell.rs 1; diag_core 6) (split owed: the kernel part stays)'),
+    'bus_route.rs': ('PRINCIPIA', 'mixed by the mention rule: names app code (prefs_client.rs 45) (split owed: the kernel part stays)'),
+    'console.rs': ('DESKTOP', 'mixed by the mention rule: names app code (ui.rs 17, video/termsel.rs 16, video/theme.rs 12, video/text.rs 7, video/keymap.rs 5, video/clipboard.rs 2, ui_status.rs 2, shelltask.rs 1, shellux.rs 1) (split owed: the kernel part stays)'),
+    'deadman.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/rowstore.rs 4) (split owed: the kernel part stays)'),
+    'drivers/block.rs': ('COMSCAN', 'mixed by the mention rule: names app code (drivers/xhci/ptp.rs 5, install/mod.rs 1) (split owed: the kernel part stays)'),
+    'drivers/dwi2c.rs': ('PRINCIPIA', 'mixed by the mention rule: names app code (prefs_core 4) (split owed: the kernel part stays)'),
+    'drivers/ehci/btbond.rs': ('HOLOCRON', 'mixed by the mention rule: names app code (fs/holocron.rs 1) (split owed: the kernel part stays)'),
+    'drivers/ehci/bthid.rs': ('HOLOCRON', 'mixed by the mention rule: names app code (drivers/ehci/btkeyseal.rs 6, shell.rs 5, drivers/bt/avdtp.rs 4, drivers/bt/sdp.rs 2, prefs.rs 1) (split owed: the kernel part stays)'),
+    'drivers/ehci/mod.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/termsel.rs 1, video/clipboard.rs 1, video/keymap.rs 1) (split owed: the kernel part stays)'),
+    'drivers/gpu/gen7_r11.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/wallpaper.rs 1) (split owed: the kernel part stays)'),
+    'drivers/hda.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/lag.rs 3, fs/jobs.rs 1, video/desktopbuild.rs 1, video/status.rs 1) (split owed: the kernel part stays)'),
+    'drivers/hda_amp.rs': ('PRINCIPIA', 'mixed by the mention rule: names app code (prefs.rs 1) (split owed: the kernel part stays)'),
+    'drivers/hidboot.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/fnrow.rs 3, video/prtscr.rs 2, video/keymap.rs 1) (split owed: the kernel part stays)'),
+    'drivers/i8042.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/keymap.rs 2) (split owed: the kernel part stays)'),
+    'drivers/realsense_imu.rs': ('SONDE', 'mixed by the mention rule: names app code (probe_core 2) (split owed: the kernel part stays)'),
+    'drivers/usb/uac.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/menubar.rs 2) (split owed: the kernel part stays)'),
+    'drivers/uvc.rs': ('SONDE', 'mixed by the mention rule: names app code (probe_core 1) (split owed: the kernel part stays)'),
+    'drivers/xhci/ftdi.rs': ('DESKTOP', 'mixed by the mention rule: names app code (splash.rs 1) (split owed: the kernel part stays)'),
+    'drivers/xhci/isoch.rs': ('SONDE', 'mixed by the mention rule: names app code (sonde.rs 1) (split owed: the kernel part stays)'),
+    'drivers/xhci/mod.rs': ('DESKTOP', 'mixed by the mention rule: names app code (drivers/xhci/ptp.rs 12, video/keymap.rs 11, video/lag.rs 3, video/appswitch.rs 1) (split owed: the kernel part stays)'),
+    'drivers/xhci/usbnet.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/desktopbuild.rs 1) (split owed: the kernel part stays)'),
+    'flightring.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/keymap.rs 1, loginfurn.rs 1) (split owed: the kernel part stays)'),
+    'fs/attrsys.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)'),
+    'fs/bootdisk.rs': ('INSTALLER', 'mixed by the mention rule: names app code (install/mod.rs 2) (split owed: the kernel part stays)'),
+    'fs/bootfat.rs': ('HOLOCRON', 'mixed by the mention rule: names app code (fs/holocron.rs 1, shell.rs 1) (split owed: the kernel part stays)'),
+    'fs/bootlog.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)'),
+    'fs/bootstep.rs': ('DESKTOP', 'mixed by the mention rule: names app code (splash.rs 5, fs/assoc.rs 4) (split owed: the kernel part stays)'),
+    'fs/fat.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 1, video/prtscr.rs 1) (split owed: the kernel part stays)'),
+    'fs/nameindex.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)'),
+    'fs/removable.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/notify.rs 3) (split owed: the kernel part stays)'),
+    'fs/rootacl.rs': ('PRINCIPIA', 'mixed by the mention rule: names app code (video/dialog.rs 3, prefs.rs 2, shell.rs 1; prefs_core 2) (split owed: the kernel part stays)'),
+    'fs/rootdisk.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 4) (split owed: the kernel part stays)'),
+    'fs/sysleaf.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 5) (split owed: the kernel part stays)'),
+    'fs/unafs.rs': ('MATRIX', 'mixed by the mention rule: names app code (install/mod.rs 2, fs/trash.rs 1, shell.rs 1, video/notify.rs 1; type_core 3) (split owed: the kernel part stays)'),
+    'fs/unafstime.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)'),
+    'fs/vfs.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)'),
+    'fs/volumes.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 3, fs/filetype.rs 1) (split owed: the kernel part stays)'),
+    'hidstall.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/lag.rs 3) (split owed: the kernel part stays)'),
+    'hw.rs': ('COMSCAN', 'mixed by the mention rule: names app code (drivers/xhci/ptp.rs 4) (split owed: the kernel part stays)'),
+    'install/ahciroot.rs': ('INSTALLER', 'mixed by the mention rule: names app code (install/partition.rs 4, install/selfinstall.rs 3) (split owed: the kernel part stays)'),
+    'lib.rs': ('PRINCIPIA', 'mixed by the mention rule: names app code (prefs.rs 1) (split owed: the kernel part stays)'),
+    'net_phy.rs': ('NET', 'mixed by the mention rule: names app code (net_dns.rs 15) (split owed: the kernel part stays)'),
+    'net_tick.rs': ('ZIRCON', 'mixed by the mention rule: names app code (net_sntp_client.rs 2) (split owed: the kernel part stays)'),
+    'netring3.rs': ('MATRIX', 'mixed by the mention rule: names app code (fs/apptrust.rs 1) (split owed: the kernel part stays)'),
+    'pal.rs': ('DESKTOP', 'mixed by the mention rule: names app code (ui.rs 5, video/lag.rs 2, video/theme.rs 2, video/keymap.rs 1) (split owed: the kernel part stays)'),
+    'pointerfeel.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/lag.rs 3, video/notify.rs 1) (split owed: the kernel part stays)'),
+    'power.rs': ('INSTALLER', 'mixed by the mention rule: names app code (install/abimage.rs 1, install/mod.rs 1, video/lock.rs 1) (split owed: the kernel part stays)'),
+    'procslot.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/rowstore.rs 1, video/strip.rs 1) (split owed: the kernel part stays)'),
+    'prof.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/lag.rs 1) (split owed: the kernel part stays)'),
+    'queuesleep.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/lag.rs 16, video/prtscr.rs 1) (split owed: the kernel part stays)'),
+    'ring3abi.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 2) (split owed: the kernel part stays)'),
+    'serialdoor.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shelltask.rs 6, shell.rs 1) (split owed: the kernel part stays)'),
+    'sessionwedge.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/lag.rs 4, video/text.rs 4, video/theme.rs 2, video/desktopbuild.rs 1, video/wallpaper.rs 1) (split owed: the kernel part stays)'),
+    'smolnet.rs': ('ZIRCON', 'mixed by the mention rule: names app code (net_sntp.rs 6, net_dns.rs 5, video/notify.rs 1) (split owed: the kernel part stays)'),
+    'sync.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/lag.rs 1) (split owed: the kernel part stays)'),
+    'termcolor.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/theme.rs 6) (split owed: the kernel part stays)'),
+    'video/backlight.rs': ('PRINCIPIA', 'mixed by the mention rule: names app code (video/settings.rs 3; prefs_core 4) (split owed: the kernel part stays)'),
+    'video/blitter.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/a11yfilter.rs 3) (split owed: the kernel part stays)'),
+    'video/brightkeys.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/bezel.rs 8, video/keymap.rs 1, video/fnrow.rs 1) (split owed: the kernel part stays)'),
+    'video/cursor.rs': ('DESKTOP', 'mixed by the mention rule: names app code (ui.rs 8, video/theme.rs 4, video/a11yfilter.rs 2, video/settings.rs 1, video/zoom.rs 1) (split owed: the kernel part stays)'),
+    'video/desktop_uefi.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/menubar.rs 6, video/theme.rs 6, splash.rs 4, video/dock.rs 3, video/status.rs 3, video/wincap.rs 2, loginfurn.rs 2, fs/assoc.rs 1, shell.rs 1, video/instgui.rs 1, video/desktop.rs 1, video/desktopbuild.rs 1, video/dnd.rs 1, video/powerui.rs 1, ui_status.rs 1) (split owed: the kernel part stays)'),
+    'video/dimidle.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/crystal.rs 1, video/lag.rs 1, video/login.rs 1) (split owed: the kernel part stays)'),
+    'video/edidsrc.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/dpi.rs 6, video/text.rs 1) (split owed: the kernel part stays)'),
+    'video/fbcon.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/text.rs 9, ui_status.rs 5, video/theme.rs 4, video/pulsewin.rs 2, splash.rs 2, loginfurn.rs 1) (split owed: the kernel part stays)'),
+    'video/fbdirect.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/strip.rs 2, video/desktopbuild.rs 1) (split owed: the kernel part stays)'),
+    'video/font.rs': ('DESKTOP', 'mixed by the mention rule: names app code (ui.rs 2) (split owed: the kernel part stays)'),
+    'video/framebuffer.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/zoom.rs 2) (split owed: the kernel part stays)'),
+    'video/mod.rs': ('DESKTOP', 'mixed by the mention rule: names app code (ui_status.rs 2, video/dock.rs 1, video/menubar.rs 1, video/notify.rs 1, video/strip.rs 1, video/theme.rs 1) (split owed: the kernel part stays)'),
+    'video/panicscreen.rs': ('DESKTOP', 'mixed by the mention rule: names app code (shell.rs 3, video/dialog.rs 3, video/notify.rs 2, video/theme.rs 2, video/fileview.rs 1, video/zoom.rs 1) (split owed: the kernel part stays)'),
+    'video/renderwedge.rs': ('PRINCIPIA', 'mixed by the mention rule: names app code (prefs.rs 2, video/lag.rs 2, shelltask.rs 1) (split owed: the kernel part stays)'),
+    'video/screen.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/strip.rs 4, video/a11yfilter.rs 3, video/menubar.rs 1, video/zoom.rs 1) (split owed: the kernel part stays)'),
+    'video/wcf.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/knurl.rs 5, video/theme.rs 5, video/ceramic.rs 2, video/paper.rs 1, ui.rs 1) (split owed: the kernel part stays)'),
+    'video/wcg.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/rowstore.rs 1) (split owed: the kernel part stays)'),
+    'video/witness.rs': ('DESKTOP', 'mixed by the mention rule: names app code (video/theme.rs 2) (split owed: the kernel part stays)'),
+    'wifi/firmware.rs': ('MIDDEN', 'mixed by the mention rule: names app code (shell.rs 2, video/dialog.rs 2) (split owed: the kernel part stays)'),
 }
-KERNEL_RULES = [
-    ('arch/x86_64/linuxabi/', 'the Linux syscall personality (the syscall boundary)'),
-    ('arch/', 'arch: boot, memory, scheduling, interrupts, syscalls, board drivers'),
-    ('drivers/', 'a device driver'),
-    ('wifi/', 'the Wi-Fi driver and its 802.11 link'),
-    ('fs/', 'a filesystem, the VFS or the kernel stores under it'),
-    ('install/', 'a disk write permit'),
-    ('input/', 'the input driver path'),
-    ('audio/', 'the audio sink seam (device side)'),
-    ('bus/', 'the bus attribute surface'),
-    ('clock/', 'the wall clock'),
-    ('', 'kernel instrument, boot, scheduling or console'),
-]
+for _f, (_o, _w) in MOVED.items():
+    app(_o, _w, _f)
+from kreasons import KREASON

@@ -1,8 +1,9 @@
-# What is in the kernel that is not kernel business (2026-12-14)
+# What is in the kernel that is not kernel business (2026-12-14, Round 5)
 
-The record of GATE-KERNELWALL's seed (SR10264, R142). Measured at base 99a98dab6: the kernel has 443 source files
-(626,543 lines) and 47 direct dependencies. 188 of those files (209,480 lines) and 25 of those dependencies are
-application code: they belong in programs that run outside the kernel.
+The record of GATE-KERNELWALL's seed (SR10264, R142). Measured at base 99a98dab6, in bytes of code (comments and
+whitespace removed): the kernel has 443 source files (11,842,967 bytes) and 47 direct dependencies. 286 of those files
+(8,790,465 bytes; 113 of them mixed) and 25 of those dependencies are application code, or hold some: they belong, in
+whole or in part, in programs that run outside the kernel. 157 files (3,052,502 bytes) are kernel business.
 
 The class of every row is the seat's engineering call, by this rule. **Kernel:** memory, scheduling, IPC and the
 bus, the syscall boundary, device drivers and their protocol state machines, filesystems and the block layer, the
@@ -11,52 +12,53 @@ side (scan-out, surface memory, input delivery to the focused window), boot and 
 font, and self-tests of those things. **Not kernel:** anything that decides how the desktop looks or behaves, any app
 or app-like face, media decoding and encoding, colour management beyond scan-out, preference and account stores and
 their formats, file-type and app-association tables, device profiles that are services, and test fixtures that
-exercise apps. A file that mixes both is not kernel, and the split is owed.
+exercise apps. A file that mixes both is not kernel, and the split is owed: its kernel half stays.
+
+**The mention rule (Round 5).** A file once judged kernel that names an application module or crate in its code is
+mixed, unless every such name is of a mixed file (the device side handing off to the kernel half). That moved 94 files,
+among them the kernel lock (sync.rs, which names video/lag.rs once), the block layer, the VFS and FAT, the xHCI and
+EHCI drivers, the boot console, the x86 and aarch64 schedulers, the Linux personality's system calls, and the video
+surface. Each owner below is the group such a file names most. A moved file's kernel half stays when it is split; until
+then its size only goes down like every other APP-DEBT file, and a new call into it from a kernel file is counted
+(`handoffs=`) and needs a ledger row naming that kernel file.
 
 One row per owner: the program that should hold this code. "Owed program" means no such program exists yet.
-Lines are each group's ceiling in the gate's registry (`unaos/scripts/kernelwall.registry`); a ceiling only goes down.
+Bytes are each group's ceiling in the gate's registry (`unaos/scripts/kernelwall.registry`); a ceiling only goes down.
 
-| Owner | Files | Lines | Three biggest files | What it is | Ring-3 owner |
-|---|---:|---:|---|---|---|
-| DESKTOP | 69 | 97,194 | video/wm.rs 34,128 · video/dock.rs 5,393 · video/desktop.rs 4,217 | Windows, dock, menu bar, login screen, the look and the fonts beyond the boot console | owed program: a desktop shell and window server |
-| MATRIX | 24 | 20,783 | video/quarry/live.rs 5,588 · video/quarry/ops.rs 1,732 · video/quarry/livedir.rs 1,483 | The file manager, the trash, file types and which program opens what | Matrix (Quarry) |
-| MIDDEN | 12 | 13,629 | shell.rs 9,073 · video/termsel.rs 1,333 · wifi/verb.rs 633 | The command shell and its commands | Midden |
-| PRINCIPIA | 11 | 13,113 | video/settings.rs 6,581 · prefs.rs 2,582 · prefs_client.rs 2,342 | The Settings window and the preference store | Principia |
-| STRIA | 6 | 10,903 | video/vplay.rs 5,392 · video/player.rs 2,450 · drivers/hda_play.rs 1,907 | The media player and the video editor, with eight media crates | Stria (hard: may only shrink) |
-| TESTS | 8 | 10,826 | tests.rs 8,768 · selftest.rs 1,219 · tests_watch.rs 360 | The test suite run as a kernel command, mostly app fixtures | owed program: a test runner |
-| INSTALLER | 15 | 10,118 | install/partition.rs 1,702 · video/instgui.rs 1,313 · install/selfinstall.rs 1,226 | The installer and the self-updater | the installer |
-| HOLOCRON | 4 | 7,085 | fs/users.rs 4,140 · fs/holocron.rs 1,836 · keyring.rs 932 | The keyring and the user account records | Holocron |
-| COMSCAN | 6 | 6,393 | drivers/xhci/ptp.rs 2,155 · drivers/xhci/mtp.rs 1,316 · drivers/bt/avdtp.rs 1,207 | Camera and phone file transfer, Bluetooth audio profiles, and an SBC audio encoder (783 lines more, compiled in from libs/media/sbc_core) | Comscan |
-| FACET | 3 | 3,248 | video/facet.rs 2,342 · video/facet_anim.rs 522 · video/facet_raw.rs 384 | The image viewer and the image decoders | Facet |
-| AULE | 11 | 3,158 | selfhost/extract.rs 1,083 · selfhost/mod.rs 436 · arch/x86_64/linuxabi/ldso.rs 269 | Self-build fixtures and dynamic linking done in the kernel | Aule |
-| TABULA | 4 | 2,358 | video/textedit.rs 767 · unaapp.rs 679 · video/fileview.rs 615 | The text viewer and editor | Tabula |
-| PULSE | 3 | 2,295 | video/pulsewin.rs 1,001 · video/perfhud.rs 759 · video/activity.rs 535 | The activity and load windows | Pulse |
-| VUG | 1 | 1,244 | rast_demo.rs 1,244 | A spinning-cube 3D demo | Vug |
-| SOUND | 1 | 1,205 | audio/mixer.rs 1,205 | Mixing every program's sound into the speaker | owed program: a sound server |
-| CAMERA | 1 | 1,172 | drivers/xhci/uvc.rs 1,172 | The camera picture decoded and shown in a window | owed program: a camera viewer |
-| MICA | 1 | 972 | fs/jobs.rs 972 | The jobs records | Mica |
-| SONDE | 1 | 847 | sonde.rs 847 | A test fixture for the Sonde probe | Sonde |
-| LUMEN | 1 | 634 | lumen.rs 634 | A test fixture for Lumen | Lumen |
-| GEODE | 1 | 611 | fs/geodew.rs 611 | The .geode archive writer | Geode |
-| ZIRCON | 2 | 598 | net_sntp_client.rs 472 · net_sntp.rs 126 | Setting the clock from the network | Zircon |
-| AETHER | 1 | 461 | aether.rs 461 | A test fixture for Aether | Aether |
-| VEIN | 1 | 372 | selfdiag.rs 372 | The installer's self-diagnosis | Vein |
-| NET | 1 | 261 | net_dns.rs 261 | Looking up names (DNS) | owed program: a name resolver |
+| Owner | Files | Mixed | Bytes | Three biggest files | What it is | Ring-3 owner |
+|---|---:|---:|---:|---|---|---|
+| DESKTOP | 117 | 50 | 4,855,175 | arch/x86_64/syscall.rs 581,647 · arch/aarch64/syscall.rs 483,015 · video/wm.rs 436,693 | Windows, dock, menu bar, login screen, the look and the fonts beyond the boot console | owed program: a desktop shell and window server |
+| MIDDEN | 32 | 21 | 641,760 | shell.rs 169,202 · fs/fat.rs 104,880 · fs/vfs.rs 67,749 | The command shell and its commands | Midden |
+| MATRIX | 26 | 2 | 575,185 | fs/unafs.rs 120,979 · video/quarry/live.rs 93,386 · video/quarry/ops.rs 38,115 | The file manager, the trash, file types and which program opens what | Matrix (Quarry) |
+| PRINCIPIA | 20 | 9 | 503,931 | video/settings.rs 182,909 · prefs.rs 66,484 · drivers/dwi2c.rs 54,331 | The Settings window and the preference store | Principia |
+| INSTALLER | 18 | 4 | 341,290 | arch/aarch64/sdmmc_tegra.rs 69,163 · fs/bootdisk.rs 43,449 · install/selfinstall.rs 39,883 | The installer and the self-updater | the installer |
+| TESTS | 8 | 8 | 321,354 | tests.rs 282,949 · selftest.rs 17,760 · tests_watch.rs 7,441 | The test suite run as a kernel command, mostly app fixtures | owed program: a test runner |
+| STRIA | 6 | 0 | 267,258 | video/vplay.rs 120,986 · video/player.rs 68,660 · drivers/hda_play.rs 51,226 | The media player and the video editor, with eight media crates | Stria (hard: may only shrink) |
+| COMSCAN | 8 | 2 | 261,540 | drivers/block.rs 93,873 · drivers/xhci/ptp.rs 49,861 · drivers/xhci/mtp.rs 31,859 | Camera and phone file transfer, Bluetooth audio profiles, and an SBC audio encoder (14,520 bytes more, compiled in from libs/media/sbc_core) | Comscan |
+| HOLOCRON | 7 | 4 | 250,586 | fs/users.rs 100,292 · drivers/ehci/bthid.rs 71,445 · keyring.rs 29,208 | The keyring and the user account records | Holocron |
+| ZIRCON | 5 | 3 | 173,373 | arch/aarch64/genet.rs 114,754 · smolnet.rs 44,192 · net_tick.rs 6,577 | Setting the clock from the network | Zircon |
+| SONDE | 4 | 3 | 126,790 | drivers/uvc.rs 57,735 · drivers/xhci/isoch.rs 32,049 · sonde.rs 21,850 | A test fixture for the Sonde probe | Sonde |
+| AULE | 13 | 2 | 100,970 | arch/x86_64/linuxabi/mod.rs 25,255 · selfhost/extract.rs 19,740 · arch/x86_64/linuxabi/proc.rs 10,887 | Self-build fixtures and dynamic linking done in the kernel | Aule |
+| FACET | 3 | 0 | 66,479 | video/facet.rs 42,769 · video/facet_raw.rs 12,442 · video/facet_anim.rs 11,268 | The image viewer and the image decoders | Facet |
+| TABULA | 4 | 0 | 52,637 | video/textedit.rs 17,484 · unaapp.rs 16,257 · video/fileview.rs 13,495 | The text viewer and editor | Tabula |
+| NET | 2 | 1 | 45,573 | net_phy.rs 41,900 · net_dns.rs 3,673 | Looking up names (DNS) | owed program: a name resolver |
+| PULSE | 3 | 0 | 39,248 | video/perfhud.rs 15,365 · video/activity.rs 12,787 · video/pulsewin.rs 11,096 | The activity and load windows | Pulse |
+| LUMEN | 2 | 1 | 38,585 | arch/x86_64/interrupts.rs 22,644 · lumen.rs 15,941 | A test fixture for Lumen | Lumen |
+| CAMERA | 1 | 1 | 28,020 | drivers/xhci/uvc.rs 28,020 | The camera picture decoded and shown in a window | owed program: a camera viewer |
+| SOUND | 1 | 1 | 24,249 | audio/mixer.rs 24,249 | Mixing every program's sound into the speaker | owed program: a sound server |
+| MICA | 1 | 0 | 20,727 | fs/jobs.rs 20,727 | The jobs records | Mica |
+| VUG | 1 | 0 | 17,424 | rast_demo.rs 17,424 | A spinning-cube 3D demo | Vug |
+| VEIN | 2 | 1 | 14,195 | selfdiag.rs 9,931 · bootwit.rs 4,264 | The installer's self-diagnosis | Vein |
+| GEODE | 1 | 0 | 13,056 | fs/geodew.rs 13,056 | The .geode archive writer | Geode |
+| AETHER | 1 | 0 | 11,060 | aether.rs 11,060 | A test fixture for Aether | Aether |
 
-The 25 dependencies by owner: STRIA audio_core av1_core demux_core h264_core h264enc_core timeline_core vp8_core
-yuv_core · DESKTOP font_core palette_core · MATRIX trash_core type_core type_registry_core · FACET pixel_core icc_core
-(and through pixel_core, raw_core and svg_core) · VEIN vein_core diag_core · PRINCIPIA prefs_core · MIDDEN midden_core ·
-HOLOCRON holocron_core · MICA jobs_core · SONDE probe_core · AULE ldso_core · VUG rast · GEODE geode_core.
+The 25 dependencies by owner: DESKTOP font_core palette_core · MIDDEN midden_core · MATRIX trash_core type_core type_registry_core · PRINCIPIA prefs_core · STRIA audio_core av1_core demux_core h264_core h264enc_core timeline_core vp8_core yuv_core · HOLOCRON holocron_core · SONDE probe_core · AULE ldso_core · FACET icc_core pixel_core · MICA jobs_core · VUG rast · VEIN diag_core vein_core · GEODE geode_core (and through pixel_core, raw_core and svg_core).
 
-Files that mix both and owe a split (the kernel half stays): video/wm.rs (scan-out, surface memory and input delivery
-stay), fs/users.rs (who a process is stays), tests.rs and the other TESTS files (self-tests of kernel parts stay),
-drivers/xhci/uvc.rs (the camera stream stays), audio/mixer.rs (the speaker seam stays), drivers/ehci/tpgest.rs (the
-trackpad report stays), video/colour.rs (a panel gamma table would stay), pwwire.rs (the console wire stays).
+The 94 files the mention rule moved: arch/aarch64/ga10b_fw.rs (MIDDEN), arch/aarch64/ga10b_ignite.rs (MIDDEN), arch/aarch64/genet.rs (ZIRCON), arch/aarch64/sched.rs (DESKTOP), arch/aarch64/sdmmc_tegra.rs (INSTALLER), arch/x86_64/clockcore.rs (PRINCIPIA), arch/x86_64/elf.rs (MIDDEN), arch/x86_64/interrupts.rs (LUMEN), arch/x86_64/linuxabi/exec.rs (MIDDEN), arch/x86_64/linuxabi/mod.rs (AULE), arch/x86_64/linuxabi/proc.rs (AULE), arch/x86_64/linuxabi/sys.rs (MIDDEN), arch/x86_64/linuxabi/sys2.rs (MIDDEN), arch/x86_64/linuxabi/sys3.rs (MIDDEN), arch/x86_64/linuxabi/vm.rs (MIDDEN), arch/x86_64/sched.rs (DESKTOP), audio/mod.rs (PRINCIPIA), boot.rs (DESKTOP), bootpace.rs (DESKTOP), bootwit.rs (VEIN), bus_route.rs (PRINCIPIA), console.rs (DESKTOP), deadman.rs (DESKTOP), drivers/block.rs (COMSCAN), drivers/dwi2c.rs (PRINCIPIA), drivers/ehci/btbond.rs (HOLOCRON), drivers/ehci/bthid.rs (HOLOCRON), drivers/ehci/mod.rs (DESKTOP), drivers/gpu/gen7_r11.rs (DESKTOP), drivers/hda.rs (DESKTOP), drivers/hda_amp.rs (PRINCIPIA), drivers/hidboot.rs (DESKTOP), drivers/i8042.rs (DESKTOP), drivers/realsense_imu.rs (SONDE), drivers/usb/uac.rs (DESKTOP), drivers/uvc.rs (SONDE), drivers/xhci/ftdi.rs (DESKTOP), drivers/xhci/isoch.rs (SONDE), drivers/xhci/mod.rs (DESKTOP), drivers/xhci/usbnet.rs (DESKTOP), flightring.rs (DESKTOP), fs/attrsys.rs (MIDDEN), fs/bootdisk.rs (INSTALLER), fs/bootfat.rs (HOLOCRON), fs/bootlog.rs (MIDDEN), fs/bootstep.rs (DESKTOP), fs/fat.rs (MIDDEN), fs/nameindex.rs (MIDDEN), fs/removable.rs (DESKTOP), fs/rootacl.rs (PRINCIPIA), fs/rootdisk.rs (MIDDEN), fs/sysleaf.rs (MIDDEN), fs/unafs.rs (MATRIX), fs/unafstime.rs (MIDDEN), fs/vfs.rs (MIDDEN), fs/volumes.rs (MIDDEN), hidstall.rs (DESKTOP), hw.rs (COMSCAN), install/ahciroot.rs (INSTALLER), lib.rs (PRINCIPIA), net_phy.rs (NET), net_tick.rs (ZIRCON), netring3.rs (MATRIX), pal.rs (DESKTOP), pointerfeel.rs (DESKTOP), power.rs (INSTALLER), procslot.rs (DESKTOP), prof.rs (DESKTOP), queuesleep.rs (DESKTOP), ring3abi.rs (MIDDEN), serialdoor.rs (MIDDEN), sessionwedge.rs (DESKTOP), smolnet.rs (ZIRCON), sync.rs (DESKTOP), termcolor.rs (DESKTOP), video/backlight.rs (PRINCIPIA), video/blitter.rs (DESKTOP), video/brightkeys.rs (DESKTOP), video/cursor.rs (DESKTOP), video/desktop_uefi.rs (DESKTOP), video/dimidle.rs (DESKTOP), video/edidsrc.rs (DESKTOP), video/fbcon.rs (DESKTOP), video/fbdirect.rs (DESKTOP), video/font.rs (DESKTOP), video/framebuffer.rs (DESKTOP), video/mod.rs (DESKTOP), video/panicscreen.rs (DESKTOP), video/renderwedge.rs (PRINCIPIA), video/screen.rs (DESKTOP), video/wcf.rs (DESKTOP), video/wcg.rs (DESKTOP), video/witness.rs (DESKTOP), wifi/firmware.rs (MIDDEN).
 
-Eleven places where a kernel file still uses an application crate are counted and may only go down:
-arch/aarch64/syscall.rs (holocron_core 1, midden_core 1), arch/x86_64/elf.rs (midden_core 5), arch/x86_64/syscall.rs
-(holocron_core 1), bootwit.rs (diag_core 6), drivers/dwi2c.rs (prefs_core 4), drivers/realsense_imu.rs (probe_core 2),
-drivers/uvc.rs (probe_core 1), fs/rootacl.rs (prefs_core 2), fs/unafs.rs (type_core 3), video/backlight.rs (prefs_core 4).
+No kernel file names an application module or crate today (`mentions=` is 0 on all 157 rows); 91 kernel files call
+into mixed files (`handoffs=`), the kernel lock most of all.
 
-A class changes by one edit of the registry row (with a ruling other than R142 when a seeded APP-DEBT row becomes
-KERNEL); the per-file reasons are the rows' ` -- ` text, and the seat's classifier is `seedtool/classes.py`.
+A class changes by one edit of the registry row (with a ruling, other than R142, whose text names the file, when a
+seeded APP-DEBT row becomes KERNEL); the per-file reasons are the rows' ` -- ` text, and the seat's classification is
+`seedtool/classes.py` with `seedtool/kreasons.py`.

@@ -14983,11 +14983,13 @@ GATES_SET="charter:unaos/scripts/charter-check.sh arch:unaos/scripts/arch-check.
 # LOCKTYPE (SR188 GATELOCKTYPE, BP-cores-20, B414/B823): every kernel spin lock is crate::sync::Mutex (the registry names it by
 # its site); a raw spin::Mutex / MutexGuard / spin::mutex::* / spin::RwLock* in the code of crates/kernel/src reds, save the
 # registry's own inner lock in sync.rs (exact path+line rows in the script, shrink-only); spin::Once and spin::Spin pass.
-# KERNELWALL (SR10264 GATE-KERNELWALL, R142: "only kernel stuff goes in the kernel"): the kernel crate's dependencies, its
-# cargo metadata closure (features pinned), its source files, its crossings into APP-DEBT crates, its out-of-tree includes, its
-# manifests, cargo configs, target specs, build lines and build environment against unaos/scripts/kernelwall.registry and the
-# frozen debt seed kernelwall.seed; APP-DEBT only shrinks (STRIA hard; other owners by a counted `raise` row, printed under
-# DEBT GREW). Its own 45-plant fixture self-test runs first (kernelwall-check.py; NO VERDICT rc 2 if cargo metadata fails offline).
+# KERNELWALL (SR10264 GATE-KERNELWALL, R142: "only kernel stuff goes in the kernel"): the kernel crate's dependencies, its own
+# resolution (cargo tree -p unaos-kernel, features pinned), its source files in bytes of code (comments and whitespace removed),
+# each KERNEL file's mentions of app code (only down, no row form), its out-of-tree includes, symlinks, manifests, cargo configs
+# up to the repo root, target specs, build commands and build environment against unaos/scripts/kernelwall.registry and the
+# frozen debt seed kernelwall.seed; APP-DEBT only shrinks (STRIA hard; other owners by a `raise` row naming a ledger row that
+# names the file, printed under DEBT GREW). Its own fixture self-test (one plant per RED tag) runs first; NO VERDICT rc 2 if
+# cargo tree or metadata fails offline.
 # SPECCOV (zenbook-ledger Z58 SPECCOVERAGE, BP-gates-15): every `:: TAG: … ->` verdict a typed lane's verbs print (verb -> its
 # register/defer fn -> that fn's same-file callee closure; tags by witness-owners.py's SITE, bodies by neutral-check.py's lex)
 # is named by a REQUIRE/OPTIONAL/FORBID/PENDING/COMPLETE/COUNT of the lane's spec or skipped there by `# COVERAGE-SKIP TAG why`;
@@ -15021,8 +15023,8 @@ _gates_one() { # $1 = repo root, $2 = gate name, $3 = log; prints the summary li
         blueprint) e=("$R") ;;   # BLUEPRINT: the repo root (the sheets are docs/dev/blueprint/, the anchors are tree paths)
         nonet) e=("$R/unaos") ;;   # NONET (B672): the unaos dir (the walk reads crates/kernel/src)
         nonetreach) e=("$R/unaos") ;;   # NONETREACH (B697): the unaos dir (the walk reads crates/kernel/src; imports nonet-check.py beside it)
-        locktype) e=("$R/unaos") ;;
-        kernelwall) e=("$R") ;;   # KERNELWALL (SR10264): the repo root (registry and seed in unaos/scripts, rulings and ledgers in docs/dev)   # LOCKTYPE (SR188): the unaos dir (the walk reads crates/kernel/src; the lexer is tools/neutral-check.py, imported)
+        locktype) e=("$R/unaos") ;;   # LOCKTYPE (SR188): the unaos dir (the walk reads crates/kernel/src; the lexer is tools/neutral-check.py, imported)
+        kernelwall) e=("$R") ;;   # KERNELWALL (SR10264): the repo root (registry and seed in unaos/scripts, rulings and ledgers in docs/dev)
         neutral|firmware) e=("$R") ;;   # NEUTRAL / FIRMWARE (SR166): the repo root (tools/neutral.allow, unaos/firmware, the ledgers)
         *) e=() ;;
     esac
@@ -15061,7 +15063,7 @@ _gates_plant() { # $1 = scratch repo root, $2 = gate: plants the defect, prints 
         neutral)    printf 'pub fn orinzzgateplant() {}\n' > "$K/video/zz_gateplant_neutral.rs"; echo zz_gateplant_neutral ;; # NEUTRAL (SR166): a board-named fn in a shared file with no allowlist row
         firmware)   printf '\177ELF\000\000zzgateplant' > "$C/unaos/firmware/zz_gateplant.bin"; echo zz_gateplant.bin ;; # FIRMWARE (SR166): a binary blob committed under unaos/firmware (R52)
         locktype)   printf 'pub static P: spin::Mutex<u8> = spin::Mutex::new(0);\n' > "$K/video/zz_gateplant_locktype.rs"; echo zz_gateplant_locktype ;; # LOCKTYPE (SR188): a raw spin::Mutex static outside sync.rs (the 38 LOCKREG2 swept)
-        kernelwall) printf 'pub fn edit(t: &mut timeline_core::Timeline) { t.clear(); }\n' > "$K/video/zz_gateplant_kernelwall.rs"; echo zz_gateplant_kernelwall ;; # KERNELWALL (SR10264): the NLE6 shape — a new kernel file using the editor's timeline core
+        kernelwall) printf 'pub fn kw_edit(t: &mut timeline_core::Timeline) { t.clear(); }\n' >> "$K/allocator.rs"; echo 'RED [mention.grew] KERNEL file allocator.rs' ;; # KERNELWALL (SR10264): the NLE6 shape on a REGISTERED kernel file — the heap's file calls the editor's timeline core (the call wall, no row form); allocator.rs is restored from the selftest's backup
         speccov)    printf 'COMPLETE :: ZZGATEPLANT: nothing ::\n' > "$C/unaos/scripts/specs/zz_gateplant.spec" && printf '# for v in platform:PLATFORM; do :; done # SPEC-%s: zz_gateplant.spec platform\n' COVERAGE >> "$C/unaos/arroyo"; echo zz_gateplant.spec ;; # SPECCOV (Z58): a marked lane whose spec scores none of its verb's verdicts (PLATFORM unscored; the planted comment carries its own `for v in` list, so it is no marker-drift); arroyo is restored from the selftest's backup, the planted spec is read by no later gate (speccov is the set's last row)
         *) return 1 ;;
     esac
@@ -15097,7 +15099,7 @@ gates_selftest() {
     for p in $GATES_SET; do
         n="${p%%:*}"; plants=$((plants+1)); log="$C/.gate-$n.log"
         rm -rf "$C.bak"; mkdir -p "$C.bak"
-        cp -p "$C/docs/dev/STATUS.tsv" "$C/unaos/libs/sys/midden_core/src/lib.rs" "$C/unaos/scripts/banner-cert.sh" "$C/unaos/arroyo" "$C/unaos/scripts/mbench.py" "$C/unaos/scripts/orin-specscore.py" "$C.bak/"
+        cp -p "$C/docs/dev/STATUS.tsv" "$C/unaos/libs/sys/midden_core/src/lib.rs" "$C/unaos/scripts/banner-cert.sh" "$C/unaos/arroyo" "$C/unaos/scripts/mbench.py" "$C/unaos/scripts/orin-specscore.py" "$C/unaos/crates/kernel/src/allocator.rs" "$C.bak/"
         tok="$(_gates_plant "$C" "$n")" || tok=""
         rc=0; line="$(_gates_one "$C" "$n" "$log")" || rc=$?
         if [ -n "$tok" ] && [ "$rc" -ne 0 ] && [ "$rc" -ne 127 ] && LC_ALL=C grep -a -q -F -- "$tok" "$log"; then
@@ -15108,6 +15110,7 @@ gates_selftest() {
         rm -f "$C"/unaos/crates/kernel/src/video/zz_gateplant_*.rs "$C"/unaos/crates/kernel/src/video/dockzz_gateplant_*.rs "$C"/unaos/crates/kernel/src/zz_gateplant_reachhop.rs "$C/docs/dev/blueprint/zzgateplant.md" "$C/unaos/firmware/zz_gateplant.bin"; rm -rf "$C/zzgateplant"
         cp -p "$C.bak/STATUS.tsv" "$C/docs/dev/"; cp -p "$C.bak/lib.rs" "$C/unaos/libs/sys/midden_core/src/"
         cp -p "$C.bak/banner-cert.sh" "$C.bak/mbench.py" "$C.bak/orin-specscore.py" "$C/unaos/scripts/"; cp -p "$C.bak/arroyo" "$C/unaos/"
+        cp -p "$C.bak/allocator.rs" "$C/unaos/crates/kernel/src/"
     done
     rm -rf "$C.bak"
     echo "GATEPATH selftest: plants=${plants} caught=${caught} -> $([ "$caught" -eq "$plants" ] && echo PASS || echo FAIL)"

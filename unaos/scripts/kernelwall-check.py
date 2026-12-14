@@ -4,73 +4,101 @@
 #
 # kernelwall-check — GATE-KERNELWALL (LEDGER SR10264; R142: "only kernel stuff goes in the kernel" / "build should go
 # red if anything even remotely similar happens with the kernel"). Design of record:
-# docs/dev/evidence/wave36-local/kernelwall/DESIGN.md (Round 4). How to merge through it: README.md beside it.
+# docs/dev/evidence/wave36-local/kernelwall/DESIGN.md (Round 4 as amended by Round 5). How to merge through it:
+# README.md beside it.
 #
 # WHY. From 4af3f1dca (NLE6, 2026-10-27) a timeline editor was built inside the kernel's Player (video/vplay.rs,
 # timeline_core linked into ring 0) beside the ring-3 Stria, and no gate saw it. This gate holds the kernel crate's
-# dependencies, its dependency closure, its files, its build lines and its build environment to ONE registry
+# dependencies, its resolution, its files, its build commands and its build environment to ONE registry
 # (scripts/kernelwall.registry) and the debt inventory of 2026-12-14 (scripts/kernelwall.seed, frozen: its sha256 is
 # SEED_SHA256 below). Every entry is KERNEL (with its reason) or APP-DEBT (with its ring-3 owner and a ruling).
 #
-# WALLS (each finding prints `RED <what> <name>`):
-#   DEPS      every direct dependency of unaos-kernel (all tables, both arches, optional ones included: the closure is
-#             `cargo metadata --offline --all-features`, i.e. every kernel knob; the shared cores are outside the
-#             workspace, so their own optional features are on only when asked for) has a `dep` row with the same
-#             package name and source (crates.io or an in-repo path; any other source, a rename, has no row form);
-#             a direct dependency not in the seed needs `ruled:R<n>` (not R142) whatever its class.
-#   CLOSURE   every package of the closure has a `dep` or `via` row; its resolved feature list is its row's
-#             `features=`; an edge from a KERNEL package to an APP-DEBT package needs an `edge` row with a ruling;
-#             a build script in any path package needs `build=yes`; a KERNEL path crate carries `lines=` (tripwire).
-#   FILES     every file under crates/kernel/src has a `file` row. KERNEL rows: `lines=`, RED past
-#             lines + max(200, min(lines/4, 300)). APP-DEBT rows: `ceiling=` (seed-capped, ratchet: growth RED, a shrink
-#             RED until the ceiling is lowered to the printed number). STRIA (the media player and editor) is HARD:
-#             no raise row possible. Other owners: growth is RED unless a `raise` row names the file, the new ceiling,
-#             a LEDGER id that resolves and what was fixed; raises print under DEBT GREW. `group` and `total` rows.
-#   SYMBOLS   a KERNEL file naming an APP-DEBT crate (`c::`, `use c`, `extern crate c`, its `as` aliases) needs a
-#             `cross` row with its count (ratchet); a KERNEL path crate naming one is RED with no row form.
-#   INCLUDES  `include!`/`include_str!`/`include_bytes!`/`#[path]`/`#[cfg_attr(.., path = ..)]` in code, resolved against
-#             the including file: code (`include!`, `#[path]`) from outside the crate is RED unless the seed holds it
-#             (two at 2026-12-14: sbc_core's SBC encoder in drivers/bt/avdtp.rs, the bootloader's kelfsha.rs in
-#             install/abimage.rs) and its `lines=` ratchet holds; data from outside, or a non-literal data include,
-#             needs an `include` row; the one non-literal `include!` allowed is a build=yes crate's OUT_DIR file.
-#   MANIFEST  no build.rs / `build =` / `[lib]`/`[[bin]]` path in the kernel; no [patch]/[replace] in unaos/Cargo.toml
-#             or the kernel manifest; the three .cargo/config.toml pinned by sha256; every unaos/*.json target spec's
-#             link keys pinned.
-#   BUILD     the kernel build sites (arroyo's `cd "$WORKSPACE_DIR/crates/kernel"` blocks, `_cfg_slot_worker`, any cargo
-#             line naming crates/kernel or unaos-kernel in arroyo or scripts/*.sh, the builder's current_dir chain)
-#             are counted (`buildsites`); every flag token on them is a `buildflag` row (--extern, -L, -l, a wrapper,
-#             RUSTC, a linker, any link-arg but the Pi linker script: no row form); NIGHTLY_FLAGS and
-#             KERNEL_FP_RUSTFLAGS are `buildvar` rows; every export / standalone assignment of a cargo or rustc
-#             variable in arroyo, the builder and scripts/*.sh is a `buildenv` row.
-# NAMED OPEN (not seen by this gate): code swapped inside an APP-DEBT file at an equal line count; growth of an
-# APP-DEBT path crate (shared with ring 3) reached through an existing APP-DEBT file; a new KERNEL file holding app
-# code that names no APP-DEBT crate (its row's reason is a visible diff, not judged); calls and re-exports through
-# APP-DEBT kernel modules (`crate::video::vplay::…`; a call walk is owed); a second version of a registered crates.io
-# crate (rows key on name and source); `#[path]` inside an inline `mod {}` (resolved as file-relative); ~/.cargo and
-# the developer's own shell environment; crates/bootloader, builder and dev-dependencies (ring 0 is the kernel crate).
+# UNIT. Every size is the bytes of a file's text with comments and all whitespace removed (string contents kept). A
+# newline count is passed by folding code onto an existing line; this unit is not.
+#
+# WALLS (each finding prints `RED [tag] …`; every tag has a self-test plant asserting on it):
+#   DEPS      the kernel's own resolution (`cargo tree -p unaos-kernel --all-features --target all -e normal,build
+#             --offline`): every direct dependency is a `dep` row (crates.io or an in-repo path; a git source or a
+#             rename has no row form); a dependency not in the seed cites a ruling whose row names it.
+#   CLOSURE   every crate of that resolution is a `dep` or `via` row carrying its resolved features; a `via` row not in
+#             the seed whose class is APP-DEBT cites a ruling naming it; a KERNEL crate depending on an APP-DEBT crate
+#             needs an `edge` row with a ruling naming it; a build script needs build=yes, an in-repo one its sha256.
+#             KERNEL path crates carry size= (headroom as KERNEL files; above the seed needs a ledger row naming the
+#             crate). APP-DEBT path crates carry size= as a ratchet, grown only by `raise crate:<name>` naming a ledger
+#             row that names the crate — except the Stria crates (STRIA_CRATES), which ring-3 Stria grows freely: for
+#             those the kernel's resolved features and the set of their items named from kernel files are seeded and
+#             may not grow, with no row form.
+#   FILES     every file under crates/kernel/src is a `file` row. KERNEL: size= with headroom max(1024, min(size/4,
+#             8192)), mods= (module declarations, inline or not), mentions= and handoffs= (CALLS); a row whose size=,
+#             mods= or handoffs= is above its seed, or a row not in the seed, needs ledger=<id> whose row names the file. APP-DEBT: ceiling=,
+#             a ratchet (a shrink is red until the ceiling is lowered); STRIA is hard (no raise row); other owners grow
+#             only by a `raise` row naming a ledger row that names the file, printed under DEBT GREW. A new APP-DEBT
+#             file cites a ruling naming it. `group` rows and `total` are the sums and never above the seed.
+#   CALLS     each KERNEL file's mentions of APP-DEBT kernel modules (`video::vplay`, `video::{vplay}`, `vplay::` once
+#             imported, a child named by its parent), of APP-DEBT crates, and of aliases an APP-DEBT file re-exports
+#             (`pub use c as a`) are seeded (mentions=) and only go down; a rise is RED with no row form. Mentions of a
+#             file seeded MIXED (split owed: its kernel half stays) are hand-offs (handoffs=): seeded, and a rise is a
+#             registration naming a ledger row that names the file, as for size= (drivers stay writable: sync.rs, the
+#             kernel lock, is mixed by the mention rule and named from 48 KERNEL files).
+#   INCLUDES  include!/include_str!/include_bytes!/#[path]/#[cfg_attr(.., path)] in code, resolved with realpath:
+#             code from outside its crate only as seeded (two on 2026-12-14), size-ratcheted; data from outside, or a
+#             non-literal data include, an `include` row; the one non-literal include! allowed is an OUT_DIR file of a
+#             build=yes crate. A symlink under kernel/src or in a linked path crate: RED, no row form.
+#   MANIFEST  no build.rs / `build =` / [lib]/[[bin]] path in the kernel; no [patch]/[replace]; `.cargo/config` and
+#             `.cargo/config.toml` pinned by sha256 in every directory from crates/kernel up to the repo root, present
+#             or absent; every unaos/*.json target spec's link keys pinned.
+#   BUILD     the kernel cargo commands (arroyo's `cd "$WORKSPACE_DIR/crates/kernel"` blocks, `_cfg_slot_worker`, any
+#             cargo command naming crates/kernel or unaos-kernel in arroyo or scripts/*.sh, the builder's kernel Command
+#             and every later call on it) are counted and split into words (env prefixes, flags joined with their value,
+#             everything after `--` one word); every word is a `buildflag` row, and link-arg/link-args, --extern, -L, -l,
+#             wrappers, RUSTC=, linkers and builder arguments that are not literals (but the features list) have no row
+#             form (the Pi linker script excepted); a `$VAR` not in the seed has no row form; NIGHTLY_FLAGS and
+#             KERNEL_FP_RUSTFLAGS are `buildvar` rows; exports of cargo/rustc variables are `buildenv` rows.
+# NAMED OPEN (not seen by this gate): code swapped inside an APP-DEBT file at an equal size; growth inside a function
+# the kernel already calls in a Stria crate, or inside any item it names (the item set is held, not the bodies); items
+# reached through an imported submodule of a Stria crate (`use c::ops; ops::new_fn`); a new KERNEL file whose ledger row
+# names it but which holds app code naming no APP-DEBT code; a hand-off registered under a ledger row may reach the app
+# half of a mixed file (the wall counts calls into the file, not which half answers); the values of the seeded `$VAR`s (KERNEL_FEATURES and the rest) are built elsewhere in arroyo; a second version
+# of a registered crates.io crate (rows key on name and source); ~/.cargo and the shell environment; crates/bootloader,
+# builder and dev-dependencies (ring 0 is the kernel crate).
 #
 # STRICT: UNAOS_KERNELWALL_STRICT=1 turns every APP-DEBT row present and every raise row RED.
-# CONTROLS (exit 2, NO VERDICT, never green): cargo metadata fails offline or takes > 60 s; the closure lacks
-# unaos-kernel or holds < 40 packages; the kernel scan holds < 200 files or no main.rs; RULINGS.md, the registry or
-# the seed do not parse; the self-test (an on-disk fixture tree read by the same functions, one green control and one
-# mutation per go-red) fails. The self-test runs first on every run.
+# CONTROLS (exit 2, NO VERDICT, never green): cargo tree / metadata fail offline or take > 60 s; the resolution lacks
+# unaos-kernel or holds < 40 crates or < 40 edges; < 200 kernel files, no main.rs or < 20 directories walked; < 3
+# manifest tables parsed; < 6 build sites; < 10 edges out of KERNEL crates or < 10 files in KERNEL path crates (the two
+# walls that expect zero findings, `edge` and `crate.names`); RULINGS.md, the registry or the seed do not parse; the self-test fails.
+# Their counts print on the `controls:` line, so a zero finding is told from a pattern that saw nothing.
 #
 #   unaos/scripts/kernelwall-check.py [<repo root>]     exit 0 green (debt printed) · 1 RED · 2 NO VERDICT
 #   unaos/scripts/kernelwall-check.py --selftest       the fixture alone
-#   unaos/scripts/kernelwall-check.py --emit <repo>    print the measured model as JSON
-import hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile
 
-SEED_SHA256 = 'ff0dc8cae86b877518d5b381bf5c6c6b9b1560e5495d55f316b237cc15f8f94d'
-HARD_OWNERS = {'STRIA'}                     # R142 seat ruling 2026-12-14: the media player and editor may only shrink
+SEED_SHA256 = '973632dcf42af23d84aaf979b7653a46d69bd6e657ac9d7495a419253a514015'
+HARD_OWNERS = {'STRIA'}                     # the media player and editor may only shrink (coordinator ruling 2026-12-14)
+STRIA_CRATES = {'audio_core', 'demux_core', 'vp8_core', 'av1_core', 'yuv_core', 'timeline_core', 'h264enc_core', 'h264_core'}
 SEED_RULING = 'R142'
+SEED_SUBJECT = 'SR10264'                    # R142's row names it; a SEEDED row's ruling may name it for its subject
 CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index'
 PI_LINK = 'RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/kernel/pi-baremetal.ld"'
 ENVNAMES = r'(?:RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_\w+|CARGO_TARGET_\w+|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|RUSTDOCFLAGS|RUSTUP_TOOLCHAIN)'
 LINK_KEYS = ('linker', 'linker-flavor', 'pre-link-args', 'post-link-args', 'late-link-args', 'late-link-args-dynamic',
              'late-link-args-static', 'pre-link-objects', 'post-link-objects', 'pre-link-objects-fallback',
              'post-link-objects-fallback', 'link-script', 'link-self-contained')
-CARGO_CONFIGS = ('unaos/crates/kernel/.cargo/config.toml', 'unaos/.cargo/config.toml', '.cargo/config.toml')
+CARGO_DIRS = ('unaos/crates/kernel', 'unaos/crates', 'unaos', '')
+CARGO_CONFIGS = tuple(os.path.join(d, '.cargo', n) for d in CARGO_DIRS for n in ('config', 'config.toml'))
 KSRC = 'unaos/crates/kernel/src'
+PAIRFLAGS = ('-C', '-Z', '--target', '--config', '--manifest-path', '--extern', '-L', '-l', '--features', '--target-dir',
+             '-p', '--package')
+
+# every RED tag; the self-test fails if one has no plant that caught it
+TAGS = ('seed', 'reason', 'rename', 'source', 'dep.new', 'dep.class', 'dep.owner', 'dep.cite', 'dep.stale', 'ruling',
+        'via.new', 'via.parent', 'via.stale', 'edge', 'features', 'stria.features', 'stria.item', 'build', 'buildrs',
+        'crate.ktrip', 'crate.kreg', 'crate.grew', 'crate.shrank', 'crate.names', 'file.new', 'file.class',
+        'kfile.trip', 'kfile.mods', 'kfile.reg', 'handoff.grew', 'mention.grew', 'mention.shrank', 'mention.reg', 'appfile.grew',
+        'appfile.shrank', 'appfile.ceiling', 'appfile.owner', 'file.stale', 'raise.hard', 'raise.target', 'raise.ledger',
+        'raise.low', 'group', 'total', 'strict', 'include.code', 'include.codesize', 'include.data', 'include.nonlit',
+        'include.stale', 'symlink', 'manifest', 'config', 'targetspec', 'buildsites', 'flag.hard', 'flag.new',
+        'flag.stale', 'flag.var', 'buildvar', 'buildenv', 'buildenv.stale')
 
 
 class NoVerdict(Exception):
@@ -88,7 +116,7 @@ def _blank(s):
 
 
 def lex2(text):
-    """(code with strings, code only): comments blanked in both, string bodies also blanked in the second."""
+    """(code with strings, code only): comments blanked in both, string bodies also blanked in the second; same length."""
     a, b, pos, n = [], [], 0, len(text)
     while True:
         m = TOK.search(text, pos)
@@ -108,12 +136,12 @@ def lex2(text):
                 i = k.end()
             a.append(_blank(text[m.start():i])); b.append(_blank(text[m.start():i])); pos = i; continue
         if t.startswith("'"):
-            a.append(t); b.append("' '"[:len(t)] if len(t) == 3 else ' ' * len(t)); pos = m.end(); continue
-        if m.group(1) is not None:                    # raw string r#"…"#
+            a.append(t); b.append(' ' * len(t)); pos = m.end(); continue
+        if m.group(1) is not None:
             end = '"' + m.group(1)
             j = text.find(end, m.end())
             j = n if j < 0 else j + len(end)
-        else:                                          # "…" / b"…"
+        else:
             i = m.end()
             while True:
                 k = STREND.search(text, i)
@@ -130,9 +158,13 @@ def lex2(text):
     return ''.join(a), ''.join(b)
 
 
-def nlines(path):
-    with open(path, 'rb') as f:
-        return f.read().count(b'\n')
+def size_of(withstr):
+    return len(re.sub(r'\s+', '', withstr).encode('utf-8'))
+
+
+def read_text(path):
+    with open(path, encoding='utf-8', errors='replace') as f:
+        return f.read()
 
 
 def sha256_file(path):
@@ -142,8 +174,18 @@ def sha256_file(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+def headroom(n):
+    return max(1024, min(n // 4, 8192))
+
+
 # ── registry and seed ──────────────────────────────────────────────────────────────────────────────────────────
-def parse_rows(text, what):
+KINDS = {'dep', 'via', 'edge', 'file', 'include', 'raise', 'group', 'total', 'buildsites', 'buildflag', 'buildvar',
+         'buildenv', 'cargoconfig', 'targetspec'}
+SEEDKINDS = {'direct', 'closure', 'appdep', 'appvia', 'pkgfeat', 'pkgsize', 'appfile', 'kfile', 'item', 'codeinc',
+             'group', 'total', 'buildref'}
+
+
+def parse_rows(text, what, kinds):
     rows = []
     for no, raw in enumerate(text.split('\n'), 1):
         line = raw.strip()
@@ -166,124 +208,188 @@ def parse_rows(text, what):
                 k, v = t.split('=', 1); kw[k] = v
             else:
                 pos.append(t)
+        if toks[0] not in kinds:
+            raise NoVerdict('%s line %d: unknown row kind %r' % (what, no, toks[0]))
+        for k in ('size', 'ceiling', 'mods', 'mentions', 'app-debt-size', 'count'):
+            if k in kw and not re.match(r'^\d+$', kw[k]):
+                raise NoVerdict('%s line %d: %s=%r is not a number' % (what, no, k, kw[k]))
         rows.append({'kind': toks[0], 'pos': pos, 'kw': kw, 'ruled': ruled, 'reason': reason, 'arg': arg,
                      'line': no, 'raw': raw.strip()})
-    kinds = {'dep', 'via', 'edge', 'file', 'cross', 'include', 'raise', 'group', 'total', 'buildsites', 'buildflag',
-             'buildvar', 'buildenv', 'cargoconfig', 'targetspec', 'direct', 'appdep', 'appfile', 'pkgfeat', 'codeinc'}
-    for r in rows:
-        if r['kind'] not in kinds:
-            raise NoVerdict('%s line %d: unknown row kind %r' % (what, r['line'], r['kind']))
     return rows
 
 
-def known_rulings(repo):
+def ruling_rows(repo):
     p = os.path.join(repo, 'docs/dev/RULINGS.md')
     if not os.path.isfile(p):
         raise NoVerdict('docs/dev/RULINGS.md is missing')
-    live = {}
-    for line in open(p, encoding='utf-8', errors='replace'):
+    out = {}
+    for line in read_text(p).split('\n'):
         m = re.match(r'^\| (R\d+)(?: \([^)]*\))? \|', line)
         if m:
             dead = re.search(r'\|\s*(retracted|superseded)\s*\|', line) is not None
-            live[m.group(1)] = live.get(m.group(1), False) or not dead
-    if len(live) < 10:
-        raise NoVerdict('RULINGS.md yields %d ruling rows' % len(live))
-    return live
+            live, text = out.get(m.group(1), (False, ''))
+            out[m.group(1)] = (live or not dead, text + '\n' + line)
+    if len(out) < 10:
+        raise NoVerdict('RULINGS.md yields %d ruling rows' % len(out))
+    return out
 
 
-def known_ledger_ids(repo):
-    ids = set()
+def ledger_rows(repo):
+    rows = {}
     paths = [os.path.join(repo, 'docs/dev/LEDGER.md')]
     osd = os.path.join(repo, 'docs/dev/OS')
     if os.path.isdir(osd):
         paths += [os.path.join(osd, f) for f in sorted(os.listdir(osd)) if f.endswith('-ledger.md')]
     for p in paths:
         if os.path.isfile(p):
-            ids |= set(re.findall(r'^\| ([A-Z]+\d+) \|', open(p, encoding='utf-8', errors='replace').read(), re.M))
-    return ids
+            for line in read_text(p).split('\n'):
+                m = re.match(r'^\| ([A-Z]+\d+) \|', line)
+                if m:
+                    rows[m.group(1)] = rows.get(m.group(1), '') + '\n' + line
+    return rows
 
 
-# ── measuring the tree ─────────────────────────────────────────────────────────────────────────────────────────
-def run_metadata(repo):
+# ── the resolution ─────────────────────────────────────────────────────────────────────────────────────────────
+def run_cmd(argv, cwd, what):
     try:
-        p = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--offline', '--all-features'],
-                           cwd=os.path.join(repo, 'unaos'), capture_output=True, text=True, timeout=60)
+        p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=60)
     except FileNotFoundError:
         raise NoVerdict('cargo is not on PATH')
     except subprocess.TimeoutExpired:
-        raise NoVerdict('cargo metadata --offline took more than 60 s')
+        raise NoVerdict('%s took more than 60 s' % what)
     if p.returncode != 0:
-        raise NoVerdict('cargo metadata --offline failed rc=%d: %s' % (p.returncode, p.stderr.strip()[-300:]))
-    return json.loads(p.stdout)
+        raise NoVerdict('%s failed rc=%d: %s' % (what, p.returncode, p.stderr.strip()[-300:]))
+    return p.stdout
 
 
-def src_key(pkg, repo):
-    s = pkg.get('source')
-    if s is None:
-        return 'path:' + os.path.relpath(os.path.dirname(pkg['manifest_path']), repo)
-    if s == CRATES_IO:
-        return 'crates.io'
-    return 'other:' + s
+def run_metadata(repo):
+    return json.loads(run_cmd(['cargo', 'metadata', '--format-version', '1', '--offline', '--all-features'],
+                              os.path.join(repo, 'unaos'), 'cargo metadata --offline'))
 
 
-def closure(meta, repo, min_pkgs):
+def run_tree_cmd(repo):
+    return run_cmd(['cargo', 'tree', '-p', 'unaos-kernel', '--all-features', '--offline', '-e', 'normal,build',
+                    '--target', 'all', '--prefix', 'depth', '-f', '{p}|{f}'], os.path.join(repo, 'unaos'),
+                   'cargo tree -p unaos-kernel --offline')
+
+
+TREELINE = re.compile(r'^(\d+)(\S+) v(\S+)((?: \([^)]*\))*)\|(.*?)(?: \(\*\))?$')
+
+
+def meta_to_tree(meta):
+    """cargo-tree `--prefix depth -f '{p}|{f}'` text rendered from a metadata resolve (the self-test's fixtures)."""
     pk = {p['id']: p for p in meta['packages']}
-    nodes = {n['id']: n for n in (meta.get('resolve') or {}).get('nodes', [])}
-    kid = [i for i, p in pk.items() if p['name'] == 'unaos-kernel']
-    if len(kid) != 1 or kid[0] not in nodes:
+    nodes = {n['id']: n for n in meta['resolve']['nodes']}
+    kid = [i for i, p in pk.items() if p['name'] == 'unaos-kernel'][0]
+    out, seen = [], set()
+
+    def show(i, d):
+        p = pk[i]
+        s = p.get('source')
+        where = ' (%s)' % os.path.dirname(p['manifest_path']) if s is None else ('' if s == CRATES_IO else ' (%s)' % s)
+        dup = i in seen
+        out.append('%d%s v%s%s|%s%s' % (d, p['name'], p.get('version', '0.1.0'), where,
+                                        ','.join(sorted(nodes[i].get('features', []))), ' (*)' if dup else ''))
+        if dup:
+            return
+        seen.add(i)
+        for dd in sorted(nodes[i]['deps'], key=lambda x: pk[x['pkg']]['name']):
+            if not all(k.get('kind') == 'dev' for k in dd.get('dep_kinds', [{}])):
+                show(dd['pkg'], d + 1)
+    show(kid, 0)
+    return '\n'.join(out) + '\n'
+
+
+def closure(tree, meta, repo, min_pkgs, min_edges):
+    pkgs, edges, direct, stack, root = {}, set(), set(), [], None
+    rrepo = os.path.realpath(repo)
+    for line in tree.split('\n'):
+        if not line.strip():
+            continue
+        m = TREELINE.match(line)
+        if not m:
+            raise NoVerdict('cargo tree line not understood: %r' % line[:120])
+        d, name, ver, parens, feats = int(m.group(1)), m.group(2), m.group(3), m.group(4), m.group(5)
+        src = 'crates.io'
+        for pv in re.findall(r' \(([^)]*)\)', parens):
+            if pv != 'proc-macro':
+                src = ('path:' + os.path.relpath(os.path.realpath(pv), rrepo)) if pv.startswith('/') else 'other:' + pv
+        key = (name, src)
+        stack = stack[:d]
+        if d == 0:
+            root = key
+        else:
+            e = pkgs.setdefault(key, {'name': name, 'source': src, 'features': set(), 'build': False,
+                                      'versions': set(), 'dir': None})
+            e['versions'].add(ver)
+            e['features'] |= set(f for f in feats.split(',') if f)
+            if stack[-1] == root:
+                direct.add(key)
+            else:
+                edges.add((stack[-1], key))
+        stack.append(key)
+    if not root or root[0] != 'unaos-kernel':
+        raise NoVerdict('cargo tree printed no unaos-kernel root')
+    if len(pkgs) < min_pkgs or len(edges) < min_edges:
+        raise NoVerdict('the resolution holds %d crates and %d edges (control: >= %d and >= %d)' % (
+            len(pkgs), len(edges), min_pkgs, min_edges))
+    byname = {}
+    for p in meta['packages']:
+        byname.setdefault((p['name'], p.get('version')), []).append(p)
+    kpk = [p for p in meta['packages'] if p['name'] == 'unaos-kernel']
+    if len(kpk) != 1:
         raise NoVerdict('the metadata holds no unaos-kernel package')
-    kid = kid[0]
-    key = lambda i: (pk[i]['name'], src_key(pk[i], repo))
-    seen, stack, edges = {kid}, [kid], set()
-    pkgs = {}
-    while stack:
-        i = stack.pop()
-        for d in nodes[i]['deps']:
-            if all(k.get('kind') == 'dev' for k in d.get('dep_kinds', [{}])):
-                continue
-            c = d['pkg']
-            if i != kid:
-                edges.add((key(i), key(c)))
-            if c not in seen:
-                seen.add(c); stack.append(c)
-    for i in seen - {kid}:
-        k = key(i)
-        e = pkgs.setdefault(k, {'name': k[0], 'source': k[1], 'features': set(), 'build': False,
-                                'dir': os.path.dirname(pk[i]['manifest_path']), 'ids': []})
-        e['features'] |= set(nodes[i].get('features', []))
-        e['build'] |= any('custom-build' in t.get('kind', []) for t in pk[i].get('targets', []))
-        e['ids'].append(i)
-    if len(seen) - 1 < min_pkgs:
-        raise NoVerdict('the closure holds %d packages (< %d)' % (len(seen) - 1, min_pkgs))
-    direct = {key(d['pkg']) for d in nodes[kid]['deps']
-              if not all(k.get('kind') == 'dev' for k in d.get('dep_kinds', [{}]))}
-    renames = sorted('%s (package %s)' % (d['rename'], d['name']) for d in pk[kid]['dependencies']
+    for k, e in pkgs.items():
+        for v in e['versions']:
+            ps = byname.get((k[0], v)) or []
+            if not ps:
+                raise NoVerdict('cargo tree names %s v%s, which cargo metadata does not hold' % (k[0], v))
+            for p in ps:
+                e['build'] |= any('custom-build' in t.get('kind', []) for t in p.get('targets', []))
+                if e['source'].startswith('path:'):
+                    e['dir'] = os.path.dirname(p['manifest_path'])
+    renames = sorted('%s (package %s)' % (d['rename'], d['name']) for d in kpk[0]['dependencies']
                      if d.get('rename') and d.get('kind') != 'dev')
     return {'pkgs': pkgs, 'edges': edges, 'direct': direct, 'renames': renames}
 
 
-def walk_files(root):
-    out = []
-    for d, ds, fs in os.walk(root):
-        ds[:] = sorted(x for x in ds if x not in ('target', '.git'))
+# ── the tree walk and the source scans ─────────────────────────────────────────────────────────────────────────
+def walk(root, skip_root_target):
+    files, links, dirs = [], [], 0
+    for d, ds, fs in os.walk(root, followlinks=False):
+        dirs += 1
+        keep = []
+        for x in sorted(ds):
+            p = os.path.join(d, x)
+            if os.path.islink(p):
+                links.append(os.path.relpath(p, root)); continue
+            if skip_root_target and d == root and x in ('target', '.git'):
+                continue
+            keep.append(x)
+        ds[:] = keep
         for f in sorted(fs):
-            out.append(os.path.relpath(os.path.join(d, f), root))
-    return out
+            p = os.path.join(d, f)
+            if os.path.islink(p):
+                links.append(os.path.relpath(p, root)); continue
+            files.append(os.path.relpath(p, root))
+    return files, links, dirs
 
 
 INC = re.compile(r'\b(include|include_str|include_bytes)\s*!\s*\(')
 PATHATTR = re.compile(r'#\s*\[\s*path\s*=\s*"([^"]*)"\s*\]')
 CFGPATH = re.compile(r'#\s*\[\s*cfg_attr\s*\(((?:[^\[\]]|\[[^\]]*\])*?)\bpath\s*=\s*"([^"]*)"')
+PATHMOD = re.compile(r'#\s*\[\s*path\s*=\s*"([^"]*)"\s*\]\s*(?:#\s*\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)')
 LIT = re.compile(r'^\s*"((?:\\.|[^"\\])*)"\s*,?\s*$')
+PUBUSE_AS = re.compile(r'\bpub(?:\([^)]*\))?\s+use\s+(?:::\s*)?(\w+)(?:\s*::\s*[\w:]+)?\s+as\s+(\w+)')
 
 
-def paren_arg(text, start):
+def paren_arg(text, start, open_='(', close=')'):
     d, i = 1, start
     while i < len(text) and d:
         c = text[i]
-        if c == '(':
+        if c == open_:
             d += 1
-        elif c == ')':
+        elif c == close:
             d -= 1
         elif c == '"':
             k = text.find('"', i + 1)
@@ -294,9 +400,7 @@ def paren_arg(text, start):
     return text[start:i - 1]
 
 
-def scan_includes(rel, withstr, codeonly):
-    """[(macro, arg as written, literal target or None)] for every include macro and path attribute in CODE (a match
-    whose first character is inside a string literal, e.g. code a build script writes, is not one)."""
+def scan_includes(withstr, codeonly):
     out = []
     incode = lambda i: codeonly[i] == withstr[i]
     for m in INC.finditer(withstr):
@@ -304,13 +408,15 @@ def scan_includes(rel, withstr, codeonly):
             arg = ' '.join(paren_arg(withstr, m.end()).split())
             lm = LIT.match(arg)
             out.append((m.group(1), arg, lm.group(1) if lm else None))
-    for m in PATHATTR.finditer(withstr):
-        if incode(m.start()):
-            out.append(('path', '"%s"' % m.group(1), m.group(1)))
-    for m in CFGPATH.finditer(withstr):
-        if incode(m.start()):
-            out.append(('path', '"%s"' % m.group(2), m.group(2)))
+    for rx, g in ((PATHATTR, 1), (CFGPATH, 2)):
+        for m in rx.finditer(withstr):
+            if incode(m.start()):
+                out.append(('path', '"%s"' % m.group(g), m.group(g)))
     return out
+
+
+def count_mods(codeonly):
+    return len(re.findall(r'(?<![\w])mod\s+\w+\s*[;{]', codeonly))
 
 
 def symbol_counts(codeonly, crates):
@@ -328,13 +434,92 @@ def symbol_counts(codeonly, crates):
     return out
 
 
-def read_text(path):
-    with open(path, encoding='utf-8', errors='replace') as f:
-        return f.read()
+def crate_items(codeonly, crate):
+    """The set of `crate::path::Item` strings named in code (use-tree braces expanded, nested ones flattened)."""
+    items = set()
+    if crate not in codeonly:
+        return items
+    names = [crate] + [a for a in re.findall(r'\b(?:use\s+(?:::\s*)?|extern\s+crate\s+)' + crate + r'\s+as\s+(\w+)',
+                                             codeonly) if a != '_']
+    for nm in names:
+        for m in re.finditer(r'(?<![\w:])(?:::\s*)?' + nm + r'\s*::\s*((?:\w+\s*::\s*)*)(\w+|\{)', codeonly):
+            pre = re.sub(r'\s+', '', m.group(1))
+            if m.group(2) == '{':
+                for x in re.findall(r'\w+', paren_arg(codeonly, m.end(), '{', '}')):
+                    if x not in ('self', 'super', 'as', 'crate'):
+                        items.add('%s::%s%s' % (crate, pre, x))
+            else:
+                items.add('%s::%s%s' % (crate, pre, m.group(2)))
+    return items
 
 
+def modsegs(f):
+    s = f[:-3].split('/')
+    if s and s[-1] in ('mod', 'lib', 'main'):
+        s = s[:-1]
+    return s
+
+
+def module_patterns(appfiles, pathdecl):
+    out = {}
+    for f in appfiles:
+        if f.endswith('.rs') and modsegs(f):
+            d = pathdecl.get(f)
+            out[f] = (list(d) + [modsegs(f)[-1]]) if d is not None else modsegs(f)
+    return out
+
+
+def module_mentions(code, me, modpats):
+    mine = modsegs(me)
+    hit = {}
+    for f, segs in modpats.items():
+        last = segs[-1]
+        if last not in code:
+            continue
+        parents = {segs[-2] if len(segs) > 1 else 'crate'}
+        if mine[:-1] == segs[:-1]:
+            parents.add('super')
+        if mine == segs[:-1]:
+            parents.add('self')
+        par = '|'.join(re.escape(p) for p in sorted(parents))
+        full = len(re.findall(r'(?<![\w])(?:' + par + r')\s*::\s*' + last + r'(?![\w])', code))
+        bn = sum(len(re.findall(r'(?<![\w:])' + last + r'(?![\w])', b))
+                 for b in re.findall(r'(?<![\w])(?:' + par + r')\s*::\s*\{([^{}]*)\}', code))
+        bare = 0
+        if mine == segs[:-1] or ((full or bn) and re.search(r'\buse\s[^;]*(?<![\w])' + last + r'\s*(?:;|,|\}|\s+as\b)', code)):
+            bare = len(re.findall(r'(?<![\w:])' + last + r'\s*::', code))
+        if full + bn + bare:
+            hit[f] = full + bn + bare
+    return hit
+
+
+def kernel_mentions(code, f, modpats, appnames, aliases, mixed):
+    """(app total, module hits, crate hits, alias hits, hand-off total) for one KERNEL file's code. Mentions of a
+    MIXED file (seeded mixed, split owed) are hand-offs; every other APP-DEBT mention is app code."""
+    if not code:
+        return 0, {}, {}, 0, 0
+    allhit = module_mentions(code, f, modpats)
+    hit = {k: v for k, v in allhit.items() if k not in mixed}
+    hand = sum(v for k, v in allhit.items() if k in mixed)
+    cr = symbol_counts(code, appnames)
+    al = 0
+    for a in aliases:
+        if a in code and re.search(r'\buse\s[^;]*(?<![\w])' + a + r'\b', code):
+            al += len(re.findall(r'(?<![\w:])' + a + r'\s*::', code))
+    return sum(hit.values()) + sum(cr.values()) + al, hit, cr, al, hand
+
+
+def reexport_aliases(M, appfiles, appnames):
+    out = {}
+    for f in appfiles:
+        for c, a in PUBUSE_AS.findall(M['files'].get(f, {}).get('code', '')):
+            if c in appnames:
+                out[a] = c
+    return out
+
+
+# ── the build commands ─────────────────────────────────────────────────────────────────────────────────────────
 def shell_code_lines(text):
-    """(lineno, code) for the non-comment lines of a shell script, trailing ` # …` comments cut outside quotes."""
     out = []
     for no, line in enumerate(text.split('\n'), 1):
         s = line.strip()
@@ -350,31 +535,99 @@ def shell_code_lines(text):
     return out
 
 
-FLAGRE = [re.compile(r'\b' + ENVNAMES + r'=("[^"]*"|\'[^\']*\'|[^\s;]+)'),
-          re.compile(r'(?<!\S)--target(?:\s+|=)("[^"]*"|[^\s;\\]+)'),
-          re.compile(r'(?<!\S)--config(?:\s+|=)("[^"]*"|\'[^\']*\'|[^\s;\\]+)'),
-          re.compile(r'(?<!\S)-Z\s*([^\s;\\"]+)'),
-          re.compile(r'(?<!\S)--manifest-path(?:\s+|=)("[^"]*"|[^\s;\\]+)'),
-          re.compile(r'(?<!\S)--extern\b[^\n;\\]*'),
-          re.compile(r'(?<!\S)-L\S*'),
-          re.compile(r'(?<!\S)-l\S*')]
+def logical_lines(lines):
+    out, i = [], 0
+    while i < len(lines):
+        no, buf = lines[i]
+        while buf.rstrip().endswith('\\') and i + 1 < len(lines) and lines[i + 1][0] == lines[i][0] + 1:
+            i += 1
+            buf = buf.rstrip()[:-1] + ' ' + lines[i][1]
+        out.append((no, buf))
+        i += 1
+    return out
 
 
-def flag_tokens(code):
-    toks = set()
-    for r in FLAGRE:
-        for m in r.finditer(code):
-            toks.add(' '.join(m.group(0).split()))
-    return toks
+def join_words(w):
+    """Flags joined with their value; everything after a bare `--` one word."""
+    out, j = [], 0
+    while j < len(w):
+        t = w[j]
+        if t == '--':
+            out.append(' '.join(w[j:])); break
+        if t in PAIRFLAGS and j + 1 < len(w):
+            out.append(t + ' ' + w[j + 1]); j += 2; continue
+        out.append(t); j += 1
+    return out
+
+
+def cargo_words(cmd):
+    w = re.findall(r'(?:[^\s"\';&|<>]+|"(?:\\.|[^"\\])*"?|\'[^\']*\'?)+|[;&|<>]+', cmd)
+    i = 0
+    while i < len(w) and w[i] != 'cargo':
+        i += 1
+    start = i
+    while start > 0 and re.match(r'^[A-Z_][A-Z0-9_]*=', w[start - 1]):
+        start -= 1
+    body = []
+    for j, t in enumerate(w[start:], start):
+        if t in ('then', 'do') or t[0] in ';&|<>' or (t.isdigit() and j + 1 < len(w) and w[j + 1][0] in '<>'):
+            break
+        if t != '\\':
+            body.append(t)
+    return join_words(body)
+
+
+def builder_words(btext):
+    """The words of the builder's kernel Command: its current_dir chain and every later call on the same variable."""
+    code = lex2(btext)[0]
+    words, n, spans = set(), 0, []
+    for m in re.finditer(r'let\s+mut\s+(\w+)\s*=\s*Command::new\(\s*"cargo"\s*\)\s*;', code):
+        var = m.group(1)
+        stmts = [s.end() for s in re.finditer(r'(?<![\w.])' + var + r'\s*(?=\.)', code)]
+        calls = []
+        kernel = False
+        for st in stmts:
+            e = code.find(';', st)
+            stmt = code[st:e]
+            for c in re.finditer(r'\.(current_dir|arg|args|env|envs)\s*\(', stmt):
+                a = paren_arg(stmt, c.end()).strip()
+                calls.append((c.group(1), a))
+                if c.group(1) == 'current_dir' and re.search(r'"crates/kernel"', a):
+                    kernel = True
+            spans.append((code[:st].count('\n') + 1, code[:e].count('\n') + 1))
+        if not kernel:
+            continue
+        n += 1
+        argv = []
+        for kind, a in calls:
+            if kind == 'arg':
+                lm = LIT.match(a)
+                argv.append(lm.group(1) if lm else '<expr:%s>' % ' '.join(a.split()))
+            elif kind == 'args':
+                lits = re.findall(r'"((?:\\.|[^"\\])*)"', a)
+                if re.match(r'^&?\[\s*(?:"(?:\\.|[^"\\])*"\s*,?\s*)*\]$', a):
+                    argv += lits
+                else:
+                    argv.append('<expr:%s>' % ' '.join(a.split()))
+            elif kind == 'env':
+                mm = re.match(r'^"([A-Z_0-9]+)"\s*,\s*"((?:\\.|[^"\\])*)"$', a)
+                words.add('%s="%s"' % mm.groups() if mm else 'builder-nonliteral(.env(%s))' % ' '.join(a.split()))
+            elif kind == 'envs':
+                words.add('builder-nonliteral(.envs(%s))' % ' '.join(a.split()))
+        for wd in join_words(argv):
+            if '<expr:' in wd and not wd.startswith('--features <expr:'):
+                words.add('builder-nonliteral(%s)' % wd)
+            else:
+                words.add(wd)
+    return n, words, spans
 
 
 def build_sites(repo):
-    """(counts by file kind, flag tokens, buildvar values, buildenv lines, site line numbers by file)."""
     ar = os.path.join(repo, 'unaos/arroyo')
-    counts, toks, sitelines = {'arroyo': 0, 'builder': 0, 'scripts': 0}, set(), {}
+    counts, words, refs = {'arroyo': 0, 'builder': 0, 'scripts': 0}, set(), set()
     text = read_text(ar) if os.path.isfile(ar) else ''
     lines = text.split('\n')
-    code = dict(shell_code_lines(text))
+    code = shell_code_lines(text)
     inblock = set()
     for i, line in enumerate(lines, 1):
         if re.match(r'^\s*cd\s+"\$WORKSPACE_DIR/crates/kernel"\s*$', line):
@@ -384,72 +637,58 @@ def build_sites(repo):
                 if re.match(r'^\s*cd\s+"\$WORKSPACE_DIR"\s*$', lines[j - 1]) or re.match(r'^\s*}\s*$', lines[j - 1]):
                     break
                 j += 1
-            for k in range(i, j):
-                inblock.add(k)
+            inblock |= set(range(i, j))
     m = re.search(r'^_cfg_slot_worker\(\)\s*\{', text, re.M)
     if m:
         counts['arroyo'] += 1
-        s = text[:m.start()].count('\n') + 1
-        k = s
+        k = text[:m.start()].count('\n') + 1
         while k <= len(lines) and not re.match(r'^}\s*$', lines[k - 1]):
             inblock.add(k); k += 1
-    for no, c in code.items():
-        if no not in inblock and re.search(r'\bcargo\b', c) and re.search(r'crates/kernel\b|unaos-kernel', c):
-            counts['arroyo'] += 1; inblock.add(no)
-    for no in sorted(inblock):
-        if no in code:
-            toks |= flag_tokens(code[no])
-    sitelines['unaos/arroyo'] = inblock
-    bvars = {}
-    for no, c in code.items():
-        mm = re.match(r'^(NIGHTLY_FLAGS|KERNEL_FP_RUSTFLAGS)=(.*)$', c.strip())
-        if mm:
-            bvars.setdefault(mm.group(1), set()).add(' '.join(mm.group(2).split()))
+    cmds = []
+    sitelines = {'unaos/arroyo': set(inblock)}
+    for no, c in logical_lines(code):
+        if not re.search(r'(?<![\w-])cargo\s', c):
+            continue
+        if no in inblock:
+            cmds.append(c)
+        elif re.search(r'crates/kernel\b|unaos-kernel', c):
+            counts['arroyo'] += 1; sitelines['unaos/arroyo'].add(no); cmds.append(c)
     sd = os.path.join(repo, 'unaos/scripts')
     scripts = sorted(f for f in os.listdir(sd) if f.endswith('.sh')) if os.path.isdir(sd) else []
     for f in scripts:
         rel = 'unaos/scripts/' + f
         sitelines[rel] = set()
-        for no, c in shell_code_lines(read_text(os.path.join(sd, f))):
-            if re.search(r'\bcargo\b', c) and re.search(r'crates/kernel\b|unaos-kernel', c):
-                counts['scripts'] += 1; sitelines[rel].add(no); toks |= flag_tokens(c)
+        for no, c in logical_lines(shell_code_lines(read_text(os.path.join(sd, f)))):
+            if re.search(r'(?<![\w-])cargo\s', c) and re.search(r'crates/kernel\b|unaos-kernel', c):
+                counts['scripts'] += 1; sitelines[rel].add(no); cmds.append(c)
+    for c in cmds:
+        words |= set(cargo_words(c))
+        for v in re.findall(r'\$\{?(\w+)|\$\((\w+)', c):
+            refs.add(v[0] or '$(' + v[1] + ')')
     bp = os.path.join(repo, 'unaos/builder/src/main.rs')
     btext = read_text(bp) if os.path.isfile(bp) else ''
-    bws = lex2(btext)[0] if btext else ''
-    blines = bws.split('\n')
-    sitelines['unaos/builder/src/main.rs'] = set()
-    for i, line in enumerate(blines, 1):
-        if '.current_dir(' in line and re.search(r'crates/kernel"', line):
-            counts['builder'] += 1
-            s = i
-            while s > 1 and not re.search(r'[;{]\s*$', blines[s - 2]):
-                s -= 1
-            e = i
-            while e < len(blines) and not re.search(r';\s*$', blines[e - 1]):
-                e += 1
-            stmt = '\n'.join(blines[s - 1:e])
-            sitelines['unaos/builder/src/main.rs'] |= set(range(s, e + 1))
-            args = ' '.join(re.findall(r'\.arg\(\s*"((?:\\.|[^"\\])*)"\s*\)', stmt))
-            for a in re.findall(r'\.args\(\s*&?\[([^\]]*)\]', stmt):
-                args += ' ' + ' '.join(re.findall(r'"((?:\\.|[^"\\])*)"', a))
-            toks |= flag_tokens(args)
-            for n, v in re.findall(r'\.env\(\s*"([A-Z_0-9]+)"\s*,\s*"((?:\\.|[^"\\])*)"\s*\)', stmt):
-                toks.add('%s="%s"' % (n, v))
-            for n in re.findall(r'\.envs?\(\s*([^"\s)][^)]*)\)', stmt):
-                toks.add('.env(%s)' % ' '.join(n.split()))
+    counts['builder'], bw, spans = builder_words(btext)
+    words |= bw
+    bsite = set()
+    for a, b in spans:
+        bsite |= set(range(a, b + 1))
+    bvars = {}
+    for no, c in code:
+        mm = re.match(r'^(NIGHTLY_FLAGS|KERNEL_FP_RUSTFLAGS)=(.*)$', c.strip())
+        if mm:
+            bvars.setdefault(mm.group(1), set()).add(' '.join(mm.group(2).split()))
     env = set()
     envre = [re.compile(r'\b(?:export|declare\s+-x)\s+(?:-\w+\s+)*' + ENVNAMES + r'\b'),
              re.compile(r'^\s*' + ENVNAMES + r'=("[^"]*"|\'[^\']*\'|[^\s;]*)\s*$')]
     for rel, t in [('unaos/arroyo', text)] + [('unaos/scripts/' + f, read_text(os.path.join(sd, f))) for f in scripts]:
         for no, c in shell_code_lines(t):
-            if no in sitelines.get(rel, ()):
-                continue
-            if any(r.search(c) for r in envre):
+            if no not in sitelines.get(rel, ()) and any(r.search(c) for r in envre):
                 env.add((rel, ' '.join(c.split())))
+    blines = (lex2(btext)[0] if btext else '').split('\n')
     for no, line in enumerate(blines, 1):
-        if no not in sitelines['unaos/builder/src/main.rs'] and re.search(r'set_var\(\s*"' + ENVNAMES + '"', line):
+        if no not in bsite and re.search(r'set_var\(\s*"' + ENVNAMES + '"', line):
             env.add(('unaos/builder/src/main.rs', ' '.join(line.split())))
-    return counts, toks, bvars, env
+    return counts, words, refs, bvars, env
 
 
 def target_specs(repo):
@@ -470,10 +709,9 @@ def target_specs(repo):
 
 
 def manifest_shape(repo):
-    finds = []
-    km = os.path.join(repo, 'unaos/crates/kernel/Cargo.toml')
-    if os.path.exists(os.path.join(repo, 'unaos/crates/kernel/build.rs')):
-        finds.append(('build.rs', 'RED kernel build script unaos/crates/kernel/build.rs (no row form: code generated into ring 0)'))
+    finds, tables = [], 0
+    if os.path.lexists(os.path.join(repo, 'unaos/crates/kernel/build.rs')):
+        finds.append(('manifest', 'kernel build script unaos/crates/kernel/build.rs (no row form: code generated into ring 0)'))
     for rel in ('unaos/crates/kernel/Cargo.toml', 'unaos/Cargo.toml'):
         p = os.path.join(repo, rel)
         if not os.path.isfile(p):
@@ -483,144 +721,69 @@ def manifest_shape(repo):
             s = line.split('#', 1)[0].strip()
             h = re.match(r'^\[\[?\s*([^\]]+?)\s*\]\]?$', s)
             if h:
-                table = h.group(1)
+                table = h.group(1); tables += 1
                 if table.startswith('patch') or table == 'replace':
-                    finds.append(('patch', 'RED [%s] table in %s (no row form)' % (table, rel)))
+                    finds.append(('manifest', '[%s] table in %s (no row form)' % (table, rel)))
                 continue
             if rel.endswith('kernel/Cargo.toml'):
                 if table == 'package' and re.match(r'^build\s*=', s):
-                    finds.append(('build', 'RED `build =` in the kernel [package] (no row form)'))
+                    finds.append(('manifest', '`build =` in the kernel [package] (no row form)'))
                 if table in ('lib', 'bin') and re.match(r'^path\s*=', s):
-                    finds.append(('path', 'RED [%s] path in the kernel manifest (no row form)' % table))
-    return finds
+                    finds.append(('manifest', '[%s] path in the kernel manifest (no row form)' % table))
+    return finds, tables
 
 
-def measure(repo, meta=None, min_files=200, min_pkgs=40):
-    meta = meta if meta is not None else run_metadata(repo)
-    cl = closure(meta, repo, min_pkgs)
+def measure(repo, meta=None, tree=None, min_files=200, min_pkgs=40, min_edges=40, min_dirs=20, min_sites=6):
+    if meta is None:
+        meta = run_metadata(repo)
+    if tree is None:
+        tree = run_tree_cmd(repo)
+    cl = closure(tree, meta, repo, min_pkgs, min_edges)
     ksrc = os.path.join(repo, KSRC)
-    files = walk_files(ksrc) if os.path.isdir(ksrc) else []
-    if len(files) < min_files or 'main.rs' not in files:
-        raise NoVerdict('the kernel scan found %d files under %s (control: >= %d and main.rs)' % (len(files), KSRC, min_files))
-    fl = {}
+    rk = os.path.realpath(ksrc)
+    files, links, dirs = walk(ksrc, False) if os.path.isdir(ksrc) else ([], [], 0)
+    if len(files) < min_files or 'main.rs' not in files or dirs < min_dirs:
+        raise NoVerdict('the kernel scan found %d files in %d directories under %s (control: >= %d files, main.rs, >= %d '
+                        'directories)' % (len(files), dirs, KSRC, min_files, min_dirs))
+    fl, pathdecl = {}, {}
     for f in files:
-        p = os.path.join(ksrc, f)
-        t = read_text(p)
-        ent = {'lines': t.count('\n')}
+        t = read_text(os.path.join(ksrc, f))
         if f.endswith('.rs'):
             ws, co = lex2(t)
-            ent['inc'] = scan_includes(f, ws, co)
-            ent['code'] = co
-        fl[f] = ent
-    pc = {}
+            fl[f] = {'size': size_of(ws), 'inc': scan_includes(ws, co), 'code': co, 'mods': count_mods(co)}
+            for m in PATHMOD.finditer(ws):
+                if co[m.start()] == ws[m.start()]:
+                    tgt = os.path.relpath(os.path.realpath(os.path.join(ksrc, os.path.dirname(f), m.group(1))), rk)
+                    pathdecl[tgt] = modsegs(f)
+        else:
+            fl[f] = {'size': size_of(t)}
+    pc, plinks = {}, []
     for k, e in cl['pkgs'].items():
-        if not e['source'].startswith('path:'):
+        if not e['source'].startswith('path:') or not e['dir']:
             continue
-        rs = [f for f in walk_files(e['dir']) if f.endswith('.rs')]
-        ent = {'lines': 0, 'files': {}}
+        rs, lk, _ = walk(e['dir'], True)
+        plinks += [os.path.join(os.path.relpath(e['dir'], repo), x) for x in lk]
+        ent = {'size': 0, 'files': {}}
         for f in rs:
-            t = read_text(os.path.join(e['dir'], f))
-            ent['lines'] += t.count('\n')
-            ws, co = lex2(t)
-            ent['files'][f] = {'inc': scan_includes(f, ws, co), 'code': co}
+            if f.endswith('.rs'):
+                ws, co = lex2(read_text(os.path.join(e['dir'], f)))
+                ent['size'] += size_of(ws)
+                ent['files'][f] = {'inc': scan_includes(ws, co), 'code': co}
         pc[k] = ent
-    sites, toks, bvars, env = build_sites(repo)
-    return {'cl': cl, 'files': fl, 'pathcrates': pc, 'sites': sites, 'flags': toks, 'bvars': bvars, 'env': env,
+    sites, words, refs, bvars, env = build_sites(repo)
+    if sum(sites.values()) < min_sites:
+        raise NoVerdict('found %d kernel build sites (control: >= %d)' % (sum(sites.values()), min_sites))
+    shape, tables = manifest_shape(repo)
+    if tables < 3:
+        raise NoVerdict('parsed %d manifest tables (control: >= 3)' % tables)
+    return {'cl': cl, 'files': fl, 'links': links, 'plinks': plinks, 'dirs': dirs, 'pathdecl': pathdecl,
+            'pathcrates': pc, 'sites': sites, 'words': words, 'refs': refs, 'bvars': bvars, 'env': env,
             'configs': {c: sha256_file(os.path.join(repo, c)) for c in CARGO_CONFIGS},
-            'specs': target_specs(repo), 'shape': manifest_shape(repo)}
+            'specs': target_specs(repo), 'shape': shape, 'tables': tables}
 
 
-# ── the verdict ────────────────────────────────────────────────────────────────────────────────────────────────
-def tripwire(n):
-    return n + max(200, min(n // 4, 300))
-
-
-def resolve_inside(base_dir, rel_from, target, root):
-    p = os.path.normpath(os.path.join(base_dir, os.path.dirname(rel_from), target))
-    return p, (p == root or p.startswith(root + os.sep))
-
-
-def judge(repo, M, reg_text, seed_text, seed_sha, strict):
-    red, notes = [], []
-    R = lambda tok, msg: red.append((tok, msg))
-    if hashlib.sha256(seed_text.encode()).hexdigest() != seed_sha:
-        R('seed', 'RED seed changed: kernelwall.seed sha256 %s is not the pinned SEED_SHA256 (the debt inventory of '
-          '2026-12-14 is frozen; paying debt never edits it)' % hashlib.sha256(seed_text.encode()).hexdigest()[:16])
-    rows = parse_rows(reg_text, 'kernelwall.registry')
-    seed = parse_rows(seed_text, 'kernelwall.seed')
-    rulings = known_rulings(repo)
-    ledger = known_ledger_ids(repo)
-    qp = os.path.join(repo, 'docs/dev/QUEUE.md')
-    queue = read_text(qp) if os.path.isfile(qp) else ''
-    s_direct = {(r['pos'][0], r['pos'][1]) for r in seed if r['kind'] == 'direct'}
-    s_appdep = {(r['pos'][0], r['pos'][1]) for r in seed if r['kind'] == 'appdep'}
-    s_appfile = {r['pos'][0]: (int(r['pos'][1]), r['pos'][2]) for r in seed if r['kind'] == 'appfile'}
-    s_cross = {(r['pos'][0], r['pos'][1]): int(r['pos'][2]) for r in seed if r['kind'] == 'cross'}
-    s_group = {r['pos'][0]: int(r['pos'][1]) for r in seed if r['kind'] == 'group'}
-    s_total = [int(r['pos'][0]) for r in seed if r['kind'] == 'total']
-    s_code = {(r['pos'][0], r['arg']) for r in seed if r['kind'] == 'codeinc'}
-    s_feat = {(r['pos'][0], r['pos'][1]): set(x for x in r['pos'][2].split(',') if x and x != '-') for r in seed
-              if r['kind'] == 'pkgfeat'}
-
-    def ruling_ok(r, what, need_new):
-        rid = r['ruled']
-        if not rid:
-            R(what, 'RED %s carries no ruled:R<n>' % what); return
-        if rid not in rulings:
-            R(what, 'RED %s cites %s, which is no row of docs/dev/RULINGS.md' % (what, rid)); return
-        if not rulings[rid]:
-            R(what, 'RED %s cites %s, which is retracted or superseded' % (what, rid)); return
-        if need_new and rid == SEED_RULING:
-            R(what, 'RED %s is not in the seed: %s registers only the debt seeded on 2026-12-14; cite a later ruling'
-              % (what, SEED_RULING))
-
-    for r in rows:
-        if r['kind'] not in ('group', 'total', 'buildsites') and not r['reason']:
-            R('reason', 'RED registry line %d (%s) has no ` -- reason`' % (r['line'], r['raw'][:60]))
-    by = lambda k: [r for r in rows if r['kind'] == k]
-    cl = M['cl']
-    # DEPS and CLOSURE
-    deprow = {(r['pos'][0], r['pos'][1]): r for r in by('dep')}
-    viarow = {(r['pos'][0], r['pos'][1]): r for r in by('via')}
-    for nm in cl['renames']:
-        R(nm.split()[0], 'RED renamed dependency %s (no row form: the walls key on the package name)' % nm)
-    for k, e in sorted(cl['pkgs'].items()):
-        if e['source'].startswith('other:'):
-            R(k[0], 'RED %s from %s: only crates.io and in-repo paths reach the kernel (no row form)' % (k[0], e['source'][6:]))
-    cls = {}
-    for k in sorted(cl['direct']):
-        r = deprow.get(k)
-        if not r:
-            R(k[0], 'RED unregistered dependency %s (%s): every direct dependency of unaos-kernel is a `dep` row' % k)
-            continue
-        c = r['pos'][2] if len(r['pos']) > 2 else '?'
-        if c not in ('KERNEL', 'APP-DEBT'):
-            R(k[0], 'RED dep row %s has class %r (KERNEL or APP-DEBT)' % (k[0], c)); continue
-        cls[k] = c
-        if k not in s_direct:
-            ruling_ok(r, 'new direct dependency %s' % k[0], True)
-        if c == 'APP-DEBT':
-            o = r['kw'].get('owner')
-            if not o:
-                R(k[0], 'RED APP-DEBT dependency %s names no owner=' % k[0])
-            elif 'KWOUT-' + o not in queue:
-                R(k[0], 'RED APP-DEBT dependency %s: owner %s has no KWOUT-%s row in docs/dev/QUEUE.md' % (k[0], o, o))
-            ruling_ok(r, 'APP-DEBT dependency %s' % k[0], k not in s_appdep)
-            if strict:
-                R(k[0], 'RED strict: APP-DEBT dependency %s (owner %s)' % (k[0], o))
-        elif k in s_appdep:
-            ruling_ok(r, 'seeded APP-DEBT dependency %s reclassified KERNEL' % k[0], True)
-        cite = r['kw'].get('cite', '')
-        cf = cite.split(':')[0]
-        if not cite:
-            R(k[0], 'RED dep row %s carries no cite=' % k[0])
-        elif cf != 'unaos/crates/kernel/Cargo.toml':
-            ent = M['files'].get(cf)
-            if not ent or k[0].replace('-', '_') not in symbol_counts(ent.get('code', ''), [k[0].replace('-', '_')]):
-                R(k[0], 'RED dep row %s cites %s, whose code does not name the crate' % (k[0], cite))
-    for k in sorted(set(deprow) - cl['direct']):
-        R(k[0], 'RED stale dep row %s (%s): not a direct dependency of unaos-kernel any more' % k)
-    # computed classes for the rest of the closure
+def classes_of(cl, direct_class):
+    cls = dict(direct_class)
     kset = {k for k, c in cls.items() if c == 'KERNEL'}
     stack = list(kset)
     while stack:
@@ -631,24 +794,134 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict):
     for k in cl['pkgs']:
         if k not in cls:
             cls[k] = 'KERNEL' if k in kset else 'APP-DEBT'
+    return cls
+
+
+# ── the verdict ────────────────────────────────────────────────────────────────────────────────────────────────
+def judge(repo, M, reg_text, seed_text, seed_sha, strict):
+    red, notes = [], []
+
+    def R(tag, msg):
+        assert tag in TAGS, tag
+        red.append((tag, 'RED [%s] %s' % (tag, msg)))
+    if hashlib.sha256(seed_text.encode()).hexdigest() != seed_sha:
+        R('seed', 'kernelwall.seed sha256 %s is not the pinned SEED_SHA256 (the debt inventory of 2026-12-14 is frozen;'
+          ' paying debt never edits it)' % hashlib.sha256(seed_text.encode()).hexdigest()[:16])
+    rows = parse_rows(reg_text, 'kernelwall.registry', KINDS)
+    seed = parse_rows(seed_text, 'kernelwall.seed', SEEDKINDS)
+    rulings = ruling_rows(repo)
+    ledger = ledger_rows(repo)
+    qp = os.path.join(repo, 'docs/dev/QUEUE.md')
+    queue = read_text(qp) if os.path.isfile(qp) else ''
+    S = lambda k: [r for r in seed if r['kind'] == k]
+    s_direct = {tuple(r['pos'][:2]) for r in S('direct')}
+    s_closure = {tuple(r['pos'][:2]) for r in S('closure')}
+    s_appdep = {tuple(r['pos'][:2]) for r in S('appdep')}
+    s_feat = {tuple(r['pos'][:2]): set(x for x in r['pos'][2].split(',') if x and x != '-') for r in S('pkgfeat')}
+    s_psize = {tuple(r['pos'][:2]): int(r['pos'][2]) for r in S('pkgsize')}
+    s_appfile = {r['pos'][0]: (int(r['pos'][1]), r['pos'][2]) for r in S('appfile')}
+    s_mixed = {r['pos'][0] for r in S('appfile') if r['pos'][3:4] == ['mixed']}
+    s_kfile = {r['pos'][0]: tuple(int(x) for x in r['pos'][1:5]) for r in S('kfile')}
+    s_items = {}
+    for r in S('item'):
+        s_items.setdefault(r['pos'][0], set()).add(r['pos'][1])
+    s_code = {(r['pos'][0], r['arg']) for r in S('codeinc')}
+    s_group = {r['pos'][0]: int(r['pos'][1]) for r in S('group')}
+    s_total = [int(r['pos'][0]) for r in S('total')]
+    s_refs = {r['pos'][0] for r in S('buildref')}
+
+    def ruling_ok(r, what, subjects, seeded):
+        rid = r['ruled']
+        if not rid:
+            R('ruling', '%s carries no ruled:R<n>' % what); return
+        if rid not in rulings:
+            R('ruling', '%s cites %s, which is no row of docs/dev/RULINGS.md' % (what, rid)); return
+        live, text = rulings[rid]
+        if not live:
+            R('ruling', '%s cites %s, which is retracted or superseded' % (what, rid)); return
+        if not seeded and rid == SEED_RULING:
+            R('ruling', '%s is not in the seed: %s registers only the debt seeded on 2026-12-14; cite a later ruling '
+              'that names it' % (what, SEED_RULING)); return
+        names = list(subjects) + ([SEED_SUBJECT] if seeded else [])
+        if not any(n in text for n in names):
+            R('ruling', '%s cites %s, whose row names none of: %s (a ruling names what it rules on)' % (
+                what, rid, ', '.join(names)))
+
+    def ledger_bad(lid, subject):
+        if not lid or lid not in ledger:
+            return 'ledger=%s, which is no ledger row' % (lid or '<none>')
+        if subject not in ledger[lid]:
+            return 'ledger=%s, whose row does not name %s' % (lid, subject)
+        return None
+
+    for r in rows:
+        if r['kind'] not in ('group', 'total', 'buildsites') and not r['reason']:
+            R('reason', 'registry line %d (%s) has no ` -- reason`' % (r['line'], r['raw'][:60]))
+    by = lambda k: [r for r in rows if r['kind'] == k]
+    cl = M['cl']
+    # ── DEPS / CLOSURE
+    deprow = {(r['pos'][0], r['pos'][1]): r for r in by('dep')}
+    viarow = {(r['pos'][0], r['pos'][1]): r for r in by('via')}
+    for nm in cl['renames']:
+        R('rename', 'renamed dependency %s (no row form: the walls key on the package name)' % nm)
+    for k, e in sorted(cl['pkgs'].items()):
+        if e['source'].startswith('other:'):
+            R('source', '%s from %s: only crates.io and in-repo paths reach the kernel (no row form)' % (k[0], e['source'][6:]))
+    dcls = {}
+    for k in sorted(cl['direct']):
+        r = deprow.get(k)
+        if not r:
+            R('dep.new', 'unregistered dependency %s (%s): every direct dependency of unaos-kernel is a `dep` row' % k)
+            continue
+        c = r['pos'][2] if len(r['pos']) > 2 else '?'
+        if c not in ('KERNEL', 'APP-DEBT'):
+            R('dep.class', 'dep row %s has class %r (KERNEL or APP-DEBT)' % (k[0], c)); continue
+        dcls[k] = c
+        if k not in s_direct:
+            ruling_ok(r, 'new direct dependency %s' % k[0], [k[0]], False)
+        if c == 'APP-DEBT':
+            o = r['kw'].get('owner')
+            if not o or 'KWOUT-' + o not in queue:
+                R('dep.owner', 'APP-DEBT dependency %s: owner %s has no KWOUT-%s row in docs/dev/QUEUE.md' % (k[0], o, o))
+            if k in s_direct:
+                ruling_ok(r, 'APP-DEBT dependency %s' % k[0], [k[0]], k in s_appdep)
+            if strict:
+                R('strict', 'APP-DEBT dependency %s (owner %s)' % (k[0], o))
+        elif k in s_appdep:
+            ruling_ok(r, 'seeded APP-DEBT dependency %s reclassified KERNEL' % k[0], [k[0]], False)
+        cite = r['kw'].get('cite', '')
+        cf = cite.split(':')[0]
+        if not cite:
+            R('dep.cite', 'dep row %s carries no cite=' % k[0])
+        elif cf != 'unaos/crates/kernel/Cargo.toml':
+            ent = M['files'].get(cf)
+            if not ent or not symbol_counts(ent.get('code', ''), [k[0].replace('-', '_')]):
+                R('dep.cite', 'dep row %s cites %s, whose code does not name the crate' % (k[0], cite))
+    for k in sorted(set(deprow) - cl['direct']):
+        R('dep.stale', 'stale dep row %s (%s): not a direct dependency of unaos-kernel any more' % k)
+    cls = classes_of(cl, dcls)
     for k in sorted(set(cl['pkgs']) - cl['direct']):
         r = viarow.get(k)
         if not r:
-            R(k[0], 'RED unregistered crate %s (%s) reaches the kernel through %s' % (
+            R('via.new', 'unregistered crate %s (%s) reaches the kernel through %s' % (
                 k[0], k[1], ', '.join(sorted(a[0] for a, b in cl['edges'] if b == k)) or '?'))
             continue
         par = r['kw'].get('parent', '')
         if not any(a[0] == par and b == k for a, b in cl['edges']):
-            R(k[0], 'RED via row %s names parent=%s, which does not depend on it' % (k[0], par))
+            R('via.parent', 'via row %s names parent=%s, which does not depend on it' % (k[0], par))
+        if k not in s_closure and cls[k] == 'APP-DEBT':
+            ruling_ok(r, 'new APP-DEBT crate %s in the closure' % k[0], [k[0]], False)
     for k in sorted(set(viarow) - (set(cl['pkgs']) - cl['direct'])):
-        R(k[0], 'RED stale via row %s (%s)' % k)
+        R('via.stale', 'stale via row %s (%s)' % k)
+    kedges = sum(1 for a, b in cl['edges'] if cls.get(a) == 'KERNEL')
     for (a, b) in sorted(cl['edges']):
         if cls.get(a) == 'KERNEL' and cls.get(b) == 'APP-DEBT':
             er = [r for r in by('edge') if r['pos'][:2] == [a[0], b[0]]]
             if not er:
-                R(a[0], 'RED KERNEL crate %s depends on APP-DEBT %s (an `edge` row with a ruling, or move it)' % (a[0], b[0]))
+                R('edge', 'KERNEL crate %s depends on APP-DEBT %s (an `edge` row with a ruling naming %s, or move it)'
+                  % (a[0], b[0], b[0]))
             else:
-                ruling_ok(er[0], 'edge %s -> %s' % (a[0], b[0]), True)
+                ruling_ok(er[0], 'edge %s -> %s' % (a[0], b[0]), [b[0]], False)
     for k, e in sorted(cl['pkgs'].items()):
         r = deprow.get(k) or viarow.get(k)
         if not r:
@@ -657,224 +930,278 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict):
         have = sorted(e['features'])
         got = sorted(x for x in (want or '').split(',') if x and x != '-')
         if want is None or got != have:
-            R(k[0], 'RED features changed: %s resolves [%s], its row says [%s] (write features=%s)' % (
+            R('features', 'features changed: %s resolves [%s] for the kernel, its row says [%s] (write features=%s)' % (
                 k[0], ','.join(have), ','.join(got) if want is not None else '<none>', ','.join(have) or '-'))
-        if cls.get(k) == 'APP-DEBT' and k in s_feat and set(have) - s_feat[k]:
-            ruling_ok(r, 'APP-DEBT %s feature(s) %s added since the seed' % (k[0], ','.join(sorted(set(have) - s_feat[k]))), True)
+        added = set(have) - s_feat.get(k, set(have))
+        if k[0] in STRIA_CRATES and added:
+            R('stria.features', 'Stria crate %s compiled into the kernel with new feature(s) %s (hard: no row form)' % (
+                k[0], ','.join(sorted(added))))
+        elif cls.get(k) == 'APP-DEBT' and added:
+            ruling_ok(r, 'APP-DEBT %s feature(s) %s added since the seed' % (k[0], ','.join(sorted(added))), [k[0]], False)
         if e['build'] and r['kw'].get('build') != 'yes':
-            R(k[0], 'RED %s has a build script: its row needs build=yes (code generated into ring 0)' % k[0])
-        if e['build'] and e['source'].startswith('path:'):
+            R('build', '%s has a build script: its row needs build=yes (code generated into ring 0)' % k[0])
+        if not e['build'] and r['kw'].get('build') == 'yes':
+            R('build', 'stale build=yes on %s (no build script)' % k[0])
+        if e['build'] and e['source'].startswith('path:') and e['dir']:
             h = sha256_file(os.path.join(e['dir'], 'build.rs'))
             if r['kw'].get('buildrs') != h:
-                R(k[0], 'RED build script of %s changed: build.rs sha256=%s, registered %s (it generates code compiled into '
-                  'ring 0; re-register with its reason)' % (k[0], h, r['kw'].get('buildrs')))
-        if not e['build'] and r['kw'].get('build') == 'yes':
-            R(k[0], 'RED stale build=yes on %s (no build script)' % k[0])
-    # KERNEL path crates: size tripwire, scans
+                R('buildrs', 'build script of %s changed: build.rs sha256=%s, registered %s (it generates code compiled '
+                  'into ring 0)' % (k[0], h, r['kw'].get('buildrs')))
     appnames = sorted({k[0].replace('-', '_') for k, c in cls.items() if c == 'APP-DEBT'})
-    for k, ent in sorted(M['pathcrates'].items()):
-        if cls.get(k) != 'KERNEL':
-            continue
-        r = deprow.get(k) or viarow.get(k)
-        if r:
-            if 'lines' not in r['kw']:
-                R(k[0], 'RED KERNEL path crate %s carries no lines= (write lines=%d)' % (k[0], ent['lines']))
-            elif ent['lines'] > tripwire(int(r['kw']['lines'])):
-                R(k[0], 'RED KERNEL path crate %s grew past its registration: %d lines, registered %s (re-register lines=%d)'
-                  % (k[0], ent['lines'], r['kw']['lines'], ent['lines']))
-        root = os.path.normpath(cl['pkgs'][k]['dir'])
-        for f, fe in sorted(ent['files'].items()):
-            rel = os.path.relpath(os.path.join(root, f), repo)
-            for c, n in symbol_counts(fe['code'], appnames).items():
-                R(c, 'RED KERNEL path crate %s names APP-DEBT crate %s in %s (no row form)' % (k[0], c, rel))
-            check_includes(repo, rel, root, fe['inc'], cl['pkgs'][k]['build'], by('include'), s_code, R)
-    # FILES
-    filerow = {r['pos'][0]: r for r in by('file')}
     raises = {}
     for r in by('raise'):
         raises.setdefault(r['pos'][0], []).append(r)
-    kroot = os.path.normpath(os.path.join(repo, KSRC))
-    appfiles, applines, grew = {}, {}, []
+    kpfiles = 0
+    for k, ent in sorted(M['pathcrates'].items()):
+        r = deprow.get(k) or viarow.get(k)
+        if not r:
+            continue
+        n = ent['size']
+        if cls.get(k) == 'KERNEL':
+            kpfiles += sum(1 for f, fe in ent['files'].items() if fe['code'].strip())
+        if cls.get(k) == 'KERNEL':
+            if 'size' not in r['kw']:
+                R('crate.ktrip', 'KERNEL path crate %s carries no size= (write size=%d)' % (k[0], n))
+            else:
+                reg = int(r['kw']['size'])
+                if n > reg + headroom(reg):
+                    R('crate.ktrip', 'KERNEL path crate %s grew past its registration: size %d, registered %d, headroom '
+                      'to %d' % (k[0], n, reg, reg + headroom(reg)))
+                if reg > s_psize.get(k, -1):
+                    bad = ledger_bad(r['kw'].get('ledger'), k[0])
+                    if bad:
+                        R('crate.kreg', 'KERNEL path crate %s registered size=%d above its seed %s: needs %s' % (
+                            k[0], reg, s_psize.get(k, 'none'), bad))
+            root = os.path.realpath(cl['pkgs'][k]['dir'])
+            for f, fe in sorted(ent['files'].items()):
+                rel = os.path.relpath(os.path.join(root, f), os.path.realpath(repo))
+                for c in symbol_counts(fe['code'], appnames):
+                    R('crate.names', 'KERNEL path crate %s names APP-DEBT crate %s in %s (no row form)' % (k[0], c, rel))
+                check_includes(repo, rel, root, fe['inc'], cl['pkgs'][k]['build'], by('include'), s_code, R)
+        elif k[0] not in STRIA_CRATES:
+            key = 'crate:' + k[0]
+            reg = int(r['kw'].get('size', '-1'))
+            rz = raises.get(key, [])
+            eff = max([reg] + [int(x['kw'].get('ceiling', '0')) for x in rz])
+            if reg < 0:
+                R('crate.grew', 'APP-DEBT path crate %s carries no size= (write size=%d)' % (k[0], n))
+            elif k in s_psize and reg > s_psize[k]:
+                R('crate.grew', 'APP-DEBT path crate %s size=%d is above its seed %d (growth is a raise row)' % (k[0], reg, s_psize[k]))
+            elif n > eff:
+                R('crate.grew', 'APP-DEBT path crate %s the kernel links grew: size %d, ceiling %d (a `raise %s ceiling=N '
+                  'ledger=<id whose row names %s>` row, or move the use to ring 3)' % (k[0], n, eff, key, k[0]))
+            elif n < eff:
+                R('crate.shrank', 'APP-DEBT path crate %s shrank: size %d, registered %d — write %s=%d (the ratchet)' % (
+                    k[0], n, eff, 'the raise ceiling' if rz else 'size', n))
+    # ── FILES and CALLS
+    filerow = {r['pos'][0]: r for r in by('file')}
+    approws = {f: r for f, r in filerow.items() if r['pos'][1:2] == ['APP-DEBT']}
+    mixed = {f for f in approws if f in s_mixed}
+    modpats = module_patterns(list(approws), M['pathdecl'])
+    aliases = reexport_aliases(M, approws, appnames)
+    kroot = os.path.realpath(os.path.join(repo, KSRC))
+    appfiles, appsize = {}, {}
+    stria_items = {c: set() for c in STRIA_CRATES}
+    kmention_files = khand_files = 0
     for f, ent in sorted(M['files'].items()):
+        code = ent.get('code', '')
+        for c in STRIA_CRATES:
+            stria_items[c] |= crate_items(code, c)
         r = filerow.get(f)
         if not r:
-            R(f, 'RED unregistered file %s/%s: every kernel source file is a `file` row (KERNEL with its reason, or '
-              'APP-DEBT with its owner and a ruling)' % (KSRC, f))
+            R('file.new', 'unregistered file %s/%s: every kernel source file is a `file` row (KERNEL with its reason '
+              'and a ledger id naming it, or APP-DEBT with its owner and a ruling naming it)' % (KSRC, f))
             continue
         c = r['pos'][1] if len(r['pos']) > 1 else '?'
-        n = ent['lines']
+        n = ent['size']
         if c == 'KERNEL':
             if f in s_appfile:
-                ruling_ok(r, 'seeded APP-DEBT file %s reclassified KERNEL' % f, True)
-            if 'lines' not in r['kw']:
-                R(f, 'RED KERNEL file %s carries no lines= (write lines=%d)' % (f, n))
-            elif n > tripwire(int(r['kw']['lines'])):
-                R(f, 'RED KERNEL file %s grew past its registration: %d lines, registered %s, tripwire %d '
-                  '(re-register lines=%d with a reason that is kernel business)' % (f, n, r['kw']['lines'],
-                                                                                    tripwire(int(r['kw']['lines'])), n))
+                ruling_ok(r, 'seeded APP-DEBT file %s reclassified KERNEL' % f, [f], False)
+            if not all(x in r['kw'] for x in ('size', 'mods', 'mentions', 'handoffs')):
+                R('kfile.reg', 'KERNEL file %s needs size= mods= mentions= handoffs= (now size %d, mods %d)' % (
+                    f, n, ent.get('mods', 0)))
+                continue
+            sz, md, mn, ho = (int(r['kw'][x]) for x in ('size', 'mods', 'mentions', 'handoffs'))
+            seedv = s_kfile.get(f)
+            if seedv is None or sz > seedv[0] or md > seedv[1] or ho > seedv[3]:
+                bad = ledger_bad(r['kw'].get('ledger'), f)
+                if bad:
+                    R('kfile.reg', 'KERNEL file %s %s: a registration above the seed needs %s' % (
+                        f, 'is not in the seed' if seedv is None else 'size=%d mods=%d handoffs=%d is above its seed %d %d %d'
+                        % (sz, md, ho, seedv[0], seedv[1], seedv[3]), bad))
+            if n > sz + headroom(sz):
+                R('kfile.trip', 'KERNEL file %s grew past its registration: size %d, registered %d, headroom to %d '
+                  '(register size=%d with ledger=<id whose row names %s>)' % (f, n, sz, sz + headroom(sz), n, f))
+            if ent.get('mods', 0) > md:
+                R('kfile.mods', 'KERNEL file %s declares %d modules, registered %d (a new module in a KERNEL file: '
+                  'register mods= with ledger=<id whose row names %s>)' % (f, ent.get('mods', 0), md, f))
+            got, hit, cr, al, hand = kernel_mentions(code, f, modpats, appnames, aliases, mixed)
+            kmention_files += 1 if got else 0
+            khand_files += 1 if hand else 0
+            if hand > ho:
+                R('handoff.grew', 'KERNEL file %s calls into MIXED files %d times, registered %d (a hand-off to the kernel '
+                  'half of a mixed file: register handoffs=%d with ledger=<id whose row names %s>)' % (f, hand, ho, hand, f))
+            smn = seedv[2] if seedv else 0
+            if got > smn:
+                R('mention.grew', 'KERNEL file %s names app code %d times, seeded %d (no row form: %s)' % (
+                    f, got, smn, ', '.join(['%s %d' % kv for kv in sorted(hit.items())] + ['%s %d' % kv for kv in sorted(cr.items())]
+                                           + (['re-exported aliases %d' % al] if al else []))))
+            elif got < mn:
+                R('mention.shrank', 'KERNEL file %s names app code %d times, registered %d — write mentions=%d (the '
+                  'ratchet)' % (f, got, mn, got))
+            if mn > smn:
+                R('mention.reg', 'KERNEL file %s mentions=%d is above its seed %d' % (f, mn, smn))
         elif c == 'APP-DEBT':
             o = r['kw'].get('owner', '')
-            appfiles[f] = o; applines[f] = n
-            if not o:
-                R(f, 'RED APP-DEBT file %s names no owner=' % f)
-            elif 'KWOUT-' + o not in queue:
-                R(f, 'RED APP-DEBT file %s: owner %s has no KWOUT-%s row in docs/dev/QUEUE.md' % (f, o, o))
-            ruling_ok(r, 'APP-DEBT file %s' % f, f not in s_appfile)
+            appfiles[f] = o; appsize[f] = n
+            if not o or 'KWOUT-' + o not in queue:
+                R('appfile.owner', 'APP-DEBT file %s: owner %s has no KWOUT-%s row in docs/dev/QUEUE.md' % (f, o, o))
+            ruling_ok(r, 'APP-DEBT file %s' % f, [f], f in s_appfile)
             if strict:
-                R(f, 'RED strict: APP-DEBT file %s (%d lines, owner %s)' % (f, n, o))
-            ceil = int(r['kw'].get('ceiling', '-1'))
-            if ceil < 0:
-                R(f, 'RED APP-DEBT file %s carries no ceiling= (write ceiling=%d)' % (f, n)); continue
+                R('strict', 'APP-DEBT file %s (size %d, owner %s)' % (f, n, o))
+            if 'ceiling' not in r['kw']:
+                R('appfile.ceiling', 'APP-DEBT file %s carries no ceiling= (write ceiling=%d)' % (f, n)); continue
+            ceil = int(r['kw']['ceiling'])
             if f in s_appfile and ceil > s_appfile[f][0]:
-                R(f, 'RED APP-DEBT file %s ceiling=%d is above its seed ceiling %d (a ceiling only goes down; growth '
-                  'is a raise row)' % (f, ceil, s_appfile[f][0]))
+                R('appfile.ceiling', 'APP-DEBT file %s ceiling=%d is above its seed ceiling %d (a ceiling only goes '
+                  'down; growth is a raise row)' % (f, ceil, s_appfile[f][0]))
             rz = raises.get(f, [])
             if o in HARD_OWNERS and rz:
-                R(f, 'RED raise row for %s: owner %s is hard (the media player and editor only shrink; no raise row)'
-                  % (f, o))
+                R('raise.hard', 'raise row for %s: owner %s is hard (the media player and editor only shrink)' % (f, o))
                 rz = []
             eff = max([ceil] + [int(x['kw'].get('ceiling', '0')) for x in rz])
             if n > eff:
-                R(f, 'RED APP-DEBT file %s grew: %d lines, ceiling %d (owner %s%s)' % (
+                R('appfile.grew', 'APP-DEBT file %s grew: size %d, ceiling %d (owner %s%s)' % (
                     f, n, eff, o, '; hard, no raise row possible' if o in HARD_OWNERS else
-                    '; a `raise` row names the new ceiling, a LEDGER id and what was fixed'))
+                    '; a `raise` row names the new ceiling and a ledger row naming the file'))
             elif n < eff:
-                if rz:
-                    R(f, 'RED APP-DEBT file %s shrank to %d under its raise %d: write the raise ceiling=%d%s' % (
-                        f, n, eff, n, ' or delete the raise row and write ceiling=%d' % n if n <= ceil else ''))
-                else:
-                    R(f, 'RED APP-DEBT file %s shrank: %d lines, ceiling %d — write ceiling=%d (the ratchet)' % (f, n, ceil, n))
+                R('appfile.shrank', 'APP-DEBT file %s shrank: size %d, ceiling %d — write %s=%d (the ratchet)' % (
+                    f, n, eff, 'the raise ceiling' if rz else 'ceiling', n))
         else:
-            R(f, 'RED file row %s has class %r' % (f, c))
+            R('file.class', 'file row %s has class %r' % (f, c))
     for f in sorted(set(filerow) - set(M['files'])):
-        R(f, 'RED stale file row %s: no such file (debt paid: delete the row and lower group/total)' % f)
-    # raises
+        R('file.stale', 'stale file row %s: no such file (debt paid: delete the row and lower group/total)' % f)
+    for c in sorted(stria_items):
+        for it in sorted(stria_items[c] - s_items.get(c, set())):
+            R('stria.item', 'the kernel names Stria crate item %s, not named at the seed (hard: no row form)' % it)
     raised_total, raised_by = 0, {}
     for f, rz in sorted(raises.items()):
-        fr = filerow.get(f)
         for x in rz:
-            if not fr or (fr['pos'][1:2] != ['APP-DEBT']):
-                R(f, 'RED raise row names %s, which is no APP-DEBT file row (a raise never adds a file or a dependency)' % f)
-                continue
             lid = x['kw'].get('ledger', '')
-            if lid not in ledger:
-                R(f, 'RED raise row for %s cites ledger=%s, which is no ledger row' % (f, lid or '<none>'))
-            rc = int(x['kw'].get('ceiling', '0')); fc = int(fr['kw'].get('ceiling', '0'))
-            if rc <= fc:
-                R(f, 'RED raise row for %s ceiling=%d is not above the file ceiling %d' % (f, rc, fc))
-            if fr['kw'].get('owner') in HARD_OWNERS:
-                continue
-            raised_total += max(0, rc - fc)
-            raised_by.setdefault(fr['kw'].get('owner'), 0)
-            raised_by[fr['kw'].get('owner')] += max(0, rc - fc)
-            notes.append('  raise %s ceiling %d -> %d (+%d) ledger=%s: %s' % (f, fc, rc, rc - fc, lid, x['reason']))
+            rc = int(x['kw'].get('ceiling', '0'))
+            if f.startswith('crate:'):
+                ck = [k for k in M['pathcrates'] if k[0] == f[6:] and cls.get(k) == 'APP-DEBT' and k[0] not in STRIA_CRATES]
+                if not ck:
+                    R('raise.target', 'raise row names %s, which is no APP-DEBT path crate the kernel links (no raise for '
+                      'the Stria crates)' % f); continue
+                rr = deprow.get(ck[0]) or viarow.get(ck[0])
+                base, subject, owner = int(rr['kw'].get('size', '0')), f[6:], f
+            else:
+                fr = filerow.get(f)
+                if not fr or fr['pos'][1:2] != ['APP-DEBT']:
+                    R('raise.target', 'raise row names %s, which is no APP-DEBT file row (a raise never adds a file or a '
+                      'dependency)' % f); continue
+                if fr['kw'].get('owner') in HARD_OWNERS:
+                    continue
+                base, subject, owner = int(fr['kw'].get('ceiling', '0')), f, fr['kw'].get('owner')
+            bad = ledger_bad(lid, subject)
+            if bad:
+                R('raise.ledger', 'raise row for %s cites %s' % (f, bad))
+            if rc <= base:
+                R('raise.low', 'raise row for %s ceiling=%d is not above the registered %d' % (f, rc, base))
+            raised_total += max(0, rc - base)
+            raised_by[owner] = raised_by.get(owner, 0) + max(0, rc - base)
+            notes.append('  raise %s ceiling %d -> %d (+%d) ledger=%s: %s' % (f, base, rc, rc - base, lid, x['reason']))
             if strict:
-                R(f, 'RED strict: raise row for %s (+%d lines, %s)' % (f, rc - fc, lid))
-    # groups and total
+                R('strict', 'raise row for %s (+%d, %s)' % (f, rc - base, lid))
     gsum = {}
-    for f, r in filerow.items():
-        if r['pos'][1:2] == ['APP-DEBT']:
-            gsum[r['kw'].get('owner', '')] = gsum.get(r['kw'].get('owner', ''), 0) + int(r['kw'].get('ceiling', '0'))
+    for f, r in approws.items():
+        o = r['kw'].get('owner', '')
+        gsum[o] = gsum.get(o, 0) + int(r['kw'].get('ceiling', '0'))
     grow = {r['pos'][0]: int(r['kw'].get('ceiling', '-1')) for r in by('group')}
     for g in sorted(set(gsum) | set(grow)):
         want = gsum.get(g, 0)
         if grow.get(g) != want:
-            R('group', 'RED group %s ceiling=%s, but its files\' ceilings sum to %d (write `group %s ceiling=%d`)' % (
+            R('group', 'group %s ceiling=%s, but its files\' ceilings sum to %d (write `group %s ceiling=%d`)' % (
                 g, grow.get(g), want, g, want))
         if g in s_group and want > s_group[g]:
-            R('group', 'RED group %s ceilings sum to %d, above its seed %d' % (g, want, s_group[g]))
+            R('group', 'group %s ceilings sum to %d, above its seed %d' % (g, want, s_group[g]))
         if g not in s_group and want:
-            R('group', 'RED group %s is not in the seed (a new owner group is a ruled reclassification)' % g)
-    trow = [int(r['kw'].get('app-debt-lines', '-1')) for r in by('total')]
+            R('group', 'group %s is not in the seed (a new owner group is a ruled reclassification)' % g)
+    trow = [int(r['kw'].get('app-debt-size', '-1')) for r in by('total')]
     tsum = sum(gsum.values())
     if trow != [tsum]:
-        R('total', 'RED total app-debt-lines=%s, but the APP-DEBT ceilings sum to %d (write `total app-debt-lines=%d`)'
-          % (trow, tsum, tsum))
+        R('total', 'total app-debt-size=%s, but the APP-DEBT ceilings sum to %d (write `total app-debt-size=%d`)' % (
+            trow, tsum, tsum))
     if s_total and tsum > s_total[0]:
-        R('total', 'RED APP-DEBT ceilings sum to %d, above the seed total %d' % (tsum, s_total[0]))
-    # SYMBOLS and INCLUDES over kernel/src
-    crossrow = {(r['pos'][0], r['pos'][1]): r for r in by('cross')}
-    seencross = set()
+        R('total', 'APP-DEBT ceilings sum to %d, above the seed total %d' % (tsum, s_total[0]))
+    # ── INCLUDES, SYMLINKS
     for f, ent in sorted(M['files'].items()):
-        if 'code' not in ent:
-            continue
-        check_includes(repo, os.path.join(KSRC, f), kroot, ent['inc'], False, by('include'), s_code, R)
-        if f in appfiles or f not in filerow:
-            continue
-        for c, n in sorted(symbol_counts(ent['code'], appnames).items()):
-            seencross.add((f, c))
-            r = crossrow.get((f, c))
-            if not r:
-                R(c, 'RED APP-DEBT crate %s used from KERNEL file %s (%d mention(s)); a `cross` row needs a ruling, '
-                  'or the code moves to ring 3' % (c, f, n))
-                continue
-            want = int(r['kw'].get('count', '-1'))
-            if n > want:
-                R(c, 'RED KERNEL file %s names APP-DEBT crate %s %d times, registered %d' % (f, c, n, want))
-            elif n < want:
-                R(c, 'RED KERNEL file %s names APP-DEBT crate %s %d times, registered %d — write count=%d (the ratchet)'
-                  % (f, c, n, want, n))
-            if (f, c) in s_cross and want > s_cross[(f, c)]:
-                R(c, 'RED cross row %s %s count=%d is above its seed %d' % (f, c, want, s_cross[(f, c)]))
-            ruling_ok(r, 'crossing %s -> %s' % (f, c), (f, c) not in s_cross)
-    for k in sorted(set(crossrow) - seencross):
-        R(k[1], 'RED stale cross row %s %s (no mention left: delete the row)' % k)
-    seeninc = INC_SEEN
+        if 'inc' in ent:
+            check_includes(repo, os.path.join(KSRC, f), kroot, ent['inc'], False, by('include'), s_code, R)
     for r in by('include'):
-        if (r['pos'][0], r['arg']) not in seeninc:
-            R('include', 'RED stale include row %s :: %s' % (r['pos'][0], r['arg']))
-    # MANIFEST, configs, specs
-    for tok, msg in M['shape']:
-        R(tok, msg)
+        if (r['pos'][0], r['arg']) not in INC_SEEN:
+            R('include.stale', 'stale include row %s :: %s' % (r['pos'][0], r['arg']))
+    for l in M['links']:
+        R('symlink', 'symlink %s/%s (no row form: what compiles into ring 0 is a plain file the walls see)' % (KSRC, l))
+    for l in M['plinks']:
+        R('symlink', 'symlink %s in a crate the kernel links (no row form)' % l)
+    # ── MANIFEST, configs, specs
+    for tag, msg in M['shape']:
+        R(tag, msg)
     cfgrow = {r['pos'][0]: r['kw'].get('sha256') for r in by('cargoconfig')}
     for c, h in sorted(M['configs'].items()):
         if cfgrow.get(c) != h:
-            R('config', 'RED cargo config changed: %s sha256=%s, registered %s (a kernel build input; re-register '
-              'with its reason)' % (c, h, cfgrow.get(c)))
+            R('config', 'cargo config %s sha256=%s, registered %s (a kernel build input, pinned present or absent)' % (
+                c, h, cfgrow.get(c)))
     specrow = {r['pos'][0]: r['kw'].get('sha256') for r in by('targetspec')}
     for s, h in sorted(M['specs'].items()):
         if specrow.get(s) != h:
-            R(os.path.basename(s), 'RED target spec %s link keys sha256=%s, registered %s' % (s, h, specrow.get(s)))
+            R('targetspec', 'target spec %s link keys sha256=%s, registered %s' % (s, h, specrow.get(s)))
     for s in sorted(set(specrow) - set(M['specs'])):
-        R(os.path.basename(s), 'RED stale targetspec row %s' % s)
-    # BUILD
+        R('targetspec', 'stale targetspec row %s' % s)
+    # ── BUILD
     bs = by('buildsites')
     want = {k: int(v) for k, v in (bs[0]['kw'].items() if bs else [])}
     if want != M['sites']:
-        R('buildsites', 'RED kernel build sites changed: %s, registered %s (a kernel build line moved or appeared)' % (
+        R('buildsites', 'kernel build sites changed: %s, registered %s' % (
             ' '.join('%s=%d' % kv for kv in sorted(M['sites'].items())), ' '.join('%s=%d' % kv for kv in sorted(want.items()))))
     flagrow = {r['arg'] for r in by('buildflag')}
-    for t in sorted(M['flags']):
-        hard = re.search(r'--extern|(?<!\S)-[Ll]|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|(?<![\w])RUSTC=|LINKER=|link-arg', t)
+    for t in sorted(M['words']):
+        hard = re.search(r'--extern|^-[Ll]|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|(?<![\w])RUSTC=|LINKER|link-args?|'
+                         r'-Clink|builder-nonliteral', t)
         if hard and t != PI_LINK:
-            R(t.split('=')[0].split()[0], 'RED kernel build flag %s (no row form: it links or runs something the '
-              'closure does not see)' % t)
+            R('flag.hard', 'kernel build word %s (no row form: it links or runs something the walls do not see)' % t)
         elif t not in flagrow:
-            R(t.split('=')[0].split()[0], 'RED unregistered kernel build flag %s' % t)
-    for t in sorted(flagrow - M['flags']):
-        R('buildflag', 'RED stale buildflag row %s' % t)
+            R('flag.new', 'unregistered kernel build word %s' % t)
+    for t in sorted(flagrow - M['words']):
+        R('flag.stale', 'stale buildflag row %s' % t)
+    for v in sorted(M['refs'] - s_refs):
+        R('flag.var', 'a kernel cargo command uses $%s, not in the seed (no row form: a variable carries words the '
+          'walls do not see)' % v)
     varrow = {r['pos'][0]: r['arg'] for r in by('buildvar')}
     for v in ('NIGHTLY_FLAGS', 'KERNEL_FP_RUSTFLAGS'):
         got = M['bvars'].get(v, set())
         if got != ({varrow[v]} if v in varrow else set()):
-            R(v, 'RED %s is %s, registered %s' % (v, sorted(got), varrow.get(v)))
+            R('buildvar', '%s is %s, registered %s' % (v, sorted(got), varrow.get(v)))
     envrow = {(r['pos'][0], r['arg']) for r in by('buildenv')}
-    for (f, line) in sorted(M['env']):
-        if (f, line) not in envrow:
-            name = re.search(ENVNAMES, line).group(0)
-            R(name, 'RED unregistered build environment in %s: %s (it reaches every kernel cargo line below it)' % (f, line))
+    for (f, line) in sorted(M['env'] - envrow):
+        R('buildenv', 'unregistered build environment in %s: %s (it reaches every kernel cargo line below it)' % (f, line))
     for (f, line) in sorted(envrow - M['env']):
-        R('buildenv', 'RED stale buildenv row %s :: %s' % (f, line))
+        R('buildenv.stale', 'stale buildenv row %s :: %s' % (f, line))
     census = {'deps': len(cl['direct']), 'kernel': sum(1 for k in cl['direct'] if cls.get(k) == 'KERNEL'),
               'app-debt': sum(1 for k in cl['direct'] if cls.get(k) == 'APP-DEBT'), 'files': len(M['files']),
-              'app-debt-files': len(appfiles), 'app-debt-lines': sum(applines.values()),
-              'closure': len(cl['pkgs']), 'via': len(cl['pkgs']) - len(cl['direct']),
-              'crossings': len(seencross), 'includes': len(by('include')), 'raised': raised_total,
+              'app-debt-files': len(appfiles), 'app-debt-size': sum(appsize.values()),
+              'kernel-size': sum(e['size'] for f, e in M['files'].items() if f not in appfiles),
+              'closure': len(cl['pkgs']), 'via': len(cl['pkgs']) - len(cl['direct']), 'edges': len(cl['edges']),
+              'kmention-files': kmention_files, 'khand-files': khand_files, 'includes': len(by('include')), 'raised': raised_total,
+              'mixed': len(mixed), 'dirs': M['dirs'], 'tables': M['tables'], 'sites': sum(M['sites'].values()),
               'appdeps': sorted(k[0] for k in cl['direct'] if cls.get(k) == 'APP-DEBT'),
               'appvia': sorted(k[0] for k in cl['pkgs'] if k not in cl['direct'] and cls.get(k) == 'APP-DEBT'),
               'groups': {g: (sum(1 for f, o in appfiles.items() if o == g),
-                             sum(applines[f] for f, o in appfiles.items() if o == g)) for g in set(appfiles.values())},
-              'raised_by': raised_by}
+                             sum(appsize[f] for f, o in appfiles.items() if o == g)) for g in set(appfiles.values())},
+              'raised_by': raised_by, 'kedges': kedges, 'kpfiles': kpfiles,
+              'headroom': sum(headroom(int(r['kw'].get('size', '0'))) for r in filerow.values() if r['pos'][1:2] == ['KERNEL'])}
     return red, notes, census
 
 
@@ -887,81 +1214,217 @@ def check_includes(repo, rel, root, incs, build_ok, increw, seedcode, R):
     for mac, arg, lit in incs:
         name = '#[path]' if mac == 'path' else mac + '!'
         if lit is not None:
-            p = os.path.normpath(os.path.join(base, lit))
+            p = os.path.realpath(os.path.join(base, lit))
             if p == root or p.startswith(root + os.sep):
                 continue
             key = (rel, arg)
             INC_SEEN.add(key)
             r = rows.get(key)
+            shown = os.path.relpath(p, os.path.realpath(repo))
             if mac in ('include', 'path'):
                 if key not in seedcode or not r or r['kw'].get('code') != 'yes':
-                    R(os.path.basename(lit), 'RED %s of code from outside the crate: %s -> %s (no row form past the seed: '
-                      'code that compiles into ring 0 lives where the file wall sees it)' % (name, rel, os.path.relpath(p, repo)))
+                    R('include.code', '%s of code from outside the crate: %s -> %s (no row form past the seed: code that '
+                      'compiles into ring 0 lives where the file wall sees it)' % (name, rel, shown))
                     continue
-                n = nlines(p) if os.path.isfile(p) else -1
-                want = int(r['kw'].get('lines', '-1'))
-                if n > want:
-                    R(os.path.basename(lit), 'RED code included from outside grew: %s (%s) %d lines, registered %d' % (
-                        os.path.relpath(p, repo), name, n, want))
-                elif n < want:
-                    R(os.path.basename(lit), 'RED code included from outside shrank: %s %d lines, registered %d — write '
-                      'lines=%d (the ratchet)' % (os.path.relpath(p, repo), n, want, n))
+                n = size_of(lex2(read_text(p))[0]) if os.path.isfile(p) else -1
+                want = int(r['kw'].get('size', '-1'))
+                if n != want:
+                    R('include.codesize', 'code included from outside %s: %s (%s) size %d, registered %d%s' % (
+                        'grew' if n > want else 'shrank', shown, name, n, want, '' if n > want else ' — write size=%d' % n))
                 continue
             if not r:
-                R(os.path.basename(lit), 'RED unregistered out-of-tree %s(%s) in %s' % (name, arg, rel))
+                R('include.data', 'unregistered out-of-tree %s(%s) in %s' % (name, arg, rel))
             continue
         if mac == 'include':
-            # the one shape allowed: a build=yes crate's generated file (its build.rs is pinned by sha256)
             if not (build_ok and re.match(r'^concat!\(env!\("OUT_DIR"\), "[\w./-]+"\)$', arg)):
-                R('include', 'RED non-literal include!(%s) in %s (no row form)' % (arg, rel))
+                R('include.nonlit', 'non-literal include!(%s) in %s (no row form)' % (arg, rel))
             continue
         INC_SEEN.add((rel, arg))
         if (rel, arg) not in rows:
-            R('include', 'RED unregistered non-literal %s(%s) in %s' % (name, arg, rel))
+            R('include.data', 'unregistered non-literal %s(%s) in %s' % (name, arg, rel))
 
 
 def report(red, notes, census, strict, out):
     w = out.write
-    for tok, msg in red:
+    for tag, msg in red:
         w(msg + '\n')
     w('DEBT: %d APP-DEBT dependencies (%s); through them: %s\n' % (len(census['appdeps']), ' '.join(census['appdeps']),
                                                                  ' '.join(census['appvia']) or '-'))
-    w('DEBT: %d APP-DEBT files, %d lines, by owner: %s\n' % (census['app-debt-files'], census['app-debt-lines'], ' · '.join(
-        '%s %d/%d' % (g, n, l) for g, (n, l) in sorted(census['groups'].items(), key=lambda t: -t[1][1]))))
+    w('DEBT: %d APP-DEBT files, size %d (%d mixed, split owed), by owner (files/size): %s\n' % (
+        census['app-debt-files'], census['app-debt-size'], census['mixed'], ' · '.join(
+            '%s %d/%d' % (g, n, l) for g, (n, l) in sorted(census['groups'].items(), key=lambda t: -t[1][1]))))
     if notes:
-        w('DEBT GREW — %d line(s) raised since the seed%s:\n' % (census['raised'], ' (' + ', '.join(
+        w('DEBT GREW — %d raised since the seed%s:\n' % (census['raised'], ' (' + ', '.join(
             '%s +%d' % kv for kv in sorted(census['raised_by'].items())) + ')' if census['raised_by'] else ''))
         for n in notes:
             w(n + '\n')
     else:
-        w('DEBT GREW — 0 lines raised since the seed\n')
-    w('GATE-KERNELWALL closure: crates=%d via=%d crossings=%d includes=%d raised=%d strict=%s\n' % (
-        census['closure'], census['via'], census['crossings'], census['includes'], census['raised'], 'on' if strict else 'off'))
+        w('DEBT GREW — 0 raised since the seed\n')
+    w('GATE-KERNELWALL controls: edges=%d kernel-crate-edges-checked=%d kernel-crate-files-scanned=%d dirs=%d '
+      'manifest-tables=%d build-sites=%d kernel-files-naming-app-code=%d kernel-files-handing-off=%d kernel-size=%d '
+      'kernel-headroom=%d\n' % (
+          census['edges'], census['kedges'], census['kpfiles'], census['dirs'], census['tables'], census['sites'],
+          census['kmention-files'], census['khand-files'], census['kernel-size'], census['headroom']))
+    w('GATE-KERNELWALL closure: crates=%d via=%d includes=%d raised=%d strict=%s (unit: bytes, comments and whitespace '
+      'removed)\n' % (census['closure'], census['via'], census['includes'], census['raised'], 'on' if strict else 'off'))
     w('KERNELWALL: %s\n' % ('PASS (debt printed above)' if not red else 'RED (%d finding(s))' % len(red)))
-    w('GATE-KERNELWALL: deps=%d kernel=%d app-debt=%d files=%d app-debt-files=%d app-debt-lines=%d red=%d\n' % (
+    w('GATE-KERNELWALL: deps=%d kernel=%d app-debt=%d files=%d app-debt-files=%d app-debt-bytes=%d red=%d\n' % (
         census['deps'], census['kernel'], census['app-debt'], census['files'], census['app-debt-files'],
-        census['app-debt-lines'], len(red)))
+        census['app-debt-size'], len(red)))
 
 
-def run_tree(repo, meta=None, seed_sha=None, strict=None, min_files=200, min_pkgs=40):
+def run_tree(repo, meta=None, seed_sha=None, strict=None, min_files=200, min_pkgs=40, tree=None, small=False):
     INC_SEEN.clear()
     strict = os.environ.get('UNAOS_KERNELWALL_STRICT') == '1' if strict is None else strict
     reg = os.path.join(repo, 'unaos/scripts/kernelwall.registry')
     sp = os.path.join(repo, 'unaos/scripts/kernelwall.seed')
     if not os.path.isfile(reg) or not os.path.isfile(sp):
         raise NoVerdict('unaos/scripts/kernelwall.registry or kernelwall.seed is missing')
-    M = measure(repo, meta, min_files, min_pkgs)
+    small = small or min_files < 200
+    if small and meta is not None and tree is None:
+        tree = meta_to_tree(meta)
+    M = measure(repo, meta, tree, min_files, min_pkgs, *((1, 1, 1) if small else (40, 20, 6)))
     red, notes, census = judge(repo, M, read_text(reg), read_text(sp), seed_sha or SEED_SHA256, strict)
+    if not small and (census['kedges'] < 10 or census['kpfiles'] < 10):
+        # the two walls that expect zero findings on the tree (edge, crate.names) must have looked at something
+        raise NoVerdict('the KERNEL-crate edge wall checked %d edges and the crate-names wall scanned %d files (control: '
+                        '>= 10 each)' % (census['kedges'], census['kpfiles']))
     return red, notes, census, strict
 
 
-# ── the self-test: an on-disk fixture, one green control, one mutation per go-red ──────────────────────────────
+# ── seeding: the registry and the seed written from a measured tree and a classification ──────────────────────
+def generate(repo, M, C):
+    """C: deps {name: (class, owner, why)}, files {path: (class, owner, why)}, via_why {name: why}, inc_why {basename or
+    '<nonliteral>': (why, class, owner)}, flag_why, env_why, cfg_why, var_why {key: why}, cites {crate: 'file:line'}."""
+    cl = M['cl']
+    reg, seed = [], []
+    W = reg.append
+    W('# ── direct dependencies of unaos-kernel (its own resolution: all tables, both arches, every kernel knob) ──')
+    dcls = {}
+    for k in sorted(cl['direct']):
+        c, owner, why = C['deps'][k[0]]
+        dcls[k] = c
+    cls = classes_of(cl, dcls)
+
+    def extras(k, e):
+        x = ''
+        if k[1].startswith('path:') and k[0] not in STRIA_CRATES:
+            x += ' size=%d' % M['pathcrates'][k]['size']
+            seed.append('pkgsize %s %s %d' % (k[0], k[1], M['pathcrates'][k]['size']))
+        if e['build']:
+            x += ' build=yes' + (' buildrs=' + sha256_file(os.path.join(e['dir'], 'build.rs')) if k[1].startswith('path:') else '')
+        return x
+    for k in sorted(cl['direct']):
+        c, owner, why = C['deps'][k[0]]
+        e = cl['pkgs'][k]
+        extra = extras(k, e)
+        cite = C['cites'].get(k[0].replace('-', '_')) or 'unaos/crates/kernel/Cargo.toml'
+        feats = ','.join(sorted(e['features'])) or '-'
+        if c == 'KERNEL':
+            W('dep %s %s KERNEL%s cite=%s features=%s -- %s' % (k[0], k[1], extra, cite, feats, why))
+        else:
+            W('dep %s %s APP-DEBT owner=%s queue=KWOUT-%s ruled:%s%s cite=%s features=%s -- %s' % (
+                k[0], k[1], owner, owner, SEED_RULING, extra, cite, feats, why))
+            seed.append('appdep %s %s' % k)
+        seed.append('direct %s %s' % k)
+    W('')
+    W('# ── the rest of the resolution (class computed: KERNEL if a KERNEL crate depends on it, else APP-DEBT) ──')
+    for k in sorted(set(cl['pkgs']) - cl['direct']):
+        e = cl['pkgs'][k]
+        par = sorted(a[0] for a, b in cl['edges'] if b == k)[0]
+        W('via %s %s parent=%s%s features=%s -- %s (%s)' % (k[0], k[1], par, extras(k, e),
+                                                           ','.join(sorted(e['features'])) or '-', C['via_why'][k[0]], cls[k]))
+        seed.append('closure %s %s' % k)
+        if cls[k] == 'APP-DEBT':
+            seed.append('appvia %s %s' % k)
+    for k, e in sorted(cl['pkgs'].items()):
+        seed.append('pkgfeat %s %s %s' % (k[0], k[1], ','.join(sorted(e['features'])) or '-'))
+    appn = sorted({k[0].replace('-', '_') for k, c in cls.items() if c == 'APP-DEBT'})
+    apps = [f for f in M['files'] if C['files'][f][0] == 'APP-DEBT']
+    modpats = module_patterns(apps, M['pathdecl'])
+    aliases = reexport_aliases(M, apps, appn)
+    mixed = {f for f in apps if 'split owed' in C['files'][f][2]}
+    W('')
+    W('# ── kernel source files: KERNEL. size= has headroom max(1024, min(size/4, 8192)); mentions= (app code named) only')
+    W('#    goes down, no row form; mods= and handoffs= (calls into the kernel half of a MIXED file) and a size= above the')
+    W('#    seed carry ledger=<id> whose ledger row names the file ──')
+    for f, ent in sorted(M['files'].items()):
+        c, o, why = C['files'][f]
+        if c != 'KERNEL':
+            continue
+        km = kernel_mentions(ent.get('code', ''), f, modpats, appn, aliases, mixed)
+        W('file %s KERNEL size=%d mods=%d mentions=%d handoffs=%d -- %s' % (f, ent['size'], ent.get('mods', 0), km[0], km[4], why))
+        seed.append('kfile %s %d %d %d %d' % (f, ent['size'], ent.get('mods', 0), km[0], km[4]))
+    W('')
+    W('# ── kernel source files: APP-DEBT. ceiling= only goes down; STRIA is hard; others grow only by a raise row ──')
+    groups = {}
+    for f, ent in sorted(M['files'].items(), key=lambda t: (C['files'][t[0]][1] or '', t[0])):
+        c, o, why = C['files'][f]
+        if c != 'APP-DEBT':
+            continue
+        W('file %s APP-DEBT ceiling=%d owner=%s queue=KWOUT-%s ruled:%s -- %s' % (f, ent['size'], o, o, SEED_RULING, why))
+        seed.append('appfile %s %d %s %s' % (f, ent['size'], o, 'mixed' if f in mixed else 'pure'))
+        groups[o] = groups.get(o, 0) + ent['size']
+    W('')
+    W('# ── owner groups (the sum of their files\' ceilings) and the total ──')
+    for o in sorted(groups):
+        W('group %s ceiling=%d' % (o, groups[o]))
+        seed.append('group %s %d' % (o, groups[o]))
+    W('total app-debt-size=%d' % sum(groups.values()))
+    seed.append('total %d' % sum(groups.values()))
+    for c in sorted(STRIA_CRATES):
+        items = set()
+        for f, ent in M['files'].items():
+            items |= crate_items(ent.get('code', ''), c)
+        seed += ['item %s %s' % (c, it) for it in sorted(items)]
+    W('')
+    W('# ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──')
+    root = os.path.realpath(os.path.join(repo, KSRC))
+    for f, ent in sorted(M['files'].items()):
+        rel = os.path.join(KSRC, f)
+        base = os.path.dirname(os.path.join(repo, rel))
+        for mac, arg, lit in ent.get('inc', []):
+            if lit is not None:
+                p = os.path.realpath(os.path.join(base, lit))
+                if p == root or p.startswith(root + os.sep):
+                    continue
+                why, icls, iown = C['inc_why'][os.path.basename(lit)]
+                if mac in ('include', 'path'):
+                    W('include %s code=yes size=%d class=%s%s :: %s -- %s' % (
+                        rel, size_of(lex2(read_text(p))[0]), icls, ' owner=' + iown if iown else '', arg, why))
+                    seed.append('codeinc %s :: %s' % (rel, arg))
+                else:
+                    W('include %s :: %s -- %s' % (rel, arg, why))
+            else:
+                W('include %s :: %s -- %s' % (rel, arg, C['inc_why']['<nonliteral>'][0]))
+    W('')
+    W('# ── the kernel build commands: sites, their words, the two flag variables, the environment around them ──')
+    W('buildsites ' + ' '.join('%s=%d' % kv for kv in sorted(M['sites'].items())))
+    for t in sorted(M['words']):
+        W('buildflag :: %s -- %s' % (t, C['flag_why'].get(t, 'a word of a kernel cargo command')))
+    seed += ['buildref %s' % v for v in sorted(M['refs'])]
+    for v, vals in sorted(M['bvars'].items()):
+        W('buildvar %s :: %s -- %s' % (v, sorted(vals)[0], C['var_why'].get(v, 'a kernel flag variable')))
+    for f, line in sorted(M['env']):
+        n = re.search(ENVNAMES, line).group(0)
+        W('buildenv %s :: %s -- %s' % (f, line, C['env_why'].get(n, 'a build variable exported around the kernel builds')))
+    for c, h in sorted(M['configs'].items()):
+        W('cargoconfig %s sha256=%s -- %s' % (c, h, C['cfg_why'].get(c, 'absent; a new one is a kernel build input')))
+    for s, h in sorted(M['specs'].items()):
+        W('targetspec %s sha256=%s -- its link keys (linker, flavor, pre/post link args and objects)' % (s, h))
+    return '\n'.join(reg) + '\n', '\n'.join(seed) + '\n'
+
+
+# ── the self-test: an on-disk fixture, controls, one plant per tag ─────────────────────────────────────────────
 def fixture():
     F = {}
-    F['docs/dev/RULINGS.md'] = '| id | x |\n' + ''.join('| R%d | 2026 | s | "q" | a | live | — |\n' % i for i in range(130, 145)) + \
-        '| R150 | 2026 | s | "q" | a | retracted | — |\n'
+    F['docs/dev/RULINGS.md'] = ('| id | x |\n' + ''.join('| R%d | 2026 | s | "q" | a | live | — |\n' % i for i in range(130, 142))
+                                + '| R142 | 2026 | s | "only kernel stuff" | GATE-KERNELWALL SR10264 | live | — |\n'
+                                + '| R143 | 2026 | s | "q" | zzruled.rs leftpad zzvia | live | — |\n'
+                                + '| R150 | 2026 | s | "q" | zzapp.rs | retracted | — |\n')
     F['docs/dev/QUEUE.md'] = '· KWOUT-STRIA KWOUT-DESKTOP KWOUT-PRINCIPIA\n'
-    F['docs/dev/LEDGER.md'] = '| id | item |\n|---|---|\n| SR7 | a fix |\n'
+    F['docs/dev/LEDGER.md'] = ('| id | item |\n|---|---|\n| SR7 | a fix in video/wm.rs |\n| SR8 | drv.rs grew for a driver; '
+                               'net and prefs_core |\n| SR9 | an unrelated row |\n')
     F['unaos/Cargo.toml'] = '[workspace]\nmembers = ["crates/kernel"]\nexclude = ["libs"]\n'
     F['unaos/crates/kernel/Cargo.toml'] = ('[package]\nname = "unaos-kernel"\nversion = "0.1.0"\n\n[features]\nvp = '
                                            '["dep:timeline_core"]\n\n[dependencies]\nspin = "0.12"\n')
@@ -975,21 +1438,25 @@ def fixture():
     F['unaos/scripts/x.sh'] = '#!/bin/sh\necho hi\n'
     F['unaos/builder/src/main.rs'] = ('fn main() {\n    let mut k = Command::new("cargo");\n    k\n        .current_dir(w.join('
                                       '"crates/kernel"))\n        .arg("--target").arg("../../x86_64-unaos.json")\n'
-                                      '        .env("RUSTFLAGS", "-C panic=abort");\n}\n')
+                                      '        .env("RUSTFLAGS", "-C panic=abort");\n    k.arg("--features").arg(&list);\n}\n')
     F['unaos/crates/kernel/src/main.rs'] = '// the entry\nmod drv;\nfn main() { let _ = spin::Once::<u8>::new(); }\n'
-    F['unaos/crates/kernel/src/drv.rs'] = 'pub fn d() { let _ = prefs_core::get("a"); }\n#[path = "../../../libs/sbc.rs"]\nmod sbc;\n'
+    F['unaos/crates/kernel/src/drv.rs'] = ('pub fn d() { let _ = prefs_core::get("a"); }\n#[path = "../../../libs/sbc.rs"]\n'
+                                           'mod sbc;\n')
     F['unaos/libs/sbc.rs'] = 'pub fn e() {}\n' * 4
     F['unaos/crates/kernel/src/video/vplay.rs'] = 'use timeline_core::Timeline;\n' + 'fn f() {}\n' * 9
     F['unaos/crates/kernel/src/video/wm.rs'] = ''.join('fn w%d() {}\n' % i for i in range(6))
     F['unaos/crates/kernel/src/data.rs'] = 'static B: &[u8] = include_bytes!("../../../res/blob.bin");\n'
     F['unaos/crates/net/Cargo.toml'] = '[package]\nname = "net"\n'
     F['unaos/crates/net/src/lib.rs'] = 'pub fn n() {}\n'
+    F['unaos/libs/timeline_core/src/lib.rs'] = 'pub fn x() {}\n'
+    F['unaos/libs/prefs_core/src/lib.rs'] = 'pub fn x() {}\n'
     return F
 
 
 def fixture_meta(root, extra=None):
     def pkg(name, src, dir_, deps=(), build=False):
-        return {'id': name + '-id', 'name': name, 'source': src, 'manifest_path': os.path.join(root, dir_, 'Cargo.toml'),
+        return {'id': name + '-id', 'name': name, 'version': '0.1.0', 'source': src,
+                'manifest_path': os.path.join(root, dir_, 'Cargo.toml'),
                 'dependencies': [{'name': d, 'kind': None, 'rename': None} for d in deps],
                 'targets': [{'kind': ['custom-build']}] if build else [{'kind': ['lib']}]}
     P = [pkg('unaos-kernel', None, 'unaos/crates/kernel', ['spin', 'timeline_core', 'prefs_core', 'net']),
@@ -1006,97 +1473,81 @@ def fixture_meta(root, extra=None):
     return m
 
 
-FIX_REG = '''\
-dep spin crates.io KERNEL cite=main.rs features=once -- the lock
-dep timeline_core path:unaos/libs/timeline_core APP-DEBT owner=STRIA ruled:R142 cite=video/vplay.rs features=- -- the editor model
-dep prefs_core path:unaos/libs/prefs_core APP-DEBT owner=DESKTOP ruled:R142 cite=drv.rs features=- -- prefs
-dep net path:unaos/crates/net KERNEL lines=1 cite=unaos/crates/kernel/Cargo.toml features=- -- wire parsers
-via lock_api crates.io parent=spin features=- -- spin's lock api
-file main.rs KERNEL lines=3 -- the entry
-file drv.rs KERNEL lines=3 -- a driver
-file data.rs KERNEL lines=1 -- data
-file video/vplay.rs APP-DEBT ceiling=10 owner=STRIA ruled:R142 -- the player
-file video/wm.rs APP-DEBT ceiling=6 owner=DESKTOP ruled:R142 -- the window manager
-cross drv.rs prefs_core count=1 ruled:R142 -- reads a pref
-include unaos/crates/kernel/src/data.rs :: "../../../res/blob.bin" -- a blob
-include unaos/crates/kernel/src/drv.rs code=yes lines=4 :: "../../../libs/sbc.rs" -- a codec compiled in by path (seeded)
-group STRIA ceiling=10
-group DESKTOP ceiling=6
-total app-debt-lines=16
-buildsites arroyo=2 builder=1 scripts=0
-buildflag :: RUSTFLAGS="$KERNEL_FP_RUSTFLAGS" -- frame pointers
-buildflag :: --target ../../x86_64-unaos.json -- the x86 spec
-buildflag :: --target "$_ftgt" -- the cfg legs
-buildflag :: RUSTFLAGS="-C panic=abort" -- the builder
-buildvar NIGHTLY_FLAGS :: "-Z json-target-spec" -- nightly
-buildvar KERNEL_FP_RUSTFLAGS :: "-C panic=abort" -- fp
-buildenv unaos/arroyo :: export RUSTUP_TOOLCHAIN="$_tc" -- the toolchain pin
-'''
-FIX_SEED = '''\
-direct spin crates.io
-direct timeline_core path:unaos/libs/timeline_core
-direct prefs_core path:unaos/libs/prefs_core
-direct net path:unaos/crates/net
-appdep timeline_core path:unaos/libs/timeline_core
-appdep prefs_core path:unaos/libs/prefs_core
-appfile video/vplay.rs 10 STRIA
-appfile video/wm.rs 6 DESKTOP
-cross drv.rs prefs_core 1
-group STRIA 10
-group DESKTOP 6
-total 16
-pkgfeat timeline_core path:unaos/libs/timeline_core -
-pkgfeat prefs_core path:unaos/libs/prefs_core -
-codeinc unaos/crates/kernel/src/drv.rs :: "../../../libs/sbc.rs"
-'''
+FIX_CLASS = {
+    'deps': {'spin': ('KERNEL', None, 'the lock'), 'timeline_core': ('APP-DEBT', 'STRIA', 'the editor model'),
+             'prefs_core': ('APP-DEBT', 'DESKTOP', 'prefs'), 'net': ('KERNEL', None, 'wire parsers')},
+    'files': {'main.rs': ('KERNEL', None, 'the entry'), 'drv.rs': ('KERNEL', None, 'a driver'),
+              'data.rs': ('KERNEL', None, 'data'), 'video/vplay.rs': ('APP-DEBT', 'STRIA', 'the player'),
+              'video/wm.rs': ('APP-DEBT', 'DESKTOP', 'the window manager (split owed)')},
+    'via_why': {'lock_api': "spin's lock api"},
+    'inc_why': {'blob.bin': ('a blob', None, None), 'sbc.rs': ('a codec compiled in by path (seeded)', 'APP-DEBT', 'DESKTOP'),
+                '<nonliteral>': ('a generated blob', None, None)},
+    'flag_why': {}, 'env_why': {}, 'cfg_why': {}, 'var_why': {},
+    'cites': {'spin': 'main.rs', 'timeline_core': 'video/vplay.rs', 'prefs_core': 'drv.rs'},
+}
+
+
+def _write_tree(d, F):
+    for p, t in F.items():
+        q = os.path.join(d, p)
+        os.makedirs(os.path.dirname(q), exist_ok=True)
+        with open(q, 'w') as f:
+            f.write(t)
+
+
+def fixture_registry(scratch):
+    """(FIX_REG, FIX_SEED): the fixture's registry and seed, written by generate() from the measured fixture."""
+    base = tempfile.mkdtemp(prefix='kernelwall-fixreg.', dir=scratch)
+    try:
+        _write_tree(base, fixture())
+        meta = fixture_meta(base)
+        M = measure(base, meta, meta_to_tree(meta), 3, 3, 1, 1, 1)
+        return generate(base, M, FIX_CLASS)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
 
 
 def selftest(scratch_parent):
     import io
+    FIX_REG, FIX_SEED = fixture_registry(scratch_parent)
     base = tempfile.mkdtemp(prefix='kernelwall-selftest.', dir=scratch_parent)
     try:
-        def build(F, reg, seed, meta_extra=None):
+        def run(F, reg=None, seed=None, extra=None, strict=False, post=None):
             d = tempfile.mkdtemp(dir=base)
-            for p, t in F.items():
-                os.makedirs(os.path.dirname(os.path.join(d, p)), exist_ok=True)
+            _write_tree(d, F)
+            for p, t in (('unaos/scripts/kernelwall.registry', FIX_REG if reg is None else reg),
+                         ('unaos/scripts/kernelwall.seed', FIX_SEED if seed is None else seed)):
                 with open(os.path.join(d, p), 'w') as f:
                     f.write(t)
-            for p, t in (('unaos/scripts/kernelwall.registry', reg), ('unaos/scripts/kernelwall.seed', seed)):
-                with open(os.path.join(d, p), 'w') as f:
-                    f.write(t)
-            for c in ('unaos/libs/timeline_core', 'unaos/libs/prefs_core'):
-                os.makedirs(os.path.join(d, c, 'src'), exist_ok=True)
-                with open(os.path.join(d, c, 'src/lib.rs'), 'w') as f:
-                    f.write('pub fn x() {}\n')
-            return d, fixture_meta(d, meta_extra)
-
-        F0 = fixture()
-        pins = ''.join('cargoconfig %s sha256=%s -- a kernel build input\n' % (c, hashlib.sha256(F0[c].encode()).hexdigest()
-                                                                             if c in F0 else 'absent') for c in CARGO_CONFIGS)
-        jd = json.loads(F0['unaos/x86_64-unaos.json'])
-        pins += 'targetspec unaos/x86_64-unaos.json sha256=%s -- the x86 spec\n' % hashlib.sha256(json.dumps(
-            {k: jd[k] for k in LINK_KEYS if k in jd}, sort_keys=True).encode()).hexdigest()
-
-        def run(F, reg=FIX_REG, seed=FIX_SEED, extra=None, strict=False, seedsha=None):
-            d, meta = build(F, reg + pins, seed, extra)
+            if post:
+                post(d)
             buf = io.StringIO()
             try:
-                red, notes, census, _ = run_tree(d, meta, seedsha or hashlib.sha256(FIX_SEED.encode()).hexdigest(),
+                red, notes, census, _ = run_tree(d, fixture_meta(d, extra), hashlib.sha256(FIX_SEED.encode()).hexdigest(),
                                                  strict, min_files=3, min_pkgs=3)
             except NoVerdict as e:
-                return 'NOVERDICT', 'NO VERDICT %s' % e
+                return 'NOVERDICT', 'NO VERDICT %s' % e, set()
             report(red, notes, census, strict, buf)
-            return ('RED' if red else 'GREEN'), buf.getvalue()
+            return ('RED' if red else 'GREEN'), buf.getvalue(), {t for t, _ in red}
+
+        K = 'unaos/crates/kernel/src/'
 
         def mod(**kv):
             F = fixture()
-            for k, v in kv.items():
-                F[k.replace('__', '/').replace('_DOT_', '.')] = v
+            F.update({k.replace('@', K): v for k, v in kv.items()})
             return F
 
-        def add_dep(name, src, parent='unaos-kernel', dir_=None, build=False):
+        def rg(old, new, reg=None):
+            r = FIX_REG if reg is None else reg
+            assert old in r, old
+            return r.replace(old, new)
+
+        def regline(prefix):
+            return next(l for l in FIX_REG.split('\n') if l.startswith(prefix))
+
+        def add_dep(name, src, parent='unaos-kernel'):
             def x(m, pkg, node):
-                m['packages'].append(pkg(name, src, dir_ or ('reg/' + name), build=build))
+                m['packages'].append(pkg(name, src, 'reg/' + name))
                 m['resolve']['nodes'].append(node(name, []))
                 for n in m['resolve']['nodes']:
                     if n['id'] == parent + '-id':
@@ -1120,111 +1571,196 @@ def selftest(scratch_parent):
                         n['deps'].append({'pkg': b + '-id', 'name': b, 'dep_kinds': [{'kind': None, 'target': None}]})
             return x
 
+        def setp(name, key, val):
+            def x(m, pkg, node):
+                for p in m['packages']:
+                    if p['name'] == name:
+                        p[key] = val
+            return x
+
         def rename(m, pkg, node):
             m['packages'][0]['dependencies'][0]['rename'] = 'lk'
 
-        def gitsrc(m, pkg, node):
-            for p in m['packages']:
-                if p['name'] == 'lock_api':
-                    p['source'] = 'git+https://x.invalid/lock_api'
+        def addbuild(m, pkg, node):
+            m['packages'][-1]['targets'].append({'kind': ['custom-build']})
 
-        K = 'unaos__crates__kernel__src__'
-        vp = F0['unaos/crates/kernel/src/video/vplay.rs']
-        wm = F0['unaos/crates/kernel/src/video/wm.rs']
-        ar = F0['unaos/arroyo']
+        def symlinked(d):
+            os.makedirs(os.path.join(d, 'unaos/libs/editor'))
+            os.symlink(os.path.join(d, 'unaos/libs/editor'), os.path.join(d, K, 'video/nle'))
+
+        F0 = fixture()
+        vp, wm, ar, mn, dv = (F0[K + 'video/vplay.rs'], F0[K + 'video/wm.rs'], F0['unaos/arroyo'], F0[K + 'main.rs'],
+                              F0[K + 'drv.rs'])
+        wmfile = regline('file video/wm.rs ')
+        wmceil = int(re.search(r'ceiling=(\d+)', wmfile).group(1))
+        wm2 = wm + 'fn g() {}\n'
+        wm2size = size_of(wm2)
+        drvsize = int(re.search(r'size=(\d+)', regline('file drv.rs ')).group(1))
+        PD = 'APP-DEBT owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 size='
+        raise_wm = 'raise video/wm.rs ceiling=%d ledger=SR7 -- a fix\n' % wm2size
+        def sums(reg):
+            """group and total rows rewritten to the sums of the file ceilings in `reg`."""
+            g = {}
+            for l in reg.split('\n'):
+                m = re.match(r'^file \S+ APP-DEBT ceiling=(\d+) owner=(\w+)', l)
+                if m:
+                    g[m.group(2)] = g.get(m.group(2), 0) + int(m.group(1))
+            for o, n in g.items():
+                reg = re.sub(r'group %s ceiling=\d+' % o, 'group %s ceiling=%d' % (o, n), reg)
+            return re.sub(r'total app-debt-size=\d+', 'total app-debt-size=%d' % sum(g.values()), reg)
+        newapp = 'file zzapp.rs APP-DEBT ceiling=7 owner=DESKTOP queue=KWOUT-DESKTOP ruled:%s -- new debt\n'
         cases = [
-            ('new direct dependency', 'leftpad', dict(extra=add_dep('leftpad', CRATES_IO))),
-            ('new transitive crate', 'zzvia', dict(extra=add_dep('zzvia', CRATES_IO, parent='spin'))),
-            ('new file', 'zznew.rs', dict(F=mod(**{K + 'zznew_DOT_rs': 'fn z() {}\n'}))),
-            ('APP-DEBT file +1 line', 'vplay.rs', dict(F=mod(**{K + 'video__vplay_DOT_rs': vp + 'fn g() {}\n'}))),
-            ('APP-DEBT file -1 line, ceiling not lowered', 'shrank', dict(F=mod(**{K + 'video__vplay_DOT_rs': vp[:-11]}))),
-            ('DESKTOP file grown with no raise row', 'wm.rs', dict(F=mod(**{K + 'video__wm_DOT_rs': wm + 'fn g() {}\n'}))),
-            ('raise row on a STRIA file', 'hard', dict(F=mod(**{K + 'video__vplay_DOT_rs': vp + 'fn g() {}\n'}),
-                                                     reg=FIX_REG + 'raise video/vplay.rs ceiling=11 ledger=SR7 -- a fix\n')),
-            ('raise row with an unresolved ledger id', 'SR99', dict(F=mod(**{K + 'video__wm_DOT_rs': wm + 'fn g() {}\n'}),
-                                                                   reg=FIX_REG + 'raise video/wm.rs ceiling=7 ledger=SR99 -- a fix\n')),
-            ('raise row that adds a file', 'zzraise.rs', dict(reg=FIX_REG + 'raise zzraise.rs ceiling=9 ledger=SR7 -- x\n')),
-            ('strict with a raise row', 'strict: raise row', dict(F=mod(**{K + 'video__wm_DOT_rs': wm + 'fn g() {}\n'}),
-                                                     reg=FIX_REG + 'raise video/wm.rs ceiling=7 ledger=SR7 -- a fix\n', strict=True)),
-            ('APP-DEBT crate used from a KERNEL file', 'timeline_core',
-             dict(F=mod(**{K + 'main_DOT_rs': F0['unaos/crates/kernel/src/main.rs'].replace('fn main() {', 'fn main() { let _ = timeline_core::T;')}))),
-            ('an alias of an APP-DEBT crate in a KERNEL file', 'timeline_core',
-             dict(F=mod(**{K + 'main_DOT_rs': F0['unaos/crates/kernel/src/main.rs'] + 'use timeline_core as tl;\n'}))),
-            ('crossing count +1', 'prefs_core', dict(F=mod(**{K + 'drv_DOT_rs': F0['unaos/crates/kernel/src/drv.rs'].replace('get("a");', 'get("a"); prefs_core::b();')}))),
-            ('APP-DEBT row with no ruling', 'no ruled', dict(reg=FIX_REG.replace('owner=DESKTOP ruled:R142 cite', 'owner=DESKTOP cite'))),
-            ('APP-DEBT row with an unresolved ruling', 'R999', dict(reg=FIX_REG.replace('owner=DESKTOP ruled:R142 cite', 'owner=DESKTOP ruled:R999 cite'))),
-            ('APP-DEBT row with a retracted ruling', 'R150', dict(reg=FIX_REG.replace('owner=DESKTOP ruled:R142 cite', 'owner=DESKTOP ruled:R150 cite'))),
-            ('non-seed APP-DEBT file citing R142', 'zzapp.rs', dict(F=mod(**{K + 'zzapp_DOT_rs': 'fn a() {}\n'}),
-                                                                   reg=FIX_REG.replace('group DESKTOP ceiling=6', 'group DESKTOP ceiling=7').replace('total app-debt-lines=16', 'total app-debt-lines=17') + 'file zzapp.rs APP-DEBT ceiling=1 owner=DESKTOP ruled:R142 -- new debt\n')),
-            ('seeded APP-DEBT file reclassified KERNEL without a ruling', 'reclassified',
-             dict(reg=FIX_REG.replace('file video/wm.rs APP-DEBT ceiling=6 owner=DESKTOP ruled:R142', 'file video/wm.rs KERNEL lines=6').replace('group DESKTOP ceiling=6\n', '').replace('total app-debt-lines=16', 'total app-debt-lines=10'))),
-            ('deleted row for a present dependency', 'spin', dict(reg=FIX_REG.replace('dep spin crates.io KERNEL cite=main.rs features=once -- the lock\n', ''))),
-            ('new direct dependency registered KERNEL without a ruling', 'leftpad',
-             dict(extra=add_dep('leftpad', CRATES_IO), reg=FIX_REG + 'dep leftpad crates.io KERNEL cite=unaos/crates/kernel/Cargo.toml features=- -- pads\n')),
-            ('renamed dependency', 'lk', dict(extra=rename)),
-            ('git source', 'lock_api', dict(extra=gitsrc)),
-            ('KERNEL crate edge to APP-DEBT', 'net', dict(extra=edge('net', 'timeline_core'))),
-            ('feature turned on (timeline_core render)', 'render', dict(extra=feat('timeline_core', 'render'))),
-            ('[patch] table in the workspace', 'patch', dict(F=mod(**{'unaos__Cargo_DOT_toml': F0['unaos/Cargo.toml'] + '[patch.crates-io]\nspin = { path = "x" }\n'}))),
-            ('kernel build.rs', 'build.rs', dict(F=mod(**{'unaos__crates__kernel__build_DOT_rs': 'fn main() {}\n'}))),
-            ('build script in a path crate', 'net', dict(extra=lambda m, pkg, node: m['packages'][-1]['targets'].append({'kind': ['custom-build']}))),
-            ('include! of code from outside', 'editor.rs', dict(F=mod(**{K + 'data_DOT_rs': F0['unaos/crates/kernel/src/data.rs'] + 'include!("../../../libs/editor.rs");\n'}))),
-            ('#[path] to outside', 'tl.rs', dict(F=mod(**{K + 'main_DOT_rs': F0['unaos/crates/kernel/src/main.rs'] + '#[path = "../../../libs/tl.rs"] mod tl;\n'}))),
-            ('#[cfg_attr(.., path)] to outside', 'tl2.rs', dict(F=mod(**{K + 'main_DOT_rs': F0['unaos/crates/kernel/src/main.rs'] + '#[cfg_attr(x, path = "../../../libs/tl2.rs")] mod tl2;\n'}))),
-            ('new out-of-tree include_bytes!', 'clip.mp4', dict(F=mod(**{K + 'data_DOT_rs': F0['unaos/crates/kernel/src/data.rs'] + 'static C: &[u8] = include_bytes!("../../../res/clip.mp4");\n'}))),
-            ('seeded code include grown by a line', 'sbc.rs', dict(F=mod(**{'unaos__libs__sbc_DOT_rs': 'pub fn e() {}\n' * 5}))),
-            ('build.rs of a build=yes path crate edited', 'build script of net changed',
-             dict(F=mod(**{'unaos__crates__net__build_DOT_rs': 'fn main() { gen(); }\n'}),
-                  extra=lambda m, pkg, node: m['packages'][-1]['targets'].append({'kind': ['custom-build']}),
-                  reg=FIX_REG.replace('dep net path:unaos/crates/net KERNEL lines=1', 'dep net path:unaos/crates/net KERNEL lines=1 build=yes buildrs=' + hashlib.sha256(b'fn main() {}\n').hexdigest()))),
-            ('non-literal include!', 'include', dict(F=mod(**{K + 'data_DOT_rs': F0['unaos/crates/kernel/src/data.rs'] + 'include!(concat!(env!("X"), "/a.rs"));\n'}))),
-            ('KERNEL file past its tripwire', 'main.rs', dict(F=mod(**{K + 'main_DOT_rs': F0['unaos/crates/kernel/src/main.rs'] + 'fn p() {}\n' * 204}))),
-            ('tampered seed', 'seed', dict(seed=FIX_SEED + 'total 99\n')),
-            ('strict with debt present', 'strict', dict(strict=True)),
-            ('a seventh kernel build site', 'build sites changed', dict(F=mod(**{'unaos__arroyo': ar + 'k2() {\n    cargo build --manifest-path "$WORKSPACE_DIR/crates/kernel/Cargo.toml"\n}\n'}))),
-            ('a link-arg on a kernel build line', 'RUSTFLAGS', dict(F=mod(**{'unaos__arroyo': ar.replace('RUSTFLAGS="$KERNEL_FP_RUSTFLAGS" cargo', 'RUSTFLAGS="-C link-arg=/x/editor.o" cargo')}))),
-            ('--extern on a kernel build line', '--extern', dict(F=mod(**{'unaos__arroyo': ar.replace('$NIGHTLY_FLAGS\n    cd', '$NIGHTLY_FLAGS --extern tl=/x/libtl.rlib\n    cd')}))),
-            ('top-level export RUSTFLAGS', 'RUSTFLAGS', dict(F=mod(**{'unaos__arroyo': ar + 'export RUSTFLAGS="-C link-arg=/x/editor.o"\n'}))),
-            ('export CARGO_TARGET_..._LINKER', 'CARGO_TARGET_AARCH64_UNAOS_LINKER', dict(F=mod(**{'unaos__scripts__x_DOT_sh': '#!/bin/sh\nexport CARGO_TARGET_AARCH64_UNAOS_LINKER=/x/wrap.sh\n'}))),
-            ('rustc-wrapper in the kernel cargo config', 'unaos/crates/kernel/.cargo/config.toml', dict(F=mod(**{'unaos__crates__kernel___DOT_cargo__config_DOT_toml': F0['unaos/crates/kernel/.cargo/config.toml'] + 'rustc-wrapper = "/x/w"\n'}))),
-            ('post-link-objects in a target spec', 'x86_64-unaos.json', dict(F=mod(**{'unaos__x86_64-unaos_DOT_json': '{"llvm-target": "x86_64-unknown-none", "linker": "rust-lld", "post-link-objects": {"gnu-lld": ["/x/e.o"]}}\n'}))),
-            ('NIGHTLY_FLAGS changed', 'NIGHTLY_FLAGS', dict(F=mod(**{'unaos__arroyo': ar.replace('"-Z json-target-spec"', '"-Z json-target-spec -Z x"')}))),
+            ('seed', 'tampered seed', dict(seed=FIX_SEED + 'total 99\n')),
+            ('reason', 'a row with no reason', dict(reg=rg(' -- the lock', ''))),
+            ('rename', 'renamed dependency', dict(extra=rename)),
+            ('source', 'git source', dict(extra=setp('lock_api', 'source', 'git+https://x.invalid/lock_api#abc'))),
+            ('dep.new', 'new direct dependency', dict(extra=add_dep('leftpad', CRATES_IO))),
+            ('dep.class', 'dep row with a bad class', dict(reg=rg('dep spin crates.io KERNEL', 'dep spin crates.io KERNAL'))),
+            ('dep.owner', 'APP-DEBT owner with no queue row', dict(reg=rg(PD, PD.replace('DESKTOP', 'ZZOWN')))),
+            ('dep.cite', 'dep cite naming nothing', dict(reg=rg('cite=main.rs', 'cite=data.rs'))),
+            ('dep.stale', 'stale dep row', dict(reg=FIX_REG + 'dep zzgone crates.io KERNEL cite=main.rs features=- -- gone\n')),
+            ('ruling', 'new KERNEL dependency citing a ruling that does not name it',
+             dict(extra=add_dep('zzpad', CRATES_IO), reg=FIX_REG + 'dep zzpad crates.io KERNEL ruled:R130 cite=unaos/crates/kernel/Cargo.toml features=- -- pads\n')),
+            ('via.new', 'new transitive crate', dict(extra=add_dep('zzvia', CRATES_IO, parent='spin'))),
+            ('ruling', 'new crate under an APP-DEBT crate with only a via row (case E)',
+             dict(extra=add_dep('zzcodec', CRATES_IO, parent='timeline_core'), reg=FIX_REG + 'via zzcodec crates.io parent=timeline_core features=- -- codec\n')),
+            ('via.parent', 'via row naming a wrong parent', dict(reg=rg('parent=spin', 'parent=net'))),
+            ('via.stale', 'stale via row', dict(reg=FIX_REG + 'via zzold crates.io parent=spin features=- -- gone\n')),
+            ('edge', 'KERNEL crate edge to APP-DEBT', dict(extra=edge('net', 'timeline_core'))),
+            ('features', 'a KERNEL crate feature turned on', dict(extra=feat('spin', 'rwlock'))),
+            ('stria.features', 'Stria crate feature turned on (timeline_core render), row updated',
+             dict(extra=feat('timeline_core', 'render'), reg=rg('features=- -- the editor model', 'features=render -- the editor model'))),
+            ('stria.item', 'a new Stria item named from the kernel', dict(F=mod(**{'@video/vplay.rs': vp.replace('fn f() {}', 'fn f() { timeline_core::ripple(); }', 1)}))),
+            ('build', 'build script in a path crate', dict(extra=addbuild)),
+            ('buildrs', 'build.rs of a build=yes path crate edited', dict(
+                F=mod(**{'unaos/crates/net/build.rs': 'fn main() { gen(); }\n'}), extra=addbuild,
+                reg=rg('dep net path:unaos/crates/net KERNEL size=', 'dep net path:unaos/crates/net KERNEL build=yes buildrs=%s size=' % hashlib.sha256(b'fn main() {}\n').hexdigest()))),
+            ('crate.ktrip', 'KERNEL path crate past its headroom', dict(F=mod(**{'unaos/crates/net/src/lib.rs': 'pub fn n() {}\n' + 'pub fn m() {}\n' * 120}))),
+            ('crate.kreg', 'KERNEL path crate registered above its seed without a ledger id',
+             dict(reg=re.sub(r'(dep net path:unaos/crates/net KERNEL size=)(\d+)', lambda m: m.group(1) + str(int(m.group(2)) + 5000), FIX_REG))),
+            ('crate.grew', 'APP-DEBT path crate the kernel links grew (case M, non-Stria)', dict(F=mod(**{'unaos/libs/prefs_core/src/lib.rs': 'pub fn x() {}\n' * 2000}))),
+            ('crate.shrank', 'APP-DEBT path crate shrank, size not lowered', dict(F=mod(**{'unaos/libs/prefs_core/src/lib.rs': 'fn x(){}\n'}))),
+            ('crate.names', 'KERNEL path crate names an APP-DEBT crate', dict(F=mod(**{'unaos/crates/net/src/lib.rs': 'pub fn n() { prefs_core::x(); }\n'}))),
+            ('file.new', 'new file', dict(F=mod(**{'@zznew.rs': 'fn z() {}\n'}))),
+            ('file.new', 'a src/target directory is walked (case O)', dict(F=mod(**{'@target/mod.rs': 'pub fn cut() {}\n' * 50}))),
+            ('file.class', 'file row with a bad class', dict(reg=rg('file data.rs KERNEL', 'file data.rs KERNAL'))),
+            ('kfile.reg', 'new KERNEL file registered with a reason, no ledger id (case B)',
+             dict(F=mod(**{'@video/colorgrade.rs': 'pub fn grade(px: &mut [u32]) { for p in px { *p ^= 0x00ff00; } }\n'}),
+                  reg=FIX_REG + 'file video/colorgrade.rs KERNEL size=50 mods=0 mentions=0 handoffs=0 -- scan-out helper\n')),
+            ('kfile.reg', 'KERNEL size= re-registered above the seed, no ledger id (case J)',
+             dict(F=mod(**{'@drv.rs': dv + 'fn app() {}\n' * 1000}), reg=rg('file drv.rs KERNEL size=%d' % drvsize, 'file drv.rs KERNEL size=%d' % (drvsize + 9000)))),
+            ('kfile.reg', 'KERNEL size= re-registered with a ledger row not naming the file',
+             dict(F=mod(**{'@drv.rs': dv + 'fn app() {}\n' * 1000}), reg=rg('file drv.rs KERNEL size=%d' % drvsize, 'file drv.rs KERNEL ledger=SR9 size=%d' % (drvsize + 9000)))),
+            ('kfile.trip', 'KERNEL file +199 lines (case C)', dict(F=mod(**{'@drv.rs': dv + 'fn app() {}\n' * 199}))),
+            ('kfile.mods', 'inline mod in a KERNEL file (case N)', dict(F=mod(**{'@main.rs': mn.replace('fn main() {', 'pub mod nle { pub fn cut() {} pub fn ripple() {} } fn main() {')}))),
+            ('mention.grew', 'APP-DEBT crate used from a KERNEL file', dict(F=mod(**{'@main.rs': mn.replace('fn main() {', 'fn main() { let _ = timeline_core::Timeline;')}))),
+            ('mention.grew', 'an alias of an APP-DEBT crate in a KERNEL file', dict(F=mod(**{'@main.rs': mn + 'use timeline_core as tl;\n'}))),
+            ('mention.grew', 'an APP-DEBT module re-export called from a KERNEL file (case D)',
+             dict(F=mod(**{'@video/vplay.rs': vp.replace('use timeline_core::Timeline;\n', 'pub use timeline_core as tl;\n'),
+                           '@main.rs': mn.replace('fn main() {', 'fn main() { crate::video::vplay::tl::Timeline::new().play();')}))),
+            ('mention.grew', 'crossing count +1', dict(F=mod(**{'@drv.rs': dv.replace('get("a");', 'get("a"); prefs_core::b();')}))),
+            ('handoff.grew', 'a new call into a MIXED file from a KERNEL file', dict(F=mod(**{'@drv.rs': dv.replace('pub fn d() {', 'pub fn d() { crate::video::wm::w0();')}))),
+            ('kfile.reg', 'handoffs= raised above the seed without a ledger id', dict(F=mod(**{'@drv.rs': dv.replace('pub fn d() {', 'pub fn d() { crate::video::wm::w0();')}),
+                                                                                    reg=re.sub(r'(file drv.rs KERNEL size=\d+ mods=\d+ mentions=\d+ handoffs=)0', lambda m: m.group(1) + '1', FIX_REG))),
+            ('mention.shrank', 'crossing removed, mentions= not lowered', dict(F=mod(**{'@drv.rs': dv.replace('let _ = prefs_core::get("a");', '')}))),
+            ('mention.reg', 'mentions= raised above the seed', dict(reg=re.sub(r'(file drv.rs KERNEL size=\d+ mods=\d+ mentions=)(\d+)', lambda m: m.group(1) + '9', FIX_REG))),
+            ('appfile.grew', 'APP-DEBT file +1 line', dict(F=mod(**{'@video/vplay.rs': vp + 'fn g() {}\n'}))),
+            ('appfile.grew', 'STRIA fold onto an existing line (case A)', dict(F=mod(**{'@video/vplay.rs': vp.replace('fn f() {}\n', 'fn f() {} pub fn ripple_edit(t: &mut Timeline) { t.split(3); }\n', 1)}))),
+            ('appfile.grew', 'DESKTOP file grown with no raise row', dict(F=mod(**{'@video/wm.rs': wm2}))),
+            ('appfile.shrank', 'APP-DEBT file shrank, ceiling not lowered', dict(F=mod(**{'@video/vplay.rs': vp[:-11]}))),
+            ('appfile.ceiling', 'APP-DEBT ceiling raised above the seed', dict(reg=rg('file video/wm.rs APP-DEBT ceiling=%d' % wmceil, 'file video/wm.rs APP-DEBT ceiling=%d' % (wmceil + 1)))),
+            ('appfile.owner', 'APP-DEBT file owner with no queue row', dict(reg=rg('ceiling=%d owner=DESKTOP queue=KWOUT-DESKTOP' % wmceil, 'ceiling=%d owner=ZZOWN queue=KWOUT-ZZOWN' % wmceil))),
+            ('ruling', 'APP-DEBT row with no ruling', dict(reg=rg(PD, PD.replace(' ruled:R142', '')))),
+            ('ruling', 'APP-DEBT row with an unresolved ruling', dict(reg=rg(PD, PD.replace('R142', 'R999')))),
+            ('ruling', 'APP-DEBT row with a retracted ruling', dict(reg=rg(PD, PD.replace('R142', 'R150')))),
+            ('ruling', 'new APP-DEBT file citing an unrelated live ruling (case G)', dict(F=mod(**{'@zzapp.rs': 'fn a() {}\n'}), reg=FIX_REG + newapp % 'R130')),
+            ('ruling', 'paid debt re-spent by a new file with an unrelated ruling (case G2)',
+             dict(F=mod(**{'@zzapp.rs': 'fn a() {}\n', '@video/wm.rs': ''.join('fn w%d() {}\n' % i for i in range(5))}),
+                  reg=rg('file video/wm.rs APP-DEBT ceiling=%d' % wmceil, 'file video/wm.rs APP-DEBT ceiling=%d' % (wmceil - 7)) + newapp % 'R130')),
+            ('ruling', 'non-seed APP-DEBT file citing R142', dict(F=mod(**{'@zzapp.rs': 'fn a() {}\n'}), reg=FIX_REG + newapp % 'R142')),
+            ('ruling', 'seeded APP-DEBT file reclassified KERNEL without a ruling',
+             dict(reg=rg(wmfile, 'file video/wm.rs KERNEL size=%d mods=0 mentions=0 handoffs=0 -- reclassified' % wmceil))),
+            ('file.stale', 'stale file row', dict(reg=FIX_REG + 'file zzgone.rs KERNEL size=1 mods=0 mentions=0 handoffs=0 -- gone\n')),
+            ('raise.hard', 'raise row on a STRIA file', dict(reg=FIX_REG + 'raise video/vplay.rs ceiling=999 ledger=SR7 -- a fix\n')),
+            ('raise.target', 'raise row that adds a file', dict(reg=FIX_REG + 'raise zzraise.rs ceiling=9 ledger=SR7 -- x\n')),
+            ('raise.target', 'raise row on a Stria crate', dict(reg=FIX_REG + 'raise crate:timeline_core ceiling=99999 ledger=SR8 -- x\n')),
+            ('raise.ledger', 'raise row with an unresolved ledger id', dict(F=mod(**{'@video/wm.rs': wm2}), reg=FIX_REG + raise_wm.replace('SR7', 'SR99'))),
+            ('raise.ledger', 'raise row whose ledger row does not name the file', dict(F=mod(**{'@video/wm.rs': wm2}), reg=FIX_REG + raise_wm.replace('SR7', 'SR9'))),
+            ('raise.low', 'raise row not above the ceiling', dict(reg=FIX_REG + 'raise video/wm.rs ceiling=%d ledger=SR7 -- x\n' % wmceil)),
+            ('group', 'group row not the sum', dict(reg=re.sub(r'group DESKTOP ceiling=\d+', 'group DESKTOP ceiling=1', FIX_REG))),
+            ('total', 'total row not the sum', dict(reg=re.sub(r'total app-debt-size=\d+', 'total app-debt-size=1', FIX_REG))),
+            ('strict', 'strict with debt present', dict(strict=True)),
+            ('include.code', 'include! of code from outside', dict(F=mod(**{'@data.rs': F0[K + 'data.rs'] + 'include!("../../../libs/editor.rs");\n'}))),
+            ('include.code', '#[path] to outside', dict(F=mod(**{'@main.rs': mn + '#[path = "../../../libs/tl.rs"] mod tl;\n'}))),
+            ('include.code', '#[cfg_attr(.., path)] to outside', dict(F=mod(**{'@main.rs': mn + '#[cfg_attr(x, path = "../../../libs/tl2.rs")] mod tl2;\n'}))),
+            ('include.codesize', 'seeded code include grown by a fold', dict(F=mod(**{'unaos/libs/sbc.rs': 'pub fn e() {} pub fn more() {}\n' + 'pub fn e() {}\n' * 3}))),
+            ('include.data', 'new out-of-tree include_bytes!', dict(F=mod(**{'@data.rs': F0[K + 'data.rs'] + 'static C: &[u8] = include_bytes!("../../../res/clip.mp4");\n'}))),
+            ('include.nonlit', 'non-literal include!', dict(F=mod(**{'@data.rs': F0[K + 'data.rs'] + 'include!(concat!(env!("X"), "/a.rs"));\n'}))),
+            ('include.stale', 'stale include row', dict(reg=FIX_REG + 'include unaos/crates/kernel/src/data.rs :: "../../../res/gone.bin" -- gone\n')),
+            ('symlink', 'a symlinked directory under kernel/src (case O)', dict(post=symlinked)),
+            ('manifest', '[patch] table in the workspace', dict(F=mod(**{'unaos/Cargo.toml': F0['unaos/Cargo.toml'] + '[patch.crates-io]\nspin = { path = "x" }\n'}))),
+            ('manifest', 'kernel build.rs', dict(F=mod(**{'unaos/crates/kernel/build.rs': 'fn main() {}\n'}))),
+            ('config', 'rustc-wrapper in the kernel cargo config', dict(F=mod(**{'unaos/crates/kernel/.cargo/config.toml': F0['unaos/crates/kernel/.cargo/config.toml'] + 'rustc-wrapper = "/x/w"\n'}))),
+            ('config', 'a new unaos/crates/.cargo/config.toml (case F)', dict(F=mod(**{'unaos/crates/.cargo/config.toml': '[build]\nrustflags=["-C","link-arg=/x/editor.o"]\n'}))),
+            ('config', 'a new kernel/.cargo/config (case F)', dict(F=mod(**{'unaos/crates/kernel/.cargo/config': '[build]\nrustflags=["-C","link-arg=/x/e.o"]\n'}))),
+            ('targetspec', 'post-link-objects in a target spec', dict(F=mod(**{'unaos/x86_64-unaos.json': '{"llvm-target": "x86_64-unknown-none", "linker": "rust-lld", "post-link-objects": {"gnu-lld": ["/x/e.o"]}}\n'}))),
+            ('buildsites', 'a new kernel build site', dict(F=mod(**{'unaos/arroyo': ar + 'k2() {\n    cargo build --manifest-path "$WORKSPACE_DIR/crates/kernel/Cargo.toml"\n}\n'}))),
+            ('flag.hard', 'a link-arg on a kernel build line', dict(F=mod(**{'unaos/arroyo': ar.replace('RUSTFLAGS="$KERNEL_FP_RUSTFLAGS" cargo', 'RUSTFLAGS="-C link-arg=/x/editor.o" cargo')}))),
+            ('flag.hard', '--extern on a kernel build line', dict(F=mod(**{'unaos/arroyo': ar.replace('$NIGHTLY_FLAGS\n    cd', '$NIGHTLY_FLAGS --extern tl=/x/libtl.rlib\n    cd')}))),
+            ('flag.hard', 'cargo rustc -- -C link-arg (case H)', dict(F=mod(**{'unaos/arroyo': ar.replace('cargo build --release', 'cargo rustc --release -- -C link-arg=/x/editor.o')}))),
+            ('flag.hard', 'a non-literal builder argument', dict(F=mod(**{'unaos/builder/src/main.rs': F0['unaos/builder/src/main.rs'].replace('k.arg("--features")', 'k.arg(extra).arg("--features")')}))),
+            ('flag.new', 'a new word on a kernel build line', dict(F=mod(**{'unaos/arroyo': ar.replace('cargo build --release', 'cargo build --release --locked')}))),
+            ('flag.stale', 'stale buildflag row', dict(reg=FIX_REG + 'buildflag :: --zzgone -- gone\n')),
+            ('flag.var', 'a new $VAR on a kernel build line (case I)', dict(F=mod(**{'unaos/arroyo': 'EXTRA="--config build.rustflags=[\'-Clink-arg=/x/e.o\']"\n' + ar.replace('$NIGHTLY_FLAGS\n    cd', '$NIGHTLY_FLAGS $EXTRA\n    cd')}))),
+            ('buildvar', 'NIGHTLY_FLAGS changed', dict(F=mod(**{'unaos/arroyo': ar.replace('"-Z json-target-spec"', '"-Z json-target-spec -Z x"')}))),
+            ('buildenv', 'top-level export RUSTFLAGS', dict(F=mod(**{'unaos/arroyo': ar + 'export RUSTFLAGS="-C link-arg=/x/editor.o"\n'}))),
+            ('buildenv', 'export CARGO_TARGET_..._LINKER', dict(F=mod(**{'unaos/scripts/x.sh': '#!/bin/sh\nexport CARGO_TARGET_AARCH64_UNAOS_LINKER=/x/wrap.sh\n'}))),
+            ('buildenv.stale', 'stale buildenv row', dict(reg=FIX_REG + 'buildenv unaos/arroyo :: export RUSTC_ZZ=1 -- gone\n')),
         ]
         rows, ok = [], True
-        v, out = run(fixture())
-        good = v == 'GREEN' and 'DEBT: 2 APP-DEBT dependencies' in out and 'red=0' in out
-        rows.append('control unmutated fixture -> %s%s' % (v, '' if good else ' (EXPECTED GREEN)\n' + out))
-        ok &= good
-        v, out = run(mod(**{K + 'video__wm_DOT_rs': wm + 'fn g() {}\n'}), reg=FIX_REG + 'raise video/wm.rs ceiling=7 ledger=SR7 -- a fix\n')
-        good = v == 'GREEN' and 'DEBT GREW — 1 line(s) raised' in out
-        rows.append('control DESKTOP growth under a raise row -> %s, DEBT GREW printed=%s' % (v, 'DEBT GREW — 1' in out))
-        ok &= good
-        for name, tok, kw in cases:
+        controls = [
+            ('unmutated fixture', dict(), lambda o: 'DEBT: 2 APP-DEBT dependencies' in o and 'red=0' in o),
+            ('DESKTOP growth under a raise row naming SR7, whose ledger row names video/wm.rs',
+             dict(F=mod(**{'@video/wm.rs': wm2}), reg=FIX_REG + raise_wm), lambda o: 'DEBT GREW — %d raised' % (wm2size - wmceil) in o),
+            ('KERNEL file re-registered with ledger=SR8, whose row names drv.rs',
+             dict(F=mod(**{'@drv.rs': dv + 'fn app() {}\n' * 1000}), reg=rg('file drv.rs KERNEL size=%d' % drvsize, 'file drv.rs KERNEL ledger=SR8 size=%d' % (drvsize + 9000))), None),
+            ('KERNEL file calls into a MIXED file, handoffs= raised with ledger=SR8 naming drv.rs',
+             dict(F=mod(**{'@drv.rs': dv.replace('pub fn d() {', 'pub fn d() { crate::video::wm::w0();')}),
+                  reg=re.sub(r'(file drv.rs KERNEL) (size=\d+ mods=\d+ mentions=\d+ handoffs=)0', lambda m: m.group(1) + ' ledger=SR8 ' + m.group(2) + '1', FIX_REG)), None),
+            ('KERNEL file +50 lines inside its headroom', dict(F=mod(**{'@drv.rs': dv + 'fn app() {}\n' * 50})), None),
+            ('Stria crate grown for ring-3 Stria (+20000 lines; the kernel names the same items)',
+             dict(F=mod(**{'unaos/libs/timeline_core/src/lib.rs': 'pub fn x() {}\n' * 20000})), None),
+            ('new APP-DEBT file citing R143, whose row names zzruled.rs (group and total lowered elsewhere)',
+             dict(F=mod(**{'@zzruled.rs': 'fn a() {}\n', '@video/wm.rs': ''.join('fn w%d() {}\n' % i for i in range(5))}),
+                  reg=sums(rg('file video/wm.rs APP-DEBT ceiling=%d' % wmceil, 'file video/wm.rs APP-DEBT ceiling=%d' % (wmceil - size_of('fn w5() {}'))) + 'file zzruled.rs APP-DEBT ceiling=%d owner=DESKTOP queue=KWOUT-DESKTOP ruled:R143 -- ruled debt\n' % size_of('fn a() {}'))),
+             None),
+        ]
+        for name, kw, extra_ok in controls:
             F = kw.pop('F', None) or fixture()
-            v, out = run(F, **kw)
-            hit = v == 'RED' and tok in out
+            v, out, tags = run(F, **kw)
+            good = v == 'GREEN' and (extra_ok is None or extra_ok(out))
+            rows.append('control %s -> %s%s' % (name, v, '' if good else ' (EXPECTED GREEN)\n' + out))
+            ok &= good
+        planted = set()
+        for tag, name, kw in cases:
+            F = kw.pop('F', None) or fixture()
+            v, out, tags = run(F, **kw)
+            hit = v == 'RED' and tag in tags
             ok &= hit
-            line = next((l for l in out.split('\n') if tok in l and l.startswith('RED')), out.split('\n')[0])
-            rows.append('%-58s -> %s %s' % (name, 'CAUGHT' if hit else 'MISSED', line[:150]))
+            if hit:
+                planted.add(tag)
+            line = next((l for l in out.split('\n') if l.startswith('RED [%s]' % tag)), out.split('\n')[0])
+            rows.append('%-62s -> %s %s' % (name, 'CAUGHT' if hit else 'MISSED', line[:170]))
+        missing = sorted(set(TAGS) - planted)
+        if missing:
+            ok = False
+            rows.append('tags with no plant that caught: %s (EXPECTED none)' % ', '.join(missing))
         return ok, rows, len(cases)
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
 
 def main(argv):
-    if len(argv) > 1 and argv[1] == '--emit':
-        repo = os.path.abspath(argv[2])
-        M = measure(repo)
-        cl = M['cl']
-        out = {'pkgs': {'%s %s' % k: {'features': sorted(e['features']), 'build': e['build'], 'dir': os.path.relpath(e['dir'], repo)}
-                        for k, e in cl['pkgs'].items()},
-               'direct': sorted('%s %s' % k for k in cl['direct']), 'edges': sorted('%s>%s' % (a[0], b[0]) for a, b in cl['edges']),
-               'files': {f: {'lines': e['lines'], 'inc': e.get('inc', [])} for f, e in M['files'].items()},
-               'pathlines': {'%s %s' % k: e['lines'] for k, e in M['pathcrates'].items()},
-               'sites': M['sites'], 'flags': sorted(M['flags']), 'bvars': {k: sorted(v) for k, v in M['bvars'].items()},
-               'env': sorted(M['env']), 'configs': M['configs'], 'specs': M['specs'], 'shape': M['shape']}
-        json.dump(out, sys.stdout, indent=1, sort_keys=True)
-        return 0
     repo = os.path.abspath(argv[1]) if len(argv) > 1 and argv[1] != '--selftest' else \
         os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     scratch = os.path.join(repo, 'unaos/target/kernelwall-selftest')
@@ -1232,11 +1768,14 @@ def main(argv):
     try:
         ok, rows, n = selftest(scratch)
     except Exception as e:  # a broken self-test is no verdict, never a pass
+        import traceback
+        traceback.print_exc()
         print('KERNELWALL selftest: NO VERDICT — the self-test raised %s: %s' % (type(e).__name__, e))
         return 2
     for r in rows:
         print('  selftest ' + r)
-    print('KERNELWALL selftest: plants=%d caught=%d -> %s' % (n, sum(1 for r in rows if 'CAUGHT' in r), 'PASS' if ok else 'FAIL'))
+    print('KERNELWALL selftest: plants=%d caught=%d tags=%d -> %s' % (
+        n, sum(1 for r in rows if '-> CAUGHT' in r), len(TAGS), 'PASS' if ok else 'FAIL'))
     if not ok:
         print('KERNELWALL: NO VERDICT — the self-test failed, so no verdict on the tree')
         return 2
