@@ -4203,6 +4203,9 @@ impl MountTable {
         if principal == KERNEL_PRINCIPAL {
             return Ok(());
         }
+        if crate::fs::pathauth::unstamped_refuses(self) {
+            return Err(VfsError::Denied); // PATHAUTH3 (SR10257): every non-kernel mutating verb, one place — an unstamped native root
+        }
         let vol = b.on_volume(rel);
         if !crate::fs::rootacl::machine_store_path(&vol) && !pathauth_core::kernel_record(&vol) { // PATHAUTH2 (SR10257): the K1 ACL records `/acl-*` too; and the store is the kernel's alone (no ring-3 program and no kernel caller writes it as the administrator)
             return Ok(());

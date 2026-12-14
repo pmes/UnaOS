@@ -3342,6 +3342,13 @@ fn boot80_root_and_seed() {
     let mt = crate::shell::vfs_mount_table(); crate::fs::bootstep::witness("mount-table"); // SPLASHSTALL (B510): the OVER line's `last=`
     let attrs = mt.list_attrs("/", crate::fs::vfs::KERNEL_PRINCIPAL).is_ok();
     s.end(if attrs { "root=attrs" } else { "root=plain" });
+    // PATHAUTH3 (SR10257): the kernel's trees are stamped HERE, the boot's own step right after the root's first bind
+    // and before the stage — never on a ring-3 call's back. A failure latches (fs::pathauth::stamp_trees_once).
+    let t = crate::fs::bootstep::begin("tree-stamp", "Securing the system folders");
+    let _ = match crate::fs::pathauth::stamp_trees_once(&mt) {
+        Ok(()) => t.end("ok"),
+        Err(w) => t.end(w),
+    };
     // FILETYPES (B423, R80/R93): the type registry is no longer written at boot — `login ok` builds it
     // (`assoc::owe`); before then the registrants answer from their compiled-in resources.
 }

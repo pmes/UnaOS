@@ -92,7 +92,7 @@ pub fn home_prefix() -> String {
 /// same authorization a native app of that user gets (the lexical `may_write` fence, which wrote as the KERNEL under
 /// the session home, or under all of `/home/` with no session, is gone).
 pub fn who() -> String {
-    // PATHAUTH3 (SR10257): the stamp is asked at the Linux process's creation (`run_inner`), fail-closed.
+    // PATHAUTH3 (SR10257): an unstamped root refuses every write of this program in `MountTable`'s path wall.
     crate::fs::pathauth::session_principal().unwrap_or_else(|| String::from("anon"))
 }
 

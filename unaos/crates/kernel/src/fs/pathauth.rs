@@ -86,9 +86,6 @@ pub fn write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -> i64
         return una_abi::EINVAL;
     }
     let mt = crate::shell::vfs_mount_table();
-    if unstamped_refuses(&mt, "path-write") {
-        return una_abi::EACCES; // PATHAUTH3 (SR10257): fail closed — no ring-3 door acts on an unstamped root
-    }
     // PATHAUTH2 (SR10257) 1e: AUTHORIZE FIRST, every sub-verb. Before anything is said about `path` (its kind, its size,
     // whether it exists) the caller must hold WRITE where the verb acts: the path when it exists, else its nearest
     // existing ancestor (where a create or MKDIRS lands). An unauthorized caller gets `-EACCES` whatever the path holds.
@@ -189,61 +186,116 @@ pub const FAT_FIXTURES: &[&str] = &pathauth_core::FIXTURE_LEAVES;
 #[cfg(not(all(feature = "witness", feature = "tests-at-boot")))]
 pub const FAT_FIXTURES: &[&str] = &[];
 
-/// [`stamp_trees_once`]'s state: 0 not yet (or the last attempt failed), 1 running, 2 done.
+/// [`stamp_trees_once`]'s state: 0 not yet, 1 running, 2 done, 3 FAILED — latched for the boot (PATHAUTH3 rev1).
 static STAMP_STATE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// The latched failure's reason, an index into [`STAMP_WHY`].
+static STAMP_WHY_IX: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// Every reason a stamp can fail with (bounded, kernel-built).
+const STAMP_WHY: [&str; 10] = [
+    "unknown", "tree-create", "tree-row-read", "tree-row-write", "scratch-create", "scratch-row", "varlog-create",
+    "varlog-row-write", "hold-full", "forced",
+];
+/// How many times the stamp's body ran this boot (the latch's evidence: one attempt, never one per call).
+static STAMP_RUNS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// `tests pathauth`'s forced-failure leg (test images only): the next stamp fails with `forced`.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+static STAMP_FORCE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// PATHAUTH2 (SR10257), FAIL-CLOSED since PATHAUTH3: stamp the kernel's own directories once per boot on a native root —
-/// `pathauth_core::KERNEL_TREES` take `machine` (any other row replaced: a squatted `/home` on an old volume is taken
-/// back; its homes are judged one by one at `ensure_home`), `/var/tmp` (the public scratch) is made and carries no
-/// row, every row-less direct entry of `/var/log` takes `machine`, and a direct entry of `/var/log` carrying any OTHER
-/// row (a program's plant) is held aside as `/var/log/.held-<name>-<k>` under its own rows, as a home squat is.
-/// `Ok` = stamped (or not a native root: nothing to stamp). `Err(reason)` = NOT stamped; the state returns to "not
-/// yet", so the next caller tries again, and every ring-3 mutating door refuses meanwhile ([`unstamped_refuses`]).
-/// A caller that finds another stamper running WAITS for it (bounded; a stamper that never ends is `stamp-busy`).
-/// Called before the kernel's first writes under the trees (bootwit, bootlog, the panic log, `ensure_home`) and by
-/// every ring-3 mutating door — not from the per-verb table builder, which must touch no disk. Kernel authority.
+/// PATHAUTH2 (SR10257), FAIL-CLOSED and SELF-HEALING since PATHAUTH3: stamp the kernel's own directories once per boot
+/// on a native root — `pathauth_core::KERNEL_TREES` take `machine` (any other row replaced), `/var/tmp` (the public
+/// scratch) is made and carries no row, every row-less direct entry of `/var/log` takes `machine`, and a direct entry of
+/// `/var/log` carrying any OTHER row (a program's plant) is held aside as `/var/log/.held-<k>` under its own rows (the
+/// held name is built by the kernel, never from the plant's name). What is already on disk never locks the machine:
+/// a kernel tree that is not a directory, a `/var/log` that cannot be listed or holds more than 512 entries, or a
+/// `/var/log` with no free held name, is itself renamed aside to `/.held-<tree>-<k>` and made fresh.
+/// THE FIRST CALL is a named boot step (`[boot] step=tree-stamp`, `users::boot80_root_and_seed`, right after the
+/// root's first bind, both arches, every `login` build); later callers find it done. `Err` LATCHES for the boot: one
+/// attempt, one line `[pathauth] trees NOT stamped reason=…`, and every ring-3 mutating verb refuses
+/// ([`unstamped_refuses`], asked in `MountTable`'s path wall). A caller that finds the stamp running waits for it,
+/// bounded at 5000 ms of `arch::ms()` (then `stamp-busy`, a refusal for that call only).
 pub fn stamp_trees_once(mt: &crate::fs::vfs::MountTable) -> Result<(), &'static str> {
     use core::sync::atomic::Ordering;
     #[allow(non_snake_case)]
     let STATE = &STAMP_STATE;
-    if STATE.load(Ordering::Acquire) == 2 || !matches!(mt.volume_name("/"), Ok(v) if v == "native") {
+    match STATE.load(Ordering::Acquire) {
+        2 => return Ok(()),
+        3 => return Err(STAMP_WHY[STAMP_WHY_IX.load(Ordering::Acquire) as usize % STAMP_WHY.len()]),
+        _ => {}
+    }
+    if !matches!(mt.volume_name("/"), Ok(v) if v == "native") {
         return Ok(());
     }
-    let deadline = crate::arch::ticks() + 5_000;
+    let deadline = crate::arch::ms() + 5_000;
     loop {
         match STATE.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => break,
             Err(2) => return Ok(()),
+            Err(3) => return Err(STAMP_WHY[STAMP_WHY_IX.load(Ordering::Acquire) as usize % STAMP_WHY.len()]),
             Err(_) => {
-                if crate::arch::ticks() > deadline {
+                if crate::arch::ms() > deadline {
                     return Err("stamp-busy");
                 }
                 crate::arch::sched::yield_now(); // another caller is stamping: wait for it, never proceed past it
             }
         }
     }
+    STAMP_RUNS.fetch_add(1, Ordering::AcqRel);
     match stamp_trees(mt) {
-        Ok((wrote, logs, held)) => {
+        Ok((wrote, logs, held, healed)) => {
             STATE.store(2, Ordering::Release);
-            serial_println!("[pathauth] trees owner=machine dirs={} stamped={} scratch={} varlog_rows={} varlog_held={}", pathauth_core::KERNEL_TREES.len(), wrote, pathauth_core::PUBLIC_SCRATCH, logs, held);
+            serial_println!("[pathauth] trees owner=machine dirs={} stamped={} scratch={} varlog_rows={} varlog_held={} healed={}", pathauth_core::KERNEL_TREES.len(), wrote, pathauth_core::PUBLIC_SCRATCH, logs, held, healed);
             Ok(())
         }
         Err(r) => {
-            STATE.store(0, Ordering::Release);
-            serial_println!("[pathauth] trees NOT stamped reason={} (every ring-3 mutating door refuses until a stamp succeeds)", r);
+            let ix = STAMP_WHY.iter().position(|w| *w == r).unwrap_or(0);
+            STAMP_WHY_IX.store(ix as u8, Ordering::Release);
+            STATE.store(3, Ordering::Release);
+            serial_println!("[pathauth] trees NOT stamped reason={} latched=boot (every ring-3 write refuses until the next boot)", r);
             Err(r)
         }
     }
 }
 
-/// The stamp's body; every step that fails is the reason.
-fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize), &'static str> {
-    use crate::fs::vfs::{AttrValue, NodeKind, VfsError, KERNEL_PRINCIPAL as K};
+/// Rename the kernel tree `d` aside to `/.held-<tag>-<k>` (kernel-built, bounded) and make it fresh, at kernel authority.
+fn hold_tree(mt: &crate::fs::vfs::MountTable, d: &str, tag: &str) -> Result<(), &'static str> {
+    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as K};
+    let to = (0..100).map(|k| alloc::format!("/.held-{}-{}", tag, k)).find(|t| mt.stat(t).is_err()).ok_or("hold-full")?;
+    mt.rename(d, &to, K).map_err(|_| "hold-full")?;
+    serial_println!("[pathauth] tree held={} to={} (what was on disk could not be stamped; a fresh one is made)", d, to);
+    mt.create(d, NodeKind::Dir, K).map_err(|_| "tree-create")?;
+    Ok(())
+}
+
+/// Make `d` a directory: absent → create; present but not a directory → hold it aside and create.
+fn ensure_tree_dir(mt: &crate::fs::vfs::MountTable, d: &str, tag: &str, healed: &mut usize) -> Result<(), &'static str> {
+    use crate::fs::vfs::{NodeKind, VfsError, KERNEL_PRINCIPAL as K};
+    match mt.stat(d) {
+        Ok(st) if st.kind == NodeKind::Dir => Ok(()),
+        Ok(_) => {
+            *healed += 1;
+            hold_tree(mt, d, tag)
+        }
+        Err(VfsError::NoSuchPath) => mt.create(d, NodeKind::Dir, K).map(|_| ()).map_err(|_| "tree-create"),
+        Err(_) => {
+            *healed += 1;
+            hold_tree(mt, d, tag)
+        }
+    }
+}
+
+/// The stamp's body; every step that cannot be healed is the reason.
+fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, usize), &'static str> {
+    use crate::fs::vfs::{AttrValue, VfsError, KERNEL_PRINCIPAL as K};
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    if STAMP_FORCE.load(core::sync::atomic::Ordering::Acquire) {
+        return Err("forced");
+    }
     let machine = || AttrValue::Str(alloc::string::String::from(pathauth_core::MACHINE_OWNER));
-    let mut wrote = 0usize;
+    let (mut wrote, mut healed) = (0usize, 0usize);
     for d in pathauth_core::KERNEL_TREES {
-        if d != "/" && mt.stat(d).is_err() && mt.create(d, NodeKind::Dir, K).is_err() {
-            return Err("tree-create");
+        if d != "/" {
+            let tag = match d { "/home" => "home", "/var" => "var", "/var/log" => "varlog", _ => "tree" };
+            ensure_tree_dir(mt, d, tag, &mut healed)?;
         }
         let row = match mt.get_attr(d, "owner", K) {
             Ok(AttrValue::Str(s)) => Some(s),
@@ -257,53 +309,105 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize),
         }
     }
     let scratch = pathauth_core::PUBLIC_SCRATCH;
-    if mt.stat(scratch).is_err() && mt.create(scratch, NodeKind::Dir, K).is_err() {
-        return Err("scratch-create");
-    }
-    match mt.remove_attr(scratch, "owner", K) {
-        Ok(()) | Err(VfsError::Backend("no-attr")) => {}
+    ensure_tree_dir(mt, scratch, "vartmp", &mut healed).map_err(|_| "scratch-create")?;
+    // The scratch carries NO row: removed only when one is there (UnaFS refuses removing an absent key — the round-3
+    // code asked it unconditionally and failed every native boot with `scratch-row`).
+    match mt.get_attr(scratch, "owner", K) {
+        Err(VfsError::Backend("no-attr")) => {}
+        Ok(_) => mt.remove_attr(scratch, "owner", K).map_err(|_| "scratch-row")?,
         Err(_) => return Err("scratch-row"),
     }
+    // `/var/log`: a listing that fails or overflows is healed by holding the whole directory aside (a fresh one is
+    // `machine`); then each direct entry: row-less → `machine`; another row → held as `.held-<k>`; no free held name →
+    // the whole directory is held aside.
+    let ents = match mt.read_dir("/var/log") {
+        Ok(e) if e.len() <= 512 => e,
+        _ => {
+            healed += 1;
+            hold_tree(mt, "/var/log", "varlog").map_err(|_| "varlog-create")?;
+            mt.set_attr("/var/log", "owner", machine(), K).map_err(|_| "varlog-row-write")?;
+            alloc::vec::Vec::new()
+        }
+    };
     let (mut logs, mut held) = (0usize, 0usize);
-    let ents = mt.read_dir("/var/log").map_err(|_| "varlog-list")?;
-    if ents.len() > 512 {
-        return Err("varlog-overflow");
-    }
     for e in ents.iter() {
         if e.name.starts_with(".held-") {
-            continue; // already held aside, under its own rows; the kernel never reads it
+            continue; // already held aside, under its own rows; only the kernel makes this name in `/var/log`
         }
         let p = alloc::format!("/var/log/{}", e.name);
-        match mt.get_attr(&p, "owner", K) {
+        let plant = match mt.get_attr(&p, "owner", K) {
             Err(VfsError::Backend("no-attr")) => {
-                mt.set_attr(&p, "owner", machine(), K).map_err(|_| "varlog-row-write")?;
-                logs += 1;
+                if mt.set_attr(&p, "owner", machine(), K).is_ok() { logs += 1; false } else { true }
             }
-            Ok(AttrValue::Str(ref r)) if r == pathauth_core::MACHINE_OWNER => {}
-            Ok(_) => {
-                // a row that is not the kernel's: a program's plant. Held aside like a home squat, never adopted.
-                let to = (0..100).map(|k| alloc::format!("/var/log/.held-{}-{}", e.name, k)).find(|t| mt.stat(t).is_err()).ok_or("varlog-hold-full")?;
-                mt.rename(&p, &to, K).map_err(|_| "varlog-hold")?;
-                serial_println!("[pathauth] varlog held={} to={} (a direct entry of /var/log with a row that is not the kernel's)", p, to);
-                held += 1;
+            Ok(AttrValue::Str(ref r)) if r == pathauth_core::MACHINE_OWNER => false,
+            _ => true, // another row, or a row that cannot be read or written: not the kernel's
+        };
+        if plant {
+            let moved = (0..512).map(|k| alloc::format!("/var/log/.held-{}", k)).find(|t| mt.stat(t).is_err()).map(|to| (mt.rename(&p, &to, K).is_ok(), to));
+            match moved {
+                Some((true, to)) => {
+                    serial_println!("[pathauth] varlog held={} to={} (a direct entry of /var/log that is not the kernel's)", p, to);
+                    held += 1;
+                }
+                _ => {
+                    healed += 1;
+                    hold_tree(mt, "/var/log", "varlog").map_err(|_| "varlog-create")?;
+                    mt.set_attr("/var/log", "owner", machine(), K).map_err(|_| "varlog-row-write")?;
+                    break;
+                }
             }
-            Err(_) => return Err("varlog-row-read"),
         }
     }
-    Ok((wrote, logs, held))
+    Ok((wrote, logs, held, healed))
 }
 
-/// PATHAUTH3 (SR10257): a ring-3 mutating door's first question. `true` = refuse (the trees are not stamped on this
-/// native root), said once per door per boot as `[pathauth] door=<door> refused reason=unstamped:<why>`.
-pub fn unstamped_refuses(mt: &crate::fs::vfs::MountTable, door: &'static str) -> bool {
-    let Err(why) = stamp_trees_once(mt) else { return false };
-    use core::sync::atomic::{AtomicU32, Ordering};
-    static SAID: AtomicU32 = AtomicU32::new(0);
-    let bit = match door { "path-write" => 1, "attr-set" => 2, "linux-exec" => 4, _ => 8 };
-    if SAID.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
-        serial_println!("[pathauth] door={} refused reason=unstamped:{}", door, why);
+/// PATHAUTH3 (SR10257): the one question `MountTable`'s path wall asks for every non-kernel mutating verb. `true` =
+/// refuse: the trees are not stamped on this native root (latched failure, or a stamp still running past its wait).
+/// The first refusal of the boot is shown on the glass once (a "Storage read-only" error notice — the same alert surface
+/// as `dialog::refused_by`, but not remembered across boots: a disk that fails the stamp every boot says so every boot).
+pub fn unstamped_refuses(mt: &crate::fs::vfs::MountTable) -> bool {
+    let Err(_why) = stamp_trees_once(mt) else { return false };
+    use core::sync::atomic::{AtomicBool, Ordering};
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+    if !SHOWN.swap(true, Ordering::AcqRel) {
+        let _shown = show_unstamped();
+        serial_println!("[pathauth] write refused reason=unstamped:{} notice={} (shown once per boot)", _why, if _shown { "posted" } else { "no-glass" });
     }
     true
+}
+
+/// The on-screen words of a latched stamp failure. `true` = queued for the glass.
+fn show_unstamped() -> bool {
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    {
+        return crate::video::dialog::notice(b"Storage read-only", b"Files cannot be saved. The system's folders could not be secured at startup.\nRestart; if this repeats, the disk needs repair.");
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+/// `tests pathauth`'s forced stamp-failure leg (test images only): with the trees unstamped and the next stamp forced
+/// to fail, two ring-3 mutations in a row. Returns `(first_refused, second_refused, stamp_runs, notice_said)`: the latch
+/// means ONE stamp run for both calls; afterwards the boot's real state is restored (the stamp done).
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn forced_latch_leg(mt: &crate::fs::vfs::MountTable) -> (bool, bool, u32, bool) {
+    use core::sync::atomic::Ordering;
+    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as K};
+    let was = STAMP_STATE.load(Ordering::Acquire);
+    STAMP_FORCE.store(true, Ordering::Release);
+    STAMP_STATE.store(0, Ordering::Release);
+    let runs0 = STAMP_RUNS.load(Ordering::Acquire);
+    let p1 = "/var/tmp/pawit-latch-a";
+    let p2 = "/var/tmp/pawit-latch-b";
+    let r1 = mt.create(p1, NodeKind::File, "anon");
+    let r2 = mt.create(p2, NodeKind::File, "anon");
+    let runs = STAMP_RUNS.load(Ordering::Acquire) - runs0;
+    let said = STAMP_STATE.load(Ordering::Acquire) == 3;
+    STAMP_FORCE.store(false, Ordering::Release);
+    STAMP_STATE.store(was, Ordering::Release);
+    let _ = mt.unlink(p1, K);
+    let _ = mt.unlink(p2, K);
+    (r1.is_err(), r2.is_err(), runs, said)
 }
 
 /// PATHAUTH2 (SR10257): the logged-in person's principal, `user:<name>#<uid>` (the never-reissued uid), or `None`
