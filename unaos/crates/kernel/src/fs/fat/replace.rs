@@ -1091,6 +1091,35 @@ pub mod fixture {
     const PATH: &str = "/FRPL.TXT";
     const K: &str = KERNEL_PRINCIPAL;
 
+    /// FIXTURESAFE (SR10275): every root name the fixture writes, unlinks or rewrites (files, then its folders). `run`
+    /// SKIPs when any of them is already on the volume.
+    const OWN_ROOT_NAMES: [&str; 14] =
+        ["FRPL.TXT", "FRPLC.TXT", "FRPLX.TXT", "FRPLN.TXT", "FRPLR.TXT", "FRMV.TXT", "FRPLTR.IDX", "FRSTW", "FRSTM", "FRMW1", "FRMWA", "FRMWB", "FRSPC", "FRSCH"];
+    const OWN_DIRS: [&str; 7] = ["FRSTW", "FRSTM", "FRMW1", "FRMWA", "FRMWB", "FRSPC", "FRSCH"];
+
+    /// The fixture's own folders and what it made in them (every one was absent when `run` began), then the folders.
+    /// A name that will not go (the spacer leg leaves an entry it bent on purpose) leaves its folder, named on the wire.
+    fn remove_own_dirs(mt: &MountTable) {
+        let mut left: Vec<String> = Vec::new();
+        for d in OWN_DIRS {
+            let dir = alloc::format!("/{}", d);
+            if mt.stat(&dir).is_err() {
+                continue;
+            }
+            for e in mt.read_dir(&dir).unwrap_or_default() {
+                if e.name != "." && e.name != ".." {
+                    let _ = mt.unlink(&alloc::format!("{}/{}", dir, e.name), K);
+                }
+            }
+            if mt.remove_dir(&dir, K).is_err() {
+                left.push(dir);
+            }
+        }
+        if !left.is_empty() {
+            serial_println!("[fatreplace] own folders left {:?}: not empty after their own names were removed", left);
+        }
+    }
+
     fn old_bytes() -> Vec<u8> {
         (0..1700u32).map(|i| b'a' + (i % 23) as u8).collect()
     }
@@ -1440,8 +1469,10 @@ pub mod fixture {
     fn movewin(src: BlockSource, mt: &MountTable) -> (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str) {
         let Ok(fs) = crate::fs::fat::mount_source(src) else { return ("mount", "mount", "mount", "mount", "mount", "mount") };
         let holds = |dc: u32, name: &str, head: u32| fs.locate_in_dir(dc, name).ok().is_some_and(|(d, _, _)| head != 0 && d.first_cluster() == head);
+        // FIXTURESAFE (SR10275): the folder is the fixture's own: made here (an existing one is refused, `run` SKIPs
+        // before any leg when one is there), so the leftovers `clean` removes are names this fixture made.
         let dir = |name: &str| -> Option<u32> {
-            let _ = fs.create_dir(0, name);
+            fs.create_dir(0, name).ok()?;
             fs.locate_in_dir(0, name).ok().map(|(d, _, _)| d.first_cluster())
         };
         // Clean a leftover pair without freeing a shared chain twice: retire the destination's entry, then unlink the source.
@@ -1827,6 +1858,15 @@ pub mod fixture {
             return;
         }
         let mt = reader_table(src);
+        // FIXTURESAFE (SR10275): every name this fixture writes, unlinks or rewrites sits in the volume's root, so it
+        // runs only when NONE of them is there: a taken name (a file or folder of the person's, or one a stopped run
+        // left) SKIPs before any leg and the volume is not touched. Every unlink and rewrite below is then of a name
+        // this run made. Its folders are removed at the end. (The fault legs themselves are this file's purpose and
+        // stay `witness`-only: they cut and fail writes on the volume they test.)
+        if let Some(n) = OWN_ROOT_NAMES.iter().find(|n| mt.stat(&alloc::format!("/{}", n)).is_ok()) {
+            serial_println!(":: FATREPLACE: -> SKIP reason=name-exists name=/{} (the fixture writes only names it makes) ::", n);
+            return;
+        }
         *SRC_TAG.lock() = Some(src);
         let barrier = match super::barrier_kind_of(src) {
             fatswap_core::BarrierKind::Durable => "durable",
@@ -2290,6 +2330,7 @@ pub mod fixture {
             && mw_samefail == "withdrawn"
             && mw_retirefail == "withdrawn"
             && mw_sameafter == "dst"; // MOVEWIN: today's cross-sector state, asserted plainly until its design lands (QUEUE MOVEWIN)
+        remove_own_dirs(&mt);
         serial_println!(
             ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} contended={} nametie={} fence={} fence_attempts={} xclaim={} xclaim_claims={} xclaim_dup={} spacer={} stagechoice={} dirrace={} lostpub={} stalewriters={},{},{} claimfault={} alias={} movewin={},{},{},{},{},{} barrier={} order={} src={} caller=trash:{} -> {} ::",
             n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, cn, c.cases, c.replaced, c.kept, c.unsure, c.mixed, c.lost, contended, nametie, fence, attempts, xclaim, XC_CLAIMS.load(Ordering::SeqCst), XC_DUP.load(Ordering::SeqCst), spacer, stagechoice, dirrace, lostpub, stale_a, stale_b, stale_c, claimf, alias, mw_same, mw_stub, mw_cross, mw_samefail, mw_retirefail, mw_sameafter, barrier, order, src.name(),
