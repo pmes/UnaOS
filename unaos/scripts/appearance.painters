@@ -10,6 +10,6 @@ splash.rs                       the boot splash: backdrop, beam, spectrum, facet
 pal.rs                          the Pal trait's default painters and the shared pointer (fill + shadow)
 selftest.rs                     the offscreen pal / glyph vectors
 main.rs                         the desktop clears of the boot pumps
-arch/aarch64/display_tegra.rs   the Orin format bars, the composite quadrant card, the ladder and rastglass papers
+arch/aarch64/display_tegra.rs   the Orin format bars, the composite quadrant card, the ladder paper
 sessionwedge.rs                 the PUMPWEDGE band: the usb-pump wedge notice painted on the panel while the wedge lasts (SESSIONWEDGE B525)
 tests_watch.rs                  the TESTWATCH band: a running test's wedge notice painted on the panel while the wedge lasts (QUEUEWEDGE B532)

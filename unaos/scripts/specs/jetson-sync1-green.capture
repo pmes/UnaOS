@@ -43,7 +43,7 @@
 ### the old capture reds on those two rows precisely because it predates the fold.
 ###
 ### The tail block is a BOOT A (conwin1) shape -- orinconwin / orinfurn / orinstkdepth
-### / orinrast -- so the PENDING rows those instruments own are shown promoting. A
+### -- so the PENDING rows those instruments own are shown promoting. A
 ### BOOT B (supstate1) capture will not carry them, and that asymmetry is legitimate;
 ### see the COVERAGE section of scripts/orin-specscore.py for which rules each image
 ### can and cannot fire.
@@ -100,7 +100,6 @@
 [orinconwin] gate panel=1920x1200x32
 [orinconwin] win=1 panel=1920x1200 cell=8x16 stage=1 table=1 present=Composited route=true live=LIVE -> ROUTED
 :: tegra: JD4 — console OWNS the panel (Screen back buffer live); path=jd2-console-pump; screen-on-boot (no key, ~8 s) ::
-[orinrast] census seq=1 t=120 post=1 late=0 console-owns=1 conwin=1 pidesk=0 final=1 -> RAST-SUPERSEDED-BY-CONSOLE
 [stkdepth] depth-consumed=3184 bytes anchor-sp=0xffff000040200000 seam-sp=0xffff0000401ff390 at=orinfurn-arm chain=kernel_main->tegra_early_stop->tegra_desk_furn -> DEPTH-CONSUMED
 :: tegra: JD2 — OUT | JD2: interactive shell on the inherited scanout. Type 'help'. ::
 [ptrpoll] t=71 rearm=3 discard=0 errrearm=0 dup=0 nobuf=0 reports=3 base=3 decoded=0 folded=0 foldnew=0 -> BASELINE (the enumeration arms; every later line is measured against this one)

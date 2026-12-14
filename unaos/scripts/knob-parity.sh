@@ -78,7 +78,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # BOARD_ONLY — the knobs a board's line may arm that the x86 builder never maps. One row per board;
 # a knob joins by an edit HERE, never by an exclusion in the checks below.
 BOARD_ONLY_orin="UNAOS_ORINDESK UNAOS_ORINCLICK UNAOS_TEGRA_EL0 UNAOS_ORINCONWIN UNAOS_ORINRENDER"
-BOARD_ONLY_pi="UNAOS_SMP7 UNAOS_V3D UNAOS_VUGPAR UNAOS_PIUSB UNAOS_GENET UNAOS_NETTEST UNAOS_PIRAST UNAOS_PIDESK"
+BOARD_ONLY_pi="UNAOS_SMP7 UNAOS_V3D UNAOS_VUGPAR UNAOS_PIUSB UNAOS_GENET UNAOS_NETTEST UNAOS_PIDESK"
 if [ "${1:-}" = "--line" ] && [ "${3:-}" = "--board" ]; then
     LINE="${2:?usage: knob-parity.sh --line <file> --board orin|pi [<workspace-dir>]}"
     BOARD="${4:-}"

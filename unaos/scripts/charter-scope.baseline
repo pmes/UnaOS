@@ -121,7 +121,6 @@ net_tick.rs
 pal.rs
 power.rs
 rand.rs
-rast_demo.rs
 rtpi.rs
 rtwit.rs
 sched_spread.rs

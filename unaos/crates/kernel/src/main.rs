@@ -445,7 +445,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         // the boot where a scheduled core exists — and NOT down in the panel-service block it used to live
         // in. Its own doc comment states the invariant it depends on ("Spawned at BOOT ... so it already
         // exists before any orphan is queued"), and the old site did not honour it: the panel block runs
-        // AFTER `rast_demo_maybe()`, while the whole EL0 fixture cascade — U11-reap included — is
+        // AFTER the GUI-handoff detach line, while the whole EL0 fixture cascade — U11-reap included — is
         // already running on the APs. A teardown-orphaned chain queued by that fixture therefore waited on
         // a service that did not exist yet, and U11-reap's bounded CHECKPOINT-3 poll passed only when the
         // raster demo happened to finish inside it: 4.5 s of demo (PASS, by half a second) vs 9.5 s with
@@ -1409,7 +1409,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             unaos_kernel::tests::register("typematic", || { typematic_selftest(); unaos_kernel::pal::keyrepeat_selftest(); }); // UVUG-6: prove the dropped-KeyUp wedge is closed (report-level + guards)
             unaos_kernel::tests::register("inwedge", inwedge_selftest); // INWEDGE: prove the input router refuses a held panel lock instead of wedging the input core on it
             unaos_kernel::arch::serial::RX_READY.init(); // M5c: the RX-wake semaphore's waiter list
-            if !desktop_firmware_activate_maybe() { unaos_kernel::video::fbcon::detach(); } #[cfg(not(all(feature = "pirast", feature = "desktop_firmware")))] rast_demo_maybe(); // RASTWIN-ARMED (PISPEC, pi-ledger PI23): on a desktop_firmware build the Pi demo no longer runs HERE, over the live witness cascade; it runs once at the armed seam (`rast_demo_armed_once`, file tail, called from the SHELLWIN-PI mint arm). CONSWIN-PI: the DESKTOP-READY seam rides the detach line on the same zero-source-lines discipline PI-RAST established, and it GUARDS the detach — `desktop_firmware_activate_maybe` answers true only when the console is ROUTED into a compositor window, and a routed console does not write the panel (`fbcon::draw_fb` hands back the window surface), so the one thing the detach exists to guarantee — exactly one core writing the panel — is already true and skipping it leaves the console window LIVE instead of freezing it at the handoff. Knob-off it is `#[inline(always)] false`, so this folds to the bare `detach(); rast_demo_maybe();` it has always been. // PI-RAST demo (no-op unless UNAOS_PIRAST=1) on the SAME source line as the detach it rides, so the wire-in adds ZERO source lines ahead of any panic Location — the pi knob-off byte-identity constraint (PI-V3D-1 bisect-proven). Helper defined at file tail; runs here because the panel is up, fbcon has just stopped mirroring, and the input/render service tasks below are not spawned yet (nothing else paints).
+            if !desktop_firmware_activate_maybe() { unaos_kernel::video::fbcon::detach(); } // CONSWIN-PI: the DESKTOP-READY seam rides the detach line on the same zero-source-lines discipline PI-RAST established, and it GUARDS the detach — `desktop_firmware_activate_maybe` answers true only when the console is ROUTED into a compositor window, and a routed console does not write the panel (`fbcon::draw_fb` hands back the window surface), so the one thing the detach exists to guarantee — exactly one core writing the panel — is already true and skipping it leaves the console window LIVE instead of freezing it at the handoff. Knob-off it is `#[inline(always)] false`, so this folds to the bare `detach();` it has always been.
             // M5c: on metal, route + enable the PL011 RX interrupt (SPI 153) to the input core so the
             // input task is woken by the UART instead of polling. GICD config stays BSP-only (this is
             // global distributor state). A backstop task also periodically wakes the input service so
@@ -1504,10 +1504,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // It must diverge HERE, before `let mut console` / `Screen::new` below: `x86_render_service`
     // builds its own ~28 MiB cached-RAM back buffer, and a second one on the BSP would OOM the 48 MiB
     // metal heap. Same placement, and the same reason, as the Pi's block above.
-    //
-    // Gated off under `rast`: the RAST-1 demo below drives the BSP's local `screen`, which does not
-    // exist on this path. That knob keeps the inline loop.
-    #[cfg(all(target_arch = "x86_64", not(feature = "rast")))]
+    #[cfg(target_arch = "x86_64")]
     if framebuffer_addr != 0 {
         let online = unaos_kernel::arch::smp::online_aps();
         // Two DISTINCT cores or nothing. `XHCI_CONTROLLER` is a raw `unaos_kernel::sync::Mutex` and both the
@@ -1581,7 +1578,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                 x86_render_service,
                 render_cpu,
                 render_cpu,
-                unaos_kernel::arch::sched::PRIO_NORMAL, unaos_kernel::arch::sched::RENDER_PATH_STACK_SIZE, // RENDSTACK — the render service comes off the BLANKET 16 KiB onto a MEASURED 32 KiB, the same cure and the same number the Pi applied to `usb-pump`/`input` after dsktp boot 11 (`PUMP_PATH_STACK_SIZE`, this file's tail). QUARRYX86-2 is what made it owed on this arch: its x86 click-router arm (`arch/x86_64/syscall.rs`) drains the dock's Quarry latch by calling `quarry::service()` -> `open()` — a panel read, two VFS `read_dir`s and a surface alloc — and the only two routers that reach it here are `kernel_main` (the BOOT stack, not a `Task` at all) and THIS task. The size comes from the `:: STACK: render high=` readings the `witness` probe now takes on the service dump's ~5 s cadence, not from the Pi's precedent: the RENDSTACK block at the tail of `arch/x86_64/sched.rs` carries the numbers and the margin. `TASK_STACK_SIZE` is untouched — sizing one deep path is the honest fix; raising the blanket charges every kernel task in the system for it. ⚠ FOLDED onto the pre-existing arg line with the call RENAMED in place, never a line added: this file's panic `Location`s are load-bearing and its line count is identical before and after. x86-only by construction — the whole `if` sits under `#[cfg(all(target_arch = "x86_64", not(feature = "rast")))]` (line 1510), so no aarch64 byte moves.
+                unaos_kernel::arch::sched::PRIO_NORMAL, unaos_kernel::arch::sched::RENDER_PATH_STACK_SIZE, // RENDSTACK — the render service comes off the BLANKET 16 KiB onto a MEASURED 32 KiB, the same cure and the same number the Pi applied to `usb-pump`/`input` after dsktp boot 11 (`PUMP_PATH_STACK_SIZE`, this file's tail). QUARRYX86-2 is what made it owed on this arch: its x86 click-router arm (`arch/x86_64/syscall.rs`) drains the dock's Quarry latch by calling `quarry::service()` -> `open()` — a panel read, two VFS `read_dir`s and a surface alloc — and the only two routers that reach it here are `kernel_main` (the BOOT stack, not a `Task` at all) and THIS task. The size comes from the `:: STACK: render high=` readings the `witness` probe now takes on the service dump's ~5 s cadence, not from the Pi's precedent: the RENDSTACK block at the tail of `arch/x86_64/sched.rs` carries the numbers and the margin. `TASK_STACK_SIZE` is untouched — sizing one deep path is the honest fix; raising the blanket charges every kernel task in the system for it. ⚠ FOLDED onto the pre-existing arg line with the call RENAMED in place, never a line added: this file's panic `Location`s are load-bearing and its line count is identical before and after. x86-only by construction — the whole `if` sits under `#[cfg(target_arch = "x86_64")]` (line 1507), so no aarch64 byte moves.
             );
             unaos_kernel::bootlog_println!(
                 ":: SCHED-X86: RENDER on core {} + INPUT/usb-pump on core {} ({} AP(s) dispatching) — OS on its own scheduler ::",
@@ -1603,15 +1600,6 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // back buffer; render() flushes only the damaged region to the (slow) framebuffer.
     let front_fb = *unaos_kernel::video::WRITER.lock();
     let mut screen = unaos_kernel::video::Screen::new(front_fb);
-
-    // RAST-1/RAST-TEGRA (x86/virt + aarch64/virt, `rast` knob): run the software-rasterizer cube demo
-    // through the panel `Screen` (call-never-edit), then hand the panel back. QEMU-witnessable path —
-    // GICv2 virt + ramfb reaches here (Orin panel is wired in `tegra_early_stop`). Byte-identical off.
-    #[cfg(all(feature = "rast", any(target_arch = "x86_64", all(target_arch = "aarch64", not(feature = "pi"), not(feature = "tegra")))))] // `pi`/`tegra` are AARCH64 BOARD SELECTORS and may only subtract on aarch64. This is the virt/x86 arm of three; `rast_demo_maybe` and `rast_demo_maybe` are the others and BOTH carry `target_arch = "aarch64"` — this one did not, which was the defect: a build that set `pi` on x86 silently lost the demo AND kept the inline loop the `not(rast)` arm above hands off for, strictly worse than either branch. Folded onto this line to stay line-neutral (panic `Location` records embed line numbers; PARITY §5.3).
-    {
-        unaos_kernel::video::fbcon::detach();
-        #[cfg(feature = "rastmc")] unaos_kernel::rast_demo::run_mc(&mut screen); unaos_kernel::rast_demo::run(&mut screen); // RASTPORT: the multi-core rung runs FIRST (1-core baseline + frame-pipelined pass, both unpaced) so the paced visible spin stays the last panel content — the same ordering the Orin call site uses, for the same reason. On the SAME SOURCE LINE as the `run` call it rides, so the wire-in adds ZERO source lines ahead of any panic Location (the PI-V3D-1 byte-identity convention); with `rastmc` off this folds to the bare `run(&mut screen);` RAST-1 has always had. NOTE this whole block is reached ONLY because `rast` compiles the SCHED-X86 handoff out (the `not(feature = "rast")` gate above) — with the handoff live, `run_bsp` diverges and nothing here runs. Deliberately gated identically to the sibling call (`not(pi)`, `not(tegra)`) so the REDSORT `pi`-leak fix covers BOTH call sites when it lands, rather than one.
-    }
 
     let mut pal = unaos_kernel::pal::TargetPal::new(&mut screen);
 
@@ -2739,7 +2727,7 @@ fn tegra_early_stop(boot_info: &'static mut BootInfo) -> ! {
     // `el0-hello` task, and an unstamped mask would refuse it (see sched.rs `EL1_CORE_MASK`).
     unaos_kernel::arch::percpu::init(0); unaos_kernel::arch::sched::mark_el1_core();
     unaos_kernel::arch::exceptions::install();
-    unaos_kernel::arch::timer::el1_oneshot_proof(); #[cfg(feature = "bsptick")] unaos_kernel::arch::timer::el1_bsptick_start(); tegra_el0_start_maybe(); unaos_kernel::arch::sched::publish_role_split(0, 0); #[cfg(feature = "tegradesk")] tegra_desk_arm(); #[cfg(feature = "orinconwin")] unaos_kernel::arch::display_tegra::orin_conwin(); #[cfg(feature = "orintenant")] unaos_kernel::arch::display_tegra::orin_tenant_arm(); #[cfg(feature = "orinladder")] unaos_kernel::arch::display_tegra::orin_ladder_arm(); #[cfg(feature = "orinfurn")] tegra_desk_furn(); #[cfg(feature = "deskcascade")] tegra_desk_cascade(); #[cfg(feature = "orinrender")] tegra_render_arm(); rast_demo_maybe(); #[cfg(feature = "orinwdt")] unaos_kernel::arch::wdt_tegra::boot_ok_disarm(); #[cfg(not(feature = "bsprun"))] unaos_kernel::arch::sched::run_capstone_boot_core(0); #[cfg(feature = "bsprun")] unaos_kernel::arch::sched::run_bsp_tegra(0); // IRQEL-RT EL1 one-shot proof (first: one interrupt taken AT EL1 through the runtime-banked __vec_irq, then self-disarms — see timer.rs tail) + ORIN-BSPTICK periodic EL1 tick (no-op unless UNAOS_BSPTICK=1; arms right where the one-shot self-disarmed and leaves IRQs unmasked across the terminus — timer.rs tail) + ORINDESK RUNG 2 desktop seam (no-op unless UNAOS_TEGRADESK=1; DESKSEAM tail block) + DESKCASCADE, the NORMAL desktop — `desktop_firmware::activate()`'s whole cascade behind ONE knob (no-op unless UNAOS_DESKCASCADE=1; DESKCASCADE tail block — after every partial seam and AHEAD of `tegra_render_arm`, so the pass presents what it built; bracketed by the `[u7stk] boot-core:pre/post-cascade` probes §5.2 asked for) + ORIN-DESKFURN, the menu bar + SHARD menu (no-op unless UNAOS_ORINFURN=1; DESKFURN tail block — LAST of the rungs on purpose, so every earlier rung's probe still reads a panel with no bar on it and its captures stay comparable to boot7f/7g/7h; and still AHEAD of `boot_ok_disarm`, so the boot watchdog covers the composite it drives) + RAST-TEGRA demo (no-op unless UNAOS_RAST=1), all on the same line as the terminus so the wire-ins add ZERO source lines before any panic Location — the tegra knob-off byte-identity constraint (PI-V3D-1 bisect-proven). The terminus itself is knob-selected (ORIN-BSPRUN, Candidate B arc 2): default = the cooperative `run_capstone_boot_core(0)` drive loop, UNAOS_BSPRUN=1 = `run_bsp_tegra(0)` (sched.rs tail — SCHED_ACTIVE + mark_online(0) + the preemptive `run()` loop; requires/implies bsptick, arroyo folds it in). Helpers defined at file tail / sched.rs tail / timer.rs tail. Helpers defined at file tail / timer.rs tail. LINE-NEUTRAL ARM-SPLIT-ORIN (B1149): the Orin's desktop roles (render=c0 input=c0: every desktop task is pinned to the one EL1 core, jd2_console_pump polls the xHCI there) published for `sched::worker_cpu_apart` ahead of every desktop rung and before the terminus dispatches a task, one `[sched] split` line.
+    unaos_kernel::arch::timer::el1_oneshot_proof(); #[cfg(feature = "bsptick")] unaos_kernel::arch::timer::el1_bsptick_start(); tegra_el0_start_maybe(); unaos_kernel::arch::sched::publish_role_split(0, 0); #[cfg(feature = "tegradesk")] tegra_desk_arm(); #[cfg(feature = "orinconwin")] unaos_kernel::arch::display_tegra::orin_conwin(); #[cfg(feature = "orintenant")] unaos_kernel::arch::display_tegra::orin_tenant_arm(); #[cfg(feature = "orinladder")] unaos_kernel::arch::display_tegra::orin_ladder_arm(); #[cfg(feature = "orinfurn")] tegra_desk_furn(); #[cfg(feature = "deskcascade")] tegra_desk_cascade(); #[cfg(feature = "orinrender")] tegra_render_arm(); #[cfg(feature = "orinwdt")] unaos_kernel::arch::wdt_tegra::boot_ok_disarm(); #[cfg(not(feature = "bsprun"))] unaos_kernel::arch::sched::run_capstone_boot_core(0); #[cfg(feature = "bsprun")] unaos_kernel::arch::sched::run_bsp_tegra(0); // IRQEL-RT EL1 one-shot proof (first: one interrupt taken AT EL1 through the runtime-banked __vec_irq, then self-disarms — see timer.rs tail) + ORIN-BSPTICK periodic EL1 tick (no-op unless UNAOS_BSPTICK=1; arms right where the one-shot self-disarmed and leaves IRQs unmasked across the terminus — timer.rs tail) + ORINDESK RUNG 2 desktop seam (no-op unless UNAOS_TEGRADESK=1; DESKSEAM tail block) + DESKCASCADE, the NORMAL desktop — `desktop_firmware::activate()`'s whole cascade behind ONE knob (no-op unless UNAOS_DESKCASCADE=1; DESKCASCADE tail block — after every partial seam and AHEAD of `tegra_render_arm`, so the pass presents what it built; bracketed by the `[u7stk] boot-core:pre/post-cascade` probes §5.2 asked for) + ORIN-DESKFURN, the menu bar + SHARD menu (no-op unless UNAOS_ORINFURN=1; DESKFURN tail block — LAST of the rungs on purpose, so every earlier rung's probe still reads a panel with no bar on it and its captures stay comparable to boot7f/7g/7h; and still AHEAD of `boot_ok_disarm`, so the boot watchdog covers the composite it drives), all on the same line as the terminus so the wire-ins add ZERO source lines before any panic Location — the tegra knob-off byte-identity constraint (PI-V3D-1 bisect-proven). The terminus itself is knob-selected (ORIN-BSPRUN, Candidate B arc 2): default = the cooperative `run_capstone_boot_core(0)` drive loop, UNAOS_BSPRUN=1 = `run_bsp_tegra(0)` (sched.rs tail — SCHED_ACTIVE + mark_online(0) + the preemptive `run()` loop; requires/implies bsptick, arroyo folds it in). Helpers defined at file tail / sched.rs tail / timer.rs tail. Helpers defined at file tail / timer.rs tail. LINE-NEUTRAL ARM-SPLIT-ORIN (B1149): the Orin's desktop roles (render=c0 input=c0: every desktop task is pinned to the one EL1 core, jd2_console_pump polls the xHCI there) published for `sched::worker_cpu_apart` ahead of every desktop rung and before the terminus dispatches a task, one `[sched] split` line.
 }
 
 /// Handle one keyboard byte against the console: printable ASCII extends the input line, backspace
@@ -2885,7 +2873,7 @@ fn jd2_console_pump(_arg: usize) {
                 }
                 if cntpct().wrapping_sub(last_sweep) >= sweep_ticks {
                     last_sweep = cntpct();
-                    unaos_kernel::vugras::idle_sweep(sweep_tick); #[cfg(feature = "rast")] unaos_kernel::arch::display_tegra::orin_rast_census(sweep_tick); #[cfg(feature = "orinrx")] unaos_kernel::arch::serial::serialrx::census(sweep_tick); // SERIALRX (ORINRX) — the `[serialrx] rx=` census on this EXISTING sweep cadence (every 4th tick = ~1 s, the `[render] census` rate); no new timer. ⚠ LINE-NEUTRAL append. // ORIN-RASTGLASS: the `late` read-back, and THIS is the site that makes it mean anything — phase 1 is the interval between RAST returning and the console taking the panel, i.e. the only window in which the cube is supposed to be visible, and it is bounded at 8 s / 32 sweeps. The phase-2 twin below keeps sampling afterwards, but a repaint observed THERE is the console doing its job (RAST-SUPERSEDED-BY-CONSOLE), not the defect. ⚠ LINE-NEUTRAL append.
+                    unaos_kernel::vugras::idle_sweep(sweep_tick); #[cfg(feature = "orinrx")] unaos_kernel::arch::serial::serialrx::census(sweep_tick); // SERIALRX (ORINRX) — the `[serialrx] rx=` census on this EXISTING sweep cadence (every 4th tick = ~1 s, the `[render] census` rate); no new timer. ⚠ LINE-NEUTRAL append.
                     sweep_tick += 1;
                 }
                 unaos_kernel::hidstall::pass_done(); unaos_kernel::arch::sched::yield_now(); // F39HIDPUMPORIN (B1152): the pass ends before the cooperative yield, so the gap split's wait is the yield to the other c0 tasks. LINE-NEUTRAL fold, code first
@@ -2895,7 +2883,7 @@ fn jd2_console_pump(_arg: usize) {
 
     // Phase 2: the console owns the panel. Detach the fbcon serial mirror FIRST so a CAPSTONE
     // straggler line can't paint over the console frame (serial output is unaffected).
-    if !tegra_conwin_live() { unaos_kernel::video::fbcon::detach(); } #[cfg(feature = "rast")] unaos_kernel::arch::display_tegra::orin_rast_console_owns(); // ORIN-RASTGLASS: the phase-2 boundary latch — from here the console owns the glass, so a cube repainted away is the design, not a defect, and the census says RAST-SUPERSEDED-BY-CONSOLE instead of RAST-PAINTED-OVERWRITTEN. Placed on the FIRST statement of phase 2 and outside the conwin guard: the console takes the panel on both routes, only the detach differs. ⚠ LINE-NEUTRAL append. // ORIN-CONWIN rung 4 — the detach is GUARDED BY THE ROUTE, exactly as the Pi's GUI handoff guards it (`main.rs`'s CONSWIN-PI line). `tegra_conwin_live()` answers true only when `fbcon::console_is_routed()` does, and a routed console does not write the panel — `FbCon::draw_fb` hands back `win_fb`, kernel RAM no scan-out reads — so the ONE thing this detach exists to guarantee (exactly one writer on the panel while the JD2 Screen console owns it) is already true, and skipping it leaves the console window LIVE instead of freezing it with the boot log. Knob-off it is `#[inline(always)] false`, so this folds to the bare `detach();` it has always been. ⚠ FOLDED IN PLACE, never added lines: panic `Location` records embed line numbers and the knob-off jetson image's byte-identity is this track's standing proof.
+    if !tegra_conwin_live() { unaos_kernel::video::fbcon::detach(); } // ORIN-CONWIN rung 4 — the detach is GUARDED BY THE ROUTE, exactly as the Pi's GUI handoff guards it (`main.rs`'s CONSWIN-PI line). `tegra_conwin_live()` answers true only when `fbcon::console_is_routed()` does, and a routed console does not write the panel — `FbCon::draw_fb` hands back `win_fb`, kernel RAM no scan-out reads — so the ONE thing this detach exists to guarantee (exactly one writer on the panel while the JD2 Screen console owns it) is already true, and skipping it leaves the console window LIVE instead of freezing it with the boot log. Knob-off it is `#[inline(always)] false`, so this folds to the bare `detach();` it has always been. ⚠ FOLDED IN PLACE, never added lines: panic `Location` records embed line numbers and the knob-off jetson image's byte-identity is this track's standing proof.
     let screen: &'static mut unaos_kernel::video::Screen = alloc::boxed::Box::leak(alloc::boxed::Box::new(unaos_kernel::video::Screen::new(front_fb))); let mut shellwin = shellwin_window_open(screen.width(), screen.height()); if shellwin.is_some() { screen.fill_screen(unaos_kernel::video::wm::DESKTOP_BG); } tegra_boot_focus(&shellwin); // APPPIN — the panel `Screen` is LEAKED (`Box::leak`): this pump never returns, so it lived for the boot already, and a `'static` panel pal is what lets the shell's pal be `'static` too — `TargetPal<'a>` is invariant behind `&mut`, so `shellwin_pick` unifies the two pals' lifetimes, and a shell pal that BORROWED `shellwin` would pin `shellwin` for the loop's life (E0506 on every quit/relaunch assignment). The mint takes `(pw, ph)` (a tile relaunch calls it with the panel `Screen` already borrowed by `pal`), and THE BAND CLEAR is this call site's: the scene's first paint, taken only when a window was minted (a decline leaves the panel to `console.draw`, which clears to the same colour). REALDESK-SHELLWIN (A19) — on the CASCADED scene (bar enabled AND console routed) the shell gets its own `wm` row here and the PANEL Screen is seeded `DESKTOP_BG`; `None` on every other boot (and knob-off, `#[inline(always)] None`), where the shell keeps the backdrop exactly as before. WHY: render4's SCREEN0.PNG carried this console's banner + prompt at the panel's top-left (y 46..89, x 12..495) — `console.draw` below clears the whole back buffer to `Console::BG` (== `wm::DESKTOP_BG`) and draws text, and `pal.render` flushed that through the occluder walk onto the desktop the cascade had just cleared (log order: `[deskcascade] -> CASCADED` THEN `JD2 — EL1 console pump live` THEN `JD4 — console OWNS the panel`). Not residue: a post-cascade repaint, every keystroke. ⚠ LINE-NEUTRAL fold. Helpers at file tail. BOOT-FOCUS (SO14) — ⚠ SAME-LINE fold, line-NEUTRAL, CODE FIRST (SO8). THE SHELL WINDOW IS THE LAST WINDOW THE BOOT MINTS, AND UNTIL THIS CALL NOTHING FOCUSED IT. `create_at` above already gives the row a fresh top-of-stack z, so the shell was FRONT from the instant it existed; what it never got was the KEYBOARD. The last focus call of the whole boot cascade is `quarry::open`'s own raise (`video/quarry/live.rs:1804`, reached from `desktop_firmware.rs:414`, step 6 of `activate()`), which lands ~8 s before this line — so after SO9FIX `63b109f6` gated `quarry::key_route` on `wm::focus_asid() == OWNER`, a boot-opened Quarry HELD Enter, Backspace and the arrows and the shell got none of them until the operator clicked the shell window (ledger SO14). Called UNCONDITIONALLY on the result, not from inside the `Some` arm, so a scene with no shell window says `-> NO-SHELL` on the wire instead of going quiet. `quarry::open()`'s own focus call is deliberately NOT touched: a Quarry the OPERATOR launches still comes to the front. Helper + knob-off twin at the file tail.
     // VUGRAS: the Screen back buffer PA is only known now — add it to the candidate table.
     unaos_kernel::vugras::note_screen(&*screen);
@@ -3036,7 +3024,7 @@ fn jd2_console_pump(_arg: usize) {
         // console pump was live at shell entry with no vug run). No-op with the knob off.
         unaos_kernel::hidstall::phase_mark(unaos_kernel::hidstall::PH_FWD); if cntpct().wrapping_sub(last_sweep) >= sweep_ticks { // F39HIDPUMPORIN (B1152) HID-PASS-PHASE: the drain and the pointer frame end here (`fwd`). LINE-NEUTRAL fold, code first
             last_sweep = cntpct();
-            unaos_kernel::vugras::idle_sweep(sweep_tick); #[cfg(feature = "orinclick")] unaos_kernel::arch::display_tegra::orin_click_census(sweep_tick); #[cfg(feature = "orintenant")] unaos_kernel::arch::display_tegra::orin_tenant_census(sweep_tick); #[cfg(feature = "orinladder")] unaos_kernel::arch::display_tegra::orin_ladder_census(sweep_tick); #[cfg(feature = "rast")] unaos_kernel::arch::display_tegra::orin_rast_census(sweep_tick); #[cfg(feature = "holocron")] unaos_kernel::video::prtscr::service(); #[cfg(feature = "orinrx")] unaos_kernel::arch::serial::serialrx::census(sweep_tick); // ORIN-RASTGLASS: the `late` half of the cube read-back — combined with the latched `post` it separates painted-and-survived from painted-and-overwritten from never-painted, which the RAST path could not say at all. `rast` alone is the gate (it does NOT imply tegra), and this fn is already `cfg(all(tegra, aarch64))`, so the conjunction is exact. ⚠ LINE-NEUTRAL append — see the Button arm above. // ORIN-CLICK rung 3 — the ARM line, then the ~10 s click census. Emitted FROM THIS LOOP on purpose: it is the routing task's own liveness, so `[orinclick] census` stopping is a dead pump and `btn=0` is "nobody clicked", not "routing failed". ⚠ LINE-NEUTRAL append — see the Button arm above. // PRTSCR-ORIN — the Print Screen key's SERVICE half on the Orin. The xHCI decoder this loop drives (`claim` -> `poll_events` -> `handle_event_trb`, drivers/xhci) arms `prtscr::request()` on the HID 0x46 press edge on every arch, but the three `prtscr::service()` sites in this file are x86/virt-only (the `usbdebug` loop, the `kernel_main` tail below `tegra_early_stop`'s divergence, `usb_pump`), so on tegra the flag was armed and never serviced. THIS task is the only pump every jetson image with a keyboard runs (the `orinrender` pass is knob-gated and drains no events), and the sweep is a point where no xHCI claim is held — `capture()` takes the xHCI loan for the FAT write to the boot stick in the global slot. `prtscr` has NO code dependency on `holocron` (`video/mod.rs` declares it unconditionally; `capture` drives `fs::fat` alone): the gate is the repo's arming knob for "this boot may WRITE its boot medium" (`UNAOS_HOLOCRON=1`, deliberately not stripped by `arm_features`), so the knob-off jetson image stays byte-identical. Idle cost: one relaxed load per ~250 ms sweep. ⚠ LINE-NEUTRAL append — see the Button arm above. // SERIALRX (ORINRX) — the `[serialrx] rx=` census, phase-2 twin of the phase-1 sweep site. ⚠ LINE-NEUTRAL append. // ORIN-RASTGLASS: the `late` half of the cube read-back — combined with the latched `post` it separates painted-and-survived from painted-and-overwritten from never-painted, which the RAST path could not say at all. `rast` alone is the gate (it does NOT imply tegra), and this fn is already `cfg(all(tegra, aarch64))`, so the conjunction is exact. ⚠ LINE-NEUTRAL append — see the Button arm above. // ORIN-CLICK rung 3 — the ARM line, then the ~10 s click census. Emitted FROM THIS LOOP on purpose: it is the routing task's own liveness, so `[orinclick] census` stopping is a dead pump and `btn=0` is "nobody clicked", not "routing failed". ⚠ LINE-NEUTRAL append — see the Button arm above.
+            unaos_kernel::vugras::idle_sweep(sweep_tick); #[cfg(feature = "orinclick")] unaos_kernel::arch::display_tegra::orin_click_census(sweep_tick); #[cfg(feature = "orintenant")] unaos_kernel::arch::display_tegra::orin_tenant_census(sweep_tick); #[cfg(feature = "orinladder")] unaos_kernel::arch::display_tegra::orin_ladder_census(sweep_tick); #[cfg(feature = "holocron")] unaos_kernel::video::prtscr::service(); #[cfg(feature = "orinrx")] unaos_kernel::arch::serial::serialrx::census(sweep_tick); // ORIN-CLICK rung 3 — the ARM line, then the ~10 s click census. Emitted FROM THIS LOOP on purpose: it is the routing task's own liveness, so `[orinclick] census` stopping is a dead pump and `btn=0` is "nobody clicked", not "routing failed". ⚠ LINE-NEUTRAL append — see the Button arm above. // PRTSCR-ORIN — the Print Screen key's SERVICE half on the Orin. The xHCI decoder this loop drives (`claim` -> `poll_events` -> `handle_event_trb`, drivers/xhci) arms `prtscr::request()` on the HID 0x46 press edge on every arch, but the three `prtscr::service()` sites in this file are x86/virt-only (the `usbdebug` loop, the `kernel_main` tail below `tegra_early_stop`'s divergence, `usb_pump`), so on tegra the flag was armed and never serviced. THIS task is the only pump every jetson image with a keyboard runs (the `orinrender` pass is knob-gated and drains no events), and the sweep is a point where no xHCI claim is held — `capture()` takes the xHCI loan for the FAT write to the boot stick in the global slot. `prtscr` has NO code dependency on `holocron` (`video/mod.rs` declares it unconditionally; `capture` drives `fs::fat` alone): the gate is the repo's arming knob for "this boot may WRITE its boot medium" (`UNAOS_HOLOCRON=1`, deliberately not stripped by `arm_features`), so the knob-off jetson image stays byte-identical. Idle cost: one relaxed load per ~250 ms sweep. ⚠ LINE-NEUTRAL append — see the Button arm above. // SERIALRX (ORINRX) — the `[serialrx] rx=` census, phase-2 twin of the phase-1 sweep site. ⚠ LINE-NEUTRAL append. // ORIN-CLICK rung 3 — the ARM line, then the ~10 s click census. Emitted FROM THIS LOOP on purpose: it is the routing task's own liveness, so `[orinclick] census` stopping is a dead pump and `btn=0` is "nobody clicked", not "routing failed". ⚠ LINE-NEUTRAL append — see the Button arm above.
             sweep_tick += 1; if let Ok(mut x) = unaos_kernel::drivers::xhci::claim() { x.poll_events(); } unaos_kernel::hidstall::phase_mark(unaos_kernel::hidstall::PH_SVC); if sweep_tick % 240 == 0 { unaos_kernel::hidstall::census_minute_on_pump(); } /* F39HIDPUMPORIN (B1152): the sweep's services are `svc`; every 240th ~250 ms sweep (~60 s) rolls the [hid] census from the pump, its synchronous print moved out of the gap it reports (hidstall.rs tail) */ // PRTSCLOST (orin 17) — the SECOND half of the same repair, and the one that matters while a capture is open. This sweep block runs `prtscr::service()`, which advances a sliced capture by up to `slice_budget()` — ~75 ms on the Orin (its 4.8 s `hw_wait_budget` / 64), and the budget is checked AFTER a unit of work, so a 32 KiB `write_grow` can carry one slice past 110 ms. Without this drain the keyboard interrupt-IN sits with no TD queued for that whole span, every 250 ms, across the ~8 s a 1920x1200 capture takes; and under SET_IDLE 0 (INDEFINITE) a press+release inside it is lost with no line at all, so the `refused — capture in flight` deferral PRTSCR-ASYNC exists to print cannot fire for a press the decoder never receives. The BOT pump inside `write_grow` drains the ring on its own, which is why render8's SCREEN0..SCREEN2 burst DID record its presses and its one refusal; `Phase::Encode` has no such drain, and neither does the census work on either side of the service call. Same shape as the fold on the present above: `poll_events` on a usually-empty ring, and a failing `claim()` is a no-op, so a contended pass behaves exactly as it did. ⚠ LINE-NEUTRAL fold onto the existing `sweep_tick += 1`.
         }
         unaos_kernel::hidstall::pass_done(); unaos_kernel::arch::sched::yield_now(); // F39HIDPUMPORIN (B1152): the pass ends before the cooperative yield, so the gap split's wait is the yield to the other c0 tasks. LINE-NEUTRAL fold, code first
@@ -5595,7 +5583,7 @@ fn render_pass<W: RenderWait>(w: &mut W) {
             && !shell_declined
             && unaos_kernel::video::desktop_firmware::armed()
         {
-            let info = front_fb.info(); rast_demo_armed_once(); // RASTWIN-ARMED (PISPEC, PI23) — SAME-LINE fold, line-NEUTRAL: the first pass where `desktop_firmware::armed()` reads true starts the Pi cube ONCE on its own kernel task (never inline: 90 paced frames would stall this pass)
+            let info = front_fb.info();
             match open_shell_window(info.width, info.height) {
                 Some((store, fb, id)) => {
                     // SHELLWIN-PI — the BACKDROP hand-off, in the SAME PASS as the window. Until this
@@ -5671,7 +5659,7 @@ fn render_pass<W: RenderWait>(w: &mut W) {
             // `[cursor12] -> nosprite`, on both arches, for structural reasons. See `Screen::flush`
             // for the full single-owner argument. The cost is unchanged (one restore/save/draw per
             // present, just scoped to the half that needs it), and every other flush site on this
-            // arch — the boot present above, `rast_demo`, the `video::witness` fixtures — now gets
+            // arch — the boot present above and the `video::witness` fixtures — now gets
             // the desktop bracket without having to remember it.
             pal.render();
             // RENDCONV — `s6_composites += 1` was here; `w.census(dirty, …)` at the tail counts it.
@@ -7194,129 +7182,6 @@ fn tegra_darkwin_witness(boot_info: &BootInfo) {
     );
 }
 
-// ── RAST-DEMO ────────────────────────────────────────────────────────────────────────────────────
-// ONE FUNCTION for the `rast` software-rasterizer panel wire-in on both aarch64 boards (GATE-FAMILY /
-// ONEOS, R16). This was two functions with two board names — `tegra_rast_demo_maybe` and
-// `pi_rast_demo_maybe` — whose cfgs are already mutually exclusive (`arch/aarch64/serial.rs` makes
-// `pi` + `tegra` a hard `compile_error!`), so the twin that a build compiles was never in doubt: only
-// the NAME was split. The names are gone; the two boards' fragments sit behind the SAME cfgs they
-// already carried, INSIDE this body, and NEITHER BOARD'S BEHAVIOUR CHANGES — same statements, same
-// order, same witness strings — 1:1 by census against 27716175 (the orin14 NEUTRAL-TABLE audit named
-// this merge and the name `rast_demo_maybe` for it: "the two are cfg-exclusive twins ... can merge
-// them under one name with the cfg inside").
-//
-// WHAT IS SHARED, and it is the whole reason the merge is worth the shift: the panel handle off
-// `video::WRITER`, the headless refusal, the `Screen` construction and the paced `rast_demo::run`
-// present loop. `Screen` is the shared surface RAST-1 proved on x86 and neither board edits it —
-// call-never-edit. Geometry is read LIVE off whatever scanout the firmware already gave us and is
-// never hardcoded (the bench Pi is 1920x1200, QEMU raspi4b 640x480, the Orin panel whatever JD1
-// inherited); `rast_demo::run` centers its fixed 320x240 render on what it finds and skips honestly
-// when the panel is smaller.
-//
-// WHAT IS PER-BOARD, under its existing cfg:
-//   * tegra — the headless test is width-only (JD1 either seeded a scanout or it did not), the
-//     ORIN-CONWIN rung-4 guarded `fbcon::detach()`, the `:: RAST: tegra` witnesses, the RAST-MC
-//     multi-core rung ahead of the paced pass, and the ORIN-RASTGLASS `post` glass read-back.
-//   * pi — the headless test also rejects a zero HEIGHT, the `:: RAST:` witnesses (including the
-//     live firmware geometry), and the honest wall-clock fps line over the whole wire-in.
-//
-// WHERE EACH BOARD CALLS IT, unchanged by this merge. On tegra: the tail of `tegra_early_stop`
-// (post-drop, at EL1, right before `run_capstone_boot_core`), so the spinning cube is the last panel
-// content of the boot; the panel comes off `video::WRITER` as JD1 seeded it, mapped into BOTH
-// translation tables so it is reachable post-drop at EL1, and `crate::arch::ms()` reads CNTVCT on that
-// timerless core (the VUGFIX tegra fallback). On pi: the aarch64/baremetal GUI-handoff DETACH LINE on a
-// build without `desktop_firmware`; WITH it (RASTWIN-ARMED, PISPEC PI23) the handoff line no longer calls
-// this — the witness cascade is compositing there (PIWM cause C: the parked 3D row read back as RW_CLEAR
-// under `[wc-iso]`) — and `rast_demo_armed_once` (file tail) runs it ONCE, on its own kernel task, at the
-// first render pass where `desktop_firmware::armed()` reads true. The pi arm builds its `Screen` on an
-// EMPTY framebuffer: `rast_demo::run` renders into its own `wm` row and never reads the `Screen`, and a
-// full-panel back buffer (~9 MiB at 1920x1200) must not coexist with the render task's shadow on the
-// 48 MiB metal heap. `rast_demo::run` is bounded (90 paced frames), so boot always reaches the shell.
-//
-// STILL AT THE FILE TAIL, and still CALLED ON AN EXISTING SOURCE LINE at both sites, for the reason
-// both halves of this block used to state separately: panic `Location` records embed file AND LINE,
-// so a wire-in that adds source lines ahead of them moves the knob-off image (PI-V3D-1, bisect-proven
-// on kernel8.img). The merge itself is a one-time line-count change confined to this tail (+15 lines in
-// `main.rs`, `wc -l` 9789 → 9804), so the knob-off image is expected to MOVE by the `Location` lines
-// below it and by nothing else. That delta is MEASURED with `./arroyo knoboff`, never asserted.
-#[cfg(all(target_arch = "aarch64", any(all(feature = "tegra", feature = "rast"), all(feature = "pi", feature = "pirast"))))]
-fn rast_demo_maybe() {
-    // `FrameBuffer` is `Copy` — take a handle and release the WRITER lock immediately, the same way
-    // `render_service` does a few dozen lines below.
-    let front_fb = *unaos_kernel::video::WRITER.lock();
-    // Headless: nothing to draw on. Each board keeps ITS OWN test and ITS OWN witness, verbatim — the
-    // pi arm rejects a zero HEIGHT as well because the mailbox can hand back a half-formed surface,
-    // and neither board ever guesses a size.
-    #[cfg(feature = "tegra")]
-    let headless = front_fb.info().width == 0;
-    #[cfg(feature = "pi")]
-    let headless = front_fb.info().width == 0 || front_fb.info().height == 0;
-    if headless {
-        #[cfg(feature = "tegra")]
-        serial_println!(":: RAST: tegra headless (no JD1 scanout) — cube demo skipped ::");
-        #[cfg(feature = "pi")]
-        serial_println!(":: RAST: no mailbox framebuffer (headless boot) — cube demo skipped ::");
-        return;
-    }
-    // Detach fbcon's serial mirror first so a CAPSTONE straggler line can't paint over the demo
-    // frames (serial output is unaffected). Mirrors the x86/virt wire-in and the JD2 phase-2 takeover.
-    // TEGRA ONLY: the pi site's caller already guards and rides its own `fbcon::detach()` on the
-    // GUI-handoff line (CONSWIN-PI), so a second detach here would be the unguarded twin this same
-    // guard was added to remove.
-    #[cfg(feature = "tegra")]
-    if !tegra_conwin_live() { unaos_kernel::video::fbcon::detach(); } // ORIN-CONWIN rung 4 — THE SAME GUARD ITS TWIN AT `jd2_console_pump`'s phase-2 line already carries, and it was missing here. THE DEFECT IT REMOVES: on the terminus line `orin_conwin` runs BEFORE `rast_demo_maybe`, so every image carrying both (all five orinconwin legs carry `rast`) installed the console-window route, printed `[orinconwin] … live=LIVE`, and then reached THIS statement and detached anyway — `GUI_ACTIVE` set, `fbcon::_print` returning at its first test, and the "LIVE" console window receiving no further glyph for the rest of the boot. The guard is the same one and for the same reason: `tegra_conwin_live()` answers true only when `fbcon::console_is_routed()` does, and a routed console does not write the PANEL — `FbCon::draw_fb` hands back `win_fb`, kernel RAM no scan-out reads — so the single-writer guarantee the detach exists for is already true of the mirror path. ⚠ WHAT THE GUARD COSTS HERE, and it is NOT identical to the phase-2 site's cost, so it is stated rather than inherited: this site's stated purpose is "a straggler can't paint over the DEMO FRAMES", and a routed console still reaches glass through `wm`'s paced, damage-limited composite. So a straggler line printed while the cube spins can now composite over it INSIDE the console window's rect, and because `orin_rast_console_owns()` is not latched until phase 2 the census would score that `RAST-PAINTED-OVERWRITTEN`. That is a true reading of a real second writer, not a false one — the conwin+rast image genuinely has two panel owners — and it is the same trade the phase-2 line already took when it chose a live console over a frozen one. ⚠ FOLDED IN PLACE, never added lines: panic `Location` records embed line numbers and the knob-off jetson image's byte-identity is this track's standing proof. Knob-off `tegra_conwin_live` is `#[inline(always)] false`, so this folds to the bare `detach();` it has always been.
-    #[cfg(feature = "tegra")]
-    serial_println!(":: RAST: tegra — first 3D pixels on the Orin panel (inherited scanout) ::");
-    #[cfg(not(feature = "pi"))] let mut screen = unaos_kernel::video::Screen::new(front_fb); #[cfg(feature = "pi")] let mut screen = unaos_kernel::video::Screen::new(unaos_kernel::video::FrameBuffer::new()); // RASTWIN-ARMED: line-NEUTRAL; the pi `Screen` is empty (see the block above)
-    #[cfg(feature = "pi")]
-    serial_println!(
-        ":: RAST: BCM2711 mailbox panel {}x{} (live firmware geometry, inherited scanout) — software rasterizer cube, the Pi's first 3D pixels ::",
-        front_fb.info().width,
-        front_fb.info().height
-    );
-    #[cfg(feature = "pi")]
-    let t0 = unaos_kernel::arch::ms();
-    #[cfg(feature = "tegra")]
-    unaos_kernel::rast_demo::run_mc(&mut screen); // RAST-MC: the multi-core rung runs FIRST (1-core baseline + frame-pipelined pass, both unpaced) so the paced visible spin stays the last panel content of the boot; same-line per the zero-added-lines convention above. ORIN-RASTGLASS: the `post` glass read-back, fired the instant `run` returns — nothing is dispatched on this core in between, so it is the ONE sample that can establish whether the blit reached the scan-out at all (`late`, from the pump sweep, then says whether it survived). `drop(screen)` first so the double buffer's own `flush` has certainly landed before the panel is read back; also releases the back buffer to the heap ahead of ~2048 volatile VRAM reads. Same-line per the convention above.
-    unaos_kernel::rast_demo::run(&mut screen);
-    #[cfg(feature = "tegra")]
-    { drop(screen); } // A67 (RASTWIN, folded from hw-jetson 2026-09-24): the `orin_rast_glass_post()` call that stood here MOVED into `rast_demo::run`, onto the last composited frame — once the demo renders into a `wm` row, `run` closes that row before returning, so a sample taken here reads the repainted desktop and reports NO-RAST-INK on every healthy boot. Line-neutral; `drop(screen)` stays so the double buffer's flush has landed before the run's own read-back.
-    #[cfg(feature = "pi")]
-    {
-        // Honest fps for the WHOLE pi wire-in: measured wall clock across `Screen` construction, the
-        // render/present loop and its pacing — a strictly wider span than the `:: RAST:` line the
-        // shared demo prints for the loop alone, so the two are expected to differ slightly and both
-        // are real. `PI_RAST_FRAMES` mirrors `rast_demo::FRAMES` (see the constant's own note).
-        let elapsed = unaos_kernel::arch::ms().saturating_sub(t0).max(1);
-        let fps_x1000 = (PI_RAST_FRAMES as u64 * 1000 * 1000) / elapsed;
-        serial_println!(
-            ":: RAST: {} frames in {} ms — {}.{:03} fps (software rasterizer, BCM2711 mailbox-fb present) ::",
-            PI_RAST_FRAMES,
-            elapsed,
-            fps_x1000 / 1000,
-            fps_x1000 % 1000
-        );
-    }
-}
-
-/// Frame count of the shared `rast_demo` loop, mirrored here so the PI-RAST fps line can report a
-/// rate rather than a bare duration without making `rast_demo`'s internals public. If the shared
-/// demo ever changes `FRAMES`, this constant must move with it — the `:: RAST:` line the shared demo
-/// prints one line earlier carries its OWN frame count, so a drift is visible on the wire (the two
-/// counts disagreeing in the same log) rather than silent.
-#[cfg(all(feature = "pi", feature = "pirast", target_arch = "aarch64"))]
-const PI_RAST_FRAMES: u32 = 90;
-
-// Knob-off build on either board (the default, and every `./arroyo kernel8` that does not set
-// UNAOS_PIRAST=1 / every jetson image that does not set UNAOS_RAST=1): the wire-in compiles to
-// nothing. `#[inline(always)]` on an empty body means the call on the caller's existing line emits
-// zero instructions, so both boards' images stay byte-identical to their knob-off baseline. ONE
-// declaration for both boards, exactly as the armed body above is one — the arms are cfg-exclusive,
-// never duplicate.
-#[cfg(all(target_arch = "aarch64", any(all(feature = "tegra", not(feature = "rast")), all(feature = "pi", not(feature = "pirast")))))]
-#[inline(always)]
-fn rast_demo_maybe() {}
-
 // ── CONSWIN-PI / MENUBAR-PI ─────────────────────────────────────────────────────────────────────
 // The Pi's DESKTOP-READY wire-in. Called from the aarch64/baremetal GUI handoff, on the SAME source
 // line as the `fbcon::detach()` it guards, so the whole thing adds zero source lines ahead of any
@@ -8012,7 +7877,7 @@ fn tegra_desk_arm() -> bool {
 /// `fbcon::console_is_routed` is gated `all(target_arch = "aarch64", feature = "desktop_firmware")` and does not
 /// exist there. That is an E0425 this arc's first check actually produced, not a hypothetical. Every
 /// tegra helper at this file's tail carries the same term for the same reason (`jd2_console_pump`,
-/// `rast_demo_maybe`, `tegra_desk_arm`, `tegra_el0_start_maybe`). The KNOB still does the
+/// `tegra_desk_arm`, `tegra_el0_start_maybe`). The KNOB still does the
 /// gating; the arch term only stops a `tegra`-flavoured x86 leg from compiling an aarch64 call.
 #[cfg(all(feature = "tegra", feature = "orinconwin", target_arch = "aarch64"))]
 #[inline(always)]
@@ -8087,7 +7952,7 @@ fn jd2_supstate_phase2(
     // line is), so a CAPSTONE straggler can't paint over the console frame.
     if !tegra_conwin_live() {
         unaos_kernel::video::fbcon::detach();
-    } #[cfg(feature = "rast")] unaos_kernel::arch::display_tegra::orin_rast_console_owns(); // ORIN-RASTGLASS: the phase-2 boundary latch, MISSING FROM THIS COPY until this arc and that omission produced a WRONG VERDICT ON A HEALTHY BOOT. `jd2_supstate_phase2` never returns (the drive loop at this function's tail is non-breaking), so on a `supstate` image the legacy phase 2 — the only site that latched `RG_CONSOLE_OWNS` — is unreachable and the latch was never set. Read off `display_tegra::orin_rast_census`: with `owns` false, a console that has taken the panel and repainted the cube away scores `RAST-PAINTED-OVERWRITTEN`, which that census calls "the only arm that indicts a repainter", instead of `RAST-SUPERSEDED-BY-CONSOLE`. A correct boot was being reported as a defect. Placed exactly as the legacy twin places it: on the FIRST statement of phase 2 and OUTSIDE the conwin guard, because the console takes the panel on both routes and only the detach differs. ⚠ LINE-NEUTRAL append.
+    }
     let mut screen = unaos_kernel::video::Screen::new(front_fb);
     // VUGRAS: the Screen back buffer PA is only known now — add it to the candidate table.
     unaos_kernel::vugras::note_screen(&screen);
@@ -8127,7 +7992,7 @@ fn jd2_supstate_phase2(
     unaos_kernel::arch::sched::spawn("jd2-dispatch", jd2_supstate_dispatcher, 0, 0);
     serial_println!(
         "[supstate] roles input=jd2-console presenter=jd2-present dispatcher=jd2-dispatch core=0 (pinned; ownership split, placement unchanged) -> SPLIT"
-    ); serial_println!("[supstate] sweep services=prtscr:{} tenant:{} ladder:{} rast:{} serialrx:{} click:{} poll=present,sweep -> MIRRORED", cfg!(feature = "holocron"), cfg!(feature = "orintenant"), cfg!(feature = "orinladder"), cfg!(feature = "rast"), cfg!(feature = "orinrx"), cfg!(feature = "orinclick")); // SUPPRTSCR (orin 17) — printed ONCE, beside the `[supstate] roles ... -> SPLIT` line, because the thing it witnesses is a STATIC PROPERTY of the build: which of `jd2_console_pump`'s sweep services this copy of the sweep actually compiles. `cfg!` is a runtime bool, not a `#[cfg]`, so every flight prints the WHOLE set with each term's true/false — an armed knob that reads `prtscr:false` convicts the mapping, and a mirror deleted by a later edit convicts itself without needing a Print Screen press to notice. The one line the next `supstate` flight needs to prove this fix flew; `poll=present,sweep` names the two re-arm folds. ⚠ LINE-NEUTRAL fold.
+    ); serial_println!("[supstate] sweep services=prtscr:{} tenant:{} ladder:{} serialrx:{} click:{} poll=present,sweep -> MIRRORED", cfg!(feature = "holocron"), cfg!(feature = "orintenant"), cfg!(feature = "orinladder"), cfg!(feature = "orinrx"), cfg!(feature = "orinclick")); // SUPPRTSCR (orin 17) — printed ONCE, beside the `[supstate] roles ... -> SPLIT` line, because the thing it witnesses is a STATIC PROPERTY of the build: which of `jd2_console_pump`'s sweep services this copy of the sweep actually compiles. `cfg!` is a runtime bool, not a `#[cfg]`, so every flight prints the WHOLE set with each term's true/false — an armed knob that reads `prtscr:false` convicts the mapping, and a mirror deleted by a later edit convicts itself without needing a Print Screen press to notice. The one line the next `supstate` flight needs to prove this fix flew; `poll=present,sweep` names the two re-arm folds. ⚠ LINE-NEUTRAL fold.
 
     // ——— the INPUT SOURCE loop: xHCI poll + PAL drain + click routing + the sweep cadence ————————
     // What stays here is exactly the legacy loop's input half: the controller poll, the event
@@ -8194,7 +8059,7 @@ fn jd2_supstate_phase2(
         // VUGRAS writeback sweep + the ORIN-CLICK census, on the cadence phase 1 advanced.
         unaos_kernel::hidstall::phase_mark(unaos_kernel::hidstall::PH_FWD); if cntpct().wrapping_sub(last_sweep) >= sweep_ticks { // F39HIDPUMPORIN (B1152) HID-PASS-PHASE: the drain and the pointer frame end here (`fwd`). LINE-NEUTRAL fold, code first
             last_sweep = cntpct();
-            unaos_kernel::vugras::idle_sweep(sweep_tick); unaos_kernel::arch::display_tegra::sup_present_census(sweep_tick); #[cfg(feature = "rast")] unaos_kernel::arch::display_tegra::orin_rast_census(sweep_tick); #[cfg(feature = "orinrx")] unaos_kernel::arch::serial::serialrx::census(sweep_tick); #[cfg(feature = "orintenant")] unaos_kernel::arch::display_tegra::orin_tenant_census(sweep_tick); #[cfg(feature = "orinladder")] unaos_kernel::arch::display_tegra::orin_ladder_census(sweep_tick); #[cfg(feature = "holocron")] unaos_kernel::video::prtscr::service(); // SERIALRX (ORINRX) — the `[serialrx] rx=` census on the `supstate` sweep. ⚠ LINE-NEUTRAL append. // ORIN-SUPSOUND — the ~10 s presenter census, authored by the INPUT SOURCE on purpose: this board's UART is shared with the SPE's TCU and drops bytes, so a dead presenter must produce a REPEATING LINE (`pass=+0 -> DEAD`), never a silence. Appended to an existing statement, and un-`#[cfg]`ed because this whole block is already `supstate`-gated. ORIN-RASTGLASS: the rast census is the phase-2 twin of the sweep-site call in `jd2_console_pump`'s phase-1 loop and it was MISSING from this copy, so on a `supstate` image the census stopped dead at the phase-1 boundary and the rung's verdict was whatever the last phase-1 sweep had said — with `RG_CONSOLE_OWNS` never latched (see the phase-2 boundary line above), permanently pre-takeover. The census self-terminates on `RG_DONE`, so restoring it here costs one relaxed load per sweep once the question is answered. ⚠ LINE-NEUTRAL append. // SUPPRTSCR (orin 17) — THE THREE SERVICE CALLS THIS COPY OF THE SWEEP NEVER CARRIED, and the first of them is a live operator defect, not a witness hole. `jd2_console_pump`'s sweep (main.rs:3014) runs `prtscr::service()`; this one did not, and `jd2_supstate_phase2` NEVER RETURNS, so on a `supstate` image the legacy phase 2 is dead code and there is no other service site on the board — the xHCI decoder arms `prtscr::request()` on the HID 0x46 press edge exactly as it does on every other image, and the flag then sat armed forever. That is the pre-PRTSCR-ORIN defect restored in the clone, and it is invisible on a `path=jd2-console-pump` boot (render8's), which is why four Print Screen captures came back green. `orin_tenant_census` and `orin_ladder_census` have EXACTLY ONE caller each in this tree (main.rs:3014), so `UNAOS_ORINTENANT=1` / `UNAOS_ORINLADDER=1` were INERT on a `supstate` image — the ORIN-RASTGLASS omission shape this function's own header (main.rs:7513) names as the drift it must detect. Gates unchanged: `prtscr` rides `holocron` for the same reason it does at :3014 (the repo's "this boot may WRITE its boot medium" arming knob, no code dependency), and all three are `#[cfg]`-gated so the knob-off kernel8.img is byte-identical. ⚠ LINE-NEUTRAL fold, and SO8: the three statements go BEFORE the first `//` on this line — appended after it they would have been comment text and every gate would still be green.
+            unaos_kernel::vugras::idle_sweep(sweep_tick); unaos_kernel::arch::display_tegra::sup_present_census(sweep_tick); #[cfg(feature = "orinrx")] unaos_kernel::arch::serial::serialrx::census(sweep_tick); #[cfg(feature = "orintenant")] unaos_kernel::arch::display_tegra::orin_tenant_census(sweep_tick); #[cfg(feature = "orinladder")] unaos_kernel::arch::display_tegra::orin_ladder_census(sweep_tick); #[cfg(feature = "holocron")] unaos_kernel::video::prtscr::service(); // SERIALRX (ORINRX) — the `[serialrx] rx=` census on the `supstate` sweep. ⚠ LINE-NEUTRAL append. // ORIN-SUPSOUND — the ~10 s presenter census, authored by the INPUT SOURCE on purpose: this board's UART is shared with the SPE's TCU and drops bytes, so a dead presenter must produce a REPEATING LINE (`pass=+0 -> DEAD`), never a silence. Appended to an existing statement, and un-`#[cfg]`ed because this whole block is already `supstate`-gated. // SUPPRTSCR (orin 17) — THE THREE SERVICE CALLS THIS COPY OF THE SWEEP NEVER CARRIED, and the first of them is a live operator defect, not a witness hole. `jd2_console_pump`'s sweep (main.rs:3014) runs `prtscr::service()`; this one did not, and `jd2_supstate_phase2` NEVER RETURNS, so on a `supstate` image the legacy phase 2 is dead code and there is no other service site on the board — the xHCI decoder arms `prtscr::request()` on the HID 0x46 press edge exactly as it does on every other image, and the flag then sat armed forever. That is the pre-PRTSCR-ORIN defect restored in the clone, and it is invisible on a `path=jd2-console-pump` boot (render8's), which is why four Print Screen captures came back green. `orin_tenant_census` and `orin_ladder_census` have EXACTLY ONE caller each in this tree (main.rs:3014), so `UNAOS_ORINTENANT=1` / `UNAOS_ORINLADDER=1` were INERT on a `supstate` image — the ORIN-RASTGLASS omission shape this function's own header (main.rs:7513) names as the drift it must detect. Gates unchanged: `prtscr` rides `holocron` for the same reason it does at :3014 (the repo's "this boot may WRITE its boot medium" arming knob, no code dependency), and all three are `#[cfg]`-gated so the knob-off kernel8.img is byte-identical. ⚠ LINE-NEUTRAL fold, and SO8: the three statements go BEFORE the first `//` on this line — appended after it they would have been comment text and every gate would still be green.
             #[cfg(feature = "orinclick")]
             unaos_kernel::arch::display_tegra::orin_click_census(sweep_tick);
             sweep_tick += 1; if let Ok(mut x) = unaos_kernel::drivers::xhci::claim() { x.poll_events(); } unaos_kernel::hidstall::phase_mark(unaos_kernel::hidstall::PH_SVC); if sweep_tick % 240 == 0 { unaos_kernel::hidstall::census_minute_on_pump(); } /* F39HIDPUMPORIN (B1152): the sweep's services are `svc`; every 240th ~250 ms sweep (~60 s) rolls the [hid] census from the pump, its synchronous print moved out of the gap it reports (hidstall.rs tail) */ // SUPPRTSCR (orin 17) — the `supstate` mirror of PRTSCLOST's sweep-tail re-arm (jd2_console_pump, same statement). ONE Normal TRB is outstanding on the keyboard interrupt-IN and it is re-armed only from the completion dispatch, while SET_IDLE duration 0 means a report that is not collected is never resent — so every state change between the TD retiring and the re-arm is gone with no trace. The block above now runs `prtscr::service()`, whose slice budget is ~75 ms on this board and can carry past 110 ms on a 32 KiB `write_grow`; that hole is wider than a fast press-and-release. `claim()` is try-based, so a contended pass is a no-op and the pass behaves exactly as before. ⚠ LINE-NEUTRAL fold.
@@ -8377,7 +8242,7 @@ fn jd2_supstate_presenter(_arg: usize) {
 // PI-V3D-1 and is bisect-proven: panic `Location` records embed line numbers, so a line inserted
 // ahead of them moves the loadable image even with every knob off.
 //
-// WHERE ON THE LINE. LAST of the rungs — after `orin_ladder_arm`, before `rast_demo_maybe` —
+// WHERE ON THE LINE. LAST of the rungs — after `orin_ladder_arm`, before `tegra_desk_cascade` —
 // for two reasons. (1) Every earlier rung's probe (`[orinwm1]`, `[orinchrome]`, `[orinconwin]`,
 // `[orintenant]`, `[oringlass]`, `[orindock]`) then still reads a panel with no bar on it, so an
 // armed capture stays directly comparable to boot7f/7g/7h. (2) It is still AHEAD of
@@ -10635,46 +10500,6 @@ fn virt_users_pass(dtb_addr: u64, dtb_size: usize) {
     );
     unaos_kernel::fs::users::screen_open_at_ignition(false, false);
 }
-
-// ── RASTWIN-ARMED (PISPEC, pi-ledger PI23) ───────────────────────────────────────────────────────
-// PIWM cause C (docs/dev/evidence/piwm/PIWM.md §4): on a `desktop_firmware` + `pirast` build the
-// handoff-line call opened the RASTWIN 3D row (owner `KERNEL_OWNER_BASE + 0x61`) while u7-launch's
-// witness cascade was compositing on the APs, and since RASTWIN's park (`28bcd764`) that row stays on
-// the desktop for the boot: `[wc-iso] close-iso … forced=0x101018/false -> FAIL` (RW_CLEAR). The move:
-// the SHELLWIN-PI mint arm in `render_pass` (the first pass where `video::desktop_firmware::armed()`
-// reads true, i.e. after `:: DESK: desktop armed`) calls this on its existing `let info` line, and it
-// spawns `rast_demo_maybe` ONCE on a load-balanced kernel task. Never inline — 90 paced frames (~3 s)
-// would stall the render pass — and never twice: the mint arm re-fires on a shell quit + relaunch,
-// the latch does not. The task stack is SIZED: the demo opens and composites a `wm` row from it, and
-// the same chain measured `hw=23232` > 16 KiB on the Orin (`TEGRA_JD2_STACK_SIZE`'s note). The tegra
-// call on `tegra_early_stop`'s terminus line is unchanged; every other build gets the inline no-op.
-#[cfg(all(target_arch = "aarch64", feature = "baremetal", feature = "desktop_firmware", feature = "pirast"))]
-fn rast_demo_armed_once() {
-    static STARTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-    if STARTED.swap(true, core::sync::atomic::Ordering::AcqRel) {
-        return;
-    }
-    unaos_kernel::arch::sched::spawn_stack(
-        "rastwin",
-        rast_demo_task,
-        0,
-        unaos_kernel::arch::sched::CPU_AUTO,
-        RAST_TASK_STACK_SIZE,
-    );
-}
-
-#[cfg(all(target_arch = "aarch64", feature = "baremetal", feature = "desktop_firmware", feature = "pirast"))]
-fn rast_demo_task(_: usize) {
-    rast_demo_maybe();
-}
-
-/// The RASTWIN-ARMED task's kernel stack: the measured 32 KiB the render-path tasks use.
-#[cfg(all(target_arch = "aarch64", feature = "baremetal", feature = "desktop_firmware", feature = "pirast"))]
-const RAST_TASK_STACK_SIZE: usize = 32 * 1024;
-
-#[cfg(all(target_arch = "aarch64", feature = "baremetal", feature = "desktop_firmware", not(feature = "pirast")))]
-#[inline(always)]
-fn rast_demo_armed_once() {}
 
 // ── PREEMPTOFFARMCURSORMOVE (zenbook-ledger Z85, BP-cores-23) — the router's cursor span on the Pi is preempt-off with PSTATE.I as
 // the caller had it (was `without_interrupts`). The mask existed only so the router could not be switched out while it held a

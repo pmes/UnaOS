@@ -571,7 +571,6 @@ dependencies = [
  "pixel_core",
  "prefs_core",
  "probe_core",
- "rast",
  "smoltcp",
  "spin 0.12.3",
  "timeline_core",

@@ -32,7 +32,7 @@ Cell values: **yes** (verified on that platform) · **no** (verified absent) · 
 | One path namespace (ls/cat/run agree) | ? | yes | VFS seam 4cd87124; QEMU witnesses |
 | Wired network (DHCP/ping) | n/a | yes | Pi GENET on metal |
 | WiFi / Bluetooth | partial? | no | x86: GR27 b43 work in flight; Pi: needs bunker firmware, unstarted |
-| 3D: software rasterizer demo | ? | partial | Pi: 21.6fps in QEMU; metal eyeball unflown; pidesk+pirast join fix d84bd04f |
+| 3D: software rasterizer demo | no | no | kernel cube demo deleted at the VUG exit (CHEAP-EXITS A [R2]); the 3D program is VUG.ELF (ring 3), not yet a row here |
 | 3D: GPU accel (V3D) | n/a | no | wall downstream of every ARM-readable register; start4.elf prong ruled 2-then-1 |
 | Audio | ? | no | no Pi audio path exists |
 | Multi-core scheduling (SMP) | ? | yes | Pi: 4 cores on metal |

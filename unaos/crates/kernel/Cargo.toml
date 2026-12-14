@@ -2299,52 +2299,8 @@ smc = []
 # the feature graph. Kept in sync with arroyo + builder/src/main.rs.
 smcwalk = []
 
-# RAST-1 / RAST-TEGRA: the `rast` software-rasterizer demo (UNAOS_RAST=1). Pulls in the
-# platform-neutral `rast` crate and links the knob-gated spinning-cube demo (rast_demo.rs), presented
-# through the existing panel `Screen` path (call-never-edit). The `rast` crate is no_std and arch-
-# neutral, so both the dep and the module are `rast`-feature-gated but NOT arch-gated: x86/virt
-# (RAST-1), aarch64/virt (QEMU panel witness), and aarch64/tegra (RAST-TEGRA, the Orin panel) share
-# one code path. Knob-off builds unlink the dep + module, so media stay byte-identical on BOTH arches.
-# See docs/dev/OS/08_VIDEO/rasterizer.md.
-rast = ["dep:rast"]
-
-# PI-RAST: the Pi 4 / BCM2711 panel wire-in of the SAME demo (UNAOS_PIRAST=1). Deliberately a THIN
-# feature — it only IMPLIES `rast`, so the dep gate and the `rast_demo` module gate stay exactly as
-# RAST-1/RAST-TEGRA left them and no shared `#[cfg]` site had to be widened (which is also why this
-# arc shifts no source line in `lib.rs`). What `pirast` alone gates is the single Pi call site,
-# `main.rs::rast_demo_maybe()`: it runs the cube through the mailbox framebuffer's `Screen` right
-# after the boot's `fbcon::detach()` and BEFORE the input/render service tasks are spawned — panel up,
-# compositor not yet painting, so the demo can never race bring-up. The kernel8 feature list is
-# CURATED (see `arroyo`'s K8_FEATS block), so the arm lives there and NOT in `builder/src/main.rs`:
-# builder produces the x86/virt ESP media and never kernel8.img (the v3d/piusb/genet knob class).
-# Default OFF => the call site and the whole `rast` graph are unlinked and kernel8.img is
-# byte-identical to baseline. See docs/dev/OS/08_VIDEO/rasterizer.md §4.
-pirast = ["rast"]
-
-# RASTPORT: the x86 wire-in of the MULTI-CORE rung, `rast_demo::run_mc` (UNAOS_RASTMC=1). A THIN
-# feature on exactly `pirast`'s terms — it pulls in no dependency and declares no module; it only
-# IMPLIES `rast`, so the dep gate and the `rast_demo` module gate are untouched. What it gates is
-# (a) the x86 half of the 21 RAST-MC `#[cfg]` sites, which were `all(feature = "tegra",
-# target_arch = "aarch64")` and are now `any(that, all(feature = "rastmc", target_arch =
-# "x86_64"))`, and (b) the single x86 call site, which sits on the SAME SOURCE LINE as the existing
-# `rast_demo::run` call in `main.rs` (zero added lines ahead of any `panic::Location` — the
-# PI-V3D-1 byte-identity convention).
-#
-# Kept SEPARATE from `rast` on purpose rather than widening that gate: `rast` alone is a
-# metal-witnessed path (RAST-1's 90 frames in 4115 ms — 21.871 fps on the x86 panel), and folding a
-# second, longer, multi-core pass into it would move a number the ledger is measured against.
-# Default OFF => the MC statics, workers and call site are unlinked and an x86 `rast` build is
-# byte-identical to what RAST-1 shipped.
-#
-# NOTE what an x86 run can and cannot show: with `wc` armed AND a real Kepler takeover the
-# compositor's centred console window OCCLUDES the demo region, and `Screen::present_background`
-# subtracts occluders before writing the panel — so the pixels never reach glass while every serial
-# witness and every timing remains honest. QEMU has no Kepler, so QEMU shows the cube and metal does
-# not. See the RAST-MC header in `rast_demo.rs`.
-rastmc = ["rast"]
-
 # PI-DESK: the desktop FURNITURE family on the Pi 4 panel (UNAOS_PIDESK=1). Deliberately a THIN
-# feature on `pirast`'s own terms — it pulls in no dependency and declares no module of its own. What
+# feature: no dependency, no module of its own. What
 # it gates is the aarch64 half of four gates that were `all(target_arch = "x86_64", feature = "wc")`
 # and are now `any(all(x86_64, wc), all(aarch64, desktop_firmware))`: `video::strip` (the furniture-strip
 # primitive — edge-anchored geometry, the staged row-run painter, the vacated-pixel erase, the damage
@@ -2355,7 +2311,7 @@ rastmc = ["rast"]
 # today — so what this feature buys is the compose seam in `wm::composite_once`, the dock's
 # table-scan API in `wm`, and the press route in `arch/aarch64/syscall.rs::wc_click_route`.
 #
-# The knob class is `pirast`'s (builder=0): the kernel8 feature list is CURATED (see `arroyo`'s
+# The knob class is the knob class of the curated K8_FEATS arms (builder=0): the kernel8 feature list is CURATED (see `arroyo`'s
 # K8_FEATS block), so the arm lives there and NOT in `builder/src/main.rs` — builder produces the
 # x86/virt ESP media and never kernel8.img. Default OFF => not one of the four modules is compiled on
 # aarch64, no seam in `wm` or the click router exists, and kernel8.img is BYTE-IDENTICAL to baseline
@@ -4017,10 +3973,6 @@ icc_core = { path = "../../libs/media/icc_core", optional = true }
 font_core = { path = "../../libs/text/font_core" }
 net = { path = "../net" }
 fdt = "0.1.5"
-# RAST-1 / RAST-TEGRA: platform-neutral (no_std, arch-agnostic) software rasterizer. `optional` so
-# knob-off builds on BOTH arches never compile it (byte-identical). Lives in the shared [dependencies]
-# (not an arch-gated block) because the demo now targets x86/virt AND aarch64/virt AND aarch64/tegra.
-rast = { path = "../rast", optional = true }
 # FONT-METRIC: the raster LADDER `video::font::chrome_raster` snaps to. `size_16` is the BODY face
 # (the console's character grid, whose size is set by capacity); `size_20`/`size_24` are the rungs
 # the CHROME derivation can land on for the `theme::TITLE_HEIGHT` range the kit has today (26..=40).

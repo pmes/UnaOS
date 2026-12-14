@@ -444,8 +444,6 @@ pub mod painter {
     /// `splash.rs` — the takeover caption band and its ink.
     pub const SPLASH_CAPTION_BG: u32 = 0x0010_1418;
     pub const SPLASH_CAPTION_INK: u32 = 0x00E8_E8F0;
-    /// `display_tegra.rs` ORIN-RASTGLASS — `rast_demo`'s `RW_CLEAR` (0x10, 0x10, 0x18) as the packed word.
-    pub const RAST_PAPER: u32 = 0x0010_1018;
 }
 
 /// The pure primaries a panel bring-up paints to prove the pixel format (`display_tegra.rs`'s bars and quadrant

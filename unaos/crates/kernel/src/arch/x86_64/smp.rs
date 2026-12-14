@@ -231,14 +231,14 @@ fn wxn_cores_report(cores: u32) {
 //                          rather than degrade: co-locating is a deadlock, and declining is the
 //                          honest fallback (the same choice the handoff itself makes).
 //
-// BEFORE the handoff publishes a split — and on every build that never takes it (`rast`, `usbdebug`,
+// BEFORE the handoff publishes a split — and on every build that never takes it (`usbdebug`,
 // a single-AP box, the pre-GUI `witness` fixture block) — both helpers degrade to indexing
 // `online_aps()` directly. That reproduces the pre-WITCORE placement at eleven of the TWELVE
 // converted sites (twelve, not thirteen — the thirteenth placement site in the tree,
 // `syscall::bg_place_cpu`, is deliberately NOT converted and is named in the `kernel_main` handoff
 // comment). It is NOT true at the twelfth: `irqstorage::selftest_once` deliberately lost
 // its `.get(1).or_else(|| .first())` fallback, because the two takers that fallback co-located are
-// both preemptible holders of `XHCI_CONTROLLER`. On a 1-AP `usbdebug`/`rast`/no-split build
+// both preemptible holders of `XHCI_CONTROLLER`. On a 1-AP `usbdebug`/no-split build
 // `bx-blockreq` therefore no longer runs; it prints a SKIP line and `selftest_verdict()` reads 0.
 // That is a real behaviour change, chosen over a real deadlock, and it is called out here rather
 // than hidden behind "byte-identical".

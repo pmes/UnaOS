@@ -265,6 +265,13 @@
 #   REAL tickless flight and a REAL tick-only flight (`orin.log:20381-23309` — `bsptick`
 #   armed, `bsprun` not; the capture C1/C2 alone cannot tell from an armed boot) and shown
 #   RED, then against the green capture and shown GREEN.
+# 2026-12-14 (VUG exit, CHEAP-EXITS A [R2]): INSTRUMENT 4 (ORIN-RASTGLASS) IS DELETED with the
+#   code it scored. `rast_demo.rs` and `display_tegra.rs`'s `[orinrast]` block left the kernel, so no
+#   image can print `[orinrast]` and its six rows could not fire. Line-start directive counts
+#   (`grep -cE '^FORBID'` etc.): FORBID 24 -> 23, PENDING 32 -> 31, OPTIONAL 73 -> 69, REQUIRE 26
+#   and COUNT 1 unchanged, 157 -> 151 including COMPLETE 1; orin-specscore.py's FAILABILITY line is
+#   the cross-check. The BOOT 7k arming note and freshness table, and the RAST mentions in the
+#   2026-08-25 and boot7j entries, are dated records of their time and stay as written.
 
 # --- boot bring-up witnesses (the JD/JB chain — all previously metal-proven) --------
 REQUIRE JD1.*scanout:.*sane=true
@@ -2197,64 +2204,6 @@ PENDING \[deskfurn\] arm click=[0-9]+ conwin=[0-9]+ desk=[0-9]+
 # the addresses are context for a human reading the quoted line.
 PENDING \[stkdepth\] depth-consumed=[0-9]+ bytes
 FORBID \[stkdepth\] DEPTH-UNAVAILABLE
-
-# --- INSTRUMENT 4: ORIN-RASTGLASS — the latch that stopped indicting healthy boots ------
-# ARMED BY `rast` (UNAOS_RAST=1, arroyo:257; `rast` alone gates the census and does NOT
-# imply `tegra`, and `orin_rast_census` is itself `cfg(all(tegra, aarch64))`, so the
-# conjunction is exact). Armed on every recent metal flight — 38 `[orinrast]` census hits
-# in `capture/line-acm0/orin.log` — so unlike instrument 3 this family has a wire history,
-# and the counts below are transcriptions, not predictions.
-#
-# WHAT THE FOLD REPAIRED. `jd2_supstate_phase2` never returns, so on a `supstate` image the
-# legacy phase 2 — the only site that latched `RG_CONSOLE_OWNS` — is unreachable and the
-# latch was never set; the phase-2 census call was missing from that copy too, so the
-# census stopped dead at the phase-1 boundary. With `owns` false, a console that has taken
-# the panel and repainted the cube away scores `RAST-PAINTED-OVERWRITTEN` — the arm the
-# instrument's own doc calls "the only arm that indicts a repainter" — instead of
-# `RAST-SUPERSEDED-BY-CONSOLE`. A CORRECT BOOT WAS BEING REPORTED AS A DEFECT. The fold
-# restored both the boundary latch and the census call to the supstate loop.
-#
-# FAILS WHEN: a `rast` boot's census finds the cube painted at `post`, absent at `late`,
-# and the console-owns latch NOT set at sample time. Post-fold that means a genuine
-# repainter inside the window where the cube is supposed to be visible — the verdict that
-# would have named boot7j's failure. Pre-fold it was ALSO what a healthy supstate boot
-# printed, which is exactly why arming this row was not safe until 405b21f6.
-# ⚠ THIS TOKEN IS NOT NEW and the row must not be read as evidence about the fold. The
-# verdict string predates it; what the fold changed is that a supstate boot can now reach
-# the correct arm instead of this one. Zero hits tree-wide today, on 8 SUPERSEDED and 24
-# SURVIVED — every one of them from a NON-supstate image, where the legacy latch was
-# always reachable and the defect could not appear.
-# CANNOT FALSE-RED AN UNARMED BOOT: no `rast`, no `[orinrast]` tag anywhere in the image.
-FORBID \[orinrast\] census .* -> RAST-PAINTED-OVERWRITTEN
-# THE ARMING LINE, PENDING on the gate-line shape. It MATCHES ON EVERY RECENT CAPTURE and
-# mbench will therefore advise promoting it to REQUIRE. THE ADVICE MUST NOT BE TAKEN,
-# permanently, same as TEGRA-SD and the ORINCONWIN pair: `rast` is default OFF and a
-# REQUIRE would red every unarmed flight on CONFIGURATION.
-PENDING \[orinrast\] census seq=[0-9]+ t=[0-9]+ post=
-# THE LATCH'S POSITIVE WITNESS, and it is the ONE thing this block wants to require and
-# cannot. `console-owns=1` on a census line proves BOTH halves of the fold's fourth fix at
-# once: the boundary latch fired, AND a census ran after the takeover to observe it. But
-# the OTHER half of that fix — the census call restored to the supstate loop — regresses as
-# an ABSENCE (the census simply stops at the phase-1 boundary), and mbench forbids lines,
-# not absences. So a lost census is INVISIBLE to this file and a lost LATCH is visible only
-# through the FORBID above. Stated plainly because it is the sharper of the two findings
-# this block produced: the spec format can score the wrong verdict and cannot score the
-# missing instrument.
-OPTIONAL \[orinrast\] census .* console-owns=1
-# THE HEALTHY POST-TAKEOVER ARM — the design working as specified, and the arm a supstate
-# boot could not reach before the fold. 8 hits tree-wide, all pre-supstate.
-OPTIONAL \[orinrast\] census .* -> RAST-SUPERSEDED-BY-CONSOLE
-# THE HONEST NEGATIVES, OPTIONAL AND DELIBERATELY NOT FORBID. `RAST-NEVER-PAINTED` HAS
-# FIRED ON REAL METAL (`capture/line-acm0/orin.log:35236`, off a `RAST-PARTIAL` post
-# sample), so a FORBID would red a flight this bench has actually taken; the honest reading
-# is a paint-path measurement, not a regression in the console. The two `LATE-*` arms are
-# BROKEN MEASUREMENTS rather than detected faults — the instrument's own doc keeps them
-# separate from OVERWRITTEN for that reason ("a sample that did not happen must not look
-# like a sample that passed", and "reporting a broken measurement as a detected overwrite
-# would be the same overclaim this rung exists to remove"). Rows so a reader is told the
-# measurement did not happen; not FORBIDs, so an unreadable panel does not convict a build.
-OPTIONAL \[orinrast\] census .* -> RAST-NEVER-PAINTED
-OPTIONAL \[orinrast\] census .* -> (RAST-LATE-UNREADABLE|RAST-LATE-BUDGET)
 
 
 # --- COMPLETE: the END-OF-RUN MARKER this file spent its whole life without ----------

@@ -403,16 +403,6 @@ _feats=""
 # readout, display-BAR probe, scripted scroll scenario). x86_64-only module — aarch64 media are
 # byte-identical with this on or off.
 [ -n "${UNAOS_VIDEOBENCH:-}" ] && _feats="${_feats}videobench,"
-# RAST-1/RAST-TEGRA: software-rasterizer spinning-cube demo through the panel path (UNAOS_RAST=1).
-# Cross-arch knob now: x86/virt + aarch64/virt (QEMU ramfb witness) + aarch64/tegra (the Orin panel).
-# Knob-off is byte-identical on BOTH arches (module + `rast` dep unlinked).
-[ -n "${UNAOS_RAST:-}" ] && _feats="${_feats}rast,"
-# RASTPORT: UNAOS_RASTMC=1 adds the x86 MULTI-CORE rung — `rast_demo::run_mc`, the frame-pipelined
-# pass RAST-MC built for the Orin, now reaching x86's APs. Implies `rast` (Cargo), so setting this
-# alone is enough. Runs a 1-core baseline and then the pipelined pass in the SAME boot and reports
-# the measured ratio; the paced single-core spin still runs after it, unchanged. Default OFF =>
-# every MC site is unlinked and the x86 image is byte-identical to a plain `rast` build.
-[ -n "${UNAOS_RASTMC:-}" ] && _feats="${_feats}rastmc,"
 # PORTSW-1: DEFAULT-ON Panther Point EHCI->xHCI port switchover (route the shared USB2 ports + enable
 # SuperSpeed) so the 2012 rMBP internal keyboard/trackpad re-enumerate on the xHCI+HID stack. Applied
 # BEFORE enumeration with mask-read-before-write discipline (writes only advertised bits). Metal-gated
@@ -6636,12 +6626,7 @@ KERNEL_CFG_MATRIX=(
   # that type-checks it at all), desktop_uefi + the fbcon
   # CONSOLE-WINDOW route (wc), instgui, the Kepler trio, IVB/GMUX, VPERF (videobench/videocap), the
   # EHCI family + KBDWIT, MTRAW + its inject sub-knob, STOR-1 (irqstorage), the BOT fault/ring
-  # experiments, BENCH-RIDE (therm/pcilink/vrom), SMC, the rasterizer and the installer engine.
-  # RASTPORT: `rastmc` is carried HERE and only here, on the `sdw`/`pfwire_selftest` argument above —
-  # its 21 `#[cfg]` sites and the x86 `run_mc` call site are type-checked by this leg alone, since
-  # `rast` on its own leaves every one of them compiled out. The default legs cover the disarmed
-  # polarity. (This leg carries `rast` AND `wc`, so it is also a build in which the SCHED-X86
-  # render/service handoff is compiled out — see `main.rs`'s `not(feature = "rast")` gate.)
+  # experiments, BENCH-RIDE (therm/pcilink/vrom), SMC and the installer engine.
   # SDHC-4a: `sdw` is carried HERE and only here. Its gate is a real `#[cfg(feature = "sdw")]` on
   # `drivers::sdhc::write_block_512` and on the armed half of the self-test, so without a leg that
   # enables it the entire CMD24 ladder would be type-checked by nothing — the exact blind spot the
@@ -6850,11 +6835,10 @@ KERNEL_CFG_MATRIX=(
   # it is named here for its x86 polarity AND on arm-pi for its aarch64 one, the holocron rule above, so
   # x86_cfg_universe keeps it and the mix legs do not move. Builder wiring: UNAOS_KEPLERCE, UNAOS_LIDSLEEP and
   # UNAOS_AUTOLOCK_FIXTURE are each read by builder/src/main.rs.
-  "x86-all     ../../x86_64-unaos.json  nvidia-kepler,nvidia-kepler-takeover,nvidia-kepler-fifo,wc,instgui,intel-ivb,unaos_ivb,gmux_igd,witness,wcg-paygo,skip_xhci,bootlog,logts,wedge2,sched_demo,usbdebug,mtraw,irqstorage,botfaultinject,botring64,botwedge,videobench,videocap,noportsw,ehciscout,ehciscout_run,ehciconfig,ehciconfig_run,ehcihid,kbdwit,smolnet,thermprobe,pcilink,vromprobe,smc,smcwalk,rast,rastmc,installdemo,pfwire_selftest,sdw,pcicensus,bcmarecon,bcmaS1,wxnro,sdhcblk,bt,btc,a2dp,wifi,nvidia-kepler-ce,gen7,wifi2,quarry,livecon,wifival,noaspm,wifi3,holocron,hcronst,deadman,wcdvalve,wedgeinj,btdir,prtscrst,bar1exp-uc,facet,login,loginst,beam,xhcikbd,nvidia-kepler-userdsnoop,nvidia-kepler-pfifoflush,nvidia-kepler-ctrladdr,nvidia-kepler-repoint,nvidia-kepler-latcharm,nvidia-kepler-pitchladder,nvidia-kepler-gopoverlap,ahci,nvme,bar1wedge,gen7r8,gen7r9,nvidia-kepler-kfbind,nvidia-kepler-kfctxbind,nvidia-kepler-kdhead,ahci-write,wifi4,wifi5,wifi9,wifi10,nvidia-kepler-ctrlbind,nvidia-kepler-kfunwedge,nvidia-kepler-vblank,uvc,uac,tickless,lockreg_census,nvidia-kepler-cecopy,lidsleep,autolock_fixture"
+  "x86-all     ../../x86_64-unaos.json  nvidia-kepler,nvidia-kepler-takeover,nvidia-kepler-fifo,wc,instgui,intel-ivb,unaos_ivb,gmux_igd,witness,wcg-paygo,skip_xhci,bootlog,logts,wedge2,sched_demo,usbdebug,mtraw,irqstorage,botfaultinject,botring64,botwedge,videobench,videocap,noportsw,ehciscout,ehciscout_run,ehciconfig,ehciconfig_run,ehcihid,kbdwit,smolnet,thermprobe,pcilink,vromprobe,smc,smcwalk,installdemo,pfwire_selftest,sdw,pcicensus,bcmarecon,bcmaS1,wxnro,sdhcblk,bt,btc,a2dp,wifi,nvidia-kepler-ce,gen7,wifi2,quarry,livecon,wifival,noaspm,wifi3,holocron,hcronst,deadman,wcdvalve,wedgeinj,btdir,prtscrst,bar1exp-uc,facet,login,loginst,beam,xhcikbd,nvidia-kepler-userdsnoop,nvidia-kepler-pfifoflush,nvidia-kepler-ctrladdr,nvidia-kepler-repoint,nvidia-kepler-latcharm,nvidia-kepler-pitchladder,nvidia-kepler-gopoverlap,ahci,nvme,bar1wedge,gen7r8,gen7r9,nvidia-kepler-kfbind,nvidia-kepler-kfctxbind,nvidia-kepler-kdhead,ahci-write,wifi4,wifi5,wifi9,wifi10,nvidia-kepler-ctrlbind,nvidia-kepler-kfunwedge,nvidia-kepler-vblank,uvc,uac,tickless,lockreg_census,nvidia-kepler-cecopy,lidsleep,autolock_fixture"
   # (aarch64 + witness + baremetal), VUG-PAR, the SMP-7/8 + CORE3 probes, the whole V3D battery
   # including its deep/qpu/dispdone/firstkick sub-knobs, PI-USB, GENET + NET-13, NS-SPAN and the
-  # three-rung INSTALL-PI ladder, and PI-RAST (`pirast` — the Pi-panel rasterizer call site; this is the
-  # only leg that type-checks its ARMED polarity, since `rast` alone leaves it compiled out), and
+  # three-rung INSTALL-PI ladder, and
   # PI-DESK (`desktop_firmware` — the desktop furniture family on the Pi panel; this leg carries `witness`, so it
   # is also the only place the dock/menubar/crystal FIXTURES are type-checked on aarch64).
   # Cannot carry the tegra family — see the mutual-exclusion note above.
@@ -6869,12 +6853,12 @@ KERNEL_CFG_MATRIX=(
   # SR10071 (L2 knob coverage, 2026-12-01): `autolock_fixture` is APPENDED at the end, for its aarch64 sites
   # (tests.rs, `all(autolock_fixture, aarch64 desktop_firmware)`): kernel8 arms it from UNAOS_AUTOLOCK_FIXTURE and
   # this leg carries the `login` + `desktop_firmware` + `witness` they compile under. Also named on x86-all.
-  "arm-pi      ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,skip_xhci,bootlog,pi,baremetal,vugpar,smp7,smp7_retry,k2_leave,smp8,core3probe,v3d,v3d_deep,v3d_qpu,v3d_dispdone,v3d69_reenable,v3d79_minimal,v3d81,v3d81_qpu,v3d81_display,v3d_firstkick,piusb,genet,nettest,nsspan,piinstall,piinstall_arm,piinstall_confirm,pirast,desktop_firmware,v3d_unarmclose,quarry,v3d_basedaim,v3d_tsaim,v3d_armedclose,v3d_bincontent,v3d_dispatchdisc,v3d_hfirst,v3d_vpmprobe,fatperf,livecon,holocron,hcronst,deadman,wcg-paygo,prtscrst,facet,v3d_singleseg,login,loginst,autolock_fixture"
+  "arm-pi      ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,skip_xhci,bootlog,pi,baremetal,vugpar,smp7,smp7_retry,k2_leave,smp8,core3probe,v3d,v3d_deep,v3d_qpu,v3d_dispdone,v3d69_reenable,v3d79_minimal,v3d81,v3d81_qpu,v3d81_display,v3d_firstkick,piusb,genet,nettest,nsspan,piinstall,piinstall_arm,piinstall_confirm,desktop_firmware,v3d_unarmclose,quarry,v3d_basedaim,v3d_tsaim,v3d_armedclose,v3d_bincontent,v3d_dispatchdisc,v3d_hfirst,v3d_vpmprobe,fatperf,livecon,holocron,hcronst,deadman,wcg-paygo,prtscrst,facet,v3d_singleseg,login,loginst,autolock_fixture"
   # aarch64 board leg 2 — Jetson Orin Nano (Tegra234), plus the board-neutral aarch64 features that
   # would otherwise ride nothing: ORIN-SMP (tegrasmp/smpprobe), the four XCARVE levers, ORIN-NET-1..4
   # (pcieprobe/pcie2/pcie3/net4), the SDMMC → armed-write → install_target ladder, and AARCH64-VNET
   # (the QEMU-virt virtio-net driver, which carries no board gate of its own and so type-checks here).
-  "arm-tegra   ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet"
+  "arm-tegra   ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet"
   # VSYNC-PACE (GR22; ⚠ POLARITY INVERTED GR25) — x86, compositor ON, present pacer ARMED. A leg of its
   # own, and the reason is a hole: `vsyncpace` gates nothing unless `wc` is also set (the pacer lives
   # inside the `wc` half of `arch/x86_64/syscall.rs`), so `wc` OFF + `vsyncpace` ON type-checks the same
@@ -6964,14 +6948,14 @@ KERNEL_CFG_MATRIX=(
   # leaves the leg count wherever the C(n, n/2) >= N search puts it — 8 then, 9 now — and the
   # pairwise guarantee is unaffected either way: it is a property of the mask construction, not of
   # which features are in the set.
-  "arm-tegra-el0 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0"
+  "arm-tegra-el0 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0"
   # NET6 on the METAL adapter — the `rtl8168_tegra.rs` half of the shared socket surface (its `NicOps`
   # static, `net6_mac`, `net6_start` and the lease-owner witness), which the `arm-virt-net6` leg above
   # does not compile because that driver is `net4`-gated. Both adapters must type-check against the one
   # shared surface or the ONE OS claim is only true of whichever one a gate happened to build; this row
   # and that one are the two halves of that claim. `net5` rides along so the armed ring re-fetch probe
   # is compiled beside it (the combination an Orin bench flight actually carries).
-  "arm-tegra-net6 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,net5,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,net6"
+  "arm-tegra-net6 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,net5,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,net6"
   # ORIN-EL1AP armed (baton orin-8 item 1) — the arm-tegra-el0 row verbatim + `orinel1ap`, the literal
   # precedent one leg above (the feature implies `tegrasmp` + `tegra_el0` -> `tegra`; every site is
   # under `src/arch/aarch64/`, so it is aarch64-only in effect and inherits onto the x86 mix legs as
@@ -6981,7 +6965,7 @@ KERNEL_CFG_MATRIX=(
   # `boot_tegra::drop_to_el1` with no publishing statement. Folding the knob into that row would leave
   # `orinel1ap`-OFF compiled by nothing on this arch, which is the "gate whose knob cannot satisfy it"
   # defect in the other direction. Two legs type-check both polarities.
-  "arm-tegra-el1ap ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,orinel1ap"
+  "arm-tegra-el1ap ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,orinel1ap"
   # ORIN-APSRUN armed (orin 23) — the `arm-tegra-el1ap` row + `apsrun`, and it carries `orinel1ap` too
   # ON PURPOSE: `apsrun` widens seven of that feature's `#[cfg]`s to `any(orinel1ap, apsrun)`, so the
   # BOTH-ARMED closure is the one combination in which `EL1AP_SEATS` has two candidate definitions and
@@ -6996,7 +6980,7 @@ KERNEL_CFG_MATRIX=(
   # `capture_bsp_latch_once`. Same x86 universe side effect as its neighbours': `apsrun` is aarch64-only
   # in effect (every site is under `src/arch/aarch64/`), so naming it here removes it from the x86 mix
   # universe, where it emitted nothing.
-  "arm-tegra-apsrun ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,orinel1ap,apsrun"
+  "arm-tegra-apsrun ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,orinel1ap,apsrun"
   # SIMMER armed (appended 2026-08-21) — closes one of the two "real holes wearing a green verdict"
   # the RE-COUNTED 2026-08-19 note above records. `simmer_test = []` is board-neutral aarch64: its
   # four cfg sites all live in `arch/aarch64/sched.rs` (three self-test fns + the boot-core spawn in
@@ -7008,7 +6992,7 @@ KERNEL_CFG_MATRIX=(
   # `not(feature = "simmer_test")` site in src/, so no disarmed asymmetry is created. Same universe
   # side effect as tegra_el0's: the knob leaves `x86_cfg_universe` (with arm-tegra-xusbfw below,
   # 59 -> 57; C(8,4) = 70 >= 57, mix-leg count and pairwise guarantee unchanged).
-  "arm-tegra-simmer ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,simmer_test"
+  "arm-tegra-simmer ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,simmer_test"
   # XUSBFW armed (appended 2026-08-21) — the other hole from the same note. `xusbfw` implies `tegra`
   # and gates `xusb_tegra.rs`'s `pub mod xusbfw` (the Falcon firmware-reload scaffold) plus its one
   # call site in the takeover path — a module under active work (FWCRATE, NOJB11) that until this leg
@@ -7019,7 +7003,7 @@ KERNEL_CFG_MATRIX=(
   # `unaos-xusb-fw` crate this pulls emits `XUSB_FW = None` when `UNAOS_XUSB_FW_PATH` is unset and
   # fails only on a set-but-unreadable path — the leg never needs (or smuggles) the bunker blob.
   # No `not(feature = "xusbfw")` site exists in src/.
-  "arm-tegra-xusbfw ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,xusbfw"
+  "arm-tegra-xusbfw ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,xusbfw"
   # SMPMARK armed (appended 2026-08-22, ORIN-SMP-3) — `smpmark` gates the three secondary-bring-up
   # marks in `arch/aarch64/smp_virt.rs`. Two of the three (`:P:`, `:R<idx>:`) live inside
   # `start_secondaries`, which is itself `#[cfg(feature = "tegrasmp")]`, so only a leg carrying
@@ -7040,7 +7024,7 @@ KERNEL_CFG_MATRIX=(
   # removes it from `x86_cfg_universe`, where it would have been vacuous (both of its non-shared cfg
   # sites are under `src/arch/aarch64/`). The mix-leg count is unchanged — C(8,4) = 70 is still >= the
   # universe size — so this is +1 board leg and +0 mix legs: 15 -> 16.
-  "arm-tegra-smpmark ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,smpmark"
+  "arm-tegra-smpmark ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,smpmark"
   # ORINDESK armed (appended 2026-08-22, ORIN-WM1) — `orindesk` gates the Orin's first real compositor
   # window: `arch/aarch64/display_tegra.rs::orin_wm1` (the function, its two statics) plus the one
   # appended statement in `main.rs`'s `tegra_early_stop`. BOTH of those sites also sit behind `tegra`
@@ -7070,7 +7054,7 @@ KERNEL_CFG_MATRIX=(
   # `src/arch/aarch64/` and inside a `target_arch = "aarch64"`-qualified `main.rs` fn). The universe
   # size is therefore unchanged by this arc (+1 feature in the table, -1 claimed by this leg), so the
   # mix-leg count is unchanged too — C(8,4) = 70 is still >= it. +1 board leg and +0 mix legs: 16 -> 17.
-  "arm-tegra-orindesk ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,orindesk"
+  "arm-tegra-orindesk ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,orindesk"
   # JD1DC armed (appended 2026-08-22, JD1-DC) — `jd1dc` gates the Orin's BPMP-guarded, read-only
   # nvdisplay register probe: `display_tegra.rs::jd1_dc_probe` + the `JD1DC_SCANOUT` latch,
   # `fdt_tegra.rs::node_ids`/`node_ids_stop` (the generalised DTB id reader) + the delegation appended
@@ -7105,13 +7089,13 @@ KERNEL_CFG_MATRIX=(
   # exactly +1 board leg and +0 mix legs. (The absolute total is deliberately not quoted here: three
   # tracks append tail legs concurrently, and a hardcoded "N -> N+1" in a comment is stale the moment
   # a peer lands one. `./arroyo check` prints the live board/mix counts every run — read it there.)
-  "arm-tegra-jd1dc ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,jd1dc"
+  "arm-tegra-jd1dc ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,jd1dc"
   # BEAM (orin 26) — `arm-tegra-jd1dc`'s list verbatim + `beam`: a ONE-TOKEN delta on a proven-green
   # row, so a red here names the tearing fix's armed polarity and nothing else. `beam` implies `jd1dc`
   # (Cargo), so the token after resolution is one too. This is the leg that compiles the configuration
   # the flight line `UNAOS_BEAM=1 ./arroyo esp-jetson` ships; `arm-tegra` (below, no `beam`) is the
   # OFF polarity, which is the shipped state of every other jetson image.
-  "arm-tegra-jd1dc-beam ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,jd1dc,beam"
+  "arm-tegra-jd1dc-beam ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,jd1dc,beam"
   # ORINDESK rung 1 — the DESKTOP FAMILY on tegra (appended 2026-08-22). Until this leg, NOTHING in
   # this tree compiled `tegra` together with `desktop_firmware`/`livecon`: `arm-pi` carries the desktop family
   # but also `pi,baremetal` (mutually exclusive with `tegra` by `compile_error!`), the five tegra legs
@@ -7158,7 +7142,7 @@ KERNEL_CFG_MATRIX=(
   #
   # PRECONDITION: like `arm-tegra-el0`, this leg compiles `arch/aarch64/syscall.rs`, which
   # `include_bytes!`s `target/user_blob.bin`. `ensure_user_blob` (see check_both) supplies it.
-  "arm-tegra-desk ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,facet"
+  "arm-tegra-desk ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,facet"
   # ORINDESK RUNG 2 — the DESKTOP SEAM armed (appended 2026-08-25). `tegradesk` gates `main.rs`'s
   # `tegra_desk_arm` (the wrapper, its latch, its two stop-line consts) plus the one statement
   # appended to `tegra_early_stop`'s terminus line. BOTH sites sit behind `tegra` as well
@@ -7202,7 +7186,7 @@ KERNEL_CFG_MATRIX=(
   # set it — the disarmed twin for BOTH knobs — and there is no `#[cfg(not(feature = "orinclick"))]`
   # site in src/, so no disarmed asymmetry is created. TYPE-CHECK only: booting `desktop_firmware` + the cascade
   # is rung 5 and stays blocked by orin-desktop.md §5.2 (the seam's second stop-line is still `false`).
-  "arm-tegra-seam ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,tegradesk,orinclick,facet"
+  "arm-tegra-seam ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,tegradesk,orinclick,facet"
 
   # ORIN-CLICK rung 3 armed (appended 2026-08-25) — `orinclick` wires `jd2_console_pump`'s
   # `Event::Button` arm into `arch/aarch64/syscall.rs::wc_click_route` and adds the `[orinclick]`
@@ -7242,7 +7226,7 @@ KERNEL_CFG_MATRIX=(
   #
   # PRECONDITION: like `arm-tegra-el0` and `arm-tegra-desk`, this leg compiles `arch/aarch64/syscall.rs`,
   # which `include_bytes!`s `target/user_blob.bin`. `ensure_user_blob` (see check_both) supplies it.
-  "arm-tegra-orinclick ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,orinclick"
+  "arm-tegra-orinclick ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,orinclick"
 
   # ORIN-CONWIN rung 4 armed (appended 2026-08-25) — `orinconwin` gates
   # `arch/aarch64/display_tegra.rs::orin_conwin` (the rung, its latch, its two ordering-term consts),
@@ -7282,7 +7266,7 @@ KERNEL_CFG_MATRIX=(
   # PRECONDITION: like `arm-tegra-el0`, `arm-tegra-desk` and `arm-tegra-seam`, this leg compiles
   # `arch/aarch64/syscall.rs`, which `include_bytes!`s `target/user_blob.bin`. `ensure_user_blob` (see
   # check_both) supplies it.
-  "arm-tegra-conwin ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick"
+  "arm-tegra-conwin ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick"
   # ORINRENDER — rung 5's owed core (orin-desktop.md §3.6): the Orin's render pass. `orinrender` is a
   # NEW `[features]` entry, so no existing row names it and Cargo cannot close the gap either —
   # nothing in `[features]` implies it. Without this leg the feature is unclaimed, `x86_cfg_universe`
@@ -7311,7 +7295,7 @@ KERNEL_CFG_MATRIX=(
   # widest tegra desk cross, so the armed key path is type-checked against every desk knob it flies
   # with. Universe side effect: NONE — `holocron` is named on `x86-all`, so it was never "aarch64-only"
   # and `x86_cfg_universe` is unchanged.
-  "arm-tegra-render ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orinrender,deskcascade,holocron,login,loginst"
+  "arm-tegra-render ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orinrender,deskcascade,holocron,login,loginst"
 
   # ORIN-SELFUP armed (appended 2026-08-25) — `selfup` gates `arch/aarch64/selfup_tegra.rs` (the
   # self-update core) and its one appended call site in `tegra_early_stop`. Without a leg the ARMED
@@ -7323,7 +7307,7 @@ KERNEL_CFG_MATRIX=(
   # this rung actually carries. UNIVERSE SIDE EFFECT: none that moves a count — `selfup` is a NEW
   # `[features]` entry named on an arm-* leg only, so it stays out of `x86_cfg_universe` and the
   # derived mix-leg count is unchanged. `./arroyo check` prints the live counts every run.
-  "arm-tegra-selfup ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,selfup"
+  "arm-tegra-selfup ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,selfup"
   # ORIN-REBOOT (watchdog half) — the ARMED-`orinwdt` polarity. WHY ITS OWN TAIL LEG rather than
   # `,orinwdt` appended to `arm-tegra`: the standing reason from the tail legs above — `arm-tegra` is
   # the DISARMED twin and the only leg anywhere that compiles the SHIPPED default jetson image; folding
@@ -7336,7 +7320,7 @@ KERNEL_CFG_MATRIX=(
   # on this arm-* leg, so `x86_cfg_universe` drops it (its sites are all inside `feature = "tegra"`
   # items) and the derived mix-leg count is unchanged. Board legs +1; gate +1. `./arroyo check` prints
   # the live board/mix counts every run — read them there, not here.
-  "arm-tegra-orinwdt ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,orinwdt"
+  "arm-tegra-orinwdt ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,orinwdt"
   # SERIALRX (ORINRX) armed (appended 2026-09-05, orin 13) — `orinrx` gates the UART RX drain
   # appended to the xHCI poll block of the four tegra console pumps, the LSR capture fold in
   # `tegra::read_byte`, and the `serialrx` tail module in `arch/aarch64/serial.rs`. Every site is
@@ -7357,7 +7341,7 @@ KERNEL_CFG_MATRIX=(
   # only on this arm-* leg, so `x86_cfg_universe` drops it (every site is inside `feature = "tegra"`
   # items) and the derived mix-leg count is unchanged. Board legs +1; gate +1. `./arroyo check` prints
   # the live board/mix counts every run — read them there, not here.
-  "arm-tegra-orinrx ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,supstate,orinrx"
+  "arm-tegra-orinrx ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,supstate,orinrx"
   # TCURX armed (orin 14, 2026-09-05) — `tcuprobe` gates `arch/aarch64/hsp_tegra.rs` (the read-only
   # HSP shared-mailbox / TCU RX probe) and ONE call site appended to the console pump's spawn line in
   # `tegra_early_stop`. Its own tail leg for the reason `arm-tegra-orinrx` has one: `arm-tegra` is the
@@ -7367,7 +7351,7 @@ KERNEL_CFG_MATRIX=(
   # type-checks it and the resolved set grows by EXACTLY {tcuprobe} — a red here names the knob and
   # nothing else. UNIVERSE SIDE EFFECT: none that moves a mix count (`tcuprobe` implies `tegra`; every
   # site is inside `feature = "tegra"` items, so `x86_cfg_universe` drops it). Board legs +1; gate +1.
-  "arm-tegra-tcuprobe ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tcuprobe"
+  "arm-tegra-tcuprobe ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tcuprobe"
   # TCURX2 armed (orin 15, 2026-09-06) — `tcurx` gates rung 2 of A16: the write-back consumer in
   # `arch/aarch64/hsp_tegra.rs` (tail, `rx_mbox_take`/`rx_mbox_took`/`w32`) and the second RX source
   # inside `serial.rs`'s `serialrx` (the `mbox_drain` tail fn, the fold on `drain`'s `witness_once();`
@@ -7380,7 +7364,7 @@ KERNEL_CFG_MATRIX=(
   # {tcuprobe, tcurx} over the already-green `arm-tegra-orinrx`, so a red here names this knob pair and
   # nothing else. UNIVERSE SIDE EFFECT: none that moves a mix count (`tcurx` implies `tegra`; every
   # site is inside `feature = "tegra"` items, so `x86_cfg_universe` drops it). Board legs +1; gate +1.
-  "arm-tegra-tcurx ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,net5,sdmmc,sdmmc_arm,install_target,vnet,supstate,orinrx,tcuprobe,tcurx"
+  "arm-tegra-tcurx ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,net5,sdmmc,sdmmc_arm,install_target,vnet,supstate,orinrx,tcuprobe,tcurx"
   # ORIN-BSPTICK armed (appended 2026-08-25, Candidate B arc 1) — `bsptick` gates the periodic-EL1-tick
   # block at `arch/aarch64/timer.rs`'s tail (`el1_bsptick_start`, `bsptick_witness`, the two statics),
   # the statement appended to `on_tick`'s closing line, and the statement appended to `main.rs`'s
@@ -7404,7 +7388,7 @@ KERNEL_CFG_MATRIX=(
   # only on an arm-* leg, so `x86_cfg_universe` drops it (every site is inside `feature = "tegra"`
   # items) and the derived mix-leg count is unchanged. Board legs +1; gate +1. `./arroyo check` prints
   # the live board/mix counts every run — read them there, not here.
-  "arm-tegra-bsptick ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,bsptick"
+  "arm-tegra-bsptick ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,bsptick"
   # NAME COLLISION REPAIR (orin 7, 2026-08-25): rung 6 (bc735850) meant to append `orintenant`
   # to `arm-tegra-conwin` in place, but the fold unioned instead of editing and the tree carried
   # TWO rows both named `arm-tegra-conwin`. The matrix is a bash array iterated by row, so both
@@ -7414,7 +7398,7 @@ KERNEL_CFG_MATRIX=(
   # polarity (routed console + furniture, no EL0 tenants) and deleting it would leave that
   # configuration type-checked by no leg. This row is the full-conjunction cross — the flight
   # image's own type-check — and now says so in its name.
-  "arm-tegra-conwin-tenant ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orintenant"
+  "arm-tegra-conwin-tenant ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orintenant"
 
   # ORIN-TENANT rung 6 armed (appended 2026-08-25) — `orintenant` gates
   # `arch/aarch64/display_tegra.rs`'s `[orintenant]` instrument block (arm/create/refuse/close/reap/
@@ -7443,7 +7427,7 @@ KERNEL_CFG_MATRIX=(
   #
   # PRECONDITION: compiles `arch/aarch64/syscall.rs`, which `include_bytes!`s `target/user_blob.bin`.
   # `ensure_user_blob` (see check_both) supplies it.
-  "arm-tegra-tenant ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,orintenant,orininput"
+  "arm-tegra-tenant ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,orintenant,orininput"
 
   # ORIN10-LEGHOLES (appended 2026-08-28) — TWO crosses that NO leg compiled, closed by ONE leg:
   # `orininput` x `desktop_firmware` and `orininput` x `orinclick`.
@@ -7483,7 +7467,7 @@ KERNEL_CFG_MATRIX=(
   #
   # UNIVERSE SIDE EFFECT: none. Every knob on this row is already named by an arm-* leg, so
   # `x86_cfg_universe` is unchanged and the derived mix-leg count is unchanged. Board legs +1.
-  "arm-tegra-conwin-tenant-input ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orintenant,orininput"
+  "arm-tegra-conwin-tenant-input ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orintenant,orininput"
 
   # ORIN-BSPRUN armed (appended 2026-08-25, Candidate B arc 2) — `bsprun` gates the terminus swap
   # (`main.rs`'s terminus line: `run_bsp_tegra(0)` in place of `run_capstone_boot_core(0)`), the
@@ -7511,7 +7495,7 @@ KERNEL_CFG_MATRIX=(
   # only on an arm-* leg, so `x86_cfg_universe` drops it (every site is inside `feature = "tegra"`
   # items) and the derived mix-leg count is unchanged. Board legs +1; gate +1. `./arroyo check`
   # prints the live board/mix counts every run — read them there, not here.
-  "arm-tegra-bsprun ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,bsptick,bsprun"
+  "arm-tegra-bsprun ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,bsptick,bsprun"
 
   # ORIN-BSPRUN HOSTING (appended 2026-09-06, orin 16) — the `bsprun` x `tegra_el0` cross, which no
   # leg compiled. The ORIN10-LEGHOLES shape, and the same remedy: `arm-tegra-supstate` /
@@ -7535,7 +7519,7 @@ KERNEL_CFG_MATRIX=(
   # UNIVERSE SIDE EFFECT: none. Both knobs are already named by arm-* legs, so `x86_cfg_universe`
   # and the derived mix-leg count are unchanged. Board legs +1; gate +1. `./arroyo check` prints the
   # live board/mix counts every run — read them there, not here.
-  "arm-tegra-bsprun-el0 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,bsptick,bsprun,tegra_el0"
+  "arm-tegra-bsprun-el0 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,bsptick,bsprun,tegra_el0"
 
 
   # ORIN-SUPSTATE armed (appended 2026-08-25) — `supstate` gates the console-surface STATE LIFT
@@ -7566,7 +7550,7 @@ KERNEL_CFG_MATRIX=(
   # only on an arm-* leg, so `x86_cfg_universe` drops it (every site is inside
   # `all(feature = "tegra", target_arch = "aarch64")` items) and the derived mix-leg count is
   # unchanged. Board legs +1; gate +1. `./arroyo check` prints the live counts — read them there.
-  "arm-tegra-supstate ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,supstate"
+  "arm-tegra-supstate ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,supstate"
 
   # ORIN10-LEGHOLES (appended 2026-08-28) — the `supstate` x `tegra_el0` cross, compiled by NO leg.
   #
@@ -7598,7 +7582,7 @@ KERNEL_CFG_MATRIX=(
   #
   # UNIVERSE SIDE EFFECT: none. Both knobs are already named by arm-* legs, so `x86_cfg_universe` and
   # the derived mix-leg count are unchanged. Board legs +1.
-  "arm-tegra-supstate-el0 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,supstate"
+  "arm-tegra-supstate-el0 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,supstate"
 
   # ORIN10-LEGHOLE4 (appended 2026-08-28) — the `supstate` x `orinclick` cross, compiled by NO leg.
   # The FOURTH hole of the class ORIN10-LEGHOLES closed three of, and the one it flagged and left.
@@ -7649,7 +7633,7 @@ KERNEL_CFG_MATRIX=(
   # UNIVERSE SIDE EFFECT: none. All three knobs are already named by arm-* legs, so the table (150),
   # the board union (140), the ten unnamed knobs, `x86_cfg_universe` and the derived mix-leg count
   # are every one of them unchanged. Board legs +1 (30 -> 31); gate +1.
-  "arm-tegra-supstate-el0-click ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,supstate,orinclick"
+  "arm-tegra-supstate-el0-click ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,supstate,orinclick"
 
   # KEYDOORS F2 (appended 2026-09-06) — the `supstate` x `desktop_firmware` cross, compiled by NO leg.
   # The FIFTH hole of the ORIN10-LEGHOLES class, and the one KEYDOORS F2's fix would otherwise have
@@ -7689,7 +7673,7 @@ KERNEL_CFG_MATRIX=(
   # feature table, the board union, the unnamed-knob set, `x86_cfg_universe` and the derived mix-leg
   # count are all unchanged. Board legs +1 (40 -> 41, counted from the runner's own banner, not from
   # the prose figures above — those are older and were not re-derived here); gate +1.
-  "arm-tegra-supstate-el0-desk ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,supstate,busreg"
+  "arm-tegra-supstate-el0-desk ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,supstate,busreg"
 
   # GA10B-PROBE1 armed (appended 2026-08-25) — `ga10bprobe1` gates `arch/aarch64/ga10b_probe.rs` (the
   # whole first-probe-rung module) and its one appended call site in `tegra_early_stop`. Without a leg
@@ -7710,7 +7694,7 @@ KERNEL_CFG_MATRIX=(
   # only on this arm-* leg, so `x86_cfg_universe` drops it (its sites are all inside `feature = "tegra"`
   # items, under `src/arch/aarch64/`) and the derived mix-leg count is unchanged. Board legs +1; gate
   # +1. `./arroyo check` prints the live board/mix counts every run — read them there, not here.
-  "arm-tegra-ga10bprobe1 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe1"
+  "arm-tegra-ga10bprobe1 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe1"
 
   # GA10B-PROBE2 armed (appended 2026-09-06) — `ga10bprobe2` gates the rung-2 tail of `ga10b_probe.rs`
   # and its one appended call site in `tegra_early_stop`; the module itself is gated on EITHER probe knob.
@@ -7722,7 +7706,7 @@ KERNEL_CFG_MATRIX=(
   # EFFECT: none that moves a mix count (a NEW `[features]` entry named only on this arm-* leg; its sites
   # are all inside `feature = "tegra"` items under `src/arch/aarch64/` and the one main.rs site is inside
   # the tegra region). Board legs +1; gate +1 — read the live counts from `./arroyo check`.
-  "arm-tegra-ga10bprobe2 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe2"
+  "arm-tegra-ga10bprobe2 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe2"
 
   # GA10B-PROBE3 armed (appended 2026-09-06, orin 16) — `ga10bprobe3` gates the rung-3 tail of
   # `ga10b_probe.rs` and its one appended call site in `tegra_early_stop`; the module itself is gated on
@@ -7730,7 +7714,7 @@ KERNEL_CFG_MATRIX=(
   # `ga10bprobe3` ALONE. That is the `UNAOS_GA10B_PROBE3=1` flight polarity — rung 3 read-only, with
   # `ga10bprobe3b`'s items (the module's ONLY `write_volatile`, `w32`, and the whole `rung3b` body)
   # cfg-erased, which is exactly the dead-code trap a 3b-only leg would hide.
-  "arm-tegra-ga10bprobe3 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe3"
+  "arm-tegra-ga10bprobe3 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe3"
 
   # GA10B-PROBE3B armed (same arc) — the SECOND leg, and it is not redundant with the one above: it is
   # the ONLY leg that type-checks rung 3b's armed polarity (the `w32` write helper, the `rung3b` body,
@@ -7745,34 +7729,34 @@ KERNEL_CFG_MATRIX=(
   # `src/arch/aarch64/` except the one main.rs call, which is inside the tegra region. Board legs +2;
   # gate +2 — read the live counts from `./arroyo check`, never from the numbers in the block comment
   # above (they have gone stale twice and this arc does not re-count them).
-  "arm-tegra-ga10bprobe3b ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe3b"
+  "arm-tegra-ga10bprobe3b ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe3b"
 
   # GA10B-PROBE4A armed (orin 26, 2026-09-11) — `ga10bprobe4a` gates the rung-4 tail of `ga10b_probe.rs`,
   # its `seat_ga10b4_nc` window seater in `mmu_tegra.rs`, and the appended call in `tegra_early_stop`.
   # The ga10bprobe3 leg's shape: `arm-tegra`'s list + `ga10bprobe4a` ALONE — the `UNAOS_GA10B_PROBE4=1`
   # flight polarity, with every `ga10bprobe4b` item (the `ignite_w32` helper and the `rung4b` body)
   # cfg-erased, which is the dead-code trap a 4b-only leg would hide.
-  "arm-tegra-ga10bprobe4a ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe4a"
+  "arm-tegra-ga10bprobe4a ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe4a"
 
   # GA10B-PROBE4B armed (same arc) — the ONLY leg that type-checks rung 4b's armed polarity (the
   # `UNAOS_GA10B_PROBE4=2` flight). `ga10bprobe4b` IMPLIES `ga10bprobe4a`. No `not(feature =
   # "ga10bprobe4*")` site exists in src/, so no disarmed asymmetry. Board legs +2; gate +2 — read the
   # live counts from `./arroyo check`.
-  "arm-tegra-ga10bprobe4b ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe4b"
+  "arm-tegra-ga10bprobe4b ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe4b"
 
   # GA10B-PROBE4C armed (orin 27, 2026-09-12) — `ga10bprobe4c` gates rung 4c (the read-only post-ignition
   # census tail of `ga10b_probe.rs`, the two census hooks inside `ga10bprobe4_body`/`rung4b`, and the
   # widened `any(ga10bprobe3, ga10bprobe4c)` offset constants). The `UNAOS_GA10B_PROBE4=3` flight polarity
   # WITHOUT `ga10bprobe4d` — the `#[cfg(feature = "ga10bprobe4d")]` early-return in `ga10bprobe4_run` is
   # cfg-erased here, so this leg is what type-checks the immediate path with 4c on. IMPLIES `ga10bprobe4b`.
-  "arm-tegra-ga10bprobe4c ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe4c"
+  "arm-tegra-ga10bprobe4c ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe4c"
 
   # GA10B-PROBE4D armed (same arc) — the ONLY leg that type-checks the DEFERRED arm: the `=4` flight
   # polarity, with `ga10bprobe4_run`'s early-return + `arm_deferred`, the `ga10bprobe4_deferred_run` entry,
   # and the appended call in `power::psci_call`. IMPLIES `ga10bprobe4c`. No `not(feature = "ga10bprobe4*")`
   # site exists in src/ (the 4d/non-4d split is an early `return` inside a cfg block, not a `not(...)`), so
   # no disarmed asymmetry. Board legs +2; gate +2 — read the live counts from `./arroyo check`.
-  "arm-tegra-ga10bprobe4d ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe4d"
+  "arm-tegra-ga10bprobe4d ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe4d"
 
   # GA10B-PROBE4E / GA10B-PROBE4F armed (orin-0912b, 2026-09-12, ledger A62) — the `=5` and `=6` flight
   # polarities: rung 4e writes the six BCR DMA addresses `pa >> 8`, rung 4f writes `bcr_ctrl` 0x011
@@ -7784,43 +7768,43 @@ KERNEL_CFG_MATRIX=(
   # `#[cfg]` sites that no leg names, because the manufactured `x86-mix-N` legs would compile them GREEN
   # AND VACUOUS. Measured, not assumed — without these two rows that gate printed
   # `❌ knob→leg coverage: ga10bprobe4e ga10bprobe4f` and `check` exited 1.
-  "arm-tegra-ga10bprobe4e ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe4e"
+  "arm-tegra-ga10bprobe4e ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe4e"
 
-  "arm-tegra-ga10bprobe4f ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe4f"
+  "arm-tegra-ga10bprobe4f ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe4f"
   # GA10B-PROBE5 armed (orin-0912b, 2026-09-12; ledger A63) — `ga10bprobe5` gates `arch/aarch64/ga10b_fw.rs`
   # (the rung-5 firmware LOADER, arch-neutral) and the folded fixture call in `kernel_main`'s storage-ready
   # loop, which is `witness`-gated. The VIRT polarity: the `UNAOS_GA10B_PROBE5=1 ./arroyo test-arm` build
   # (witness + the loader, NO tegra) — the leg that type-checks the QEMU fixture without a tegra image.
-  "arm-ga10bprobe5 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,ga10bprobe5"
+  "arm-ga10bprobe5 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,ga10bprobe5"
   # GA10B-PROBE5A armed (same arc) — `ga10bprobe5a` gates `arch/aarch64/ga10b_ignite.rs` (rung 5a, the
   # vendor ignition) and its folded call on the ORIN-SELFUP line of `tegra_early_stop`; IMPLIES
   # `ga10bprobe5` and `ga10bprobe4a`. The `UNAOS_TEGRA=1 UNAOS_GA10B_PROBE5=1` flight polarity, with every
   # `ga10bprobe5e`/`ga10bprobe5b`/`ga10bprobe5d` item cfg-erased (the raw-address, immediate, no-5b trap a
   # wider leg would hide). The `arm-tegra` list + the feature, the ga10bprobe4a leg's shape.
-  "arm-tegra-ga10bprobe5a ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5a"
+  "arm-tegra-ga10bprobe5a ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5a"
   # GA10B-PROBE5E armed (same arc) — the `=5` polarity: rung 5a with `ADDR_SHIFT = 8`. IMPLIES `ga10bprobe5a`.
-  "arm-tegra-ga10bprobe5e ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5e"
+  "arm-tegra-ga10bprobe5e ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5e"
   # GA10B-PROBE5B armed (same arc; ledger A65) — the `=2` polarity: 5a then rung 5b's read-only PMU oracles.
   # IMPLIES `ga10bprobe5a`.
-  "arm-tegra-ga10bprobe5b ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5b"
+  "arm-tegra-ga10bprobe5b ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5b"
   # GA10B-PROBE5D armed (same arc) — the `=1d` polarity: 5a's loader at boot, the ignition armed for the
   # shutdown path (`ga10bprobe5_deferred_run`, statics, the DTB + window re-verify). IMPLIES `ga10bprobe5a`.
-  "arm-tegra-ga10bprobe5d ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5d"
+  "arm-tegra-ga10bprobe5d ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5d"
   # GA10B-PROBE5S armed (orin-0912b, 2026-09-13; ledger A80) — the `=3` polarity: rung 5a with the SECOND
   # TRIPLE (`safety-scheduler`) as the payload. IMPLIES `ga10bprobe5a`. This leg is what proves the arm is
   # COMPILED and not merely knobbed: `ga10bprobe5s` selects a different `Expect` table, so a build that
   # type-checks here cannot be the acr-gsp rung wearing a new label.
-  "arm-tegra-ga10bprobe5s ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5s"
+  "arm-tegra-ga10bprobe5s ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5s"
   # GA10B-PROBE5M armed (same arc; ledger A81) — the `=4` polarity: rung 5a with the §4.1.2 mapping
   # SWAPPED (`MAP = [1,0,2]`). IMPLIES `ga10bprobe5a`. The `const fn inv` that derives `FILE_ROLE` from
   # `MAP` is evaluated at compile time in BOTH polarities, so a mapping that does not invert is a build
   # error here rather than a mislabelled line on the wire.
-  "arm-tegra-ga10bprobe5m ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5m"
+  "arm-tegra-ga10bprobe5m ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5m"
   # GA10B-PROBE5G armed (GA10BNEXT, 2026-10-14; ledger A111) — the `=6` polarity: rung 5g, the GSP-ACR door's
   # IMEM/DMEM PORT CENSUS (`arch/aarch64/ga10b_port.rs`, a child module of `ga10b_ignite` gated on this
   # feature alone), run in place of the ignition. IMPLIES `ga10bprobe5a`. Without this leg the only file of
   # the rung is lexed by NOTHING in `check`.
-  "arm-tegra-ga10bprobe5g ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5g"
+  "arm-tegra-ga10bprobe5g ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,ga10bprobe5g"
 
 
   # ORIN-LADDER armed (appended 2026-08-25) — `orinladder` gates the tail block of
@@ -7852,7 +7836,7 @@ KERNEL_CFG_MATRIX=(
   #
   # PRECONDITION: like `arm-tegra-conwin`, this leg compiles `arch/aarch64/syscall.rs`, which
   # `include_bytes!`s `target/user_blob.bin`. `ensure_user_blob` (see check_both) supplies it.
-  "arm-tegra-ladder ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orinladder"
+  "arm-tegra-ladder ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orinladder"
   # ORIN-DESKFURN armed (appended 2026-08-26) — `orinfurn` is the FURNITURE knob: `tegra_desk_furn`
   # enables the menu bar on the tegra terminus, composites it and reads the paint back. It is the
   # first tegra caller of `menubar::set_enabled`, `menubar::strip_rect`, `menubar::owns_pixels`,
@@ -7881,7 +7865,7 @@ KERNEL_CFG_MATRIX=(
   #
   # PRECONDITION: like `arm-tegra-conwin`, this leg compiles `arch/aarch64/syscall.rs`, which
   # `include_bytes!`s `target/user_blob.bin`. `ensure_user_blob` (see check_both) supplies it.
-  "arm-tegra-furn ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orinfurn"
+  "arm-tegra-furn ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orinfurn"
 
 
   # FBCONPAR armed (appended 2026-08-26) — the two knobs of the `video/` parity arc, on ONE leg
@@ -7914,8 +7898,8 @@ KERNEL_CFG_MATRIX=(
   # UNIVERSE SIDE EFFECT: none that moves a mix count. `orinface`/`orindefer` are new `[features]`
   # entries named only on this arm-* leg, so `x86_cfg_universe` drops them. Board legs +1; gate +1.
   # `./arroyo check` prints the live board/mix counts every run — read them there, not here.
-  "arm-tegra-fbconpar ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,orinface,orindefer"
-  "arm-tegra-fbconpar-cross ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orinface,orindefer,orinvpar"
+  "arm-tegra-fbconpar ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,orinface,orindefer"
+  "arm-tegra-fbconpar-cross ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orinface,orindefer,orinvpar"
   # DESK-NOEL0 (2026-08-27, rmbp 7): the THIRD polarity of the aarch64 desktop — desktop_firmware
   # WITHOUT baremetal or tegra_el0 (a ringless desktop). Every other aarch64 leg carrying
   # desktop_firmware also carries an EL0 layer, which is how dock.rs shipped E0433 reachable from
@@ -7957,7 +7941,7 @@ KERNEL_CFG_MATRIX=(
   # UNIVERSE SIDE EFFECT: none. `orinvpar` was already named by an arm-* leg and by no x86 leg, so
   # `x86_cfg_universe` already dropped it and still does. Board legs +0; gate legs +0 — this widens
   # an existing row rather than adding one. `./arroyo check` prints the live counts every run.
-  "arm-desk-noel0 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,desktop_firmware,livecon,wcg-paygo,quarry,orinvpar"
+  "arm-desk-noel0 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,desktop_firmware,livecon,wcg-paygo,quarry,orinvpar"
   # JV1 (orin 17) — THE EL0 REGIME ON `virt`, AND THE LEG THE `aarch64_el0` COMMENTS ASKED FOR BY NAME.
   # Eleven `#[cfg]`s across five files carry the note "No gate leg builds that combination, which is the
   # trap — a byte-identity check over the legs would PASS while the hazard shipped", about a build with
@@ -7976,7 +7960,7 @@ KERNEL_CFG_MATRIX=(
   #
   # UNIVERSE SIDE EFFECT: `virt_el0` is named by this arm-* leg and by no x86 leg, so
   # `x86_cfg_universe` drops it exactly as it drops `tegra_el0`. Board legs +1.
-  "arm-virt-el0 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,virt_el0,login,loginst"
+  "arm-virt-el0 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,virt_el0,login,loginst"
   # ARMAETHER (orin-ledger A110): the ring-3 app fixtures (`tests midden/una/lumen/aether`) over the arch launch facade with NO desktop knob — `launch_push`'s knob-free body compiled alone; `aether` implies `selfdiag` (Cargo.toml), so path_write_as's -ENOSYS arm is not this leg's. Board legs +1, universe +0 (every term is on x86-image or arm-only).
   "arm-virt-apps-min ../../aarch64-unaos.json virt_el0,login,midden,una,lumen,aether,stria"   # STRIAMETAL (SR139): + stria — `tests stria` over the same facade, no desktop knob
   "arm-virt-apps-nosd ../../aarch64-unaos.json virt_el0,login,midden,una,lumen"   # ARMAETHER (A110): no aether → no selfdiag: the facade's -ENOSYS branch type-checked
@@ -7994,8 +7978,8 @@ KERNEL_CFG_MATRIX=(
   #
   # PRECONDITION, inherited from the `virt_el0` leg above: compiles `arch/aarch64/syscall.rs`, which
   # `include_bytes!`s `target/user_blob.bin`. `ensure_user_blob` (see check_both) supplies it.
-  "arm-virt-net6 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,virt_el0,vnet,net6"
-  "arm-virt-net6-ring3 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,virt_el0,vnet,net6,netring3"
+  "arm-virt-net6 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,virt_el0,vnet,net6"
+  "arm-virt-net6-ring3 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,virt_el0,vnet,net6,netring3"
   # SNTP-NET6 (orin-0912b) — the ARMED polarity of `sntp6`, and the ONE leg that compiles the time
   # client and the menu bar's clock witness TOGETHER. It is the row above plus `sntp6` plus the desk
   # terms `arm-desk-noel0` already proves are board-free (`desktop_firmware,livecon,quarry`), and every
@@ -8012,7 +7996,7 @@ KERNEL_CFG_MATRIX=(
   # NOT `tegra`, for the reason the row above is not: the client is BOARD-FREE, and if it ever stops
   # compiling without a board term this leg says so before any image is cut. The metal ADAPTER half is
   # already covered by `arm-tegra-net6`, which compiles the same shared surface under `rtl8168`.
-  "arm-virt-sntp6 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,virt_el0,vnet,net6,desktop_firmware,livecon,quarry,sntp6"
+  "arm-virt-sntp6 ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,virt_el0,vnet,net6,desktop_firmware,livecon,quarry,sntp6"
   # VIRTPREEMPT (orin 17) — THE PREEMPTIVE TWIN OF THE LEG ABOVE, and not redundant with it. `virt_tick`
   # is the ONLY configuration in the tree where the `exceptions.rs` `irq_bank!`/`irq_unbank!` runtime
   # `CurrentEL` arm is selected WITHOUT `tegra`, so it is the only leg that type-checks that arm against a
@@ -8027,7 +8011,7 @@ KERNEL_CFG_MATRIX=(
   #
   # UNIVERSE SIDE EFFECT: `virt_tick` is named by this arm-* leg and by no x86 leg, so
   # `x86_cfg_universe` drops it exactly as it drops `virt_el0`/`tegra_el0`. Board legs +1.
-  "arm-virt-tick ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,virt_tick"
+  "arm-virt-tick ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,virt_tick"
 
 
   # FBCONPAR CROSS (appended 2026-08-26) — the same two knobs on the FULL `pidesk` conjunction.
@@ -8054,7 +8038,7 @@ KERNEL_CFG_MATRIX=(
   # tegra_el0 / EXECGATE shape that shipped a board-killer on this branch, and the reason the
   # standing law is ADD THE LEG FIRST AND PROVE IT GOES RED, never arm-then-discover.
   #
-  # ROW 1 — BOOT A (`witness, rast, orindesk, orinclick, orinvpar, tegra_el0, tegra, tegrasmp,
+  # ROW 1 — BOOT A (`witness, orindesk, orinclick, orinvpar, tegra_el0, tegra, tegrasmp,
   # orinconwin, desktop_firmware, orinfurn`) with `smpmark` armed. HOSTED ON `arm-tegra-furn`'s LIST
   # VERBATIM + `orinvpar,smpmark`, the precedent shape of `arm-tegra-conwin` / `arm-tegra-furn` /
   # `arm-tegra-supstate-el0-click`. Two tokens, and exactly two AFTER Cargo resolution as well:
@@ -8076,7 +8060,7 @@ KERNEL_CFG_MATRIX=(
   # matrix was a superset of it. That is a stronger finding than the one this arc was sent for, and
   # it is stated here rather than in a landing note because the row is where the next reader looks.
   #
-  # ROW 2 — BOOT B (`witness, rast, supstate, tegra_el0, tegra, tegrasmp`) with `smpmark` armed.
+  # ROW 2 — BOOT B (`witness, supstate, tegra_el0, tegra, tegrasmp`) with `smpmark` armed.
   # HOSTED ON `arm-tegra-supstate-el0`'s LIST VERBATIM + `smpmark` — a ONE-TOKEN delta, one token
   # after resolution too, on a row already proven green, so a red on this leg names the cross and
   # nothing else. This is the `arm-tegra-supstate-el0-click` shape exactly: the host is a row whose
@@ -8141,8 +8125,8 @@ KERNEL_CFG_MATRIX=(
   # PRECONDITION: like `arm-tegra-furn`, both rows compile `arch/aarch64/syscall.rs` (they carry
   # `tegra_el0`), which `include_bytes!`s `target/user_blob.bin`. `ensure_user_blob` (see
   # check_both) supplies it.
-  "arm-tegra-furn-vpar-smpmark ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orinfurn,orinvpar,smpmark"
-  "arm-tegra-supstate-el0-smpmark ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,supstate,smpmark"
+  "arm-tegra-furn-vpar-smpmark ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,orinconwin,orindesk,orinclick,orinfurn,orinvpar,smpmark"
+  "arm-tegra-supstate-el0-smpmark ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,supstate,smpmark"
   # EL0JD1DC — the JD1-DC probe, compiled at last in the EL0 regime it FLEW in (appended 2026-08-31).
   #
   # THE HOLE, re-derived in this tree at 66a2ac7f rather than inherited, with the controls that make a
@@ -8241,7 +8225,7 @@ KERNEL_CFG_MATRIX=(
   # PRECONDITION: like `arm-tegra-el0` itself, this row compiles `arch/aarch64/syscall.rs` (it carries
   # `tegra_el0`), which `include_bytes!`s `target/user_blob.bin`. `ensure_user_blob` (see check_both)
   # supplies it.
-  "arm-tegra-el0-jd1dc ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,jd1dc"
+  "arm-tegra-el0-jd1dc ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,jd1dc"
   # SDMMCWRITE armed (appended 2026-09-05, orin 14) — `sdmmcwrite` gates the gap-#3 write probe at the
   # tail of `arch/aarch64/sdmmc_tegra.rs` (`sdmmc_write_probe` + its scratch-sector chooser + the CMD24
   # twin), the same-line `pub use` on that file's TEGRA-SDBLK export line, the in-place widening of the
@@ -8265,7 +8249,7 @@ KERNEL_CFG_MATRIX=(
   # only on this arm-* leg, so `x86_cfg_universe` drops it (every site is inside `feature = "tegra"`
   # items) and the derived mix-leg count is unchanged. Board legs +1; gate +1. `./arroyo check` prints
   # the live board/mix counts every run — read them there, not here.
-  "arm-tegra-sdmmcwrite ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,sdmmcwrite"
+  "arm-tegra-sdmmcwrite ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,sdmmcwrite"
   # ── SDWRITE (appended 2026-09-12, A60) — three rows, and the FIRST of them is the point ────────
   #
   # THE POLARITY THAT SHIPS IS ON. `sdwrite` is DEFAULT-ON in the knob map above, so LAWS §5's
@@ -8295,9 +8279,9 @@ KERNEL_CFG_MATRIX=(
   # put `sdwrite` under the KNOB→BUILDER WIRING CHECK and demand a `builder/src/main.rs` entry for a
   # feature whose every site is aarch64. The x86 half of leg 8 is compiled and EXECUTED by
   # `./arroyo test`, which arms `witness` and carries `sdwrite` by default.
-  "arm-tegra-sdwrite ../../aarch64-unaos.json logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,sdwrite"
-  "arm-tegra-sdwritefx ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,sdwrite,sdwritefx"
-  "arm-virt-sdwrite ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,sdwrite"
+  "arm-tegra-sdwrite ../../aarch64-unaos.json logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,sdwrite"
+  "arm-tegra-sdwritefx ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,sdwrite,sdwritefx"
+  "arm-virt-sdwrite ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,sdwrite"
   # ── SDHCRW (appended 2026-09-22, rmbp-ledger B166, R59) — THREE legs, one per board, and the
   # reason there are three is the ruling: "read write" ON EVERY BOARD means the OPT-OUT compiles on
   # every board, and an opt-out that only ever type-checks on one arch is the `tegra_el0`/EXECGATE
@@ -8339,8 +8323,8 @@ KERNEL_CFG_MATRIX=(
   # `builder/src/main.rs` or an operator arming a cold-witness boot on METAL gets a writable card and
   # a banner that says otherwise. That is the one failure this knob must not have. Board legs +3.
   "x86-sdw-ro ../../x86_64-unaos.json witness,logts,wedge2,sched_demo,skip_xhci,sdhcblk,sdw,sdw-ro"
-  "arm-tegra-sdw-ro ../../aarch64-unaos.json logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,sdwrite,sdw-ro"
-  "arm-pi-sdw-ro ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,skip_xhci,bootlog,pi,baremetal,unafs,vugpar,smp7,smp7_retry,k2_leave,smp8,core3probe,v3d,v3d_deep,v3d_qpu,v3d_dispdone,v3d69_reenable,v3d79_minimal,v3d81,v3d81_qpu,v3d81_display,v3d_firstkick,piusb,genet,nettest,nsspan,piinstall,piinstall_arm,piinstall_confirm,pirast,desktop_firmware,v3d_unarmclose,quarry,v3d_basedaim,v3d_tsaim,v3d_armedclose,v3d_bincontent,v3d_dispatchdisc,v3d_hfirst,v3d_vpmprobe,fatperf,livecon,holocron,hcronst,deadman,wcg-paygo,prtscrst,facet,v3d_singleseg,login,loginst,sdw-ro"
+  "arm-tegra-sdw-ro ../../aarch64-unaos.json logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,sdwrite,sdw-ro"
+  "arm-pi-sdw-ro ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,skip_xhci,bootlog,pi,baremetal,unafs,vugpar,smp7,smp7_retry,k2_leave,smp8,core3probe,v3d,v3d_deep,v3d_qpu,v3d_dispdone,v3d69_reenable,v3d79_minimal,v3d81,v3d81_qpu,v3d81_display,v3d_firstkick,piusb,genet,nettest,nsspan,piinstall,piinstall_arm,piinstall_confirm,desktop_firmware,v3d_unarmclose,quarry,v3d_basedaim,v3d_tsaim,v3d_armedclose,v3d_bincontent,v3d_dispatchdisc,v3d_hfirst,v3d_vpmprobe,fatperf,livecon,holocron,hcronst,deadman,wcg-paygo,prtscrst,facet,v3d_singleseg,login,loginst,sdw-ro"
   # ── WITNESSGAP (appended 2026-09-07, orin 20) — the WITNESS-FREE polarity, which is the polarity
   # every piece of BOOT MEDIA actually ships ──────────────────────────────────────────────────────
   #
@@ -8413,9 +8397,9 @@ KERNEL_CFG_MATRIX=(
   # both failed to compile; with these four rows in place the same mutation reds
   # `arm-tegra-bsprun-nowitness`, `arm-tegra-bsprun-el0-nowitness` and `arm-pi-nowitness` and the
   # gate returns 1. Evidence: ~/unaos-bench/scratch/orin20/witnessgap/PROGRESS.md §M2/§M3.
-  "arm-tegra-bsprun-nowitness ../../aarch64-unaos.json logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,bsptick,bsprun"
-  "arm-tegra-bsprun-el0-nowitness ../../aarch64-unaos.json logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,bsptick,bsprun,tegra_el0"
-  "arm-pi-nowitness ../../aarch64-unaos.json logts,wedge2,sched_demo,rast,installdemo,skip_xhci,bootlog,pi,baremetal,vugpar,smp7,smp7_retry,k2_leave,smp8,core3probe,v3d,v3d_deep,v3d_qpu,v3d_dispdone,v3d69_reenable,v3d79_minimal,v3d81,v3d81_qpu,v3d81_display,v3d_firstkick,piusb,genet,nettest,nsspan,piinstall,piinstall_arm,piinstall_confirm,pirast,desktop_firmware,v3d_unarmclose,quarry,v3d_basedaim,v3d_tsaim,v3d_armedclose,v3d_bincontent,v3d_dispatchdisc,v3d_hfirst,v3d_vpmprobe,fatperf,livecon,holocron,hcronst,deadman,wcg-paygo,prtscrst"
+  "arm-tegra-bsprun-nowitness ../../aarch64-unaos.json logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,bsptick,bsprun"
+  "arm-tegra-bsprun-el0-nowitness ../../aarch64-unaos.json logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,bsptick,bsprun,tegra_el0"
+  "arm-pi-nowitness ../../aarch64-unaos.json logts,wedge2,sched_demo,installdemo,skip_xhci,bootlog,pi,baremetal,vugpar,smp7,smp7_retry,k2_leave,smp8,core3probe,v3d,v3d_deep,v3d_qpu,v3d_dispdone,v3d69_reenable,v3d79_minimal,v3d81,v3d81_qpu,v3d81_display,v3d_firstkick,piusb,genet,nettest,nsspan,piinstall,piinstall_arm,piinstall_confirm,desktop_firmware,v3d_unarmclose,quarry,v3d_basedaim,v3d_tsaim,v3d_armedclose,v3d_bincontent,v3d_dispatchdisc,v3d_hfirst,v3d_vpmprobe,fatperf,livecon,holocron,hcronst,deadman,wcg-paygo,prtscrst"
   # ── NET5VIRT (appended 2026-09-08, orin 23) — `net5` WITHOUT `tegra`, the only leg that has it ──
   #
   # THE HOLE, MEASURED. Before this row, `net5` was carried by exactly ONE row of this matrix —
@@ -8427,7 +8411,7 @@ KERNEL_CFG_MATRIX=(
   #
   # No universe side effect: `net4` and `net5` are already named by `arm-tegra-*` rows, so
   # `x86_cfg_universe` drops them exactly as it did before. Board legs +1.
-  "arm-net5-virt ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,net4,net5"
+  "arm-net5-virt ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,net4,net5"
   # ── USBLUN (appended 2026-09-12, orin 27 M3/F2) — `nousblun`, the DISARMED census ─────────────
   #
   # THE POLARITY THIS ROW EXISTS FOR is the one orin 20's default-quiet lesson names: for a knob whose
@@ -8449,7 +8433,7 @@ KERNEL_CFG_MATRIX=(
   # `x86_cfg_universe` gains it from the `[features]` table itself, not from this row. Board legs +1.
   # Read the live board/mix counts off `./arroyo check`, which prints them every run.
   "x86-nousblun ../../x86_64-unaos.json witness,logts,wedge2,sched_demo,skip_xhci,nousblun"
-  "x86-all-nowitness ../../x86_64-unaos.json nvidia-kepler,nvidia-kepler-takeover,nvidia-kepler-fifo,wc,instgui,intel-ivb,unaos_ivb,gmux_igd,wcg-paygo,skip_xhci,bootlog,logts,wedge2,sched_demo,usbdebug,mtraw,irqstorage,botfaultinject,botring64,botwedge,videobench,videocap,noportsw,ehciscout,ehciscout_run,ehciconfig,ehciconfig_run,ehcihid,kbdwit,smolnet,thermprobe,pcilink,vromprobe,smc,smcwalk,rast,rastmc,installdemo,pfwire_selftest,sdw,pcicensus,bcmarecon,bcmaS1,wxnro,sdhcblk,bt,btc,a2dp,wifi,nvidia-kepler-ce,gen7,wifi2,quarry,livecon,wifival,noaspm,wifi3,holocron,hcronst,deadman,wcdvalve,wedgeinj,btdir,prtscrst,uvc,uac"
+  "x86-all-nowitness ../../x86_64-unaos.json nvidia-kepler,nvidia-kepler-takeover,nvidia-kepler-fifo,wc,instgui,intel-ivb,unaos_ivb,gmux_igd,wcg-paygo,skip_xhci,bootlog,logts,wedge2,sched_demo,usbdebug,mtraw,irqstorage,botfaultinject,botring64,botwedge,videobench,videocap,noportsw,ehciscout,ehciscout_run,ehciconfig,ehciconfig_run,ehcihid,kbdwit,smolnet,thermprobe,pcilink,vromprobe,smc,smcwalk,installdemo,pfwire_selftest,sdw,pcicensus,bcmarecon,bcmaS1,wxnro,sdhcblk,bt,btc,a2dp,wifi,nvidia-kepler-ce,gen7,wifi2,quarry,livecon,wifival,noaspm,wifi3,holocron,hcronst,deadman,wcdvalve,wedgeinj,btdir,prtscrst,uvc,uac"
   # ── ARMLINE (appended 2026-10-13, LEDGER SR102, wave24arm) — the image-24 line on both aarch64 boards ──
   #
   # Peter: "elevate orin and pi to this level [image 24]". The ten image-24 knobs (login, lumen,
@@ -8469,8 +8453,8 @@ KERNEL_CFG_MATRIX=(
   # (in the universe as "unclaimed => x86"); the two arm rows alone would have deleted those six from
   # every x86 mix leg. `x86-image` names all ten on a literal x86 leg, so the universe is unchanged
   # (+0 features) and the armed x86 polarity of the set is compiled by construction. Board legs +3.
-  "arm-tegra-image ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,facet,login,lumen,holocron,selfdiag,midden,una,aether,uvc,sonde,usbnet,stria"
-  "arm-pi-image ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,skip_xhci,bootlog,pi,baremetal,vugpar,smp7,smp7_retry,k2_leave,smp8,core3probe,v3d,v3d_deep,v3d_qpu,v3d_dispdone,v3d69_reenable,v3d79_minimal,v3d81,v3d81_qpu,v3d81_display,v3d_firstkick,piusb,genet,nettest,nsspan,piinstall,piinstall_arm,piinstall_confirm,pirast,desktop_firmware,v3d_unarmclose,quarry,v3d_basedaim,v3d_tsaim,v3d_armedclose,v3d_bincontent,v3d_dispatchdisc,v3d_hfirst,v3d_vpmprobe,fatperf,livecon,holocron,hcronst,deadman,wcg-paygo,prtscrst,facet,v3d_singleseg,login,loginst,lumen,selfdiag,midden,una,aether,uvc,sonde,usbnet,stria,sonderec"
+  "arm-tegra-image ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,facet,login,lumen,holocron,selfdiag,midden,una,aether,uvc,sonde,usbnet,stria"
+  "arm-pi-image ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,skip_xhci,bootlog,pi,baremetal,vugpar,smp7,smp7_retry,k2_leave,smp8,core3probe,v3d,v3d_deep,v3d_qpu,v3d_dispdone,v3d69_reenable,v3d79_minimal,v3d81,v3d81_qpu,v3d81_display,v3d_firstkick,piusb,genet,nettest,nsspan,piinstall,piinstall_arm,piinstall_confirm,desktop_firmware,v3d_unarmclose,quarry,v3d_basedaim,v3d_tsaim,v3d_armedclose,v3d_bincontent,v3d_dispatchdisc,v3d_hfirst,v3d_vpmprobe,fatperf,livecon,holocron,hcronst,deadman,wcg-paygo,prtscrst,facet,v3d_singleseg,login,loginst,lumen,selfdiag,midden,una,aether,uvc,sonde,usbnet,stria,sonderec"
   "x86-image ../../x86_64-unaos.json witness,unafs,login,holocron,lumen,selfdiag,midden,una,aether,uvc,sonde,usbnet,stria,sonderec"   # STRIAMETAL (SR139): + stria on the three image legs (the image lines carry UNAOS_STRIA)
   # ── SUPSTATELEG (appended 2026-10-21, LEDGER SR168, wave36) — the Orin image line WITH `supstate` ──
   #
@@ -8489,7 +8473,7 @@ KERNEL_CFG_MATRIX=(
   # and `arm-pi` above (pi, baremetal, desktop_firmware, login, witness); a second Pi leg would be a copy.
   # UNIVERSE SIDE EFFECT: none — every feature here is already on an arm-* row and on no x86-* row, so
   # `x86_cfg_universe` and the mix-leg count are unchanged. Board legs +1.
-  "arm-tegra-image-supstate ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,facet,login,lumen,holocron,selfdiag,midden,una,aether,uvc,sonde,usbnet,stria,orindesk,orinclick,orinconwin,orinrender,supstate"
+  "arm-tegra-image-supstate ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,installdemo,tegra,tegrasmp,smpprobe,xcarve,xcarve_scrub,xcarve_crcrq,xcarve_relink,pcieprobe,pcie2,pcie3,net4,sdmmc,sdmmc_arm,install_target,vnet,tegra_el0,desktop_firmware,livecon,quarry,facet,login,lumen,holocron,selfdiag,midden,una,aether,uvc,sonde,usbnet,stria,orindesk,orinclick,orinconwin,orinrender,supstate"
   # ── ZENBOOKIMAGELINE (appended 2026-10-27, zenbook-ledger Z6, wave36) — the Zenbook image line ──
   # scripts/image-line-zenbook.env's 28 kernel knobs (ZENBOOKACP Z25: + hda; ZENBOOKACPCODEC Z43: + hda-tone; MT7925S6 Z29: + wifi, the b43 ladder's wifi2..wifi10 still off), verbatim, in arroyo-map order (FOLDBUILD's lesson: an image
   # line no leg compiles is a line that may not build — wc, installdemo and unafs WITHOUT ahci*, smc, kepler, ivb, the Broadcom
@@ -9577,7 +9561,7 @@ BRACEPY
     # GATE-ROOTS: every BINARY target in the tree is a named root of this gate.
     #
     # `check` covers the dependency graph reachable from the roots it NAMES. The libraries come free —
-    # boot-info, net, una-abi, rast and xusb-fw are all compiled because the kernel depends on them. A
+    # boot-info, net, una-abi and xusb-fw are all compiled because the kernel depends on them. A
     # BINARY is nobody's dependency: it is its own root, so a binary no leg names is never type-checked,
     # on any run, while the tree reads as "check green". `crates/bootloader` was that binary — the
     # GATE-BOOTLOADER legs above are the instance fix. `builder` was the other, and the host leg here is
@@ -12707,21 +12691,6 @@ kernel8() {
         K8_FEATS="${K8_FEATS},piinstall_confirm"
         echo -e "${COLOR_YELLOW}  • UNAOS_PIINSTALL_CONFIRM: Gate 3 — DESTRUCTIVE install (GPT→FAT32→payload→verify)${COLOR_RESET}"
     fi
-    # PI-RAST: UNAOS_PIRAST=1 adds the `pirast` feature (which implies `rast`) — the platform-neutral
-    # software rasterizer's spinning-cube demo on the BCM2711 panel, the Pi's first 3D pixels. Draws
-    # through the INHERITED mailbox framebuffer (`video::WRITER`) with geometry read live, so it is
-    # correct at both the bench panel's 1920x1200 and QEMU raspi4b's 640x480; no mode-set, no scanout
-    # reprogramming, V3D untouched. Rides on the GUI-handoff detach line — panel up, compositor tasks
-    # not spawned yet — so it never races bring-up, and it is bounded (90 paced frames) so the boot
-    # always reaches the shell. K8_FEATS is CURATED (like UNAOS_LOGTS above), so the arm must be here
-    # or the feature never reaches the Pi image; `builder/src/main.rs` is deliberately NOT touched —
-    # builder makes the x86/virt ESP media, never kernel8.img (the same class as the V3D/PIUSB/GENET
-    # knobs, which carry no builder mapping either). OFF => the call site + the whole `rast` graph are
-    # unlinked and kernel8.img is byte-identical to baseline. See docs/dev/OS/08_VIDEO/rasterizer.md §4.
-    if [ -n "${UNAOS_PIRAST:-}" ]; then
-        K8_FEATS="${K8_FEATS},pirast"
-        echo -e "${COLOR_YELLOW}  • UNAOS_PIRAST: software-rasterizer spinning cube on the BCM2711 panel (first 3D pixels on the Pi; 90 paced frames, then the shell repaints)${COLOR_RESET}"
-    fi
     # PI-DESK: UNAOS_PIDESK=1 adds the `desktop_firmware` feature — the desktop FURNITURE family on the Pi panel.
     # Compiles `video::strip` (the furniture-strip primitive), `video::dock` (the window switcher),
     # `video::menubar` (the top strip, DEFAULT OFF at runtime) and `video::crystal` (the SHARD system
@@ -12729,7 +12698,7 @@ kernel8() {
     # presses through `arch/aarch64/syscall.rs::wc_click_route` ahead of every window arm. The
     # materials the furniture paints through (theme/paper/ceramic/knurl) were already arch-neutral and
     # already render on the Pi, so this knob buys the SEAMS, not a second renderer. Same curated-list
-    # class as UNAOS_PIRAST above: the arm must be here or the feature never reaches the Pi image, and
+    # class as UNAOS_LOGTS above: the arm must be here or the feature never reaches the Pi image, and
     # `builder/src/main.rs` is deliberately NOT touched (builder makes the x86/virt ESP media, never
     # kernel8.img). OFF => none of the four modules is compiled, neither seam exists, and kernel8.img
     # is byte-identical to baseline. See docs/dev/OS/08_VIDEO/engine.md §PI-DESK.

@@ -82,8 +82,6 @@ unaos/crates/kernel/src/main.rs  orin_desk_scene_up  the aarch64 Jetson boot pat
 unaos/crates/kernel/src/main.rs  orin_drag_steer  a fn defined in arch/aarch64/display_tegra.rs (board-specific, where R16 lets it live), called by path under its cfg; renames with its definition
 unaos/crates/kernel/src/main.rs  orin_ladder_arm  a fn defined in arch/aarch64/display_tegra.rs (board-specific, where R16 lets it live), called by path under its cfg; renames with its definition
 unaos/crates/kernel/src/main.rs  orin_ladder_census  a fn defined in arch/aarch64/display_tegra.rs (board-specific, where R16 lets it live), called by path under its cfg; renames with its definition
-unaos/crates/kernel/src/main.rs  orin_rast_census  a fn defined in arch/aarch64/display_tegra.rs (board-specific, where R16 lets it live), called by path under its cfg; renames with its definition
-unaos/crates/kernel/src/main.rs  orin_rast_console_owns  a fn defined in arch/aarch64/display_tegra.rs (board-specific, where R16 lets it live), called by path under its cfg; renames with its definition
 unaos/crates/kernel/src/main.rs  orin_render_service  the aarch64 Jetson boot path kept in main.rs (cfg tegra, `tegra_early_stop` and its desk/render/el0 ladder, BP-boot-14); owed: move to arch/aarch64/boot_tegra.rs or name it for the subsystem
 unaos/crates/kernel/src/main.rs  orin_tenant_arm  a fn defined in arch/aarch64/display_tegra.rs (board-specific, where R16 lets it live), called by path under its cfg; renames with its definition
 unaos/crates/kernel/src/main.rs  orin_tenant_census  a fn defined in arch/aarch64/display_tegra.rs (board-specific, where R16 lets it live), called by path under its cfg; renames with its definition
@@ -108,7 +106,6 @@ unaos/crates/kernel/src/main.rs  tegra_quarry_seat  the aarch64 Jetson boot path
 unaos/crates/kernel/src/main.rs  tegra_render_arm  the aarch64 Jetson boot path kept in main.rs (cfg tegra, `tegra_early_stop` and its desk/render/el0 ladder, BP-boot-14); owed: move to arch/aarch64/boot_tegra.rs or name it for the subsystem
 unaos/crates/kernel/src/main.rs  tegra_sd_info  the SDMMC block source still names the SoC (`BlockHandle::SdMmc` is already neutral); rename to `sdmmc_*` owed with its callers in block.rs, fat.rs, unafs.rs, bootdisk.rs, main.rs (SR166)
 unaos/crates/kernel/src/main.rs  tegra_stk_anchor  the aarch64 Jetson boot path kept in main.rs (cfg tegra, `tegra_early_stop` and its desk/render/el0 ladder, BP-boot-14); owed: move to arch/aarch64/boot_tegra.rs or name it for the subsystem
-unaos/crates/kernel/src/rast_demo.rs  orin_rast_glass_post  a fn defined in arch/aarch64/display_tegra.rs (board-specific, where R16 lets it live), called by path under its cfg; renames with its definition
 unaos/crates/kernel/src/video/fbcon.rs  ORINFACE_ARMED  the aarch64 console face arm (ORIN-FACE, cfg orinface) and its `[conface]` wire line; renames with the `orinface` knob
 unaos/crates/kernel/src/video/fbcon.rs  ORINFACE_RUNS  the aarch64 console face arm (ORIN-FACE, cfg orinface) and its `[conface]` wire line; renames with the `orinface` knob
 unaos/crates/kernel/src/video/fbcon.rs  Orin  the aarch64 console face arm (ORIN-FACE, cfg orinface) and its `[conface]` wire line; renames with the `orinface` knob

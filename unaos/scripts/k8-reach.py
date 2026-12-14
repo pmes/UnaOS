@@ -15,8 +15,8 @@ operator boots. Build coverage vs operator reachability.
 
 WHAT THIS GATE DOES NOT DO, and why. It does not decide which knobs BELONG in the Pi image.
 That judgment is not mechanical: `nvidia-kepler`'s sites are x86 hardware but one of them
-is in arch-neutral `video/wm.rs`, and `rastmc`'s single Pi-live site is a call whose callee
-is x86-gated. pi 7's objection stands -- by inspection, a Pi-meaningful knob that was never
+is in arch-neutral `video/wm.rs`.
+pi 7's objection stands -- by inspection, a Pi-meaningful knob that was never
 given an arm is indistinguishable from one deliberately omitted. So the gate asserts the
 weaker thing that IS mechanical and that both instances would have failed: every knob is
 ACCOUNTED FOR -- armed, or written down as deliberately unarmed. A knob added tomorrow

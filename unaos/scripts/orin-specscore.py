@@ -283,8 +283,8 @@ def coverable(run, chunks, blob, img):
 
     def value_credit(text):
         """A `{}` field's VALUE is often itself a string literal -- `"FROZEN"`,
-        `"caller-pinned"`, `"RAST-PAINTED-OVERWRITTEN"` -- so it is `.rodata` too
-        and counts toward the cover.  `[orinrast] census … -> {}` contributes only
+        `"caller-pinned"`, `"HEADLESS-COMPOSITOR-REFUSED"` -- so it is `.rodata` too
+        and counts toward the cover.  `[orintenant] create … -> {}` contributes only
         the 4-byte chunk `' -> '`; it is the VERDICT WORD after it that makes the
         match specific, and without this credit that rule reads as unemittable.
 

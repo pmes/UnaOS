@@ -89,8 +89,6 @@ UNAOS_PCIEPROBE            TODO  seeded 2026-09-06; 11 Pi-live cfg site(s)
 UNAOS_PCILINK              TODO  seeded 2026-09-06; no Pi-live cfg site
 UNAOS_PFWIRE_SELFTEST      TODO  seeded 2026-09-06; no Pi-live cfg site
 UNAOS_PI                   TODO  seeded 2026-09-06; 133 Pi-live cfg site(s)
-UNAOS_RAST                 TODO  seeded 2026-09-06; 30 Pi-live cfg site(s)
-UNAOS_RASTMC               TODO  seeded 2026-09-06; 1 Pi-live cfg site(s)
 UNAOS_RTPI                 TODO  seeded 2026-09-06; 2 Pi-live cfg site(s)
 UNAOS_RTWIT                TODO  seeded 2026-09-06; no Pi-live cfg site
 UNAOS_SCHED_DEMO           TODO  seeded 2026-09-06; 3 Pi-live cfg site(s)

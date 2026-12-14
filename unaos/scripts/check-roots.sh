@@ -3,7 +3,7 @@
 #
 # WHY THIS EXISTS (2026-09-02). `check` type-checks the dependency graph reachable from the roots it
 # NAMES: two default kernel legs, the KERNEL_CFG_MATRIX board legs, the USER_CHECK_MATRIX rows. The
-# LIBRARIES come free — boot-info, net, una-abi, rast, xusb-fw are all compiled because the kernel
+# LIBRARIES come free — boot-info, net, una-abi, xusb-fw are all compiled because the kernel
 # depends on them. A BINARY is nobody's dependency. It is its own root, so a binary that no leg names
 # is never type-checked by the gate, on any run, while the tree reads as "check green".
 # `crates/bootloader` was that binary: the workspace's only leaf binary named by no check leg, built

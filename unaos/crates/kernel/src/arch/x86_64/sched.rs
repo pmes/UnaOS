@@ -3437,8 +3437,8 @@ fn cpu_dispatching(cpu: usize) -> bool {
 /// `run_bsp`**. On aarch64 the boot core is NOT in its mask (`run_capstone_boot_core` never calls
 /// `mark_online`), so there `online_cpu_count()` reads as "secondaries". On x86 that difference is
 /// carried by the BUILD, not by the accessor: a build that reaches `run_bsp` counts core 0, and a
-/// build that does not, does not. In particular the `rast` build — the one caller today — compiles
-/// the SCHED-X86 handoff out entirely (`main.rs`'s `not(feature = "rast")` gate), leaves the BSP
+/// build that does not, does not. A build that compiles the SCHED-X86 handoff out (the `rast` build did until
+/// the VUG exit; no build in the tree does now) leaves the BSP
 /// inline, and so never marks core 0. A caller that wants "secondaries" specifically must either
 /// know it is on such a build or subtract the boot core itself; this function reports the honest
 /// mask and does not guess which the caller meant.

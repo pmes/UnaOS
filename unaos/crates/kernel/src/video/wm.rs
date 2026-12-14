@@ -32441,7 +32441,7 @@ pub fn listed_furniture(owner: u64) -> bool {
 // Every bypass close ends in [`close`] — `close_all_furniture` (a Log Out, `power::prelude`), the close disc's
 // `wc_close_furniture` on a kernel row — and `close`'s WINID teardown CASes the owner's id cell to `WIN_NONE`
 // ahead of TABLE. That CAS is exactly why the owner's own later `close()` saw `WIN_NONE` and kept its surface
-// (Quarry 7290 KiB, rast_demo's `RW_KEEP` ~300 KiB). The owner identity therefore already lives HERE, in the
+// (Quarry 7290 KiB). The owner identity therefore already lives HERE, in the
 // holder entry, not on the row: the hook is ONE field on [`WinIdHolder`], set by [`winid_register_close_hook`].
 //
 // ORDER (B1033's rule): the hooks are collected by the teardown (ahead of TABLE), and RUN at `close`'s tail —
