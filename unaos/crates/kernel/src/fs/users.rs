@@ -3300,9 +3300,11 @@ fn ensure_home_native(name: &[u8]) -> Option<Result<&'static str, UsersError>> {
     match mt.stat(&child) {
         Ok(st) if st.kind == NodeKind::Dir => {
             if let Some(want) = owner.as_deref() {
-                let row = home_owner_of(&mt, &child).ok().flatten();
-                let (inside, overflow) = if row.as_deref() == Some(want) { (alloc::vec::Vec::new(), false) } else { home_inside_rows(&mt, &child) };
-                if pathauth_core::home_verdict(row.as_deref(), inside.iter().map(|s| s.as_str()), overflow, want) == pathauth_core::Home::Hold {
+                let row_r = home_owner_of(&mt, &child); let row = row_r.as_ref().ok().cloned().flatten(); // PATHAUTH3 rev3: an unreadable row is doubt, never "no row"
+                let (inside, walk) = if row.as_deref() == Some(want) { (alloc::vec::Vec::new(), pathauth_core::HomeWalk::Done) } else { home_inside_rows(&mt, &child) }; let overflow = walk == pathauth_core::HomeWalk::OverCap;
+                let setup = pathauth_core::home_setup(row_r.as_ref().map(|r| r.as_deref()).map_err(|_| ()), inside.iter().map(|s| s.as_str()), walk, want);
+                if setup == pathauth_core::HomeSetup::Refuse { serial_println!("[users] home=/home/{} setup refused reason=unreadable (doubt: nothing renamed; asked again at the next login)", leaf); return Some(Err(UsersError::Volume)); }
+                if setup == pathauth_core::HomeSetup::Act(pathauth_core::Home::Hold) {
                     let Some(held) = (0..100).map(|k| alloc::format!("{}/.held-{}-{}", HOME_ROOT, leaf, k)).find(|h| mt.stat(h).is_err()) else {
                         serial_println!("[users] home=/home/{} NOT held reason=no-free-name (refused)", leaf);
                         return Some(Err(UsersError::Volume));
@@ -4190,30 +4192,32 @@ const HOME_WALK_MAX: usize = 512;
 /// PATHAUTH2 (SR10257): every owner row inside the home at `home` (bounded walk), and whether the walk overflowed —
 /// `pathauth_core::home_verdict`'s question before an existing home is adopted.
 #[cfg(feature = "unafs")]
-fn home_inside_rows(mt: &crate::fs::vfs::MountTable, home: &str) -> (alloc::vec::Vec<alloc::string::String>, bool) {
+fn home_inside_rows(mt: &crate::fs::vfs::MountTable, home: &str) -> (alloc::vec::Vec<alloc::string::String>, pathauth_core::HomeWalk) {
+    use pathauth_core::HomeWalk;
     use crate::fs::vfs::NodeKind;
     let mut rows = alloc::vec::Vec::new();
     let mut stack: alloc::vec::Vec<(alloc::string::String, u32)> = alloc::vec![(alloc::string::String::from(home), 0)];
     let mut seen = 0usize;
     // PATHAUTH3 (SR10257): every depth, under the one entry cap — a row below a depth bound was a squat the walk
-    // never saw. An unreadable directory or row is doubt, and doubt is overflow (the caller holds the home).
+    // never saw. PATHAUTH3 rev3: an unreadable directory or row is DOUBT (`Unreadable`: the caller refuses the setup and
+    // renames nothing); only a count over the cap is evidence (`OverCap`).
     while let Some((dir, depth)) = stack.pop() {
-        let Ok(ents) = mt.read_dir_kinds(&dir) else { return (rows, true) };
+        let Ok(ents) = mt.read_dir_kinds(&dir) else { return (rows, HomeWalk::Unreadable) };
         for (n, kind) in ents {
             seen += 1;
             if seen > HOME_WALK_MAX {
-                return (rows, true);
+                return (rows, HomeWalk::OverCap);
             }
             let p = alloc::format!("{}/{}", dir, n);
             match home_owner_of(mt, &p) {
                 Ok(Some(r)) => rows.push(r),
                 Ok(None) => {}
-                Err(_) => return (rows, true),
+                Err(_) => return (rows, HomeWalk::Unreadable),
             }
             if kind == NodeKind::Dir {
                 stack.push((p, depth + 1));
             }
         }
     }
-    (rows, false)
+    (rows, HomeWalk::Done)
 }

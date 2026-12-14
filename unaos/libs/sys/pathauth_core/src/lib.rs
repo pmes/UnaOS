@@ -346,6 +346,46 @@ pub fn stamp_fail_class(reason: &str, mount_error: bool) -> StampFail {
     }
 }
 
+/// PATHAUTH3 rev3 (SR10257): how a bounded walk inside a legacy home ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeWalk {
+    /// Every entry was read, with its row.
+    Done,
+    /// More entries than the walk's cap (positive evidence: a count was read).
+    OverCap,
+    /// A directory, an entry or a row could not be read: no evidence either way.
+    Unreadable,
+}
+
+/// PATHAUTH3 rev3: what the login does with an existing home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeSetup {
+    /// [`home_verdict`]'s answer, on positive evidence.
+    Act(Home),
+    /// Doubt: this login's home setup is refused and nothing is renamed (retried at the next login).
+    Refuse,
+}
+
+/// A person's legacy home is held aside ONLY on positive evidence — its own row is foreign, an entry inside carries a
+/// foreign row, or the walk counted past its cap. An unreadable home row, directory, entry or row refuses the setup.
+/// `row` = the home's own row (`Err` = unreadable); `inside` = the rows the walk read before it ended as `walk`.
+pub fn home_setup<'a>(row: Result<Option<&str>, ()>, inside: impl IntoIterator<Item = &'a str>, walk: HomeWalk, want: &str) -> HomeSetup {
+    let Ok(row) = row else { return HomeSetup::Refuse };
+    match row {
+        Some(r) if r == want => return HomeSetup::Act(Home::Keep),
+        None | Some(MACHINE_OWNER) => {}
+        Some(_) => return HomeSetup::Act(Home::Hold),
+    }
+    if inside.into_iter().any(|r| r != want && r != MACHINE_OWNER) {
+        return HomeSetup::Act(Home::Hold);
+    }
+    match walk {
+        HomeWalk::OverCap => HomeSetup::Act(Home::Hold),
+        HomeWalk::Unreadable => HomeSetup::Refuse,
+        HomeWalk::Done => HomeSetup::Act(Home::Adopt),
+    }
+}
+
 /// The row an object the KERNEL creates at `path` takes, given its parent directory's own row: the parent's, except
 /// under a `system` tree (the parent walk already covers it) and for [`PUBLIC_SCRATCH`] itself (no row).
 pub fn create_row<'a>(path: &str, parent_row: Option<&'a str>) -> Option<&'a str> {
@@ -721,6 +761,19 @@ mod tests2 {
             assert_eq!(stamp_fail_class(r, false), StampFail::OnDisk, "{r}");
             assert_eq!(stamp_fail_class(r, true), StampFail::NoAnswer, "a mount error under {r} is no answer");
         }
+    }
+
+    #[test]
+    fn a_legacy_home_is_held_only_on_positive_evidence() {
+        let want = "user:una#1001";
+        assert_eq!(home_setup(Ok(Some(want)), [], HomeWalk::Unreadable, want), HomeSetup::Act(Home::Keep));
+        assert_eq!(home_setup(Err(()), [], HomeWalk::Done, want), HomeSetup::Refuse, "an unreadable home row");
+        assert_eq!(home_setup(Ok(None), [], HomeWalk::Unreadable, want), HomeSetup::Refuse, "an unreadable walk is doubt");
+        assert_eq!(home_setup(Ok(None), [want, "machine"], HomeWalk::Unreadable, want), HomeSetup::Refuse);
+        assert_eq!(home_setup(Ok(None), ["anon"], HomeWalk::Unreadable, want), HomeSetup::Act(Home::Hold), "a foreign row read before the doubt");
+        assert_eq!(home_setup(Ok(Some("anon")), [], HomeWalk::Unreadable, want), HomeSetup::Act(Home::Hold));
+        assert_eq!(home_setup(Ok(None), [], HomeWalk::OverCap, want), HomeSetup::Act(Home::Hold));
+        assert_eq!(home_setup(Ok(Some("machine")), [want], HomeWalk::Done, want), HomeSetup::Act(Home::Adopt));
     }
 
     #[test]
