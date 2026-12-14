@@ -2418,7 +2418,7 @@ refs/remotes/origin/exec-rmbp-striafacehelp ebd11543 IN-FLIGHT cloud            
 refs/remotes/origin/exec-rmbp-striafacenotes 3644fd3e IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-striakeysdefault de9b8943 IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-striaunited2 0274a9af IN-FLIGHT cloud                     2026-12-14
-refs/remotes/origin/exec-rmbp-vuganalysis  78d1fd61 IN-FLIGHT cloud                     2026-12-14
+refs/remotes/origin/exec-rmbp-vuganalysis  d092bacc IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-vugdocbool   46b6b7a4 IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-vugdocnames  8b64e293 IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-vugdocparam  5f8ec9c5 IN-FLIGHT cloud                     2026-12-14
@@ -2446,3 +2446,4 @@ refs/remotes/origin/exec-rmbp-vugmergeedge fa768114 IN-FLIGHT cloud             
 refs/remotes/origin/exec-rmbp-striawordroad 672feab4 IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-vugpattern   96c5a03c IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-vugvolgeneral bb7f0b5c IN-FLIGHT cloud                     2026-12-14
+refs/remotes/origin/exec-rmbp-vugfeasupports b31ea4cf IN-FLIGHT cloud                     2026-12-14
