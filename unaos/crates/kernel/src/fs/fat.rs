@@ -3666,12 +3666,12 @@ impl FatFs {
     // CRASH ORDERING (invariant 2 — NEVER lose the chain): MOVE publishes the DESTINATION entry FIRST
     // (`create_in_dir` writes a 0-cluster entry, then `write_dir_entry_fields` publishes the shared
     // chain head + size), and only THEN marks the source entry `0xE5`. A crash/power-loss between the
-    // two leaves a benign DUPLICATE: two directory entries pointing at the SAME chain (the source's
-    // original name and the destination's new name). Both are readable; the operator removes the
-    // unwanted one BY ITS ENTRY (a plain `rm OLDNAME`). The reverse order (`0xE5` the source first)
-    // could ORPHAN the chain if the crash landed before the destination published it — forbidden. FAT
-    // is not journaled, so the window is fundamental; the bias is fail-SAFE (a leaked duplicate name,
-    // never a lost or aliased chain).
+    // two leaves two directory entries on the SAME chain. That is NOT benign: a delete, truncate or
+    // overwrite through EITHER name frees or changes the chain the other still names (a plain `rm` of
+    // one loses the other's data). R15 (MOVEWIN): when both entries share one sector the two are ONE
+    // write, so no cut lands between them; across sectors the window stays open (QUEUE MOVEWIN, design
+    // docs/dev/evidence/wave36-local/fatreplace/move-window.md). The reverse order (`0xE5` the source
+    // first) could ORPHAN the chain — forbidden.
     //
     // DIRECTORIES (invariant 3): `rename_entry` renames a directory IN PLACE — only the parent's entry
     // name field changes; the directory's own `.` (self) and its children's `..` (parent) links point
@@ -3833,10 +3833,10 @@ impl FatFs {
         // 2+3 (R14) in ONE re-entrant DIR hold: re-read the SOURCE (live, its located name, `head`, its size — a swap that
         //    published in between is never copied into a second name), publish head+size into the destination (a transient
         //    duplicate), then mark the source `0xE5` WITHOUT freeing the chain. On a mismatch the fresh destination is marked
-        //    `0xE5` and the move answers Stale. No FAT write and no slot scan in the hold. A Busy re-runs it (idempotent).
+        //    `0xE5` and the move answers Stale. No FAT write and no slot scan in the hold. A Busy re-runs it (idempotent). R15 (MOVEWIN): one sector -> ONE write; a failed head+size write withdraws the stub.
         let dname = format_83(new_leaf).unwrap_or([0u8; 11]); let sz = src_de.size;
-        with_dir_lock_src(self.source, "move_entry", || { let mut b = [0u8; SECTOR_SIZE]; self.rd_sector(src_lba, &mut b)?; if !replace::slot_entry_is(&b, src_off, Some(&src_name), Some(head)) || u32le(&b, src_off + 28) != sz { let _ = self.mark_dir_deleted_if(dlba, doff, Some(&dname), 0); return Err(FatError::Stale); }
-            self.write_dir_entry_fields_if(dlba, doff, Some(&dname), 0, head, sz)?; self.mark_dir_deleted_if(src_lba, src_off, Some(&src_name), head) })?;
+        with_dir_lock_src(self.source, "move_entry", || { let mut b = [0u8; SECTOR_SIZE]; self.rd_sector(src_lba, &mut b)?; if !replace::slot_entry_is(&b, src_off, Some(&src_name), Some(head)) || u32le(&b, src_off + 28) != sz { let _ = self.mark_dir_deleted_if(dlba, doff, Some(&dname), 0); return Err(FatError::Stale); } if dlba == src_lba { if !replace::slot_entry_is(&b, doff, Some(&dname), Some(0)) { return Err(FatError::Stale); } b[doff + 20..doff + 22].copy_from_slice(&((head >> 16) as u16).to_le_bytes()); b[doff + 26..doff + 28].copy_from_slice(&((head & 0xFFFF) as u16).to_le_bytes()); b[doff + 28..doff + 32].copy_from_slice(&sz.to_le_bytes()); let t = lfn_retire_in_sector(&mut b, src_off, None); self.wr_sector(src_lba, &b)?; self.lfn_retire_prior(src_lba, t); return Ok(()); } // R15 (MOVEWIN): both entries in ONE sector: name the chain at the destination and retire the source in ONE write (the replace rule's one-sector commit)
+            if let Err(e) = self.write_dir_entry_fields_if(dlba, doff, Some(&dname), 0, head, sz) { let _ = self.mark_dir_deleted_if(dlba, doff, Some(&dname), 0).or_else(|_| self.mark_dir_deleted_if(dlba, doff, Some(&dname), head)); return Err(e); } self.mark_dir_deleted_if(src_lba, src_off, Some(&src_name), head) })?; // R15 (MOVEWIN): a failed head+size write withdraws the destination (still 0-length, or naming `head` if the write landed; the source holds the chain either way). The cut between this write and the source's retire is QUEUE MOVEWIN (cross-sector design)
         // Re-read the finished destination entry so the returned DirEntry is what a reader sees.
         match self.locate_in_dir(dst_parent, new_leaf) {
             Ok(t) => Ok(t),
@@ -5787,7 +5787,7 @@ impl FatFs {
         raw: &[u8; 11],
         attr: u8,
         cksum: u8,
-        torn_after: Option<usize>, tmpl: Option<&[u8; 32]>, // LFN2: `Some` = a RENAME's old short entry, carried whole (attr is passed separately; cluster, size, NTRes and every timestamp are KEPT) under the new name
+        torn_after: Option<usize>, tmpl: Option<&[u8; 32]>, retire: Option<(u64, usize)>, // R15 (MOVEWIN): `retire` = a relocating rename's OLD short entry, retired in the SAME write as the new short entry when both share that sector. LFN2: `Some` = a RENAME's old short entry, carried whole (attr is passed separately; cluster, size, NTRes and every timestamp are KEPT) under the new name
     ) -> Result<(), FatError> {
         let mut payload: alloc::vec::Vec<[u8; 32]> = alloc::vec::Vec::with_capacity(run.len());
         for p in 0..slots {
@@ -5840,9 +5840,9 @@ impl FatFs {
                 for k in i..j {
                     let off = run[k].1;
                     buf[off..off + 32].copy_from_slice(&payload[k]);
-                }
-                self.wr_sector(lba, &buf)
-            })?;
+                } let tr = match retire { Some((rl, ro)) if rl == lba && j == run.len() && upto == run.len() => lfn_retire_in_sector(&mut buf, ro, None), _ => None }; // R15 (MOVEWIN): the old short entry 0xE5 in the new short entry's write
+                self.wr_sector(lba, &buf).map(|_| tr)
+            }).map(|t| if let Some(t) = t { self.lfn_retire_prior(lba, Some(t)) })?;
             i = j;
         }
         if upto < run.len() {
@@ -5887,7 +5887,7 @@ impl FatFs {
         let (_alias, raw) = self.lfn_short_alias(first_cluster, name)?;
         let cksum = lfn_checksum(&raw);
         let mut tries = 0; let run = loop { let run = self.free_run_or_grow(start, slots + 1)?; // R14: a run taken since the scan answers Stale: rescan (4 rounds, then Busy)
-        match self.write_lfn_run(&run, &units, slots, &raw, attr, cksum, torn_after, None) { Err(FatError::Stale) if tries < 3 => tries += 1, Err(FatError::Stale) => return Err(FatError::Busy), Err(e) => return Err(e), Ok(()) => break run } };
+        match self.write_lfn_run(&run, &units, slots, &raw, attr, cksum, torn_after, None, None) { Err(FatError::Stale) if tries < 3 => tries += 1, Err(FatError::Stale) => return Err(FatError::Busy), Err(e) => return Err(e), Ok(()) => break run } };
         let (lba, off) = run[run.len() - 1];
         match self.locate_in_dir(first_cluster, name) {
             Ok((de, l, o)) if l == lba && o == off => Ok((de, l, o)),
@@ -6568,8 +6568,8 @@ impl FatFs {
         // bytes located above (else Stale, nothing written), a relocating run's target slots must still read free; no FAT
         // write and no slot scan inside. A Busy re-run after write_lfn_run answers Stale (two names, one chain: the end state of a failed mark today).
         with_dir_lock_src(self.source, "rename_lfn_in_dir", || { let mut b = [0u8; SECTOR_SIZE]; self.rd_sector(lba, &mut b)?; if b[off..off + 32] != tmpl[..] { return Err(FatError::Stale); }
-            if !in_place { for &(l, o) in run.iter() { self.rd_sector(l, &mut b)?; if b[o] != 0x00 && b[o] != 0xE5 { return Err(FatError::Stale); } } } self.write_lfn_run(&run, &units, slots, &raw, attr, cksum, None, Some(&tmpl))?;
-            if in_place { self.lfn_tombstone_slots(&old_run[..keep]); Ok(()) } else { let mut n = [0u8; 11]; n.copy_from_slice(&tmpl[0..11]); self.mark_dir_deleted_if(lba, off, Some(&n), de.first_cluster()) } })?;
+            if !in_place { for &(l, o) in run.iter() { self.rd_sector(l, &mut b)?; if b[o] != 0x00 && b[o] != 0xE5 { return Err(FatError::Stale); } } } let fold = !in_place && run[run.len() - 1].0 == lba; self.write_lfn_run(&run, &units, slots, &raw, attr, cksum, None, Some(&tmpl), if fold { Some((lba, off)) } else { None })?; // R15 (MOVEWIN): one sector -> the new name and the old one's retire are ONE write
+            if in_place { self.lfn_tombstone_slots(&old_run[..keep]); Ok(()) } else if fold { Ok(()) } else { let mut n = [0u8; 11]; n.copy_from_slice(&tmpl[0..11]); self.mark_dir_deleted_if(lba, off, Some(&n), de.first_cluster()) } })?;
         let (nlba, noff) = run[run.len() - 1];
         match self.locate_in_dir(first_cluster, new_leaf) {
             Ok((nde, l, o)) if l == nlba && o == noff && nde.name() == new_leaf => Ok((nde, l, o)),
