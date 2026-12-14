@@ -272,7 +272,7 @@ pub const SYSTEM_OWNER: &str = "system";
 
 /// Does an object whose own owner row is `row` read for everyone? (No row, `system`, `machine`.)
 pub fn owner_reads_public(row: Option<&str>) -> bool {
-    matches!(row, None | Some(SYSTEM_OWNER) | Some(MACHINE_OWNER))
+    matches!(row, None | Some(SYSTEM_OWNER) | Some(MACHINE_OWNER) | Some(SCRATCH_OWNER)) // PATHAUTH3 R2.1: scratch reads and lists open
 }
 
 /// The kernel's own directories on a native root, stamped [`MACHINE_OWNER`] every boot (any other row replaced).
@@ -384,6 +384,50 @@ pub fn home_setup<'a>(row: Result<Option<&str>, ()>, inside: impl IntoIterator<I
         HomeWalk::Unreadable => HomeSetup::Refuse,
         HomeWalk::Done => HomeSetup::Act(Home::Adopt),
     }
+}
+
+/// PATHAUTH3 R2.1 (SR10269): what a write does to the object the verdict is asked about. `Modify` changes the object
+/// itself (its bytes, its attributes, its rows); `Enter` makes a new entry inside a directory; `Leave` takes an entry
+/// out of its directory and carries the ENTRY's own owner row (`None` at the trait = "backend, look it up").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Want<'a> {
+    Modify,
+    Enter,
+    Leave(Option<&'a str>),
+}
+
+/// PATHAUTH3 R2.1 (SR10269): the owner row of the public scratch trees (`/var/tmp`, `/var/tmp/linux`): anyone may
+/// put an entry in, only that entry's owner (or the kernel) may take it out, only the kernel changes the directory.
+pub const SCRATCH_OWNER: &str = "scratch";
+
+/// PATHAUTH3 R2.1 (SR10269): the owner-row half of a write verdict for `p` wanting `want` on an object whose `owner`
+/// row is `row`. A scratch row decides alone (grants never count there: [`grants_count`]); any other row: no row is
+/// public, the owner and the kernel are permitted, everyone else is denied here (the kernel then reads the
+/// principal's `grants:` row when [`grants_count`] says it may).
+pub fn owner_write(row: Option<&str>, p: &str, want: Want) -> Verdict {
+    if row == Some(SCRATCH_OWNER) {
+        if p == "kernel" {
+            return Verdict::Permit("kernel");
+        }
+        return match want {
+            Want::Enter => Verdict::Permit("scratch-enter"),
+            Want::Leave(Some(o)) if o == p => Verdict::Permit("scratch-own-entry"),
+            Want::Leave(_) => Verdict::Deny("scratch-leave"),
+            Want::Modify => Verdict::Deny("scratch-modify"),
+        };
+    }
+    match row {
+        None => Verdict::Permit("public"),
+        Some(_) if p == "kernel" => Verdict::Permit("kernel"),
+        Some(o) if o == p => Verdict::Permit("owner"),
+        Some(_) => Verdict::Deny("not-owner"),
+    }
+}
+
+/// PATHAUTH3 R2.1 (SR10269): `true` when a `grants:<p>` row may permit a write the owner row refused. Never on a
+/// scratch row: a grantee of someone's scratch entry is not its owner.
+pub fn grants_count(row: Option<&str>) -> bool {
+    row != Some(SCRATCH_OWNER)
 }
 
 /// The row an object the KERNEL creates at `path` takes, given its parent directory's own row: the parent's, except
@@ -774,6 +818,31 @@ mod tests2 {
         assert_eq!(home_setup(Ok(Some("anon")), [], HomeWalk::Unreadable, want), HomeSetup::Act(Home::Hold));
         assert_eq!(home_setup(Ok(None), [], HomeWalk::OverCap, want), HomeSetup::Act(Home::Hold));
         assert_eq!(home_setup(Ok(Some("machine")), [want], HomeWalk::Done, want), HomeSetup::Act(Home::Adopt));
+    }
+
+    #[test]
+    fn owner_write_table_every_want_by_row() {
+        // PATHAUTH3 R2.1 (SR10269): every Want x row. Go-red: let a grantee Leave (see grants_count).
+        let a = "user:a#1";
+        let b = "user:b#2";
+        let s = Some(SCRATCH_OWNER);
+        assert!(owner_write(s, "anon", Want::Enter).permitted());
+        assert!(owner_write(s, b, Want::Enter).permitted());
+        assert!(owner_write(s, a, Want::Leave(Some(a))).permitted());
+        assert!(!owner_write(s, b, Want::Leave(Some(a))).permitted());
+        assert_eq!(owner_write(s, b, Want::Leave(Some(a))).reason(), "scratch-leave");
+        assert!(!owner_write(s, "anon", Want::Leave(None)).permitted());
+        assert!(!owner_write(s, a, Want::Modify).permitted());
+        for w in [Want::Modify, Want::Enter, Want::Leave(Some(a)), Want::Leave(None)] {
+            assert!(owner_write(s, "kernel", w).permitted());
+            assert!(owner_write(None, "anon", w).permitted());
+            assert!(owner_write(Some(a), a, w).permitted());
+            assert!(!owner_write(Some(a), b, w).permitted());
+            assert!(owner_write(Some(a), "kernel", w).permitted());
+        }
+        assert!(!grants_count(s));
+        assert!(grants_count(Some(a)) && grants_count(None));
+        assert!(owner_reads_public(s));
     }
 
     #[test]
