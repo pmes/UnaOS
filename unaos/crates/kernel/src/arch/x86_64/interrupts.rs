@@ -483,6 +483,7 @@ unsafe fn ring3_fault_kill(vec: u8, err: u64, rip: u64, cr2: u64) -> ! {
     );
     #[cfg(feature = "lumen")] crate::lumen::note_ring3_fault(vec, rip); // LUMENCRASH M3 (B326): the faulting task's pid, vector and rip, for `tests lumen`'s spawn step
     #[cfg(feature = "linuxabi")] crate::arch::linuxabi::note_fault_rip(rip); // APPFAULT (B700): `record_ring3_kill` and the "stopped" notice moved into `sched::terminate` — one teardown path, one toast at the slot's free edge (a slotless u1.. u4x fixture frees no slot, so it stays silent as before)
+    if let Some(kb) = crate::arch::memory::current_slot().and_then(|s| crate::usermem::on_exit(s, 0, true)) { crate::arch::sched::note_oom(kb); } // MEMROOM: a fault between a refused return and this task's next syscall is "closed by memory" (named first; first cause wins)
     crate::arch::sched::terminate(crate::arch::sched::current_id().unwrap_or(0), crate::arch::sched::Cause::Fault { vec, err, rip, cr2 }) // APPFAULT (B700): never returns — records the kill, dooms the address space (siblings follow), then `sched::exit` on this task's kstack
 }
 

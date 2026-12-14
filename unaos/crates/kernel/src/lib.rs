@@ -351,3 +351,5 @@ pub mod pipe; #[cfg(all(feature = "stria", any(target_arch = "x86_64", feature =
 // HWREPORT (rmbp-ledger B725): `hw::census` — every device the kernel enumerated, read from the drivers' registries; Settings > About lists it, `tests hwreport`. Tail statement, so no existing line moves.
 pub mod hw;
 pub mod frames; // BIGWIN F1: the physical-frames allocator (granule bitmaps, split-granule page maps), both arches. Tail statement, so no existing line moves.
+// MEMROOM (SR10268, BP-ring3-20): the budget every ring-3-sized kernel allocation asks first (window, test cap, global term per pool). Tail statement, so no existing line moves.
+pub mod usermem;

@@ -3657,3 +3657,17 @@ const _: () = assert!(BUS_VERB_PREF_UNSET > BUS_VERB_SCROLL_SET && BUS_VERB_PREF
 /// Principia's ring-3 unset tag (the kernel client's relay of PREF_UNSET).
 pub const BUS_VERB_R3PREF_UNSET: u8 = 131;
 const _: () = assert!(BUS_VERB_R3PREF_UNSET == BUS_VERB_R3PREF_SET + 1 && BUS_VERB_R3PREF_UNSET < BUS_VERB_HOLOCRON_FIRST);
+
+/// MEMROOM: `SYS_MEM_ROOM(which) -> bytes >= 0 / -EINVAL` — the bytes the caller may still take NOW, rounded down to 1 MiB:
+/// `which` = MEM_ROOM_HEAP (its SYS_SBRK) or MEM_ROOM_SURFACE (a new window surface). The lesser of what its window has left and
+/// what all programs together may still take; a snapshot (a later ask can still answer ENOMEM). The caller's own room only.
+pub const SYS_MEM_ROOM: u64 = 79; // after SYS_AUDIO_POS (76); 77 and 78 are BIGWIN's CREATE2 / RESURFACE
+pub const MEM_ROOM_HEAP: u64 = 0;
+pub const MEM_ROOM_SURFACE: u64 = 1;
+const _: () = assert!(SYS_MEM_ROOM == SYS_AUDIO_POS + 3);
+
+/// MEMROOM: the `SYS_EXIT` status a ring-3 program uses when it ends because an allocation failed (its heap could not grow).
+/// The kernel reads it as "closed by memory" only when the program's last ask was refused; any other status is an ordinary
+/// exit. 12 = ENOMEM's magnitude.
+pub const EXIT_OOM: u64 = 0x0C;
+const _: () = assert!(EXIT_OOM != EXIT_STATUS_K2 && EXIT_OOM != EXIT_STATUS_MIDDEN);

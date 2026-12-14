@@ -4212,7 +4212,7 @@ unsafe fn xwin_leaf(s: usize, off: usize) -> *mut u64 {
     unsafe {
         let pde = pd.add(pd_index(va));
         if *pde & PTE_PRESENT == 0 {
-            let pt = alloc_zeroed(Layout::from_size_align_unchecked(4096, 4096)) as *mut u64;
+            let pt = xwin_frame_zeroed(s) as *mut u64; // MEMROOM: from the slot's pool (frames; the heap only under frames-none)
             if pt.is_null() {
                 return core::ptr::null_mut();
             }
@@ -4242,7 +4242,7 @@ pub unsafe fn xwin_map_page(s: usize, off: usize, writable: bool, exec: bool) ->
         let (w, x, frame) = if old & PTE_PRESENT != 0 {
             (writable || old & PTE_WRITABLE != 0, exec || old & PTE_NX == 0, old & PTE_ADDR)
         } else {
-            let p = alloc_zeroed(Layout::from_size_align_unchecked(4096, 4096));
+            let p = xwin_frame_zeroed(s); // MEMROOM: from the slot's pool
             if p.is_null() {
                 return Err(());
             }
@@ -4316,7 +4316,7 @@ unsafe fn xwin_unmap_page(s: usize, off: usize) {
         }
         *leaf = 0;
         invlpg(va);
-        alloc::alloc::dealloc((e & PTE_ADDR) as *mut u8, Layout::from_size_align_unchecked(4096, 4096));
+        xwin_frame_free(s, e & PTE_ADDR, crate::usermem::What::Heap); // MEMROOM: back to the pool it came from, and out of the slot's held
     }
     XWIN_PAGES[s].fetch_sub(1, Ordering::AcqRel);
     XWIN_LIVE.fetch_sub(1, Ordering::AcqRel);
@@ -4340,7 +4340,7 @@ pub unsafe fn xwin_free(s: usize) {
         }
         let pt = unsafe { *pde } & PTE_ADDR;
         unsafe { *pde = 0 };
-        unsafe { alloc::alloc::dealloc(pt as *mut u8, Layout::from_size_align_unchecked(4096, 4096)) }; // WINDOW2: the PT is a heap frame
+        xwin_frame_free(s, pt, crate::usermem::What::Table); // WINDOW2: the PT is a window frame (MEMROOM: frames, or the heap under frames-none)
         XWIN_PT_LIVE.fetch_sub(1, Ordering::AcqRel);
     }
     XWIN_BRK[s].store(0, Ordering::Release);
@@ -4351,6 +4351,7 @@ pub unsafe fn xwin_free(s: usize) {
         XWIN_LAST_HEAP.store(heap, Ordering::Release);
     }
     bump_as_gen();
+    crate::usermem::slot_end(s); // MEMROOM: the slot holds nothing now, or `[mem] leak` says what
 }
 
 /// RING3WIN: arm slot `s`'s heap: the break starts at window offset `lo` and may grow to `max` (both
@@ -4358,7 +4359,50 @@ pub unsafe fn xwin_free(s: usize) {
 pub fn xwin_set_heap(s: usize, lo: u64, max: u64) {
     XWIN_BRK_LO[s].store(lo, Ordering::Release);
     XWIN_BRK_MAX[s].store(max, Ordering::Release);
-    XWIN_BRK[s].store(lo, Ordering::Release); xwin_ceil_arm(s, lo, max); // APPFAULT (B700): the slot's heap ceiling, from the free heap at this launch (file tail)
+    XWIN_BRK[s].store(lo, Ordering::Release); // MEMROOM (SR10268): the slot's room is `usermem`'s (window, test cap, global term), asked in `sys_sbrk`; APPFAULT's launch-time ceiling (B700) is retired
+}
+
+// MEMROOM (SR10268, BP-ring3-20): a window frame (data page or PT) comes from the slot's pool — `frames` whenever the
+// pool has a source, the heap only under frames-none — and goes back to the pool that holds it.
+fn xwin_frame_zeroed(s: usize) -> *mut u8 {
+    match crate::usermem::slot_pool(s) {
+        crate::usermem::Pool::Frames => crate::frames::alloc_page_zeroed().map_or(core::ptr::null_mut(), |pa| pa as *mut u8),
+        crate::usermem::Pool::Heap => unsafe { alloc_zeroed(Layout::from_size_align_unchecked(4096, 4096)) },
+    }
+}
+fn xwin_frame_free(s: usize, pa: u64, what: crate::usermem::What) {
+    let pool = if crate::frames::contains(pa) {
+        crate::frames::free_page(pa);
+        crate::usermem::Pool::Frames
+    } else {
+        unsafe { alloc::alloc::dealloc(pa as *mut u8, Layout::from_size_align_unchecked(4096, 4096)) };
+        crate::usermem::Pool::Heap
+    };
+    crate::usermem::release_what(s, pool, what, 4096);
+}
+/// PTs wired in slot `s`'s window now.
+pub fn xwin_wired_tables(s: usize) -> u64 {
+    (0..XWIN_PTS).filter(|&i| !xwin_pt_ptr(s, i).is_null()).count() as u64
+}
+/// PTs a mapping of window offsets `[a, b)` would newly wire in slot `s`.
+fn xwin_new_tables(s: usize, a: u64, b: u64) -> u64 {
+    if b <= a {
+        return 0;
+    }
+    let (i0, i1) = ((a as usize - XWIN_OFF) / (512 * 4096), (b as usize - 1 - XWIN_OFF) / (512 * 4096));
+    (i0..=i1.min(XWIN_PTS - 1)).filter(|&i| xwin_pt_ptr(s, i).is_null()).count() as u64
+}
+/// MEMROOM: `SYS_MEM_ROOM(which)` — the caller's room, rounded down to 1 MiB, cached per tick; 0 with no heap armed.
+pub fn sys_mem_room(which: u64) -> i64 {
+    let Some(s) = current_slot() else { return 0 };
+    match which {
+        una_abi::MEM_ROOM_HEAP => {
+            let (max, cur) = (XWIN_BRK_MAX[s].load(Ordering::Acquire), XWIN_BRK[s].load(Ordering::Acquire));
+            if max == 0 { 0 } else { crate::usermem::room_cached(s, 0, crate::usermem::slot_pool(s), max.saturating_sub(cur)) as i64 }
+        }
+        una_abi::MEM_ROOM_SURFACE => crate::usermem::room_cached(s, 1, crate::usermem::Pool::Frames, u64::MAX) as i64,
+        _ => una_abi::EINVAL,
+    }
 }
 
 /// RING3WIN: `SYS_SBRK(delta)` for the CALLER's slot — returns the OLD break VA, or `ENOMEM`/`EINVAL`.
@@ -4372,7 +4416,7 @@ pub fn sys_sbrk(delta: i64) -> i64 {
     if max == 0 {
         return una_abi::ENOMEM;
     }
-    let new = (cur as i64).wrapping_add(delta); if delta > 0 && new > cur as i64 && new as u64 <= max && xwin_over_ceiling(s, lo, new as u64) { let kb = (new as u64 - lo) >> 10; drop(_g); xwin_oom(s, kb, "ceiling"); } // APPFAULT (B700): past the ceiling (inside the window) the ASKER is terminated, never the desktop; the window cap below keeps its -ENOMEM
+    let new = (cur as i64).wrapping_add(delta); // MEMROOM: past the room the asker is REFUSED (-ENOMEM), never terminated (BP-ring3-15 as changed); the window cap below keeps its line
     if delta < 0 && (new < lo as i64) {
         return una_abi::EINVAL;
     }
@@ -4385,10 +4429,23 @@ pub fn sys_sbrk(delta: i64) -> i64 {
     }
     let new = new as u64;
     let up = |v: u64| (v + 0xFFF) & !0xFFF;
+    let _ = lo;
     if new > cur {
-        let mut p = up(cur);
-        while p < up(new) {
+        // MEMROOM: the pages and page tables this growth wires are asked for before any frame is taken.
+        use crate::usermem::{self as um, Ask, What};
+        let (a, b, pool) = (up(cur), up(new), um::slot_pool(s));
+        let g = match um::ask(Ask { slot: s, pool, bytes: (b - a) + xwin_new_tables(s, a, b) * 4096, kernel_extra: 0, limit: u64::MAX, what: What::Heap }) {
+            Ok(g) => g,
+            Err(r) => {
+                drop(_g);
+                return um::refuse(r);
+            }
+        };
+        let t0 = xwin_wired_tables(s);
+        let mut p = a;
+        while p < b {
             if unsafe { xwin_map_page(s, p as usize, true, false) }.is_err() {
+                um::settle(g, (p - a) + (xwin_wired_tables(s) - t0) * 4096); // what this call took is held; the unwind gives its pages back
                 // Unwind this call's pages so the break and the mapping agree.
                 let mut q = up(cur);
                 while q < p {
@@ -4396,11 +4453,13 @@ pub fn sys_sbrk(delta: i64) -> i64 {
                     q += 4096;
                 }
                 bump_as_gen();
-                drop(_g); xwin_oom(s, (new - lo) >> 10, "heap-frames"); // APPFAULT (B700): the kernel heap refused a frame — this call's pages are unwound above; the asker is terminated (was `-ENOMEM`)
-                // (never returns: `sched::terminate` -> `exit`)
+                drop(_g);
+                return um::refused(s, pool, b - a, um::Why::Frames, What::Heap); // MEMROOM: the pool refused a frame below the room; this call's pages are unwound above
             }
             p += 4096;
         }
+        um::settle(g, (b - a) + (xwin_wired_tables(s) - t0) * 4096);
+        um::granted(s);
     } else if new < cur {
         let mut p = up(new);
         while p < up(cur) {
@@ -4711,7 +4770,9 @@ pub fn stackguard_reserved_region(addr: u64) -> Option<(u64, u64)> {
 }
 
 // =================================================================================================
-// APPFAULT (rmbp-ledger B700, BP-ring3-15) — THE PER-TASK HEAP CEILING. TAIL-APPENDED.
+// APPFAULT (rmbp-ledger B700, BP-ring3-15) — THE PER-TASK HEAP CEILING. TAIL-APPENDED. MEMROOM (SR10268): RETIRED —
+// the heap's room is `usermem`'s (BP-ring3-20) and a refusal answers -ENOMEM; what stays here is the test hook and the
+// per-slot frame count. The text below is the block's history.
 // A ring-3 program's heap frames come from the KERNEL heap (`xwin_map_page`'s `alloc_zeroed`), the heap the
 // desktop draws from. Each slot's heap is armed with a ceiling at launch by the wincap rule (R90: half the
 // kernel heap free NOW, `allocator::heap_census`), never above the ELF window: a `SYS_SBRK` that would grow the
@@ -4720,38 +4781,10 @@ pub fn stackguard_reserved_region(addr: u64) -> Option<(u64, u64)> {
 // `tests ring3win`'s past-cap probe). `tests appfault` arms a one-shot lower ceiling for its alloc-loop fixture.
 // =================================================================================================
 
-/// APPFAULT: each slot's heap ceiling in bytes above `XWIN_BRK_LO` (0 = none: no heap armed).
-static XWIN_CEIL: crate::procslot::SlotVec<AtomicU64> = crate::procslot::SlotVec::new(|| AtomicU64::new(0), AtomicU64::new(0));
-/// APPFAULT: a one-shot ceiling for the NEXT heap armed (0 = the wincap rule) — `tests appfault` only.
-static XWIN_CEIL_NEXT: AtomicU64 = AtomicU64::new(0);
-
-/// APPFAULT: arm slot `s`'s ceiling: the one-shot override if set, else half the free kernel heap now; never
-/// above the window (`max - lo`), never 0 (0 means "no heap").
-fn xwin_ceil_arm(s: usize, lo: u64, max: u64) {
-    let window = max.saturating_sub(lo);
-    let ceil = match XWIN_CEIL_NEXT.swap(0, Ordering::AcqRel) {
-        0 => (crate::allocator::heap_census(4096).free as u64 / 2).min(window),
-        c => c.min(window),
-    };
-    XWIN_CEIL[s].store(ceil.max(4096), Ordering::Release);
-}
-
-/// APPFAULT: would a heap of `new - lo` bytes cross slot `s`'s ceiling?
-fn xwin_over_ceiling(s: usize, lo: u64, new: u64) -> bool {
-    let c = XWIN_CEIL[s].load(Ordering::Acquire);
-    c != 0 && new.saturating_sub(lo) > c
-}
-
-/// APPFAULT: the OOM edge of `SYS_SBRK` — say it, then terminate the CALLER (the program that asked). The caller
-/// has dropped `XWIN_SBRK_LOCK` (this never returns).
-fn xwin_oom(s: usize, kb: u64, why: &str) -> ! {
-    serial_println!("[task] oom slot={} heap_kb={} ceiling_kb={} reason={}", s, kb, XWIN_CEIL[s].load(Ordering::Acquire) >> 10, why);
-    crate::arch::sched::terminate(crate::arch::sched::current_id().unwrap_or(0), crate::arch::sched::Cause::Oom { kb })
-}
-
-/// APPFAULT: arm a one-shot ceiling (bytes) for the next heap the loader arms; 0 disarms (`tests appfault`).
+/// APPFAULT -> MEMROOM: arm a one-shot cap (bytes) on the next launched slot's heap asks; 0 disarms (`tests appfault`). The
+/// ceiling rule itself moved to `usermem` (its retired body is archived under `wip/memroom/`).
 pub fn xwin_ceiling_next(bytes: u64) {
-    XWIN_CEIL_NEXT.store(bytes, Ordering::Release);
+    crate::usermem::cap_next(bytes);
 }
 
 /// APPFAULT: frames slot `s` holds in its ELF window now (the `[task] terminate` line's `freed_kb` / 4).

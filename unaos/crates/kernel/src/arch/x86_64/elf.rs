@@ -427,7 +427,7 @@ pub fn map_image_into_slot(bytes: &[u8]) -> Result<Mapped, MapErr> { crate::pref
     };
     seg_map_set(slot, elf_plan.as_ref().map_or(elf_core::FaultMap::NONE, |p| p.fmap)); // STORMFAULT: flat = no map
     // RING3WIN: a fixed-model program's heap is the whole ELF window (its stack stays in the classic one).
-    unsafe { memory::xwin_free(slot) };
+    unsafe { memory::xwin_free(slot) }; crate::usermem::slot_begin(slot); // MEMROOM: once per launch, after the reset: the slot's pool, its one-shot caps, its counts
     memory::xwin_set_heap(slot, memory::XWIN_OFF as u64, (memory::XWIN_OFF + memory::XWIN_BYTES) as u64);
     Ok(Mapped {
         entry,
@@ -447,32 +447,50 @@ pub fn map_image_into_slot(bytes: &[u8]) -> Result<Mapped, MapErr> { crate::pref
 /// the highest segment to the guard. Any failure releases the slot through the ordinary teardown.
 fn map_elf_model(bytes: &[u8], plan: &ElfPlan) -> Result<Mapped, MapErr> {
     let base = super::syscall::user_base();
-    let slot = memory::alloc_user_space().ok_or(MapErr::NoSlot)?;
+    let pg = memory::PAGE_4K;
+    // MEMROOM (SR10268): the image's pages, its stack and their tables are asked for before the slot is claimed
+    // (pending until mapped, then held by the slot); refused = nothing claimed, the line and the card.
+    use crate::usermem::{self as um, Ask, What};
+    let mut need = plan.stack as u64 + pg * (2 + (plan.stack as u64 >> 21));
+    for s in &plan.segs[..plan.nsegs] {
+        let (a, e) = (s.vaddr & !(pg - 1), (s.vaddr + s.memsz as u64 + pg - 1) & !(pg - 1));
+        need += (e - a) + pg * (2 + ((e - a) >> 21));
+    }
+    let mut g = um::ask(Ask { slot: um::SLOT_NONE, pool: um::program_pool(), bytes: need, kernel_extra: 0, limit: u64::MAX, what: What::Image("A program") }).map_err(|r| {
+        um::refuse(r);
+        MapErr::BadElf("image + stack exceed the memory room (-ENOMEM, R90)")
+    })?;
+    let Some(slot) = memory::alloc_user_space() else {
+        um::cancel(g);
+        return Err(MapErr::NoSlot);
+    };
+    g.bind(slot);
     unsafe {
         memory::xwin_free(slot);
         // The classic window is mapped by `build_slot` regardless; scrub it so a recycled slot leaks nothing.
         core::ptr::write_bytes(memory::slot_backing_ptr(slot), 0, super::syscall::user_window_size());
     }
-    let fail = |why: &'static str| -> Result<Mapped, MapErr> {
+    um::slot_begin(slot);
+    let fail = |g: um::Grant, why: &'static str| -> Result<Mapped, MapErr> {
         serial_println!(":: RING3WIN: refused slot={} reason={} -ENOMEM ::", slot, why);
+        um::settle(g, (memory::xwin_slot_pages(slot) + memory::xwin_wired_tables(slot)) * pg); // what was mapped is held, so the teardown's release balances
         crate::arch::memory::free_user_space_by_cr3(memory::slot_cr3(slot));
         Err(MapErr::BadElf(why))
     };
-    let pg = memory::PAGE_4K;
     for s in &plan.segs[..plan.nsegs] {
         let (w, x) = (s.flags & PF_W != 0, s.flags & PF_X != 0);
         let mut p = s.vaddr & !(pg - 1);
         let end = (s.vaddr + s.memsz as u64 + pg - 1) & !(pg - 1);
         while p < end {
             if unsafe { memory::xwin_map_page(slot, p as usize, w, x) }.is_err() {
-                return fail("RING3WIN: out of frames, or segments share a page with conflicting W/X");
+                return fail(g, "RING3WIN: out of frames, or segments share a page with conflicting W/X");
             }
             p += pg;
         }
     }
     for s in &plan.segs[..plan.nsegs] {
         if !memory::xwin_copy_in(slot, s.vaddr as usize, &bytes[s.off..s.off + s.filesz]) {
-            return fail("RING3WIN: segment copy hit an unmapped page");
+            return fail(g, "RING3WIN: segment copy hit an unmapped page");
         }
     }
     let top = (memory::XWIN_OFF + memory::XWIN_BYTES) as u64;
@@ -480,10 +498,11 @@ fn map_elf_model(bytes: &[u8], plan: &ElfPlan) -> Result<Mapped, MapErr> {
     let mut p = stack_lo;
     while p < top {
         if unsafe { memory::xwin_map_page(slot, p as usize, true, false) }.is_err() {
-            return fail("RING3WIN: out of frames mapping the stack");
+            return fail(g, "RING3WIN: out of frames mapping the stack");
         }
         p += pg;
     }
+    um::settle(g, (memory::xwin_slot_pages(slot) + memory::xwin_wired_tables(slot)) * pg); // MEMROOM: pending -> held, exactly what was mapped
     let heap_lo = (plan.max_end + pg - 1) & !(pg - 1);
     memory::xwin_set_heap(slot, heap_lo, stack_lo - pg);
     seg_map_set(slot, plan.fmap); // STORMFAULT

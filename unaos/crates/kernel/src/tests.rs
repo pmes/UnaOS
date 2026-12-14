@@ -1010,14 +1010,16 @@ pub fn appfault_selftest() {
     }
     // (1) #PF: xor eax,eax ; mov [rax],rax ; jmp $
     let pf: [u8; 7] = [0x31, 0xC0, 0x48, 0x89, 0x00, 0xEB, 0xFE];
-    // (2) loop: mov eax,58 (SYS_SBRK) ; mov edi,0x100000 ; syscall ; test rax,rax ; jns loop ; mov eax,2 ; mov edi,1 ; syscall ; jmp $
+    // (2) loop: mov eax,58 (SYS_SBRK) ; mov edi,0x100000 ; syscall ; test rax,rax ; jns loop ; mov eax,2 ; mov edi,EXIT_OOM ; syscall ; jmp $
+    // MEMROOM (SR10268): the cap refuses (-ENOMEM, the program runs on) and the program ends itself with EXIT_OOM, which
+    // the kernel reads as "closed by memory" while the refusal's burst is open: the free edge still says cause=oom.
     let oom: [u8; 31] = [
         0xB8, 0x3A, 0x00, 0x00, 0x00, 0xBF, 0x00, 0x00, 0x10, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x79, 0xEF,
-        0xB8, 0x02, 0x00, 0x00, 0x00, 0xBF, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xEB, 0xFE,
+        0xB8, 0x02, 0x00, 0x00, 0x00, 0xBF, 0x0C, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xEB, 0xFE,
     ];
     // (3) mov eax,2 (SYS_EXIT) ; xor edi,edi ; syscall ; jmp $
     let ok: [u8; 11] = [0xB8, 0x02, 0x00, 0x00, 0x00, 0x31, 0xFF, 0x0F, 0x05, 0xEB, 0xFE];
-    const _: () = assert!(una_abi::SYS_SBRK == 0x3A && una_abi::SYS_EXIT == 2);
+    const _: () = assert!(una_abi::SYS_SBRK == 0x3A && una_abi::SYS_EXIT == 2 && una_abi::EXIT_OOM == 0x0C);
     let live0 = crate::arch::memory::xwin_live_pages();
     let pt0 = crate::arch::memory::xwin_pt_live();
     let runs: [(&str, &[u8]); 3] = [("appfault-pf", &pf), ("appfault-oom", &oom), ("appfault-exit", &ok)];

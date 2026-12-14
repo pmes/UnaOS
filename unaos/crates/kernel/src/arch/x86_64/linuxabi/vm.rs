@@ -198,13 +198,21 @@ pub fn pool_alloc() -> Option<u64> {
 }
 
 /// A zeroed data frame: from the kernel heap while `heap_ok` (the first [`HEAP_SHARE`] pages of a process), else the pool.
+/// MEMROOM (SR10268, design R6): a heap frame is also an ask of the kernel heap's global term (`usermem`, `What::Linux`,
+/// slotless): refused, the frame comes from the pool exactly as when the heap share is spent — so the shim's heap frames
+/// count in ring 3's `H` and two Linux processes can no longer take the heap's half.
 pub fn alloc_frame(heap_ok: bool) -> Option<u64> {
+    use crate::usermem::{self as um, Ask, Pool, What};
     if heap_ok {
-        if let Ok(l) = core::alloc::Layout::from_size_align(4096, 4096) {
-            let p = unsafe { alloc::alloc::alloc_zeroed(l) };
-            if !p.is_null() {
-                return Some(p as u64);
+        if let Ok(g) = um::ask(Ask { slot: um::SLOT_NONE, pool: Pool::Heap, bytes: PAGE, kernel_extra: 0, limit: u64::MAX, what: What::Linux }) {
+            if let Ok(l) = core::alloc::Layout::from_size_align(4096, 4096) {
+                let p = unsafe { alloc::alloc::alloc_zeroed(l) };
+                if !p.is_null() {
+                    um::commit(g);
+                    return Some(p as u64);
+                }
             }
+            um::cancel(g);
         }
     }
     pool_alloc()
@@ -221,6 +229,7 @@ pub fn free_frame(f: u64) {
         }
     } else if let Ok(l) = core::alloc::Layout::from_size_align(4096, 4096) {
         unsafe { alloc::alloc::dealloc(f as *mut u8, l) };
+        crate::usermem::release_what(crate::usermem::SLOT_NONE, crate::usermem::Pool::Heap, crate::usermem::What::Linux, PAGE); // MEMROOM: the heap frame leaves ring 3's H
     }
 }
 

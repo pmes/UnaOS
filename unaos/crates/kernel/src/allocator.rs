@@ -1183,3 +1183,18 @@ pub mod heapgap {
         FIX.store(0, Relaxed);
     }
 }
+
+// MEMROOM (SR10268, BP-ring3-20) — the heap's free bytes NOW, for `usermem`'s global term: one field read under
+// the heap lock with `heap_census`'s prologue (the x86 poison check, so a death-released heap lock is checked on
+// this path too) and none of its trial loop; 0 after a fatal verdict. Never call it from inside an allocation.
+// At the tail: no line above moves.
+pub fn heap_free() -> usize {
+    let f = arch::without_interrupts(|| {
+        #[allow(unused_mut)] let mut heap = ALLOCATOR.inner.lock(); #[cfg(target_arch = "x86_64")] heappoison::census_check(&ALLOCATOR.inner, &mut heap); #[cfg(target_arch = "x86_64")] heappoison::op(heappoison::OP_CENSUS);
+        let f = if heap_dead() { 0 } else { heap.free() };
+        #[cfg(target_arch = "x86_64")] heappoison::op(0);
+        f
+    });
+    #[cfg(target_arch = "x86_64")] heappoison::say();
+    f
+}

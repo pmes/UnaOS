@@ -186,6 +186,7 @@ pub fn slot_placed(s: usize, window_base: u64) -> bool {
     }
     unsafe {
         slot_free(s); // a recycled slot holds nothing; this is the defensive reset
+        crate::usermem::slot_begin(s); // MEMROOM: once per launch (both paths place through here): the slot's pool, its one-shot caps, its counts
         core::ptr::write_bytes(xl2(s), 0, 512);
         core::ptr::write_bytes(xl3(s), 0, 512);
         xl3(s).add(ARGS_OFF >> 12).write_volatile(page_desc(args_ptr(s) as u64, false, false));
@@ -238,6 +239,39 @@ fn set_heap(s: usize, lo: u64, max: u64) {
     BRK[s].store(lo, Ordering::Release);
 }
 
+// MEMROOM (SR10268, BP-ring3-20): a window frame (data page or L3) comes from the slot's pool — `frames` (identity RAM
+// outside the kernel heap) whenever the pool has a source, the heap only under frames-none — and goes back to the pool
+// that holds it. The budget (`usermem`) is asked BEFORE any is taken (`sys_sbrk`, `place`); the give-back releases.
+fn frame_zeroed(s: usize) -> *mut u8 {
+    match crate::usermem::slot_pool(s) {
+        crate::usermem::Pool::Frames => crate::frames::alloc_page_zeroed().map_or(core::ptr::null_mut(), |pa| pa as *mut u8),
+        crate::usermem::Pool::Heap => unsafe { alloc_zeroed(Layout::from_size_align_unchecked(4096, 4096)) },
+    }
+}
+fn frame_free(s: usize, pa: u64, what: crate::usermem::What) {
+    let pool = if crate::frames::contains(pa) {
+        crate::frames::free_page(pa);
+        crate::usermem::Pool::Frames
+    } else {
+        unsafe { dealloc(pa as *mut u8, Layout::from_size_align_unchecked(4096, 4096)) };
+        crate::usermem::Pool::Heap
+    };
+    crate::usermem::release_what(s, pool, what, 4096);
+}
+/// L3s wired in slot `s`'s window now.
+fn wired_tables(s: usize) -> u64 {
+    let i0 = XWIN_OFF / (512 * 4096);
+    (i0..i0 + XWIN_PTS).filter(|&i| unsafe { xl2(s).add(i).read_volatile() } != 0).count() as u64
+}
+/// L3s a mapping of window offsets `[a, b)` would newly wire in slot `s`.
+fn new_tables(s: usize, a: u64, b: u64) -> u64 {
+    if b <= a {
+        return 0;
+    }
+    let (i0, i1) = ((a / (512 * 4096)) as usize, ((b - 1) / (512 * 4096)) as usize);
+    (i0..=i1).filter(|&i| unsafe { xl2(s).add(i).read_volatile() } == 0).count() as u64
+}
+
 /// The leaf for ext offset `off` (inside the ELF window), wiring its L2 entry to a fresh zeroed heap L3 on
 /// first use (WINDOW2). Null = the heap has no frame for the table.
 unsafe fn leaf(s: usize, off: usize) -> *mut u64 {
@@ -245,7 +279,7 @@ unsafe fn leaf(s: usize, off: usize) -> *mut u64 {
     unsafe {
         let l2e = xl2(s).add(i);
         if l2e.read_volatile() == 0 {
-            let t = alloc_zeroed(Layout::from_size_align_unchecked(4096, 4096));
+            let t = frame_zeroed(s); // MEMROOM: from the slot's pool (frames; the heap only under frames-none)
             if t.is_null() {
                 return core::ptr::null_mut();
             }
@@ -277,7 +311,7 @@ unsafe fn map_page(s: usize, off: usize, w: bool, x: bool) -> Result<(), ()> {
             let old_w = old & AP_RO_ALL == AP_EL0;
             (w || old_w, x || old_x, old & ADDR)
         } else {
-            let p = alloc_zeroed(Layout::from_size_align_unchecked(4096, 4096));
+            let p = frame_zeroed(s); // MEMROOM: from the slot's pool
             if p.is_null() {
                 return Err(());
             }
@@ -334,7 +368,7 @@ unsafe fn unmap_page(s: usize, off: usize, live: bool) {
     if live {
         flush_va(s, EXT_BASE + off as u64);
     }
-    unsafe { dealloc((e & ADDR) as *mut u8, Layout::from_size_align_unchecked(4096, 4096)) };
+    frame_free(s, e & ADDR, crate::usermem::What::Heap); // MEMROOM: back to the pool it came from, and out of the slot's held
     PAGES[s].fetch_sub(1, Ordering::AcqRel);
     LIVE.fetch_sub(1, Ordering::AcqRel);
 }
@@ -356,7 +390,7 @@ pub unsafe fn slot_free(s: usize) {
         let t = wl3(s, i);
         unsafe { xl2(s).add(i).write_volatile(0) };
         publish();
-        unsafe { dealloc(t as *mut u8, Layout::from_size_align_unchecked(4096, 4096)) }; // WINDOW2: the L3 is a heap frame
+        frame_free(s, t as u64, crate::usermem::What::Table); // WINDOW2: the L3 is a window frame (MEMROOM: frames, or the heap under frames-none)
         L3_LIVE.fetch_sub(1, Ordering::AcqRel);
     }
     if PLACED[s].swap(0, Ordering::AcqRel) != 0 {
@@ -367,11 +401,31 @@ pub unsafe fn slot_free(s: usize) {
     }
     publish();
     set_heap(s, 0, 0);
+    crate::usermem::slot_end(s); // MEMROOM: the slot holds nothing now, or `[mem] leak` says what
 }
 
 /// Frames held in ELF windows across every slot.
 pub fn live_pages() -> u64 {
     LIVE.load(Ordering::Acquire)
+}
+/// Data frames slot `s` holds in its window.
+fn live_slot(s: usize) -> u64 {
+    PAGES.peek(s).map_or(0, |p| p.load(Ordering::Acquire))
+}
+
+/// MEMROOM: `SYS_MEM_ROOM(which)` — the caller's room, rounded down to 1 MiB, cached per tick (`usermem::room_cached`):
+/// `MEM_ROOM_HEAP` = its `SYS_SBRK` (the window left and the global term of its pool), `MEM_ROOM_SURFACE` = a new
+/// surface's frames. 0 when no heap is armed; `-EINVAL` for another `which`.
+pub fn sys_mem_room(which: u64) -> i64 {
+    let Some(s) = current_slot() else { return 0 };
+    match which {
+        una_abi::MEM_ROOM_HEAP => {
+            let (max, cur) = (BRK_MAX[s].load(Ordering::Acquire), BRK[s].load(Ordering::Acquire));
+            if max == 0 { 0 } else { crate::usermem::room_cached(s, 0, crate::usermem::slot_pool(s), max.saturating_sub(cur)) as i64 }
+        }
+        una_abi::MEM_ROOM_SURFACE => crate::usermem::room_cached(s, 1, crate::usermem::Pool::Frames, u64::MAX) as i64,
+        _ => una_abi::EINVAL,
+    }
 }
 
 /// RING3ABI2 M5: `SYS_SBRK(delta)` on aarch64 — the x86 semantics: the OLD break VA, or `-ENOMEM` (past the
@@ -394,18 +448,34 @@ pub fn sys_sbrk(delta: i64) -> i64 {
     let new = new as u64;
     let up = |v: u64| (v + 0xFFF) & !0xFFF;
     if new > cur {
-        let mut p = up(cur);
-        while p < up(new) {
+        // MEMROOM: the pages and window tables this growth wires are asked for before any frame is taken; past the
+        // room the asker is REFUSED (-ENOMEM) and runs on.
+        use crate::usermem::{self as um, Ask, What};
+        let (a, b, pool) = (up(cur), up(new), um::slot_pool(s));
+        let g = match um::ask(Ask { slot: s, pool, bytes: (b - a) + new_tables(s, a, b) * 4096, kernel_extra: 0, limit: u64::MAX, what: What::Heap }) {
+            Ok(g) => g,
+            Err(r) => {
+                drop(_g);
+                return um::refuse(r);
+            }
+        };
+        let t0 = wired_tables(s);
+        let mut p = a;
+        while p < b {
             if unsafe { map_page(s, p as usize, true, false) }.is_err() {
+                um::settle(g, (p - a) + (wired_tables(s) - t0) * 4096); // what this call took is held; the unwind gives its pages back
                 let mut q = up(cur);
                 while q < p {
                     unsafe { unmap_page(s, q as usize, true) };
                     q += 4096;
                 }
-                return una_abi::ENOMEM;
+                drop(_g);
+                return um::refused(s, pool, b - a, um::Why::Frames, What::Heap); // MEMROOM: the pool had no page below the room; this call's pages are unwound above
             }
             p += 4096;
         }
+        um::settle(g, (b - a) + (wired_tables(s) - t0) * 4096);
+        um::granted(s);
         publish();
     } else if new < cur {
         let mut p = up(new);
@@ -600,29 +670,47 @@ fn place(b: &[u8]) -> Result<(usize, u64, u64, u32), &'static str> {
             return Err(e.as_str());
         }
     }
+    // MEMROOM: the image's pages, its stack and their tables are asked for before the slot is claimed (pending until
+    // mapped, then held by the slot); refused = nothing claimed, the line and the card.
+    use crate::usermem::{self as um, Ask, What};
+    let stack_lo = top - stack as u64;
+    let mut need = (top - stack_lo) + 4096 * (2 + ((top - stack_lo) >> 21));
+    for sg in &segs[..n] {
+        let (a, e) = (sg.vaddr & !0xFFF, (sg.vaddr + sg.memsz as u64 + 0xFFF) & !0xFFF);
+        need += (e - a) + 4096 * (2 + ((e - a) >> 21));
+    }
+    let mut g = um::ask(Ask { slot: um::SLOT_NONE, pool: um::program_pool(), bytes: need, kernel_extra: 0, limit: u64::MAX, what: What::Image("A program") }).map_err(|r| {
+        um::refuse(r);
+        "image + stack exceed the memory room (-ENOMEM, R90)"
+    })?;
     // Validated: claim the slot LAST, and unwind through the ordinary teardown on any failure.
-    let s = super::uslots::alloc_user_slot().ok_or("no free address-space slot")?;
-    let fail = |why: &'static str| -> Result<(usize, u64, u64, u32), &'static str> {
+    let Some(s) = super::uslots::alloc_user_slot() else {
+        um::cancel(g);
+        return Err("no free address-space slot");
+    };
+    g.bind(s);
+    let fail = |g: um::Grant, why: &'static str| -> Result<(usize, u64, u64, u32), &'static str> {
         serial_println!(":: RING3ABI2: refused slot={} reason={} ::", s, why);
+        um::settle(g, (live_slot(s) + wired_tables(s)) * 4096); // what was mapped is held, so the teardown's release balances
         unsafe { super::uslots::teardown_user_slot(asid_of(s)) };
         Err(why)
     };
     if !slot_placed(s, super::uslots::user_region().0) {
-        return fail("the extension GiB is in use on this board");
+        return fail(g, "the extension GiB is in use on this board");
     }
     for sg in &segs[..n] {
         let (w, x) = (sg.flags & PF_W != 0, sg.flags & PF_X != 0);
         let mut p = sg.vaddr & !0xFFF;
         while p < (sg.vaddr + sg.memsz as u64 + 0xFFF) & !0xFFF {
             if unsafe { map_page(s, p as usize, w, x) }.is_err() {
-                return fail("out of frames, or segments share a page with conflicting W/X");
+                return fail(g, "out of frames, or segments share a page with conflicting W/X");
             }
             p += 4096;
         }
     }
     for sg in &segs[..n] {
         if !copy_in(s, sg.vaddr as usize, &b[sg.off..sg.off + sg.filesz]) {
-            return fail("segment copy hit an unmapped page");
+            return fail(g, "segment copy hit an unmapped page");
         }
         if sg.flags & PF_X != 0 {
             let mut p = sg.vaddr & !0xFFF;
@@ -634,14 +722,14 @@ fn place(b: &[u8]) -> Result<(usize, u64, u64, u32), &'static str> {
             }
         }
     }
-    let stack_lo = top - stack as u64;
     let mut p = stack_lo;
     while p < top {
         if unsafe { map_page(s, p as usize, true, false) }.is_err() {
-            return fail("out of frames mapping the stack");
+            return fail(g, "out of frames mapping the stack");
         }
         p += 4096;
     }
+    um::settle(g, (live_slot(s) + wired_tables(s)) * 4096); // MEMROOM: pending -> held, exactly what was mapped
     publish();
     let heap_lo = (max_end + 0xFFF) & !0xFFF;
     set_heap(s, heap_lo, stack_lo - 4096);
@@ -663,6 +751,9 @@ pub fn selftest_probe() -> Option<bool> {
     let placed = slot_placed(s, super::uslots::user_region().0);
     let off = XWIN_OFF + XWIN_BYTES / 2;
     let mapped = placed && unsafe { map_page(s, off, true, false) }.is_ok();
+    if let Ok(g) = crate::usermem::ask(crate::usermem::Ask { slot: s, pool: crate::usermem::slot_pool(s), bytes: 2 * 4096, kernel_extra: 0, limit: u64::MAX, what: crate::usermem::What::Heap }) {
+        crate::usermem::settle(g, (live_slot(s) + wired_tables(s)) * 4096); // MEMROOM: the probe's frames are held, so the teardown's release balances
+    }
     let rw = mapped && copy_in(s, off, b"RING3ABI2") && frame_ptr(s, off).is_some_and(|f| unsafe { core::slice::from_raw_parts(f, 9) } == b"RING3ABI2");
     unsafe { super::uslots::teardown_user_slot(asid_of(s)) };
     let freed = live_pages() == live0 && l3_live() == l3_0; // WINDOW2: the heap L3 goes back too

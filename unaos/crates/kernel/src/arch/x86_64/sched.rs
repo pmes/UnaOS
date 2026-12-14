@@ -8839,6 +8839,12 @@ fn term_stash(cr3: u64, id: u64, cause: Cause) {
     }
 }
 
+/// MEMROOM (SR10268): name the CURRENT program's end "closed by memory" (`usermem::on_exit` said so): the free edge prints
+/// `cause=oom:<kb>` and posts `usermem::closed_card`. First cause wins, so it is called before any other.
+pub fn note_oom(kb: u64) {
+    term_stash(current_user_cr3().unwrap_or(0), current_id().unwrap_or(0), Cause::Oom { kb });
+}
+
 /// APPFAULT M1 — THE ONE WAY A RING-3 PROGRAM IS ENDED BY THE KERNEL. `id` is the dying task — the CURRENT
 /// task: every caller (the CPL-3 fault net, `SYS_SBRK`'s OOM) runs on the dying task's own kernel stack, the
 /// context `sys_exit` runs in. Records the kill on the program's Proc row (`record_ring3_kill`, so `run`'s
@@ -8908,7 +8914,9 @@ fn term_release_edge(s: usize, cr3: u64, id: u64) {
     END_KB[s].store(freed_kb, Ordering::Relaxed);
     END_WIN[s].store(windows as u64, Ordering::Relaxed);
     END_AT[s].store(END_SEQ.fetch_add(1, Ordering::AcqRel) + 1, Ordering::Release);
-    if matches!(w >> 56, TERM_FAULT | TERM_OOM) {
+    if w >> 56 == TERM_OOM {
+        crate::usermem::closed_card(name); // MEMROOM: the ONE "ran out of memory and closed" card
+    } else if w >> 56 == TERM_FAULT {
         let mut b = [0u8; 96];
         let mut t = TermBuf { b: &mut b, n: 0 };
         let _ = core::fmt::Write::write_fmt(&mut t, format_args!("{} stopped: {}", name, CauseFmt(w)));
