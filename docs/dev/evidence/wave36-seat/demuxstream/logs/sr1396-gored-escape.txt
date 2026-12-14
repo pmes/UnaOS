@@ -1,0 +1,50 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 4.86s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/d08e974d3352d019/out/demux_core-d08e974d3352d019)
+
+running 2 tests
+test build::table::kats::demuxstreamtable_runs_and_keys ... ok
+test build::table::kats::demuxstreamtable_offset_escape_boundary ... FAILED
+
+failures:
+
+---- build::table::kats::demuxstreamtable_offset_escape_boundary stdout ----
+
+thread 'build::table::kats::demuxstreamtable_offset_escape_boundary' (20289) panicked at unaos/libs/media/demux_core/src/build/table.rs:213:9:
+assertion `left == right` failed: 2^32, 2^32 + 1 and the block-edge jump escape; 2^32 - 1 does not
+  left: 0
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    build::table::kats::demuxstreamtable_offset_escape_boundary
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 27 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p demux_core --lib`
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+    Finished `test` profile [unoptimized] target(s) in 0.33s
+     Running tests/moov_bytes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/6b4d42ce1f16e1cf/out/moov_bytes-6b4d42ce1f16e1cf)
+
+running 1 test
+test demuxstreamtable_past_4g_offsets_at_the_escape_boundary ... FAILED
+
+failures:
+
+---- demuxstreamtable_past_4g_offsets_at_the_escape_boundary stdout ----
+
+thread 'demuxstreamtable_past_4g_offsets_at_the_escape_boundary' (20319) panicked at unaos/libs/media/demux_core/tests/moov_bytes.rs:248:5:
+assertion `left == right` failed
+  left: [48, 4294967343, 4294967343, 4294967344]
+ right: [48, 4294967343, 8589934639, 12884901936]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    demuxstreamtable_past_4g_offsets_at_the_escape_boundary
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p demux_core --test moov_bytes`

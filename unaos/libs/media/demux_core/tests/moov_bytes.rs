@@ -258,3 +258,64 @@ fn demuxstreamtable_past_4g_offsets_at_the_escape_boundary() {
     println!("past_4g: ({:#018x}, {}), finish writes {:?}", h, total, writes);
     assert_eq!((h, total), PAST_4G, "the file past 4 GiB moved");
 }
+
+/// Every write's (offset, length), nothing kept.
+#[derive(Clone, Default)]
+struct Log(Rc<RefCell<Vec<(u64, usize)>>>);
+
+impl Sink for Log {
+    type Error = std::convert::Infallible;
+    fn write_at(&mut self, off: u64, bytes: &[u8]) -> Result<(), Self::Error> {
+        self.0.borrow_mut().push((off, bytes.len()));
+        Ok(())
+    }
+}
+
+/// DEMUX-STREAM-TABLE (SR1396, MEASURE condition 2): the 2-hour shape's finish (180,000 avc1 frames with an IDR every 25,
+/// 337,500 AAC units): how many writes it makes, how many of them land below the end already written (a box size whose
+/// header left the 64 KiB buffer, and the mdat size), and how far back the furthest reaches. Every sink in the tree
+/// takes such a write: it is the kind the mdat size's patch has always been.
+#[test]
+fn demuxstreamtable_two_hour_finish_writes() {
+    let log = Log::default();
+    let mut st = Mp4Stream::begin(log.clone()).unwrap();
+    let tb = Timebase { num: 1, den: 25 };
+    let vi = st.track(build::coded_video_spec(1, *b"avc1", Some(*b"avcC"), vec![1, 0x64, 0, 0x28], 1920, 1080, tb));
+    let ai = st.track(build::mp4a_spec(2, 48_000, 2, &[0x11, 0x90], 3, 128_000));
+    let mut a = 0usize;
+    for k in 0..180_000usize {
+        st.push(vi, build::coded_video_sample(tb, k % 25 == 0, vec![k as u8; 1 + k % 3], k as i64, k as i64)).unwrap();
+        while (a + 1) * 1024 <= (k + 1) * 1920 {
+            st.push(ai, build::mp4a_sample(a as u64, vec![a as u8; 1 + a % 3])).unwrap();
+            a += 1;
+        }
+    }
+    assert_eq!(a, 337_500);
+    let moov_at = st.len();
+    let mark = log.0.borrow().len();
+    let (_, total) = st.finish(&Mp4Options::default(), &Mp4Extras::default()).unwrap();
+    let w = log.0.borrow()[mark..].to_vec();
+    let mut end = moov_at;
+    let (mut appends, mut patches, mut reach, mut biggest, mut mdat) = (0usize, 0usize, 0u64, 0usize, Vec::new());
+    for &(off, n) in &w {
+        if off >= end {
+            assert_eq!(off, end, "the moov is written in order");
+            appends += 1;
+            biggest = biggest.max(n);
+            end = off + n as u64;
+        } else if off < moov_at {
+            mdat.push((off, n));
+        } else {
+            assert_eq!(n, 4, "a box size");
+            patches += 1;
+            reach = reach.max(end - off);
+        }
+    }
+    assert_eq!(end, total);
+    assert_eq!(mdat, vec![(40u64, 8usize)], "the mdat's size, as before");
+    println!("2 h finish: moov {} B, {} appends (largest {} B), {} box sizes written back, the furthest {} B back; the mdat size at 40", total - moov_at, appends, biggest, patches, reach);
+    assert_eq!((total - moov_at, appends, biggest, patches, reach), TWO_HOUR_FINISH);
+}
+
+/// Measured at SR1396 (moov bytes, appends, the largest append, box sizes written back, the furthest reach back).
+const TWO_HOUR_FINISH: (u64, usize, usize, usize, u64) = (4_169_821, 64, 65_536, 14, 4_128_765);
