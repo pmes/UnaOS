@@ -1,0 +1,6 @@
+C5 go-reds (by name; each mutation restored and cmp-checked; timeline_core render::tests):
+1. the raster ignored in Renderer::new -> striarender_raster_constant_colour rc=101; striarender_raster_budget_admits_stack rc=101
+2. yuv_core::scale nearest_rows ceil sampling -> striarender_raster_split_at_half rc=101 (after the 33x25 case was added: at 32x24 every source column is an exact integer and the first ceil run passed, rc=0)
+3. the grade over the whole box (bars graded) on the fit-at-pull road -> striarender_raster_fit_at_pull_equals_fit_at_show rc=101
+4. the title asked at twice the raster -> striarender_raster_title_fraction rc=101
+5. Adopt not fitted under a raster (show-time road) -> striarender_raster_adopt_fits rc=101

@@ -22,9 +22,12 @@ pub(crate) struct Run<V: VideoRun> {
     src: SourceId,
     origin: i64,
     v: V,
-    peeked: Option<V::Pic>,
-    last: Option<V::Pic>,
-    back: VecDeque<V::Pic>,
+    peeked: Option<Held<V::Pic>>,
+    last: Option<Held<V::Pic>>,
+    back: VecDeque<Held<V::Pic>>,
+    /// STRIARENDER C5 (SR1385): under a caller's raster, each picture is fitted into the `w x h` box by this policy as it
+    /// is pulled (the source picture dropped at once); `None`: the run holds source pictures (today's road).
+    fit: Option<(SizePolicy, u32, u32)>,
     /// The size of the last frame this run showed (the size event's one line per change).
     size: Option<(u32, u32)>,
     track: (u32, u32),
@@ -35,6 +38,57 @@ impl<V: VideoRun> Run<V> {
     fn held(&self) -> usize {
         self.peeked.iter().chain(self.last.iter()).chain(self.back.iter()).map(|p| p.bytes()).sum()
     }
+}
+
+/// STRIARENDER C5 (SR1385): a picture a run holds: the source's own, or (under a caller's raster) already fitted into
+/// the raster box at pull time.
+#[derive(Clone)]
+pub(crate) enum Held<P> {
+    Src(P),
+    Fit(Fitted),
+}
+
+/// A picture fitted into the raster box at pull: its time, its own size (the size events read it), the box's RGBA (bars
+/// `FIELD`) and the rect the picture covers in the box (the grade is applied there only, so the bars stay `FIELD`).
+#[derive(Clone)]
+pub(crate) struct Fitted {
+    pts: i64,
+    now: (u32, u32),
+    rgba: Vec<u8>,
+    dst: yuv_core::scale::Rect,
+}
+
+impl<P: Picture> Held<P> {
+    fn pts_ns(&self) -> i64 {
+        match self {
+            Held::Src(p) => p.pts_ns(),
+            Held::Fit(f) => f.pts,
+        }
+    }
+    fn bytes(&self) -> usize {
+        match self {
+            Held::Src(p) => p.bytes(),
+            Held::Fit(f) => f.rgba.len(),
+        }
+    }
+}
+
+/// STRIARENDER C5: source picture `p` fitted into a `w x h` box by `fit` NOW, through the same road `reel_rgba` fits a
+/// frame by at show time (`Canvas::blit_policy`: `SizePolicy::place` + yuv_core::scale's ONE `nearest_rows`, bars
+/// `FIELD`); one transient full-size conversion, dropped on return. A picture of the box's size is converted only.
+fn fit_pic<P: Picture>(p: &P, fit: SizePolicy, w: u32, h: u32) -> Fitted {
+    let (sw, sh) = p.size();
+    let mut full = alloc::vec![0u8; sw as usize * sh as usize * 4];
+    p.rgba_into(&mut full);
+    let whole = yuv_core::scale::Rect { w: w as usize, h: h as usize, x: 0, y: 0 };
+    if (sw, sh) == (w, h) {
+        return Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: full, dst: whole };
+    }
+    let dst = fit.place(sw as usize, sh as usize, w as usize, h as usize).dst;
+    let mut c = Canvas::new(w, h, Order::Rgba);
+    c.rect(0, 0, w as i64, h as i64, FIELD);
+    c.blit_policy(&Still { width: sw, height: sh, rgba: full }, 0, 0, w, h, fit);
+    Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: c.px, dst }
 }
 
 /// The runs a step decodes on.
@@ -66,20 +120,22 @@ impl<V: VideoRun> Runs<V> {
 
 /// A picture the road hands on: a source picture, or RGBA the core made (a title card, a sequence file).
 pub(crate) enum Shot<P> {
-    Pic(P),
+    Pic(Held<P>),
     Rgba { w: u32, h: u32, px: Vec<u8> },
 }
 
 impl<P: Picture> Shot<P> {
     fn size(&self) -> (u32, u32) {
         match self {
-            Shot::Pic(p) => p.size(),
+            Shot::Pic(Held::Src(p)) => p.size(),
+            Shot::Pic(Held::Fit(f)) => f.now,
             Shot::Rgba { w, h, .. } => (*w, *h),
         }
     }
     fn rgba(&self) -> Vec<u8> {
         match self {
-            Shot::Pic(p) => {
+            Shot::Pic(Held::Fit(f)) => f.rgba.clone(),
+            Shot::Pic(Held::Src(p)) => {
                 let (w, h) = p.size();
                 let mut out = alloc::vec![0u8; w as usize * h as usize * 4];
                 p.rgba_into(&mut out);
@@ -103,6 +159,10 @@ pub(crate) struct Cx<'a> {
     /// A clock drives this render: a layer that does not fit is a named refusal (else `Error::Room`).
     pub live: bool,
     pub out_t: i64,
+    /// STRIARENDER C5 (SR1385): the raster is the caller's: Adopt fits as Letterbox (a frame never leaves the raster).
+    pub fixed: bool,
+    /// Under `fixed`, runs fit each picture at pull (the default; false only for the test's show-time reference road).
+    pub fit_pull: bool,
 }
 
 impl Cx<'_> {
@@ -123,6 +183,9 @@ impl Cx<'_> {
 }
 
 fn pic_bytes<S: Source>(cx: &Cx, src: &S, id: SourceId) -> usize {
+    if cx.fixed && cx.fit_pull {
+        return cx.raster(); // STRIARENDER C5: a run holds raster-box pictures
+    }
     src.facts(cx.tl, id).and_then(|f| f.video).map_or(cx.w as usize * cx.h as usize * 4, |v| v.pic_bytes)
 }
 
@@ -243,7 +306,8 @@ fn frame<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: 
         let v = src.open_video(id, key, proxy)?;
         let track = v.track_size();
         let size = v.proxied().then_some(track);
-        *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), size, track, done: false });
+        let fit = run_fit(cx, id);
+        *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size, track, done: false });
         cx.report.seeks += 1;
     }
     let r = slot.as_mut().expect("opened above");
@@ -254,19 +318,28 @@ fn frame<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: 
     f.map(Shot::Pic)
 }
 
-/// The next picture of run `r` (peeked first).
-fn pull<V: VideoRun>(r: &mut Run<V>) -> Result<Option<V::Pic>, Error> {
+/// STRIARENDER C5: the fit a run of `id` applies at pull: under a caller's raster the reel's policy as a mix places it
+/// (`reel_fit(.., false)`: Adopt is Letterbox), into the raster; else none.
+fn run_fit(cx: &Cx, id: SourceId) -> Option<(SizePolicy, u32, u32)> {
+    (cx.fixed && cx.fit_pull).then(|| (cx.tl.reel_fit(id, false), cx.w, cx.h))
+}
+
+/// The next picture of run `r`: the source's own, or under a caller's raster fitted at once (the source picture dropped).
+fn pull<V: VideoRun>(r: &mut Run<V>) -> Result<Option<Held<V::Pic>>, Error> {
     if r.done {
         return Ok(None);
     }
     let p = r.v.pull()?;
     r.done = p.is_none();
-    Ok(p)
+    Ok(p.map(|p| match r.fit {
+        Some((fit, w, h)) => Held::Fit(fit_pic(&p, fit, w, h)),
+        None => Held::Src(p),
+    }))
 }
 
 /// The picture on screen at source time `target` (ns): the first within `tol`; earlier ones decoded unseen; a later
 /// one (a source slower than the timeline) holds the last.
-fn show<V: VideoRun>(r: &mut Run<V>, target: i64, tol: i64, runup: &mut u64) -> Result<V::Pic, Error> {
+fn show<V: VideoRun>(r: &mut Run<V>, target: i64, tol: i64, runup: &mut u64) -> Result<Held<V::Pic>, Error> {
     loop {
         if r.peeked.is_none() {
             r.peeked = pull(r)?;
@@ -287,7 +360,7 @@ fn show<V: VideoRun>(r: &mut Run<V>, target: i64, tol: i64, runup: &mut u64) -> 
 }
 
 /// The picture at `src_t` when `slot`'s run of `id` (no `seek`) steps backwards; `None`: the forward road.
-fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: SourceId, src_t: i64, seek: Option<i64>) -> Result<Option<<S::V as VideoRun>::Pic>, Error> {
+fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: SourceId, src_t: i64, seek: Option<i64>) -> Result<Option<Held<<S::V as VideoRun>::Pic>>, Error> {
     let target = cx.tl.tb.to_ns(src_t);
     let tol = cx.tol;
     let Some(r) = slot.as_mut().filter(|r| r.src == id && seek.is_none()) else { return Ok(None) };
@@ -321,7 +394,8 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
     *slot = None;
     let v = src.open_video(id, key, false)?;
     let track = v.track_size();
-    *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), size: None, track, done: false });
+    let fit = run_fit(cx, id);
+    *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size: None, track, done: false });
     cx.report.seeks += 1;
     let r = slot.as_mut().expect("opened above");
     loop {
@@ -365,6 +439,22 @@ fn reel_rgba<S: Source>(cx: &mut Cx, src: &mut S, id: SourceId, f: &Shot<<S::V a
     let reel = src.facts(cx.tl, id).and_then(|x| x.video).map(|v| (v.w, v.h)).filter(|&(rw, rh)| rw > 0 && rh > 0).unwrap_or(now);
     let last = slot.as_mut().and_then(|r| r.size.replace(now));
     let rt = slot.as_ref().map(|r| r.track);
+    if let Shot::Pic(Held::Fit(fz)) = f {
+        // STRIARENDER C5 (SR1385): fitted at pull into the raster box; the same events at show, the grade on the picture's
+        // rect only (the bars stay FIELD, as a grade before the fit leaves them)
+        let mut rgba = fz.rgba.clone();
+        if g != Grade::IDENTITY {
+            let (bw, d) = (w as usize, fz.dst);
+            for y in d.y..d.y + d.h {
+                g.apply(&mut rgba[(y * bw + d.x) * 4..(y * bw + d.x + d.w) * 4]);
+            }
+        }
+        if now != (w, h) && last != Some(now) {
+            let bx = crate::reel_box(reel, (w, h));
+            src.event(Event::Size { src: id, from: now, to: bx, fit: cx.tl.reel_fit(id, false), adopted: false, switch: reel == bx });
+        }
+        return (rgba, w, h);
+    }
     let mut rgba = f.rgba();
     if g != Grade::IDENTITY {
         g.apply(&mut rgba);
@@ -373,7 +463,7 @@ fn reel_rgba<S: Source>(cx: &mut Cx, src: &mut S, id: SourceId, f: &Shot<<S::V a
         return (rgba, w, h);
     }
     let bx = crate::reel_box(reel, (w, h));
-    let fit = if fit == SizePolicy::Adopt && rt.is_some_and(|t| t != reel) { SizePolicy::Letterbox } else { fit };
+    let fit = if fit == SizePolicy::Adopt && (cx.fixed || rt.is_some_and(|t| t != reel)) { SizePolicy::Letterbox } else { fit }; // STRIARENDER C5: under a caller's raster Adopt fits
     if fit == SizePolicy::Adopt {
         if last != Some(now) {
             src.event(Event::Size { src: id, from: now, to: now, fit, adopted: true, switch: reel == bx });
@@ -402,8 +492,8 @@ fn cropped(tl: &Timeline, track: Option<usize>, out_t: i64, outgoing: bool, rgba
 }
 
 // ---- STRIAEXPORT (LEDGER SR1365): `own` with the planes hook (named tail block) ----
-/// [`own`] for a step with no mix, presented through `sink`: the picture untouched at the raster (identity grade, no
-/// crop, the programme's size) goes to `present_planes` when it has planes and the sink takes them (the run's size
+/// [`own`] for a step with no mix, presented through `sink`: the SOURCE picture the run holds (`Held::Src`; never a
+/// picture fitted under a caller's raster) untouched at the raster (identity grade, no crop, the programme's size) goes to `present_planes` when it has planes and the sink takes them (the run's size
 /// recorded as `reel_rgba` records it); else `own`'s own RGBA to `present`.
 pub(crate) fn own_planes<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mut S, s: &Step, id: SourceId, sink: &mut dyn super::FrameSink) -> Result<(), Error> {
     let held = runs.held();
@@ -415,7 +505,9 @@ pub(crate) fn own_planes<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mu
     let g = tl.grade_at(s.track, s.out_t, false);
     let crop = s.track.map_or(crate::Crop::NONE, |ti| tl.crop_at(ti, s.out_t, false));
     let uncropped = crop == crate::Crop::NONE || s.track.is_some_and(|ti| tl.xform_at(ti, s.out_t) != crate::Xform::NONE);
-    if let Shot::Pic(p) = &f {
+    // STRIARENDER C5 (SR1385): under a caller's raster a run holds fitted RGBA (`Held::Fit`), never the source picture:
+    // planes are offered only for a source picture the run really holds (`Held::Src`), at the raster's size.
+    if let Shot::Pic(Held::Src(p)) = &f {
         if g == Grade::IDENTITY && uncropped && p.size() == (cx.w, cx.h) {
             if let Some(pl) = p.planes() {
                 if sink.present_planes(cx.out_t, &pl) {

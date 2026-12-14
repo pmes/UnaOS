@@ -22,6 +22,10 @@ fn px(s: u32, t: i64) -> [u8; 4] {
 struct Pic {
     s: u32,
     t: i64,
+    /// STRIARENDER C5: its size, and (split) its right half in source `s + 3`'s colour.
+    w: u32,
+    h: u32,
+    split: bool,
 }
 
 impl Picture for Pic {
@@ -29,14 +33,15 @@ impl Picture for Pic {
         self.t * TICK_NS
     }
     fn size(&self) -> (u32, u32) {
-        (W, H)
+        (self.w, self.h)
     }
     fn bytes(&self) -> usize {
-        (W * H * 4) as usize
+        (self.w * self.h * 4) as usize
     }
     fn rgba_into(&self, out: &mut [u8]) {
-        for c in out.chunks_exact_mut(4) {
-            c.copy_from_slice(&px(self.s, self.t));
+        for (i, c) in out.chunks_exact_mut(4).enumerate() {
+            let right = self.split && (i as u32 % self.w) >= self.w / 2;
+            c.copy_from_slice(&px(if right { self.s + 3 } else { self.s }, self.t));
         }
     }
 }
@@ -44,6 +49,8 @@ impl Picture for Pic {
 struct Run {
     s: u32,
     next: i64,
+    size: (u32, u32),
+    split: bool,
     log: alloc::rc::Rc<core::cell::RefCell<Vec<(u32, i64)>>>,
 }
 
@@ -53,13 +60,13 @@ impl VideoRun for Run {
         if self.next >= 100 {
             return Ok(None);
         }
-        let p = Pic { s: self.s, t: self.next };
+        let p = Pic { s: self.s, t: self.next, w: self.size.0, h: self.size.1, split: self.split };
         self.log.borrow_mut().push((self.s, self.next));
         self.next += 1;
         Ok(Some(p))
     }
     fn track_size(&self) -> (u32, u32) {
-        (W, H)
+        self.size
     }
     fn origin_ns(&self) -> i64 {
         0
@@ -108,6 +115,10 @@ impl AudioRun for ARun {
 
 #[derive(Default)]
 struct Synth {
+    /// STRIARENDER C5: the pictures' size (`None`: W x H), the split picture, the sizes a title card was asked at.
+    size: Option<(u32, u32)>,
+    split: bool,
+    titles: Vec<(u32, u32)>,
     pre: u32,
     opens: Vec<(u32, i64)>,
     pulls: alloc::rc::Rc<core::cell::RefCell<Vec<(u32, i64)>>>,
@@ -130,7 +141,10 @@ impl Source for Synth {
     type A = ARun;
     fn facts(&self, _: &Timeline, _: SourceId) -> Option<Facts> {
         Some(Facts {
-            video: Some(VideoFacts { w: W, h: H, origin_ns: 0, pic_bytes: (W * H * 4) as usize }),
+            video: Some({
+                let (w, h) = self.size.unwrap_or((W, H));
+                VideoFacts { w, h, origin_ns: 0, pic_bytes: (w * h * 4) as usize }
+            }),
             audio: Some(AudioFacts { rate: RATE, channels: 2, origin_ns: 0, preroll: self.pre }),
             seq: None,
         })
@@ -140,9 +154,10 @@ impl Source for Synth {
     }
     fn open_video(&mut self, src: SourceId, key_ns: i64, _: bool) -> Result<Run, Error> {
         self.opens.push((src.0, key_ns / TICK_NS));
-        Ok(Run { s: src.0, next: key_ns / TICK_NS, log: self.pulls.clone() })
+        Ok(Run { s: src.0, next: key_ns / TICK_NS, log: self.pulls.clone(), size: self.size.unwrap_or((W, H)), split: self.split })
     }
     fn title(&mut self, _: &str, _: &crate::TitleStyle, w: u32, h: u32) -> crate::view::Still {
+        self.titles.push((w, h));
         crate::view::Still { width: w, height: h, rgba: [0, 0, 0, 255].repeat((w * h) as usize) }
     }
     fn seq_usable(&self, _: SourceId, _: u64) -> bool {
@@ -166,12 +181,13 @@ impl Source for Synth {
 }
 
 #[derive(Default)]
-struct Frames(Vec<(i64, Vec<u8>)>);
+struct Frames(Vec<(i64, Vec<u8>)>, Vec<(u32, u32)>);
 
 impl FrameSink for Frames {
     fn present(&mut self, out_t: i64, w: u32, h: u32, rgba: &[u8]) {
-        assert_eq!((w, h), (W, H));
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
         self.0.push((out_t, rgba.to_vec()));
+        self.1.push((w, h));
     }
 }
 
@@ -471,4 +487,129 @@ fn striapanautomation_mix_into_ramps_between_edges() {
         }
     }
     assert_eq!(a, b, "equal edges are the static pan");
+}
+
+// ---- STRIARENDER C5 (LEDGER SR1385): the caller's raster ----
+
+/// Every frame of `tl` rendered offline from `src` at `raster`; `late`: the show-time reference road.
+fn at_raster(tl: &Timeline, mut src: Synth, raster: Option<(u32, u32)>, late: bool) -> (Frames, Synth) {
+    let mut r = Renderer::new(tl, 0..tl.end_playing(), &src, &Synth::default(), Budget::UNBOUNDED, Options { raster, ..Options::default() }).unwrap();
+    if late {
+        r.fit_at_show();
+    }
+    let mut f = Frames::default();
+    r.render_video_all(&mut src, &mut f).unwrap();
+    (f, src)
+}
+
+fn big() -> Synth {
+    Synth { size: Some((64, 48)), ..Default::default() }
+}
+
+#[test]
+fn striarender_raster_constant_colour() {
+    let (tl, ids) = tl_of(&[(0, 0, 4, 0)], 1);
+    let (f, _) = at_raster(&tl, big(), Some((32, 24)), false);
+    assert!(f.1.iter().all(|&s| s == (32, 24)), "every frame at the raster");
+    for (t, rgba) in &f.0 {
+        assert!(rgba.chunks(4).all(|c| c == px(ids[0].0, *t)), "tick {t}: the colour at every pixel");
+    }
+}
+
+#[test]
+fn striarender_raster_split_at_half() {
+    // nearest_rows: output column c reads source column floor(c * 64 / dw); the split is source column 32
+    let (tl, ids) = tl_of(&[(0, 0, 2, 0)], 1);
+    let (a, b) = (px(ids[0].0, 0), px(ids[0].0 + 3, 0));
+    let (f, _) = at_raster(&tl, Synth { split: true, ..big() }, Some((32, 24)), false);
+    let row: Vec<&[u8]> = f.0[0].1.chunks(4).take(32).collect();
+    for (c, p) in row.iter().enumerate() {
+        assert_eq!(*p, if c < 16 { &a[..] } else { &b[..] }, "32x24 column {c}");
+    }
+    // 33x25: the fit is 33x24 at y 0; column c reads floor(c * 64 / 33): column 16 reads 31 (left), 17 reads 32 (right)
+    let (f, _) = at_raster(&tl, Synth { split: true, ..big() }, Some((33, 25)), false);
+    let row: Vec<&[u8]> = f.0[0].1.chunks(4).take(33).collect();
+    for (c, p) in row.iter().enumerate() {
+        assert_eq!(*p, if c <= 16 { &a[..] } else { &b[..] }, "33x25 column {c}");
+    }
+    // 33x24: the letterbox fit is 32x24 at x 0 (fit's floor and centring); column 32 is FIELD
+    let (f, _) = at_raster(&tl, Synth { split: true, ..big() }, Some((33, 24)), false);
+    let row: Vec<&[u8]> = f.0[0].1.chunks(4).take(33).collect();
+    for (c, p) in row.iter().enumerate() {
+        let want = if c == 32 { &crate::view::FIELD[..] } else if c < 16 { &a[..] } else { &b[..] };
+        assert_eq!(*p, want, "33x24 column {c}");
+    }
+}
+
+#[test]
+fn striarender_raster_none_is_today() {
+    let (tl, _) = tl_of(&[(0, 5, 15, 0), (1, 20, 30, 10)], 1);
+    let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+    let (none, _) = at_raster(&tl, big(), None, false);
+    let (same, _) = at_raster(&tl, big(), Some((64, 48)), false);
+    assert_eq!(none.0, same.0, "a raster equal to the programme's renders the same bytes");
+}
+
+#[test]
+fn striarender_raster_fit_at_pull_equals_fit_at_show() {
+    // cut + dissolve + 0.5x hold + reverse + a grade, at an odd raster of another aspect (letterbox bars)
+    let (mut tl, ids) = tl_of(&[(0, 5, 15, 0), (1, 20, 30, 10), (2, 0, 5, 20), (0, 40, 50, 30)], 1);
+    tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+    tl = tl.set_rate(0, 2, 0x8000).unwrap();
+    let last = tl.tracks[0].clips.len() - 1;
+    tl = tl.set_reverse(0, last, true).unwrap();
+    tl = tl.set_grade(0, 0, crate::Grade { brightness: 300, contrast: 200, saturation: -100 }).unwrap();
+    let _ = ids;
+    for split in [false, true] {
+        let (pull, _) = at_raster(&tl, Synth { split, ..big() }, Some((33, 20)), false);
+        let (show, _) = at_raster(&tl, Synth { split, ..big() }, Some((33, 20)), true);
+        assert_eq!(pull.0.len(), show.0.len());
+        assert_eq!(pull.0, show.0, "held fitted pictures are the show-time fit, byte for byte (split={split})");
+        assert!(pull.0.iter().any(|(_, f)| f.chunks(4).any(|c| c == crate::view::FIELD)), "the bars stay FIELD");
+    }
+}
+
+#[test]
+fn striarender_raster_budget_admits_stack() {
+    let (mut tl, ids) = tl_of(&[(0, 0, 10, 0)], 3);
+    tl.tracks[1].clips = alloc::vec![Clip::new(ids[1], 30, 40, 0)];
+    tl.tracks[2].clips = alloc::vec![Clip::new(ids[2], 50, 60, 0)];
+    let tl = tl.set_opacity(&[(1, 0), (2, 0)], 50).unwrap();
+    let live = |raster: (u32, u32)| {
+        let mut src = big();
+        let mut r = Renderer::new(&tl, 0..10, &src, &Synth::default(), Budget::bytes(40_000), Options { raster: Some(raster), ..Options::default() }).unwrap();
+        let mut f = Frames::default();
+        assert_eq!(r.video(&mut src, Some(0), &mut f).unwrap(), Video::Shown(0));
+        r.refusals().iter().map(|x| x.what).collect::<Vec<_>>()
+    };
+    assert!(live((64, 48)).contains(&"stack"), "at the full raster the stack does not fit");
+    assert_eq!(live((16, 12)), Vec::<&str>::new(), "at 16x12 it does");
+}
+
+#[test]
+fn striarender_raster_title_fraction() {
+    let mut tl = Timeline::new(25);
+    let t = tl.add_source("T", 10);
+    tl.sources.iter_mut().filter(|x| x.id == t).for_each(|x| x.title = Some("Title".into()));
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = alloc::vec![Clip::new(t, 0, 10, 0)];
+    let (f, src) = at_raster(&tl, big(), Some((32, 24)), false);
+    assert!(f.1.iter().all(|&s| s == (32, 24)));
+    assert!(src.titles.iter().all(|&s| s == (32, 24)), "the card is asked at the raster: {:?}", src.titles);
+    let size = |w, h| crate::view::title_fit_styled(w, h, 10, 0, &mut |p| (p, p, 0.0)).0;
+    assert_eq!(size(640, 480), 2.0 * size(320, 240), "the line is the same fraction of the height");
+    assert_eq!((size(64, 48), size(32, 24)), (8.0, 8.0), "below 80 px the line holds at title_fit_styled's 8 px floor");
+}
+
+#[test]
+fn striarender_raster_adopt_fits() {
+    let (mut tl, ids) = tl_of(&[(0, 0, 3, 0)], 1);
+    tl.sources.iter_mut().for_each(|s| s.size_policy = crate::SizePolicy::Adopt);
+    let (none, _) = at_raster(&tl, big(), None, false);
+    assert!(none.1.iter().all(|&s| s == (64, 48)));
+    for late in [false, true] {
+        let (f, _) = at_raster(&tl, big(), Some((16, 24)), late);
+        assert!(f.1.iter().all(|&s| s == (16, 24)), "Adopt under a raster is fitted (late={late}): {:?}", f.1);
+    }
+    let _ = ids;
 }

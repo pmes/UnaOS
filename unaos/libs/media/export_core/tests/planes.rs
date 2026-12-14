@@ -95,3 +95,30 @@ fn striaexport_plain_step_is_the_ordinary_road() {
     let (rep3, _) = go(&mut |r, s| while r.video(s, None, &mut live).unwrap() != timeline_core::render::Video::End {});
     assert_eq!(rep3.frames, rep0.frames, "video(): the same count");
 }
+
+/// STRIARENDER C5 (SR1385) meets the planes road: under a caller's raster a run holds fitted RGBA, never the source
+/// picture, so no planes are offered — a raster smaller than the source (32x24) and one of the source's own size
+/// (64x48, still fitted at pull) both give the RGBA road's frames, byte for byte, and no `present_planes` call.
+#[test]
+fn striaexport_raster_takes_no_planes() {
+    let tl = timeline();
+    for raster in [(32u32, 24u32), (W, H)] {
+        let go = |sink: &mut dyn FnMut(&mut timeline_core::render::Renderer<Synth>, &mut Synth)| {
+            let mut src = Synth { planes: true, ..Synth::default() };
+            let end = tl.end_playing();
+            let o = timeline_core::render::Options { rate: Some(RATE), proxy: false, raster: Some(raster) };
+            let mut r = timeline_core::render::Renderer::new(&tl, 0..end, &src, &src, timeline_core::render::Budget::UNBOUNDED, o).unwrap();
+            sink(&mut r, &mut src);
+            r.report().clone()
+        };
+        let mut plain = Collect::default();
+        let rep0 = go(&mut |r, s| r.render_all(s, &mut plain, None).unwrap());
+        let mut taken = Planar { take: true, ..Planar::default() };
+        let rep1 = go(&mut |r, s| r.render_all(s, &mut taken, None).unwrap());
+        assert!(taken.planes.is_empty(), "{raster:?}: no present_planes call");
+        assert_eq!(taken.c.frames, plain.frames, "{raster:?}: the RGBA road's frames");
+        assert_eq!(rep1, rep0, "{raster:?}: the same report");
+        assert_eq!(plain.frames.len(), 30);
+        assert!(plain.frames.iter().all(|f| f.1.len() == (raster.0 * raster.1 * 4) as usize), "{raster:?}: every frame at the raster");
+    }
+}

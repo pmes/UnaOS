@@ -252,6 +252,10 @@ pub struct Options {
     pub rate: Option<u32>,
     /// Decode attached proxies (a preview; never an export).
     pub proxy: bool,
+    /// STRIARENDER C5 (LEDGER SR1385): the caller's raster `(w, h)`: every frame is fitted into it by its reel's policy
+    /// (Adopt as Letterbox), and the mixes, stack, crop, titles and sequences happen at it; the runs hold their pictures
+    /// fitted into it. `None`: the programme raster is the first scheduled reel's size (byte-identical to before C5).
+    pub raster: Option<(u32, u32)>,
 }
 
 /// What [`Renderer::video`] did.
@@ -277,6 +281,9 @@ pub struct Renderer<S: Source> {
     audio: Option<(u32, u16)>,
     proxy: bool,
     black: Vec<u8>,
+    /// STRIARENDER C5: a caller's raster is in force; runs fit each picture at pull (`fit_pull`).
+    fixed: bool,
+    fit_pull: bool,
 }
 
 impl<S: Source> Renderer<S> {
@@ -303,9 +310,20 @@ impl<S: Source> Renderer<S> {
         if let Some((rate, ch)) = audio {
             (report.rate, report.channels) = (rate, ch);
         }
+        let fixed = opt.raster.is_some_and(|(w, h)| w > 0 && h > 0); // STRIARENDER C5 (SR1385): the caller's raster
+        if let Some((w, h)) = opt.raster.filter(|_| fixed) {
+            (report.width, report.height) = (w, h);
+        }
         let black = [0u8, 0, 0, 255].repeat(report.width as usize * report.height as usize);
         let sound = SoundState::new(audio_runs, tl.tracks.len());
-        Ok(Renderer { tl, steps, next: 0, runs: video::Runs::default(), sound, budget, report, refusals: Vec::new(), audio, proxy: opt.proxy, black })
+        Ok(Renderer { tl, steps, next: 0, runs: video::Runs::default(), sound, budget, report, refusals: Vec::new(), audio, proxy: opt.proxy, black, fixed, fit_pull: true })
+    }
+
+    /// STRIARENDER C5 (test only): under a caller's raster, hold source pictures and fit at show time (the reference
+    /// road the fit-at-pull road is proven equal to).
+    #[cfg(test)]
+    pub(crate) fn fit_at_show(&mut self) {
+        self.fit_pull = false;
     }
 
     /// The programme raster.
@@ -371,7 +389,7 @@ impl<S: Source> Renderer<S> {
         if w == 0 {
             return Err(Error::NoSize);
         }
-        let mut cx = video::Cx { tl: &self.tl, w, h, tol: self.tl.tb.to_ns(1) / 2, proxy: self.proxy, report: &mut self.report, budget: &mut self.budget, refusals: &mut self.refusals, live, out_t: s.out_t };
+        let mut cx = video::Cx { tl: &self.tl, w, h, tol: self.tl.tb.to_ns(1) / 2, proxy: self.proxy, report: &mut self.report, budget: &mut self.budget, refusals: &mut self.refusals, live, out_t: s.out_t, fixed: self.fixed, fit_pull: self.fit_pull };
         self.runs.hand(s);
         let own = match s.src {
             None => None,
@@ -688,7 +706,7 @@ impl<S: Source> Renderer<S> {
         if w == 0 {
             return Err(Error::NoSize);
         }
-        let mut cx = video::Cx { tl: &self.tl, w, h, tol: self.tl.tb.to_ns(1) / 2, proxy: self.proxy, report: &mut self.report, budget: &mut self.budget, refusals: &mut self.refusals, live, out_t: s.out_t };
+        let mut cx = video::Cx { tl: &self.tl, w, h, tol: self.tl.tb.to_ns(1) / 2, proxy: self.proxy, report: &mut self.report, budget: &mut self.budget, refusals: &mut self.refusals, live, out_t: s.out_t, fixed: self.fixed, fit_pull: self.fit_pull };
         self.runs.hand(s);
         video::own_planes(&mut cx, &mut self.runs, src, s, id, sink)?;
         Ok(true)
