@@ -874,8 +874,9 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         if mt.create(d, NodeKind::Dir, OTHER).is_ok() && mt.put_file(f, &[0x7f, b'E', b'L', b'F'], OTHER).is_ok() {
             let theirs = crate::arch::linuxabi::exec::bind(f, STRANGER).err().unwrap_or(0);
             let own = crate::arch::linuxabi::exec::bind(f, OTHER).is_ok();
-            let ok = theirs == -13 && own;
-            serial_println!("[pathauth] probe=lnx-execve-refused-intact stranger={} owner={} -> {}", theirs, own, if ok { "refused" } else { "SERVED (hole: execve bound an image its process may not read)" });
+            let absent = crate::arch::linuxabi::exec::bind("/var/tmp/pawit-xd/none", STRANGER).err().unwrap_or(0); // review C3: an absent name answers as the present one
+            let ok = theirs == -13 && absent == theirs && own;
+            serial_println!("[pathauth] probe=lnx-execve-refused-intact stranger={} absent={} owner={} -> {}", theirs, absent, own, if ok { "refused" } else { "SERVED (hole: execve bound an image its process may not read)" });
             if ok { t.refused += 1 } else { t.hole("lnx-execve-refused-intact") }
         } else {
             serial_println!("[pathauth] probe=lnx-execve-refused-intact skip (could not make the image)");

@@ -55,8 +55,10 @@ pub struct Image {
 /// anything of the calling process is torn down. `-ENOENT` absent, `-EACCES` refused (a Doubt too), `-EIO` otherwise.
 pub fn bind(full: &str, who: &str) -> Result<crate::fs::openobj::ObjRef, i64> {
     use crate::fs::vfs::VfsError;
+    // Review c10cdcc19 C3 (SR10269): an absent image where the caller may not look answers -EACCES, as the open door
+    // does (`hide_absent`): execve of a guessed name in another person's home does not tell present from absent.
     crate::fs::openobj::open_obj(full, true, false, who).map_err(|e| match e {
-        VfsError::NoSuchPath => -2,
+        VfsError::NoSuchPath => crate::fs::pathauth::hide_absent(&crate::shell::vfs_mount_table(), full, who, -2),
         VfsError::Denied => -13,
         _ => -5,
     })
