@@ -4584,6 +4584,7 @@ fn dnd_face() -> u32 {
 /// A drop on the Trash tile: DOCK2's trash path for one item. `Ok(<name in the Trash>)`.
 pub(crate) fn dnd_drop(path: &str) -> Result<alloc::string::String, alloc::string::String> {
     let r = crate::fs::trash::trash(path);
+    if matches!(&r, Err(e) if e == crate::fs::trash::NO_TRASH_REASON) { card_no_trash(path, true); } // REMFAT F11 (SR10272): a card item is refused and kept; the person is told (file tail)
     if r.is_ok() {
         TRASH_POLLED.fetch_add(1, Ordering::Relaxed); // TRASHBATCHDOCK (B762): one more item until the generation's re-read gives the exact count and bytes
         TRASH_FULL.store(true, Ordering::Relaxed);
@@ -5389,5 +5390,18 @@ pub fn menu_key(ev: crate::pal::Event) -> bool {
             wm::composite();
             true
         }
+    }
+}
+
+// ── REMFAT (LEDGER SR10272, REMFAT-R2 F11) — a drop of a card's item on the Trash tile — TAIL-APPENDED ──────────────
+// A removable card has no Trash: `fs::trash::trash` refuses the item with `NO_TRASH_REASON` and nothing moves or is
+// deleted. Before this the refusal reached only the wire (`[dnd] trash path= error=`); the person saw nothing happen.
+
+/// REMFAT F11: say that `path` (on a removable card) was not moved: one `[dock] drop path=<p> -> refused card-no-trash`
+/// line, and (when `toast`) one toast. Nothing is deleted.
+pub(crate) fn card_no_trash(path: &str, toast: bool) {
+    serial_println!("[dock] drop path={} -> refused card-no-trash", path);
+    if toast {
+        let _ = crate::video::notify(b"dock", b"The card has no Trash", b"Not moved, nothing deleted. In Quarry, Delete Immediately deletes it.", b"", 0, b"");
     }
 }

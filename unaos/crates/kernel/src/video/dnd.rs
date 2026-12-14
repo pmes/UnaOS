@@ -295,6 +295,7 @@ pub(crate) fn deliver(p: &Payload, t: &Target, option: bool) -> (Action, bool) {
             #[cfg(feature = "quarry")]
             crate::video::quarry::undo::batch_begin();
             let mut ok = true;
+            let mut card_told = false; // REMFAT F11: one toast per drop, however many card items it carried
             for path in p.paths.iter() {
                 #[cfg(feature = "quarry")]
                 let r = crate::video::quarry::undo::trash(path);
@@ -304,6 +305,7 @@ pub(crate) fn deliver(p: &Payload, t: &Target, option: bool) -> (Action, bool) {
                     Ok(name) => *LAST_TRASHED.lock() = Some(name),
                     Err(e) => {
                         serial_println!("[dnd] trash path={} error={}", path, e);
+                        if cfg!(feature = "quarry") && e == crate::fs::trash::NO_TRASH_REASON { crate::video::dock::card_no_trash(path, !card_told); card_told = true; } // REMFAT F11 (SR10272): kept, and said (without quarry `dnd_drop` says it)
                         ok = false;
                     }
                 }

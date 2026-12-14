@@ -1677,7 +1677,13 @@ fn apply(c: Cmd) {
                         None => close(),
                     }
                 }
-                Err(e) => serial_println!("[facet] trash path={} -> refused {}", path, e),
+                Err(e) => {
+                    serial_println!("[facet] trash path={} -> refused {}", path, e);
+                    if e == crate::fs::trash::NO_TRASH_REASON {
+                        // REMFAT F11 (SR10272): a card has no Trash; the image is kept and the viewer stays open on it.
+                        let _ = crate::video::notify(b"facet", b"The card has no Trash", b"Not moved, nothing deleted. In Quarry, Delete Immediately deletes it.", b"", 0, b"");
+                    }
+                }
             }
         }
         _ => {
