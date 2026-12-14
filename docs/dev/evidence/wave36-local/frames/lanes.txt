@@ -1,0 +1,13 @@
+# F1 frames — lane excerpts (awk over each serial capture). Branch exec-platform, kernel at 03cfde367.
+
+## x86: ./arroyo test 300 (rc=1; completion: AWAIT status=complete complete_at=133.1; fault lines listed in runs.txt)
+[frames] pool source=uefi ranges=2 granules=340 mib=680 cut=heap,reserve2,below-user-window,above-1tib,unreachable capped=0
+:: FRAMES: src=uefi granules=340 lo=0x12000000 hi=0x3c800000 runs=bottom-contig pages=top rejoin=1 zero=1 free_kb=696320->696320 -> PASS ::
+
+## Pi 4 (QEMU raspi4b): manual qemu-system-aarch64 -machine raspi4b on the kernel8.img that ./arroyo kernel8-test 240 built (the verb stopped at banner-cert before QEMU; see runs.txt). 90 s, no SD drive.
+[frames] pool source=mailbox ranges=1 granules=432 mib=864 cut=low96,l2user,dtb,vc,above3g capped=0
+:: FRAMES: src=mailbox granules=432 lo=0x6000000 hi=0x3be00000 runs=bottom-contig pages=top rejoin=1 zero=1 free_kb=884736->884736 -> PASS ::
+
+## virt: ./arroyo test-arm 180 (rc=0; ladder [test-arm/gicv2] capture COMPLETE, census 4/4 rungs). No spec on this verb.
+[frames] pool source=uefi ranges=3 granules=463 mib=926 cut=heap,dtb,gib0,unmapped capped=0
+:: FRAMES: src=uefi granules=463 lo=0x43000000 hi=0x7d800000 runs=bottom-contig pages=top rejoin=1 zero=1 free_kb=948224->948224 -> PASS ::
