@@ -44,6 +44,10 @@ pub trait Picture: Clone {
     fn bytes(&self) -> usize;
     /// Straight RGBA at its own size into `out` (`w * h * 4`, a buffer the renderer counted), the track's colour applied.
     fn rgba_into(&self, out: &mut [u8]);
+    /// STRIAEXPORT (SR1365): the picture as 8-bit 4:2:0 planes with its colour, when it is one; `None` (default): RGBA only.
+    fn planes(&self) -> Option<Planes<'_>> {
+        None
+    }
 }
 
 /// One video decode run, opened at a keyframe: pictures in presentation order, forward only.
@@ -171,6 +175,14 @@ pub trait FrameSink {
     }
     /// True: stop before the next step.
     fn stop(&self) -> bool {
+        false
+    }
+    /// STRIAEXPORT (SR1365): true: a step with no mix is offered as planes first ([`FrameSink::present_planes`]).
+    fn takes_planes(&self) -> bool {
+        false
+    }
+    /// STRIAEXPORT (SR1365): the step's own picture `p`, untouched at the raster; true: taken (no RGBA is made), false: its RGBA follows.
+    fn present_planes(&mut self, _out_t: i64, _p: &Planes) -> bool {
         false
     }
 }
@@ -345,6 +357,7 @@ impl<S: Source> Renderer<S> {
         if !sink.wanted(s.out_t) {
             return Ok(Video::Skipped(s.out_t));
         }
+        if sink.takes_planes() && self.plain_step(src, &s, now.is_some(), sink)? { self.report.frames += 1; return Ok(Video::Shown(s.out_t)); } // STRIAEXPORT (SR1365): the planes road (file tail)
         let (fw, fh, rgba) = self.step(src, &s, true, now.is_some())?.expect("shown");
         sink.present(s.out_t, fw, fh, &rgba);
         self.report.frames += 1;
@@ -399,6 +412,7 @@ impl<S: Source> Renderer<S> {
             if !frames.wanted(s.out_t) {
                 continue;
             }
+            if frames.takes_planes() && self.plain_step(src, &s, false, frames)? { self.report.frames += 1; continue; } // STRIAEXPORT (SR1365): the planes road (file tail)
             let (fw, fh, rgba) = self.step(src, &s, true, false)?.expect("shown");
             frames.present(s.out_t, fw, fh, &rgba);
             self.report.frames += 1;
@@ -645,4 +659,38 @@ fn format_walk<S: Source>(tl: &Timeline, steps: &[Step], src: &S, r: &mut Report
         afmt = afmt.map(|(_, ch)| (hz, ch));
     }
     Ok(afmt)
+}
+
+// ---- STRIAEXPORT (LEDGER SR1365): the planes road an export sink takes (named tail block) ----
+// A sink that `takes_planes` is offered a step with no mix through `plain_step`: the step's own picture goes to
+// `present_planes` when it is untouched at the raster (no grade, no crop, its size the programme's) and the picture has
+// planes; otherwise, or when the sink refuses, the same `reel_rgba` + `cropped` RGBA the ordinary road makes goes to
+// `present`. A sink that does not take planes never enters this block.
+
+/// One picture's 8-bit 4:2:0 planes and its colour (the source's), lent for one `present_planes` call.
+#[derive(Debug, Clone, Copy)]
+pub struct Planes<'a> {
+    pub w: u32,
+    pub h: u32,
+    pub y: &'a [u8],
+    pub u: &'a [u8],
+    pub v: &'a [u8],
+    pub y_stride: usize,
+    pub uv_stride: usize,
+    pub colour: Option<demux_core::colour::Colour>,
+}
+
+impl<S: Source> Renderer<S> {
+    /// Step `s` through the planes road when it has a source and no mix (false: not such a step, nothing touched).
+    fn plain_step(&mut self, src: &mut S, s: &Step, live: bool, sink: &mut dyn FrameSink) -> Result<bool, Error> {
+        let Some(id) = s.src.filter(|_| s.vmix.is_none()) else { return Ok(false) };
+        let (w, h) = self.size();
+        if w == 0 {
+            return Err(Error::NoSize);
+        }
+        let mut cx = video::Cx { tl: &self.tl, w, h, tol: self.tl.tb.to_ns(1) / 2, proxy: self.proxy, report: &mut self.report, budget: &mut self.budget, refusals: &mut self.refusals, live, out_t: s.out_t };
+        self.runs.hand(s);
+        video::own_planes(&mut cx, &mut self.runs, src, s, id, sink)?;
+        Ok(true)
+    }
 }

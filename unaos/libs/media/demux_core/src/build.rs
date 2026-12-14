@@ -1500,7 +1500,7 @@ impl<S: Sink> Mp4Stream<S> {
         for (t, sizes, offsets) in &built {
             m.extend_from_slice(&trak(t, &o, x, movie_ts, &offsets[..], true, Some(&sizes[..])));
         }
-        let moov = bx(b"moov", &m);
+        m.extend_from_slice(&udta_chpl(&x.chapters)); let moov = bx(b"moov", &m); // STRIAEXPORT (SR1365): the chapters, as mp4_with writes them (none when empty)
         self.sink.write_at(self.end, &moov)?;
         let mdat_len = self.end - self.mdat_at;
         self.sink.write_at(self.mdat_at + 8, &mdat_len.to_be_bytes())?;

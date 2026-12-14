@@ -1,0 +1,39 @@
+# STRIAEXPORT C1 (SR1365): by-name runs on the merged tree f6ef4a77a + C1 (R143)
+cmd: cargo test -p export_core -p demux_core striaexport  -> rc=0
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test striaexport_stream_no_chapters_bytes_unchanged ... ok
+test striaexport_stream_and_one_shot_carry_the_same_chpl ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test striaexport_drive_interleave_is_the_frame_end ... ok
+test striaexport_drive_is_render_all ... ok
+test striaexport_two_pass_holds_no_film ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.77s
+test striaexport_estimate_is_closed_form ... ok
+test striaexport_aac_cap_is_refused ... ok
+test striaexport_refusals_read_as_sentences ... ok
+test striaexport_wav_raw_png_files ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test striaexport_plain_step_is_the_ordinary_road ... ok
+test striaexport_file_colour_rule ... ok
+test striaexport_planes_road_equals_rgba_road ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.70s
+test striaexport_abandon_removes_what_it_created ... ok
+test striaexport_stream_holds_no_unit ... ok
+test striaexport_stream_parses ... ok
+test striaexport_stream_and_at_finish_parse_to_the_same_tracks ... ok
+test striaexport_stream_aac_is_the_one_shot_track ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.90s
+
+pre-fold digest: cargo test -p demux_core --test stream_chpl striaexport_stream_no_chapters (before the build.rs:1503 fold) -> measured 0xdaa58ef064234b9e
+assertion `left == right` failed: measured 0xdaa58ef064234b9e
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s
