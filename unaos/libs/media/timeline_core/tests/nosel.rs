@@ -277,6 +277,38 @@ const TABLE: &[(&str, &str, bool, &str)] = &[
     ("transition-none", "Err(NoClip)", false, ""),
     ("clips-to", "Err(NoTrack)", false, ""),
     ("select-same-attrs", "Err(NoClip)", false, ""),
+    // NOSEL-VERBS-ALL NV3 (SR1391): measured; a refusal is the word's own on the lent clip (at playhead 5: V1 / A1 clip 1, no title, full frame)
+    ("gain", "Ok", false, "A1 clip 1"),
+    ("fade-in", "Ok", true, "A1 clip 1"),
+    ("fade-out", "Ok", true, "A1 clip 1"),
+    ("env-curve", "Err(Gain)", false, ""),
+    ("pip", "Ok", true, "V1 clip 1"),
+    ("pip left", "Err(Xform)", false, ""),
+    ("pip right", "Err(Xform)", false, ""),
+    ("pip up", "Err(Xform)", false, ""),
+    ("pip down", "Err(Xform)", false, ""),
+    ("crop", "Ok", false, "V1 clip 1"),
+    ("scale-", "Ok", true, "V1 clip 1"),
+    ("scale+", "Err(Xform)", false, ""),
+    ("title-size-", "Err(NoSource)", false, ""),
+    ("title-size+", "Err(NoSource)", false, ""),
+    ("title-align", "Err(NoSource)", false, ""),
+    ("title-ink", "Err(NoSource)", false, ""),
+    ("title-style", "Err(NoSource)", false, ""),
+    ("opacity-ease", "Err(OpacityKey)", false, ""),
+    ("pitch", "Ok", true, "V1 clip 1"),
+    ("reset-attrs", "Ok", false, "V1 clip 1"),
+    ("attrs", "Ok", false, "V1 clip 1"),
+    ("track-gain", "Ok", false, "A1 clip 1"),
+    ("close-gaps", "Ok", true, "V1 clip 1"),
+    ("close-gaps keep", "Ok", true, "V1 clip 1"),
+    ("fill-gaps", "Ok", true, "V1 clip 1"),
+    ("fill-gaps-before", "Err(Negative)", false, ""),
+    ("close-gaps all", "Ok", true, ""), // NV3: the whole-timeline forms under the close-gaps head keep acting on every track, no clip lent
+    ("close-gaps keep all", "Ok", true, ""),
+    ("close-gaps keep sync", "Ok", true, ""),
+    ("kind", "Err(Transition)", false, ""), // NOSEL-VERBS-ALL NV4 (SR1392): the fixture has no transition in reach: as before
+    ("ease", "Err(Transition)", false, ""),
 ];
 
 fn fixture() -> EditorState {
@@ -353,7 +385,7 @@ fn kind(w: &str) -> NoSel {
 /// `NoClip` says what it needs; a kind-1 `NoClip` that nothing is there to cut.
 #[test]
 fn strianosel_per_word_table() {
-    assert_eq!(TABLE.len(), 261); // NOSEL-VERBS-ALL NV1 (SR1389): + 39; NV2 (SR1390): + 11; STRIAHOSTROADS E (SR1354): 198 + nudge-10, nudge+10, roll-10, roll+10; T (SR1356): + the nine NOSEL-VERBS rows
+    assert_eq!(TABLE.len(), 292); // NOSEL-VERBS-ALL NV1 (SR1389): + 39; NV2 (SR1390): + 11; NV3 (SR1391): + 26 and the 3 whole-timeline forms (NOSEL_FORMS); NV4 (SR1392): + kind, ease; STRIAHOSTROADS E (SR1354): 198 + nudge-10, nudge+10, roll-10, roll+10; T (SR1356): + the nine NOSEL-VERBS rows
     assert_eq!(TABLE.len(), NOSEL.len());
     for &(w, want, changed, on) in TABLE {
         let mut st = fixture();
@@ -391,6 +423,7 @@ fn strianosel_table_covers_keys_rows() {
     }
     words.extend(NOSEL_VERBS); // STRIAHOSTROADS T (SR1356): NOSEL-VERBS, the arc's edit words (ruling A)
     words.extend(NOSEL_VERBS_ALL_KINDED); // NOSEL-VERBS-ALL (SR1389 onward)
+    words.extend(NOSEL_FORMS); // NOSEL-VERBS-ALL NV3 (SR1391): argument forms with their own row
     for w in &words {
         assert_eq!(NOSEL.iter().filter(|r| r.0 == *w).count(), 1, "{w}: one kind");
     }
@@ -626,26 +659,24 @@ fn strianosel_through_the_face() {
 /// NOSEL-VERBS (ruling A): the edit words STRIAHOSTROADS moved into THE dispatch that are no keys ROWS word; NOSEL holds them.
 const NOSEL_VERBS: [&str; 9] = ["speed", "rspeed", "title", "swap-prev-sync", "swap-next-sync", "duration-ripple", "duration+ripple", "close-sync", "close-all"];
 
-/// NOSEL-VERBS-ALL (owed, the next arc's input under R136): every other `face::WORDS` Editor row, which has NO NOSEL kind yet
-/// and keeps what it does today with nothing selected (docs/dev/evidence/wave36-seat/striahostroads/nosel-verbs-all.md, measured).
-/// Held EXACTLY: an Editor word added without a NOSEL row and without a place here goes red, and the list only shrinks.
-const NOSEL_VERBS_ALL: [&str; 28] = [
-    "kind", "ease", "pip", "crop", "close-gaps", "gain", "fade-in", "fade-out", "track-gain", "scale-", "scale+", "pip left",
-    "pip right", "pip up", "pip down", "title-size-", "title-size+", "title-align", "title-ink", "env-curve", "opacity-ease",
-    "reset-attrs", "attrs", "fill-gaps", "fill-gaps-before", "pitch", "close-gaps keep", "title-style",
-];
+
+/// NOSEL-VERBS-ALL NV3 (SR1391): argument forms with their own NOSEL row: the whole-timeline forms under the `close-gaps` head
+/// (a Track word since NV3), so the head's row never lends them a clip. Not `face::WORDS` rows; the drift gate reads them here.
+const NOSEL_FORMS: [&str; 3] = ["close-gaps all", "close-gaps keep all", "close-gaps keep sync"];
 
 /// NOSEL-VERBS-ALL (SR1389 onward): the owed words given their kind in this arc, in the order they were given it; the drift
 /// gate reads them beside keys ROWS and NOSEL_VERBS.
-const NOSEL_VERBS_ALL_KINDED: [&str; 50] = ["paste-over", "insert-all", "insert-marked-all", "gap-select", "in--", "in++", "out--", "out++", "marker colour", "marker range", "marker marks", "marker-at-marks", "marker-clear-marks", "marker-every", "marker-keep-marks", "marker-snap", "marker-renumber", "marker-trim-marks", "through", "select-here", "select-video", "select-audio", "select-short", "select-gaps-short", "track+ audio", "freeze-all", "snapshots", "snapshot-drop", "playhead-snap", "match-attrs", "track-clear", "track-clear-after", "track-clear-before", "track-clear-marks", "track-cut-marks", "rtrim", "slip", "slide", "nudge", "lift", "split-sel", "goto-sel", "move-here", "duration-", "duration+", "select-label", "transition-all", "transition-none", "clips-to", "select-same-attrs"];
+const NOSEL_VERBS_ALL_KINDED: [&str; 78] = ["paste-over", "insert-all", "insert-marked-all", "gap-select", "in--", "in++", "out--", "out++", "marker colour", "marker range", "marker marks", "marker-at-marks", "marker-clear-marks", "marker-every", "marker-keep-marks", "marker-snap", "marker-renumber", "marker-trim-marks", "through", "select-here", "select-video", "select-audio", "select-short", "select-gaps-short", "track+ audio", "freeze-all", "snapshots", "snapshot-drop", "playhead-snap", "match-attrs", "track-clear", "track-clear-after", "track-clear-before", "track-clear-marks", "track-cut-marks", "rtrim", "slip", "slide", "nudge", "lift", "split-sel", "goto-sel", "move-here", "duration-", "duration+", "select-label", "transition-all", "transition-none", "clips-to", "select-same-attrs", "gain", "fade-in", "fade-out", "env-curve", "pip", "pip left", "pip right", "pip up", "pip down", "crop", "scale-", "scale+", "title-size-", "title-size+", "title-align", "title-ink", "title-style", "opacity-ease", "pitch", "reset-attrs", "attrs", "track-gain", "close-gaps", "close-gaps keep", "fill-gaps", "fill-gaps-before", "kind", "ease"];
 
-/// Every Editor word of the face's word table has a NOSEL kind or is on the owed list, never both; the list is exactly the
-/// Editor words with no kind (so it can only shrink).
+/// NOSEL-VERBS-ALL (SR1389-SR1392): every Editor word of the face's word table has its NOSEL row (R136: each word has ONE
+/// nothing-selected kind); a new Editor word without one goes red here. (Was `striahostroads_nosel_verbs_all_is_exact`, which
+/// held the owed list NOSEL_VERBS_ALL exactly: 78 words at SR1356, empty at SR1392, so the list is gone.)
 #[test]
-fn striahostroads_nosel_verbs_all_is_exact() {
+fn strianosel_every_editor_word_has_a_row() {
     let editor: Vec<&str> = face::WORDS.iter().filter(|r| r.1 == face::Class::Editor).map(|r| r.0).collect();
+    assert_eq!(editor.len(), 289);
     let no_kind: Vec<&str> = editor.iter().copied().filter(|w| !NOSEL.iter().any(|r| r.0 == *w)).collect();
-    assert_eq!(no_kind, NOSEL_VERBS_ALL.to_vec(), "the owed list is exactly the Editor words with no NOSEL row, in table order");
+    assert_eq!(no_kind, Vec::<&str>::new(), "every Editor word has its NOSEL row");
     for w in NOSEL_VERBS {
         assert!(editor.contains(&w) && NOSEL.iter().any(|r| r.0 == w), "{w}: an Editor word with its kind");
     }
@@ -728,4 +759,82 @@ fn nosel_verbs_all_nv2_refusals_say_what_to_select() {
     assert_eq!(refusal_note("clips-to V2", &EditError::NoClip), needs_selection_note("clips-to V2"));
     st.select(0, 0).unwrap();
     assert_eq!(st.verb("select-same-attrs"), Some(Ok(())), "with a selection: as before");
+}
+
+// ---- NOSEL-VERBS-ALL NV3 (LEDGER SR1391): kind 3 and the track words with nothing selected, by name (named tail block) ----
+
+/// Kind 3 (audio): `fade-in` with nothing selected runs the fade on THE audio clip under the playhead (A1 clip 1), one undo
+/// step, nothing selected after, and the note's tail names the clip; the history entry names it too.
+#[test]
+fn nosel_verbs_all_nv3_attr_names_the_clip() {
+    let mut st = fixture();
+    let a1 = track(&st, "A1");
+    assert_eq!(st.verb("fade-in"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[a1].clips[0].fade_in, st.undo_depth(), st.selection), (5, 1, None));
+    assert_eq!(acted_tail(&st), " on A1 clip 1");
+    let mut st = fixture();
+    assert_eq!(st.verb("attrs"), Some(Ok(())));
+    assert_eq!(st.attrs_show_note().as_deref(), Some("attrs: gain 0.0 dB, fades 0/0, opacity 100%"), "the lent clip's values, nothing selected after");
+    assert_eq!((st.selection, st.undo_depth()), (None, 0));
+}
+
+/// Kind 3 (video): a title word with nothing selected restyles THE title the picture shows at the playhead.
+#[test]
+fn nosel_verbs_all_nv3_title_under_the_playhead() {
+    let mut st = fixture();
+    assert_eq!(st.verb("title"), Some(Ok(())));
+    st.deselect();
+    let depth = st.undo_depth();
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("title-size+"), Some(Ok(())), "the title under the playhead");
+    let Some(Acted::Clip { at, .. }) = st.acted().cloned() else { panic!("acted on a clip") };
+    let title = &st.timeline.tracks[at.0].clips[at.1];
+    assert!(st.timeline.source(title.src).is_some_and(|s| s.title.is_some()), "a title clip");
+    assert_ne!(st.timeline, tl0);
+    assert_eq!((st.undo_depth(), st.selection), (depth + 1, None));
+}
+
+/// Track words (the seat's Q2): `close-gaps` with nothing selected closes THE track of the clip under the playhead (V1:
+/// B moves to 20; V2 and A1 untouched), one step; `fill-gaps` gives one answer on both roads: THE dispatch (`verb`, the
+/// UnaOS face) and the walk the host face calls for its count note (`fill_gaps_with`), the same clip named.
+#[test]
+fn nosel_verbs_all_nv3_track_words() {
+    let mut st = fixture();
+    let (v1, v2, a1) = (track(&st, "V1"), track(&st, "V2"), track(&st, "A1"));
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("close-gaps"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[v1].clips[1].at, 20);
+    assert_eq!((&st.timeline.tracks[v2], &st.timeline.tracks[a1]), (&tl0.tracks[v2], &tl0.tracks[a1]));
+    assert_eq!((acted_tail(&st), st.undo_depth(), st.selection), (" on V1 clip 1".to_string(), 1, None));
+    let (mut by_verb, mut by_walk) = (fixture(), fixture());
+    assert_eq!(by_verb.verb("fill-gaps"), Some(Ok(())));
+    by_walk.arm_word("fill-gaps");
+    assert_eq!(by_walk.fill_gaps_with(timeline_core::editor::Edge::Out, false), Ok((1, 0, 0)));
+    assert_eq!(by_verb.timeline, by_walk.timeline, "one rule on both roads");
+    assert_eq!((acted_tail(&by_verb), acted_tail(&by_walk)), (" on V1 clip 1".to_string(), " on V1 clip 1".to_string()));
+}
+
+// ---- NOSEL-VERBS-ALL NV4 (LEDGER SR1392): kind and ease on the transition at the nearest cut (named tail block) ----
+
+/// `kind` / `ease` with nothing selected change THE transition at the edit nearest the playhead (SR1356's rule: on `butted()`
+/// from 12 the V1 cut at 10 carries the dissolve), one undo step each, nothing selected after, the note naming the cut; with no
+/// transition in reach they refuse as before.
+#[test]
+fn nosel_verbs_all_nv4_kind_and_ease() {
+    let mut st = butted();
+    st.timeline = st.timeline.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    st.seek(12);
+    let x0 = st.timeline.tracks[0].transitions[0];
+    assert_eq!(st.verb("kind"), Some(Ok(())));
+    let x1 = st.timeline.tracks[0].transitions[0];
+    assert_ne!(x1.kind, x0.kind, "the type steps");
+    assert_eq!((st.selection, st.transition, st.undo_depth()), (None, None, 1), "nothing selected after, one step");
+    assert_eq!(acted_tail(&st), " on V1 cut at 00:00:00:10");
+    assert_eq!(st.verb("ease"), Some(Ok(())));
+    assert_ne!(st.timeline.tracks[0].transitions[0].ease, x1.ease, "the ease steps");
+    assert_eq!((st.selection, st.transition, st.undo_depth()), (None, None, 2));
+    assert_eq!(acted_tail(&st), " on V1 cut at 00:00:00:10");
+    let mut none = butted();
+    none.seek(12);
+    assert_eq!((none.verb("kind"), none.verb("ease")), (Some(Err(EditError::Transition)), Some(Err(EditError::Transition))), "no transition in reach: as before");
 }

@@ -22,10 +22,12 @@ pub const CHUNK: usize = 1024;
 /// A kept-pitch stream's read block (Stria's `KEPT_CHUNK`).
 const KEPT_CHUNK: i64 = 4096;
 
-/// Nanoseconds to a sample index at `rate`, rounded half away from zero.
+/// Nanoseconds to a sample index at `rate`, rounded half away from zero. RENDERGUARD-PTS (LEDGER SR1402): the product is
+/// in i128 (|ns| < 2^63, rate < 2^32: no overflow) and the index saturates into i64 (a lying pts never wraps).
 pub fn samples(ns: i64, rate: u32) -> i64 {
     let n = ns as i128 * rate as i128;
-    (if n >= 0 { (n + 500_000_000) / 1_000_000_000 } else { (n - 500_000_000) / 1_000_000_000 }) as i64
+    let s = if n >= 0 { (n + 500_000_000) / 1_000_000_000 } else { (n - 500_000_000) / 1_000_000_000 };
+    s.clamp(i64::MIN as i128, i64::MAX as i128) as i64
 }
 
 /// The source range a clip plays (a rated clip's span at its speed; a kept-pitch or 1x clip its own in / out).
@@ -72,49 +74,83 @@ pub(crate) struct Aud<A: AudioRun> {
     rs: Option<Sinc>,
     kept: Option<Kept>,
     block: Vec<f32>,
+    /// RENDERGUARD-PTS (SR1402): a block read whose first frame (`at`, source sample) lies past the sample asked for,
+    /// waiting in `block` (`frames` of it): the hole before it is laid only as far as asked.
+    pend: Option<(i64, usize)>,
 }
 
 impl<A: AudioRun> Aud<A> {
     pub(crate) fn stood_in(&self) -> bool {
         self.a.stood_in()
     }
+    /// The source sample after the buffer's last.
+    fn end(&self) -> i64 {
+        self.buf_at.saturating_add((self.buf.len() / self.ch) as i64)
+    }
+    /// Silence from the buffer's end to source sample `to` (a hole); nothing when `to` is not past it.
+    fn hole(&mut self, to: i64) {
+        let end = self.end();
+        if to > end {
+            let n = usize::try_from(to.saturating_sub(end)).unwrap_or(usize::MAX).saturating_mul(self.ch);
+            self.buf.resize(self.buf.len().saturating_add(n), 0.0);
+        }
+    }
+    /// The pending block's `frames` laid at source sample `at`: after a hole, or its frames the buffer already covers
+    /// dropped (a pts before the buffered end; a pts of i64::MIN drops the whole block).
+    fn lay(&mut self, at: i64, frames: usize) {
+        let ch = self.ch;
+        self.hole(at);
+        let end = self.end();
+        let skip = if at < end { usize::try_from(end.saturating_sub(at)).unwrap_or(usize::MAX).saturating_mul(ch) } else { 0 };
+        if skip < frames * ch {
+            self.buf.extend_from_slice(&self.block[skip..frames * ch]);
+        }
+    }
     /// Decode until source sample `want` is buffered; at the stream's end `Short`, or (`soft`) whatever there is.
+    /// RENDERGUARD-PTS (SR1402): every `want` is inside the run the schedule plays, so a block whose pts lies past it waits
+    /// (`pend`) and only the silence up to `want` is laid: a pts of i64::MAX is the run's end, never a hole grown to it.
     fn fill(&mut self, want: i64, soft: bool) -> Result<(), Error> {
         let ch = self.ch;
         loop {
-            let have_end = self.buf_at + (self.buf.len() / ch) as i64;
-            if self.started && have_end >= want {
+            if self.started && self.end() >= want {
                 return Ok(());
+            }
+            if let Some((at, frames)) = self.pend {
+                if at > want {
+                    self.hole(want);
+                    return Ok(());
+                }
+                self.pend = None;
+                self.lay(at, frames);
+                continue;
             }
             if self.done {
                 return if soft { Ok(()) } else { Err(Error::Short(self.src)) };
             }
+            // bounded: ch <= u16::MAX, so CHUNK * ch <= 1024 * 65535 < 2^26
             if self.block.len() < CHUNK * ch {
                 self.block.resize(CHUNK * ch, 0.0);
             }
             match self.a.read(&mut self.block)? {
                 None => self.done = true,
                 Some((_, 0)) => {}
+                // RENDERGUARD (SR1400): a read claiming more frames than `block` holds is refused, never sliced
+                Some((_, frames)) if frames > self.block.len() / ch => {
+                    return Err(Error::Count { src: self.src, what: "audio read", said: frames, room: self.block.len() / ch });
+                }
                 Some((pts, frames)) => {
-                    let end = self.buf_at + (self.buf.len() / ch) as i64;
                     let at = match pts {
-                        Some(p) => samples(p - self.origin, self.rate),
-                        None => end,
+                        Some(p) => samples(p.saturating_sub(self.origin), self.rate), // RENDERGUARD-PTS: never wraps
+                        None => self.end(),
                     };
                     if !self.started {
+                        // the first block seats the buffer: at its pts, or (a pts past what is asked) at `want`, the
+                        // silence before it laid as it is asked for
                         self.started = true;
                         self.buf.clear();
-                        self.buf_at = at;
+                        self.buf_at = at.min(want);
                     }
-                    let end = self.buf_at + (self.buf.len() / ch) as i64;
-                    if at > end {
-                        self.buf.resize(self.buf.len() + (at - end) as usize * ch, 0.0);
-                    }
-                    let skip = if at < end { (end - at) as usize * ch } else { 0 };
-                    if skip < frames * ch {
-                        let blk = &self.block[skip..frames * ch];
-                        self.buf.extend_from_slice(blk);
-                    }
+                    self.pend = Some((at, frames));
                 }
             }
         }
@@ -122,11 +158,14 @@ impl<A: AudioRun> Aud<A> {
     /// The buffer's head moved to source sample `start` (a hole before the buffer is silence).
     fn seat(&mut self, start: i64) {
         let ch = self.ch;
+        // RENDERGUARD-PTS (SR1402): the distances saturate (a buffer seated at a lying pts); a pad is at most what the
+        // caller then drains (`buf_at` never lies past the sample asked for: `fill`)
+        let frames = |d: i64| usize::try_from(d).unwrap_or(usize::MAX).saturating_mul(ch);
         if start >= self.buf_at {
-            let drop = ((start - self.buf_at) as usize * ch).min(self.buf.len());
+            let drop = frames(start.saturating_sub(self.buf_at)).min(self.buf.len());
             self.buf.drain(..drop);
         } else {
-            let pad = (self.buf_at - start) as usize * ch;
+            let pad = frames(self.buf_at.saturating_sub(start));
             self.buf.splice(0..0, core::iter::repeat_n(0.0, pad));
         }
         self.buf_at = start;
@@ -178,13 +217,13 @@ fn open<S: Source>(m: &mut Mix, src: &mut S, id: SourceId, t_ns: i64, seek: Opti
     let key = match seek {
         Some(k) if f.preroll == 0 => k,
         _ => {
-            let pre = f.preroll as i64 * 1_000_000_000 / f.rate.max(1) as i64;
-            src.keyframe_ns(id, Kind::Audio, t_ns - pre).ok_or(Error::NoStream(id, Kind::Audio))?
+            let pre = f.preroll as i64 * 1_000_000_000 / f.rate.max(1) as i64; // < 2^32 x 10^9 < 2^63
+            src.keyframe_ns(id, Kind::Audio, t_ns.saturating_sub(pre)).ok_or(Error::NoStream(id, Kind::Audio))?
         }
     };
     let a = src.open_audio(id, key, m.ch)?;
     *m.seeks += 1;
-    Ok(Aud { src: id, origin: a.origin_ns(), rate: a.rate(), ch: a.channels().max(1) as usize, a, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None, kept: None, block: Vec::new() })
+    Ok(Aud { src: id, origin: a.origin_ns(), rate: a.rate(), ch: a.channels().max(1) as usize, a, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None, kept: None, block: Vec::new(), pend: None })
 }
 
 /// The per-layer state a run carries across its chunks: a reversed layer's window.

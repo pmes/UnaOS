@@ -1,0 +1,4 @@
+start: load=5.23 avail=14746 21:14:45
+1080p per frame: rgba_buf (reserve + zero) 306.962µs; c14639468's vec![0; n] 287.395µs; to_rgba 15.21877ms; rgba_buf / to_rgba = 2.02 %; (rgba_buf - vec) / to_rgba = 0.13 % [0]
+test render::lies::renderguard_zero_fill_cost_at_1080p ... ok
+rc=0

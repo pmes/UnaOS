@@ -1,0 +1,19 @@
+(a) registry words over fn/const/static + struct/enum/union/trait/type: findings 20 was 20 kernel_decls 37985
+(b) stria: core unaos/libs/media/timeline_core declares 175 type names
+    rings (scope) new: 7
+   B+ handlers/stria/src/media.rs trait FrameSink | core: unaos/libs/media/timeline_core/src/render.rs trait
+   B+ handlers/stria/src/nle_export.rs type Error | core: unaos/libs/media/timeline_core/src/render.rs enum
+   B+ handlers/stria/src/nle_export.rs type Error | core: unaos/libs/media/timeline_core/src/render.rs enum
+   B+ unaos/crates/user-stria/src/bar.rs enum Hit | core: unaos/libs/media/timeline_core/src/view.rs enum
+   B+ unaos/crates/user-stria/src/main.rs struct Line | core: unaos/libs/media/timeline_core/src/face/says.rs enum
+   B+ unaos/crates/user-stria/src/main.rs struct Refusal | core: unaos/libs/media/timeline_core/src/render.rs struct
+   B+ unaos/crates/user-stria/src/media.rs struct Sound | core: unaos/libs/media/timeline_core/src/render.rs enum
+    kernel tied files new: 7
+   K+ unaos/crates/kernel/src/audio/mixer.rs struct Source | core: unaos/libs/media/timeline_core/src/lib.rs struct
+   K+ unaos/crates/kernel/src/audio/mod.rs struct Source | core: unaos/libs/media/timeline_core/src/lib.rs struct
+   K+ unaos/crates/kernel/src/video/export.rs struct Report | core: unaos/libs/media/timeline_core/src/render.rs struct
+   K+ unaos/crates/kernel/src/video/export.rs type Error | core: unaos/libs/media/timeline_core/src/render.rs enum
+   K+ unaos/crates/kernel/src/video/player.rs enum Drag | core: unaos/libs/media/timeline_core/src/view.rs struct
+   K+ unaos/crates/kernel/src/video/player.rs struct State | core: unaos/libs/media/timeline_core/src/face.rs struct
+   K+ unaos/crates/kernel/src/video/vplay.rs struct Facts | core: unaos/libs/media/timeline_core/src/render.rs struct
+aether core owed: rule 3 n/a

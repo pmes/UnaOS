@@ -8444,7 +8444,9 @@ mod striaspeedpitchpreserve_tests {
     #[test]
     fn striaspeedpitchpreserve_word_is_one_commit_and_undoes() {
         let mut ed = EditorState::new(tl(alloc::vec![a(0, 20, 0).at_rate(0x2_0000)]));
-        assert_eq!(ed.verb("pitch"), Some(Err(EditError::NoClip)), "nothing selected");
+        let ph = ed.playhead; ed.playhead = ed.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
+        assert_eq!(ed.verb("pitch"), Some(Err(EditError::NothingUnder)), "nothing selected");
+        ed.playhead = ph;
         ed.select(0, 0).unwrap();
         assert_eq!(ed.verb("pitch"), Some(Ok(())));
         assert!(ed.timeline.tracks[0].clips[0].keep_pitch);

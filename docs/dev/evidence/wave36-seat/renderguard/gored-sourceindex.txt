@@ -1,0 +1,18 @@
+# SOURCEINDEX-ONE SR1401 — go-reds (one mutant each, by name, restored and cmp-checked; each waits for load < 6)
+```
+  load=5.46 avail=11568
+K0 (the test file as written, no mutant): rc=0 ['test sourceindexone_duration_is_the_longest_stream ... ok'] []
+  restored True
+  load=5.26 avail=11362
+K1 the window-only keyframe: rc=101 ['test sourceindexone_keyframe_on_an_indexed_reel_is_the_whole_files ... FAILED'] ['unaos/libs/media/demux_core/tests/key.rs:22:9:']
+  restored True
+  load=5.26 avail=11392
+K2 no microsecond of slack: rc=101 ['test sourceindexone_whole_ticks_keeps_a_microsecond_of_slack ... FAILED'] ['unaos/libs/media/demux_core/tests/key.rs:50:9:']
+  restored True
+  load=5.16 avail=11424
+K3 the shortest stream: rc=101 ['test sourceindexone_duration_is_the_longest_stream ... FAILED'] ['unaos/libs/media/demux_core/tests/key.rs:38:5:']
+  restored True
+  load=4.98 avail=11287
+K4 no saturation: rc=101 ['test sourceindexone_whole_ticks_keeps_a_microsecond_of_slack ... FAILED'] ['unaos/libs/media/demux_core/src/key.rs:37:79:']
+  restored True
+```

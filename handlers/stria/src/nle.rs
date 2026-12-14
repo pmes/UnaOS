@@ -127,7 +127,7 @@ impl std::fmt::Display for RenderError {
             RenderError::Demux(e) => write!(f, "demux: {e}"),
             RenderError::Decode(e) => write!(f, "decode: {e}"),
             RenderError::Size { src, width, height } => write!(f, "source {} frame {width}x{height} is not the project size", src.0),
-            RenderError::Format { src, rate, channels } => write!(f, "source {} audio {rate} Hz x{channels} is not the project format", src.0),
+            RenderError::Format { src, rate, channels } => write!(f, "source {} audio {rate} Hz x{channels}: no downmix for that many channels (mono, stereo and 5.1 play in any project)", src.0), // STRIA-CHANNEL-MAP (SR1394)
             RenderError::Short(s) => write!(f, "source {} ran out before its clip", s.0),
             RenderError::NoSize => f.write_str("no video source to size the frame"),
             RenderError::Edit(e) => write!(f, "edit list: {e}"),
@@ -277,24 +277,15 @@ impl std::fmt::Display for OpenReport {
 impl SourceIndex for Sources {
     fn duration(&self, src: SourceId) -> Option<i64> {
         if let Some(q) = self.seq(src) { return Some(q.len()); } let m = self.get(src).ok()?; // STRIAIMPORTIMAGESEQUENCE (SR888): a sequence lasts one tick per file number (file tail)
-        let ns = [m.video, m.audio].into_iter().flatten().map(|i| m.demux.tracks()[i].duration_ns).max()?;
-        // whole ticks only (1 µs of slack for a time base's rounding)
-        Some(((ns as i128 + 1_000) * self.tb.den as i128 / (self.tb.num.max(1) as i128 * 1_000_000_000)) as i64)
+        // SOURCEINDEX-ONE (SR1401): the reel's longest stream in whole ticks, demux_core's one answer
+        let tracks: Vec<usize> = [m.video, m.audio].into_iter().flatten().collect();
+        Some(gneiss_pal::dsp::demux::key::whole_ticks(self.tb, gneiss_pal::dsp::demux::key::duration_ns(&m.demux, &tracks)?))
     }
     fn keyframe_ns(&self, src: SourceId, kind: Kind, t_ns: i64) -> Option<i64> {
         if self.seq(src).is_some() { return (kind == Kind::Video).then_some(t_ns); } let m = self.get(src).ok()?; // STRIAIMPORTIMAGESEQUENCE (SR888): every file of a sequence is its own key (file tail)
         let (i, origin) = m.stream(kind)?;
-        // DEMUXWIRE (SR213): NLEPROBE's keyframe-before (the search seek_track shares); an indexed reel's window may not
-        // hold t, so the span holding it is read into a share first.
-        let t = origin + t_ns;
-        let key = if m.demux.indexed() {
-            let mut c = m.demux.share();
-            c.load_at(i, t).ok()?;
-            c.keyframe_before(i, t)
-        } else {
-            m.demux.keyframe_before(i, t)
-        };
-        key.map(|(_, p)| p - origin)
+        // SOURCEINDEX-ONE (SR1401): demux_core's one keyframe-at-or-before (an indexed reel's span holding t read first)
+        gneiss_pal::dsp::demux::key::keyframe_ns(&m.demux, i, origin + t_ns).map(|p| p - origin)
     }
 }
 
@@ -381,18 +372,25 @@ struct Aud {
 }
 
 impl Aud {
-    /// NLE4: refuses only a channel-count mismatch; the run keeps the decoder's own rate (`rate`).
+    /// NLE4: refuses only a channel-count mismatch; the run keeps the decoder's own rate (`rate`). Its callers ask
+    /// their own track's count (`peak_at`, the scrub); the render opens through [`Aud::open_own`].
     fn open(m: &Media, src: SourceId, key_ns: i64, channels: u16) -> Result<Aud, RenderError> {
+        let a = Aud::open_own(m, src, key_ns)?;
+        if a.dec.channels() != channels {
+            return Err(RenderError::Format { src, rate: a.rate, channels: a.dec.channels() });
+        }
+        Ok(a)
+    }
+    /// STRIA-CHANNEL-MAP (LEDGER SR1394): the run at the decoder's OWN channel count and rate; the render core maps it into
+    /// the project's (mono on both sides, stereo folded, 5.1 downmixed) or refuses a layout it has no map for by name.
+    fn open_own(m: &Media, src: SourceId, key_ns: i64) -> Result<Aud, RenderError> {
         let (i, origin) = m.stream(Kind::Audio).ok_or(RenderError::NoStream(src, Kind::Audio))?;
         let track = &m.demux.tracks()[i];
         let dec = crate::media::AudioSwap::open(track, Timing::of(&m.demux, track), true).map_err(|e| RenderError::Decode(e.to_string()))?; // NLESTANDINAUDIOEDITOR (SR713): the one decoder-or-silent-stand-in (media.rs AudioSwap)
-        if dec.channels() != channels {
-            return Err(RenderError::Format { src, rate: dec.sample_rate(), channels: dec.channels() });
-        }
         let rate = dec.sample_rate();
         let mut cursor = m.demux.share();
         cursor.seek_track(i, origin + key_ns);
-        let ch = channels.max(1) as usize;
+        let ch = dec.channels().max(1) as usize;
         Ok(Aud { src, origin, track_id: track.id, rate, ch, cursor, dec, buf: Vec::new(), buf_at: 0, started: false, done: false })
     }
     /// Decode until source sample `want` is buffered; at the stream's end `Short`, or (`soft`) whatever there is.
@@ -1207,8 +1205,8 @@ impl Sources {
     }
     /// `m`'s video track duration in whole ticks ([`SourceIndex::duration`]'s rounding, the video stream alone).
     fn media_video_ticks(&self, m: &Media) -> Option<i64> {
-        let ns = m.demux.tracks()[m.video?].duration_ns;
-        Some(((ns as i128 + 1_000) * self.tb.den as i128 / (self.tb.num.max(1) as i128 * 1_000_000_000)) as i64)
+        let ns = gneiss_pal::dsp::demux::key::duration_ns(&m.demux, &[m.video?])?; // SOURCEINDEX-ONE (SR1401)
+        Some(gneiss_pal::dsp::demux::key::whole_ticks(self.tb, ns))
     }
     /// The run [`vid_frame`] opens for `id`: its attached proxy when `want` (the sink's [`RenderSink::proxy`]) and one is
     /// attached, else `None` (the original through `get`).
@@ -2714,7 +2712,7 @@ impl timeline_core::render::AudioRun for HostAud {
         self.rate
     }
     fn channels(&self) -> u16 {
-        self.ch as u16 // STRIA-CHANNEL-MAP (SR1393): opened at the project's count (Aud::open refuses another), so this is it
+        self.ch as u16 // STRIA-CHANNEL-MAP (SR1394): the decoder's own count (Aud::open_own); the core maps it
     }
     fn origin_ns(&self) -> i64 {
         self.origin
@@ -2790,9 +2788,9 @@ impl timeline_core::render::Source for Host<'_> {
             None => Vid::open(self.s.get(src).map_err(to_core)?, src, key_ns).map_err(to_core),
         }
     }
-    fn open_audio(&mut self, src: SourceId, key_ns: i64, channels: u16) -> Result<HostAud, timeline_core::render::Error> {
+    fn open_audio(&mut self, src: SourceId, key_ns: i64, _channels: u16) -> Result<HostAud, timeline_core::render::Error> {
         let m = self.s.get(src).map_err(to_core)?;
-        let a = Aud::open(m, src, key_ns, channels).map_err(to_core)?;
+        let a = Aud::open_own(m, src, key_ns).map_err(to_core)?; // STRIA-CHANNEL-MAP (SR1394): the project's count is a hint; the run delivers its own
         Ok(HostAud { origin: a.origin, track_id: a.track_id, rate: a.rate, ch: a.ch, cursor: a.cursor, dec: a.dec, rest: Vec::new() })
     }
     fn title(&mut self, text: &str, style: &timeline_core::TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
@@ -2872,6 +2870,25 @@ pub(crate) fn from_core(e: timeline_core::render::Error) -> RenderError { // STR
         E::Short(s) => RenderError::Short(s),
         E::NoSize => RenderError::NoSize,
         E::Room { what, need, free } => RenderError::Decode(format!("room: {what} need={need} free={free}")),
+        // RENDERGUARD (LEDGER SR1400): the core's two refusals of a crafted file's numbers, worded for the person
+        E::Size { src: Some(s), w, h, max } => RenderError::Demux(format!("source {} states a {w}x{h} picture; Stria opens a side of 1 to {max} pixels", s.0)),
+        E::Size { src: None, w, h, max } => RenderError::Demux(format!("the render size {w}x{h} is refused; a side is 1 to {max} pixels")),
+        E::Count { src, what, said, room } => RenderError::Decode(format!("source {}'s {what} claims {said} where {room} fit; refused", src.0)),
+    }
+}
+
+/// RENDERGUARD (SR1400): the two refusals' sentences, pinned.
+#[cfg(test)]
+mod renderguard_words {
+    use timeline_core::render::Error as E;
+    use timeline_core::SourceId;
+
+    #[test]
+    fn renderguard_from_core_words_name_the_reel() {
+        let w = |e| super::from_core(e).to_string();
+        assert_eq!(w(E::Size { src: Some(SourceId(3)), w: 70000, h: 2, max: 65536 }), "demux: source 3 states a 70000x2 picture; Stria opens a side of 1 to 65536 pixels");
+        assert_eq!(w(E::Size { src: None, w: 0, h: 2, max: 16384 }), "demux: the render size 0x2 is refused; a side is 1 to 16384 pixels");
+        assert_eq!(w(E::Count { src: SourceId(1), what: "audio read", said: 1025, room: 1024 }), "decode: source 1's audio read claims 1025 where 1024 fit; refused");
     }
 }
 

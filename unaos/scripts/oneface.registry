@@ -71,3 +71,17 @@ aether | distinct | paint_img_alt_lines image_alt_lines # census: 0
 aether | distinct | paint_broken_icon broken_icon       # census: 0
 aether | distinct | paint_file_color file_color         # census: 0
 aether | word | marker_text marker                      # census: 1 untied (logts.rs `marker`): generic
+# ONEFACE-STRUCTS (LEDGER SR1414): rule 3 reads timeline_core's public types; a face type that only SHARES a core type's name is
+# a `samename` row, its reason what the face type IS (one sentence checkable against the file). A row whose declaration is gone
+# is STALE (delete it). The four user-stria rows are measured at the cloud's base (3dc80af7e): the bench rewrote that crate on
+# exec-striahome, so they are re-measured when its landing merges.
+stria | samename | unaos/crates/user-stria/src/bar.rs:Hit          # the ring-3 player's control bar hit (Play, Seek, Mute, Vol), not the timeline canvas's view::Hit
+stria | samename | unaos/crates/user-stria/src/main.rs:Line         # a fixed 320-byte console line buffer (`b`, `n`), not face::says::Line's note-write order
+stria | samename | unaos/crates/user-stria/src/main.rs:Refusal      # why a file did not open (`reason`, `say`), not render::Refusal's budget-dropped layer
+stria | samename | unaos/crates/user-stria/src/media.rs:Sound       # the player's sound track (an audio_core Decoder, its codec and PCM shaping), not render::Sound's result
+stria | samename | unaos/crates/kernel/src/audio/mixer.rs:Source    # a mixer input stream (`id`, `name`, `gain`), not the timeline's media Source
+stria | samename | unaos/crates/kernel/src/audio/mod.rs:Source      # an open capture source (16-bit PCM from the capture ring, `app`, `ch`, `rate`), not the timeline's media Source
+stria | samename | unaos/crates/kernel/src/video/player.rs:Drag     # what the media player's pointer holds (None, Scrub, Vol), not view::Drag, the editor's drag
+stria | samename | unaos/crates/kernel/src/video/player.rs:State    # the media player's playing-file state (path, name, codec line), not face::State
+# ONEFACE-STRUCTS (SR1414): keyname_core's names (KEYNAMECORE SR1399), outside rule 3's single core: census 0 outside it (3dc80af7e)
+stria | distinct | ring_key ring_byte

@@ -2507,9 +2507,11 @@ mod transitionface_tests {
     fn nletransitionface_kind_and_ease_verbs() {
         let mut face = dissolve_face();
         let tl0 = face.state.timeline.clone();
+        let ph = face.state.playhead; face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS-ALL NV4 (SR1392): the refusal measured with no transition in reach (at the old playhead `kind` now steps the dissolve at the nearest cut)
         assert!(face.verb("kind"));
         assert_eq!(face.notes.error.take(), Some(format!("kind: {}", EditError::Transition)), "no transition selected");
         assert_eq!(face.state.timeline, tl0);
+        face.state.playhead = ph;
         face.state.select_transition(0, 0).unwrap();
         let kind = |f: &Face| f.state.selected_transition().map(|x| (x.kind, x.dur, x.ease));
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "kind W007".into() }));

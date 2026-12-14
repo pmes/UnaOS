@@ -1,0 +1,4 @@
+bash unaos/scripts/ledger-check.sh at the SR1399 tree (rc=1, red at the cut)
+before (5e8fc91f8): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3776 rows:
+after (the SR1399 row): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3777 rows:
+lines naming SR1399 among the findings: 0

@@ -1,0 +1,36 @@
+# SR1402 whole binaries, once on the commit's tree (demux_core unchanged since SR1401's run)
+== no_std
+start: load=3.89 avail=11449 21:49:26
+    Finished `dev` profile [unoptimized] target(s) in 6.88s
+rc=0
+== timeline_core lib
+start: load=4.14 avail=11380 21:49:33
+test result: ok. 907 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 843.67s
+rc=0
+== export_core
+start: load=4.30 avail=14411 22:03:52
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.49s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+== stria
+start: load=4.59 avail=14186 22:04:11
+test result: ok. 308 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.42s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+test result: ok. 54 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.58s
+test striaentryusage_bare_word_refused_with_usage ... FAILED
+---- striaentryusage_bare_word_refused_with_usage stdout ----
+test result: FAILED. 1394 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 115.72s
+error: test failed, to rerun pass `-p stria --test nle`
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.17s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.68s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: 1 target failed:
+rc=101
+
+timeline_core lib 907 passed (899 + 8 renderguard_pts), 1 ignored (the release timing); export_core 19; stria 1808 passed, 1 failed (the known container-font red striaentryusage_bare_word_refused_with_usage): the host's bytes unchanged.

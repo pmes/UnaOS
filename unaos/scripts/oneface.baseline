@@ -21,3 +21,6 @@ oneface|unaos/crates/user-aether/src/paint.rs|filter_group  # the AETHER paint c
 oneface|unaos/crates/user-aether/src/paint.rs|image_alt  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
 oneface|unaos/crates/user-aether/src/paint.rs|image_alt_lines  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
 oneface|unaos/crates/user-aether/src/paint.rs|marker  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
+oneface|handlers/stria/src/media.rs|FrameSink  # ONEFACE-FRAMESINK (SR1414): the host player's picture sink beside timeline_core render::FrameSink; whether the host presents through the core's sink is the render line's call
+oneface|unaos/crates/kernel/src/video/export.rs|Report  # ONEFACE-KEXPORTREPORT (SR1414): the kernel export's report beside render::Report; retires with the kernel Player (the bench's STRIAHOME landing): do not build it twice
+oneface|unaos/crates/kernel/src/video/vplay.rs|Facts  # ONEFACE-KFACTS (SR1414): the kernel Player's source facts beside render::Facts; retires with the kernel Player (the bench's STRIAHOME landing): do not build it twice

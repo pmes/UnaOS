@@ -29,7 +29,8 @@ fn one<S: Source, P>(src: &mut S, id: SourceId, q: &SeqFacts, src_t: i64) -> Res
         Some(k) => k,
         None => src.seq_read(id, n, i)?,
     };
-    Ok(Shot::Rgba { w, h, px })
+    // RENDERGUARD (SR1400): a file is a source picture: its size under MAX_SOURCE_SIDE, its bytes exactly `w * h * 4`
+    Shot::rgba_of(id, "sequence file", super::guard::Dims::source(Some(id), w, h), px)
 }
 
 /// A read or decode refusal gains the reel's range under hold.

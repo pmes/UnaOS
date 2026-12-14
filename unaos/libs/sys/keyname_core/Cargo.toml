@@ -1,0 +1,12 @@
+[package]
+name = "keyname_core"
+version = "0.1.0"
+edition = "2021"
+license = "LGPL-3.0-or-later"
+description = "Key name core: the names of keys as a ring-3 program receives them (ring byte <-> key + modifiers, the named keys' GTK / AppKit / ring names); the byte table is the kernel's contract with ring-3 programs."
+
+# KEYNAMECORE (LEDGER SR1399). CHARTER: Stria — shared-core (BP-handlers-4). `#![no_std]`, no alloc, `#![forbid(unsafe_code)]`,
+# NO dependencies (the palette_core shape): a member of the ROOT host workspace, re-exported by timeline_core::keys (so it is in
+# the kernel's closure through timeline_core: the bench classes it SYSTEM), linked alone by the bench's ring-3 CAD program.
+# No features: it compiles identically everywhere.
+[dependencies]

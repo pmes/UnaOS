@@ -1,0 +1,69 @@
+# RENDERGUARD-PTS SR1402 — the lying pts tests on SR1401's code (written FIRST), then the go-reds
+
+## Before (417c22ad2 + the tests only), each test alone, debug
+```
+== renderguard_pts_audio_block_at_i64_max_is_the_runs_end
+memory allocation of 73786976294840 bytes failed
+error: test failed, to rerun pass `-p timeline_core --lib`
+  process didn't exit successfully: `/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/timeline_core/3a1a28ea1f56d9ce/out/timeline_core-3a1a28ea1f56d9ce renderguard_pts_audio_block_at_i64_max_is_the_runs_end --exact 'render::lies::renderguard_pts_audio_block_at_i64_max_is_the_runs_end'` (signal: 6, SIGABRT: process abort signal)
+rc=101
+== renderguard_pts_audio_block_at_i64_min_is_dropped
+test render::lies::renderguard_pts_audio_block_at_i64_min_is_dropped ... FAILED
+thread 'render::lies::renderguard_pts_audio_block_at_i64_min_is_dropped' panicked at unaos/libs/media/timeline_core/src/render/sound.rs:106:44:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p timeline_core --lib`
+rc=101
+== renderguard_pts_audio_first_block_at_i64_max_is_silence
+memory allocation of 73786976295352 bytes failed
+error: test failed, to rerun pass `-p timeline_core --lib`
+  process didn't exit successfully: `/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/timeline_core/3a1a28ea1f56d9ce/out/timeline_core-3a1a28ea1f56d9ce renderguard_pts_audio_first_block_at_i64_max_is_silence --exact 'render::lies::renderguard_pts_audio_first_block_at_i64_max_is_silence'` (signal: 6, SIGABRT: process abort signal)
+rc=101
+== renderguard_pts_audio_an_honest_gap_is_today_silence
+test render::lies::renderguard_pts_audio_an_honest_gap_is_today_silence ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s
+rc=0
+== renderguard_pts_video_jump_to_i64_max_holds_the_last
+test render::lies::renderguard_pts_video_jump_to_i64_max_holds_the_last ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s
+rc=0
+== renderguard_pts_video_backwards_is_run_up_then_held
+test render::lies::renderguard_pts_video_backwards_is_run_up_then_held ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s
+rc=0
+== renderguard_pts_video_i64_min_under_an_origin
+test render::lies::renderguard_pts_video_i64_min_under_an_origin ... FAILED
+thread 'render::lies::renderguard_pts_video_i64_min_under_an_origin' panicked at unaos/libs/media/timeline_core/src/render/video.rs:373:19:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p timeline_core --lib`
+rc=101
+```
+Finding: an audio pts of i64::MAX (first or second block) grew a silence hole to ~9.2e15 frames: 'memory allocation of 73786976294840 bytes failed', the process ABORTED (SIGABRT); i64::MIN under an origin overflowed pts - origin (sound.rs:106, video.rs:373). Correct before and pinned now: an honest gap, a video jump to i64::MAX at origin 0, a backwards video pts.
+
+## Go-reds (one mutant each, by name, restored and cmp-checked; load < 6 before each)
+```
+  load=3.81 avail=11515
+P0 (the tests as written, no mutant): rc=0 ['test render::lies::renderguard_pts_audio_an_honest_gap_is_today_silence ... ok'] []
+  restored True
+  load=3.85 avail=11423
+P1 audio pts - origin unchecked: rc=101 ['test render::lies::renderguard_pts_audio_block_at_i64_min_is_dropped ... FAILED'] ['unaos/libs/media/timeline_core/src/render/sound.rs:143:44:']
+  restored True
+  load=3.97 avail=11453
+P2 the hole grown to the pts: rc=101 [] []
+  restored True
+  load=4.06 avail=11412
+P3 the first block seats at its pts: rc=101 [] []
+  restored True
+  load=4.12 avail=11431
+P4 a picture time unclamped: rc=101 ['test render::lies::renderguard_pts_video_i64_min_under_an_origin ... FAILED'] ['unaos/libs/media/timeline_core/src/schedule.rs:1086:18:']
+  restored True
+  load=4.18 avail=11364
+P5 a picture time unchecked: rc=101 ['test render::lies::renderguard_pts_video_i64_min_under_an_origin ... FAILED'] ['unaos/libs/media/timeline_core/src/render/video.rs:368:5:']
+  restored True
+  load=4.22 avail=11335
+P6 samples wraps: rc=101 ['test render::lies::renderguard_pts_samples_saturate ... FAILED'] ['unaos/libs/media/timeline_core/src/render/lies.rs:541:5:']
+  restored True
+(4.06, 11455)
+rc 101 ['memory allocation of 73786976294840 bytes failed', "  process didn't exit successfully: `/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/timeline_core/3a1a28ea1f56d9ce/out/timeline_core-3a1a28ea1f56d9ce renderguard_pts_audio_block_at_i64_max_is_the_runs_end` (signal: 6, SIGABRT: process abort signal)"]
+restored True
+```
+P2 and P3 print no test line: the test process aborts on the 73.8 TB allocation (P2's abort reconfirmed above, the last block; P3 is the same mechanism: its first block seats the buffer at the pts and the pad to it is the same allocation).

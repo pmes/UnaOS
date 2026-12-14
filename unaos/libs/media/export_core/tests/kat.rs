@@ -53,7 +53,7 @@ fn striaexport_refusals_read_as_sentences() {
     assert_eq!(d(R::Room { what: "picture", need: 10, free: 3 }), "the export needs 10 bytes for the picture and 3 are free");
     assert_eq!(d(R::NoSize), "the timeline has no picture size to export");
     assert_eq!(d(R::Short(timeline_core::SourceId(1))), "source 1 ended before the timeline did");
-    assert_eq!(d(R::Format { src: timeline_core::SourceId(0), rate: 44_100, channels: 1 }), "source 0 has 1 channels at 44100 Hz, another channel count than the project's");
+    assert_eq!(d(R::Format { src: timeline_core::SourceId(0), rate: 44_100, channels: 4 }), "source 0 has 4 channels at 44100 Hz: no downmix for that many channels (mono, stereo and 5.1 play in any project)"); // STRIA-CHANNEL-MAP (SR1394)
     assert_eq!(DriveFail::<String>::Stopped.to_string(), "the export was stopped");
 }
 

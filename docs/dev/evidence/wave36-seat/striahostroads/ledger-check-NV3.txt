@@ -1,0 +1,4 @@
+bash unaos/scripts/ledger-check.sh at NV3's tree (rc=1, red at the cut)
+before (KEYNAMECORE's tree, 6ac00389a): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3777 rows:
+after (the SR1391 row): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3778 rows:
+lines naming SR1391 among the findings: 0
