@@ -258,3 +258,87 @@ left).** Each run completed (`completion=complete`, full wall ~301 s).
 - M3 (`on_removable` = the `/volumes/` prefix instead of MOUNTED):
   `:: REMTRASH: card=UNAOS trash=refused,kept norm=accepted notcard=refused nosession=refused label=immediate quarry=armed,deleted soon=kept repeat=ignored,deleted rearm=kept perm=armed dock=refused mixed=[trashed=1 refused=1 deleted=0] home=trashed -> FAIL ::`
   Both `notcard` and `norm` go red. The prefix also accepts the unnormalised spellings that F5 refuses.
+
+## Executor notes, round 2 (review R1, 2026-12-14)
+
+REVIEW-R1 found the two-press road sound. It found one blocker and seven conditions. `exec-fatreplace` was merged
+first (eb343a7f3; it carries the `fs/fat.rs` AtomicU32 compile fix), and the plain x86 default set now type-checks.
+
+- **Blocker: the fixture deleted files it did not make.** At 9f3737330, `remtrash_legs` made each of `RT2.TXT`..
+  `RT7.TXT` on the card by unlinking that name first and then calling `put_file` (ops.rs:2078), and unlinked them all
+  again at the end (:2151). `remtrash_selftest` did the same to `RT1.TXT` on the card (trash.rs:544, :590) and to
+  `RTHOME.TXT` in the home (:566, :581). `RTMIX.TXT` in the home was handled the same way (ops.rs:2135, :2144). So a
+  person's own file of any of those names was deleted: with no Trash on the card, and with no Trash in the home
+  (`unlink`). Now (73675b1e4):
+  - The fixture works only inside its own folder `RMTRSHFX`, which it makes with an exclusive create, on the card and
+    in the home. If the card's folder name is taken, the fixture SKIPs, says so, and leaves the folder alone. If the
+    home's is taken, the home legs read `skip`.
+  - Every file is made by `fs::trash::fixture_new`: an exclusive create, then the bytes. It never uses `put_file`,
+    which unlinks first. Nothing is unlinked before it is made. At the end the fixture removes only the names it
+    made, then its folders. A folder that something else wrote into is left, and its name is logged.
+  - New leg `clobber=refused`: inside its own folder the fixture makes `RTC.TXT`, then tries to make it again. The
+    second create must be refused, and the file must still hold its first bytes.
+  - Trashing the home file creates the home's `.Trash` folder if it is not there. The fixture leaves that folder: it
+    adds to the person's home there, and deletes nothing.
+- **C1:** `remtrash_selftest`, `FIXTURE_DIR`, `fixture_new`, `remtrash_legs`, `card_disarm` and the `tests.rs`
+  `defer("remtrash")` compile only under `tests-at-boot` or `witness`. The static `FIXTURE_SESSION` is gone. The
+  stand-in is now the `fixture_session` parameter of `card_press_in`/`card_check`. Only the fixture passes `true`.
+  On shipping builds the parameter is always `false`.
+- **C2:** `KEY_HELD[256]` marks a key held from its own key-down to its own key-up, using the byte that
+  `Event::Key`/`Event::KeyUp` carry. Every key-down is noted before the focus gate in `live::key_route`. A press of a
+  key already held is a repeat (`KEY_REPEAT`); no other key's release counts. `KEYUP_GEN` and `EMPTY_KEYUP` are gone,
+  and Empty Trash uses the same rule. If a key-up is lost, that key keeps reading held: it cannot confirm until it is
+  released again. A click still confirms. pal.rs was not touched. A repeat flag from pal would have needed nothing
+  guarded, but the per-key bit was enough.
+- **C3:** the sentences, listed below.
+- **C4:** `CardArm.keys` stores each armed path's entry (first cluster and size), read from the card's FAT by
+  `removable::card_file_key`. `CardId.mount_gen` is a number every removable mount takes. At the second press, a
+  different card identity or a different entry makes the press arm again (`Armed { changed: true }`), and nothing is
+  deleted. New leg `swap=rearmed,kept`. Nothing simulates a clone card. That case is covered by `mount_gen` alone.
+- **C5:** without `login`, `card_check` has no session to ask. The machine's one session is root's (R63), so
+  anyone at the glass can delete from a card with two presses. This is stated in the code, here, and in LEDGER SR10272.
+- **C6:** the notice (`trash_notice`) and the status line also say a home item's own refusal ("Also not moved: <e>."
+  / "...; trash refused (<e>)").
+- **C7:** `remtrash_at_mount` spawns the fixture on a worker core (`[tests] remtrash on=task cpu=3` on the lane).
+  With no worker core it runs inline and says `on=inline reason=no-worker-core`.
+
+Sentences changed in this round (every sentence that changed):
+- The arm notice: "{This will be deleted immediately. | These {n} items will be deleted immediately.} The card has no
+  Trash. Nothing is deleted until you {choose Click again: Delete | press the key again or choose Click again:
+  Delete}, from half a second to 5 seconds after this press."
+  - When armed again after a change, it begins: "The card or a selected item changed since the first press, so
+    nothing was deleted. "
+- Status after arming: "nothing deleted yet: press again from half a second to 5 seconds after this press".
+- Too soon: "nothing deleted: the second press came under half a second after the first; press again".
+- Toast title: "Partly deleted" when a folder was stopped part way; otherwise "Deleted", "Deleted {ok} of {n}" (when
+  0 < ok < n), or "Not deleted" (when ok = 0).
+- Toast line when a folder was stopped part way: "Partly deleted: <name>. Some items inside were deleted before the
+  error: <e>."
+- Status after a delete: "deleted {n} item(s) from the card" / "deleted {ok} of {n} item(s) from the card" / "no item
+  was deleted whole", followed by "; <name> partly deleted (<e>)" and/or "; not deleted (<e>)".
+- New notice CARD_NOT_MOVED_RO: "Not moved: the card has no Trash, and it is read-only. Nothing on it was deleted."
+- Joined to other notices: "Also not moved: <e>." Status addition: "; trash refused (<e>)".
+- Dock and Facet toast line (`fs::trash::card_refusal_line`): "Not moved, nothing deleted. In Quarry, Delete
+  Immediately deletes it." (writable card), "Not moved, nothing deleted. The card is read-only." (read-only card), or
+  "Not moved, nothing deleted. A card is removed with Eject." (the card's own root).
+- Not changed, base code: the shell `rm` line "not deleted (the card has no Trash); `rm -P <p>` deletes it now"
+  (`fs/trash.rs` about line 290) is false on a read-only card, where `rm -P` deletes nothing. It is QUEUE row
+  RMREADONLYLINE, and is not fixed here.
+
+Runs, round 2:
+- Type-checks at 73675b1e4, all rc=0: x86 plain default; x86 `wc,quarry,facet,login` (a shipping set: no
+  `tests-at-boot`, no `witness`); x86 with the lane's set `wc,quarry,facet,login,witness,tests-at-boot,ehcihid`;
+  aarch64 `desktop_firmware,quarry,baremetal,pi,login`, with and without `tests-at-boot`.
+- One lane run at 73675b1e4: `UNAOS_LOGIN=1 UNAOS_USB2=sf UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_QEMU_FULL=1 ./arroyo test-fat
+  sf 300`. The run completed (`completion=complete`, wall 301.1 s). Serial log: `remtrash-r1-lane-serial.log`.
+
+`:: REMTRASH: card=UNAOS clobber=refused trash=refused,kept norm=refused notcard=passthrough nosession=refused label=immediate quarry=armed,deleted soon=kept repeat=ignored,deleted clickkey=deleted swap=rearmed,kept rearm=kept perm=armed dock=refused mixed=[trashed=1 refused=1 deleted=0] home=trashed -> PASS ::`
+
+Go-red for the blocker, one lane run at 73675b1e4 with `fixture_new` put back to the old make (`put_file`: unlink what
+is there, then write). The tree was restored afterwards with `git apply -R`. The fixture's second make of its own
+`RTC.TXT` then overwrote it, so a file already at the name would be lost. The run completed (wall 301.0 s):
+
+`:: REMTRASH: card=UNAOS clobber=BAD trash=refused,kept norm=refused notcard=passthrough nosession=refused label=immediate quarry=armed,deleted soon=kept repeat=ignored,deleted clickkey=deleted swap=rearmed,kept rearm=kept perm=armed dock=refused mixed=[trashed=1 refused=1 deleted=0] home=trashed -> FAIL ::`
+
+The old code's deleting is shown by reading, at the lines cited above (9f3737330). No run was made of the old code
+over a planted file.
