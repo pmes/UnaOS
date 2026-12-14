@@ -3,7 +3,9 @@
 Designer's document. No code was written, built or run. Read at:
 - this tree, branch `exec-striahome` @ `7fd88b63d` (kernel, user-stria, una-abi, demux_core, type_core, prefs_core);
 - the cloud render core, `origin/exec-rmbp-striarender` @ `848a7708c` (read with `git show`; not an ancestor of
-  `7fd88b63d`; merge base `672feab4d`);
+  `7fd88b63d`; merge base `672feab4d`). [R2: the core is COMPLETE at `ae22e8e9d` on the same branch (two commits past
+  `848a7708c`: the step API and the host sound road); ROUND 2 below is written against `ae22e8e9d`, and every
+  `render.rs` citation in ROUND 2 is at that tip. `ae22e8e9d` is not an ancestor of `3b06dbf7f`.]
 - MAP.md (this directory), whose counts were taken at `aa5dcc04a`. `git diff aa5dcc04a 7fd88b63d` over `vplay.rs`,
   `player.rs`, `export.rs`, `audio/mixer.rs` and `crates/user-stria` is empty, so MAP's counts hold at `7fd88b63d`.
 
@@ -30,14 +32,14 @@ R142 as relayed by the seat ("only kernel stuff goes in the kernel"; not yet a r
 | `Win::present`, `show_due` | `user-stria/src/main.rs:180-185`, `:541-561` | the renderer's `FrameSink` writes the video rect the same way, then presents |
 | `media::VDec` (the one per-codec decoder dispatch) | `user-stria/src/media.rs:103-245` | gains an owned-planes output beside the scaled one; the codec match is shared, not copied |
 | `media::bytes_per_px` (the decoder reserve per pixel) | `user-stria/src/media.rs:48-56` | the source reserve in the budget arithmetic |
-| `media::planes`, `scale_then_convert` (yuv_core `pick`, `to_rgba`) | `user-stria/src/media.rs:61`, `:71` | `Picture::rgba_into` converts full size through the same `planes` + `pick` |
+| `media::planes`, `scale_then_convert` (yuv_core `pick`, `to_rgba`) | `user-stria/src/media.rs:61`, `:71` | `Picture::rgba_into` converts full size through the same `planes` + `pick` [R2: `planes` is a private fn of `media.rs`; ROUND 2 keeps the conversion inside `media.rs` so it stays private] |
 | `media::Sound::new` / `audio_core::container::open_demuxed` | `user-stria/src/media.rs:286`, `main.rs:343` | `AudioRun` opens the reel's sound through the same door |
 | `sys::read_file`, `sys::stat_size` | `user-stria/src/sys.rs:100`, `:72` | reels, sequence files and fonts are read by them |
 | `heap::Heap::usage` | `user-stria/src/heap.rs:101` | the wire's `heap_peak_kib=` |
 | vplay's reel rule (`dir/<reel>` + `.MP4/.WEBM/.MKV/.WAV`, a WAV by `Demuxer::open_wav`) and `origin` | `kernel/src/video/vplay.rs:1054`, `:1057`, `:920` | ported into `user-stria/src/edl/source.rs`; the kernel copy is deleted at Cut 2+3 |
 | `EditorState::open(text, 25)` | `timeline_core/src/editor.rs:65`; the kernel call `vplay.rs:1048` | the same call |
-| `Renderer::new` / `video` / `sound` / `render_all`, `Budget::bytes` | `render.rs:273`, `:325`, `:468`, `:383`; `render/budget.rs:16` | driven as `ring3-call-table.md` states |
-| `striaapp::ensure` / `selftest` (the spawner fixture) | `kernel/src/striaapp.rs:44`, `:52-131` | its spawn-wait-tail body becomes `run(argv, report, verdict)`; `tests stria` and the new `tests striaedl` both call it |
+| `Renderer::new` / `video` / `sound` / `render_all`, `Budget::bytes` | `render.rs:273`, `:325`, `:468`, `:383`; `render/budget.rs:16` [R2: at `ae22e8e9d` `sound` is `:523`; `new` `:273`, `video` `:325`, `render_all` `:383` unchanged; the step API `next_step` `:411`, `frame` `:424`, `audio_run` `:431`, `run_pcm` `:437`, `format_of` `:610` is new] | driven as `ring3-call-table.md` states |
+| `striaapp::ensure` / `selftest` (the spawner fixture) | `kernel/src/striaapp.rs:44`, `:52-131` | its spawn-wait-tail body becomes `run(argv, report, verdict)`; `tests stria` and the new `tests striaedl` both call it [R2: SUPERSEDED — zero kernel lines; the existing `tests stria` launch carries the EDL legs, ROUND 2 §R2.7] |
 | Principia's `system.audio.volume` (ring 3 may set it) | `unaos/libs/sys/prefs_core/src/cap.rs:114`, `schema.rs:287` | named for the later volume verb (no new ABI) |
 | `INPUT_EV_ACTION` 15 / 16 (Home / End bound as `CursorLineStart` / `CursorLineEnd`) | `kernel/src/video/theme.rs:419-420`, `:501-502`; `kernel/src/video/clipboard.rs:399-400` | the later face reads them; no new key byte |
 
@@ -78,6 +80,7 @@ values owned by the loop in `_start`; no static, no lock beyond the heap's exist
    demuxed once (`Demuxer::open_wav` for a WAV, else `Demuxer::open`); every run takes a `Demuxer::share()` of it.
 3. The budget (1.4) is computed; a timeline whose estimate does not fit is refused before any decoder exists.
 4. `Renderer::new(tl, 0..tl.end_playing(), &reels, &reels, Budget::bytes(B), Options { rate: Some(48_000), proxy: false })`.
+   [R2: superseded — `rate: None` (the first audio reel's own rate), ROUND 2 §R2.4.]
 5. `r.format()`: `Some((rate, ch))` with `ch <= 2` opens `SYS_AUDIO_OPEN(rate, ch, 16)` once; `None`, a refusal
    (aarch64 `no-aarch64-sink`, x86 without `UNAOS_HDATONE`, `-EBUSY`), or `ch > 2` hands the clock to the wall.
 
@@ -99,6 +102,10 @@ started, whatever `render.rs:538` `span` counts from); with no stream, `now_tick
   (`demux_core/src/lib.rs:563`).
 - `facts`: per reel `VideoFacts { w, h, origin_ns, pic_bytes = w*h*3/2 }`, `AudioFacts { rate, channels, origin_ns,
   preroll }` (`preroll` = audio_core's decoder pre-roll; 0 for PCM), `SeqFacts` for a sequence.
+  [R2: WRONG for three of four codecs — `w*h*3/2` holds for 8-bit 4:2:0 only. vp9_core's planes are `[Vec<u16>; 3]`
+  (`vp9_core/src/lib.rs:106`), av1_core's picture is `yuv_core::Picture<'_, u16>` (`av1_core/src/image.rs:532`) and
+  h264_core carries `planes16` for high bit depth (`h264_core/src/lib.rs:117`), so those cost `w*h*3`. And audio_core
+  exposes no single pre-roll value. Both are restated in ROUND 2 §R2.2.]
 - `open_video(src, key_ns, _)`: a `Demuxer::share()` seeked to `key_ns + origin` (`Demuxer::seek_track`), a fresh
   `VDec::new(track)`; `pull` reads packets of that track forward only, decodes, and returns a `Pic`.
 - `Pic: Picture + Clone` = `Rc<Planes>` (I420 or 4:4:4 / 16-bit as the decoder gives, plus the track colour):
@@ -131,8 +138,17 @@ check that the Player path did not move.
   `VID_W x VID_H` (288 x 260, `main.rs:86-87`), `nearest_rows` of the straight RGBA into `win.fb` as 0RGB, then
   `SYS_WIN_PRESENT_ROWS(win, 0, VID_H)`, and `SYS_WIN_PRESENT` on `-ENOSYS` (user-vug's fallback). The tap the
   self-test uses wraps it.
+  [R2: as written, the rows would land only in `win.fb`, a heap `Vec` (`main.rs:175`, `:780`); only `Win::present`
+  copies to the shared surface (`main.rs:180-185`). And `una-abi:258-266` documents `SYS_WIN_PRESENT_ROWS` as x86 only,
+  while the aarch64 dispatcher serves it (`kernel/src/arch/aarch64/syscall.rs:6894`), so the una-abi text is stale.
+  ROUND 2 §R2.3 copies rows to the surface before the verb and keeps the `-ENOSYS` fallback.]
 
 ### 1.4 The budget (derived; no new cap)
+
+[R2: SUPERSEDED by ROUND 2 §R2.5 (one rule for both open paths; per-codec, per-bit-depth picture cost; the aarch64
+bound). Facts corrected in place below: the utp1 fixture row cannot run (user-stria builds decoders for VP8, VP9, AV1
+and H.264 only, `media.rs:119-133`; utp1 answers `no-decoder`), and `Session::open` already refuses by a second rule
+(`HEAP_BUDGET` 52 MiB, `main.rs:91`, `:320-326`), which on aarch64 can reach the 48 MiB kernel heap.]
 
 `room = USER_XWIN_VA + USER_WINDOW_BYTES - stack - 4096 - SYS_SBRK(0)`, taken after the reels are read, where
 `USER_XWIN_VA` is `una_abi::USER_XWIN_VA_X86` (`una-abi:1200`) or the aarch64 link base `0x7840200000`
@@ -201,6 +217,12 @@ From `ring3-call-table.md` at `848a7708c`, plus the source's reads.
   `memory.rs:4728-4737`, crossing it TERMINATES the program, `:4375`) and aarch64's kernel-heap frames (`xwin.rs:379`
   answers `-ENOMEM`, which the ring-3 heap turns into an allocation failure and the panic handler). Ring 3 can derive
   its window room (1.4), not these. Cut 1 needs none for the fixture; 0-B2 below;
+  [R2: incomplete. aarch64 `sys_sbrk` maps each page at once from the KERNEL heap (`arch/aarch64/xwin.rs:377-418`,
+  `alloc_zeroed` at `:275-280`), and there is no per-program ceiling (x86 has `xwin_ceil_arm`, `memory.rs:4728-4737`).
+  The kernel heap is 48 MiB (`allocator.rs:42`). A program that takes it near empty leaves the NEXT kernel allocation
+  to fail, which is `handle_alloc_error` and a kernel panic (`main.rs:2330`'s comment), not a ring-3 refusal. Today's
+  `HEAP_BUDGET` of 52 MiB (`user-stria/src/main.rs:91`) can reach that. The missing ceiling is the seat's KERNEL
+  finding AARCH64-SBRK-CEILING; ROUND 2 §R2.5 bounds Cut 1 below it.]
 - the export's encoder sink (`STRIARENDER-EXPORTSINK`, owed upstream; Cut 2+3).
 
 ### 1.6 What Cut 1 does not cover
@@ -221,6 +243,11 @@ the fixture's 64x48, a second Stria thread, and the APPFAULT ceiling (0-B2).
 2. **The user-stria lock gains timeline_core's closure** (timeline_core, pixel_core, libm; audio_core, yuv_core and
    demux_core are already in it). `user-stria/Cargo.lock` is the program's own (its `[workspace]` table,
    `Cargo.toml:14`); `cargo metadata --locked` from `user-stria/` and the root and `unaos/` locks unchanged are the check.
+
+[R2: both items corrected. Item 1: the precondition is `git merge-base --is-ancestor ae22e8e9d HEAD`. Item 2: libm is
+already in the lock (`user-stria/Cargo.lock:40`); the additions are timeline_core, pixel_core and raw_core (pixel_core's
+non-optional dependency, `pixel_core/Cargo.toml`), plus font_core as a direct dependency for title cards. pixel_core's
+`svg` feature is off by default, so svg_core is not pulled in.]
 
 Nothing in the kernel. Every item 0-A..0-J below is NOT needed by Cut 1; each says so with the reason.
 
@@ -292,7 +319,9 @@ Nothing in the kernel. Every item 0-A..0-J below is NOT needed by Cut 1; each sa
   window) minus the heap, x86 from `XWIN_CEIL` (`memory.rs:4724`), aarch64 from `heap_census` free / 2 (the x86 rule) until
   aarch64 arms a ceiling of its own. Number: the next free at the executor's base (77 at `7fd88b63d`). STRIA's budget
   (1.4) then reads `room = min(window room, SYS_MEM_ROOM())`.
-- Also LATER, user-stria only: the heap's power-of-two classes double a raster's cost (8,294,400 B takes 16 MiB) and top
+- Also LATER, user-stria only: the heap's power-of-two classes double a raster's cost (8,294,400 B takes 16 MiB [R2:
+  WRONG — 8,294,400 B rounds up to the 8 MiB class (2^23 = 8,388,608), less than 2 %; a 1280x720 raster, 3,686,400 B,
+  takes 4 MiB; the class cost per size is in ROUND 2 §R2.5]) and top
   out at 32 MiB (`heap.rs:19-20`); a page-run path for blocks over 1 MiB (exact pages, a free list by page count) is the
   user-side half.
 - Breaks: a larger window costs nothing until used (page tables are taken on touch, `una-abi:1201-1204`). Every
@@ -429,6 +458,9 @@ public readers from outside the file; 0-D calls `player::media_key` unchanged; 0
 ## Order of commits (Cut 1; each type-checks on both arches by `./arroyo check`, whose `USER_CHECK_MATRIX` carries
 user-stria x86_64 and aarch64, `unaos/arroyo:6405` and `:6420`)
 
+[R2: SUPERSEDED, whole, by ROUND 2 §R2.8. In round 1, C3 adds `edl/` files but `mod edl;` lands only in C4, and
+`media::planes` stays private while C3 would need it, so those commits would not type-check as listed.]
+
 Precondition: `git merge-base --is-ancestor 848a7708c HEAD` (0.0 item 1).
 1. `user-stria: STRIAHOME C1 — link timeline_core's render core` — `Cargo.toml` dep `timeline_core = { path =
    "../../libs/media/timeline_core", default-features = false, features = ["render"] }` and `font_core = { path =
@@ -446,6 +478,14 @@ Size: about 1,000-1,400 lines added to user-stria (source ~500, play ~300, self-
 ~40 to striaapp.rs. Not measured.
 
 ## The test
+
+[R2: SUPERSEDED, whole, by ROUND 2 §R2.7. Facts that were wrong: user-stria has no utp1 decoder (`media.rs:119-133`);
+utp1's timescale is fps x 1000 (`demux_core/src/build.rs:227`, `:286-287`), so `pts + 1` is 40 µs, inside the
+renderer's half-tick tolerance (`tol = tl.tb.to_ns(1) / 2`, `render.rs:361`; the pick `render/video.rs:269-287`),
+and that mutation could not turn the test red; `render_all` loops until a sink takes everything (`render.rs:486-489`),
+so a wall-paced `CountOut` would busy-wait; `Report::pcm_frames` sums run spans whatever the sink took (`render.rs:492`,
+`:537`); `shown + dropped == steps` is an identity of the walk itself (`render.rs:338-351`), true whatever the source does; and `Budget::bytes(1)` tests the core's
+check (`render/video.rs:137-139`), not Stria's.]
 
 **`tests striaedl`** (kernel spawner in `striaapp.rs`, registered in `ensure`; run at boot by
 `UNAOS_STRIA=1 ./arroyo test`; read with `awk 'index($0,":: STRIAEDL:")' target/serial*.log`).
@@ -481,7 +521,7 @@ Counts at `7fd88b63d` (equal to MAP's at `aa5dcc04a`):
   new `video/poster.rs` for Quick Look); `drivers/hda_play.rs`'s Player tail (not counted). About 2,254 lines net.
 - Together: `vplay.rs` 6,151 + `player.rs` 2,492 + `export.rs` 872 + mixer 115 = 9,630 lines leave; ~350 come back as
   `poster.rs`; ~9,280 net, before hda_play and the fixtures that name `player` (MAP §4).
-Cut 1 removes nothing from the kernel and adds ~40 lines (the fixture).
+Cut 1 removes nothing from the kernel and adds ~40 lines (the fixture). [R2: zero kernel lines; ROUND 2 §R2.7.]
 
 ## Open points not settled from the code
 
@@ -490,6 +530,9 @@ Cut 1 removes nothing from the kernel and adds ~40 lines (the fixture).
    (`render.rs:273-293`). `memory.md`'s 640x360 preview row is therefore reached only with reels of that size or by a source
    that reports a smaller `VideoFacts` and scales its own pictures. Whether Stria should do the latter (a window-sized
    preview raster) is the seat's decision; it lowers rasters and pictures, not decoder reserves.
+   [R2: at `ae22e8e9d` `Options` is still `{ rate, proxy }` (`render.rs:237-243`) and `Renderer::new` takes no cache and
+   takes the schedule's index on its own (`:273`). The cloud seat reports a later C5 (SR1385, not on origin) that adds
+   `Options.raster`. ROUND 2 does not design on it; §R2.5 names it as the later road.]
 2. The `black` raster (`render.rs:294`) and the presented `Vec` are outside the renderer's `Budget`; 1.4 counts them.
 3. Ring-3 frames come from the kernel heap, itself a constant (`allocator.rs:40-42`); R90's reading for user memory
    (frames from physical memory beyond the kernel heap) is not designed here.
@@ -502,3 +545,694 @@ Cut 1 removes nothing from the kernel and adds ~40 lines (the fixture).
 8. The aarch64 window band (0-A) has no design of its own here; it is its own arc.
 9. The ELF size with timeline_core + font_core + pixel_core against aarch64's 12 MiB `IMAGE_CAP`: not measured (C1 records it).
 10. R142 is not a row in RULINGS.md at `7fd88b63d` or `origin/main`; its quote here is as the seat relayed it.
+
+---
+
+# ROUND 2 (after MEASURE: FAIL of `3b06dbf7f`)
+
+Read at: this tree `exec-striahome` @ `3b06dbf7f` (user-stria, kernel, una-abi, audio_core, demux_core, builder), and
+the COMPLETE render core `origin/exec-rmbp-striarender` @ `ae22e8e9d` (read with `git show`). Here `render.rs` and
+`render/*.rs` mean that tip, and `ring3-call-table.md` means
+`docs/dev/evidence/wave36-seat/striarender/ring3-call-table.md` at `ae22e8e9d`. Nothing was built or run. The
+fixture's numbers come from reading the pinned sample (`TEST.WEBM`, sha256 `834dbada…ed59`, 219,229 B) with a
+read-only EBML walk in the designer's scratch.
+
+ROUND 2 supersedes round 1's §1.1 steps 4-5, §1.2, §1.3, §1.4, §1.6, "Order of commits", "The test" and the
+"Mutation" paragraph. §1.5 stands as corrected in place. The ALIGN table and Cut 0 stand as corrected in place. Seat
+decisions 1-11 and the coordinator's later additions are folded in below; each section names the decision it serves.
+
+## R2.1 The render core at `ae22e8e9d`: what STRIA.ELF implements and calls
+
+| item | at `ae22e8e9d` | Stria's answer (where) |
+|---|---|---|
+| `Picture` (`pts_ns`, `size`, `bytes`, `rgba_into`) | `render.rs:38-47` | `media::Pic = Rc<media::Planes>` (R2.2) |
+| `VideoRun` (`pull`, `track_size`, `origin_ns`, default `proxied` / `stood_in`) | `:50-66` | `edl::source::VRun` (R2.2) |
+| `AudioRun` (`rate`, `origin_ns`, `read -> Result<Option<(Option<i64>, usize)>, Error>`, default `stood_in`) | `:69-82` | `edl::source::ARun` (R2.2) |
+| `VideoFacts { w, h, origin_ns, pic_bytes }`, `AudioFacts { rate, channels, origin_ns, preroll }`, `SeqFacts`, `Facts` | `:84-124` | `Reels::facts` (R2.2) |
+| `Source: SourceIndex` (`facts`, `open_video`, `open_audio`, `title`, `seq_usable` / `seq_exists` / `seq_skipped` / `seq_skip` / `seq_kept` / `seq_read`, `event`) | `:137-163` | `edl::source::Reels` (R2.2) |
+| `FrameSink` (`present`, `wanted`, `stop`), `PcmSink` (`write`, `taps`, `track`) | `:166-188` | `WinOut`, `AudioOut`, `CountOut` (R2.3) |
+| `Error` (`Schedule`, `NoSource`, `NoStream`, `Demux`, `Decode`, `Format`, `Short`, `NoSize`, `Room`) | `:191-203` | the source returns the core's `Error`; VDec's `String` maps to `Error::Decode(s)` |
+| `Options { rate, proxy }`; `Renderer::new(tl, range, &S, &dyn SourceIndex, Budget, Options)` (no cache; the index is its own argument) | `:237-243`, `:273` | `Renderer::new(&tl, t..end, &reels, &reels, Budget::bytes(b), Options { rate, proxy: false })` |
+| `size`, `format`, `report`, `refusals`, `steps` | `:300-320` | the band, the wire, the self-test |
+| `video(&mut S, Option<now>, &mut dyn FrameSink) -> Video` | `:325-352` | the live pass |
+| `render_all` | `:383-407` | not called by Stria in Cut 1 (it loops until a sink takes everything, `:486-489`); the export is Cut 2+3 |
+| step API: `next_step() -> Option<Next>`, `Next::Video(Step)` / `Next::Audio(Step, ri)`, `frame(&mut S, &Step)`, `audio_run(ri)`, `run_pcm(&mut S, ri, taps)`, `report_mut()` | `:411-462`, `:566-571` | the self-test's offline leg (R2.7) |
+| `sound(&mut S, &mut dyn PcmSink) -> Sound { Wrote, Full, End }` | `:523-562`, `:574-579` | the live pass |
+| `format_of(tl, steps, &S, rate)` | `:610-612` | not needed: Stria reads `r.format()` after `new` |
+| the audio open rule: the keyframe at or before `t - preroll` (or the schedule's `seek` when `preroll == 0`) | `render/sound.rs:173-186` | `Reels::keyframe_ns` + `open_audio` |
+| the pick: first picture within `tol = tl.tb.to_ns(1) / 2` of the target, earlier ones run up, a later one holds the last | `render.rs:361`; `render/video.rs:267-287` | the self-test's expected table (R2.7) |
+| the picture admission (`Room { what: "picture" }`, live or not) | `render/video.rs:136-139` | a stop on the window and the wire (R2.4) |
+| `Budget::bytes` / `fits` / `free` | `render/budget.rs:16-32` | R2.5 |
+
+The ring-3 calls are as listed in `ring3-call-table.md` at `ae22e8e9d`, with the servers named in round 1's §1.5
+(corrected in place). Two of its cells differ in Cut 1. "open EDL": `Options.rate` is `None` here (R2.4), not
+`Some(48000)`. "source": `seq_read` is not reached, because Cut 1 refuses image sequences (R2.2). The cells "export"
+and "refusals" are unchanged.
+
+## R2.2 The source: `user-stria/src/edl/source.rs` (decision 6, the coordinator's VideoRun/AudioRun/pre-roll additions)
+
+**Reels.** `edl::open` reads the EDL (`sys::read_file`, `FILE_CAP`), then `EditorState::open(text, 25)`
+(`timeline_core/src/editor.rs:65`). It resolves each reel by vplay's rule (round 1 §1.2 item 2): a title stays a
+title, and a reel becomes `<dir>/<reel>` + the first of `.MP4 .WEBM .MKV .WAV` that `sys::stat_size` finds.
+- **Image sequences are REFUSED BY NAME in Cut 1:** `:: STRIA: open path=<p> -> FAIL reason=sequence-unsupported
+  reel=<r> ::`, and the window says it. A sequence needs a directory listing, and ring 3 has no readdir syscall; its
+  one listing door is `BUS_VERB_LS` over the bus (`una-abi:645`). Cut 1 does not add that client. So `Reels::seq_*`
+  answer `false` / `None` / `Err(Error::Decode("image sequences are not read in Cut 1"))`, and `facts` never reports
+  `seq`, so the renderer never calls them.
+- **Reading and the run budget.** Each movie reel is read whole once (`FILE_CAP` 24 MiB, `main.rs:89`) and demuxed
+  once (`Demuxer::open_wav` for `.WAV`, else `Demuxer::open`, `demux_core/src/lib.rs:306`). Every run takes a
+  `Demuxer::share()` (`:367`), which COPIES the track and packet-order tables (`:367-376`). That copy is one of the
+  costs not counted in R2.5.
+
+**SourceIndex** (the host's arithmetic, `handlers/stria/src/nle.rs:277-292` at `ae22e8e9d`):
+- `duration(src)` = the longest track's `duration_ns`, in whole ticks of `tl.tb` with 1 µs of slack.
+- `keyframe_ns(src, kind, t_ns)` = `demux.keyframe_before(i, origin + t_ns)` (`lib.rs:563`) minus `origin`, where
+  `origin` is that track's first pts in ns. Cut 1 reels are whole files, never `indexed()`, so no `load_at`.
+- A container that marks audio sync points sparsely makes the reach back grow. That is the seat's DEMUXSEEK-WINDOW
+  item and is not designed here.
+
+**facts(src):**
+- `VideoFacts { w, h, origin_ns, pic_bytes }`:
+  - `w`, `h`: the track's size.
+  - `origin_ns`: the min pts of `track_samples`, in ns (`Session`'s `vpts0` rule, `main.rs:329`).
+  - `pic_bytes` is what one held picture costs IN THIS HEAP: the class cost of its three plane allocations plus the
+    `Rc` box. VP8 and 8-bit H.264 (`u8` I420): `class(w*h) + 2*class(w*h/4)`. VP9, AV1, and H.264 whose avcC
+    `profile_idc >= 110` (`u16` planes): `class(2*w*h) + 2*class(w*h/2)`. A 4:4:4 VP9 stream is learnt only at its
+    first picture, and `Picture::bytes` then reports the real cost.
+- `AudioFacts { rate, channels, origin_ns, preroll }`:
+  - `rate` and `channels` come from `Source::info()` of one probe `audio_core::container::open_demuxed(share)`
+    (`container.rs:58`), made at load and dropped.
+  - `origin_ns` is the audio track's first pts in ns.
+  - `preroll` is in FRAMES at `rate`: the codec's worst case, read from its header by audio_core's public parsers.
+    Table below.
+
+| codec (container) | `preroll` frames | where Stria reads the figure |
+|---|---|---|
+| Vorbis (WebM / Matroska) | the long block size / 2 = `(1 << (id[28] >> 4)) / 2` | `audio_core::container::xiph_split(&track.config)` (`container.rs:251`) gives the identification header; byte 28 holds both block-size exponents (Vorbis I identification header). TEST.WEBM: byte `0xb8`, long block 2048, **1,024 frames** |
+| Opus (WebM / Matroska) | `3840 + pre_skip` at 48 kHz (80 ms + the header's pre-skip), converted to `rate` | `audio_core::opus::OpusHead::parse(&track.config)` (`opus/mod.rs:28`; `pre_skip` `:21`); the 80 ms is opus's own seek pre-roll (`opus/mod.rs:130-135`) |
+| AAC (MP4) | 1024; 2048 when SBR is decoded at the doubled rate | `audio_core::aac::Asc::parse(&track.config)` (`aac/mod.rs:62`; `sbr` `:43`); one unit primes the MDCT (`aac/mod.rs:265-271`, `:395-401`) |
+| MP3 (MP4) | 2 × samples per frame: 2 × 1152, or 2 × 576 for MPEG-2 / 2.5 layer III | `audio_core::mp3::Header::parse` of the first access unit's four bytes (`mp3/mod.rs:40`), `Header::samples` (`:60`); two frames (`mp3/mod.rs:1005-1008`) |
+| PCM (WAV, Matroska, MP4) | 0 | — |
+
+Too large costs a little decode; too small gives wrong samples.
+
+**Why a wrong `preroll` changes no sample here.** Stria opens a run with audio_core's own seek, which primes the
+decoder by itself:
+- Vorbis: "a fresh decoder decodes packet k − 1 as the overlap pre-roll … bit-exact with the full decode",
+  `container.rs:301-314`.
+- MP3: two frames back, `mp3/mod.rs:1005-1009`.
+- AAC: one unit, `aac/mod.rs:395-401`.
+- Opus: 80 ms, `opus/mod.rs:130-135`.
+
+So the decoder's inexact frames always lie before the key the renderer asked for. A wrong `preroll` value moves the
+renderer's open by that many frames, and the frames past the key are the same either way. The fixture still holds
+one reel with a non-zero pre-roll and a seek into it (R2.7, event 004 at 1.2 s). The fault the sound leg catches is
+a misplaced landing (its mutation is in R2.7), not the `preroll` field.
+
+**`open_video(src, key_ns, proxy)` → `VRun`:**
+- Errors: `Error::NoSource(src)` for an unknown reel; `Error::NoStream(src, Video)` for a reel with no video.
+- `proxy` is ignored: Cut 1 attaches no proxies.
+- The open: `dmx = reel.demux.share()`, then `dmx.seek_track(i, origin + key_ns)` (`lib.rs:513`), then a fresh
+  `VDec::new(&track)` (`media.rs:118`).
+- If `VDec::new` refuses (`no-decoder codec=…`, `media.rs:133`; for example HEVC), the run is a STAND-IN. It returns
+  one flat mid-grey 8-bit I420 picture at the track size per packet of the track, at that packet's pts, and
+  `stood_in()` is true. So the core fires `Event::StandIn` (`render/video.rs:251-253`), and Stria prints
+  `:: STRIA: edl standin reel=<r> why=<VDec's words> ::` once per reel.
+
+**`VRun` as `VideoRun`:**
+- `pull()`:
+  - Reads `dmx.next_packet()` (`lib.rs:425`) for the track only. It prepends `track.frame_prefix` when there is one
+    (`main.rs:508-515`'s rule) and calls `VDec::decode_pic(data, track.to_ns(p.pts))`.
+  - `Ok(Some(planes))` returns `Some(Rc::new(planes))`. Pictures from H.264's reorder queue carry their own tag as
+    `pts_ns`.
+  - `Ok(None)` reads the next packet.
+  - `Err(s)` returns `Err(Error::Decode(s))`.
+  - At the track's end, one empty call (`decode_pic(&[], 0)`) drains H.264's queue, then `Ok(None)`.
+- `track_size()` = `(track.width, track.height)`.
+- `origin_ns()` = the reel's video `origin_ns` (the same value `facts` gives).
+- `proxied()` = false (the default).
+- `stood_in()` = true for a stand-in run, else false.
+
+**`Pic = Rc<media::Planes>` as `Picture`.**
+- `pts_ns` is on the reel clock: origin not subtracted (`render.rs:39`).
+- `size()` is the picture's own.
+- `bytes()` is the class cost of its three plane `Vec`s plus the `Rc` box. That is the truthful cost in this heap: a
+  `u16` plane costs double. A picture held in two slots is counted twice: over, never under.
+- `rgba_into(out)` = `media::Planes::rgba_into`. It is the SAME `yuv_core::scale::nearest_rows` + `yuv_core::to_rgba`
+  (`Chroma::Nearest`, the `yuv_core::pick` of `Track::colour`) that `scale_then_convert` runs (`media.rs:71-90`),
+  here at the picture's own size, written as straight RGBA. It lives in `media.rs`, so the private `planes` fn
+  (`media.rs:61`) stays private.
+
+**`media.rs` change** (C2, R2.8). The four codec arms of `VDec::decode` (`media.rs:160-243`) move into ONE private
+`fn each(&mut self, data, pts_ns, f: &mut dyn FnMut(PicRef<'_>, i64) -> R) -> Result<Option<R>, String>`.
+- `PicRef` is `U8(yuv_core::Picture<u8>)` or `U16(yuv_core::Picture<u16>)`, borrowed from the decoder.
+- `decode` (the Player's scaled path) calls it with `want` + `scale_then_convert`, so it gains no copy.
+- `decode_pic` calls it with `Planes::from_ref`, which copies VP8's borrowed planes; VP9, AV1 and H.264 frames are
+  owned and are moved where the core API allows, else copied.
+- One codec match, two callers.
+- `gained(x: i64, gain: i32) -> i16` = `((x * gain as i64) >> 8).clamp(-32768, 32767)`. It is the one Q8 gain stage
+  that `Sound::block` (`media.rs:365-366`) and `AudioOut` both call.
+
+**`open_audio(src, key_ns, channels)` → `ARun`:**
+- Errors: `NoSource`; `NoStream(src, Audio)` when the reel has no audio track that `audio_core::container::plays`
+  accepts (`container.rs:48`); `Error::Format { src, rate, channels: reel_channels }` when the reel's channel count is
+  not `channels` (the host's refusal; STRIA-CHANNEL-MAP is owed upstream).
+- The open: `s = open_demuxed(reel.demux.share())` (an error becomes `Error::Decode(format!("{e:?}"))`), then
+  `s.seek(samples(key_ns, rate) as u64)` (audio_core `Source::seek`, `lib.rs:199-207`):
+  - `Ok(Some(p))` sets the first block's pts to `origin + ns(p.sample)`, where `ns(k) = k * 1e9 / rate`.
+  - `Ok(None)` (no table) decodes from the top, and the first pts is `origin`.
+  - `Err` becomes `Error::Decode`.
+- Stria does NOT use `Decoder::seek`, which drops the residual to a ms target (`lib.rs:273-288`). The renderer places
+  samples by pts, and its own `seat` discards what lies before the frame it wants (`render/sound.rs:121-131`).
+- A reel whose sound audio_core does not play opens as a stand-in instead: `read` returns silence with `pts = origin`
+  first, `stood_in()` is true, and the core counts it (`render.rs:512-517`).
+
+**`ARun` as `AudioRun`:**
+- `rate()` = `s.info().rate`; `origin_ns()` = the reel's audio origin.
+- `read(out)`:
+  - If a remainder is held, it copies `min(out.len() / ch, rest frames)` frames and returns `Some((None, k))`: a
+    continuation with no gap.
+  - Otherwise it calls `s.block(&mut pcm)` (`lib.rs:202`); `Ok(false)` returns `Ok(None)` and a zero-frame block reads
+    the next. The planar block becomes interleaved `f32` at the decoder's own rate and `ch` channels: `pcm.flt[c][i]`
+    when `pcm.float`, else `pcm.int[c][i] as f32 / (1u64 << (pcm.bits - 1)) as f32`. That is audio_core's own
+    `get_f32` (`lib.rs:180-182`); it is private, and the fields are public (`lib.rs:155-161`). It copies what fits,
+    keeps the rest, and returns `Some((first_pts.take(), k))`: `Some(pts)` for the run's first block, `None` after.
+  - audio_core's blocks are contiguous, so `None` is the right continuation. There is one exception: a corrupt Vorbis
+    packet "decodes to nothing" (`container.rs:289`), and everything after it plays early by that packet's length.
+    That case is not covered.
+- `stood_in()` as above.
+
+**`title(text, style, w, h)`:** a `w x h` opaque card drawn by `font_core::ui` over DejaVu, read on the FIRST title
+card only from `/system/fonts/`, then `/boot/system/fonts/` (user-lumen's `txt.rs:1-30` pattern). If no face is
+found, the font8x8 grid the bar links draws it, and the wire says `title_font=font8x8`. The fixture has no title, so
+the self-test reads no font.
+
+**`event(e)`:**
+- `StandIn` prints the line above.
+- `Size { src, from, to, fit, adopted, switch }` prints
+  `:: STRIA: edl size reel=<r> <W>x<H>-><w>x<h> fit=<name>|adopted switch=<0|1> ::` (the host's words,
+  `nle.rs:2822-2829`).
+
+## R2.3 The sinks and the surface (decision 5)
+
+**`WinOut: FrameSink` (`edl/play.rs`).**
+- `present(out_t, w, h, rgba)`:
+  1. A `timeline_core::view::Canvas` of `VID_W x VID_H` (288 x 260), made ONCE per player (`view.rs:221`), is cleared
+     to black and gets `blit_fit(&Still { w, h, rgba }, 0, 0, 288, 260)` (`view.rs:246`): the one letterbox fit over
+     `yuv_core::scale::fit`, not a second scaler.
+  2. The canvas is packed as 0RGB into `win.fb`'s video rect.
+  3. `win.present_rows(0, VID_H)` runs.
+- `wanted()` and `stop()` are the defaults.
+- The tap the self-test uses records `(out_t, fnv1a64(rgba))` before the fit.
+
+**`Win::present_rows(y0, y1)` (new, `main.rs` beside `Win::present` `:180-185`).**
+1. Copy rows `y0..y1` of `fb` to the surface (`surf`, base + 0x5000) with `0xFF00_0000 |`, as `present` does.
+2. THEN, only if `win.visible()` (`main.rs:187-189`), call `SYS_WIN_PRESENT_ROWS(id, y0, y1)` (`una-abi:266`). On
+   `-ENOSYS` (`una-abi:708`), fall back to `SYS_WIN_PRESENT(id)` (user-vug's rule).
+
+The rows reach the shared surface whether or not the window is visible, which the self-test's surface check needs.
+
+**`AudioOut: PcmSink`** (a stream is open: x86 with a sink; `r3_open`'s limits are at `audio/mixer.rs:700-703`).
+- `write(at, pcm)`:
+  1. On the first call after an open, record `first_at = at`.
+  2. Take at most `AUDIO_WRITE_MAX` (16 KiB, `una-abi:2727`) of whole frames.
+  3. Pass each sample through `media::gained(x, gain)`. Gain and mute use the same Q8 stage as `Sound::block`, and a
+     new gain reaches the next write.
+  4. Call `SYS_AUDIO_WRITE(h, ptr, len)`.
+- Results: `r > 0` adds to `fed` and returns `r / (2 * ch)` frames. `EAGAIN` returns 0. Any other code closes the
+  stream and marks it dead (`Session::audio_fail`'s rule, `main.rs:403-406`); the wall takes the clock.
+- The tap counts the frames taken and folds the bytes taken into an FNV-1a 64.
+
+**`CountOut: PcmSink`** (no stream: aarch64's `refused=no-aarch64-sink`, x86 with no sink, a dead stream).
+- `write` takes `min(pcm.len() / ch, due - taken)` frames, where `due = samples(elapsed wall ns since the renderer
+  started, rate)`, and discards them.
+- It counts and hashes exactly as `AudioOut`'s tap. So the live sound road runs, at the wall's pace, on both arches.
+
+**The end of the sound.**
+- After `r.sound()` answers `Sound::End` (`render.rs:530-531`), `AudioOut` writes the end mark once:
+  `SYS_AUDIO_WRITE(h, 0, 0)` returning 0 sets `finished = Some(now)` (`main.rs:460-463`'s rule).
+- The clock keeps reading `SYS_AUDIO_POS(PLAYED)` until `played >= fed` or `DRAIN_MS` passes (`main.rs:569-574`'s rule).
+- Then the wall carries on from there.
+
+## R2.4 The player in the program (decision 11's gaps)
+
+**`main.rs`:**
+- `cur: Option<Session>` (`:781`) becomes `cur: Option<Cur>`, where `enum Cur { Film(Session), Edl(edl::Player) }`.
+- `open` (`:696-721`) sends a path whose extension is `.edl` (any case; vplay's `is_edl` rule, `vplay.rs:906`) to
+  `edl::Player::open(&mut win, path, None)`, and every other path to `Session::open` as today. The `.edl` arm's wire
+  lines:
+  - `:: STRIA: open path=<p> edl=1 tracks=v<n>a<m> reels=<k> dur_ms=<d> size=<w>x<h> rate=<r|none> need_kib=<n> room_kib=<r> ::`
+  - or `:: STRIA: open path=<p> -> FAIL reason=<r> ::`
+- `trait Play { fn pos(&self) -> bar::Pos; fn set_playing(&mut self, on: bool); fn seek(&mut self, ms: u64); fn set_gain(&mut self, g: i32); }`
+  is implemented by `Session` (delegating to `set_playing` `:646`, `seek` `:623`, `gain`) and by `edl::Player`.
+- `Transport::key` / `click` / `said` (`:890-955`) take `&mut dyn Play` instead of `&mut Session`.
+- `bar::paint` / `hit` / `over_control` (`bar.rs:44`, `:92`, `:116`) take `&bar::Pos { media_ms, dur_ms, playing }`.
+  Those are the only three `Session` fields bar reads (`bar.rs:48`, `:58-68`, `:100-104`).
+- The loop (`:840-869`) gets one `match` on `Cur`:
+  - The `Film` arm is today's body.
+  - The `Edl` arm calls `p.tick(now, &mut win)`, then paints the bar and sleeps as the film arm does.
+- Esc, close, the mailbox and Up/Down/`m` (volume and mute through `set_gain`) are unchanged. A mailbox path opened
+  while an EDL plays closes its stream first, as the film arm does (`:830-839`).
+
+**`edl::Player` (`edl/play.rs`):**
+- It owns the `EditorState`, the `Reels`, `r: Renderer<Reels>`, `t0` (the tick this renderer starts at), `end`
+  (`tl.end_playing()`), the sinks, `playing`, `ended`, the clock state `wall0` and `paused`, and `budget_b` (R2.5).
+- `tick(now_ms, win)` runs in this order, once per pass:
+  1. If `playing` and `r.format()` is `Some((rate, ch))` and no stream is open and the stream is not dead, open one:
+     `SYS_AUDIO_OPEN(rate, ch, 16)` once per renderer. A refusal or `h <= 0` marks it dead and uses `CountOut`.
+  2. `r.sound(&mut reels, sink)` until `Sound::Full` or `Sound::End`.
+  3. Compute `now` (the clock, below).
+  4. `r.video(&mut reels, Some(now), &mut winout)`.
+  5. Every new `r.refusals()` entry prints `:: STRIA: edl refusal out_t=<t> what=<w> need=<n> free=<f> ::` and goes
+     on the band's text line.
+  6. Done = `Video::End` and the sound drained (or no stream): set `ended`, `playing = false`, close the stream, print
+     `:: STRIA: edl end shown=<n> dropped=<d> refusals=<r> clock=<audio|wall> ::`. That is NOT the `:: STRIA: end`
+     line, so the kernel's watch prefix (`striaapp.rs:39`) never latches an EDL play; the watch prefix is unchanged.
+  7. Any `Err(e)` from `sound` or `video` stops play: `:: STRIA: edl stop out_t=<t> error=<e:?> ::`, and the window
+     says it (`say`). A `Room { what: "picture" }` from `render/video.rs:137-139` arrives here, live or not.
+- **Options.** `rate: None`: the project rate is the first audio reel's own, so a one-rate EDL is not resampled. If
+  that rate is outside `[AUDIO_RATE_MIN, AUDIO_RATE_MAX]` (`una-abi:2724-2725`), the renderer is rebuilt once with
+  `Some(rate.clamp(..))`. `proxy: false`.
+- **The clock** (R2's ticks; floor, never `Timebase::from_ns`, which rounds to nearest, `demux_core/src/lib.rs:155`):
+  - With a live stream and `played = SYS_AUDIO_POS(h, PLAYED) > 0`:
+    `now = floor((first_at + played) * tb.den / (rate * tb.num))` ticks. `first_at` is the stream frame of the first
+    accepted write, an absolute frame of the renderer's stream (`span`'s `s0`, `render.rs:600-605`).
+  - Played 0 and less than `AUDIO_WAIT_MS` since the open: `now = t0`, so the first picture holds.
+  - Otherwise, the wall: `now = t0 + floor((now_ms - wall0 - paused_ms) * 1e6 * tb.den / (1e9 * tb.num))`.
+- **Which seek opens audio.** Each of these builds a NEW renderer: Left / Right (±5 s), a bar click, resume after
+  pause, and Space after the end (which restarts at 0, `Session::set_playing`'s rule `:651-655`). Each one:
+  1. Closes the stream (`SYS_AUDIO_CLOSE`).
+  2. Calls `Renderer::new(&tl, t..end, …)` with `t = floor(ms * tb.den / (1000 * tb.num))`, clamped to `0..end`.
+  3. Sets `t0 = t`, `wall0 = now_ms`, `paused_ms = 0`, `first_at = None`, `fed = 0`, `finished = None`.
+
+  The renderer opens its audio decoders at its first `sound()` call by the open rule (`render/sound.rs:173-186`), and
+  the stream reopens at step 1 of the next pass. Pause closes the stream and stops the wall (`paused_ms` counts).
+- `pos()` = `{ media_ms: now * 1000 * tb.num / tb.den, dur_ms: end in ms, playing }`.
+
+## R2.5 ONE budget rule; the envelope per codec per arch (decisions 3, 4, 6, 7)
+
+**The rule** (`user-stria/src/budget.rs`, new; used by `Session::open` AND `edl::Player::open`):
+- `class(n)` = `n.next_power_of_two().max(16)`: the heap's class rounding (`heap.rs:68-79`).
+- `cost(parts)` = Σ `class(part)` for each single allocation, plus the raw sum of the aggregated estimates.
+- `admit(cost) -> Result<(), (need, room)>`: refuse when `cost > room()`.
+
+`room()`, recomputed at each open:
+- `top - SYS_SBRK(0)` (`kernel/src/arch/x86_64/memory.rs:4366`, `arch/aarch64/xwin.rs:379`), where
+  `top = window_base + USER_WINDOW_BYTES - USER_STACK_MAX - 4096` (`una-abi:1205`, `:1209`; the largest stack a
+  program may declare, and the guard page).
+  - x86: `window_base = una_abi::USER_XWIN_VA_X86` (`una-abi:1200`).
+  - aarch64: `window_base` is the link base `0x7840200000` (`user-stria.ld`).
+- **aarch64 only**, further capped: `min(that, RING_KDF_M_KIB * 1024 - (SYS_SBRK(0) - brk0))`.
+  - `brk0` is the break `budget::init()` reads as `_start`'s first statement, before any allocation.
+  - `una_abi::RING_KDF_M_KIB` on aarch64 is 19 MiB (`una-abi:2460`). It is the one figure the ABI publishes for how
+    much of the 48 MiB kernel heap one ring-3 program is lent (HOLOCRONARM, `una-abi:2446-2451`).
+  - The app can learn nothing at run time: no syscall reports the kernel heap's free count, and `SYS_SBRK` answers
+    `-ENOMEM` only when a frame is already missing (`arch/aarch64/xwin.rs:396-406`). So this cap is the bound.
+  - **The stated aarch64 envelope of Cut 1 is the fixture alone** (R2.7). It stays so until the seat's KERNEL
+    finding AARCH64-SBRK-CEILING gives aarch64 a per-program ceiling; Cut 1 does not design that ceiling.
+- `HEAP_BUDGET` (`main.rs:91`) is DELETED.
+
+`Session::open` keeps its need parts:
+- `[len (class), w*h*bytes_per_px (raw), WORK (raw)]` (`main.rs:320`).
+- It refuses through `admit` with today's reason word: `frame-over-heap … heap_kib=` becomes `room_kib=`.
+
+`edl::Player::open`'s parts:
+- Each reel file (class).
+- `R` runs of decoder state: `w*h*bytes_per_px(codec)` raw (`media.rs:48-56`), with `R = min(video tracks, 4)` (the
+  core's live + mix + `STACK_UNDER` 2 slots).
+- `WORK` (raw, `main.rs:93`).
+- The core's need: `2 * R * pic_bytes` plus four `class(4*w*h)` (three working rasters and the `black` raster
+  outside the core's count, `render.rs:294`).
+- `b = room() - (files + decoder state + WORK) - class(4*w*h) - 3*(class(4*w*h) - 4*w*h)` is passed as
+  `Budget::bytes(b)`. It is the same rule's remainder: the core counts its rasters raw (`render/video.rs:109-111`), so
+  the class slack is taken off before handing it over.
+
+**What is NOT counted.** That is why the table below is an ESTIMATE, not a bound; `WORK` (4 MiB) is the allowance
+for these and is not measured:
+- the order tables `Demuxer::share()` copies per run (`demux_core/src/lib.rs:367-376`);
+- audio decoder state (Vorbis setup and codebooks, Opus/AAC state) and the sinc's tables;
+- `run_pcm` / `sound` chunk buffers (`render.rs:440`, `render/sound.rs:211`);
+- fonts (DejaVu, ~760 KB) and font_core's glyph cache after the first title card;
+- `Shot::rgba`'s per-step `Vec` (`render/video.rs:80-90`) beyond the one raster the core counts;
+- the presented `Vec` handed to `WinOut`;
+- the heap's own waste. Classes never split, merge or return to the kernel; one free list per class
+  (`heap.rs:9-12`, `:105-139`); a non-contiguous growth abandons the old tail (`heap.rs:120-123`); and a block over
+  32 MiB cannot be allocated at all (`MAX_SHIFT` 25, `heap.rs:20`).
+
+**The envelope** (designer's arithmetic, `class()` as above; no reel file included).
+- "need" is the core's pictures and four rasters (classes), plus the app's decoder references (raw
+  `bytes_per_px`, its own column, since that memory is the app's and not the renderer's), plus `WORK` 4 MiB.
+- "left" is what remains for the reel files.
+- room x86 ≈ 60.5 MiB: 64 MiB − 1 MiB stack − 4 KiB guard − 2 MiB image (not measured) − the 512 KiB `fb`.
+- room aarch64 ≈ 18.5 MiB: 19 MiB − `fb`.
+
+| codec, size, video tracks | pictures (2 per run) | decoder refs (app) | rasters (4) | need | x86: left | aarch64: left |
+|---|---|---|---|---|---|---|
+| VP8 320x240, 1 (the fixture) | 0.4 MiB | 0.4 | 2.0 | 6.8 | 53.7 | 11.7 |
+| VP8 640x360, 1 / 3 | 0.8 / 2.2 | 1.3 / 4.0 | 4.0 | 10.1 / 14.2 | 50.4 / 46.3 | 8.4 / 4.3 |
+| VP8 1280x720, 1 / 3 | 3.0 / 9.0 | 5.3 / 15.8 | 16.0 | 28.3 / 44.8 | 32.2 / 15.7 | refused / refused |
+| VP8 1920x1080, 1 / 3 | 6.0 / 18.0 | 11.9 / 35.6 | 32.0 | 53.9 / 89.6 | 6.6 / **refused** | refused / refused |
+| VP9 (u16) 320x240, 1 / 3 | 0.8 / 2.2 | 2.2 / 6.6 | 2.0 | 8.9 / 14.8 | 51.5 / 45.7 | 9.6 / 3.7 |
+| VP9 640x360, 1 / 3 | 1.5 / 4.5 | 6.6 / 19.8 | 4.0 | 16.1 / 32.3 | 44.4 / 28.2 | 2.4 / refused |
+| VP9 1280x720, 1 / 3 | 6.0 / 18.0 | 26.4 / 79.1 | 16.0 | 52.4 / 117.1 | 8.1 / **refused** | refused / refused |
+| VP9 1920x1080, 1 / 3 | 12.0 / 36.0 | 59.3 / 178.0 | 32.0 | 107.3 / 250.0 | **refused** / **refused** | refused / refused |
+| AV1 (u16) 320x240, 1 / 3 | 0.8 / 2.2 | 2.1 / 6.2 | 2.0 | 8.8 / 14.4 | 51.7 / 46.1 | 9.7 / 4.1 |
+| AV1 640x360, 1 / 3 | 1.5 / 4.5 | 6.2 / 18.5 | 4.0 | 15.7 / 31.0 | 44.8 / 29.5 | 2.8 / refused |
+| AV1 1280x720, 1 / 3 | 6.0 / 18.0 | 24.6 / 73.8 | 16.0 | 50.6 / 111.8 | 9.9 / **refused** | refused / refused |
+| AV1 1920x1080, 1 / 3 | 12.0 / 36.0 | 55.4 / 166.1 | 32.0 | 103.4 / 238.1 | **refused** / **refused** | refused / refused |
+| H.264 8-bit 320x240, 1 / 3 | 0.4 / 1.1 | 1.9 / 5.7 | 2.0 | 8.3 / 12.8 | 52.2 / 47.7 | 10.2 / 5.7 |
+| H.264 8-bit 640x360, 1 / 3 | 0.8 / 2.2 | 5.7 / 17.1 | 4.0 | 14.5 / 27.4 | 46.0 / 33.1 | 4.0 / refused |
+| H.264 8-bit 1280x720, 1 / 3 | 3.0 / 9.0 | 22.9 / 68.6 | 16.0 | 45.9 / 97.6 | 14.6 / **refused** | refused / refused |
+| H.264 8-bit 1920x1080, 1 / 3 | 6.0 / 18.0 | 51.4 / 154.2 | 32.0 | 93.4 / 208.2 | **refused** / **refused** | refused / refused |
+
+The decoder-refs column is `bytes_per_px`, the app's existing estimate (`media.rs:46-56`: VP8 four I420 references,
+VP9 nine 16-bit frames plus the 8-bit view, AV1 nine 16-bit frames, H.264 a 16-frame DPB plus the current one). For a
+live H.264 1080p run the cloud seat counts about 5 x 3.1 MB of references, and for VP8 4 x 3.1 MB. `bytes_per_px` is
+the larger figure for H.264; it is kept, because a smaller one is not read from h264_core.
+
+**Refused by name today on x86** (`reason=over-room need_kib= room_kib=`, before any decoder exists):
+- VP8 at 1920x1080 with 3 tracks;
+- VP9, AV1 and 8-bit H.264 at 1280x720 with 3 tracks, and at 1920x1080 with 1 or 3 tracks.
+
+A row marked "left" is refused once its reel files no longer fit in that figure. VP8 1920x1080 with one track leaves
+6.6 MiB for files.
+
+**On aarch64,** the rule would admit the rows with a figure in the aarch64 column. The stated envelope is the fixture
+only (above).
+
+**The later road** (not designed on). The cloud seat's C5 (SR1385, not on origin) adds `Options.raster: Option<(u32,
+u32)>`. The core then fits each picture as it is pulled and holds the fitted one, so the app writes no scaling code.
+That removes the full-size rasters and pictures, but NOT the decoders' reference frames (the "decoder refs" column).
+Four runs of 1080p I420 are about 24.9 MiB. Cut 1 refuses three-track 1080p by name.
+
+## R2.6 What STRIA.ELF does on `tests stria` (decision 8: zero kernel lines)
+
+**The spawner, unchanged.**
+- `selftest()` (`striaapp.rs:52-131`) spawns `["STRIA.ELF", <clip>]` (`:76`). `<clip>` is `testf_find`'s
+  `/system/test-f/TEST.WEBM`, else `/boot/system/test-f/TEST.WEBM` (`:66`; `fs/volumes.rs:155-157`).
+- It waits up to `WAIT_MS` 45 s (`:41`) for the first line that starts `:: STRIA: end` (`:39`, `:73`).
+- It reads the verdict tail: the text after the line's LAST `-> `, up to ` ::`, at most `TAIL_MAX` 120 bytes
+  (`serial_line.rs:414`, `:433-438`).
+- It judges `PASS` when that tail starts `PASS` and `frames=` reads above 0 (`:115-130`). `frames=` and `drift_ms=`
+  are found by `find`, so the FIRST occurrence counts; `audio=ok` is found by `contains` (`:121`).
+- Its argv is fixed at two entries, so **a `--selftest` flag cannot arrive with zero kernel change**. The program
+  gets no environment, and at spawn its mailbox holds nothing.
+
+**The condition chosen (the least-bad one).** STRIA.ELF runs its self-test only when all of these hold:
+1. `argv[1]` is present. A Quarry mailbox open never qualifies, and neither does `first_path`'s `TESTF` fallback
+   (`main.rs:724-731`).
+2. `<dir of argv[1]>/STRIA.SELFTEST` reads, through `sys::read_file`.
+3. That manifest's `film` row names `argv[1]`'s file name.
+
+The manifest is a builder-staged text file:
+
+```
+# STRIAHOME: STRIA.ELF's self-test, read only when argv[1] is this directory's `film` row
+film TEST.WEBM
+edl STRIAEDL.EDL
+```
+
+Why this one:
+- The app has no magic path. It holds one constant file NAME and looks for it only beside the file it was asked to
+  open.
+- The kernel stays unchanged.
+- Only the builder stages the manifest, and only into `system/test-f`.
+
+Its cost: a person who types `stria /system/test-f/TEST.WEBM` gets the self-test's end line on the wire as well. The
+self-test writes no file and changes no state, so that costs one line and a few seconds. The check is made in
+`_start` before the first `open` (`main.rs:781`), so it is parsed ahead of `first_path`'s use.
+
+**The builder** (`unaos/builder/src/main.rs`, not a kernel file):
+- `builder/testf.list` gains two generated rows: `STRIA.SELFTEST - CC0-1.0 generated:stria-selftest` and
+  `STRIAEDL.EDL - CC0-1.0 generated:stria-edl`.
+- `testf_generated` (`:251-286`) gains the two text arms (the manifest above, the EDL in R2.7).
+- `stage_testf` (`:293-330`) stages them beside `TEST.WEBM` into `system/test-f` on the ESP (`:1593`) and the DATA
+  volume (`:1705`), with `MANIFEST.txt` rows.
+- The builder test `testf_generated_rows_stage` (`:2918-2932`) lists both names.
+- `tests testf` counts only `TESTF_CLAIMED` (`fs/volumes.rs:221-239`), so the two extra files change no kernel
+  verdict.
+- The REELS are not new media. The fixture EDL plays the already-pinned `TEST.WEBM` (`testf.list`, sha256
+  `834dbada…ed59`; Chromium's `bear-320x240.webm`, BSD-3-Clause): VP8 320x240, 82 frames, and Vorbis 44.1 kHz stereo.
+
+**Not reusing the kernel's 64x48 VP8 keyframe (decision 1).** `NLEFXC_KEY` (`kernel/src/video/player.rs:1286-1296`)
+is ONE picture. A reel made of it repeats one image, so a whole-frame shift is invisible in its pixels. Reaching it
+without the kernel also needs a host tool to wrap it in a container. `TEST.WEBM` is VP8 with a distinct picture per
+frame and a Vorbis track (non-zero pre-roll), it is already staged and pinned, and it goes through the app's real
+`VDec::decode_pic` and planes-to-RGBA path.
+
+**SKIP on the QEMU lane, never read as PASS.** `tests stria` SKIPs when:
+- there is no program volume (`striaapp.rs:137-139`);
+- STRIA.ELF is not on it (`:155-157`);
+- the clip is not staged (`:66-68`; e.g. an offline build whose cache misses the pin).
+
+Each prints `-> SKIP` with its reason. **Today's `tests stria` has PASS evidence on metal only**
+(`docs/dev/evidence/rmbp-0915/flight36/f36-boot3.log`, `flight37/f37-boot3.log`, `flight39/f39-boot1.log`); no QEMU
+lane has a PASS line.
+
+When the clip is staged but `STRIA.SELFTEST` is not (`UNAOS_TESTF=0` stages nothing at all; an old volume might hold
+the clip without the manifest), the app plays the film alone. The kernel may then print PASS, and the app's end line
+carries no `edl=`. **A `tests stria` PASS whose app end line lacks `edl=PASS` is the film's alone, never the EDL
+test's.** The gate reads `edl=` from the app's own `:: STRIA: end` line in the serial log
+(`awk 'index($0,":: STRIA: end")'`).
+
+## R2.7 THE TEST (rewritten whole, for the executor)
+
+**Name.** `tests stria` (unchanged registration, `striaapp.rs:44-50`), run at boot by `UNAOS_STRIA=1 ./arroyo test`
+(x86) and by the Pi lane's `UNAOS_STRIA=1 ./arroyo test-arm` / `kernel8-test`. Read it with
+`awk 'index($0,":: STRIA: end")' target/serial*.log` and `awk 'index($0,":: STRIAAPP:")' target/serial*.log`.
+
+**The fixture EDL** (`STRIAEDL.EDL`, generated by the builder; 25 fps, so one tick is 40 ms and `tol` is 20 ms):
+
+```
+TITLE: STRIAEDL
+FCM: NON-DROP FRAME
+* UNA FPS 25
+* UNA SOURCE TEST 00:00:02:17
+
+001  TEST     V     C        00:00:00:12 00:00:00:22 00:00:00:00 00:00:00:10
+002  TEST     V     C        00:00:01:05 00:00:01:15 00:00:00:10 00:00:00:20
+003  TEST     A     C        00:00:00:12 00:00:00:22 00:00:00:00 00:00:00:10
+004  TEST     A     C        00:00:01:05 00:00:01:15 00:00:00:10 00:00:00:20
+```
+
+The film's facts behind it, read from the pinned file:
+- The video pts (ms) step by 33 or 34 (`defdur` 33,366,666 ns).
+- Keyframes at 0, 400, 801, 1201, 1602, 2002 and 2402 ms.
+- Vorbis: 44,100 Hz, 2 channels, long block 2048, so `preroll` = 1,024 frames (23.2 ms).
+- Event 002's source in (1,200 ms) sits 1 ms BEFORE the keyframe at 1,201. So `keyframe_ns(1200 ms)` is 801 and its
+  run decodes up from frame k24.
+- Event 004 seeks the Vorbis reel to 1.2 s. The open targets `1200 − 23.2 = 1176.8 ms`, so the key is the 1,174 ms
+  block. Event 003's key is the 456 ms block.
+
+**Expected picture per video step** (k = the frame's index in the film's presentation order; the rule is
+`render/video.rs:267-287`'s: the first frame whose `pts − origin ≥ T − 20 ms`, taken when it is `≤ T + 20 ms`):
+
+| out_t | T (ms) | run key | expected | | out_t | T (ms) | run key | expected |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 480 | 400 | k14 (467) | | 10 | 1200 | 801 | k36 (1201) |
+| 1 | 520 | 400 | k15 (501) | | 11 | 1240 | 801 | k37 (1235) |
+| 2 | 560 | 400 | k17 (567) | | 12 | 1280 | 801 | k38 (1268) |
+| 3 | 600 | 400 | k18 (601) | | 13 | 1320 | 801 | k39 (1301) |
+| 4 | 640 | 400 | k19 (634) | | 14 | 1360 | 801 | k41 (1368) |
+| 5 | 680 | 400 | k20 (667) | | 15 | 1400 | 801 | k42 (1401) |
+| 6 | 720 | 400 | k21 (701) | | 16 | 1440 | 801 | k43 (1435) |
+| 7 | 760 | 400 | k23 (767) | | 17 | 1480 | 801 | k44 (1468) |
+| 8 | 800 | 400 | k24 (801) | | 18 | 1520 | 801 | k45 (1502) |
+| 9 | 840 | 400 | k25 (834) | | 19 | 1560 | 801 | k47 (1568) |
+
+The self-test does not hard-code this table. It computes it at run time from the reference decode's pts list by the
+same rule, and the table is what that rule gives on the pinned file.
+
+**How the expected picture is known (decision 1's tolerance).**
+- **The reference decode.** The self-test reads `TEST.WEBM` itself (`sys::read_file`, `Demuxer::open`). It decodes
+  the video track from packet 0 with a fresh `media::VDec` through `decode_pic`, and keeps `(pts_ms, fnv1a64 of
+  Planes::rgba_into)` per frame. That is 82 entries; no picture is kept. It does not go through `edl::source`, so a
+  fault in the source under test does not reach the reference.
+- **The renderer's picture.** For a step with no mix, grade, crop or placement, at the programme size (320x240, the
+  first video reel's, `render.rs:278`), it is `Picture::rgba_into`'s output unchanged (`render/video.rs:368-374`).
+- **Tolerance: 0 (FNV-1a 64 equality).** Both sides are the same VP8 decoder bits through the same conversion. A VP8
+  key frame resets the decoder's references and probabilities, so a run decoding from k12 or k24 gives the same
+  pictures as one decoding from k0.
+- **Fitness checks.** Before comparing, the self-test checks that the reference frames the table uses differ from
+  their neighbours (hash k ≠ hash k±1), and that the largest pts step is at most `2 * tol` (34 ≤ 40 ms). If either
+  fails, the result is `edl=FAIL edl_reason=unfit-video`, never a quiet pass.
+
+**Expected sound per run.**
+- Two audio runs, [0, 10) and [10, 20) ticks. Each is `n = samples(400 ms, 44100) = 17,640` frames.
+  - Run 0 plays reference frames `samples(480 ms) = 21,168 ..+ 17,640`.
+  - Run 1 plays reference frames `samples(1200 ms) = 52,920 ..+ 17,640`.
+  - Total 35,280 frames.
+- The reference is the Vorbis track decoded from the top by audio_core: `open_demuxed(Demuxer::open(bytes))` +
+  `Decoder::next` (`lib.rs:314`), each sample `to_i16`'d. It also does not go through `edl::source`.
+- **The layer must be unity.** The self-test checks `r.audio_run(ri)`: one layer with `gain_cdb == 0`, `pan_cq8 == 0`,
+  `pan_to == 0` and `env == [0x1_0000; 2]`. Otherwise the result is `edl=FAIL edl_reason=unfit-layer`. With a unity
+  layer, `mix_into` gives `(to_i16(x) * (65536 * 65536 >> 16) * 65536) >> 32 = to_i16(x)` (`render/sound.rs:248-259`;
+  `gain_q16(0) = 65536`, `audio_core/src/ramp.rs:18-23`; `pan_mix_q16` at centre is 65536, `schedule.rs:623-629`).
+- **Tolerance: 0 LSB.** Seeking a Vorbis decode is bit-exact with the full decode (`container.rs:301-302`), and the
+  project rate is the reel's (no sinc, `render/sound.rs:143-146`).
+- **Fitness check.** Each reference span differs from itself shifted by 44 frames; otherwise
+  `edl_reason=unfit-sound`. This is what lets the sound mutation below show.
+
+**The legs** (after the film leg; one thread; nothing written to any file):
+
+0. **Film.** Today's play of `TEST.WEBM`, unchanged. In self-test mode `end_line` (`main.rs:584-605`) returns its
+   fields instead of printing them. `film=PASS` is today's `pass` (`:590`).
+1. **Offline, on the step API.**
+   - Build `edl::Player::open(&mut win, "<dir>/STRIAEDL.EDL", None)` the normal way (the room rule included), then a
+     second `Renderer::new` over `0..end` for this leg.
+   - Loop on `r.next_step()` (`render.rs:411`):
+     - `Next::Video(s)`: call `r.frame(&mut reels, &s)` (`:424`). It must give `(320, 240, rgba)`, and
+       `fnv1a64(rgba)` must equal the reference hash of `expected(s.out_t)`.
+     - `Next::Audio(s, ri)`: call `r.run_pcm(&mut reels, ri, false)` (`:437`). It must give `Some((n, pcm, None))` with
+       `n == 17,640` and `pcm.len() == n * 2`, and every sample must equal the reference span's.
+   - Counts: `edl_pics=<equal>/<20>` and `edl_pcm=<runs equal>/<2> pcm_n=<Σ pcm.len()/2>/<35280>`. `pcm_n` counts the
+     frames in the returned buffers, not `Report::pcm_frames`.
+   - Nothing here waits on a wall-limited sink.
+2. **Live.**
+   - Before the leg, fill the surface's video rect with a sentinel (`0xFF00FF00`, through `win.fb` and
+     `present_rows`).
+   - Play the EDL from 0 through the SAME `edl::Player::tick` the main loop calls, with the real `WinOut` and
+     `AudioOut`, or `CountOut` where there is no stream. Run until the player ends or 3 × the EDL's wall length
+     passes (2.4 s).
+   - Checks:
+     - Every `(out_t, hash)` the `WinOut` tap saw equals the reference hash of `expected(out_t)`, and at least one was
+       shown: `edl_live=<equal>/<shown>`.
+     - The sink's tap took `35,280` frames, and its FNV-1a 64 over the bytes taken equals the hash of the offline
+       runs' PCM concatenated: `live_pcm=<taken>/35280 live_hash=<same|differs>`.
+     - After the last present, the surface's video rect equals `win.fb`'s rows with alpha, and no sentinel pixel
+       remains inside the fitted rect: `edl_surface=<ok|stale>`. This fails if nothing reached the surface.
+   - `shown`, `dropped` and `edl_clock=<audio|wall>` are reported, not judged.
+3. **Room (Stria's own refusal).**
+   - Fill the surface with the sentinel. Call `edl::Player::open(&mut win, path, Some(4096))`: the room rule's
+     override, which is a value, not a second rule.
+   - It must return the refusal `over-room`, and its window path must paint (`say`, `main.rs:670-681`) and present
+     the refusal text.
+   - The check: the surface rows 40..80 hold at least one `0xFF000000 | DIM` pixel (`DIM`, `main.rs:106`):
+     `edl_room=<shown|missing>`.
+   - In self-test mode the open-failure path does NOT print `:: STRIA: end -> FAIL reason=open …` (`main.rs:716`). It
+     prints its `:: STRIA: open … -> FAIL reason=over-room …` line only, so the kernel's watch latches the ONE end line.
+
+**The end line** (ONE line, printed after the last leg; `Line`'s buffer grows from 320 to 512 bytes, `main.rs:110-112`):
+
+```
+:: STRIA: end -> PASS film=PASS edl=PASS frames=<n> audio=<ok|none> drift_ms=<n> late_max_ms=<n> dropped=<n> clock=<audio|wall> edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=<a>/<s> live_pcm=<t>/35280 live_hash=same edl_surface=ok edl_room=shown edl_clock=<audio|wall> edl_heap_peak_kib=<k> ::
+```
+
+- The first word is PASS only if `film=PASS` and `edl=PASS`.
+- On a failure the line carries `edl=FAIL edl_reason=<the first failing check>`.
+- `film=` and `edl=` come right after the verdict word, so they sit inside the kernel's 120-byte tail.
+- The film's `frames=` and `drift_ms=` come before every EDL field. No EDL field contains `frames=`, `drift_ms=`,
+  `audio=ok` or `-> `, so the kernel's `find`, `contains` and `rfind` (`striaapp.rs:116-126`,
+  `serial_line.rs:433-438`) read the film's numbers as today.
+- `edl_heap_peak_kib` is `Heap::usage().1 / 1024` (`heap.rs:101`). The fixture's figure is the measured counterpart of
+  the R2.5 estimate.
+
+**The mutation that turns it red** (the executor runs it once, then reverts it; decision 2). In
+`user-stria/src/edl/source.rs`, `VRun::origin_ns()`: `self.origin` → `self.origin - 40_000_000` (one 25 fps tick =
+2 × `tol`). The arithmetic:
+- Every picture's `rel = pts − origin` grows by 40 ms. The pick becomes the first frame with `pts ≥ T − 60 ms`.
+- The film's frame step is at most 34 ms < 40 ms, so a frame always lies in `[T − 60, T − 20)`. The pick therefore
+  moves to an EARLIER frame at every step whose run holds that frame.
+- Here that is all 20 steps: k14→k13, k15→k14, k17→k15, … k36→k35, … k47→k45 (each run's first target is at least
+  80 ms past its key, 480 vs 400 and 1200 vs 801).
+- The fitness check makes adjacent reference frames differ, so `edl_pics` falls to 0/20 and `edl_live` to 0/`shown`.
+- The line reads `FAIL … edl=FAIL edl_reason=pics`, and the kernel prints
+  `:: STRIAAPP: reason=program-said-fail ::` and `-> FAIL` (`striaapp.rs:126-130`).
+
+**The sound leg's own mutation** (run once too). `ARun::origin_ns()`: `self.origin` → `self.origin - 1_000_000`. Every
+sample lands `samples(1 ms, 44100) = 44` frames late: `render/sound.rs:98-100` places a block at
+`samples(p − origin, rate)`. The 44-frame fitness check makes the shifted span differ, so `edl_pcm` falls to 0/2.
+
+**Owners (R39).** x86 `arroyo test` by the x86 seat. `test-arm` / `kernel8-test` by the Pi seat: there the sound runs
+through `CountOut` (no aarch64 sink), and `edl_clock=wall`. The Orin `check` compiles only. Metal flights add the
+evidence; a QEMU SKIP is not evidence.
+
+## R2.8 ORDER OF COMMITS (rewritten whole; each type-checks on x86_64 and aarch64 by `./arroyo check`, user-stria rows `unaos/arroyo:6405`, `:6420`)
+
+**Precondition** (not an executor commit): `git merge-base --is-ancestor ae22e8e9d HEAD`. Merging the render branch
+also adds ONE ungated function, `seq::frame_in` (`timeline_core/src/seq.rs:167-172` at `ae22e8e9d`), to the
+timeline_core the kernel compiles with `default-features = false`. That line belongs to the cloud, and it stays
+outside the wall's ratchet as long as no kernel file names it. Cut 1 adds no kernel file that names it.
+
+1. **C1 `user-stria: STRIAHOME C1 — link timeline_core's render core and font_core`.**
+   - `Cargo.toml`: `timeline_core = { path = "../../libs/media/timeline_core", default-features = false, features =
+     ["render"] }` and `font_core = { path = "../../libs/text/font_core" }`.
+   - `Cargo.lock` gains timeline_core, pixel_core, raw_core and font_core (libm is already at `Cargo.lock:40`).
+   - No code uses them yet. An unused dependency is not a lint error.
+   - Record both ELF sizes against aarch64's 12 MiB `IMAGE_CAP`.
+2. **C2 `user-stria: STRIAHOME C2 — one codec match, two outputs; one gain stage`.**
+   - `media.rs` only: `PicRef`, `each`, `decode` re-expressed on `each`, `decode_pic`, `Planes` + `Planes::rgba_into`,
+     and `gained`, which `Sound::block` calls.
+   - `decode_pic` and `Planes` have no caller until C4. The executor adds `#[allow(dead_code)]` on the two items in
+     C2 and removes it in C4. `planes` stays private.
+3. **C3 `user-stria: STRIAHOME C3 — one budget rule`.**
+   - `src/budget.rs` (`init`, `class`, `admit`, `room`); `mod budget;`; `budget::init()` as `_start`'s first statement.
+   - `Session::open` through `admit`; `HEAP_BUDGET` deleted; `Line` to 512 bytes.
+   - `tests stria`'s film leg is its behavioural check at the end (the room it computes is printed in the `open` line).
+4. **C4 `user-stria: STRIAHOME C4 — play an .edl through timeline_core::render`.**
+   - `src/edl/mod.rs`, `src/edl/source.rs` and `src/edl/play.rs`, with `mod edl;` in `main.rs` IN THE SAME COMMIT.
+   - `main.rs`: `Cur`, `Play`, `Win::present_rows`, the `.edl` arm of `open`, the loop's `Edl` arm, `Transport` on
+     `&mut dyn Play`.
+   - `bar.rs` on `&bar::Pos`.
+   - The C2 `allow`s removed.
+5. **C5 `stria: STRIAHOME C5 — the EDL legs ride tests stria`.**
+   - `user-stria/src/selftest.rs` (the manifest condition, the reference decodes, legs 1-3, the end line) and the
+     `main.rs` hooks (the condition in `_start`, `end_line` returning fields, no end line from the `open`-failure path
+     in self-test mode).
+   - `unaos/builder/testf.list` (two rows) and `unaos/builder/src/main.rs` (two `testf_generated` arms, the builder test).
+   - The LEDGER row at the end of `docs/dev/LEDGER.md`, BP-handlers-14's clause naming the ring-3 face, and the
+     evidence beside this file.
+
+**Zero lines in any kernel file in C1-C5.** Size is not measured. The estimate is about 1,300-1,700 lines added in
+user-stria (source ~550, play ~350, budget ~80, selftest ~400, `media.rs` ~120, `main.rs` and `bar.rs` ~150), plus
+~40 in the builder.
+
+## R2.9 NOT COVERED by Cut 1 or its test (rewritten whole)
+
+- **Sources.** Image sequences (refused by name); title cards and fonts (compiled, not in the fixture); proxies;
+  reverse play; speed-changed and kept-pitch clips; transitions, opacity, stacks, crops, grades and placements.
+  Those are the core's own tests' (`render/tests.rs`); the fixture is cuts only.
+- **Formats.** More than one sample rate in one EDL (the sinc path); channel counts other than the first audio reel's
+  (`Error::Format`); Opus, AAC and MP3 reels (only Vorbis is exercised); VP9, AV1 and H.264 reels (only VP8 is
+  exercised); a stand-in run (no reel without a decoder in the fixture); a corrupt Vorbis packet shifting later sound
+  (R2.2).
+- **Memory.** Every row of R2.5's table but the fixture. The table is an estimate, and the measured peak exists for
+  the fixture only. On aarch64, anything beyond the fixture, until AARCH64-SBRK-CEILING. x86's APPFAULT ceiling is
+  still unreadable from ring 3 (0-B2), so a large EDL can still be terminated if the kernel heap is low at launch.
+- **Timing.** Real-time decode cost above 320x240. The whole self-test's wall time against `WAIT_MS` 45 s under QEMU
+  TCG is not measured.
+- **Audio paths.** Sound on aarch64 (no sink); `AudioOut` on a QEMU lane with no HDA (it falls back to `CountOut`).
+- **Transport.** Pause, seek and volume during an EDL. They compile and are not driven by the test, because no input
+  is injected.
+- **Out of Cut 1.** The editing face; the band; export (`render_all` + an encoder sink, STRIARENDER-EXPORTSINK); the
+  Quarry `.edl` type (0-E); 1080p beyond VP8 with one track.
+- **Evidence.** Any metal run of the new legs. On QEMU the test SKIPs unless the lane stages a program volume and the
+  sample.
+- **Reading.** The una-abi text that calls `SYS_WIN_PRESENT_ROWS` x86-only (`una-abi:258-266`) while aarch64 serves
+  it (`syscall.rs:6894`) is stale. It is a guarded file and is left as found.
+
+## R2.10 GUARDED EDITS (round 2)
+
+**Cut 1: none.** C1-C5 touch `user-stria/`, `unaos/builder/`, `docs/dev/LEDGER.md` and this directory. They do not
+touch una-abi, keymap.rs, xhci/mod.rs, player.rs, quartzite, bandy or text.rs. audio_core is linked and read through
+its public API only: `container::open_demuxed`, `container::plays`, `container::xiph_split`, `Source`, `Pcm`,
+`opus::OpusHead::parse`, `aac::Asc::parse` and `mp3::Header`. The later Cut 0 items' guarded lines are as round 1 lists.
+
+## R2.11 Open points after round 2
+
+1. **The aarch64 bound** borrows `RING_KDF_M_KIB` (19 MiB, HOLOCRONARM's share of the 48 MiB heap). It is the only
+   published figure, but it was published for a KDF and not for a media program. If HOLOCRON's ring is opened at the
+   same time, both borrow from the same heap. The real answer is AARCH64-SBRK-CEILING (the seat's KERNEL job).
+2. **H.264's decoder references.** `bytes_per_px` (26) is larger than the cloud's count (about 5 frames). Whether to
+   lower it needs h264_core's own figure, which is not read here.
+3. **The x86 APPFAULT ceiling** is unreadable from ring 3 (round 1 open point 4 stands).
+4. **Vorbis bit-exactness** across audio_core's seek rests on its own doc line (`container.rs:301-302`). If it does
+   not hold on metal, `edl_pcm` reads below 2/2 and the leg is FAIL by name; it does not pass quietly.
+5. **The VP8 key-frame reset** (the same pictures from k12 / k24 as from k0) is the decoder's specified behaviour. If
+   vp8_core differs, `edl_pics` reads below 20/20 by name.
+6. **The self-test's wall time** (film ~2.7 s + the reference decodes + 0.8 s live + bring-up) against `WAIT_MS` 45 s
+   on a QEMU TCG lane is not measured. On metal, `report_ms=` in the `[striaapp]` line (`striaapp.rs:107-110`) is the
+   figure.
+7. **The una-abi text for `SYS_WIN_PRESENT_ROWS`** (x86 only) is stale against aarch64's dispatcher. The seat decides
+   whether the guarded doc line moves.
+8. Round 1's open points 2, 3, 5, 6, 7, 8, 9 and 10 stand. Point 1 is updated in place.
