@@ -1362,3 +1362,6 @@ pub unsafe fn map_device_1gib(pa: u64) {
         options(nostack, preserves_flags),
     );
 }
+/// BIGWIN F1 (frames): the 2 MiB `L2_USER` block that holds `USER_REGION` (the block `build_l1` remaps through `L3_USER`),
+/// as `[base, end)`. `frames::init` cuts it from the Pi pool by name.
+pub fn user_l2_block() -> (u64, u64) { let b = (&raw const USER_REGION as u64) & !((2u64 << 20) - 1); (b, b + (2 << 20)) }

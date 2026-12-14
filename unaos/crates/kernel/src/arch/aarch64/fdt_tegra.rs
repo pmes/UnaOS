@@ -1854,3 +1854,69 @@ fn nvdisplay_reg_census(fdt: &Fdt<'_>, node: &[u8], reg: &PropWords) {
         if names.total_len > w * 4 { " (TRUNCATED by the PropWords word cap — more names exist)" } else { "" },
     );
 }
+
+/// BIGWIN F1 (frames): the RAM banks (`reserved == false`: `reg` of `/memory` or `/memory@*` at depth 2) or the
+/// `/reserved-memory` children (`reserved == true`: `reg` at depth 3) of a DTB, as `(base, size)` byte ranges in `out`;
+/// returns the count. Unlike `reserved_carveouts` (fixed 2 + 2 cells) it reads the cell counts the tree declares: the
+/// root's `#address-cells`/`#size-cells` (depth-1 props) for `/memory`, `/reserved-memory`'s own (depth-2 props) for its
+/// children, defaults 2/1 when absent; one `for_each_prop` pass (an FDT lists a node's props before its subnodes). Zero
+/// sizes are skipped. `*capped` is set when a `reg` runs past `MAX_WORDS` or `out` fills.
+pub fn mem_banks(dtb_addr: u64, dtb_size: usize, reserved: bool, out: &mut [(u64, u64)], capped: &mut bool) -> usize {
+    if dtb_addr == 0 || dtb_size == 0 || dtb_size > 4 * 1024 * 1024 || out.is_empty() {
+        return 0;
+    }
+    let blob = unsafe { core::slice::from_raw_parts(dtb_addr as *const u8, dtb_size) };
+    let Some(fdt) = Fdt::new(blob) else { return 0 };
+    let (mut root_ac, mut root_sc, mut rsv_ac, mut rsv_sc) = (2usize, 1usize, 2usize, 1usize);
+    let mut n = 0usize;
+    fdt.for_each_prop(|e| {
+        let p = e.path;
+        let cells = e.name == b"#address-cells" || e.name == b"#size-cells";
+        if cells && e.val_len == 4 {
+            let v = be32(blob, e.val_off).unwrap_or(0) as usize;
+            let addr = e.name == b"#address-cells";
+            if e.depth == 1 && p.is_empty() {
+                if addr { root_ac = v } else { root_sc = v }
+            } else if e.depth == 2 && p == b"/reserved-memory" {
+                if addr { rsv_ac = v } else { rsv_sc = v }
+            }
+            return;
+        }
+        if e.name != b"reg" {
+            return;
+        }
+        let (ac, sc) = if reserved {
+            if !(e.depth == 3 && p.len() > 17 && &p[..17] == b"/reserved-memory/") {
+                return;
+            }
+            (rsv_ac, rsv_sc)
+        } else {
+            if !(e.depth == 2 && (p == b"/memory" || (p.len() > 8 && &p[..8] == b"/memory@"))) {
+                return;
+            }
+            (root_ac, root_sc)
+        };
+        if !(1..=2).contains(&ac) || !(1..=2).contains(&sc) {
+            return;
+        }
+        let words = PropWords::capture(blob, e.val_off, e.val_len);
+        if words.total_len > MAX_WORDS * 4 {
+            *capped = true;
+        }
+        let rd = |i: usize, c: usize| -> u64 { if c == 2 { ((words.words[i] as u64) << 32) | words.words[i + 1] as u64 } else { words.words[i] as u64 } };
+        let mut i = 0usize;
+        while i + ac + sc <= words.n {
+            let (base, size) = (rd(i, ac), rd(i + ac, sc));
+            if size != 0 {
+                if n >= out.len() {
+                    *capped = true;
+                    return;
+                }
+                out[n] = (base, size);
+                n += 1;
+            }
+            i += ac + sc;
+        }
+    });
+    n
+}
