@@ -537,6 +537,9 @@ pub enum EditError {
     HoldMix, // STRIAFREEZEMIX (SR9852): a freeze with the playhead inside a transition's mix (or under a transition to black), which a one-clip hold cannot show
     SwapFade, // STRIACLIPSWAPAUDIOPAIR (SR9873): a swap or reverse-order word (STRIACLIPREVERSEAUDIOPAIR SR9885) would change an implied audio fade on a track it does not move
     SplitCount, // STRIASPLITERRORWORD (SR9932): split-count with n under 2, a missing / bad / extra argument, a clip shorter than n ticks, or past SPLIT_EVERY_MAX pieces
+    /// NOSEL-VERBS-ALL NV2 (LEDGER SR1390, the seat's Q3): a kind-3 / track word with nothing selected found no clip under the
+    /// playhead on its target tracks ([`crate::editor::EditorState::acting_clip`]); its note says what to select.
+    NothingUnder,
 }
 
 impl core::fmt::Display for EditError {
@@ -544,6 +547,7 @@ impl core::fmt::Display for EditError {
         f.write_str(match self {
             EditError::NoTrack => "no such track",
             EditError::NoClip => "no such clip",
+            EditError::NothingUnder => "no such clip; nothing under the playhead (select the clip it acts on)", // NOSEL-VERBS-ALL NV2 (SR1390, Q3)
             EditError::NoSource => "no such source",
             EditError::Overlap => "clips overlap",
             EditError::OutOfSource => "past the source's end",

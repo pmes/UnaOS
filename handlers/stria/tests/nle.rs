@@ -4428,7 +4428,7 @@ fn striaclipspeed_face_speed_word_halves_the_drawn_width_and_undo_restores() {
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS (SR1356): with nothing selected the word acts on the clip under the playhead; the refusal is measured past the end, where there is none
     assert!(face.verb("speed"));
-    assert_eq!(face.notes.error.take(), Some(format!("speed: {}", EditError::NoClip)), "nothing selected");
+    assert_eq!(face.notes.error.take(), Some(format!("speed: {}", EditError::NothingUnder)), "nothing selected"); // NOSEL-VERBS-ALL NV2 (SR1390, Q3): was EditError::NoClip
     face.state.playhead = 0;
     face.state.select(0, 0).unwrap();
     let width = |f: &Face| {
@@ -13085,7 +13085,7 @@ fn striaclipspeedthree_face_rspeed_button_cycles_with_a_ripple() {
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS (SR1356): with nothing selected the word acts on the clip under the playhead; the refusal is measured past the end, where there is none
     assert!(face.verb("rspeed"));
-    assert_eq!(face.notes.error.take(), Some(format!("rspeed: {}", EditError::NoClip)), "nothing selected");
+    assert_eq!(face.notes.error.take(), Some(format!("rspeed: {}", EditError::NothingUnder)), "nothing selected"); // NOSEL-VERBS-ALL NV2 (SR1390, Q3): was EditError::NoClip
     face.state.playhead = 0;
     assert_eq!(face.state.undo_depth(), 0);
     face.state.select(0, 0).unwrap();
@@ -22025,7 +22025,7 @@ fn striamovetoplayhead_word_before_help() {
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("move-here"));
-    assert_eq!(face.notes.error.take(), Some(format!("move-here: {}", timeline_core::EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("move-here"))); // NOSEL-VERBS-ALL NV2 (SR1390): move-here is Need; was format!("move-here: {}", EditError::NoClip)
     assert_eq!(face.state.timeline, tl);
     println!("striamovetoplayhead: no selection -> move-here: {}", timeline_core::EditError::NoClip);
 }
@@ -22328,7 +22328,7 @@ fn striadurationface_face_note_and_steps() {
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("duration"));
-    assert_eq!(face.notes.error.take(), Some(format!("duration: {}", EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("duration"))); // NOSEL-VERBS-ALL NV2 (SR1390): `duration` takes duration-'s Need row (the lookup), the one refusal text; was format!("duration: {}", EditError::NoClip)
     face.state.select(0, 1).unwrap();
     let d0 = face.state.undo_depth();
     assert!(face.verb("duration"));
@@ -24638,7 +24638,7 @@ fn striaclipstotrack_refusals_by_name() {
     assert_eq!(EditError::SameTrack.to_string(), "the selection is already on that track");
     face.state.deselect();
     assert!(face.verb("clips-to V2"));
-    assert_eq!(face.notes.error.take(), Some(format!("clips-to V2: {}", EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("clips-to V2"))); // NOSEL-VERBS-ALL NV2 (SR1390): clips-to is Need; was format!("clips-to V2: {}", EditError::NoClip)
     assert_eq!(face.state.timeline, tl);
     println!("striaclipstotrack: A1 V9 X2 bare extra -> {}; V1 V -> {}; none selected -> {}", EditError::NoTrack, EditError::SameTrack, EditError::NoClip);
 }
@@ -27868,7 +27868,7 @@ fn striaselectsameattrs_face_word() {
     let tl0 = tl0.set_gain(1, 2, -600).unwrap();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("select-same-attrs"));
-    assert_eq!(face.notes.error.take(), Some(format!("select-same-attrs: {}", EditError::Attrs)));
+    assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("select-same-attrs"))); // NOSEL-VERBS-ALL NV2 (SR1390, Q4 + the one refusal text): was format!("select-same-attrs: {}", EditError::Attrs)
     face.state.select(0, 0).unwrap();
     assert!(face.verb("select-same-attrs"));
     assert_eq!((face.notes.error.take(), face.notes.note.take().as_deref()), (None, Some("select-same-attrs: 5 clips selected")));
@@ -33999,7 +33999,7 @@ fn striaclipdurstepripplebuttons_face_button_words() {
     let (_, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("duration+ripple"));
-    assert_eq!(face.notes.error.take(), Some(format!("duration+: {}", timeline_core::EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(timeline_core::face::notes::needs_selection_note("duration+"))); // NOSEL-VERBS-ALL NV2 (SR1390): duration+ is Need, the one refusal text; was format!("duration+: {}", EditError::NoClip)
     assert_eq!(face.state.timeline, tl0, "refused, unchanged");
     println!("striaclipdurstepripplebuttons: face duration+ripple -> A at 26");
 }
