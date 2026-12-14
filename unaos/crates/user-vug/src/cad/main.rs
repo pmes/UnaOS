@@ -376,7 +376,7 @@ impl App {
 
 /// The close sheet's DIALOG2 body for `name` (VUGF2 review condition 9): sized from the bus frame (`BUS_FRAME_MAX` less
 /// the header) and what `bus::ask` sends (`vein_ring3::bus::BODY_MAX`); a name too long for it is cut at a character
-/// boundary and marked with an ellipsis, so a long file name still raises the sheet instead of a refusal. `None` only
+/// boundary and marked with ASCII "..." (VUGF2 C3), so a long file name still raises the sheet instead of a refusal. `None` only
 /// when even an empty name cannot fit.
 fn sheet_body(token: u8, name: &str) -> Option<Vec<u8>> {
     let cap = (una_abi::BUS_FRAME_MAX - una_abi::BUS_HDR_LEN).min(vein_ring3::bus::BODY_MAX);
@@ -384,7 +384,7 @@ fn sheet_body(token: u8, name: &str) -> Option<Vec<u8>> {
     let mut out = alloc::vec![0u8; cap];
     let mut cut = name.len();
     loop {
-        let shown = if cut == name.len() { String::from(name) } else { format!("{}\u{2026}", &name[..cut]) };
+        let shown = if cut == name.len() { String::from(name) } else { format!("{}...", &name[..cut]) };
         if let Some(n) = una_abi::dialog_body(token, session::sheet_text(&shown).as_bytes(), b"", &btns, &mut out) {
             out.truncate(n);
             return Some(out);
