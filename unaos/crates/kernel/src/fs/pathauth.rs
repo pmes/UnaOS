@@ -663,3 +663,34 @@ pub fn home_unverified(principal: &str) -> bool {
 pub fn home_gate(v: pathauth_core::Verdict, principal: &str) -> pathauth_core::Verdict {
     pathauth_core::home_unverified_gate(v, home_unverified(principal))
 }
+
+// =====================================================================================================================
+// Review c10cdcc19 C2 (LEDGER SR10269) — a Doubt refusal is said in words, not only as "permission denied".
+// =====================================================================================================================
+
+pub const DOUBT_TITLE: &str = "Permissions could not be checked";
+pub const DOUBT_TEXT: &str = "UnaOS could not work out who this file belongs to, so it was not opened or changed. It may have been made by an older version of UnaOS. Ask the person who looks after this computer to check it.";
+
+/// The last few objects a Doubt was said for (each said once per boot; a program retrying does not flood the glass).
+static DOUBT_SAID: crate::sync::Mutex<[u64; 16]> = crate::sync::Mutex::new([0; 16]);
+
+/// A non-kernel principal was refused object `id` because its row could not be decided: one serial line and one
+/// notice on the glass, once per object per boot (the last 16 objects remembered).
+pub fn say_doubt(id: u64, principal: &str) {
+    if principal == crate::fs::vfs::KERNEL_PRINCIPAL {
+        return;
+    }
+    let first = crate::arch::without_interrupts(|| {
+        let mut g = DOUBT_SAID.lock();
+        if g.contains(&id) {
+            return false;
+        }
+        g.rotate_right(1);
+        g[0] = id;
+        true
+    });
+    if first {
+        serial_println!("[pathauth] doubt said id={} principal={} notice=\"{}\"", id, principal, DOUBT_TITLE);
+        crate::fs::users::screen_notice(DOUBT_TITLE.as_bytes(), DOUBT_TEXT.as_bytes());
+    }
+}

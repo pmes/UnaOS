@@ -322,7 +322,7 @@ pub fn write_obj(pin: &Pin, off: u64, data: &[u8]) -> Result<usize, VfsError> {
         #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
         ObjKey::Native(id) => {
             let st = gone_check(*id)?;
-            crate::fs::vfs::native_obj_write(*id, off, data, &pin.who, st != State::Orphan)
+            crate::fs::vfs::native_obj_write(*id, off, data, &pin.who, st != State::Orphan, crate::fs::vfs::native_volume_abs(&crate::shell::vfs_mount_table(), &pin.path).ok().as_deref())
         }
         #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
         ObjKey::Native(_) => Err(VfsError::Unsupported),
@@ -340,7 +340,7 @@ pub fn truncate_obj(pin: &Pin, len: u64) -> Result<(), VfsError> {
         #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
         ObjKey::Native(id) => {
             let st = gone_check(*id)?;
-            crate::fs::vfs::native_obj_truncate(*id, len, &pin.who, st != State::Orphan)
+            crate::fs::vfs::native_obj_truncate(*id, len, &pin.who, st != State::Orphan, crate::fs::vfs::native_volume_abs(&crate::shell::vfs_mount_table(), &pin.path).ok().as_deref())
         }
         #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
         ObjKey::Native(_) => Err(VfsError::Unsupported),
