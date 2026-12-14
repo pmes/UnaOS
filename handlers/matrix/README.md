@@ -121,6 +121,23 @@ The Finder therefore needs no new metal-specific event — the same `BrowseTo` /
 `FileOp` / `DirListed` / `FsOpResult` vocabulary rides the bus; only the
 implementation under it swaps `std::fs` for the kernel verb bridge.
 
+## The by-size view (AMBERUSAGE, LEDGER SR1358; R140)
+
+The Finder's second view mode: the folder or volume a person is browsing, drawn by size. Every behaviour is
+`unaos/libs/fs/usage_core`'s (Amber Bytes' usage model, R139, and its interactive face): point at a part to see what
+it is and how much it holds; double-click or Enter to go into a folder, Back or Esc to come out; the map and the
+file list beside it share ONE selection; `c` opens the outdated-first list (the Trash, kept versions oldest first,
+large old files) with exactly what each returns; `m` colours by kind or by age; `h` shows the hidden parts (kept
+versions, the Trash, the file system's own share, held back for safety, free) where they live, as their own cells,
+or not at all.
+
+`src/usage.rs` is the platform arm only: `UsageView::of_folder` walks with this handler's own `StdVolume` (the one
+std walker: `impl usage_core::Held` in `src/volume.rs`, the host's `st_blocks`, a hard link once; the host's free
+space is not read), `UsageView::of_vault` walks a UnaFS vault with `usage_core::unafs_walk`. The view only ASKS:
+`Effect::Trash` becomes `Finder::run_verb(FsVerb::Delete, path, None, confirmed)`, which answers `NeedsConfirm`
+until the person confirms and then goes to the ONE Trash (trash_core through the vault). Nothing in the view deletes.
+Frames of the view driven by a scripted person: `docs/dev/evidence/wave36-seat/amberusage/frames.md`.
+
 ## How it plugs into the bus
 
 Matrix is a domain handler in the sense of the userspace architecture: a crate

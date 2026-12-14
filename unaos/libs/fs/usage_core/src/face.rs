@@ -251,7 +251,8 @@ impl Face {
         match n.kind {
             NodeKind::Rest { count } => words::rest(count),
             _ if n.is_trash => String::from("Trash"),
-            _ if n.name.is_empty() => String::from("This disk"),
+            _ if n.name.is_empty() && self.usage.parts.is_some() => String::from("This disk"),
+            _ if n.name.is_empty() => String::from("This folder"),
             _ => n.name.clone(),
         }
     }

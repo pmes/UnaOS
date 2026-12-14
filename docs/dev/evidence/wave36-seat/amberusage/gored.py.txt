@@ -3,7 +3,8 @@ R='/home/user/exec/amberusage/'
 C=R+'unaos/libs/fs/usage_core/'
 S='/root/unaos-bench/scratch/cloud/wave36/amberusage/'
 M=[
- ('plain-words-3','src/words.rs','        Class::Overhead => "The file system\'s own share",','        Class::Overhead => "Overhead",','fit','no_word_a_person_reads_names_the_machinery'),
+ ('matrix-interlock','../../../../handlers/matrix/src/usage.rs','                let outcome = finder.run_verb(FsVerb::Delete, &path, None, confirmed);','                let outcome = finder.run_verb(FsVerb::Delete, &path, None, true || confirmed);','matrix:usage_view','the_views_delete_goes_through_the_finders_interlock'),
+ ('host-hardlink','../../../../handlers/matrix/src/volume.rs','            (m.blocks(), id, (kind == Kind::File && m.nlink() > 1).then_some(id))','            (m.blocks(), id, None)','matrix:usage_view','the_host_walk_counts_a_hard_link_once'),
 ]
 M_ALL=[
  ('identity','src/model.rs','            self.vers_b += vers;','            self.vers_b += 2 * vers;','volume','parts_sum_to_the_volume'),
@@ -27,12 +28,13 @@ for name,f,a,b,t,tn in M:
         time.sleep(10)
     try:
         open(p,'w').write(orig.replace(a,b))
-        r=subprocess.run(['timeout','3000','cargo','test','-p','usage_core','--test',t,tn],cwd=R,env=env,capture_output=True,text=True)
+        pk,tt=(t.split(':') if ':' in t else ('usage_core',t))
+        r=subprocess.run(['timeout','3000','cargo','test','-p',pk,'--test',tt,tn],cwd=R,env=env,capture_output=True,text=True)
         log=r.stdout+r.stderr
         open(S+'gored-'+name+'.log','w').write(log)
         first=[x for x in log.splitlines() if 'panicked' in x or x.startswith('error')][:1]
         res=[x for x in log.splitlines() if x.startswith('test result')][:1]
-        line=f"{name}: mutation in {f} -> cargo test -p usage_core --test {t} {tn} rc={r.returncode} {res} {first}"
+        line=f"{name}: mutation in {f} -> cargo test -p {pk} --test {tt} {tn} rc={r.returncode} {res} {first}"
     finally:
         open(p,'w').write(orig)
     print(line); out.write(line+'\n'); out.flush()

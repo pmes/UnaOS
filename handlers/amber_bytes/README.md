@@ -3,8 +3,9 @@
 Forensic disk and partition recovery for UnaOS. A **forensic tool first,
 formatter second**: it inspects, images, searches, and surgically extracts raw
 bytes from files and block devices, and destroys data only behind an explicit
-safety interlock. It is deliberately **not** a file manager and **not** a
-durable-memory service.
+safety interlock. It is not a file manager (Matrix is) and not a durable-memory
+service: it answers where a volume's space went and what freeing it would
+return, and the file browser shows that answer as its by-size view (R139, R140).
 
 ## Charter
 
@@ -76,6 +77,28 @@ Bus verbs (`src/bus.rs`; JSON, `{"verb": ...}`): `DiskList`, `PlanLayout`, `Appl
 - **Read back.** After a write, the table is re-verified against the plan, every FAT32 write is
   re-read, and every UnaFS volume is mounted and fscked.
 
+## Where the space went (`amber usage`, `amber fit`; AMBERUSAGE, LEDGER SR1357 / SR1358)
+
+Peter, R139: "amber bytes is meant for this kind of work. it should help user free up space by graphically showing
+disk usage and make the visual easy to remove outdated stuff they may want ot get rid of 1st". The capability is ONE
+no_std core, `unaos/libs/fs/usage_core`, that this handler and Matrix's Finder (the live, interactive by-size view,
+R140) both link; this crate is its text face and its picture.
+
+```text
+amber usage <image|folder> [--depth N] [--top N] [--old-days D --min-mb M] [--blocks]
+                           [--plan 1,3] [--png out.png --script "open:/home;select:/home/una/x"]
+amber fit   <image|folder> --need BYTES [--files N] [--margin BLOCKS] [--free BYTES] [--unattended] [--other-disk]
+```
+
+- `usage` prints the disk's parts, which add up to the disk (files, kept versions, the Trash, snapshots, the file
+  system's own share, held back for safety, free), where it went (a tree with bars), and the outdated-first list:
+  each item with exactly what removing it returns and whether it can be undone. `--plan` prints what removing the
+  numbered items in that order would return, step by step. `--png` paints the core's own view after the script.
+- `fit` is the check a big job runs before it starts (R141): it fits, or it is short by so much, and what a person
+  could free; a job with no person at the controls (`--unattended`) is never offered kept versions.
+- NOTHING IS REMOVED. An image is read into RAM and mounted from the copy, so the person's file is never written;
+  there is no `--apply` (a later arc, behind its own interlock, the rule of this README).
+
 ## Status
 
 - **Forensic CLI: implemented.** All five subcommands function.
@@ -94,6 +117,7 @@ Bus verbs (`src/bus.rs`; JSON, `{"verb": ...}`): `DiskList`, `PlanLayout`, `Appl
   on bandy (a shared `SMessage` variant, added at the fold), MBR-only (legacy)
   layouts from the CLI (`amber_core::mbr` encodes them).
 
-Dependencies: `amber_core` and `unafs` (in-tree cores, which do the work), then utilities:
+Dependencies: `amber_core`, `unafs`, `usage_core`, `matrix` (its `StdVolume`, the one std walker) and `pixel_core`
+(in-tree, which do the work), then utilities:
 `memmap2`, `sha2` (the plan digest), `memchr`, `indicatif`, `clap`, `hex`, `rand`, `serde` and
 `serde_json` (the bus wire). There is no async runtime.
