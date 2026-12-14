@@ -1,0 +1,119 @@
+diff --git a/unaos/libs/fs/unafs/tests/fault_kinds.rs b/unaos/libs/fs/unafs/tests/fault_kinds.rs
+index 29fc5bbc3..b5bd46e87 100644
+--- a/unaos/libs/fs/unafs/tests/fault_kinds.rs
++++ b/unaos/libs/fs/unafs/tests/fault_kinds.rs
+@@ -275,6 +275,11 @@ struct Out {
+     version_checked: u64,
+     version_skip_unmountable: u64,
+     version_skip_drop_in_doubt: u64,
++    /// UNAFSCONTRACT5 (SR10261): per state, the resolves made (own, fresh, fresh+cache) and how many answered a certainty
++    /// (Landed / NotLanded) that a fresh mount of that image agrees with.
++    resolves: BTreeMap<&'static str, (u64, u64)>,
++    /// The runs left out of the version identity, by (reason, the answer's state = what the caller is told).
++    skipped: BTreeMap<(&'static str, &'static str), u64>,
+ }
+ 
+ /// UNAFSCONTRACT5 (SR10261): every kept version on a fresh mount of the image (`None`: it does not mount).
+@@ -333,6 +338,7 @@ fn one(sc: &Sc, through: bool, rmw: bool, f: Fault, o: &mut Out) {
+     let reported = versions_dropped(&fs) - v0;
+     let drop_doubt = DROP_DOUBT.with(|x| x.borrow_mut().take());
+     let falses0 = o.falses.len();
++    let mut resolved: Option<u64> = None;
+     let (img_a, img_b) = {
+         let d = fs.test_device_mut();
+         (d.medium().flatten(), with_cache(d))
+@@ -386,10 +392,11 @@ fn one(sc: &Sc, through: bool, rmw: bool, f: Fault, o: &mut Out) {
+             // The resolve on the same medium: the instance's own (power back), and through a fresh device of each image.
+             fs.test_device_mut().revive();
+             let own = fs.resolve_doubt(d);
++            let mut agree = 0u64;
+             for (img, s, by) in [(img_a.clone(), &sa, "own"), (img_a.clone(), &sa, "fresh"), (img_b.clone(), &sb, "fresh+cache")] {
+                 let l = if by == "own" { own.clone() } else { d.resolve(&mut Dev::over(img, sc.blocks)) };
+                 match (s, &l) {
+-                    (Seen::New, Landing::Landed) | (Seen::Old, Landing::NotLanded) => {}
++                    (Seen::New, Landing::Landed) | (Seen::Old, Landing::NotLanded) => agree += 1,
+                     (Seen::NoMount(_), Landing::Unknown(_)) if risk => {}
+                     (s, l) => bad(format!("Unknown, then resolve ({by}) answers {:?} while a fresh mount reads {s:?}", match l {
+                         Landing::Unknown(u) => format!("Unknown(why={})", doubt_why(u)),
+@@ -397,6 +404,7 @@ fn one(sc: &Sc, through: bool, rmw: bool, f: Fault, o: &mut Out) {
+                     })),
+                 }
+             }
++            resolved = Some(agree);
+         }
+     }
+     // UNAFSCONTRACT5 (SR10261): the per-state counts, and the version identity (R-1b (ii)).
+@@ -411,8 +419,10 @@ fn one(sc: &Sc, through: bool, rmw: bool, f: Fault, o: &mut Out) {
+     if !matches!(a, A::Unknown(..)) {
+         if !mounts {
+             o.version_skip_unmountable += 1;
++            *o.skipped.entry(("image unmountable", st)).or_default() += 1;
+         } else if drop_in_doubt {
+             o.version_skip_drop_in_doubt += 1;
++            *o.skipped.entry(("drop in doubt", st)).or_default() += 1;
+         } else {
+             o.version_checked += 1;
+             let before = versions_on(sc, sc.base.clone()).expect("the base mounts");
+@@ -430,6 +440,16 @@ fn one(sc: &Sc, through: bool, rmw: bool, f: Fault, o: &mut Out) {
+             }
+         }
+     }
++    if let Some(agree) = resolved {
++        // WHOLE: the look read the volume whole, so a resolve that reads the medium must be a certainty that a fresh
++        // mount agrees with, in every case (the reviewer's sharpest point); anything else is a FALSE.
++        if st == "Unknown WHOLE" && agree != 3 {
++            o.falses.push(format!("{what}: Unknown WHOLE, but only {agree} of 3 resolves answered a certainty a fresh mount agrees with"));
++        }
++        let r = o.resolves.entry(st).or_default();
++        r.0 += 3;
++        r.1 += agree;
++    }
+     let e = o.states.entry(st).or_default();
+     e.0 += 1;
+     e.1 += (o.falses.len() - falses0) as u64;
+@@ -499,6 +519,14 @@ fn fault_kinds_every_write_and_read_index() {
+                 e.1 += f;
+                 e.2 += m;
+             }
++            for (k, n) in o.skipped {
++                *total.skipped.entry(k).or_default() += n;
++            }
++            for (k, (n, a)) in o.resolves {
++                let e = total.resolves.entry(k).or_default();
++                e.0 += n;
++                e.1 += a;
++            }
+             total.version_checked += o.version_checked;
+             total.version_skip_unmountable += o.version_skip_unmountable;
+             total.version_skip_drop_in_doubt += o.version_skip_drop_in_doubt;
+@@ -509,6 +537,12 @@ fn fault_kinds_every_write_and_read_index() {
+     for (k, (n, f, m)) in &total.states {
+         eprintln!("[fk5] STATE {k}: answers={n} FALSE={f} every-image-mounts={m}");
+     }
++    for ((why, st), n) in &total.skipped {
++        eprintln!("[fk5] LEFT OUT of the version identity ({why}): told {st}: {n}");
++    }
++    for (k, (n, a)) in &total.resolves {
++        eprintln!("[fk5] RESOLVE {k}: resolves={n} certain-and-a-fresh-mount-agrees={a}");
++    }
+     let at_risk: u64 = total.states.iter().filter(|(k, _)| k.contains("DAMAGED") || k.contains("UNCHECKED") || k.contains("VolumeAtRisk")).map(|(_, v)| v.0).sum();
+     let at_risk_whole: u64 = total.states.iter().filter(|(k, _)| k.contains("DAMAGED") || k.contains("UNCHECKED") || k.contains("VolumeAtRisk")).map(|(_, v)| v.2).sum();
+     eprintln!("[fk5] AT-RISK answers={at_risk}, of them on a volume every image of which mounts={at_risk_whole} (review 5: 5,315 of 5,798 at review-4 code)");
+@@ -671,6 +705,17 @@ fn migration_second_commit_at_risk_resolves_landed() {
+     let fixed = Dev::over(fixed.flatten(), sc.blocks);
+     assert_eq!(look(&sc, fixed.flatten()), Seen::New);
+     assert_eq!(d.resolve(&mut fixed.clone()), Landing::Landed);
++    // UNAFSCONTRACT5 (SR10261), mutation X14: the carried commit's identity is checked. The same repaired medium with
++    // one block of the new file zeroed reads neither file, so the resolve must not answer Landed.
++    let img = fixed.flatten();
++    let first = &sc.new[..BLK];
++    let held = (0..sc.blocks).find(|b| &img[(*b as usize) * BLK..(*b as usize + 1) * BLK] == first).expect("the new file's first block");
++    let mut bad = (*img).clone();
++    bad[held as usize * BLK..(held as usize + 1) * BLK].fill(0);
++    let bad = Arc::new(bad);
++    assert!(look(&sc, bad.clone()) != Seen::New);
++    let l = d.resolve(&mut Dev::over(bad, sc.blocks));
++    assert!(matches!(l, Landing::Unknown(_)), "the carried commit's identity was not checked: {l:?}");
+     // Never NotLanded: the pre-call image (the root before the first commit) answers Unknown.
+     assert!(matches!(d.resolve(&mut Dev::over(sc.base.clone(), sc.blocks)), Landing::Unknown(_)));
+ }

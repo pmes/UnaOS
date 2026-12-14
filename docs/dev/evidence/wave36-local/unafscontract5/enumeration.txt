@@ -1,0 +1,70 @@
+UNAFSCONTRACT5 (SR10261) — the fault-kind enumeration and the reviewer's single-fault pass, on the tip of the code.
+
+## 1. fault_kinds_every_write_and_read_index (bench, 17,854 runs)
+# tip 0f74fabfc dirty=1 2026-12-14T05:50:13-07:00
+# cmd: cargo test --offline --release -p unafs --test fault_kinds -- --test-threads=2 --nocapture fault_kinds_every
+(dirty=1 was FOR-S3.md only, committed next as e75c471b5; the code and tests are 0f74fabfc's.)
+[fk5] STATE Landed: answers=1636 FALSE=0 every-image-mounts=1636
+[fk5] STATE NotLanded: answers=15302 FALSE=0 every-image-mounts=15302
+[fk5] STATE NotLanded drop-in-doubt (not at risk): answers=24 FALSE=0 every-image-mounts=24
+[fk5] STATE NotLanded drop-in-doubt DAMAGED: answers=4 FALSE=0 every-image-mounts=0
+[fk5] STATE NotLanded drop-in-doubt UNCHECKED: answers=24 FALSE=0 every-image-mounts=20
+[fk5] STATE NotLanded split drop flip in doubt: answers=24 FALSE=0 every-image-mounts=24
+[fk5] STATE NotLanded split drop flip in doubt, VolumeAtRisk: answers=28 FALSE=0 every-image-mounts=20
+[fk5] STATE Unknown DAMAGED: answers=92 FALSE=0 every-image-mounts=0
+[fk5] STATE Unknown UNCHECKED: answers=456 FALSE=0 every-image-mounts=380
+[fk5] STATE Unknown WHOLE: answers=264 FALSE=0 every-image-mounts=264
+[fk5] AT-RISK answers=604, of them on a volume every image of which mounts=420 (review 5: 5,315 of 5,798 at review-4 code)
+[fk5] VERSION identity checked=16938 left out: image unmountable (only under an at-risk answer)=16 NotLanded with the drop in doubt (the count is the drop doubt's to settle)=88 Unknown (the call's own commit in doubt; not part of the identity)=812
+[fk] TOTAL runs=17854 Landed=1636 NotLanded=15406 Unknown=812 at-risk answers=604 unmountable-and-said=352 FALSE=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 215.52s
+rc=0
+
+Reading: the at-risk answers are the four UNCHECKED/DAMAGED/VolumeAtRisk states (604). 420 of them are on a volume
+every image of which mounts: they are UNCHECKED — the device answered none of the looks (every later flush fails,
+or the read fails) — and a resolve settles them once it does. WHOLE (264) is plain Unknown, not at risk. FALSE=0
+in every state. Left out of the version identity: 16 unmountable images (only under at-risk answers), 88 NotLanded
+with the drop in doubt, and the 812 Unknown answers (their own commit's count is the doubt's).
+
+## 2. The reviewer's file, zz_review5_faults.rs (unedited), heavy stage
+# tip e75c471b5 dirty=0 2026-12-14T06:44:57-07:00
+# cmd: cargo test --offline --release -p unafs --features review5-heavy --test zz_review5_faults -- --test-threads=2 --nocapture --skip r5_notlanded_after_a_version_drop_landed
+[r5 at-risk] slot write Err (never lands), next flush fails once: cause=Storage(Io("r4: write fault (never lands)")) doubt.at_risk=false; the medium is unchanged, a fresh mount reads Old
+test r5_at_risk_is_answered_for_a_volume_that_is_whole ... ok
+test r5_barrier_flush_error_then_a_cut_at_the_slot_write ... ok
+test r5_doubt_resolved_through_an_older_copy_of_the_volume ... ok
+test r5_doubt_volume_binding ... ok
+test r5_grow_under_write_faults ... ok
+[r4] INSIDE TOTAL: runs=51671 Landed=4895 NotLanded=42753 Unknown=4023 | standing settled=23136 poisoned=22452 unknown=6083 | resolves=40460 (Landed=10773 NotLanded=10606 Unknown=19081) | same-bytes-again: Landed=2127 Unknown=6971 | wrong-device: certain=0 false=0 | FALSE=0 | at-risk answers=2317 (of them every cut image mounts whole: 2124) unmountable images under an at-risk answer=265 | Settled-but-refusing: 0
+test r5_inside_contract_every_write_flush_read ... ok
+[r4] RANDOM TOTAL: runs=20400 FALSE=0
+test r5_inside_contract_random_multi_fault ... ok
+test r5_late_resolve_after_the_same_bytes_are_saved_again ... ok
+test r5_one_read_error_recovers_and_an_unreadable_block_never_lies ... ok
+test r5_outside_contract_weak_devices ... ok
+test r5_recover_under_write_faults ... ok
+test r5_result_ops_by_the_for_s3_rule ... ok
+test r5_set_key_slot_under_write_faults ... ok
+test r5_settled_instance_refuses_after_one_read_fault ... ok
+[r5] TWO-FAULT TOTAL: runs=44100 Landed=12512 NotLanded=15844 Unknown=15744 | standing settled=0 poisoned=0 unknown=0 | resolves=127056 (Landed=0 NotLanded=0 Unknown=0) | same-bytes-again: Landed=0 Unknown=0 | wrong-device: certain=0 false=0 | FALSE=0 | at-risk answers=3240 (of them every cut image mounts whole: 0) unmountable images under an at-risk answer=3240 | Settled-but-refusing: 0
+test r5_two_faults_at_block0_and_the_root_block ... ok
+test r5_v6_landed_then_block0_holds_other_bytes ... ok
+test r5_x10_x11_a_read_fault_belongs_to_the_call_that_met_it ... ok
+test r5_x12_a_read_fault_inside_a_callers_open_transaction ... ok
+test r5_x8_block0_write_that_errs_after_landing_finishes_the_migration ... ok
+test r5_big_replace_sampled ... ok
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 398.56s
+rc=0
+
+At-risk in the reviewer's single-fault pass (INSIDE TOTAL): 2,317 at-risk answers, 2,124 of them on a volume whose
+every cut image mounts whole (review 5 at the review-4 code: 5,798 and 5,315). The 2,124 are UNCHECKED doubts: the
+reviewer's posts Flush(u64::MAX) / Read(u64::MAX) keep the device from answering any look; resolves=40,460 of
+which Landed=10,773 NotLanded=10,606 settle once it answers. FALSE=0 in every pass.
+
+## 3. The one excluded test, run alone (stays red by design; seat ruling R-1)
+# tip e75c471b5 dirty=0 2026-12-14T07:01:58-07:00
+# cmd: cargo test --offline --release -p unafs --features review5-heavy --test zz_review5_faults -- --nocapture --exact r5_notlanded_after_a_version_drop_landed
+[r4 drop] slot writes [10, 22]; the replace's own slot write fails and never lands: verb=NotLanded("Storage(Io(\"r4: write fault (never lands)\")) unwound=true") standing=Settled; fresh mount: contents Old, versions of doc.txt 1 -> 0
+thread 'r5_notlanded_after_a_version_drop_landed' (178554) panicked at unaos/libs/fs/unafs/tests/zz_review5_faults.rs:1642:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.13s
+rc=101
