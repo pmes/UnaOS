@@ -294,6 +294,31 @@ pub fn save_target(pin: Pin, native_writable: bool, now: [Option<u64>; 4]) -> Sa
     }
 }
 
+/// READSIDE4 (Peter's ruling 2026-12-14, R-id pending: "keep retry and shut down, add restart"): the accounts screen's
+/// controls, exactly these three, in this order. Nothing creates, skips or bypasses accounts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Control {
+    Retry,
+    Restart,
+    ShutDown,
+}
+
+/// The accounts screen's controls, in screen order.
+pub const CONTROLS: [Control; 3] = [Control::Retry, Control::Restart, Control::ShutDown];
+
+/// What pressing a control asks of the kernel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Act {
+    /// Retry: the next pass asks these probes now.
+    Ask(Asks),
+    /// Retry on a published screen: nothing changes (the screen is the boot's).
+    Unchanged,
+    /// The kernel's ordinary reboot road (`power::reboot`).
+    Restart,
+    /// The kernel's ordinary power-off road (`power::shutdown`).
+    ShutDown,
+}
+
 /// The time-only pace of one deferred read (the `Deferred` rule without the try count).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Pace {
@@ -485,6 +510,26 @@ impl Seat {
             return Asks { key: true, store: false };
         }
         Asks { key: self.key_due(), store: true }
+    }
+
+    /// The controls the screen offers: the three on the accounts screen, none on any other screen.
+    pub fn controls(&self) -> &'static [Control] {
+        if matches!(self.screen, Screen::Unreadable(_)) {
+            &CONTROLS
+        } else {
+            &[]
+        }
+    }
+
+    /// The person pressed `c`. Restart and Shut Down change nothing here (the boot ends on the kernel's own road); Retry
+    /// makes the paced asks due now ([`Seat::retry`]), or is `Unchanged` on a published screen.
+    pub fn press(&mut self, c: Control) -> Act {
+        match c {
+            Control::Retry if self.done => Act::Unchanged,
+            Control::Retry => Act::Ask(self.retry()),
+            Control::Restart => Act::Restart,
+            Control::ShutDown => Act::ShutDown,
+        }
     }
 
     fn advance(&mut self, now: u64) {
@@ -972,6 +1017,16 @@ mod tests {
         s.key = KeyState::Undecided(Pace { busy: None, unreadable: true, until: CADENCE_MS });
         assert_eq!(s.retry(), Asks { key: true, store: false });
         assert_eq!(published(Screen::Unreadable(Why::StoreReadOnly), false).retry(), Asks { key: false, store: false });
+        // the ruling of 2026-12-14: exactly Retry, Restart, Shut Down, on the accounts screen only
+        let mut p = published(Screen::Unreadable(Why::StoreReadOnly), false);
+        assert_eq!(p.controls(), &[Control::Retry, Control::Restart, Control::ShutDown]);
+        assert_eq!(p.press(Control::Retry), Act::Unchanged);
+        let before = p;
+        assert_eq!(p.press(Control::Restart), Act::Restart);
+        assert_eq!(p.press(Control::ShutDown), Act::ShutDown);
+        assert_eq!(p, before);
+        assert!(published(Screen::Login, true).controls().is_empty());
+        assert!(Seat::new().controls().is_empty());
     }
 
     fn published(screen: Screen, writable: bool) -> Seat {

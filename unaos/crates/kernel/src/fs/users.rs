@@ -4643,17 +4643,28 @@ fn native_save_ok() -> bool {
     false
 }
 
-/// The accounts screen's Retry (`login::acct_fire`): the seat machine's paced asks are due now, and the next `service`
-/// pass asks them. A published machine is not stepped: the screen is the boot's for good.
-pub fn seat_retry(via: &str) {
+/// A control pressed on the accounts screen (`login::acct_fire`). What it asks is the seat machine's (`Seat::press`):
+/// Retry makes the paced asks due now (the next `service` pass asks them; a published machine is not stepped); Restart
+/// takes the kernel's ordinary reboot road (`power::reboot`, the desktop Restart's road); Shut Down the ordinary
+/// power-off (`power::shutdown`). Peter's ruling 2026-12-14: "keep retry and shut down, add restart."
+pub fn seat_press(c: seatm::Control, via: &str) {
     use core::sync::atomic::Ordering;
-    if SERVICED.load(Ordering::Relaxed) {
-        serial_println!("[login] accounts screen retry via={} -> unchanged (published)", via);
-        return;
+    let act = if c == seatm::Control::Retry && SERVICED.load(Ordering::Relaxed) { seatm::Act::Unchanged } else { SEAT_M.lock().press(c) };
+    match act {
+        seatm::Act::Ask(a) => {
+            *SEAT_ASKS.lock() = a;
+            #[cfg(feature = "witness")]
+            serial_println!("[seat] retry");
+            serial_println!("[login] accounts screen retry via={} -> asked again (key={} store={})", via, a.key as u8, a.store as u8);
+        }
+        seatm::Act::Unchanged => serial_println!("[login] accounts screen retry via={} -> unchanged (published)", via),
+        seatm::Act::Restart => {
+            serial_println!("[login] accounts screen restart via={} (the ordinary reboot road: power::reboot)", via);
+            crate::power::reboot();
+        }
+        seatm::Act::ShutDown => {
+            serial_println!("[login] accounts screen shutdown via={} (the ordinary clean power-off: power::shutdown)", via);
+            crate::power::shutdown();
+        }
     }
-    let a = SEAT_M.lock().retry();
-    *SEAT_ASKS.lock() = a;
-    #[cfg(feature = "witness")]
-    serial_println!("[seat] retry");
-    serial_println!("[login] accounts screen retry via={} -> asked again (key={} store={})", via, a.key as u8, a.store as u8);
 }

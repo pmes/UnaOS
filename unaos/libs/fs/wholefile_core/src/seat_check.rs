@@ -138,7 +138,8 @@ pub struct Choice {
     pub arrive: Option<u8>,
     pub unlock: bool,
     pub verdict: bool,
-    /// The person presses Retry on the accounts screen before this pass.
+    /// The person presses Retry on the accounts screen before this pass (Restart and Shut Down end the path: they are
+    /// checked on every state that shows the screen, see `check_world`).
     pub retry: bool,
 }
 
@@ -519,6 +520,9 @@ pub struct Stats {
     pub states: u64,
     pub transitions: u64,
     pub sequences: u128,
+    /// States that showed the accounts screen (each checked: exactly Retry, Restart, Shut Down; Restart and Shut Down
+    /// leave the machine unchanged).
+    pub controls: u64,
 }
 
 type Key = (Seat, Prog, Asks, Option<Seen>, Option<[KeyCand; KEY_CANDS]>);
@@ -730,7 +734,17 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
             let arrivals: Vec<Option<u8>> = if pending == 0 { vec![None] } else { core::iter::once(None).chain(lates.iter().filter(|i| pending & (1 << **i) != 0).map(|i| Some(1u8 << *i))).chain(core::iter::once(Some(pending))).collect() };
             let unlocks: &[bool] = if cfg.unlock && matches!(seat.screen(), Screen::Unlock(_)) && !prog.unlocked { &[false, true] } else { &[false] };
             let noises = noises_for(w, prog, cfg, mu);
-            let retries: &[bool] = if !seat.done && matches!(seat.screen(), Screen::Unreadable(_)) { &[false, true] } else { &[false] };
+            // the accounts screen's controls (Peter, 2026-12-14: Retry, Restart, Shut Down): exactly the three, only there;
+            // Restart and Shut Down leave the machine as it is (the boot ends on the kernel's road); Retry is a choice below
+            let shown = matches!(seat.screen(), Screen::Unreadable(_));
+            let mut sc = *seat;
+            let ctl_ok = sc.controls() == (if shown { &CONTROLS[..] } else { &[][..] })
+                && (!shown || (sc.press(Control::Restart) == Act::Restart && sc.press(Control::ShutDown) == Act::ShutDown && sc == *seat));
+            stats.controls += shown as u64;
+            if !ctl_ok && cfg.safety && found.is_none() {
+                found = Some(Violation { world: w.name.clone(), property: "SAFETY", detail: format!("the controls on {:?} are {:?} or a press changed the machine", seat.screen(), seat.controls()), sequence: seq_of(&parent, kparent) });
+            }
+            let retries: &[bool] = if shown { &[false, true] } else { &[false] };
             for dt in DTS {
                 let verdicts: &[bool] = if !w.a64 && !prog.verdict && prog.now + dt >= ROOT_WALL_MS { &[false, true] } else { &[false] };
                 for n in &noises {
@@ -762,7 +776,14 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
                                 let was_done = s.done;
                                 let before = p;
                                 // the person's Retry: the machine's paced asks are due now (the kernel's `seat_retry`)
-                                let asks_now = if c.retry { s.retry() } else { *asks };
+                                let asks_now = if c.retry {
+                                    match s.press(Control::Retry) {
+                                        Act::Ask(a) => a,
+                                        _ => *asks, // a published screen: unchanged
+                                    }
+                                } else {
+                                    *asks
+                                };
                                 let (out, pass) = run_pass(w, &mut s, &p, c.noise, asks_now, mu);
                                 record(&mut p, &pass);
                                 let key = match pass.key {
@@ -1198,6 +1219,7 @@ pub fn run_some(mu: u8, stop_first: bool, named_only: bool, depth: usize, cfg: &
                 g.0.states += st.states;
                 g.0.transitions += st.transitions;
                 g.0.sequences += st.sequences;
+                g.0.controls += st.controls;
                 if let Some(v) = v {
                     g.1.push(v);
                 }
@@ -1223,7 +1245,9 @@ pub fn explain(w: &World, seq: &[Choice], mu: u8) -> Vec<String> {
         p.unlocked |= c.unlock;
         p.verdict |= c.verdict;
         if c.retry {
-            asks = s.retry();
+            if let Act::Ask(a) = s.press(Control::Retry) {
+                asks = a;
+            }
             v.push(String::from("  [seat] retry"));
         }
         let (out, pass) = run_pass(w, &mut s, &p, c.noise, asks, mu);
@@ -1235,7 +1259,7 @@ pub fn explain(w: &World, seq: &[Choice], mu: u8) -> Vec<String> {
 }
 
 pub fn report(tag: &str, st: &Stats, bad: &[Violation], depth: usize) {
-    std::println!("SEATCHECK {}: worlds={} states={} transitions={} sequences={} depth={} dts={:?} feeder_today={}", tag, st.worlds, st.states, st.transitions, st.sequences, depth, DTS, FEEDER_TODAY);
+    std::println!("SEATCHECK {}: worlds={} states={} transitions={} sequences={} controls_checked={} depth={} dts={:?} feeder_today={}", tag, st.worlds, st.states, st.transitions, st.sequences, st.controls, depth, DTS, FEEDER_TODAY);
     for b in bad {
         std::println!("VIOLATION world=\"{}\" property={} detail={} sequence={:?}", b.world, b.property, b.detail, b.sequence);
         if std::env::var("SEATCHECK_EXPLAIN").is_ok() {

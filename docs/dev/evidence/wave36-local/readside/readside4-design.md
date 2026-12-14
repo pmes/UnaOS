@@ -357,6 +357,26 @@ wall) is untouched.
    KEYHELD comment at bootdisk.rs:3180-3182 is corrected in commit B.
 8. Damaged/Foreign key candidates are skipped, not held (ADDENDUM 5 item 3): a decision for the coordinator to see.
 
+## ADDENDUM 7 — Peter's ruling (2026-12-14), after commit B. This wins over the screen text above.
+
+Peter, relayed by the coordinator, verbatim: "keep retry and shut down, add restart." The accounts screen has exactly
+THREE controls, in this order: **Retry**, **Restart**, **Shut Down**. No continue, no new-account path.
+- The machine owns them: `seat::Control::{Retry, Restart, ShutDown}`, `seat::CONTROLS`, `Seat::controls()` (the three on
+  an Unreadable screen, none elsewhere) and `Seat::press(c) -> Act::{Ask(asks), Unchanged, Restart, ShutDown}`; Restart
+  and Shut Down change nothing in the machine (the boot ends on the kernel's road).
+- The kernel acts in `users::seat_press`: Retry as before; Restart -> `crate::power::reboot()`, the road the desktop's
+  Restart takes (`video/crystal.rs` POWERMENU, `[pwrreboot] reboot verb invoked`), not a second one; Shut Down ->
+  `crate::power::shutdown()`. Both arches compile it; aarch64 is compile-only (unshown).
+- The screen (login.rs tail): three rects from one accessor; Retry focused at open; Tab/Right move on, Left back,
+  wrapping; Return/Space press; a once-per-opening paint line `[login] accounts screen controls painted n=3 ...`; wire
+  `[login] accounts screen <retry|restart|shutdown> via=<key|click>`; the headless fixture becomes
+  `:: ACCTCTL: controls=3 retry_rect=1 restart_rect=1 shutdown_rect=1 keys=1 -> PASS ::`.
+- The checker: on every state that shows the accounts screen, the controls are exactly the three and Restart / Shut
+  Down leave the machine unchanged (counted as `controls_checked`); Retry stays a branching choice.
+- The QEMU screen leg becomes two runs: `UNAOS_ZENBOOK_ACCT=1` (Return = Retry, then Tab + Return = Restart, to
+  `[pwrreboot] reboot verb invoked` and the next boot's banner) and `UNAOS_ZENBOOK_ACCT=shutdown` (Tab Tab Return =
+  Shut Down, QEMU ends by S5).
+
 ## MEASURE record (independent read-only Opus agents, foreground, against ea83db775)
 - measure 1: FAIL (9 findings) -> ADDENDUM 1
 - measure 2a/2b: FAIL -> ADDENDUM 2
