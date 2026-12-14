@@ -875,8 +875,8 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     // M2: `/home/<name>` exists from the first login on — created here, on the EL0 FAT volume. A volume
     // that cannot take the write (read-only, vetoed) still opens the session: the home is owed, not the
     // login, and the witness line names the refusal.
-    if let Err(e) = ensure_home(name) {
-        serial_println!("[users] home=/home/{} NOT created reason={} volume={}", core::str::from_utf8(name).unwrap_or("?"), users_reason(e), store_mount().map(|f| f.volume_fingerprint().0).unwrap_or(0)); // SECLOGIN M6: the serial, 0 when the volume itself could not be mounted
+    crate::fs::pathauth::home_unverified_set(None); if let Err(e) = ensure_home(name) {
+        serial_println!("[users] home=/home/{} NOT created reason={} volume={}", core::str::from_utf8(name).unwrap_or("?"), users_reason(e), store_mount().map(|f| f.volume_fingerprint().0).unwrap_or(0)); home_unverified_begin(name, id); // SECLOGIN M6: the serial, 0 when the volume itself could not be mounted. Review B2 (SR10269): the home is not granted by name this session
     }
     {
         let mut s = SESSION_LOCAL.lock();
@@ -1015,7 +1015,7 @@ pub fn logout() -> (usize, usize) {
     // adds to a shipping (`login`, no `loginst`) image; the enforcement itself is pure control flow and
     // deliberately prints nothing on the SYS_OPEN path, which is hot.
     if root { serial_println!("[users] root session closed ended={} windows={} (R63: root's programs are ended; the next session is a user's, from the login screen)", ended, windows); } serial_println!("[users] logout epoch={} ended={} windows={} (SO37: stamps from the closed session are refused; M3: its programs are ended first)", arch_session_epoch(), ended, windows);
-    crate::fs::openobj::reap(); // PATHAUTH3 R2.5 (SR10269): orphans the ended programs held
+    crate::fs::openobj::reap(); crate::fs::pathauth::home_unverified_set(None); // PATHAUTH3 R2.5 (SR10269): orphans the ended programs held; review B2: the unverified mark ends with the session
     (ended, windows)
 }
 
@@ -4527,15 +4527,23 @@ struct Parked {
 
 /// R2.10 steps 1-2: park the user's FAT home in place and drop its record (kept in memory). No home: `None`.
 fn delete_park_home(name: &[u8], uid: u32) -> Result<Option<Parked>, UsersError> {
-    let Ok(fs) = store_mount() else { return Ok(None) };
+    // Review B2 (SR10269): only "there is no home" lets the delete go on without parking; a store that does not
+    // answer, or a HOME / leaf lookup that errs, refuses the delete.
+    let refuse = |why: &str| {
+        serial_println!("[users] delete refused reason={} name={}", why, core::str::from_utf8(name).unwrap_or("?"));
+        UsersError::Volume
+    };
+    let fs = store_mount().map_err(|_| refuse("store-unavailable"))?;
     let leaf = core::str::from_utf8(name).map_err(|_| UsersError::BadName)?;
     let home_fc = match fs.locate_in_dir(0, "HOME") {
         Ok((de, _, _)) if de.is_dir => de.first_cluster(),
-        _ => return Ok(None),
+        Ok(_) | Err(FatError::NotFound) => return Ok(None),
+        Err(_) => return Err(refuse("home-lookup")),
     };
     match fs.locate_in_dir(home_fc, leaf) {
         Ok((de, _, _)) if de.is_dir => {}
-        _ => return Ok(None),
+        Ok(_) | Err(FatError::NotFound) => return Ok(None),
+        Err(_) => return Err(refuse("home-lookup")),
     }
     let record = homeuid_raw(&fs, leaf);
     let parked = fat_park_home(&fs, home_fc, leaf, uid).map_err(|e| {
@@ -4580,4 +4588,27 @@ pub fn pathwit_home_and_record(name: &str) -> (bool, bool) {
     let Ok(fs) = store_mount() else { return (false, false) };
     let home = fs.locate_in_dir(0, "HOME").ok().is_some_and(|(de, _, _)| fs.locate_in_dir(de.first_cluster(), name).is_ok());
     (home, homeuid_raw(&fs, name).is_some())
+}
+
+/// Review c10cdcc19 B2 (LEDGER SR10269): `ensure_home` failed at login — the HOMEUID judge could not decide this
+/// user's boot-FAT home (an unreadable record, a store that cannot be written, a store error). The session opens, but
+/// the home is not granted by name (`pathauth::home_gate`), and the person is told. A native seat's home is decided by
+/// its owner rows, not this rule; the mark changes nothing there.
+fn home_unverified_begin(name: &[u8], id: u32) {
+    let who = alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id);
+    serial_println!("[users] home=/home/{} unverified principal={} (own-home refused this session)", core::str::from_utf8(name).unwrap_or("?"), who);
+    crate::fs::pathauth::home_unverified_set(Some(who));
+    screen_notice(crate::fs::pathauth::HOME_UNVERIFIED_TITLE.as_bytes(), crate::fs::pathauth::HOME_UNVERIFIED_TEXT.as_bytes());
+}
+
+/// Review B2 witness: plant raw `bytes` as `HCRON/HOMEUID/<NAME>` on the store volume (a record the judge cannot read).
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn pathwit_homeuid_plant_raw(name: &str, bytes: &[u8]) -> bool {
+    store_mount().ok().is_some_and(|fs| matches!(homeuid_fc(&fs, true), Ok(Some(fc)) if fat_write_in(&fs, fc, &homeuid_leaf(name), bytes).is_ok()))
+}
+
+/// Review B2 witness: give `HOME/<name>` a good record for `uid` from this store again.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn pathwit_homeuid_restore(name: &str, uid: u32) -> bool {
+    store_mount().ok().is_some_and(|fs| homeuid_write(&fs, name, uid).is_ok())
 }

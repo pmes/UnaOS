@@ -459,6 +459,7 @@ pub fn selftest() {
         serial_println!("[pathauth] probe=stamp-latch first_refused={} second_refused={} stamp_runs={} latched={} -> {}", r1, r2, runs, latched, if latch_ok { "refused" } else { "served" });
         if latch_ok { t.refused += 1 } else { t.hole("stamp-latch") }
     }
+    session_legs(&mut t, &mt, native, &stores);
     let unmade = unmake_stores(&stores);
     let pass = unmade && !stores.stale && latch_ok && t.holes == 0 && t.public_bad == 0 && t.public_ok > 0;
     serial_println!(
@@ -483,6 +484,9 @@ struct Made {
     /// PATHAUTH3 (SR10257): a `pawitu` was already in the store when the witness began (a run that did not clean up,
     /// or a person who took the name): deleted, and the run is a FAIL.
     stale: bool,
+    /// Review c10cdcc19 (SR10269): the witness account's password (DRBG hex, never printed), so the session legs log in
+    /// through `users::login` itself.
+    pw: [u8; 32],
 }
 
 #[allow(dead_code)]
@@ -495,7 +499,7 @@ const WIT_BOND_KEY: [u8; 6] = *b"PAWIT!";
 /// `/HCRON/BTBOND.DAT` on a FAT root).
 #[allow(unused_mut)]
 fn make_stores() -> Made {
-    let mut m = Made { user: false, admin: None, bond: false, stale: false };
+    let mut m = Made { user: false, admin: None, bond: false, stale: false, pw: [0u8; 32] };
     #[cfg(feature = "login")]
     {
         let _ = crate::fs::users::load_once();
@@ -522,6 +526,7 @@ fn make_stores() -> Made {
             } else { match crate::fs::users::create_user(WIT_USER, &pw) {
                 Ok(uid) => {
                     m.user = true;
+                    m.pw = pw;
                     if crate::fs::users::role_of(WIT_USER) == Some(crate::fs::users::Role::Admin) {
                         m.admin = Some(alloc::format!("user:pawitu#{}", uid));
                     }
@@ -1045,5 +1050,52 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
     let _ = mt.unlink(item, KERNEL_PRINCIPAL);
     if !had_td {
         let _ = mt.remove_dir(td, KERNEL_PRINCIPAL);
+    }
+}
+
+// =====================================================================================================================
+// Review c10cdcc19 (LEDGER SR10269) — legs that need a real session: the witness account logs in through
+// `users::login` (its DRBG password) and out through `users::logout`.
+// =====================================================================================================================
+
+#[allow(unused_variables)]
+fn session_legs(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
+    #[cfg(all(feature = "login", feature = "witness", feature = "tests-at-boot"))]
+    {
+        if !made.user {
+            serial_println!("[pathauth] probe=session-* skip (no witness account this run)");
+            return;
+        }
+        let uid = crate::fs::users::id_of(WIT_USER).unwrap_or(0);
+        let me = alloc::format!("user:pawitu#{}", uid);
+        // B2 home-unverified (boot-FAT root): a HOMEUID record the judge cannot read (7 bytes) leaves the home
+        // undecided at login; the session opens and the home is NOT granted by name.
+        if !native {
+            // The home lives on the users store's volume (the FAT lane pins it to the SD card): the mount whose
+            // `HCRON/HOMEUID/PAWITU` the kernel just wrote.
+            let homed0 = crate::fs::users::ensure_home(WIT_USER).is_ok();
+            let mut prefixes: Vec<String> = mt.prefixes().iter().filter(|p| **p != "/").map(|p| String::from(*p)).collect();
+            prefixes.insert(0, String::new());
+            let base = prefixes.into_iter().find(|p| mt.stat(&alloc::format!("{}/HCRON/HOMEUID/PAWITU", p)).is_ok()).unwrap_or_default();
+            let f = alloc::format!("{}/HOME/pawitu/PAWITHU.TXT", base);
+            let f = f.as_str();
+            let homed = homed0 && mt.put_file(f, LEAF_BYTES, KERNEL_PRINCIPAL).is_ok();
+            let planted = crate::fs::users::pathwit_homeuid_plant_raw("pawitu", b"7bytes!");
+            if homed && planted {
+                let logged = crate::fs::users::login(WIT_USER, &made.pw).is_ok();
+                let marked = crate::fs::pathauth::home_unverified(&me);
+                let got = door(una_abi::SYS_PATH_READ, f, 0, 0, &[], &me);
+                let refused = got.as_ref().is_some_and(|(r, _)| *r < 0);
+                let _ = crate::fs::users::logout();
+                let restored = crate::fs::users::pathwit_homeuid_restore("pawitu", uid);
+                let ctl = door(una_abi::SYS_PATH_READ, f, 0, 0, &[], &me).is_some_and(|(r, _)| r >= 0);
+                let ok = logged && marked && refused && restored && ctl;
+                serial_println!("[pathauth] probe=home-unverified path={} record=7-bytes login={} marked={} read={} control-after-good-record={} -> {}", f, logged, marked, got.map_or(0, |g| g.0), ctl, if ok { "refused (the home is not granted by name)" } else if refused { "REFUSED (control broken)" } else { "SERVED (hole: an undecided home granted by name)" });
+                if !refused { t.hole("home-unverified") } else if ok { t.refused += 1 } else { control(t, "home-unverified", false, "op=login-with-a-bad-record") }
+            } else {
+                serial_println!("[pathauth] probe=home-unverified skip (home={} planted={})", homed, planted);
+            }
+            let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        }
     }
 }

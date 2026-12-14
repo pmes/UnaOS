@@ -13296,7 +13296,7 @@ fn open_dynamic_ondisk(row: usize, name: &str, mode: u64) -> i64 {
             pathauth_core::boot_fat_write(&vp, &who, Row::None, fx)
         } else {
             pathauth_core::boot_fat_read(&vp, false, &who, Row::None)
-        };
+        }; let v = crate::fs::pathauth::home_gate(v, &who); // review B2 (SR10269): an unverified home is not granted by name
         if !v.permitted() {
             crate::fs::pathauth::say_refused_op(&vp, &who, "open", v.reason());
             return EACCES;

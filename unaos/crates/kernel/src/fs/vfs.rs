@@ -1102,7 +1102,7 @@ impl FatBackend {
             }
         };
         let row = crate::fs::pathauth::owner_row(self.source, &vol, principal);
-        let v = pathauth_core::boot_fat_read(&vol, is_dir, principal, row);
+        let v = crate::fs::pathauth::home_gate(pathauth_core::boot_fat_read(&vol, is_dir, principal, row), principal); // review B2 (SR10269): an unverified home is not granted by name
         if v.permitted() {
             return Ok(());
         }

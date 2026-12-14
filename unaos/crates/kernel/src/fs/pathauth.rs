@@ -636,3 +636,30 @@ fn orphans_ready(mt: &crate::fs::vfs::MountTable) {
         Err(why) => serial_println!("[openobj] orphans unavailable reason={} (an unlink of an open file answers busy)", why),
     }
 }
+
+// =====================================================================================================================
+// Review c10cdcc19 B2 (LEDGER SR10269) — a boot-FAT home the HOMEUID judge could not decide is not granted by name.
+// =====================================================================================================================
+
+/// The principal whose boot-FAT home the judge could not decide at this session's login (`None`: decided, or no
+/// session). Set and cleared by `users::login` / `users::logout`.
+static HOME_UNVERIFIED: crate::sync::Mutex<Option<alloc::string::String>> = crate::sync::Mutex::new(None);
+
+/// The words the person sees when the judge could not decide their home.
+pub const HOME_UNVERIFIED_TITLE: &str = "Home folder not opened";
+pub const HOME_UNVERIFIED_TEXT: &str = "Your home folder could not be checked, so it is not opened this session. Nothing in it was changed. Log out and log in again to retry; if this message comes back, ask the person who looks after this computer to check the disk.";
+
+/// Mark (`Some`) or clear (`None`) the session principal whose home is unverified.
+pub fn home_unverified_set(p: Option<alloc::string::String>) {
+    crate::arch::without_interrupts(|| *HOME_UNVERIFIED.lock() = p);
+}
+
+/// Is `principal`'s boot-FAT home unverified this session?
+pub fn home_unverified(principal: &str) -> bool {
+    crate::arch::without_interrupts(|| HOME_UNVERIFIED.lock().as_deref() == Some(principal))
+}
+
+/// Every boot-FAT verdict passes here: an `own-home` grant for an unverified home becomes a refusal.
+pub fn home_gate(v: pathauth_core::Verdict, principal: &str) -> pathauth_core::Verdict {
+    pathauth_core::home_unverified_gate(v, home_unverified(principal))
+}

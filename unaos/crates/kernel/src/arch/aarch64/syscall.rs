@@ -27977,7 +27977,7 @@ fn desc_core(vol_path: &str, want: DescWant, row: pathauth_core::Row, who: &str,
         DescWant::Read => pathauth_core::boot_fat_read(vol_path, false, who, row),
         DescWant::Write | DescWant::Replace => pathauth_core::boot_fat_write(vol_path, who, row, crate::fs::pathauth::FAT_FIXTURES),
         DescWant::Create => pathauth_core::boot_fat_create(vol_path, who, crate::fs::pathauth::FAT_FIXTURES),
-    };
+    }; let v = crate::fs::pathauth::home_gate(v, who); // review B2 (SR10269): an unverified home is not granted by name
     if !v.permitted() {
         serial_println!("[pathauth] desc refused door={} path={} principal={} reason={}", door, vol_path, who, v.reason());
     }
@@ -28031,7 +28031,7 @@ fn desc_nearest_ok(fs: &crate::fs::fat::FatFs, vp: &str, relative: bool, asid: u
             Ok((de, l, o)) => {
                 let who = attrsurf_principal_of(&ppid);
                 let row = if de.is_dir { pathauth_core::Row::None } else { desc_row(l, o as u32, asid, agen, ppid, DescWant::Read) };
-                let v = pathauth_core::boot_fat_read(&cur, de.is_dir, &who, row);
+                let v = crate::fs::pathauth::home_gate(pathauth_core::boot_fat_read(&cur, de.is_dir, &who, row), &who); // review B2 (SR10269)
                 if !v.permitted() {
                     serial_println!("[pathauth] desc refused door=open-nearest path={} principal={} reason={}", cur, who, v.reason());
                 }

@@ -863,6 +863,17 @@ pub fn kernel_record(vol_path: &str) -> bool {
     }
 }
 
+/// Review c10cdcc19 B2 (SR10269): a boot-FAT home is its user's BY NAME only after the kernel's HOMEUID judge decided
+/// it this session. While the judge could not decide (`unverified`), the own-home arms of [`boot_fat_read`],
+/// [`boot_fat_write`] and [`boot_fat_create`] refuse; every other verdict passes through unchanged.
+pub fn home_unverified_gate(v: Verdict, unverified: bool) -> Verdict {
+    if unverified && v.permitted() && v.reason() == "own-home" {
+        Verdict::Deny("home-unverified")
+    } else {
+        v
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1358,5 +1369,30 @@ mod tests2 {
         assert!(kernel_record("/ACL-1F-20"));
         assert!(!kernel_record("/home/acl-1"));
         assert!(!kernel_record("/acl-"));
+    }
+}
+
+#[cfg(test)]
+mod tests_b2 {
+    use super::*;
+
+    #[test]
+    fn b2_an_unverified_home_is_not_granted_by_name() {
+        // Review B2. Go-red: let the gate pass `own-home` while unverified.
+        let me = "user:ann#7";
+        let r = boot_fat_read("/HOME/ANN/x.txt", false, me, Row::None);
+        assert_eq!(r.reason(), "own-home");
+        assert!(!home_unverified_gate(r, true).permitted());
+        assert_eq!(home_unverified_gate(r, true).reason(), "home-unverified");
+        assert!(home_unverified_gate(r, false).permitted());
+        let w = boot_fat_write("/HOME/ANN/x.txt", me, Row::None, &[]);
+        assert!(!home_unverified_gate(w, true).permitted());
+        let c = boot_fat_create("/HOME/ANN/new.txt", me, &[]);
+        assert!(!home_unverified_gate(c, true).permitted());
+        // Other permits are untouched.
+        let pubr = boot_fat_read("/system/fonts/a.ttf", false, me, Row::None);
+        assert!(home_unverified_gate(pubr, true).permitted());
+        let own_row = boot_fat_read("/HOME/ANN/x.txt", false, me, Row::Admits);
+        assert!(home_unverified_gate(own_row, true).permitted());
     }
 }
