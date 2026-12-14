@@ -464,13 +464,13 @@ fn map_elf_model(bytes: &[u8], plan: &ElfPlan) -> Result<Mapped, MapErr> {
         um::cancel(g);
         return Err(MapErr::NoSlot);
     };
-    g.bind(slot);
     unsafe {
         memory::xwin_free(slot);
         // The classic window is mapped by `build_slot` regardless; scrub it so a recycled slot leaks nothing.
         core::ptr::write_bytes(memory::slot_backing_ptr(slot), 0, super::syscall::user_window_size());
     }
     um::slot_begin(slot);
+    g.bind(slot); // REVIEW-0f144c0c4 N1: AFTER the reset (`xwin_free` ends the slot's books: a grant bound before it is stale)
     let fail = |g: um::Grant, why: &'static str| -> Result<Mapped, MapErr> {
         serial_println!(":: RING3WIN: refused slot={} reason={} -ENOMEM ::", slot, why);
         um::settle(g, (memory::xwin_slot_pages(slot) + memory::xwin_wired_tables(slot)) * pg); // what was mapped is held, so the teardown's release balances

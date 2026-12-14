@@ -688,7 +688,6 @@ fn place(b: &[u8]) -> Result<(usize, u64, u64, u32), &'static str> {
         um::cancel(g);
         return Err("no free address-space slot");
     };
-    g.bind(s);
     let fail = |g: um::Grant, why: &'static str| -> Result<(usize, u64, u64, u32), &'static str> {
         serial_println!(":: RING3ABI2: refused slot={} reason={} ::", s, why);
         um::settle(g, (live_slot(s) + wired_tables(s)) * 4096); // what was mapped is held, so the teardown's release balances
@@ -696,8 +695,12 @@ fn place(b: &[u8]) -> Result<(usize, u64, u64, u32), &'static str> {
         Err(why)
     };
     if !slot_placed(s, super::uslots::user_region().0) {
-        return fail(g, "the extension GiB is in use on this board");
+        serial_println!(":: RING3ABI2: refused slot={} reason=the extension GiB is in use on this board ::", s);
+        um::cancel(g); // nothing was mapped for this launch
+        unsafe { super::uslots::teardown_user_slot(asid_of(s)) };
+        return Err("the extension GiB is in use on this board");
     }
+    g.bind(s); // REVIEW-0f144c0c4 N1: AFTER `slot_placed` (its `slot_free` ends the slot's books: a grant bound before it is stale)
     for sg in &segs[..n] {
         let (w, x) = (sg.flags & PF_W != 0, sg.flags & PF_X != 0);
         let mut p = sg.vaddr & !0xFFF;

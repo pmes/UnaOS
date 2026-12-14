@@ -24970,6 +24970,12 @@ fn busx_cat_raw(row: usize, cgen: u64, name: &str, out: &mut alloc::vec::Vec<u8>
 /// such type and the record the goldens pin is a constant: kind 4 (PRIN_KERNEL_REPLY), len 0, value
 /// zero. `crate::bus`'s own KAT asserts those exact bytes on this arch every boot.
 fn busx_reply_enqueue(row: usize, corr: u32, verb: u8, status: i64, text: &[u8]) -> i64 {
+    busx_reply_enqueue_in(None, row, corr, verb, status, text)
+}
+
+/// As [`busx_reply_enqueue`], with `pre` = a header-only frame reserved BEFORE the verb ran (REVIEW-0f144c0c4 condition 4): a verb
+/// with an effect replies with an empty body, so its reply never fails for memory after the effect.
+fn busx_reply_enqueue_in(pre: Option<alloc::vec::Vec<u8>>, row: usize, corr: u32, verb: u8, status: i64, text: &[u8]) -> i64 {
     let mut prin_bytes = [0u8; 32];
     prin_bytes[0] = BUSX_PRIN_KERNEL_REPLY;
     let body: &[u8] = if status == 0 { text } else { &[] };
@@ -24977,7 +24983,9 @@ fn busx_reply_enqueue(row: usize, corr: u32, verb: u8, status: i64, text: &[u8])
     if body.len() > crate::bus::BUS_BODY_MAX {
         return EIO; // fail closed (the ls/cat budgets make this unreachable)
     }
-    let Some(mut frame) = crate::usermem::try_zeroed(crate::bus::BUS_HDR_LEN + body.len()) else { return una_abi::ENOMEM; }; // MEMROOM (class B): fallible
+    let need = crate::bus::BUS_HDR_LEN + body.len();
+    let frame = match pre { Some(f) if f.len() == need => Some(f), _ => crate::usermem::try_zeroed_for(need, "bus") };
+    let Some(mut frame) = frame else { return una_abi::ENOMEM; }; // MEMROOM (class B): fallible, said
     let n = crate::bus::build_reply(verb, corr, status as i32, prin_bytes, body, &mut frame);
     debug_assert!(n == frame.len());
     let rgen = SLOT_GEN[row].load(Ordering::Acquire);
@@ -25011,6 +25019,7 @@ fn busx_msend_for(row: usize, cgen: u64, frame: &[u8]) -> i64 {
         return EAGAIN; // capacity BEFORE fulfillment — a side effect must never lose its reply
     }
     let mut text: alloc::vec::Vec<u8> = alloc::vec::Vec::new(); #[cfg(feature = "busreg")] { match crate::bus_route::route_request(&BUSREG_OPS, row, cgen, busreg_caller_stamp(row, cgen), &hdr, body) { crate::bus_route::Route::Kernel => {} crate::bus_route::Route::Relayed => return 0, crate::bus_route::Route::Reply(st) => return busx_reply_enqueue(row, hdr.corr, hdr.verb, st, &[]) } }
+    let Some(pre) = crate::usermem::try_zeroed_for(crate::bus::BUS_HDR_LEN, "bus") else { return una_abi::ENOMEM; }; // REVIEW-0f144c0c4 condition 4: the reply's frame before the verb runs
     let status = match hdr.verb {
         crate::bus::BUS_VERB_LS => busx_ls(&mut text),
         crate::bus::BUS_VERB_CAT => match crate::bus::cat_body_parse(body) {
@@ -25038,7 +25047,7 @@ fn busx_msend_for(row: usize, cgen: u64, frame: &[u8]) -> i64 {
         crate::bus::BUS_VERB_WRITE => match crate::bus::write_body_parse(body) { Ok((nb, c)) => match core::str::from_utf8(nb) { Ok(n) => busx_write(row, cgen, n, c), Err(_) => return EINVAL }, Err(_) => return EINVAL }, crate::bus::BUS_VERB_RM => match crate::bus::cat_body_parse(body) { Ok(nb) => match core::str::from_utf8(nb) { Ok(n) => busx_rm(row, cgen, n), Err(_) => return EINVAL }, Err(_) => return EINVAL }, crate::bus::BUS_VERB_MV => match crate::bus::cp_body_parse(body) { Ok((a, b)) => match (core::str::from_utf8(a), core::str::from_utf8(b)) { (Ok(x), Ok(y)) => busx_mv(row, cgen, x, y), _ => return EINVAL }, Err(_) => return EINVAL }, #[cfg(feature = "wc")] una_abi::BUS_VERB_MENU_PUBLISH => crate::video::appmenu::verb_publish(row, body), #[cfg(feature = "wc")] una_abi::BUS_VERB_MENU_CLEAR => crate::video::appmenu::verb_clear(row, body), #[cfg(feature = "wc")] una_abi::BUS_VERB_MENU_GET => crate::video::appmenu::verb_get(row, body, &mut text),
         _ => return EINVAL, // unreachable (frame_parse validated the verb) — fail closed
     };
-    busx_reply_enqueue(row, hdr.corr, hdr.verb, status, &text)
+    busx_reply_enqueue_in(Some(pre), row, hdr.corr, hdr.verb, status, &text)
 }
 
 /// SYS_MSEND(frame_ptr, frame_len) — the ring-3 arm: the length ceiling BEFORE any copy, the whole

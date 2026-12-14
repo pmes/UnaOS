@@ -8805,6 +8805,9 @@ core::arch::global_asm!(
     "mov x0, #1", "mov x8, #2", "svc #0",
     "3: b 3b",
     ".global __mr_ex1_end", "__mr_ex1_end:",
+    ".global __mr_idle_start", "__mr_idle_start:",
+    "2: mov x8, #4", "svc #0", "b 2b",
+    ".global __mr_idle_end", "__mr_idle_end:",
     ".text",
 );
 #[cfg(target_arch = "aarch64")]
@@ -8815,6 +8818,45 @@ unsafe extern "C" {
     static __mr_oom_end: u8;
     static __mr_ex1_start: u8;
     static __mr_ex1_end: u8;
+    static __mr_idle_start: u8;
+    static __mr_idle_end: u8;
+}
+
+/// A one-segment R+X ELF64 of `code` at the ELF window's base (`va`, `machine`): the ELF-window model on either arch.
+fn memroom_elf(code: &[u8], va: u64, machine: u16) -> MrVec<u8> {
+    const OFF: usize = 0x1000;
+    let mut img = alloc::vec![0u8; OFF + code.len()];
+    img[0..4].copy_from_slice(&[0x7F, b'E', b'L', b'F']);
+    img[4] = 2;
+    img[5] = 1;
+    img[6] = 1;
+    img[16..18].copy_from_slice(&2u16.to_le_bytes());
+    img[18..20].copy_from_slice(&machine.to_le_bytes());
+    img[20..24].copy_from_slice(&1u32.to_le_bytes());
+    img[24..32].copy_from_slice(&va.to_le_bytes());
+    img[32..40].copy_from_slice(&64u64.to_le_bytes());
+    img[52..54].copy_from_slice(&64u16.to_le_bytes());
+    img[54..56].copy_from_slice(&56u16.to_le_bytes());
+    img[56..58].copy_from_slice(&1u16.to_le_bytes());
+    let p = 64;
+    img[p..p + 4].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+    img[p + 4..p + 8].copy_from_slice(&5u32.to_le_bytes()); // R+X
+    img[p + 8..p + 16].copy_from_slice(&(OFF as u64).to_le_bytes());
+    img[p + 16..p + 24].copy_from_slice(&va.to_le_bytes());
+    img[p + 24..p + 32].copy_from_slice(&va.to_le_bytes());
+    img[p + 32..p + 40].copy_from_slice(&(code.len() as u64).to_le_bytes());
+    img[p + 40..p + 48].copy_from_slice(&0x1000u64.to_le_bytes());
+    img[p + 48..p + 56].copy_from_slice(&0x1000u64.to_le_bytes());
+    img[OFF..].copy_from_slice(code);
+    img
+}
+
+/// Leg (e2)'s fixture: an ELF-window image that only yields (x86 `map_elf_model`; aarch64 `place`).
+fn memroom_idle_elf() -> MrVec<u8> {
+    #[cfg(target_arch = "x86_64")]
+    { memroom_elf(&[0xB8, 0x04, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xEB, 0xF7], una_abi::USER_XWIN_VA_X86, 62) }
+    #[cfg(target_arch = "aarch64")]
+    { memroom_elf(unsafe { core::slice::from_raw_parts(&raw const __mr_idle_start, &raw const __mr_idle_end as usize - &raw const __mr_idle_start as usize) }, una_abi::USER_XWIN_VA_ARM, 183) }
 }
 
 /// The three fixtures as launchable images: (hog: 1 MiB SYS_SBRK until refused, then yield forever; oom: then
@@ -8833,34 +8875,7 @@ fn memroom_images() -> [MrVec<u8>; 3] {
     #[cfg(target_arch = "aarch64")]
     {
         let blob = |a: *const u8, b: *const u8| unsafe { core::slice::from_raw_parts(a, b as usize - a as usize) };
-        let elf = |code: &[u8]| -> MrVec<u8> {
-            const OFF: usize = 0x1000;
-            let va = una_abi::USER_XWIN_VA_ARM;
-            let mut img = alloc::vec![0u8; OFF + code.len()];
-            img[0..4].copy_from_slice(&[0x7F, b'E', b'L', b'F']);
-            img[4] = 2;
-            img[5] = 1;
-            img[6] = 1;
-            img[16..18].copy_from_slice(&2u16.to_le_bytes());
-            img[18..20].copy_from_slice(&183u16.to_le_bytes()); // EM_AARCH64
-            img[20..24].copy_from_slice(&1u32.to_le_bytes());
-            img[24..32].copy_from_slice(&va.to_le_bytes());
-            img[32..40].copy_from_slice(&64u64.to_le_bytes());
-            img[52..54].copy_from_slice(&64u16.to_le_bytes());
-            img[54..56].copy_from_slice(&56u16.to_le_bytes());
-            img[56..58].copy_from_slice(&1u16.to_le_bytes());
-            let p = 64;
-            img[p..p + 4].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
-            img[p + 4..p + 8].copy_from_slice(&5u32.to_le_bytes()); // R+X
-            img[p + 8..p + 16].copy_from_slice(&(OFF as u64).to_le_bytes());
-            img[p + 16..p + 24].copy_from_slice(&va.to_le_bytes());
-            img[p + 24..p + 32].copy_from_slice(&va.to_le_bytes());
-            img[p + 32..p + 40].copy_from_slice(&(code.len() as u64).to_le_bytes());
-            img[p + 40..p + 48].copy_from_slice(&0x1000u64.to_le_bytes());
-            img[p + 48..p + 56].copy_from_slice(&0x1000u64.to_le_bytes());
-            img[OFF..].copy_from_slice(code);
-            img
-        };
+        let elf = |code: &[u8]| memroom_elf(code, una_abi::USER_XWIN_VA_ARM, 183);
         [
             elf(blob(&raw const __mr_hog_start, &raw const __mr_hog_end)),
             elf(blob(&raw const __mr_oom_start, &raw const __mr_oom_end)),
@@ -9055,6 +9070,7 @@ pub fn memroom_selftest() {
     let [hog, oom, ex1] = memroom_images();
     let leak0 = um::leaked();
     let cards0 = um::cards();
+    let drift0 = um::drift(); // REVIEW-0f144c0c4 N1: no book drift across the whole test
     let word = |ok: bool| if ok { "ok" } else { "FAIL" };
     // (a) cap: the slot's one-shot 4 MiB cap.
     um::cap_next(4 * MIB);
@@ -9118,6 +9134,22 @@ pub fn memroom_selftest() {
         serial_println!("[memroom] leg=oom launched={}/{} oom_exit_oom={} oom_exit_1={}", one as u8, two as u8, e1 - e0, e2 - e1);
         one && two && e1 - e0 == 1 && e2 - e1 == 0
     };
+    // (e2) REVIEW-0f144c0c4 N1/7: an ELF-window program's image, stack and tables are held by its slot while it runs,
+    // and its end releases them with no drift.
+    let elf_ok = {
+        let d0 = um::drift();
+        let th0 = um::held_total(p);
+        match memroom_launch(&memroom_idle_elf(), "memroom-elf") {
+            Some((pid, h, s)) => {
+                let held = um::held(s, p);
+                memroom_kill(pid, h);
+                let (d1, th1) = (um::drift(), um::held_total(p));
+                serial_println!("[memroom] leg=elf slot={} held_kb={} drift={} total_before_kb={} total_after_kb={}", s, held >> 10, d1 - d0, th0 >> 10, th1 >> 10);
+                held >= 3 * 4096 && d1 == d0 && th1 == th0
+            }
+            None => false,
+        }
+    };
     // (g) the listing window and (h) the query bound, over a 100,000-entry volume, measured by the heap high-water.
     let mut mt = crate::fs::vfs::MountTable::new();
     mt.mount("/", alloc::boxed::Box::new(MemroomVol));
@@ -9161,10 +9193,11 @@ pub fn memroom_selftest() {
         }
     };
     let leaked_kb = (um::leaked() - leak0) >> 10;
-    let ok = cap && global && second && kdf != "FAIL" && oom_ok && list && query && kill && leaked_kb == 0;
+    let drift = um::drift() - drift0;
+    let ok = cap && global && second && kdf != "FAIL" && oom_ok && elf_ok && list && query && kill && leaked_kb == 0 && drift == 0;
     serial_println!(
-        ":: MEMROOM: cap={} global={} second={} kdf={} read=- oom={} list={} query={} kill={} leaked_kb={} cards={} pool={} -> {} ::",
-        word(cap), word(global), word(second), kdf, word(oom_ok), word(list), word(query), word(kill), leaked_kb, um::cards() - cards0, p.word(), if ok { "PASS" } else { "FAIL" }
+        ":: MEMROOM: cap={} global={} second={} kdf={} read=- oom={} elf={} list={} query={} kill={} leaked_kb={} drift={} cards={} pool={} -> {} ::",
+        word(cap), word(global), word(second), kdf, word(oom_ok), word(elf_ok), word(list), word(query), word(kill), leaked_kb, drift, um::cards() - cards0, p.word(), if ok { "PASS" } else { "FAIL" }
     );
 }
 } // mod memroom_t

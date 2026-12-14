@@ -23048,6 +23048,12 @@ fn bus_mv(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
 /// body = the verb-typed output bytes (forced empty on error — bus.rs build_reply). The frame is
 /// heap-staged at its exact final size.
 fn bus_reply_enqueue(asid: u64, corr: u32, verb: u8, status: i64, text: &[u8]) -> i64 {
+    bus_reply_enqueue_in(None, asid, corr, verb, status, text)
+}
+
+/// As [`bus_reply_enqueue`], with `pre` = a header-only frame reserved BEFORE the verb ran (REVIEW-0f144c0c4 condition 4): a verb
+/// with an effect replies with an empty body, so its reply never fails for memory after the effect.
+fn bus_reply_enqueue_in(pre: Option<alloc::vec::Vec<u8>>, asid: u64, corr: u32, verb: u8, status: i64, text: &[u8]) -> i64 {
     let reply_prin = PrincipalRecord { kind: PRIN_KERNEL_REPLY, len: 0, value: [0u8; PRIN_VALUE_LEN] };
     let mut prin_bytes = [0u8; 32];
     reply_prin.write(&mut prin_bytes);
@@ -23056,7 +23062,9 @@ fn bus_reply_enqueue(asid: u64, corr: u32, verb: u8, status: i64, text: &[u8]) -
     if body.len() > crate::bus::BUS_BODY_MAX {
         return EIO; // fail closed (ls/cat/cp budgets make this unreachable)
     }
-    let Some(mut frame) = crate::usermem::try_zeroed(crate::bus::BUS_HDR_LEN + body.len()) else { return una_abi::ENOMEM; }; // MEMROOM (class B): fallible
+    let need = crate::bus::BUS_HDR_LEN + body.len();
+    let frame = match pre { Some(f) if f.len() == need => Some(f), _ => crate::usermem::try_zeroed_for(need, "bus") };
+    let Some(mut frame) = frame else { return una_abi::ENOMEM; }; // MEMROOM (class B): fallible, said
     let n = crate::bus::build_reply(verb, corr, status as i32, prin_bytes, body, &mut frame);
     debug_assert!(n == frame.len());
     let agen = ASID_GEN[asid as usize].load(Ordering::Acquire);
@@ -23092,6 +23100,7 @@ fn sys_msend_for(asid: u64, agen: u64, ppid: PrincipalRecord, frame: &[u8]) -> i
     // (the stamped identity) directly; hdr.principal is never read again.
     // Fulfill under the INVOKER's identity (verdict D) — synchronously, in this SVC context.
     let mut text: alloc::vec::Vec<u8> = alloc::vec::Vec::new(); #[cfg(feature = "busreg")] { let mut pw = [0u8; 32]; ppid.write(&mut pw); match crate::bus_route::route_request(&BUSREG_OPS, asid as usize, agen, pw, &hdr, body) { crate::bus_route::Route::Kernel => {} crate::bus_route::Route::Relayed => return 0, crate::bus_route::Route::Reply(st) => return bus_reply_enqueue(asid, hdr.corr, hdr.verb, st, &[]) } }
+    let Some(pre) = crate::usermem::try_zeroed_for(crate::bus::BUS_HDR_LEN, "bus") else { return una_abi::ENOMEM; }; // REVIEW-0f144c0c4 condition 4: the reply's frame before the verb runs
     let status = match hdr.verb {
         crate::bus::BUS_VERB_LS => bus_ls(&mut text),
         crate::bus::BUS_VERB_CAT => match crate::bus::cat_body_parse(body) {
@@ -23136,7 +23145,7 @@ fn sys_msend_for(asid: u64, agen: u64, ppid: PrincipalRecord, frame: &[u8]) -> i
         crate::bus::BUS_VERB_NOTICE => { #[cfg(feature = "login")] crate::fs::users::screen_notice_from(asid as u64, body); 0 } una_abi::BUS_VERB_DIALOG..=una_abi::BUS_VERB_TOAST => { #[cfg(feature = "desktop_firmware")] { crate::video::dialog::bus_fulfil(hdr.verb, asid as u64, body) } #[cfg(not(feature = "desktop_firmware"))] { EINVAL } } #[cfg(feature = "desktop_firmware")] una_abi::BUS_VERB_MENU_PUBLISH => crate::video::appmenu::verb_publish(asid as usize, body), #[cfg(feature = "desktop_firmware")] una_abi::BUS_VERB_MENU_CLEAR => crate::video::appmenu::verb_clear(asid as usize, body), #[cfg(feature = "desktop_firmware")] una_abi::BUS_VERB_MENU_GET => crate::video::appmenu::verb_get(asid as usize, body, &mut text), una_abi::BUS_VERB_PREF_GET | una_abi::BUS_VERB_PREF_SET | una_abi::BUS_VERB_PREF_LIST | una_abi::BUS_VERB_PREF_DECLARE | una_abi::BUS_VERB_PREF_UNSET => crate::prefs::bus_fulfil_from(hdr.verb, body, pref_caller_in_session(ppid), asid as u64, &mut text), una_abi::BUS_VERB_ATTR_SET..=una_abi::BUS_VERB_ATTR_STAT => crate::fs::attrsys::bus_fulfil(hdr.verb, body, &attrsurf_principal_of(&ppid), &mut text), una_abi::BUS_VERB_DROP_GET => { #[cfg(all(feature = "desktop_firmware", feature = "quarry"))] { crate::video::dnd::bus_drop_get(asid as u64, body, &mut text) } #[cfg(not(all(feature = "desktop_firmware", feature = "quarry")))] { EINVAL } } una_abi::BUS_VERB_PREF_CHANGED => crate::prefs_client::subscribe_owner(asid as usize, agen, body), #[cfg(feature = "desktop_firmware")] una_abi::BUS_VERB_SCROLL_SET => bus_scroll_set(asid, body, &mut text), #[cfg(feature = "desktop_firmware")] una_abi::BUS_VERB_WINDOW_RAISE => bus_window_raise(asid, body, &mut text), #[cfg(feature = "desktop_firmware")] una_abi::BUS_VERB_A11Y_TREE => crate::video::wm::a11y::bus_tree(pref_caller_in_session(ppid), body, &mut text), // PREFCHANGED (B558): verb 19 as a REQUEST registers a key prefix for this ASID (prefs_client.rs tail); LINE-NEUTRAL append. ATTRSURF (B299): the attribute verbs under the STAMPED principal. PREFS (B300): Principia's verbs over the one store. ARMROUTER — APPMENU (R73) verb arms, the x86 `busx` trio over the same `appmenu` registry (owner = asid). NOTICE: aarch64 wm owner IS the asid SCROLLARM64 (SR172): verb 28, the caller's window on wm's one scroll model (`bus_scroll_set`, file tail; x86 `busx_scroll_set`'s body); LINE-NEUTRAL fold, code before this line's first `//`. RAISEARM64 (SR175): verbs 26 and 25, x86's bodies keyed by ASID (`bus_window_raise`, file tail; `wm::a11y::bus_tree`); LINE-NEUTRAL fold, code before this line's first `//`.
         _ => return EINVAL, // unreachable (frame_parse validated the verb) — fail closed
     };
-    bus_reply_enqueue(asid, hdr.corr, hdr.verb, status, &text)
+    bus_reply_enqueue_in(Some(pre), asid, hdr.corr, hdr.verb, status, &text)
 }
 
 /// SYS_MSEND(frame_ptr, frame_len) — the EL0 arm: validated copy-in (the CFU-1-style predicate

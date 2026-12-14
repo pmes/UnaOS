@@ -308,11 +308,24 @@ fn sub(a: &AtomicU64, v: u64) -> bool {
     false
 }
 
+/// REVIEW-0f144c0c4 condition 3: at most one `[mem] drift` line a second; the line carries how many drift events
+/// were not said since the last one (`new=`), so a teardown that drifts on every page says it once.
 fn say_drift(at: &str, drift: bool) {
-    if drift {
-        serial_println!("[mem] drift at={} n={} (R90)", at, DRIFT.load(Relaxed));
+    if !drift {
+        return;
+    }
+    let (t, n) = (crate::arch::ticks(), DRIFT.load(Relaxed));
+    let last = DRIFT_SAID_MS.load(Relaxed);
+    if last != 0 && t.wrapping_sub(last) < 1000 {
+        return;
+    }
+    if DRIFT_SAID_MS.compare_exchange(last, t.max(1), AcqRel, Relaxed).is_ok() {
+        let said = DRIFT_SAID_N.swap(n, AcqRel);
+        serial_println!("[mem] drift at={} n={} new={} (R90)", at, n, n.saturating_sub(said));
     }
 }
+static DRIFT_SAID_MS: AtomicU64 = AtomicU64::new(0);
+static DRIFT_SAID_N: AtomicU64 = AtomicU64::new(0);
 
 /// The grant leaves the pending books; `false` = stale (its slot ended since: `slot_end` already returned it).
 fn unpend(g: &Grant) -> bool {
@@ -552,9 +565,18 @@ fn mark(t: u64, s: usize) {
     }
     // Full (32 tasks refused and none returned to a syscall since): the oldest guess is replaced — a miss, never
     // a misattribution to another task.
+    // REVIEW-0f144c0c4 condition 5: a CAS here too, so a clear racing the replace never leaves MARK_N off by one.
     let i = (t as usize) % MARKS;
-    MARK_T[i].store(t, Relaxed);
-    MARK_S[i].store(s, Relaxed);
+    for _ in 0..4 {
+        let cur = MARK_T[i].load(Relaxed);
+        if MARK_T[i].compare_exchange(cur, t, AcqRel, Relaxed).is_ok() {
+            MARK_S[i].store(s, Relaxed);
+            if cur == 0 {
+                MARK_N.fetch_add(1, Relaxed);
+            }
+            return;
+        }
+    }
 }
 
 fn marked(t: u64, s: usize) -> bool {
@@ -734,11 +756,29 @@ pub fn leaked() -> u64 { LEAKED.load(Acquire) }
 /// MEMROOM (SBRKCEIL class B): a zeroed byte buffer of `n`, or `None` when the heap cannot give it — a ring-3 path's
 /// bounded per-call buffer answers `-ENOMEM` instead of halting the kernel.
 pub fn try_zeroed(n: usize) -> Option<alloc::vec::Vec<u8>> {
+    try_zeroed_for(n, "buffer")
+}
+
+/// As [`try_zeroed`], naming the site (`what=`) in the refusal's line. REVIEW-0f144c0c4 condition 4: a failure says
+/// one `[mem] REFUSED … reason=heap` line, at most one a second (`n=` counts every failure since boot).
+pub fn try_zeroed_for(n: usize, what: &str) -> Option<alloc::vec::Vec<u8>> {
     let mut v = alloc::vec::Vec::new();
-    v.try_reserve_exact(n).ok()?;
+    if v.try_reserve_exact(n).is_err() {
+        let k = ZERO_FAILS.fetch_add(1, Relaxed) + 1;
+        let (t, last) = (crate::arch::ticks(), ZERO_SAID_MS.load(Relaxed));
+        if (last == 0 || t.wrapping_sub(last) >= 1000) && ZERO_SAID_MS.compare_exchange(last, t.max(1), AcqRel, Relaxed).is_ok() {
+            serial_println!(
+                "[mem] REFUSED name={} slot={} what={} pool=heap ask_kb={} free_kb={} reason=heap n={} (R90)",
+                crate::arch::sched::current_name().unwrap_or("-"), caller_slot() as isize, what, n.div_ceil(1024), crate::allocator::heap_free() >> 10, k
+            );
+        }
+        return None;
+    }
     v.resize(n, 0);
     Some(v)
 }
+static ZERO_FAILS: AtomicU64 = AtomicU64::new(0);
+static ZERO_SAID_MS: AtomicU64 = AtomicU64::new(0);
 
 /// A grant cancelled when it goes out of scope — for a transient charge that lives while one buffer does (A3's image
 /// copy): every early return of the holder ends the charge.
@@ -773,7 +813,9 @@ pub fn image_head_ok(head: &[u8], machine: u16) -> Result<(), (i64, &'static str
 /// A3: the image copy's charge — `size` bytes of heap for the launcher's whole-file read, named by `path`.
 /// Refused: the line and the card, `(-ENOMEM, "memory")`.
 pub fn image_copy_charge(path: &str, size: u64) -> Result<Held, (i64, &'static str)> {
-    ask(Ask { slot: SLOT_NONE, pool: Pool::Heap, bytes: size, kernel_extra: 0, limit: u64::MAX, what: What::Image(path) })
+    // REVIEW-0f144c0c4 N2: charged to the launcher's own slot, so a launcher reaped inside the read has it returned by
+    // its `slot_end` (a kernel launcher is SLOT_NONE: no reap mid-read).
+    ask(Ask { slot: caller_slot(), pool: Pool::Heap, bytes: size, kernel_extra: 0, limit: u64::MAX, what: What::Image(path) })
         .map(hold)
         .map_err(|r| (refuse(r), "memory"))
 }
