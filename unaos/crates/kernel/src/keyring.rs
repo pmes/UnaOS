@@ -398,7 +398,7 @@ pub fn after_login(name: &[u8]) {
     };
     match bytes {
         Ok(b) => match holocron_spawn(&b) {
-            Ok((pid, slot, _)) => { HOLO_SLOT.store(crate::usermem::last_begun() + 1, core::sync::atomic::Ordering::Release); crate::video::wm::app_name_arm_launch(crate::video::wm::owner_of_launch(slot as u64), APP); serial_println!("[holocron] login user={} ring=unafs -> started pid={} slot={}", user, pid, slot) } // SMALLFIX4 item 11: armed by APPRES
+            Ok((pid, slot, _)) => { HOLO_SLOT.store(holocron_um_slot(slot) + 1, core::sync::atomic::Ordering::Release); /* MEMROOM (third review 3): the slot THIS spawn placed */ crate::video::wm::app_name_arm_launch(crate::video::wm::owner_of_launch(slot as u64), APP); serial_println!("[holocron] login user={} ring=unafs -> started pid={} slot={}", user, pid, slot) } // SMALLFIX4 item 11: armed by APPRES
             Err(why) => serial_println!("[holocron] login user={} ring=unafs -> not started ({})", user, why),
         },
         Err(_) => serial_println!("[holocron] login user={} ring=unafs app=unreadable -> not started", user),
@@ -1261,6 +1261,15 @@ pub fn keyboot_selftest() {
 fn holocron_spawn(b: &[u8]) -> Result<(u64, u64, u64), &'static str> { crate::arch::syscall::spawn_user_image_bg_argv(b, &["holocron"]) }
 #[cfg(not(any(target_arch = "x86_64", feature = "aarch64_el0")))]
 fn holocron_spawn(_b: &[u8]) -> Result<(u64, u64, u64), &'static str> { Err("no-el0") }
+
+/// MEMROOM (third review 3): the usermem slot of what `holocron_spawn` placed, from its second field — x86's
+/// `Mapped::slot` (the slot `slot_begin` opened), aarch64's ASID, which is slot + 1 (boot.rs, the slot table).
+fn holocron_um_slot(spawned: u64) -> usize {
+    #[cfg(target_arch = "aarch64")]
+    { (spawned as usize).wrapping_sub(1) }
+    #[cfg(not(target_arch = "aarch64"))]
+    { spawned as usize }
+}
 
 /// tests memroom's kill leg: take the run and drop the guard WITHOUT releasing it — the state a holder reaped mid-run
 /// leaves (its guard is never dropped). The run is released only by `kdf_task_gone` for this task.
