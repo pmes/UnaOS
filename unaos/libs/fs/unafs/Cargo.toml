@@ -50,9 +50,11 @@ unafs = { path = ".", features = ["test-device"] }
 # UNAFSCONTRACT5 (SR10261): review 5's file. Its enumerations are heavy, so it runs in the heavy (release) stage only,
 # through tests/review5_heavy.sh:
 #   cargo test --release -p unafs --features review5-heavy --test zz_review5_faults
-# UNAFSPERMIT (SR10262): NO test is excluded any more. `r5_notlanded_after_a_version_drop_landed` (kept versions unchanged
-# after a NotLanded save) holds now: with no permit a full volume removes nothing (R141). One line of the file changed:
-# `exec` runs the full versioned scenes inside a permit listing every version (their drop paths stay exercised).
+# UNAFSCONTRACT5 review 6 K5: the file is the reviewer's AMENDED copy (24 tests; its
+# `r5_notlanded_after_a_version_drop_landed` asserts the truthful contract), and nothing is skipped.
+# UNAFSPERMIT (SR10262), marked in the file: `exec` and r5_notlanded's direct calls run the full versioned scenes inside
+# a permit listing every version (without one a full volume removes nothing), and its counts are versions_dropped +
+# versions_permitted.
 [[test]]
 name = "zz_review5_faults"
 path = "tests/zz_review5_faults.rs"

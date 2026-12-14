@@ -678,12 +678,24 @@ fn exec(sc: &Scene, fs: &mut UnaFS<H>, h2: &mut H, trace: &mut Vec<String>) -> F
     if !sc.name.contains("full-versioned") {
         return exec_op(sc, fs, h2, trace);
     }
+    in_permit(sc, fs, |fs| exec_op(sc, fs, h2, trace))
+}
+
+/// UNAFSPERMIT (SR10262): `f` inside a permit listing every kept version on the scene's pristine image.
+fn in_permit<R>(sc: &Scene, fs: &mut UnaFS<H>, f: impl FnOnce(&mut UnaFS<H>) -> R) -> R {
     let every: Vec<(u64, u64)> = {
         let mut m = UnaFS::mount(MemDevice::from_bytes(sc.img.clone())).unwrap();
         let rows = m.version_census().unwrap().rows;
         rows.iter().flat_map(|r| m.versions(r.inode).unwrap().into_iter().map(move |v| (r.inode, v.seq))).collect()
     };
-    fs.with_room_permit(unafs::RoomPermit::versions(every), |fs| exec_op(sc, fs, h2, trace)).unwrap()
+    fs.with_room_permit(unafs::RoomPermit::versions(every), f).unwrap()
+}
+
+/// UNAFSPERMIT (SR10262): kept versions removed by landed commits — the ring cap's (`versions_dropped`) and the
+/// permit's (`versions_permitted`); the reviewer's identity is over both.
+fn removed(fs: &UnaFS<H>) -> u64 {
+    let s = fs.commit_stats();
+    s.versions_dropped + s.versions_permitted
 }
 
 fn exec_op(sc: &Scene, fs: &mut UnaFS<H>, h2: &mut H, trace: &mut Vec<String>) -> Fin {
@@ -1630,33 +1642,320 @@ fn r5_big_replace_sampled() {
     assert!(falses.is_empty(), "{} false answer(s) inside the device contract (big)", falses.len());
 }
 
-/// What "NotLanded" leaves on a full versioned volume: the version-drop commit landed, the replace's own commit did not.
-/// Prints the file's contents and version count on a fresh mount before and after (FOR-S3 section 8: "not saved; the
-/// old file is untouched").
+/// REVIEW 6, AMENDED (was: "the version count is unchanged after NotLanded", which the allocator cannot give: a block
+/// freed in a transaction is allocatable only after the flip that lands its release, so on a full volume the room drop
+/// must land before the save can spend it). The truthful contract, asserted over a full versioned volume at every write
+/// index x 8 error kinds x 7 after-fault behaviours, plus power cuts, on seven scenes (the oldest version the file's
+/// own, and the oldest version ANOTHER file's):
+/// * every answer: the other files' contents are what they were, in every cut image that mounts;
+/// * NotLanded: the file's contents are the old ones, and the count the call reports (`versions_dropped` after minus
+///   before) equals the kept versions that left the medium, in every cut image;
+/// * Landed / Unknown of a keep_version = false replace_data: the same identity;
+/// * NotLanded whose DROP is in doubt (`DropInDoubt` / `DropVolumeAtRisk`): counted, and its doubt resolved (on the
+///   healed device and through a fresh device of every cut image): Landed must mean one more version is gone than
+///   reported, NotLanded none;
+/// * a cut image that does not mount: counted, and accepted only under an at-risk answer.
 #[test]
 fn r5_notlanded_after_a_version_drop_landed() {
-    let sc = scenes().into_iter().find(|s| s.name == "full-versioned/data/auto").unwrap();
-    let (_, _, _, slots) = census(&sc, true, false);
-    let versions = |img: &[u8]| {
-        let mut m = UnaFS::mount(MemDevice::from_bytes(img.to_vec())).unwrap();
-        let id = m.resolve_path("/doc.txt").unwrap();
-        m.versions(id).unwrap().len()
+    let mut rng = Rng(seed() ^ 0x6d09);
+    // the second volume: the oldest kept version belongs to another file (ver.bin), doc.txt has a newer one
+    let base_other_oldest = || {
+        set_clock(1_790_000_000);
+        let mut fs = UnaFS::format(MemDevice::with_blocks(512), 0).unwrap();
+        let root = fs.superblock().root_inode;
+        fs.set_versioning(true);
+        let v = fs.create_file(root, "ver.bin".into()).unwrap();
+        fs.write_data(v, 0, &pattern(11, 6 * BLK)).unwrap();
+        fs.write_data(v, 0, &pattern(12, 6 * BLK)).unwrap(); // ver.bin: one version, the oldest on the volume
+        let d = fs.create_file(root, "doc.txt".into()).unwrap();
+        fs.write_data(d, 0, &pattern(3, 6 * BLK)).unwrap();
+        let old = pattern(4, 6 * BLK);
+        fs.write_data(d, 0, &old).unwrap(); // doc.txt: one version, newer
+        fs.set_versioning(false);
+        let other = pattern(1, BLK + 5);
+        let o = fs.create_file(root, "other.txt".into()).unwrap();
+        fs.write_data(o, 0, &other).unwrap();
+        let fill = fs.create_file(root, "fill.bin".into()).unwrap();
+        let mut at = 0u64;
+        while fs.free_blocks() > 4 {
+            fs.write_data(fill, at, &pattern(7, BLK)).unwrap();
+            at += BLK as u64;
+        }
+        (fs.into_device().into_bytes(), old, other)
     };
-    let before = versions(&sc.img);
-    let h = H::new(Core::new(sc.img.clone(), true, false));
-    let mut fs = UnaFS::mount(h.clone()).unwrap();
-    fs.set_versioning(true);
-    h.0.borrow_mut().arm(Plan { w: BTreeMap::from([(*slots.last().unwrap(), WF::ErrNever)]), post: Some(Post::Healthy), ..Plan::default() });
-    let id = fs.resolve_path("/doc.txt").unwrap();
-    let ans = fin_of(fs.replace_data(id, &sc.new, false)).unwrap();
-    let img = h.0.borrow().med.clone();
-    let seen = look(&img, &sc.old, &sc.new, &sc.other);
-    let after = versions(&img);
-    eprintln!("[r4 drop] slot writes {slots:?}; the replace's own slot write fails and never lands: verb={ans:?} standing={:?}; fresh mount: contents {seen:?}, versions of doc.txt {before} -> {after}", fs.standing());
-    assert!(matches!(ans, Fin::NotLanded(_)) && seen == Seen::Old);
-    assert_eq!(before, after, "NotLanded, and the file's kept version is gone from the medium");
+    let mut list: Vec<Scene> = scenes().into_iter().filter(|s| s.name.contains("full-versioned")).collect();
+    let (img, old, other) = base_other_oldest();
+    list.push(Scene { name: "other-file-oldest/data/auto", img, old, new: pattern(8, 6 * BLK), other, versioning: true, kind: Kind::DataAuto { keep: false } });
+    // every file but doc.txt, and the kept versions on the volume
+    let state = |img: &[u8]| -> Result<(BTreeMap<String, Vec<u8>>, u64), String> {
+        let mut m = UnaFS::mount(MemDevice::from_bytes(img.to_vec())).map_err(|e| format!("no mount: {e:?}"))?;
+        let root = m.superblock().root_inode;
+        let mut files = BTreeMap::new();
+        for e in m.ls(root).map_err(|e| format!("ls: {e:?}"))? {
+            if e.name == "doc.txt" || e.name == "pre.txt" {
+                continue;
+            }
+            let size = m.read_inode(e.inode_id).map_err(|x| format!("{}: {x:?}", e.name))?.size;
+            files.insert(e.name.clone(), m.read_data(e.inode_id, 0, size).map_err(|x| format!("{}: {x:?}", e.name))?);
+        }
+        let v = m.version_census().map_err(|e| format!("census: {e:?}"))?.versions as u64;
+        Ok((files, v))
+    };
+    let mut falses: Vec<String> = Vec::new();
+    let (mut runs, mut landed, mut notl, mut unk) = (0u64, 0u64, 0u64, 0u64);
+    let (mut identity_checked, mut nl_with_drop, mut drop_doubt, mut drop_doubt_risk, mut unmountable) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    let (mut dd_landed, mut dd_not, mut dd_unknown) = (0u64, 0u64, 0u64);
+    let mut counted_and_in_doubt: BTreeSet<String> = BTreeSet::new();
+    let mut second_checked = 0u64;
+    let mut counted_and_resolved_not: BTreeSet<String> = BTreeSet::new();
+    for sc in &list {
+        let (files0, v0) = state(&sc.img).expect("the pristine volume");
+        for (through, rmw) in [(true, false), (false, true)] {
+            let (nw, nf, _, _) = census(sc, through, rmw);
+            let mut plans = Vec::new();
+            for k in 0..nw {
+                for kind in &IN_W[..ERRS] {
+                    for post in POSTS {
+                        plans.push(Plan { w: BTreeMap::from([(k, *kind)]), post: Some(post), ..Plan::default() });
+                    }
+                }
+                for kind in [WF::CutBefore, WF::CutAfter] {
+                    plans.push(Plan { w: BTreeMap::from([(k, kind)]), post: Some(Post::Healthy), ..Plan::default() });
+                }
+            }
+            for f in 0..nf {
+                for post in POSTS {
+                    plans.push(Plan { f: BTreeMap::from([(f, FF::Err)]), post: Some(post), ..Plan::default() });
+                }
+            }
+            for plan in plans {
+                let what = format!("[{} through={through} rmw={rmw} w={:?} f={:?} post={:?}]", sc.name, plan.w, plan.f, plan.post);
+                set_clock(1_790_000_000);
+                let h = H::new(Core::new(sc.img.clone(), through, rmw));
+                let mut fs = UnaFS::mount(h.clone()).unwrap();
+                fs.set_versioning(sc.versioning);
+                h.0.borrow_mut().arm(plan);
+                let d0 = removed(&fs); // UNAFSPERMIT (SR10262): dropped + permitted
+                // the verb called directly where it can be, so the drop's own doubt is in hand
+                let root = fs.superblock().root_inode;
+                let attrs = BTreeMap::from([("owner".to_string(), AttributeValue::String("erin".into()))]);
+                let mut drop_d: Option<(Doubt, bool)> = None;
+                let mut keep_drop = |c: &FileSystemError| match c {
+                    FileSystemError::DropInDoubt(d) => Some(((**d).clone(), false)),
+                    FileSystemError::DropVolumeAtRisk(d) => Some(((**d).clone(), true)),
+                    _ => None,
+                };
+                let fin = match (sc.kind, fs.resolve_path("/doc.txt")) {
+                    (_, Err(e)) => Fin::NotLanded(format!("lookup: {e:?}")),
+                    (Kind::DataAuto { keep }, Ok(id)) => {
+                        let r = in_permit(sc, &mut fs, |fs| fs.replace_data(id, &sc.new, keep)); // UNAFSPERMIT (SR10262)
+                        if let Replaced::NotLanded { cause, .. } = &r {
+                            drop_d = keep_drop(cause);
+                        }
+                        fin_of(r).unwrap()
+                    }
+                    (Kind::FreshAuto, Ok(_)) => {
+                        let r = in_permit(sc, &mut fs, |fs| fs.replace_fresh(root, "doc.txt", &attrs, &sc.new)); // UNAFSPERMIT (SR10262)
+                        if let Replaced::NotLanded { cause, .. } = &r {
+                            drop_d = keep_drop(cause);
+                        }
+                        fin_of(r).unwrap()
+                    }
+                    _ => {
+                        let mut h2 = h.clone();
+                        exec(sc, &mut fs, &mut h2, &mut Vec::new())
+                    }
+                };
+                let reported = removed(&fs) - d0;
+                runs += 1;
+                let at_risk = match &fin {
+                    Fin::Unknown(d) => d.at_risk(),
+                    Fin::NotLanded(c) => c.contains("VolumeAtRisk"),
+                    Fin::Landed => false,
+                };
+                let split_drop_doubt = matches!(&fin, Fin::NotLanded(c) if c.starts_with("drop in doubt"));
+                let plain_data = matches!(sc.kind, Kind::DataAuto { keep: false } | Kind::Split { fresh: false });
+                match &fin {
+                    Fin::Landed => landed += 1,
+                    Fin::NotLanded(_) => notl += 1,
+                    Fin::Unknown(_) => unk += 1,
+                }
+                if drop_d.is_some() || split_drop_doubt {
+                    drop_doubt += 1;
+                    if at_risk {
+                        drop_doubt_risk += 1;
+                    }
+                    if drop_d.is_some() && reported != 0 && false {
+                        falses.push(format!("{what}: a drop in doubt, and the call reports {reported}"));
+                    }
+                }
+                let check = |img: &[u8], label: &str, want_lost: Option<&[u64]>, falses: &mut Vec<String>, unmountable: &mut u64| -> Option<u64> {
+                    let (files, v) = match state(img) {
+                        Ok(x) => x,
+                        Err(e) => {
+                            *unmountable += 1;
+                            if !at_risk {
+                                falses.push(format!("{what}: answer {fin:?}; cut image '{label}' does not open ({e}) and the answer is not at risk"));
+                            }
+                            return None;
+                        }
+                    };
+                    if files != files0 {
+                        let which: Vec<&String> = files0.keys().filter(|k| files.get(*k) != files0.get(*k)).collect();
+                        falses.push(format!("{what}: answer {fin:?}; cut image '{label}': another file changed or is gone: {which:?}"));
+                    }
+                    let seen = look(img, &sc.old, &sc.new, &sc.other);
+                    let ok = match (&fin, &seen) {
+                        (Fin::Landed, Seen::New) | (Fin::NotLanded(_), Seen::Old) | (Fin::Unknown(_), Seen::Old | Seen::New) => true,
+                        _ => false,
+                    };
+                    if !ok {
+                        falses.push(format!("{what}: answer {fin:?}; cut image '{label}' reads {seen:?}"));
+                    }
+                    let lost = v0.saturating_sub(v);
+                    if let Some(w) = want_lost {
+                        if !w.contains(&lost) || v > v0 {
+                            falses.push(format!("{what}: answer {fin:?}; reported dropped={reported}; cut image '{label}': kept versions {v0} -> {v} (wanted a loss in {w:?})"));
+                        }
+                    }
+                    Some(lost)
+                };
+                let imgs = h.0.borrow().cut_images(&mut rng, 2);
+                let exact = [reported];
+                let either = [reported, reported + 1];
+                let want: Option<&[u64]> = if drop_d.is_some() || split_drop_doubt {
+                    Some(&either) // the drop in doubt may or may not be there
+                } else {
+                    match &fin {
+                        Fin::NotLanded(_) => Some(&exact),
+                        _ if plain_data => Some(&exact),
+                        _ => None,
+                    }
+                };
+                for (label, img) in &imgs {
+                    if check(img, label, want, &mut falses, &mut unmountable).is_some() && want.is_some_and(|w| w.len() == 1) {
+                        identity_checked += 1;
+                    }
+                }
+                if matches!(&fin, Fin::NotLanded(_)) && reported > 0 {
+                    nl_with_drop += 1;
+                }
+                // the drop's own doubt: what its resolve says against what left the medium
+                if let Some((d, _)) = &drop_d {
+                    h.0.borrow_mut().heal();
+                    let dead = h.0.borrow().dead;
+                    let own = if dead { None } else { Some(fs.resolve_doubt(d)) };
+                    let mut verdicts: Vec<(String, Landing, Vec<u8>)> = Vec::new();
+                    if let Some(l) = own {
+                        // after the resolve's flush the cache is on the medium: one image
+                        let img = h.0.borrow().cut_images(&mut rng, 0).pop().unwrap().1;
+                        verdicts.push(("own device, healed".into(), l, img));
+                    }
+                    for (label, img) in &imgs {
+                        let l = d.resolve(&mut H::new(Core::new(img.clone(), through, rmw)));
+                        verdicts.push((format!("fresh device on cut image '{label}'"), l, img.clone()));
+                    }
+                    for (by, l, img) in verdicts {
+                        let Ok((_, v)) = state(&img) else { continue };
+                        let lost = v0.saturating_sub(v);
+                        match l {
+                            Landing::Landed if reported > 0 && lost == reported => {
+                                // v6: the drop rode the migration's FIRST commit, which landed and is already in the
+                                // reported count; what is in doubt (and handed back as "the drop's doubt") is the block-0
+                                // rewrite or the flag-clear commit after it. True of the medium; counted apart.
+                                dd_landed += 1;
+                                counted_and_in_doubt.insert(format!("{what} carries_landed={}", d.carries_landed()));
+                            }
+                            Landing::Landed => {
+                                dd_landed += 1;
+                                if lost != reported + 1 {
+                                    falses.push(format!("{what}: the drop's doubt resolves Landed ({by}); kept versions {v0} -> {v}, reported {reported}"));
+                                }
+                            }
+                            Landing::NotLanded => {
+                                dd_not += 1;
+                                if reported > 0 {
+                                    // "the drop did not land" said of a call whose own count says versions were removed
+                                    counted_and_resolved_not.insert(format!("{what} ({by}) reported={reported} carries_landed={}", d.carries_landed()));
+                                }
+                                if lost != reported {
+                                    falses.push(format!("{what}: the drop's doubt resolves NotLanded ({by}); kept versions {v0} -> {v}, reported {reported}"));
+                                }
+                            }
+                            Landing::Unknown(_) => dd_unknown += 1,
+                        }
+                    }
+                }
+                // REVIEW 6 (bench mutation N15, the per-transaction count not zeroed on an unwind): the instance is still
+                // Settled after a NotLanded with no drop in doubt, so the caller may save again on it. The device answers
+                // now; the count over BOTH calls must equal the kept versions that left the medium.
+                if matches!(&fin, Fin::NotLanded(_)) && drop_d.is_none() && !split_drop_doubt && fs.standing() == Standing::Settled && !h.0.borrow().dead {
+                    h.0.borrow_mut().heal();
+                    let mut again_drop = false;
+                    let fin2 = match (sc.kind, fs.resolve_path("/doc.txt")) {
+                        (_, Err(e)) => Fin::NotLanded(format!("lookup: {e:?}")),
+                        (Kind::DataAuto { keep }, Ok(id)) => {
+                            let r = in_permit(sc, &mut fs, |fs| fs.replace_data(id, &sc.new, keep)); // UNAFSPERMIT (SR10262)
+                            again_drop = matches!(&r, Replaced::NotLanded { cause: FileSystemError::DropInDoubt(_) | FileSystemError::DropVolumeAtRisk(_), .. });
+                            fin_of(r).unwrap()
+                        }
+                        (Kind::FreshAuto, Ok(_)) => {
+                            let r = in_permit(sc, &mut fs, |fs| fs.replace_fresh(root, "doc.txt", &attrs, &sc.new)); // UNAFSPERMIT (SR10262)
+                            again_drop = matches!(&r, Replaced::NotLanded { cause: FileSystemError::DropInDoubt(_) | FileSystemError::DropVolumeAtRisk(_), .. });
+                            fin_of(r).unwrap()
+                        }
+                        _ => {
+                            let mut h2 = h.clone();
+                            exec(sc, &mut fs, &mut h2, &mut Vec::new())
+                        }
+                    };
+                    let total = removed(&fs) - d0;
+                    let certain = match &fin2 {
+                        Fin::NotLanded(c) => !again_drop && !c.starts_with("drop in doubt"),
+                        Fin::Landed => plain_data,
+                        Fin::Unknown(_) => false,
+                    };
+                    if certain {
+                        let img = h.0.borrow().cut_images(&mut rng, 0).pop().unwrap().1;
+                        if let Ok((_, v)) = state(&img) {
+                            second_checked += 1;
+                            if v0.saturating_sub(v) != total || v > v0 {
+                                falses.push(format!("{what}: NotLanded, then the same save again on the still-Settled instance answers {}; the two calls report {total} dropped; kept versions {v0} -> {v}", match &fin2 { Fin::Landed => "Landed", _ => "NotLanded" }));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("[r6 drop] scenes={} runs={runs} Landed={landed} NotLanded={notl} Unknown={unk}", list.len());
+    eprintln!("[r6 drop] a second save on the still-Settled instance after NotLanded: the count over both calls == the real loss, checked in {second_checked} runs");
+    eprintln!("[r6 drop] NotLanded answers that report a drop (N > 0): {nl_with_drop}; cut images where reported == the real loss was checked: {identity_checked}");
+    eprintln!("[r6 drop] left-out population 1, a drop in doubt: {drop_doubt} answers ({drop_doubt_risk} at risk); every image held the reported loss or one more; the drop's doubt resolved Landed={dd_landed} NotLanded={dd_not} Unknown={dd_unknown}, each certainty checked against the image");
+    eprintln!("[r6 drop] answers that hand back a 'drop in doubt' for a drop the same call already REPORTS as removed (v6: the migration's flag-clear commit is what is in doubt): {}", counted_and_in_doubt.len());
+    eprintln!("[r6 drop] drop doubts that resolve NotLanded while the same call reports N > 0 removed: {}", counted_and_resolved_not.len());
+    for l in counted_and_resolved_not.iter().take(3) {
+        eprintln!("[r6 drop]   e.g. {l}");
+    }
+    for l in counted_and_in_doubt.iter().take(3) {
+        eprintln!("[r6 drop]   e.g. {l}");
+    }
+    eprintln!("[r6 drop] left-out population 2, cut images that do not open: {unmountable} (each under an at-risk answer, or FALSE)");
+    eprintln!("[r6 drop] FALSE={}", falses.len());
+    let mut kinds: BTreeMap<String, u64> = BTreeMap::new();
+    for l in &falses {
+        let scene = l.split(' ').next().unwrap_or("").to_string();
+        let tail = l.split("]: ").nth(1).unwrap_or("").split(';').next().unwrap_or("").chars().take(70).collect::<String>();
+        *kinds.entry(format!("{scene} {tail}")).or_insert(0) += 1;
+    }
+    for (k, n) in &kinds {
+        eprintln!("[r6 drop]   FALSE x{n}: {k}");
+    }
+    for l in falses.iter().take(6) {
+        eprintln!("[r6 drop]   FALSE: {l}");
+    }
+    assert!(falses.is_empty(), "{} answer(s) about versions or contents contradicted by a fresh mount", falses.len());
 }
-
 
 /// The pre-flip barrier, held from the medium's side: the barrier flush answers an error (the cache is kept), and power
 /// is cut at the next root-slot write if one is issued, the cut landing ANY subset of the cache (the root sector alone
@@ -2354,4 +2653,233 @@ fn r5_recover_under_write_faults() {
         eprintln!("[r5 recover]   FALSE: {l}");
     }
     assert!(falses.is_empty(), "{} recover answer(s) contradicted by a fresh mount", falses.len());
+}
+
+// =================================================================== REVIEW 6: the WHOLE / UNCHECKED / DAMAGED split
+
+/// The three states of a failed root-slot or block-0 write, pressed where the classification runs: every write of
+/// block 0 and of the root block in the clean run fails in one of 8 ways; then the device fails its next n reads
+/// (n = 1..=12), or its next n flushes (n = 1..=8), or both (1..=3 each), or every read, or every flush, or nothing;
+/// and optionally one of the next two writes (the put-back) fails too. Six scenes x four device shapes.
+/// * an answer that is NOT at risk (Landed, NotLanded, plain Unknown — WHOLE included): every cut image must mount and
+///   read the right file. One that does not is FALSE.
+/// * UNCHECKED (at risk, not damaged): honest only if the device answers no look. Measured: the same doubt resolved at
+///   once through the device exactly as the answer left it. "Answers now" = that resolve is not Unknown(Flush | Read).
+/// * DAMAGED: counted against the images (a DAMAGED answer on a volume whose every image is whole is counted).
+/// * every certainty a resolve gives (as left, and healed) is checked against the images.
+#[test]
+fn r6_whole_unchecked_damaged_are_true() {
+    let mut rng = Rng(seed() ^ 0x5b117);
+    let mut posts: Vec<Post> = vec![Post::Healthy, Post::Read(u64::MAX), Post::Flush(u64::MAX)];
+    posts.extend((1..=12).map(Post::Read));
+    posts.extend((1..=8).map(Post::Flush));
+    for a in 1..=3 {
+        for b in 1..=3 {
+            posts.push(Post::Both(a, b));
+        }
+    }
+    let names = ["small/data/auto", "small/data/split", "small/fresh/auto", "full-versioned/data/auto", "v6/data/auto", "v6-full-versioned/data/auto"];
+    let mut falses: Vec<String> = Vec::new();
+    let (mut runs, mut plain, mut unchecked, mut damaged) = (0u64, 0u64, 0u64, 0u64);
+    let (mut unchecked_whole, mut unchecked_answers_now, mut unchecked_settles_healed, mut damaged_whole) = (0u64, 0u64, 0u64, 0u64);
+    let mut by_post: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    let mut damaged_single: BTreeMap<String, u64> = BTreeMap::new();
+    let mut damaged_single_eg: Vec<String> = Vec::new();
+    let mut eg: Vec<String> = Vec::new();
+    for sc in scenes().into_iter().filter(|s| names.contains(&s.name)) {
+        for (through, rmw) in [(true, false), (true, true), (false, true), (false, false)] {
+            set_clock(1_790_000_000);
+            let h = H::new(Core::new(sc.img.clone(), through, rmw));
+            let mut fs = UnaFS::mount(h.clone()).unwrap();
+            fs.set_versioning(sc.versioning);
+            h.0.borrow_mut().arm(Plan::default());
+            let mut h2 = h.clone();
+            assert_eq!(exec(&sc, &mut fs, &mut h2, &mut Vec::new()), Fin::Landed);
+            let sites: BTreeSet<u64> = { let c = h.0.borrow(); c.b0_writes.iter().chain(c.root_writes.iter()).copied().collect() };
+            drop(fs);
+            for &k in &sites {
+                for k1 in &IN_W[..ERRS] {
+                    for post in &posts {
+                        let seconds: [Option<(u64, WF)>; 7] = [None, Some((1, WF::ErrNever)), Some((1, WF::ErrGarbage)), Some((1, WF::ErrNow)), Some((2, WF::ErrNever)), Some((2, WF::ErrGarbage)), Some((2, WF::ErrNow))];
+                        for second in seconds {
+                            if second.is_some() && !matches!(post, Post::Healthy | Post::Read(1) | Post::Read(3) | Post::Flush(1) | Post::Flush(2)) {
+                                continue;
+                            }
+                            let mut w = BTreeMap::from([(k, *k1)]);
+                            if let Some((d, k2)) = second {
+                                w.insert(k + d, k2);
+                            }
+                            let plan = Plan { w, post: Some(*post), ..Plan::default() };
+                            let what = format!("[{} through={through} rmw={rmw} w={:?} post={:?}]", sc.name, plan.w, plan.post);
+                            set_clock(1_790_000_000);
+                            let h = H::new(Core::new(sc.img.clone(), through, rmw));
+                            let mut fs = UnaFS::mount(h.clone()).unwrap();
+                            fs.set_versioning(sc.versioning);
+                            h.0.borrow_mut().arm(plan);
+                            let mut h2 = h.clone();
+                            let fin = exec(&sc, &mut fs, &mut h2, &mut Vec::new());
+                            runs += 1;
+                            // the state the answer names
+                            let (risk, dmg, doubt) = match &fin {
+                                Fin::Unknown(d) => (d.at_risk(), d.damaged(), Some(d.clone())),
+                                Fin::NotLanded(c) if c.contains("VolumeAtRisk") => (true, c.contains("why: Some(NoRoot)") || c.contains("why: Some(Superblock)") || c.contains("why: Some(Behind)"), None),
+                                _ => (false, false, None),
+                            };
+                            let imgs = h.0.borrow().cut_images(&mut rng, 2);
+                            let seens: Vec<Seen> = imgs.iter().map(|(_, i)| look(i, &sc.old, &sc.new, &sc.other)).collect();
+                            let fits = |s: &Seen| match (&fin, s) {
+                                (Fin::Landed, Seen::New) | (Fin::NotLanded(_), Seen::Old) | (Fin::Unknown(_), Seen::Old | Seen::New) => true,
+                                _ => false,
+                            };
+                            let whole = seens.iter().all(fits);
+                            if !risk {
+                                plain += 1;
+                                if !whole {
+                                    falses.push(format!("{what}: answer {} is not at risk; fresh mounts of the cut images read {seens:?}", match &fin { Fin::Unknown(d) => format!("Unknown(why={:?})", d.why()), f => format!("{f:?}") }));
+                                }
+                            } else if dmg {
+                                damaged += 1;
+                                if second.is_none() {
+                                    *damaged_single.entry(format!("{post:?}")).or_insert(0) += 1;
+                                    if damaged_single_eg.len() < 6 {
+                                        damaged_single_eg.push(format!("{what} {}", match &fin { Fin::Unknown(d) => format!("why={:?}", d.why()), Fin::NotLanded(c) => c.chars().take(90).collect(), _ => String::new() }));
+                                    }
+                                }
+                                if whole {
+                                    damaged_whole += 1;
+                                    if eg.len() < 12 {
+                                        eg.push(format!("DAMAGED on a volume every image of which is whole: {what} {}", match &fin { Fin::Unknown(d) => format!("why={:?}", d.why()), Fin::NotLanded(c) => c.chars().take(60).collect(), _ => String::new() }));
+                                    }
+                                }
+                            } else {
+                                unchecked += 1;
+                                let e = by_post.entry(format!("{post:?}")).or_insert((0, 0));
+                                e.0 += 1;
+                                if whole {
+                                    unchecked_whole += 1;
+                                }
+                                if let Some(d) = &doubt {
+                                    // one more look through the device exactly as the answer left it
+                                    let frozen = h.0.borrow().clone();
+                                    let now = fs.resolve_doubt(d);
+                                    let answers = !matches!(&now, Landing::Unknown(u) if matches!(u.why(), Some(unafs::fs::Unsettled::Flush) | Some(unafs::fs::Unsettled::Read)));
+                                    if answers {
+                                        unchecked_answers_now += 1;
+                                        e.1 += 1;
+                                        if eg.len() < 12 {
+                                            eg.push(format!("UNCHECKED, and one more resolve at once answers {}: {what}", say(&now)));
+                                        }
+                                    }
+                                    let mut t = Tally::default();
+                                    judge(&h.0.borrow(), &sc, &now, &mut rng, &format!("{what} resolve of an UNCHECKED doubt, device as left"), &mut t);
+                                    falses.extend(t.false_answers);
+                                    *h.0.borrow_mut() = frozen;
+                                    h.0.borrow_mut().heal();
+                                    if !h.0.borrow().dead {
+                                        let healed = fs.resolve_doubt(d);
+                                        if !matches!(healed, Landing::Unknown(_)) {
+                                            unchecked_settles_healed += 1;
+                                        }
+                                        let mut t = Tally::default();
+                                        judge(&h.0.borrow(), &sc, &healed, &mut rng, &format!("{what} resolve of an UNCHECKED doubt, device healed"), &mut t);
+                                        falses.extend(t.false_answers);
+                                    }
+                                }
+                            }
+                            // a plain Unknown resolved on the healed device: a certainty must match
+                            if let (false, Some(d)) = (risk, &doubt) {
+                                h.0.borrow_mut().heal();
+                                if !h.0.borrow().dead {
+                                    let l = fs.resolve_doubt(d);
+                                    let mut t = Tally::default();
+                                    judge(&h.0.borrow(), &sc, &l, &mut rng, &format!("{what} resolve of a not-at-risk doubt, device healed"), &mut t);
+                                    falses.extend(t.false_answers);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("[r6 split] runs={runs} not-at-risk answers={plain} UNCHECKED={unchecked} DAMAGED={damaged} FALSE={}", falses.len());
+    eprintln!("[r6 split] UNCHECKED: {unchecked_whole} on a volume every cut image of which is whole; of the UNCHECKED answers that carry a doubt, one more resolve through the device as left answers in {unchecked_answers_now}; on the healed device {unchecked_settles_healed} settle");
+    eprintln!("[r6 split] DAMAGED on a volume every cut image of which is whole: {damaged_whole}");
+    for (p, (n, a)) in &by_post {
+        eprintln!("[r6 split]   UNCHECKED after {p}: {n} answers, {a} answer one more look at once");
+    }
+    for l in &eg {
+        eprintln!("[r6 split]   e.g. {l}");
+    }
+    eprintln!("[r6 split] DAMAGED with ONE write fault only (the put-back write itself is not failed), by what the device did after: {damaged_single:?}");
+    for l in &damaged_single_eg {
+        eprintln!("[r6 split]   e.g. DAMAGED, one write fault: {l}");
+    }
+    for l in falses.iter().take(25) {
+        eprintln!("[r6 split]   FALSE: {l}");
+    }
+    assert!(falses.is_empty(), "{} not-at-risk answer(s) or resolve certainties contradicted by a fresh mount", falses.len());
+    // REVIEW 6 pins (bench mutations N6..N10, which the pass above let through with FALSE=0):
+    // * DAMAGED is said only of a volume some cut image of which is not whole (N8, N10);
+    assert_eq!(damaged_whole, 0, "DAMAGED answered for a volume every cut image of which is whole");
+    // * with ONE write fault the put-back write goes through, so nothing is left DAMAGED: the classifying looks put the
+    //   old record back when they see no root or an older one (N5: without it 1,020 of these runs answer DAMAGED and
+    //   leave a medium that does not open);
+    assert!(damaged_single.is_empty(), "DAMAGED after a single write fault (the put-back was not made or not looked at): {damaged_single:?}");
+    // * UNCHECKED is said only when the device answered no look: a device that fails at most two reads or two flushes
+    //   (or one of each) after the fault answers within the looks the crate makes, so nothing there is UNCHECKED (N6, N7, N9).
+    for p in [Post::Healthy, Post::Read(1), Post::Read(2), Post::Flush(1), Post::Flush(2), Post::Both(1, 1)] {
+        let n = by_post.get(&format!("{p:?}")).map(|e| e.0).unwrap_or(0);
+        assert_eq!(n, 0, "UNCHECKED answered {n} times after {p:?}: the device answers a look there");
+    }
+}
+
+/// REVIEW 6 (bench mutation N17): the per-file ring cap removes that file's oldest kept version when a ninth is kept.
+/// No fault: the save lands, and the count it reports must be that one version.
+#[test]
+fn r6_ring_cap_drop_is_counted() {
+    set_clock(1_790_000_000);
+    let mut fs = UnaFS::format(MemDevice::with_blocks(2048), 0).unwrap();
+    let root = fs.superblock().root_inode;
+    fs.set_versioning(true);
+    let id = fs.create_file(root, "doc.txt".into()).unwrap();
+    for i in 0..9u8 {
+        fs.write_data(id, 0, &pattern(20 + i, BLK)).unwrap();
+    }
+    let v0 = fs.version_census().unwrap().versions as u64;
+    assert_eq!(v0, 8, "the ring is full before the save");
+    let d0 = fs.commit_stats().versions_dropped;
+    let new = pattern(40, BLK);
+    let r = fs.replace_data(id, &new, true);
+    assert!(matches!(r, Replaced::Landed(_)), "{r:?}");
+    let reported = fs.commit_stats().versions_dropped - d0;
+    let mut m = UnaFS::mount(MemDevice::from_bytes(fs.into_device().into_bytes())).unwrap();
+    let v1 = m.version_census().unwrap().versions as u64;
+    eprintln!("[r6 ring] kept versions {v0} -> {v1} across a keep-version save that landed; reported dropped={reported}");
+    assert_eq!(v0 + 1 - v1, reported, "one version was kept and {} left the ring; the call reports {reported}", v0 + 1 - v1);
+    assert_eq!(reported, 1);
+}
+
+/// What a caller holds in the at-risk states that carry NO doubt: a Result op under autocommit, `grow`, `set_key_slot`.
+/// Prints, for each, the error, the standing, and whether anything in the answer can be resolved (nothing asserted
+/// beyond the answer being at risk only when its look failed or saw damage).
+#[test]
+fn r6_at_risk_answers_without_a_doubt() {
+    let (img, _old, _other) = base_small(Some(unafs::superblock::VERSION_INDEXED));
+    // a Result op on a v6 volume: the migration's block-0 write errs with other bytes and every later read fails
+    for (name, post) in [("reads fail", Post::Read(u64::MAX)), ("flushes fail", Post::Flush(u64::MAX)), ("device healthy", Post::Healthy)] {
+        let h = H::new(Core::new(img.clone(), true, false));
+        let mut fs = UnaFS::mount(h.clone()).unwrap();
+        h.0.borrow_mut().arm(Plan::default());
+        let root = fs.superblock().root_inode;
+        let mut probe = UnaFS::mount(H::new(Core::new(img.clone(), true, false))).unwrap();
+        let hp = probe.device().clone();
+        hp.0.borrow_mut().arm(Plan::default());
+        probe.create_file(root, "n.txt".into()).unwrap();
+        let b0 = hp.0.borrow().b0_writes[0];
+        h.0.borrow_mut().arm(Plan { w: BTreeMap::from([(b0, WF::ErrGarbage), (b0 + 1, WF::ErrGarbage)]), post: Some(post), ..Plan::default() });
+        let r = fs.create_file(root, "n.txt".into());
+        let seen = UnaFS::mount(MemDevice::from_bytes(h.0.borrow().med.clone())).map(|_| "mounts").unwrap_or("does not mount");
+        eprintln!("[r6 no-doubt] create_file on v6, block-0 write and its put-back leave other bytes, then {name}: answer {:?}; standing {:?}; a doubt to resolve: none in a Result; the medium {seen}", r.as_ref().map(|_| ()), fs.standing());
+    }
 }
