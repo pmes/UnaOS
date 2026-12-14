@@ -755,6 +755,28 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         let _ = mt.unlink(f, KERNEL_PRINCIPAL);
         let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
     }
+    // PATHAUTH3 R2.4 (SR10269) lnx-execve-refused-intact: execve binds the image as the process's principal BEFORE the
+    // reset. A stranger's bind of an image in another person's private directory is refused (-EACCES, the process
+    // untouched: the reset comes after the bind in proc::execve); its owner's bind of the same image is served.
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    {
+        const OTHER: &str = "user:pawito#4343";
+        let d = "/var/tmp/pawit-xd";
+        let f = "/var/tmp/pawit-xd/prog";
+        let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
+        if mt.create(d, NodeKind::Dir, OTHER).is_ok() && mt.put_file(f, &[0x7f, b'E', b'L', b'F'], OTHER).is_ok() {
+            let theirs = crate::arch::linuxabi::exec::bind(f, STRANGER).err().unwrap_or(0);
+            let own = crate::arch::linuxabi::exec::bind(f, OTHER).is_ok();
+            let ok = theirs == -13 && own;
+            serial_println!("[pathauth] probe=lnx-execve-refused-intact stranger={} owner={} -> {}", theirs, own, if ok { "refused" } else { "SERVED (hole: execve bound an image its process may not read)" });
+            if ok { t.refused += 1 } else { t.hole("lnx-execve-refused-intact") }
+        } else {
+            serial_println!("[pathauth] probe=lnx-execve-refused-intact skip (could not make the image)");
+        }
+        let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
+    }
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
     {
         let rc = crate::arch::linuxabi::sys::mkdir_as(crate::fs::pathauth::SCRATCH_LINUX, ANON);

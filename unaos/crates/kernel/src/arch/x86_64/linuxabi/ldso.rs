@@ -55,6 +55,10 @@ static LOADERS: crate::sync::Mutex<BTreeMap<u64, KLoader>> = crate::sync::Mutex:
 /// `ldso_core::Space` over one process's address space.
 pub struct KSpace<'a> {
     pub asp: &'a mut AddrSpace,
+    /// PATHAUTH3 R2.4 (SR10269): every library the loader opens is opened as this principal (the process's captured one).
+    pub who: String,
+    /// PATHAUTH3 R2.4: the main image, bound before the caller tore anything down; `open` of its path answers it.
+    pub main: Option<crate::fs::openobj::ObjRef>,
 }
 
 impl KSpace<'_> {
@@ -85,14 +89,19 @@ impl Space for KSpace<'_> {
     type File = Arc<String>;
 
     fn open(&mut self, path: &[u8]) -> Option<(Arc<String>, u64)> {
-        use crate::fs::vfs::NodeKind;
         let p = core::str::from_utf8(path).ok()?;
         let full = crate::shell::vfs_path(p);
-        let st = crate::shell::vfs_mount_table().stat(&full).ok()?;
-        if matches!(st.kind, NodeKind::Dir) {
+        // PATHAUTH3 R2.4 (SR10269): the main image is the object bound before the reset; any other object is opened
+        // (read-authorized) as the process's principal, never stated with none.
+        let pin = match &self.main {
+            Some(m) if m.path == full => m.clone(),
+            _ => crate::fs::openobj::open_obj(&full, true, false, &self.who).ok()?,
+        };
+        let (dir, size, _) = crate::fs::openobj::stat_obj(&pin).ok()?;
+        if dir {
             return None;
         }
-        Some((Arc::new(full), st.size))
+        Some((Arc::new(full), size))
     }
 
     fn read_file(&mut self, f: &Arc<String>, off: u64, buf: &mut [u8]) -> bool {
@@ -169,23 +178,23 @@ impl Space for KSpace<'_> {
 
 /// Does the image at `full` (a VFS path) ask for an interpreter? Only those take the loader path; a static-PIE (ET_DYN, no
 /// PT_INTERP) is still refused by `elf.rs`, as before.
-pub fn wants(full: &str) -> bool {
-    let mt = crate::shell::vfs_mount_table();
-    let Ok(head) = mt.read(full, 0, PAGE as usize) else { return false };
+pub fn wants(pin: &crate::fs::openobj::Pin) -> bool {
+    let Ok(head) = crate::fs::openobj::read_obj(pin, 0, PAGE as usize) else { return false }; // PATHAUTH3 R2.4: the bound image
     let Ok(eh) = ldso_core::elf::parse(&head, u64::MAX) else { return false };
     eh.phdrs.iter().any(|p| p.ty == ldso_core::elf::PT_INTERP)
 }
 
 /// Load the dynamic program at `full` into `asp` (empty, or just `reset`). Returns the plan `elf::build_stack` takes: the entry
 /// and the loader's synthetic program headers.
-pub fn load(asp: &mut AddrSpace, full: &str) -> Result<elf::Plan, String> {
+pub fn load(asp: &mut AddrSpace, main: &crate::fs::openobj::ObjRef, who: &str) -> Result<elf::Plan, String> {
+    let full: &str = &main.path;
     let t0 = crate::arch::ms();
     LAST_READ.store(0, Ordering::Relaxed);
     LAST_WINDOW_REFUSAL.store(0, Ordering::Relaxed);
     let pml4 = asp.pml4;
     let mut l: KLoader = Loader::new(LIB_DIRS.iter().map(|d| Vec::from(d.as_bytes())).collect());
     let st = {
-        let mut sp = KSpace { asp };
+        let mut sp = KSpace { asp, who: String::from(who), main: Some(main.clone()) };
         l.load_program(&mut sp, full.as_bytes(), None)?
     };
     LOADS.fetch_add(1, Ordering::Relaxed);
@@ -237,7 +246,8 @@ pub fn forget(pml4: u64) {
 pub fn gate(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> i64 {
     let mut m = LOADERS.lock();
     let Some(l) = m.get_mut(&info.pml4) else { return -38 };
-    let mut sp = KSpace { asp: &mut p.asp };
+    let who = p.principal.clone(); // PATHAUTH3 R2.4: dlopen opens as the process's captured principal
+    let mut sp = KSpace { asp: &mut p.asp, who, main: None };
     let r = match nr {
         ldso_core::SYS_DLOPEN => {
             DLOPENS.fetch_add(1, Ordering::Relaxed);

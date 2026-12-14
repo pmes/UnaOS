@@ -44,25 +44,38 @@ pub static LAST_VMAS: AtomicU64 = AtomicU64::new(0);
 /// An image ready to load: its VFS path, the plan, the file size and the head bytes read.
 pub struct Image {
     pub full: String,
+    /// PATHAUTH3 R2.4 (SR10269): the image object, bound (and read-authorized) before anything was torn down.
+    pub pin: crate::fs::openobj::ObjRef,
     pub plan: elf::Plan,
     pub size: u64,
     pub read: u64,
 }
 
-/// Resolve `path`, read the head only, parse it. Errors read as `read_image`'s did (`-ENOENT`, `-EISDIR`, `-E2BIG`, `-EIO`).
-pub fn image(path: &str, who: &str) -> Result<Image, String> {
-    use crate::fs::vfs::NodeKind;
-    let full = crate::shell::vfs_path(path);
-    let mt = crate::shell::vfs_mount_table();
-    let st = mt.open_read(&full, who).map_err(|_| alloc::format!("{}: no such file or not readable (-ENOENT)", full))?; // PATHAUTH2 (SR10257): the image is read as the person who runs it
-    if matches!(st.kind, NodeKind::Dir) {
+/// PATHAUTH3 R2.4 (SR10269): bind the image object at VFS path `full` for `who` — read-authorized, pinned. Run before
+/// anything of the calling process is torn down. `-ENOENT` absent, `-EACCES` refused (a Doubt too), `-EIO` otherwise.
+pub fn bind(full: &str, who: &str) -> Result<crate::fs::openobj::ObjRef, i64> {
+    use crate::fs::vfs::VfsError;
+    crate::fs::openobj::open_obj(full, true, false, who).map_err(|e| match e {
+        VfsError::NoSuchPath => -2,
+        VfsError::Denied => -13,
+        _ => -5,
+    })
+}
+
+/// Read the head of the bound image `pin` only, parse it. Errors read as `read_image`'s did (`-ENOENT`, `-EISDIR`,
+/// `-E2BIG`, `-EIO`). PATHAUTH3 R2.4: every byte comes from the pinned object, never the name.
+pub fn image(pin: &crate::fs::openobj::ObjRef) -> Result<Image, String> {
+    let full = pin.path.clone();
+    let (dir, size, _) = crate::fs::openobj::stat_obj(pin).map_err(|_| alloc::format!("{}: no such file or not readable (-ENOENT)", full))?;
+    if dir {
         return Err(alloc::format!("{}: is a directory (-EISDIR)", full));
     }
+    let st = Sized { size };
     if st.size < 64 {
         return Err(alloc::format!("{}: size {} out of range (-E2BIG)", full, st.size));
     }
     let mut want = st.size.min(HEAD);
-    let mut head = mt.read(&full, 0, want as usize).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
+    let mut head = crate::fs::openobj::read_obj(pin, 0, want as usize).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
     if (head.len() as u64) < want.min(64) {
         return Err(alloc::format!("{}: short read (-EIO)", full));
     }
@@ -73,12 +86,16 @@ pub fn image(path: &str, who: &str) -> Result<Image, String> {
         let end = phoff.saturating_add(phnum * 56);
         if end > head.len() as u64 && end <= st.size.min(HEAD_MAX) {
             want = end;
-            head = mt.read(&full, 0, want as usize).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
+            head = crate::fs::openobj::read_obj(pin, 0, want as usize).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
         }
     }
     let read = head.len() as u64;
     let plan = elf::parse_sized(&head, st.size).map_err(String::from)?;
-    Ok(Image { full, plan, size: st.size, read })
+    Ok(Image { full, pin: pin.clone(), plan, size: st.size, read })
+}
+
+struct Sized {
+    size: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -125,7 +142,6 @@ pub fn load(asp: &mut AddrSpace, img: &Image) -> Result<(), &'static str> {
         }
     };
     let file = Arc::new(img.full.clone());
-    let mt = crate::shell::vfs_mount_table();
     let (mut lazy, mut eager, mut vmas) = (0u64, 0u64, 0u64);
     let mut run: Option<(Kind, u64, u64)> = None; // (kind, start, end)
     let flush_run = |asp: &mut AddrSpace, run: &mut Option<(Kind, u64, u64)>, vmas: &mut u64| {
@@ -172,7 +188,7 @@ pub fn load(asp: &mut AddrSpace, img: &Image) -> Result<(), &'static str> {
                 if a >= b {
                     continue;
                 }
-                let bytes = mt.read(&img.full, s.off + (a - s.vaddr), (b - a) as usize).map_err(|_| "image read failed")?;
+                let bytes = crate::fs::openobj::read_obj(&img.pin, s.off + (a - s.vaddr), (b - a) as usize).map_err(|_| "image read failed")?; // PATHAUTH3 R2.4: the pinned image
                 if bytes.len() as u64 != b - a || !asp.copy_out(a, &bytes, true) {
                     return Err("image read failed");
                 }

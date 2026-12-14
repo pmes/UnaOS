@@ -431,6 +431,8 @@ pub struct LinuxProc {
     /// root process is made (the person at the glass then, `anon` with none), copied at fork, kept across execve, never
     /// re-read: a program started by alice never becomes the next person to log in.
     pub principal: String,
+    /// PATHAUTH3 R2.4 (SR10269): the image object this process runs (`/proc/self/exe` execs it, not the name).
+    pub exe_obj: Option<crate::fs::openobj::ObjRef>,
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -705,25 +707,6 @@ impl Report {
     }
 }
 
-#[allow(dead_code)] // SELFBUILD4: `linux` and execve load lazily now (exec.rs); the whole-file read stays for the record
-pub(crate) fn read_image(path: &str) -> Result<(String, Vec<u8>), String> {
-    use crate::fs::vfs::NodeKind;
-    let full = crate::shell::vfs_path(path);
-    let mt = crate::shell::vfs_mount_table();
-    let st = mt.stat(&full).map_err(|_| alloc::format!("{}: no such file (-ENOENT)", full))?;
-    if matches!(st.kind, NodeKind::Dir) {
-        return Err(alloc::format!("{}: is a directory (-EISDIR)", full));
-    }
-    if st.size == 0 || st.size > (128 << 20) {
-        return Err(alloc::format!("{}: size {} out of range (-E2BIG)", full, st.size));
-    }
-    let bytes = mt.read(&full, 0, st.size as usize).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
-    if bytes.len() as u64 != st.size {
-        return Err(alloc::format!("{}: short read {} of {} (-EIO)", full, bytes.len(), st.size));
-    }
-    Ok((full, bytes))
-}
-
 /// Load `path` as a static Linux ELF and run its session to completion (or `deadline_ms`). `interactive` pumps the keyboard into
 /// the session's stdin; `out` receives each completed line of the session's stdout/stderr.
 pub fn run_path(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
@@ -795,8 +778,16 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let principal = sys::who(); // PATHAUTH3 R1a (SR10269): captured here, once; every door of the session's processes acts as it
     let mut asp = AddrSpace::new();
     asp.vm.who = principal.clone();
-    let (full, plan) = if ldso::wants(&dynfull) {
-        match ldso::load(&mut asp, &dynfull) {
+    // PATHAUTH3 R2.4 (SR10269): bind the image object as the captured principal before anything is built from it.
+    let pin = match exec::bind(&dynfull, &principal) {
+        Ok(x) => x,
+        Err(e) => {
+            asp.free_frames();
+            return Err(alloc::format!("{}: {} ({})", dynfull, if e == -13 { "refused" } else if e == -2 { "no such file or not readable" } else { "read failed" }, match e { -13 => "-EACCES", -2 => "-ENOENT", _ => "-EIO" }));
+        }
+    };
+    let (full, plan) = if ldso::wants(&pin) {
+        match ldso::load(&mut asp, &pin, &principal) {
             Ok(plan) => (dynfull, plan),
             Err(e) => {
                 ldso::forget(asp.pml4);
@@ -805,7 +796,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
             }
         }
     } else {
-        let img = match exec::image(path, &principal) { // SELFBUILD4: the head only; the image pages in through file VMAs (exec.rs)
+        let img = match exec::image(&pin) { // SELFBUILD4: the head only; the image pages in through file VMAs (exec.rs)
             Ok(i) => i,
             Err(e) => {
                 asp.free_frames();
@@ -864,6 +855,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         sleep_until: None,
         exe: full.clone(),
         principal: principal.clone(),
+        exe_obj: Some(pin.clone()),
     });
     let pml4 = root.pml4;
     proc::register(root.clone());

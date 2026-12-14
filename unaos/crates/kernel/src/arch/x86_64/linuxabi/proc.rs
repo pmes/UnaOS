@@ -234,6 +234,7 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -
         sleep_until: None,
         exe,
         principal,
+        exe_obj: p.exe_obj.clone(), // PATHAUTH3 R2.4: the child runs the same image object
     });
     let pml4 = cinfo.pml4;
     register(cinfo);
@@ -307,9 +308,19 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
         Ok(v) => v,
         Err(e) => return e,
     };
-    let dynamic = super::ldso::wants(&full); // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
+    // PATHAUTH3 R2.4 (SR10269): bind the image object first, as the process's principal. A refusal or an absent image
+    // answers here, before anything of this process is torn down. `/proc/self/exe` is the object this image came from.
+    let pin = if super::sys2::is_self_exe(p, path_va) && p.exe_obj.is_some() {
+        p.exe_obj.clone().unwrap()
+    } else {
+        match super::exec::bind(&full, &p.principal) {
+            Ok(x) => x,
+            Err(e) => return e,
+        }
+    };
+    let dynamic = super::ldso::wants(&pin); // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
     // SELFBUILD4: read the head only; the image pages in through file VMAs (exec.rs).
-    let img = if dynamic { None } else { Some(match super::exec::image(&full, &p.principal) {
+    let img = if dynamic { None } else { Some(match super::exec::image(&pin) {
         Ok(v) => v,
         Err(e) if e.contains("-ENOENT") || e.contains("-EISDIR") => return -ENOENT,
         Err(_) => return -ENOEXEC,
@@ -326,7 +337,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
             }
             (img.full, img.plan)
         }
-        None => match super::ldso::load(&mut p.asp, &full) {
+        None => match super::ldso::load(&mut p.asp, &pin, &p.principal.clone()) {
             Ok(plan) => (full, plan),
             Err(e) => {
                 serial_println!("[linuxabi] execve {}: dynamic load failed after reset ({}) — process ends", full, e);
@@ -345,6 +356,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     p.mmap_next = MMAP_BASE;
     p.fs_base = 0;
     p.exe = full.clone();
+    p.exe_obj = Some(pin); // PATHAUTH3 R2.4 (SR10269): what `/proc/self/exe` executes
     super::fs_tab_clear(super::thread::key_for(info.pml4)); // SELFBUILD2: the calling thread's key
     super::thread::exec_kill_others(info); // SELFBUILD2: exec de-threads the process
     super::signal::exec_reset(info.pid); // caught signals back to SIG_DFL
