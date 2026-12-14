@@ -99,6 +99,9 @@ pub struct Dlg {
     tl: u8,
     /// DIALOG2: raised over the login screen (the power row): the dialog holds the modal ceiling while up.
     pub screen: bool,
+    /// VUGF2 B3: the owner tenant's generation at [`post`] (x86 `SLOT_GEN[owner-1]`, aarch64 `ASID_GEN[asid]`; see
+    /// [`gen_of`]). Owner `0` and the kernel band carry `0` and are never dropped by a teardown.
+    pub tenant_gen: u64, // `gen` is reserved in edition 2024: the field the seat named `gen`
 }
 
 /// DIALOG2: a button label's and the window title's bounds (owned: a bus caller's bytes, a notice's title).
@@ -117,7 +120,7 @@ impl Dlg {
     /// A dialog with `message` and up to three `\n`-separated informative lines; buttons left to right, the
     /// LAST is the default.
     pub fn new(icon: Icon, title: &[u8], message: &[u8], info: &[u8], btn: &[&[u8]]) -> Dlg {
-        let mut d = Dlg { icon, msg: [0; ML], ml: 0, info: [[0; ML]; IL], il: [0; IL], bl: [[0; BL]; 3], bll: [0; 3], nb: 0, cancel: None, owner: 0, sheet_win: wm::WIN_NONE, countdown_s: 0, user: false, act: Act::None, ttl: [0; TL], tl: 0, screen: false };
+        let mut d = Dlg { icon, msg: [0; ML], ml: 0, info: [[0; ML]; IL], il: [0; IL], bl: [[0; BL]; 3], bll: [0; 3], nb: 0, cancel: None, owner: 0, sheet_win: wm::WIN_NONE, countdown_s: 0, user: false, act: Act::None, ttl: [0; TL], tl: 0, screen: false, tenant_gen: 0 };
         let n = title.len().min(TL);
         for (i, &b) in title[..n].iter().enumerate() {
             d.ttl[i] = if (0x20..0x7f).contains(&b) { b } else { b'?' };
@@ -186,7 +189,8 @@ fn surf() -> &'static mut [u32] {
 }
 
 /// Queue a dialog (QUEUE ONLY: `try_lock`, no heap, no `wm`). One pending behind the one on the glass; more are dropped, counted.
-pub fn post(d: Dlg) -> bool {
+pub fn post(mut d: Dlg) -> bool {
+    d.tenant_gen = gen_of(d.owner); // VUGF2 B3: every user-owned dialog reaches the queue here (bus_fulfil, refused_by, notice, the apptrust net ask), so the stamp is taken once, at post
     let Some(mut g) = ST.try_lock() else {
         DROPPED.fetch_add(1, Ordering::Relaxed);
         return false;
@@ -222,26 +226,66 @@ pub fn asks_owner(owner: u64) -> bool {
     if owner == 0 {
         return false;
     }
+    let tg = gen_of(owner); // VUGF2 B3: a dead tenant's dialog in a reused slot is not this tenant's ask
     let g = ST.lock();
-    g.cur.map_or(false, |d| d.owner == owner) || g.pend.map_or(false, |d| d.owner == owner)
+    let mine = |d: &Dlg| d.owner == owner && d.tenant_gen == tg;
+    g.cur.as_ref().map_or(false, mine) || g.pend.as_ref().map_or(false, mine)
+}
+
+/// VUGF2 B3: the CURRENT generation of the tenant the wm key `owner` names (x86 `SLOT_GEN[owner-1]`, aarch64
+/// `ASID_GEN[asid]`: on aarch64 the wm owner IS the asid). `0` for owner `0`, the kernel band and any build
+/// without the arch's ring-3 table.
+fn gen_of(owner: u64) -> u64 {
+    if owner == 0 || owner >= wm::KERNEL_OWNER_BASE {
+        return 0;
+    }
+    #[cfg(target_arch = "x86_64")]
+    let g = crate::arch::x86_64::syscall::owner_gen(owner);
+    #[cfg(all(target_arch = "aarch64", any(feature = "baremetal", feature = "tegra_el0")))]
+    let g = crate::arch::aarch64::syscall::owner_gen(owner);
+    #[cfg(all(target_arch = "aarch64", not(any(feature = "baremetal", feature = "tegra_el0"))))]
+    let g = 0;
+    g
 }
 
 // VUGF2 condition 1: an owner's dialogs die with its process. Each arch's slot teardown (`clear_handle_row`, the path
 // `exit`, the KillSwitch reap, the close box's kill and Activity's kill all funnel through) calls [`owner_gone`],
 // which only records the owner: it takes no lock and touches no `wm` row, because teardown runs under callers that may
-// hold either. [`service`] then drops the owner's `cur` and `pend` through [`drop_owner`] on its next pass. Eight
+// hold either. [`gone_service`] then drops the owner's `cur` and `pend` through [`drop_owner`] on its next pass. Eight
 // slots: more than eight teardowns between two passes are counted in `GONE_LOST`, never blocked on.
+// VUGF2 B3: each record is the pair (owner, the DYING tenant's generation), packed owner in the low 16 bits and the
+// generation (its low 48 bits) above, so a later tenant of the same slot never loses its own dialog to the record.
 const GONE_N: usize = 8;
 static GONE: [AtomicU64; GONE_N] = [const { AtomicU64::new(0) }; GONE_N];
 static GONE_LOST: AtomicU32 = AtomicU32::new(0);
+const OWNER_MASK: u64 = 0xFFFF;
+const GEN_MASK: u64 = (1 << 48) - 1;
+
+/// VUGF2 C1: drain the teardown records (task context only, never IRQ: [`drop_owner`] closes `wm` rows and may open
+/// the pending dialog). Called from every render pass a `wc` or `desktop_firmware` build runs (main.rs: x86
+/// `x86_render_service`, the Pi's `render_pass`, Orin's `orin_render_service`, each beside `wm::scroll_service`)
+/// and from [`service`].
+pub fn gone_service() {
+    for g in &GONE {
+        let r = g.swap(0, Ordering::AcqRel);
+        if r != 0 {
+            drop_owner(r & OWNER_MASK, r >> 16);
+        }
+    }
+}
 
 /// Record that `owner`'s process is gone (lock-free; teardown-safe). See the note above.
-pub fn owner_gone(owner: u64) {
-    if owner == 0 {
+pub fn owner_gone(owner: u64, tg: u64) {
+    if owner == 0 || owner >= wm::KERNEL_OWNER_BASE {
         return;
     }
+    if owner > OWNER_MASK {
+        GONE_LOST.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    let rec = ((tg & GEN_MASK) << 16) | owner;
     for s in &GONE {
-        if s.compare_exchange(0, owner, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        if s.compare_exchange(0, rec, Ordering::AcqRel, Ordering::Acquire).is_ok() {
             return;
         }
     }
@@ -249,18 +293,22 @@ pub fn owner_gone(owner: u64) {
 }
 
 /// Drop `owner`'s dialog on the glass (closing its row, as [`answer`] does, but with NO reply: the poster is gone) and its
-/// queued one. A dropped `cur` lets the pending dialog (another owner's) rise at once. Returns (cur dropped, pend dropped).
-pub fn drop_owner(owner: u64) -> (bool, bool) {
-    if owner == 0 {
+/// queued one, only when it is the DYING tenant's (`d.tenant_gen & GEN_MASK == tg`, VUGF2 B3). Each removed dialog is SETTLED
+/// (VUGF2 B2): an `Act::Hook` is answered as [`answer`]`(Answer::Cancel)` would (LAST_IX/LAST to the cancel, `h(false)`,
+/// after ST is released) minus any reply; `Act::Reply` and `Act::None` are dropped with no reply (`Power` and `EditClose`
+/// carry kernel owners and never match). A dropped `cur` lets the pending dialog rise at once. Returns (cur, pend) dropped.
+pub fn drop_owner(owner: u64, tg: u64) -> (bool, bool) {
+    if owner == 0 || owner >= wm::KERNEL_OWNER_BASE {
         return (false, false);
     }
+    let dead = |d: &Dlg| d.owner == owner && (d.tenant_gen & GEN_MASK) == (tg & GEN_MASK);
     let (cur, pend, win) = {
         let mut g = ST.lock();
-        let pend = g.pend.map_or(false, |d| d.owner == owner);
-        if pend {
+        let pend = g.pend.filter(|d| dead(d));
+        if pend.is_some() {
             g.pend = None;
         }
-        let cur = g.cur.filter(|d| d.owner == owner);
+        let cur = g.cur.filter(|d| dead(d));
         let win = if cur.is_some() {
             g.cur = None;
             g.deadline = 0;
@@ -278,13 +326,29 @@ pub fn drop_owner(owner: u64) -> (bool, bool) {
     if cur.is_some_and(|d| d.screen) {
         crate::video::crystal::login::screen_regain();
     }
-    if cur.is_some() || pend {
-        serial_println!("[dialog] owner-gone owner={} cur={} pend={} lost={}", owner, cur.is_some() as u8, pend as u8, GONE_LOST.load(Ordering::Relaxed));
+    if cur.is_some() || pend.is_some() {
+        serial_println!("[dialog] owner-gone owner={} gen={} cur={} pend={} lost={}", owner, tg, cur.is_some() as u8, pend.is_some() as u8, GONE_LOST.load(Ordering::Relaxed));
+    }
+    for d in [cur, pend].into_iter().flatten() {
+        settle_dropped(&d);
     }
     if cur.is_some() {
         open_pending();
     }
-    (cur.is_some(), pend)
+    (cur.is_some(), pend.is_some())
+}
+
+/// VUGF2 B2: settle a dialog removed without an answer (ST is NOT held here). A hook is told "cancel" exactly as
+/// [`answer`]`(Answer::Cancel)` tells it, so the hook's own state (apptrust's `NET_ASKING`) is released.
+fn settle_dropped(d: &Dlg) {
+    if let Act::Hook(f) = d.act {
+        let ix = d.resolve(Answer::Cancel);
+        LAST_IX.store(ix as u32, Ordering::Relaxed);
+        LAST.store(2, Ordering::Relaxed);
+        serial_println!("[dialog] answer=cancel button={} title={} (owner gone)", core::str::from_utf8(d.btn(ix)).unwrap_or("?"), core::str::from_utf8(d.title()).unwrap_or("?"));
+        // SAFETY: only `Act::Hook` producers store here, always a valid `fn(bool)` cast to `usize`.
+        if f != 0 { let h: fn(bool) = unsafe { core::mem::transmute::<usize, fn(bool)>(f) }; h(false); }
+    }
 }
 
 /// Button `i` of `nb` in logical px: right-aligned, the default (last) rightmost.
@@ -463,7 +527,7 @@ pub fn answer(a: Answer) {
             // SAFETY: only `Act::Hook` producers store here, always a valid `fn(bool)` cast to `usize`.
             if f != 0 { let h: fn(bool) = unsafe { core::mem::transmute::<usize, fn(bool)>(f) }; h(ok); }
         }
-        Act::Reply(token) => reply(d.owner, token, ix, word),
+        Act::Reply(token) => reply(d.owner, d.tenant_gen, token, ix, word),
         Act::EditClose => {
             serial_println!("[dialog] answer={} button={} title={}", word, core::str::from_utf8(d.btn(ix)).unwrap_or("?"), core::str::from_utf8(d.title()).unwrap_or("?"));
             crate::video::textedit::close_answer(ix);
@@ -474,12 +538,7 @@ pub fn answer(a: Answer) {
 
 /// The service (the storage pass): open a pending dialog, slide a sheet, count down, expire.
 pub fn service() {
-    for g in &GONE {
-        let o = g.swap(0, Ordering::AcqRel);
-        if o != 0 {
-            drop_owner(o); // VUGF2 condition 1: the teardown's record, acted on here (window-safe)
-        }
-    }
+    gone_service(); // VUGF2 condition 1: the teardown's records, acted on here too (window-safe)
     open_pending();
     let (cur, win, deadline, shown, slide, at) = {
         let Some(g) = ST.try_lock() else { return };
@@ -855,9 +914,10 @@ fn front_of(owner: u64) -> wm::WinId {
 static REPLIED: AtomicU32 = AtomicU32::new(0);
 
 /// Deliver a bus dialog's answer to its poster's input ring (by identity, never to the focused slot).
-fn reply(owner: u64, token: u8, ix: u8, word: &str) {
+fn reply(owner: u64, tg: u64, token: u8, ix: u8, word: &str) {
     let ev = una_abi::dialog_answer_pack(token, ix);
-    let user = owner != 0 && owner < wm::KERNEL_OWNER_BASE;
+    // VUGF2 B3: the poster's tenant must still hold the slot; a dead tenant's answer is settled and delivered to nobody
+    let user = owner != 0 && owner < wm::KERNEL_OWNER_BASE && gen_of(owner) == tg;
     #[cfg(target_arch = "x86_64")]
     let delivered = user && !HEADLESS.load(Ordering::Relaxed) && crate::arch::x86_64::syscall::user_input_push_owner(owner, ev);
     #[cfg(all(target_arch = "aarch64", any(feature = "baremetal", feature = "tegra_el0")))]
@@ -1130,7 +1190,7 @@ pub fn reask_forget() {
 /// NOTIFY's `ACT_ANSWER`: the TOAST verb's button was pressed — the poster gets `INPUT_EV_DIALOG_ANSWER` on its own
 /// ring (by identity, never the focused slot), exactly as an alert's answer.
 pub fn toast_answer(owner: u64, token: u8, ix: u8) {
-    reply(owner, token, ix, "ok");
+    reply(owner, gen_of(owner), token, ix, "ok"); // VUGF2 B3: a toast row carries no generation (toast.rs is outside this fix), so its answer is fenced by nothing new
 }
 
 /// `tests refusalui` (R80: run only when asked; model-only, headless):

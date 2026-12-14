@@ -4447,7 +4447,7 @@ pub fn clear_handle_row(asid: u64) {
     // This closes the U7-documented sys_xfer TOCTOU (exit + recycle + consume inside the deposit window).
     ASID_GEN[asid as usize].fetch_add(1, Ordering::AcqRel); net6_free_owner(asid); #[cfg(feature = "desktop_firmware")] crate::video::wm::spawn_focus_forget(asid); crate::video::wm::app_records_teardown(crate::video::wm::owner_of_launch(asid)); // ARMFORGET-ARM (B1171): wm forgets the dying tenant's name + path (+ the early record under busreg) at the generation bump, final release only, Pi and Orin (wm tail). FOCUSARM64 (SR180): the unconsumed SPAWN-FOCUS token and focussteal's record die with the tenant, x86 `clear_handle_row`'s twin (LINE-NEUTRAL fold, code before this comment). NET6 — close every socket this dying address space still owns, so an EL0 program that exits with sockets open frees its registry slots instead of leaking them for the boot's life. Placed with the generation bump, before the handle sweep, for the same reason that bump is first: past this point nothing the dying tenant held can be resolved. ⚠ LINE-NEUTRAL append — `#[inline(always)]`-empty knob-off, body at the FILE TAIL.
     #[cfg(feature = "desktop_firmware")]
-    crate::video::dialog::owner_gone(crate::video::wm::owner_of_launch(asid)); // VUGF2 condition 1: the dying tenant's dialogs are dropped at the next dialog::service pass
+    crate::video::dialog::owner_gone(crate::video::wm::owner_of_launch(asid), ASID_GEN[asid as usize].load(Ordering::Acquire).wrapping_sub(1)); // VUGF2 B3: the DYING tenant's generation (the bump at this function's top already ran, so bumped - 1). VUGF2 condition 1: the dying tenant's dialogs are dropped at the next dialog::service pass
     for i in 0..NHANDLE {
         // Clear the value first (Empty => `handle_resolve` bails as NoHandle before reading rights/kind), then
         // the rights and kind — so no intermediate state is ever a live handle with wrong rights/kind.
@@ -27858,4 +27858,15 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 /// ARMLATE-KNOBOFF — `row`'s current generation (`u64::MAX` for a row outside the table, which no stamp equals).
 pub fn slot_gen(row: usize) -> u64 {
     if row < ASID_GEN.len() { ASID_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
+}
+
+/// VUGF2 B3: the CURRENT generation of the tenant the wm key `owner` names — on aarch64 the wm owner IS the asid
+/// (`bus_fulfil` is stamped `asid`, teardown records `owner_of_launch(asid)` = `asid`), so this is `ASID_GEN[asid]`,
+/// bumped at the top of [`clear_handle_row`]. `0` for asid 0 and out-of-range keys (never allocates: `peek`).
+#[cfg(feature = "desktop_firmware")]
+pub fn owner_gen(owner: u64) -> u64 {
+    if owner == 0 || owner as usize > crate::procslot::SLOT_ID_MAX {
+        return 0;
+    }
+    ASID_GEN.peek(owner as usize).map_or(0, |g| g.load(Ordering::Acquire))
 }

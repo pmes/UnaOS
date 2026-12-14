@@ -14995,7 +14995,7 @@ pub fn clear_handle_row(slot: usize) {
     // `sys_thread_spawn` — a killed threaded program leaks no rows permanently.
     user_input_revoke_slot(slot);
     #[cfg(feature = "wc")]
-    crate::video::dialog::owner_gone(crate::video::wm::owner_of_launch(slot as u64)); // VUGF2 condition 1: the dying tenant's dialogs are dropped at the next dialog::service pass
+    crate::video::dialog::owner_gone(crate::video::wm::owner_of_launch(slot as u64), SLOT_GEN[slot].load(Ordering::Acquire).wrapping_sub(1)); // VUGF2 B3: the DYING tenant's generation (the bump above already ran, so bumped - 1). VUGF2 condition 1: the dying tenant's dialogs are dropped at the next dialog::service pass
     // VUGPAUSE-2/x86: and the park flag — THE ONLY PLACE IT MAY BE CLEARED other than by the parker
     // itself on its normal return. `user_input_revoke_slot` above resets the ring but must not touch
     // this, because `clear_input_row` is shared with the focus-ARRIVAL path; see `USER_INPUT_PARKED`.
@@ -32616,4 +32616,15 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 /// ARMLATE-KNOBOFF — `row`'s current generation (`u64::MAX` for a row outside the table, which no stamp equals).
 pub fn slot_gen(row: usize) -> u64 {
     if row < SLOT_GEN.len() { SLOT_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
+}
+
+/// VUGF2 B3: the CURRENT generation of the tenant the wm key `owner` (`slot + 1`) names — `SLOT_GEN[slot]`, bumped at
+/// the top of [`clear_handle_row`]. `0` for the kernel band, `0` and out-of-range keys (never allocates: `peek`).
+/// `video::dialog` stamps a dialog's `gen` with it at post and compares it at reply, drop and `asks_owner`.
+pub fn owner_gen(owner: u64) -> u64 {
+    let Some(slot) = (owner as usize).checked_sub(1) else { return 0 };
+    if owner >= crate::video::wm::KERNEL_OWNER_BASE || !slot_in_range(slot) {
+        return 0;
+    }
+    SLOT_GEN.peek(slot).map_or(0, |g| g.load(Ordering::Acquire))
 }
