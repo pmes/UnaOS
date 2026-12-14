@@ -19,3 +19,14 @@ Executor striaexport, branch `exec-rmbp-striaexport`, base c14639468. Ledger SR1
      cover a moov. SR1397's finish-peak test, with nothing left to free, reds on that one (see its log);
    - no_std: `cargo build -p demux_core` green (`logs/sr1396-nostd.txt`); a planted `std` use refused
      (`logs/sr1396-nostd-gored.txt`).
+4. **The table pushed live** (SR1397): `Mp4Stream` keeps one `Table` per track (`Streamed { spec, table }`); a pushed
+   sample's bytes go to the sink and only its table entry stays. The pins are green unedited and the held heap is exactly
+   the closed form (`logs/sr1397-binaries.txt`). On the 2-hour shape: 4,248,544 B held, 4,314,656 B at finish
+   (5,698,432 / 5,764,544 with B pictures); before, 47.2 / 59.8 / 69.1 MB. Go-reds:
+   - `Blocks` replaced by one doubling `Vec`: the push peak 14,746,595 B over a final 12,649,440 at 1e6 samples, red
+     (`logs/sr1397-gored-doubling.txt`);
+   - the chunk offsets as u64: the closed form red (`logs/sr1397-gored-u64-offsets.txt`);
+   - the moov built in a `Vec` at finish (the mutation that did not red at SR1396): finish adds 80,416 B at 997
+     samples and the 2-hour finish peak is 15.65 MB, red; the 2-hour write pin red too
+     (`logs/sr1397-gored-moov-in-vec.txt`);
+   - no_std: `cargo build -p demux_core` green (`logs/sr1397-nostd.txt`).

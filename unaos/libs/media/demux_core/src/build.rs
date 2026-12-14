@@ -1199,12 +1199,11 @@ impl Sink for Vec<u8> {
     }
 }
 
-/// One streamed track: its spec, the samples' tables (data emptied once written), sizes and file offsets.
+/// One streamed track: its spec and its sample table (DEMUX-STREAM-TABLE SR1397: about 8 B a sample, pushed live; the
+/// sample's bytes are the file's once written).
 struct Streamed {
     spec: TrackSpec,
-    samples: Vec<SampleSpec>,
-    sizes: Vec<u32>,
-    offsets: Vec<u64>,
+    table: Table,
 }
 
 /// NLE6EXPORT-STREAM (B963): an MP4 written as it is made. [`Mp4Stream::begin`] writes the ftyp and a 64-bit `mdat` header,
@@ -1236,7 +1235,7 @@ impl<S: Sink> Mp4Stream<S> {
 
     /// Add a track (any time before `finish`; the moov lists tracks in this order); its index for [`Mp4Stream::push`].
     pub fn track(&mut self, spec: TrackSpec) -> usize {
-        self.tracks.push(Streamed { spec, samples: Vec::new(), sizes: Vec::new(), offsets: Vec::new() });
+        self.tracks.push(Streamed { spec, table: Table::new() });
         self.tracks.len() - 1
     }
 
@@ -1247,18 +1246,16 @@ impl<S: Sink> Mp4Stream<S> {
     }
 
     /// Write sample `s` of track `track` (an index from [`Mp4Stream::track`]) at the end of the file.
-    pub fn push(&mut self, track: usize, mut s: SampleSpec) -> Result<(), S::Error> {
+    pub fn push(&mut self, track: usize, s: SampleSpec) -> Result<(), S::Error> {
         self.sink.write_at(self.end, &s.data)?;
         let n = s.data.len();
         let t = &mut self.tracks[track];
-        t.offsets.push(self.end);
-        t.sizes.push(n as u32);
+        t.table.sample(n as u32, s.duration, s.dts, s.pts, s.keyframe);
+        t.table.chunk(self.end);
         if t.spec.kind == TrackKind::Video {
             self.video_bytes += n as u64;
         }
         self.end += n as u64;
-        s.data = Vec::new();
-        t.samples.push(s);
         Ok(())
     }
 
@@ -1279,18 +1276,10 @@ impl<S: Sink> Mp4Stream<S> {
         let mut o = opts.clone();
         o.chunk = 1;
         o.co64 = opts.co64 || self.end > u32::MAX as u64;
-        // DEMUX-STREAM-TABLE (SR1396): each track's entries become its table, the track freed as it goes; the ONE moov
-        // writer then writes the moov straight to the file's end through its 64 KiB buffer (no moov in memory).
-        let mut tables: Vec<(TrackSpec, Table)> = Vec::with_capacity(self.tracks.len());
-        for t in core::mem::take(&mut self.tracks) {
-            let mut table = Table::new();
-            for ((s, &size), &off) in t.samples.iter().zip(t.sizes.iter()).zip(t.offsets.iter()) {
-                table.sample(size, s.duration, s.dts, s.pts, s.keyframe);
-                table.chunk(off);
-            }
-            tables.push((t.spec, table));
-        }
-        let pairs: Vec<(&TrackSpec, &Table)> = tables.iter().map(|(s, t)| (s, t)).collect();
+        // DEMUX-STREAM-TABLE (SR1396 / SR1397): the ONE moov writer writes the moov from the tables the pushes kept, straight
+        // to the file's end through its 64 KiB buffer (no moov in memory).
+        let tracks = core::mem::take(&mut self.tracks);
+        let pairs: Vec<(&TrackSpec, &Table)> = tracks.iter().map(|t| (&t.spec, &t.table)).collect();
         let mut out = moov::SinkOut::new(&mut self.sink, self.end);
         moov::moov(&mut out, &pairs, &o, x, movie_ts, 0)?; // STRIAEXPORT (SR1365): the chapters, as mp4_with writes them (none when empty)
         out.flush()?;
