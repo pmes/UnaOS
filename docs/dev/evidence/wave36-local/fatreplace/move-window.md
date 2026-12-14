@@ -8,8 +8,13 @@ What is built (c77dfff2f, 1bdb6fe2d), so the design only covers what is left:
   destination and retires the source in ONE sector write. `rename_lfn_in_dir` does the same when the new run's
   last sector is the old short entry's sector (the `fold` case).
 - A failed destination head+size write withdraws the destination stub (`movewin` leg `stub=withdrawn`).
-- Since 1bdb6fe2d, once `move_entry` has tried a write, every error answers Io (never Busy or Stale). A failed
-  withdraw on the source-changed path also answers Io.
+- Since f54755190 (R16), `move_entry` answers Stale only when the source changed and the stub's withdraw landed
+  (nothing of the move left); every other error after its first step answers Io with ONE live name: a hold that
+  never wrote or a failed same-sector write withdraws the stub; a failed destination write withdraws the
+  destination; a failed source retire re-reads the source (still live on the head: the destination is withdrawn;
+  gone: it is kept). One case keeps both names: the source retire failed AND the re-read of the source failed.
+  `rename_lfn_in_dir` (480d5645d): Busy or Stale only before its first write; after it, Io, and the new short entry
+  is withdrawn when the old one still reads as located.
 - The cut between the two steps in the cross-sector case is left in place. The lane asserts it plainly as
   `movewin=…,dup` (QUEUE MOVEWIN).
 

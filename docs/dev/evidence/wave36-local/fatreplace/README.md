@@ -237,7 +237,7 @@ aarch64: compile-only (x86 and aarch64 witness builds type-check), unshown.
 ## R15 (move window items 1-4; R14 review items 1-9): the witness at 1bdb6fe2d
 
 Lane `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300`, clean tree at 1bdb6fe2d, run once. It started with no other
-`qemu-system` running. Excerpts (awk): `r15-testfat-sf-excerpt.log`; the FATREPLACE line is line 1969 of the full capture (kept in exec scratch `fatreplace/r15-lane-serial.log`, not committed).
+`qemu-system` running. Full capture: `r15-testfat-sf-serial.log` (committed in R16); the FATREPLACE line is its line 1969. Excerpts (awk): `r15-testfat-sf-excerpt.log`.
 
 ```
 :: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=90 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
@@ -265,8 +265,10 @@ The R14 review (PASS WITH CONDITIONS), item by item:
    - The six `FatBackend` mutators take NAMESPACE after the volume lock (`replace::ns_hold`, EL0 FAT volume only).
    - Order: volume slot, NAMESPACE, DIR/FAT. No NAMESPACE holder calls a `MountTable` composite or a mutator.
    - replace.rs's header says so. aarch64 compile-only, no leg.
-2. **`move_entry` after a write answers Io** (1bdb6fe2d). After a write was tried, it never answers Busy or Stale.
-   A failed withdraw on the source-changed path answers Io. The "idempotent" comment is corrected.
+2. **`move_entry` errors** (1bdb6fe2d; R16 corrects this line). At 1bdb6fe2d the destination fields write and the
+   source retire answered Io and the source-changed withdraw answered Io when it failed; but a Busy before the hold's
+   first write, a failed same-sector write, and a failed source retire still left a second name (R16 review item 2).
+   What the code does after R16 is under "R16" below. The "idempotent" comment is corrected.
 3. **Every FAT copy is read before any is written** (1bdb6fe2d), in `set_fat_entry_inner` and `removable::fat1_set`.
    No leg separates it (`claimfault=ok` still holds).
 4. **The first-save 8.3 duplicate scan runs inside the DIR hold** (1bdb6fe2d, `publish_staged`). No leg of its own;
@@ -292,3 +294,83 @@ C (the trash door): the seat ruled that a removable FAT volume admits the active
 
 aarch64: compile-only. The x86 (witness) and aarch64 (witness, virt_el0) builds type-check with 0 errors at
 1bdb6fe2d. Unshown.
+
+## R16 (the review of 90e7db0a1..8159bf127: one blocker, six findings): the witness at f54755190
+
+Lane `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300`, clean tree at f54755190, run once (rc=1, run to its end, not
+truncated: 2739 lines). No other QEMU of this seat ran; three other seats' `qemu-system` were running at its start
+(the runner waited over an hour for an empty machine, then ran under the round's "no other QEMU of yours" order).
+Full capture: `r16-testfat-sf-serial.log`; the FATREPLACE PASS is its line 1959. Excerpts (awk):
+`r16-testfat-sf-excerpt.log`.
+
+Red on this run, none from this code: the six base reds (VERDICTS, HELPVERB, TSTE vfsroute.refuse, X86BIND, zeolite,
+TESTF) plus `S5DRAIN` and `SERWIRE`, both registered serial-drain flakes (docs/dev/FIXTURE_FLAKES.md); `PWRDRAIN`
+passed this time. Spec replay (`r16-x86-fat-spec-replay-excerpt.txt`, rc=1): the FATREPLACE REQUIRE green, its three
+FORBIDs at 0 hits; 26/41 required and 12 forbidden hits overall, as in R14 and R15.
+
+```
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=90 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+```
+
+Commits: 8096b2bdd (item 1), cee6f1762 (item 5), 6fc714930 (item 6), 480d5645d (item 3), f54755190 (items 2 and 7,
+the legs). Type-checks once at f54755190: x86 (witness) and aarch64 (witness, virt_el0), 0 errors.
+
+1. **NAMESPACE span (the blocker).**
+   - On the aarch64 EL0 FAT volume the six `FatBackend` mutators take NAMESPACE after `mount_source` and only over
+     their directory writes. NAMESPACE is IRQ-masked.
+   - unlink, truncate(0) and remove_dir hold it over the compared `0xE5` write (remove_dir from its locate), then
+     free the chain after it drops.
+   - create holds it from the locate to the directory write.
+   - rename holds it over `rename_entry` / `move_entry` only.
+   - write and a zero-extend hold it only around `write_grow`'s publish (`FatFs::ns_pub`, read by
+     `publish_dirent_if`), never across the free of a refused chain.
+   - **Worst-case masked span, by reading the code (not measured):**
+     - **Create of a directory in a full parent.** It costs:
+       - the parent walk and slot scan (directory sector reads);
+       - growing the parent by one cluster, then the child's own cluster. Each is a claim (one FAT RMW per copy),
+         zeroing `sec_per_clus` sectors (64 sector writes at 32 KiB clusters) and a link (one FAT RMW per copy);
+       - the entry RMW and the `.`/`..` write;
+       - on the boot's first FAT write only, `fsinfo_unknown`'s two reads and one write.
+       In total, about 2 x 64 sector writes plus about 10 RMWs, polled.
+     - A move whose destination directory must grow costs the same, less the child cluster.
+     - An unlink, truncate(0) or publish is ONE sector RMW, plus the prior-sector LFN retire.
+     - remove_dir adds a read of the child directory and a walk of its chain in the FAT.
+     - No chain free and no data write is under it.
+2. **`move_entry`** (f54755190).
+   - A changed source answers Stale only when the stub's withdraw landed.
+   - Every other error after the stub answers Io, with one live name:
+     - a hold that never wrote (read error, Busy exhausted), or a failed same-sector write: the stub is withdrawn;
+     - a failed destination write: the destination is withdrawn;
+     - a failed source retire: the source is re-read. Still live on the head: the destination is withdrawn. Gone: it
+       is kept.
+   - Residual: both names stay when the source retire failed AND its re-read failed.
+   - New `movewin` legs on the fault-index harness:
+     - the same-sector commit write refused (ERR 1): `withdrawn`;
+     - the cross-sector source retire refused with no cut (ERR 2): `withdrawn`.
+   - The spec requires `movewin=one,withdrawn,dup,withdrawn,withdrawn`.
+   - 2(a), Busy before the hold's first write, has no leg: the hook faults writes, not reads.
+3. **`rename_lfn_in_dir`** (480d5645d).
+   - Busy or Stale only before its first write. After `write_lfn_run` was tried: Io.
+   - When the old short entry still reads as located, the new short entry is withdrawn.
+   - The comment at the hold is corrected.
+   - No leg: the run's write indices across sectors did not fit the harness cheaply.
+4. **QUEUE R15 item (4)** is reworded: a stale first cluster in `write_grow` can overwrite and extend another file's
+   clusters.
+5. **FSInfo.**
+   - Io or Busy is retried at the next FAT write.
+   - Any other refusal marks the volume done after one `[fat] fsinfo not markable` line. Residual: its free count
+     stays as found.
+6. **The duplicate-scan comment** now says "no second entry with this 8.3 field". The case-variant long-name gap and
+   the longer DIR hold over the whole-directory walk are queued.
+7. **Evidence.**
+   - claimfault now runs FIRST in the fixture, before any leg changes files.
+   - Why it read `tail` under M4 at 1bdb6fe2d was not shown. No mutation was run this round. One reading, not
+     established: a later leg's FAT layout moved the sector case 2 picks.
+   - The two `E0133` notes are in the UN-mutated build too: the R15 lane build log has them, from
+     `crates/bootloader/src/main.rs` (`read_volatile` outside an `unsafe` block). They are warnings and are not
+     from this branch's files.
+   - The R15 full capture is now committed (`r15-testfat-sf-serial.log`), so its "line 1969" reference stands.
+   - The R15 over-claim "answers Io after any write" is corrected here and in the LEDGER row.
+
+Not run: the whole `./arroyo check`, any aarch64 run, mutations, a leg for 2(a) and for 3, legs for R15 items 1, 3,
+4, 5, 6, a rename fold leg.

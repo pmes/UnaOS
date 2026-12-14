@@ -1,0 +1,7 @@
+# R16 spec replay: python3 scripts/mbench.py --replay <r16 capture> --spec scripts/specs/x86-fat.spec --platform x86 (rc=1)
+  ✅ REQUIRE    :: FATREPLACE: writes=[0-9]+ publish_at=[0-9]+ cases=[0-9]+ replaced=[0-9]+ kept=[0-9]+ unsure=[0-9]+ mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 .* create_mixed=0 .* contended=blocked nametie=true fence=true .* xclaim=ok .* xclaim_dup=0 spacer=true 
+  ✅ FORBID     FATREPLACE:.*-> FAIL
+  ✅ FORBID     FATREPLACE:.*-> SKIP
+  ✅ FORBID     :: FATRACE:
+  ❌ MBENCH FAIL — 26/41 required witnesses, 12 forbidden hit(s), 2739 lines scanned [mode unknown: no run sidecar]
+       FIRST-SHORTFALL x86-fat.spec:31 REQUIRE U9x: real File writes.*-> PASS
