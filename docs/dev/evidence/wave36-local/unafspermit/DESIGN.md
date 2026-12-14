@@ -215,7 +215,7 @@ In `nospace_room` (and the split path's staged drop), on `NoSpace` with a permit
 4. Else ONE drop commit removes every version of the needed prefix (no `RING_MAX` cap on permitted drops), then the
    op runs. The permit is consumed (R2-6).
 - `need` is the verb's charge (R2-7), an upper bound for the op. The only row with "versions gone, save not made" is a
-  landed drop followed by an op that fails for another cause (a fault, or `NoSpace` if the charge was short); it is
+  landed drop followed by an op that fails by an I/O fault ([R3] a short charge is ruled out by R3-B1); it is
   answered as CONTRACT5 answers that op, and the removed versions are reported (R2-10).
 - A refcount-map read fault while computing `freeable` answers `Storage(Io)` (CONTRACT5 D6), nothing removed.
 
@@ -340,7 +340,7 @@ K4. Every kernel `match` on `FileSystemError` has a wildcard (CONTRACT5 A10), so
 | no permit, room short | `Err(NoSpace)` / `NotLanded{NoSpace, unwound: true}` | +0 | +0 | +0 |
 | permit, `free + freeable < need` | same as above, nothing removed | +0 | +0 | +0 |
 | permit, drop commit lands, op lands | `Ok` / `Landed` | +k (one commit) | +0 (+1 if T2(a) caps) | drop + op |
-| permit, drop lands, op fails (fault or short charge) | the op's CONTRACT5 answer; `last_permitted` names the k | +k | as above | drop + op's |
+| permit, drop lands, op fails by an I/O fault (the only such row, R3-B1) | the op's CONTRACT5 answer; `last_permitted` names the k | +k | as above | drop + op's |
 | permit, drop commit NotLanded | `NotLanded{cause}` (CONTRACT5 `drop_cause`) | +0 | +0 | drop's |
 | permit, drop commit in doubt | `NotLanded{DropInDoubt(d) / DropVolumeAtRisk(d)}`, `d` names the whole set | +0 until `d` resolves Landed | +0 | drop's |
 | `drop_versions`, lands | `Ok(freed)` | +k | +0 | 1 |
@@ -418,3 +418,170 @@ Also:
   crate would compute (blocks whose every reference is that snapshot) — not in this round; the cloud keeps AtLeast.
 - O4: `put_file`'s unlink-first (K3) loses a store's old file on NoSpace; moved off by S3's safe-save work, not here.
 - O5: a person's permit given to a call that then needs no room is spent unused (R2-6); the face asks again next time.
+
+# ROUND 3 (after MEASURE: FAIL at 73752d5a3 on B1 and B2)
+
+Supersedes round 2 where they differ. Line numbers at 73752d5a3 (crate code as at 64e44bd3b). Design only; nothing ran.
+
+## R3-B1. "Drop lands, op short" is ruled out by the pre-check
+
+(a) `replace_fresh`'s need adds every large attribute. `create_file_with_attrs_inner` (fs.rs:3982-4016) spills each
+    attribute that is large (Vector > 64 entries, Blob or String > 256 bytes) through `allocate_and_write_extents` of
+    its `codec::serialize` bytes, and writes the inode block, BEFORE the data. New need (fs.rs:3584):
+    `blocks(data) + sum over large attrs of ceil(serialize(v).len() / BLOCK_SIZE) + ROOM_MARGIN_REPLACE_FRESH`.
+    The "is large" test moves to one private `fn attr_spills(&AttributeValue) -> bool` used by both lines, so the
+    charge and the spill cannot disagree. Test `room_threshold_per_verb` (tests/room_permit.rs, the form of
+    tests/replace_review.rs:483 `review_space_threshold`): for each verb (write_data, write_data extending past
+    HELDCAP on the split path, truncate_data growth, replace_data keep false/true, replace_fresh with two large
+    attributes) x (Path::Auto, Path::Split): a volume whose versions are all listed in the permit and whose free count
+    AFTER the drop is exactly `need` -> the op lands (Landed / Ok, bytes and attributes as asked); the same volume one
+    block shorter -> NoSpace, nothing removed, `versions_permitted` +0. The enumeration also asserts: no run answers
+    NoSpace after a landed permitted drop.
+(b) The check is signed. `free_blocks()` saturates (fs.rs:1807-1809) and would hide a reserve deficit. The pre-check is
+    `refmap.free_blocks() as i128 - reserve_blocks() as i128 + freeable(prefix) as i128 >= need as i128`.
+    `drop_versions` reports freed the same way: `Result<i64, _>`, the change of the map's own count
+    (`refmap.free_blocks()` after minus before, unsaturated); negative when the listed blocks were shared and the drop
+    commit's metadata cost more. Signature (replaces R2-4's):
+    `pub fn drop_versions(&mut self, permit: RoomPermit) -> Result<i64, FileSystemError>;`
+(c) `m(b)` counts references from the PREFIX's versions only, over the deduplicated block set: for prefix P,
+    `freeable(P) = |{ b : b in a block of P's extents, refcount(b) == m_P(b) }|`, `m_P(b)` = the number of extent
+    references to `b` from versions in P; each block counted once. `freeable` is recomputed per prefix (it grows
+    with the prefix, so the first prefix that passes is the shortest). Test `prefix_counts_only_its_own_references`:
+    file f keeps v1 (older) and v2 sharing k blocks, both listed; need is met by v1's private blocks; v1 alone is
+    removed, v2 stays, and `freeable({v1})` excludes the k shared blocks (asserted through `drop_versions`' freed).
+(d) A permitted room-making is sized for the WHOLE write. In `write_data_staged` (fs.rs:3154-3162) the need passed to
+    the permitted room-making is `(data.len() as u64).div_ceil(BLOCK_SIZE) + ROOM_MARGIN_WRITE_DATA`, not the
+    HELDCAP chunk's (`chunk_span`, fs.rs:3173-3187). With no permit the need stays the chunk's (unchanged). So an
+    extending write split in chunks cannot spend the drop on chunk 1 and answer NoSpace on chunk 2 (covered by (a)'s
+    split-path row).
+Failure table: the "short charge" wording is removed (round 2's table and R2-1 edited in place); the only row with
+versions gone and the save not made is a landed drop followed by an I/O fault.
+
+## R3-B2. No store loses its contents on a full volume
+
+The kernel's `MountTable::put_file` (fs/vfs.rs:4003-4011) unlinks an existing file before it creates and writes, so a
+NoSpace answer leaves no old copy. `put_file_atomic` (fs/vfs.rs:4038-4060) writes `<path>.new`, reads it back, and only
+then unlinks and renames; any failure before the unlink leaves `path` as it was. This arc makes NoSpace reachable where
+a version used to be removed, so every store that rewrites a file moves to `put_file_atomic` in this arc.
+
+Every `.put_file(` call site in crates/kernel/src at 73752d5a3: 29 (27 outside vfs.rs). `put_file_atomic` call sites:
+4 (prefs.rs:497, :1870, video/settings.rs:4880, video/textedit.rs:479), each keeps the old copy. Binding callers:
+prefs `write_all` (prefs.rs:195-196; callers :945, :954, :965, :1768, :1990, :2198, :2413), trash `write_file`
+(fs/trash.rs:135-136; trash_core lib.rs:374, :418), export `write_file` (video/export.rs:313-315; video/vplay.rs:2411,
+the NLE's EDL save). The measurer's 35 may count bindings or atomic sites differently; every site is below.
+
+| # | site | file written | keeps old copy on NoSpace | change |
+|---|---|---|---|---|
+| 1 | bootwit.rs:176 | `boot.last` count, rewritten each boot | no | C1 |
+| 2 | bootwit.rs:192 | `boot.<n>` witness, rewritten by each flush of a boot | no | C2 |
+| 3 | bootwit.rs:216 | `diag.<n>.md`, read, appended, rewritten | no | C3 |
+| 4 | prefs.rs:196 | `write_all`: selftest restores, `restore_domain` | no | C4 |
+| 5 | sonde.rs:823 | next free name, nothing overwritten (sonde.rs:601) | yes (no old file) | none |
+| 6 | selfdiag.rs:150 | ring-3 `PATH_W_TRUNC` (selfdiag kernels): a caller's file | no | C5 |
+| 7 | selfdiag.rs:239 | fixture source, a compile-time constant re-laid each run | no | none: fixture |
+| 8 | selfdiag.rs:241 | fixture owners table, constant | no | none: fixture |
+| 9 | selfdiag.rs:302 | `<fp>~dgn` temp | yes (temp) | none |
+| 10 | selfdiag.rs:304 | copy-back over the fixture source; the bytes stay in `~dgn` on failure | no | none: fixture |
+| 11 | selfdiag.rs:323 | `diag.0.md` under the fixture's scratch dir | no | none: fixture |
+| 12 | shell.rs:572 | the `write` verb: a person's direct save | no | C6 |
+| 13 | drivers/hda_play.rs:430 | `TEST.WAV`, synthesized each run | no | none: fixture |
+| 14 | video/panicscreen.rs:386 | the boot's panic log, a new name per boot | yes (no old file) | none |
+| 15 | video/panicscreen.rs:397 | `/var/log/panic.last` marker | no | C7 |
+| 16 | video/panicscreen.rs:474 | `/var/log/boot.last` count | no | C8 |
+| 17 | video/panicscreen.rs:581 | probe, written then unlinked | yes (scratch) | none |
+| 18 | fs/vfs.rs:4040 | `put_file_atomic`'s `<path>.new` | yes (`path` untouched) | none |
+| 19 | fs/vfs.rs:4053 | `put_file_atomic`'s direct write on a volume with no rename (FAT) | no | none: not UnaFS; no rename there |
+| 20 | fs/trash.rs:136 | the Trash index (trash_core lib.rs:374, :418) | no | C9 |
+| 21 | video/shotmask.rs:414 | `<stem>.MSK`, empty then streamed by `write_all_at` | no | none here: QUEUE finding F1 |
+| 22 | drivers/ehci/bthid.rs:2489 | a bond's store file, rewritten on re-pair | no | C10 |
+| 23 | video/player.rs:863 | `PLAYERFX.WAV` fixture | no | none: guarded file, fixture |
+| 24 | video/player.rs:1360 | NLE fixture reels and EDL | no | none: guarded file, fixture |
+| 25 | video/player.rs:2030 | `size_leg` test files | no | none: guarded file, fixture |
+| 26 | video/export.rs:289 | export output, empty then streamed | no | none here: QUEUE finding F1 |
+| 27 | video/export.rs:314 | `write_file`: the NLE's EDL save (vplay.rs:2411), a person's save | no | C11 |
+| 28 | video/quarry/columns.rs:1190 | `Q2NOTE.MD` test leg | no | none: fixture |
+| 29 | video/quarry/ops.rs:1307 | "name (version N)" copy a person asked for | no | C12 |
+
+Rows that lose the old copy today: **24**. After C1-C12: 12, none a store: 7 fixtures (#7, 8, 10, 11, 13, 28 and
+#25's test), 2 guarded fixtures (#23, 24), FAT's no-rename path (#19), and the two streaming writers (#21, #26).
+F1 (QUEUE, not this arc): an output streamed by `write_all_at` (mask, export) cannot use `put_file_atomic` (it needs
+the whole body); it should stream to `<out>.new` and rename at its close, as `put_file_atomic` does.
+
+The lines (before -> after; every one line-neutral; the trailing comments kept):
+- C1 bootwit.rs:176 `let _ = mt.put_file(&last_path(), format!("{}\n", n).as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL);`
+  -> `let _ = mt.put_file_atomic(&last_path(), format!("{}\n", n).as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL);`
+- C2 bootwit.rs:192 `let ok = mt.put_file(&witness_path(n), &text, crate::fs::vfs::KERNEL_PRINCIPAL).is_ok();`
+  -> `let ok = mt.put_file_atomic(&witness_path(n), &text, crate::fs::vfs::KERNEL_PRINCIPAL).is_ok();`
+- C3 bootwit.rs:216 `mt.put_file(&p, &all, crate::fs::vfs::KERNEL_PRINCIPAL).is_ok()`
+  -> `mt.put_file_atomic(&p, &all, crate::fs::vfs::KERNEL_PRINCIPAL).is_ok()`
+- C4 prefs.rs:196 `store_mt().put_file(p, b, crate::fs::vfs::KERNEL_PRINCIPAL).map(|_| ()).map_err(..)`
+  -> `store_mt().put_file_atomic(p, b, crate::fs::vfs::KERNEL_PRINCIPAL).map(|_| ()).map_err(..)` (the `map_err`
+  closure unchanged)
+- C5 selfdiag.rs:150-151 `let w = mt.put_file(path, data, who).map_err(|e| errno(&e))?;` /
+  `return Ok((Vec::new(), w as i64));` -> `mt.put_file_atomic(path, data, who).map_err(|e| errno(&e))?;` /
+  `return Ok((Vec::new(), data.len() as i64));` (put_file's count is `data.len()` on success: write_all_at)
+- C6 shell.rs:572 `match mt.put_file(&path, data, SHELL_PRINCIPAL) {`
+  -> `match mt.put_file_atomic(&path, data, SHELL_PRINCIPAL).map(|_| data.len()) {`
+- C7 video/panicscreen.rs:397 `let marked = mt.put_file(MARKER, &m[..ml], crate::fs::vfs::KERNEL_PRINCIPAL).is_ok();`
+  -> `let marked = mt.put_file_atomic(MARKER, &m[..ml], crate::fs::vfs::KERNEL_PRINCIPAL).is_ok();`
+- C8 video/panicscreen.rs:474 `let _ = mt.put_file(last, &d[..k], crate::fs::vfs::KERNEL_PRINCIPAL);`
+  -> `let _ = mt.put_file_atomic(last, &d[..k], crate::fs::vfs::KERNEL_PRINCIPAL);`
+  (C7/C8 run on the panic path after `heap_free` (panicscreen.rs:355); the swap adds one `format!` and a read-back.)
+- C9 fs/trash.rs:136 `self.0.put_file(path, bytes, P).map(|_| ()).map_err(err_s)`
+  -> `self.0.put_file_atomic(path, bytes, P).map(|_| ()).map_err(err_s)` (the coordinator's ":135" is the fn line)
+- C10 drivers/ehci/bthid.rs:2489 `let file = mt.put_file(&p, line.as_bytes(), K);`
+  -> `let file = mt.put_file_atomic(&p, line.as_bytes(), K);` (only `Err` is read, :2490)
+- C11 video/export.rs:314 `...put_file(path, body, crate::fs::vfs::KERNEL_PRINCIPAL).map(|n| n as u64).map_err(..)`
+  -> `...put_file_atomic(path, body, crate::fs::vfs::KERNEL_PRINCIPAL).map(|_| body.len() as u64).map_err(..)`
+- C12 video/quarry/ops.rs:1307 `t.put_file(&dst, &bytes, P).map_err(err_s)?;`
+  -> `t.put_file_atomic(&dst, &bytes, P).map_err(err_s)?;`
+None of these files is guarded. K3 of round 2 is replaced by this table. What `put_file_atomic` does not change: the old
+file is still unlinked and a new inode renamed over it, so its owner/grant rows and its versions go on a successful
+save as they do today (UnaFS: `release_inode`); that is S3's road (`replace_fresh` below), not this arc.
+
+## R3-C. Conditions written in
+
+C-1. `replace_fresh` carries the ring AND keeps the contents it replaces as the newest kept version (when the volume
+     keeps versions, `versions_armed`; else unchanged). In `replace_fresh_once` (fs.rs:3649) the old inode's ring
+     bytes and ledger row move to the new inode, then the old inode's `chunks` are pushed as one `VersionEntry`
+     through `version_keep` (references move: the old inode gives up its `chunks`, so no incref, no decref; `kept` =
+     the old file's data blocks). No new data block is spent, so the need of R3-B1(a) is unchanged by it; the ring and
+     ledger rewrites are metadata. Ring cap: under T2(a) the push can make 9 entries; the file's own oldest goes, its
+     references are released, counted in `versions_dropped` (never in `versions_permitted`), and the face says so.
+     Under T2(b) nothing goes and a ring longer than `RING_MAX` needs the v8 format change (versions.rs:194); until
+     the owner rules, (a) is what the code does. R2-2's "the replaced contents are not added as a version" is
+     withdrawn. Test `replace_fresh_keeps_the_replaced_contents_as_newest` (bytes of the newest version == the old
+     file's; ring len +1; at 8 entries: oldest gone, `versions_dropped` +1).
+C-2. After a `replace_fresh` the old versions are read under the NEW inode's `owner` and `grants:<p>` rows: the crate
+     sets exactly `attributes` (fs.rs:3541) and does not copy them. The save road must carry the old file's owner and
+     grant rows onto the new inode by passing them in `attributes`. The crate does not enforce it (a fresh save that
+     changes the owner is a supported call: tests/common/replace_harness.rs:404 `new_attrs` sets another owner). The
+     caller must do it: today no kernel code calls `replace_fresh` (grep at 73752d5a3: no caller outside the crate),
+     so the duty is S3's save road, written into FOR-S3 §5 and into `replace_fresh`'s rustdoc in commit 4. Test
+     `replace_fresh_versions_follow_the_new_owner` records the behaviour.
+C-3. Commit order: K1 lands WITH the commit that changes the behaviour (round 2 had it in commit 6, so the K1 leg would
+     fail on commits 3-5 if run). New order:
+     1. tests/room_permit.rs, the named test only (go-red).
+     2. `ROOM_MARGIN_*` consts, `attr_spills`, the large-attribute charge (R3-B1(a)), the seq rule.
+     3. Kernel B2 lines C1-C12 (behaviour unchanged while room suffices; on NoSpace the old file stays).
+     4. The permit (R2-1 with R3-B1(b)(c)(d), R2-4 with `i64`, R2-5, R2-6, R2-10), `replace_fresh` carrying the ring and
+        keeping the replaced contents, AND kernel K1 + K2, AND every R2-9 test in its new form, AND the rest of
+        room_permit.rs. The crate suite is green here; K1's leg agrees with the crate from this commit on.
+     5. `snapshot_blocks` runs + its test.  6. The API gate.  7. FOR-S3 §5/§8, evidence, LEDGER, QUEUE (F1).
+     Kernel commits 3 and 4 are compiled by the seat's one `./arroyo check` on the merge (R143).
+
+## R3-D. `snapshot_blocks` doc (replaces R2-11's)
+
+```rust
+/// Every block this snapshot pins, metadata included: data, version rings, inode blocks, the spill index; as merged
+/// runs (start, length), sorted, not overlapping within one generation. Runs of two generations may overlap,
+/// because snapshots share blocks. Read only. `SnapshotNotFound(generation)` for an unknown generation.
+pub fn snapshot_blocks(&mut self, generation: u64) -> Result<Vec<(u64, u64)>, FileSystemError>;
+```
+
+## R3-E. O3 corrected
+
+O3: the cloud CAN compute what dropping a snapshot returns: the blocks in that snapshot's runs that are in no other
+snapshot's runs and not reached by its live walk, from `snapshot_blocks` of every retained generation plus the live
+walk. The one gap is the live tree's spill-index blocks, which the cloud's walk does not see; such a block can be
+counted as returned when the live tree still holds it. No crate count is needed for the rest.
