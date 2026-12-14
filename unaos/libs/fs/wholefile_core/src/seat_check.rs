@@ -81,8 +81,9 @@ pub enum Noise {
     RootBusy,
     WalkBusy,
     RootStale,
-    /// The root probe answers NoVolume (the native seat unbound unless a reader holds it): only after the root probe
-    /// answered Read/Keyed on the path, or after the unlock.
+    /// The root probe answers NoVolume (the native seat unbound unless a reader holds it): after the root probe answered
+    /// Read/Keyed on the path or after the unlock, and (READSIDE5, round 5 item 2) ONCE before any such answer: the
+    /// first-ask flip.
     RootFlip,
     ReaderBusy(u8),
     ReaderNotAsked(u8),
@@ -128,6 +129,10 @@ pub struct Prog {
     pub answered: u8,
     /// The root probe answered Read or Keyed on this path (or the root was unlocked).
     pub root_ans: bool,
+    /// READSIDE5: rungs that answered Read on this path (a Retry keeps these and forgets the read errors).
+    pub readok: u8,
+    /// READSIDE5: the one RootFlip before any Read/Keyed root answer has been used on this path.
+    pub flipped: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -363,7 +368,7 @@ pub fn expected(w: &World, unlocked: bool, answered: u8) -> Want {
 }
 
 fn expected_raw(w: &World, unlocked: bool, answered: u8) -> Want {
-    let all = Prog { arrived: 0xff, unlocked, now: 0, verdict: true, answered, root_ans: false };
+    let all = Prog { arrived: 0xff, unlocked, now: 0, verdict: true, answered, root_ans: false, readok: 0, flipped: false };
     // row 1: a keyed native root not yet unlocked (a reader's unkeyed volume ahead of it passes the key)
     if w.keyed && !unlocked && w.root.is_some() && w.native_capable && !w.readers.contains(&Answer::Read) {
         return Want { screen: Screen::Unlock(3), copy: Copy::None, write: Write::None };
@@ -588,6 +593,9 @@ fn record(prog: &mut Prog, pass: &Pass) {
             if matches!(st.rungs[i].mount, Answer::Read | Answer::Failed | Answer::Damaged) {
                 prog.answered |= 1 << i;
             }
+            if st.rungs[i].mount == Answer::Read {
+                prog.readok |= 1 << i;
+            }
         }
         if matches!(st.root, RootSeen::Bound { probe: Answer::Read | Answer::Keyed, .. }) {
             prog.root_ans = true;
@@ -614,7 +622,7 @@ fn noises_for(w: &World, p: &Prog, cfg: &Cfg, mu: u8) -> Vec<Noise> {
         v.push(Noise::RootBusy);
         v.push(Noise::KeyBusy);
         v.push(Noise::KeyFailed);
-        if p.root_ans && w.native_capable {
+        if w.native_capable && (p.root_ans || !p.flipped) {
             v.push(Noise::RootFlip);
         }
     }
@@ -702,7 +710,7 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
     if w.root_late {
         lates.push(4);
     }
-    let p0 = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false };
+    let p0 = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false, readok: 0, flipped: false };
     let canon = |s: &Seat, p: &Prog, a: Asks, st: Option<Seen>, k: Option<[KeyCand; KEY_CANDS]>| -> Key { (s.canon(), Prog { now: p.now.min(ROOT_WALL_MS), ..*p }, a, st, k) };
     let mut parent: HashMap<Key, (Option<Key>, Option<Choice>)> = HashMap::new();
     let k0 = canon(&Seat::new(), &p0, Seat::FIRST_ASKS, None, None);
@@ -774,16 +782,23 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
                                     continue;
                                 }
                                 let was_done = s.done;
-                                let before = p;
-                                // the person's Retry: the machine's paced asks are due now (the kernel's `seat_retry`)
+                                // the person's Retry: the machine's paced asks are due now (the kernel's `seat_press`); READSIDE5:
+                                // the store's asks start again, so the path's read errors are forgotten (the rungs that READ stay)
                                 let asks_now = if c.retry {
-                                    match s.press(Control::Retry) {
-                                        Act::Ask(a) => a,
+                                    match s.press_mu(Control::Retry, mu) {
+                                        Act::Ask(a) => {
+                                            p.answered = p.readok;
+                                            a
+                                        }
                                         _ => *asks, // a published screen: unchanged
                                     }
                                 } else {
                                     *asks
                                 };
+                                if c.noise == Noise::RootFlip && !p.root_ans {
+                                    p.flipped = true;
+                                }
+                                let before = p;
                                 let (out, pass) = run_pass(w, &mut s, &p, c.noise, asks_now, mu);
                                 record(&mut p, &pass);
                                 let key = match pass.key {
@@ -934,6 +949,13 @@ pub fn defect_world(d: &str) -> World {
             w.a64 = true;
             w
         }
+        "F2" => {
+            let mut w = base("F2: unkeyed native root on the card, accounts native, a stale FAT copy (U2) beside it");
+            w.rungs[SDHC] = fatv(U2, true, Removable, 2);
+            w.root = Some((1, Answer::Read, Other::No));
+            w.leaf = U1;
+            w
+        }
         _ => panic!("no defect {}", d),
     }
 }
@@ -943,7 +965,7 @@ pub fn worlds() -> Vec<World> {
     use RungKind::*;
     let mut v = Vec::new();
     let rm = Removable;
-    for d in ["D1", "D2", "D3", "D4"] {
+    for d in ["D1", "D2", "D3", "D4", "F2"] {
         v.push(defect_world(d));
     }
     // x86 FAT-root login lane: the card/stick holds the store
@@ -1234,7 +1256,7 @@ pub fn run_some(mu: u8, stop_first: bool, named_only: bool, depth: usize, cfg: &
 /// A violation's sequence replayed pass by pass, each pass as its trace line (SEATCHECK_EXPLAIN=1 prints it).
 pub fn explain(w: &World, seq: &[Choice], mu: u8) -> Vec<String> {
     let mut s = Seat::new();
-    let mut p = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false };
+    let mut p = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false, readok: 0, flipped: false };
     let mut asks = Seat::FIRST_ASKS;
     let mut v = Vec::new();
     for c in seq {
@@ -1245,10 +1267,14 @@ pub fn explain(w: &World, seq: &[Choice], mu: u8) -> Vec<String> {
         p.unlocked |= c.unlock;
         p.verdict |= c.verdict;
         if c.retry {
-            if let Act::Ask(a) = s.press(Control::Retry) {
+            if let Act::Ask(a) = s.press_mu(Control::Retry, mu) {
                 asks = a;
+                p.answered = p.readok;
             }
             v.push(String::from("  [seat] retry"));
+        }
+        if c.noise == Noise::RootFlip && !p.root_ans {
+            p.flipped = true;
         }
         let (out, pass) = run_pass(w, &mut s, &p, c.noise, asks, mu);
         record(&mut p, &pass);
@@ -1308,6 +1334,49 @@ fn defects_are_green_on_the_fixed_machine() {
     }
 }
 
+/// READSIDE5 (round 5, item 2), red first: the first-ask root flip. On world F2 the key fold latches the root's unkeyed
+/// candidate and the FIRST store ask's root probe answers no volume once. M15 (today's machine) publishes the stale FAT
+/// copy and pins its saves there: RED, by SAFETY, with the flip in the sequence. The fixed machine waits for one more
+/// store ask to agree: GREEN.
+#[test]
+fn first_ask_root_flip_red_first() {
+    let w = defect_world("F2");
+    let cfg = Cfg { noises: Some(vec!["RootFlip"]), need: Some(vec!["RootFlip"]), ..Cfg::default() };
+    let mut st = Stats::default();
+    let red = check_world(&w, 15, DEPTH_QUICK, &mut st, &cfg);
+    std::println!("FLIP M15 -> {} states={} {:?}", if red.is_some() { "RED" } else { "green" }, st.states, red.as_ref().map(|b| (b.property, &b.detail, &b.sequence)));
+    let red = red.expect("M15 (no agreeing re-ask) must be red on F2");
+    assert_eq!(red.property, "SAFETY", "{}", red.detail);
+    assert!(holds_in_order(&red.sequence, &["RootFlip"]), "{:?}", red.sequence);
+    for cfg in [cfg, Cfg::default()] {
+        let mut st = Stats::default();
+        let v = check_world(&w, 0, DEPTH_QUICK, &mut st, &cfg);
+        std::println!("FLIP fixed noises={:?} -> {} states={}", cfg.noises, if v.is_none() { "green" } else { "RED" }, st.states);
+        assert!(v.is_none(), "F2 red on the fixed machine: {:?}", v.map(|b| (b.property, b.detail, b.sequence)));
+    }
+}
+
+/// READSIDE5 (round 5, item 9), red first: one bad read is recoverable by a person. On the x86 usb.img world (no FAT
+/// anywhere, R77's desktop) a read error then no volume holds the accounts screen (StoreGone); a Retry forgets the read
+/// errors and, the re-ask reading clean, the desktop follows. M16 (Retry keeps `doubted`) stays on the screen: RED, by
+/// TRUTH (its StoreGone is no longer true after the press) or LIVENESS. With no press the fixed machine still holds the screen (the oracle keeps the error until a Retry).
+#[test]
+fn retry_recovers_from_one_bad_read_red_first() {
+    let w = named("x86 usb.img, no FAT anywhere (R77 desktop)");
+    let cfg = Cfg { noises: Some(vec!["RungFailed", "RungNotFat"]), ..Cfg::default() };
+    let mut st = Stats::default();
+    let red = check_world(&w, 16, DEPTH_QUICK, &mut st, &cfg);
+    std::println!("RETRY M16 -> {} states={} {:?}", if red.is_some() { "RED" } else { "green" }, st.states, red.as_ref().map(|b| (b.property, &b.detail, &b.sequence)));
+    let red = red.expect("M16 (Retry keeps doubted) must be red");
+    // first fired: TRUTH (the screen still says the store is gone after the person's Retry) or LIVENESS (it never leaves)
+    assert!(matches!(red.property, "TRUTH" | "LIVENESS"), "{}: {}", red.property, red.detail);
+    assert!(red.sequence.iter().any(|c| c.retry), "{:?}", red.sequence);
+    let mut st = Stats::default();
+    let v = check_world(&w, 0, DEPTH_QUICK, &mut st, &cfg);
+    std::println!("RETRY fixed -> {} states={}", if v.is_none() { "green" } else { "RED" }, st.states);
+    assert!(v.is_none(), "red on the fixed machine: {:?}", v.map(|b| (b.property, b.detail, b.sequence)));
+}
+
 /// The named worlds against the fixed machine at DEPTH_QUICK: no violation. Ignored by default (READSIDE4: 8.6 M states,
 /// about 170 s and 4 GB in release): `cargo test --release -p wholefile_core -- --ignored enumerate_named --nocapture`.
 #[test]
@@ -1329,7 +1398,7 @@ fn enumerate_every_world() {
     assert!(bad.is_empty(), "{} violations", bad.len());
 }
 
-pub const MUTATIONS: [&str; 15] = [
+pub const MUTATIONS: [&str; 17] = [
     "",
     "M1 (retired by READSIDE4: the pace after a publish is never read; the reset and the guard that read it are gone)",
     "M2 NotAsked reader read as Busy",
@@ -1345,6 +1414,8 @@ pub const MUTATIONS: [&str; 15] = [
     "M12 a busy rung's cause said as StoreGone",
     "M13 key doubt passes after the budget",
     "M14 aarch64 NoRootPass read as Settled",
+    "M15 the first-ask root flip publishes the FAT copy (no agreeing re-ask)",
+    "M16 Retry keeps the read errors (doubted) and the pace",
 ];
 
 /// (mutation, the world it is aimed at (each the named world the full named run first caught it on; None: the first named world that catches it), the property that must catch it,

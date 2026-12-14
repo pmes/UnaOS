@@ -394,6 +394,9 @@ pub struct Seat {
     doubted: [bool; 4],
     /// READSIDE4: the found root's native probe answered Read or Keyed this boot, or the keyed root was unlocked.
     root_native_seen: bool,
+    /// READSIDE5 (round 5, item 2): a native-capable store ask settled not-native once after the key fold latched an
+    /// unkeyed candidate; the FAT copy publishes only on a later ask that agrees.
+    flip_asked: bool,
     /// Age of each reader's run of NotAsked answers (None: it answered last time).
     unasked: [Option<u64>; 2],
     /// The published seat can be written.
@@ -452,6 +455,7 @@ impl Seat {
             seen: [false; 4],
             doubted: [false; 4],
             root_native_seen: false,
+            flip_asked: false,
             unasked: [None; 2],
             writable: false,
         }
@@ -490,7 +494,7 @@ impl Seat {
                 Screen::FirstUser if users_now > 0 => Screen::Login,
                 Screen::Login if users_now == 0 && self.writable => Screen::FirstUser,
                 // READSIDE4 D5: a seat that cannot save holds no first user: the accounts screen, and `done` stays (nothing
-                // changes the seat this boot; the kernel opens the screen with its two controls)
+                // changes the seat this boot; the kernel opens the screen with its three controls)
                 Screen::Login if users_now == 0 => Screen::Unreadable(Why::StoreReadOnly),
                 s => s,
             };
@@ -500,11 +504,23 @@ impl Seat {
 
     /// READSIDE4: the person's Retry on the accounts screen: every paced ask is due now. Returns the asks of the next
     /// pass (the kernel stores them). A published machine is not changed (the kernel answers "unchanged").
+    /// READSIDE5 (round 5, item 9): Retry starts the store's asks from the start: the read errors and damage seen this
+    /// boot (`doubted`) are forgotten and the store's pace is fresh, so one bad read is recoverable by a person; a rung
+    /// that READ a volume (`seen`) stays remembered. With no press the machine still fails closed (M16: today's Retry).
     pub fn retry(&mut self) -> Asks {
+        self.retry_mu(0)
+    }
+
+    pub(crate) fn retry_mu(&mut self, mu: u8) -> Asks {
         if self.done {
             return Asks { key: false, store: false };
         }
-        self.acct.until = 0;
+        if mu == 16 {
+            self.acct.until = 0;
+        } else {
+            self.doubted = [false; 4];
+            self.acct = Pace::FRESH;
+        }
         if let KeyState::Undecided(ref mut p) = self.key {
             p.until = 0;
             return Asks { key: true, store: false };
@@ -524,9 +540,13 @@ impl Seat {
     /// The person pressed `c`. Restart and Shut Down change nothing here (the boot ends on the kernel's own road); Retry
     /// makes the paced asks due now ([`Seat::retry`]), or is `Unchanged` on a published screen.
     pub fn press(&mut self, c: Control) -> Act {
+        self.press_mu(c, 0)
+    }
+
+    pub(crate) fn press_mu(&mut self, c: Control, mu: u8) -> Act {
         match c {
             Control::Retry if self.done => Act::Unchanged,
-            Control::Retry => Act::Ask(self.retry()),
+            Control::Retry => Act::Ask(self.retry_mu(mu)),
             Control::Restart => Act::Restart,
             Control::ShutDown => Act::ShutDown,
         }
@@ -800,6 +820,14 @@ impl Seat {
                     if self.system_gone(s) {
                         return Decision::Doubt { busy: true, why: Why::SystemGone };
                     }
+                    // READSIDE5 (round 5, item 2, the first-ask root flip): the key fold latched an unkeyed candidate, yet this
+                    // ask says the build has no native seat. One transient on the FIRST root probe would otherwise publish
+                    // the FAT copy over the native accounts and pin every save to it. One more store ask must agree before
+                    // any FAT publish (M15: today's machine publishes on the first).
+                    if matches!(self.key, KeyState::Passed) && !self.flip_asked && mu != 15 {
+                        self.flip_asked = true;
+                        return Decision::Wait(Wait::SystemDisk);
+                    }
                 }
             }
         } else if !found && !pass_verdict {
@@ -906,7 +934,7 @@ pub fn lasting(w: Why) -> bool {
     }
 }
 
-/// THE table of what the accounts screen says. READSIDE4: the screen carries two controls, Retry and Shut Down; an
+/// THE table of what the accounts screen says. READSIDE4: the screen carries three controls (Retry, Restart, Shut Down); an
 /// action that restarts says "Shut Down" (the control does that half), and no line advises what no control does.
 pub fn screen_text(w: Why) -> Text {
     let cause = crate::presence::words(w);
