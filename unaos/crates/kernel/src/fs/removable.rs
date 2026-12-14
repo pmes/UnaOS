@@ -566,7 +566,7 @@ impl crate::fs::vfs::VfsBackend for RemFat {
     fn read(&self, rel: &str, offset: u64, len: usize) -> Result<Vec<u8>, crate::fs::vfs::VfsError> { self.inner.read(rel, offset, len) }
     fn authorize_read(&self, rel: &str, p: &str) -> Result<(), crate::fs::vfs::VfsError> { self.inner.authorize_read(rel, p) }
     fn open_read(&self, rel: &str, p: &str) -> Result<crate::fs::vfs::Stat, crate::fs::vfs::VfsError> { self.inner.open_read(rel, p) }
-    fn authorize_write(&self, rel: &str, p: &str) -> Result<(), crate::fs::vfs::VfsError> { self.inner.authorize_write(rel, p) }
+    fn authorize_write(&self, rel: &str, p: &str, want: pathauth_core::Want) -> Result<(), crate::fs::vfs::VfsError> { self.inner.authorize_write(rel, p, want) }
     fn create(&self, rel: &str, kind: crate::fs::vfs::NodeKind, p: &str) -> Result<crate::fs::vfs::Stat, crate::fs::vfs::VfsError> { self.mutate(|| self.inner.create(rel, kind, p)) }
     fn write(&self, rel: &str, offset: u64, data: &[u8], p: &str) -> Result<usize, crate::fs::vfs::VfsError> { self.mutate(|| self.inner.write(rel, offset, data, p)) }
     fn truncate(&self, rel: &str, size: u64, p: &str) -> Result<(), crate::fs::vfs::VfsError> { self.mutate(|| self.inner.truncate(rel, size, p)) }

@@ -89,10 +89,10 @@ pub fn write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -> i64
     // PATHAUTH2 (SR10257) 1e: AUTHORIZE FIRST, every sub-verb. Before anything is said about `path` (its kind, its size,
     // whether it exists) the caller must hold WRITE where the verb acts: the path when it exists, else its nearest
     // existing ancestor (where a create or MKDIRS lands). An unauthorized caller gets `-EACCES` whatever the path holds.
-    if !may_write_at(&mt, path, who) {
+    if !may_write_at(&mt, path, who, Intent::Object) {
         return una_abi::EACCES;
     }
-    if flags == una_abi::PATH_W_RENAME && !may_write_at(&mt, core::str::from_utf8(data).unwrap_or("/"), who) {
+    if flags == una_abi::PATH_W_RENAME && !may_write_at(&mt, core::str::from_utf8(data).unwrap_or("/"), who, Intent::Create) {
         return una_abi::EACCES; // the destination's directory is asked too, before EEXIST / ENOENT can answer
     }
     #[cfg(feature = "selfdiag")]
@@ -164,9 +164,33 @@ pub fn write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -> i64
 /// PATHAUTH2 (SR10257): does `who` hold WRITE at `path` — the path itself when it exists, else its nearest existing
 /// ancestor (`pathauth_core::nearest_existing`)? The volume's own write posture answers (`MountTable::authorize_write`:
 /// the machine-store and kernel-record wall, then the backend's ACL).
-pub fn may_write_at(mt: &crate::fs::vfs::MountTable, path: &str, who: &str) -> bool {
-    let at = pathauth_core::nearest_existing(path, |p| mt.stat(p).is_ok());
-    mt.authorize_write(at, who).is_ok()
+pub fn may_write_at(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, intent: Intent) -> bool {
+    // PATHAUTH3 R2.1 (SR10269): what the verb does there. An existing object of an `Object` verb is Modified; an
+    // absent one (or a `Create`'s parent) is Entered at the nearest existing ancestor.
+    let (at, want) = match intent {
+        Intent::Object if mt.stat(path).is_ok() => (path, pathauth_core::Want::Modify),
+        Intent::Object => (pathauth_core::nearest_existing(path, |p| mt.stat(p).is_ok()), pathauth_core::Want::Enter),
+        Intent::Create => (pathauth_core::nearest_existing(parent_of(path), |p| mt.stat(p).is_ok()), pathauth_core::Want::Enter),
+    };
+    mt.authorize_write(at, who, want).is_ok()
+}
+
+/// PATHAUTH3 R2.1 (SR10269): the intent a door's authorize-first question carries to [`may_write_at`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Intent {
+    /// The verb acts on the path itself (write, truncate, unlink, the source of a rename, access W_OK).
+    Object,
+    /// The verb makes a new name at the path (mkdir, the destination of a rename).
+    Create,
+}
+
+/// The parent of an absolute path (`/` for a root-level name).
+fn parent_of(path: &str) -> &str {
+    let t = path.trim_end_matches('/');
+    match t.rfind('/') {
+        Some(0) | None => "/",
+        Some(i) => &t[..i],
+    }
 }
 
 /// PATHAUTH2 (SR10257): a `-ENOENT` (PATHAUTH3: or `-ENOTDIR`) is said only to a caller who may READ (list) the nearest existing ancestor; anyone

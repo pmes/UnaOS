@@ -252,7 +252,7 @@ impl VfsBackend for PtpFs {
         if ptp::is_mtp_session() { None } else { Some(READ_ONLY) } // MTPWRITE: a phone takes writes; a camera stays read-only
     }
 
-    fn authorize_write(&self, _rel: &str, _principal: &str) -> Result<(), VfsError> {
+    fn authorize_write(&self, _rel: &str, _principal: &str, _want: pathauth_core::Want) -> Result<(), VfsError> {
         writable() // the phone is the user's, as its read posture says (R130 law 3)
     }
 

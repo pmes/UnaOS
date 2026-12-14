@@ -226,7 +226,7 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
             if flags & O_DIRECTORY != 0 {
                 return -ENOTDIR;
             }
-            if want_write && crate::shell::vfs_mount_table().authorize_write(&full, &who).is_err() {
+            if want_write && crate::shell::vfs_mount_table().authorize_write(&full, &who, pathauth_core::Want::Modify).is_err() {
                 return -EACCES; // PATHAUTH2 (SR10257): the volume's ACL as the person
             }
             if flags & O_TRUNC != 0 && want_write {
@@ -693,7 +693,7 @@ fn do_access(p: &LinuxProc, dirfd: i64, path_va: u64, mode: u64) -> i64 {
     if let Err(e) = stat_full(&full, &p.principal) {
         return e;
     }
-    if mode & 2 != 0 && !crate::fs::pathauth::may_write_at(&crate::shell::vfs_mount_table(), &full, &p.principal) {
+    if mode & 2 != 0 && !crate::fs::pathauth::may_write_at(&crate::shell::vfs_mount_table(), &full, &p.principal, crate::fs::pathauth::Intent::Object) {
         return -EACCES; // PATHAUTH2 (SR10257)
     }
     0
@@ -706,7 +706,7 @@ fn do_mkdir(p: &LinuxProc, dirfd: i64, path_va: u64) -> i64 {
         Err(e) => return e,
     };
     let mt = crate::shell::vfs_mount_table();
-    if !crate::fs::pathauth::may_write_at(&mt, &full, &p.principal) {
+    if !crate::fs::pathauth::may_write_at(&mt, &full, &p.principal, crate::fs::pathauth::Intent::Create) {
         return -EACCES; // PATHAUTH2 (SR10257): authorized first, as the person
     }
     if stat_full(&full, &p.principal).is_ok() {
@@ -724,7 +724,7 @@ fn do_unlink(p: &LinuxProc, dirfd: i64, path_va: u64, rmdir: bool) -> i64 {
         Err(e) => return e,
     };
     let who = p.principal.clone();
-    if !crate::fs::pathauth::may_write_at(&crate::shell::vfs_mount_table(), &full, &who) {
+    if !crate::fs::pathauth::may_write_at(&crate::shell::vfs_mount_table(), &full, &who, crate::fs::pathauth::Intent::Object) {
         return -EACCES; // PATHAUTH2 (SR10257)
     }
     let (dir, _) = match stat_full(&full, &p.principal) {
@@ -751,7 +751,7 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
         (Err(e), _) | (_, Err(e)) => return e,
     };
     let mt = crate::shell::vfs_mount_table();
-    if !crate::fs::pathauth::may_write_at(&mt, &f, &who) || !crate::fs::pathauth::may_write_at(&mt, &t, &who) {
+    if !crate::fs::pathauth::may_write_at(&mt, &f, &who, crate::fs::pathauth::Intent::Object) || !crate::fs::pathauth::may_write_at(&mt, &t, &who, crate::fs::pathauth::Intent::Create) {
         return -EACCES; // PATHAUTH2 (SR10257)
     }
     if let Err(e) = stat_full(&f, &p.principal) {

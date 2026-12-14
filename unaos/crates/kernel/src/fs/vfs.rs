@@ -271,7 +271,7 @@ pub trait VfsBackend {
     /// volume principal and kernel authority may write a foreign volume.
     ///
     /// [`authorize_read`]: VfsBackend::authorize_read
-    fn authorize_write(&self, _rel: &str, _principal: &str) -> Result<(), VfsError> {
+    fn authorize_write(&self, _rel: &str, _principal: &str, _want: pathauth_core::Want) -> Result<(), VfsError> {
         Err(VfsError::Unsupported)
     }
 
@@ -785,8 +785,8 @@ impl MountTable {
         // SOURCE is writable. Correct, and unreachable today only because `/boot` and `/apps` are one
         // volume with one posture — which is the same unstated "both mounts share a posture"
         // invariant that produced this defect, now load-bearing in one more place.
-        bf.authorize_write(relf, principal)?; bf.authorize_write(&receiving_dir(relf), principal)?; // PATHAUTH2 (SR10257): and the LEAVING directory (was asked by the ring-3 rename wrapper only)
-        bt.authorize_write(&receiving_dir(relt), principal)?;
+        bf.authorize_write(relf, principal, pathauth_core::Want::Modify)?; bf.authorize_write(relf, principal, pathauth_core::Want::Leave(None))?; // PATHAUTH2 (SR10257): and the LEAVING directory (PATHAUTH3 R2.1: Leave, the entry's own row asked of its parent)
+        bt.authorize_write(&receiving_dir(relt), principal, pathauth_core::Want::Enter)?;
         crate::fs::ns_bump(b.rename(rf, rt, principal)) // NSGEN (SR3) — one bump for a mutation that changes TWO listings (both ends are on one volume by the refusal above, and a consumer only cares that the generation moved); same line-neutral fold.
     }
 
@@ -1491,7 +1491,7 @@ impl VfsBackend for FatBackend {
         }
     }
 
-    fn authorize_write(&self, _rel: &str, principal: &str) -> Result<(), VfsError> {
+    fn authorize_write(&self, _rel: &str, principal: &str, _want: pathauth_core::Want) -> Result<(), VfsError> {
         // VFS-3: a non-Default source (the USB stick) is read-only BY
         // CONSTRUCTION — PIUSB-27's `write_sector` refuses it, so no write could
         // ever reach the medium. Refuse here so the caller gets a clean
@@ -1521,7 +1521,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn create(&self, rel: &str, kind: NodeKind, principal: &str) -> Result<Stat, VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal, pathauth_core::Want::Enter)?;
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         // Reject an existing name (create is not idempotent-overwrite).
@@ -1545,7 +1545,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn write(&self, rel: &str, offset: u64, data: &[u8], principal: &str) -> Result<usize, VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?;
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         let off32: u32 = offset.try_into().map_err(|_| VfsError::Unsupported)?;
@@ -1567,7 +1567,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn truncate(&self, rel: &str, size: u64, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?;
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         let (de, dir_lba, dir_off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
@@ -1601,7 +1601,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn unlink(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?;
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         let (de, dir_lba, dir_off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
@@ -1624,7 +1624,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn rename(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(from_rel, principal)?;
+        self.authorize_write(from_rel, principal, pathauth_core::Want::Modify)?;
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (sparent, sleaf) = self.parent(&fs, from_rel)?;
         let (dparent, dleaf) = self.parent(&fs, to_rel)?;
@@ -1660,7 +1660,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn remove_dir(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?;
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         let (de, _, _) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
@@ -1724,7 +1724,7 @@ fn unafs_err(_e: crate::fs::unafs::MountError) -> VfsError {
 fn native_write_authz(
     fs: &mut crate::fs::unafs::KernelUnaFS,
     id: u64,
-    principal: &str,
+    principal: &str, want: pathauth_core::Want, // PATHAUTH3 R2.1 (SR10269): what the write does to `id`
 ) -> Result<(), VfsError> {
     use ::unafs::inode::AttributeValue;
     let ino = match fs.read_inode(id) {
@@ -1751,13 +1751,13 @@ fn native_write_authz(
         return Ok(());
     }
     if let Some(v) = crate::fs::rootacl::write_verdict(fs, &ino, principal) { return v; } // ROOTACL (B456): a system-owned object (nearest owner row `system`) is the kernel's and the administrator's
-    let owner = match ino.attributes.get("owner") {
-        Some(AttributeValue::String(s)) => s.clone(),
-        _ => return Ok(()), // no owner row -> public object, writable
-    };
-    if principal == owner {
+    let owner = match ino.attributes.get("owner") { Some(AttributeValue::String(s)) => Some(s.clone()), _ => None }; // no owner row -> public object, writable
+    // PATHAUTH3 R2.1 (SR10269): the owner-row half is the core's (`owner_write`: public, owner, the scratch arm)
+    if pathauth_core::owner_write(owner.as_deref(), principal, want).permitted() {
         return Ok(());
     }
+    // A `grants:<p>` row counts only where `grants_count` says so: a grantee of a scratch entry is not its owner.
+    if !pathauth_core::grants_count(owner.as_deref()) { return Err(VfsError::Denied); }
     if let Some(AttributeValue::String(rights)) =
         ino.attributes.get(&alloc::format!("grants:{}", principal))
     {
@@ -1929,12 +1929,12 @@ impl VfsBackend for NativeBackend {
         .map_err(unafs_err)?
     }
 
-    fn authorize_write(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
+    fn authorize_write(&self, rel: &str, principal: &str, want: pathauth_core::Want) -> Result<(), VfsError> {
         // NATIVE WRITE POSTURE (VFS-2): per-object owner/grants ACL, WRITE right.
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_read(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)
+            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?; if let pathauth_core::Want::Leave(_) = want { let eo = native_own_row(fs, id); let (pid, _) = native_parent(fs, rel)?; return native_write_authz(fs, pid, principal, pathauth_core::Want::Leave(eo.as_deref())); } // PATHAUTH3 C6: Leave asks the PARENT with the entry's own row
+            native_write_authz(fs, id, principal, want)
         })
         .map_err(unafs_err)?
     }
@@ -1944,7 +1944,7 @@ impl VfsBackend for NativeBackend {
             // Create authorizes against the PARENT directory's write ACL (the
             // leaf does not exist yet), then plants the node under it.
             let (parent_id, leaf) = native_parent(fs, rel)?;
-            native_write_authz(fs, parent_id, principal)?;
+            native_write_authz(fs, parent_id, principal, pathauth_core::Want::Enter)?;
             // VFSROUTE: locate-first, the same create discipline the FAT twin uses, so an existing
             // name is refused with the ONE spelling every caller tests for (`Backend("exists")`)
             // instead of the crate's own `FileExists` arriving as an opaque backend string. The verb
@@ -1986,7 +1986,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_authz(fs, id, principal, pathauth_core::Want::Modify)?;
             let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::IsADirectory);
@@ -2002,7 +2002,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_authz(fs, id, principal, pathauth_core::Want::Modify)?;
             let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::IsADirectory);
@@ -2034,12 +2034,12 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_authz(fs, id, principal, pathauth_core::Want::Modify)?;
             let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::IsADirectory); // directory removal is a separate verb
             }
-            let (parent_id, leaf) = native_parent(fs, rel)?; native_write_authz(fs, parent_id, principal)?; // PATHAUTH2 (SR10257): the leaving directory too — an entry of the kernel's (or another's) directory is removed by nobody else
+            let (parent_id, leaf) = native_parent(fs, rel)?; let eo = native_own_row(fs, id); native_write_authz(fs, parent_id, principal, pathauth_core::Want::Leave(eo.as_deref()))?; // PATHAUTH2 (SR10257): the leaving directory too — an entry of the kernel's (or another's) directory is removed by nobody else
             fs.unlink(parent_id, &leaf)
                 .map_err(|_| VfsError::Backend("unafs-unlink"))?;
             Ok(())
@@ -2059,7 +2059,7 @@ impl VfsBackend for NativeBackend {
         crate::fs::unafs::with_unafs_write(|fs| {
             let from = native_abs(from_rel);
             let id = fs.resolve_path(&from).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_authz(fs, id, principal, pathauth_core::Want::Modify)?;
             let (sparent, sleaf) = native_parent(fs, from_rel)?;
             let (dparent, dleaf) = native_parent(fs, to_rel)?;
             // An existing destination is refused by the crate (`FileExists`) and never silently
@@ -2105,12 +2105,12 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_authz(fs, id, principal, pathauth_core::Want::Modify)?;
             let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
             if !matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::NotADirectory); // a file is `unlink`'s business
             }
-            let (parent_id, leaf) = native_parent(fs, rel)?; native_write_authz(fs, parent_id, principal)?; // bare root -> IsADirectory. PATHAUTH2 (SR10257): the leaving directory too
+            let (parent_id, leaf) = native_parent(fs, rel)?; let eo = native_own_row(fs, id); native_write_authz(fs, parent_id, principal, pathauth_core::Want::Leave(eo.as_deref()))?; // bare root -> IsADirectory. PATHAUTH2 (SR10257): the leaving directory too
             fs.rmdir(parent_id, &leaf).map(|_| ()).map_err(|e| match e {
                 ::unafs::fs::FileSystemError::DirectoryNotEmpty => VfsError::Backend("not-empty"),
                 ::unafs::fs::FileSystemError::NotADirectory => VfsError::NotADirectory,
@@ -2127,7 +2127,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_authz(fs, id, principal, pathauth_core::Want::Modify)?;
             fs.remove_attribute(id, key)
                 .map_err(|_| VfsError::Backend("unafs-rmattr"))
         })
@@ -2142,7 +2142,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_authz(fs, id, principal, pathauth_core::Want::Modify)?;
             fs.set_attribute(id, key.to_string(), value.clone().into_native()) // `with_unafs` takes FnMut
                 .map_err(|_| VfsError::Backend("unafs-setattr"))
         })
@@ -2162,7 +2162,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_authz(fs, id, principal, pathauth_core::Want::Modify)?;
             fs.set_autocommit(false);
             let mut staged = true;
             for (k, v) in kv.iter() {
@@ -2199,7 +2199,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let dir = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, dir, principal)?;
+            native_write_authz(fs, dir, principal, pathauth_core::Want::Enter)?;
             let mut batch = Vec::with_capacity(files.len());
             for (name, attrs) in files.iter() {
                 let mut attributes = alloc::collections::BTreeMap::new();
@@ -3154,14 +3154,14 @@ impl VfsBackend for NsMockBackend {
     }
     /// Volume-level, kernel-only — the FAT posture, so the fixture's DENIED leg is the same refusal
     /// a real foreign volume makes rather than one invented here.
-    fn authorize_write(&self, _rel: &str, principal: &str) -> Result<(), VfsError> {
+    fn authorize_write(&self, _rel: &str, principal: &str, _want: pathauth_core::Want) -> Result<(), VfsError> {
         if principal == KERNEL_PRINCIPAL { Ok(()) } else { Err(VfsError::Denied) }
     }
     fn write_veto(&self) -> Option<&'static str> {
         None
     }
     fn create(&self, rel: &str, kind: NodeKind, principal: &str) -> Result<Stat, VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?;
         if Self::is_root(rel) {
             return Err(VfsError::Backend("exists"));
         }
@@ -3177,7 +3177,7 @@ impl VfsBackend for NsMockBackend {
         Ok(Stat { kind, size: 0, id: None, mtime: None })
     }
     fn write(&self, rel: &str, offset: u64, data: &[u8], principal: &str) -> Result<usize, VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?;
         let mut n = self.nodes.lock();
         let e = n.iter_mut().find(|(p, _, _)| p == rel).ok_or(VfsError::NoSuchPath)?;
         if e.1 == NodeKind::Dir {
@@ -3187,7 +3187,7 @@ impl VfsBackend for NsMockBackend {
         Ok(data.len())
     }
     fn unlink(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?;
         let mut n = self.nodes.lock();
         let i = n.iter().position(|(p, _, _)| p == rel).ok_or(VfsError::NoSuchPath)?;
         if n[i].1 == NodeKind::Dir {
@@ -3197,7 +3197,7 @@ impl VfsBackend for NsMockBackend {
         Ok(())
     }
     fn remove_dir(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?;
         if Self::is_root(rel) {
             return Err(VfsError::IsADirectory);
         }
@@ -3893,7 +3893,7 @@ fn ring3_rename_inner(mt: &MountTable, from: &str, to: &str, who: &str) -> Resul
     }
     mt.stat(from).map_err(|e| (crate::fs::attrsys::errno_of(&e), "source"))?;
     let (b, rel) = mt.resolve(from).map_err(|e| (crate::fs::attrsys::errno_of(&e), "resolve"))?;
-    b.authorize_write(&receiving_dir(rel), who).map_err(|e| (crate::fs::attrsys::errno_of(&e), "leaving-dir-acl"))?;
+    b.authorize_write(rel, who, pathauth_core::Want::Leave(None)).map_err(|e| (crate::fs::attrsys::errno_of(&e), "leaving-dir-acl"))?;
     match mt.rename(from, to, who) {
         Ok(()) => Ok(()),
         Err(VfsError::Backend("exists")) => Err((una_abi::EEXIST, "exists")),
@@ -4230,10 +4230,10 @@ impl MountTable {
 // mount table: the resolve, the path wall the mutating verbs ask, then the backend's own `authorize_write`.
 impl MountTable {
     /// `Ok` = `principal` may write `path` (an existing object: write it; a directory: create in it).
-    pub fn authorize_write(&self, path: &str, principal: &str) -> Result<(), VfsError> {
+    pub fn authorize_write(&self, path: &str, principal: &str, want: pathauth_core::Want) -> Result<(), VfsError> {
         let (b, rel) = self.resolve(path)?;
         self.machine_store_wall(b, rel, principal)?;
-        b.authorize_write(rel, principal)
+        b.authorize_write(rel, principal, want)
     }
 }
 
