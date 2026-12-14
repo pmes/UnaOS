@@ -428,15 +428,17 @@ pub struct CommitStats {
     /// Moved while [`commits`](Self::commits) did not = a slot write whose fate is NotLanded or Unknown: a restart there
     /// is not sound (the caller's own answer and [`UnaFS::standing`] say which).
     pub slot_writes_issued: u64,
-    /// UNAFSCONTRACT5 (SR10261): kept versions removed by commits of this instance that LANDED — a full volume's room
-    /// drop, the volume bound, the ring cap (every removal from a version ring); never versions released with an
-    /// unlinked or replaced-fresh inode. Counted per transaction and added only where it lands (the slot write and the
-    /// flush after it returned Ok, or the settle's read-back Landed). Read before and after a call: the difference is
-    /// how many kept versions that call removed ("the oldest N kept versions were removed to make room"). A drop whose
-    /// commit is in doubt is not counted: its doubt rides in [`FileSystemError::DropInDoubt`] /
-    /// [`FileSystemError::DropVolumeAtRisk`]. The silent room drop is NOT settled policy: under ruling R141 a removal of a
-    /// kept version will need an explicit permission the caller carries (default none) in the next round, and a caller
-    /// without it (an unattended writer, `keep_version = false`, a system store) will stop with "volume full".
+    /// UNAFSCONTRACT5 (SR10261): kept versions removed by commits of this instance that LANDED, other than a person's
+    /// permit. UNAFSPERMIT (SR10262): that is the ring cap's removal of a file's own oldest version when a ninth is kept
+    /// (also inside a permit, also through `restore_version`); a room drop happens only under a permit and is counted in
+    /// [`versions_permitted`](Self::versions_permitted); the volume bound removes nothing. Never versions released with
+    /// an unlinked inode (`replace_fresh` now carries the ring to the new inode). Counted per transaction and added only
+    /// where it lands (the slot write and the flush after it returned Ok, or the settle's read-back Landed). Read before
+    /// and after a call: the difference is how many kept versions that call removed. A removal whose own commit is in
+    /// doubt is not counted: its doubt rides in [`FileSystemError::DropInDoubt`] / [`FileSystemError::DropVolumeAtRisk`].
+    /// REVIEW 6 K3: on a v6 volume the removal rides the migration's FIRST commit, lands, and IS counted, while the
+    /// answer's `DropInDoubt(doubt)` / `DropVolumeAtRisk(doubt)` names the block-0 rewrite or the flag-clear commit after
+    /// it: when the count moved, that doubt is the migration's, not the removal's.
     pub versions_dropped: u64,
     /// UNAFSPERMIT (SR10262, R2-10): kept versions removed by a person's permit ([`UnaFS::with_room_permit`]'s room
     /// drop, [`UnaFS::drop_versions`]) in commits of this instance that LANDED. Never mixed with
@@ -1253,11 +1255,10 @@ pub enum Replaced<T> {
     /// The replace is not on the medium: its commit issued no root-slot write (N1), or after a failed one a flush returned
     /// Ok and the root slots hold the root before it (N2). `unwound` = this instance's open transaction was discarded back to the committed
     /// root — EVERYTHING staged before the call (a caller's open transaction included) is gone; `false` = the call staged
-    /// nothing and left what was staged before it. Version-drop commits `nospace_room` landed before the failure stay
-    /// landed (they change versions, never the file): the file's contents are the old ones, but its kept versions (and
-    /// other files' oldest versions) may be gone — UNAFSCONTRACT5 (SR10261): [`CommitStats::versions_dropped`] read
-    /// before and after the call says how many ("the oldest N kept versions were removed to make room").
-    /// (Not settled policy: under ruling R141 the drop will need a caller permission, default none, in the next round.)
+    /// nothing and left what was staged before it. UNAFSPERMIT (SR10262): a version-drop commit runs only inside
+    /// [`UnaFS::with_room_permit`] and removes only listed versions; one that landed before the failure stays landed (it
+    /// changes versions, never the file): the file's contents are the old ones, and [`CommitStats::versions_permitted`]
+    /// read before and after the call (and [`UnaFS::last_permitted`]) says how many and which.
     /// A version-drop commit in doubt: `cause` = [`FileSystemError::DropInDoubt`] (or, its doubt at risk,
     /// [`FileSystemError::DropVolumeAtRisk`]) carrying the DROP's doubt (resolve it to learn whether the oldest kept
     /// version is gone); it is never this replace's own doubt and changes nothing about "not saved". UNAFSCONTRACT4
