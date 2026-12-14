@@ -2482,7 +2482,10 @@ pub fn vfs2_fat_write_witness() {
 
     let path = "/VFS2TST.TXT";
     let payload: &[u8] = b"VFS-2 FAT write-path witness bytes\n";
-    let _ = mt.unlink(path, KERNEL_PRINCIPAL); // clear stale scratch from an interrupted run
+    if mt.stat(path).is_ok() {
+        serial_println!(":: VFS2-fat: -> SKIP reason=name-exists name={} (FIXTURESAFE SR10275: left as it is) ::", path);
+        return;
+    }
 
     if let Err(e) = mt.create(path, NodeKind::File, KERNEL_PRINCIPAL) {
         serial_println!(":: VFS2-fat: create {} failed {:?} :: FAIL ::", path, e);
@@ -2541,7 +2544,10 @@ pub fn vfs2_native_write_witness() {
 
     let path = "/vfs2ntv.txt";
     let payload: &[u8] = b"VFS-2 native write-path witness bytes\n";
-    let _ = mt.unlink(path, KERNEL_PRINCIPAL); // clear stale scratch
+    if mt.stat(path).is_ok() {
+        serial_println!(":: VFS2-native: -> SKIP reason=name-exists name={} (FIXTURESAFE SR10275: left as it is) ::", path);
+        return;
+    }
 
     if let Err(e) = mt.create(path, NodeKind::File, KERNEL_PRINCIPAL) {
         serial_println!(":: VFS2-native: create {} failed {:?} :: FAIL ::", path, e);
@@ -2910,9 +2916,12 @@ pub fn rmdir_unafs_witness() {
         t
     };
 
-    // Clear anything an interrupted earlier run left behind, as KERNEL (which every ACL admits).
-    let _ = mt.unlink(F, KERNEL_PRINCIPAL);
-    let _ = mt.remove_dir(D, KERNEL_PRINCIPAL);
+    // FIXTURESAFE (SR10275): the folder is this run's own, or the witness SKIPs: a /RMDIRW already there (the person's, or
+    // an interrupted run's) is left as it is. Before, it was emptied and removed first.
+    if mt.stat(D).is_ok() {
+        serial_println!(":: RMDIR-UNAFS: native directory removal -> SKIP reason=folder-exists path={} ::", D);
+        return;
+    }
 
     // --- leg 1: create, owned.
     let made_dir = mt.create(D, NodeKind::Dir, OWNER).is_ok();
@@ -2968,9 +2977,13 @@ pub fn rmdir_unafs_witness() {
             D, OWNER
         );
     } else {
-        // Self-clean even on a red leg, so one failure cannot red `k3_mount_selftest` bit5 too.
-        let _ = mt.unlink(F, KERNEL_PRINCIPAL);
-        let _ = mt.remove_dir(D, KERNEL_PRINCIPAL);
+        // Self-clean even on a red leg, so one failure cannot red `k3_mount_selftest` bit5 too (only what this run made).
+        if made_file {
+            let _ = mt.unlink(F, KERNEL_PRINCIPAL);
+        }
+        if made_dir {
+            let _ = mt.remove_dir(D, KERNEL_PRINCIPAL);
+        }
         serial_println!(
             ":: RMDIR-UNAFS: native directory removal -> FAIL (mkdir={} file={} notempty={:?} child={} notdir={} root={} emptied={} denied={:?} survived={} removed={:?} gone={} durable={}) ::",
             made_dir, made_file, notempty, child_survived, notdir_ok, root_ok,

@@ -1707,9 +1707,12 @@ pub fn k4_write_selftest() {
 
     // bit0: create + write through the coherent mount. Clear any stale scratch
     // from a prior interrupted run first (idempotent).
+    if let Some(n) = fixture_root_taken(&[K4_NAME], false) {
+        serial_println!(":: K4-write: -> SKIP reason=name-exists name={} (FIXTURESAFE: the root's own file is left as it is) ::", n);
+        return;
+    }
     let created = with_unafs(|fs| {
         let root = fs.superblock.root_inode;
-        let _ = fs.unlink(root, K4_NAME);
         match fs.create_file(root, String::from(K4_NAME)) {
             Ok(id) => fs.write_data(id, 0, K4_PAYLOAD).is_ok(),
             Err(_) => false,
@@ -1844,9 +1847,12 @@ pub fn k8a_cow_selftest() {
     let t0 = bench_ticks();
 
     // bit0: generation advances on a committed mutation.
+    if let Some(n) = fixture_root_taken(&[K8_NAME], false) {
+        serial_println!(":: K8a-cow: -> SKIP reason=name-exists name={} (FIXTURESAFE: the root's own file is left as it is) ::", n);
+        return;
+    }
     let gen_adv = with_unafs(|fs| {
         let root = fs.superblock.root_inode;
-        let _ = fs.unlink(root, K8_NAME); // clear stale scratch (idempotent)
         let g0 = fs.root_generation();
         match fs.create_file(root, String::from(K8_NAME)) {
             Ok(_) => fs.root_generation() > g0,
@@ -2018,18 +2024,10 @@ pub fn k8b_snap_selftest() {
     let t0 = bench_ticks();
 
     // Start clean: drop any stray snapshots and scratch from a prior run.
-    let _ = with_unafs(|fs| {
-        while let Ok(snaps) = fs.snapshot_index() {
-            match snaps.first() {
-                Some(s) => {
-                    let _ = fs.snapshot_drop(s.generation);
-                }
-                None => break,
-            }
-        }
-        let root = fs.superblock.root_inode;
-        let _ = fs.unlink(root, K8B_NAME);
-    });
+    if let Some(n) = fixture_root_taken(&[K8B_NAME], true) {
+        serial_println!(":: K8b-snap: -> SKIP reason=name-exists name={} (FIXTURESAFE: the volume's own snapshots and files are left as they are) ::", n);
+        return;
+    }
 
     // bit0: create the scratch file with OLD bytes + retain it.
     let (created_gen, old_blocks) = with_unafs(|fs| {
@@ -2259,18 +2257,10 @@ pub fn k8c_snapread_selftest() {
     let t0 = bench_ticks();
 
     // Start clean: drop stray snapshots + scratch from a prior run.
-    let _ = with_unafs(|fs| {
-        while let Ok(snaps) = fs.snapshot_index() {
-            match snaps.first() {
-                Some(s) => {
-                    let _ = fs.snapshot_drop(s.generation);
-                }
-                None => break,
-            }
-        }
-        let root = fs.superblock.root_inode;
-        let _ = fs.unlink(root, K8C_NAME);
-    });
+    if let Some(n) = fixture_root_taken(&[K8C_NAME], true) {
+        serial_println!(":: K8c-snapread: -> SKIP reason=name-exists name={} (FIXTURESAFE: the volume's own snapshots and files are left as they are) ::", n);
+        return;
+    }
 
     // bit0: create the owned scratch (owner=alice, grants:bob) with OLD bytes,
     // retain, then diverge the live file to NEW.
@@ -2474,11 +2464,12 @@ pub fn f2_mutations_selftest() {
     let mut w = 0u32;
 
     // bit0: stage. Clear any stale scratch from an interrupted run first.
+    if let Some(n) = fixture_root_taken(&[F2_SRC, F2_DST, F2_OTHER], false) {
+        serial_println!(":: F2-mutations: -> SKIP reason=name-exists name={} (FIXTURESAFE: the root's own files are left as they are) ::", n);
+        return;
+    }
     let staged = with_unafs(|fs| {
         let root = fs.superblock.root_inode;
-        let _ = fs.unlink(root, F2_SRC);
-        let _ = fs.unlink(root, F2_DST);
-        let _ = fs.unlink(root, F2_OTHER);
         let id = match fs.create_file(root, String::from(F2_SRC)) {
             Ok(id) => id,
             Err(_) => return 0,
@@ -2761,7 +2752,10 @@ pub fn unafsx86_selftest() {
         return;
     }
     let _ = mt.stat(DIR).or_else(|_| mt.create(DIR, NodeKind::Dir, KERNEL_PRINCIPAL));
-    let _ = mt.unlink(PATH, KERNEL_PRINCIPAL); // a stale scratch from an interrupted run
+    if mt.stat(PATH).is_ok() {
+        serial_println!(":: UNAFSX86-T: root={} -> SKIP reason=name-exists name={} (FIXTURESAFE) ::", root, PATH);
+        return;
+    }
     let create = mt.create(PATH, NodeKind::File, KERNEL_PRINCIPAL).is_ok();
     let write = create && mt.write(PATH, 0, BODY, KERNEL_PRINCIPAL).map(|n| n == BODY.len()).unwrap_or(false);
     force_remount(); let kat = bind_now_kat(); // BINDNOWGATE (B1061): the KAT's word joins `pass` below. UNAFSBINDTRIGGER (B1058): the mount was just dropped — bind_now binds it with no masked MOUNT attempt by this task (file tail; LINE-NEUTRAL, before this comment)
@@ -4378,7 +4372,7 @@ pub mod splitwrite {
             }
             let var = fs.resolve_path("/var").map_err(|_| (true, "no /var"))?;
             match fs.resolve_path(PATH) {
-                Ok(id) => Ok(id),
+                Ok(_) => Err((true, "name-exists /var/unafslock.tmp (FIXTURESAFE: left as it is)")),
                 Err(_) => fs.create_file(var, String::from(LEAF)).map_err(|_| (false, "create")),
             }
         });
@@ -6348,5 +6342,32 @@ pub mod execread {
             "[unafs] exec read runs={} bytes={} first_us={} last_us={} runs_us={} fills={} warm={}",
             r.n, bytes, r.first_us, r.last_us, at, r.hold.fills, r.hold.warm
         );
+    }
+}
+
+// ── FIXTURESAFE (LEDGER SR10275) — TAIL-APPENDED ─────────────────────────────────────────────────────────────────────
+// The boot battery's UnaFS fixtures (K4-write, K8a-cow, K8b-snap, K8c-snapread, F2-mutations; `witness` builds, which
+// the Pi image line arms) work in the ROOT of the mounted volume — the person's card. They used to unlink their scratch
+// names first, and K8b/K8c dropped EVERY snapshot on the volume to start clean. Now a fixture runs only when none of
+// its names is in the root (and, for the snapshot legs, the volume holds no snapshot); otherwise it SKIPs and the
+// volume is not touched. Every unlink and snapshot drop that remains is of something this run made.
+
+/// The first of `names` already in the volume's root, or `snapshots` when `need_no_snapshots` and the volume holds any;
+/// `None` = the fixture may run. An unreadable answer counts as taken (the fixture SKIPs).
+fn fixture_root_taken(names: &[&str], need_no_snapshots: bool) -> Option<String> {
+    let r = with_unafs(|fs| {
+        for n in names {
+            if fs.resolve_path(&alloc::format!("/{}", n)).is_ok() {
+                return Some(String::from(*n));
+            }
+        }
+        if need_no_snapshots && !fs.snapshot_index().map(|v| v.is_empty()).unwrap_or(false) {
+            return Some(String::from("snapshots"));
+        }
+        None
+    });
+    match r {
+        Ok(v) => v,
+        Err(_) => Some(String::from("unreadable")),
     }
 }
