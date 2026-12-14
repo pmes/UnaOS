@@ -1973,15 +1973,13 @@ pub fn face_preview_take() -> Option<(i64, bool, u64)> {
 // NLE6KEYSLABELS (rmbp-ledger B968): the view band's labels (the ruler's timecode, each clip's reel) go through the view's
 // `Text` hook to the kernel's ONE text seam ([`ViewLabels`]: `video::text::draw_with`, `Face::Body`, blended by
 // `video::font::blend`) at the host's positions; `+` / `=` / `-` / `0` are the ONE zoom (`EditorState::verb` `zoom+` /
-// `zoom-` / `zoom0`) on the Player's editor state ([`edit_zoom`]: no save, the seek door re-presents the band),
+// `zoom-` / `zoom0`) on the Player's editor state (`edit_zoom` (STRIAUNITEDK part 5: deleted, the core's `face::word_road`): no save, the seek door re-presents the band),
 // `[nle] edit <zoom+|zoom-|zoom0> at=<tick> zoom=<px>`.
 
 struct Edit {
     path: String,
     st: timeline_core::editor::EditorState,
     said: bool,
-    view: Option<(i64, i64)>, // STRIAZOOMFITMORE (SR965): the fit's anchored view `(t0, the playhead it was anchored at)`, the kernel's `Face.view`
-    fit: Option<(bool, (u32, u32), Option<(i64, i64)>)>, // STRIAZOOMFITTHREE (SR9040): the last fit (sel, scale, view), the kernel's `Face.zoom_fit` (file tail)
     face: timeline_core::face::State, // ONEKEYSKERNEL (SR10254): the face core's pointer state (the live drag, snap default, roll tool), the host's `Face.core`; was the DRAG / ROLL_TOOL statics and `snap_off`
     y0: usize, // ONEKEYSKERNEL (SR10254): the band's top row in the Player's surface at the press (the drag's y origin) (file tail)
     help_table: timeline_core::face::HelpTable, // STRIAUNITEDK (SR10259, on SR1312): the help's rows, built once per open EDL by [`ring_table`], read per paint (file tail)
@@ -2002,7 +2000,7 @@ fn edit_seed(jid: u32, path: &str, st: timeline_core::editor::EditorState) -> ti
         return timeline_core::editor::EditorState::new(e.st.timeline.clone());
     }
     let fresh = timeline_core::editor::EditorState::new(st.timeline.clone());
-    *g = Some(Edit { path: String::from(path), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help_table: ring_table(), hs: timeline_core::face::HelpState::default(), entry: timeline_core::face::EntryState::default() }); EDIT_OPEN.store(true, Ordering::Release); TEXT_UP.store(false, Ordering::Release); shuttle_close(); // STRIAKSHUTTLE (SR9061): a fresh EDL opens at 1x (file tail)
+    *g = Some(Edit { path: String::from(path), st, said: false, face: timeline_core::face::State::default(), y0: 0, help_table: ring_table(), hs: timeline_core::face::HelpState::default(), entry: timeline_core::face::EntryState::default() }); EDIT_OPEN.store(true, Ordering::Release); TEXT_UP.store(false, Ordering::Release); shuttle_close(); // STRIAKSHUTTLE (SR9061): a fresh EDL opens at 1x (file tail)
     fresh
 }
 
@@ -2038,8 +2036,14 @@ fn text_up_mark(e: &Edit) {
 ///
 /// The typing door (Peter, 2026-12-14): a byte that names no word but a line takes is player.rs's to post, asked through
 /// [`edit_text_up`]; this answers words only.
+///
+/// STRIAUNITEDK part 5 (DESIGN-WORDROAD.md (c)): a word the core routes `Route::Cancel` (Escape) is declined unless a drag is
+/// live (the core's `State::drag`; EDIT busy: taken), so an Escape with nothing to cancel goes on to the later takers
+/// (QUEUE NLE-KERNEL-ESC-DECLINE: the core's route has no decline answer).
 pub fn edit_verb(b: u8) -> Option<&'static str> {
-    ring_word(b)
+    let w = ring_word(b)?;
+    let idle = matches!(timeline_core::face::route(w, false), Some(timeline_core::face::Route::Cancel)) && EDIT.try_lock().is_some_and(|g| !g.as_ref().is_some_and(|e| e.face.drag.is_some()));
+    (!idle).then_some(w)
 }
 
 /// The word a ring byte names: timeline_core's ONE key road, `face::word` through its ring door.
@@ -2194,37 +2198,11 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
     }
 }
 
-/// STRIAUNITEDK part 2 (SR10259): an accepted entry line (SR1317's `Entered::Accept`) through this face's word road, the
-/// host's road (nle_face.rs:11259 `self.verb(&line)`): `help <q>` is SR1316's `face::help_search` (the host's
-/// `help_search_verb`, first in its word road); every other line is [`edit_word_road`]'s, and a line it answers no word for
-/// is `face::not_a_word_note` on the band. A line is never routed as a key (`face::route` is the key road's): review round,
-/// the seat's decision 1. The core holds no face word road both faces call (the host's `Face::verb` is `std`), so the
-/// kernel's word road is this face's.
+/// STRIAUNITEDK part 2 (SR10259): an accepted entry line (SR1317's `Entered::Accept`) through the word road, the host's
+/// road (nle_face.rs:11259 `self.verb(&line)`). A line is never routed as a key (`face::route` is the key road's). Part 5:
+/// `help <q>` is the core's `face::word_road` (`Own::Help`), inside [`edit_word_road`].
 fn edit_line(path: &str, line: &str, ms: u64) -> Option<u64> {
-    use timeline_core::face::Searched;
     serial_println!("[nle] entry accept line={}", line);
-    {
-        let mut g = EDIT.lock();
-        let e = g.as_mut().filter(|e| e.path == path)?;
-        match timeline_core::face::help_search(&mut e.hs, &e.help_table, line) {
-            Some(Searched::Toggle) => {
-                drop(g);
-                return help_toggled(path);
-            }
-            Some(Searched::Refused(note)) => {
-                band_error_set(note); // the host's `notes.error` (nle_face.rs:4335)
-                BAND_DIRTY.store(true, Ordering::Release);
-                return None;
-            }
-            Some(Searched::Shown) => {
-                text_up_mark(e);
-                BAND_DIRTY.store(true, Ordering::Release);
-                serial_println!("[nle] help search query={} rows={}", e.hs.query.as_deref().unwrap_or("-"), e.hs.rows(&e.help_table).len());
-                return None;
-            }
-            None => {}
-        }
-    }
     edit_word_road(path, line, ms, true)
 }
 
@@ -2241,7 +2219,11 @@ fn edit_route(path: &str, verb: &'static str, ms: u64) -> Option<u64> {
         Route::Shuttle(w) => { let r = shuttle_key(path, w, ms); effects.iter().for_each(|e| edit_effect(Some(*e))); return r; } // STRIAKSHUTTLE (SR9061): J / K / L are transport, not an edit (file tail)
         Route::Stop => { let r = shuttle_key(path, "stop", ms); effects.iter().for_each(|e| edit_effect(Some(*e))); return r; }
         Route::Entry(_) => return edit_entry_open(path, verb), // STRIAUNITEDK part 2 (SR1317): the entry line opens; the ring door answers no `enter` row yet (`Faces::Host` until a goto performer exists)
-        Route::Cancel => return None, // the ring door answers no Escape row (`Faces::Host`); an open entry line takes Escape first
+        Route::Cancel => { // STRIAUNITEDK part 5: the core's cancel road: a live drag dropped (its release lands as the core's click); [`edit_verb`] declined it with none
+            edit_drag_take();
+            BAND_DIRTY.store(true, Ordering::Release);
+            return None;
+        }
         Route::Verb(w) | Route::Editor(w) => w,
     };
     edit_word_road(path, verb, ms, false)
@@ -2259,30 +2241,91 @@ fn edit_entry_open(path: &str, act: &str) -> Option<u64> {
     None
 }
 
-/// The word road (today's editing-key body, moved whole by STRIAUNITEDK part 2): the face-state words, the re-selection,
-/// the editor's verb, its notes, the save and the seek door's ms. `line`: an entry line's word, whose refusal as no word
-/// is `face::not_a_word_note` (SR1317, the host's accept).
+/// The word road: STRIAUNITEDK part 5 (DESIGN-WORDROAD.md, STRIAWORDROAD SR1347) the core's ONE `face::word_road` classes
+/// the word and performs a Core word on the face's states; this caller performs what it hands back (a platform piece this
+/// face has, else the core's not-here note) and runs an Editor word on the editor road: the editor's verb, its notes, the
+/// core's plan (`perform::verb`), the save and the seek door's ms. `line`: an entry line's word, whose refusal as no word is
+/// `face::not_a_word_note` (SR1317, the host's accept). Lock order EDIT -> BAND -> BAND_NOTE (BAND read before EDIT here).
 fn edit_word_road(path: &str, verb: &str, ms: u64, line: bool) -> Option<u64> {
-    if verb == "help" { return help_toggled(path); } // STRIAUNITEDK review round (SR10259): the bare word toggles the help, the host word road's own arm (nle_face.rs:305); a key's `?` reaches it through `Route::Verb`
-    if verb == "roll-tool" { return edit_roll_tool(path); } if verb == "target" { return edit_target_key(path); } // STRIAKROLL (LEDGER SR9003): the roll tool is face state, not an editor word (file tail) // STRIAKINSERTALL (SR9090): any editing key ends the band's note, the host's taken input (file tail); STRIAKTARGET (SR9182): `target` is session state: no reselect, no save, no restart (file tail); R134: no history count arm
+    use timeline_core::face::words::{class_of, not_here_note, word_road, Class, Faced, Own, Plat, Worded};
+    let width = band_layout(path).map(|(_, l)| l.w);
+    let (worded, at) = {
+        let mut g = EDIT.lock();
+        let e = g.as_mut().filter(|e| e.path == path)?;
+        let tb = e.st.timeline.tb;
+        e.st.seek(tick_of(tb, ms)); // the shown tick first: a fit anchors at the shown frame
+        let at = e.st.playhead;
+        let class = class_of(verb).map(|r| r.1);
+        if width.is_none() && class == Some(Class::Core(Own::Fit)) { // the core's `fit(0, ..)` squeezes rather than refuses (QUEUE NLE-CORE-FIT-ZERO)
+            drop(g);
+            serial_println!("[nle] edit {} at={} refused (no view)", verb, at);
+            band_error_set(alloc::format!("{}: no view", verb));
+            BAND_DIRTY.store(true, Ordering::Release);
+            return None;
+        }
+        let worded = {
+            let mut n = BAND_NOTE.lock();
+            word_road(verb, Faced { ed: &mut e.st, st: &mut e.face, help: &mut e.hs, table: &e.help_table, entry: &mut e.entry, notes: &mut n, width: width.unwrap_or(0) })
+        };
+        text_up_mark(e); // the help or the entry line may have opened or closed
+        match (worded, class) {
+            (Worded::Done(_), Some(Class::Core(Own::Help))) => {
+                let rows = e.hs.rows(&e.help_table);
+                let cols = BAND.try_lock().and_then(|b| b.as_ref().map(|n| n.2)).map_or(0, |l| help_cols(&rows, l, 0).2.len());
+                serial_println!("[nle] edit help shown={} query={} rows={} cols={} at={}", e.hs.shown as u8, e.hs.query.as_deref().unwrap_or("-"), rows.len(), cols, at);
+            }
+            (Worded::Done(_), _) => serial_println!("[nle] edit {} at={} done", verb, at),
+            _ => {}
+        }
+        (worded, at)
+    };
+    match worded {
+        Worded::Done(plan) => {
+            if plan.repaint {
+                BAND_DIRTY.store(true, Ordering::Release);
+            }
+            return None;
+        }
+        Worded::Platform(Plat::Shuttle(w)) => return shuttle_key(path, w, ms),
+        Worded::Platform(Plat::Stop) => return shuttle_key(path, "stop", ms),
+        Worded::Platform(Plat::Meters) => return meter_reset(at),
+        Worded::Platform(Plat::Cancel) => {
+            edit_drag_take();
+            BAND_DIRTY.store(true, Ordering::Release);
+            return None;
+        }
+        Worded::Platform(Plat::SeqRate) | Worded::Editor => {} // the editor road (`edit_word`'s seqrate arm)
+        Worded::Platform(_) | Worded::HostRoad => { // `play` too: the kernel's play is player.rs's `Act::Toggle`, out of this caller's reach
+            band_note_set(not_here_note(verb));
+            BAND_DIRTY.store(true, Ordering::Release);
+            return None;
+        }
+        Worded::NotAWord => {
+            if line {
+                band_error_set(timeline_core::face::not_a_word_note(verb)); // STRIAUNITEDK part 2 (SR1317): an accepted line no road takes; part 3: on the error line, the host's (nle_face.rs:11079)
+                BAND_DIRTY.store(true, Ordering::Release);
+            }
+            return None;
+        }
+    }
     let (at, tl, clips, undo, back) = {
         let mut g = EDIT.lock();
         let e = g.as_mut().filter(|e| e.path == path)?;
         let st = &mut e.st;
         let tb = st.timeline.tb;
         st.seek(tick_of(tb, ms));
-        let at = st.playhead; if timeline_core::editor::seek_word(verb) { return edit_jump(st, verb, at); } // STRIAKMARKERJUMP (LEDGER SR9064): a jump key neither reselects nor saves (file tail); STRIAKCUTJUMPMORE (LEDGER SR9108): Home / End too, timeline_core `seek_word` (file tail)
-        if let Some(r) = edit_fit(&mut e.view, st, path, verb, at) { edit_fit_mark(&mut e.fit, r.is_some(), verb, st.scale(), e.view); return r; } if verb == "snap" { return edit_snap(&mut e.face.snap_off, at); } if verb == "meters-reset" { return meter_reset(at); } if verb.starts_with("zoom") { return edit_zoom(st, verb, at); } if let Some(r) = edit_history(st, verb) { return r; } // NLE6KEYSLABELS (rmbp-ledger B968): a zoom key neither reselects nor saves (section tail)
+        let at = st.playhead;
         if st.selection.is_none() && timeline_core::editor::nosel_kind(verb) == Some(timeline_core::editor::NoSel::Transition) && shown_clip(&st.timeline, at).is_none() {
             st.gap_select(verb, at); // STRIAUNITEDK part 4 (SR10259): the dur- / dur+ half of STRIAKDUR's gap rule (the fade to black over the playhead) until NOSEL-TRANSITION; every other word goes to the core's nothing-selected rule (`EditorState::verb` -> `nosel`, STRIANOSEL SR1338)
         }
-        if verb.starts_with("point ") { return edit_seekpt(st, verb, at); } let before = st.timeline.clone(); let gone = edit_track_gone(st, verb);  // STRIAKTRACKADD (SR9007): the removal's note, read before the verb (file tail) // STRIAKPOINTNAV (LEDGER SR9165): a point word seeks the job, saves nothing (file tail)
+        let before = st.timeline.clone(); let gone = edit_track_gone(st, verb);  // STRIAKTRACKADD (SR9007): the removal's note, read before the verb (file tail)
         let r = edit_word(st, verb, path); let changed = st.timeline != before; let plan = timeline_core::face::perform::verb(&r, st, at, changed); // STRIAKSEQRATEFACE (LEDGER SR9151): `seqrate` on the reel's recorded file count, every other word timeline_core's verb (file tail); STRIAUNITEDK (SR10259): what the word asks of the face is the core's plan
         match r {
             Some(Ok(())) if changed => { edit_dur_note(st, verb, at); edit_size_note(st, verb, at); edit_track_note(st, verb, at, gone); edit_audio_note(st, verb, at); edit_opacity_note(st, verb, at); edit_pan_note(st, verb); edit_lock_note(st, verb, at); edit_label_note(st, verb, at) } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail); STRIAKPANKEYS (SR9189): the pan reading (file tail); STRIATRACKLOCKKERNEL (SR9241): the locked tracks (file tail); STRIACLIPLABELKERNEL (LEDGER SR9247): the label note (file tail)
-            Some(Ok(())) => { edit_pan_note(st, verb); acted_tail_note(st, verb); // STRIAKPANKEYS (SR9189): an unchanged pan word still says the reading (file tail); STRIAUNITEDK part 4: the acted clip's tail
+            Some(Ok(())) => { edit_pan_note(st, verb); laid_note(st, verb); acted_tail_note(st, verb); // STRIAKPANKEYS (SR9189): an unchanged pan word still says the reading (file tail); STRIAUNITEDK part 4: the acted clip's tail; part 5: `target`'s note, the core's `edit_note`
                 if plan.repaint { BAND_DIRTY.store(true, Ordering::Release); } // STRIAUNITEDK (SR10259): a word that changed only the selection shows it
                 if let Some(to) = plan.seek { serial_println!("[nle] edit {} at={} to={}", verb, at, to); return Some(seek_ms(tb, to)); } // STRIAUNITEDK (SR10259): a word that only moved the playhead shows it there, as the host's playhead moves
+                if let Some(why) = st.jump_refusal(verb) { band_error_set(why); } // STRIAUNITEDK part 5: a still jump's refusal on the error line, as the host's (nle_face.rs:6081)
                 edit_unchanged(alloc::format!("edit {} at={} unchanged", verb, at)); // STRIAKBANDNOTES (SR9127): the line on the band's note too; STRIAKBANDDRAGREFUSAL (SR9171): serial only, the band clear as the host row is (file tail)
                 return None;
             }
@@ -2359,7 +2402,7 @@ fn view_band(dst: &mut [u32], w: usize, vh: usize, pts_ms: Option<u64>) -> usize
     if let Some(ms) = pts_ms {
         e.st.seek(tick_of(tb, ms));
     }
-    edit_refit(e, &live, w as u32); let l = view::Layout::of_role(view::Role::Tracks, w as u32, band as u32, &e.st).anchor(e.view, e.st.playhead); // STRIAZOOMFITTHREE (SR9040): refit on a width change (file tail). STRIAZOOMFITMORE (SR965): the fit's anchored view, THE rule the host face applies (file tail)
+    if band_layout(&live).is_some_and(|(_, prev)| prev.w != w as u32) { if let Some(mut n) = BAND_NOTE.try_lock() { if let Some(r) = timeline_core::face::words::refit(&mut e.face, &mut e.st, &mut n, w as u32) { serial_println!("[nle] edit refit w={} ok={}", w, r.is_ok() as u8); } } } let l = view::Layout::of_role(view::Role::Tracks, w as u32, band as u32, &e.st).anchor(e.face.view, e.st.playhead); // STRIAUNITEDK part 5: the width change is this caller's event, the refit the core's (`face::words::refit`) // STRIAZOOMFITTHREE (SR9040): refit on a width change (file tail). STRIAZOOMFITMORE (SR965): the fit's anchored view, THE rule the host face applies (file tail)
     let over = entry_over(&e.entry, &e.st.timeline); // STRIAUNITEDK part 2 (SR1317): the open entry line and its hint take the note's row (file tail)
     let mut stack: Option<String> = None; // STRIAUNITEDK part 2 (SR1318): the stack note `view_stack` reads from its step (file tail)
     let mut lab = ViewLabels(0);
@@ -2374,19 +2417,6 @@ fn view_band(dst: &mut [u32], w: usize, vh: usize, pts_ms: Option<u64>) -> usize
         serial_println!("[nle] view w={} h={} rows={} at={} labels={}", w, band, rows, e.st.playhead, lab.0);
     }
     y0
-}
-
-/// NLE6KEYSLABELS (rmbp-ledger B968): a zoom key on the Player's editor state — `EditorState::verb`'s ONE zoom (the host
-/// face's words); the EDL carries no zoom, so nothing is saved. `Some(ms)`: the playhead for the seek door, which
-/// re-presents the frame and with it the band at the new zoom; `None`: at a bound, unchanged.
-fn edit_zoom(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64) -> Option<u64> {
-    let z0 = st.scale(); // STRIAZOOMFITTHREE (SR9040): the scale, so a squeeze step counts
-    if !matches!(st.verb(verb), Some(Ok(()))) || st.scale() == z0 {
-        serial_println!("[nle] edit {} at={} unchanged", verb, at);
-        return None;
-    }
-    serial_println!("[nle] edit {} at={} zoom={}", verb, at, st.zoom);
-    Some(seek_ms(st.timeline.tb, at))
 }
 
 /// The cell's top sits this far above the view hook's baseline: the ruler label's baseline is the ruler's top + 9, so the
@@ -2699,7 +2729,14 @@ pub fn edit_press(path: &str, x: usize, y: usize) -> bool {
     drop(th);
     let plan = timeline_core::face::perform::pressed(&p, &e.st); // STRIAUNITEDK (SR10259): what the press asks of the face is the core's plan
     match &p { // every answer, no wildcard: the wire and the word road
-        Pressed::Verb(w) => press_word_post(*w), // STRIAKSNAPSHOW (SR9104): the snap-off badge's word; STRIAUNITEDK review round (SR10259): ANY word the press answers, the host's `self.verb(w)` (nle_face.rs:462), run on the pass by the word road (it may save: never at router depth)
+        Pressed::Verb(w) => match (timeline_core::face::words::class_of(w).map(|r| r.1), BAND_NOTE.try_lock()) { // STRIAUNITEDK part 5: a Core word (the snap badge's `snap`) runs here at the press, the host's timing (QUEUE NLE-KERNEL-BADGE-TIMING)
+            (Some(timeline_core::face::words::Class::Core(_)), Some(mut n)) => {
+                let worded = timeline_core::face::words::word_road(w, timeline_core::face::words::Faced { ed: &mut e.st, st: &mut e.face, help: &mut e.hs, table: &e.help_table, entry: &mut e.entry, notes: &mut n, width: l.w });
+                if let timeline_core::face::words::Worded::Done(pl) = worded { if pl.repaint { BAND_DIRTY.store(true, Ordering::Release); } }
+                serial_println!("[nle] press word {} run at the press", w);
+            }
+            _ => press_word_post(*w),
+        }, // STRIAKSNAPSHOW (SR9104): the snap-off badge's word; STRIAUNITEDK review round (SR10259): ANY word the press answers, the host's `self.verb(w)` (nle_face.rs:462), run on the pass by the word road (it may save: never at router depth)
         Pressed::Taken(_) | Pressed::Began(_) => {}
         Pressed::Refused(why) => {
             let (t, i) = l.transition_at(&e.st.timeline, x as f64, (y - y0) as f64).unwrap_or((0, 0));
@@ -3297,37 +3334,6 @@ fn adopt_rows(dst: &mut [u32], w: usize, vh: usize, f: &Frame) -> Option<(usize,
     }
     Some((dw, dh))
 }
-// ---- STRIAZOOMFITMORE (LEDGER SR965): the Player's fit and its keys (named tail block) ----
-// handlers.md §5 NLE5b's NLE-ZOOMFIT-KERNEL and NLE-ZOOMFIT-KEYS-KERNEL. `\` / `|` in the ONE table (`timeline_core::keys` ROWS) name the host face's
-// `zoom-fit` / `zoom-sel` (SR859 / SR907), which are not `EditorState::verb` words: [`edit_fit`] runs timeline_core's ONE
-// fit (`EditorState::fit`) at the width of the band [`view_band`] last painted ([`band_layout`]) and keeps the origin it
-// returns in `Edit.view`, which [`view_band`] applies through timeline_core's ONE anchor rule (`Layout::anchor`, the host
-// face's `Face::layout` rule), so the noted layout a press hits is the anchored one. A view change: no undo step, no save
-// (the EDL carries no zoom). Wire: `[nle] edit <zoom-fit|zoom-sel> at=<tick> zoom=<px> t0=<tick>`, `[nle] edit
-// <zoom-fit|zoom-sel> at=<tick> refused (<why>|no view)`. Owed: NLE-ZOOMFIT-KERNEL-WITNESS (the refit: SR9040, file tail).
-
-/// The fit keys on the Player's editor state (the EDIT lock held by [`edit_key`]): `None` for any other verb; else
-/// `Some(Some(ms))`, the playhead for the seek door (which re-presents the band at the fit), or `Some(None)` refused.
-fn edit_fit(view: &mut Option<(i64, i64)>, st: &mut timeline_core::editor::EditorState, path: &str, verb: &str, at: i64) -> Option<Option<u64>> {
-    if verb != "zoom-fit" && verb != "zoom-sel" {
-        return None;
-    }
-    let Some((_, l)) = band_layout(path) else {
-        serial_println!("[nle] edit {} at={} refused (no view)", verb, at);
-        return Some(None);
-    };
-    match st.fit(l.w, verb == "zoom-sel") {
-        Ok(t0) => {
-            *view = Some((t0, at));
-            serial_println!("[nle] edit {} at={} zoom={} t0={}", verb, at, st.zoom, t0);
-            Some(Some(seek_ms(st.timeline.tb, at)))
-        }
-        Err(why) => {
-            serial_println!("[nle] edit {} at={} refused ({})", verb, at, why);
-            Some(None)
-        }
-    }
-}
 // ---- STRIAGRADENEXT (LEDGER SR992): the Player's grade pass (named tail block) ----
 // NLE-GRADE-KERNEL: the EDL job grades each video step's own frame (`Timeline::grade_at(track, out_t, false)`) after the
 // coded witness, and `edl_mix` the outgoing source's frame (`grade_at(.., true)`) before the ONE mix, through timeline_core's
@@ -3363,32 +3369,11 @@ fn edl_grade(g: timeline_core::Grade, px: Px) -> Px {
 // handlers.md §5 NLE5b's NLE-ROLL-KERNEL and NLE-ROLL-TOOL-KERNEL. the ONE table (`timeline_core::keys` ROWS) gains `(` / `)` (`roll-` / `roll+`, SR851's
 // editor words through `EditorState::roll_selected`: the cut at the shown clip's out edge, one undo step, the EDL saved)
 // and `r` (`roll-tool`, the host KEYS words). The roll tool is FACE state (the host's `Face.roll_tool`), so `r` never
-// reaches `EditorState::verb`: [`edit_roll_tool`] flips the face core's `roll_tool` (a live drag dropped uncommitted, as the host does;
+// reaches `EditorState::verb`: `edit_roll_tool` (STRIAUNITEDK part 5: deleted, the core's `face::word_road`) flips the face core's `roll_tool` (a live drag dropped uncommitted, as the host does;
 // no save, no undo step, no seek), and timeline_core `face::press` hands the begun drag to `Drag::rolled` (the ONE
 // roll-tool rule), whose `finish` / `shown` / snap already carry a roll. Closing the Player clears the tool.
 // Wire: `[nle] edit roll-tool on|off [dropped=<kind>]`, `[nle] drag press roll ...`, `[nle] drag roll from= to= ...`.
 // Owed: NLE-ROLL-KERNEL-WITNESS (player.rs `tests nle`), NLE-ROLL-STEP-KERNEL (the ten-frame chords), NLE-ROLL-TOOL-PAINT.
-/// The `r` key on the Player's EDL at `path`: the roll tool on / off (ONEKEYSKERNEL SR10254: the face core's
-/// `State::roll_tool`, read by `face::press`), a live drag dropped uncommitted (its capture ends at the release, which the
-/// core then answers as a click). Always `None`: nothing to save or seek.
-fn edit_roll_tool(path: &str) -> Option<u64> {
-    let mut g = EDIT.lock();
-    let Some(e) = g.as_mut().filter(|e| e.path == path) else { return None };
-    e.face.roll_tool = !e.face.roll_tool;
-    let on = e.face.roll_tool;
-    let dropped = e.face.drag.take().map(|d| drag_name(&d));
-    drop(g);
-    BAND_DIRTY.store(true, Ordering::Release);
-    match dropped {
-        Some(k) => {
-            serial_println!("[nle] edit roll-tool {} dropped={}", if on { "on" } else { "off" }, k);
-        }
-        None => {
-            serial_println!("[nle] edit roll-tool {}", if on { "on" } else { "off" });
-        }
-    }
-    None
-}
 /// A drag's wire word: `roll` for a trim the roll tool turned into a roll, else its kind's ([`drag_word`]).
 fn drag_name(d: &timeline_core::view::Drag) -> &'static str {
     if d.roll { "roll" } else { drag_word(d.kind) }
@@ -3420,16 +3405,6 @@ fn refuse_words(what: &str) -> (&'static str, &'static str) {
 // and the redo part, the host's note) on the band's note; the note's clear on the next key or press is `face::history`
 // ([`face_history`]). Wire: `[nle] note history: 3 split | 2 [ | 1 size` (was `[nle] history: ...`, the bare line).
 
-/// `history` / `history <n>`: the core's note on the band (a bad count: its refusal); `Some(None)`: view-only, nothing to
-/// save or seek. `None` for any other word.
-fn edit_history(st: &timeline_core::editor::EditorState, verb: &str) -> Option<Option<u64>> {
-    match timeline_core::face::history_word(verb)? {
-        Ok(n) => band_note_set(timeline_core::face::history_note(st, n)),
-        Err(why) => band_error_set(why), // the host's `notes.error` (nle_face.rs:5893)
-    }
-    BAND_DIRTY.store(true, Ordering::Release);
-    Some(None)
-}
 
 /// The count jump (its landing or refusal line on the wire, then `Some(Ok(()))` so `edit_key`'s arms save or say
 /// `unchanged`), else timeline_core's ONE verb dispatch.
@@ -3609,7 +3584,7 @@ fn edit_audio_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64)
     serial_println!("[nle] edit audio {} track={} clip={} gain={} track_gain={} heard={} at={}", verb, ti, ci, c.gain_cdb, tg, st.timeline.heard_cdb(ti, c.gain_cdb), at);
     // STRIAUNITEDK part 3 (SR10259): the row's line is the core's `audio_line` over the selection set's clips, written as the
     // host's `clip_audio_verb` -> `track_gain_note` writes it (nle_face.rs:3216, 21402: the error line cleared, the note set)
-    let set: Vec<timeline_core::Clip> = st.set.iter().filter_map(|&(t, i)| st.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).copied()).collect(); // the host's `set_clips` read (nle_face.rs:3233); no core fn answers it (QUEUE, the cloud seat's)
+    let set = st.set_clips(); // STRIAWORDROAD C (SR1347): the core's `set_clips`
     let word = verb.split_ascii_whitespace().next().unwrap_or(verb);
     BAND_NOTE.lock().error = None;
     band_note_set(timeline_core::face::notes::audio_line(word, &c, &set));
@@ -3877,7 +3852,7 @@ fn thumbs_close() {
 }
 // ---- STRIAHELPTHREE (LEDGER SR9043): the kernel face's keys help (named tail block) ----
 // handlers.md §5 NLE5b's NLE5D-KEYS-HELP-KERNEL. ONEKEYSKERNEL (LEDGER SR10254): `?` is the ONE table's `help` row and the
-// help's road is timeline_core's `face::route` ([`edit_key`]'s match: [`help_toggled`], [`help_hidden`]): `help` toggles the
+// help's road is timeline_core's `face::route` ([`edit_key`]'s match: `help_toggled` (STRIAUNITEDK part 5: deleted, the core's `face::word_road`), [`help_hidden`]): `help` toggles the
 // `Edit`'s `face::HelpState` (STRIAUNITEDK part 2, SR1316; was the HELP_SHOWN static); while it shows, `face::help_input`
 // ([`face_rest`]) types its query (a character narrows, BackSpace widens, Return or a chord dismisses; a band press is taken and
 // its release dismisses) and any other key only hides it and is NOT applied (the host's SR744 rule, decided in the core). Space and Left / Right are player.rs
@@ -3897,21 +3872,6 @@ const HELP_KEY_GAP: usize = 12;
 const HELP_COL_GAP: usize = 16;
 /// One help line: the `Face::Body` cell's height (px).
 const HELP_PITCH: usize = 16;
-
-/// The word `help`, performed (STRIAUNITEDK SR10259; part 2, SR1316: `HelpState::toggle`, the query goes; review round: the
-/// word road's `help` arm, reached by a key's `Route::Verb("help")`, a typed `help`, or a blank `help <q>`'s
-/// `Searched::Toggle`): the band is marked for the pass's repaint. Nothing to save or seek.
-fn help_toggled(path: &str) -> Option<u64> {
-    let mut g = EDIT.lock();
-    let e = g.as_mut().filter(|e| e.path == path)?;
-    e.hs.toggle();
-    text_up_mark(e);
-    BAND_DIRTY.store(true, Ordering::Release);
-    let rows = e.hs.rows(&e.help_table);
-    let cols = BAND.try_lock().and_then(|b| b.as_ref().map(|n| n.2)).map_or(0, |l| help_cols(&rows, l, 0).2.len());
-    serial_println!("[nle] edit help shown={} rows={} cols={} at={}", e.hs.shown as u8, rows.len(), cols, e.st.playhead);
-    None
-}
 
 /// `face::route`'s `Route::Dismiss` (the help shows: the key `verb` only hides it), performed through `HelpState::hide`
 /// (SR1316). Nothing to save or seek.
@@ -4010,62 +3970,6 @@ fn help_over(px: Vec<u8>, l: timeline_core::view::Layout, help: &timeline_core::
     c.px
 }
 
-// ---- STRIAZOOMFITTHREE (LEDGER SR9040): the Player refits on a band width change (named tail block) ----
-// handlers.md §5 NLE5b's NLE-ZOOMFIT-REFIT-KERNEL, the host face's SR907 rule (`fit_mark` / `refit_on_resize`) in the
-// Player: a successful `\` / `|` remembers `(sel, scale, view)` in `Edit.fit` ([`edit_fit_mark`]); [`view_band`], before
-// its layout, runs [`edit_refit`]: when the band last painted ([`band_layout`]) had another width and the scale and the
-// view still equal the fit's (a zoom key changes the scale), timeline_core's ONE fit again at the new width, the origin
-// into `Edit.view` anchored at the playhead. The memory is taken first, so a refusal (the set emptied) is said once. The
-// EDIT lock is the caller's; BAND is read by try (EDIT then BAND, the order everywhere). A view change: no undo, no save.
-// Wire: `[nle] edit <zoom-fit|zoom-sel> refit w=<px> zoom=<px> squeeze=<n> t0=<tick>`, `[nle] edit <zoom-fit|zoom-sel>
-// refit w=<px> refused (<why>)`. Owed: NLE-ZOOMFIT-KERNEL-WITNESS (player.rs `tests nle`).
-
-/// After [`edit_fit`] ran `verb`: remember a successful fit's `(sel, scale, view)`; a refused one leaves the memory.
-fn edit_fit_mark(fit: &mut Option<(bool, (u32, u32), Option<(i64, i64)>)>, done: bool, verb: &str, scale: (u32, u32), view: Option<(i64, i64)>) {
-    if done {
-        *fit = Some((verb == "zoom-sel", scale, view));
-    }
-}
-
-/// [`view_band`]'s refit at the band width `w` while the last fit holds (the rule above).
-fn edit_refit(e: &mut Edit, path: &str, w: u32) {
-    let Some((_, prev)) = band_layout(path) else { return };
-    if prev.w == w || e.fit.is_none() {
-        return;
-    }
-    let Some((sel, scale, view)) = e.fit.take() else { return };
-    if scale != e.st.scale() || view != e.view {
-        return;
-    }
-    let verb = if sel { "zoom-sel" } else { "zoom-fit" };
-    match e.st.fit(w, sel) {
-        Ok(t0) => {
-            e.view = Some((t0, e.st.playhead));
-            e.fit = Some((sel, e.st.scale(), e.view));
-            serial_println!("[nle] edit {} refit w={} zoom={} squeeze={} t0={}", verb, w, e.st.zoom, e.st.squeeze, t0);
-        }
-        Err(why) => serial_println!("[nle] edit {} refit w={} refused ({})", verb, w, why),
-    }
-}
-// ---- STRIAKMARKERJUMP (LEDGER SR9064): the Player's marker jump keys through the seek door (named tail block) ----
-// `;` / `'` (the ONE table's rows, the host face's keys) name SR894's view words `marker-` / `marker+`: the ONE jump
-// (`EditorState::verb` -> `EditorState::jump`) on the Player's editor state, then the seek door (`vid::seek`, run by
-// player.rs `edit_pass` on the returned ms). Nothing is saved, no undo step. The ms is [`seek_ms`], which the next key's
-// [`tick_of`] reads back exactly (STRIAUNITEDK SR10259; the round-up that stood here made the job skip the marker's frame). Wire: `[nle] edit <verb> at=<tick> to=<tick> marker=<name>`, `[nle] edit <verb> at=<tick> unchanged`.
-
-/// A jump key on the Player's editor state: `Some(ms)` of the new playhead for the seek door; `None` when there is
-/// nowhere to go.
-fn edit_jump(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64) -> Option<u64> {
-    let _ = st.verb(verb);
-    let to = st.playhead;
-    if to == at {
-        serial_println!("[nle] edit {} at={} unchanged: {}", verb, at, st.jump_refusal(verb).unwrap_or_default()); // STRIAJUMPREFUSE (LEDGER SR9303): the refusal the host face words (timeline_core editor.rs tail)
-        return None;
-    }
-    let name = st.timeline.marker_at(to).map(|m| m.name.clone()).unwrap_or_default();
-    match timeline_core::editor::jump_word(verb).map(|j| j.0) { Some(timeline_core::editor::Jump::Cut) => serial_println!("[nle] edit {} at={} to={} cut={}", verb, at, to, to), Some(timeline_core::editor::Jump::Marker) => serial_println!("[nle] edit {} at={} to={} marker={}", verb, at, to, name), None => serial_println!("[nle] edit {} at={} to={}", verb, at, to) } // STRIAKCUTJUMP (LEDGER SR9091): a cut jump names its edge (file tail); STRIAKCUTJUMPMORE (LEDGER SR9108): Home / End name none (file tail)
-    Some(seek_ms(st.timeline.tb, to))
-}
 // ---- STRIAKINSERT (LEDGER SR9062): the Player's insert / overwrite keys (named tail block) ----
 // `w` / `d` / `W` / `D` in the ONE table (`timeline_core::keys` ROWS) name the host KEYS' words `insert` / `overwrite` / `insert-marked` /
 // `overwrite-marked` (one character, one word on both faces). [`edit_key`] runs them unchanged: the playhead at the shown
@@ -4087,12 +3991,6 @@ fn edit_jump(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64) -
 // (NLE-KERNEL-DRAG-CONTROL). Wire: `[nle] edit snap at=<tick> snap=<on|off>`; a drag pressed with snap off commits
 // `snapped=none`.
 
-/// `n`: flip the Player's snap default (`off`); nothing to save or seek, so `None`.
-fn edit_snap(off: &mut bool, at: i64) -> Option<u64> {
-    *off = !*off; BAND_DIRTY.store(true, Ordering::Release); // STRIAKSNAPSHOW (SR9104): a paused band repaints its snap-off badge (file tail)
-    serial_println!("[nle] edit snap at={} snap={}", at, if *off { "off" } else { "on" });
-    None
-}
 // ---- STRIAKSCRUB (LEDGER SR9060): a ruler scrub seeks per step, one in flight (named tail block) ----
 // handlers.md §5 NLE5b's NLE-SCRUB-KERNEL. The host face shows the picture under the pointer on every scrub step; the Player
 // showed only the release tick's. [`edit_scrub_step`] names the step the pass may seek: the live Scrub drag's tick
@@ -4894,7 +4792,7 @@ fn edl_stack(
 // The arrows are single bytes (una_abi `KEY_UP` / `KEY_DOWN`); player.rs `key_route` keeps Space and Left / Right for the
 // transport and hands Up / Down to `edit_post`, which posts a byte `edit_verb` names: `edit_verb` reads the ONE table
 // (`timeline_core::keys` ROWS, ONEKEYSKERNEL SR10254), whose Up / Down rows name `cut-` / `cut+`, and `edit_key` routes them to
-// [`edit_jump`] (the ONE jump, the seek door, no save, no undo step). Wire: `[nle] edit <cut-|cut+> at=<tick> to=<tick>
+// `edit_jump` (STRIAUNITEDK part 5: deleted, the core's `face::word_road`) (the ONE jump, the seek door, no save, no undo step). Wire: `[nle] edit <cut-|cut+> at=<tick> to=<tick>
 // cut=<tick>`, `[nle] edit <cut-|cut+> at=<tick> unchanged`. timeline_core does not link una_abi: the bytes are tied below.
 // ONEKEYSKERNEL (SR10254): the ONE table's ring door names the named keys by timeline_core `keys::NAMED`'s ring bytes;
 // timeline_core does not link una_abi, so every byte una_abi defines for one of them is tied here at compile time.
@@ -5066,7 +4964,7 @@ fn peaks_evict(t: &mut KThumbs, k: &mut KScan, stamp: u64, need: u64) {
 // ---- STRIAKCUTJUMPMORE (LEDGER SR9108): Home / End the Player's timeline start / end jumps (named tail block) ----
 // The ONE table's Home / End rows name `home` / `end` on the ring bytes 0x91 / 0x92 (timeline_core `keys::NAMED`;
 // `EditorState::verb`'s existing view words); [`edit_verb`] reads them through the ring door, and [`edit_key`] sends every `seek_word` (the jumps
-// and Home / End) to [`edit_jump`]: the seek door, no save, no undo step. Wire: `[nle] edit <home|end> at=<tick> to=<tick>`,
+// and Home / End) to `edit_jump` (STRIAUNITEDK part 5: deleted, the core's `face::word_road`): the seek door, no save, no undo step. Wire: `[nle] edit <home|end> at=<tick> to=<tick>`,
 // `[nle] edit <home|end> at=<tick> unchanged`. The keyboard presses NO byte for Home / End yet (owed
 // NLE-JUMP-ENDS-KERNEL-BYTES: una-abi `KEY_HOME` 0x91 / `KEY_END` 0x92 and the xhci HID rows 0x4A / 0x4D), so no const
 // assert ties them here until those exist.
@@ -5475,60 +5373,6 @@ fn seq_hold_pick(q: &SeqReel, n: u64, tries: usize) -> Option<u64> {
     Some(m)
 }
 
-// ---- STRIAKPOINTNAV (LEDGER SR9165): point prev / next on the Player (named tail block) ----
-// `K` / `L` in the ONE table (`timeline_core::keys` ROWS) name timeline_core's `point prev` / `point next` (`EditorState::verb`'s ONE dispatch, SR9131's
-// `point_nav`, the host face's K / L and Alt+comma / Alt+period) on the clip the Player shows at the playhead. View-only: the
-// timeline is untouched, nothing is saved, no undo step; the job is sent to the new playhead through the seek door.
-// `[nle] edit <point prev|point next> at=<tick> seek=<tick>`, or `... refused (<why>)` / `... unchanged`.
-
-/// A point word on the Player's editor state: `Some(ms)` the new playhead for the seek door, `None` refused or unchanged.
-/// STRIAUNITEDK (SR10259): the ms is [`seek_ms`], which [`tick_of`] reads back exactly (the round-up that stood here made
-/// the job skip the point's own frame).
-fn edit_seekpt(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64) -> Option<u64> {
-    match st.verb(verb) {
-        Some(Ok(())) if st.playhead != at => {
-            serial_println!("[nle] edit {} at={} seek={}", verb, at, st.playhead);
-            Some(seek_ms(st.timeline.tb, st.playhead))
-        }
-        Some(Err(why)) => {
-            serial_println!("[nle] edit {} at={} refused ({})", verb, at, why);
-            None
-        }
-        _ => {
-            serial_println!("[nle] edit {} at={} unchanged", verb, at);
-            None
-        }
-    }
-}
-// ---- STRIAKTARGET (LEDGER SR9182): the Player's target key (named tail block) ----
-// `~` in the ONE table (`timeline_core::keys` ROWS) (was `A`, the host's byte until seat ruling SR10223 gave the host's `A` back to ripple-all and target
-// to Alt+Shift+A, which a byte cannot spell; keeper fold SR10233) names timeline_core's bare `target` word: `EditorState::verb` -> `target_verb` steps the insert target off -> V1 -> ... -> the last track -> off, session
-// state on the Player's editor state (kept across job restarts by `edit_seed`), so SR9062's `w` / `d` / `W` / `D` lay on it
-// through the editor's `aim`. [`edit_key`] hands it to [`edit_target_key`] before the reselect: the band's note is timeline_core
-// `editor::edit_note` (`target: <V1|A1|off>`, the host row's text) through `band_note_set`, `BAND_DIRTY` repaints a paused
-// band; the document is unchanged, so nothing is saved and the job is not restarted. Lock order `EDIT` then `BAND_NOTE`.
-// Wire: `[nle] note target: <label|off>`; a refusal `[nle] edit target at=<tick> refused (<why>)`. Owed:
-// NLE-KERNEL-TARGET-WITNESS, NLE-INSERT-TARGET-PAINT, NLE-KERNEL-TARGET-NAMED.
-
-/// The Player's `~` key (keeper fold SR10233; was `A`): the bare `target` step on the editor state at `path`, its note on the band. `None` always (no save,
-/// no restart: the seek door is not taken).
-fn edit_target_key(path: &str) -> Option<u64> { // fold3-vplay: named apart from STRIAKTRACKGAIN's edit_target (two fns of one name in one module)
-    let mut g = EDIT.lock();
-    let e = g.as_mut().filter(|e| e.path == path)?;
-    let st = &mut e.st;
-    match st.verb("target") {
-        Some(Ok(())) => {
-            if let Some(line) = timeline_core::editor::edit_note(st, "target") {
-                band_note_set(line);
-            }
-            BAND_DIRTY.store(true, Ordering::Release);
-        }
-        Some(Err(why)) => edit_refused("target", st.playhead, why),
-        None => {}
-    }
-    None
-}
-
 /// The outgoing of transition step `s` (its mix `m`) is a clip slower than 1x: timeline_core's `schedule::handle_owner` on the
 /// step's track at its tick (none for a transition from black).
 fn edl_out_slow(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step, m: timeline_core::schedule::VideoMix) -> bool {
@@ -5778,7 +5622,7 @@ fn nleplan_fixture() {
     let rows = tl.tracks.len() as u32;
     let st = timeline_core::editor::EditorState::new(tl);
     let l = view::Layout::of_role(view::Role::Tracks, 640, view::RULER_H + rows * view::ROW_H, &st);
-    *EDIT.lock() = Some(Edit { path: path.clone(), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help_table: ring_table(), hs: timeline_core::face::HelpState::default(), entry: timeline_core::face::EntryState::default() });
+    *EDIT.lock() = Some(Edit { path: path.clone(), st, said: false, face: timeline_core::face::State::default(), y0: 0, help_table: ring_table(), hs: timeline_core::face::HelpState::default(), entry: timeline_core::face::EntryState::default() });
     EDIT_OPEN.store(true, Ordering::Release); // the typing door's atomics, as edit_seed stores them
     TEXT_UP.store(false, Ordering::Release);
     band_note(&path, 0, l);
@@ -6081,8 +5925,8 @@ fn nleplan_fixture() {
         (cut, need, attr)
     };
 
-    // (8) the snap-off badge (STRIAUNITEDK review round): a press on it answers `Pressed::Verb("snap")`, posted for the pass;
-    // its release runs the word through the word road: snap turns on
+    // (8) the snap-off badge (STRIAUNITEDK review round): a press on it answers `Pressed::Verb("snap")`; part 5: a Core word,
+    // run at the press by the core's `word_road` (the host's timing): snap on at the press, nothing posted
     let badge = {
         let snap_off = || EDIT.lock().as_ref().is_some_and(|e| e.face.snap_off);
         if let Some(e) = EDIT.lock().as_mut() {
@@ -6095,7 +5939,7 @@ fn nleplan_fixture() {
         let _ = edit_drag_end(&path);
         let on = !snap_off();
         serial_println!("[nleplan] badge press: taken={} posted={} snap_off={} release: snap_on={}", took as u8, posted as u8, off as u8, on as u8);
-        took && posted && off && on
+        took && !posted && !off && on
     };
 
     // (11) STRIAUNITEDK part 4: T2, the track rule. A second EDL at the same path: V1 and V2 each hold a clip over tick 10, V1
@@ -6125,9 +5969,39 @@ fn nleplan_fixture() {
         wrote && want.is_some_and(|w| w.0 == 1) && flags == Some(alloc::vec![true, true])
     };
     let nosel = nosel.0 && nosel.1 && nosel.2 && mute;
+
+    // (12) STRIAUNITEDK part 5 (STRIAWORDROAD SR1347): with nothing up Escape is declined (`edit_verb`); 0x8E opens the entry
+    // line by KEY; `history 1` typed and Returned is the core's `word_road` (`Own::History`): the note is `history_note(st, 1)`;
+    // a HostRoad word (the first `WORDS` row of that class) is the core's `not_here_note`, the timeline and undo unchanged;
+    // `~` (target, an Editor word that never changes the timeline) puts the core's `edit_note` on the band
+    let opener = {
+        use timeline_core::face::words::{not_here_note, Class, WORDS};
+        let ms = seek_ms(tb, 10);
+        *BAND_NOTE.lock() = timeline_core::face::notes::NoteState::default();
+        let declined = !edit_text_up() && edit_verb(0x1B).is_none();
+        let _ = door(0x8E, ms).flatten();
+        let opened = edit_text_up() && EDIT.lock().as_ref().is_some_and(|e| e.entry.line().as_deref() == Some("_"));
+        for b in *b"history 1" {
+            let _ = door(b, ms).flatten();
+        }
+        let _ = door(0x0A, ms).flatten();
+        let hist_want = EDIT.lock().as_ref().map(|e| timeline_core::face::history_note(&e.st, 1));
+        let hist = BAND_NOTE.lock().note.clone();
+        let host = WORDS.iter().find(|r| r.1 == Class::HostRoad).map_or("", |r| r.0);
+        let before = EDIT.lock().as_ref().map(|e| (e.st.timeline.clone(), e.st.undo_depth()));
+        let _ = edit_entry_open(&path, &alloc::format!("enter {}", host));
+        let _ = door(0x0A, ms).flatten();
+        let here = BAND_NOTE.lock().note.clone();
+        let after = EDIT.lock().as_ref().map(|e| (e.st.timeline.clone(), e.st.undo_depth()));
+        let _ = door(b'~', ms).flatten();
+        let target = BAND_NOTE.lock().note.clone();
+        let target_want = EDIT.lock().as_ref().and_then(|e| timeline_core::editor::edit_note(&e.st, "target"));
+        serial_println!("[nleplan] opener esc: declined={} 0x8E: opened={} history 1: note={} {}: note={} unchanged={} ~: note={} want={}", declined as u8, opened as u8, hist.as_deref().unwrap_or("-"), host, here.as_deref().unwrap_or("-"), (before.is_some() && before == after) as u8, target.as_deref().unwrap_or("-"), target_want.as_deref().unwrap_or("-"));
+        declined && opened && hist_want.is_some() && hist == hist_want && !host.is_empty() && here == Some(not_here_note(host)) && before.is_some() && before == after && target_want.is_some() && target == target_want
+    };
     edit_close();
-    let ok = help && seek && shuttle && scrub && point && entry && history && notes && badge && nosel;
-    serial_println!(":: NLEPLAN: help={} seek={} shuttle={} scrub={} point={} entry={} history={} notes={} badge={} nosel={} -> {} ::", help as u8, seek as u8, shuttle as u8, scrub as u8, point as u8, entry as u8, history as u8, notes as u8, badge as u8, nosel as u8, if ok { "PASS" } else { "FAIL" });
+    let ok = help && seek && shuttle && scrub && point && entry && history && notes && badge && nosel && opener;
+    serial_println!(":: NLEPLAN: help={} seek={} shuttle={} scrub={} point={} entry={} history={} notes={} badge={} nosel={} opener={} -> {} ::", help as u8, seek as u8, shuttle as u8, scrub as u8, point as u8, entry as u8, history as u8, notes as u8, badge as u8, nosel as u8, opener as u8, if ok { "PASS" } else { "FAIL" });
 }
 
 /// STRIAUNITEDK part 4: the core's answer to `verb` at `ms` on a CLONE of the Player's editor state at `path`, as the word
@@ -6137,7 +6011,7 @@ fn nosel_want(path: &str, verb: &str, ms: u64) -> Option<(timeline_core::Timelin
     let mut st = EDIT.lock().as_ref().filter(|e| e.path == path)?.st.clone();
     st.seek(tick_of(st.timeline.tb, ms));
     st.verb(verb)?.ok()?;
-    let set: Vec<timeline_core::Clip> = st.set.iter().filter_map(|&(t, i)| st.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).copied()).collect();
+    let set = st.set_clips();
     let tail = timeline_core::face::notes::acted_tail(&st);
     let note = st.acting().map(|c| alloc::format!("{}{}", timeline_core::face::notes::audio_line(verb, &c, &set), tail));
     Some((st.timeline, note, tail))
