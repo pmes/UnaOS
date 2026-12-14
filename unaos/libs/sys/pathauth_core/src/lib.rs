@@ -430,13 +430,20 @@ pub fn grants_count(row: Option<&str>) -> bool {
     row != Some(SCRATCH_OWNER)
 }
 
+/// PATHAUTH3 R2.1 (SR10269): the named scratch trees (each carries the `scratch` row, stamped every boot).
+pub const SCRATCH_TREES: [&str; 2] = [PUBLIC_SCRATCH, "/var/tmp/linux"];
+
 /// The row an object the KERNEL creates at `path` takes, given its parent directory's own row: the parent's, except
-/// under a `system` tree (the parent walk already covers it) and for [`PUBLIC_SCRATCH`] itself (no row).
+/// under a `system` tree (the parent walk already covers it) and for [`PUBLIC_SCRATCH`] itself (no row; the stamp
+/// writes `scratch`). PATHAUTH3 R2.1: under a `scratch` directory a named scratch tree takes `scratch`, anything else
+/// the kernel makes there takes `machine` (public read, the kernel's to change and remove).
 pub fn create_row<'a>(path: &str, parent_row: Option<&'a str>) -> Option<&'a str> {
     if same_path(path, PUBLIC_SCRATCH) {
         return None;
     }
     match parent_row {
+        Some(SCRATCH_OWNER) if SCRATCH_TREES.iter().any(|t| same_path(path, t)) => Some(SCRATCH_OWNER),
+        Some(SCRATCH_OWNER) => Some(MACHINE_OWNER),
         Some(SYSTEM_OWNER) | None => None,
         Some(r) => Some(r),
     }
@@ -843,6 +850,16 @@ mod tests2 {
         assert!(!grants_count(s));
         assert!(grants_count(Some(a)) && grants_count(None));
         assert!(owner_reads_public(s));
+    }
+
+    #[test]
+    fn a_kernel_create_under_scratch_is_the_kernels() {
+        // PATHAUTH3 R2.1 (SR10269). Go-red: a kernel file under scratch taking `scratch`.
+        let s = Some(SCRATCH_OWNER);
+        assert_eq!(create_row("/var/tmp/linux", s), s);
+        assert_eq!(create_row("/var/tmp/unafsgrow.img", s), Some(MACHINE_OWNER));
+        assert_eq!(create_row("/var/tmp/linux/x", s), Some(MACHINE_OWNER));
+        assert_eq!(create_row("/var/tmp", Some(MACHINE_OWNER)), None);
     }
 
     #[test]

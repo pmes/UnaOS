@@ -79,6 +79,18 @@ pub fn home_prefix() -> String {
         }
     }
     let mt = crate::shell::vfs_mount_table();
+    // PATHAUTH3 R2.1 (SR10269): on a native root the boot step owns the scratch trees (their `scratch` rows); this
+    // makes nothing there. Absent: said once, and the program's own writes under it are refused by the volume.
+    if mt.volume_name("/").is_ok_and(|v| v == "native") {
+        if mt.stat(crate::fs::pathauth::SCRATCH_LINUX).is_err() {
+            use core::sync::atomic::{AtomicBool, Ordering};
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Ordering::AcqRel) {
+                serial_println!("[linuxabi] refused reason=no-scratch (the boot step did not make {})", crate::fs::pathauth::SCRATCH_LINUX);
+            }
+        }
+        return String::from("/var/tmp/linux/");
+    }
     for d in ["/var", pathauth_core::PUBLIC_SCRATCH, "/var/tmp/linux"] {
         if mt.stat(d).is_err() {
             let _ = mt.create(d, crate::fs::vfs::NodeKind::Dir, crate::fs::vfs::KERNEL_PRINCIPAL);
@@ -700,19 +712,24 @@ fn do_access(p: &LinuxProc, dirfd: i64, path_va: u64, mode: u64) -> i64 {
 }
 
 fn do_mkdir(p: &LinuxProc, dirfd: i64, path_va: u64) -> i64 {
-    use crate::fs::vfs::NodeKind;
     let full = match resolve(p, dirfd, path_va) {
         Ok(f) => f,
         Err(e) => return e,
     };
+    mkdir_as(&full, &p.principal)
+}
+
+/// `mkdir` of the absolute `full` as `who` (the witness's `mkdir-exists-eexist` leg asks it directly).
+pub fn mkdir_as(full: &str, who: &str) -> i64 {
+    use crate::fs::vfs::NodeKind;
     let mt = crate::shell::vfs_mount_table();
-    if !crate::fs::pathauth::may_write_at(&mt, &full, &p.principal, crate::fs::pathauth::Intent::Create) {
+    if !crate::fs::pathauth::may_write_at(&mt, full, who, crate::fs::pathauth::Intent::Create) {
         return -EACCES; // PATHAUTH2 (SR10257): authorized first, as the person
     }
-    if stat_full(&full, &p.principal).is_ok() {
+    if stat_full(full, who).is_ok() {
         return -EEXIST;
     }
-    match mt.create(&full, NodeKind::Dir, &p.principal) {
+    match mt.create(full, NodeKind::Dir, who) {
         Ok(_) => 0,
         Err(e) => acl_errno(e),
     }

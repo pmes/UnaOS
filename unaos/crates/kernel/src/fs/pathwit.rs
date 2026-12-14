@@ -567,6 +567,30 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         }
         let _ = mt.unlink(cf, KERNEL_PRINCIPAL);
     }
+    // PATHAUTH3 R2.1 (SR10269): the public scratch. The stamp's `scratch` row; anon creates there; a grantee of anon's
+    // entry may not take it out (only its owner); its owner may.
+    let row = match mt.get_attr("/var/tmp", "owner", KERNEL_PRINCIPAL) { Ok(AttrValue::Str(s)) => s, _ => String::from("none") };
+    control(t, "scratch-row", row == pathauth_core::SCRATCH_OWNER, "path=/var/tmp row");
+    let sa = "/var/tmp/pawit-a";
+    let _ = mt.unlink(sa, KERNEL_PRINCIPAL);
+    let made_a = matches!(door(w, sa, una_abi::PATH_W_TRUNC, 0, b"pawit", ANON), Some((r, _)) if r >= 0);
+    control(t, "scratch-create-anon", made_a, "op=c path=/var/tmp/pawit-a as=anon");
+    if made_a {
+        let granted = mt.set_attr(sa, &alloc::format!("grants:{}", STRANGER), AttrValue::Str(String::from("w")), KERNEL_PRINCIPAL).is_ok();
+        if granted {
+            must_refuse(t, "scratch-grantee-unlink", "u", sa, STRANGER, door(w, sa, una_abi::PATH_W_UNLINK, 0, &[], STRANGER));
+        } else {
+            serial_println!("[pathauth] probe=scratch-grantee-unlink skip (the grant row did not land)");
+        }
+        let gone = matches!(door(w, sa, una_abi::PATH_W_UNLINK, 0, &[], ANON), Some((r, _)) if r >= 0) || !exists(mt, sa);
+        control(t, "scratch-owner-unlink", gone, "op=u path=/var/tmp/pawit-a as=anon");
+    }
+    let _ = mt.unlink(sa, KERNEL_PRINCIPAL);
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    {
+        let rc = crate::arch::linuxabi::sys::mkdir_as(crate::fs::pathauth::SCRATCH_LINUX, ANON);
+        control(t, "mkdir-exists-eexist", rc == -17, &alloc::format!("op=mkdir path=/var/tmp/linux as=anon rc={}", rc));
+    }
     // 1d — the trash: a program stamps where its file "came from", and the kernel's restore follows the stamp.
     if mt.stat("/var/tmp").is_err() {
         let _ = mt.create("/var", NodeKind::Dir, KERNEL_PRINCIPAL);

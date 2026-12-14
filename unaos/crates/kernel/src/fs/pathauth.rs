@@ -215,9 +215,9 @@ static STAMP_STATE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8:
 /// The latched failure's reason, an index into [`STAMP_WHY`].
 static STAMP_WHY_IX: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 /// Every reason a stamp can fail with (bounded, kernel-built).
-const STAMP_WHY: [&str; 13] = [
+const STAMP_WHY: [&str; 14] = [
     "unknown", "tree-create", "tree-row-read", "tree-row-write", "scratch-create", "scratch-row", "varlog-create",
-    "varlog-row-write", "hold-full", "forced", "tree-stat", "varlog-list", "varlog-hold",
+    "varlog-row-write", "hold-full", "forced", "tree-stat", "varlog-list", "varlog-hold", "scratch-hold",
 ];
 /// PATHAUTH3 rev2: the glass notices of trees held aside, until the glass takes them.
 static HELD_NOTES: crate::sync::Mutex<alloc::vec::Vec<alloc::string::String>> = crate::sync::Mutex::new(alloc::vec::Vec::new());
@@ -365,6 +365,9 @@ fn ensure_tree_dir(mt: &crate::fs::vfs::MountTable, d: &str, tag: &str, healed: 
     }
 }
 
+/// PATHAUTH3 R2.1 (SR10269): the Linux programs' public scratch folder (a scratch tree, made by the stamp).
+pub const SCRATCH_LINUX: &str = "/var/tmp/linux";
+
 /// PATHAUTH3 rev3: a step of the current stamp attempt met the volume's mount error (`Backend("unafs-mount")`).
 static STAMP_MOUNT_ERR: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// PATHAUTH3 rev3: the latched failure is of the "no answer" class (the glass says "could not be checked").
@@ -402,14 +405,35 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, 
             wrote += 1;
         }
     }
-    let scratch = pathauth_core::PUBLIC_SCRATCH;
-    ensure_tree_dir(mt, scratch, "vartmp", &mut healed).map_err(|_| "scratch-create")?;
-    // The scratch carries NO row: removed only when one is there (UnaFS refuses removing an absent key — the round-3
-    // code asked it unconditionally and failed every native boot with `scratch-row`).
-    match mt.get_attr(scratch, "owner", K) {
-        Err(VfsError::Backend("no-attr")) => {}
-        Ok(_) => mt.remove_attr(scratch, "owner", K).map_err(|e| { stamp_seen(&e); "scratch-row" })?,
-        Err(e) => { stamp_seen(&e); return Err("scratch-row") }
+    // PATHAUTH3 R2.1 (SR10269): the public scratch trees carry the `scratch` row (anyone enters, only an entry's
+    // owner takes it out, only the kernel changes the directory). Another row there is a squat (C9): the tree is held
+    // aside at kernel authority and made fresh with `scratch` (never overwritten in place).
+    for (d, tag) in [(pathauth_core::PUBLIC_SCRATCH, "vartmp"), (SCRATCH_LINUX, "linux")] {
+        ensure_tree_dir(mt, d, tag, &mut healed).map_err(|_| "scratch-create")?;
+        let row = match mt.get_attr(d, "owner", K) {
+            Ok(AttrValue::Str(s)) => Some(s),
+            Ok(_) => Some(alloc::string::String::new()), // a row of another type is not `scratch`
+            Err(VfsError::Backend("no-attr")) => None,
+            Err(e) => { stamp_seen(&e); return Err("scratch-row") }
+        };
+        match row.as_deref() {
+            Some(pathauth_core::SCRATCH_OWNER) => continue,
+            None => {}
+            Some(_) => {
+                healed += 1;
+                if d == SCRATCH_LINUX {
+                    let to = (0..100).map(|k| alloc::format!("/var/tmp/.held-linux-{}", k)).find(|t| mt.stat(t).is_err()).ok_or("scratch-hold")?;
+                    mt.rename(d, &to, K).map_err(|e| { stamp_seen(&e); "scratch-hold" })?;
+                    serial_println!("[pathauth] tree held={} to={} (a scratch tree under another row; a fresh one is made)", d, to);
+                    mt.create(d, crate::fs::vfs::NodeKind::Dir, K).map_err(|e| { stamp_seen(&e); "scratch-create" })?;
+                    note_held(d, &to);
+                } else {
+                    hold_tree(mt, d, tag).map_err(|_| "scratch-hold")?; // `/var/tmp` cannot be held inside itself: beside the other trees
+                }
+            }
+        }
+        mt.set_attr(d, "owner", AttrValue::Str(alloc::string::String::from(pathauth_core::SCRATCH_OWNER)), K).map_err(|e| { stamp_seen(&e); "scratch-row" })?;
+        wrote += 1;
     }
     // `/var/log`: a listing that fails or overflows is healed by holding the whole directory aside (a fresh one is
     // `machine`); then each direct entry: row-less → `machine`; another row → held as `.held-<k>`; no free held name →
