@@ -106,7 +106,6 @@ enum PlaneData {
 
 /// STRIAHOME C2: one decoded picture the EDL source holds (`edl::source::Pic = Rc<Planes>`, the render core's
 /// `Picture`): its planes at its own size, its presentation time and the track's colour it converts by.
-#[allow(dead_code)] // STRIAHOME: no caller until C4 (edl/source.rs)
 #[derive(Clone)]
 pub struct Planes {
     pub pts_ns: i64,
@@ -141,8 +140,31 @@ fn tight<T: Copy>(p: &yuv_core::Picture<'_, T>, cw: usize, ch: usize) -> [Vec<T>
     [y, u, v]
 }
 
-#[allow(dead_code)] // STRIAHOME: no caller until C4 (edl/source.rs)
+/// STRIAHOME: what one held picture of a `w x h` track of `codec` costs in this heap (the render core's
+/// `VideoFacts::pic_bytes`, DESIGN R2.2): its three plane classes plus the `Rc` box — `u8` planes for VP8 and 8-bit
+/// H.264, `u16` for VP9, AV1 and H.264 whose avcC `profile_idc >= 110`. A 4:4:4 stream is learnt only at its first
+/// picture; `Planes::bytes` then reports the real cost.
+pub fn pic_cost(codec: &Codec, config: &[u8], w: u32, h: u32) -> usize {
+    let wide = match codec {
+        Codec::Vp9 | Codec::Av1 => true,
+        Codec::Avc => config.get(1).is_some_and(|&p| p >= 110),
+        _ => false,
+    };
+    let (w, h) = (w as usize, h as usize);
+    let (cw, ch) = ((w + 1) >> 1, (h + 1) >> 1);
+    let sz = if wide { 2 } else { 1 };
+    class(w * h * sz) + 2 * class(cw * ch * sz) + class(core::mem::size_of::<Planes>() + 2 * core::mem::size_of::<usize>())
+}
+
 impl Planes {
+    /// STRIAHOME: the stand-in picture (a decoder refusal): flat mid-grey 8-bit I420 at the track's size.
+    pub fn grey(w: u32, h: u32, pts_ns: i64) -> Planes {
+        let (wu, hu) = (w as usize, h as usize);
+        let (cw, ch) = ((wu + 1) >> 1, (hu + 1) >> 1);
+        let data = PlaneData::U8([alloc::vec![128u8; wu * hu], alloc::vec![128u8; cw * ch], alloc::vec![128u8; cw * ch]]);
+        Planes { pts_ns, w, h, cw, ss: (1, 1), mono: false, bit_depth: 8, colour: None, data }
+    }
+
     fn from_ref(p: &PicRef<'_>, pts_ns: i64, colour: Option<Colour>) -> Planes {
         let (w, h, ss, mono, bit_depth) = match p {
             PicRef::U8(q) => (q.w, q.h, q.ss, q.mono, q.bit_depth),
@@ -279,7 +301,6 @@ impl VDec {
 
     /// STRIAHOME C2: one packet decoded into OWNED planes at the picture's own size (the render core's `Picture`,
     /// edl/source.rs), `pts_ns` the picture's presentation time (H.264: its own tag). `Ok(None)`: no picture came out.
-    #[allow(dead_code)] // STRIAHOME: no caller until C4 (edl/source.rs)
     pub fn decode_pic(&mut self, data: &[u8], pts_ns: i64) -> Result<Option<Planes>, String> {
         let colour = self.colour;
         self.each(data, pts_ns, &mut |p, t| Planes::from_ref(&p, t, colour))

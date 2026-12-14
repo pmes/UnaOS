@@ -1,0 +1,545 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+// STRIAHOME C4 (LEDGER SR1386; DESIGN-CUT0-CUT1.md R2.3, R2.4, R2.5, R4.3, R5.1, R5.3): the EDL player. It owns the
+// edit, its reels and ONE `timeline_core::render::Renderer`, and drives it from the program's loop: the sound first
+// (`Renderer::sound` into the stream, or into a wall-paced counter where there is none), then the picture due on the
+// clock (`Renderer::video`), fitted into the window's video rect by timeline_core's ONE letterbox (`Canvas::blit_fit`).
+// Every seek, resume and restart builds a fresh renderer from that tick; a renderer opens its decoders itself.
+//
+// Wire lines: `:: STRIA: open path=<p> edl=1 tracks=v<n>a<m> reels=<k> dur_ms=<d> size=<w>x<h> rate=<r|none>
+// need_kib=<n> room_kib=<r> ::` (or `-> FAIL reason=<r>`), `:: STRIA: edl refusal …`, `:: STRIA: edl stop …` and
+// `:: STRIA: edl end …` — never `:: STRIA: end`, so the kernel's `tests stria` watch never latches an EDL play.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use timeline_core::editor::EditorState;
+use timeline_core::render::{self, Budget, FrameSink, Options, PcmSink, Renderer, Sound, Video};
+use timeline_core::view::{fnv1a, Canvas, Order, Still};
+use timeline_core::{Kind, Timebase, Timeline};
+use una_abi::{AUDIO_POS_PLAYED, AUDIO_RATE_MAX, AUDIO_RATE_MIN, AUDIO_WRITE_MAX, EAGAIN, SYS_AUDIO_CLOSE, SYS_AUDIO_OPEN, SYS_AUDIO_POS, SYS_AUDIO_WRITE};
+
+use super::source::Reels;
+use crate::sys::{now_ms, sys};
+use crate::{bar, budget, media, ui, Line, Refusal, Win, AUDIO_WAIT_MS, DRAIN_MS, VID_H, VID_W};
+
+/// The most decode runs the core holds at once: `live`, `mix` and `STACK_UNDER` (2) stack slots
+/// (timeline_core render/video.rs `Runs`).
+const RUNS_MAX: usize = 4;
+
+/// What the self-test reads of a live play (R2.3's taps): every picture presented `(out_t, fnv1a of its RGBA)` before
+/// the fit, the frames the sound sink took and an FNV-1a 64 over the bytes it took.
+pub struct Tap {
+    pub frames: Vec<(i64, u64)>,
+    pub pcm_taken: u64,
+    pub pcm_hash: u64,
+}
+
+impl Tap {
+    pub fn new() -> Tap {
+        Tap { frames: Vec::new(), pcm_taken: 0, pcm_hash: 0xcbf2_9ce4_8422_2325 }
+    }
+    fn fold(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.pcm_hash = (self.pcm_hash ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+}
+
+/// Ticks of `tb` in `ns` nanoseconds, floored (never `Timebase::from_ns`, which rounds to nearest).
+fn ticks(ns: u128, tb: Timebase) -> i64 {
+    (ns * tb.den as u128 / (1_000_000_000u128 * tb.num.max(1) as u128)) as i64
+}
+
+fn ms_of(t: i64, tb: Timebase) -> u64 {
+    (t.max(0) as u128 * 1000 * tb.num as u128 / tb.den.max(1) as u128) as u64
+}
+
+/// R5.3: the raster Stria asks of the core — the window's picture area only when it is below the programme's size in
+/// both dimensions (and never for a programme at or above 1920x1080); else `None`, the programme's own size.
+pub fn raster_for(prog: (u32, u32)) -> Option<(u32, u32)> {
+    let (w, h) = prog;
+    if w >= 1920 && h >= 1080 {
+        return None;
+    }
+    if (VID_W as u32) < w && (VID_H as u32) < h { Some((VID_W as u32, VID_H as u32)) } else { None }
+}
+
+/// The open's admission (R2.5, R4.3, R5.1, R5.3 with the measurer's condition 4): what it named and what it found.
+pub struct Admission {
+    pub need: usize,
+    pub room: usize,
+    pub budget_b: usize,
+    pub runs: usize,
+    pub raster: Option<(u32, u32)>,
+}
+
+pub struct Player {
+    pub path: String,
+    pub st: EditorState,
+    pub reels: Reels,
+    pub r: Renderer<Reels>,
+    pub opt: Options,
+    pub adm: Admission,
+    tb: Timebase,
+    end: i64,
+    t0: i64,
+    now_t: i64,
+    pub playing: bool,
+    pub ended: bool,
+    wall0: u64,
+    // the stream
+    handle: i64,
+    dead: bool,
+    opened: bool,
+    open_ms: u64,
+    first_at: Option<u64>,
+    fed: u64,
+    taken: u64,
+    finished: Option<u64>,
+    sound_end: bool,
+    pub gain: i32,
+    canvas: Canvas,
+    refusals_said: usize,
+    // the counts
+    pub shown: u64,
+    pub dropped: u64,
+    by_audio: u64,
+    pub audio_ok: bool,
+    pub tap: Option<Tap>,
+    pub stopped: Option<String>,
+}
+
+/// The open's refusal: its reason (the wire) and its words (the window).
+fn refuse(reason: String, say: String) -> Refusal {
+    Refusal { reason, say }
+}
+
+impl Player {
+    /// Read the EDL at `path`, load its reels, admit it against the room (`room`: an override of [`budget::room`], the
+    /// self-test's room leg) and build the renderer over the whole playing range. `given`: a reel the caller already
+    /// read and demuxed (`(path, demuxer)`), shared, not read again and not counted again.
+    pub fn open(path: &str, room: Option<usize>, given: Option<(&str, &demux_core::Demuxer)>) -> Result<Player, Refusal> {
+        let room = room.unwrap_or_else(budget::room);
+        let text = crate::sys::read_file(path.as_bytes(), crate::FILE_CAP).map_err(|e| refuse(alloc::format!("read code={}", e), alloc::format!("Could not read it (code {}).", e)))?;
+        let text = core::str::from_utf8(&text).map_err(|_| refuse(String::from("edl-not-utf8"), String::from("The EDL is not UTF-8 text.")))?;
+        let st = EditorState::open(text, 25).map_err(|e| refuse(alloc::format!("edl-refused ({:?})", e), alloc::format!("edl: {:?}", e)))?;
+        let tl: &Timeline = &st.timeline;
+        let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
+        let reels = Reels::load(tl, dir, given).map_err(|e| refuse(e.reason, e.say))?;
+        let files: usize = reels.reels.iter().filter(|r| !given.is_some_and(|g| g.0 == r.path)).map(|r| budget::class(r.bytes)).sum();
+        let end = tl.end_playing();
+        let steps = timeline_core::schedule::schedule(&tl.playing(), 0..end, &reels).map_err(|e| refuse(alloc::format!("schedule-refused ({:?})", e), alloc::format!("schedule: {:?}", e)))?;
+        // R4.3: R = 4 whenever a mix or a stack is scheduled, else the video tracks (at most 4)
+        let mixed = steps.iter().any(|s| s.kind == Kind::Video && (s.vmix.is_some() || s.stack != timeline_core::schedule::NO_STACK));
+        let vtracks = tl.tracks.iter().filter(|t| t.kind == Kind::Video).count();
+        let runs = if mixed { RUNS_MAX } else { vtracks.clamp(1, RUNS_MAX) };
+        // the programme size: the first scheduled video reel's (the core's rule, render.rs `Renderer::new`)
+        let prog = steps
+            .iter()
+            .filter(|s| s.kind == Kind::Video)
+            .filter_map(|s| s.src)
+            .find_map(|id| reels.get(id).and_then(|r| r.video.as_ref()).map(|v| (v.track.width, v.track.height)))
+            .filter(|&(w, h)| w > 0 && h > 0)
+            .unwrap_or((VID_W as u32, VID_H as u32));
+        let raster = raster_for(prog);
+        let (dec_state, pic) = reels.reels.iter().filter_map(|r| r.video.as_ref()).fold((0usize, 0usize), |(d, p), v| {
+            (d.max(v.track.width as usize * v.track.height as usize * media::bytes_per_px(&v.track.codec)), p.max(v.pic_bytes))
+        });
+        let (pw, ph) = (prog.0 as usize, prog.1 as usize);
+        let (core, slack) = match raster {
+            // the programme raster: 2 pictures a run, three working rasters and the black one (the core counts its rasters
+            // raw, so the class slack of the three is taken off what it is handed)
+            None => {
+                let c = budget::class(4 * pw * ph);
+                (2 * runs * pic + 4 * c, c + 3 * (c - 4 * pw * ph))
+            }
+            // condition 4: the core holds FITTED pictures, 2 a run at class(4wh), plus per pull one transient at the
+            // source size and one Canvas at the raster, and its rasters at the raster size
+            Some((w, h)) => {
+                let (w, h) = (w as usize, h as usize);
+                let c = budget::class(4 * w * h);
+                (2 * runs * c + budget::class(4 * pw * ph) + c + 4 * c, c + 3 * (c - 4 * w * h))
+            }
+        };
+        let need = files + runs * dec_state + budget::SIDE + core;
+        if let Err((need, room)) = budget::admit(need, room) {
+            return Err(refuse(
+                alloc::format!("over-room need_kib={} room_kib={}", need / 1024, room / 1024),
+                alloc::format!("The edit needs {} KiB; the room is {} KiB.", need / 1024, room / 1024),
+            ));
+        }
+        let budget_b = room - (files + runs * dec_state + budget::SIDE) - slack;
+        let mut opt = Options { rate: None, proxy: false, raster };
+        let mut r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(|e| refuse(alloc::format!("render-refused ({:?})", e), alloc::format!("render: {:?}", e)))?;
+        if let Some((rate, _)) = r.format() {
+            if !(AUDIO_RATE_MIN..=AUDIO_RATE_MAX).contains(&rate) {
+                opt.rate = Some(rate.clamp(AUDIO_RATE_MIN, AUDIO_RATE_MAX));
+                r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(|e| refuse(alloc::format!("render-refused ({:?})", e), alloc::format!("render: {:?}", e)))?;
+            }
+        }
+        let tb = tl.tb;
+        let adm = Admission { need, room, budget_b, runs, raster };
+        Ok(Player {
+            path: String::from(path),
+            st,
+            reels,
+            r,
+            opt,
+            adm,
+            tb,
+            end,
+            t0: 0,
+            now_t: 0,
+            playing: true,
+            ended: false,
+            wall0: now_ms(),
+            handle: 0,
+            dead: false,
+            opened: false,
+            open_ms: 0,
+            first_at: None,
+            fed: 0,
+            taken: 0,
+            finished: None,
+            sound_end: false,
+            gain: 256,
+            canvas: Canvas::new(VID_W as u32, VID_H as u32, Order::Rgba),
+            refusals_said: 0,
+            shown: 0,
+            dropped: 0,
+            by_audio: 0,
+            audio_ok: false,
+            tap: None,
+            stopped: None,
+        })
+    }
+
+    /// The open line (`:: STRIA: open path=<p> edl=1 …`).
+    pub fn open_line(&self) {
+        let tl = &self.st.timeline;
+        let v = tl.tracks.iter().filter(|t| t.kind == Kind::Video).count();
+        let a = tl.tracks.iter().filter(|t| t.kind == Kind::Audio).count();
+        let (w, h) = self.r.size();
+        let mut l = Line::new(b":: STRIA: open path=");
+        l.put(self.path.as_bytes()).put(b" edl=1 tracks=v").dec(v as i64).put(b"a").dec(a as i64).put(b" reels=").dec(self.reels.reels.len() as i64);
+        l.put(b" dur_ms=").dec(ms_of(self.end, self.tb) as i64).put(b" size=").dec(w as i64).put(b"x").dec(h as i64).put(b" rate=");
+        match self.r.format() {
+            Some((rate, _)) => l.dec(rate as i64),
+            None => l.put(b"none"),
+        };
+        l.put(b" need_kib=").dec((self.adm.need / 1024) as i64).put(b" room_kib=").dec((self.adm.room / 1024) as i64).put(b" ::");
+        l.wire();
+    }
+
+    /// The playing range's end (ticks).
+    pub fn end(&self) -> i64 {
+        self.end
+    }
+
+    /// A fresh renderer over `range` at the open's budget and options (a seek's, or the self-test's offline leg's).
+    pub fn renderer(&self, range: core::ops::Range<i64>) -> Result<Renderer<Reels>, render::Error> {
+        Renderer::new(&self.st.timeline, range, &self.reels, &self.reels, Budget::bytes(self.adm.budget_b), self.opt)
+    }
+
+    /// Close the stream (what is queued does not play).
+    pub fn audio_stop(&mut self) {
+        if self.handle > 0 {
+            sys(SYS_AUDIO_CLOSE, self.handle as u64, 0, 0, 0);
+        }
+        self.handle = 0;
+    }
+
+    /// Restart from tick `t` (clamped to the range): a NEW renderer, the stream closed (it reopens next pass).
+    fn restart(&mut self, t: i64, now: u64) {
+        self.audio_stop();
+        let t = t.clamp(0, self.end);
+        match self.renderer(t..self.end) {
+            Ok(r) => self.r = r,
+            Err(e) => self.stop_on(t, &e),
+        }
+        (self.t0, self.now_t, self.wall0) = (t, t, now);
+        (self.first_at, self.fed, self.taken, self.finished, self.sound_end, self.opened) = (None, 0, 0, None, false, false);
+        self.refusals_said = 0;
+        self.ended = false;
+    }
+
+    fn stop_on(&mut self, out_t: i64, e: &render::Error) {
+        let words = alloc::format!("{:?}", e);
+        Line::new(b":: STRIA: edl stop out_t=").dec(out_t).put(b" error=").put(ui::fit(&words, 160).as_bytes()).put(b" ::").wire();
+        self.stopped = Some(words);
+        self.playing = false;
+        self.audio_stop();
+    }
+
+    /// The clock in ticks (R2.4): the stream's played frames when it runs, the held first picture while it arms, else
+    /// the wall since this renderer started. Never runs back.
+    fn clock(&mut self, now: u64) -> i64 {
+        if self.handle > 0 {
+            let p = sys(SYS_AUDIO_POS, self.handle as u64, AUDIO_POS_PLAYED, 0, 0);
+            if p < 0 {
+                self.audio_stop();
+                self.dead = true;
+            } else if p > 0 {
+                self.audio_ok = true;
+                let drained = self.finished.is_some() && p as u64 >= self.fed;
+                if let (false, Some((rate, _)), Some(at)) = (drained, self.r.format(), self.first_at) {
+                    let t = ((at + p as u64) as u128 * self.tb.den as u128 / (rate.max(1) as u128 * self.tb.num.max(1) as u128)) as i64;
+                    self.by_audio += 1;
+                    return t.max(self.now_t);
+                }
+            } else if now.saturating_sub(self.open_ms) < AUDIO_WAIT_MS {
+                return self.now_t.max(self.t0); // the ring is arming: the picture holds
+            }
+        }
+        (self.t0 + ticks(now.saturating_sub(self.wall0) as u128 * 1_000_000, self.tb)).max(self.now_t)
+    }
+
+    /// One pass of the program's loop. `true` = the window's picture changed.
+    pub fn tick(&mut self, now: u64, win: &mut Win) -> bool {
+        if !self.playing || self.ended {
+            return false;
+        }
+        // 1. the stream, once per renderer
+        if let Some((rate, ch)) = self.r.format() {
+            if !self.opened && !self.dead && self.handle <= 0 {
+                self.opened = true;
+                let h = sys(SYS_AUDIO_OPEN, rate as u64, ch as u64, 16, 0);
+                self.open_ms = now;
+                if h > 0 {
+                    self.handle = h;
+                } else {
+                    self.dead = true;
+                }
+                let mut l = Line::new(b":: STRIA: edl audio handle=");
+                l.dec(h).put(b" rate=").dec(rate as i64).put(b" state=").put(if h > 0 { b"open" as &[u8] } else { b"refused" }).put(b" ::");
+                l.wire();
+            }
+        }
+        // 2. the sound, as far as the sink takes
+        if !self.sound_end {
+            let ch = self.r.format().map_or(2, |f| f.1.max(1) as usize);
+            let rate = self.r.format().map_or(48_000, |f| f.0);
+            loop {
+                let res = if self.handle > 0 {
+                    let mut out = AudioOut { h: self.handle, gain: self.gain, ch, first_at: &mut self.first_at, fed: &mut self.fed, taken: &mut self.taken, dead: false, tap: self.tap.as_mut() };
+                    let r = self.r.sound(&mut self.reels, &mut out);
+                    if out.dead {
+                        self.audio_stop();
+                        self.dead = true;
+                    }
+                    r
+                } else {
+                    let due = render::samples(now.saturating_sub(self.wall0) as i64 * 1_000_000, rate).max(0) as u64;
+                    let mut out = CountOut { gain: self.gain, ch, due, taken: &mut self.taken, tap: self.tap.as_mut() };
+                    self.r.sound(&mut self.reels, &mut out)
+                };
+                match res {
+                    Ok(Sound::Wrote(_)) => continue,
+                    Ok(Sound::Full) => break,
+                    Ok(Sound::End) => {
+                        self.sound_end = true;
+                        break;
+                    }
+                    Err(e) => {
+                        let t = self.now_t;
+                        self.stop_on(t, &e);
+                        return true;
+                    }
+                }
+            }
+        }
+        if self.sound_end && self.handle > 0 && self.finished.is_none() && sys(SYS_AUDIO_WRITE, self.handle as u64, 0, 0, 0) == 0 {
+            self.finished = Some(now);
+        }
+        // 3. the clock, 4. the picture due
+        self.now_t = self.clock(now);
+        let before = self.r.report().dropped;
+        let mut sink = WinOut { win, canvas: &mut self.canvas, tap: self.tap.as_mut(), shown: false };
+        let v = self.r.video(&mut self.reels, Some(self.now_t), &mut sink);
+        let shown = sink.shown;
+        self.dropped += self.r.report().dropped - before;
+        let v = match v {
+            Ok(v) => v,
+            Err(e) => {
+                let t = self.now_t;
+                self.stop_on(t, &e);
+                return true;
+            }
+        };
+        if shown {
+            self.shown += 1;
+        }
+        // 5. the budget's refusals, named once each
+        let all = self.r.refusals();
+        let fresh: Vec<render::Refusal> = all[self.refusals_said.min(all.len())..].to_vec();
+        for f in fresh {
+            let mut l = Line::new(b":: STRIA: edl refusal out_t=");
+            l.dec(f.out_t).put(b" what=").put(f.what.as_bytes()).put(b" need=").dec(f.need as i64).put(b" free=").dec(f.free as i64).put(b" ::");
+            l.wire();
+            self.refusals_said += 1;
+        }
+        // 6. the end: the last picture and the sound played out (or no stream)
+        if v == Video::End && self.sound_end {
+            let drained = self.handle <= 0
+                || self.finished.is_some_and(|at| {
+                    let p = sys(SYS_AUDIO_POS, self.handle as u64, AUDIO_POS_PLAYED, 0, 0);
+                    p < 0 || p as u64 >= self.fed || now.saturating_sub(at) > DRAIN_MS
+                });
+            if drained {
+                self.ended = true;
+                self.playing = false;
+                self.audio_stop();
+                self.now_t = self.end;
+                let mut l = Line::new(b":: STRIA: edl end shown=");
+                l.dec(self.shown as i64).put(b" dropped=").dec(self.dropped as i64).put(b" refusals=").dec(self.refusals_said as i64);
+                l.put(b" clock=").put(self.clock_word().as_bytes()).put(b" ::");
+                l.wire();
+            }
+        }
+        shown
+    }
+
+    /// Which clock moved the pictures: the stream's when it timed at least half of them.
+    pub fn clock_word(&self) -> &'static str {
+        if self.by_audio > 0 && self.by_audio * 2 >= self.shown { "audio" } else { "wall" }
+    }
+}
+
+impl crate::Play for Player {
+    fn pos(&self) -> bar::Pos {
+        bar::Pos { media_ms: ms_of(self.now_t, self.tb), dur_ms: ms_of(self.end, self.tb), playing: self.playing }
+    }
+    fn set_playing(&mut self, on: bool) {
+        if on == self.playing {
+            return;
+        }
+        if on {
+            let t = if self.ended { 0 } else { self.now_t };
+            self.playing = true;
+            self.restart(t, now_ms());
+        } else {
+            self.playing = false;
+            self.audio_stop();
+        }
+    }
+    fn seek(&mut self, ms: u64) {
+        let t = ticks(ms as u128 * 1_000_000, self.tb);
+        if self.playing {
+            self.restart(t, now_ms());
+        } else {
+            self.now_t = t.clamp(0, self.end);
+            self.ended = false;
+        }
+    }
+    fn set_gain(&mut self, g: i32) {
+        self.gain = g;
+    }
+}
+
+/// The window's sink: the picture fitted into the 288 x 260 video rect, packed into the back buffer, its rows presented.
+struct WinOut<'a> {
+    win: &'a mut Win,
+    canvas: &'a mut Canvas,
+    tap: Option<&'a mut Tap>,
+    shown: bool,
+}
+
+impl FrameSink for WinOut<'_> {
+    fn present(&mut self, out_t: i64, w: u32, h: u32, rgba: &[u8]) {
+        if let Some(t) = self.tap.as_mut() {
+            t.frames.push((out_t, fnv1a(rgba)));
+        }
+        for px in self.canvas.px.chunks_exact_mut(4) {
+            px.copy_from_slice(&[0, 0, 0, 255]);
+        }
+        self.canvas.blit_fit(&Still { width: w, height: h, rgba: rgba.to_vec() }, 0, 0, VID_W as u32, VID_H as u32);
+        for y in 0..VID_H {
+            let row = &self.canvas.px[y * VID_W * 4..(y + 1) * VID_W * 4];
+            let dst = &mut self.win.fb[y * ui::W..y * ui::W + VID_W];
+            for (d, p) in dst.iter_mut().zip(row.chunks_exact(4)) {
+                *d = (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32;
+            }
+        }
+        self.win.present_rows(0, VID_H);
+        self.shown = true;
+    }
+}
+
+/// The stream's sink: whole frames, at most `AUDIO_WRITE_MAX` bytes a write, through the one Q8 gain stage.
+struct AudioOut<'a> {
+    h: i64,
+    gain: i32,
+    ch: usize,
+    first_at: &'a mut Option<u64>,
+    fed: &'a mut u64,
+    taken: &'a mut u64,
+    dead: bool,
+    tap: Option<&'a mut Tap>,
+}
+
+impl PcmSink for AudioOut<'_> {
+    fn write(&mut self, at: u64, pcm: &[i16]) -> usize {
+        if self.dead {
+            return 0;
+        }
+        let fsz = 2 * self.ch;
+        let frames = (pcm.len() / self.ch).min(AUDIO_WRITE_MAX / fsz);
+        if frames == 0 {
+            return 0;
+        }
+        let mut b: Vec<u8> = Vec::with_capacity(frames * fsz);
+        for &x in &pcm[..frames * self.ch] {
+            b.extend_from_slice(&media::gained(x as i64, self.gain).to_le_bytes());
+        }
+        let r = sys(SYS_AUDIO_WRITE, self.h as u64, b.as_ptr() as u64, b.len() as u64, 0);
+        if r > 0 {
+            let k = r as usize / fsz;
+            if self.first_at.is_none() {
+                *self.first_at = Some(at);
+            }
+            *self.fed += k as u64;
+            *self.taken += k as u64;
+            if let Some(t) = self.tap.as_mut() {
+                t.pcm_taken += k as u64;
+                t.fold(&b[..k * fsz]);
+            }
+            k
+        } else if r == EAGAIN {
+            0
+        } else {
+            self.dead = true;
+            0
+        }
+    }
+}
+
+/// No stream (aarch64's `refused`, x86 with no sink, a dead stream): the frames are taken at the wall's pace, counted,
+/// hashed as `AudioOut` hashes them, and discarded.
+struct CountOut<'a> {
+    gain: i32,
+    ch: usize,
+    due: u64,
+    taken: &'a mut u64,
+    tap: Option<&'a mut Tap>,
+}
+
+impl PcmSink for CountOut<'_> {
+    fn write(&mut self, _at: u64, pcm: &[i16]) -> usize {
+        let k = ((pcm.len() / self.ch) as u64).min(self.due.saturating_sub(*self.taken)) as usize;
+        if k == 0 {
+            return 0;
+        }
+        if let Some(t) = self.tap.as_mut() {
+            let mut b: Vec<u8> = Vec::with_capacity(k * self.ch * 2);
+            for &x in &pcm[..k * self.ch] {
+                b.extend_from_slice(&media::gained(x as i64, self.gain).to_le_bytes());
+            }
+            t.pcm_taken += k as u64;
+            t.fold(&b);
+        }
+        *self.taken += k as u64;
+        k
+    }
+}

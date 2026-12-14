@@ -10,7 +10,7 @@
 // on a step sets the volume. `hit` answers what a window-px point is over; `over_control` drives the pointer shape
 // (CURSORSHAPE B550: the hand over a control, the arrow elsewhere — the compositor draws it, this program never does).
 
-use crate::{ui, Session, ACCENT, BAR_H, DIM, INK, MAX_W, VID_H};
+use crate::{ui, ACCENT, BAR_H, DIM, INK, MAX_W, VID_H};
 
 /// The bar's top row.
 pub const Y0: i32 = VID_H as i32;
@@ -40,8 +40,17 @@ fn centre() -> i32 {
     Y0 + BAR_H / 2
 }
 
+/// STRIAHOME C4: what the bar reads of whatever plays (a film's `Session` or an EDL's `edl::Player`, both through
+/// `Play::pos`): the clock, the length and whether it plays.
+#[derive(Clone, Copy)]
+pub struct Pos {
+    pub media_ms: u64,
+    pub dur_ms: u64,
+    pub playing: bool,
+}
+
 /// Paint the bar for `s` at volume `vol` (muted or not) into the back buffer.
-pub fn paint(fb: &mut [u32], s: &Session, vol: i32, muted: bool) {
+pub fn paint(fb: &mut [u32], s: &Pos, vol: i32, muted: bool) {
     let cy = centre();
     ui::fill(fb, 0, Y0, MAX_W, BAR_H, BAR_BG);
     // play / pause
@@ -89,7 +98,7 @@ pub fn paint(fb: &mut [u32], s: &Session, vol: i32, muted: bool) {
 }
 
 /// What `(x, y)` (window px) is over, for the session `s`.
-pub fn hit(x: i32, y: i32, s: &Session) -> Hit {
+pub fn hit(x: i32, y: i32, s: &Pos) -> Hit {
     if y < Y0 || y >= Y0 + BAR_H || x < 0 || x >= MAX_W {
         return Hit::Nothing;
     }
@@ -113,6 +122,6 @@ pub fn hit(x: i32, y: i32, s: &Session) -> Hit {
 }
 
 /// Is `(x, y)` over something a click acts on (the pointer's hand)?
-pub fn over_control(x: i32, y: i32, s: &Session) -> bool {
+pub fn over_control(x: i32, y: i32, s: &Pos) -> bool {
     !matches!(hit(x, y, s), Hit::Nothing)
 }

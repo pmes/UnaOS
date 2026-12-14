@@ -59,6 +59,7 @@ extern crate alloc;
 
 mod bar;
 mod budget;
+mod edl;
 mod heap;
 mod media;
 mod sys;
@@ -73,7 +74,7 @@ use una_abi::{
     input_ev_payload, input_ev_type, input_ev_xy, AUDIO_POS_PLAYED, AUDIO_POS_UNDERRUNS, AUDIO_WRITE_MAX, BUS_FRAME_MAX, BUS_HDR_LEN, BUS_KIND_REPLY,
     BUS_MAGIC, BUS_VERB_NOTICE, CURSOR_ARROW, CURSOR_HAND, EAGAIN, INPUT_EV_BUTTON, INPUT_EV_CLOSE_REQ, INPUT_EV_KEY_DOWN, INPUT_EV_MOUSE_ABS, KEY_DOWN,
     KEY_ESC, KEY_LEFT, KEY_RIGHT, KEY_UP, MRECV_NOWAIT, SYS_AUDIO_CLOSE, SYS_AUDIO_OPEN, SYS_AUDIO_POS, SYS_AUDIO_WRITE, SYS_CURSOR_SHAPE, SYS_INPUT_POLL,
-    SYS_WIN_CREATE, SYS_WIN_PRESENT,
+    SYS_WIN_CREATE, SYS_WIN_PRESENT, SYS_WIN_PRESENT_ROWS,
 };
 
 #[global_allocator]
@@ -224,9 +225,73 @@ impl Win {
         }
         sys(SYS_WIN_PRESENT, self.id as u64, 0, 0, 0);
     }
+    /// STRIAHOME C4 (R2.3): copy rows `y0..y1` of the back buffer to the surface (alpha opaque) — whether or not the
+    /// window is visible — then, only when it is, composite just those rows (`SYS_WIN_PRESENT_ROWS`; on `-ENOSYS` the
+    /// whole-box `SYS_WIN_PRESENT`, user-vug's rule).
+    pub fn present_rows(&mut self, y0: usize, y1: usize) {
+        let (y0, y1) = (y0.min(ui::H), y1.min(ui::H));
+        for i in y0 * ui::W..y1 * ui::W {
+            unsafe { self.surf.add(i).write_volatile(0xFF00_0000 | self.fb[i]) };
+        }
+        if self.visible() && sys(SYS_WIN_PRESENT_ROWS, self.id as u64, y0 as u64, y1 as u64, 0) == una_abi::ENOSYS {
+            sys(SYS_WIN_PRESENT, self.id as u64, 0, 0, 0);
+        }
+    }
     /// VUGMIN: bit 1 of the info page's flags = every window hidden (a good citizen stops presenting).
     pub fn visible(&self) -> bool {
         (unsafe { self.flags.read_volatile() } & 2) == 0
+    }
+}
+
+// ---- what plays -------------------------------------------------------------------------------------------------
+
+/// STRIAHOME C4 (R2.4): what the transport and the bar drive — a film (`Session`) or an edit (`edl::Player`).
+pub trait Play {
+    fn pos(&self) -> bar::Pos;
+    fn set_playing(&mut self, on: bool);
+    fn seek(&mut self, ms: u64);
+    fn set_gain(&mut self, g: i32);
+}
+
+/// What is open.
+enum Cur {
+    Film(Session),
+    Edl(edl::play::Player),
+}
+
+impl Cur {
+    fn play(&mut self) -> &mut dyn Play {
+        match self {
+            Cur::Film(s) => s,
+            Cur::Edl(p) => p,
+        }
+    }
+    fn pos(&self) -> bar::Pos {
+        match self {
+            Cur::Film(s) => Play::pos(s),
+            Cur::Edl(p) => p.pos(),
+        }
+    }
+    fn stop(&mut self) {
+        match self {
+            Cur::Film(s) => s.audio_stop(),
+            Cur::Edl(p) => p.audio_stop(),
+        }
+    }
+}
+
+impl Play for Session {
+    fn pos(&self) -> bar::Pos {
+        bar::Pos { media_ms: self.media_ms, dur_ms: self.dur_ms, playing: self.playing }
+    }
+    fn set_playing(&mut self, on: bool) {
+        Session::set_playing(self, on)
+    }
+    fn seek(&mut self, ms: u64) {
+        Session::seek(self, ms)
+    }
+    fn set_gain(&mut self, g: i32) {
+        self.gain = g;
     }
 }
 
@@ -741,8 +806,39 @@ fn paint_sound_only(win: &mut Win, s: &Session) {
     }
 }
 
+/// The Player opens `path` as an edit when its name ends `.edl`, any case (vplay's `is_edl` rule).
+fn is_edl(path: &str) -> bool {
+    let n = path.len();
+    n > 4 && path.is_char_boundary(n - 4) && path[n - 4..].eq_ignore_ascii_case(".edl")
+}
+
+/// STRIAHOME C4: open the edit at `path` (`room`: the room rule's override) and say so on the wire, or say the refusal
+/// on the wire and the window.
+pub fn open_edl(win: &mut Win, path: &str, room: Option<usize>, given: Option<(&str, &Demuxer)>) -> Option<edl::play::Player> {
+    match edl::play::Player::open(path, room, given) {
+        Ok(p) => {
+            p.open_line();
+            ui::fill(&mut win.fb, 0, 0, MAX_W, MAX_H, 0);
+            Some(p)
+        }
+        Err(r) => {
+            Line::new(b":: STRIA: open path=").put(path.as_bytes()).put(b" -> FAIL reason=").put(r.reason.as_bytes()).put(b" ::").wire();
+            say(win, "Stria", &[&ui::fit(path, 99), &r.say]);
+            None
+        }
+    }
+}
+
 /// Open `path` and say so on the wire (and on the window when it cannot).
-fn open(win: &mut Win, path: &str) -> Option<Session> {
+fn open(win: &mut Win, path: &str) -> Option<Cur> {
+    if is_edl(path) {
+        return open_edl(win, path, None, None).map(Cur::Edl);
+    }
+    open_film(win, path).map(Cur::Film)
+}
+
+/// A film (`Session`).
+fn open_film(win: &mut Win, path: &str) -> Option<Session> {
     match Session::open(path) {
         Ok(mut s) => {
             let mut l = Line::new(b":: STRIA: open path=");
@@ -829,7 +925,7 @@ pub extern "C" fn _start() -> ! {
         exit(1);
     }
     let mut win = Win { id, surf: (base + 0x5000) as *mut u32, flags: unsafe { ((base + 0x4000) as *const u32).add(0x20 / 4) }, fb: alloc::vec![BG; ui::W * ui::H] };
-    let mut cur: Option<Session> = match first_path() {
+    let mut cur: Option<Cur> = match first_path() {
         Some(p) => open(&mut win, &p),
         None => {
             say(&mut win, "Stria", &["Open a video or a sound:", "stria <path>, or double-click it in Quarry."]);
@@ -854,8 +950,8 @@ pub extern "C" fn _start() -> ! {
                 INPUT_EV_CLOSE_REQ => exit(0),
                 INPUT_EV_KEY_DOWN if p as u8 == KEY_ESC => exit(0),
                 INPUT_EV_KEY_DOWN => {
-                    if let Some(s) = cur.as_mut() {
-                        dirty |= t.key(s, p as u8);
+                    if let Some(c) = cur.as_mut() {
+                        dirty |= t.key(c.play(), p as u8);
                     }
                 }
                 INPUT_EV_MOUSE_ABS => {
@@ -863,15 +959,15 @@ pub extern "C" fn _start() -> ! {
                     // control, asked of the compositor on every pointer event (the kernel compares, no ring-3 cache).
                     let (x, y) = input_ev_xy(p);
                     t.ptr = Some((x, y));
-                    let over = cur.as_ref().is_some_and(|s| bar::over_control(x, y, s));
+                    let over = cur.as_ref().is_some_and(|c| bar::over_control(x, y, &c.pos()));
                     let _ = sys(SYS_CURSOR_SHAPE, if over { CURSOR_HAND } else { CURSOR_ARROW }, 0, 0, 0);
                 }
                 INPUT_EV_BUTTON => {
                     let (m, was) = (p as u8, t.buttons);
                     t.buttons = m;
                     if m & 1 != 0 && was & 1 == 0 {
-                        if let (Some(s), Some((x, y))) = (cur.as_mut(), t.ptr) {
-                            dirty |= t.click(s, x, y);
+                        if let (Some(c), Some((x, y))) = (cur.as_mut(), t.ptr) {
+                            dirty |= t.click(c.play(), x, y);
                         }
                     }
                 }
@@ -879,18 +975,36 @@ pub extern "C" fn _start() -> ! {
             }
         }
         if let Some(p) = notice_path() {
-            if let Some(mut s) = cur.take() {
-                s.audio_stop();
+            if let Some(mut c) = cur.take() {
+                c.stop();
             }
             cur = open(&mut win, &p);
-            if let Some(s) = cur.as_mut() {
-                s.gain = t.gain();
+            if let Some(c) = cur.as_mut() {
+                c.play().set_gain(t.gain());
             }
             t.sec = u64::MAX;
         }
-        let Some(s) = cur.as_mut() else {
-            sleep_ms(50);
-            continue;
+        let s = match cur.as_mut() {
+            None => {
+                sleep_ms(50);
+                continue;
+            }
+            Some(Cur::Edl(p)) => {
+                // STRIAHOME C4: the edit's pass (sound, clock, the picture due), then the bar as the film's
+                dirty |= p.tick(now, &mut win);
+                let pos = p.pos();
+                let sec = pos.media_ms / 1000 + if pos.playing { 0 } else { 1 << 40 };
+                if dirty || sec != t.sec {
+                    t.sec = sec;
+                    bar::paint(&mut win.fb, &pos, t.vol, t.muted);
+                    if win.visible() {
+                        win.present();
+                    }
+                }
+                sleep_ms(if pos.playing { 5 } else { 10 });
+                continue;
+            }
+            Some(Cur::Film(s)) => s,
         };
         s.clock(now);
         s.feed_audio();
@@ -907,7 +1021,7 @@ pub extern "C" fn _start() -> ! {
         let sec = s.media_ms / 1000 + if s.playing { 0 } else { 1 << 40 };
         if dirty || sec != t.sec {
             t.sec = sec;
-            bar::paint(&mut win.fb, s, t.vol, t.muted);
+            bar::paint(&mut win.fb, &Play::pos(s), t.vol, t.muted);
             if win.visible() {
                 win.present();
             }
@@ -938,38 +1052,38 @@ impl Transport {
     }
 
     /// The wire line of every transport act: `:: STRIA: transport how=<key|click> act=<a> ms=<clock> vol=<v> muted=<0|1> ::`.
-    fn said(&self, s: &Session, how: &[u8], act: &[u8]) {
+    fn said(&self, s: &dyn Play, how: &[u8], act: &[u8]) {
         let mut l = Line::new(b":: STRIA: transport how=");
-        l.put(how).put(b" act=").put(act).put(b" ms=").dec(s.media_ms as i64).put(b" vol=").dec(self.vol as i64);
+        l.put(how).put(b" act=").put(act).put(b" ms=").dec(s.pos().media_ms as i64).put(b" vol=").dec(self.vol as i64);
         l.put(b" muted=").dec(self.muted as i64).put(b" ::");
         l.wire();
     }
 
     /// Space plays/pauses, Left/Right seek 5 s, Up/Down step the volume, `m` mutes. `true` = repaint.
-    fn key(&mut self, s: &mut Session, c: u8) -> bool {
+    fn key(&mut self, s: &mut dyn Play, c: u8) -> bool {
         match c {
             b' ' => {
-                let on = !s.playing;
+                let on = !s.pos().playing;
                 s.set_playing(on);
                 self.said(s, b"key", if on { b"play" } else { b"pause" });
             }
             KEY_LEFT => {
-                s.seek(s.media_ms.saturating_sub(5_000));
+                s.seek(s.pos().media_ms.saturating_sub(5_000));
                 self.said(s, b"key", b"seek");
             }
             KEY_RIGHT => {
-                s.seek(s.media_ms + 5_000);
+                s.seek(s.pos().media_ms + 5_000);
                 self.said(s, b"key", b"seek");
             }
             KEY_UP | KEY_DOWN => {
                 self.vol = (self.vol + if c == KEY_UP { 1 } else { -1 }).clamp(0, bar::VOL_MAX);
                 self.muted = false;
-                s.gain = self.gain();
+                s.set_gain(self.gain());
                 self.said(s, b"key", b"vol");
             }
             b'm' | b'M' => {
                 self.muted = !self.muted;
-                s.gain = self.gain();
+                s.set_gain(self.gain());
                 self.said(s, b"key", b"mute");
             }
             _ => return false,
@@ -978,10 +1092,10 @@ impl Transport {
     }
 
     /// A left press at `(x, y)` (window px): the bar's control under it. `true` = repaint.
-    fn click(&mut self, s: &mut Session, x: i32, y: i32) -> bool {
-        match bar::hit(x, y, s) {
+    fn click(&mut self, s: &mut dyn Play, x: i32, y: i32) -> bool {
+        match bar::hit(x, y, &s.pos()) {
             bar::Hit::Play => {
-                let on = !s.playing;
+                let on = !s.pos().playing;
                 s.set_playing(on);
                 self.said(s, b"click", if on { b"play" } else { b"pause" });
             }
@@ -991,13 +1105,13 @@ impl Transport {
             }
             bar::Hit::Mute => {
                 self.muted = !self.muted;
-                s.gain = self.gain();
+                s.set_gain(self.gain());
                 self.said(s, b"click", b"mute");
             }
             bar::Hit::Vol(v) => {
                 self.vol = v.clamp(0, bar::VOL_MAX);
                 self.muted = false;
-                s.gain = self.gain();
+                s.set_gain(self.gain());
                 self.said(s, b"click", b"vol");
             }
             bar::Hit::Nothing => return false,

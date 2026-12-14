@@ -1,0 +1,493 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+// STRIAHOME C4 (LEDGER SR1386; DESIGN-CUT0-CUT1.md R2.2): the render core's `Source` in ring 3 — the reels behind an EDL,
+// read off the volume and demuxed ONCE each (demux_core; a run takes a `Demuxer::share`, one parse, no byte copy), the
+// pictures decoded by the app's ONE codec match (`media::VDec::decode_pic`), the sound by audio_core's container door
+// (`container::open_demuxed` + its own seek, which primes the decoder itself), the title cards drawn by font_core over
+// DejaVu off the volume (the font8x8 grid when none is staged). Image sequences are refused by name in Cut 1 (ring 3
+// has no directory listing). The arithmetic of the index is the host's (handlers/stria nle.rs `Sources`) and the kernel
+// Player's (vplay.rs `Reels`): whole ticks with 1 µs of slack; a keyframe before `origin + t`.
+
+use alloc::boxed::Box;
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use demux_core::{Demuxer, Track};
+use timeline_core::render::{AudioFacts, AudioRun, Error, Event, Facts, Picture, Source, VideoFacts, VideoRun};
+use timeline_core::{Kind, SourceId, SourceIndex, Timebase, Timeline, TitleStyle};
+
+use crate::media::{self, Planes, VDec};
+use crate::Line;
+
+/// A picture the core holds: the planes behind one `Rc`, so `peeked` / `last` clones never copy them.
+#[derive(Clone)]
+pub struct Pic(pub Rc<Planes>);
+
+impl Picture for Pic {
+    fn pts_ns(&self) -> i64 {
+        self.0.pts_ns
+    }
+    fn size(&self) -> (u32, u32) {
+        (self.0.w, self.0.h)
+    }
+    /// The class cost of its planes plus the `Rc` box: a picture held twice is counted twice (over, never under).
+    fn bytes(&self) -> usize {
+        self.0.bytes()
+    }
+    fn rgba_into(&self, out: &mut [u8]) {
+        self.0.rgba_into(out)
+    }
+}
+
+/// A reel's video stream: its track index, the track, its origin (min pts, ns) and one picture's cost.
+pub struct VInfo {
+    pub i: usize,
+    pub track: Track,
+    pub origin: i64,
+    pub pic_bytes: usize,
+}
+
+/// A reel's audio stream: its track index, origin (ns), rate, channels, pre-roll (frames at `rate`) and whether
+/// audio_core plays its codec in this container.
+pub struct AInfo {
+    pub i: usize,
+    pub origin: i64,
+    pub rate: u32,
+    pub channels: u16,
+    pub preroll: u32,
+    pub plays: bool,
+}
+
+/// One movie reel: its file, read and demuxed once.
+pub struct Reel {
+    pub id: SourceId,
+    pub name: String,
+    /// The file the reel resolved to (`<dir>/<reel>.MP4|.WEBM|.MKV|.WAV`, the first that exists).
+    pub path: String,
+    pub bytes: usize,
+    pub demux: Demuxer,
+    pub video: Option<VInfo>,
+    pub audio: Option<AInfo>,
+    said_stand_in: bool,
+}
+
+/// The reels behind one EDL: the source the renderer reads.
+pub struct Reels {
+    pub tb: Timebase,
+    pub reels: Vec<Reel>,
+    titles: Option<Titles>,
+}
+
+/// Why a reel did not open (the open line's `reason=` and the window's words).
+pub struct OpenErr {
+    pub reason: String,
+    pub say: String,
+}
+
+fn err(reason: String, say: String) -> OpenErr {
+    OpenErr { reason, say }
+}
+
+fn origin(d: &Demuxer, i: usize) -> i64 {
+    let tb = d.tracks()[i].timebase;
+    d.track_samples(i).map(|s| tb.to_ns(s.pts)).min().unwrap_or(0)
+}
+
+/// Nanoseconds of `k` frames at `rate` (floor).
+fn ns_of(k: u64, rate: u32) -> i64 {
+    (k as i128 * 1_000_000_000 / rate.max(1) as i128) as i64
+}
+
+/// The codec's worst-case pre-roll in frames at its own rate (DESIGN R2.2's table; CONTRACT-ONLY, R3.7: audio_core's
+/// seeks prime themselves, so no sample the renderer asks for depends on it).
+fn preroll(d: &Demuxer, t: &Track) -> u32 {
+    use demux_core::Codec;
+    match t.codec {
+        Codec::Vorbis => audio_core::container::xiph_split(&t.config).and_then(|h| h.first().and_then(|id| id.get(28).copied())).map_or(0, |b| (1u32 << (b >> 4)) / 2),
+        Codec::Opus => audio_core::opus::OpusHead::parse(&t.config).map_or(0, |h| ((3840 + h.pre_skip as u64) * t.sample_rate.max(1) as u64 / 48_000) as u32),
+        Codec::Aac => audio_core::aac::Asc::parse(&t.config).map_or(1024, |a| if a.sbr { 2048 } else { 1024 }),
+        Codec::Mp3 => {
+            let i = d.track_index(t.id);
+            let first = i.and_then(|i| d.track_samples(i).next()).map(|s| d.sample_data(s));
+            first
+                .filter(|b| b.len() >= 4)
+                .and_then(|b| audio_core::mp3::Header::parse(u32::from_be_bytes([b[0], b[1], b[2], b[3]])))
+                .map_or(2 * 1152, |h| 2 * h.samples() as u32)
+        }
+        _ => 0,
+    }
+}
+
+impl Reels {
+    /// The reels of `tl`, beside the EDL at `dir`; `given` is a reel file already read and demuxed by the caller
+    /// (`(path, demuxer)`: the self-test's one read of its reel), shared rather than read twice.
+    pub fn load(tl: &Timeline, dir: &str, given: Option<(&str, &Demuxer)>) -> Result<Reels, OpenErr> {
+        let mut reels = Reels { tb: tl.tb, reels: Vec::new(), titles: None };
+        for s in &tl.sources {
+            if s.title.is_some() {
+                continue; // a title is no file: `title` draws it
+            }
+            if s.seq_path.is_some() {
+                return Err(err(alloc::format!("sequence-unsupported reel={}", s.reel), alloc::format!("Reel {} is an image sequence: not read in this version.", s.reel)));
+            }
+            let found = [".MP4", ".WEBM", ".MKV", ".WAV"].iter().map(|x| alloc::format!("{}/{}{}", dir, s.reel, x)).find(|p| crate::sys::stat_size(p.as_bytes()).is_ok());
+            let Some(path) = found else {
+                let d = alloc::format!("{}/{}", dir, s.reel);
+                if crate::sys::stat_size(d.as_bytes()) == Err(una_abi::EISDIR) {
+                    return Err(err(alloc::format!("sequence-unsupported reel={}", s.reel), alloc::format!("Reel {} is an image sequence: not read in this version.", s.reel)));
+                }
+                return Err(err(alloc::format!("reel-missing reel={}", s.reel), alloc::format!("No file for reel {} beside the EDL.", s.reel)));
+            };
+            let (demux, bytes) = match given.filter(|g| g.0 == path) {
+                Some((_, d)) => (d.share(), d.bytes().len()),
+                None => {
+                    let b = crate::sys::read_file(path.as_bytes(), crate::FILE_CAP).map_err(|e| err(alloc::format!("reel-read reel={} code={}", s.reel, e), alloc::format!("Could not read {} (code {}).", path, e)))?;
+                    let n = b.len();
+                    let d = if demux_core::wav::is_wav(&b) { Demuxer::open_wav(b) } else { Demuxer::open(b) };
+                    (d.map_err(|e| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e)))?, n)
+                }
+            };
+            let video = demux.video_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))).map(|(i, t)| {
+                let o = origin(&demux, i);
+                VInfo { pic_bytes: media::pic_cost(&t.codec, &t.config, t.width, t.height), i, track: t, origin: o }
+            });
+            let audio = demux.audio_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))).map(|(i, t)| {
+                let plays = audio_core::container::plays(demux.format(), &t.codec);
+                // rate and channels from audio_core's own view of the stream (one probe open, dropped), else the container's
+                let (rate, channels) = if plays {
+                    audio_core::container::open_demuxed(demux.share()).map(|src| {
+                        let inf = src.info();
+                        (inf.rate, inf.channels)
+                    })
+                    .unwrap_or((t.sample_rate, t.channels))
+                } else {
+                    (t.sample_rate, t.channels)
+                };
+                AInfo { i, origin: origin(&demux, i), rate, channels, preroll: preroll(&demux, &t), plays }
+            });
+            let mut l = Line::new(b":: STRIA: edl reel ");
+            l.put(s.reel.as_bytes()).put(b" path=").put(path.as_bytes()).put(b" v=").put(video.as_ref().map_or("none", |v| media::tok(&v.track.codec)).as_bytes());
+            l.put(b" a=").put(demux.audio_track().map_or("none", |t| media::tok(&t.codec)).as_bytes()).put(b" ::");
+            l.wire();
+            reels.reels.push(Reel { id: s.id, name: s.reel.clone(), path, bytes, demux, video, audio, said_stand_in: false });
+        }
+        Ok(reels)
+    }
+
+    pub fn get(&self, id: SourceId) -> Option<&Reel> {
+        self.reels.iter().find(|r| r.id == id)
+    }
+    fn get_mut(&mut self, id: SourceId) -> Option<&mut Reel> {
+        self.reels.iter_mut().find(|r| r.id == id)
+    }
+}
+
+impl SourceIndex for Reels {
+    fn duration(&self, src: SourceId) -> Option<i64> {
+        let r = self.get(src)?;
+        let ns = [r.video.as_ref().map(|v| v.i), r.audio.as_ref().map(|a| a.i)].into_iter().flatten().map(|i| r.demux.tracks()[i].duration_ns).max()?;
+        // whole ticks only (1 µs of slack for a time base's rounding): the host's and the kernel Player's arithmetic
+        Some(((ns as i128 + 1_000) * self.tb.den as i128 / (self.tb.num.max(1) as i128 * 1_000_000_000)) as i64)
+    }
+    fn keyframe_ns(&self, src: SourceId, kind: Kind, t_ns: i64) -> Option<i64> {
+        let r = self.get(src)?;
+        let (i, o) = match kind {
+            Kind::Video => r.video.as_ref().map(|v| (v.i, v.origin))?,
+            Kind::Audio => r.audio.as_ref().map(|a| (a.i, a.origin))?,
+        };
+        r.demux.keyframe_before(i, o + t_ns).map(|(_, p)| p - o)
+    }
+}
+
+/// One video decode run from a keyframe (or a stand-in when the app has no decoder for the codec).
+pub struct VRun {
+    dmx: Demuxer,
+    track: Track,
+    dec: Option<VDec>,
+    origin: i64,
+    drained: bool,
+}
+
+impl VideoRun for VRun {
+    type Pic = Pic;
+    fn pull(&mut self) -> Result<Option<Pic>, Error> {
+        loop {
+            let Some(p) = self.dmx.next_packet() else { break };
+            if p.track != self.track.id {
+                continue;
+            }
+            let pts = self.track.to_ns(p.pts);
+            // `next_packet` hands the payload with the track's `frame_prefix` already in front (demux_core packet_at)
+            let Some(dec) = self.dec.as_mut() else { return Ok(Some(Pic(Rc::new(Planes::grey(self.track.width.max(1), self.track.height.max(1), pts))))) };
+            match dec.decode_pic(&p.data, pts) {
+                Ok(Some(pl)) => return Ok(Some(Pic(Rc::new(pl)))),
+                Ok(None) => continue,
+                Err(e) => return Err(Error::Decode(e)),
+            }
+        }
+        // the track's end: one empty call drains a reordering decoder's held pictures (H.264)
+        if !self.drained {
+            if let Some(dec) = self.dec.as_mut() {
+                if let Some(pl) = dec.decode_pic(&[], 0).map_err(Error::Decode)? {
+                    return Ok(Some(Pic(Rc::new(pl))));
+                }
+            }
+            self.drained = true;
+        }
+        Ok(None)
+    }
+    fn track_size(&self) -> (u32, u32) {
+        (self.track.width, self.track.height)
+    }
+    fn origin_ns(&self) -> i64 {
+        self.origin
+    }
+    fn stood_in(&self) -> bool {
+        self.dec.is_none()
+    }
+}
+
+/// One audio decode run from a sync point: audio_core's blocks as interleaved `f32`, a block cut to fit the core's
+/// buffer continuing with no pts. A stand-in (no decoder for the codec) plays silence from the origin.
+pub struct ARun {
+    src: Option<Box<dyn audio_core::Source>>,
+    pcm: audio_core::Pcm,
+    origin: i64,
+    rate: u32,
+    ch: usize,
+    first: Option<i64>,
+    rest: Vec<f32>,
+}
+
+impl AudioRun for ARun {
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+    fn origin_ns(&self) -> i64 {
+        self.origin
+    }
+    fn read(&mut self, out: &mut [f32]) -> Result<Option<(Option<i64>, usize)>, Error> {
+        let ch = self.ch.max(1);
+        if !self.rest.is_empty() {
+            let k = (out.len() / ch).min(self.rest.len() / ch);
+            out[..k * ch].copy_from_slice(&self.rest[..k * ch]);
+            self.rest.drain(..k * ch);
+            return Ok(Some((None, k)));
+        }
+        let Some(src) = self.src.as_mut() else {
+            // the stand-in: silence, the first block at the origin
+            let k = out.len() / ch;
+            out[..k * ch].fill(0.0);
+            return Ok(Some((self.first.take(), k)));
+        };
+        loop {
+            match src.block(&mut self.pcm) {
+                Ok(false) => return Ok(None),
+                Ok(true) if self.pcm.frames == 0 => continue,
+                Ok(true) => {}
+                Err(e) => return Err(Error::Decode(alloc::format!("{:?}", e))),
+            }
+            let n = self.pcm.frames;
+            // audio_core's own f32 view of a block (`Pcm::get_f32`: float as is, integer over 2^(bits-1)); its fields are public
+            let p = &self.pcm;
+            let scale = if p.float { 1.0 } else { (1u64 << (p.bits.max(1) - 1)) as f32 };
+            let mut all = Vec::with_capacity(n * ch);
+            for i in 0..n {
+                for c in 0..ch {
+                    all.push(if p.float { p.flt[c][i] } else { p.int[c][i] as f32 / scale });
+                }
+            }
+            let k = (out.len() / ch).min(n);
+            out[..k * ch].copy_from_slice(&all[..k * ch]);
+            self.rest = all.split_off(k * ch);
+            return Ok(Some((self.first.take(), k)));
+        }
+    }
+    fn stood_in(&self) -> bool {
+        self.src.is_none()
+    }
+}
+
+impl Source for Reels {
+    type V = VRun;
+    type A = ARun;
+    fn facts(&self, _tl: &Timeline, src: SourceId) -> Option<Facts> {
+        let r = self.get(src)?;
+        let video = r.video.as_ref().map(|v| VideoFacts { w: v.track.width, h: v.track.height, origin_ns: v.origin, pic_bytes: v.pic_bytes });
+        let audio = r.audio.as_ref().map(|a| AudioFacts { rate: a.rate, channels: a.channels, origin_ns: a.origin, preroll: a.preroll });
+        Some(Facts { video, audio, seq: None })
+    }
+    fn open_video(&mut self, src: SourceId, key_ns: i64, _proxy: bool) -> Result<VRun, Error> {
+        let r = self.get(src).ok_or(Error::NoSource(src))?;
+        let v = r.video.as_ref().ok_or(Error::NoStream(src, Kind::Video))?;
+        let mut dmx = r.demux.share();
+        dmx.seek_track(v.i, v.origin + key_ns);
+        let (track, origin) = (v.track.clone(), v.origin);
+        let dec = match VDec::new(&track) {
+            Ok(d) => Some(d),
+            Err(why) => {
+                let reel = self.get_mut(src).expect("found above");
+                if !reel.said_stand_in {
+                    reel.said_stand_in = true;
+                    Line::new(b":: STRIA: edl standin reel=").put(reel.name.as_bytes()).put(b" why=").put(crate::ui::fit(&why, 80).as_bytes()).put(b" ::").wire();
+                }
+                None
+            }
+        };
+        Ok(VRun { dmx, track, dec, origin, drained: false })
+    }
+    fn open_audio(&mut self, src: SourceId, key_ns: i64, channels: u16) -> Result<ARun, Error> {
+        let r = self.get(src).ok_or(Error::NoSource(src))?;
+        let a = r.audio.as_ref().ok_or(Error::NoStream(src, Kind::Audio))?;
+        if a.channels != channels {
+            return Err(Error::Format { src, rate: a.rate, channels: a.channels }); // the host's refusal; STRIA-CHANNEL-MAP owed
+        }
+        let (origin, rate, ch) = (a.origin, a.rate, a.channels as usize);
+        if !a.plays {
+            return Ok(ARun { src: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new() });
+        }
+        let mut s = audio_core::container::open_demuxed(r.demux.share()).map_err(|e| Error::Decode(alloc::format!("{:?}", e)))?;
+        // audio_core's own seek (it primes the decoder itself); never `Decoder::seek`, which drops to a ms target: the core
+        // places samples by pts and discards what lies before the frame it wants
+        let first = match s.seek(timeline_core::render::samples(key_ns, rate).max(0) as u64) {
+            Ok(Some(p)) => origin + ns_of(p.sample, rate),
+            Ok(None) => origin,
+            Err(e) => return Err(Error::Decode(alloc::format!("{:?}", e))),
+        };
+        Ok(ARun { src: Some(s), pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new() })
+    }
+    fn title(&mut self, text: &str, style: &TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
+        let t = self.titles.get_or_insert_with(Titles::load);
+        t.card(text, style, w, h)
+    }
+    fn seq_usable(&self, _: SourceId, _: u64) -> bool {
+        false
+    }
+    fn seq_exists(&self, _: SourceId, _: u64) -> bool {
+        false
+    }
+    fn seq_skipped(&self, _: SourceId, _: u64) -> bool {
+        false
+    }
+    fn seq_skip(&mut self, _: SourceId, _: u64, _: &Error) -> bool {
+        false
+    }
+    fn seq_kept(&mut self, _: SourceId, _: u64, _: usize) -> Option<(u32, u32, Vec<u8>)> {
+        None
+    }
+    fn seq_read(&mut self, _: SourceId, _: u64, _: usize) -> Result<(u32, u32, Vec<u8>), Error> {
+        Err(Error::Decode(String::from("image sequences are not read in Cut 1")))
+    }
+    fn event(&mut self, e: Event) {
+        match e {
+            Event::StandIn(_) => {} // named once per reel at the run's open (`open_video`)
+            Event::Size { src, from, to, fit, adopted, switch } => {
+                let name = self.get(src).map_or("?", |r| r.name.as_str());
+                let mut l = Line::new(b":: STRIA: edl size reel=");
+                l.put(name.as_bytes()).put(b" ").dec(from.0 as i64).put(b"x").dec(from.1 as i64).put(b"->").dec(to.0 as i64).put(b"x").dec(to.1 as i64);
+                l.put(b" fit=").put(if adopted { b"adopted" as &[u8] } else { fit.name().as_bytes() }).put(b" switch=").dec(switch as i64).put(b" ::");
+                l.wire();
+            }
+        }
+    }
+}
+
+// ---- title cards ------------------------------------------------------------------------------------------------
+
+/// Where the builder stages the faces (user-lumen txt.rs's dirs) and the face a card is drawn with.
+const FONT_DIRS: [&str; 2] = ["/system/fonts/", "/boot/system/fonts/"];
+const FACE: &str = "DejaVuSans.ttf";
+/// A face larger than this is refused (DejaVu Sans is 760 KB).
+const FACE_MAX: usize = 4 << 20;
+/// The glyph cache bound.
+const CACHE: usize = 256 * 1024;
+
+/// The title cards' glyphs: font_core over DejaVu read on the FIRST card, else the font8x8 grid.
+struct Titles {
+    eng: Option<font_core::ui::Engine<'static>>,
+}
+
+impl Titles {
+    fn load() -> Titles {
+        let mut why = String::from("absent");
+        for d in FONT_DIRS {
+            let p = alloc::format!("{}{}", d, FACE);
+            match crate::sys::read_file(p.as_bytes(), FACE_MAX) {
+                Ok(v) if !v.is_empty() => {
+                    let data: &'static [u8] = Box::leak(v.into_boxed_slice());
+                    match font_core::Font::parse(data) {
+                        Ok(f) => {
+                            let mut eng = font_core::ui::Engine::new(CACHE);
+                            eng.add_face("dejavu-sans", font_core::ui::Role::Sans, false, f);
+                            Line::new(b":: STRIA: edl title_font=dejavu-sans ::").wire();
+                            return Titles { eng: Some(eng) };
+                        }
+                        Err(_) => why = String::from("parse"),
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => why = alloc::format!("code={}", e),
+            }
+        }
+        Line::new(b":: STRIA: edl title_font=font8x8 why=").put(why.as_bytes()).put(b" ::").wire();
+        Titles { eng: None }
+    }
+
+    /// `text` as a `w x h` opaque card: timeline_core's ONE placement (`view::title_fit_styled`), the ink blended over black.
+    fn card(&mut self, text: &str, style: &TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
+        let mut px = [0u8, 0, 0, 255].repeat(w as usize * h as usize);
+        let align = match style.align {
+            timeline_core::TitleAlign::Left => -1,
+            timeline_core::TitleAlign::Centre => 0,
+            timeline_core::TitleAlign::Right => 1,
+        };
+        let ink = style.ink;
+        let mut put = |x: i32, y: i32, a: u8| {
+            if x >= 0 && y >= 0 && (x as u32) < w && (y as u32) < h {
+                let o = (y as usize * w as usize + x as usize) * 4;
+                for c in 0..3 {
+                    px[o + c] = ((ink[c] as u32 * a as u32 + 127) / 255) as u8;
+                }
+            }
+        };
+        let line = text.lines().next().unwrap_or("");
+        match self.eng.as_mut() {
+            Some(eng) => {
+                let st = |p: f32| font_core::ui::Style::new(font_core::ui::Role::Sans, false, p);
+                let (size, x, base) = timeline_core::view::title_fit_styled(w, h, style.size, align, &mut |p| {
+                    let (a, d, _) = eng.line_metrics(font_core::ui::Role::Sans, p).unwrap_or((p * 0.8, p * 0.2, 0.0));
+                    (eng.measure(line.as_bytes(), st(p)), a, d)
+                });
+                let rgb = (ink[0] as u32) << 16 | (ink[1] as u32) << 8 | ink[2] as u32;
+                eng.draw_with(line.as_bytes(), st(size), x, base, None, None, rgb, &mut put);
+            }
+            None => {
+                // the font8x8 grid, scaled by whole pixels to the fitted size
+                let n = line.chars().count() as f32;
+                let (size, x, base) = timeline_core::view::title_fit_styled(w, h, style.size, align, &mut |p| {
+                    let k = ((p / 8.0) as i32).max(1) as f32; // whole pixels (floor of a positive)
+                    (n * 8.0 * k, 8.0 * k, 0.0)
+                });
+                let k = ((size / 8.0).max(1.0)) as i32;
+                let top = base as i32 - 8 * k;
+                for (ci, ch) in line.chars().enumerate() {
+                    let g = if (' '..='~').contains(&ch) { ch as usize } else { b'?' as usize };
+                    for (ry, row) in font8x8::legacy::BASIC_LEGACY[g].iter().enumerate() {
+                        for cx in 0..8 {
+                            if row & (1 << cx) != 0 {
+                                for dy in 0..k {
+                                    for dx in 0..k {
+                                        put(x as i32 + (ci as i32 * 8 + cx) * k + dx, top + ry as i32 * k + dy, 255);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        timeline_core::view::Still { width: w, height: h, rgba: px }
+    }
+}
