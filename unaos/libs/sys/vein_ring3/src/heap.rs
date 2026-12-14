@@ -90,6 +90,7 @@ impl SizeClassHeap<Sbrk> {
     }
 }
 
+#[cfg(test)]
 fn class_of(l: &Layout) -> Option<usize> {
     class_upto(l, MAX_SHIFT)
 }

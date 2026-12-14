@@ -9058,7 +9058,7 @@ pub fn memroom_selftest() {
     // (g) the listing window and (h) the query bound, over a 100,000-entry volume, measured by the heap high-water.
     let mut mt = crate::fs::vfs::MountTable::new();
     mt.mount("/", alloc::boxed::Box::new(MemroomVol));
-    let (off, wcap) = (MIB, una_abi::PATH_IO_MAX);
+    let (off, wcap) = (512 * 1024u64, una_abi::PATH_IO_MAX); // the 100,000 names are 800,000 bytes: a window well inside it
     let base = crate::allocator::heap_high_reset();
     let got = mt.list_window_as("/", "system", off, wcap);
     let rise_g = crate::allocator::heap_high().saturating_sub(base);
