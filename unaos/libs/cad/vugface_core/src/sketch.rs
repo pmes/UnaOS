@@ -204,7 +204,7 @@ fn snap_mark(s: Snap) -> Mark {
 }
 
 /// A loop as a polygon in sketch coordinates (an arc sampled at 64 per turn).
-fn polygon(l: &Loop) -> Vec<Vec2> {
+pub(crate) fn polygon(l: &Loop) -> Vec<Vec2> {
     let mut out = Vec::new();
     for e in &l.edges {
         match e {
@@ -221,7 +221,7 @@ fn polygon(l: &Loop) -> Vec<Vec2> {
     out
 }
 
-fn inside(poly: &[Vec2], p: Vec2) -> bool {
+pub(crate) fn inside(poly: &[Vec2], p: Vec2) -> bool {
     let n = poly.len();
     let mut c = false;
     for i in 0..n {
@@ -234,7 +234,7 @@ fn inside(poly: &[Vec2], p: Vec2) -> bool {
 }
 
 /// The area centroid of a polygon (its vertex mean when the area vanishes).
-fn centroid(poly: &[Vec2]) -> Vec2 {
+pub(crate) fn centroid(poly: &[Vec2]) -> Vec2 {
     let n = poly.len();
     let (mut a, mut cx, mut cy) = (0.0, 0.0, 0.0);
     for i in 0..n {
@@ -1533,6 +1533,12 @@ impl Design {
             if let Some(b) = pull.preview {
                 self.body = Some(b);
                 self.face = None;
+                // VUGFACECUT (SR1343): the body drawn is the document's replay (doc_core's restamped sources), so the
+                // edge tool's source word names the document's entities (the preview's sources are the face's slots).
+                if let Ok(r) = self.journal.restore() {
+                    self.body = r.body;
+                    self.face = r.face;
+                }
             }
         }
         self.pull_text.clear();

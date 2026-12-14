@@ -252,7 +252,7 @@ impl Viewer {
         if !self.claimed && path.exists() {
             return Err(format!("{} exists: open it to change it", path.display()));
         }
-        let text = doc_core::write(&self.view.design.journal.doc);
+        let text = self.view.design.journal.save_text(); // VUGFACECUT (SR1343): the core's save text (doc_core upgrade + write)
         write_atomic(&path, self.photo_text(&path, &text))?; // VUGDOCPHOTOREF (SR652): the photo line after the header; the journal keeps the document's own text
         self.view.design.journal.mark_saved(text);
         self.claimed = true;

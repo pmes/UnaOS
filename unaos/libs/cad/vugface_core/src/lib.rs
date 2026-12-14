@@ -22,6 +22,7 @@
 //! * [`sketch`]: the sketch tools, their inference, the dimension tool, the pull, and the field-editing keys.
 //! * [`journal`]: the document, undo / redo, the tree panel, the fix cards, the corner text.
 //! * [`fillet`]: the edge tool (fillet / chamfer an edge of the body).
+//! * [`cut`]: the pull's operation: which body a profile on a face belongs to, and cut / join / new (VUGFACECUT, SR1343).
 //! * [`help`]: THE key table and its in-face reader.
 //!
 //! No I/O, no clock, alloc only (BP-vug-4); geometry stays f64 in the cores it calls (BP-vug-1), the camera and raster
@@ -32,6 +33,7 @@
 
 extern crate alloc;
 
+pub mod cut;
 pub mod extrude;
 pub mod fillet;
 pub mod help;

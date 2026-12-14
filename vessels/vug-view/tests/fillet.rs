@@ -182,10 +182,11 @@ fn drawn() -> Viewer {
     vw
 }
 
-/// `f 2 Enter` on the drawn box: the picked Name is returned for the statement check.
-fn filleted() -> (Viewer, brep_core::Name) {
+/// `f 2 Enter` on the drawn box: the picked edge's source word (VUGFACECUT SR1343: `doc_core::edge_word` of
+/// `Brep::edge_ref` on the unfilleted body, the word the edge tool records) is returned for the statement check.
+fn filleted() -> (Viewer, String) {
     let mut vw = drawn();
-    let name = top_front(&vw);
+    let name = top_front_word(&vw);
     picked(&mut vw, "f", Mode::Fillet);
     assert!(typed(&mut vw, "2"));
     assert!(key(&mut vw, "Return"));
@@ -196,7 +197,16 @@ fn filleted() -> (Viewer, brep_core::Name) {
 const FILLETED: f64 = 1000.0 - (4.0 - PI) * 10.0;
 
 fn fillets(vw: &Viewer) -> Vec<doc_core::Stmt> {
-    vw.view.design.journal.doc.stmts.iter().filter(|s| matches!(s, doc_core::Stmt::Fillet { .. })).cloned().collect()
+    vw.view.design.journal.doc.stmts.iter().filter(|s| matches!(vug_view::journal::bare(s), doc_core::Stmt::Fillet { .. })).cloned().collect()
+}
+
+/// VUGFACECUT (SR1343): the top-front edge's source word on the current (unfilleted) body, in the document's ids.
+fn top_front_word(vw: &Viewer) -> String {
+    let name = top_front(vw);
+    let b = &body(vw).breps[0];
+    let e = b.edges.iter().position(|e| e.name == name).expect("the edge") as u32;
+    let r = b.edge_ref(e).expect("the edge's reference mints");
+    doc_core::edge_word(&vw.view.design.journal.doc, &r).expect("the word spells")
 }
 
 fn has_row(vw: &Viewer) -> bool {
@@ -209,12 +219,15 @@ fn f_two_enter_records_one_fillet_whose_replay_volume_is_the_bodys() {
     let f = fillets(&vw);
     assert_eq!(f.len(), 1, "one fillet statement");
     match &f[0] {
-        doc_core::Stmt::Fillet { id, on, edges, r } => {
-            assert_eq!((id.as_str(), on.as_str()), ("f0", "x0"));
-            assert_eq!(edges, &vec![name], "the picked edge's Name");
-            assert_eq!(*r, 2.0);
-        }
-        other => panic!("not a fillet: {other:?}"),
+        doc_core::Stmt::Referenced { edit, edges } => match &**edit {
+            doc_core::Stmt::Fillet { id, on, r, .. } => {
+                assert_eq!((id.as_str(), on.as_str()), ("f0", "x0"));
+                assert_eq!(edges, &vec![name], "the picked edge's source word");
+                assert_eq!(*r, 2.0);
+            }
+            other => panic!("not a fillet: {other:?}"),
+        },
+        other => panic!("not a source-word fillet: {other:?}"),
     }
     assert!(has_row(&vw), "{:?}", vw.view.design.journal.rows());
     let d = &vw.view.design.journal.doc;
@@ -251,7 +264,7 @@ fn deleting_the_fillet_row_restores_the_body() {
     let (mut vw, _) = filleted();
     assert!(typed(&mut vw, "t"));
     assert!(vw.view.design.journal.panel);
-    let i = vw.view.design.journal.doc.stmts.iter().position(|s| matches!(s, doc_core::Stmt::Fillet { .. })).expect("the row");
+    let i = vw.view.design.journal.doc.stmts.iter().position(|s| matches!(vug_view::journal::bare(s), doc_core::Stmt::Fillet { .. })).expect("the row");
     vw.view.design.journal.cursor = i;
     assert!(key(&mut vw, "Delete"));
     assert_eq!(vw.view.design.journal.note.as_deref(), Some("deleted f0"));
@@ -275,7 +288,7 @@ fn edit_row(vw: &mut Viewer, is: impl Fn(&doc_core::Stmt) -> bool, t: &str) -> u
 }
 
 fn is_fillet(s: &doc_core::Stmt) -> bool {
-    matches!(s, doc_core::Stmt::Fillet { .. })
+    matches!(vug_view::journal::bare(s), doc_core::Stmt::Fillet { .. })
 }
 
 #[test]
@@ -286,7 +299,7 @@ fn editing_the_fillet_row_to_three_refillets_to_the_closed_form() {
     assert_eq!(vw.view.design.journal.note, None);
     let f = fillets(&vw);
     assert_eq!(f.len(), 1);
-    assert!(matches!(&f[0], doc_core::Stmt::Fillet { id, r, .. } if id == "f0" && *r == 3.0), "{:?}", f[0]);
+    assert!(matches!(vug_view::journal::bare(&f[0]), doc_core::Stmt::Fillet { id, r, .. } if id == "f0" && *r == 3.0), "{:?}", f[0]);
     let b = body(&vw);
     assert_eq!(b.breps.len(), 1, "one solid");
     let want = 1000.0 - (4.0 - PI) * 9.0 / 4.0 * 10.0;
@@ -315,12 +328,12 @@ fn editing_a_chamfer_row_to_two_comma_four_gives_960() {
     assert!(typed(&mut vw, "2,3"));
     assert!(key(&mut vw, "Return"));
     assert!((body(&vw).volume().expect("volume") - 970.0).abs() <= 1e-6 * 970.0);
-    edit_row(&mut vw, |s| matches!(s, doc_core::Stmt::Chamfer { .. }), "2,4");
+    edit_row(&mut vw, |s| matches!(vug_view::journal::bare(s), doc_core::Stmt::Chamfer { .. }), "2,4");
     assert!(key(&mut vw, "Return"));
     assert_eq!(vw.view.design.journal.note, None);
-    let c: Vec<&doc_core::Stmt> = vw.view.design.journal.doc.stmts.iter().filter(|s| matches!(s, doc_core::Stmt::Chamfer { .. })).collect();
+    let c: Vec<&doc_core::Stmt> = vw.view.design.journal.doc.stmts.iter().filter(|s| matches!(vug_view::journal::bare(s), doc_core::Stmt::Chamfer { .. })).collect();
     assert_eq!(c.len(), 1);
-    assert!(matches!(c[0], doc_core::Stmt::Chamfer { d1, d2, .. } if *d1 == 2.0 && *d2 == 4.0), "{:?}", c[0]);
+    assert!(matches!(vug_view::journal::bare(c[0]), doc_core::Stmt::Chamfer { d1, d2, .. } if *d1 == 2.0 && *d2 == 4.0), "{:?}", c[0]);
     let v = body(&vw).volume().expect("volume");
     assert!((v - 960.0).abs() <= 1e-6 * 960.0, "2 x 4 chamfer: volume {v}");
 }

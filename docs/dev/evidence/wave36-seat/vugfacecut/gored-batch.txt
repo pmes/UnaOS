@@ -1,0 +1,257 @@
+   Compiling vugface_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/cad/vugface_core)
+   Compiling doc_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 4.48s
+     Running tests/bool.rs (<scratch>/tgt-vugF/debug/build/doc_core/67297c67b438b21b/out/bool-67297c67b438b21b)
+
+running 15 tests
+test a_blind_pocket_is_the_plate_less_the_pocket ... ok
+test a_combined_statement_built_in_code_around_a_point_refuses_not_sweep ... ok
+test a_cut_brep_core_does_not_support_refuses_with_its_own_name ... ok
+test a_boss_joined_to_the_plate_is_the_sum_less_the_overlap ... ok
+test a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder ... ok
+test a_common_with_a_through_cylinder_is_the_cylinder_in_the_plate ... ok
+test diff_names_as_into_and_the_boolean_operands ... ok
+test an_edit_on_a_feature_stands_in_its_body ... ok
+test every_body_refusal_names_its_line ... ok
+test every_read_refusal_of_the_body_keys_names_line_and_column ... ok
+test every_existing_fixture_replays_the_bodies_stated_here ... FAILED
+test a_fillet_on_a_cut_body_resolves_by_its_source_to_the_closed_form ... ok
+test a_plate_with_a_through_hole_replays_to_the_closed_form ... ok
+test the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies ... ok
+test the_boolean_statement_gives_the_same_bodies ... ok
+
+failures:
+
+---- every_existing_fixture_replays_the_bodies_stated_here stdout ----
+("doc.rs", 0, &[("e1", "e1", 400.0000000000002), ("e2", "e2", 395.8406743523127)]),
+("doc.rs", 1, &[]),
+("doc.rs", 2, &[("e1", "e1", 100.00000000000007)]),
+("doc.rs", 3, &[]),
+("doc.rs", 4, &[]),
+("doc.rs", 5, &[]),
+("doc.rs", 6, &[("e1", "e1", 1000.0000000000003)]),
+("intent.rs", 0, &[]),
+("intent.rs", 1, &[("e1", "e1", 226345.49263857858)]),
+("intent_scan.rs", 0, &[("e1", "e1", 94385.84509787639)]),
+("intent_scan.rs", 1, &[("e1", "e1", 8619.60109472689)]),
+("intent_scan.rs", 2, &[("e1", "e1", 78970.56291927179)]),
+("intent_scan.rs", 3, &[("e1", "e1", 8613.961094726888)]),
+("intent_scan.rs", 4, &[]),
+("intent_scan.rs", 5, &[]),
+fixtures read 15, with a solid 8
+
+thread 'every_existing_fixture_replays_the_bodies_stated_here' (3300) panicked at unaos/libs/cad/doc_core/tests/bool.rs:462:5:
+[
+    "doc.rs literal 2: [(\"e1\", \"e1\", 100.00000000000007)] vs stated [(\"e1\", \"x1\", 100.0)]",
+]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    every_existing_fixture_replays_the_bodies_stated_here
+
+test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+error: test failed, to rerun pass `-p doc_core --test bool`
+     Running tests/bodies.rs (<scratch>/tgt-vugF/debug/build/vugface_core/4082c2bfb97743ac/out/bodies-4082c2bfb97743ac)
+
+running 14 tests
+test a_driven_point_is_refused_by_the_drag_and_does_not_move ... ok
+test a_held_root_keeps_the_other_bodies_and_names_its_dependants ... ok
+test a_new_sketch_line_on_the_param_plate_keeps_every_param_driven_and_cut_line ... ok
+test a_pull_on_the_cut_plate_adds_a_new_body_only ... ok
+test an_empty_or_split_cut_refuses_its_open_by_line_and_name ... ok
+test an_angle_row_takes_degrees_literal_or_expression ... ok
+test an_open_driven_sketch_keeps_its_driven_line_when_a_line_is_drawn_in_it ... ok
+test a_flush_cut_is_refused_by_name_with_its_hint_and_nothing_changes ... ok
+test every_tool_key_types_into_an_open_row_edit ... ok
+test the_param_plate_draws_and_its_rows_name_params_and_values ... FAILED
+test an_expression_typed_into_a_driven_row_is_kept_and_a_number_makes_it_literal ... ok
+test a_bad_expression_or_a_refusing_dependant_changes_nothing ... ok
+test the_plate_with_a_hole_draws_the_cut ... ok
+test editing_param_w_previews_then_commits_one_line_and_undo_restores ... ok
+
+failures:
+
+---- the_param_plate_draws_and_its_rows_name_params_and_values stdout ----
+PLATE: volume 11558.21353308893 want 11558.213533088936 rel 4.721290357731601e-16
+[
+    "PARAM W = 40",
+    "PARAM H = W*0.75 = 30",
+    "PARAM T = 10",
+    "SKETCH S1 O=[0 0 0] Z=[0 0 1] X=[1 0 0]",
+    "POINT S1A SKETCH=S1 X=0 Y=0",
+    "POINT S1B SKETCH=S1 X=(W) Y=0 = X=40",
+    "POINT S1C SKETCH=S1 X=(W) Y=(H) = X=40 Y=30",
+    "POINT S1D SKETCH=S1 X=0 Y=(H) = Y=30",
+    "LINE S1L1 SKETCH=S1 A=S1A B=S1B",
+    "LINE S1L2 SKETCH=S1 A=S1B B=S1C",
+    "LINE S1L3 SKETCH=S1 A=S1C B=S1D",
+    "LINE S1L4 SKETCH=S1 A=S1D B=S1A",
+    "EXTRUDE PLATE SKETCH=S1 OUTER=S1L1 DIR=[0 0 1] LENGTH=(T) = LENGTH=10",
+    "SKETCH S2 O=[0 0 -1] Z=[0 0 1] X=[1 0 0]",
+    "POINT S2P SKETCH=S2 X=(W/2) Y=(H/2) = X=20 Y=15",
+    "CIRCLE S2O SKETCH=S2 CENTRE=S2P R=(MIN(W,H)/8) = R=3.75",
+    "EXTRUDE HOLE SKETCH=S2 OUTER=S2O DIR=[0 0 1] LENGTH=(T+2) AS=CUT INTO=PLATE = LENGTH=12",
+]
+
+thread 'the_param_plate_draws_and_its_rows_name_params_and_values' (3317) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:271:5:
+assertion `left == right` failed
+  left: ["PARAM W = 40", "PARAM H = W*0.75 = 30", "PARAM T = 10", "SKETCH S1 O=[0 0 0] Z=[0 0 1] X=[1 0 0]", "POINT S1A SKETCH=S1 X=0 Y=0", "POINT S1B SKETCH=S1 X=(W) Y=0 = X=40", "POINT S1C SKETCH=S1 X=(W) Y=(H) = X=40 Y=30", "POINT S1D SKETCH=S1 X=0 Y=(H) = Y=30", "LINE S1L1 SKETCH=S1 A=S1A B=S1B", "LINE S1L2 SKETCH=S1 A=S1B B=S1C", "LINE S1L3 SKETCH=S1 A=S1C B=S1D", "LINE S1L4 SKETCH=S1 A=S1D B=S1A", "EXTRUDE PLATE SKETCH=S1 OUTER=S1L1 DIR=[0 0 1] LENGTH=(T) = LENGTH=10", "SKETCH S2 O=[0 0 -1] Z=[0 0 1] X=[1 0 0]", "POINT S2P SKETCH=S2 X=(W/2) Y=(H/2) = X=20 Y=15", "CIRCLE S2O SKETCH=S2 CENTRE=S2P R=(MIN(W,H)/8) = R=3.75", "EXTRUDE HOLE SKETCH=S2 OUTER=S2O DIR=[0 0 1] LENGTH=(T+2) AS=CUT INTO=PLATE = LENGTH=12"]
+ right: ["PARAM W = 40", "PARAM H = W*0.75 = 30", "PARAM T = 10", "SKETCH S1 O=[0 0 0] Z=[0 0 1] X=[1 0 0]", "POINT S1A SKETCH=S1 X=0 Y=0", "POINT S1B SKETCH=S1 X=(W) Y=0 = X=40", "POINT S1C SKETCH=S1 X=(W) Y=(H) = X=40 Y=30", "POINT S1D SKETCH=S1 X=0 Y=(H) = Y=30", "LINE S1L1 SKETCH=S1 A=S1A B=S1B", "LINE S1L2 SKETCH=S1 A=S1B B=S1C", "LINE S1L3 SKETCH=S1 A=S1C B=S1D", "LINE S1L4 SKETCH=S1 A=S1D B=S1A", "EXTRUDE PLATE SKETCH=S1 OUTER=S1L1 DIR=[0 0 1] LENGTH=(T) = LENGTH=10", "SKETCH S2 O=[0 0 -1] Z=[0 0 1] X=[1 0 0]", "POINT S2P SKETCH=S2 X=(W/2) Y=(H/2) = X=20 Y=15", "CIRCLE S2O SKETCH=S2 CENTRE=S2P R=(MIN(W,H)/8) = R=3.75", "EXTRUDE HOLE = CUT INTO PLATE, LENGTH (T+2) = LENGTH=12"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_param_plate_draws_and_its_rows_name_params_and_values
+
+test result: FAILED. 13 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+error: test failed, to rerun pass `-p vugface_core --test bodies`
+     Running tests/cut.rs (<scratch>/tgt-vugF/debug/build/vugface_core/4dbea0c5ae7931b3/out/cut-4dbea0c5ae7931b3)
+
+running 8 tests
+test a_cut_past_the_far_face_is_through_at_exactly_the_far_extent ... FAILED
+test rule_4_a_profile_on_two_bodies_is_a_new_body_and_says_on_2_bodies ... ok
+test rule_1_and_2_into_the_body_cuts_away_from_it_joins ... FAILED
+test rule_3_a_profile_on_no_body_is_a_new_body ... ok
+test the_rule_is_the_same_in_any_rigid_frame ... ok
+test the_override_cycles_from_the_operation_shown ... FAILED
+test rule_5_a_profile_partly_on_the_face_is_on_it ... ok
+test rule_6_a_body_behind_the_face_is_not_touched ... ok
+
+failures:
+
+---- a_cut_past_the_far_face_is_through_at_exactly_the_far_extent stdout ----
+
+thread 'a_cut_past_the_far_face_is_through_at_exactly_the_far_extent' (3320) panicked at unaos/libs/cad/vugface_core/tests/cut.rs:176:5:
+assertion `left == right` failed: deeper than the plate
+  left: (12.0, false)
+ right: (10.0, true)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- rule_1_and_2_into_the_body_cuts_away_from_it_joins stdout ----
+
+thread 'rule_1_and_2_into_the_body_cuts_away_from_it_joins' (3321) panicked at unaos/libs/cad/vugface_core/tests/cut.rs:94:5:
+assertion `left == right` failed: rule 1: into the body
+  left: Join
+ right: Cut
+
+---- the_override_cycles_from_the_operation_shown stdout ----
+
+thread 'the_override_cycles_from_the_operation_shown' (3326) panicked at unaos/libs/cad/vugface_core/tests/cut.rs:191:5:
+assertion `left == right` failed
+  left: [Cut, Common, New, Join]
+ right: [Common, New, Join, Cut]
+
+
+failures:
+    a_cut_past_the_far_face_is_through_at_exactly_the_far_extent
+    rule_1_and_2_into_the_body_cuts_away_from_it_joins
+    the_override_cycles_from_the_operation_shown
+
+test result: FAILED. 5 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p vugface_core --test cut`
+     Running tests/edgeref.rs (<scratch>/tgt-vugF/debug/build/vugface_core/3873ab6c4258441c/out/edgeref-3873ab6c4258441c)
+
+running 9 tests
+test a_click_closes_an_open_operation_edit_uncommitted ... ok
+test arc_rows_show_degrees ... FAILED
+test a_combining_row_reads_operation_first ... FAILED
+test a_gone_source_is_held_named_in_words_and_its_fix_removes_the_fillet ... FAILED
+test the_save_writes_the_upgraded_document_and_twice_is_byte_identical ... FAILED
+test the_row_edit_takes_the_operation_and_the_target ... FAILED
+test an_operation_or_target_the_reader_refuses_changes_nothing ... FAILED
+test undo_after_a_save_walks_the_same_states ... ok
+test the_edge_tool_records_the_source_word_and_the_fillet_follows_an_upstream_edit ... FAILED
+
+failures:
+
+---- arc_rows_show_degrees stdout ----
+["SKETCH S1 O=[0 0 0] Z=[0 0 1] X=[1 0 0]", "POINT S1P SKETCH=S1 X=0 Y=0", "ARC S1R SKETCH=S1 CENTRE=S1P R=5 START=0 END=1.5707963267948966", "ARC S1Q SKETCH=S1 CENTRE=S1P R=6 START=(DEG(30)) END=(PI()/2) = END=1.5707963267948966 START=0.5235987755982988"]
+
+thread 'arc_rows_show_degrees' (3333) panicked at unaos/libs/cad/vugface_core/tests/edgeref.rs:363:5:
+assertion `left == right` failed
+  left: "ARC S1R SKETCH=S1 CENTRE=S1P R=5 START=0 END=1.5707963267948966"
+ right: "ARC S1R SKETCH=S1 CENTRE=S1P R=5 START=0° END=90°"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_combining_row_reads_operation_first stdout ----
+
+thread 'a_combining_row_reads_operation_first' (3330) panicked at unaos/libs/cad/vugface_core/tests/edgeref.rs:379:5:
+["SKETCH S1 O=[0 0 0] Z=[0 0 1] X=[1 0 0]", "POINT S1A SKETCH=S1 X=0 Y=0", "POINT S1B SKETCH=S1 X=40 Y=0", "POINT S1C SKETCH=S1 X=40 Y=30", "POINT S1D SKETCH=S1 X=0 Y=30", "LINE S1L1 SKETCH=S1 A=S1A B=S1B", "LINE S1L2 SKETCH=S1 A=S1B B=S1C", "LINE S1L3 SKETCH=S1 A=S1C B=S1D", "LINE S1L4 SKETCH=S1 A=S1D B=S1A", "EXTRUDE PLATE SKETCH=S1 OUTER=S1L1 DIR=[0 0 1] LENGTH=10", "SKETCH S2 O=[0 0 -1] Z=[0 0 1] X=[1 0 0]", "POINT S2P SKETCH=S2 X=20 Y=15", "CIRCLE S2O SKETCH=S2 CENTRE=S2P R=5", "EXTRUDE HOLE SKETCH=S2 OUTER=S2O DIR=[0 0 1] LENGTH=12 AS=CUT INTO=PLATE"]
+
+---- a_gone_source_is_held_named_in_words_and_its_fix_removes_the_fillet stdout ----
+
+thread 'a_gone_source_is_held_named_in_words_and_its_fix_removes_the_fillet' (3331) panicked at unaos/libs/cad/vugface_core/tests/edgeref.rs:261:62:
+not a source-word fillet: Fillet { id: "f0", on: "plate", edges: [Name { op: Extrude, role: CapEnd, a: 1, b: 0 }], r: 1.0 }
+
+---- the_save_writes_the_upgraded_document_and_twice_is_byte_identical stdout ----
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1a sketch=s1 x=0 y=0
+point s1b sketch=s1 x=10 y=0
+point s1c sketch=s1 x=10 y=10
+point s1d sketch=s1 x=0 y=10
+line s1l1 sketch=s1 a=s1a b=s1b
+line s1l2 sketch=s1 a=s1b b=s1c
+line s1l3 sketch=s1 a=s1c b=s1d
+line s1l4 sketch=s1 a=s1d b=s1a
+extrude x sketch=s1 outer=s1l1 dir=[0 0 1] length=10
+fillet f1 on=x edges=[[extrude sweep 0 1]] r=1
+
+
+thread 'the_save_writes_the_upgraded_document_and_twice_is_byte_identical' (3336) panicked at unaos/libs/cad/vugface_core/tests/edgeref.rs:312:5:
+the source word: vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1a sketch=s1 x=0 y=0
+point s1b sketch=s1 x=10 y=0
+point s1c sketch=s1 x=10 y=10
+point s1d sketch=s1 x=0 y=10
+line s1l1 sketch=s1 a=s1a b=s1b
+line s1l2 sketch=s1 a=s1b b=s1c
+line s1l3 sketch=s1 a=s1c b=s1d
+line s1l4 sketch=s1 a=s1d b=s1a
+extrude x sketch=s1 outer=s1l1 dir=[0 0 1] length=10
+fillet f1 on=x edges=[[extrude sweep 0 1]] r=1
+
+
+---- the_row_edit_takes_the_operation_and_the_target stdout ----
+
+thread 'the_row_edit_takes_the_operation_and_the_target' (3335) panicked at unaos/libs/cad/vugface_core/tests/edgeref.rs:391:5:
+assertion `left == right` failed: Some("line 15: UnknownRef(\"join\")")
+  left: Some("line 15: UnknownRef(\"join\")")
+ right: None
+
+---- an_operation_or_target_the_reader_refuses_changes_nothing stdout ----
+into=block: line 26: BadExpr at col 5
+
+thread 'an_operation_or_target_the_reader_refuses_changes_nothing' (3332) panicked at unaos/libs/cad/vugface_core/tests/edgeref.rs:439:9:
+into=block: line 26: BadExpr at col 5
+
+---- the_edge_tool_records_the_source_word_and_the_fillet_follows_an_upstream_edit stdout ----
+word [edge [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l2]]]
+
+thread 'the_edge_tool_records_the_source_word_and_the_fillet_follows_an_upstream_edit' (3334) panicked at unaos/libs/cad/vugface_core/tests/edgeref.rs:206:18:
+not a source-word fillet: Fillet { id: "f0", on: "hole", edges: [Name { op: Extrude, role: Sweep, a: 0, b: 1 }], r: 2.0 }
+
+
+failures:
+    a_combining_row_reads_operation_first
+    a_gone_source_is_held_named_in_words_and_its_fix_removes_the_fillet
+    an_operation_or_target_the_reader_refuses_changes_nothing
+    arc_rows_show_degrees
+    the_edge_tool_records_the_source_word_and_the_fillet_follows_an_upstream_edit
+    the_row_edit_takes_the_operation_and_the_target
+    the_save_writes_the_upgraded_document_and_twice_is_byte_identical
+
+test result: FAILED. 2 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p vugface_core --test edgeref`
+error: 4 targets failed:
+    `-p doc_core --test bool`
+    `-p vugface_core --test bodies`
+    `-p vugface_core --test cut`
+    `-p vugface_core --test edgeref`
+EXIT 101

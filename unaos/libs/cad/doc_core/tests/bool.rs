@@ -352,25 +352,6 @@ fn diff_names_as_into_and_the_boolean_operands() {
     assert_eq!(d.text(), "> extrude x9 moved 4 -> 3\n");
 }
 
-/// THE reference for what the face draws today, transcribed from `vessels/vug-view/src/journal.rs:566` `live_solids`
-/// and `:591` `live_outs`: each extrude / revolve appends its id, a fillet / chamfer replaces the slot whose id equals
-/// its `on`, and each slot shows that id's LAST replayed solid (slots with none are dropped).
-fn face_rule(doc: &Doc, solids: &[doc_core::SolidOut]) -> Vec<(String, brep_core::Brep)> {
-    let mut ids: Vec<String> = Vec::new();
-    for s in &doc.stmts {
-        match s {
-            Stmt::Extrude { id, .. } | Stmt::Revolve { id, .. } => ids.push(id.clone()),
-            Stmt::Fillet { id, on, .. } | Stmt::Chamfer { id, on, .. } => {
-                if let Some(slot) = ids.iter_mut().find(|i| i.as_str() == on.as_str()) {
-                    *slot = id.clone();
-                }
-            }
-            _ => {}
-        }
-    }
-    ids.iter().filter_map(|id| solids.iter().rev().find(|o| o.id == *id).map(|o| (id.clone(), o.brep.clone()))).collect()
-}
-
 /// Every complete `vug-doc version=1` string literal (raw or plain, Rust escapes and line continuations resolved) in a
 /// test source; comments skipped.
 fn doc_literals(src: &str) -> Vec<String> {
@@ -434,32 +415,69 @@ fn doc_literals(src: &str) -> Vec<String> {
     out.into_iter().filter(|s| s.starts_with("vug-doc version=1")).collect()
 }
 
+/// VUG-DOC-BOOL-FACE-RULE-RETIRE (VUGFACECUT, LEDGER SR1343): SR1332 compared `Replay::bodies` to a transcription of the
+/// face's old body rule (`face_rule`, the vug-view `live_solids` / `live_outs` that SR1340 deleted from every face). No
+/// face holds that rule now, so the reference is the bodies themselves, STATED per fixture literal (file, the literal's
+/// index among the file's readable `vug-doc` literals): each body's opener `id`, the statement standing in it `at`, and
+/// its volume (a prism's closed form where the fixture is one, else the value measured at SR1343's first run, pinned to
+/// 1e-12 relative). vugface_core tests/bodies.rs covers the through-hole plate and SR1334's PLATE only, so every fixture
+/// here stays covered.
 #[test]
-fn every_existing_fixture_draws_the_bodies_the_face_draws_today() {
+fn every_existing_fixture_replays_the_bodies_stated_here() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/");
     let mut read_ok = 0;
     let mut with_solids = 0;
+    let mut seen = 0;
+    let mut bad: Vec<String> = Vec::new();
     for f in ["doc.rs", "diff.rs", "from_sketch.rs", "intent.rs", "intent_scan.rs"] {
         let src = std::fs::read_to_string(format!("{dir}{f}")).expect(f);
+        let mut k = 0;
         for text in doc_literals(&src) {
             let Ok(d) = read(&text) else { continue };
             read_ok += 1;
             let r = replay(&d, d.tol);
-            let want = face_rule(&d, &r.solids);
-            let got: Vec<(String, brep_core::Brep)> = r.bodies.iter().map(|b| (b.at.clone(), b.brep.clone())).collect();
-            assert_eq!(got, want, "{f}: the bodies are the face's slots\n{text}");
-            if !want.is_empty() {
+            let got: Vec<(String, String, f64)> =
+                r.bodies.iter().map(|b| (b.id.clone(), b.at.clone(), brep_core::volume(&b.brep).expect("volume"))).collect();
+            println!("({f:?}, {k}, &{:?}),", got.iter().map(|(i, a, v)| (i.as_str(), a.as_str(), *v)).collect::<Vec<_>>());
+            if !got.is_empty() {
                 with_solids += 1;
+                match STATED.iter().find(|(sf, sk, _)| *sf == f && *sk == k) {
+                    None => bad.push(format!("{f} literal {k}: no stated bodies")),
+                    Some((_, _, want)) => {
+                        seen += 1;
+                        let same = got.len() == want.len()
+                            && got.iter().zip(want.iter()).all(|((id, at, v), (wid, wat, wv))| {
+                                id == wid && at == wat && (v - wv).abs() <= 1e-12 * wv.abs()
+                            });
+                        if !same {
+                            bad.push(format!("{f} literal {k}: {got:?} vs stated {want:?}"));
+                        }
+                    }
+                }
             }
+            k += 1;
         }
     }
     println!("fixtures read {read_ok}, with a solid {with_solids}");
+    assert!(bad.is_empty(), "{bad:#?}");
     // MEASURED at the first run and pinned: every fixture literal that reads, and those holding a solid.
-    assert_eq!((read_ok, with_solids), (READ_OK, WITH_SOLIDS));
+    assert_eq!((read_ok, with_solids, seen), (READ_OK, WITH_SOLIDS, STATED.len()));
 }
-// Measured at 99a98dab6 + this arc: 15 fixture literals read (doc.rs, intent.rs, intent_scan.rs), 8 of them hold a solid.
+// Measured at 99a98dab6 + SR1332: 15 fixture literals read (doc.rs, intent.rs, intent_scan.rs), 8 of them hold a solid.
 const READ_OK: usize = 15;
 const WITH_SOLIDS: usize = 8;
+/// The stated bodies: (file, literal index, [(id, at, volume mm^3)]); the prisms (400, 100, 1000) are their closed forms
+/// (l w h; replay meets them to 1e-15 relative), every other volume the value measured at SR1343's first run.
+const STATED: &[(&str, usize, &[(&str, &str, f64)])] = &[
+    ("doc.rs", 0, &[("e1", "e1", 400.0), ("e2", "e2", 395.8406743523127)]),
+    ("doc.rs", 2, &[("e1", "e1", 100.0)]),
+    ("doc.rs", 6, &[("e1", "e1", 1000.0)]),
+    ("intent.rs", 1, &[("e1", "e1", 226345.49263857858)]),
+    ("intent_scan.rs", 0, &[("e1", "e1", 94385.84509787639)]),
+    ("intent_scan.rs", 1, &[("e1", "e1", 8619.60109472689)]),
+    ("intent_scan.rs", 2, &[("e1", "e1", 78970.56291927179)]),
+    ("intent_scan.rs", 3, &[("e1", "e1", 8613.961094726888)]),
+];
 
 #[test]
 fn an_edit_on_a_feature_stands_in_its_body() {

@@ -144,11 +144,13 @@ fn open_sketch(doc: &Doc) -> Option<usize> {
 // is doc_core's `Replay::bodies` ([`live_bodies`]): the face rule `live_solids` / `live_outs` that SR1332 transcribed
 // into replay is retired from the face.
 
-/// The statement a reader of the face reads: `Stmt::plain` (a driven statement's evaluated values), and a `Combined`'s
-/// feature (its own extrude / revolve). The writer still writes the statement whole.
+/// The statement a reader of the face reads: `Stmt::plain` (a driven statement's evaluated values), a `Combined`'s
+/// feature (its own extrude / revolve), and a `Referenced`'s edit (VUGFACECUT, SR1343: a fillet / chamfer whose edges
+/// are source words: its id, `on` and values; the words are the writer's). The writer still writes the statement whole.
 pub fn bare(s: &Stmt) -> &Stmt {
     match s.plain() {
         Stmt::Combined { feature, .. } => feature.plain(),
+        Stmt::Referenced { edit, .. } => edit.plain(),
         x => x,
     }
 }
@@ -543,6 +545,10 @@ impl Journal {
         // VUGFACEBODIES (SR1340): a literal or an expression, one line, THE apply road (`edit_line`, `apply_line`).
         let buf = self.edit.take().unwrap_or_default();
         let i = self.cursor;
+        if let Some(w) = self.doc.stmts.get(i).filter(|s| sweep_row(s)).and_then(|_| op_words(&buf)) {
+            let line = self.op_line(i, &w)?; // VUGFACECUT (SR1343, D3): the operation / target words, the same one road
+            return self.apply_line(&line);
+        }
         let t = match typed(&buf) {
             Ok(t) => t,
             Err((col, what)) => {
@@ -714,12 +720,16 @@ impl Journal {
         let at = self.closed.min(self.doc.stmts.len());
         let mut stmts = self.doc.stmts.clone();
         let mut stmt = stmt;
-        let new_id = match &stmt {
+        let new_id = match bare(&stmt) { // VUGFACECUT (SR1343): a source-word edit (`Referenced`) too
             Stmt::Fillet { .. } => free(&stmts, |n| format!("f{n}")),
             Stmt::Chamfer { .. } => free(&stmts, |n| format!("c{n}")),
             _ => return None,
         };
-        match &mut stmt {
+        let slot: &mut Stmt = match &mut stmt {
+            Stmt::Referenced { edit, .. } => edit.as_mut(),
+            s => s,
+        };
+        match slot {
             Stmt::Fillet { id, on: o, .. } | Stmt::Chamfer { id, on: o, .. } => {
                 *id = new_id.clone();
                 *o = on;
@@ -968,7 +978,7 @@ impl Journal {
                 Some(vec![Fix { line, text: format!("remove {rid}"), road: FixRoad::Remove(k) }])
             }
             Fault::BadRef { id: bad, kind } => self.ref_fixes(i, bad, *kind, line), // VUGFACEJOURNALFAULTFIXREF (SR590): the live entities of the slot's kind
-            Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. } if held_roots(&self.faults).iter().take_while(|r| r.as_str() != id).all(|r| !self.fixable(r)) => self.solid_fixes(i, &f.fault, line), // VUGFACEJOURNALSOLIDFAULTFIX (SR598): the loops / the edge names; VUGFACEJOURNALHOLDMANY (SR609): the first held root's card only; VUGFACEJOURNALHOLDREST (SR611): the first held root WITH a fix (no earlier held root has one)
+            Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. } | Fault::SourceGone { .. } if held_roots(&self.faults).iter().take_while(|r| r.as_str() != id).all(|r| !self.fixable(r)) => self.solid_fixes(i, &f.fault, line), // VUGFACEJOURNALSOLIDFAULTFIX (SR598): the loops / the edge names; VUGFACEJOURNALHOLDMANY (SR609): the first held root's card only; VUGFACEJOURNALHOLDREST (SR611): the first held root WITH a fix (no earlier held root has one)
             _ => None,
         }
     }
@@ -1262,6 +1272,9 @@ impl Journal {
     /// entity into `outer=`, photo.rs `renamed`), NoSuchEdge / AmbiguousEdge one per resolving edge name the statement
     /// does not already name (`[<words>]` into the refused name's place on the writer's line); each a Replace.
     fn solid_fixes(&self, i: usize, fault: &Fault, line: u32) -> Option<Vec<Fix>> {
+        if let Fault::SourceGone { source, entity, .. } = fault {
+            return self.gone_fix(i, source, entity.as_deref(), line).map(|f| vec![f]); // VUGFACECUT (SR1343)
+        }
         let text = doc_core::write(&self.doc);
         let own = text.lines().nth(i + 1)?.to_string();
         let news: Vec<String> = match fault {
@@ -1288,6 +1301,47 @@ impl Journal {
     }
 }
 
+// ---- VUGFACECUT (LEDGER SR1343): a fillet whose edge's source is gone, in words ----
+// doc_core replays a source word naming an entity no longer declared as `Fault::SourceGone { source, entity }` at the
+// edit's line. [`hold`] holds it as a root (the body it stood in draws without it) and its card offers the ONE fix the
+// document allows without a guess: remove the edit (`FixRoad::Remove`, `Journal::delete`, one snapshot); the card's text
+// says what went in words, the kind read from the newest undo snapshot that still declares the entity.
+
+impl Journal {
+    /// The fix for a held `SourceGone` on statement `i`: `remove <id>: the sketch <kind> <entity> this <fillet |
+    /// chamfer>'s edge came from was deleted` (`the source <source> ...` when the word names no entity).
+    fn gone_fix(&self, i: usize, source: &str, entity: Option<&str>, line: u32) -> Option<Fix> {
+        let s = self.doc.stmts.get(i)?;
+        let id = s.id()?;
+        let what = match bare(s) {
+            Stmt::Chamfer { .. } => "chamfer",
+            _ => "fillet",
+        };
+        let gone = match entity {
+            Some(e) => format!("the sketch {} {e}", self.kind_of(e)),
+            None => format!("the source {source}"),
+        };
+        Some(Fix { line, text: format!("remove {id}: {gone} this {what}'s edge came from was deleted"), road: FixRoad::Remove(i) })
+    }
+
+    /// The kind of the entity `id` as the newest undo snapshot that declares it wrote it: `line`, `circle`, `arc`,
+    /// `point`; `entity` when no snapshot holds it.
+    fn kind_of(&self, id: &str) -> &'static str {
+        for d in self.undo.iter().rev() {
+            if let Some(s) = d.stmts.iter().find(|s| s.id() == Some(id)) {
+                return match bare(s) {
+                    Stmt::Line { .. } => "line",
+                    Stmt::Circle { .. } => "circle",
+                    Stmt::Arc { .. } => "arc",
+                    Stmt::Point { .. } => "point",
+                    _ => "entity",
+                };
+            }
+        }
+        "entity"
+    }
+}
+
 // ---- VUGFACEJOURNALHOLDMANY (LEDGER SR609): every independent solid root is held, the card on the first ----
 // SR598's [`hold`] took ONE root; a document with two or more independent roots refused, though `standing` already drops
 // every named statement. Now every root (NoProfile / NoSuchEdge / AmbiguousEdge with an id) and its own `Upstream` chain
@@ -1305,7 +1359,7 @@ impl Journal {
 
 /// The fault kinds a hold takes as a root: each carries the data its fix chooses from.
 fn root_kind(f: &Fault) -> bool {
-    matches!(f, Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. })
+    matches!(f, Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. } | Fault::SourceGone { .. }) // VUGFACECUT (SR1343): a gone source is held (its fix: remove the edit), never a vanished body
 }
 
 /// The held roots' ids in the failures' (line) order: the root-kind failures with an id. Only [`hold`] carries one
@@ -1444,6 +1498,28 @@ fn degrees(t: &str) -> String {
     t.parse::<f64>().map(|r| format!("{}°", doc_core::f64_text(r.to_degrees()))).unwrap_or_else(|_| t.to_string())
 }
 
+/// VUGFACECUT (SR1343, VUG-FACE-ANGLE-ROWS): the keys of a row whose value is an angle (degrees on the glass under R1,
+/// radians in the document): a revolve's and an angle constraint's `angle`, an arc's `start` and `end`.
+fn angle_keys(s: &Stmt) -> &'static [&'static str] {
+    match bare(s) {
+        Stmt::Revolve { .. } | Stmt::Constraint { c: Cons::Angle(..), .. } => &["angle"],
+        Stmt::Arc { .. } => &["start", "end"],
+        _ => &[],
+    }
+}
+
+/// An angle word's value as the glass shows it (R1): a stored `deg(X)` as `(X)°` (`-(X)°` negated), any other stored
+/// expression `(<e>)rad`, a literal `<deg>°`.
+fn angle_shown(t: &str, e: Option<&Expr>) -> String {
+    match e {
+        Some(e) => match deg_arg(e) {
+            Some((neg, x)) => format!("{}({})°", if neg { "-" } else { "" }, x.text()),
+            None => format!("({})rad", e.text()),
+        },
+        None => degrees(t),
+    }
+}
+
 /// THE row of statement `s` whose writer's line is `line` (before the panel upper-cases it).
 pub fn row_text(line: &str, s: &Stmt) -> String {
     if let Stmt::Param { id, value, expr } = s {
@@ -1456,22 +1532,22 @@ pub fn row_text(line: &str, s: &Stmt) -> String {
         Stmt::Driven { exprs, .. } => Some(exprs),
         _ => None,
     };
-    let angle = angle_row(s);
-    let angle_slot = Slot { key: "angle".to_string(), at: 0 };
+    let angles = angle_keys(s);
     let words: Vec<String> = line
         .split(' ')
-        .map(|w| match w.strip_prefix("angle=") {
-            Some(t) if angle => match exprs.and_then(|m| m.get(&angle_slot)) {
-                Some(e) => match deg_arg(e) {
-                    Some((neg, x)) => format!("angle={}({})°", if neg { "-" } else { "" }, x.text()),
-                    None => format!("angle=({})rad", e.text()),
-                },
-                None => format!("angle={}", degrees(t)),
-            },
+        .map(|w| match w.split_once('=') {
+            Some((k, t)) if angles.contains(&k) => {
+                let slot = Slot { key: k.to_string(), at: 0 };
+                format!("{k}={}", angle_shown(t, exprs.and_then(|m| m.get(&slot))))
+            }
             _ => w.to_string(),
         })
         .collect();
-    let mut out = words.join(" ");
+    // VUGFACECUT (SR1343, D2): a combining feature reads operation first: `<verb> <id> = <op> into <body>, <key> <value>`.
+    let mut out = match combined_head(s, line, &words) {
+        Some(h) => h,
+        None => words.join(" "),
+    };
     if let Some(m) = exprs {
         let plain = stmt_text(s.plain());
         let vals: Vec<String> = m
@@ -1479,7 +1555,7 @@ pub fn row_text(line: &str, s: &Stmt) -> String {
             .filter_map(|k| {
                 let v = slot_token(&plain, k)?;
                 let name = if k.at == 0 { k.key.clone() } else { format!("{}.{}", k.key, k.at) };
-                Some(if angle && *k == angle_slot { format!("{name}={}", degrees(&v)) } else { format!("{name}={v}") })
+                Some(if angles.contains(&k.key.as_str()) { format!("{name}={}", degrees(&v)) } else { format!("{name}={v}") })
             })
             .collect();
         if !vals.is_empty() {
@@ -1488,6 +1564,22 @@ pub fn row_text(line: &str, s: &Stmt) -> String {
         }
     }
     out
+}
+
+/// VUGFACECUT (SR1343, D2): a `Combined` row's head, `<verb> <id> = <op> into <body>, <key> <value as shown>`, its op and
+/// body the writer's own `as=` / `into=` words; None for every other statement.
+fn combined_head(s: &Stmt, line: &str, words: &[String]) -> Option<String> {
+    let Stmt::Combined { feature, .. } = s.plain() else { return None };
+    let (verb, key) = match feature.plain() {
+        Stmt::Extrude { .. } => ("extrude", "length"),
+        Stmt::Revolve { .. } => ("revolve", "angle"),
+        _ => return None,
+    };
+    let id = feature.id()?;
+    let word = |k: &str| slot_token(line, &Slot { key: k.to_string(), at: 0 });
+    let head = format!("{key}=");
+    let value = words.iter().find_map(|w| w.strip_prefix(head.as_str()))?;
+    Some(format!("{verb} {id} = {} into {}, {key} {value}", word("as")?, word("into")?))
 }
 
 /// What a row edit's buffer says at Enter.
@@ -1508,6 +1600,72 @@ fn typed(buf: &str) -> Result<Typed, (u32, What)> {
     match Expr::parse(buf)? {
         Expr::Num(v) => Ok(Typed::Literal(v, None)),
         e => Ok(Typed::Expr(e)),
+    }
+}
+
+/// VUGFACECUT (SR1343, D3): an extrude / revolve row (bare, combining or driven): its row edit also takes the
+/// operation and the target.
+fn sweep_row(s: &Stmt) -> bool {
+    matches!(bare(s), Stmt::Extrude { .. } | Stmt::Revolve { .. })
+}
+
+/// The operation / target words a sweep row's buffer may hold: whitespace-separated tokens, each `new` / `join` / `cut`
+/// / `common` (at most one) or `into=<id>` (at most one); None for anything else (a number, an expression: a param
+/// named `cut` is typed `(cut)`).
+#[derive(Clone, Debug, PartialEq)]
+struct OpWords {
+    op: Option<String>,
+    into: Option<String>,
+}
+
+fn op_words(buf: &str) -> Option<OpWords> {
+    let mut w = OpWords { op: None, into: None };
+    let mut any = false;
+    for t in buf.split_whitespace() {
+        any = true;
+        match t {
+            "new" | "join" | "cut" | "common" if w.op.is_none() => w.op = Some(t.to_string()),
+            _ => match t.strip_prefix("into=") {
+                Some(b) if w.into.is_none() && !b.is_empty() => w.into = Some(b.to_string()),
+                _ => return None,
+            },
+        }
+    }
+    any.then_some(w)
+}
+
+impl Journal {
+    /// THE line a sweep row's operation / target edit commits: the writer's line with its `as=` / `into=` words replaced
+    /// by the edit's (a word not typed keeps the row's own; `new` with no `into=` drops both). The reader refuses what
+    /// does not read (`MissingKey(into)`, `IntoOnNew`, `UnknownRef`, `WrongTarget`, `Consumed`) through `apply`.
+    fn op_line(&self, i: usize, w: &OpWords) -> Result<String, String> {
+        let s = self.doc.stmts.get(i).ok_or("no row")?;
+        let own = stmt_text(s);
+        let was = |k: &str| slot_token(&own, &Slot { key: k.to_string(), at: 0 });
+        let op = w.op.clone().or_else(|| was("as")).unwrap_or_else(|| String::from("new"));
+        let into = w.into.clone().or_else(|| if op == "new" { None } else { was("into") });
+        let mut words: Vec<&str> = own.split(' ').filter(|t| !t.starts_with("as=") && !t.starts_with("into=")).collect();
+        let tail_as = format!("as={op}");
+        let tail_into = into.as_ref().map(|b| format!("into={b}"));
+        if op != "new" || tail_into.is_some() {
+            words.push(tail_as.as_str());
+        }
+        if let Some(t) = &tail_into {
+            words.push(t.as_str());
+        }
+        Ok(words.join(" "))
+    }
+
+    /// VUGFACECUT (SR1343, VUG-FACE-EDGE-REF): the save's text: doc_core's `write` of doc_core's `upgrade` (every index
+    /// edge word that resolves becomes the source word its edge mints). When the upgrade changes the document the journal
+    /// holds the upgraded one (no snapshot: an upgrade is no design change, doc_core's `diff` compares edges upgraded), so
+    /// the text a face marks saved is `write` of the journal's document and `dirty` is false after the save.
+    pub fn save_text(&mut self) -> String {
+        let up = doc_core::upgrade(&self.doc, self.doc.tol);
+        if up != self.doc {
+            self.doc = up;
+        }
+        doc_core::write(&self.doc)
     }
 }
 

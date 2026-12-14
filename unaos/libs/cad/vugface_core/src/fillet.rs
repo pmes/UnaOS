@@ -194,9 +194,11 @@ fn commit<X: Face>(view: &mut View<X>) {
     let Some((d1, d2)) = crate::journal::parse_pair(&tool.buffer) else { return }; // VUGFACETREEEDITR (SR528): THE pair parse
     let vals: Vec<f64> = core::iter::once(d1).chain(d2).collect();
     let mode = tool.mode;
+    let word: Result<String, String>; // VUGFACECUT (SR1343): minted on the source brep, below
     let outcome: Result<Body, Note> = {
         let Some(body) = view.design.body.as_ref() else { return };
         let Some(src) = body.breps.get(edge.brep as usize) else { return };
+        word = source_word(&view.design.journal.doc, src, edge.edge);
         let got = match mode {
             Mode::Fillet => brep_core::fillet(src, &[edge.edge], vals[0], tol),
             Mode::Chamfer => brep_core::chamfer(src, &[edge.edge], vals[0], *vals.get(1).unwrap_or(&vals[0]), tol),
@@ -214,7 +216,7 @@ fn commit<X: Face>(view: &mut View<X>) {
     };
     match outcome {
         Ok(b) => {
-            view.design.body = Some(b); record(view, mode, &edge, &vals); // VUGFACETREEFILLET (SR518): the committed edit is a statement
+            view.design.body = Some(b); record(view, mode, &edge, &vals, word); // VUGFACETREEFILLET (SR518): the committed edit is a statement; VUGFACECUT (SR1343): its source word
             view.picked = None;
             view.fillet = None;
         }
@@ -258,15 +260,37 @@ pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
 }
 
 // ---- VUGFACETREEFILLET (SR518): the committed edit enters the document ----
+// VUGFACECUT (LEDGER SR1343, VUG-FACE-EDGE-REF): the edge is recorded by its SOURCE word (doc_core's `edge_word` of
+// brep_core's `Brep::edge_ref`, minted on the brep the edge was picked on), a `Stmt::Referenced`, so an upstream sketch
+// edit keeps the edit on the edge the person put it on; the index word only when the reference cannot mint or spell
+// (the journal's note says so: `index word: <why>`).
 
-/// The committed fillet / chamfer as a doc_core statement on the picked edge's Name (the writer spells it), handed
+/// The source word of edge `id` of `b` in `doc`'s ids, or why there is none (`Ambiguous`, `NotManifold`, ..., `no
+/// entity` when a source names no entity statement of the document).
+pub fn source_word(doc: &doc_core::Doc, b: &Brep, id: Id) -> Result<String, String> {
+    let Some(Entity::Edge(e)) = b.find(id) else { return Err(String::from("no edge")) };
+    let r = b.edge_ref(e).map_err(|n| {
+        let t = format!("{n:?}");
+        String::from(t.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or_default())
+    })?;
+    doc_core::edge_word(doc, &r).ok_or_else(|| String::from("no entity"))
+}
+
+/// The committed fillet / chamfer as a doc_core statement on the picked edge (its source word, else its Name), handed
 /// to the journal, which names its id and its `on` feature from the edge's Body index.
-fn record<X: Face>(view: &mut View<X>, mode: Mode, edge: &Picked, vals: &[f64]) {
+fn record<X: Face>(view: &mut View<X>, mode: Mode, edge: &Picked, vals: &[f64], word: Result<String, String>) {
     let Some(&d1) = vals.first() else { return };
-    let edges = vec![edge.name];
-    let stmt = match mode {
+    let edit = |edges: Vec<Name>| match mode {
         Mode::Fillet => doc_core::Stmt::Fillet { id: String::new(), on: String::new(), edges, r: d1 },
         Mode::Chamfer => doc_core::Stmt::Chamfer { id: String::new(), on: String::new(), edges, d1, d2: *vals.get(1).unwrap_or(&d1) },
     };
-    view.design.journal.record_edit(edge.brep, stmt);
+    let (stmt, why) = match word {
+        Ok(w) => (doc_core::Stmt::Referenced { edit: alloc::boxed::Box::new(edit(Vec::new())), edges: vec![w] }, None),
+        Err(why) => (edit(vec![edge.name]), Some(why)),
+    };
+    if view.design.journal.record_edit(edge.brep, stmt).is_some() {
+        if let Some(why) = why {
+            view.design.journal.note = Some(format!("index word: {why}"));
+        }
+    }
 }
