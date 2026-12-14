@@ -652,3 +652,18 @@ session measures this section once, then builds.
    resolved feature list differs from its row is RED `features changed: <pkg> +<added> -<removed>`, and an added
    feature on an APP-DEBT package needs a ruling other than R142. Self-test fixture: a metadata fixture where
    `timeline_core` gains `render` and an `audio_core` edge, RED naming `render`.
+
+## Build (2026-12-14) — what changed from Round 4
+
+The coordinator ruled Round 4 the design of record with no fourth measure, and gave the build rulings: structural walls
+hard red from day one; STRIA (vplay.rs, player.rs, export.rs, striaapp.rs, hda_play.rs, soundopeners.rs and its eight
+crates) hard, no raise row; every other owner a per-file and per-group ceiling at the seed, growth red unless a `raise`
+row names the file, the new ceiling, a resolving ledger id and what was fixed, printed under DEBT GREW, red under
+STRICT; seed at 99a98dab6. A second correction: the classification is the seat's call by a stated rule, not Peter's
+to mark. Every `unsure` row above was resolved by that rule (reasons in `seedtool/classes.py` and the registry):
+audio/mixer.rs moved to a new owner SOUND (a sound server), drivers/xhci/uvc.rs to CAMERA (a camera viewer), fs/ptpfs.rs
+to COMSCAN, install/abimage.rs and abslot.rs to INSTALLER; all stay APP-DEBT, the mixed ones with the split named.
+The measurement corrected one claim of this design: two `#[path]` modules DO reach outside `kernel/src`
+(drivers/bt/avdtp.rs -> libs/media/sbc_core/src/sbc.rs; install/abimage.rs -> crates/bootloader/src/kelfsha.rs).
+They are seeded `include … code=yes lines=` rows; a third is red. Build-script content of in-repo crates
+(xusb-fw's build.rs) is pinned by sha256, and xusb-fw's OUT_DIR `include!` is the one non-literal include allowed.
