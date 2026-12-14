@@ -277,24 +277,15 @@ impl std::fmt::Display for OpenReport {
 impl SourceIndex for Sources {
     fn duration(&self, src: SourceId) -> Option<i64> {
         if let Some(q) = self.seq(src) { return Some(q.len()); } let m = self.get(src).ok()?; // STRIAIMPORTIMAGESEQUENCE (SR888): a sequence lasts one tick per file number (file tail)
-        let ns = [m.video, m.audio].into_iter().flatten().map(|i| m.demux.tracks()[i].duration_ns).max()?;
-        // whole ticks only (1 µs of slack for a time base's rounding)
-        Some(((ns as i128 + 1_000) * self.tb.den as i128 / (self.tb.num.max(1) as i128 * 1_000_000_000)) as i64)
+        // SOURCEINDEX-ONE (SR1401): the reel's longest stream in whole ticks, demux_core's one answer
+        let tracks: Vec<usize> = [m.video, m.audio].into_iter().flatten().collect();
+        Some(gneiss_pal::dsp::demux::key::whole_ticks(self.tb, gneiss_pal::dsp::demux::key::duration_ns(&m.demux, &tracks)?))
     }
     fn keyframe_ns(&self, src: SourceId, kind: Kind, t_ns: i64) -> Option<i64> {
         if self.seq(src).is_some() { return (kind == Kind::Video).then_some(t_ns); } let m = self.get(src).ok()?; // STRIAIMPORTIMAGESEQUENCE (SR888): every file of a sequence is its own key (file tail)
         let (i, origin) = m.stream(kind)?;
-        // DEMUXWIRE (SR213): NLEPROBE's keyframe-before (the search seek_track shares); an indexed reel's window may not
-        // hold t, so the span holding it is read into a share first.
-        let t = origin + t_ns;
-        let key = if m.demux.indexed() {
-            let mut c = m.demux.share();
-            c.load_at(i, t).ok()?;
-            c.keyframe_before(i, t)
-        } else {
-            m.demux.keyframe_before(i, t)
-        };
-        key.map(|(_, p)| p - origin)
+        // SOURCEINDEX-ONE (SR1401): demux_core's one keyframe-at-or-before (an indexed reel's span holding t read first)
+        gneiss_pal::dsp::demux::key::keyframe_ns(&m.demux, i, origin + t_ns).map(|p| p - origin)
     }
 }
 
@@ -1207,8 +1198,8 @@ impl Sources {
     }
     /// `m`'s video track duration in whole ticks ([`SourceIndex::duration`]'s rounding, the video stream alone).
     fn media_video_ticks(&self, m: &Media) -> Option<i64> {
-        let ns = m.demux.tracks()[m.video?].duration_ns;
-        Some(((ns as i128 + 1_000) * self.tb.den as i128 / (self.tb.num.max(1) as i128 * 1_000_000_000)) as i64)
+        let ns = gneiss_pal::dsp::demux::key::duration_ns(&m.demux, &[m.video?])?; // SOURCEINDEX-ONE (SR1401)
+        Some(gneiss_pal::dsp::demux::key::whole_ticks(self.tb, ns))
     }
     /// The run [`vid_frame`] opens for `id`: its attached proxy when `want` (the sink's [`RenderSink::proxy`]) and one is
     /// attached, else `None` (the original through `get`).
