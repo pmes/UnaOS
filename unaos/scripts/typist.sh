@@ -12,7 +12,8 @@ TYPIST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # qmp_type.py's dir
 # `<marker>|<label>|<keys>`: keys are space-separated, `t:<text>` one key per character, anything else a QMP qcode.
 # ZENBOOKLANETYPED (Z16): an optional 4th field `|<done>` — after the keys the typist waits (up to the cap) for <done>
 # instead of the screen's key-taken line, and stops the chain if it never comes; three-field phases are unchanged.
-# READSIDE5 (SR10256 round 5): a marker or done field may be `N*<text>` (the text at least N times: a second boot's line) or
+# READSIDE5 (SR10256 round 5): a marker or done field may be `N*<text>` (the text at least N times), a done field
+# `+N*<text>` (N more times than the log held when the keys were sent: the NEXT boot's line), or
 # several such joined by ` && ` (all of them); a key token `click:N` presses the N-th control of the LAST
 # `[login] accounts screen open ... panel_centers=((x, y), (x, y), (x, y))` line (printed after the window is registered) with the absolute pointer (usb-tablet:
 # move to the centre, scaled as the kernel's `pal::set_abs` reads it against the `[display] gop WxH` panel, then a
@@ -32,11 +33,14 @@ def count_of(text):
             return f.read().count(text.encode("utf-8"))
     except OSError:
         return 0
-def wait_all(spec, timeout):  # READSIDE5: `N*text` and ` && `
+def wait_all(spec, timeout, base=None):  # READSIDE5: `N*text`, `+N*text` (N more than at the keys) and ` && `
     items = []
     for it in spec.split(" && "):
-        m = re.match(r"^(\d+)\*(.*)$", it)
-        items.append((int(m.group(1)), m.group(2)) if m else (1, it))
+        m = re.match(r"^(\+?)(\d+)\*(.*)$", it)
+        if m and m.group(1):
+            items.append(((base or {}).get(m.group(3), 0) + int(m.group(2)), m.group(3)))
+        else:
+            items.append((int(m.group(2)), m.group(3)) if m else (1, it))
     deadline = time.time() + timeout
     while time.time() < deadline:
         if all(count_of(t) >= n for n, t in items):
@@ -77,6 +81,7 @@ for n, (mark, label, spec, done) in enumerate(phases):
     keys = []
     for tok in spec.split():
         keys += [q.qcode(c) for c in tok[2:]] if tok.startswith("t:") else [tok]
+    base = {m.group(2): count_of(m.group(2)) for m in (re.match(r"^\+(\d+)\*(.*)$", it) for it in done.split(" && ")) if m}
     for k in keys:
         if k.startswith("click:"):
             click(int(k[6:]))
@@ -87,7 +92,7 @@ for n, (mark, label, spec, done) in enumerate(phases):
         time.sleep(0.12)
     print(f"[typist] typed {label} ({len(keys)} keys) at +{time.time() - t0:.1f}s", flush=True)
     if done:   # ZENBOOKLANETYPED (Z16): a typed verb's phase holds on the line its command causes, up to the cap
-        ok = wait_all(done, cap)
+        ok = wait_all(done, cap, base)
         print(f"[typist] {label}: {'saw' if ok else 'did NOT see'} {done!r} at +{time.time() - t0:.1f}s", flush=True)
         if not ok:
             raise SystemExit(f"[typist] {done!r} not seen in {cap:.0f}s after {label} — the chain stops here")
