@@ -593,3 +593,36 @@ fn room_threshold_per_verb() {
         }
     }
 }
+
+/// R3-D: `snapshot_blocks` is the set fsck walks for a snapshot (crate `snapshot_reach`), as merged runs: sorted, not overlapping, every pinned block
+/// once; an unknown generation answers `SnapshotNotFound`. Two generations share blocks, so their runs overlap.
+#[test]
+fn snapshot_blocks_are_merged_runs_shared_between_generations() {
+    let mut fs = vol(1024);
+    let root = fs.superblock().root_inode;
+    let a = fs.create_file(root, "a".into()).unwrap();
+    fs.write_data(a, 0, &content(1, 6 * BLK)).unwrap();
+    fs.write_data(a, 0, &content(2, 2 * BLK)).unwrap(); // a version
+    let g1 = fs.snapshot_create("s1".into(), "t".into(), 1).unwrap();
+    let b = fs.create_file(root, "b".into()).unwrap();
+    fs.write_data(b, 0, &content(3, 3 * BLK)).unwrap();
+    let g2 = fs.snapshot_create("s2".into(), "t".into(), 2).unwrap();
+    let r1 = fs.snapshot_blocks(g1).unwrap();
+    let r2 = fs.snapshot_blocks(g2).unwrap();
+    for r in [&r1, &r2] {
+        assert!(!r.is_empty());
+        for w in r.windows(2) {
+            assert!(w[0].0 + w[0].1 < w[1].0, "sorted, merged, not overlapping: {w:?}");
+        }
+        assert!(r.iter().all(|&(_, n)| n > 0));
+    }
+    let set = |r: &[(u64, u64)]| r.iter().flat_map(|&(s, n)| s..s + n).collect::<std::collections::BTreeSet<u64>>();
+    let (s1, s2) = (set(&r1), set(&r2));
+    assert!(s1.intersection(&s2).count() > 0, "the two generations share blocks");
+    // Every pinned block carries a reference from its snapshot: refcount >= the generations that pin it.
+    let report = fs.fsck(false).unwrap();
+    assert!(report.is_clean(), "{report:?}");
+    assert!(matches!(fs.snapshot_blocks(999_999), Err(FileSystemError::SnapshotNotFound(999_999))));
+    fs.snapshot_drop(g1).unwrap();
+    assert!(matches!(fs.snapshot_blocks(g1), Err(FileSystemError::SnapshotNotFound(_))));
+}

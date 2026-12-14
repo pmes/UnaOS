@@ -335,11 +335,11 @@ impl<D: BlockDevice> UnaFS<D> {
 
         // --- Every retained snapshot root (K8b) ---
         // A snapshot holds one reference to each block its inode-map tree
-        // reaches; `snapshot_blocks` enumerates exactly that set (the same set
+        // reaches; `snapshot_reach` enumerates exactly that set (the same set
         // `snapshot_create` increfed and `snapshot_drop` decrefs), so bumping
         // once per listed block reproduces the runtime refcounts precisely.
         for snap in self.snapshot_index()? {
-            for b in self.snapshot_blocks(snap.imap_block, snap.imap_leaves)? {
+            for b in self.snapshot_reach(snap.imap_block, snap.imap_leaves)? {
                 Self::bump_block(b, block_count, &mut counts);
             }
         }

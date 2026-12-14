@@ -4854,6 +4854,26 @@ impl<D: BlockDevice> UnaFS<D> {
     // =====================================================================
 
     /// The snapshot index (retained roots). v1 policy cap: [`SNAPSHOT_CAP`].
+    /// UNAFSPERMIT (SR10262, R3-D): every block this snapshot pins, metadata included: data, version rings, inode
+    /// blocks, the spill index; as merged runs (start, length), sorted, not overlapping within one generation. Runs of
+    /// two generations may overlap, because snapshots share blocks. Read only. `SnapshotNotFound(generation)` for an
+    /// unknown generation. (The cloud computes what dropping a snapshot returns from every retained generation's runs
+    /// plus its live walk; the one gap is the live tree's spill-index blocks, which its walk does not see.)
+    pub fn snapshot_blocks(&mut self, generation: u64) -> Result<Vec<(u64, u64)>, FileSystemError> {
+        let entry = self.snapshot_index()?.into_iter().find(|e| e.generation == generation).ok_or(FileSystemError::SnapshotNotFound(generation))?;
+        let mut blocks = self.snapshot_reach(entry.imap_block, entry.imap_leaves)?;
+        blocks.sort_unstable();
+        blocks.dedup();
+        let mut runs: Vec<(u64, u64)> = Vec::new();
+        for b in blocks {
+            match runs.last_mut() {
+                Some((start, len)) if *start + *len == b => *len += 1,
+                _ => runs.push((b, 1)),
+            }
+        }
+        Ok(runs)
+    }
+
     pub fn snapshot_index(&mut self) -> Result<Vec<SnapshotEntry>, FileSystemError> {
         self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
         let inode = self.read_inode(SNAP_INDEX_INODE_ID)?;
@@ -4944,7 +4964,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// Bounded against the volume span (the on-disk imap is untrusted input);
     /// a pointer out of range is a `CorruptVolume` error, never a slice panic,
     /// so a partial walk never drives an incref/decref.
-    pub(crate) fn snapshot_blocks(
+    pub(crate) fn snapshot_reach(
         &mut self,
         imap_block: u64,
         imap_leaves: u64,
@@ -5085,7 +5105,7 @@ impl<D: BlockDevice> UnaFS<D> {
         // and incref BEFORE the index write so the commit that persists this
         // snapshot (which decrefs the old live imap blocks) leaves the shared
         // blocks at a refcount the snapshot still holds.
-        let blocks = self.snapshot_blocks(imap_block, imap_leaves)?;
+        let blocks = self.snapshot_reach(imap_block, imap_leaves)?;
         for &b in &blocks {
             self.refmap.incref(&mut self.device, b);
         }
@@ -5339,7 +5359,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
         // The blocks the snapshot referenced (identical set to the create-time
         // incref — symmetry is the safety property).
-        let blocks = self.snapshot_blocks(entry.imap_block, entry.imap_leaves)?;
+        let blocks = self.snapshot_reach(entry.imap_block, entry.imap_leaves)?;
 
         // Atomic: index loses the entry AND the queue gains it, one root flip.
         let index_bytes = crate::codec::serialize(&index)?;
