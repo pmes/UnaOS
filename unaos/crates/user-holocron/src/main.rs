@@ -702,7 +702,7 @@ fn kdf_selftest() -> ! {
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     write(b":: HOLOCRON: panic -> FAIL ::\n");
-    exit(3)
+    exit(vein_ring3::heap::exit_status(3)) // MEMROOM (§S5, CONDITIONS-R3 5): EXIT_OOM when the last allocation failed
 }
 
 /// EXECNAME (B322, R82): RESIDENT (bit 1) — a bare `holocron …` detaches; Holocron is the one resident

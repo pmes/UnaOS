@@ -637,7 +637,7 @@ fn apply_patch(req: &mut [u8], outb: &mut [u8; PATH_IO_MAX], scratch: &mut [u8],
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     write(b":: SELFDIAG: panic -> FAIL ::\n");
-    exit(3)
+    exit(vein_ring3::heap::exit_status(3)) // MEMROOM (§S5, CONDITIONS-R3 5): EXIT_OOM when the last allocation failed
 }
 
 /// EXECNAME (B322, R82): this program's launch declaration — a console program (flags 0), so a bare `diag`

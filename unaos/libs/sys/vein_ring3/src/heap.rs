@@ -20,8 +20,23 @@ use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 const MIN_SHIFT: u32 = 4;
+/// The top class of [`SizeClassHeap::sbrk`] (8 MiB). MEMROOM (SBRKCEIL §S5, R8): Stria's and Aether's private copies of
+/// this heap moved here; Stria's top class is 32 MiB ([`SizeClassHeap::sbrk_top`]`(TOP_SHIFT)`), so the free lists hold
+/// up to `TOP_SHIFT` and each heap refuses above its own `max_shift`.
 const MAX_SHIFT: u32 = 23;
-const CLASSES: usize = (MAX_SHIFT - MIN_SHIFT + 1) as usize;
+/// The largest top class any program asks for (32 MiB, Stria).
+pub const TOP_SHIFT: u32 = 25;
+const CLASSES: usize = (TOP_SHIFT - MIN_SHIFT + 1) as usize;
+
+/// MEMROOM (CONDITIONS-R3 5): set when this heap's `alloc` returns null, cleared by the next non-null `alloc` — so a
+/// panic that follows an allocation failure ends the program with `EXIT_OOM`, and a HANDLED failure (a `try_reserve`
+/// that fell back) followed by any later allocation does not.
+static ALLOC_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// The `SYS_EXIT` status a panic handler uses: `una_abi::EXIT_OOM` when the last allocation failed, else `default`.
+pub fn exit_status(default: u64) -> u64 {
+    if ALLOC_FAILED.load(Ordering::Acquire) { una_abi::EXIT_OOM } else { default }
+}
 const MAX_ALIGN: usize = 4096;
 /// The least the region grows by (fewer SYS_SBRK calls).
 const GROW_MIN: usize = 64 * 1024;
@@ -52,6 +67,7 @@ struct Inner {
 
 pub struct SizeClassHeap<G: Grow> {
     lock: AtomicBool,
+    max_shift: u32,
     inner: UnsafeCell<Inner>,
     grow: G,
 }
@@ -66,16 +82,26 @@ impl SizeClassHeap<Sbrk> {
     pub const fn sbrk() -> Self {
         Self::new(Sbrk)
     }
+    /// The same heap with a larger top class (`shift` <= [`TOP_SHIFT`]): Stria's 32 MiB.
+    pub const fn sbrk_top(shift: u32) -> Self {
+        let mut h = Self::new(Sbrk);
+        h.max_shift = if shift > TOP_SHIFT { TOP_SHIFT } else { shift };
+        h
+    }
 }
 
 fn class_of(l: &Layout) -> Option<usize> {
+    class_upto(l, MAX_SHIFT)
+}
+
+fn class_upto(l: &Layout, max_shift: u32) -> Option<usize> {
     if l.align() > MAX_ALIGN {
         return None;
     }
     let need = l.size().max(l.align()).max(1 << MIN_SHIFT);
     let size = need.checked_next_power_of_two()?;
     let shift = size.trailing_zeros();
-    if shift > MAX_SHIFT {
+    if shift > max_shift {
         return None;
     }
     Some((shift - MIN_SHIFT) as usize)
@@ -87,7 +113,7 @@ const fn class_size(c: usize) -> usize {
 
 impl<G: Grow> SizeClassHeap<G> {
     pub const fn new(grow: G) -> Self {
-        SizeClassHeap { lock: AtomicBool::new(false), inner: UnsafeCell::new(Inner { free: [null_mut(); CLASSES], top: 0, end: 0, live: 0, peak: 0 }), grow }
+        SizeClassHeap { lock: AtomicBool::new(false), max_shift: MAX_SHIFT, inner: UnsafeCell::new(Inner { free: [null_mut(); CLASSES], top: 0, end: 0, live: 0, peak: 0 }), grow }
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut Inner, &G) -> R) -> R {
@@ -144,9 +170,13 @@ impl<G: Grow> SizeClassHeap<G> {
 
 unsafe impl<G: Grow> GlobalAlloc for SizeClassHeap<G> {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        let Some(c) = class_of(&l) else { return null_mut() };
+        let Some(c) = class_upto(&l, self.max_shift) else {
+            ALLOC_FAILED.store(true, Ordering::Release);
+            return null_mut();
+        };
         self.with(|i, g| {
             let p = Self::take(i, g, c);
+            ALLOC_FAILED.store(p.is_null(), Ordering::Release);
             if !p.is_null() {
                 i.live += class_size(c);
                 i.peak = i.peak.max(i.live);
@@ -156,7 +186,7 @@ unsafe impl<G: Grow> GlobalAlloc for SizeClassHeap<G> {
     }
 
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        let Some(c) = class_of(&l) else { return };
+        let Some(c) = class_upto(&l, self.max_shift) else { return };
         self.with(|i, _| {
             i.live -= class_size(c);
             Self::put(i, c, p)
@@ -164,9 +194,12 @@ unsafe impl<G: Grow> GlobalAlloc for SizeClassHeap<G> {
     }
 
     unsafe fn realloc(&self, p: *mut u8, l: Layout, new_size: usize) -> *mut u8 {
-        let Some(old) = class_of(&l) else { return null_mut() };
+        let Some(old) = class_upto(&l, self.max_shift) else { return null_mut() };
         let Ok(nl) = Layout::from_size_align(new_size, l.align()) else { return null_mut() };
-        let Some(new) = class_of(&nl) else { return null_mut() };
+        let Some(new) = class_upto(&nl, self.max_shift) else {
+            ALLOC_FAILED.store(true, Ordering::Release);
+            return null_mut();
+        };
         if new == old {
             return p;
         }

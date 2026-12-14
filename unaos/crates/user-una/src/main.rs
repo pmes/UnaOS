@@ -1122,7 +1122,7 @@ fn theme_wire() {
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     write(b":: UNA: panic ::\n");
-    exit(3)
+    exit(vein_ring3::heap::exit_status(3) as i32) // MEMROOM (§S5, CONDITIONS-R3 5): EXIT_OOM when the last allocation failed
 }
 
 /// EXECNAME (B322, R82): this program's launch declaration — it opens a window, so a bare launch detaches.

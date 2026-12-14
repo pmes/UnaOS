@@ -1,3 +1,5 @@
+// ARCHIVED by MEMROOM (LEDGER SR10268, SBRKCEIL §S5/R8): this private copy of the ring-3 heap moved to
+// unaos/libs/sys/vein_ring3/src/heap.rs (Stria keeps its 32 MiB top class through `Heap::sbrk_top`). Not built.
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //

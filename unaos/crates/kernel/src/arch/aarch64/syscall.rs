@@ -7314,7 +7314,14 @@ fn sys_write_file(asid: u64, file_id: u64, buf: u64, len: u64) -> i64 {
             return EFAULT;
         }
         // Copy the user bytes into a bounded kernel buffer (capped at `want <= size`), then overwrite in place.
+        // MEMROOM (A6): above PATH_IO_MAX the staging is charged; refused, the write is SHORT (one PATH_IO_MAX piece).
+        let (want, grant) = staging_ask(asid, want, crate::usermem::What::Write);
         let mut data: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+        if data.try_reserve_exact(want).is_err() {
+            if let Some(g) = grant { crate::usermem::cancel(g); }
+            return crate::usermem::refused(staging_slot(asid), crate::usermem::Pool::Heap, want as u64, crate::usermem::Why::Heap, crate::usermem::What::Write);
+        }
+        if let Some(g) = grant { crate::usermem::cancel(g); } // the reservation is made; the charge covered the take
         data.resize(want, 0);
         if copy_from_user(&mut data, buf, want).is_err() {
             return EFAULT; // offset NOT advanced — a rejected buffer leaves the file position unchanged
@@ -7352,6 +7359,9 @@ fn sys_write_file(asid: u64, file_id: u64, buf: u64, len: u64) -> i64 {
         return EFAULT; // bad buffer -> -EFAULT with no I/O, no allocation, no offset move
     }
     let mut data: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+    if data.try_reserve_exact(want).is_err() {
+        return crate::usermem::refused(staging_slot(asid), crate::usermem::Pool::Heap, want as u64, crate::usermem::Why::Heap, crate::usermem::What::Write); // MEMROOM (class B): bounded by GROW_WRITE_MAX, fallible
+    }
     data.resize(want, 0);
     if copy_from_user(&mut data, buf, want).is_err() {
         return EFAULT;
@@ -9207,7 +9217,17 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
     };
     let cluster = FILE_CLUSTER[asid as usize][idx].load(Ordering::Acquire);
     let mut bytes: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
-    match fs.read_at(cluster, size, offset, &mut bytes, want) {
+    // MEMROOM (A5, §S6): above PATH_IO_MAX the staging is charged to the caller (`usermem`, What::Read); refused, the
+    // read is served SHORT with one PATH_IO_MAX chunk (no line, no card: a short read is no refusal). Only a chunk the
+    // heap cannot give is a refusal (-ENOMEM, said). The staging is reserved once, fallibly.
+    let (want, grant) = staging_ask(asid, want, crate::usermem::What::Read);
+    if bytes.try_reserve_exact(want).is_err() {
+        if let Some(g) = grant { crate::usermem::cancel(g); }
+        return crate::usermem::refused(staging_slot(asid), crate::usermem::Pool::Heap, want as u64, crate::usermem::Why::Heap, crate::usermem::What::Read);
+    }
+    let r = fs.read_at(cluster, size, offset, &mut bytes, want);
+    if let Some(g) = grant { crate::usermem::cancel(g); }
+    match r {
         Ok(_) => {}
         // WEDGE-8 (F3): the storage driver was busy past the bounded wait — retryable, no data lost.
         Err(crate::fs::fat::FatError::Busy) => return EAGAIN,
@@ -27864,4 +27884,28 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 /// ARMLATE-KNOBOFF — `row`'s current generation (`u64::MAX` for a row outside the table, which no stamp equals).
 pub fn slot_gen(row: usize) -> u64 {
     if row < ASID_GEN.len() { ASID_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
+}
+
+// MEMROOM (SBRKCEIL A5/A6, §S6; LEDGER SR10268) — read/write staging above PATH_IO_MAX is charged to the caller. FILE TAIL.
+
+/// The `usermem` slot of ASID `asid` (`SLOT_NONE` for the shared context).
+fn staging_slot(asid: u64) -> usize {
+    if asid >= 1 { asid as usize - 1 } else { crate::usermem::SLOT_NONE }
+}
+
+/// Size a read/write staging buffer: `want` at most `PATH_IO_MAX` needs no ask; above it the caller's heap ask for
+/// `want` decides — granted, `(want, Some(grant))` (cancel it after the staging is freed); refused, the I/O is SHORT:
+/// `(PATH_IO_MAX, None)`, counted by `usermem::note_short` and never said (a short count is no refusal).
+fn staging_ask(asid: u64, want: usize, what: crate::usermem::What<'static>) -> (usize, Option<crate::usermem::Grant>) {
+    if want <= una_abi::PATH_IO_MAX {
+        return (want, None);
+    }
+    let s = staging_slot(asid);
+    match crate::usermem::ask(crate::usermem::Ask { slot: s, pool: crate::usermem::Pool::Heap, bytes: want as u64, kernel_extra: 0, limit: u64::MAX, what }) {
+        Ok(g) => (want, Some(g)),
+        Err(_) => {
+            crate::usermem::note_short(s);
+            (una_abi::PATH_IO_MAX, None)
+        }
+    }
 }

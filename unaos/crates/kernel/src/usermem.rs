@@ -63,9 +63,9 @@ pub enum CapOn { Heap = 0, Surface = 1, Read = 2 }
 
 fn cap_of(w: &What) -> Option<CapOn> {
     match w {
-        What::Heap | What::Image(_) | What::Table | What::Kdf { .. } | What::Write | What::List | What::Query => Some(CapOn::Heap),
+        What::Heap | What::Image(_) | What::Table | What::Kdf { .. } | What::List | What::Query => Some(CapOn::Heap),
         What::Surface { .. } => Some(CapOn::Surface),
-        What::Read => Some(CapOn::Read),
+        What::Read | What::Write => Some(CapOn::Read), // CONDITIONS-R3 3: read AND write staging only
         What::Pacer | What::Linux => None,
     }
 }

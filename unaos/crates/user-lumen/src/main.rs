@@ -2913,7 +2913,7 @@ fn theme_wire() {
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     write(b":: LUMEN: panic ::\n");
-    exit(3)
+    exit(vein_ring3::heap::exit_status(3)) // MEMROOM (§S5, CONDITIONS-R3 5): EXIT_OOM when the last allocation failed
 }
 
 /// EXECNAME (B322, R82): this program's launch declaration — it opens a window (SYS_WIN_CREATE), so a bare `lumen` detaches like `bg`.

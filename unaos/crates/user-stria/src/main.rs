@@ -57,7 +57,6 @@
 extern crate alloc;
 
 mod bar;
-mod heap;
 mod media;
 mod sys;
 mod ui;
@@ -75,7 +74,7 @@ use una_abi::{
 };
 
 #[global_allocator]
-static HEAP: heap::Heap = heap::Heap::sbrk();
+static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk_top(vein_ring3::heap::TOP_SHIFT); // MEMROOM (R8): the private copy (top class 32 MiB) moved to vein_ring3::heap (archived under wip/memroom/)
 
 /// The compositor's window ceiling (FB_WIN_MAX_W/H on every arch): the surface is always this stride.
 pub const MAX_W: i32 = 288;
@@ -958,7 +957,7 @@ impl Transport {
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     write(b":: STRIA: panic ::\n");
-    exit(3)
+    exit(vein_ring3::heap::exit_status(3)) // MEMROOM (§S5, CONDITIONS-R3 5): EXIT_OOM when the last allocation failed
 }
 
 /// EXECNAME (B322, R82): the launch declaration — it opens a window (SYS_WIN_CREATE), so a bare `stria` detaches like
