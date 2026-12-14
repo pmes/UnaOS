@@ -4301,7 +4301,7 @@ fn store_probe() -> seatm::Store {
     *SEAT_IMG.lock() = imgs;
     *SEAT_RUNGS.lock() = [rungs[0].mount, rungs[1].mount, rungs[2].mount, rungs[3].mount];
     *SEAT_RW.lock() = [rungs[0].writable, rungs[1].writable, rungs[2].writable, rungs[3].writable];
-    *SEAT_ROOT_RUNG.lock() = root_rung.map(|i| i as usize); SEAT_NATIVE.store(native.bound, core::sync::atomic::Ordering::Release); // READSIDE4 D6: the native seat as THIS pass saw it
+    *SEAT_ROOT_RUNG.lock() = root_rung.map(|i| i as usize); // READSIDE5 (round 5, item 8): the native seat travels in the machine's `Out::pin`, not in a static beside it
     seatm::Store { walk_busy, root, root_pass, root_rung, native_capable: cfg!(any(target_arch = "aarch64", feature = "unafs")), readers, rungs, native }
 }
 
@@ -4366,12 +4366,12 @@ fn seat_service() {
         key: if asks.key { seatm::Probe::Got(key_probe()) } else { seatm::Probe::NotAsked },
         store: if asks.store { seatm::Probe::Got(store_probe()) } else { seatm::Probe::NotAsked },
     };
-    let out = SEAT_M.lock().step(&pass);
+    let out = { let mut m = SEAT_M.lock(); let o = m.step(&pass); *SEAT_ASKS.lock() = o.asks; o }; // READSIDE5 (item 11): the asks are written under SEAT_M, so a Retry pressed mid-pass (`seat_press`, same lock order) is never overwritten
     trace(&pass, &out);
     if let seatm::Probe::Got(c) = pass.key {
         key_said(&c);
     }
-    *SEAT_ASKS.lock() = out.asks;
+    // READSIDE5 (item 11): SEAT_ASKS was written above, inside SEAT_M
     seat_act(&out);
 }
 
@@ -4469,9 +4469,9 @@ fn seat_adopt(out: &seatm::Out) {
     }
     let imgs = core::mem::replace(&mut *SEAT_IMG.lock(), [None, None, None, None, None]);
     let (img, native, rung) = match out.adopt {
-        seatm::Adopt::Native => (imgs[4].clone(), true, None),
-        seatm::Adopt::Rung(i) => (imgs[i as usize].clone(), SEAT_NATIVE.load(Ordering::Acquire), Some(i as usize)), // READSIDE4 D6: the native seat from the pass's own probe
-        seatm::Adopt::None => (None, SEAT_NATIVE.load(Ordering::Acquire), None),
+        seatm::Adopt::Native => (imgs[4].clone(), matches!(out.pin, seatm::Pin::Native), None),
+        seatm::Adopt::Rung(i) => (imgs[i as usize].clone(), matches!(out.pin, seatm::Pin::Native), Some(i as usize)), // READSIDE5 (round 5, item 8): the seat IS `out.pin` (Native -> SEAT_UNAFS, Fat -> SEAT_FAT); no second encoding
+        seatm::Adopt::None => (None, matches!(out.pin, seatm::Pin::Native), None),
     };
     let mut t = TABLE.lock();
     match img.as_ref().and_then(|b| parse_image(b).ok()) {
@@ -4571,7 +4571,7 @@ fn seat_published() {
     acct_on_known(); crate::fs::bootstep::close("users-load", &alloc::format!("store={} via={} users={}", seat_word(), store_via().name(), count())); // BUSYACCOUNTS (SR10241): known — a store that was unreadable recovers here (screen down, stage from the real store)
     #[cfg(all(feature = "loginst", feature = "tests-at-boot"))]
     LOGINST_LIVE.store(true, Ordering::Release); // LOGINORDER (B206): the chain is live from here to the end of this arm — the desktop press battery waits for it
-    SERVICED.store(true, Ordering::Relaxed);
+    SERVICED.store(true, Ordering::Relaxed); #[cfg(all(feature = "tests-at-boot", feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] crate::video::crystal::loginwindow::register(); // READSIDE5 (item 5): LOGINWINDOW judges the store the seat published, not the empty table of the first screen open
     root_credential_ignition(); boot80_root_and_seed(); // BOOT80 (B350): root-mount + assoc-seed, each a named step. FILETYPE (B307): the type database is written on the first boot of an attribute-bearing root (idempotent; FAT says source=builtin). LOGIN14 (R65): root's row, and the set-password screen if its password is not chosen yet
     #[cfg(feature = "loginst")]
     { login_rootpw_fixture(); login_bootroot_fixture(); login_adduser_fixture(); login_usermgmt_root_fixture(); login_rootout_fixture(); login_usermgmt_fixture(); login_fixture(); login_hard_fixture(); login_ident_fixture(); login_end_fixture(); login_kown_fixture(); login_rand_fixture(); } // SECLOGIN M1/M2/M3/M4/M5 — PWHARD's own leg, chained here because it needs `una` in the store and the session CLOSED (login_fixture leaves it closed). ONE braced block, because the `#[cfg]` above governs exactly one statement (x86-mix-2, the loginst-off leg, caught the unbraced form).
@@ -4599,8 +4599,8 @@ pub fn unreadable_text() -> Option<wholefile_core::seat::Text> {
 // `native_save_ok` is the native seat's half of the same gate (`Pin::Native`: a read-only native volume writes nothing).
 // The path-syscall authorization (exec-pathauth) is untouched here; a native leaf's safety still depends on it.
 
-/// READSIDE4 D6: the native seat as the last store probe saw it (`store_probe`), read by `seat_adopt`.
-static SEAT_NATIVE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+// READSIDE5 (round 5, item 8): SEAT_NATIVE (READSIDE4 D6's copy of the probe's native seat) is gone: `seat_adopt` reads
+// the seat from `Out::pin`, the machine's own decision (one encoding, no drift between the probe and the publish).
 
 /// Mount the store's volume for a WRITE: the pinned rung, and only while its volume is the pinned one.
 fn store_mount_write() -> Result<FatFs, FatError> {
@@ -4649,10 +4649,10 @@ fn native_save_ok() -> bool {
 /// power-off (`power::shutdown`). Peter's ruling 2026-12-14: "keep retry and shut down, add restart."
 pub fn seat_press(c: seatm::Control, via: &str) {
     use core::sync::atomic::Ordering;
-    let act = if c == seatm::Control::Retry && SERVICED.load(Ordering::Relaxed) { seatm::Act::Unchanged } else { SEAT_M.lock().press(c) };
+    let mut m = SEAT_M.lock(); let act = if c == seatm::Control::Retry && SERVICED.load(Ordering::Relaxed) { seatm::Act::Unchanged } else { m.press(c) }; if let seatm::Act::Ask(a) = act { *SEAT_ASKS.lock() = a; } drop(m); // READSIDE5 (item 11): SEAT_M then SEAT_ASKS, as `seat_service`
     match act {
         seatm::Act::Ask(a) => {
-            *SEAT_ASKS.lock() = a;
+            // READSIDE5 (item 11): SEAT_ASKS = a was written above, under SEAT_M
             #[cfg(feature = "witness")]
             serial_println!("[seat] retry");
             serial_println!("[login] accounts screen retry via={} -> asked again (key={} store={})", via, a.key as u8, a.store as u8);

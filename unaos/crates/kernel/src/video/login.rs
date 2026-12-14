@@ -681,7 +681,7 @@ fn open_as(state: State) {
         f.message = "";
         f.windowed = false;
     }
-    if state == State::Open { let _ = super::loginwindow::resolve(); super::loginwindow::register(); ARMED.store(false, Ordering::Relaxed); } veil_reduce_boot(); // VEIL-REDUCE-BOOT-STORE (rmbp-ledger B1140): the machine copy latched before any login (file tail). LOGINWINDOW (B430): each user's `una:icon` read once per opening; `tests loginwindow`
+    if state == State::Open { let _ = super::loginwindow::resolve(); #[cfg(not(feature = "tests-at-boot"))] super::loginwindow::register(); ARMED.store(false, Ordering::Relaxed); } veil_reduce_boot(); // READSIDE5 (item 5): under tests-at-boot `tests loginwindow` runs from `users::seat_published`, once the store is read. VEIL-REDUCE-BOOT-STORE (rmbp-ledger B1140): the machine copy latched before any login (file tail). LOGINWINDOW (B430): each user's `una:icon` read once per opening; `tests loginwindow`
     MISS_SAID.store(false, Ordering::Relaxed); // LOGINFLOW — the one miss line is per OPEN, not per boot
     KEY_SAID.store(false, Ordering::Relaxed); // LOGIN13 M3 — and so is the one key line
     if HEADLESS.load(Ordering::Relaxed) {
@@ -844,7 +844,7 @@ pub fn is_open() -> bool {
 pub fn press_swallow(x: i32, y: i32) -> bool {
     if !is_open() {
         return false; // DIALOG2: no session notice lives here any more (the dialog answers its own presses)
-    } if FORM.lock().state == State::Unreadable { acct_press(x, y); return true; } // BUSYACCOUNTS (SR10241): every press is the screen's; READSIDE4 (SR10256): a press on Retry or Shut Down presses it (this file's tail), every other press does nothing. LINE-NEUTRAL fold
+    } if FORM.lock().state == State::Unreadable { acct_press(x, y); return true; } // BUSYACCOUNTS (SR10241): every press is the screen's; READSIDE4 (SR10256): a press on Retry, Restart or Shut Down presses it (this file's tail), every other press does nothing. LINE-NEUTRAL fold
     // LOGINCLOSE — the same belt [`consume_key`] runs, for the same reason and one layer earlier: a
     // press routed into a screen that is not on the glass is a press into nothing, and the row's
     // geometry is exactly what [`local_of`] is about to read.
@@ -956,7 +956,7 @@ fn heal_if_row_gone() -> bool {
 pub fn consume_key(c: u8) -> bool {
     if !is_open() {
         return false;
-    } if FORM.lock().state == State::Unreadable { acct_key(c); return true; } // BUSYACCOUNTS (SR10241): every key is the screen's (no form, no submit); READSIDE4 (SR10256): Tab/Left/Right move between Retry and Shut Down, Return or Space presses (this file's tail). LINE-NEUTRAL fold
+    } if FORM.lock().state == State::Unreadable { acct_key(c); return true; } // BUSYACCOUNTS (SR10241): every key is the screen's (no form, no submit); READSIDE4 (SR10256): Tab/Left/Right move between Retry, Restart and Shut Down, Return or Space presses (this file's tail). LINE-NEUTRAL fold
     // LOGINCLOSE — ahead of reading the key, because a key read into a screen that is not on the glass
     // is a key typed into nothing. See [`heal_if_row_gone`]; on every ordinary press this is one
     // mutex take and one relaxed load, and it answers `false`.
@@ -2172,7 +2172,7 @@ pub fn notice_typing_fixture() {
         if typed { "ok" } else { "lost" }, if modal { "screen" } else { "none" }, if flash { "yes" } else { "none" }, if ok { "PASS" } else { "FAIL" }
     );
     dialog_fixture();
-    dialog2_fixture(); acct_ctl_fixture(); // READSIDE4 (SR10256): the accounts screen's two controls, headless (this file's tail)
+    dialog2_fixture(); acct_ctl_fixture(); // READSIDE4 (SR10256): the accounts screen's three controls, headless (this file's tail)
 }
 
 /// DIALOG M4 (B395): `tests notice`'s second line — the alert widget's anatomy, the default on the right, Esc,
@@ -4304,8 +4304,24 @@ fn acct_paint(px: &mut [u32]) {
     }
     if !ACCT_PAINT_SAID.swap(true, Ordering::Relaxed) {
         let r = |i: u8| acct_rect(i);
-        serial_println!("[login] accounts screen controls painted n={} retry={:?} restart={:?} shutdown={:?} focus={}", ACC_N, r(0), r(1), r(2), acct_word(wholefile_core::seat::CONTROLS[k as usize % ACC_N as usize]));
+        let c = |i: u8| acct_panel_center(i).unwrap_or((-1, -1));
+        serial_println!("[login] accounts screen controls painted n={} retry={:?} restart={:?} shutdown={:?} focus={} panel_centers={:?},{:?},{:?}", ACC_N, r(0), r(1), r(2), acct_word(wholefile_core::seat::CONTROLS[k as usize % ACC_N as usize]), c(0), c(1), c(2));
     }
+}
+
+/// READSIDE5 (round 5, item 6): control `i`'s centre in PANEL pixels — `local_of`'s inverse (the window's origin, the
+/// logical layout's physical edge, the window's integer upscale), printed on the painted line so a lane's pointer can
+/// press exactly what was painted. `None` with no window (headless).
+fn acct_panel_center(i: u8) -> Option<(i32, i32)> {
+    let id = WIN.load(Ordering::Relaxed);
+    if id == wm::WIN_NONE {
+        return None;
+    }
+    let info = wm::info(id)?;
+    let s = info.scale.max(1) as i32;
+    let (x, y, w, h) = acct_rect(i);
+    let m = |v: usize| super::super::metrics::edge(v) as i32 * s;
+    Some((info.x as i32 + m(x + w / 2), info.y as i32 + m(y + h / 2)))
 }
 
 /// A press on the accounts screen (screen coordinates): a control's rect presses it; anything else does nothing.

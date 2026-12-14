@@ -2908,7 +2908,7 @@ fn held_names() -> String {
 
 /// BOOTSLOW — the fixture's hold: longer than the `root-bind d=` bound `x86-wc.spec` pins (`d=\d{1,3}ms`,
 /// under one second), so a fixture that runs AHEAD of the root pass cannot fit under it.
-#[cfg(feature = "witness")]
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // READSIDE5 (item 4): R80/R86 — never on a flight image
 const ROOT_PASS_FIXTURE_HOLD_MS: u64 = 1_200;
 
 /// BOOTSLOW — the root-pass FIXTURE (witness only): a synthetic probe that does not serve the root,
@@ -2926,7 +2926,7 @@ const ROOT_PASS_FIXTURE_HOLD_MS: u64 = 1_200;
 /// Its own line names the verdict it saw when it ran: `verdict=bound` is the correct ordering;
 /// `verdict=pending` is a held probe that ran before the root and is FORBIDDEN in `x86-wc.spec`.
 /// Fires at most twice per boot, so a gate that never holds cannot turn it into a stall loop.
-#[cfg(feature = "witness")]
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // READSIDE5 (item 4): the 1200 ms spin runs only where the fixtures run at boot (the QEMU lanes)
 pub fn root_pass_fixture() {
     use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     static ARMED: AtomicBool = AtomicBool::new(false);
