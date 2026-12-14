@@ -243,7 +243,11 @@ pub fn open_obj(path: &str, read: bool, write: bool, who: &str) -> Result<ObjRef
             });
             match r {
                 Ok((id, _, _)) => {
-                    return Ok(Arc::new(Pin { mk, key: ObjKey::Native(id), path: String::from(path), write, who: String::from(who) }));
+                    let pin = Arc::new(Pin { mk, key: ObjKey::Native(id), path: String::from(path), write, who: String::from(who) });
+                    if native_pins(id).1 == State::Gone {
+                        return Err(VfsError::NoSuchPath); // R2.14: an id still held Gone by an old holder is not bound anew
+                    }
+                    return Ok(pin);
                 }
                 Err(VfsError::Backend("staged")) if tries < 5000 => {
                     tries += 1;
@@ -548,5 +552,89 @@ fn fat_reap(source: crate::fs::fat::BlockSource, cluster: u32) {
             Err(_) => serial_println!("[openobj] fat orphan dropped reason=chain"),
         },
         Err(_) => serial_println!("[openobj] fat orphan dropped reason=volume-gone"),
+    }
+}
+
+// =====================================================================================================================
+// PATHAUTH3 R2.14 (SR10269) — directory pins, inode numbers, the path a pin names now.
+// =====================================================================================================================
+
+/// A pin that only remembers a path the caller already authorized (a synthetic directory: a mount point's ancestor).
+pub fn path_pin(path: &str, who: &str) -> ObjRef {
+    Arc::new(Pin { mk: MountKey { vol: 0, inst: 0 }, key: ObjKey::Path(String::from(path)), path: String::from(path), write: false, who: String::from(who) })
+}
+
+fn ino_hash(parts: &[u64]) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for p in parts {
+        for b in p.to_le_bytes() {
+            h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+        }
+    }
+    (h >> 1) | 1
+}
+
+fn ino_path(path: &str) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for b in path.bytes() {
+        h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+    }
+    (h >> 1) | 1
+}
+
+/// The inode number of a pinned object: a hash of its mount and object identity (the same number `ino_at` gives for
+/// the name while it names this object).
+pub fn ino(pin: &Pin) -> u64 {
+    match &pin.key {
+        ObjKey::Native(id) => ino_hash(&[pin.mk.vol, 0, *id]),
+        ObjKey::Fat { lba, off, .. } => ino_hash(&[pin.mk.vol, 1, *lba, *off as u64]),
+        ObjKey::Path(p) => ino_path(p),
+    }
+}
+
+/// The inode number of whatever `path` names now (no pin taken; a name with no object identity hashes its path).
+pub fn ino_at(path: &str) -> u64 {
+    let mt = crate::shell::vfs_mount_table();
+    let vol = mt.volume_id(path).ok().flatten().unwrap_or(0);
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    if vol == crate::fs::vfs::NATIVE_VOL {
+        if let Some(id) = crate::fs::vfs::native_volume_abs(&mt, path).ok().and_then(|abs| crate::fs::vfs::native_obj_id(&abs)) {
+            return ino_hash(&[vol, 0, id]);
+        }
+    }
+    if let Some(Ok((_, lba, off, _))) = mt.fat_slot(path) {
+        return ino_hash(&[vol, 1, lba, off as u64]);
+    }
+    ino_path(path)
+}
+
+/// The path the pinned object has now: its opening path while that still names it; else (native) the path walked up
+/// from the object by its parent links (at most 64 steps). A FAT entry that moved, a gone object, or a walk that
+/// fails answers "no such path".
+pub fn current_path(pin: &Pin) -> Result<String, VfsError> {
+    let mt = crate::shell::vfs_mount_table();
+    match &pin.key {
+        ObjKey::Path(p) => Ok(p.clone()),
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        ObjKey::Native(id) => {
+            gone_check(*id)?;
+            let abs = crate::fs::vfs::native_volume_abs(&mt, &pin.path)?;
+            if crate::fs::vfs::native_obj_id(&abs) == Some(*id) {
+                return Ok(pin.path.clone());
+            }
+            let now = crate::fs::vfs::native_obj_path(*id).ok_or(VfsError::NoSuchPath)?;
+            // The mount prefix of the opening path, then the object's volume path.
+            let prefix = pin.path.strip_suffix(abs.as_str()).unwrap_or("");
+            Ok(if prefix.is_empty() { now } else if now == "/" { String::from(prefix) } else { alloc::format!("{}{}", prefix, now) })
+        }
+        #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+        ObjKey::Native(_) => Err(VfsError::NoSuchPath),
+        ObjKey::Fat { lba, off, .. } => {
+            fat_now(pin)?;
+            match mt.fat_slot(&pin.path) {
+                Some(Ok((_, l, o, _))) if l == *lba && o == *off => Ok(pin.path.clone()),
+                _ => Err(VfsError::NoSuchPath),
+            }
+        }
     }
 }

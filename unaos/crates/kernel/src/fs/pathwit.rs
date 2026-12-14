@@ -831,6 +831,29 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
     } else {
         serial_println!("[pathauth] probe=lnx-unlink-open skip (no orphan directory this boot)");
     }
+    // PATHAUTH3 R2.14 (SR10269) lnx-dirfd-rename: an open directory is reached by its identity. anon opens its
+    // directory and renames it; the descriptor's directory is found where it went, and a new directory under the old
+    // name is not it.
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    {
+        let (d1, d2) = ("/var/tmp/pawit-dd", "/var/tmp/pawit-dd2");
+        let _ = mt.remove_dir(d1, KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(d2, KERNEL_PRINCIPAL);
+        match (mt.create(d1, NodeKind::Dir, ANON).is_ok(), crate::fs::openobj::open_obj(d1, true, false, ANON).ok()) {
+            (true, Some(pin)) => {
+                let moved = matches!(door(w, d1, una_abi::PATH_W_RENAME, 0, d2.as_bytes(), ANON), Some((r, _)) if r >= 0);
+                let remade = mt.create(d1, NodeKind::Dir, ANON).is_ok();
+                let now = crate::fs::openobj::current_path(&pin);
+                let same_ino = crate::fs::openobj::ino(&pin) == crate::fs::openobj::ino_at(d2) && crate::fs::openobj::ino(&pin) != crate::fs::openobj::ino_at(d1);
+                let ok = moved && remade && now.as_deref() == Ok(d2) && same_ino;
+                serial_println!("[pathauth] probe=lnx-dirfd-rename moved={} remade={} now={:?} ino-follows={} -> {}", moved, remade, now.as_deref().unwrap_or("?"), same_ino, if ok { "served (the open directory)" } else { "REFUSED (control broken: the name decided)" });
+                control(t, "lnx-dirfd-rename", ok, "op=openat-dirfd");
+            }
+            _ => serial_println!("[pathauth] probe=lnx-dirfd-rename skip (could not make the directory)"),
+        }
+        let _ = mt.remove_dir(d1, KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(d2, KERNEL_PRINCIPAL);
+    }
     // PATHAUTH3 R2.5 (SR10269) lnx-mmap-shared-after-logout: a MAP_SHARED writeback goes through the mapping's pin as
     // the principal that opened it, whoever holds the glass now. The owner's write pin lands its bytes in its private
     // file with the witness's session (or none) at the glass; a read-only pin writes nothing.

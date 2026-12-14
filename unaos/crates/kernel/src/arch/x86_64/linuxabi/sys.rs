@@ -141,7 +141,7 @@ pub fn resolve(p: &LinuxProc, dirfd: i64, va: u64) -> Result<String, i64> {
     } else {
         match get(p, dirfd as u64) {
             Some(d) => match &*fd::lk(&d.k) {
-                Kind::Dir { path, .. } => path.clone(),
+                Kind::Dir { pin, .. } => crate::fs::openobj::current_path(pin).map_err(|_| -ENOENT)?, // PATHAUTH3 R2.14: where the opened directory is now
                 _ => return Err(-ENOTDIR),
             },
             None => return Err(-EBADF),
@@ -242,7 +242,9 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
                 Ok(e) => e,
                 Err(e) => return e,
             };
-            install(p, Desc::new(Kind::Dir { path: full, ents, pos: 0 }, fl), 0, cloexec)
+            // PATHAUTH3 R2.14 (SR10269): the directory object, pinned (a mount point's synthetic ancestor keeps its path).
+            let pin = crate::fs::openobj::open_obj(&full, true, false, &who).unwrap_or_else(|_| crate::fs::openobj::path_pin(&full, &who));
+            install(p, Desc::new(Kind::Dir { path: full, ents, pos: 0, pin }, fl), 0, cloexec)
         }
         Ok((false, _)) => {
             if flags & O_CREAT != 0 && flags & O_EXCL != 0 {
@@ -295,11 +297,7 @@ fn put_stat(p: &LinuxProc, buf: u64, mode: u32, size: u64, ino: u64) -> i64 {
 }
 
 pub fn ino_of(path: &str) -> u64 {
-    let mut h = 0xcbf29ce484222325u64;
-    for b in path.bytes() {
-        h = (h ^ b as u64).wrapping_mul(0x100000001b3);
-    }
-    (h >> 1) | 1
+    crate::fs::openobj::ino_at(path) // PATHAUTH3 R2.14 (SR10269): the object's identity, the number fstat gives its pin
 }
 
 fn stat_path(p: &LinuxProc, dirfd: i64, path_va: u64, buf: u64) -> i64 {
@@ -317,8 +315,8 @@ fn fstat(p: &LinuxProc, fd: u64, buf: u64) -> i64 {
     let Some(d) = get(p, fd) else { return -EBADF };
     let (mode, size, ino) = match &*fd::lk(&d.k) {
         Kind::Console => (0o020620u32, 0u64, 1),
-        Kind::File { path, pin, .. } => (0o100644, obj_size(pin), ino_of(path)), // PATHAUTH3 R2.5: the open object's size
-        Kind::Dir { path, .. } => (0o040755, 0, ino_of(path)),
+        Kind::File { pin, .. } => (0o100644, obj_size(pin), crate::fs::openobj::ino(pin)), // PATHAUTH3 R2.5/R2.14: the open object
+        Kind::Dir { pin, .. } => (0o040755, 0, crate::fs::openobj::ino(pin)),
         Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2),
         Kind::Ext(x) => (super::sys3::mode(x), 0, 3), // SELFBUILD2
     };
@@ -490,7 +488,7 @@ fn getdents(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64) -> i64 {
     let mut out: Vec<u8> = Vec::new();
     {
         let mut k = fd::lk(&d.k);
-        let Kind::Dir { path, ents, pos } = &mut *k else { return -ENOTDIR };
+        let Kind::Dir { path, ents, pos, .. } = &mut *k else { return -ENOTDIR };
         while *pos < ents.len() {
             let (name, is_dir) = &ents[*pos];
             let reclen = (19 + name.len() + 1 + 7) & !7;

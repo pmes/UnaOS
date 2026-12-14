@@ -2111,7 +2111,7 @@ impl VfsBackend for NativeBackend {
                 return Err(VfsError::NotADirectory); // a file is `unlink`'s business
             }
             let (parent_id, leaf) = native_parent(fs, rel)?; let eo = native_own_row(fs, id); native_write_authz(fs, parent_id, principal, pathauth_core::Want::Leave(eo.as_deref()))?; // bare root -> IsADirectory. PATHAUTH2 (SR10257): the leaving directory too
-            fs.rmdir(parent_id, &leaf).map(|_| ()).map_err(|e| match e {
+            fs.rmdir(parent_id, &leaf).map(|_| crate::fs::openobj::native_set_state(id, crate::fs::openobj::State::Gone)).map_err(|e| match e { // PATHAUTH3 R2.5: a removed directory's holders get -ENOENT
                 ::unafs::fs::FileSystemError::DirectoryNotEmpty => VfsError::Backend("not-empty"),
                 ::unafs::fs::FileSystemError::NotADirectory => VfsError::NotADirectory,
                 ::unafs::fs::FileSystemError::IsADirectory => VfsError::IsADirectory,
@@ -4525,4 +4525,36 @@ fn fat_unlink_pinned(fs: &crate::fs::fat::FatFs, source: crate::fs::fat::BlockSo
     }
     serial_println!("[openobj] fat orphan held={} cluster={}", held, cluster);
     Ok(())
+}
+
+/// PATHAUTH3 R2.14 (SR10269): the native id `abs` names now (`None`: nothing).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_id(abs: &str) -> Option<u64> {
+    crate::fs::unafs::with_unafs_read(|fs| fs.resolve_path(abs).ok()).ok().flatten()
+}
+
+/// PATHAUTH3 R2.14 (SR10269): the volume path of native object `id`, walked up by each inode's `parent` and `name`
+/// (at most 64 steps; a link without a name, a cycle or an unreadable inode answers `None`).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_path(id: u64) -> Option<String> {
+    crate::fs::unafs::with_unafs_read(|fs| {
+        let root = fs.resolve_path("/").ok()?;
+        let mut names: Vec<String> = Vec::new();
+        let mut cur = id;
+        for _ in 0..64 {
+            if cur == root {
+                names.reverse();
+                return Some(if names.is_empty() { String::from("/") } else { alloc::format!("/{}", names.join("/")) });
+            }
+            let ino = fs.read_inode(cur).ok()?;
+            names.push(ino.name.clone()?);
+            if ino.parent == cur {
+                return None;
+            }
+            cur = ino.parent;
+        }
+        None
+    })
+    .ok()
+    .flatten()
 }

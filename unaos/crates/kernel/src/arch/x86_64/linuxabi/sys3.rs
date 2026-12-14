@@ -156,8 +156,8 @@ fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<(u32, u64, u64), i64> {
     let k = fd::lk(&d.k);
     Ok(match &*k {
         Kind::Console => (0o020620, 0, 1),
-        Kind::File { path, pin, .. } => (0o100644, sys::obj_size(pin), sys::ino_of(path)), // PATHAUTH3 R2.5: the open object
-        Kind::Dir { path, .. } => (0o040755, 0, sys::ino_of(path)),
+        Kind::File { pin, .. } => (0o100644, sys::obj_size(pin), crate::fs::openobj::ino(pin)), // PATHAUTH3 R2.5/R2.14: the open object
+        Kind::Dir { pin, .. } => (0o040755, 0, crate::fs::openobj::ino(pin)),
         Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2),
         Kind::Ext(x) => (mode(x), 0, 3),
     })
@@ -312,10 +312,10 @@ fn fallocate(p: &mut LinuxProc, fdn: u64, mode: u64, off: i64, len: i64) -> i64 
 // flock (advisory, per open file description)
 // ---------------------------------------------------------------------------------------------
 
-static FLOCKS: crate::sync::Mutex<Vec<(String, usize, bool)>> = crate::sync::Mutex::new(Vec::new());
+static FLOCKS: crate::sync::Mutex<Vec<(u64, usize, bool)>> = crate::sync::Mutex::new(Vec::new());
 static NFLOCK: AtomicUsize = AtomicUsize::new(0);
 
-fn locks<R>(f: impl FnOnce(&mut Vec<(String, usize, bool)>) -> R) -> R {
+fn locks<R>(f: impl FnOnce(&mut Vec<(u64, usize, bool)>) -> R) -> R {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = FLOCKS.lock();
         let r = f(&mut g);
@@ -335,7 +335,7 @@ pub fn flock_drop(owner: usize) {
 fn flock(p: &mut LinuxProc, fdn: u64, op: u64) -> i64 {
     let Some(d) = sys::get(p, fdn) else { return -EBADF };
     let path = match &*fd::lk(&d.k) {
-        Kind::File { path, .. } | Kind::Dir { path, .. } => path.clone(),
+        Kind::File { pin, .. } | Kind::Dir { pin, .. } => crate::fs::openobj::ino(pin), // PATHAUTH3 R2.14 (SR10269): the lock is the object's, not the name's
         _ => return 0, // a pipe/console/socket: nobody else can name it — the lock is trivially granted
     };
     let owner = Arc::as_ptr(&d) as usize;
@@ -352,7 +352,7 @@ fn flock(p: &mut LinuxProc, fdn: u64, op: u64) -> i64 {
                     return if nb { -EAGAIN } else { sys::RETRY }; // EWOULDBLOCK == EAGAIN
                 }
                 v.retain(|e| !(e.1 == owner && e.0 == path));
-                v.push((path.clone(), owner, excl));
+                v.push((path, owner, excl));
                 0
             })
         }

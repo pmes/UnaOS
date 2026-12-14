@@ -26,7 +26,7 @@ pub enum Kind {
     Console,
     /// SELFBUILD3: no slurped copy — every read/write/mmap goes to the VFS by `path` (all descriptions see one file).
     File { path: String, pos: u64, read: bool, write: bool, pin: crate::fs::openobj::ObjRef }, // PATHAUTH3 R2.5: the object opened, by identity
-    Dir { path: String, ents: Vec<(String, bool)>, pos: usize },
+    Dir { path: String, ents: Vec<(String, bool)>, pos: usize, pin: crate::fs::openobj::ObjRef }, // PATHAUTH3 R2.14: the directory opened, by identity
     PipeR(Arc<Pipe>),
     PipeW(Arc<Pipe>),
     /// SELFBUILD2: eventfd / epoll / AF_UNIX socket end (`sys3.rs`).
