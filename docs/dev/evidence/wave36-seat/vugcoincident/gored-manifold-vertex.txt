@@ -1,0 +1,11 @@
+VUGCOINCIDENT go-red: manifold-vertex
+mutation in unaos/libs/cad/brep_core/src/bool.rs:
+  old:     manifold_vertices(&out, &ops, &wv, &vmap, &fsrc, tol)?;
+  new:     let _ = (&wv, &fsrc);
+command: cargo test --offline --locked -p brep_core --test coincident --test bool --no-fail-fast
+rc=101
+failed tests (1):
+test solids_meeting_only_along_an_edge_or_at_a_vertex_refuse_by_name ... FAILED
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.42s
+restored: sha256 5edd1deccdfcaab5d46b3ba41a2b134ba4f3feca7c7e841d4578c35b63260e8b == pre-mutation 5edd1deccdfcaab5d46b3ba41a2b134ba4f3feca7c7e841d4578c35b63260e8b: True

@@ -22,6 +22,10 @@
 //! VUGBREP2 (LEDGER SR481) builds [`union`] / [`difference`] / [`intersection`] over plane and cylinder faces
 //! (src/bool.rs) and point classification by exact ray parity ([`point_in_solid`], src/classify.rs).
 //!
+//! VUGCOINCIDENT (LEDGER SR1337) lets the booleans take operands whose faces lie on each other (a flush cutter, a boss
+//! on a face, a shared wall): coincident faces are imprinted and their fragments classified ON-same / ON-opposite by
+//! the one table, [`select`]; a non-manifold result refuses by name.
+//!
 //! VUGBREPSWAP (LEDGER SR492): the siblings are the real crates by path, re-exported here (the crates themselves for
 //! sketch_core's `Edge` / `Loop`, which share names with this crate's topology); src/dep.rs and its shims are gone.
 //!
@@ -58,7 +62,7 @@ pub mod tess;
 pub mod topo;
 pub mod validate;
 
-pub use boolean::{Op, difference, faces_named, intersection, union};
+pub use boolean::{Op, difference, faces_named, intersection, select, union};
 pub use build::{extrude, revolve};
 pub use classify::{Class, Where, point_in_solid};
 pub use curve::{Curve, Frame, NurbsCurve};
@@ -122,9 +126,14 @@ pub enum Refusal {
     Triangulation { face: Id },
     /// The chord bound was not met after the step was halved six times.
     ChordUnreachable { face: Id },
-    /// VUGBREP2 (SR481): a boolean met a contact the closed-form road does not settle (coincident faces, a vertex on a
-    /// face, an edge meeting an edge, tangency), named by `what`; `a` is the first operand's entity, `b` the second's
-    /// (Ids are per operand).
+    /// VUGBREP2 (SR481): a boolean met a contact the closed-form road does not settle, named by `what`; `a` is the
+    /// first operand's entity, `b` the second's (Ids are per operand). VUGCOINCIDENT (SR1337) settles coincident plane
+    /// faces, the supported co-surface cylinder pairs, vertices on edges and faces, and edges on faces and edges; what
+    /// still refuses: tangency ("tangent faces", "edge tangent to face", "tangent edges", "tangent curves meet"), a
+    /// point contact ("faces touch at a point", "solids meet at a vertex"), a sliver thinner than the tolerance
+    /// (`boolean::SLIVER`, which says what to do), "partial overlap of coincident cylinder
+    /// faces", "coincident cone, sphere or torus faces", and the safety names "edge meets edge", "section along an
+    /// edge", "sub-face sample on a boundary".
     Contact { what: &'static str, a: Id, b: Id },
     /// VUGBREP2 (SR481): the kept faces of a boolean do not sew: this result edge is not used exactly once each way.
     NotClosed { edge: Id },

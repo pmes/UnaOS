@@ -449,18 +449,68 @@ fn one_sketch_in_two_features_resolves_per_body_or_refuses_by_name() {
     assert!(rel(vol(solid(&r, "f1")), fl(10.0)) <= VOL_PIN);
     assert!(rel(vol(solid(&r, "f2")), fl(20.0)) <= VOL_PIN);
     // (b) The same profile again as a join / cut INTO the pad: every face of the second operand that lies on the first's
-    // (the start caps on the sketch plane, the side planes) is coincident, and brep_core refuses coincident faces
-    // (VUG-BREP-COINCIDENT, owed): MEASURED, the combine refuses `Flush` at its own line and the fillet on it is
-    // `Upstream`, so no word is ever resolved against a body that does not exist; where operands do combine, operand k
-    // separates them (brep_core tests/names.rs `two_operands_with_identical_local_sources_do_not_collide`).
-    for tail in [" as=join into=e1", " as=cut into=e1"] {
-        let t = plate(None, &format!("extrude e2 sketch=s1 outer=l1 dir=[0 0 1] length=5{tail}\nfillet f1 on=e2 edges=[{W12}] r=2\n"));
-        let d = canonical(&t);
+    // (the start caps on the sketch plane, the side planes) is coincident. Until VUGFLUSHFOLD (SR1344) the combine
+    // refused `Flush` at its own line and the fillet was `Upstream`; brep_core now settles coincident faces (SR1337), so
+    // the combine succeeds and the fillet's word is resolved against the combined body. MEASURED per case:
+    // - both: join V = 40 30 10 (4.2e-16), cut V = 40 30 5 (1.5e-16); the combined body's faces carry operand sources,
+    //   so the bare W12 names a source on no face: `SourceGone("swept extrude l1")` at the fillet's line, by name;
+    //   the word a face mints for the edge at (40, 0) (edge_word of brep_core's edge_ref) is OP0, operand 0's.
+    // - CUT: OP0 RESOLVES to the intended edge (z 5..10) and the r 2 fillet removes (1 - pi/4) 2^2 5 (rel 0).
+    // - JOIN: the union keeps the pad's corner vertex (40, 0, 5) on that edge, so two edges carry the face pair and
+    //   OP0 refuses `AmbiguousEdge` with count 2; its candidates are the two halves, each word with its end rings, each
+    //   resolving to the half it names; a fillet on either half refuses by brep_core's own name "fillet end vertex
+    //   where more than three faces meet" (pinned as it is today; the text is itself wrong for this vertex, where only
+    //   TWO faces meet). On this base an edge of a pad joined from its own sketch cannot be rounded: owed
+    //   VUG-BREP-MERGE-EDGE (re-merge an edge split by a vertex only two faces meet; the whole-edge fillet then reaches
+    //   12000 - (4 - pi) 10).
+    const OP0: &str = "[edge [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]]]";
+    for (tail, z0, want) in [(" as=join into=e1", 0.0, 12000.0), (" as=cut into=e1", 5.0, 6000.0)] {
+        let e2 = format!("extrude e2 sketch=s1 outer=l1 dir=[0 0 1] length=5{tail}\n");
+        let d = canonical(&plate(None, &e2));
         let r = replay(&d, d.tol);
-        let n = d.stmts.len();
-        assert_eq!(r.failures.len(), 2, "{tail}: {:?}", r.failures);
-        assert!(matches!(&r.failures[0].fault, Fault::Flush { .. }) && r.failures[0].line == d.line(n - 2), "{tail}: {:?}", r.failures);
-        assert_eq!(r.failures[1].fault, Fault::Upstream("e2".into()), "{tail}");
+        assert!(r.failures.is_empty(), "{tail}: {:?}", r.failures);
+        assert!(rel(vol(solid(&r, "e2")), want) <= VOL_PIN, "{tail}");
+        let fillet = |word: &str| {
+            let d = canonical(&plate(None, &format!("{e2}fillet f1 on=e2 edges=[{word}] r=2\n")));
+            let r = replay(&d, d.tol);
+            (d, r)
+        };
+        let (fd, fr) = fillet(W12);
+        assert_eq!(fr.failures.len(), 1, "{tail}: {:?}", fr.failures);
+        assert_eq!((fr.failures[0].line, fr.failures[0].id.as_str()), (fd.line(fd.stmts.len() - 1), "f1"), "{tail}");
+        assert!(matches!(&fr.failures[0].fault, Fault::SourceGone { source, .. } if source == "swept extrude l1"), "{tail}: {:?}", fr.failures);
+        let (od, or) = fillet(OP0);
+        if z0 == 5.0 {
+            assert_eq!(word_at(&d, &r, "e2", [p3(40.0, 0.0, 5.0), p3(40.0, 0.0, 10.0)]), OP0);
+            assert!(or.failures.is_empty(), "{:?}", or.failures);
+            assert!(rel(vol(solid(&or, "f1")), 6000.0 - (4.0 - PI) * 5.0) <= VOL_PIN);
+            continue;
+        }
+        let b = solid(&r, "e2");
+        let halves: Vec<String> = [[p3(40.0, 0.0, 0.0), p3(40.0, 0.0, 5.0)], [p3(40.0, 0.0, 5.0), p3(40.0, 0.0, 10.0)]]
+            .iter()
+            .map(|h| {
+                let e = edge_at(b, *h) as u32;
+                let rf = b.edge_ref(e).expect("the half mints");
+                assert_eq!(b.resolve_edge(&rf), Ok(e), "the half's word resolves to the half it names");
+                edge_word(&d, &rf).expect("spelled")
+            })
+            .collect();
+        let ring = |cap: &str, a: &str, b: &str| {
+            format!("[edge [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]] [vertex [operand 0 [extrude {cap} 0 0]] [operand 0 [swept extrude {a}]] [operand 0 [swept extrude {b}]]] [vertex [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]]]]")
+        };
+        assert_eq!(halves, [ring("cap_start", "l1", "l2"), ring("cap_end", "l2", "l1")]);
+        assert_eq!(or.failures.len(), 1, "{:?}", or.failures);
+        assert_eq!((or.failures[0].line, or.failures[0].id.as_str()), (od.line(od.stmts.len() - 1), "f1"));
+        let Fault::AmbiguousEdge { name, edges, count } = &or.failures[0].fault else { panic!("{:?}", or.failures) };
+        assert_eq!((*count, name.as_str()), (2, &OP0[1..OP0.len() - 1]));
+        for h in &halves {
+            assert!(edges.iter().any(|e| *e == h[1..h.len() - 1]), "candidate {h} in {edges:?}");
+            let (hd, hr) = fillet(h);
+            assert_eq!(hr.failures.len(), 1, "{:?}", hr.failures);
+            assert_eq!(hr.failures[0].line, hd.line(hd.stmts.len() - 1));
+            assert_eq!(hr.failures[0].fault, Fault::Brep(brep_core::Refusal::Unsupported("fillet end vertex where more than three faces meet")));
+        }
     }
 }
 

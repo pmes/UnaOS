@@ -545,17 +545,25 @@ fn a_pull_on_the_cut_plate_adds_a_new_body_only() {
 
 // ---- FAIL: a statement that fails replay is shown the one way: `line N: <fault> <id>`, nothing changed ----
 
+/// VUGFLUSHFOLD (SR1344): the hole's cutter shortened to end flush with the plate's top (z -1 .. 10) was refused with
+/// doc_core's retired `FLUSH_HINT` until SR1337 settled coincident faces; it now commits ONE line and draws the same
+/// through hole (MEASURED: V rel 4.7e-16, the frame's FNV unchanged), and Undo restores the document.
 #[test]
-fn a_flush_cut_is_refused_by_name_with_its_hint_and_nothing_changes() {
+fn a_flush_cut_commits_one_line_and_draws_the_same_through_hole() {
     let mut f = open(PLATE);
     let (doc0, depth0, frame0) = (f.text(), f.v.design.journal.depth(), f.frame_hash());
     f.edit("extrude hole ", "11");
     assert!(f.key("Return"));
-    let note = f.v.design.journal.note.clone().expect("refused");
-    println!("{note}");
-    assert!(note.starts_with("line 18: Brep(Contact"), "{note}");
-    assert!(note.contains(doc_core::FLUSH_HINT) && note.ends_with(" hole"), "{note}");
-    assert_eq!((f.text(), f.v.design.journal.depth(), f.frame_hash()), (doc0, depth0, frame0));
+    assert_eq!(f.v.design.journal.note, None, "committed, not refused");
+    assert_eq!(f.text(), PLATE.replace("length=(t+2) as=cut", "length=11 as=cut"), "one line changed");
+    assert_eq!(f.v.design.journal.depth(), (depth0.0 + 1, 0), "one snapshot");
+    assert_eq!(f.bodies(), 1);
+    let want = plate_volume(40.0, 10.0, 10.0);
+    println!("flush cut: volume {} want {want} rel {:e}", f.volume(), rel(f.volume(), want));
+    assert!(rel(f.volume(), want) <= PIN, "volume {}", f.volume());
+    assert_eq!(f.frame_hash(), frame0, "the same through hole, drawn the same");
+    assert!(f.key("u"));
+    assert_eq!(f.text(), doc0, "Undo restores the document");
 }
 
 #[test]
@@ -566,4 +574,51 @@ fn an_empty_or_split_cut_refuses_its_open_by_line_and_name() {
     let split = try_open(&plate_cut_by(15.0, -5.0, 25.0, 35.0)).err().expect("refused");
     println!("{split}");
     assert_eq!(split, "line 21: MultipleSolids(2) cut");
+}
+
+// ---- VUGFLUSHFOLD (SR1344): the through hole a person writes ----
+
+/// doc_core tests/flush.rs `THROUGH_FLUSH`, byte for byte: the hole's circle drawn ON the plate's top face (z = 10) and
+/// cut down exactly the plate's thickness, which SR1337's booleans now take.
+const THROUGH_FLUSH: &str = "vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1a sketch=s1 x=0 y=0
+point s1b sketch=s1 x=40 y=0
+point s1c sketch=s1 x=40 y=30
+point s1d sketch=s1 x=0 y=30
+line s1l1 sketch=s1 a=s1a b=s1b
+line s1l2 sketch=s1 a=s1b b=s1c
+line s1l3 sketch=s1 a=s1c b=s1d
+line s1l4 sketch=s1 a=s1d b=s1a
+extrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10
+sketch s2 o=[0 0 10] z=[0 0 1] x=[1 0 0]
+point s2p sketch=s2 x=20 y=15
+circle s2o sketch=s2 centre=s2p r=5
+extrude hole sketch=s2 outer=s2o dir=[0 0 -1] length=10 as=cut into=plate
+";
+
+#[test]
+fn the_flush_through_hole_a_person_writes_draws_the_hole() {
+    let mut f = open(THROUGH_FLUSH);
+    assert!(f.v.design.face.is_none(), "the cutter's sketch is closed by its cut: no open sketch");
+    assert_eq!(f.bodies(), 1, "one body: the plate, cut");
+    let want = 40.0 * 30.0 * 10.0 - PI * 25.0 * 10.0;
+    println!("flush through hole: volume {} want {want} rel {:e}", f.volume(), rel(f.volume(), want));
+    assert!(rel(f.volume(), want) <= PIN, "volume {} vs {want}", f.volume());
+    assert!(f.key("7"));
+    let fr = raster::render(&f.m, &f.v);
+    // Inside the bore (1.5 mm off its axis): the background shows through.
+    let (hx, hy) = f.screen([21.5, 15.5, 10.0]);
+    let (hx, hy) = (hx as u32, hy as u32);
+    assert_eq!(fr.pixel(hx, hy), raster::rgba(raster::BACKGROUND), "the hole shows the background through it");
+    let shown = f.v.design.shown().expect("the body");
+    let (px, py) = f.screen([5.0, 5.0, 10.0]);
+    let (_, tri) = f.v.hit(&shown, px, py).expect("the plate's top under (5, 5)");
+    let lit = raster::tri_colour(&shown, &f.v, tri).expect("lit");
+    assert_eq!(fr.pixel(px as u32, py as u32), lit, "the plate is drawn at (5, 5)");
+    assert_ne!(fr.pixel(hx, hy), lit, "the hole is not the plate");
+    // MEASURED: the same body as SR1340's -1 / 12 cutter, drawn the same: its pinned top frame.
+    let h = fnv(&fr.rgba);
+    println!("flush through hole top FNV {h:#018x}");
+    assert_eq!(h, HOLE_TOP_FNV, "the top frame's FNV-1a is {h:#018x}");
 }

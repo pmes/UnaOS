@@ -1,0 +1,146 @@
+VUGCOINCIDENT (SR1337) suites, cargo test --offline --locked --no-fail-fast -p geom_core -p sketch_core -p brep_core -p mesh_core -p doc_core -p step_core -p make_core -p scan_core -p photo_core -p pump_core -p vug-view (private target dir, CARGO_BUILD_JOBS=2)
+
+before, at d48264d38: EXIT 0, 69 test binaries, 553 passed / 0 failed / 0 ignored
+  unittests src/lib.rs: 3 passed 0 failed 0 ignored
+  tests/bool.rs: 7 passed 0 failed 0 ignored
+  tests/curves.rs: 5 passed 0 failed 0 ignored
+  tests/fillet.rs: 19 passed 0 failed 0 ignored
+  tests/names.rs: 12 passed 0 failed 0 ignored
+  tests/primitives.rs: 9 passed 0 failed 0 ignored
+  tests/ssi.rs: 6 passed 0 failed 0 ignored
+  tests/sweep.rs: 7 passed 0 failed 0 ignored
+  tests/validate.rs: 5 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/diff.rs: 10 passed 0 failed 0 ignored
+  tests/doc.rs: 24 passed 0 failed 0 ignored
+  tests/from_sketch.rs: 4 passed 0 failed 0 ignored
+  tests/intent.rs: 14 passed 0 failed 0 ignored
+  tests/intent_scan.rs: 25 passed 0 failed 0 ignored
+  unittests src/lib.rs: 3 passed 0 failed 0 ignored
+  tests/kat.rs: 14 passed 0 failed 0 ignored
+  tests/linalg.rs: 5 passed 0 failed 0 ignored
+  tests/prop.rs: 6 passed 0 failed 0 ignored
+  tests/quadric.rs: 10 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/make.rs: 15 passed 0 failed 0 ignored
+  tests/pocket.rs: 13 passed 0 failed 0 ignored
+  tests/rest.rs: 6 passed 0 failed 0 ignored
+  tests/sim.rs: 7 passed 0 failed 0 ignored
+  tests/slice.rs: 9 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/formats.rs: 11 passed 0 failed 0 ignored
+  tests/mesh.rs: 10 passed 0 failed 0 ignored
+  tests/threemf.rs: 9 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/photo.rs: 32 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/stream.rs: 25 passed 0 failed 0 ignored
+  unittests src/lib.rs: 3 passed 0 failed 0 ignored
+  tests/deviation.rs: 4 passed 0 failed 0 ignored
+  tests/gdt.rs: 17 passed 0 failed 0 ignored
+  tests/pose.rs: 4 passed 0 failed 0 ignored
+  tests/scan.rs: 8 passed 0 failed 0 ignored
+  tests/scan_loop.rs: 3 passed 0 failed 0 ignored
+  tests/shapes.rs: 7 passed 0 failed 0 ignored
+  tests/spread.rs: 2 passed 0 failed 0 ignored
+  tests/submap.rs: 3 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/drag.rs: 3 passed 0 failed 0 ignored
+  tests/erase.rs: 4 passed 0 failed 0 ignored
+  tests/profile.rs: 3 passed 0 failed 0 ignored
+  tests/solve.rs: 10 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/step.rs: 13 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  unittests src/main.rs: 0 passed 0 failed 0 ignored
+  tests/deviation.rs: 43 passed 0 failed 0 ignored
+  tests/fillet.rs: 9 passed 0 failed 0 ignored
+  tests/journal.rs: 22 passed 0 failed 0 ignored
+  tests/photo.rs: 46 passed 0 failed 0 ignored
+  tests/sketch.rs: 12 passed 0 failed 0 ignored
+  tests/view.rs: 12 passed 0 failed 0 ignored
+  doc-tests brep_core: 0 passed 0 failed 0 ignored
+  doc-tests doc_core: 0 passed 0 failed 0 ignored
+  doc-tests geom_core: 0 passed 0 failed 0 ignored
+  doc-tests make_core: 0 passed 0 failed 0 ignored
+  doc-tests mesh_core: 0 passed 0 failed 0 ignored
+  doc-tests photo_core: 0 passed 0 failed 0 ignored
+  doc-tests pump_core: 0 passed 0 failed 0 ignored
+  doc-tests scan_core: 0 passed 0 failed 0 ignored
+  doc-tests sketch_core: 0 passed 0 failed 0 ignored
+  doc-tests step_core: 0 passed 0 failed 0 ignored
+  doc-tests vug_view: 0 passed 0 failed 0 ignored
+
+after, this commit (tree before the SLIVER text change; brep_core re-run after it: 11 binaries, 90 passed, 0 failed): EXIT 0, 70 test binaries, 570 passed / 0 failed / 0 ignored
+  unittests src/lib.rs: 3 passed 0 failed 0 ignored
+  tests/bool.rs: 7 passed 0 failed 0 ignored
+  tests/coincident.rs: 17 passed 0 failed 0 ignored
+  tests/curves.rs: 5 passed 0 failed 0 ignored
+  tests/fillet.rs: 19 passed 0 failed 0 ignored
+  tests/names.rs: 12 passed 0 failed 0 ignored
+  tests/primitives.rs: 9 passed 0 failed 0 ignored
+  tests/ssi.rs: 6 passed 0 failed 0 ignored
+  tests/sweep.rs: 7 passed 0 failed 0 ignored
+  tests/validate.rs: 5 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/diff.rs: 10 passed 0 failed 0 ignored
+  tests/doc.rs: 24 passed 0 failed 0 ignored
+  tests/from_sketch.rs: 4 passed 0 failed 0 ignored
+  tests/intent.rs: 14 passed 0 failed 0 ignored
+  tests/intent_scan.rs: 25 passed 0 failed 0 ignored
+  unittests src/lib.rs: 3 passed 0 failed 0 ignored
+  tests/kat.rs: 14 passed 0 failed 0 ignored
+  tests/linalg.rs: 5 passed 0 failed 0 ignored
+  tests/prop.rs: 6 passed 0 failed 0 ignored
+  tests/quadric.rs: 10 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/make.rs: 15 passed 0 failed 0 ignored
+  tests/pocket.rs: 13 passed 0 failed 0 ignored
+  tests/rest.rs: 6 passed 0 failed 0 ignored
+  tests/sim.rs: 7 passed 0 failed 0 ignored
+  tests/slice.rs: 9 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/formats.rs: 11 passed 0 failed 0 ignored
+  tests/mesh.rs: 10 passed 0 failed 0 ignored
+  tests/threemf.rs: 9 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/photo.rs: 32 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/stream.rs: 25 passed 0 failed 0 ignored
+  unittests src/lib.rs: 3 passed 0 failed 0 ignored
+  tests/deviation.rs: 4 passed 0 failed 0 ignored
+  tests/gdt.rs: 17 passed 0 failed 0 ignored
+  tests/pose.rs: 4 passed 0 failed 0 ignored
+  tests/scan.rs: 8 passed 0 failed 0 ignored
+  tests/scan_loop.rs: 3 passed 0 failed 0 ignored
+  tests/shapes.rs: 7 passed 0 failed 0 ignored
+  tests/spread.rs: 2 passed 0 failed 0 ignored
+  tests/submap.rs: 3 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/drag.rs: 3 passed 0 failed 0 ignored
+  tests/erase.rs: 4 passed 0 failed 0 ignored
+  tests/profile.rs: 3 passed 0 failed 0 ignored
+  tests/solve.rs: 10 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  tests/step.rs: 13 passed 0 failed 0 ignored
+  unittests src/lib.rs: 0 passed 0 failed 0 ignored
+  unittests src/main.rs: 0 passed 0 failed 0 ignored
+  tests/deviation.rs: 43 passed 0 failed 0 ignored
+  tests/fillet.rs: 9 passed 0 failed 0 ignored
+  tests/journal.rs: 22 passed 0 failed 0 ignored
+  tests/photo.rs: 46 passed 0 failed 0 ignored
+  tests/sketch.rs: 12 passed 0 failed 0 ignored
+  tests/view.rs: 12 passed 0 failed 0 ignored
+  doc-tests brep_core: 0 passed 0 failed 0 ignored
+  doc-tests doc_core: 0 passed 0 failed 0 ignored
+  doc-tests geom_core: 0 passed 0 failed 0 ignored
+  doc-tests make_core: 0 passed 0 failed 0 ignored
+  doc-tests mesh_core: 0 passed 0 failed 0 ignored
+  doc-tests photo_core: 0 passed 0 failed 0 ignored
+  doc-tests pump_core: 0 passed 0 failed 0 ignored
+  doc-tests scan_core: 0 passed 0 failed 0 ignored
+  doc-tests sketch_core: 0 passed 0 failed 0 ignored
+  doc-tests step_core: 0 passed 0 failed 0 ignored
+  doc-tests vug_view: 0 passed 0 failed 0 ignored
+
+name sets: names-before.txt vs names-after.txt differ by the 17 tests/coincident.rs tests and the one renamed test (coplanar_union_refuses_by_name -> coplanar_union_keeps_one_skin).

@@ -1,0 +1,45 @@
+VUGFLUSHFOLD (SR1344) suites: cargo test --offline --locked --no-fail-fast -p geom_core -p sketch_core -p brep_core -p mesh_core -p doc_core -p step_core -p make_core -p scan_core -p photo_core -p pump_core -p vugface_core -p vug-view (private target dir, default threads)
+base: head=102fff888 EXIT 0 2026-12-14T11:14:30Z binaries=78
+brep_core: 73 passed 0 failed 0 ignored
+doc_core: 117 passed 0 failed 0 ignored
+geom_core: 38 passed 0 failed 0 ignored
+make_core: 50 passed 0 failed 0 ignored
+mesh_core: 30 passed 0 failed 0 ignored
+photo_core: 32 passed 0 failed 0 ignored
+pump_core: 25 passed 0 failed 0 ignored
+scan_core: 51 passed 0 failed 0 ignored
+sketch_core: 20 passed 0 failed 0 ignored
+step_core: 13 passed 0 failed 0 ignored
+vug-view: 144 passed 0 failed 0 ignored
+vugface_core: 37 passed 0 failed 0 ignored
+TOTAL: 630 passed 0 failed 0 ignored, 630 rows
+merge: the merged tree before its commit (committed unchanged as b03b614ad) EXIT 101 2026-12-14T11:39:08Z binaries=79
+brep_core: 91 passed 0 failed 0 ignored
+doc_core: 115 passed 2 failed 0 ignored
+geom_core: 38 passed 0 failed 0 ignored
+make_core: 50 passed 0 failed 0 ignored
+mesh_core: 30 passed 0 failed 0 ignored
+photo_core: 32 passed 0 failed 0 ignored
+pump_core: 25 passed 0 failed 0 ignored
+scan_core: 51 passed 0 failed 0 ignored
+sketch_core: 20 passed 0 failed 0 ignored
+step_core: 13 passed 0 failed 0 ignored
+vug-view: 144 passed 0 failed 0 ignored
+vugface_core: 36 passed 1 failed 0 ignored
+TOTAL: 645 passed 3 failed 0 ignored, 648 rows
+after: the step-2 tree on b03b614ad EXIT 0 2026-12-14T12:09:42Z binaries=80
+brep_core: 91 passed 0 failed 0 ignored
+doc_core: 120 passed 0 failed 0 ignored
+geom_core: 38 passed 0 failed 0 ignored
+make_core: 50 passed 0 failed 0 ignored
+mesh_core: 30 passed 0 failed 0 ignored
+photo_core: 32 passed 0 failed 0 ignored
+pump_core: 25 passed 0 failed 0 ignored
+scan_core: 51 passed 0 failed 0 ignored
+sketch_core: 20 passed 0 failed 0 ignored
+step_core: 13 passed 0 failed 0 ignored
+vug-view: 144 passed 0 failed 0 ignored
+vugface_core: 38 passed 0 failed 0 ignored
+TOTAL: 652 passed 0 failed 0 ignored, 652 rows
+name diff merge -> after: + doc_core/flush (3 new), + vugface_core/bodies the_flush_through_hole_a_person_writes_draws_the_hole, vugface_core/bodies a_flush_cut_is_refused_by_name_with_its_hint_and_nothing_changes -> a_flush_cut_commits_one_line_and_draws_the_same_through_hole
+vug-view cube_front_view_pixels_and_png ok; vug-cube-front.png sha256 ca3c101ed7c4857bbc9e1456254d372ef06ecd11c63955bbf1d6d1f6f37fa1b2
