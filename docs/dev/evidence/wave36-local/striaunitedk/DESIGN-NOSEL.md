@@ -25,7 +25,7 @@ core or the host is edited. ONEFACE guards `acting_clip`, `cut_tracks`, `nosel_k
 | kernel today (997e83140) | becomes |
 |---|---|
 | `edit_word_road`'s pre-select (2275-2283): unless `edit_undo_word(verb)`, `top = edit_pan_target(..).unwrap_or_else(mute/solo -> flag_target, else edit_target).or_else(clip-off -> off_clip)`; `Some` -> `st.select(t, i)`, `None` -> `st.gap_select(verb, at)` | DELETED. The word goes to `edit_word` -> `EditorState::verb` with the selection as the person left it; `nosel` answers kinds 1 / 2 / 3 / track. The `edit_undo_word` gate goes with it. |
-| `st.gap_select(verb, at)` (2281) | the deselect goes (a nothing-selected word resolves or refuses by itself). The dur half stays until NOSEL-TRANSITION (the cloud seat's): for `dur-` / `dur+` only, with nothing selected and no clip shown at the playhead (`shown_clip`, the schedule's own winner), `st.gap_select(verb, at)` picks the fade to black over the playhead, as today. NAMED CHANGE: `dur-` / `dur+` over a SHOWN clip with nothing selected used to act on the shown clip the pre-select chose; now it is the core's Transition kind (unchanged rule: it refuses with nothing selected). Owed with NOSEL-TRANSITION, not decided here. |
+| `st.gap_select(verb, at)` (2281) | the deselect goes (a nothing-selected word resolves or refuses by itself). The dur half stays until NOSEL-TRANSITION (the cloud seat's): with nothing selected, a word of the core's Transition kind (`nosel_kind(verb) == Some(NoSel::Transition)`, no word test restated: `gap_select` itself acts only for `dur-` / `dur+`) and no clip shown at the playhead (`shown_clip`, the schedule's own winner), `st.gap_select(verb, at)` picks the fade to black over the playhead, as today. NAMED CHANGE: `dur-` / `dur+` over a SHOWN clip with nothing selected used to act on the shown clip the pre-select chose; now it is the core's Transition kind (unchanged rule: it refuses with nothing selected). Owed with NOSEL-TRANSITION, not decided here. |
 | `edit_undo_word` (3415) | DELETED (its only caller is the pre-select). |
 | `flag_target` (3576) | DELETED: `mute` / `solo` are the core's Track kind (T2: the `target` track, else the highest track holding a clip under the playhead, video first). The ONE behaviour difference, accepted by the seat: V2 shown and V1 already muted, `Q` now mutes V2 (flag_target unmuted V1). |
 | `edit_target` (3599) | DELETED: `gain-` / `gain+` / `track-gain-` / `track-gain+` are the core's Attr(Audio) / Track(Audio) kinds through `acting_clip`. |
@@ -63,7 +63,7 @@ BAND -> BAND_NOTE unchanged). `Acted` is the core's session state inside `Editor
   Wire: `[nleplan] nosel cut: ... need: ... attr: ... mute: ...`, verdict field `nosel=`.
 - GO-REDS (QEMU, scratch copies, restored byte-identical): N1 = the deleted pre-select block put back verbatim (with its
   five fns): (i) red (a selection: `acted` None), (ii) red (`]` acts on the shown clip), (iii) red (no tail), (iv) red
-  (flag_target unmutes V1). N2 = the `acted_tail_note` calls removed: (iii) red alone.
+  (flag_target unmutes V1). N2 = the `acted_tail_note` calls removed: (iii) red, and the notes leg (9) with it (its want carries the tail).
 - `tests nle` (player.rs, GUARDED, not edited): keys_leg types `s ] u` with nothing selected. Under R136 `]` refuses, `u`
   undoes the split: `edits=1/3`, `keys=FAIL`. The restatement, for Peter's approval, verbatim:
   - before (player.rs:1664-1666):
@@ -89,3 +89,12 @@ BAND -> BAND_NOTE unchanged). `Acted` is the core's session state inside `Editor
 
 (f) Shape of the cut: ONE commit (the deletion, the note reads, the tail helper, the fixture door, the nleplan legs); its body
 names the deleted line counts. Shown by compile (x86 kernel check) before the run set; the run set is shared with part 5.
+
+## MEASURE
+
+`MEASURE: PASS` (measurer a99cb4e9bb60f342d, opus, read-only, at cc9225181). Its non-blocking notes, taken: (1) `@` (`seqrate`,
+handled in the kernel's `edit_word`) loses the pre-selected shown clip and refuses NoClip with nothing selected (as the host):
+named in the commit body; (2) the dur gate reads `nosel_kind(verb) == Some(NoSel::Transition)`, no word test; (3) leg (iii)'s
+want is the core's answer on a clone (`nosel_want`: the timeline, the note, the tail), leg (iv)'s track is
+`acting_clip(NoSel::Track(Aim::Either))` read before `Q`; (4) N2 reds the notes leg too (text above); (5) `edit_select_at` is
+`pub` in the `pub mod vplay`, reachable, so no dead-code warning: kept now, as the coordinator asked.

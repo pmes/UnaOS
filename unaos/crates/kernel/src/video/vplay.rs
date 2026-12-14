@@ -2272,20 +2272,15 @@ fn edit_word_road(path: &str, verb: &str, ms: u64, line: bool) -> Option<u64> {
         let tb = st.timeline.tb;
         st.seek(tick_of(tb, ms));
         let at = st.playhead; if timeline_core::editor::seek_word(verb) { return edit_jump(st, verb, at); } // STRIAKMARKERJUMP (LEDGER SR9064): a jump key neither reselects nor saves (file tail); STRIAKCUTJUMPMORE (LEDGER SR9108): Home / End too, timeline_core `seek_word` (file tail)
-        if let Some(r) = edit_fit(&mut e.view, st, path, verb, at) { edit_fit_mark(&mut e.fit, r.is_some(), verb, st.scale(), e.view); return r; } if verb == "snap" { return edit_snap(&mut e.face.snap_off, at); } if verb == "meters-reset" { return meter_reset(at); } if verb.starts_with("zoom") { return edit_zoom(st, verb, at); } if let Some(r) = edit_history(st, verb) { return r; } if !edit_undo_word(verb) { // NLE6KEYSLABELS (rmbp-ledger B968): a zoom key neither reselects nor saves (section tail)
-            let top = edit_pan_target(&st.timeline, verb, at).unwrap_or_else(|| match verb { "mute" | "solo" => flag_target(&st.timeline, at, verb), _ => edit_target(&st.timeline, verb, at) }).or_else(|| (verb == "clip-off").then(|| off_clip(&st.timeline, at)).flatten()); // STRIAKMUTE (SR9017): mute / solo first undo the flag they set, else shown_clip (file tail); KERNELPRESENTPOLICY (rmbp-ledger B997): the ONE shown-clip rule, the present's too (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the gain words take the top audio clip (file tail); STRIAKPANKEYS (SR9189): a pan word takes the heard audio clip (file tail) ; STRIACLIPONKERNEL (SR9264): `clip-off` with no shown clip takes the off one (file tail)
-            match top {
-                Some((t, i)) => {
-                    let _ = st.select(t, i);
-                }
-                None => st.gap_select(verb, at), // STRIAKDUR (SR9089): deselect; dur- / dur+ take the fade to black over the playhead
-            }
+        if let Some(r) = edit_fit(&mut e.view, st, path, verb, at) { edit_fit_mark(&mut e.fit, r.is_some(), verb, st.scale(), e.view); return r; } if verb == "snap" { return edit_snap(&mut e.face.snap_off, at); } if verb == "meters-reset" { return meter_reset(at); } if verb.starts_with("zoom") { return edit_zoom(st, verb, at); } if let Some(r) = edit_history(st, verb) { return r; } // NLE6KEYSLABELS (rmbp-ledger B968): a zoom key neither reselects nor saves (section tail)
+        if st.selection.is_none() && timeline_core::editor::nosel_kind(verb) == Some(timeline_core::editor::NoSel::Transition) && shown_clip(&st.timeline, at).is_none() {
+            st.gap_select(verb, at); // STRIAUNITEDK part 4 (SR10259): the dur- / dur+ half of STRIAKDUR's gap rule (the fade to black over the playhead) until NOSEL-TRANSITION; every other word goes to the core's nothing-selected rule (`EditorState::verb` -> `nosel`, STRIANOSEL SR1338)
         }
         if verb.starts_with("point ") { return edit_seekpt(st, verb, at); } let before = st.timeline.clone(); let gone = edit_track_gone(st, verb);  // STRIAKTRACKADD (SR9007): the removal's note, read before the verb (file tail) // STRIAKPOINTNAV (LEDGER SR9165): a point word seeks the job, saves nothing (file tail)
         let r = edit_word(st, verb, path); let changed = st.timeline != before; let plan = timeline_core::face::perform::verb(&r, st, at, changed); // STRIAKSEQRATEFACE (LEDGER SR9151): `seqrate` on the reel's recorded file count, every other word timeline_core's verb (file tail); STRIAUNITEDK (SR10259): what the word asks of the face is the core's plan
         match r {
             Some(Ok(())) if changed => { edit_dur_note(st, verb, at); edit_size_note(st, verb, at); edit_track_note(st, verb, at, gone); edit_audio_note(st, verb, at); edit_opacity_note(st, verb, at); edit_pan_note(st, verb); edit_lock_note(st, verb, at); edit_label_note(st, verb, at) } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail); STRIAKPANKEYS (SR9189): the pan reading (file tail); STRIATRACKLOCKKERNEL (SR9241): the locked tracks (file tail); STRIACLIPLABELKERNEL (LEDGER SR9247): the label note (file tail)
-            Some(Ok(())) => { edit_pan_note(st, verb); // STRIAKPANKEYS (SR9189): an unchanged pan word still says the reading (file tail)
+            Some(Ok(())) => { edit_pan_note(st, verb); acted_tail_note(st, verb); // STRIAKPANKEYS (SR9189): an unchanged pan word still says the reading (file tail); STRIAUNITEDK part 4: the acted clip's tail
                 if plan.repaint { BAND_DIRTY.store(true, Ordering::Release); } // STRIAUNITEDK (SR10259): a word that changed only the selection shows it
                 if let Some(to) = plan.seek { serial_println!("[nle] edit {} at={} to={}", verb, at, to); return Some(seek_ms(tb, to)); } // STRIAUNITEDK (SR10259): a word that only moved the playhead shows it there, as the host's playhead moves
                 edit_unchanged(alloc::format!("edit {} at={} unchanged", verb, at)); // STRIAKBANDNOTES (SR9127): the line on the band's note too; STRIAKBANDDRAGREFUSAL (SR9171): serial only, the band clear as the host row is (file tail)
@@ -2303,12 +2298,36 @@ fn edit_word_road(path: &str, verb: &str, ms: u64, line: bool) -> Option<u64> {
                 return None;
             }
         }
-        laid_note(st, verb); let clips: usize = st.timeline.tracks.iter().map(|t| t.clips.len()).sum(); // STRIAKINSERTALL (SR9090): a laying word's line on the band (file tail)
+        laid_note(st, verb); acted_tail_note(st, verb); let clips: usize = st.timeline.tracks.iter().map(|t| t.clips.len()).sum(); // STRIAKINSERTALL (SR9090): a laying word's line on the band (file tail)
         (at, st.timeline.clone(), clips, st.undo_depth(), seek_ms(tb, plan.seek.unwrap_or(st.playhead))) // STRIAKINSERT (SR9062): a laying word restarts at the laid end, where the host's playhead lands; STRIAUNITEDK (SR10259): every changed word restarts at the editor's playhead, the core's plan (file tail)
     };
     let saved = edit_save(path, &tl); // NLE6FACEDRAG (rmbp-ledger B975): the ONE save, shared with the drag door (file tail)
     serial_println!("[nle] edit {} at={} clips={} undo={} saved={}", verb, at, clips, undo, saved);
     Some(back)
+}
+
+/// STRIAUNITEDK part 4 (SR10259): after a word that answered `Ok`, the host's G1 composition (nle_face.rs `Face::verb` and
+/// the key road's `Route::Editor` arm): the core's `face::notes::acted_tail` appended to the band's note (else to the word)
+/// when a nothing-selected word acted (` on A1 clip 2`, or a cut's `; V2 locked: left as is`). No core fn composes it
+/// (QUEUE NLE-NOSEL-TAIL-COMPOSE).
+fn acted_tail_note(st: &timeline_core::editor::EditorState, verb: &str) {
+    let t = timeline_core::face::notes::acted_tail(st);
+    if t.is_empty() {
+        return;
+    }
+    let mut n = BAND_NOTE.lock();
+    let base = n.note.take().unwrap_or_else(|| String::from(verb));
+    n.set(Some(alloc::format!("{}{}", base, t)));
+    BAND_DIRTY.store(true, Ordering::Release);
+}
+
+/// STRIAUNITEDK part 4 (SR10259): a fixture door: select the clip on track `t` at tick `at` in the Player's editor state at
+/// `path` (`EditorState::select_at`, the click's rule), the band repainted. For player.rs `tests nle` keys_leg's R136
+/// restatement (DESIGN-NOSEL.md (e), awaiting Peter's approval of that guarded file).
+pub fn edit_select_at(path: &str, t: usize, at: i64) -> bool {
+    let ok = EDIT.lock().as_mut().filter(|e| e.path == path).is_some_and(|e| e.st.select_at(t, at).is_ok());
+    BAND_DIRTY.store(true, Ordering::Release);
+    ok
 }
 
 /// The Player's editor timeline (the witness reads it).
@@ -3184,7 +3203,7 @@ fn edit_size_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) 
     if verb != "size" {
         return;
     }
-    let Some(s) = st.selected().and_then(|c| st.timeline.source(c.src)) else { return };
+    let Some(s) = st.acting().and_then(|c| st.timeline.source(c.src)) else { return }; // STRIAUNITEDK part 4: the selected clip, else the one a nothing-selected word acted on (the host's G1 read)
     serial_println!("[nle] edit size {} -> {} at={}", s.reel, s.size_policy.name(), at); // KERNELSIZEKEY: the wire line; STRIAUNITEDK part 3: serial only (the host notes no size line)
 }
 
@@ -3212,7 +3231,8 @@ fn edit_size_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) 
 /// The last non-Letterbox fit the present's line named (`SizePolicy as u8`; 0 = Letterbox, never printed).
 static PRESENT_FIT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
-/// The clip tick `at` shows: `(track, clip)` on the highest-numbered video track holding one (what the schedule shows).
+/// The clip tick `at` shows: `(track, clip)` on the highest-numbered video track holding one (what the schedule shows). Read by
+/// [`present_policy`] and the dur half of the gap rule only; no editing word is re-targeted through it (STRIAUNITEDK part 4).
 fn shown_clip(tl: &timeline_core::Timeline, at: i64) -> Option<(usize, usize)> {
     timeline_core::schedule::top(tl, timeline_core::Kind::Video, at) // STRIAKMUTE (SR9017): the schedule's ONE winner rule (active_tracks: a muted / unsoloed track is never shown)
 }
@@ -3411,11 +3431,6 @@ fn edit_history(st: &timeline_core::editor::EditorState, verb: &str) -> Option<O
     Some(None)
 }
 
-/// An undo-stack word (`undo` / `redo` and their counts): it keeps the selection, as plain undo always has.
-fn edit_undo_word(v: &str) -> bool {
-    v == "undo" || v == "redo" || v.starts_with("undo ") || v.starts_with("redo ")
-}
-
 /// The count jump (its landing or refusal line on the wire, then `Some(Ok(()))` so `edit_key`'s arms save or say
 /// `unchanged`), else timeline_core's ONE verb dispatch.
 fn edit_verb_or_jump(st: &mut timeline_core::editor::EditorState, verb: &str) -> Option<Result<(), timeline_core::EditError>> {
@@ -3484,7 +3499,7 @@ fn out_crop(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step, m: 
 // ---- STRIAKTRACKADD (LEDGER SR9007): the Player adds / removes a track by key, its band following (named tail block) ----
 // `T` / `R` in the ONE table (`timeline_core::keys` ROWS) name timeline_core's `track+ video` / bare `track-` (`EditorState::verb`'s ONE dispatch: the
 // canonical slot, the nine-track cap, the one commit, SR955's undo remap). Bare `track-` removes the primary selection's
-// track, which [`edit_key`] has just set to the shown clip ([`shown_clip`]); no clip at the playhead -> `no such track`,
+// track, which [`edit_key`] has just set to the shown clip ([`shown_clip`]); no clip at the playhead -> `no such track`, (STRIAUNITEDK part 4: SUPERSEDED, the clip is the core's nothing-selected rule, `EditorState::verb` -> `nosel`, STRIANOSEL SR1338)
 // refused on the existing line. The band needs nothing here: [`view_band`] re-reads the track count on every present and the
 // seek door re-presents after the save. Removing the track that holds the only video leaves an EDL `edl_run` refuses by name
 // (`no-video`); `u` restores it (owed NLE-TRACKADD-KERNEL-LASTV: refuse that key before the save). Wire: `[nle] edit
@@ -3569,39 +3584,18 @@ fn edl_keep(held: &mut Option<EdlHeld>, holds: &[i64], s: &timeline_core::schedu
 // `schedule::top`, `schedule::audio_runs`); [`shown_clip`] now calls that same winner, so the present's size policy and the
 // editing keys follow the clip on screen. `Q` / `S` in the ONE table (`timeline_core::keys` ROWS) (the host's characters, SR926) name timeline_core's
 // `mute` / `solo` (`EditorState::toggle_mute` / `toggle_solo`: ONE commit, saved as `* UNA MUTE` / `* UNA SOLO`) on the
-// track [`flag_target`] picks. Wire: the existing `[nle] edit mute|solo at=<tick> clips=<n> undo=<n> saved=<..>`.
+// track the core picks (STRIAUNITEDK part 4: the Track kind, T2; `flag_target` is gone). Wire: the existing `[nle] edit mute|solo at=<tick> clips=<n> undo=<n> saved=<..>`.
 
-/// The clip an editing key acts on: for `mute` the highest video track with a clip at `at` that is MUTED, for `solo` the
-/// highest that is SOLO (so a second press undoes the flag the first set); else (and for every other verb) [`shown_clip`].
-fn flag_target(tl: &timeline_core::Timeline, at: i64, verb: &str) -> Option<(usize, usize)> {
-    let flagged = |t: &timeline_core::Track| match verb {
-        "mute" => t.muted,
-        "solo" => t.solo,
-        _ => false,
-    };
-    (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == timeline_core::Kind::Video && flagged(&tl.tracks[i])).find_map(|i| tl.clip_at(i, at).map(|c| (i, c))).or_else(|| shown_clip(tl, at))
-}
 // ---- STRIAKTRACKGAIN (LEDGER SR9016): the Player's gain keys on the heard clip (named tail block) ----
 // `v` / `V` / `:` / `"` in the ONE table (`timeline_core::keys` ROWS) name timeline_core's `gain-` / `gain+` (SR838) and `track-gain-` / `track-gain+`
 // (SR901), the host KEYS' bytes and words (SR926). Those words act on the SELECTED clip / its track, and the sound is
-// `schedule::audio_runs` over the AUDIO tracks only, so [`edit_key`] selects for them the clip at the playhead on the
-// highest-numbered AUDIO track holding one ([`edit_target`] -> `schedule::top`, [`shown_clip`]'s own rule with the kind as
+// `schedule::audio_runs` over the AUDIO tracks only, so [`edit_key`] selects for them the clip at the playhead on the (STRIAUNITEDK part 4: SUPERSEDED, the clip is the core's nothing-selected rule, `EditorState::verb` -> `nosel`, STRIANOSEL SR1338)
+// highest-numbered AUDIO track holding one (`edit_target`, gone in STRIAUNITEDK part 4: the core's Attr(Audio) kind) -> `schedule::top`, [`shown_clip`]'s own rule with the kind as
 // a parameter); no audio clip there is the verb's own `NoClip` on `edit_key`'s refusal line. The edit is one
 // `EditorState::verb` (one commit, one undo step), saved by [`edit_save`]; the seek door restarts the job, whose
 // `snd::open` re-plans the runs with `heard_cdb` (clip + track) and ramps it. Wire (before the save line):
 // `[nle] edit audio <verb> track=<ti> clip=<ci> gain=<cdb> track_gain=<cdb> heard=<cdb> at=<tick>`. Unexercised on the
 // Player: owed NLE-AUDIO-KEYS-KERNEL-WITNESS.
-
-/// The clip [`edit_key`] selects for `verb` at `at`: the HEARD top audio clip for a gain step word (timeline_core
-/// `editor::gain_step_word`, STRIAUNITEDK SR10259; keeper fold SR10233:
-/// `schedule::top`, the pan words' and the schedule's one winner rule, so a muted or unsoloed track and an off clip never
-/// take the key; the rule that stood here read no mute and was SR9016's own copy), else [`shown_clip`].
-fn edit_target(tl: &timeline_core::Timeline, verb: &str, at: i64) -> Option<(usize, usize)> {
-    if timeline_core::editor::gain_step_word(verb) {
-        return timeline_core::schedule::top(tl, timeline_core::Kind::Audio, at);
-    }
-    shown_clip(tl, at)
-}
 
 /// After a gain word changed the timeline: the selected clip's gain, its track's, and what the mix hears. Any other
 /// verb: nothing.
@@ -3609,8 +3603,8 @@ fn edit_audio_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64)
     if !timeline_core::editor::gain_step_word(verb) { // STRIAUNITEDK (SR10259): the core names the four gain step words
         return;
     }
-    let Some((ti, ci)) = st.selection else { return };
-    let Some(c) = st.timeline.tracks.get(ti).and_then(|t| t.clips.get(ci)) else { return };
+    let Some(c) = st.acting() else { return }; // STRIAUNITEDK part 4: the selected clip, else the acted one (the host's G1: `acting()`)
+    let Some((ti, ci)) = st.selection.or_else(|| match st.acted() { Some(timeline_core::editor::Acted::Clip { at, .. }) => Some(*at), _ => None }) else { return }; // the serial line's indices: the core's record of the clip
     let tg = st.timeline.tracks[ti].gain_cdb;
     serial_println!("[nle] edit audio {} track={} clip={} gain={} track_gain={} heard={} at={}", verb, ti, ci, c.gain_cdb, tg, st.timeline.heard_cdb(ti, c.gain_cdb), at);
     // STRIAUNITEDK part 3 (SR10259): the row's line is the core's `audio_line` over the selection set's clips, written as the
@@ -3618,7 +3612,7 @@ fn edit_audio_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64)
     let set: Vec<timeline_core::Clip> = st.set.iter().filter_map(|&(t, i)| st.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).copied()).collect(); // the host's `set_clips` read (nle_face.rs:3233); no core fn answers it (QUEUE, the cloud seat's)
     let word = verb.split_ascii_whitespace().next().unwrap_or(verb);
     BAND_NOTE.lock().error = None;
-    band_note_set(timeline_core::face::notes::audio_line(word, c, &set));
+    band_note_set(timeline_core::face::notes::audio_line(word, &c, &set));
 }
 // ---- STRIAKMULTISEL (LEDGER SR9020): the Player's shift-press and still-release toggle (named tail block) ----
 // handlers.md §5 NLE5b's NLE-MULTISELECT-KERNEL. The press passes the kernel's ONE modifier state (`keymap::shift_held`,
@@ -4075,7 +4069,7 @@ fn edit_jump(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64) -
 // ---- STRIAKINSERT (LEDGER SR9062): the Player's insert / overwrite keys (named tail block) ----
 // `w` / `d` / `W` / `D` in the ONE table (`timeline_core::keys` ROWS) name the host KEYS' words `insert` / `overwrite` / `insert-marked` /
 // `overwrite-marked` (one character, one word on both faces). [`edit_key`] runs them unchanged: the playhead at the shown
-// frame, the shown clip selected (`shown_clip`), the word through timeline_core's ONE dispatch (`EditorState::verb` ->
+// frame, the shown clip selected (`shown_clip`), the word through timeline_core's ONE dispatch (`EditorState::verb` -> (STRIAUNITEDK part 4: SUPERSEDED, the clip is the core's nothing-selected rule, `EditorState::verb` -> `nosel`, STRIANOSEL SR1338)
 // SR852 `place_at_playhead` / SR905 `place_marked`, `Timeline::place`, the one `commit`: one undo step), the save through
 // `edl::write`. W / D read the export marks the EDL carries (`* UNA MARK`). The restart: for a laying word
 // (timeline_core `editor::lays`, the list held once) the seek door goes to the editor's playhead, the laid clip's end, as
@@ -4422,7 +4416,7 @@ fn band_meters(px: Vec<u8>, l: timeline_core::view::Layout, fresh: bool, fps: Op
 // an opacity tick reads `[vplay] opacity: <pct>% layer's second decoder slot refused (<why>); the top shows opaque` instead
 // of the transition line, and the job's opacity ticks are counted, `[nle] opacity layer mixed=<n> refused=<n>` after
 // `[nle] job exit` (only when nonzero: an opaque or transition EDL's serial is byte-identical). the ONE table (`timeline_core::keys` ROWS) `8` / `9`
-// are the host KEYS' `opacity-` / `opacity+` on the clip [`edit_key`] selects ([`shown_clip`]: the top layer, the clip whose
+// are the host KEYS' `opacity-` / `opacity+` on the clip [`edit_key`] selects ([`shown_clip`]: the top layer, the clip whose (STRIAUNITEDK part 4: SUPERSEDED, the clip is the core's nothing-selected rule, `EditorState::verb` -> `nosel`, STRIANOSEL SR1338)
 // opacity shows), through `EditorState::verb`'s one commit; `[nle] edit opacity<-|+> -> <pct>% at=<tick>`.
 
 /// STRIAKOPACITY: an opacity tick's refused second slot named by its layer; false (nothing printed) off an opacity tick.
@@ -4445,7 +4439,7 @@ fn edit_opacity_note(st: &timeline_core::editor::EditorState, verb: &str, at: i6
     if verb != "opacity-" && verb != "opacity+" {
         return;
     }
-    let Some(c) = st.selected() else { return };
+    let Some(c) = st.acting() else { return }; // STRIAUNITEDK part 4: the host's G1 read
     serial_println!("[nle] edit {} -> {}% at={}", verb, c.opacity, at);
 }
 // ---- STRIAKWAVEFORM (LEDGER SR9059): the view band's waveforms (named tail block) ----
@@ -5606,19 +5600,11 @@ fn seq_hold_bad(q: &SeqReel, n: u64, code: &str, why: &str) -> bool {
 // ---- STRIAKPANKEYS (LEDGER SR9189): the Player's pan keys and the pan note (named tail block) ----
 // `$` / `%` / `^` / `&` in the ONE table (`timeline_core::keys` ROWS) name timeline_core's `pan-` / `pan+` (SR897) and `pan-key` / `pan-unkey` (SR9050),
 // the host KEYS' characters for the same words. Those words act on the SELECTED clip, and the Player's sound is
-// `schedule::audio_runs` over the AUDIO tracks only, so [`edit_key`] selects for them the heard clip: the winner on the
+// `schedule::audio_runs` over the AUDIO tracks only, so [`edit_key`] selects for them the heard clip: the winner on the (STRIAUNITEDK part 4: SUPERSEDED, the clip is the core's nothing-selected rule, `EditorState::verb` -> `nosel`, STRIANOSEL SR1338)
 // audio tracks at the playhead (`schedule::top`, the ONE winner rule, made public); no audio clip there is the verb's own
 // `NoClip` on the refused line. After an Ok pan word (changed or not) the Player prints timeline_core's ONE pan reading
 // (`EditorState::pan_note`, SR9177): `[nle] note pan: L 13 keys 1`, before the save line. A refusal prints no note.
-// At the fold these words may join SR9016's `AUDIO_WORDS` (the same top-audio target) and [`edit_pan_target`] go.
-
-/// The clip [`edit_key`] selects for a pan word: `Some(the top audio clip at at)`; `None` for any other word.
-fn edit_pan_target(tl: &timeline_core::Timeline, verb: &str, at: i64) -> Option<Option<(usize, usize)>> {
-    if !timeline_core::editor::pan_note_word(verb) {
-        return None;
-    }
-    Some(timeline_core::schedule::top(tl, timeline_core::Kind::Audio, at))
-}
+// At the fold these words may join SR9016's `AUDIO_WORDS` (the same top-audio target) and `edit_pan_target` go (gone in STRIAUNITEDK part 4: the core's Attr(Audio) kind).
 
 /// After an Ok pan word: the pan reading of the selected clip at the playhead. Any other verb: nothing.
 fn edit_pan_note(st: &timeline_core::editor::EditorState, verb: &str) {
@@ -5671,7 +5657,7 @@ fn edl_hand_on(s: &timeline_core::schedule::Step, run: &mut Option<EdlRun>, mix:
 
 // ── STRIATRACKLOCKKERNEL (LEDGER SR9241): the lock key and its line (named tail block) ─────────────────────────────────
 // handlers.md NLE-TRACK-LOCK-KEY-KERNEL / -NOTE-KERNEL. `F` (Shift+f) in the ONE table (`timeline_core::keys` ROWS) names timeline_core's bare
-// `track-lock` (`EditorState::verb`'s ONE dispatch): [`edit_key`] selects the shown clip ([`shown_clip`], the top video
+// `track-lock` (`EditorState::verb`'s ONE dispatch): [`edit_key`] selects the shown clip ([`shown_clip`], the top video (STRIAUNITEDK part 4: SUPERSEDED, the clip is the core's nothing-selected rule, `EditorState::verb` -> `nosel`, STRIANOSEL SR1338)
 // track's clip at the playhead), so the key toggles THAT track's lock; no clip there is the existing refusal line. A lock
 // changes no picture or sound and rides the EDL's `* UNA LOCK` line through the ONE writer ([`edit_save`]). After the
 // change the Player prints timeline_core's ONE locked-tracks wording (`Timeline::locked_line`, the host face's note):
@@ -5701,16 +5687,11 @@ fn edit_label_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64)
     BAND_NOTE.lock().set(Some(note));
 }
 // ---- STRIACLIPONKERNEL (LEDGER SR9264): the off clip E switches back on (named tail block) ----
-// `edit_key` selects through `shown_clip` (THE shown rule, which skips off clips) before every word; for `clip-off` alone,
+// SUPERSEDED by STRIAUNITEDK part 4: `off_clip` is gone, `acting_clip`'s pass two serves every kind-3 word. Was: `edit_key` selects through `shown_clip` (THE shown rule, which skips off clips) before every word; for `clip-off` alone,
 // when no clip is shown at the playhead, it selects the clip this fn finds, so `toggle_off` switches it back ON (one undo
 // step). The shown rule itself is unchanged (the present's fit reads it too). With an ON clip under the off one the shown
 // rule wins (handlers.md NLE-CLIP-ON-KERNEL-STACK, owed).
 
-/// STRIACLIPONKERNEL: the clip tick `at` would show were off clips shown: `(track, clip)` on the highest-numbered video
-/// track whose clip at `at` is switched off.
-fn off_clip(tl: &timeline_core::Timeline, at: i64) -> Option<(usize, usize)> {
-    (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == timeline_core::Kind::Video).find_map(|i| tl.clip_at(i, at).filter(|&c| tl.tracks[i].clips[c].off).map(|c| (i, c)))
-}
 // ---- STRIALABELELIDE (LEDGER SR9271): the view's ellipsis in the kernel's Body face (named tail block) ----
 // `timeline_core::view::fit_name` ends a label that does not fit in `view::ELLIPSIS`; the Body bitmap atlas has no U+2026
 // glyph (a non-ASCII byte draws blank), so `ViewLabels` measures and draws it as `...` — the same string both ways, so
@@ -6009,20 +5990,19 @@ fn nleplan_fixture() {
     // Road::Rest arm; a go-red: run C in mutations.md); a not-a-word line stands on the error line, `h` puts the history
     // note beside it, and the next key (`l`) clears that note (the history road's `Picked::Clear`) and keeps the error;
     // a band drag's commit writes the note
-    // `perform::commit` writes on a clone of the same state
+    // `perform::commit` writes on a clone of the same state. STRIAUNITEDK part 4 (R136): nothing selected first, so `v` acts
+    // on the clip under the playhead by the core's rule and the note carries `acted_tail`; the want is the core's answer on a
+    // clone (`nosel_want`)
     let notes = {
         let ms20 = seek_ms(tb, 20);
+        if let Some(e) = EDIT.lock().as_mut() {
+            e.st.deselect();
+        }
+        let want_gain = nosel_want(&path, "gain-", ms20).and_then(|w| w.1);
         let _ = door(b'v', ms20).flatten();
-        let (gain, want_gain) = {
-            let g = EDIT.lock();
-            let want = g.as_ref().and_then(|e| {
-                let c = e.st.selected()?;
-                let set: Vec<timeline_core::Clip> = e.st.set.iter().filter_map(|&(t, i)| e.st.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).copied()).collect();
-                Some(timeline_core::face::notes::audio_line("gain-", &c, &set))
-            });
-            drop(g);
+        let gain = {
             let n = BAND_NOTE.lock();
-            ((n.error.clone(), n.note.clone()), want)
+            (n.error.clone(), n.note.clone())
         };
         let _ = door(b'l', ms20).flatten();
         shuttle_close();
@@ -6063,6 +6043,44 @@ fn nleplan_fixture() {
         gain.0.is_none() && want_gain.is_some() && gain.1 == want_gain && gain_l.is_none() && both == (Some(nw.clone()), true) && kept == (Some(nw), None) && pressed && want_drag.is_some() && drag_note == want_drag
     };
 
+    // (10) STRIAUNITEDK part 4 (STRIANOSEL SR1338, R136): one word of each kind with nothing selected, through the door; every
+    // want is the core's answer read before the key (`cut_tracks`, `refusal_note`, `needs_selection_note`, `nosel_want` on a
+    // clone). (i) kind 1 `s` cuts the tracks `cut_tracks` names; (ii) kind 2 `]` refuses with the core's note on the error
+    // line, the timeline unchanged; (iii) kind 3 `v` acts on the clip under the playhead and the band note carries
+    // `acted_tail`; nothing is selected after any of them. The T2 mute case is leg (11), after the badge.
+    let nosel = {
+        let ms = seek_ms(tb, 100);
+        let reset = || {
+            if let Some(e) = EDIT.lock().as_mut() {
+                e.st.deselect();
+                e.st.seek(tick_of(tb, ms));
+            }
+            *BAND_NOTE.lock() = timeline_core::face::notes::NoteState::default();
+        };
+        let clips = || edit_timeline().map_or(0, |t| t.tracks.iter().map(|t| t.clips.len()).sum::<usize>());
+        let unsel = || EDIT.lock().as_ref().is_some_and(|e| e.st.selection.is_none() && e.st.set.is_empty());
+        reset();
+        let cut_want = EDIT.lock().as_ref().and_then(|e| e.st.cut_tracks().ok());
+        let c0 = clips();
+        let _ = door(b's', ms).flatten();
+        let cut_acted = EDIT.lock().as_ref().and_then(|e| match e.st.acted() { Some(timeline_core::editor::Acted::Cut { tracks, skipped }) => Some((tracks.clone(), skipped.len())), _ => None });
+        let cut = cut_want.as_ref().is_some_and(|w| !w.is_empty() && clips() == c0 + w.len() && cut_acted == Some((w.clone(), 0))) && unsel();
+        reset();
+        let tl0 = edit_timeline();
+        let _ = door(b']', ms).flatten();
+        let need_note = BAND_NOTE.lock().error.clone();
+        let need_want = timeline_core::editor::refusal_note("]", &timeline_core::EditError::NoClip);
+        let need = edit_timeline() == tl0 && need_note.as_deref() == Some(need_want.as_str()) && need_want == timeline_core::face::notes::needs_selection_note("]") && unsel();
+        reset();
+        let attr_want = nosel_want(&path, "gain-", ms);
+        let _ = door(b'v', ms).flatten();
+        let attr_note = BAND_NOTE.lock().note.clone();
+        let attr_tl = edit_timeline();
+        let attr = attr_want.as_ref().is_some_and(|w| !w.2.is_empty() && w.1.is_some() && attr_note == w.1 && attr_tl.as_ref() == Some(&w.0)) && unsel();
+        serial_println!("[nleplan] nosel cut: tracks={:?} acted={:?} clips={}->{} need: note={} want={} attr: note={} want={} tail={}", cut_want, cut_acted.as_ref().map(|a| &a.0), c0, clips(), need_note.as_deref().unwrap_or("-"), need_want, attr_note.as_deref().unwrap_or("-"), attr_want.as_ref().and_then(|w| w.1.as_deref()).unwrap_or("-"), attr_want.as_ref().map_or("-", |w| w.2.as_str()));
+        (cut, need, attr)
+    };
+
     // (8) the snap-off badge (STRIAUNITEDK review round): a press on it answers `Pressed::Verb("snap")`, posted for the pass;
     // its release runs the word through the word road: snap turns on
     let badge = {
@@ -6079,9 +6097,50 @@ fn nleplan_fixture() {
         serial_println!("[nleplan] badge press: taken={} posted={} snap_off={} release: snap_on={}", took as u8, posted as u8, off as u8, on as u8);
         took && posted && off && on
     };
+
+    // (11) STRIAUNITEDK part 4: T2, the track rule. A second EDL at the same path: V1 and V2 each hold a clip over tick 10, V1
+    // muted. With nothing selected `Q` (mute) takes the track the core names (`acting_clip(Track(Either))`: the highest track
+    // holding a clip under the playhead, muted or not) and V1 stays muted (the deleted `flag_target` unmuted V1)
+    let mute = {
+        let mut t2 = Timeline::new(30);
+        t2.tb = tb;
+        let a2 = t2.add_source("NLEPLANA", 600);
+        t2.add_track(Kind::Video);
+        t2.add_track(Kind::Video);
+        t2.tracks[0].clips = alloc::vec![Clip::new(a2, 0, 60, 0)];
+        t2.tracks[1].clips = alloc::vec![Clip::new(a2, 0, 60, 0)];
+        t2.tracks[0].muted = true;
+        let wrote = timeline_core::edl::write(&t2, "NLEPLAN").ok().is_some_and(|t| super::export::write_file(&path, t.as_bytes()).is_ok());
+        if let Some(e) = EDIT.lock().as_mut() {
+            e.st = timeline_core::editor::EditorState::new(t2);
+        }
+        let ms = seek_ms(tb, 10);
+        let want = EDIT.lock().as_mut().and_then(|e| {
+            e.st.seek(10);
+            e.st.acting_clip(timeline_core::editor::NoSel::Track(timeline_core::editor::Aim::Either)).ok()
+        });
+        let _ = door(b'Q', ms).flatten();
+        let flags = edit_timeline().map(|t| t.tracks.iter().map(|tr| tr.muted).collect::<Vec<bool>>());
+        serial_println!("[nleplan] nosel mute: wrote={} track={:?} muted={:?}", wrote as u8, want.map(|w| w.0), flags);
+        wrote && want.is_some_and(|w| w.0 == 1) && flags == Some(alloc::vec![true, true])
+    };
+    let nosel = nosel.0 && nosel.1 && nosel.2 && mute;
     edit_close();
-    let ok = help && seek && shuttle && scrub && point && entry && history && notes && badge;
-    serial_println!(":: NLEPLAN: help={} seek={} shuttle={} scrub={} point={} entry={} history={} notes={} badge={} -> {} ::", help as u8, seek as u8, shuttle as u8, scrub as u8, point as u8, entry as u8, history as u8, notes as u8, badge as u8, if ok { "PASS" } else { "FAIL" });
+    let ok = help && seek && shuttle && scrub && point && entry && history && notes && badge && nosel;
+    serial_println!(":: NLEPLAN: help={} seek={} shuttle={} scrub={} point={} entry={} history={} notes={} badge={} nosel={} -> {} ::", help as u8, seek as u8, shuttle as u8, scrub as u8, point as u8, entry as u8, history as u8, notes as u8, badge as u8, nosel as u8, if ok { "PASS" } else { "FAIL" });
+}
+
+/// STRIAUNITEDK part 4: the core's answer to `verb` at `ms` on a CLONE of the Player's editor state at `path`, as the word
+/// road would give it with nothing more selected: the timeline after, the band note the road writes for a gain word
+/// (`audio_line` over the acting clip and the set, then `acted_tail`), and the tail alone. A fixture want, never a road.
+fn nosel_want(path: &str, verb: &str, ms: u64) -> Option<(timeline_core::Timeline, Option<String>, String)> {
+    let mut st = EDIT.lock().as_ref().filter(|e| e.path == path)?.st.clone();
+    st.seek(tick_of(st.timeline.tb, ms));
+    st.verb(verb)?.ok()?;
+    let set: Vec<timeline_core::Clip> = st.set.iter().filter_map(|&(t, i)| st.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).copied()).collect();
+    let tail = timeline_core::face::notes::acted_tail(&st);
+    let note = st.acting().map(|c| alloc::format!("{}{}", timeline_core::face::notes::audio_line(verb, &c, &set), tail));
+    Some((st.timeline, note, tail))
 }
 
 /// STRIAUNITEDK review round (SR10259): player.rs's editing-key door, its half after `key_route` (player.rs `edit_post`
