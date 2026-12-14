@@ -397,6 +397,9 @@ pub struct Seat {
     /// READSIDE5 (round 5, item 2): a native-capable store ask settled not-native once after the key fold latched an
     /// unkeyed candidate; the FAT copy publishes only on a later ask that agrees.
     flip_asked: bool,
+    /// READSIDE6 (round 6, decision 3): ms until the agreeing re-ask of the first-ask flip is due — one paced interval
+    /// (`CADENCE_MS`), so a burst of transients a few ms long cannot be both asks.
+    flip_hold: u64,
     /// Age of each reader's run of NotAsked answers (None: it answered last time).
     unasked: [Option<u64>; 2],
     /// The published seat can be written.
@@ -456,6 +459,7 @@ impl Seat {
             doubted: [false; 4],
             root_native_seen: false,
             flip_asked: false,
+            flip_hold: 0,
             unasked: [None; 2],
             writable: false,
         }
@@ -504,9 +508,10 @@ impl Seat {
 
     /// READSIDE4: the person's Retry on the accounts screen: every paced ask is due now. Returns the asks of the next
     /// pass (the kernel stores them). A published machine is not changed (the kernel answers "unchanged").
-    /// READSIDE5 (round 5, item 9): Retry starts the store's asks from the start: the read errors and damage seen this
-    /// boot (`doubted`) are forgotten and the store's pace is fresh, so one bad read is recoverable by a person; a rung
-    /// that READ a volume (`seen`) stays remembered. With no press the machine still fails closed (M16: today's Retry).
+    /// READSIDE6 (round 6, the seat's decision 1): Retry resets the store's PACE only. The read errors and damage seen
+    /// this boot (`doubted`) stay, so a rung that failed and then answers no volume stays Gone (StoreGone) for the boot:
+    /// one press plus one bad read never skips a store that holds accounts. Restart and Shut Down are the escape
+    /// (SECURITY residual (d)). M16 is the round-5 Retry that forgot `doubted` (D2 red by SAFETY).
     pub fn retry(&mut self) -> Asks {
         self.retry_mu(0)
     }
@@ -516,11 +521,9 @@ impl Seat {
             return Asks { key: false, store: false };
         }
         if mu == 16 {
-            self.acct.until = 0;
-        } else {
-            self.doubted = [false; 4];
-            self.acct = Pace::FRESH;
+            self.doubted = [false; 4]; // M16: the round-5 Retry, which forgave a bad read
         }
+        self.acct = Pace::FRESH;
         if let KeyState::Undecided(ref mut p) = self.key {
             p.until = 0;
             return Asks { key: true, store: false };
@@ -561,6 +564,7 @@ impl Seat {
             *a = a.saturating_add(dt).min(ROOT_WALL_MS);
         }
         self.acct.advance(dt);
+        self.flip_hold = self.flip_hold.saturating_sub(dt);
         if let KeyState::Undecided(ref mut p) = self.key {
             p.advance(dt);
         }
@@ -665,7 +669,7 @@ impl Seat {
                 }
             },
         }
-        let asks = |s: &Seat| Asks { key: s.key_due(), store: s.acct.due() };
+        let asks = |s: &Seat| Asks { key: s.key_due(), store: s.acct.due() && s.flip_hold == 0 };
         let s = match p.store {
             Probe::NotAsked => return self.out(asks(self)),
             Probe::Got(s) => s,
@@ -826,6 +830,7 @@ impl Seat {
                     // any FAT publish (M15: today's machine publishes on the first).
                     if matches!(self.key, KeyState::Passed) && !self.flip_asked && mu != 15 {
                         self.flip_asked = true;
+                        self.flip_hold = CADENCE_MS; // READSIDE6: the re-ask one interval later, not the next pass
                         return Decision::Wait(Wait::SystemDisk);
                     }
                 }
@@ -954,7 +959,7 @@ pub fn screen_text(w: Why) -> Text {
         Why::SystemDisk(Answer::Foreign) | Why::Reader(Answer::Foreign) | Why::Store(Answer::Foreign) => ("Start UnaOS from that disk, or use a", "newer UnaOS."),
         Why::SystemDisk(Answer::Keyed) | Why::Reader(Answer::Keyed) => ("Shut Down and start again if the", "unlock form does not open."),
         Why::OtherVolume(_) => ("Shut Down, remove the other disk,", "and start again."),
-        Why::SystemDisk(Answer::Damaged) | Why::Reader(Answer::Damaged) | Why::Store(Answer::Damaged) => ("Start from the UnaOS stick to repair", "or reinstall."),
+        Why::SystemDisk(Answer::Damaged) | Why::Reader(Answer::Damaged) | Why::Store(Answer::Damaged) => ("Start from the UnaOS stick to", "reinstall."), // READSIDE6 (decision 4): no repair path exists; never promise one
         Why::SystemDisk(Answer::NotStarted) | Why::Reader(Answer::NotStarted) | Why::Store(Answer::NotStarted) => ("Shut Down, check the disk's", "connection, and start again."),
         Why::SystemDisk(Answer::Failed) | Why::Reader(Answer::Failed) | Why::Store(Answer::Failed) | Why::StoreOther => ("UnaOS asks again every second. If", "it stays, start from the UnaOS stick."),
         _ if lasting(w) => ("UnaOS asks again every second. If", "it stays, start from the UnaOS stick."),

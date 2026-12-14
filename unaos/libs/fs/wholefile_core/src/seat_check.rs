@@ -1347,20 +1347,19 @@ fn first_ask_root_flip_red_first() {
     }
 }
 
-/// READSIDE5 (round 5, item 9), red first: one bad read is recoverable by a person. On the x86 usb.img world (no FAT
-/// anywhere, R77's desktop) a read error then no volume holds the accounts screen (StoreGone); a Retry forgets the read
-/// errors and, the re-ask reading clean, the desktop follows. M16 (Retry keeps `doubted`) stays on the screen: RED, by
-/// TRUTH (its StoreGone is no longer true after the press) or LIVENESS. With no press the fixed machine still holds the screen (the oracle keeps the error until a Retry).
+/// READSIDE6 (round 6, the seat's decision 1), red first: Retry keeps the read errors. On the D2 world (accounts on the
+/// card, rung 1) the card answers Failed, the person presses Retry, and the re-ask reads no volume once. M16 (round 5's
+/// Retry, which forgot `doubted`) publishes R77's desktop while the card holds accounts: RED, by SAFETY, with the press
+/// in the sequence. The fixed machine (pace only) keeps the rung Gone: GREEN, with the full noise after the press.
 #[test]
-fn retry_recovers_from_one_bad_read_red_first() {
-    let w = named("x86 usb.img, no FAT anywhere (R77 desktop)");
+fn retry_keeps_the_read_errors_red_first() {
+    let w = defect_world("D2");
     let cfg = Cfg { noises: Some(vec!["RungFailed", "RungNotFat"]), ..Cfg::default() };
     let mut st = Stats::default();
     let red = check_world(&w, 16, DEPTH_QUICK, &mut st, &cfg);
     std::println!("RETRY M16 -> {} states={} {:?}", if red.is_some() { "RED" } else { "green" }, st.states, red.as_ref().map(|b| (b.property, &b.detail, &b.sequence)));
-    let red = red.expect("M16 (Retry keeps doubted) must be red");
-    // first fired: TRUTH (the screen still says the store is gone after the person's Retry) or LIVENESS (it never leaves)
-    assert!(matches!(red.property, "TRUTH" | "LIVENESS"), "{}: {}", red.property, red.detail);
+    let red = red.expect("M16 (Retry forgets doubted) must be red on D2");
+    assert_eq!(red.property, "SAFETY", "{}", red.detail);
     assert!(red.sequence.iter().any(|c| c.retry), "{:?}", red.sequence);
     let mut st = Stats::default();
     let v = check_world(&w, 0, DEPTH_QUICK, &mut st, &cfg);
@@ -1406,7 +1405,7 @@ pub const MUTATIONS: [&str; 17] = [
     "M13 key doubt passes after the budget",
     "M14 aarch64 NoRootPass read as Settled",
     "M15 the first-ask root flip publishes the FAT copy (no agreeing re-ask)",
-    "M16 Retry keeps the read errors (doubted) and the pace",
+    "M16 Retry forgets the read errors (doubted): one press plus one bad read skips a store (round 5's Retry)",
 ];
 
 /// (mutation, the world it is aimed at (each the named world the full named run first caught it on; None: the first named world that catches it), the property that must catch it,
