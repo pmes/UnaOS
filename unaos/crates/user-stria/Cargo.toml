@@ -49,6 +49,12 @@ font8x8 = { version = "0.3.1", default-features = false }
 # BUSKEEPCRATE (LEDGER SR186; BP-ring3-19): the program's ONE bus keep, `vein_ring3::bus::keep()`, read by `notice_path`.
 # `default-features = false` leaves out the `tls` half (tls_core, holocron_core, vein_core): STRIA.ELF links no TLS transport.
 vein_ring3 = { path = "../../libs/sys/vein_ring3", default-features = false }
+# STRIAHOME C1 (LEDGER SR1386; DESIGN-CUT0-CUT1.md R2.8): timeline_core's render core (`render`, THE EDL engine both faces
+# drive; `default-features = false` drops only the empty `std` seam) — STRIA.ELF plays an `.edl` through it (src/edl/).
+# Its closure adds pixel_core (the ONE blend) and raw_core (pixel_core's non-optional dep); libm, yuv_core, audio_core and
+# demux_core are already linked. font_core: the title cards' faces (DejaVu off the volume; font8x8 when none is staged).
+timeline_core = { path = "../../libs/media/timeline_core", default-features = false, features = ["render"] }
+font_core = { path = "../../libs/text/font_core" }
 
 [features]
 default = ["av1", "h264"]

@@ -33,6 +33,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "875488b8711a968268c7cf5d139578713097ca4635a76044e8fe8eedf831d07e"
 
 [[package]]
+name = "font_core"
+version = "0.1.0"
+
+[[package]]
 name = "h264_core"
 version = "0.1.0"
 
@@ -41,6 +45,30 @@ name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
+name = "pixel_core"
+version = "0.1.0"
+dependencies = [
+ "raw_core",
+ "vp8_core",
+ "yuv_core",
+]
+
+[[package]]
+name = "raw_core"
+version = "0.1.0"
+
+[[package]]
+name = "timeline_core"
+version = "0.1.0"
+dependencies = [
+ "audio_core",
+ "demux_core",
+ "libm",
+ "pixel_core",
+ "yuv_core",
+]
 
 [[package]]
 name = "una-abi"
@@ -54,7 +82,9 @@ dependencies = [
  "av1_core",
  "demux_core",
  "font8x8",
+ "font_core",
  "h264_core",
+ "timeline_core",
  "una-abi",
  "vein_ring3",
  "vp8_core",
