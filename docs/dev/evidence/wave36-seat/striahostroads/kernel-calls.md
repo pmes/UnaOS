@@ -204,3 +204,14 @@ What the UnaOS face (STRIA.ELF; the kernel Player until STRIAHOME lands) shows: 
 same sentences as the host: a nothing-selected Need word names what to select; a kind-3 / track word with nothing under the
 playhead says so (vplay.rs's `Q` mute with nothing under it: `mute: no such clip; nothing under the playhead (select the
 clip it acts on)`, was `mute: no such track`).
+
+## NOSEL-VERBS-ALL NV3 — SR1391 (kernel sha a764e87ca56419c0d3cad89c1e49cb44f9a42d34, the local origin/exec-striaunited-kernel)
+
+### KERNEL LINES THAT STOP COMPILING
+
+NONE. Changed: `editor::NOSEL` (+ 29 rows), `EditorState::attrs_show_note` and `EditorState::fill_gaps_with` (bodies only; same
+signatures). The kernel names neither fn (census at a764e87ca: `attrs_show_note` 0, `fill_gaps_with` 0).
+
+What the UnaOS face (STRIA.ELF; the kernel Player until STRIAHOME lands) shows: through `EditorState::verb` the 21 kind-3 and 5
+track words act with nothing selected on the clip under the playhead / its track, one undo step, and its band note names the
+clip (`face::notes::acted_tail`), as on the host.

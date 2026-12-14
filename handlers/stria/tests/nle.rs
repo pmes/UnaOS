@@ -5057,8 +5057,10 @@ fn striagapclose_face_words_ride_the_one_dispatch() {
     { let w = ["close-gaps", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[i + 1], "help");
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
+    let ph = face.state.playhead; face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
     assert!(face.verb("close-gaps"));
-    assert_eq!(face.notes.error.take(), Some(format!("close-gaps: {}", EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(format!("close-gaps: {}", EditError::NothingUnder)));
+    face.state.playhead = ph;
     assert_eq!(face.state.timeline, tl);
     face.state.select(0, 1).unwrap();
     assert!(face.verb("close-gaps"));
@@ -5525,8 +5527,10 @@ fn striacrop_render_crops_the_frame() {
 fn striacrop_face_refusal_on_the_message_row() {
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let ph = face.state.playhead; face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
     assert!(face.verb("crop 100 0 100 0"));
     assert_eq!(face.notes.error.take(), Some(format!("crop 100 0 100 0: {}", EditError::NoClip)));
+    face.state.playhead = ph;
     face.state.select(0, 0).unwrap();
     assert!(face.verb("crop 900 0 200 0"));
     assert_eq!(face.notes.error.take(), Some(format!("crop 900 0 200 0: {}", EditError::Crop)));
@@ -7666,8 +7670,10 @@ fn striapositionscale_face_pip_is_one_undo_step() {
     assert!(VERBS.contains(&"pip"), "pip is a VERBS word"); // STRIAXFORMPRESETS (SR938): `scale-` / `scale+` now stand between pip and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let ph = face.state.playhead; face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
     assert!(face.verb("pip"));
-    assert_eq!(face.notes.error.take(), Some(format!("pip: {}", EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(format!("pip: {}", EditError::NothingUnder)));
+    face.state.playhead = ph;
     face.state.select(0, 1).unwrap();
     assert!(face.verb("pip"));
     assert_eq!(face.notes.error.take(), None);
@@ -9601,8 +9607,10 @@ fn striaxformpresets_face_presets_and_placement_line() {
     { let w = ["scale-", "scale+", "pip left", "pip right", "pip up", "pip down", "pip key"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 9..VERBS.len() - 2], &["scale-", "scale+", "pip left", "pip right", "pip up", "pip down", "pip key"]); ; STRIAXFORMTHREE (SR9033): the nudge words stand between scale+ and help; STRIAXFORMKEYSNAV (SR9069): `pip key` / `pip unkey` now stand between scale+ and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let ph = face.state.playhead; face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
     assert!(face.verb("scale+"));
-    assert_eq!(face.notes.error.take(), Some(format!("scale+: {}", EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(format!("scale+: {}", EditError::NothingUnder)));
+    face.state.playhead = ph;
     face.state.select(0, 1).unwrap();
     assert!(face.verb("pip tr"));
     assert_eq!(face.notes.error.take(), None);
@@ -13395,10 +13403,12 @@ fn striaxformthree_nudge_words_are_buttons() {
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     { let w = ["pip left", "pip right", "pip up", "pip down", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 5..], &["pip left", "pip right", "pip up", "pip down", "help"]);
+    let ph = face.state.playhead; face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
     for v in ["pip left", "pip right", "pip up", "pip down"] {
         assert!(face.verb(v), "{v}");
-        assert_eq!(face.notes.error.take(), Some(format!("{v}: {}", EditError::NoClip)));
+        assert_eq!(face.notes.error.take(), Some(format!("{v}: {}", EditError::NothingUnder)));
     }
+    face.state.playhead = ph;
     assert_eq!(face.state.timeline, tl);
 }
 // ---- STRIAHISTORYSPLIT (LEDGER SR9056): the history line picked on the split preview Surface (named tail block) ----
@@ -14152,8 +14162,10 @@ fn striatitlestyleface_face_steps_and_note() {
     assert_eq!(face.notes.error.take().as_deref(), Some("title-ink: no such source"));
     assert_eq!(face.notes.note, None, "a refusal writes no note");
     face.state.deselect();
+    let ph = face.state.playhead; face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
     assert!(face.verb("title-size+"));
-    assert_eq!(face.notes.error.take().as_deref(), Some("title-size+: no such clip"));
+    assert_eq!(face.notes.error.take().as_deref(), Some(format!("title-size+: {}", EditError::NothingUnder).as_str()));
+    face.state.playhead = ph;
     assert_eq!(face.state.undo_depth(), d, "refusals commit nothing");
     println!("striatitlestyleface: title-size+ -> 15 centre FFFFFF, title-align -> right, title-ink -> FFCC00; refusals named");
 }
@@ -22602,8 +22614,10 @@ fn striamatchattrsnote_face_note_and_reset_button() {
     assert_eq!(face.notes.error.take(), None);
     assert!(face.notes.note.as_deref().is_some_and(|n| n.starts_with("match-attrs: gain, fades") && n.ends_with("onto 1 clip")));
     face.state.deselect();
+    let ph = face.state.playhead; face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
     assert!(face.verb("reset-attrs"));
-    assert!(face.notes.error.take().is_some_and(|e| e.starts_with("reset-attrs: reset-attrs:")));
+    assert!(face.notes.error.take().is_some_and(|e| e == format!("reset-attrs: {}", EditError::NothingUnder)));
+    face.state.playhead = ph;
     println!("striamatchattrsnote: the match note on the note road; reset-attrs refused by name with nothing selected");
 }
 // ---- STRIAJUMPTCONE (LEDGER SR9319): the face's timecodes are the core rule; a marker past the end says so (named tail block) ----
@@ -22854,8 +22868,10 @@ fn striaresetattrsnote_face_note() {
     assert!(face.verb("reset-attrs gain"));
     assert_eq!((face.notes.error.take(), face.notes.note.take().as_deref()), (None, Some("reset-attrs: gain on 2 clips")), "nothing changed: the note still shows");
     face.state.deselect();
+    let ph = face.state.playhead; face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
     assert!(face.verb("reset-attrs"));
-    assert!(face.notes.error.take().is_some_and(|e| e.starts_with("reset-attrs: reset-attrs:")));
+    assert!(face.notes.error.take().is_some_and(|e| e == format!("reset-attrs: {}", EditError::NothingUnder)));
+    face.state.playhead = ph;
     assert_eq!(face.notes.note, None);
     println!("striaresetattrsnote: the reset note on the note road; the refusal unchanged");
 }
@@ -25569,8 +25585,10 @@ fn striaattrsshow_face_word() {
     assert!(pos("attrs").is_some_and(|i| Some(i) < pos("help"))); // STRIASELECTSAMEATTRS (SR9480): before help, not next to it
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let ph = face.state.playhead; face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
     assert!(face.verb("attrs"));
-    assert!(face.notes.error.take().is_some_and(|e| e.starts_with("attrs: attrs:")));
+    assert!(face.notes.error.take().is_some_and(|e| e == format!("attrs: {}", EditError::NothingUnder)));
+    face.state.playhead = ph;
     face.state.select(0, 1).unwrap();
     assert!(face.verb("attrs"));
     assert_eq!((face.notes.error.take(), face.notes.note.take().as_deref()), (None, Some("attrs: gain 0.0 dB, fades 0/0, opacity 100%")));
@@ -26025,8 +26043,10 @@ fn striafillgapsall_face_word() {
     { let w = ["fill-gap-before", "fill-gaps", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("fill-gaps").is_some_and(|i| Some(i + 2) == pos("help") && Some(i - 1) == pos("fill-gap-before"))); ; STRIAFILLGAPSBEFORE (SR9446): fill-gaps-before sits between it and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let ph = face.state.playhead; face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
     assert!(face.verb("fill-gaps"));
-    assert_eq!(face.notes.error.take(), Some(format!("fill-gaps: {}", EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(format!("fill-gaps: {}", EditError::NothingUnder)));
+    face.state.playhead = ph;
     assert_eq!(face.state.timeline, tl0);
     face.state.select(0, 1).unwrap();
     assert!(face.verb("fill-gaps"));
@@ -26749,8 +26769,10 @@ fn striafillgapsbefore_face_word() {
     { let w = ["fill-gaps", "fill-gaps-before"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("fill-gaps-before").is_some_and(|i| Some(i - 1) == pos("fill-gaps")));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let ph = face.state.playhead; face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
     assert!(face.verb("fill-gaps-before"));
-    assert_eq!(face.notes.error.take(), Some(format!("fill-gaps-before: {}", EditError::NoClip)));
+    assert_eq!(face.notes.error.take(), Some(format!("fill-gaps-before: {}", EditError::NothingUnder)));
+    face.state.playhead = ph;
     assert_eq!(face.state.timeline, tl0);
     face.state.select(0, 1).unwrap();
     assert!(face.verb("fill-gaps-before"));
@@ -30906,8 +30928,10 @@ fn striaspeedpitchpreserve_face_pitch_word_toggles_and_undoes() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     face.state.selection = None;
+    let ph = face.state.playhead; face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
     assert!(face.verb("pitch"));
-    assert!(face.notes.error.as_deref().is_some_and(|e| e.ends_with("no such clip")), "nothing selected: {:?}", face.notes.error);
+    assert!(face.notes.error.as_deref().is_some_and(|e| *e == format!("pitch: {}", EditError::NothingUnder)), "nothing selected: {:?}", face.notes.error);
+    face.state.playhead = ph;
     face.notes.error = None;
     face.state.select(1, 0).unwrap();
     let depth = face.state.undo_depth();

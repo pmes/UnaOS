@@ -2344,7 +2344,9 @@ mod striacropface_tests {
         assert_eq!(st.verb("crop-x+"), None);
         assert_eq!(st.verb("crop-l"), None);
         st.deselect();
-        assert_eq!(st.verb("crop"), Some(Err(EditError::NoClip)));
+        let ph = st.playhead; st.playhead = st.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
+        assert_eq!(st.verb("crop"), Some(Err(EditError::NothingUnder)));
+        st.playhead = ph;
         assert_eq!(st.verb("crop-t+"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(st.undo());
     }
 
@@ -2505,7 +2507,9 @@ mod striafadeset_tests {
         assert_eq!(st.verb("fade-in"), Some(Err(EditError::Fade)), "a one-clip set off the playhead: refused, as SR838's");
         assert_eq!(st.undo_depth(), 3, "refused: no commit");
         st.deselect();
-        assert_eq!(st.verb("fade-in"), Some(Err(EditError::NoClip)));
+        let ph = st.playhead; st.playhead = st.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
+        assert_eq!(st.verb("fade-in"), Some(Err(EditError::NothingUnder)));
+        st.playhead = ph;
         assert_eq!(st.fades_set(|k| Some((k.fade_in, k.fade_out))), Err(EditError::NoClip));
     }
 }
@@ -4347,8 +4351,10 @@ mod striafreezethree_tests {
         assert_eq!(st.verb("title-style size=20"), Some(Err(EditError::NoSource)));
         assert_eq!(st.verb("title-style"), Some(Err(EditError::NoSource)));
         st.deselect();
+        let ph = st.playhead; st.playhead = st.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
         assert_eq!(st.verb("title-style size=20"), Some(Err(EditError::NoClip)));
-        assert_eq!(st.verb("title-style"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("title-style"), Some(Err(EditError::NothingUnder))); // NOSEL-VERBS-ALL NV3 (SR1391): was Some(Err(EditError::NoClip))
+        st.playhead = ph;
     }
 
     /// `retitle` reads a typed `\n` as a line break; a text with none is unchanged.
@@ -5443,9 +5449,11 @@ mod striatitlestyleface_tests {
             assert_eq!(st.verb(w), Some(Err(EditError::NoSource)), "{w}");
         }
         st.deselect();
+        let ph = st.playhead; st.playhead = st.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
         for w in TITLE_STEP_WORDS {
-            assert_eq!(st.verb(w), Some(Err(EditError::NoClip)), "{w}");
+            assert_eq!(st.verb(w), Some(Err(EditError::NothingUnder)), "{w}");
         }
+        st.playhead = ph;
         assert_eq!(st.undo_depth(), d, "a refusal commits nothing");
     }
 }
@@ -5725,7 +5733,9 @@ mod striagainenvcurve_tests {
         assert_eq!(st.verb("env-curve"), Some(Err(EditError::Gain)), "no point: always linear");
         st.undo();
         st.deselect();
-        assert_eq!(st.verb("env-curve"), Some(Err(EditError::NoClip)));
+        let ph = st.playhead; st.playhead = st.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
+        assert_eq!(st.verb("env-curve"), Some(Err(EditError::NothingUnder)));
+        st.playhead = ph;
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, d0));
         assert_eq!(st.verb("env-curves"), None);
     }
@@ -11547,8 +11557,10 @@ impl EditorState {
     }
     /// STRIAATTRSSHOW: the `attrs` note over the primary selected clip and the slot; `None` when nothing is selected.
     pub fn attrs_show_note(&self) -> Option<alloc::string::String> {
-        let (track, _) = self.selection?;
-        let c = self.selected()?;
+        // NOSEL-VERBS-ALL NV3 (LEDGER SR1391): with nothing selected `attrs` read the clip under the playhead (kind 3, lent for
+        // the word and given back): the note shows THAT clip's values, read from what the word acted on
+        let (track, i) = self.selection.or(match &self.acted { Some(Acted::Clip { at, .. }) => Some(*at), _ => None })?;
+        let c = self.timeline.tracks.get(track)?.clips.get(i)?;
         let video = self.timeline.tracks.get(track)?.kind == crate::Kind::Video;
         let mut s = self.attrs_show_set(c.attrs(), video); // STRIAATTRSSHOWSET (SR9430): the set's head when more than one clip is selected (file tail)
         if let Some(v) = self.attrs {
@@ -11765,7 +11777,14 @@ impl EditorState {
 impl EditorState {
     /// STRIAFILLGAPSALL: fill every gap on the primary selection's track, one commit; `(filled, skipped)`.
     pub fn fill_gaps_with(&mut self, edge: Edge, partial: bool) -> Result<(usize, usize, usize), EditError> { // STRIAFILLGAPSPARTIAL (SR9470): `partial` and `(filled, parts, skipped)`, `fill_gaps_on` wraps it (file tail); STRIAFILLGAPSBEFORE (SR9446): the edge is a parameter, `fill_gaps` wraps it (file tail)
-        let (t, _) = self.selection.ok_or(EditError::NoClip)?;
+        // NOSEL-VERBS-ALL NV3 (LEDGER SR1391): with nothing selected the track of the clip under the playhead (`fill-gaps` is a
+        // track word, the seat's Q2), lent HERE too because the host face calls this walk directly for its count note: one rule
+        // on both roads (`verb` lends the clip first, so this branch is the host's), the acted clip named as `nosel` names it
+        let lent = match self.selection {
+            Some(_) => None,
+            None => Some(self.acting_clip(NoSel::Track(Aim::Either))?),
+        };
+        let (t, _) = self.selection.or(lent).ok_or(EditError::NoClip)?;
         let n = self.timeline.tracks.get(t).ok_or(EditError::NoTrack)?.clips.len();
         let mut tl = self.timeline.clone();
         let (mut filled, mut parts, mut skipped, mut first) = (0usize, 0usize, 0usize, None); // STRIAFILLGAPSPARTIAL (SR9470): part fills counted apart
@@ -11786,6 +11805,9 @@ impl EditorState {
             return Err(first.unwrap_or(EditError::NoGap));
         }
         self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
+        if let Some(at) = lent {
+            self.acted = Some(Acted::Clip { at, mates: Vec::new() }); // NOSEL-VERBS-ALL NV3 (SR1391): the note names the clip it went through
+        }
         Ok((filled, parts, skipped)) // STRIAFILLGAPSPARTIAL (SR9470): the part count
     }
 }
@@ -16524,6 +16546,39 @@ pub const NOSEL: &[(&str, NoSel)] = &[
     ("transition-none", NoSel::Need),
     ("clips-to", NoSel::Need),
     ("select-same-attrs", NoSel::Need),
+    // NOSEL-VERBS-ALL NV3 (LEDGER SR1391): kind 3 (the clip under the playhead) and the track words (its track); MEASURE: PASS,
+    // the seat's Q2 (the gap words are track words); the note names the clip it acted on (`face::notes::acted_tail`)
+    ("gain", NoSel::Attr(Aim::Audio)),
+    ("fade-in", NoSel::Attr(Aim::Audio)),
+    ("fade-out", NoSel::Attr(Aim::Audio)),
+    ("env-curve", NoSel::Attr(Aim::Audio)),
+    ("pip", NoSel::Attr(Aim::Video)),
+    ("pip left", NoSel::Attr(Aim::Video)),
+    ("pip right", NoSel::Attr(Aim::Video)),
+    ("pip up", NoSel::Attr(Aim::Video)),
+    ("pip down", NoSel::Attr(Aim::Video)),
+    ("crop", NoSel::Attr(Aim::Video)),
+    ("scale-", NoSel::Attr(Aim::Video)),
+    ("scale+", NoSel::Attr(Aim::Video)),
+    ("title-size-", NoSel::Attr(Aim::Video)),
+    ("title-size+", NoSel::Attr(Aim::Video)),
+    ("title-align", NoSel::Attr(Aim::Video)),
+    ("title-ink", NoSel::Attr(Aim::Video)),
+    ("title-style", NoSel::Attr(Aim::Video)),
+    ("opacity-ease", NoSel::Attr(Aim::Video)),
+    ("pitch", NoSel::Attr(Aim::Either)),
+    ("reset-attrs", NoSel::Attr(Aim::Either)),
+    ("attrs", NoSel::Attr(Aim::Either)),
+    ("track-gain", NoSel::Track(Aim::Audio)),
+    ("close-gaps", NoSel::Track(Aim::Either)),
+    ("close-gaps keep", NoSel::Track(Aim::Either)),
+    ("fill-gaps", NoSel::Track(Aim::Either)),
+    ("fill-gaps-before", NoSel::Track(Aim::Either)),
+    // the WHOLE-TIMELINE argument forms under a track word's head: their own rows, so the head's Track row (`lookup`'s first
+    // token) never lends them a clip (`close-all` spells `close-gaps all`; `close-gaps sync` has its row above)
+    ("close-gaps all", NoSel::Same(Why::WholeTimeline)),
+    ("close-gaps keep all", NoSel::Same(Why::WholeTimeline)),
+    ("close-gaps keep sync", NoSel::Same(Why::WholeTimeline)),
 ];
 
 /// STRIANOSEL: a word's kind: the exact word, else its first token, else the row whose word less a trailing `-` / `+` it is
