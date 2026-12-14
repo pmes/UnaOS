@@ -142,7 +142,10 @@ impl<G: Grow> SizeClassHeap<G> {
 
     /// MEMROOM (SBRKCEIL R8): grow the region by up to `bytes` now (a program's working set at start), halving the ask
     /// on a refusal down to `GROW_MIN`; the bytes gotten (0 = refused). Memory not contiguous with the old region
-    /// starts a fresh one, as `take` does.
+    /// starts a fresh one, as `take` does: the old bump tail `[top, end)` is then dropped — never handed out, never
+    /// listed, and no longer counted by [`spare`](Self::spare). It is at most one grow's worth (third review 7).
+    /// SYS_SBRK returns the old break, so a grow follows the last one unless something else in the program moved the
+    /// break in between; at start, before the first grow, the tail is empty and nothing is dropped.
     pub fn try_grow(&self, bytes: usize) -> usize {
         self.with(|i, g| {
             let mut want = bytes.max(GROW_MIN);
