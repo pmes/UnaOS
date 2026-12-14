@@ -108,6 +108,24 @@ pub fn source_done(bit: u32) {
     }
 }
 
+/// KERNEL8CERT (LEDGER SR10267): on a build WITHOUT `login` (`fs::users` is not compiled) nothing ever called
+/// [`source_done`] on aarch64 and nothing called `census::boot_banner` on any arch — both live behind
+/// `users::service` (its `source_done(SRC_LOGIN)` lines; `stage_witness` -> `bootpace::boot_line`). So the linker
+/// dropped `:: TESTS: deferred=` and `:: CENSUS: armed=all` from every login-less image that armed `tests-at-boot` /
+/// `census` (the bare `./arroyo kernel8-test` lane), and banner-cert said MISSING for both. Called from the same
+/// storage-ready passes in `main.rs` as `users::service`, under `not(login)`; once per boot: the login source is done
+/// at once (the `not(loginst)` arm's rule — nothing registers from it) and the census banner is said, since no
+/// BOOT line will say it on this build.
+#[cfg(not(feature = "login"))]
+pub fn loginless_source() {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    crate::census::boot_banner();
+    source_done(SRC_LOGIN);
+}
+
 /// Run one named fixture (`Some`) or all (`None`); returns how many ran.
 pub fn run(name: Option<&str>) -> usize {
     ensure_shellux(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::sessionwedge::ensure_tests(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::arch::sched::gatesteal2_ensure_tests(); // GATESTEAL (B657): `tests gatesteal` (and sessionwedge/setterwedge, which SKIP without an ignition) are reachable on a leg with no session ignition — the lazy registration rode the render task's desktop-phase roll (same-line fold) GATESTEAL2 (B667): `tests gatesteal2` beside it, same cfg, same reason (same-line fold, code first).
