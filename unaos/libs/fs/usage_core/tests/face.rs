@@ -69,6 +69,9 @@ impl Text for FontText {
         };
         self.0.draw_with(s.as_bytes(), style, x as f32, baseline as f32, Some(clip.1 as f32), None, ink, &mut put);
     }
+    fn width(&mut self, s: &str) -> Option<i32> {
+        Some(self.0.measure(s.as_bytes(), font_core::ui::Style::new(font_core::ui::Role::Sans, false, 11.0)).ceil() as i32)
+    }
 }
 
 struct Frames {
@@ -203,9 +206,9 @@ fn a_person_explores_the_volume() {
     f.input(Input::Key(Key::Char('c'), NONE));
     assert_eq!(f.panel, Panel::Candidates);
     let lines = f.pane_lines();
-    assert_eq!(lines[0], "Empty the Trash \u{b7} frees 57 KB \u{b7} cannot be undone");
+    assert_eq!(lines[0], "57 KB \u{b7} Empty the Trash \u{b7} cannot be undone");
     let v = f.cands.iter().position(|c| matches!(c.kind, CandidateKind::Version { seq: 1, .. })).unwrap();
-    assert_eq!(lines[v], "A kept version of \u{201c}notes.txt\u{201d}, replaced 3 months ago \u{b7} frees 4 KB \u{b7} cannot be undone");
+    assert_eq!(lines[v], "4 KB \u{b7} \u{201c}notes.txt\u{201d} \u{b7} a kept version, replaced 3 months ago \u{b7} cannot be undone");
     let pr = f.pane_rect();
     press(&mut f, (pr.x + 20, pr.y + 9), 1, NONE);
     press(&mut f, (pr.x + 20, pr.y + v as i32 * 18 + 9), 1, NONE);
@@ -273,7 +276,7 @@ fn versions_panel_and_resize() {
     click(&mut f, "/home/una/Documents/notes.txt", 1, NONE);
     assert_eq!(f.input(Input::Key(Key::Char('v'), NONE)), vec![Effect::Versions("/home/una/Documents/notes.txt".into())]);
     assert_eq!(f.panel, Panel::Versions(i));
-    assert_eq!(f.pane_lines(), ["Replaced 30 days ago \u{b7} 16 KB \u{b7} frees 4 KB", "Replaced 3 months ago \u{b7} 16 KB \u{b7} frees 4 KB"]);
+    assert_eq!(f.pane_lines(), ["frees 4 KB \u{b7} replaced 30 days ago \u{b7} was 16 KB", "frees 4 KB \u{b7} replaced 3 months ago \u{b7} was 16 KB"]);
     f.input(Input::Resize { w: 400, h: 300 });
     assert_eq!(f.pane_rect().w, 0, "a narrow face drops the list");
     let a: i64 = f.cells().iter().filter(|c| c.cell.depth == 0).map(|c| c.cell.rect.area()).sum();

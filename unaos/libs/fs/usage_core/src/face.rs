@@ -99,6 +99,21 @@ pub enum Effect {
 /// columns `clip`.
 pub trait Text {
     fn text(&mut self, px: &mut [u8], w: u32, h: u32, s: &str, x: i32, baseline: i32, rgba: [u8; 4], clip: (i32, i32));
+    /// The advance of `s` in pixels, when the hook can measure it (None: rows are fitted by character count,
+    /// [`words::CHAR_PX`] a character).
+    fn width(&mut self, _s: &str) -> Option<i32> {
+        None
+    }
+}
+
+/// A row as labelled parts: `(text, fixed)`; a fixed part (a size) is never shortened (see [`words::fit_parts`]).
+pub type Parts = Vec<(String, bool)>;
+
+/// The separator of a row's parts.
+pub const SEP: &str = " \u{00b7} ";
+
+fn join(p: &Parts, sep: &str) -> String {
+    p.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(sep)
 }
 
 /// A level the view shows.
@@ -616,39 +631,58 @@ impl Face {
 
     /// The status line: what the pointer is on, or what is selected.
     pub fn status(&self) -> String {
+        let (p, sep) = self.status_parts();
+        join(&p, sep)
+    }
+
+    /// The status line as parts, and their separator (every size fixed).
+    pub fn status_parts(&self) -> (Parts, &'static str) {
         let unit = self.usage.unit();
+        let s = |t: String, fixed: bool| (t, fixed);
         if self.panel == Panel::Candidates {
             let p = plan(&self.usage, &self.cands, &self.picked);
             return if self.picked.is_empty() {
-                String::from("Pick what to remove; nothing is removed until you confirm.")
+                (alloc::vec![s(String::from("Pick what to remove; nothing is removed until you confirm."), false)], " ")
             } else {
-                format!("{} picked: frees {}. Nothing is removed until you confirm.", self.picked.len(), words::blocks(p.total, unit))
+                (
+                    alloc::vec![
+                        s(format!("{} picked: frees {}.", self.picked.len(), words::blocks(p.total, unit)), true),
+                        s(String::from("Nothing is removed until you confirm."), false),
+                    ],
+                    " ",
+                )
             };
         }
         if let Some(h) = &self.hover {
             let total = self.level_total().max(1);
             let pct = (h.weight as u128 * 100 + total as u128 / 2) / total as u128;
-            let mut s = format!("{} \u{00b7} {} \u{00b7} {}% of this view", h.label, words::blocks(h.weight, unit), pct);
+            let mut v = alloc::vec![s(h.label.clone(), false), s(words::blocks(h.weight, unit), true), s(format!("{pct}% of this view"), true)];
             if let Target::Node(i) = h.target {
                 let n = &self.usage.nodes[i];
                 if n.kind == NodeKind::File && n.mtime > 0 {
-                    s.push_str(&format!(" \u{00b7} changed {}", words::ago(n.mtime, self.usage.config.now)));
+                    v.push(s(format!("changed {}", words::ago(n.mtime, self.usage.config.now)), false));
                 }
                 if n.vers > 0 {
-                    s.push_str(&format!(" \u{00b7} plus {} kept versions holding {}", n.versions.len(), words::blocks(n.vers, unit)));
+                    v.push(s(format!("plus {} kept versions holding {}", n.versions.len(), words::blocks(n.vers, unit)), true));
                 }
             }
-            return s;
+            return (v, SEP);
         }
         if !self.selected.is_empty() {
             let sum: u64 = self.selected.iter().filter_map(|p| self.usage.find(p)).map(|i| self.usage.nodes[i].blocks).sum();
-            return format!("{} selected \u{00b7} {}", self.selected.len(), words::blocks(sum, unit));
+            return (alloc::vec![s(format!("{} selected", self.selected.len()), true), s(words::blocks(sum, unit), true)], SEP);
         }
         match self.usage.parts {
-            Some(p) if self.top_level() => format!("{} used of {} \u{00b7} {} free", words::blocks(p.used, unit), words::blocks(p.block_count, unit), words::blocks(p.free, unit)),
+            Some(p) if self.top_level() => (
+                alloc::vec![s(format!("{} used of {}", words::blocks(p.used, unit), words::blocks(p.block_count, unit)), true), s(format!("{} free", words::blocks(p.free, unit)), true)],
+                SEP,
+            ),
             _ => match self.usage.totals {
-                None => format!("{} in this folder. {}", words::blocks(self.level_total(), unit), words::FREE_NOT_READ),
-                Some(_) => format!("{} in this folder", words::blocks(self.level_total(), unit)),
+                None => (
+                    alloc::vec![s(format!("{} in this folder.", words::blocks(self.level_total(), unit)), true), s(String::from(words::FREE_NOT_READ), false)],
+                    " ",
+                ),
+                Some(_) => (alloc::vec![s(format!("{} in this folder", words::blocks(self.level_total(), unit)), true)], " "),
             },
         }
     }
@@ -668,40 +702,80 @@ impl Face {
         s
     }
 
-    /// The side pane's lines (the list, the candidates or the versions).
+    /// The side pane's lines (the list, the candidates or the versions), whole.
     pub fn pane_lines(&self) -> Vec<String> {
+        self.pane_parts().iter().map(|p| join(p, SEP)).collect()
+    }
+
+    /// The side pane's rows as parts. Every row LEADS with its size (what it holds, or what removing it frees).
+    pub fn pane_parts(&self) -> Vec<Parts> {
         let unit = self.usage.unit();
         match self.panel {
-            Panel::List => self.rows.iter().map(|r| format!("{}  {}", r.label, words::blocks(r.weight, unit))).collect(),
-            Panel::Candidates => self.cands.iter().map(|c| candidate_line(&self.usage, c)).collect(),
+            Panel::List => self.rows.iter().map(|r| alloc::vec![(words::blocks(r.weight, unit), true), (r.label.clone(), false)]).collect(),
+            Panel::Candidates => self.cands.iter().map(|c| candidate_parts(&self.usage, c)).collect(),
             Panel::Versions(i) => self.usage.nodes[i]
                 .versions
                 .iter()
                 .rev()
-                .map(|v| format!("Replaced {} \u{00b7} {} \u{00b7} frees {}", words::ago(v.mtime, self.usage.config.now), words::size(v.size), words::blocks(v.only, unit)))
+                .map(|v| {
+                    alloc::vec![
+                        (format!("frees {}", words::blocks(v.only, unit)), true),
+                        (format!("replaced {}", words::ago(v.mtime, self.usage.config.now)), false),
+                        (format!("was {}", words::size(v.size)), true),
+                    ]
+                })
                 .collect(),
         }
     }
+
+    /// The pane's rows fitted into `max` pixels (`measure`: the text's advance).
+    pub fn pane_fitted(&self, max: i32, measure: &mut dyn FnMut(&str) -> i32) -> Vec<String> {
+        self.pane_parts().iter().map(|p| words::fit_parts(p, SEP, max, measure)).collect()
+    }
+
+    /// The status line fitted into `max` pixels.
+    pub fn status_fitted(&self, max: i32, measure: &mut dyn FnMut(&str) -> i32) -> String {
+        let (p, sep) = self.status_parts();
+        words::fit_parts(&p, sep, max, measure)
+    }
 }
 
-/// One line of the outdated-first list.
+/// One row of the outdated-first list, whole.
 pub fn candidate_line(u: &Usage, c: &Candidate) -> String {
+    join(&candidate_parts(u, c), SEP)
+}
+
+/// One row of the outdated-first list as parts: it LEADS with what removing it frees (never shortened), then what
+/// it is (the name, shortened in the middle first when the row is narrow), then why and whether it can be undone.
+pub fn candidate_parts(u: &Usage, c: &Candidate) -> Parts {
     use crate::candidates::Returns;
     let unit = u.unit();
-    let amount = match c.returns {
-        Returns::Exact(n) => format!("frees {}", words::blocks(n, unit)),
-        Returns::AtMost(n) => format!("frees at most {}", words::blocks(n, unit)),
-        Returns::AtLeast(n) => format!("frees at least {}", words::blocks(n, unit)),
-        Returns::Pinned { .. } => String::from("frees nothing while a snapshot keeps it"),
+    let size = match c.returns {
+        Returns::Exact(n) => words::blocks(n, unit),
+        Returns::AtMost(n) => format!("at most {}", words::blocks(n, unit)),
+        Returns::AtLeast(n) => format!("at least {}", words::blocks(n, unit)),
+        Returns::Pinned { .. } => String::from("nothing while a snapshot keeps it"),
     };
     let now = u.config.now;
+    let q = |p: &str| format!("\u{201c}{}\u{201d}", words::name_of(p));
+    let t = |x: String| (x, false);
+    let mut v = alloc::vec![(size, true)];
     match c.kind {
-        CandidateKind::EmptyTrash(_) => format!("Empty the Trash \u{00b7} {amount} \u{00b7} cannot be undone"),
-        CandidateKind::TrashItem(_) => format!("\u{201c}{}\u{201d}, moved to the Trash {} \u{00b7} {amount}", words::name_of(&c.path), words::ago(c.when, now)),
-        CandidateKind::Version { .. } => format!("A kept version of \u{201c}{}\u{201d}, replaced {} \u{00b7} {amount} \u{00b7} cannot be undone", words::name_of(&c.path), words::ago(c.when, now)),
-        CandidateKind::Snapshot(_) => format!("Snapshot \u{201c}{}\u{201d} \u{00b7} {amount} \u{00b7} cannot be undone", c.path),
-        CandidateKind::OldFile(_) => format!("\u{201c}{}\u{201d}, not changed for {} \u{00b7} {amount} once the Trash is emptied", words::name_of(&c.path), words::age(c.when, now)),
+        CandidateKind::EmptyTrash(_) => v.extend([t(String::from("Empty the Trash")), t(String::from("cannot be undone"))]),
+        CandidateKind::TrashItem(_) => v.extend([t(q(&c.path)), t(format!("moved to the Trash {}", words::ago(c.when, now)))]),
+        CandidateKind::Version { .. } => v.extend([
+            t(q(&c.path)),
+            t(format!("a kept version, replaced {}", words::ago(c.when, now))),
+            t(String::from("cannot be undone")),
+        ]),
+        CandidateKind::Snapshot(_) => v.extend([t(format!("snapshot \u{201c}{}\u{201d}", c.path)), t(String::from("cannot be undone"))]),
+        CandidateKind::OldFile(_) => v.extend([
+            t(q(&c.path)),
+            t(format!("not changed for {}", words::age(c.when, now))),
+            t(String::from("once the Trash is emptied")),
+        ]),
     }
+    v
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -860,7 +934,12 @@ pub fn paint(f: &Face, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
         let ink2 = tok(p::TEXT_SECONDARY, d);
         let on = rgba(p::ON_FILL);
         t.text(&mut px, w as u32, h as u32, &f.crumbs(), 8, 15, ink, (0, w));
-        t.text(&mut px, w as u32, h as u32, &f.status(), 8, h - 6, ink2, (0, w));
+        // Every row is FITTED, never clipped: a size is the part a person acts on (the name gives way first).
+        let status = {
+            let mut m = |s: &str| t.width(s).unwrap_or(s.chars().count() as i32 * words::CHAR_PX);
+            f.status_fitted(w - 16, &mut m)
+        };
+        t.text(&mut px, w as u32, h as u32, &status, 8, h - 6, ink2, (0, w));
         for c in &f.cells {
             let r = c.cell.rect;
             let big = r.w >= 40 && r.h >= 14;
@@ -871,7 +950,11 @@ pub fn paint(f: &Face, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
             }
         }
         if pr.w > 0 {
-            for (k, line) in f.pane_lines().iter().enumerate() {
+            let lines = {
+                let mut m = |s: &str| t.width(s).unwrap_or(s.chars().count() as i32 * words::CHAR_PX);
+                f.pane_fitted(pr.w - 12, &mut m)
+            };
+            for (k, line) in lines.iter().enumerate() {
                 let y = pr.y + k as i32 * ROW;
                 if y + ROW > pr.y + pr.h {
                     break;

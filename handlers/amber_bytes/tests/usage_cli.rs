@@ -63,7 +63,7 @@ fn usage_prints_the_parts_the_tree_and_the_outdated_first_list() {
     assert!(out.contains("Kept versions"), "{out}");
     assert!(out.contains("film.mkv"), "{out}");
     assert!(out.contains("(and 1 kept versions: 8 KB)"), "{out}");
-    assert!(out.contains("[1] Empty the Trash \u{b7} frees 86 KB \u{b7} cannot be undone"), "{out}");
+    assert!(out.contains("[1] 86 KB \u{b7} Empty the Trash \u{b7} cannot be undone"), "{out}");
     assert!(out.contains("Nothing was removed."), "{out}");
     for bad in ["inode", "overhead", "reserve "] {
         assert!(!out.to_lowercase().contains(bad), "{bad} in {out}");

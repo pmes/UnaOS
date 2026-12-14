@@ -104,3 +104,69 @@ pub fn versions_not_offered(held: &str) -> String {
 pub fn name_of(path: &str) -> &str {
     path.trim_end_matches('/').rsplit('/').next().unwrap_or(path)
 }
+
+/// Pixels per character when no text measure is given (the "by character count" rule of [`fit_parts`]).
+pub const CHAR_PX: i32 = 6;
+
+/// `s` with only `keep` of its characters, the cut in the MIDDLE: "holiday-2019.mp4" kept 9 -> "holid\u{2026}.mp4".
+pub fn shorten_middle(s: &str, keep: usize) -> String {
+    let n = s.chars().count();
+    if keep >= n {
+        return String::from(s);
+    }
+    let head = keep.div_ceil(2);
+    let tail = keep / 2;
+    let mut out: String = s.chars().take(head).collect();
+    out.push('\u{2026}');
+    out.extend(s.chars().skip(n - tail));
+    out
+}
+
+/// Characters a row's first shortenable part (its NAME) keeps while the row's other words give way.
+pub const NAME_FLOOR: usize = 10;
+
+/// A row made of parts joined by `sep`, fitted into `max` pixels as `measure` measures text. A part marked
+/// `fixed` (a size the person acts on) is NEVER shortened; the others are shortened in the MIDDLE, each only as far
+/// as the row needs, in this order: the first one (the name) down to [`NAME_FLOOR`] characters, then the later ones
+/// (why, whether it can be undone), then the name below its floor. The row's end and every size stay whole. A row
+/// that cannot fit even with every shortenable part down to an ellipsis is returned at that length (sizes intact).
+pub fn fit_parts(parts: &[(String, bool)], sep: &str, max: i32, measure: &mut dyn FnMut(&str) -> i32) -> String {
+    let mut cur: alloc::vec::Vec<String> = parts.iter().map(|(t, _)| t.clone()).collect();
+    if measure(&cur.join(sep)) <= max {
+        return cur.join(sep);
+    }
+    let soft: alloc::vec::Vec<usize> = (0..parts.len()).filter(|&i| !parts[i].1).collect();
+    let mut steps: alloc::vec::Vec<(usize, usize)> = alloc::vec::Vec::new(); // (part, the fewest characters it may keep)
+    if let Some(&name) = soft.first() {
+        steps.push((name, NAME_FLOOR));
+    }
+    for &i in soft.iter().skip(1) {
+        steps.push((i, 0));
+    }
+    if let Some(&name) = soft.first() {
+        steps.push((name, 0));
+    }
+    for (i, floor) in steps {
+        let text = &parts[i].0;
+        let now = cur[i].chars().count().min(text.chars().count());
+        if now <= floor {
+            continue;
+        }
+        // The most characters part i can keep, not below `floor`, with the row inside `max` (binary search).
+        let (mut lo, mut hi) = (floor, now);
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            cur[i] = shorten_middle(text, mid);
+            if measure(&cur.join(sep)) <= max {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        cur[i] = shorten_middle(text, lo);
+        if measure(&cur.join(sep)) <= max {
+            break;
+        }
+    }
+    cur.join(sep)
+}

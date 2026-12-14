@@ -3,8 +3,7 @@ R='/home/user/exec/amberusage/'
 C=R+'unaos/libs/fs/usage_core/'
 S='/root/unaos-bench/scratch/cloud/wave36/amberusage/'
 M=[
- ('matrix-interlock','../../../../handlers/matrix/src/usage.rs','                let outcome = finder.run_verb(FsVerb::Delete, &path, None, confirmed);','                let outcome = finder.run_verb(FsVerb::Delete, &path, None, true || confirmed);','matrix:usage_view','the_views_delete_goes_through_the_finders_interlock'),
- ('host-hardlink','../../../../handlers/matrix/src/volume.rs','            (m.blocks(), id, (kind == Kind::File && m.nlink() > 1).then_some(id))','            (m.blocks(), id, None)','matrix:usage_view','the_host_walk_counts_a_hard_link_once'),
+ ('sizes-never-cut','src/words.rs','    for (i, floor) in steps {','    for (i, floor) in steps.into_iter().take(0) {','narrow','no_row_cuts_its_size'),
 ]
 M_ALL=[
  ('identity','src/model.rs','            self.vers_b += vers;','            self.vers_b += 2 * vers;','volume','parts_sum_to_the_volume'),
