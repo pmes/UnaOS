@@ -551,6 +551,64 @@ pub fn fat_home_verdict(record_uid: Option<u32>, live_uid: u32, migrated: bool) 
     }
 }
 
+/// PATHAUTH3 R2.11 (SR10269): a HOMEUID record — the uid and the users store it was issued by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HomeRec {
+    pub uid: u32,
+    pub store: u64,
+}
+
+/// CRC-32 (IEEE, reflected) of `b` — the record's own check.
+pub fn crc32_ieee(b: &[u8]) -> u32 {
+    let mut c = 0xFFFF_FFFFu32;
+    for &x in b {
+        c ^= x as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+        }
+    }
+    !c
+}
+
+/// The 16 bytes of a HOMEUID record: `uid u32 LE | store_id u64 LE | crc32 u32 LE` (crc over the first 12).
+pub fn homeuid_encode(r: HomeRec) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    b[0..4].copy_from_slice(&r.uid.to_le_bytes());
+    b[4..12].copy_from_slice(&r.store.to_le_bytes());
+    let c = crc32_ieee(&b[0..12]);
+    b[12..16].copy_from_slice(&c.to_le_bytes());
+    b
+}
+
+/// A record's contents. 16 bytes with a good check: the record. 4 bytes (this series' first form, which named no
+/// store): the uid, read as `live_store`'s. Anything else: `None` (not a record this kernel wrote).
+pub fn homeuid_decode(b: &[u8], live_store: u64) -> Option<HomeRec> {
+    match b.len() {
+        16 => {
+            let c = u32::from_le_bytes([b[12], b[13], b[14], b[15]]);
+            (c == crc32_ieee(&b[0..12])).then(|| HomeRec {
+                uid: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                store: u64::from_le_bytes([b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11]]),
+            })
+        }
+        4 => Some(HomeRec { uid: u32::from_le_bytes([b[0], b[1], b[2], b[3]]), store: live_store }),
+        _ => None,
+    }
+}
+
+/// PATHAUTH3 R2.11 (SR10269): `fat_home_verdict` with the store: a record issued by another users store is another
+/// person's whatever its uid (uids are reissued by a recreated store). The reason rides along for the wire.
+pub fn fat_home_store_verdict(rec: Option<HomeRec>, live_uid: u32, live_store: u64, migrated: bool) -> (FatHome, &'static str) {
+    match rec {
+        Some(r) if r.store != live_store => (FatHome::Hold, "home-other-store"),
+        _ => match fat_home_verdict(rec.map(|r| r.uid), live_uid, migrated) {
+            FatHome::Keep => (FatHome::Keep, "home-own"),
+            FatHome::Adopt => (FatHome::Adopt, "home-adopt"),
+            FatHome::Hold => (FatHome::Hold, if rec.is_some() { "home-other-uid" } else { "home-no-record" }),
+        },
+    }
+}
+
 /// PATHAUTH3 R1c (SR10269): `principal` is the session's own principal (the exact `user:<n>#<uid>`; never a name).
 pub fn session_only(principal: &str, session: Option<&str>) -> bool {
     session == Some(principal)
@@ -1062,6 +1120,22 @@ mod tests2 {
         assert!(foreign_fat_read("/HOME/X", "kernel", None).unwrap().permitted());
         assert!(foreign_fat_read("/PHOTOS/A.JPG", a, Some(a)).is_none());
         assert!(session_only(a, Some(a)) && !session_only(a, None));
+    }
+
+    #[test]
+    fn a_home_record_names_its_store() {
+        let r = HomeRec { uid: 0x0012_3456, store: 0xA1B2_C3D4_E5F6_0718 };
+        let b = homeuid_encode(r);
+        assert_eq!(homeuid_decode(&b, 9), Some(r));
+        let mut bad = b;
+        bad[5] ^= 1;
+        assert_eq!(homeuid_decode(&bad, 9), None, "a damaged record is not a record");
+        assert_eq!(homeuid_decode(&r.uid.to_le_bytes(), 9), Some(HomeRec { uid: r.uid, store: 9 }));
+        assert_eq!(fat_home_store_verdict(Some(r), r.uid, r.store, true), (FatHome::Keep, "home-own"));
+        assert_eq!(fat_home_store_verdict(Some(r), r.uid, r.store ^ 1, true), (FatHome::Hold, "home-other-store"));
+        assert_eq!(fat_home_store_verdict(Some(r), r.uid + 1, r.store, true).0, FatHome::Hold);
+        assert_eq!(fat_home_store_verdict(None, r.uid, r.store, false).0, FatHome::Adopt);
+        assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
     }
 
     #[test]

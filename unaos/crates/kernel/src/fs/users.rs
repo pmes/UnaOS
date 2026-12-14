@@ -433,7 +433,7 @@ fn serialize_into(seq: u16, next_uid: u32, rows: &[UserRec], out: &mut [u8]) -> 
     out[8] = USERS_VER;
     out[9] = rows.len() as u8;
     out[10..12].copy_from_slice(&seq.to_le_bytes());
-    out[12..16].copy_from_slice(&next_uid.to_le_bytes());
+    out[12..16].copy_from_slice(&next_uid.to_le_bytes()); out[16..24].copy_from_slice(&store_id().to_le_bytes()); // PATHAUTH3 R2.11 (SR10269): the store's id, inside the header crc
     let c = crc32(&out[..USERS_HDR_CRC_SPAN]);
     out[28..32].copy_from_slice(&c.to_le_bytes());
     let mut at = USERS_HDR_LEN;
@@ -572,7 +572,7 @@ fn try_load() -> Result<(), FatError> {
     let mut t = TABLE.lock();
     match img {
         None => {
-            t.next_uid = fresh_uid_base();
+            t.next_uid = fresh_uid_base(); store_id_settle(&fs, None); // PATHAUTH3 R2.11: a fresh store, a fresh id
             crate::bootlog_println!("[users] load volume=el0-fat({}) via={} src=none users=0 (fresh store) next_uid={}", veto, via, t.next_uid);
         }
         Some(b) => match parse_image(&b) {
@@ -580,7 +580,7 @@ fn try_load() -> Result<(), FatError> {
                 t.seq = p.seq;
                 t.count = p.count;
                 t.rows = p.rows;
-                t.next_uid = p.next_uid;
+                t.next_uid = p.next_uid; store_id_settle(&fs, Some(header_store_id(&b))); // PATHAUTH3 R2.11: the header's id, else the mirror's
                 crate::bootlog_println!(
                     "[users] load volume=el0-fat({}) via={} src={} users={} seq={} ver={} next_uid={} legacy_rows={}",
                     veto, via, src, p.count, p.seq, p.ver, p.next_uid,
@@ -588,7 +588,7 @@ fn try_load() -> Result<(), FatError> {
                 );
             }
             Err(e) => {
-                t.next_uid = fresh_uid_base();
+                t.next_uid = fresh_uid_base(); store_id_settle(&fs, None); // PATHAUTH3 R2.11: a refused image starts a fresh store
                 serial_println!(
                     "[users] load volume=el0-fat({}) via={} src={} REFUSED reason={} len={} (store starts empty)",
                     veto, via,
@@ -607,6 +607,7 @@ fn try_load() -> Result<(), FatError> {
 /// leaf. A failure anywhere leaves the previous live leaf in place and the RAM table as written.
 /// Always writes v2 (`USERS_VER`): a v1 image adopted at load goes to disk as v2 at its first flush.
 fn flush(t: &mut Table) -> Result<(), UsersError> {
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))] if FLUSH_FAIL.swap(false, core::sync::atomic::Ordering::AcqRel) { return Err(UsersError::Volume); } // PATHAUTH3 R2.10: the witness's forced flush failure
     if seat_with(t) == SEAT_UNAFS { return flush_unafs(t); } // BOOTFATSEAM (B453, R99): on a native root the store is /system/USERS.DAT; the FAT body below is the FAT-root boot's
     let fs = store_mount().map_err(|_| UsersError::Volume)?;
     let mut img = [0u8; USERS_IMAGE_MAX];
@@ -1601,6 +1602,9 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
     };
     let saved = t.rows;
     let uid = t.rows[i].uid;
+    // PATHAUTH3 R2.10 (SR10269): the FAT home and its record go FIRST (parked in place, under TABLE), so a later user
+    // of the same name never inherits them; a failed flush puts both back.
+    let parked = if seat_with(&mut t) == SEAT_UNAFS { None } else { delete_park_home(name, uid)? };
     let n = t.count as usize;
     for j in i..n - 1 {
         t.rows[j] = t.rows[j + 1];
@@ -1609,12 +1613,16 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
     t.count -= 1;
     match flush(&mut t) {
         Ok(()) => {
-            serial_println!("[users] delete user={} uid={} (slot {} freed; uid never reissued, next_uid={})", core::str::from_utf8(name).unwrap_or("?"), uid, i, t.next_uid);
+            serial_println!("[users] delete user={} uid={} home={} (slot {} freed; uid never reissued, next_uid={})", core::str::from_utf8(name).unwrap_or("?"), uid, parked.as_ref().map_or("none", |p| p.parked.as_str()), i, t.next_uid);
             Ok(uid)
         }
         Err(e) => {
             t.rows = saved;
             t.count += 1;
+            if let Some(p) = parked.as_ref() {
+                delete_unpark_home(p);
+            }
+            serial_println!("[users] delete rolled-back name={}", core::str::from_utf8(name).unwrap_or("?"));
             Err(e)
         }
     }
@@ -4307,29 +4315,29 @@ fn homeuid_leaf(leaf: &str) -> alloc::string::String {
     leaf.to_ascii_uppercase()
 }
 
-/// The uid `HCRON/HOMEUID/<NAME>` holds (`Ok(None)` = no record).
-fn homeuid_read(fs: &FatFs, leaf: &str) -> Result<Option<u32>, UsersError> {
+/// What `HCRON/HOMEUID/<NAME>` holds (`Ok(None)` = no record). PATHAUTH3 R2.11: the uid and the store.
+fn homeuid_read(fs: &FatFs, leaf: &str) -> Result<Option<pathauth_core::HomeRec>, UsersError> {
     let Some(fc) = homeuid_fc(fs, false)? else { return Ok(None) };
     match fat_read_in(fs, fc, &homeuid_leaf(leaf), 64)? {
         None => Ok(None),
-        Some(b) => homeuid_parse(&b).map(Some).ok_or(UsersError::Volume),
+        Some(b) => pathauth_core::homeuid_decode(&b, store_id()).map(Some).ok_or(UsersError::Volume),
     }
 }
 
-/// A record's uid (`None` = not a record this kernel wrote).
-fn homeuid_parse(b: &[u8]) -> Option<u32> {
-    (b.len() >= 4).then(|| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+/// The record's raw bytes (kept by `delete_user` to put back on a rollback).
+fn homeuid_raw(fs: &FatFs, leaf: &str) -> Option<alloc::vec::Vec<u8>> {
+    let fc = homeuid_fc(fs, false).ok()??;
+    fat_read_in(fs, fc, &homeuid_leaf(leaf), 64).ok()?
 }
 
-/// Write home `leaf`'s record: `uid`.
+/// Write home `leaf`'s record: `uid`, issued by this store.
 fn homeuid_write(fs: &FatFs, leaf: &str, uid: u32) -> Result<(), UsersError> {
-    let fc = homeuid_fc(fs, true)?.ok_or(UsersError::Volume)?;
-    fat_write_in(fs, fc, &homeuid_leaf(leaf), &homeuid_record(uid))
+    homeuid_write_rec(fs, leaf, pathauth_core::HomeRec { uid, store: store_id() })
 }
 
-/// The record's bytes for `uid`.
-fn homeuid_record(uid: u32) -> alloc::vec::Vec<u8> {
-    uid.to_le_bytes().to_vec()
+fn homeuid_write_rec(fs: &FatFs, leaf: &str, rec: pathauth_core::HomeRec) -> Result<(), UsersError> {
+    let fc = homeuid_fc(fs, true)?.ok_or(UsersError::Volume)?;
+    fat_write_in(fs, fc, &homeuid_leaf(leaf), &pathauth_core::homeuid_encode(rec))
 }
 
 /// Park home `leaf` (in `HOME`, first cluster `home_fc`) as `<uid 8 hex>.<NNN>`, the first free; its record goes.
@@ -4396,10 +4404,14 @@ fn fat_home_judge(fs: &FatFs, home_fc: u32, leaf: &str, uid: u32) -> Result<&'st
         return Ok("held"); // the migration parked it: a fresh one is made
     }
     let rec = homeuid_read(fs, leaf)?;
-    match pathauth_core::fat_home_verdict(rec, uid, migrated) {
+    let (v, why) = pathauth_core::fat_home_store_verdict(rec, uid, store_id(), migrated);
+    match v {
         pathauth_core::FatHome::Keep => Ok("exists"),
         pathauth_core::FatHome::Adopt => homeuid_write(fs, leaf, uid).map(|_| "exists"),
-        pathauth_core::FatHome::Hold => fat_park_home(fs, home_fc, leaf, rec.unwrap_or(0)).map(|_| "held"),
+        pathauth_core::FatHome::Hold => {
+            serial_println!("[users] home=HOME/{} held reason={}", leaf, why);
+            fat_park_home(fs, home_fc, leaf, rec.map_or(0, |r| r.uid)).map(|_| "held")
+        }
     }
 }
 
@@ -4451,4 +4463,121 @@ fn linux_end_for(closing: &str) -> usize {
         screen_notice(b"Linux programs ended", text.as_bytes());
     }
     n
+}
+
+// =====================================================================================================================
+// PATHAUTH3 R2.10 / R2.11 / C10 / C12 (LEDGER SR10269) — store identity and delete order.
+// =====================================================================================================================
+
+/// The users store's id: header bytes 16..24 (inside the header crc), mirrored in `HCRON/STOREID`. 0 = not settled.
+static STORE_ID: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+const STOREID_LEAF: &str = "STOREID";
+
+fn store_id() -> u64 {
+    STORE_ID.load(core::sync::atomic::Ordering::Acquire)
+}
+
+/// The id a store image's header carries (0 = none: an older kernel wrote it).
+fn header_store_id(img: &[u8]) -> u64 {
+    if img.len() >= USERS_HDR_LEN && img[8] == USERS_VER {
+        u64::from_le_bytes([img[16], img[17], img[18], img[19], img[20], img[21], img[22], img[23]])
+    } else {
+        0
+    }
+}
+
+fn fresh_store_id() -> u64 {
+    let mut r = [0u8; 32];
+    let _ = crate::rand::fill(&mut r);
+    u64::from_le_bytes([r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]]) | 1
+}
+
+/// Settle the store id at load: the header's id; a header with none (an older kernel's image) ADOPTS the mirror
+/// (C10), else a fresh id; `None` (a fresh or refused store) takes a fresh id. The mirror is rewritten when it
+/// differs; the header takes the id at the next flush.
+fn store_id_settle(fs: &FatFs, header: Option<u64>) {
+    let hc = fat_dir_fc(fs, 0, pathauth_core::HCRON_DIR, false).ok().flatten();
+    let mirror = hc.and_then(|fc| fat_read_in(fs, fc, STOREID_LEAF, 16).ok().flatten()).filter(|b| b.len() == 8).map(|b| u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]));
+    let (id, from) = match header {
+        Some(h) if h != 0 => (h, "header"),
+        Some(_) => match mirror {
+            Some(m) if m != 0 => (m, "mirror"),
+            _ => (fresh_store_id(), "new"),
+        },
+        None => (fresh_store_id(), "new"),
+    };
+    STORE_ID.store(id, core::sync::atomic::Ordering::Release);
+    if mirror != Some(id) && fs.write_veto().is_none() {
+        if let Ok(Some(fc)) = fat_dir_fc(fs, 0, pathauth_core::HCRON_DIR, true) {
+            if let Ok((de, l, o)) = fs.locate_in_dir(fc, STOREID_LEAF) {
+                let _ = fs.delete_located(l, o, de.first_cluster());
+            }
+            let _ = fat_write_in(fs, fc, STOREID_LEAF, &id.to_le_bytes());
+        }
+    }
+    serial_println!("[users] store id={:016x} from={}", id, from);
+}
+
+/// What `delete_user` parked, to put back on a failed flush.
+struct Parked {
+    leaf: alloc::string::String,
+    parked: alloc::string::String,
+    record: Option<alloc::vec::Vec<u8>>,
+}
+
+/// R2.10 steps 1-2: park the user's FAT home in place and drop its record (kept in memory). No home: `None`.
+fn delete_park_home(name: &[u8], uid: u32) -> Result<Option<Parked>, UsersError> {
+    let Ok(fs) = store_mount() else { return Ok(None) };
+    let leaf = core::str::from_utf8(name).map_err(|_| UsersError::BadName)?;
+    let home_fc = match fs.locate_in_dir(0, "HOME") {
+        Ok((de, _, _)) if de.is_dir => de.first_cluster(),
+        _ => return Ok(None),
+    };
+    match fs.locate_in_dir(home_fc, leaf) {
+        Ok((de, _, _)) if de.is_dir => {}
+        _ => return Ok(None),
+    }
+    let record = homeuid_raw(&fs, leaf);
+    let parked = fat_park_home(&fs, home_fc, leaf, uid).map_err(|e| {
+        serial_println!("[users] delete refused reason=homes-full name={}", leaf);
+        e
+    })?;
+    Ok(Some(Parked { leaf: alloc::string::String::from(leaf), parked, record }))
+}
+
+/// R2.10 step 4: a failed flush puts the home back under its name and rewrites its record.
+fn delete_unpark_home(p: &Parked) {
+    let Ok(fs) = store_mount() else { return };
+    let Ok((de, _, _)) = fs.locate_in_dir(0, "HOME") else { return };
+    let home_fc = de.first_cluster();
+    let back = fs.rename_entry(home_fc, &p.parked, &p.leaf).is_ok();
+    let rec = match (&p.record, homeuid_fc(&fs, true)) {
+        (Some(b), Ok(Some(fc))) => fat_write_in(&fs, fc, &homeuid_leaf(&p.leaf), b).is_ok(),
+        (None, _) => true,
+        _ => false,
+    };
+    serial_println!("[users] home=HOME/{} restored={} record={}", p.leaf, back, rec);
+}
+
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+static FLUSH_FAIL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The witness's `delete-user-rollback` leg: the next store flush fails.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn pathwit_flush_fail_once() {
+    FLUSH_FAIL.store(true, core::sync::atomic::Ordering::Release);
+}
+
+/// The witness's `homeuid-other-store` leg: plant a record naming `uid` issued by another store.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn pathwit_homeuid_plant_store(name: &str, uid: u32) -> bool {
+    store_mount().ok().is_some_and(|fs| homeuid_write_rec(&fs, name, pathauth_core::HomeRec { uid, store: store_id() ^ 0x5a5a }).is_ok())
+}
+
+/// Does the FAT home `HOME/<name>` exist, and does its record?
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn pathwit_home_and_record(name: &str) -> (bool, bool) {
+    let Ok(fs) = store_mount() else { return (false, false) };
+    let home = fs.locate_in_dir(0, "HOME").ok().is_some_and(|(de, _, _)| fs.locate_in_dir(de.first_cluster(), name).is_ok());
+    (home, homeuid_raw(&fs, name).is_some())
 }

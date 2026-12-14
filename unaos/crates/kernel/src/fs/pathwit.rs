@@ -282,6 +282,34 @@ pub fn selftest() {
             serial_println!("[pathauth] probe=fat-home-recreated first={:?} planted={} second={:?} -> {}", first.map(|_| ()), planted, second, if ok { "refused (parked, fresh home)" } else { "SERVED (hole: the old home was adopted)" });
             if ok { t.refused += 1 } else { t.hole("fat-home-recreated") }
             let _ = crate::fs::users::pathwit_unpark(other);
+            // PATHAUTH3 R2.11 (SR10269) homeuid-other-store: a record with this user's uid issued by another users
+            // store (a recreated store reissues uids) is another person's home.
+            let planted = crate::fs::users::pathwit_homeuid_plant_store("pawitu", uid);
+            let third = crate::fs::users::ensure_home(WIT_USER);
+            let ok = planted && third == Ok("held-fresh");
+            serial_println!("[pathauth] probe=homeuid-other-store planted={} verdict={:?} -> {}", planted, third, if ok { "refused (parked, fresh home)" } else { "SERVED (hole: another store's home adopted)" });
+            if ok { t.refused += 1 } else { t.hole("homeuid-other-store") }
+            let _ = crate::fs::users::pathwit_unpark(uid);
+            // PATHAUTH3 R2.10 (SR10269) delete-user-rollback: delete_user parks the home and drops its record BEFORE it
+            // flushes; a failed flush puts the user, the home and the record back. Then a real delete parks the home.
+            let dn: &[u8] = b"pawitdl";
+            let _ = crate::fs::users::delete_user(dn);
+            match crate::fs::users::create_user_unset(dn) {
+                Ok(duid) => {
+                    let homed = crate::fs::users::ensure_home(dn).is_ok();
+                    crate::fs::users::pathwit_flush_fail_once();
+                    let failed = crate::fs::users::delete_user(dn).is_err();
+                    let (home_back, rec_back) = crate::fs::users::pathwit_home_and_record("pawitdl");
+                    let row_back = crate::fs::users::id_of(dn) == Some(duid);
+                    let deleted = crate::fs::users::delete_user(dn).is_ok();
+                    let (home_after, rec_after) = crate::fs::users::pathwit_home_and_record("pawitdl");
+                    let ok = homed && failed && home_back && rec_back && row_back && deleted && !home_after && !rec_after;
+                    serial_println!("[pathauth] probe=delete-user-rollback failed={} home-back={} record-back={} row-back={} deleted={} home-after={} record-after={} -> {}", failed, home_back, rec_back, row_back, deleted, home_after, rec_after, if ok { "refused (no home inherited)" } else { "SERVED (hole: the delete order leaks the home)" });
+                    if ok { t.refused += 1 } else { t.hole("delete-user-rollback") }
+                    let _ = crate::fs::users::pathwit_unpark(duid);
+                }
+                Err(_) => serial_println!("[pathauth] probe=delete-user-rollback skip (could not make the user)"),
+            }
         }
         // PATHAUTH3 R2.7 (SR10269) boot-root-list: a program's listing of the boot FAT root shows no kernel-only name.
         {
