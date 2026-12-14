@@ -2586,7 +2586,7 @@ consume on the Pi. Lighting the desktop on Orin =
    ancestors of HEAD; see §8.0's correction. Steps 2–4 are the whole remaining
    job, which is why this is a short arc and not a long one.
 2. add `pidesk` to the tegra build recipe — note the knob class: `pidesk`/
-   `quarry`/`pirast` are curated in arroyo's `K8_FEATS` block, not
+   `quarry` are curated in arroyo's `K8_FEATS` block, not
    `builder/src/main.rs`; the Orin analogue is the `esp-jetson` recipe. **This is
    larger than one list entry:** `pidesk`/`quarry`/`livecon` have no
    env→feature mapping in arroyo's top-level `_feats` map at all, so

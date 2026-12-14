@@ -1,5 +1,7 @@
 # The Software Rasterizer (`rast`)
 
+> **Status (VUG exit, 2026-12-14):** the kernel demo (`rast_demo.rs`, the ORIN-RASTGLASS probe, the `rast`/`pirast`/`rastmc` features, the `UNAOS_RAST`/`UNAOS_PIRAST`/`UNAOS_RASTMC` knobs) left the kernel. The `rast` crate stays: host-tested by `cargo test -p rast`, type-checked no_std on both kernel targets (GATE-RASTLIB). The wire-in sections below are history.
+
 `rast` (`unaos/crates/rast/`) is the platform-neutral 3D target layer: a small,
 deterministic, `no_std`, zero-alloc-in-the-hot-path software renderer. It has two
 jobs.

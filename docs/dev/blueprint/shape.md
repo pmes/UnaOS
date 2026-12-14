@@ -11,7 +11,7 @@
 | id | statement | anchor | held by |
 |---|---|---|---|
 | BP-shape-1 | The syscall ABI is declared once, in `una-abi`; both kernels and every `user-*` crate import it. No crate re-types a number. | `unaos/crates/una-abi/src/lib.rs:4-17`; `unaos/Cargo.toml` members comment | compile (a divergence is a type error) |
-| BP-shape-2 | A capability both rings need is ONE `no_std` core in `unaos/libs/`, linked by the kernel and the host/ring-3 owner (seam `shared-core`). | `Cargo.toml:9-60`; `unaos/crates/kernel/Cargo.toml:3897-3996` | `gates` arch row `sharedcore` leg (`unaos/scripts/arch-check.py:17`) |
+| BP-shape-2 | A capability both rings need is ONE `no_std` core in `unaos/libs/`, linked by the kernel and the host/ring-3 owner (seam `shared-core`). | `Cargo.toml:9-60`; `unaos/crates/kernel/Cargo.toml:3853-3952` | `gates` arch row `sharedcore` leg (`unaos/scripts/arch-check.py:17`) |
 | BP-shape-3 | Kernel targets: x86_64 is `+soft-float` with MMX/SSE/AVX off; aarch64 is `+v8a,+strict-align,+neon`. | `unaos/x86_64-unaos.json:8`; `unaos/aarch64-unaos.json:7` | build |
 | BP-shape-4 | Names in any file both arches compile are subsystem names, never board names (R16). | `docs/dev/LAWS.md:185` | `gates` row `neutral` (`tools/neutral-check.py`, exceptions `tools/neutral.allow`, SR166) |
 | BP-shape-5 | ONE OS: experience-layer code gates on its feature knob, never on `target_arch` without a stated hardware reason. | `docs/dev/LAWS.md:186-188` | unheld (review) |
@@ -25,7 +25,7 @@
 | BP-shape-13 | The hardware census is ONE table read from the drivers' own registries (HWREPORT B725, BP-bar-25): the PCI function table the boot's PCI init records once (config reads, MF-gated), the xHCI slot table (a non-waiting loan), the EHCI endpoint table (`try_lock`), each class driver's own slot or id, the SATA and SD block registries, the SMC and the MADT count. It issues no transfer and no bus walk of its own; a held registry marks the census busy, never guessed. Driver = the claiming module's name or `none`; state = `up` / `held` / `absent` / `refused:<why>`. | `unaos/crates/kernel/src/hw.rs:88` (`census`); `unaos/crates/kernel/src/arch/x86_64/pci.rs:1218` (`functions`) `unaos/crates/kernel/src/arch/x86_64/pci.rs:1173` (the one recording call); `unaos/crates/kernel/src/drivers/xhci/mod.rs:18006` (`census_slots`); `unaos/crates/kernel/src/drivers/ehci/mod.rs:19989` (`census`) | `tests hwreport` (`:: HWREPORT: … rows_ok=1 -> PASS ::`: per-bus rows equal the registries' counts) |
 
 ## 3. Seams
-- Ring 0 may call: the `unaos/libs/` cores, `una-abi`, `unaos/crates/net`, `unaos/crates/rast`, `unaos/crates/boot-info`, `unaos/crates/xusb-fw`. Never `libs/`, `handlers/`, `vessels/` (`unaos/Cargo.toml` `exclude = ["libs"]`).
+- Ring 0 may call: the `unaos/libs/` cores, `una-abi`, `unaos/crates/net`, `unaos/crates/boot-info`, `unaos/crates/xusb-fw`. Never `libs/`, `handlers/`, `vessels/` (`unaos/Cargo.toml` `exclude = ["libs"]`).
 - Ring-3 ELFs may call: `una-abi`, the `unaos/libs/` cores. Host userspace may call the cores and `libs/`.
 - `unaos/libs/sys/helm` is a root-workspace member; the kernel does not link it at 1719fe54 (absent from `unaos/crates/kernel/Cargo.toml` path deps).
 
