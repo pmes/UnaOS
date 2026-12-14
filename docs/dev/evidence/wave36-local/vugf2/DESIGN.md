@@ -1,5 +1,9 @@
 # VUGF2 — DESIGN: user-vug links vugface_core and becomes the UnaOS-native CAD app (task F2)
 
+**ROUND 3 (after MEASURE: FAIL on round 2).** Round 2 is kept; its superseded text is marked `[R3]` and the section
+`ROUND 3` at the end holds. In particular the ring-3 save protocol of §R2.1 is WITHDRAWN: the save is one kernel
+operation (§R3.1).
+
 **ROUND 2 (after MEASURE: FAIL on round 1).** Round 1 is kept below. Wrong facts are corrected in place and marked
 `[R2]`. The section `ROUND 2` at the end SUPERSEDES round 1 on: the save road, the arroyo recipes, the memory model and
 budget, aarch64 (compile-only, staged on no image), C2's effect, what moves into the core (C1), the idle wake, Save /
@@ -469,7 +473,7 @@ opening a .vug (C5 held); the file leg on a QEMU leg with no writable home (SKIP
 This section is read at `4a64b98b8`, like round 1. Every `[R2]` mark above points here. The coordinator's twelve seat
 decisions are taken as given; each subsection below says how the design meets one of them, from the code.
 
-## R2.0 Commit order (supersedes section 6's table)
+## R2.0 Commit order (supersedes section 6's table) [R3: SUPERSEDED by §R3.0]
 
 Each commit leaves `./arroyo check` green on both arches and the named host suites green. D1 is a dependency owned
 elsewhere, not an F2 commit.
@@ -488,7 +492,7 @@ elsewhere, not an F2 commit.
 C3 needs D1 on this line. If D1 has not reached the CAD line when C3 starts, C3 stops. It does not write the ring-key
 table a second time.
 
-## R2.1 The ONE save: swap + adopt, in `vein_ring3::files`
+## R2.1 The ONE save: swap + adopt, in `vein_ring3::files` [R3: WITHDRAWN. A ring-3 swap can leave neither file whole when two programs save one path, adopts a planted `.new`, and cannot keep owner / `grants:*` rows (reserved keys ring 3 can never set, vfs.rs:3567-3580). The save is one kernel operation, §R3.1; the attribute copy of step 2 is gone with the swap]
 
 **Where it lives.** It goes in `vein_ring3::files`, not `wholefile_core`. The reasons are in the code:
 - `wholefile_core` is on neither this line nor main; it lives on `exec-readside` (tip 0105c929a).
@@ -642,7 +646,7 @@ build_user_xwin_x86() {   # $1 crate dir, $2 NAME (target/<NAME>-X86.ELF), $3 wh
 build_user_vugcad_x86() { build_user_xwin_x86 user-vug VUGCAD "Vug" user-vugcad-x86.ld vugcad --features cad; }   # VUGF2
 ```
 
-`build_user_vugcad_x86` is called on the five x86 lines where `build_user_stria_x86` is called today: arroyo:4872
+[R3: only in the two recipes whose image stages it, §R3.6] `build_user_vugcad_x86` is called on the five x86 lines where `build_user_stria_x86` is called today: arroyo:4872
 (`launch_x86_64`), :5935 (`test_x86_64`), :10105 (`esp_x86`), :10170 (`vm_image`), :10219 (`fat_img`). Each gets the line
 `    build_user_vugcad_x86  # VUGF2: target/VUGCAD-X86.ELF — staged as APPS/VUGCAD.ELF`.
 
@@ -693,7 +697,7 @@ after                    _failed="${_failed} ${_crate}${_feat:++$_feat}"
 
 - `top` is the window's end: `USER_XWIN_VA_X86 + USER_WINDOW_BYTES` on x86, `args().window_base() + USER_WINDOW_BYTES`
   on aarch64.
-- `stack` is the app's own `PT_GNU_STACK` `p_memsz`, read from its ELF headers at `__ehdr_start`. That is the
+- [R3: replaced by the link-time symbol `__una_stack_bytes`, §R3.4] `stack` is the app's own `PT_GNU_STACK` `p_memsz`, read from its ELF headers at `__ehdr_start`. That is the
   `-z stack-size` its build passed, so the app holds no literal for it.
 - When the kernel memory job publishes `SYS_MEM_ROOM` (79) in una-abi, `room` is its answer; until then, the break
   arithmetic. user-vug writes no literal 79 (a hand-typed syscall number would be a second copy of the ABI).
@@ -827,7 +831,7 @@ That is a duplicate, and C2 does not touch it. user-big uses a bare `Sbrk` alloc
 
 Aether's and Stria's move onto it is owed in their own lanes' rows. F2 adds only the module and its first caller.
 
-**No new literal 288.** `create_largest` asks for `OPEN_SIZE` and steps both sides down by 15/16 while
+**No new literal 288.** [R3: no walk-down; §R3.5] `create_largest` asks for `OPEN_SIZE` and steps both sides down by 15/16 while
 `SYS_WIN_CREATE` answers `-EINVAL`. A refused size costs nothing: the geometry test comes before any allocation
 (x86 syscall.rs:3573-3575). From 800 x 600 the walk takes 17 refusals and keeps 284 x 213 at the 288 cap. The granted
 geometry is then read from the info page, never assumed. A published cap constant would remove the walk (open
@@ -861,7 +865,7 @@ Notes:
 - Plain `s` still saves through the core's predicate. Menu items carry no shortcut field (`MenuWireItem`,
   lib.rs:789-796), so Cmd+S still has no server.
 
-**Close and a dirty document.**
+**Close and a dirty document.** [R3: the bound pauses while the app's own sheet is up, §R3.2]
 
 | case | x86 + wc | x86 without wc | aarch64 |
 |---|---|---|---|
@@ -909,7 +913,7 @@ so it shares the crystal's `"z"`. The guard is C3's byte compare of VUG / VUGC /
 
 ## R2.9 The test (supersedes section 6's named test)
 
-**Staging and launch.**
+**Staging and launch.** [R3: login + unafs, and the marker check, §R3.3]
 - Knob: `UNAOS_VUGCADTYPIST=1` on `./arroyo test <secs>` (x86 QEMU, `test_x86_64`, arroyo:5925). It is arroyo-only, like
   `UNAOS_INSTTYPIST` (arroyo:6147-6158).
 - It selects `scripts/specs/x86-vugcad.spec`, the `UNAOS_SPLASHLANE` pattern (arroyo:5494).
@@ -1033,15 +1037,15 @@ remedy is a seat ruling (open point R2-6). The MIME spelling is also open; this 
 
 ## R2.13 Open points remaining
 
-- **R2-1.** The swap save releases the old file's FILEVERSIONS ring (R2.1). Either accept it, or have the seat rule on
+- **R2-1.** [R3: replaced by the kernel replace's owed work, §R3.1] The swap save releases the old file's FILEVERSIONS ring (R2.1). Either accept it, or have the seat rule on
   a version-keeping replace: a native in-place truncating write keeps the inode, but on a `selfdiag` kernel
   `PATH_W_TRUNC` unlinks.
-- **R2-2.** A published window cap (`FB_WIN_MAX_W/H` in una-abi) would replace the 15/16 size walk. The kernel's own
+- **R2-2.** [R3: DECIDED, `WIN_LEGACY_MAX_EDGE`, §R3.5] A published window cap (`FB_WIN_MAX_W/H` in una-abi) would replace the 15/16 size walk. The kernel's own
   copy reading it is a kernel line.
-- **R2-3.** Whether `SYS_ATTR_SET` lets a file's owner write `grants:<p>` rows, so the swap can carry them. Not read.
+- **R2-3.** [R3: ANSWERED, no: reserved keys, vfs.rs:3567-3580; moot] Whether `SYS_ATTR_SET` lets a file's owner write `grants:<p>` rows, so the swap can carry them. Not read.
 - **R2-4.** The text-to-Doc memory factor behind `Journal::set_depth`. There is no measurement; a vugface_core heap case
   (undo history of N edits) would give it.
-- **R2-5.** CLOSE_REQ's 3000 ms bound against a person answering the save sheet: the kill can come first. This is the
+- **R2-5.** [R3: DECIDED, K2, §R3.2] CLOSE_REQ's 3000 ms bound against a person answering the save sheet: the kill can come first. This is the
   WM's rule, not the app's.
 - **R2-6.** A Vug MIME's type object: a TYPE_FACTS row (type_registry_core, which the kernel links), or a type object
   that ring 3 or the installer creates under `/system/filetypes`. The spelling (`model/x-vug` here) is also open.
@@ -1050,3 +1054,282 @@ remedy is a seat ruling (open point R2-6). The MIME spelling is also open; this 
 - **R2-9.** Whether the knob-parity gate accepts the arroyo-only `UNAOS_VUGCADTYPIST`, and whether the QEMU leg has a
   session home (without one, the save leg is SKIP).
 - **R2-10.** `WHEEL_DETENT_DY`'s value.
+
+---
+
+# ROUND 3
+
+This round is read at `4a64b98b8`, like rounds 1 and 2; the sibling designs it cites are read from their working
+copies (SBRKCEIL `/home/pmes/src/github.com/pmes/exec/scratch/sbrkceil/DESIGN.md`, BIGWIN `.../scratch/bigwin/DESIGN.md`)
+and the UnaFS replace from `exec-unafsreplace` (tip 73752d5a3). Nothing was built or run. Kernel code shapes below are
+for the executor; exact text is given where the seat asked for it (una-abi, the close bound, the recipes).
+
+## R3.0 Commit order (supersedes §R2.0)
+
+| # | commit | owner | depends on | gate |
+|---|---|---|---|---|
+| K1 | **PATHREPLACE**: `PATH_W_REPLACE` on `SYS_PATH_WRITE` -> `MountTable::put_file_atomic` under the caller (§R3.1) | kernel / fs lane | SBRKCEIL step 1 (`usermem`, for the body's charge) | `./arroyo check`; a `tests pathreplace` fixture (R80: a fixture, never at boot) per §R3.1's table rows that QEMU can drive (first save, second save, read-back refusal by a planted short read is NOT drivable: host test instead); `./arroyo test` |
+| K2 | **CLOSEHOLD**: the close bound does not count while the app's own sheet is up (§R3.2) | kernel / wm lane | none | `./arroyo check`; `tests appmenu` unchanged |
+| K3 | **WINEDGE**: `WIN_LEGACY_MAX_EDGE` published in una-abi; the kernel's six `FB_WIN_MAX_*` read it (§R3.5) | kernel lane | none | `./arroyo check` (both arches) |
+| S1 | `vein_ring3::files`: `replace` as ONE call, `unlink`, `stat`, `read_whole` sized once; no `.new`, no adopt, no probe (§R3.1) | F2 | K1 (until K1, `replace` answers the kernel's `-EINVAL` by name) | `cargo test -p vein_ring3`; `./arroyo check` |
+| S2 | the heap's larger class (§R2.5, unchanged) | F2 | | as §R2.0 |
+| S3 | `vein_ring3::win`: create (wish, then the legacy edge once), geometry by window id, the RGBA / XRGB present (§R3.5) | F2 | K3 | `cargo test -p vein_ring3`; `./arroyo check` |
+| D1 | KEYNAMECORE (§R2.6, unchanged) | Stria line | | |
+| C1 | vugface_core takes the face decisions (§R2.6; `DiskIo::replace` is now `files::replace`'s one call) | F2 | | as §R2.0 |
+| C3 | the `vugcad` bin, deps, named profile rows, build-std, link scripts, `res/`, the stack symbol (§R3.4) | F2 | D1 | as §R2.0 |
+| C4 | arroyo + builder: the parameterised recipes with the stack variable (§R3.4), VUGCAD built in the two staging recipes (§R3.6) | F2 | | as §R2.0 |
+| C6 | the login + unafs selftest leg (§R3.3), spec, docs | F2 | K1, K2 not needed for the test, the marker check of §R3.3 made once | the named test |
+
+## R3.1 The save is ONE kernel operation
+
+### What `MountTable::put_file_atomic` does today (vfs.rs:4038-4060), read with its backends
+
+Steps: `put_file(<path>.new)` (vfs.rs:4003-4011: an existing `.new` is unlinked, then `create`, then `write_all_at` in
+64 KiB writes), `read_back(<path>.new)` (stat size + 64 KiB reads, :4063-4080), `unlink(path)`, `rename(<path>.new,
+path)`; a backend with no rename answers `Unsupported` and the data is `put_file`d straight to `path` (`Ok(false)`).
+It is one body, always compiled on both arches (vfs.rs:3997-4001), so it behaves the SAME on the `selfdiag` and the
+non-`selfdiag` kernel: the flavours differ only in what the OLD `PATH_W_TRUNC` does (selfdiag `put_file` vs x86's
+truncate in place, §R2.1), not here. It holds no lock across its steps (:4027-4031: "a caller serializes the writers").
+
+| kept / lost today | native UnaFS (`NativeBackend`, vfs.rs:1728+) | FAT (`FatBackend`, vfs.rs:1269+) |
+|---|---|---|
+| inode / object id | LOST: the saved file is the `.new` object (`create_file`, :1866-1868); the old inode is released by `unlink` (:1943-1956 -> unafs fs.rs:2850-2864: data, spilled attributes, inode, map slot) | no ids (directory entries); the entry is the renamed `.new` entry (`rename_entry` same parent, :1555-1578) |
+| versions (FILEVERSIONS) | LOST: the old inode's ring goes with it ("`unlink` releases every version with the inode", unafs versions.rs header); the new file has none (a fresh create + write makes none) | none exist |
+| owner | REPLACED by the saver: `create` stamps `owner = principal` (:1873-1881) unless the kernel creates or the parent is under a system tree (ROOTACL) | none (ROOTACL / `write_veto` gate the volume) |
+| `grants:*` rows | LOST with the old inode; reserved keys only the kernel sets (vfs.rs:3567-3580), so no ring-3 caller can put them back | none |
+| other attributes (`una:type`, ...) | LOST with the old inode | none (attribute calls answer `-ENOTSUP`) |
+| a grantee's save | `create(.new)` asks the PARENT directory's write ACL (:1855-1857): a person granted write on the FILE but not on its folder cannot save at all; one granted both becomes the file's owner | the volume's gate |
+| `NoSpace` | the whole new contents must fit beside the old (the old keeps its blocks until the unlink): `put_file(.new)` fails, `.new` unlinked, `path` untouched, `Err` | same shape; FAT free clusters |
+| cut during `.new` write | `path` old and whole (each MountTable op is one CoW transaction, :4030-4031); `.new` partial | `path` old; `.new` partial; FAT has no transaction: a cut inside one op can leave lost clusters or a torn entry |
+| cut after read-back, before unlink | `path` old and whole; `.new` new and whole | same, no transaction |
+| **cut between unlink and rename** | NO `path`; `.new` whole. Only prefs' `read_domain` adopts it (prefs.rs:36); every other reader sees the file missing | same |
+| cut after rename | new and whole | same, no transaction |
+| two writers of one path | no lock: their `.new` writes and swaps interleave; one read-back can pass over bytes the other then replaces | same |
+| a planted `.new` | `put_file(.new)` unlinks it first under the caller: a `.new` the caller cannot unlink refuses the save (nothing adopted) | same |
+
+Where this is weaker than "inode, versions, owner, grants and attributes kept; old or new whole after any cut": inode,
+versions, owner, grants, attributes, the grantee's save, and the cut window between unlink and rename. All of it is
+**the kernel replace's owed work** (the S3 arc): bind the body to the UnaFS crate's `replace_fresh` (exec-unafsreplace
+fs.rs:3553: ONE transaction, "never neither, never both", a new inode with `attributes` in its first write), which is
+being changed under UNAFSPERMIT to carry the version ring and keep the replaced contents as the newest version; the
+kernel passes the old inode's rows (owner and `grants:*` included, the kernel being allowed them) as `attributes`. The
+inode id still changes under `replace_fresh` (its doc: "a NEW inode — the old id is invalidated"); `replace_data`
+(same file: same id, same attributes, `keep_version`) is the crate verb that keeps the id, named here for the S3 arc's
+choice. When the S3 arc lands, `PATH_W_REPLACE`'s body changes and nothing in ring 3 does. FAT stays weaker by nature:
+no transaction, no rows to keep.
+
+### The flag: `PATH_W_REPLACE` (K1)
+
+Chunking: the SMALLEST correct shape is no chunking and no kernel-held object. The request carries only the path
+(SELFDIAG layout, no data); the body is `SYS_PATH_WRITE`'s third and fourth arguments, a pointer and a length into the
+caller's own memory. Those two arguments are unused by every write today (x86 `sys_pathio` passes them only as the
+read's out buffer, syscall.rs:30059-30063; aarch64 the same, :26100-26103; x86 non-selfdiag `sys_pathwrite` takes only
+`a0, a1`, :30968). The arch layer copies the body into ONE kernel `Vec` for the call, CHARGED first to the caller's room
+through SBRKCEIL's `usermem` (`ask(Ask { slot, pool: Pool::Heap, bytes: len, kernel_extra: 65_536 /* read_back's one
+chunk */, limit: u64::MAX, what: What::Write })`, SBRKCEIL §R4), committed, and released when the call returns. No
+staging object outlives the call, so nothing needs freeing at exit and no begin/append/commit state exists. A body the
+budget refuses is `-ENOMEM` with usermem's one refusal line; there is no fixed size cap (R90).
+
+**una-abi (GUARDED): every added line, exact text.** Nothing existing changes. Appended at the file's tail. At
+`4a64b98b8` the line before is the file's last line, :3659:
+
+```
+const _: () = assert!(BUS_VERB_R3PREF_UNSET == BUS_VERB_R3PREF_SET + 1 && BUS_VERB_R3PREF_UNSET < BUS_VERB_HOLOCRON_FIRST);
+```
+
+(if BIGWIN's or SBRKCEIL's tail lands first, the line before is THEIR last line; the text below does not change) and
+the added lines, with nothing after them (end of file):
+
+```
+
+// =================================================================================================
+// PATHREPLACE (VUGF2 round 3) — a file's whole contents replaced as ONE kernel operation, as a FLAG of
+// `SYS_PATH_WRITE`, not a new number.
+//
+//   request  [path_len u16][flags u16 = PATH_W_REPLACE][rsv u32 = 0][offset u64 = 0][path]   (no data)
+//   body     SYS_PATH_WRITE's 3rd and 4th arguments: the caller's buffer and its length (0, 0 = an empty file)
+//   return   0 = replaced on the native volume; PATH_REPLACE_PLAIN = replaced on a volume that keeps no
+//            attributes, versions or transactions (FAT); or -errno (-ENOMEM over the caller's room,
+//            -ENOSPC, -EACCES, -EISDIR, -EIO the read-back differed, -EINVAL)
+//
+// The kernel writes `<path>.new`, reads it back and swaps it in (`MountTable::put_file_atomic`) as the CALLER,
+// under the gates its create and unlink ask; one replace at a time. PATH_W_REPLACE is alone (no other flag beside
+// it). A kernel without it answers -EINVAL. Wire: `[pathreplace] path=<p> principal=<w> bytes=<n> volume=<v> -> <r>`.
+// =================================================================================================
+
+/// PATHREPLACE: `SYS_PATH_WRITE` flag — replace `path`'s whole contents with the body (see the block above).
+pub const PATH_W_REPLACE: u16 = 1 << 5;
+const _: () = assert!(PATH_W_REPLACE & (PATH_W_TRUNC | PATH_W_MKDIRS | PATH_W_UNLINK | PATH_R_LIST | PATH_W_RENAME) == 0);
+/// PATHREPLACE: the answer when the volume keeps no attributes, versions or transactions (FAT).
+pub const PATH_REPLACE_PLAIN: i64 = 1;
+
+/// WINEDGE (VUGF2 round 3): the edge ceiling of `SYS_WIN_CREATE` (29) on both arches; the kernel's `FB_WIN_MAX_W/H`
+/// read it. BIGWIN's verb carries surfaces past it.
+pub const WIN_LEGACY_MAX_EDGE: u32 = 288;
+```
+
+20 added lines (one blank line first, which separates them from the line before). `1 << 5` is free among the path flags
+(`TRUNC` 1<<0 :1299, `MKDIRS` 1<<1 :1300, `UNLINK` 1<<2 :1301, `R_LIST` 1<<3 :1730, `RENAME` 1<<4 :2605).
+
+**Kernel shapes (K1), per file:**
+
+- `fs/vfs.rs`, tail (beside RING3RENAME's body, :3770-3815): `static REPLACE_LOCK: crate::sync::Mutex<()>` (the prefs
+  `SAVE_LOCK` type, prefs.rs:218) and `pub fn ring3_replace(mt, path, off, body, who) -> i64`: `off == 0`,
+  `ring3_rename_path_ok(path)` (:3770) and `path.len() + 4 <= PATH_IO_PATH_MAX` else `-EINVAL`; `native` = the
+  RING3RENAME volume test (:3782-3787); lock; `put_file_atomic(path, body, who)`; `Ok(_)` -> 0 when native else
+  `PATH_REPLACE_PLAIN`, `Err(Backend("read-back"))` -> `-EIO`, other errors `attrsys::errno_of`; the wire line.
+  **+20 lines** (comment block 6, code 14).
+- `selfdiag.rs`, tail: `pub fn path_replace(inb, body, caller) -> i64` — `path_fulfil`'s header parse (:80-96),
+  `path_ok`, data empty, `principal_for(path, caller)`, `resident_forget(path)`, `vfs::ring3_replace`. **+16 lines.**
+- `arch/x86_64/syscall.rs`: in `sys_pathio` (selfdiag, :30050) after the copy-in (:30056-30058): **+4 lines** (when the
+  write's flags word is `PATH_W_REPLACE`: take the body, call `selfdiag::path_replace`, release the charge); in
+  `sys_pathwrite` (non-selfdiag, :30968) after `data` (:30990): **+4 lines** calling `vfs::ring3_replace` directly; its
+  signature `fn sys_pathwrite(a0: u64, a1: u64)` -> `(a0, a1, a2, a3)` and the dispatch's `sys_pathwrite(a0, a1)` ->
+  `sys_pathwrite(a0, a1, a2, a3)` on :2624 (**2 same-line changes**); a tail helper `replace_body(ptr, len)` (usermem
+  ask, `alloc` the Vec, `copy_from_user`, commit; and its release): **+12 lines**.
+- `arch/aarch64/syscall.rs`: in `sys_pathio` (:26091) after the copy-in (:26096-26098): **+4 lines**; a tail
+  `replace_body` (aarch64's `copy_from_user(dst, src, n)` shape, :26097): **+12 lines**.
+
+**K1 total: 72 added kernel lines (vfs.rs 20, selfdiag.rs 16, x86 syscall.rs 20, aarch64 syscall.rs 16) and 2
+same-line changes (x86 syscall.rs), plus 20 una-abi lines.** An estimate of the executor's text, not a count of it.
+
+**Ring 3 (S1): `vein_ring3::files::replace(f, path, body) -> Result<Replaced, i64>`** is ONE `SYS_PATH_WRITE` with
+`PATH_W_REPLACE`: `Ok(Replaced::Native)` (0), `Ok(Replaced::Plain)` (`PATH_REPLACE_PLAIN`), `Err(errno)`. `Files::Open`
+and `Files::None` answer `Err(ENOSYS)`. No `.new`, no read-back, no adopt-on-open, no probing, no attribute copy (the
+kernel will carry rows when the S3 arc lands; today they are lost, above). `read_whole` keeps §R2.1's sizing (SYS_STAT,
+one `try_reserve_exact`) and drops the adopt rule; `unlink` and `stat` stay.
+
+**What the person is told** (the core's corner text, `Session::save`):
+
+| answer | corner |
+|---|---|
+| `Native` | `saved <name>` |
+| `Plain` (FAT) | `saved <name> (FAT: no history, a cut during a save can lose it)` |
+| `-ENOMEM` | `save: no room for <n> bytes` (usermem's line on the wire) |
+| `-ENOSPC` | `save: the volume is full; <name> is unchanged` |
+| `-EACCES` | `save: <name> cannot be written by you` |
+| `-EIO` | `save: the written copy read back different; <name> is unchanged` |
+| `-EINVAL` from a kernel without K1 | `save: this system cannot replace a file yet` |
+
+## R3.2 The close bound pauses while the app's own sheet is up (K2)
+
+`appquit_bound_task` (x86 syscall.rs:30290-30310, `#[cfg(feature = "wc")]`) counts `waited` in 50 ms steps to
+`CLOSE_REQ_BOUND_MS`. ONE same-line change, :30303:
+
+```
+before   waited += step;
+after    waited = if crate::video::dialog::blocks_owner(owner) { 0 } else { waited + step }; // CLOSEHOLD (VUGF2 R3): the app's own sheet is up (dialog.rs:214): the bound does not count, and restarts when it closes
+```
+
+`dialog::blocks_owner(owner)` (video/dialog.rs:214-216) is true while the current dialog's owner is `owner`; the
+dialog's owner is the wm key (dialog.rs:745: "x86 slot+1, aarch64 asid"), the key `app_quit_request(win, owner)`
+spawns the task with. Force Quit does not pass through this task (`Action::ForceQuit` -> `force_quit(route)`,
+video/sysmenu.rs:272-276), so it still ends the app at once. Kernel lines: **1 same-line change**. F2 depends on K2
+for §R2.11's dirty-close sheet; without it the sheet still shows, and the bound may kill first (§R2.7's row).
+
+## R3.3 The test leg: login + unafs (supersedes §R2.9's staging)
+
+Knobs: `UNAOS_LOGIN=1 UNAOS_LOGINST=1 UNAOS_UNAFS=1 UNAOS_VUGCADTYPIST=1 ./arroyo test <secs>` (`login` and `loginst`
+arroyo:724, :730; `unafs` :2799). `loginst` seeds the project's test user into USERS.DAT at boot (arroyo:725-729). The
+typist, after the two hold markers, types the shell's `login <name> <password>` (shell.rs:5329 -> `users::shell_verb`,
+users.rs:1082-1094) with the loginst seed's pair, waits for the console's `logged in as` line (users.rs:1093), then
+types `bg /apps/VUGCAD.ELF --selftest`. The pair is NOT written a second time: arroyo reads it out of the one line that
+holds it (users.rs:3218, `boot2_login_entry`'s two byte-string arguments) with `awk`, and passes it to `qmp_type.py`;
+the typist transcript `target/vugcad-typist.log` is the only place it is echoed (open point R3-4). A `bg` launched in
+a session is stamped `user:<name>` (arroyo:712-716), so `SYS_WHOAMI` names the home and the save leg runs: PASS is
+reachable.
+
+**The marker check, made ONCE before C6** (no `UNAOS_WC`): run `UNAOS_LOGIN=1 UNAOS_LOGINST=1 UNAOS_UNAFS=1 ./arroyo
+test 120` and read `target/serial.log` with awk: `awk 'index($0,"[crispy] theme=")'`, `awk 'index($0,":: zeolite:
+resolver bound :53")'`, and the root mount line `awk 'index($0,"root mount / =")'` (it must name the native UnaFS
+volume, or the save leg takes the `Plain` road). Then confirm the login marker reaches the serial log at all: `LC_ALL=C
+grep -a -o -F 'logged in as' <the kernel artifact>` (compiled in) and one typed `login` in that boot, read with
+`awk 'index($0,"logged in as")'` (the console line must be mirrored to serial for the typist to wait on it). If either
+hold marker is WC-only, C6 holds on another line that this check shows printing; it does not add `UNAOS_WC`.
+
+The legs are §R2.9's, with leg 6 now: `files::replace` (first save, `Native`), `read_whole`, byte-equal, volume; a
+second save over it; read again; `files::unlink`; absent. `Plain` -> `save=plain` and the line is SKIP (the leg needs
+the native root). Mutations unchanged.
+
+## R3.4 The stack size: one link-time symbol
+
+The recipes get ONE shell variable for the stack, used twice. aarch64 (on top of §R2.2's after-lines):
+
+```
+before   RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/${crate}/${ld} -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000" \
+after    local stack=0x40000   # one number: the PT_GNU_STACK the loader reads and the symbol the program reads
+after    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/${crate}/${ld} -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=${stack} -C link-arg=--defsym=__una_stack_bytes=${stack}" \
+```
+
+and the same two lines in `build_user_xwin_x86` (§R2.2). The program reads `extern "C" { static __una_stack_bytes: u8; }`
+as `core::ptr::addr_of!(__una_stack_bytes) as usize` (an absolute symbol's address IS its value). The other five
+aarch64 programs gain an unreferenced absolute symbol; the stripped images are expected byte-equal (C4 compares them).
+
+## R3.5 The window size (supersedes §R2.6's walk)
+
+`Win::create(wish)`: `SYS_WIN_CREATE(wish.w, wish.h)`; on `-EINVAL`, ONCE `SYS_WIN_CREATE(min(wish.w, E), min(wish.h,
+E))` with `E = una_abi::WIN_LEGACY_MAX_EDGE` (K3; ring 3 reads it from una-abi, which every ring-3 crate links). No
+walk. When BIGWIN's verb lands (`SYS_WIN_CREATE2`, BIGWIN §3), `Win::create` asks it first and this fallback stays for
+older kernels, at BIGWIN's sha.
+
+K3's kernel side, six same-line changes, each `= 288;` -> `= una_abi::WIN_LEGACY_MAX_EDGE;`:
+x86 memory.rs:538-539, aarch64 boot.rs:101-102, aarch64 mmu_tegra_el0.rs:200-201 (each currently `pub const
+FB_WIN_MAX_W: u32 = 288;` / `..._H`). **Kernel lines: 6 same-line changes.**
+
+`Win::geometry()` scans the info page's per-window rows `0x40 + r * 0x20` for `r` while the row lies inside the
+page (4096 B, `FB_INFO_SIZE` memory.rs:501) and takes the row whose word 1 equals the id `SYS_WIN_CREATE` returned,
+reading w, h, stride, surface offset (x86 syscall.rs:3306-3330). It does not test the magic: **the two arches write
+different magics** — x86 `FB_MAGIC = 0x4E49_5755` (syscall.rs:3337) and aarch64 `FB_MAGIC = 0xFB01_0000`
+(aarch64 syscall.rs:11809, written at :12373) — although x86's comment says they are the same; neither is in
+una-abi. A finding for the kernel lane (open point R3-5); ring 3 keys on the id and a non-zero word 0.
+
+## R3.6 VUGCAD is built only where it is staged (supersedes §R2.2's five call sites)
+
+The builder stages `APPS/VUGCAD.ELF` from `target/VUGCAD-X86.ELF` when present (§R2.2's builder rows). Two recipes
+build it: **`test_x86_64`** (arroyo:5925; the QEMU image the selftest leg boots) and **`esp_x86`** (:10095; the x86
+metal media). `launch_x86_64` (:4863), `vm_image` (:10156) and `fat_img` (:10207) do not; because the builder stages
+whatever file is in `target/`, a VUGCAD-X86.ELF left by an earlier build would still ride into those images (open
+point R3-6).
+
+## R3.7 Unchanged, restated
+
+- The attribute copy and its reserved-key filter are gone with the ring-3 swap.
+- The VUGRENAME queue row, unchanged from §R2.11:
+
+  > VUGRENAME — the crystal demo becomes a fixture image (e.g. `VUGDEMO.ELF`) and the typed name `vug` resolves to
+  > `VUGCAD.ELF`. Kernel sites at 4a64b98b8: shell.rs:2965 (`vug` -> VUG.ELF), WINX-8 (x86 syscall.rs:19327-19450),
+  > aarch64 `uvug_witness` (:10898) and BGRUN-ST (:10555, :10704), and the wm title tests (wm.rs:26836 and siblings);
+  > arroyo `build_user_vug_*` and the builder's VUG rows (main.rs:1316-1325, :1643). Owner: the kernel lane; after F2's C4.
+
+## R3.8 Kernel lines, all of them
+
+| commit | file | added | same-line |
+|---|---|---|---|
+| K1 | fs/vfs.rs | 20 | |
+| K1 | selfdiag.rs | 16 | |
+| K1 | arch/x86_64/syscall.rs | 20 | 2 (signature, dispatch :2624) |
+| K1 | arch/aarch64/syscall.rs | 16 | |
+| K2 | arch/x86_64/syscall.rs | | 1 (:30303) |
+| K3 | arch/x86_64/memory.rs | | 2 (:538-539) |
+| K3 | arch/aarch64/boot.rs | | 2 (:101-102) |
+| K3 | arch/aarch64/mmu_tegra_el0.rs | | 2 (:200-201) |
+| **total** | | **72** | **9** |
+
+Plus una-abi: 20 lines (§R3.1), all appended. F2's own commits (S1-S3, C1-C6) add no kernel line.
+
+## R3.9 Open points
+
+- **R3-1.** K1 waits on SBRKCEIL step 1 (`usermem`); without it the body has no charge and no room rule.
+- **R3-2.** The S3 arc's choice between `replace_fresh` (new id, one transaction, attributes passed in) and
+  `replace_data` (same id and attributes, `keep_version`) for the native body; until it lands, the losses of §R3.1's
+  table stand and the person's corner says only `saved`.
+- **R3-3.** FAT: no transaction under `put_file_atomic`; a cut inside a FAT update is not "old or new". Told as such.
+- **R3-4.** The typist reads the loginst pair from users.rs:3218 with awk (one source); its transcript echoes it. A
+  staged fixture file (the AUTOLOCK `/system/fixtures/*.cred` pattern, arroyo AUTOLOCK3) would avoid both.
+- **R3-5.** The per-window info-row magic differs by arch (x86 syscall.rs:3337 vs aarch64 :11809) and is unpublished.
+- **R3-6.** The builder stages any VUGCAD-X86.ELF present in `target/`, so a stale one can ride into images whose
+  recipe did not build it (the same holds for every app the builder copies).
+- **R3-7.** Whether the hold markers print without WC and the console's `logged in as` reaches serial: the once-check
+  of §R3.3 answers it before C6.
+- Still open from round 2: R2-4 (undo memory factor), R2-6 (the Vug MIME's type object), R2-7 (D1 before C3), R2-8
+  (aarch64 measures, moot), R2-9 (knob parity for `UNAOS_VUGCADTYPIST`), R2-10 (the wheel detent's value).
