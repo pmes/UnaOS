@@ -606,7 +606,7 @@ fn barrier_of(source: BlockSource) -> Result<(), Fault<FatError>> {
 /// open-file table, under the NAMESPACE hold the swap took at its publish — a live row for this slot is
 /// marked pending with the old head and its last close frees it. Witness builds: also the fixture's hold.
 #[allow(unused_variables)]
-fn defer_old(ns: &NsHold, source: BlockSource, lba: u64, off: usize, first: u32) -> bool {
+pub(crate) fn defer_old(ns: &NsHold, source: BlockSource, lba: u64, off: usize, first: u32) -> bool {
     if fx::hold_take(lba, off, first) {
         return true;
     }
@@ -1378,8 +1378,8 @@ pub mod fixture {
     /// - `cross`: across two directories, every write from index 2 refused (the source's retire). TODAY'S STATE, asserted
     ///   plainly until the cross-sector design lands: `dup` = both names hold the chain (the hazard); `one` would be the
     ///   fixed answer and is reported as such, so the field cannot read green by accident.
-    fn movewin(src: BlockSource, mt: &MountTable) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
-        let Ok(fs) = crate::fs::fat::mount_source(src) else { return ("mount", "mount", "mount", "mount", "mount") };
+    fn movewin(src: BlockSource, mt: &MountTable) -> (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str) {
+        let Ok(fs) = crate::fs::fat::mount_source(src) else { return ("mount", "mount", "mount", "mount", "mount", "mount") };
         let holds = |dc: u32, name: &str, head: u32| fs.locate_in_dir(dc, name).ok().is_some_and(|(d, _, _)| head != 0 && d.first_cluster() == head);
         let dir = |name: &str| -> Option<u32> {
             let _ = fs.create_dir(0, name);
@@ -1401,6 +1401,7 @@ pub mod fixture {
         let mut same = "setup";
         let mut samefail = "setup";
         let mut retirefail = "setup";
+        let mut sameafter = "setup";
         if let Some(dc) = dir("FRMW1") {
             clean("FRMW1", dc);
             if mt.put_file("/FRMW1/SRC.TXT", body, K).is_ok() {
@@ -1417,8 +1418,17 @@ pub mod fixture {
             clean("FRMW1", dc);
             // R16 (review item 2b): the same-sector commit write fails (ERR at write 1, after the stub at write 0): the stub
             // is withdrawn and the source alone holds the chain.
+            // R17 (review item 3): the leg is same-sector only if the stub went into the source's sector. The withdrawn stub
+            // leaves no name to locate, so an unfaulted move after the leg takes the same first free slot and its sector is
+            // compared (dl == sl); a different sector answers `nosector`.
+            let same_sector_after = |sl: u64| -> bool {
+                if fs.locate_in_dir(dc, "DST.TXT").is_err() {
+                    let _ = fs.move_entry(dc, "SRC.TXT", dc, "DST.TXT");
+                }
+                fs.locate_in_dir(dc, "DST.TXT").ok().is_some_and(|(_, dl, _)| dl == sl)
+            };
             if mt.put_file("/FRMW1/SRC.TXT", body, K).is_ok() {
-                if let Ok((de, _, _)) = fs.locate_in_dir(dc, "SRC.TXT") {
+                if let Ok((de, sl, _)) = fs.locate_in_dir(dc, "SRC.TXT") {
                     let head = de.first_cluster();
                     fx::arm(src, fx::ERR, 1, None);
                     let r = fs.move_entry(dc, "SRC.TXT", dc, "DST.TXT");
@@ -1429,6 +1439,31 @@ pub mod fixture {
                         (_, Some(0), true) => "left",
                         _ => "bad",
                     };
+                    if !same_sector_after(sl) {
+                        samefail = "nosector";
+                    }
+                }
+            }
+            clean("FRMW1", dc);
+            // R17 (review item 3): the same-sector commit write LANDS but reports an error (ERR_AFTER at write 1): the stub's
+            // compared withdraw (first == 0) refuses, so the destination alone holds the chain and the answer is Io.
+            if mt.put_file("/FRMW1/SRC.TXT", body, K).is_ok() {
+                if let Ok((de, sl, _)) = fs.locate_in_dir(dc, "SRC.TXT") {
+                    let head = de.first_cluster();
+                    fx::arm(src, fx::ERR_AFTER, 1, None);
+                    let r = fs.move_entry(dc, "SRC.TXT", dc, "DST.TXT");
+                    fx::disarm();
+                    let s = holds(dc, "SRC.TXT", head);
+                    let d = holds(dc, "DST.TXT", head);
+                    sameafter = match (r, s, d) {
+                        (Err(crate::fs::fat::FatError::Io), false, true) => "dst",
+                        (Err(crate::fs::fat::FatError::Io), true, false) => "src",
+                        (_, true, true) => "two",
+                        _ => "bad",
+                    };
+                    if !same_sector_after(sl) {
+                        sameafter = "nosector";
+                    }
                 }
             }
             clean("FRMW1", dc);
@@ -1463,7 +1498,8 @@ pub mod fixture {
                         _ => "bad",
                     };
                 } else if leg == 2 {
-                    retirefail = match (r.is_err(), s, d) {
+                    let io = matches!(r, Err(crate::fs::fat::FatError::Io)); // R17 (review item 3): the answer must be Io, not any error
+                    retirefail = match (io, s, d) {
                         (true, true, None) => "withdrawn",
                         (true, false, Some(h)) if h == head => "kept",
                         (_, true, Some(_)) => "dup",
@@ -1486,7 +1522,7 @@ pub mod fixture {
                 }
             }
         }
-        (same, stub, cross, samefail, retirefail)
+        (same, stub, cross, samefail, retirefail, sameafter)
     }
 
     /// claimfault: a claim whose copy-1 write fails, and a claim whose tail link's copy-1 write fails, must leave both
@@ -2139,7 +2175,7 @@ pub mod fixture {
         }
 
         // R15 — MOVEWIN: see `movewin`.
-        let (mw_same, mw_stub, mw_cross, mw_samefail, mw_retirefail) = movewin(src, &mt);
+        let (mw_same, mw_stub, mw_cross, mw_samefail, mw_retirefail, mw_sameafter) = movewin(src, &mt);
 
         // R14 — alias (D2): `Default` and `Usb` name one card on this lane: one volume slot.
         let alias = if crate::fs::fat::source_unit(BlockSource::Default) == Some(0) {
@@ -2193,10 +2229,11 @@ pub mod fixture {
             && mw_stub == "withdrawn"
             && mw_cross == "dup"
             && mw_samefail == "withdrawn"
-            && mw_retirefail == "withdrawn"; // MOVEWIN: today's cross-sector state, asserted plainly until its design lands (QUEUE MOVEWIN)
+            && mw_retirefail == "withdrawn"
+            && mw_sameafter == "dst"; // MOVEWIN: today's cross-sector state, asserted plainly until its design lands (QUEUE MOVEWIN)
         serial_println!(
-            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} contended={} nametie={} fence={} fence_attempts={} xclaim={} xclaim_claims={} xclaim_dup={} spacer={} stagechoice={} dirrace={} lostpub={} stalewriters={},{},{} claimfault={} alias={} movewin={},{},{},{},{} barrier={} order={} src={} caller=trash:{} -> {} ::",
-            n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, cn, c.cases, c.replaced, c.kept, c.unsure, c.mixed, c.lost, contended, nametie, fence, attempts, xclaim, XC_CLAIMS.load(Ordering::SeqCst), XC_DUP.load(Ordering::SeqCst), spacer, stagechoice, dirrace, lostpub, stale_a, stale_b, stale_c, claimf, alias, mw_same, mw_stub, mw_cross, mw_samefail, mw_retirefail, barrier, order, src.name(),
+            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} contended={} nametie={} fence={} fence_attempts={} xclaim={} xclaim_claims={} xclaim_dup={} spacer={} stagechoice={} dirrace={} lostpub={} stalewriters={},{},{} claimfault={} alias={} movewin={},{},{},{},{},{} barrier={} order={} src={} caller=trash:{} -> {} ::",
+            n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, cn, c.cases, c.replaced, c.kept, c.unsure, c.mixed, c.lost, contended, nametie, fence, attempts, xclaim, XC_CLAIMS.load(Ordering::SeqCst), XC_DUP.load(Ordering::SeqCst), spacer, stagechoice, dirrace, lostpub, stale_a, stale_b, stale_c, claimf, alias, mw_same, mw_stub, mw_cross, mw_samefail, mw_retirefail, mw_sameafter, barrier, order, src.name(),
             if caller_ok { "ok" } else { "bad" }, if pass { "PASS" } else { "FAIL" }
         );
         if let Some(b) = t.first_bad.or(c.first_bad) {

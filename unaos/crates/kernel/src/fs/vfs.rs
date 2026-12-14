@@ -1516,9 +1516,11 @@ impl VfsBackend for FatBackend {
             // shrink primitive). delete_located marks the slot 0xE5 FIRST, THEN
             // frees the chain (crash-safe), then a fresh entry reclaims the name.
             if !crate::fs::fat::replace::acl_clear(self.source, dir_lba, dir_off) { return Err(VfsError::Backend("acl")); } /* FATREPLACE: an owned EL0 file's durable row cleared first (aarch64 EL0 volume only) */ let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
-            { let _ns = crate::fs::fat::replace::ns_hold(self.source); fs.mark_dir_deleted_if(dir_lba, dir_off, None, first).map_err(fat_err)?; } // R16: NAMESPACE only over the compared 0xE5 write
-            if first != 0 { fs.free_chain(first).map_err(fat_err)?; } // R16: the chain is freed after NAMESPACE drops (its own rule: never across a chain-free)
-            { let _ns = crate::fs::fat::replace::ns_hold(self.source); fs.create_in_dir(parent, &leaf, 0x20).map_err(fat_create_err)?; }
+            let held = { let ns = crate::fs::fat::replace::ns_hold(self.source); fs.mark_dir_deleted_if(dir_lba, dir_off, None, first).map_err(fat_err)?; first != 0 && crate::fs::fat::replace::defer_old(&ns, self.source, dir_lba, dir_off, first) }; // R16: NAMESPACE only over the compared 0xE5 write. R17 (1a): an EL0 descriptor still open on the file keeps its chain to its last close (the replace's defer), never written after a free
+            if first != 0 && !held { fs.free_chain(first).map_err(fat_err)?; } // R16: the chain is freed after NAMESPACE drops (its own rule: never across a chain-free)
+            // R17 (2): the create re-locates under NAMESPACE and creates only on NotFound, so an EL0 O_CREAT that landed in the window
+            // cannot give the directory two live entries of one name. A failure between the free and the create leaves the file absent.
+            { let _ns = crate::fs::fat::replace::ns_hold(self.source); match fs.locate_in_dir(parent, &leaf) { Err(crate::fs::fat::FatError::NotFound) => { fs.create_in_dir(parent, &leaf, 0x20).map_err(fat_create_err)?; } Ok(_) => return Err(VfsError::Backend("exists")), Err(e) => return Err(fat_err(e)) } }
             return Ok(());
         }
         if size > cur {
@@ -1544,8 +1546,8 @@ impl VfsBackend for FatBackend {
         }
         let name = match crate::fs::fat::replace::slot_read(&fs, dir_lba, dir_off) { Ok(Some((n, _))) => n, Ok(None) => return Err(VfsError::NoSuchPath), Err(e) => return Err(fat_err(e)) }; // R14: the located 11 bytes, compared under DIR by the delete
         if !crate::fs::fat::replace::acl_clear(self.source, dir_lba, dir_off) { return Err(VfsError::Backend("acl")); } /* FATREPLACE: an owned EL0 file's durable row cleared first (aarch64 EL0 volume only) */ let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
-        { let _ns = crate::fs::fat::replace::ns_hold(self.source); fs.mark_dir_deleted_if(dir_lba, dir_off, Some(&name), first).map_err(fat_err)?; } // R16: NAMESPACE (aarch64 EL0 volume) only over the compared 0xE5 write; the locate's facts are re-checked there (name, first)
-        if first != 0 { fs.free_chain(first).map_err(fat_err)?; } // R16: freed after NAMESPACE drops (never across a chain-free)
+        let held = { let ns = crate::fs::fat::replace::ns_hold(self.source); fs.mark_dir_deleted_if(dir_lba, dir_off, Some(&name), first).map_err(fat_err)?; first != 0 && crate::fs::fat::replace::defer_old(&ns, self.source, dir_lba, dir_off, first) }; // R16: NAMESPACE (aarch64 EL0 volume) only over the compared 0xE5 write; the locate's facts are re-checked there (name, first). R17 (1a): an EL0 descriptor still open on the file keeps the chain to its last close
+        if first != 0 && !held { fs.free_chain(first).map_err(fat_err)?; } // R16: freed after NAMESPACE drops (never across a chain-free)
         Ok(())
     }
 

@@ -5304,7 +5304,24 @@ pub fn orphan_reaper(_: usize) {
                 // is the gate's witness, and `free_orphan_chain` logs its own error/leak line on failure, so
                 // the two can never both appear for one chain. (Freeing succeeds in the QEMU gate: the line
                 // still prints, byte-identically, after the silent successful free.)
-                if free_orphan_chain(fc) {
+                // FATREPLACE R17 (1b): the reaper's chain free takes the FAT volume lock, so a `FatBackend` writer that
+                // located this file before its 0xE5 finishes on a chain nobody can reuse yet, and its publish compare
+                // refuses cleanly. Lock order: the reaper holds NO NAMESPACE here (it never takes it), and the volume
+                // lock is taken AFTER any NAMESPACE hold of the unlink/close that queued the head has dropped — never
+                // nested the other way (FatBackend: volume slot -> NAMESPACE; here: volume slot -> FAT_MUTATION only).
+                // The reaper runs at EL1 with IRQs enabled, so the lock is never held masked. A busy lock requeues the
+                // head for the next pass and cedes the core, the same backoff as a `Busy` mount.
+                let vol = crate::fs::fat::replace::vol_lock("el0-reap", crate::fs::fat::BlockSource::Default);
+                if vol.is_none() {
+                    if !deferred_free_push(fc) {
+                        serial_println!("U11-defer: chain @cluster {} — volume lock busy and requeue refused, orphaned (leak)", fc);
+                    }
+                    super::sched::yield_now();
+                    continue;
+                }
+                let freed = free_orphan_chain(fc);
+                drop(vol);
+                if freed {
                     serial_println!("U11-defer: reaper freed teardown-orphaned chain @cluster {}", fc);
                 } else {
                     // REAPFIX: a failed pass either requeued the head (a `Busy` mount / `Busy` free — the
