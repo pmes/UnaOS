@@ -24,9 +24,10 @@
 //! `with_fat_lock` (preempt-off + `FAT_MUTATION`), so no two writers can claim one cluster, and since R14 every
 //! directory write on both arches passes the REAL `with_dir_lock` and re-checks the bytes it overwrites (`Stale`
 //! when they moved; the one exception is this file's own fixture cleanups); the swap reads its slot back under that
-//! lock before it frees the old chain. AARCH64 (R15): on the EL0 FAT volume the `FatBackend` mutators take NAMESPACE
-//! after the volume lock ([`ns_hold`]), so they and the EL0 syscalls (which hold NAMESPACE only) exclude one another,
-//! and every EL0 delete compares the chain it located (`mark_dir_deleted_if`).
+//! lock before it frees the old chain. AARCH64 (R15, R16): on the EL0 FAT volume the `FatBackend` mutators take NAMESPACE
+//! after the volume lock ([`ns_hold`]) over their directory writes only (locate to write; a write's publish), never
+//! across `mount_source` or a chain free; the EL0 syscalls hold NAMESPACE only; every delete on either side compares
+//! the chain it located (`mark_dir_deleted_if`), so a slot freed and reused between a locate and a write is refused.
 
 use super::{with_dir_lock_src, BlockSource, FatError, FatFs, FatKind, SECTOR_SIZE};
 use alloc::vec::Vec;
@@ -251,7 +252,10 @@ pub(crate) fn seq_read<T>(mut f: impl FnMut() -> Result<T, crate::fs::vfs::VfsEr
 /// the publish is deferred (PEND) exactly as before, with the compare made at the defer and again when
 /// the deferred slot is written.
 pub(crate) fn publish_dirent_if(fs: &FatFs, expect: u32, lba: u64, off: usize, first: u32, size: u32) -> Result<(), FatError> {
-    let r = publish_if_inner(fs, expect, lba, off, first, size);
+    let r = {
+        let _ns = if fs.ns_pub { ns_hold(fs.source) } else { None }; // R16: NAMESPACE (aarch64 EL0 volume) over the compared publish only, taken before DIR, never across the free below
+        publish_if_inner(fs, expect, lba, off, first, size)
+    };
     if r == Err(FatError::Stale) && expect == 0 && first != 0 {
         let _ = fs.free_chain(first);
     }
@@ -303,8 +307,10 @@ pub(crate) type NsHold = Option<crate::arch::syscall::FatSwapNs>;
 #[cfg(not(all(target_arch = "aarch64", feature = "aarch64_el0")))]
 pub(crate) type NsHold = Option<()>;
 
-/// R15 (review item 1): a `FatBackend` mutator's NAMESPACE hold on the aarch64 EL0 FAT volume, taken AFTER the volume
-/// lock (THE ORDER: volume slot, then NAMESPACE, then DIR / FAT). The EL0 syscalls on that volume (`sys_open`,
+/// R15 (review item 1), narrowed in R16: a `FatBackend` mutator's NAMESPACE hold on the aarch64 EL0 FAT volume, taken
+/// AFTER the volume lock and after `mount_source` (THE ORDER: volume slot, then NAMESPACE, then DIR / FAT), held only
+/// from a locate to its directory write and dropped before any chain free (NAMESPACE's own span rule, aarch64
+/// syscall.rs `NAMESPACE`). The EL0 syscalls on that volume (`sys_open`,
 /// `sys_unlink`, the bus verbs) hold NAMESPACE only and never take the volume lock or call a `MountTable` composite
 /// while holding it, so the order has no inversion; with both sides behind NAMESPACE, a slot an EL0 path located under
 /// its hold cannot be freed and reused by a mount-table mutator before that path writes it. `None` elsewhere.

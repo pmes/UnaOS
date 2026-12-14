@@ -539,7 +539,7 @@ pub struct FatFs {
     /// (see [`parse_bpb`]), so `part_lba .. part_lba + vol_sectors` is a sub-range of the partition.
     /// Every sector access this file makes is checked against it by [`FatFs::in_extent`] — that check,
     /// not the arithmetic, is what makes a FAT on partition 1 incapable of reaching partition 2.
-    vol_sectors: u64,
+    vol_sectors: u64, pub(crate) ns_pub: bool, // FATREPLACE R16: `write_grow`'s publish takes the aarch64 EL0 volume's NAMESPACE around itself (a FatBackend write/truncate sets it; EL0 callers that already hold NAMESPACE never do)
     /// PARTITION (GR9): the MBR primary slot this volume was mounted from (1..=4), or 0 for a volume
     /// that did not come from an MBR entry (a superfloppy at LBA 0, or a GPT partition). Carried for
     /// the mount witness and `describe()` only; nothing keys behaviour off it.
@@ -1583,7 +1583,7 @@ fn parse_bpb(
         source,
         // PARTITION (GR9): the volume's own extent. `tot_sec` — proven above to fit the disk, to fit
         // the 32-bit LBA space, and (when this came from a partition entry) to fit the partition.
-        vol_sectors: tot_sec as u64,
+        vol_sectors: tot_sec as u64, ns_pub: false,
         part_slot,
         range,
     })

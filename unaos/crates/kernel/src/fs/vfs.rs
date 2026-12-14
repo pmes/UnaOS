@@ -1450,8 +1450,9 @@ impl VfsBackend for FatBackend {
     }
 
     fn create(&self, rel: &str, kind: NodeKind, principal: &str) -> Result<Stat, VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("create", self.source).ok_or(VfsError::Backend("busy"))?; let _ns = crate::fs::fat::replace::ns_hold(self.source); /* R15: then NAMESPACE (aarch64 EL0 volume) */ // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("create", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        let _ns = crate::fs::fat::replace::ns_hold(self.source); // R16: NAMESPACE (aarch64 EL0 volume) from the locate to the directory write, after mount; a directory create also claims and zeroes its one cluster inside it
         let (parent, leaf) = self.parent(&fs, rel)?;
         // Reject an existing name (create is not idempotent-overwrite).
         match fs.locate_in_dir(parent, &leaf) {
@@ -1474,8 +1475,9 @@ impl VfsBackend for FatBackend {
     }
 
     fn write(&self, rel: &str, offset: u64, data: &[u8], principal: &str) -> Result<usize, VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("write", self.source).ok_or(VfsError::Backend("busy"))?; let _ns = crate::fs::fat::replace::ns_hold(self.source); /* R15: then NAMESPACE (aarch64 EL0 volume) */ // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
-        let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("write", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        let mut fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        fs.ns_pub = true; // R16: NAMESPACE (aarch64 EL0 volume) only around write_grow's publish, which compares the slot
         let (parent, leaf) = self.parent(&fs, rel)?;
         let off32: u32 = offset.try_into().map_err(|_| VfsError::Unsupported)?;
         let (de, dir_lba, dir_off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
@@ -1496,8 +1498,9 @@ impl VfsBackend for FatBackend {
     }
 
     fn truncate(&self, rel: &str, size: u64, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("truncate", self.source).ok_or(VfsError::Backend("busy"))?; let _ns = crate::fs::fat::replace::ns_hold(self.source); /* R15: then NAMESPACE (aarch64 EL0 volume) */ // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
-        let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("truncate", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        let mut fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        fs.ns_pub = true; // R16: a zero-extend's publish takes NAMESPACE (aarch64 EL0 volume) only around itself
         let (parent, leaf) = self.parent(&fs, rel)?;
         let (de, dir_lba, dir_off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
         if de.is_dir {
@@ -1512,8 +1515,10 @@ impl VfsBackend for FatBackend {
             // only shrink fat.rs's PUBLIC surface expresses; there is no in-place
             // shrink primitive). delete_located marks the slot 0xE5 FIRST, THEN
             // frees the chain (crash-safe), then a fresh entry reclaims the name.
-            if !crate::fs::fat::replace::acl_clear(self.source, dir_lba, dir_off) { return Err(VfsError::Backend("acl")); } /* FATREPLACE: an owned EL0 file's durable row cleared first (aarch64 EL0 volume only) */ fs.delete_located(dir_lba, dir_off, de.first_cluster()).map_err(fat_err)?;
-            fs.create_in_dir(parent, &leaf, 0x20).map_err(fat_create_err)?;
+            if !crate::fs::fat::replace::acl_clear(self.source, dir_lba, dir_off) { return Err(VfsError::Backend("acl")); } /* FATREPLACE: an owned EL0 file's durable row cleared first (aarch64 EL0 volume only) */ let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
+            { let _ns = crate::fs::fat::replace::ns_hold(self.source); fs.mark_dir_deleted_if(dir_lba, dir_off, None, first).map_err(fat_err)?; } // R16: NAMESPACE only over the compared 0xE5 write
+            if first != 0 { fs.free_chain(first).map_err(fat_err)?; } // R16: the chain is freed after NAMESPACE drops (its own rule: never across a chain-free)
+            { let _ns = crate::fs::fat::replace::ns_hold(self.source); fs.create_in_dir(parent, &leaf, 0x20).map_err(fat_create_err)?; }
             return Ok(());
         }
         if size > cur {
@@ -1530,7 +1535,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn unlink(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("unlink", self.source).ok_or(VfsError::Backend("busy"))?; let _ns = crate::fs::fat::replace::ns_hold(self.source); /* R15: then NAMESPACE (aarch64 EL0 volume) */ // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("unlink", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         let (de, dir_lba, dir_off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
@@ -1538,7 +1543,9 @@ impl VfsBackend for FatBackend {
             return Err(VfsError::IsADirectory); // directory removal is a separate verb
         }
         let name = match crate::fs::fat::replace::slot_read(&fs, dir_lba, dir_off) { Ok(Some((n, _))) => n, Ok(None) => return Err(VfsError::NoSuchPath), Err(e) => return Err(fat_err(e)) }; // R14: the located 11 bytes, compared under DIR by the delete
-        if !crate::fs::fat::replace::acl_clear(self.source, dir_lba, dir_off) { return Err(VfsError::Backend("acl")); } /* FATREPLACE: an owned EL0 file's durable row cleared first (aarch64 EL0 volume only) */ fs.delete_located_named(dir_lba, dir_off, &name, de.first_cluster()).map_err(fat_err)?;
+        if !crate::fs::fat::replace::acl_clear(self.source, dir_lba, dir_off) { return Err(VfsError::Backend("acl")); } /* FATREPLACE: an owned EL0 file's durable row cleared first (aarch64 EL0 volume only) */ let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
+        { let _ns = crate::fs::fat::replace::ns_hold(self.source); fs.mark_dir_deleted_if(dir_lba, dir_off, Some(&name), first).map_err(fat_err)?; } // R16: NAMESPACE (aarch64 EL0 volume) only over the compared 0xE5 write; the locate's facts are re-checked there (name, first)
+        if first != 0 { fs.free_chain(first).map_err(fat_err)?; } // R16: freed after NAMESPACE drops (never across a chain-free)
         Ok(())
     }
 
@@ -1554,7 +1561,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn rename(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(from_rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("rename", self.source).ok_or(VfsError::Backend("busy"))?; let _ns = crate::fs::fat::replace::ns_hold(self.source); /* R15: then NAMESPACE (aarch64 EL0 volume) */ // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(from_rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("rename", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (sparent, sleaf) = self.parent(&fs, from_rel)?;
         let (dparent, dleaf) = self.parent(&fs, to_rel)?;
@@ -1570,11 +1577,11 @@ impl VfsBackend for FatBackend {
         }
         // Same parent -> rename in place (files AND dirs); across parents -> move (the seam refuses
         // a DIRECTORY source with IsDirectory, because its `..` would need rewriting).
-        let acl = if crate::fs::fat::replace::acl_on(self.source) { fs.locate_in_dir(sparent, &sleaf).ok().map(|(_, l, o)| (l, o)) } else { None }; if sparent != dparent { if let Some((l, o)) = acl { if !crate::fs::fat::replace::acl_clear(self.source, l, o) { return Err(VfsError::Backend("acl")); } } } let r = if sparent == dparent { // FATREPLACE: a move clears an owned row first, an in-place rename refreshes its name (aarch64 EL0 volume only)
+        let acl = if crate::fs::fat::replace::acl_on(self.source) { fs.locate_in_dir(sparent, &sleaf).ok().map(|(_, l, o)| (l, o)) } else { None }; if sparent != dparent { if let Some((l, o)) = acl { if !crate::fs::fat::replace::acl_clear(self.source, l, o) { return Err(VfsError::Backend("acl")); } } } let r = { let _ns = crate::fs::fat::replace::ns_hold(self.source); if sparent == dparent { // FATREPLACE: a move clears an owned row first, an in-place rename refreshes its name (aarch64 EL0 volume only). R16: NAMESPACE (aarch64 EL0 volume) only over the rename's locate and directory writes; the owner-row I/O runs outside it
             fs.rename_entry(sparent, &sleaf, &dleaf)
         } else {
             fs.move_entry(sparent, &sleaf, dparent, &dleaf)
-        };
+        } };
         if r.is_ok() && sparent == dparent { if let Some((l, o)) = acl { crate::fs::fat::replace::acl_rename(self.source, l, o, &dleaf); } } r.map(|_| ()).map_err(fat_create_err)
     }
 
@@ -1590,14 +1597,27 @@ impl VfsBackend for FatBackend {
     }
 
     fn remove_dir(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("remove_dir", self.source).ok_or(VfsError::Backend("busy"))?; let _ns = crate::fs::fat::replace::ns_hold(self.source); /* R15: then NAMESPACE (aarch64 EL0 volume) */ // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("remove_dir", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
-        let (de, _, _) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
-        if !de.is_dir {
-            return Err(VfsError::NotADirectory);
-        }
-        match fs.remove_dir(parent, &leaf) {
+        let child = {
+            let _ns = crate::fs::fat::replace::ns_hold(self.source); // R16: NAMESPACE (aarch64 EL0 volume) from the locate to the compared 0xE5 write; the chain is freed after it drops
+            let (de, lba, off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
+            if !de.is_dir {
+                return Err(VfsError::NotADirectory);
+            }
+            let child = de.first_cluster();
+            if child == 0 {
+                return Err(fat_err(crate::fs::fat::FatError::Unsupported)); // the root-like 0-cluster entry is never removed (fs.remove_dir's refusal)
+            }
+            if fs.read_dir(child).map_err(fat_err)?.iter().any(|e| { let n = e.name(); n != "." && n != ".." }) {
+                return Err(VfsError::Backend("not-empty"));
+            }
+            fs.chain_clusters(child).map_err(fat_err)?;
+            fs.mark_dir_deleted_if(lba, off, None, child).map_err(fat_err)?;
+            child
+        };
+        match fs.free_chain(child) {
             Ok(_) => Ok(()),
             // The fat.rs seam spells a NON-EMPTY directory `IsDirectory`; the VFS spells it
             // `Backend("not-empty")` so a caller can tell it from "you aimed a file verb at a
