@@ -1,0 +1,72 @@
+READSIDE4 (LEDGER SR10256, round 4) — host runs, each run once (R143). Release and debug builds of wholefile_core; CARGO_BUILD_JOBS=4.
+Kernel type-checks: cargo check x86_64 and aarch64 rc=0 at b67f428a1 (b-kx86.log, b-karm.log) and at d05571324 (c-kx86.log, c-karm.log).
+No whole ./arroyo check was run on this branch (R143: the seat runs one whole check on the merge).
+
+== b67f428a1 (D1–D6) debug: cargo test -p wholefile_core -- --test-threads=2
+thread 'seat::trace::tests::every_captured_qemu_trace_replays' (49933) panicked at unaos/libs/fs/wholefile_core/src/seat_trace.rs:495:9:
+test result: FAILED. 57 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 263.31s
+   the one failure: every_captured_qemu_trace_replays — B removed the round-3 traces; fresh traces came in bbf8f18f6 (below).
+
+== b67f428a1-era release: every_mutation_is_caught (b-mut3.log; the aims M2..M14, M1 retired)
+MUTATION M2 NotAsked reader read as Busy -> CAUGHT property=TRUTH world="zenbook: NVMe grant reader never askable" detail=TRUTH on the settled run: Reader(Busy) states=0 sequence=[]
+MUTATION M3 Desktop at the wall without the seat -> CAUGHT property=SAFETY world="D2: the card holds accounts, no root; flaky: Failed then NotFat" detail=published (Desktop, None, write None), the world holds (Login, Rung(1), write Fat(1, 2)) states=207 sequen
+MUTATION M4 Unreadable latched as terminal -> CAUGHT property=LIVENESS world="D1: root and store on the card (vol 2), a stick in Global with its own USERS.DAT (vol 1)" detail=LIVENESS: settled inputs end at Unreadable(Store(Failed)), expected Login states=171 
+MUTATION M5 the Sdhc rung dropped -> CAUGHT property=LIVENESS world="D2: the card holds accounts, no root; flaky: Failed then NotFat" detail=LIVENESS: settled inputs end at Desktop, expected Login states=0 sequence=[]
+MUTATION M6 the old ladder (first registered rung) -> CAUGHT property=SAFETY world="D1: root and store on the card (vol 2), a stick in Global with its own USERS.DAT (vol 1)" detail=published (Login, Rung(0), write Fat(0, 1)), the world holds (Login, Rung(1), w
+MUTATION M7 key fold stops at the first failure -> CAUGHT property=LIVENESS world="keyed root behind a flaky first candidate" detail=LIVENESS: settled inputs end at Unreadable(Candidate(Failed)), expected Unlock(3) states=0 sequence=[]
+MUTATION M8 the no-store guard removed (doubted-then-absent read as absent) -> CAUGHT property=SAFETY world="D2: the card holds accounts, no root; flaky: Failed then NotFat" detail=published (Desktop, None, write None), the world holds (Login, Rung(1), write F
+MUTATION M9 the vanished-store check removed (seen-then-absent read as absent) -> CAUGHT property=SAFETY world="stick with accounts in Global, an empty writable card, no root (vanish)" detail=published (FirstUser, Rung(1), write Fat(1, 2)), the world holds (Lo
+MUTATION M10 the found-root branch adopts the old fold pick -> CAUGHT property=SAFETY world="two stores (Global U1 vol1, Sdhc U2 vol2), root on the card" detail=published (Login, Rung(0), write Fat(0, 1)), the world holds (Login, Rung(1), write Fat(1, 2)) stat
+MUTATION M10 the found-root branch adopts the old fold pick with SAFETY off -> nothing else fires
+MUTATION M11 today's pin (a second mount) and an unpinned save to the ladder -> CAUGHT property=SAFETY world="D1: root and store on the card (vol 2), a stick in Global with its own USERS.DAT (vol 1)" detail=published (Login, Rung(1), write Fat(0, 1)), the worl
+MUTATION M11 today's pin (a second mount) and an unpinned save to the ladder with SAFETY off -> nothing else fires
+MUTATION M12 a busy rung's cause said as StoreGone -> CAUGHT property=TRUTH world="fat-root boot 2 (accounts on the FAT)" detail=StoreGone shown; the last asked answers say otherwise states=589 sequence=[Choice { dt: 1, noise: None, arrive: None, unlock: false
+MUTATION M12 a busy rung's cause said as StoreGone with TRUTH off -> nothing else fires
+MUTATION M13 key doubt passes after the budget default run: first fired Some(("LIVENESS", "LIVENESS: settled inputs end at Login, expected Unreadable(Candidate(Failed))"))
+MUTATION M13 key doubt passes after the budget -> CAUGHT property=SAFETY world="a key candidate that stays Failed before an unkeyed root, FAT root holds users (M13)" detail=published (Login, Rung(1), write Fat(1, 2)), the world holds (Unreadable(Candidate(Fail
+MUTATION M14 aarch64 NoRootPass read as Settled -> CAUGHT property=SAFETY world="D4: aarch64, one stick (Global FAT, no accounts file), its native root found late, accounts native" detail=published (FirstUser, Rung(0), write Fat(0, 1)), the world holds (Login,
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 27.31s
+
+== d05571324 (Restart) release: cargo test --release -p wholefile_core --lib seat:: (seat::tests, defects_are_green_on_the_fixed_machine, every_mutation_is_caught; c-host.log)
+MUTATION M2 NotAsked reader read as Busy -> CAUGHT property=TRUTH world="zenbook: NVMe grant reader never askable" detail=TRUTH on the settled run: Reader(Busy) states=0 sequence=[]
+DEFECT D1 noises=Some(["PinBusy"]) -> green states=342
+MUTATION M3 Desktop at the wall without the seat -> CAUGHT property=SAFETY world="D2: the card holds accounts, no root; flaky: Failed then NotFat" detail=published (Desktop, None, write None), the world holds (Login, Rung(1), write Fat(1, 2)) states=185 sequen
+MUTATION M4 Unreadable latched as terminal -> CAUGHT property=LIVENESS world="D1: root and store on the card (vol 2), a stick in Global with its own USERS.DAT (vol 1)" detail=LIVENESS: settled inputs end at Unreadable(Store(Failed)), expected Login states=66 s
+MUTATION M5 the Sdhc rung dropped -> CAUGHT property=LIVENESS world="D2: the card holds accounts, no root; flaky: Failed then NotFat" detail=LIVENESS: settled inputs end at Desktop, expected Login states=0 sequence=[]
+MUTATION M6 the old ladder (first registered rung) -> CAUGHT property=SAFETY world="D1: root and store on the card (vol 2), a stick in Global with its own USERS.DAT (vol 1)" detail=published (Login, Rung(0), write Fat(0, 1)), the world holds (Login, Rung(1), w
+MUTATION M7 key fold stops at the first failure -> CAUGHT property=LIVENESS world="keyed root behind a flaky first candidate" detail=LIVENESS: settled inputs end at Unreadable(Candidate(Failed)), expected Unlock(3) states=0 sequence=[]
+MUTATION M8 the no-store guard removed (doubted-then-absent read as absent) -> CAUGHT property=SAFETY world="D2: the card holds accounts, no root; flaky: Failed then NotFat" detail=published (Desktop, None, write None), the world holds (Login, Rung(1), write F
+MUTATION M9 the vanished-store check removed (seen-then-absent read as absent) -> CAUGHT property=SAFETY world="stick with accounts in Global, an empty writable card, no root (vanish)" detail=published (FirstUser, Rung(1), write Fat(1, 2)), the world holds (Lo
+MUTATION M10 the found-root branch adopts the old fold pick -> CAUGHT property=SAFETY world="two stores (Global U1 vol1, Sdhc U2 vol2), root on the card" detail=published (Login, Rung(0), write Fat(0, 1)), the world holds (Login, Rung(1), write Fat(1, 2)) stat
+MUTATION M10 the found-root branch adopts the old fold pick with SAFETY off -> nothing else fires
+MUTATION M11 today's pin (a second mount) and an unpinned save to the ladder -> CAUGHT property=SAFETY world="D1: root and store on the card (vol 2), a stick in Global with its own USERS.DAT (vol 1)" detail=published (Login, Rung(1), write Fat(0, 1)), the worl
+DEFECT D1 noises=None -> green states=243484
+DEFECT D2 noises=Some(["RungFailed", "RungNotFat"]) -> green states=6920
+DEFECT D2 noises=None -> green states=37424
+DEFECT D3 noises=Some(["KeyFailed", "RootFlip"]) -> green states=1918
+DEFECT D3 noises=None -> green states=20245
+DEFECT D3b noises=Some(["RootFlip"]) -> green states=5423
+DEFECT D3b noises=None -> green states=20245
+DEFECT D4 noises=Some([]) -> green states=489
+MUTATION M11 today's pin (a second mount) and an unpinned save to the ladder with SAFETY off -> nothing else fires
+MUTATION M12 a busy rung's cause said as StoreGone -> CAUGHT property=TRUTH world="fat-root boot 2 (accounts on the FAT)" detail=StoreGone shown; the last asked answers say otherwise states=629 sequence=[Choice { dt: 1000, noise: None, arrive: None, unlock: fa
+DEFECT D4 noises=None -> green states=175800
+MUTATION M13 key doubt passes after the budget default run: first fired Some(("LIVENESS", "LIVENESS: settled inputs end at Login, expected Unreadable(Candidate(Failed))"))
+MUTATION M13 key doubt passes after the budget -> CAUGHT property=SAFETY world="a key candidate that stays Failed before an unkeyed root, FAT root holds users (M13)" detail=published (Login, Rung(1), write Fat(1, 2)), the world holds (Unreadable(Candidate(Fail
+MUTATION M14 aarch64 NoRootPass read as Settled -> CAUGHT property=SAFETY world="D4: aarch64, one stick (Global FAT, no accounts file), its native root found late, accounts native" detail=published (FirstUser, Rung(0), write Fat(0, 1)), the world holds (Login,
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 31.31s
+
+== bbf8f18f6 (traces) debug: cargo test -p wholefile_core --lib every_captured_qemu_trace_replays
+REPLAY x86-L1 passes=4, x86-L2 94, x86-D 5, x86-LW 5, x86-Z1 3, x86-Z2 5, x86-ACCTS 17, x86-TB1 55, x86-ACCTR-boot1 32, x86-ACCTR-boot2 525 — each '-> same outputs'
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out
+
+== the full enumeration: NOT SHOWN
+bbf8f18f6, SEATCHECK_THREADS=4, release, enumerate_every_world at DEPTH=12: stopped by me at 19 min 31 s holding 14.9 GB RSS (machine available 3 GB, other seats building); no result line.
+head=bbf8f18f69fb27aaa80efa15dbd295ca28353b4e status_lines=0 start=2026-12-14T15:47:35Z avail=16G load=7.38 7.74 6.64 SEATCHECK_DEPTH=8 SEATCHECK_THREADS=4 ulimit_v=12GiB
+test seat::check::enumerate_every_world ... memory allocation of 4706009104 bytes failed
+  process didn't exit successfully: `/home/pmes/src/github.com/pmes/exec/readside/unaos/target/release/build/wholefile_core/eee4cc73d63a2c0b/out/wholefile_core-eee4cc73d63a2c0b --ignored enumerate_eve
+	Command being timed: "cargo test --release -p wholefile_core --lib -- --ignored enumerate_every_world --nocapture --test-threads=1"
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 57:38.39
+	Maximum resident set size (kbytes): 11051420
+rc=101 end=2026-12-14T16:45:14Z
+Neither run reached a result: there is no full-enumeration evidence for round 4 (QUEUE SEAT-ENUM-MEMORY). The release named-world run was not repeated (R143).
