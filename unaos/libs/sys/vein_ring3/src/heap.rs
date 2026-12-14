@@ -6,7 +6,8 @@
 //! a TLS stream allocates per record for as long as an answer streams, and BIG.ELF's bump allocator would
 //! walk off the 4 MiB ELF window inside one long reply.
 //!
-//! Shape: power-of-two size classes (16 B .. 8 MiB), one intrusive free list per class, carved from a bump
+//! Shape: power-of-two size classes (16 B .. 32 MiB: VUGF2 S2, the largest class that can fit the 64 MiB ELF window
+//! at all, which also holds the image and the stack), one intrusive free list per class, carved from a bump
 //! region that grows through [`Grow`] (SYS_SBRK in ring 3, a static arena in the host test). Freed blocks
 //! go back to their class and are reused; memory is never handed back to the kernel (a program's peak is
 //! its footprint, which is the honest budget for a 4 MiB window). O(1) alloc and free; `realloc` keeps the
@@ -20,7 +21,10 @@ use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 const MIN_SHIFT: u32 = 4;
-const MAX_SHIFT: u32 = 23;
+/// VUGF2 S2: half the ELF window (`USER_WINDOW_BYTES` 2^26 -> 2^25); whether a request fits at run time is the grow's
+/// answer (`take` returns null when SYS_SBRK refuses), so the limit is min(what is wanted, what the window holds).
+const MAX_SHIFT: u32 = (una_abi::USER_WINDOW_BYTES as u64).ilog2() - 1;
+const _: () = assert!(MAX_SHIFT == 25);
 const CLASSES: usize = (MAX_SHIFT - MIN_SHIFT + 1) as usize;
 const MAX_ALIGN: usize = 4096;
 /// The least the region grows by (fewer SYS_SBRK calls).
@@ -274,6 +278,23 @@ mod tests {
             }
             h.dealloc(q, Layout::from_size_align(1000, 8).unwrap());
             assert_eq!(h.usage().0, 0);
+        }
+    }
+
+    #[test]
+    fn a_16_mib_layout_is_served_and_past_the_largest_class_is_null() {
+        // VUGF2 S2: a single 16 MiB block (the 2^24 class, null before S2 at MAX_SHIFT 23) from a 17 MiB arena.
+        let h = arena((16 << 20) + (1 << 20));
+        unsafe {
+            let l = Layout::from_size_align(16 << 20, 8).unwrap();
+            let p = h.alloc(l);
+            assert!(!p.is_null());
+            p.write_bytes(0x5A, 16 << 20);
+            assert_eq!(h.usage().0, 16 << 20);
+            h.dealloc(p, l);
+            assert!(class_of(&Layout::from_size_align(32 << 20, 8).unwrap()).is_some(), "2^25 is the largest class");
+            assert!(class_of(&Layout::from_size_align((32 << 20) + 1, 8).unwrap()).is_none(), "past 2^25 is refused");
+            assert!(h.alloc(Layout::from_size_align(32 << 20, 8).unwrap()).is_null(), "the arena refuses the grow: null");
         }
     }
 
