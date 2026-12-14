@@ -208,7 +208,7 @@ pub fn do_query_cap(expr: &[u8], principal: &str, out: &mut Vec<u8>, cap: usize)
     }
     let bound = cap.min(una_abi::ATTR_OUT_MAX);
     let limit = bound / QUERY_HIT_MIN;
-    let refuse = |bytes: usize| crate::usermem::refused(crate::usermem::SLOT_NONE, crate::usermem::Pool::Heap, bytes as u64, crate::usermem::Why::Cap, crate::usermem::What::Query);
+    let refuse = |bytes: usize| crate::usermem::refused(crate::usermem::caller_slot(), crate::usermem::Pool::Heap, bytes as u64, crate::usermem::Why::Cap, crate::usermem::What::Query);
     match table().query_limited(expr, principal, limit) {
         Ok((hits, more)) => {
             if more {

@@ -188,7 +188,22 @@ pub fn pool_total() -> u64 {
 
 /// One zeroed frame from the pool, or `None` when it is exhausted (or the machine has no RAM past the heap).
 pub fn pool_alloc() -> Option<u64> {
-    let f = crate::frames::alloc_page_zeroed()?;
+    // MEMROOM (REVIEW 6): a pool frame is an ask of the frames pool's global term (`What::Linux`, slotless), so one
+    // Linux process can never take every frame; refused, the frame is not given (the shim answers as when the pool
+    // is exhausted).
+    use crate::usermem::{self as um, Ask, Pool, What};
+    let g = match um::ask(Ask { slot: um::SLOT_NONE, pool: Pool::Frames, bytes: PAGE, kernel_extra: 0, limit: u64::MAX, what: What::Linux }) {
+        Ok(g) => g,
+        Err(r) => {
+            let _ = um::refuse(r);
+            return None;
+        }
+    };
+    let Some(f) = crate::frames::alloc_page_zeroed() else {
+        um::cancel(g);
+        return None;
+    };
+    um::commit(g);
     let used = POOL_PAGES_USED.fetch_add(1, Ordering::Relaxed) + 1;
     POOL_PEAK.fetch_max(used, Ordering::Relaxed);
     if !POOL_LOGGED.swap(true, Ordering::AcqRel) {
@@ -225,6 +240,7 @@ pub fn free_frame(f: u64) {
     }
     if pool_contains(f) {
         if crate::frames::free_page(f) {
+            crate::usermem::release_what(crate::usermem::SLOT_NONE, crate::usermem::Pool::Frames, crate::usermem::What::Linux, PAGE); // MEMROOM (REVIEW 6)
             POOL_PAGES_USED.fetch_sub(1, Ordering::Relaxed); // only a page frames released (a refused free prints its free-bad line)
         }
     } else if let Ok(l) = core::alloc::Layout::from_size_align(4096, 4096) {

@@ -2579,7 +2579,7 @@ extern "C" fn syscall_dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, #[cf
 /// TEARDOWN-1: the dispatch table proper, split out of [`syscall_dispatch`] so the kill boundary above
 /// runs on the way out of EVERY verb rather than being re-stated (and forgettable) at each arm.
 fn syscall_dispatch_inner(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
-    if let Some(s) = crate::arch::memory::current_slot() { crate::usermem::syscall_entry(s); } // MEMROOM: the calling task's refused-return mark is spent at its next syscall
+    crate::usermem::syscall_entry(); // MEMROOM: the calling task's refused-return mark is spent at its next syscall
     match nr {
         SYS_WRITE => sys_write(a0, a1, a2),
         // WINX-1: the process verbs, at their cross-arch shared numbers. Unconditional (no feature

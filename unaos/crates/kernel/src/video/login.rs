@@ -1928,10 +1928,28 @@ fn ring_refused_words() {
     #[cfg(feature = "lumen")]
     if let Some(m) = crate::keyring::door_refused_take() {
         FORM.lock().message = "Your keyring did not open: not enough memory in one piece. You are signed in; it stays locked.";
-        let mut l = [0u8; 128];
-        let n = crate::usermem::fill(&mut l, format_args!("It needs {} MB in one piece and this computer could not set that aside. You are signed in; your keyring stays locked.", m.div_ceil(1024)));
-        let _ = crate::video::notify(b"system", b"Your keyring did not open", &l[..n], b"", 0, b"");
+        // REVIEW 3: the row comes down in this same press, so the words go where the person will look next — a notice
+        // posted once the desktop is built (`post_keyring_words`, from `desktopbuild`), or now when it already is (unlock).
+        KEYRING_WORDS.store(m, Ordering::Release);
+        if crate::video::desktopbuild::built() {
+            post_keyring_words();
+        }
     }
+}
+
+/// The keyring words waiting for a desktop to be drawn on (`m_kib`; 0 = none).
+static KEYRING_WORDS: AtomicU32 = AtomicU32::new(0);
+
+/// Post the waiting keyring words as one notice (called when the desktop is built, and at unlock). One line on the wire.
+pub fn post_keyring_words() {
+    let m = KEYRING_WORDS.swap(0, Ordering::AcqRel);
+    if m == 0 {
+        return;
+    }
+    let mut l = [0u8; 128];
+    let n = crate::usermem::fill(&mut l, format_args!("It needs {} MB in one piece and this computer could not set that aside. You are signed in; your keyring stays locked.", m.div_ceil(1024)));
+    let posted = crate::video::notify(b"system", b"Your keyring did not open", &l[..n], b"", 0, b"");
+    serial_println!("[login] keyring words posted={} m_kib={}", posted, m);
 }
 
 /// SCREENLOCK: is the locked screen up?

@@ -96,7 +96,7 @@ pub fn service() {
     probe_built(at); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let t_build = crate::arch::ms(); // FIRSTLOGIN (B636): the build's own body (enable, wallpaper rearm, the composite) timed for the bar's steps row. LINE-NEUTRAL append, code first
     PREBUILT.store(super::menubar::owns_pixels() || super::dock::owns_pixels(), Relaxed);
     LAST_BATT.store(batt_key(), Relaxed);
-    BUILT.store(true, Release);
+    BUILT.store(true, Release); #[cfg(all(feature = "login", feature = "lumen"))] crate::video::crystal::login::post_keyring_words(); // MEMROOM (REVIEW 3): the keyring words a login left, on the desktop the person now sees (SAME-LINE fold)
     let _ = super::menubar::set_enabled(true);
     #[cfg(feature = "facet")]
     super::wallpaper::rearm(); // the session user's ~/Desktop/WALL.PNG, probed on this composite's flush

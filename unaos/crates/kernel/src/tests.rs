@@ -8985,6 +8985,69 @@ fn memroom_model_eq(got: &[u8], off: u64, cap: usize) -> bool {
     k == got.len()
 }
 
+static MR_HOLDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static MR_HELD_RUN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The kill leg's kernel task: holds one PENDING grant on each pool for slot `s` (and, on lumen builds, the KDF run's
+/// lock with its guard never dropped), then runs until killed — spinning on x86 (retired at a preemption), yielding
+/// on aarch64 (a kill boundary).
+fn memroom_holder(s: usize) {
+    use crate::usermem::{self as um, Ask, Pool, What};
+    let a = um::ask(Ask { slot: s, pool: Pool::Heap, bytes: 1 << 20, kernel_extra: 0, limit: u64::MAX, what: What::Read });
+    let b = um::ask(Ask { slot: s, pool: Pool::Frames, bytes: 1 << 20, kernel_extra: 0, limit: u64::MAX, what: What::Read });
+    #[cfg(feature = "lumen")]
+    MR_HELD_RUN.store(crate::keyring::test_hold_run_forever(), core::sync::atomic::Ordering::Release);
+    MR_HOLDING.store(a.is_ok() && b.is_ok(), core::sync::atomic::Ordering::Release);
+    let _held = (a, b);
+    loop {
+        #[cfg(target_arch = "x86_64")]
+        core::hint::spin_loop();
+        #[cfg(target_arch = "aarch64")]
+        crate::arch::sched::yield_now();
+    }
+}
+
+/// Spawn the holder for slot `s`, wait until it holds, kill it, wait for the reap. `true` = held and reaped.
+fn memroom_kill_holder(s: usize) -> bool {
+    use core::sync::atomic::Ordering::Acquire;
+    MR_HOLDING.store(false, core::sync::atomic::Ordering::Release);
+    let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+    #[cfg(target_arch = "x86_64")]
+    {
+        let kill = alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new());
+        let tid = crate::arch::sched::spawn_stack_killable("memroom-hold", memroom_holder, s, cpu, crate::arch::sched::PRIO_NORMAL, 16 * 1024, kill.clone());
+        let t0 = crate::arch::ms();
+        while !MR_HOLDING.load(Acquire) && crate::arch::ms() - t0 < 2_000 {
+            crate::arch::sched::sleep_ms(2);
+        }
+        let held = MR_HOLDING.load(Acquire);
+        kill.request();
+        let t0 = crate::arch::ms();
+        while !kill.is_reaped() && crate::arch::ms() - t0 < 3_000 {
+            crate::arch::sched::sleep_ms(2);
+        }
+        let _ = tid;
+        held && kill.is_reaped()
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let tid = crate::arch::sched::spawn("memroom-hold", memroom_holder, s, cpu);
+        let t0 = crate::arch::ms();
+        while !MR_HOLDING.load(Acquire) && crate::arch::ms() - t0 < 2_000 {
+            crate::arch::sched::yield_now();
+        }
+        let held = MR_HOLDING.load(Acquire);
+        let Some(t) = crate::arch::sched::kill(tid, 0) else { return false };
+        let t0 = crate::arch::ms();
+        while !crate::arch::sched::kill_confirmed(&t) && crate::arch::ms() - t0 < 3_000 {
+            crate::arch::sched::yield_now();
+        }
+        let ok = crate::arch::sched::kill_confirmed(&t);
+        crate::arch::sched::kill_release(t);
+        held && ok
+    }
+}
+
 pub fn memroom_selftest() {
     use crate::usermem as um;
     const MIB: u64 = 1 << 20;
@@ -9073,11 +9136,35 @@ pub fn memroom_selftest() {
     serial_println!("[memroom] leg=query cap={} hits={} more={} rise_kb={}", qcap, q.as_ref().map_or(0, |v| v.0.len()), q.as_ref().map_or(false, |v| v.1), rise_h >> 10);
     drop(q);
     drop(mt);
+    // (k) REVIEW B1/B2: a task killed while it holds a pending grant on each pool (and, on lumen builds, the KDF run):
+    // after its slot ends, held_total, the pending totals and K are back at their values before the leg, and the run
+    // is free again.
+    let kill = {
+        let base = [um::held_total(um::Pool::Heap), um::held_total(um::Pool::Frames), um::pending_total(um::Pool::Heap), um::pending_total(um::Pool::Frames), um::kernel_held(um::Pool::Heap), um::kernel_held(um::Pool::Frames)];
+        match memroom_launch(&hog, "memroom-kill") {
+            Some((pid, h, s)) => {
+                let _ = memroom_wait_refused(s); // the hog holds at its refusal (window or global), then yields
+                let reaped = memroom_kill_holder(s);
+                let mid = um::pending_total(um::Pool::Heap);
+                memroom_kill(pid, h);
+                let after = [um::held_total(um::Pool::Heap), um::held_total(um::Pool::Frames), um::pending_total(um::Pool::Heap), um::pending_total(um::Pool::Frames), um::kernel_held(um::Pool::Heap), um::kernel_held(um::Pool::Frames)];
+                let run = !MR_HELD_RUN.load(core::sync::atomic::Ordering::Acquire) || {
+                    #[cfg(feature = "lumen")]
+                    { crate::keyring::test_run_free() }
+                    #[cfg(not(feature = "lumen"))]
+                    { true }
+                };
+                serial_println!("[memroom] leg=kill reaped={} pend_mid_kb={} before={:?} after={:?} run_held={} run_free={}", reaped, mid >> 10, base.map(|v| v >> 10), after.map(|v| v >> 10), MR_HELD_RUN.load(core::sync::atomic::Ordering::Acquire), run);
+                reaped && after == base && run
+            }
+            None => false,
+        }
+    };
     let leaked_kb = (um::leaked() - leak0) >> 10;
-    let ok = cap && global && second && kdf != "FAIL" && oom_ok && list && query && leaked_kb == 0;
+    let ok = cap && global && second && kdf != "FAIL" && oom_ok && list && query && kill && leaked_kb == 0;
     serial_println!(
-        ":: MEMROOM: cap={} global={} second={} kdf={} read=- oom={} list={} query={} leaked_kb={} cards={} pool={} -> {} ::",
-        word(cap), word(global), word(second), kdf, word(oom_ok), word(list), word(query), leaked_kb, um::cards() - cards0, p.word(), if ok { "PASS" } else { "FAIL" }
+        ":: MEMROOM: cap={} global={} second={} kdf={} read=- oom={} list={} query={} kill={} leaked_kb={} cards={} pool={} -> {} ::",
+        word(cap), word(global), word(second), kdf, word(oom_ok), word(list), word(query), word(kill), leaked_kb, um::cards() - cards0, p.word(), if ok { "PASS" } else { "FAIL" }
     );
 }
 } // mod memroom_t

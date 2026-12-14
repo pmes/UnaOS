@@ -6822,7 +6822,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
     // (and the one-shot SVC log, which would otherwise be spent on a dead task's last call). Never
     // returns for a killed task: it retires here, on its own kernel stack, IRQ-masked, exactly as
     // SYS_EXIT / SYS_THREAD_EXIT already do from this same frame. Four relaxed loads otherwise.
-    super::sched::kill_check_current(); let prof_t0 = crate::prof::sys_t0(); if let Some(s) = super::xwin::current_slot() { crate::usermem::syscall_entry(s); } // MEMROOM: the calling task's refused-return mark is spent at its next syscall (SAME-LINE fold)
+    super::sched::kill_check_current(); let prof_t0 = crate::prof::sys_t0(); crate::usermem::syscall_entry(); // MEMROOM: the calling task's refused-return mark is spent at its next syscall (SAME-LINE fold)
 
     if !SVC_LOGGED.swap(true, Ordering::Relaxed) {
         serial_println!(":: SVC: EC=0x15 nr={} — EL0->EL1 syscall path live ::", nr);

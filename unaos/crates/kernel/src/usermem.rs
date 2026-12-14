@@ -74,12 +74,26 @@ pub struct Ask<'a> { pub slot: usize, pub pool: Pool, pub bytes: u64, pub kernel
 
 /// A granted ask: PENDING until `commit` / `settle` (held) or `cancel` (gone). Not `Copy`: spent once.
 #[must_use]
-pub struct Grant { slot: usize, pool: Pool, bytes: u64, kernel_extra: u64, class: Option<CapOn> }
+pub struct Grant { slot: usize, pool: Pool, bytes: u64, kernel_extra: u64, class: Option<CapOn>, sgen: u64 }
 
 impl Grant {
     pub fn bytes(&self) -> u64 { self.bytes }
     /// A launch's ask was made before its slot existed: the slot it is committed to.
-    pub fn bind(&mut self, s: usize) { if self.slot == SLOT_NONE { self.slot = s; } }
+    /// The pending bytes move to the slot's books (returned by its `slot_end` if the grant is never settled).
+    pub fn bind(&mut self, s: usize) {
+        if self.slot != SLOT_NONE || s >= N {
+            return;
+        }
+        let (i, b, kx, class) = (self.pool as usize, self.bytes, self.kernel_extra, self.class);
+        self.sgen = budget(|| {
+            PEND[i][s].fetch_add(b + kx, Relaxed);
+            if let Some(c) = class {
+                PC[c as usize][s].fetch_add(b, Relaxed);
+            }
+            SGEN[s].load(Relaxed)
+        });
+        self.slot = s;
+    }
 }
 
 pub struct Refusal<'a> { pub ask: Ask<'a>, pub why: Why, pub room: u64, pub held: u64, pub free: u64 }
@@ -93,6 +107,11 @@ static LIMIT_AT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static LIMIT_ROSE: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
 // Per pool, per slot.
 static HELD: [[AtomicU64; N]; 2] = [const { [const { AtomicU64::new(0) }; N] }; 2];
+// REVIEW B2: per pool, per slot, what is PENDING (bytes + kernel_extra, every class, Read included) — returned to
+// TOT_P by `slot_end`, so a grant whose task was reaped mid-grant cannot leave the global term short for good. A
+// grant made before its slot's last `slot_end` is stale after it (`SGEN`): its settle / cancel touch nothing.
+static PEND: [[AtomicU64; N]; 2] = [const { [const { AtomicU64::new(0) }; N] }; 2];
+static SGEN: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 // Per cap class (Heap, Surface), per slot: held and pending, for the cap term.
 static HC: [[AtomicU64; N]; 2] = [const { [const { AtomicU64::new(0) }; N] }; 2];
 static PC: [[AtomicU64; N]; 2] = [const { [const { AtomicU64::new(0) }; N] }; 2];
@@ -104,10 +123,17 @@ static RCOUNT: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 static BURST: [AtomicBool; N] = [const { AtomicBool::new(false) }; N];
 static BURST_N: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 static CARD_MS: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
-static RET_TID: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
+// REVIEW 9 / CONDITIONS-R3 5: the refused-return mark PER TASK — (task id + 1, slot) pairs; MARK_N counts the live
+// ones, so a syscall entry with none pays one load (REVIEW 10: no slot lookup on the syscall path).
+const MARKS: usize = 32;
+static MARK_T: [AtomicU64; MARKS] = [const { AtomicU64::new(0) }; MARKS];
+static MARK_S: [AtomicUsize; MARKS] = [const { AtomicUsize::new(0) }; MARKS];
+static MARK_N: AtomicUsize = AtomicUsize::new(0);
+static DRIFT: AtomicU64 = AtomicU64::new(0);
+static PEND_RETURNED: AtomicU64 = AtomicU64::new(0);
 static SHORT: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 static PPOOL: [AtomicU8; N] = [const { AtomicU8::new(0) }; N];
-static ROOM_TICK: [AtomicU64; N] = [const { AtomicU64::new(u64::MAX) }; N];
+static ROOM_TICK: [[AtomicU64; N]; 2] = [const { [const { AtomicU64::new(u64::MAX) }; N] }; 2];
 static ROOM_VAL: [[AtomicU64; N]; 2] = [const { [const { AtomicU64::new(0) }; N] }; 2];
 static REFUSED_TOTAL: AtomicU64 = AtomicU64::new(0);
 static LAUNCH_CARD_MS: AtomicU64 = AtomicU64::new(0);
@@ -159,9 +185,12 @@ pub fn slot_begin(s: usize) {
     RCOUNT[s].store(0, Relaxed);
     BURST[s].store(false, Relaxed);
     BURST_N[s].store(0, Relaxed);
-    RET_TID[s].store(0, Relaxed);
+    marks_clear_slot(s);
     SHORT[s].store(0, Relaxed);
-    ROOM_TICK[s].store(u64::MAX, Relaxed);
+    for w in 0..2 {
+        ROOM_TICK[w][s].store(u64::MAX, Relaxed);
+        ROOM_VAL[w][s].store(0, Relaxed);
+    }
 }
 
 /// The slot's last teardown: what it holds must be 0, else `[mem] leak` (and the books are closed so the next
@@ -181,9 +210,25 @@ pub fn slot_end(s: usize) {
         }
         for c in 0..2 {
             HC[c][s].store(0, Relaxed);
+            PC[c][s].store(0, Relaxed);
+        }
+        // REVIEW B2: a grant still pending here belonged to a task reaped mid-grant: back to the pool's term.
+        let mut back = 0;
+        for p in 0..2 {
+            let pd = PEND[p][s].swap(0, AcqRel);
+            if pd != 0 {
+                sub(&TOT_P[p], pd);
+                back += pd;
+                maybe_disarm(p);
+            }
+        }
+        SGEN[s].fetch_add(1, Relaxed);
+        if back != 0 {
+            PEND_RETURNED.fetch_add(back, Relaxed);
         }
         left
     });
+    marks_clear_slot(s);
     for c in 0..3 {
         CAP[c][s].store(0, Relaxed);
     }
@@ -230,6 +275,9 @@ pub fn ask(a: Ask) -> Result<Grant, Refusal> {
             return Err((Why::Global, room, held, f));
         }
         TOT_P[i].fetch_add(a.bytes + a.kernel_extra, Relaxed);
+        if s < N {
+            PEND[i][s].fetch_add(a.bytes + a.kernel_extra, Relaxed);
+        }
         if let (Some(c), true) = (class, s < N) {
             if c != CapOn::Read {
                 PC[c as usize][s].fetch_add(a.bytes, Relaxed);
@@ -238,10 +286,10 @@ pub fn ask(a: Ask) -> Result<Grant, Refusal> {
         if LIMIT[i].load(Relaxed) != 0 && TOT_H[i].load(Relaxed) + TOT_P[i].load(Relaxed) > LIMIT_AT[i].load(Relaxed) {
             LIMIT_ROSE[i].store(true, Relaxed);
         }
-        Ok(())
+        Ok(if s < N { SGEN[s].load(Relaxed) } else { 0 })
     });
     match r {
-        Ok(()) => Ok(Grant { slot: s, pool: a.pool, bytes: a.bytes, kernel_extra: a.kernel_extra, class: class.filter(|&c| c != CapOn::Read) }),
+        Ok(sg) => Ok(Grant { slot: s, pool: a.pool, bytes: a.bytes, kernel_extra: a.kernel_extra, class: class.filter(|&c| c != CapOn::Read), sgen: sg }),
         Err((why, room, held, free)) => {
             let free = if free == 0 { pool_free(a.pool) } else { free };
             Err(Refusal { ask: a, why, room, held, free })
@@ -249,14 +297,42 @@ pub fn ask(a: Ask) -> Result<Grant, Refusal> {
     }
 }
 
-fn unpend(g: &Grant) {
-    let i = g.pool as usize;
-    TOT_P[i].fetch_sub((g.bytes + g.kernel_extra).min(TOT_P[i].load(Relaxed)), Relaxed);
-    if let (Some(c), true) = (g.class, g.slot < N) {
-        let pc = &PC[c as usize][g.slot];
-        pc.fetch_sub(g.bytes.min(pc.load(Relaxed)), Relaxed);
+/// `a -= v`, clamped at 0; a clamp is book drift (counted, said once per call site by the caller).
+fn sub(a: &AtomicU64, v: u64) -> bool {
+    let cur = a.load(Relaxed);
+    a.store(cur.saturating_sub(v), Relaxed);
+    if v > cur {
+        DRIFT.fetch_add(1, Relaxed);
+        return true;
+    }
+    false
+}
+
+fn say_drift(at: &str, drift: bool) {
+    if drift {
+        serial_println!("[mem] drift at={} n={} (R90)", at, DRIFT.load(Relaxed));
     }
 }
+
+/// The grant leaves the pending books; `false` = stale (its slot ended since: `slot_end` already returned it).
+fn unpend(g: &Grant) -> bool {
+    let i = g.pool as usize;
+    if g.slot < N && SGEN[g.slot].load(Relaxed) != g.sgen {
+        return false;
+    }
+    let mut d = sub(&TOT_P[i], g.bytes + g.kernel_extra);
+    if g.slot < N {
+        d |= sub(&PEND[i][g.slot], g.bytes + g.kernel_extra);
+        if let Some(c) = g.class {
+            d |= sub(&PC[c as usize][g.slot], g.bytes);
+        }
+    }
+    if d {
+        DRIFT_AT.store(1, Relaxed);
+    }
+    true
+}
+static DRIFT_AT: AtomicU64 = AtomicU64::new(0);
 
 fn maybe_disarm(i: usize) {
     if LIMIT[i].load(Relaxed) != 0 && LIMIT_ROSE[i].load(Relaxed) && TOT_H[i].load(Relaxed) + TOT_P[i].load(Relaxed) <= LIMIT_AT[i].load(Relaxed) {
@@ -267,8 +343,11 @@ fn maybe_disarm(i: usize) {
 
 /// Pending -> held: `used` of the grant's bytes (an allocation that took less than it asked), the rest cancelled.
 pub fn settle(g: Grant, used: u64) {
-    budget(|| {
-        unpend(&g);
+    let over = used > g.bytes;
+    let d = budget(|| {
+        if !unpend(&g) {
+            return false;
+        }
         let i = g.pool as usize;
         let used = used.min(g.bytes);
         TOT_H[i].fetch_add(used, Relaxed);
@@ -280,7 +359,12 @@ pub fn settle(g: Grant, used: u64) {
             }
         }
         maybe_disarm(i);
+        DRIFT_AT.swap(0, Relaxed) != 0
     });
+    if over {
+        DRIFT.fetch_add(1, Relaxed);
+    }
+    say_drift("settle", d || over);
 }
 
 /// Pending -> held, all of it.
@@ -291,10 +375,12 @@ pub fn commit(g: Grant) {
 
 /// The grant is not used (a transient ask's work is done, or the caller gave up).
 pub fn cancel(g: Grant) {
-    budget(|| {
+    let d = budget(|| {
         unpend(&g);
         maybe_disarm(g.pool as usize);
+        DRIFT_AT.swap(0, Relaxed) != 0
     });
+    say_drift("cancel", d);
 }
 
 /// The allocation itself failed after a grant: cancel it and say the refusal.
@@ -319,19 +405,26 @@ pub fn release(s: usize, pool: Pool, bytes: u64) {
 /// As `release`, for the cap class of `what` (a surface goes back as a surface).
 pub fn release_what(s: usize, pool: Pool, what: What, bytes: u64) {
     let class = cap_of(&what).filter(|&c| c != CapOn::Read);
-    budget(|| {
+    let d = budget(|| {
         let i = pool as usize;
-        TOT_H[i].fetch_sub(bytes.min(TOT_H[i].load(Relaxed)), Relaxed);
+        // REVIEW 7: ONE clamp for the slot and the total — a release above what the slot holds takes only what it
+        // holds from both, and says so.
+        let take = if s < N { bytes.min(HELD[i][s].load(Relaxed)) } else { bytes };
+        let mut d = take < bytes;
+        if d {
+            DRIFT.fetch_add(1, Relaxed);
+        }
+        d |= sub(&TOT_H[i], take);
         if s < N {
-            let h = &HELD[i][s];
-            h.fetch_sub(bytes.min(h.load(Relaxed)), Relaxed);
+            sub(&HELD[i][s], take);
             if let Some(c) = class {
-                let h = &HC[c as usize][s];
-                h.fetch_sub(bytes.min(h.load(Relaxed)), Relaxed);
+                d |= sub(&HC[c as usize][s], take);
             }
         }
         maybe_disarm(i);
+        d
     });
+    say_drift("release", d);
 }
 
 /// The kernel's own known draw on `pool` (kept out of ring 3's room) — and its end.
@@ -379,12 +472,12 @@ pub fn room_cached(s: usize, which: usize, pool: Pool, limit: u64) -> u64 {
         return room(s, pool, limit);
     }
     let t = crate::arch::ticks();
-    if ROOM_TICK[s].load(Acquire) == t {
+    if ROOM_TICK[which][s].load(Acquire) == t {
         return ROOM_VAL[which][s].load(Acquire);
     }
     let r = room(s, pool, limit);
     ROOM_VAL[which][s].store(r, Release);
-    ROOM_TICK[s].store(t, Release);
+    ROOM_TICK[which][s].store(t, Release);
     r
 }
 
@@ -424,11 +517,56 @@ pub fn granted(s: usize) {
 
 fn tid_now() -> u64 { crate::arch::sched::current_id().map_or(0, |t| t + 1) }
 
-/// At each syscall's entry: the CALLING task's "refused on its last return" mark is spent (siblings untouched).
+/// At each syscall's entry: the CALLING task's "refused on its last return" mark is spent (siblings untouched). One
+/// load when no task is marked.
 #[inline]
-pub fn syscall_entry(s: usize) {
-    if s < N && RET_TID[s].load(Relaxed) != 0 && RET_TID[s].load(Relaxed) == tid_now() {
-        RET_TID[s].store(0, Relaxed);
+pub fn syscall_entry() {
+    if MARK_N.load(Relaxed) == 0 {
+        return;
+    }
+    let t = tid_now();
+    for i in 0..MARKS {
+        if MARK_T[i].load(Relaxed) == t && MARK_T[i].compare_exchange(t, 0, AcqRel, Relaxed).is_ok() {
+            MARK_N.fetch_sub(1, Relaxed);
+        }
+    }
+}
+
+/// Mark task `t` (id + 1) of slot `s` as refused on its return.
+fn mark(t: u64, s: usize) {
+    if t == 0 {
+        return;
+    }
+    for i in 0..MARKS {
+        if MARK_T[i].load(Relaxed) == t {
+            MARK_S[i].store(s, Relaxed);
+            return;
+        }
+    }
+    for i in 0..MARKS {
+        if MARK_T[i].compare_exchange(0, t, AcqRel, Relaxed).is_ok() {
+            MARK_S[i].store(s, Relaxed);
+            MARK_N.fetch_add(1, Relaxed);
+            return;
+        }
+    }
+    // Full (32 tasks refused and none returned to a syscall since): the oldest guess is replaced — a miss, never
+    // a misattribution to another task.
+    let i = (t as usize) % MARKS;
+    MARK_T[i].store(t, Relaxed);
+    MARK_S[i].store(s, Relaxed);
+}
+
+fn marked(t: u64, s: usize) -> bool {
+    t != 0 && (0..MARKS).any(|i| MARK_T[i].load(Acquire) == t && MARK_S[i].load(Acquire) == s)
+}
+
+fn marks_clear_slot(s: usize) {
+    for i in 0..MARKS {
+        let t = MARK_T[i].load(Relaxed);
+        if t != 0 && MARK_S[i].load(Relaxed) == s && MARK_T[i].compare_exchange(t, 0, AcqRel, Relaxed).is_ok() {
+            MARK_N.fetch_sub(1, Relaxed);
+        }
     }
 }
 
@@ -438,6 +576,16 @@ pub fn syscall_entry(s: usize) {
 pub fn refuse(r: Refusal) -> i64 {
     let s = r.ask.slot;
     let total = REFUSED_TOTAL.fetch_add(1, Relaxed) + 1;
+    LAST_WHY.store(r.why as u8 as usize | (s.min(N) << 8), Release);
+    if matches!(r.ask.what, What::Pacer | What::Query) {
+        // REVIEW 9: the line only — no burst opened, no mark, no card (the caller's own bound, not memory).
+        let name = crate::arch::sched::current_name().unwrap_or("-");
+        serial_println!(
+            "[mem] REFUSED name={} slot={} what={} pool={} ask_kb={} held_kb={} room_kb={} free_kb={} reason={} n={} (R90)",
+            name, s as isize, WhatFmt(r.ask.what), r.ask.pool.word(), r.ask.bytes >> 10, r.held >> 10, r.room >> 10, r.free >> 10, r.why.word(), total
+        );
+        return una_abi::ENOMEM;
+    }
     let (n, first, k) = if s < N {
         let n = RCOUNT[s].fetch_add(1, Relaxed) + 1;
         let first = !BURST[s].swap(true, AcqRel);
@@ -446,7 +594,6 @@ pub fn refuse(r: Refusal) -> i64 {
     } else {
         (total, true, 1)
     };
-    LAST_WHY.store(r.why as u8 as usize | (s.min(N) << 8), Release);
     let name = match r.ask.what { What::Image(p) => p, _ => crate::arch::sched::current_name().unwrap_or("-") };
     if first || k <= 16 || k % 64 == 0 {
         serial_println!(
@@ -454,11 +601,8 @@ pub fn refuse(r: Refusal) -> i64 {
             name, s as isize, WhatFmt(r.ask.what), r.ask.pool.word(), r.ask.bytes >> 10, r.held >> 10, r.room >> 10, r.free >> 10, r.why.word(), n
         );
     }
-    if matches!(r.ask.what, What::Pacer | What::Query) {
-        return una_abi::ENOMEM; // Pacer and the query bound (CONDITIONS-R3 1): the line only — the caller's own buffer bound, no card
-    }
     if s < N {
-        RET_TID[s].store(tid_now(), Relaxed);
+        mark(tid_now(), s);
     }
     let now = crate::arch::ms();
     let stamp = if s < N { &CARD_MS[s] } else { &LAUNCH_CARD_MS };
@@ -469,7 +613,16 @@ pub fn refuse(r: Refusal) -> i64 {
         let (tn, ln) = if matches!(r.ask.what, What::Image(_)) {
             (fill(&mut t, format_args!("{} could not open", short(name))), fill(&mut l, format_args!("Not enough memory to start it ({} MB).", r.ask.bytes.div_ceil(MIB))))
         } else {
-            (fill(&mut t, format_args!("{} needs more memory", short(name))), fill(&mut l, format_args!("It asked for {} MB; apps have {} MB free.", r.ask.bytes.div_ceil(MIB), r.room >> 20)))
+            let mb = r.ask.bytes.div_ceil(MIB);
+            let tn = fill(&mut t, format_args!("{} needs more memory", short(name)));
+            // REVIEW: the second line says what is true for THIS refusal's reason.
+            let ln = match r.why {
+                Why::Global => fill(&mut l, format_args!("It asked for {} MB; apps have {} MB free.", mb, r.room >> 20)),
+                Why::Window | Why::Cap => fill(&mut l, format_args!("It asked for {} MB, past its own limit.", mb)),
+                Why::Frames | Why::FramesNone => fill(&mut l, format_args!("It asked for {} MB; memory for apps is full.", mb)),
+                Why::Heap | Why::Layer => fill(&mut l, format_args!("It asked for {} MB; the system could not set that aside.", mb)),
+            };
+            (tn, ln)
         };
         if crate::video::notify(b"", &t[..tn], &l[..ln], b"", 0, b"") {
             CARDS.fetch_add(1, Relaxed);
@@ -485,7 +638,7 @@ pub fn on_exit(s: usize, status: i64, faulted: bool) -> Option<u64> {
         return None;
     }
     let oom = if faulted {
-        RET_TID[s].load(Acquire) != 0 && RET_TID[s].load(Acquire) == tid_now()
+        marked(tid_now(), s)
     } else {
         status as u64 == una_abi::EXIT_OOM && BURST[s].load(Acquire)
     };
@@ -623,4 +776,18 @@ pub fn image_copy_charge(path: &str, size: u64) -> Result<Held, (i64, &'static s
     ask(Ask { slot: SLOT_NONE, pool: Pool::Heap, bytes: size, kernel_extra: 0, limit: u64::MAX, what: What::Image(path) })
         .map(hold)
         .map_err(|r| (refuse(r), "memory"))
+}
+
+/// Book drift events since boot (each said as `[mem] drift`), and pending bytes `slot_end` returned since boot.
+pub fn drift() -> u64 { DRIFT.load(Acquire) }
+pub fn pend_returned() -> u64 { PEND_RETURNED.load(Acquire) }
+/// The pending total of `pool` (TOT_P) — for tests memroom's kill leg.
+pub fn pending_total(pool: Pool) -> u64 { TOT_P[pool as usize].load(Acquire) }
+
+/// The slot of the calling task (`SLOT_NONE` for a kernel task): list, query, staging and KDF charges go to it.
+pub fn caller_slot() -> usize {
+    #[cfg(target_arch = "x86_64")]
+    { crate::arch::memory::current_slot().unwrap_or(SLOT_NONE) }
+    #[cfg(target_arch = "aarch64")]
+    { crate::arch::xwin::current_slot().unwrap_or(SLOT_NONE) }
 }

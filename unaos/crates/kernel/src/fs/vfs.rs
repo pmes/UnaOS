@@ -220,7 +220,7 @@ pub trait VfsBackend {
     /// backend that can visit its entries one at a time overrides it and feeds [`ListWindow`] directly.
     fn list_window(&self, rel: &str, off: u64, cap: usize, out: &mut Vec<u8>) -> Result<(), VfsError> {
         let size = self.stat(rel).map(|s| s.size).unwrap_or(0);
-        let g = crate::usermem::ask(crate::usermem::Ask { slot: crate::usermem::SLOT_NONE, pool: crate::usermem::Pool::Heap, bytes: size.saturating_mul(3), kernel_extra: 0, limit: u64::MAX, what: crate::usermem::What::List })
+        let g = crate::usermem::ask(crate::usermem::Ask { slot: crate::usermem::caller_slot(), pool: crate::usermem::Pool::Heap, bytes: size.saturating_mul(3), kernel_extra: 0, limit: u64::MAX, what: crate::usermem::What::List })
             .map_err(|r| { let _ = crate::usermem::refuse(r); VfsError::Backend("nomem") })?;
         let r = self.read_dir_kinds(rel).and_then(|ents| {
             let mut w = ListWindow::new(off, cap, out)?;
