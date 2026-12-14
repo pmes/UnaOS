@@ -99,6 +99,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("inode_block", Accessor),
     ("versioning", Accessor),
     ("version_bound_blocks", Accessor),
+    ("last_permitted", Accessor), // UNAFSPERMIT (SR10262)
     ("set_key_slot", Mutate),
     ("replace_key_slot", Mutate),
     ("commit", Mutate),
@@ -131,6 +132,8 @@ const CLASSES: &[(&str, Class)] = &[
     ("grow_interrupted_before_superblock", Mutate),
     ("migrate_interrupted_before_superblock", Mutate),
     ("restore_version", Mutate),
+    ("with_room_permit", Mutate), // UNAFSPERMIT (SR10262): the scope itself does no I/O; the op inside meets the gate
+    ("drop_versions", Mutate),
     ("name_index_build_step", Mutate),
     ("name_index_mark", Mutate),
     ("reindex_names", Mutate),
@@ -154,6 +157,8 @@ const CLASSES: &[(&str, Class)] = &[
     ("versions", Read),
     ("read_version", Read),
     ("version_census", Read),
+    ("snapshot_blocks", Read), // UNAFSPERMIT (SR10262, R3-D)
+    ("permit_frees", Read), // UNAFSPERMIT (SR10262): the cloud seat's estimate
     ("name_index_ready", Read),
     ("name_index_count", Read),
     ("name_index_check", Read),
@@ -163,7 +168,7 @@ const CLASSES: &[(&str, Class)] = &[
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
 const PINNED: &[(Class, usize)] =
-    &[(Mutate, 38), (Read, 23), (Accessor, 20), (Config, 6), (Lifecycle, 9), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
+    &[(Mutate, 40), (Read, 25), (Accessor, 21), (Config, 6), (Lifecycle, 9), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
 
 /// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
 /// caller another commit's fate as its own (D1); `last_commit` was SR10246's.
@@ -491,8 +496,11 @@ fn scan_file(file: &str, src: &str, names: &[String], out: &mut Scan) {
 /// `pub fn` on `Doubt` that clears what decides `at_risk()` (G8), a `pub` field on it (G9). Every `pub` field of their
 /// structs, every `pub fn` of their inherent impls, every fn of a trait impl for them, and `Doubt`'s derive list are
 /// listed, whatever they name, and pinned in [`RESULT_API`].
-const RESULT_TYPES: &[&str] =
-    &["Doubt", "Landing", "Replaced", "CommitFate", "CommitError", "Standing", "Unsettled", "StagedCommit", "OpAgain", "CommitStats", "FlipOutcome", "FileSystemError"];
+const RESULT_TYPES: &[&str] = &[
+    "Doubt", "Landing", "Replaced", "CommitFate", "CommitError", "Standing", "Unsettled", "StagedCommit", "OpAgain", "CommitStats", "FlipOutcome", "FileSystemError",
+    // UNAFSPERMIT (SR10262): the permit and the direct drop's answer
+    "RoomPermit", "DroppedVersions", "PermitFrees",
+];
 
 /// What the result-type scan found: `Type::fn`, `Type::Trait::fn`, `Type.field`, `Type#derive(..)`, and the `pub fn`s of
 /// `Doubt` that take `&mut self` (never allowed).
@@ -632,6 +640,11 @@ const RESULT_API: &[&str] = &[
     "CommitStats.snapshots_created",
     "CommitStats.snapshots_dropped",
     "CommitStats.versions_dropped",
+    "CommitStats.versions_permitted", // UNAFSPERMIT (SR10262)
+    "DroppedVersions#derive(Debug,Clone,PartialEq,Eq)",
+    "DroppedVersions.data_free_change",
+    "DroppedVersions.map_change",
+    "DroppedVersions.removed",
     "Doubt#derive(Debug,Clone,PartialEq,Eq)",
     "Doubt::at_risk",
     "Doubt::carries_landed",
@@ -645,7 +658,14 @@ const RESULT_API: &[&str] = &[
     "OpAgain#derive(Debug,Clone,Copy,PartialEq,Eq)",
     "OpAgain.drop",
     "OpAgain::chunk",
+    "PermitFrees#derive(Debug,Clone,PartialEq,Eq)",
+    "PermitFrees.data_free_change",
+    "PermitFrees.live",
+    "PermitFrees.stale",
     "Replaced::map",
+    "RoomPermit#derive(Debug,Clone,PartialEq,Eq)",
+    "RoomPermit::listed",
+    "RoomPermit::versions",
     "StagedCommit::blocks",
     "StagedCommit::fresh_blocks",
     "StagedCommit::node_blocks",
@@ -998,6 +1018,9 @@ fn mutations(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, MutOp)> {
         ("grow_interrupted_before_superblock", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.grow_interrupted_before_superblock(VOL + 64)))),
         ("migrate_interrupted_before_superblock", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.migrate_interrupted_before_superblock()))),
         ("restore_version", Box::new(move |fs: &mut UnaFS<Dev>| mr(fs.restore_version(ver, 0)))),
+        // UNAFSPERMIT (SR10262): the scope answers Ok(the op's answer); the op inside is refused before any I/O.
+        ("with_room_permit", Box::new(move |fs: &mut UnaFS<Dev>| mr(fs.with_room_permit(unafs::RoomPermit::versions([(ver, 1)]), |fs| fs.write_data(id, 0, b"x")).and_then(|r| r)))),
+        ("drop_versions", Box::new(move |fs: &mut UnaFS<Dev>| mr(fs.drop_versions(unafs::RoomPermit::versions([(ver, 1)]))))),
         ("name_index_build_step", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.name_index_build_step(0, 8)))),
         ("name_index_mark", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.name_index_mark()))),
         ("reindex_names", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.reindex_names()))),
@@ -1046,6 +1069,8 @@ fn reads(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, ReadOp)> {
         ("versions", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.versions(ver)))),
         ("read_version", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.read_version(ver, 0, 0, 1 << 20)))),
         ("version_census", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.version_census()))),
+        ("permit_frees", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.permit_frees(&unafs::RoomPermit::versions([(ver, 1), (ver, 2)]))))),
+        ("snapshot_blocks", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.snapshot_index().map(|v| v.first().map(|e| e.generation)).and_then(|g| fs.snapshot_blocks(g.unwrap_or(1)))))),
         ("name_index_ready", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.name_index_ready()))),
         ("name_index_count", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.name_index_count()))),
         ("name_index_check", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.name_index_check()))),
@@ -1157,6 +1182,13 @@ fn the_scanner_finds_every_impl_shape() {
     let mut rs = ResultScan::default();
     scan_results("#[derive(Debug, Clone, Default)]\npub struct Doubt { old: RootRecord }", &mut rs);
     assert!(rs.api.contains(&"Doubt#derive(Debug,Clone,Default)".to_string()), "derive Default missed: {rs:?}");
+    // UNAFSPERMIT (SR10262): a permit's list made public (a caller could widen a permit after it was granted), and a
+    // `Default` permit, are caught and not in RESULT_API.
+    let mut rs = ResultScan::default();
+    scan_results("#[derive(Debug, Clone, Default)]\npub struct RoomPermit { pub versions: Vec<(u64, u64)> }\nimpl RoomPermit { pub fn push(&mut self, p: (u64, u64)) {} }", &mut rs);
+    for e in ["RoomPermit.versions", "RoomPermit#derive(Debug,Clone,Default)", "RoomPermit::push"] {
+        assert!(rs.api.contains(&e.to_string()) && !RESULT_API.contains(&e), "permit plant missed: {e} {rs:?}");
+    }
     for (shape, src, want) in shapes {
         let srcs = vec![("planted.rs".to_string(), src.to_string())];
         let (sc, free) = scan(&srcs);
