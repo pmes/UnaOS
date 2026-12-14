@@ -13,7 +13,11 @@
 # boot disk (builder knob UNAOS_BOOT_DISK, ide.0, bootindex=0) — so boot 1's first-user form opens on a real system volume
 # and the first user is written to it (R99: no accounts on the boot FAT), and boot 2 reads that same disk back. Before
 # round 5 boot 1 booted the bare ESP directory, found no UnaFS volume and (design table row 9) correctly refused accounts
-# with NoSystemVolume: the leg was measuring a machine no one installs.
+# with NoSystemVolume: the leg was measuring a machine no one installs. On the installed machine the first user KEYS the root
+# (`[keyboot] root keyed`) and the recovery words are shown once: boot 1's typist presses Continue (Return) after the form;
+# boot 2 holds at the unlock form (`[keyboot] unlock form up`), and its typist types the root's password + Enter before the
+# login screen the boot-2 spec completes on. Run TB5 (da0013749, 60 s caps, no such phases) stopped at exactly those two
+# screens. Caps 120 s each (CAP3/CAP4's reason: native mounts and one Argon2id under TCG).
 #
 # WHAT IT RUNS.
 #   knobs  `scripts/image-line.env` (the image's line, FOLDBUILD B517) minus/plus `scripts/twoboot-knobs.env` (one
@@ -62,7 +66,7 @@
 #          the first-user form typed -> `[keyboot] root keyed` (x86-twoboot-3.spec). Boot 4: the keyed card -> the unlock
 #          form typed (`correct-horse` Enter), then the login screen (`una` Tab `correct-horse` Enter) -> the desktop
 #          (x86-twoboot-4.spec). The plain leg is exactly two boots and its wire line is unchanged (the seat's ruling).
-# env:   UNAOS_TWOBOOT_CAP1 / _CAP2 (s, default 60 each: a hang pays its spec's wall, bounded), _CAP3 / _CAP4 (s, default
+# env:   UNAOS_TWOBOOT_CAP1 / _CAP2 (s, default 120 each since READSIDE5: the native root; a hang pays its spec's wall, bounded), _CAP3 / _CAP4 (s, default
 #        120 each, `--card` only: the native root's mounts and one Argon2id under TCG), UNAOS_TWOBOOT_GRACE (s,
 #        default 5: the FASTTEST grace after each COMPLETE), UNAOS_QEMU_MACHINE (auto: the newest pc-q35 this QEMU has
 #        when it lacks the builder's pinned pc-q35-10.0).
@@ -75,7 +79,7 @@ set -u
 U="${1:?usage: twoboot.sh <unaos dir> [--judge <boot1 log> [<boot2 log>]]}"; shift
 U="$(cd "$U" && pwd)"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CAP1="${UNAOS_TWOBOOT_CAP1:-60}" CAP2="${UNAOS_TWOBOOT_CAP2:-60}" GRACE="${UNAOS_TWOBOOT_GRACE:-5}"
+CAP1="${UNAOS_TWOBOOT_CAP1:-120}" CAP2="${UNAOS_TWOBOOT_CAP2:-120}"   # READSIDE5: the native root (mounts + one Argon2id seal/unlock under TCG), as CAP3/CAP4 GRACE="${UNAOS_TWOBOOT_GRACE:-5}"
 CAP3="${UNAOS_TWOBOOT_CAP3:-120}" CAP4="${UNAOS_TWOBOOT_CAP4:-120}"
 CARD=0; if [ "${1:-}" = "--card" ]; then CARD=1; shift; fi   # KEYBOOT4 (B864): boots 3-4 on a native card
 
@@ -208,7 +212,7 @@ T="$U/target" LOG="$U/target/serial.log" VOL="$U/target/twoboot-vol.img"
 mkdir -p "$T"
 rm -f "$T/sdcard.img"   # a FRESH card: the builder stages a new one (it keeps a staged image across runs, which boot 2 relies on)
 SYS="$T/twoboot-sys.img"   # READSIDE5: boots 1-2's system disk (GPT ESP + UnaFS), the leg's own copy
-rm -f "$SYS" "$T"/twoboot-stage.out "$T"/twoboot-1.log "$T"/twoboot-2.log "$T"/twoboot-1.log.run "$T"/twoboot-2.log.run "$T"/twoboot-typist.log "$VOL"
+rm -f "$SYS" "$T"/twoboot-stage.out "$T"/twoboot-1.log "$T"/twoboot-2.log "$T"/twoboot-1.log.run "$T"/twoboot-2.log.run "$T"/twoboot-typist.log "$T"/twoboot-typist-2.log "$VOL"
 # The QMP socket the typist rides: the first free port from 4470 (arroyo's own idiom; 4464.. are its battery verbs').
 port="${UNAOS_TWOBOOT_QMP_PORT:-4470}"
 while lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do port=$((port + 1)); done
@@ -231,7 +235,7 @@ export UNAOS_BOOT_DISK="$SYS"
 echo "TWOBOOT: system disk target/twoboot-sys.img ($(du -h --apparent-size "$SYS" | cut -f1) apparent, $(du -h "$SYS" | cut -f1) on disk) kernel.elf=${sha0:-none} — boot disk of boots 1-2"
 
 # --- boot 1: the fresh volume, the typist on the first-user form -------------------------------------------------------
-typist_start "$T/twoboot-typist.log" "$CAP1" "$FIRSTUSER_PHASE"
+typist_start "$T/twoboot-typist.log" "$CAP1" "$FIRSTUSER_PHASE" "[login] recovery words shown|Continue on the recovery words (Return)|ret"
 echo "TWOBOOT: boot 1 — build + boot on a fresh volume, cap ${CAP1}s (output: target/twoboot-1.out; typist: target/twoboot-typist.log, QMP :${port})"
 tb=$(date +%s)
 ( cd "$U" && ./arroyo twoboot --boot 1 "$CAP1" ) > "$T/twoboot-1.out" 2>&1
@@ -273,8 +277,11 @@ elif ! cp "$U/builder/usb-boot.img" "$VOL"; then
     b2="not-run(volume-copy-failed)"
 else
     echo "TWOBOOT: boot 2 — the same image on the same volume (target/twoboot-vol.img), cap ${CAP2}s (output: target/twoboot-2.out)"
+    typist_start "$T/twoboot-typist-2.log" "$CAP2" "[keyboot] unlock form up kdf_pending=1|the root's password + Enter|t:correct-horse ret"   # READSIDE5: the keyed system disk
     ( cd "$U" && UNAOS_FATIMG="$VOL" ./arroyo twoboot --boot 2 "$CAP2" ) > "$T/twoboot-2.out" 2>&1
     rc2run=$?
+    wait "$typist" 2>/dev/null
+    awk '/^\[typist\]/ { print "TWOBOOT:   boot 2 " $0 }' "$T/twoboot-typist-2.log"
     [ -f "$LOG" ] && cp "$LOG" "$T/twoboot-2.log"
     [ -f "$LOG.run" ] && cp "$LOG.run" "$T/twoboot-2.log.run"
     qw2="$(awk -F= '$1 == "qemu_wall" { print $2 }' "$T/twoboot-2.log.run" 2>/dev/null)"
