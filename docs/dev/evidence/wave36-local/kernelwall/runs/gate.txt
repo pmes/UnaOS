@@ -1,0 +1,56 @@
+$ python3 unaos/scripts/kernelwall-check.py   (tip 3d8f37d1a, 2026-12-14T16:30:42Z)
+  selftest control unmutated fixture -> GREEN
+  selftest control DESKTOP growth under a raise row -> GREEN, DEBT GREW printed=True
+  selftest new direct dependency                                      -> CAUGHT RED unregistered dependency leftpad (crates.io): every direct dependency of unaos-kernel is a `dep` row
+  selftest new transitive crate                                       -> CAUGHT RED unregistered crate zzvia (crates.io) reaches the kernel through spin
+  selftest new file                                                   -> CAUGHT RED unregistered file unaos/crates/kernel/src/zznew.rs: every kernel source file is a `file` row (KERNEL with its reason, or APP-DEBT with its owner a
+  selftest APP-DEBT file +1 line                                      -> CAUGHT RED APP-DEBT file video/vplay.rs grew: 11 lines, ceiling 10 (owner STRIA; hard, no raise row possible)
+  selftest APP-DEBT file -1 line, ceiling not lowered                 -> CAUGHT RED APP-DEBT file video/vplay.rs shrank: 8 lines, ceiling 10 — write ceiling=8 (the ratchet)
+  selftest DESKTOP file grown with no raise row                       -> CAUGHT RED APP-DEBT file video/wm.rs grew: 7 lines, ceiling 6 (owner DESKTOP; a `raise` row names the new ceiling, a LEDGER id and what was fixed)
+  selftest raise row on a STRIA file                                  -> CAUGHT RED raise row for video/vplay.rs: owner STRIA is hard (the media player and editor only shrink; no raise row)
+  selftest raise row with an unresolved ledger id                     -> CAUGHT RED raise row for video/wm.rs cites ledger=SR99, which is no ledger row
+  selftest raise row that adds a file                                 -> CAUGHT RED raise row names zzraise.rs, which is no APP-DEBT file row (a raise never adds a file or a dependency)
+  selftest strict with a raise row                                    -> CAUGHT RED strict: raise row for video/wm.rs (+1 lines, SR7)
+  selftest APP-DEBT crate used from a KERNEL file                     -> CAUGHT RED APP-DEBT crate timeline_core used from KERNEL file main.rs (1 mention(s)); a `cross` row needs a ruling, or the code moves to ring 3
+  selftest an alias of an APP-DEBT crate in a KERNEL file             -> CAUGHT RED APP-DEBT crate timeline_core used from KERNEL file main.rs (1 mention(s)); a `cross` row needs a ruling, or the code moves to ring 3
+  selftest crossing count +1                                          -> CAUGHT RED KERNEL file drv.rs names APP-DEBT crate prefs_core 2 times, registered 1
+  selftest APP-DEBT row with no ruling                                -> CAUGHT RED APP-DEBT dependency prefs_core carries no ruled:R<n>
+  selftest APP-DEBT row with an unresolved ruling                     -> CAUGHT RED APP-DEBT dependency prefs_core cites R999, which is no row of docs/dev/RULINGS.md
+  selftest APP-DEBT row with a retracted ruling                       -> CAUGHT RED APP-DEBT dependency prefs_core cites R150, which is retracted or superseded
+  selftest non-seed APP-DEBT file citing R142                         -> CAUGHT RED APP-DEBT file zzapp.rs is not in the seed: R142 registers only the debt seeded on 2026-12-14; cite a later ruling
+  selftest seeded APP-DEBT file reclassified KERNEL without a ruling  -> CAUGHT RED seeded APP-DEBT file video/wm.rs reclassified KERNEL carries no ruled:R<n>
+  selftest deleted row for a present dependency                       -> CAUGHT RED unregistered dependency spin (crates.io): every direct dependency of unaos-kernel is a `dep` row
+  selftest new direct dependency registered KERNEL without a ruling   -> CAUGHT RED new direct dependency leftpad carries no ruled:R<n>
+  selftest renamed dependency                                         -> CAUGHT RED renamed dependency lk (package spin) (no row form: the walls key on the package name)
+  selftest git source                                                 -> CAUGHT RED lock_api from git+https://x.invalid/lock_api: only crates.io and in-repo paths reach the kernel (no row form)
+  selftest KERNEL crate edge to APP-DEBT                              -> CAUGHT RED KERNEL crate net depends on APP-DEBT timeline_core (an `edge` row with a ruling, or move it)
+  selftest feature turned on (timeline_core render)                   -> CAUGHT RED features changed: timeline_core resolves [render], its row says [] (write features=render)
+  selftest [patch] table in the workspace                             -> CAUGHT RED [patch.crates-io] table in unaos/Cargo.toml (no row form)
+  selftest kernel build.rs                                            -> CAUGHT RED kernel build script unaos/crates/kernel/build.rs (no row form: code generated into ring 0)
+  selftest build script in a path crate                               -> CAUGHT RED net has a build script: its row needs build=yes (code generated into ring 0)
+  selftest include! of code from outside                              -> CAUGHT RED include! of code from outside the crate: unaos/crates/kernel/src/data.rs -> unaos/libs/editor.rs (no row form past the seed: code that compiles in
+  selftest #[path] to outside                                         -> CAUGHT RED #[path] of code from outside the crate: unaos/crates/kernel/src/main.rs -> unaos/libs/tl.rs (no row form past the seed: code that compiles into ri
+  selftest #[cfg_attr(.., path)] to outside                           -> CAUGHT RED #[path] of code from outside the crate: unaos/crates/kernel/src/main.rs -> unaos/libs/tl2.rs (no row form past the seed: code that compiles into r
+  selftest new out-of-tree include_bytes!                             -> CAUGHT RED unregistered out-of-tree include_bytes!("../../../res/clip.mp4") in unaos/crates/kernel/src/data.rs
+  selftest seeded code include grown by a line                        -> CAUGHT RED code included from outside grew: unaos/libs/sbc.rs (#[path]) 5 lines, registered 4
+  selftest build.rs of a build=yes path crate edited                  -> CAUGHT RED build script of net changed: build.rs sha256=472bfd3ef9b4bb315634112d65ed3a61ae253358e111052a09a2c606cfa585e0, registered 536e506bb90914c243a12b39
+  selftest non-literal include!                                       -> CAUGHT RED non-literal include!(concat!(env!("X"), "/a.rs")) in unaos/crates/kernel/src/data.rs (no row form)
+  selftest KERNEL file past its tripwire                              -> CAUGHT RED KERNEL file main.rs grew past its registration: 207 lines, registered 3, tripwire 203 (re-register lines=207 with a reason that is kernel business
+  selftest tampered seed                                              -> CAUGHT RED seed changed: kernelwall.seed sha256 81291faecb84f03b is not the pinned SEED_SHA256 (the debt inventory of 2026-12-14 is frozen; paying debt never
+  selftest strict with debt present                                   -> CAUGHT RED strict: APP-DEBT dependency prefs_core (owner DESKTOP)
+  selftest a seventh kernel build site                                -> CAUGHT RED kernel build sites changed: arroyo=3 builder=1 scripts=0, registered arroyo=2 builder=1 scripts=0 (a kernel build line moved or appeared)
+  selftest a link-arg on a kernel build line                          -> CAUGHT RED kernel build flag RUSTFLAGS="-C link-arg=/x/editor.o" (no row form: it links or runs something the closure does not see)
+  selftest --extern on a kernel build line                            -> CAUGHT RED kernel build flag --extern tl=/x/libtl.rlib (no row form: it links or runs something the closure does not see)
+  selftest top-level export RUSTFLAGS                                 -> CAUGHT RED unregistered build environment in unaos/arroyo: export RUSTFLAGS="-C link-arg=/x/editor.o" (it reaches every kernel cargo line below it)
+  selftest export CARGO_TARGET_..._LINKER                             -> CAUGHT RED unregistered build environment in unaos/scripts/x.sh: export CARGO_TARGET_AARCH64_UNAOS_LINKER=/x/wrap.sh (it reaches every kernel cargo line belo
+  selftest rustc-wrapper in the kernel cargo config                   -> CAUGHT RED cargo config changed: unaos/crates/kernel/.cargo/config.toml sha256=c11fb78bca9e94adb24d139f7c8fb6ebbd364470c95ceff01ad5e6327d7e5599, registered 7
+  selftest post-link-objects in a target spec                         -> CAUGHT RED target spec unaos/x86_64-unaos.json link keys sha256=6004139bc8105032b42ff45e61120d3b134a0a1ae92bd85fe225816d67d0d2ff, registered 9d000c5f792e8d85
+  selftest NIGHTLY_FLAGS changed                                      -> CAUGHT RED NIGHTLY_FLAGS is ['"-Z json-target-spec -Z x"'], registered "-Z json-target-spec"
+KERNELWALL selftest: plants=45 caught=45 -> PASS
+DEBT: 25 APP-DEBT dependencies (audio_core av1_core demux_core diag_core font_core geode_core h264_core h264enc_core holocron_core icc_core jobs_core ldso_core midden_core palette_core pixel_core prefs_core probe_core rast timeline_core trash_core type_core type_registry_core vein_core vp8_core yuv_core); through them: raw_core svg_core
+DEBT: 188 APP-DEBT files, 209480 lines, by owner: DESKTOP 69/97194 · MATRIX 24/20783 · MIDDEN 12/13629 · PRINCIPIA 11/13113 · STRIA 6/10903 · TESTS 8/10826 · INSTALLER 15/10118 · HOLOCRON 4/7085 · COMSCAN 6/6393 · FACET 3/3248 · AULE 11/3158 · TABULA 4/2358 · PULSE 3/2295 · VUG 1/1244 · SOUND 1/1205 · CAMERA 1/1172 · MICA 1/972 · SONDE 1/847 · LUMEN 1/634 · GEODE 1/611 · ZIRCON 2/598 · AETHER 1/461 · VEIN 1/372 · NET 1/261
+DEBT GREW — 0 lines raised since the seed
+GATE-KERNELWALL closure: crates=68 via=21 crossings=11 includes=10 raised=0 strict=off
+KERNELWALL: PASS (debt printed above)
+GATE-KERNELWALL: deps=47 kernel=22 app-debt=25 files=443 app-debt-files=188 app-debt-lines=209480 red=0
+rc=0

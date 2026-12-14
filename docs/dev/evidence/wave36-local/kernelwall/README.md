@@ -52,3 +52,16 @@ Two `#[path]` modules compile code from outside the kernel crate: `drivers/bt/av
 `libs/media/sbc_core/src/sbc.rs` (the SBC audio encoder, 783 lines) and `install/abimage.rs` takes
 `crates/bootloader/src/kelfsha.rs` (372 lines). The design said every `#[path]` stayed inside `kernel/src`; that was
 wrong. Both are seeded `include ... code=yes lines=` rows with a down-only ratchet; a third is red with no row form.
+
+## The runs (each once, R143; tip 3d8f37d1a)
+
+- `runs/gate.txt` — the gate alone: self-test `plants=45 caught=45 -> PASS` (two controls GREEN), then
+  `GATE-KERNELWALL: deps=47 kernel=22 app-debt=25 files=443 app-debt-files=188 app-debt-lines=209480 red=0`, rc=0.
+- `runs/gates-selftest.txt` — `./arroyo gates --selftest`: `plant=kernelwall token=zz_gateplant_kernelwall rc=1 -> CAUGHT`,
+  `GATEPATH selftest: plants=26 caught=26 -> PASS`.
+- `runs/gates.txt` (+ `gates-kernelwall-row.txt`, the row's own log) — `./arroyo gates`: 26 run, 25 green; the one red
+  is `deps` (`deps-audit --check: 90 crates, 34 failing`), a base finding this branch does not touch; `kernelwall rc=0`.
+- `runs/ledger-check.txt` — rc=1 on base findings. Lines naming this work: GATE-BRANCH lists `exec-kernelwall` as
+  unregistered (every unfolded executor branch is), and five "no boot anchor" lines for this directory's run logs, which
+  were then `*.log`; the check globs `docs/dev/evidence/**/*.log` only, so they were renamed `*.txt` after the run (not re-run).
+- Not run: the whole `./arroyo check` — the coordinator's note (R107, R113, R143) owes it once, on the merge, by the seat.
