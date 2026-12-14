@@ -144,30 +144,29 @@ fn bar_body(len: f64) -> (Profile, brep_core::Brep) {
     (p, b)
 }
 
-/// mesh_body: the plain extruded bar meshes; the bar with one edge filleted refuses NotSwept naming the fillet face;
-/// the bar minus a through hole refuses NotSwept naming the boolean's section edge (its faces keep their source
-/// names, so the section edge is the first entity no extrude made).
+/// mesh_body: the plain extruded bar takes the swept road; VUGVOLGENERAL (SR1341): the bar with one edge filleted, the
+/// bar minus a through hole and a body of another sweep (a longer bar, its end cap not this sweep's) are not this sweep
+/// (`NotSwept` is still what `check_ops` / `check_names` report) and now take the GENERAL road and mesh (the fillet and
+/// the hole, r 2, under the curvature rule at 4 per quarter turn; tests/general.rs holds the general meshes to closed
+/// forms).
 #[test]
 fn not_swept_names_the_fillet_face_and_the_boolean_edge() {
+    use volmesh_core::{BodyMesh, SizeField, mesh_body_sized};
+    let q4 = SizeField { per_quarter_turn: Some(4), faces: vec![], grade: 1.3 };
     let (p, b) = bar_body(30.0);
     let s = extrude_z(&p, 30.0);
-    assert!(mesh_body(&b, &s, &params(5.0), T).is_ok());
+    assert!(matches!(mesh_body(&b, &s, &params(5.0), T), Ok(BodyMesh::Swept(_))));
     let edge = b.edges.iter().find(|e| e.name.role == Role::Sweep).unwrap().id;
     let filleted = brep_core::fillet(&b, &[edge], 2.0, T).unwrap();
-    let r = mesh_body(&filleted, &s, &params(5.0), T);
-    let Err(Refusal::NotSwept { id, op }) = r else { panic!("{r:?}") };
-    assert_eq!(op, OpKind::Fillet);
-    assert!(filleted.faces.iter().any(|f| f.id == id && f.name.op == OpKind::Fillet), "not a fillet face");
+    let Ok(BodyMesh::General(g)) = mesh_body_sized(&filleted, &s, &params(5.0), &q4, T) else { panic!("filleted") };
+    assert!(g.mesh.boundary.iter().any(|t| t.name.op == OpKind::Fillet), "the fillet face is meshed and named");
     let hole = Profile { outer: circle(5.0, 5.0, 2.0, TAU, 0), holes: vec![] };
     let cyl = brep_core::extrude(&hole, &Frame::WORLD.moved(Vec3::new(0.0, 0.0, -5.0)), Vec3::Z, 40.0, T).unwrap();
     let cut = brep_core::difference(&b, &cyl, T).unwrap();
-    let r = mesh_body(&cut, &s, &params(5.0), T);
-    let Err(Refusal::NotSwept { id, op }) = r else { panic!("{r:?}") };
-    assert_eq!(op, OpKind::Boolean);
-    assert!(cut.edges.iter().any(|e| e.id == id && e.name.op == OpKind::Boolean), "not a section edge");
-    // A body made by another sweep of the same kind (a longer bar) has the same names but not this sweep's end cap.
+    assert!(cut.edges.iter().any(|e| e.name.op == OpKind::Boolean), "a section edge");
+    let r = mesh_body_sized(&cut, &s, &params(5.0), &q4, T);
+    assert!(matches!(r, Ok(BodyMesh::General(_))), "{:?}", r.err());
     let (_, longer) = bar_body(50.0);
-    let r = mesh_body(&longer, &s, &params(5.0), T);
-    let Err(Refusal::NotSwept { id, op: OpKind::Extrude }) = r else { panic!("{r:?}") };
-    assert!(longer.faces.iter().any(|f| f.id == id && f.name.role == Role::CapEnd));
+    let Ok(BodyMesh::General(g)) = mesh_body(&longer, &s, &params(5.0), T) else { panic!("longer") };
+    assert!((g.stats.volume - 5000.0).abs() < 1e-9, "the longer bar's own volume, {}", g.stats.volume);
 }

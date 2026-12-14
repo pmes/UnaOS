@@ -43,6 +43,9 @@ pub(crate) enum Insert {
     Duplicate(u32),
     /// The arena's cap would be passed; nothing changed.
     Full,
+    /// A constrained insertion's cavity is not star-shaped from the point (a constraint face hides part of it);
+    /// nothing changed.
+    Blocked,
 }
 
 pub(crate) struct Del {
@@ -57,6 +60,8 @@ pub(crate) struct Del {
     cap: usize,
     /// Live tetrahedra.
     pub live: usize,
+    /// The tetrahedra the last `New` insertion made.
+    pub fresh: Vec<u32>,
 }
 
 impl Del {
@@ -88,6 +93,7 @@ impl Del {
             last: 0,
             cap: cap.max(16),
             live: 0,
+            fresh: Vec::new(),
         };
         del.tv.push([0, 1, 2, 3]);
         del.tn.push([NONE; 4]);
@@ -158,6 +164,26 @@ impl Del {
 
     /// Insert q (the cavity and fan described in the module doc).
     pub fn insert(&mut self, q: Vec3) -> Result<Insert, Refusal> {
+        self.insert_with(q, None)
+    }
+
+    /// Insert q with CONSTRAINT faces: the cavity never grows across a face `cons` holds (sorted vertex keys), so every
+    /// constraint face survives; a cavity a constraint leaves not star-shaped from q returns `Blocked`, unchanged.
+    pub fn insert_constrained(&mut self, q: Vec3, cons: &BTreeMap<[u32; 3], u32>) -> Result<Insert, Refusal> {
+        self.insert_with(q, Some(cons))
+    }
+
+    fn insert_with(&mut self, q: Vec3, cons: Option<&BTreeMap<[u32; 3], u32>>) -> Result<Insert, Refusal> {
+        let held = |v: [u32; 4], i: usize| -> bool {
+            match cons {
+                None => false,
+                Some(c) => {
+                    let mut k = [v[(i + 1) % 4], v[(i + 2) % 4], v[(i + 3) % 4]];
+                    k.sort_unstable();
+                    c.contains_key(&k)
+                }
+            }
+        };
         if !q.is_finite() {
             return Err(Refusal::BadParam("non-finite point"));
         }
@@ -184,7 +210,7 @@ impl Del {
             k += 1;
             for i in 0..4 {
                 let n = self.tn[t as usize][i];
-                if n == NONE {
+                if n == NONE || held(self.tv[t as usize], i) {
                     continue;
                 }
                 let m = self.mark[n as usize];
@@ -204,8 +230,11 @@ impl Del {
         for &t in &cav {
             for i in 0..4 {
                 let n = self.tn[t as usize][i];
-                if n == NONE || self.mark[n as usize] != inn {
+                if n == NONE || self.mark[n as usize] != inn || held(self.tv[t as usize], i) {
                     if self.side(t, i, q)? <= 0 {
+                        if cons.is_some() {
+                            return Ok(Insert::Blocked);
+                        }
                         return Err(Refusal::Undecidable);
                     }
                     bd.push((t, i, n));
@@ -278,6 +307,7 @@ impl Del {
             }
         }
         self.last = ids[0];
+        self.fresh = ids;
         Ok(Insert::New(pid))
     }
 
