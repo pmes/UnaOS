@@ -73,7 +73,7 @@ Three states of a doubt whose write (root slot, block 0) itself returned an erro
 
 | state | what the crate saw | `at_risk()` | new `damaged()` | cause on the answer | what a resolve does |
 |---|---|---|---|---|---|
-| WHOLE | the answer's look failed, but a later CLASSIFYING look read block 0 as the volume's and the root block holding a valid record (old, new, or another) | false | false | the I/O error (plain Unknown) | settles it when the device answers |
+| WHOLE | the answer's look failed, but a later CLASSIFYING look read block 0 as the volume's (`b0`/`b0_alt`) and the root block holding a valid record of generation >= old's | false | false | the I/O error (plain Unknown) | settles it when the device answers |
 | UNCHECKED | no look read the blocks (every flush or read failed) | true | false | `VolumeAtRisk` | looks again: settles, or finds it DAMAGED |
 | DAMAGED | a look read the block and saw it not whole (`Superblock`, `NoRoot`, `Behind`), after the crate's own put-back | true | true | `VolumeAtRisk` | cannot settle it (a resolve writes nothing); the volume needs repair before it mounts |
 
@@ -198,7 +198,9 @@ R-1. Versions dropped are told, from the crate's own knowledge. `Replaced` canno
    `versions_bound`, the ring cap in `version_keep`: every `ring.remove` in versions.rs; NOT versions released with an
    unlinked file). Counted per transaction (`txn_versions_dropped`, incremented at each removal) and added to the stats
    only where the transaction lands: `commit_flip` after its flush returned Ok, and the settle's read-back Landed in
-   `txn_unwind`; zeroed by every unwind. A drop whose commit is in doubt is NOT counted: that is `DropInDoubt` /
+   `txn_unwind`; the per-transaction count is TAKEN (zeroed) where it is added, as `txn_blocks` is at fs.rs:2298-2299, so
+   the v6 migration's second `commit_flip` and the next commit of a caller's open transaction never add it twice; zeroed
+   by every unwind. A drop whose commit is in doubt is NOT counted: that is `DropInDoubt` /
    `DropVolumeAtRisk`, whose doubt's resolve says whether the versions went. The caller reads `versions_dropped` before
    and after the call (inside the hold), for every answer: Landed, NotLanded, Unknown. FOR-S3 section 8: NotLanded =
    "not saved; your current file is untouched; the oldest N kept versions were removed to make room" with N that
@@ -207,8 +209,14 @@ R-1b. Tests: (i) a bench file `tests/zz_review5_bench.rs` that copies the review
    runs the same scene as `r5_notlanded_after_a_version_drop_landed`: asserts NotLanded, contents Old, and the reported
    `versions_dropped` difference == versions before - after on a fresh mount (`version_census().versions`); (ii) the
    enumeration (`fault_kinds_every_write_and_read_index`): for every Landed / NotLanded answer, on both cut images,
-   `before + pushed - after == reported` (`pushed` = 1 for a Landed keep-version replace of a non-empty file, else 0);
-   a mismatch is a FALSE.
+   `before + pushed - released - after == reported` (`pushed` = 1 for a Landed keep-version replace of a non-empty file,
+   else 0; `released` = the replaced inode's ring length on a Landed `replace_fresh`, whose old inode's versions go with
+   it through `versions_release` and are not "dropped"); a mismatch is a FALSE. Not checked, and counted apart under R-3:
+   an image that does not mount (only under a VolumeAtRisk / at-risk answer, already accepted at fault_kinds.rs:322);
+   a NotLanded whose drop commit is in doubt (`DropInDoubt` / `DropVolumeAtRisk`, or on the split path the shared
+   driver's NotLanded with the instance Unknown, which discards the flip's doubt, replace_harness.rs:622-626): there the
+   image may or may not hold the drop and the count is the doubt's to settle. FOR-S3 section 8 says that N can include
+   the version a keep-version save just made, when the bound or the ring cap drops it at once.
 R-1c. The reviewer's file goes into tests/ UNEDITED. `r5_notlanded_after_a_version_drop_landed` stays red by the
    reviewer's design (the cloud seat amends it); it is excluded BY NAME, alone, with the reason beside the exclusion.
 R-2. Where it runs (replaces the `required-features` proposal of round 1). The file cannot be split without editing it,
@@ -221,9 +229,17 @@ R-2. Where it runs (replaces the `required-features` proposal of round 1). The f
    leg keeps them (with R-1b (i)). The evidence says which stage runs what.
 R-3. The enumeration prints per state (Landed, NotLanded, NotLanded with a drop variant, Unknown WHOLE-or-plain,
    UNCHECKED, DAMAGED): answers and FALSE (0 required), with the at-risk population split (UNCHECKED vs DAMAGED, and how
-   many of each had every image mount whole) for comparison with the reviewer's 5,315 of 5,798.
+   many of each had every image mount whole), plus "NotLanded with a drop in doubt" and "image unmountable, version
+   identity not checked" for comparison with the reviewer's 5,315 of 5,798.
 R-4. Every match on `FileSystemError` across the workspace was read (A10): all have a wildcard; `./arroyo check` compiles
    the kernel to show it; if a kernel match needed an arm, only that arm, each line listed in the commit body.
+
+## MEASURE log
+
+Round 1 FAIL (look must classify, not settle; at-risk cause must keep VolumeAtRisk). Round 2 FAIL (put-back before
+DAMAGED; WHOLE by what the look read; wording). Round 3 FAIL (count taken at the add; identity needs `released`;
+drop-in-doubt NotLanded and unmountable images counted apart; WHOLE row wording). All round-3 points are written in
+above; per the brief's cap of three rounds this design is handed back unmeasured in its round-4 form.
 
 ## Order of commits
 
