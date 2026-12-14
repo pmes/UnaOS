@@ -382,3 +382,13 @@ created in the same second as the source, so the fields matched.
   (REMRESOLVELEG); `resolve_overdue` is exercised by no lane either.
 - (6) the cut tables above name the stale durable row and its fail-closed adoption.
 - (7) aarch64 legs stay owed (MOVEWINARM).
+- Type-checks at 4b25b76ee: x86 plain (`ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite`, the set `./arroyo state`
+  prints for an env with no UNAOS_* knob, which esp-x86 builds), x86 `witness`, aarch64 `baremetal`, aarch64
+  `baremetal,witness`: rc 0 each, 0 errors, no warning in the files of this branch.
+- The lane ONCE at 4b25b76ee (`UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300`): completion=complete, wall 301.0 s,
+  rc=1 on the six known base reds only (VERDICTS, HELPVERB, TSTE vfsroute.refuse, X86BIND, zeolite, TESTF); SERWIRE
+  passed this time. Serial: lane-r1-testfat-sf-serial.log.
+
+```
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=90 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn,dst resolve=one,nofree rorder=ok rskip=ok rcross=left fields=same rowmismatch=left rdir=one barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+```
