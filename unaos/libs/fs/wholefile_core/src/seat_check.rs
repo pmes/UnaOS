@@ -753,6 +753,9 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
                 found = Some(Violation { world: w.name.clone(), property: "SAFETY", detail: format!("the controls on {:?} are {:?} or a press changed the machine", seat.screen(), seat.controls()), sequence: seq_of(&parent, kparent) });
             }
             let retries: &[bool] = if shown { &[false, true] } else { &[false] };
+            // READSIDE5 (decision 9): a Retry forgets the read errors, so the pass after it draws its noise from the
+            // forgotten record (`answered = readok`): a NotFat/Gone on a rung needs a fresh Failed after the press.
+            let noises_r = if shown { let mut q = *prog; q.answered = q.readok; noises_for(w, &q, cfg, mu) } else { Vec::new() };
             for dt in DTS {
                 let verdicts: &[bool] = if !w.a64 && !prog.verdict && prog.now + dt >= ROOT_WALL_MS { &[false, true] } else { &[false] };
                 for n in &noises {
@@ -760,6 +763,9 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
                         for u in unlocks {
                             for vd in verdicts {
                               for rt in retries {
+                                if *rt && !noises_r.contains(n) {
+                                    continue;
+                                }
                                 let c = Choice { dt, noise: *n, arrive: *ar, unlock: *u, verdict: *vd, retry: *rt };
                                 stats.transitions += 1;
                                 let mut s = *seat;
