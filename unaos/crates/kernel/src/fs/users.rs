@@ -871,7 +871,7 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     if !arch_session_login(id, name) {
         return Err(UsersError::Refused);
     }
-    crate::fs::volbind::on_login(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); // PATHAUTH3 R2.2 (SR10269): every unbound medium is the new session's
+    crate::fs::volbind::on_login(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); linux_begin_for(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); // PATHAUTH3 R2.2 (SR10269): every unbound medium is the new session's. Review C6: the principal's ended mark is lifted
     // M2: `/home/<name>` exists from the first login on — created here, on the EL0 FAT volume. A volume
     // that cannot take the write (read-only, vetoed) still opens the session: the home is owed, not the
     // login, and the witness line names the refusal.
@@ -4611,4 +4611,12 @@ pub fn pathwit_homeuid_plant_raw(name: &str, bytes: &[u8]) -> bool {
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 pub fn pathwit_homeuid_restore(name: &str, uid: u32) -> bool {
     store_mount().ok().is_some_and(|fs| homeuid_write(&fs, name, uid).is_ok())
+}
+
+/// Review c10cdcc19 C6 (SR10269): a session of `principal` opened; its Linux programs may make children again.
+fn linux_begin_for(principal: &str) {
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    crate::arch::linuxabi::session_begin(principal);
+    #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
+    let _ = principal;
 }

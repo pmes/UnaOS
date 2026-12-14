@@ -1211,14 +1211,57 @@ fn fault_line(i: &proc::ProcInfo, vec: u8, err: u64, cr2: u64) {
 /// PATHAUTH3 R2.12 (SR10269): logout ends the closing session's Linux programs. Every live process whose captured
 /// principal is `closing` is asked to end (the run's own loop frees it, and its MAP_SHARED pages are written back as
 /// that principal through their pins). The count asked.
+///
+/// Review c10cdcc19 C6: the principal is marked ENDED first, so a fork, vfork, clone or clone3 by any of its processes
+/// answers -EAGAIN from then on (no child is made between the walk and the kill); then the walk repeats until no live
+/// process carries it, for at most `END_BOUND_MS`. At the bound, the processes still running stay asked to end, the
+/// mark stays (they can make no child), and the line says how many were left. The mark is lifted when the principal's
+/// next session opens (`session_begin`). The count is the distinct processes asked.
 pub fn end_for(closing: &str) -> usize {
-    let mut n = 0usize;
-    for i in proc::snapshot().iter().filter(|i| i.is_live()) {
-        let mine = i.lp.lock().principal == closing;
-        if mine {
-            i.kill.request();
-            n += 1;
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut g = ENDED.lock();
+        if !g.iter().any(|e| e == closing) {
+            g.push(String::from(closing));
         }
+    });
+    let deadline = crate::arch::ticks() + END_BOUND_MS;
+    let mut asked: Vec<u32> = Vec::new();
+    loop {
+        let mut left = 0usize;
+        for i in proc::snapshot().iter().filter(|i| i.is_live() && !i.kill.is_reaped()) {
+            if i.lp.lock().principal != closing {
+                continue;
+            }
+            left += 1;
+            if !asked.contains(&i.pid) {
+                i.kill.request();
+                asked.push(i.pid);
+            }
+        }
+        if left == 0 {
+            break;
+        }
+        if crate::arch::ticks() >= deadline {
+            serial_println!("[linuxabi] session-end principal={} asked={} left={} reason=bound ms={} (still asked to end; they can make no child)", closing, asked.len(), left, END_BOUND_MS);
+            break;
+        }
+        crate::arch::sched::yield_now();
     }
-    n
+    asked.len()
+}
+
+/// How long `end_for` waits for the closing principal's processes to go.
+const END_BOUND_MS: u64 = 2_000;
+
+/// Principals whose session ended: their processes may make no child.
+static ENDED: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+
+/// Has `principal`'s session ended (its processes may make no child)?
+pub fn principal_ended(principal: &str) -> bool {
+    x86_64::instructions::interrupts::without_interrupts(|| ENDED.lock().iter().any(|e| e == principal))
+}
+
+/// `principal`'s new session opened: lift its ended mark.
+pub fn session_begin(principal: &str) {
+    x86_64::instructions::interrupts::without_interrupts(|| ENDED.lock().retain(|e| e != principal));
 }

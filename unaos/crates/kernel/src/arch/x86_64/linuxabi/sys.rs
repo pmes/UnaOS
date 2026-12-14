@@ -916,10 +916,10 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
         130 => super::signal::sigsuspend(p, info, a),
         34 => RETRY, // pause: until a caught signal ends it (-EINTR from the dispatch loop)
         202 => super::thread::futex(p, info, a), // SELFBUILD2 M1
-        435 => super::thread::clone3(p, info, ktop, a),
+        435 => if super::principal_ended(&p.principal) { -11 } else { super::thread::clone3(p, info, ktop, a) }, // review C6 (SR10269): an ended session's process makes no child (-EAGAIN)
         110 => info.ppid.load(Ordering::Acquire) as i64,
-        56 => proc::clone(p, info, ktop, a),
-        57 | 58 => proc::fork(p, info, ktop, 0),
+        56 => if super::principal_ended(&p.principal) { -11 } else { proc::clone(p, info, ktop, a) }, // review C6: -EAGAIN
+        57 | 58 => if super::principal_ended(&p.principal) { -11 } else { proc::fork(p, info, ktop, 0) }, // review C6: -EAGAIN
         59 => proc::execve(p, info, ktop, a[0], a[1], a[2]),
         61 => proc::wait4(p, info, a[0] as i32 as i64, a[1], a[2]),
         247 => proc::waitid(p, info, a[0], a[1], a[2], a[3]),
