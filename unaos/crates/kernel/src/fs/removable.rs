@@ -183,7 +183,7 @@ pub fn service() {
     if SEEN_GEN.swap(g, Ordering::AcqRel) == g {
         return;
     }
-    reconcile();
+    reconcile(); #[cfg(feature = "tests-at-boot")] remtrash_at_mount(); // REMFAT (SR10272): the QEMU lane's card mounts long after the boot's fixtures ran, so `tests remtrash` runs here, once, at the first mount
 }
 
 fn reconcile() {
@@ -707,4 +707,16 @@ pub fn card_of(path: &str) -> Option<CardId> {
 /// REMFAT: is `path` the card's own root (`/volumes/<leaf>`)? The card itself is never deleted.
 pub fn is_card_root(path: &str) -> bool {
     card_leaf(path).is_some() && path[crate::fs::bootdisk::VOLUMES.len() + 1..].find('/').is_none()
+}
+
+/// REMFAT (SR10272): on a `tests-at-boot` build, run `tests remtrash` once, at the first removable mount. The lane's
+/// second stick is published ~50 s into the QEMU boot, after every boot fixture has run, so a registration beside
+/// `tests trash` only ever SKIPped. A boot with no card never runs it here; `tests remtrash` stays a shell verb.
+#[cfg(feature = "tests-at-boot")]
+fn remtrash_at_mount() {
+    static RAN: AtomicBool = AtomicBool::new(false);
+    if MOUNTED.lock().is_empty() || RAN.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    crate::tests::register("remtrash", crate::fs::trash::remtrash_selftest);
 }

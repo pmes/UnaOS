@@ -516,7 +516,8 @@ pub(crate) fn write_whole(mt: &MountTable, path: &str, bytes: &[u8]) -> Result<&
 // soon=kept repeat=ignored,deleted rearm=kept perm=armed dock=refused mixed=[trashed=1 refused=1 deleted=0]|skip
 // home=trashed|skip -> PASS ::`
 
-/// `tests remtrash` (registered beside `tests trash`; `defer`red on every build for the shell verb).
+/// `tests remtrash` (`defer`red on every build for the shell verb; on a `tests-at-boot` build it runs once at the first
+/// removable mount, `removable::remtrash_at_mount`).
 pub fn remtrash_selftest() {
     let t = mt();
     // the card: the main loop mounts it (x86 `removable::service`); wait for it a bounded while, and only when the USB
