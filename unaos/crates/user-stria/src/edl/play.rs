@@ -95,6 +95,12 @@ pub struct Sums {
     pub outside: usize,
 }
 
+/// STRIAHOME-RENDERGUARD: the render core at c14639468 has NO size check of its own (the cloud's lying-source tests:
+/// 8 of 18 panic inside the core, 9 are admitted silently), so THIS is the only guard until the cloud's RENDERGUARD
+/// lands (QUEUE STRIARENDERGUARD): keep it — 16384 either side, checked arithmetic. At that sha the core gains
+/// `render::MAX_SOURCE_SIDE` (65536) / `MAX_RASTER_SIDE` (16384) and `render::Error::{Size, Count}`, which the
+/// `render-refused` maps here must name.
+///
 /// STRIAHOME review B1: THE edit's admission arithmetic, checked throughout (release builds wrap: overflow-checks
 /// off). `vids`: each reel's video `(w, h, bytes_per_px, pic_bytes)`; `files`: the reels' bytes by class; `prog`: the
 /// programme size; `raster`: the caller's fitted raster. A dimension over `budget::DIM_MAX` is `Unfit::Size`, an

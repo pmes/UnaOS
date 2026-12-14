@@ -109,3 +109,22 @@ aarch64 (NOT SHOWN — no run reached the app's end line):
         and a kernel panic at crates/kernel/src/arch/aarch64/sched.rs:11503:16 (serial-arm.log:663). The EL1 AP drop is
         `apsrun`/`orinel1ap`, Tegra-only. Kernel work; not this cut's.
   So: condition 1's brk/live against the 16 MiB aarch64 cap is NOT measured; the aarch64 live leg is NOT run.
+
+ROUND 3 (2026-12-14) — merge of origin/exec-rmbp-striarender c14639468 (ad18cfd3b), the channel-map adaptation
+(ea86231d7), the review of 01e6ca631 carried (bd7321aab: B1, B2, conditions 1-10, QUEUE rows for 6/9/11).
+ONE x86 run at bd7321aab, the same knob line and typed `tests stria` (scratch x86-typed.sh x86-run16 300); no
+mutation, no aarch64 run, no repeat:
+  :: STRIA: edl dims size=2147483648x3221225472 runs=4 old_need_kib=2050 -> refused ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room reel=STRIAREL need_kib=256 room_kib=4 ::
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=37 audio=ok drift_ms=15 late_max_ms=32 dropped=45 clock=audio edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=4/4 live_pcm=35280/35280 live_hash=same live_late_ms=-10/267 edl_surface=ok edl_room=shown edl_dims=refused edl_clock=audio edl_heap_peak_kib=6650 brk_kib=3172/5500/7784/7784/7784 live_kib=512/982/2058/704/704 c_ms=15 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=37 audio=ok drift_ms=15 -> PASS ::
+  lane rc 1 TRUNCATED (the zeolite marker comes from the deferred battery, as rounds 1-2); the STRIA lines above are
+  read with awk from the copied serial log, ended (newline-terminated).
+  scripts/specs/x86-stria.spec replayed on it (mbench --replay): MBENCH PASS 4/4 required, 0 forbidden.
+  B1 go-red (selftest `dims_leg`, chosen over a host unit test because the crate has no host test harness): the
+  shipped wrapping arithmetic admits the reviewer's 2^31 x 3*2^30 case at need 2050 KiB (`old_need_kib=2050`); the
+  checked `sums` refuses it by size and `sums_raw` as a wrap (`-> refused`, `edl_dims=refused`).
+  The room leg's refusal now comes from condition 4 (the reel admitted before it is read: `reel=STRIAREL need_kib=256`)
+  instead of the whole-edit sum (round 2: need_kib=6666).
+  live_late_ms=-10/267 (condition 9, REPORTED, not judged): the latest shown picture was 267 ms behind the first
+  picture's pace; edl_live=4/4 shown this run (7/7 in round 2), dropped pictures not judged.
