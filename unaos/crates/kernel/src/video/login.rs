@@ -2168,6 +2168,7 @@ pub fn field_rect_panel() -> Option<(usize, usize, usize, usize)> {
 /// The notice service (the storage passes, beside `users::service`): the dialog's open/slide/countdown and the
 /// toast's show/expire, on the same window-safe pass.
 pub fn notice_service() {
+    #[cfg(feature = "lumen")] crate::keyring::holocron_backstop(); // MEMROOM (SBRKCEIL R8, 2): Holocron closed by memory is started again here
     #[cfg(target_arch = "x86_64")] { crate::video::panicscreen::register(); crate::video::panicscreen::next_boot_service(); } crate::video::dialog::service(); crate::video::toast::service(); // PANICSCREEN (B406): `tests panicscreen` and the previous boot's panic line + dialog, once. DIALOG (B395): the alert's open/slide/countdown and the toast's show/expire, on the same window-safe pass
 }
 

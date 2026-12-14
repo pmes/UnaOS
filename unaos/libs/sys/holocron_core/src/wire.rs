@@ -72,6 +72,9 @@ pub mod status {
     pub const NOT_FOUND: i32 = -2;
     /// EIO: the store failed, or the entropy source did (nothing was sealed or minted).
     pub const IO: i32 = -5;
+    /// ENOMEM (MEMROOM, SBRKCEIL R8): the fulfiller had no memory for THIS request's worst case; it kept running (and
+    /// kept the key). Retry later.
+    pub const NO_MEMORY: i32 = -12;
     /// EAGAIN: unlock attempts are rate-limited; retry later.
     pub const RATE_LIMITED: i32 = -11;
     /// EACCES: the caller's principal is not the ring's owner.
@@ -108,6 +111,7 @@ pub mod status {
             NOT_FOUND => "not-found",
             IO => "io",
             RATE_LIMITED => "rate-limited",
+            NO_MEMORY => "no-memory",
             DENIED => "denied",
             EXISTS => "exists",
             NO_RING => "no-ring",

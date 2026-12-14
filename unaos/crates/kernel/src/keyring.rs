@@ -398,10 +398,48 @@ pub fn after_login(name: &[u8]) {
     };
     match bytes {
         Ok(b) => match holocron_spawn(&b) {
-            Ok((pid, slot, _)) => { crate::video::wm::app_name_arm_launch(crate::video::wm::owner_of_launch(slot as u64), APP); serial_println!("[holocron] login user={} ring=unafs -> started pid={} slot={}", user, pid, slot) } // SMALLFIX4 item 11: armed by APPRES
+            Ok((pid, slot, _)) => { HOLO_SLOT.store(crate::usermem::last_begun() + 1, core::sync::atomic::Ordering::Release); crate::video::wm::app_name_arm_launch(crate::video::wm::owner_of_launch(slot as u64), APP); serial_println!("[holocron] login user={} ring=unafs -> started pid={} slot={}", user, pid, slot) } // SMALLFIX4 item 11: armed by APPRES
             Err(why) => serial_println!("[holocron] login user={} ring=unafs -> not started ({})", user, why),
         },
         Err(_) => serial_println!("[holocron] login user={} ring=unafs app=unreadable -> not started", user),
+    }
+}
+
+/// MEMROOM (SBRKCEIL R8, 2): the usermem slot + 1 of the Holocron `after_login` started (0 = none), the time its end
+/// was attributed to memory (0 = no restart pending) and the last restart (at most one per 30 s).
+static HOLO_SLOT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static HOLO_OOM_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static HOLO_RESTART_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+const HOLO_RESTART_GAP_MS: u64 = 30_000;
+
+/// `usermem::on_exit` attributed slot `s`'s end to memory: if it was Holocron, a restart is pending.
+pub fn note_oom_end(s: usize) {
+    use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
+    if HOLO_SLOT.compare_exchange(s + 1, 0, AcqRel, Acquire).is_ok() {
+        HOLO_OOM_MS.store(crate::arch::ms().max(1), Release);
+        serial_println!("[holocron] ended cause=oom slot={} -> restart pending (once its verbs are gone, at most one per {} ms)", s, HOLO_RESTART_GAP_MS);
+    }
+}
+
+/// The backstop (desktop notice pass): a Holocron closed by memory is started again once the old slot's verbs are gone,
+/// at most once per 30 s; the ring is served LOCKED (the password was dropped at the door), so the card says to unlock
+/// again. One line either way.
+pub fn holocron_backstop() {
+    use core::sync::atomic::Ordering::{Acquire, Release};
+    if HOLO_OOM_MS.load(Acquire) == 0 || holocron_verbs_live() > 0 {
+        return;
+    }
+    let (now, last) = (crate::arch::ms(), HOLO_RESTART_MS.load(Acquire));
+    if last != 0 && now.saturating_sub(last) < HOLO_RESTART_GAP_MS {
+        return;
+    }
+    HOLO_OOM_MS.store(0, Release);
+    HOLO_RESTART_MS.store(now.max(1), Release);
+    after_login(b"");
+    let started = HOLO_SLOT.load(Acquire) != 0;
+    serial_println!("[holocron] restart after oom -> {}", if started { "started (ring locked)" } else { "not started" });
+    if started {
+        let _ = crate::video::notify(b"system", b"Keyring restarted", b"It ran out of memory. Unlock it again to use your passwords.", b"", 0, b"");
     }
 }
 

@@ -668,6 +668,8 @@ pub fn on_exit(s: usize, status: i64, faulted: bool) -> Option<u64> {
         return None;
     }
     OOM_ENDS.fetch_add(1, Relaxed);
+    #[cfg(feature = "lumen")]
+    crate::keyring::note_oom_end(s); // SBRKCEIL R8, 2: Holocron's backstop
     Some((HELD[0][s].load(Acquire) + HELD[1][s].load(Acquire)) >> 10)
 }
 

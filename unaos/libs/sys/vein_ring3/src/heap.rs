@@ -63,6 +63,8 @@ struct Inner {
     /// Bytes currently handed out (by class size), and the peak — for the program's wire line.
     live: usize,
     peak: usize,
+    /// Bytes sitting in the free lists (by class size) — with the bump tail, what the heap can hand out without SYS_SBRK.
+    listed: usize,
 }
 
 pub struct SizeClassHeap<G: Grow> {
@@ -114,7 +116,7 @@ const fn class_size(c: usize) -> usize {
 
 impl<G: Grow> SizeClassHeap<G> {
     pub const fn new(grow: G) -> Self {
-        SizeClassHeap { lock: AtomicBool::new(false), max_shift: MAX_SHIFT, inner: UnsafeCell::new(Inner { free: [null_mut(); CLASSES], top: 0, end: 0, live: 0, peak: 0 }), grow }
+        SizeClassHeap { lock: AtomicBool::new(false), max_shift: MAX_SHIFT, inner: UnsafeCell::new(Inner { free: [null_mut(); CLASSES], top: 0, end: 0, live: 0, peak: 0, listed: 0 }), grow }
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut Inner, &G) -> R) -> R {
@@ -132,11 +134,41 @@ impl<G: Grow> SizeClassHeap<G> {
         self.with(|i, _| (i.live, i.peak))
     }
 
+    /// MEMROOM (SBRKCEIL R8): bytes the heap holds and has not handed out — the free lists plus the bump tail. A
+    /// class block serves only its own class, so this is an upper bound on one allocation's success, not a promise.
+    pub fn spare(&self) -> usize {
+        self.with(|i, _| i.listed + (i.end - i.top))
+    }
+
+    /// MEMROOM (SBRKCEIL R8): grow the region by up to `bytes` now (a program's working set at start), halving the ask
+    /// on a refusal down to `GROW_MIN`; the bytes gotten (0 = refused). Memory not contiguous with the old region
+    /// starts a fresh one, as `take` does.
+    pub fn try_grow(&self, bytes: usize) -> usize {
+        self.with(|i, g| {
+            let mut want = bytes.max(GROW_MIN);
+            loop {
+                let p = g.grow(want) as usize;
+                if p != 0 {
+                    if p != i.end {
+                        i.top = p;
+                    }
+                    i.end = p + want;
+                    return want;
+                }
+                if want <= GROW_MIN {
+                    return 0;
+                }
+                want = (want / 2).max(GROW_MIN);
+            }
+        })
+    }
+
     fn take(i: &mut Inner, g: &G, c: usize) -> *mut u8 {
         let head = i.free[c];
         if !head.is_null() {
             // SAFETY: a free block's first word is the next pointer we stored in `put`.
             i.free[c] = unsafe { *(head as *mut *mut u8) };
+            i.listed -= class_size(c);
             return head;
         }
         let size = class_size(c);
@@ -166,6 +198,7 @@ impl<G: Grow> SizeClassHeap<G> {
         // SAFETY: the block is at least 16 bytes and pointer-aligned (class >= 16, aligned >= 16).
         unsafe { *(p as *mut *mut u8) = i.free[c] };
         i.free[c] = p;
+        i.listed += class_size(c);
     }
 }
 
@@ -312,6 +345,27 @@ mod tests {
     }
 
     #[test]
+    fn try_grow_and_spare_count_what_is_not_handed_out() {
+        let h = arena(1 << 20);
+        assert_eq!(h.spare(), 0);
+        assert_eq!(h.try_grow(256 * 1024), 256 * 1024);
+        assert_eq!(h.spare(), 256 * 1024);
+        unsafe {
+            let l = Layout::from_size_align(1000, 8).unwrap();
+            let p = h.alloc(l);
+            assert!(!p.is_null());
+            assert_eq!(h.spare(), 256 * 1024 - 1024, "served from the grown tail, no SYS_SBRK");
+            assert_eq!(h.grow.calls.get(), 1);
+            h.dealloc(p, l);
+            assert_eq!(h.spare(), 256 * 1024, "the freed block is listed");
+        }
+        // Past the arena: the ask halves down to what is left.
+        assert_eq!(h.try_grow(1 << 20), 512 * 1024);
+        assert_eq!(h.try_grow(1 << 20), 256 * 1024);
+        assert_eq!(h.try_grow(1 << 20), 0);
+    }
+
+    #[test]
     fn exhaustion_is_null_not_a_crash() {
         let h = arena(GROW_MIN * 2);
         unsafe {
@@ -320,4 +374,12 @@ mod tests {
             assert!(h.alloc(Layout::from_size_align(GROW_MIN * 4, 8).unwrap()).is_null());
         }
     }
+}
+
+/// MEMROOM (SBRKCEIL R8): `SYS_MEM_ROOM(MEM_ROOM_HEAP)` — the bytes this program's SYS_SBRK may still take now (rounded
+/// down to 1 MiB by the kernel); 0 when refused.
+#[cfg(not(test))]
+pub fn room() -> usize {
+    let r = crate::sys::sys(una_abi::SYS_MEM_ROOM, una_abi::MEM_ROOM_HEAP, 0, 0, 0);
+    if r < 0 { 0 } else { r as usize }
 }

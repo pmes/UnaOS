@@ -560,6 +560,12 @@ fn state_name(s: RingState) -> &'static [u8] {
     }
 }
 
+/// MEMROOM (SBRKCEIL R8): one request's worst case on the heap — the request frame, the reply frame and the sealed
+/// file each read and re-sealed (an estimate over `frame::FRAME_MAX`, not a measurement).
+const REQ_WORST: usize = 6 * frame::FRAME_MAX;
+/// What Holocron grows its heap to at start: two requests' worst case (the ring read and its re-seal, and a reply).
+const WORKING_SET: usize = 2 * REQ_WORST;
+
 fn now_unix() -> i64 {
     vein_ring3::sys::unix_time().unwrap_or(0)
 }
@@ -622,6 +628,11 @@ pub extern "C" fn _start() -> ! {
     };
     // WINDOW2: rings the window can unlock in ring 3. LUMENFAST2 (B515): THIS process is the store's only writer while
     // it serves, so it holds the sealed files for the session (`holocron_core::service::SessionStore`; wiped at lock).
+    // MEMROOM (SBRKCEIL R8, 1): the working set up front (refused = it starts with what it got, said once).
+    let got = HEAP.try_grow(WORKING_SET);
+    if got < WORKING_SET {
+        Line::new(b"[holocron] heap working_set_kb=").dec((WORKING_SET >> 10) as i64).put(b" got_kb=").dec((got >> 10) as i64).put(b" (requests are gated on what is free)").wire();
+    }
     let mut svc: Svc = Holocron::new(MetalSealer, CryptoCore, SessionStore::new(store), rng, who.owner.clone(), METAL_KDF);
     let me = Some(who.owner.as_str());
     if let Some(r) = &req {
@@ -655,6 +666,22 @@ pub extern "C" fn _start() -> ! {
             continue; // replies to our own NOTICEs, and anything not Holocron's
         }
         let caller = frame::caller(&p);
+        // MEMROOM (SBRKCEIL R8, 1): a request whose worst case the heap cannot meet now (its spare bytes plus the room
+        // SYS_SBRK still has) is answered `no-memory`, and Holocron keeps running with the key.
+        let (spare, room) = (HEAP.spare(), vein_ring3::heap::room());
+        if spare + room < REQ_WORST {
+            let mut out = frame::reply(p.verb, p.corr, status::NO_MEMORY, &[]);
+            let s = send(&out);
+            holocron_core::zero::wipe(&mut out);
+            let mut l = Line::new(b"[holocron] relay verb=");
+            l.put(verb_name(p.verb)).put(b" -> no-memory spare_kb=").dec((spare >> 10) as i64).put(b" room_kb=").dec((room >> 10) as i64).put(b" need_kb=").dec((REQ_WORST >> 10) as i64);
+            if s != 0 {
+                l.put(b" send=").dec(s);
+            }
+            l.wire();
+            r[..n as usize].fill(0);
+            continue;
+        }
         let (t0, reads0) = (vein_ring3::sys::now_ms(), svc.store_mut().medium_reads());
         let mut a = svc.handle(caller, p.verb, p.body, vein_ring3::sys::now_ms(), now_unix());
         let (ms, reads) = (vein_ring3::sys::now_ms().saturating_sub(t0), svc.store_mut().medium_reads() - reads0);
