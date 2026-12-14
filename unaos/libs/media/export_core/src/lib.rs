@@ -36,7 +36,7 @@ pub use demux_core::colour::Colour;
 pub use drive::{DriveFail, drive};
 pub use enc::{H264Encoder, HalfSize, I420Raw, PngSequence, RGBA_COLOUR, RawSequence, Scaled, Y4m, half_size, scaled, scaled_size};
 pub use h264enc_core::rc::{Pass2Opts, PicStat};
-pub use options::{H264Opts, aac_ceiling, aac_max_bitrate, h264_with, pass2_of, video_named, video_named_with};
+pub use options::{H264Opts, aac_cap_check, aac_ceiling, aac_max_bitrate, h264_with, pass2_of, video_named, video_named_with};
 pub use sink::{Export, wav_header};
 pub use timeline_core::render::Planes;
 

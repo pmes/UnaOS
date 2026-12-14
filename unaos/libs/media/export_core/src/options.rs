@@ -111,7 +111,7 @@ pub fn aac_ceiling() -> (u32, u32) {
 }
 
 /// The sink's check at each audio step: `aac:<k>` above the mix's cap is [`Codec::AacCap`].
-pub(crate) fn aac_cap_check(audio: AudioOut, rate: u32, ch: u16) -> Result<(), Codec> {
+pub fn aac_cap_check(audio: AudioOut, rate: u32, ch: u16) -> Result<(), Codec> {
     let AudioOut::Aac(kbps) = audio else { return Ok(()) };
     match aac_max_bitrate(rate, ch) {
         Some(cap) if kbps as u64 * 1000 > cap as u64 => Err(Codec::AacCap { kbps, cap_kbps: cap / 1000, rate, channels: ch }),

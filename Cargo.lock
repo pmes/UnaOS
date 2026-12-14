@@ -4759,6 +4759,7 @@ dependencies = [
  "av1_core",
  "bandy",
  "demux_core",
+ "export_core",
  "gneiss_pal",
  "h264enc_core",
  "log",

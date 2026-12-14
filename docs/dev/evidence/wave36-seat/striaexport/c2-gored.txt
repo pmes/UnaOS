@@ -1,0 +1,9 @@
+# STRIAEXPORT C2 (SR1375): host go-red by name (export_core/src/sink.rs mutated, restored from a copy, sha256 0cbba805beb0e536 before and after)
+1. the AtFinish track order (audio inserted before the video): cargo test -p stria --test nle_export -- raw_sequence_and_wav h264_movie_round_trip -> rc=101
+test raw_sequence_and_wav ... ok
+test h264_movie_round_trip ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 39 filtered out; finished in 0.32s
+   (the wav_header data-field mutation run in the same call left raw_sequence_and_wav green: that test compares against wav_header itself)
+2. the WAV header's patch at finish (frames + 1): cargo test -p stria --test nle_export -- raw_sequence_and_wav -> rc=101
+test raw_sequence_and_wav ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.08s
