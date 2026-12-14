@@ -1857,10 +1857,21 @@ fn unplug_selftest() {
         return;
     };
     let point = format!("{}/{}", crate::fs::bootdisk::VOLUMES, name);
-    let file = format!("{}/UNPLUG.TMP", point);
-    // 1. a write: the volume is now dirty (counted, and FAT[1]'s clean bit cleared on disk)
+    // FIXTURESAFE (SR10275): every name this fixture writes is inside its own fresh folder UNPLUGFX on the card, made by
+    // an exclusive create; a taken name SKIPs and nothing on the card is touched. The scratch file is an exclusive
+    // create, and only a file this fixture made is removed (before, a card's own UNPLUG.TMP was unlinked at the end
+    // even when the create had refused it).
     let t = crate::shell::vfs_mount_table();
-    let wrote = t.create(&file, NodeKind::File, P).is_ok() && t.write(&file, 0, b"unplug", P).is_ok();
+    let mut fx = match crate::fs::fixture::Fx::open(&t, &point, "UNPLUGFX") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: UNPLUG: detached=0 enodev=0 panics=0 windows_marked=0 replug=- eject=- -> SKIP reason={} vol={} ::", why, name);
+            return;
+        }
+    };
+    let file = fx.at("UNPLUG.TMP");
+    // 1. a write: the volume is now dirty (counted, and FAT[1]'s clean bit cleared on disk)
+    let wrote = fx.file_at(&t, &file, b"unplug");
     drop(t);
     let quarry = q_open(&point);
     // 2. the pull — the driver's own retraction, then the main-loop reconcile
@@ -1869,13 +1880,17 @@ fn unplug_selftest() {
     let pull_dirty = crate::fs::removable::last_pull().filter(|(n, _)| *n == name).map(|(_, d)| d);
     // 3. every verb over the departed volume answers -ENODEV, at once (the block layer refuses a dead slot anyway)
     let t = crate::shell::vfs_mount_table();
+    let newf = fx.at("NEW.TMP");
     let errs = [
         t.read_dir(&point).err(),
         t.stat(&file).err(),
         t.read(&file, 0, 6).err(),
         t.write(&file, 0, b"x", P).err(),
-        t.create(&format!("{}/NEW.TMP", point), NodeKind::File, P).err(),
+        t.create(&newf, NodeKind::File, P).err(),
     ];
+    if errs[4].is_none() {
+        fx.own(&newf, false); // the volume did not depart: the create landed in the fixture's folder
+    }
     drop(t);
     let enodev = errs.iter().flatten().filter(|e| crate::fs::attrsys::errno_of(e) == una_abi::ENODEV).count();
     let listed = match crate::shell::vfs_ls_collect(crate::fs::bootdisk::VOLUMES) {
@@ -1890,8 +1905,8 @@ fn unplug_selftest() {
     let replug = settle(&|| crate::fs::removable::mounted_names().iter().any(|n| *n == name))
         && !crate::fs::removable::departed(&point)
         && crate::shell::vfs_mount_table().stat(&point).is_ok();
-    // 6. Eject (the sidebar's verb): a write first (the scratch file goes), then the flush
-    let _ = crate::shell::vfs_mount_table().unlink(&file, P);
+    // 6. Eject (the sidebar's verb): a write first (the fixture's own scratch file and folder go), then the flush
+    let _ = fx.close(&crate::shell::vfs_mount_table());
     let ejected = replug && crate::fs::removable::eject(&name);
     let eject = crate::fs::removable::last_eject().filter(|(n, _, _)| ejected && *n == name);
     let safe = eject.as_ref().map(|e| e.2).unwrap_or(false);
