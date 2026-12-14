@@ -1,0 +1,584 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+// STRIAHOME C5 (LEDGER SR1386; DESIGN-CUT0-CUT1.md R2.6, R2.7, R3.1, R3.3, R3.6, R3.8, R4.1, R4.3, R5.1): the EDL legs
+// that ride `tests stria`. The kernel spawns `["STRIA.ELF", <TEST.WEBM>]` and waits for ONE `:: STRIA: end` line; the
+// app runs these legs only when argv[0] is exactly `STRIA.ELF`, argv[1] is one of its own sample paths, and the
+// builder's manifest `<dir>/STRIA.SELFTEST` says `film TEST.WEBM`. After the film leg (the main loop, unchanged), and
+// with the film's session dropped:
+//   ref     — STRIAREL.WEBM read ONCE; its VP8 track decoded from packet 0 by the app's own `VDec::decode_pic`, the
+//             picture each fixture step must show hashed (FNV-1a 64 of `Planes::rgba_into`), the dissolve's 4 steps
+//             built by `vmix::mix_step` of the two reference pictures at (j+1)/5; its Vorbis track decoded from the top
+//             by audio_core and each sample `to_i16`'d. Neither goes through `edl::source`.
+//   offline — the fixture EDL through the render core's step API: 20 pictures and 2 audio runs, compared exactly.
+//   live    — the same EDL through `edl::play::Player::tick` (the main loop's), with the real window and sound sinks.
+//   room    — the room rule's override (4096 B): refused `over-room` before any decoder, the refusal on the window.
+// One end line carries the film's fields first (the kernel reads `frames=` and `drift_ms=` by first occurrence), then
+// the EDL's. A slow lane ends `UNSHOWN` before the kernel's wait (R4.1), never PASS.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use demux_core::Demuxer;
+use timeline_core::render::{self, Next};
+use timeline_core::schedule::Frac;
+use timeline_core::view::fnv1a;
+use timeline_core::{Timebase, TransitionKind};
+use una_abi::{input_ev_payload, input_ev_type, INPUT_EV_CLOSE_REQ, INPUT_EV_KEY_DOWN, KEY_ESC, SYS_INPUT_POLL, SYS_SBRK};
+
+use crate::edl::play::Tap;
+use crate::media::VDec;
+use crate::sys::{exit, now_ms, sleep_ms, sys};
+use crate::{budget, Line, Win, DIM, TESTF, VID_H, VID_W};
+
+/// Set where the trigger matches: the panic handler's oom end then names the EDL (R4.2).
+pub static ARMED: AtomicBool = AtomicBool::new(false);
+/// `_start`'s second statement: the self-test's clock origin (R4.1).
+pub static T0: AtomicU64 = AtomicU64::new(0);
+
+/// The app's own wall for the self-test. COPIED from the kernel's `WAIT_MS` (45 s, kernel striaapp.rs:41), less 5 s
+/// for the spawn, the film open and the serial write. If that number changes, this one changes with it.
+const SELFTEST_DEADLINE_MS: u64 = 40_000;
+
+/// The fixture's fixed names, beside argv[1] (R3.1, R3.3).
+const MANIFEST: &str = "STRIA.SELFTEST";
+const FILM: &str = "TEST.WEBM";
+const EDL: &str = "STRIAEDL.EDL";
+const REEL: &str = "STRIAREL.WEBM";
+
+/// The fixture's shape (R2.7, R4.3): 25 fps; event 001 shows source ticks 12.. at out 0..10, event 002 source ticks
+/// 30.. at out 10..20 with a 4-step dissolve from 001's handle (source ticks 22..26); the sound is two runs of 10 ticks
+/// from source ticks 12 and 30.
+const STEPS: usize = 20;
+const CUT_SRC: i64 = 12;
+const IN_SRC: i64 = 30;
+const OUT_SRC: i64 = 22;
+const DISSOLVE: i64 = 4;
+const RUN_TICKS: i64 = 10;
+/// The sound mutation's shift (1 ms at 44.1 kHz): each reference span must differ from itself shifted by it (R2.7).
+const SHIFT: usize = 44;
+/// The sentinel the live and room legs paint before they run (R2.7).
+const SENTINEL: u32 = 0x00FF00;
+
+/// The self-test's trigger (R3.3). `Some(dir)` when armed; `manifest_ok` false when its edl/reel rows differ.
+pub struct Armed {
+    pub dir: String,
+    pub manifest_ok: bool,
+}
+
+pub fn trigger() -> Option<Armed> {
+    let a = una_abi::args()?;
+    if a.get(0)? != b"STRIA.ELF" {
+        return None;
+    }
+    let p = core::str::from_utf8(a.get(1)?).ok()?;
+    if !TESTF.contains(&p) {
+        return None;
+    }
+    let dir = &p[..p.rfind('/')?];
+    let text = crate::sys::read_file(alloc::format!("{}/{}", dir, MANIFEST).as_bytes(), 4096).ok()?;
+    let text = core::str::from_utf8(&text).ok()?;
+    let row = |k: &str| text.lines().map(str::trim).filter(|l| !l.starts_with('#')).find_map(|l| l.strip_prefix(k).map(str::trim));
+    if row("film ") != Some(FILM) {
+        return None;
+    }
+    let manifest_ok = row("edl ") == Some(EDL) && row("reel ") == Some(REEL);
+    ARMED.store(true, Ordering::Relaxed);
+    Some(Armed { dir: String::from(dir), manifest_ok })
+}
+
+/// The film leg's verdict and fields (main.rs `Session::end_fields`).
+pub struct FilmFields {
+    pub pass: bool,
+    pub reason: Option<&'static str>,
+    /// `frames=.. audio=.. drift_ms=.. late_max_ms=.. dropped=.. clock=..`
+    pub text: String,
+}
+
+/// STRIAHOME-TOI16: copy of timeline_core render/sound.rs:44-46 until the cloud makes it pub; delete then.
+fn to_i16(x: f32) -> i64 {
+    libm::round(x as f64 * 32768.0).clamp(-32768.0, 32767.0) as i64
+}
+
+fn fold(h: &mut u64, pcm: &[i16]) {
+    for x in pcm {
+        for b in x.to_le_bytes() {
+            *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+}
+
+fn elapsed() -> u64 {
+    now_ms().saturating_sub(T0.load(Ordering::Relaxed))
+}
+
+/// The break and the live bytes now, KiB (R5.1(c)).
+fn heap_kib() -> (usize, usize) {
+    let brk = (sys(SYS_SBRK, 0, 0, 0, 0).max(0) as usize).saturating_sub(budget::brk0());
+    (brk / 1024, crate::HEAP.usage().0 / 1024)
+}
+
+/// Esc and the window's close still quit while a leg runs.
+fn drain_input() {
+    for _ in 0..32 {
+        let ev = sys(SYS_INPUT_POLL, 0, 0, 0, 0);
+        if ev < 0 {
+            return;
+        }
+        let ev = ev as u64;
+        match input_ev_type(ev) {
+            INPUT_EV_CLOSE_REQ => exit(0),
+            INPUT_EV_KEY_DOWN if input_ev_payload(ev) as u8 == KEY_ESC => exit(0),
+            _ => {}
+        }
+    }
+}
+
+/// The picture the render core's show rule gives at source time `t` (ns from the origin) for a run opened at frame
+/// `key` (render/video.rs `show`: the first frame with `rel >= t - tol`, taken when `rel <= t + tol`, else the last).
+fn pick(rel: &[i64], key: usize, t: i64, tol: i64) -> usize {
+    let mut last = None;
+    for (k, &r) in rel.iter().enumerate().skip(key) {
+        if r < t - tol {
+            last = Some(k);
+            continue;
+        }
+        if r <= t + tol {
+            return k;
+        }
+        return last.unwrap_or(k);
+    }
+    last.unwrap_or(key)
+}
+
+/// What the legs found (each `None` until its leg runs: the end line prints `-`).
+#[derive(Default)]
+struct Res {
+    reason: Option<&'static str>,
+    pics: Option<(usize, usize)>,
+    pcm: Option<(usize, usize)>,
+    pcm_n: Option<usize>,
+    live: Option<(usize, usize)>,
+    live_pcm: Option<u64>,
+    live_hash: Option<bool>,
+    surface: Option<bool>,
+    room: Option<bool>,
+    clock: Option<&'static str>,
+    unshown: Option<(&'static str, u64, u64)>,
+    brk: [Option<usize>; 5],
+    live_kib: [Option<usize>; 5],
+}
+
+impl Res {
+    fn fail(&mut self, why: &'static str) {
+        if self.reason.is_none() {
+            self.reason = Some(why);
+        }
+    }
+    fn sample(&mut self, slot: usize) {
+        let (b, l) = heap_kib();
+        self.brk[slot] = Some(b);
+        self.live_kib[slot] = Some(l);
+    }
+}
+
+/// The reference (R2.7, R4.3, R5.1(b)): the hash each step must show, the two sound spans (with `SHIFT` frames before
+/// each), and the facts the fitness checks read.
+struct Ref {
+    expect: [u64; STEPS],
+    spans: [Vec<i16>; 2],
+    n: usize,
+    ch: usize,
+}
+
+/// The ref leg. `Err(reason)` names an unfit fixture or a refusal.
+fn reference(reel: &Demuxer, tb: Timebase) -> Result<Ref, &'static str> {
+    let tol = tb.to_ns(1) / 2;
+    // the video: pts in presentation order, origin subtracted
+    let vt = reel.video_track().cloned().ok_or("ref-no-video")?;
+    let vi = reel.track_index(vt.id).ok_or("ref-no-video")?;
+    let mut pts: Vec<i64> = reel.track_samples(vi).map(|s| vt.to_ns(s.pts)).collect();
+    pts.sort_unstable();
+    let origin = *pts.first().ok_or("ref-no-video")?;
+    let rel: Vec<i64> = pts.iter().map(|p| p - origin).collect();
+    let key_of = |t_ns: i64| -> Result<usize, &'static str> {
+        let (_, k) = reel.keyframe_before(vi, origin + t_ns).ok_or("ref-no-key")?;
+        rel.iter().position(|&r| r == k - origin).ok_or("ref-no-key")
+    };
+    let k1 = key_of(tb.to_ns(CUT_SRC))?;
+    let k2 = key_of(tb.to_ns(IN_SRC))?;
+    // the expected pick of every step, and the dissolve's outgoing picks
+    let mut want = [0usize; STEPS];
+    for (i, w) in want.iter_mut().enumerate() {
+        let i = i as i64;
+        *w = if i < RUN_TICKS { pick(&rel, k1, tb.to_ns(CUT_SRC + i), tol) } else { pick(&rel, k2, tb.to_ns(IN_SRC + i - RUN_TICKS), tol) };
+    }
+    let outgoing: Vec<usize> = (0..DISSOLVE).map(|j| pick(&rel, k1, tb.to_ns(OUT_SRC + j), tol)).collect();
+    // fitness: the pts step is at most 2 tol over the frames read, and every picked frame differs from its neighbours
+    let top = want.iter().chain(outgoing.iter()).copied().max().unwrap_or(0) + 1;
+    if rel.windows(2).take(top + 1).any(|w| w[1] - w[0] > 2 * tol) {
+        return Err("unfit-video");
+    }
+    let mut needed: Vec<usize> = Vec::new();
+    for &k in want.iter().chain(outgoing.iter()) {
+        for x in [k.saturating_sub(1), k, k + 1] {
+            if !needed.contains(&x) {
+                needed.push(x);
+            }
+        }
+    }
+    let (w, h) = (vt.width as usize, vt.height as usize);
+    let mut rgba = alloc::vec![0u8; w * h * 4];
+    let mut hash: Vec<Option<u64>> = alloc::vec![None; top + 1];
+    let mut kept: Vec<(usize, Vec<u8>)> = Vec::new();
+    let mut expect = [0u64; STEPS];
+    let mut dec = VDec::new(&vt).map_err(|_| "ref-no-decoder")?;
+    let mut d = reel.share();
+    let mut k = 0usize;
+    while k <= top {
+        let Some(p) = d.next_packet() else { break };
+        if p.track != vt.id {
+            continue;
+        }
+        let Some(pl) = dec.decode_pic(&p.data, vt.to_ns(p.pts)).map_err(|_| "ref-decode")? else { continue };
+        if (pl.w as usize, pl.h as usize) != (w, h) {
+            return Err("unfit-video");
+        }
+        if needed.contains(&k) {
+            pl.rgba_into(&mut rgba);
+            hash[k] = Some(fnv1a(&rgba));
+            if let Some(j) = outgoing.iter().position(|&o| o == k) {
+                kept.push((j, rgba.clone()));
+            }
+            // an incoming dissolve pick: blended with its outgoing at (j+1)/5, hashed as step 10+j, the outgoing freed
+            for j in 0..DISSOLVE as usize {
+                let step = RUN_TICKS as usize + j;
+                if want[step] == k {
+                    let Some(at) = kept.iter().position(|x| x.0 == j) else { return Err("unfit-video") };
+                    let (_, mut out) = kept.swap_remove(at);
+                    timeline_core::vmix::mix_step(TransitionKind::Dissolve, Frac { num: j as i64 + 1, den: DISSOLVE + 1 }, &mut out, &rgba, w as u32, h as u32);
+                    expect[step] = fnv1a(&out);
+                }
+            }
+        }
+        k += 1;
+    }
+    drop(kept);
+    // every picked frame (cut, incoming, outgoing) differs from its neighbours, so a one-frame shift shows
+    for &k in want.iter().chain(outgoing.iter()) {
+        let Some(hk) = hash[k] else { return Err("unfit-video") };
+        let prev = if k > 0 { hash[k - 1] } else { None };
+        let next = hash.get(k + 1).copied().flatten();
+        if next.is_none() || prev == Some(hk) || next == Some(hk) || (k > 0 && prev.is_none()) {
+            return Err("unfit-video");
+        }
+    }
+    for (i, e) in expect.iter_mut().enumerate() {
+        if !(RUN_TICKS..RUN_TICKS + DISSOLVE).contains(&(i as i64)) {
+            *e = hash[want[i]].unwrap_or(0);
+        }
+    }
+    // the sound: the Vorbis track from the top, each sample to_i16'd; frames [start - SHIFT, start + n) kept per run
+    let at = reel.audio_track().cloned().ok_or("unfit-sound")?;
+    let src = audio_core::container::open_demuxed(reel.share()).map_err(|_| "unfit-sound")?;
+    let inf = src.info();
+    let (rate, ch) = (inf.rate, inf.channels as usize);
+    let _ = at;
+    let n = render::samples(tb.to_ns(RUN_TICKS), rate) as usize;
+    let starts = [render::samples(tb.to_ns(CUT_SRC), rate) as usize, render::samples(tb.to_ns(IN_SRC), rate) as usize];
+    let mut spans = [Vec::with_capacity((n + SHIFT) * ch), Vec::with_capacity((n + SHIFT) * ch)];
+    let mut dec = audio_core::Decoder::from_source(src);
+    let mut buf = alloc::vec![0f32; 4096 * ch];
+    let mut f0 = 0usize;
+    let end = starts[1] + n;
+    while f0 < end {
+        let got = audio_core::AudioDecoder::next(&mut dec, &mut buf).map_err(|_| "unfit-sound")?;
+        if got == 0 {
+            break;
+        }
+        for i in 0..got {
+            let f = f0 + i;
+            for (s, &st) in spans.iter_mut().zip(starts.iter()) {
+                if f + SHIFT >= st && f < st + n {
+                    for c in 0..ch {
+                        s.push(to_i16(buf[i * ch + c]) as i16);
+                    }
+                }
+            }
+        }
+        f0 += got;
+    }
+    for s in &spans {
+        if s.len() != (n + SHIFT) * ch || s[SHIFT * ch..] == s[..n * ch] {
+            return Err("unfit-sound");
+        }
+    }
+    Ok(Ref { expect, spans, n, ch })
+}
+
+/// After the film leg (its session dropped): legs ref, offline, live, room, then the ONE end line.
+pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
+    let mut res = Res::default();
+    res.sample(0);
+    let film_ms = elapsed();
+    if !armed.manifest_ok {
+        res.fail("manifest");
+    }
+    let c_film = film_ms / 82;
+    let reel_path = alloc::format!("{}/{}", armed.dir, REEL);
+    let edl_path = alloc::format!("{}/{}", armed.dir, EDL);
+    let tb = Timebase { num: 1, den: 25 };
+    // ---- ref
+    if elapsed() + 97 * c_film > SELFTEST_DEADLINE_MS {
+        res.unshown = Some(("ref", c_film, elapsed()));
+        return end(&film, &res, None);
+    }
+    let t_ref = now_ms();
+    let reel = match crate::sys::read_file(reel_path.as_bytes(), crate::FILE_CAP).ok().and_then(|b| Demuxer::open(b).ok()) {
+        Some(d) => d,
+        None => {
+            res.fail("reel-path");
+            return end(&film, &res, None);
+        }
+    };
+    let rf = reference(&reel, tb);
+    let c = (now_ms() - t_ref) / 97;
+    let rf = match rf {
+        Ok(r) => r,
+        Err(why) => {
+            res.fail(why);
+            res.sample(1);
+            return end(&film, &res, Some(c));
+        }
+    };
+    res.sample(1);
+    // ---- offline (R2.7 leg 1)
+    if elapsed() + 67 * c > SELFTEST_DEADLINE_MS {
+        res.unshown = Some(("offline", c, elapsed()));
+        return end(&film, &res, Some(c));
+    }
+    let mut p = match crate::open_edl(win, &edl_path, None, Some((reel_path.as_str(), &reel))) {
+        Ok(p) => p,
+        Err(_) => {
+            res.fail("open");
+            return end(&film, &res, Some(c));
+        }
+    };
+    if p.reels.reels.len() != 1 || p.reels.reels[0].path != reel_path {
+        res.fail("reel-path");
+    }
+    // measurer's condition 3: the fixture is admitted at the programme raster only because 260 > 240
+    if p.adm.raster.is_some() || p.opt.raster.is_some() {
+        res.fail("unfit-raster");
+    }
+    let mut off_hash: u64 = 0xcbf2_9ce4_8422_2325;
+    {
+        let (mut pics, mut pics_n, mut runs_eq, mut runs_n, mut pcm_n) = (0usize, 0usize, 0usize, 0usize, 0usize);
+        match p.renderer(0..p.end()) {
+            Ok(mut r) => {
+                while let Some(nx) = r.next_step() {
+                    match nx {
+                        Next::Video(s) => {
+                            pics_n += 1;
+                            match r.frame(&mut p.reels, &s) {
+                                Ok((w, h, rgba)) if (w, h) == (320, 240) && (s.out_t as usize) < STEPS && fnv1a(&rgba) == rf.expect[s.out_t as usize] => pics += 1,
+                                Ok(_) => {}
+                                Err(_) => res.fail("offline"),
+                            }
+                        }
+                        Next::Audio(_, ri) => {
+                            runs_n += 1;
+                            let unity = r.audio_run(ri).is_some_and(|a| {
+                                a.layers.len() == 1 && a.layers.iter().all(|l| l.gain_cdb == 0 && l.pan_cq8 == 0 && l.pan_to == 0 && l.env == [0x1_0000; 2])
+                            });
+                            if !unity {
+                                res.fail("unfit-layer");
+                            }
+                            match r.run_pcm(&mut p.reels, ri, false) {
+                                Ok(Some((n, pcm, None))) => {
+                                    pcm_n += pcm.len() / rf.ch;
+                                    fold(&mut off_hash, &pcm);
+                                    if n as usize == rf.n && pcm.len() == rf.n * rf.ch && rf.spans.get(ri).is_some_and(|sp| pcm[..] == sp[SHIFT * rf.ch..]) {
+                                        runs_eq += 1;
+                                    }
+                                }
+                                Ok(_) => {}
+                                Err(_) => res.fail("offline"),
+                            }
+                        }
+                    }
+                }
+            }
+            Err(_) => res.fail("offline"),
+        }
+        if pics != STEPS || pics_n != STEPS {
+            res.fail("pics");
+        }
+        if runs_eq != 2 || runs_n != 2 || pcm_n != 2 * rf.n {
+            res.fail("pcm");
+        }
+        res.pics = Some((pics, STEPS));
+        res.pcm = Some((runs_eq, 2));
+        res.pcm_n = Some(pcm_n);
+    } // the offline renderer, its runs and buffers are freed here (R5.1(b))
+    res.sample(2);
+    // ---- live (R2.7 leg 2; bound R3.6/R4.1: 800 ms + 87 c)
+    if elapsed() + 800 + 87 * c > SELFTEST_DEADLINE_MS {
+        res.unshown = Some(("live", c, elapsed()));
+        drop(p);
+        return end(&film, &res, Some(c));
+    }
+    for y in 0..VID_H {
+        win.fb[y * crate::ui::W..y * crate::ui::W + VID_W].fill(SENTINEL);
+    }
+    win.present_rows(0, VID_H);
+    p.tap = Some(Tap::new());
+    let bound = 800 + 87 * c;
+    let t_live = now_ms();
+    let mut timeout = false;
+    while !p.ended && p.stopped.is_none() {
+        if now_ms() - t_live > bound {
+            timeout = true;
+            break;
+        }
+        drain_input();
+        p.tick(now_ms(), win);
+        sleep_ms(2);
+    }
+    p.audio_stop();
+    let tap = p.tap.take().unwrap_or_else(Tap::new);
+    let shown = tap.frames.len();
+    let eq = tap.frames.iter().filter(|(t, h)| (*t as usize) < STEPS && rf.expect[*t as usize] == *h).count();
+    res.live = Some((eq, shown));
+    res.live_pcm = Some(tap.pcm_taken);
+    res.live_hash = Some(tap.pcm_hash == off_hash);
+    res.clock = Some(p.clock_word());
+    if p.stopped.is_some() || eq != shown || (shown == 0 && !timeout) {
+        res.fail("live");
+    }
+    if tap.pcm_taken != (2 * rf.n) as u64 || tap.pcm_hash != off_hash {
+        if !timeout {
+            res.fail("live-pcm");
+        }
+    }
+    // the surface: the video rect equals the back buffer with alpha, and no sentinel remains
+    let mut ok = shown > 0;
+    for y in 0..VID_H {
+        for x in 0..VID_W {
+            let i = y * crate::ui::W + x;
+            let s = unsafe { win.surf.add(i).read_volatile() };
+            if s != (0xFF00_0000 | win.fb[i]) || s == (0xFF00_0000 | SENTINEL) {
+                ok = false;
+            }
+        }
+    }
+    res.surface = Some(ok);
+    if !ok && shown > 0 {
+        res.fail("surface");
+    }
+    if timeout {
+        res.fail("live-timeout");
+    }
+    drop(tap);
+    drop(p);
+    drop(reel);
+    res.sample(3);
+    // ---- room (R2.7 leg 3)
+    for v in win.fb.iter_mut() {
+        *v = SENTINEL;
+    }
+    win.present();
+    let refused = match crate::open_edl(win, &edl_path, Some(4096), None) {
+        Ok(_) => false,
+        Err(r) => r.reason.starts_with("over-room"),
+    };
+    let mut dim = false;
+    for y in 40..80usize {
+        for x in 0..crate::ui::W {
+            if unsafe { win.surf.add(y * crate::ui::W + x).read_volatile() } == 0xFF00_0000 | DIM {
+                dim = true;
+            }
+        }
+    }
+    res.room = Some(refused && dim);
+    if !(refused && dim) {
+        res.fail("room");
+    }
+    res.sample(4);
+    end(&film, &res, Some(c))
+}
+
+/// The ONE end line (R2.7, R4.1, R5.1(c)).
+fn end(film: &FilmFields, res: &Res, c: Option<u64>) {
+    let edl = if res.reason.is_some() {
+        "FAIL"
+    } else if res.unshown.is_some() {
+        "UNSHOWN"
+    } else {
+        "PASS"
+    };
+    let first = if !film.pass || edl == "FAIL" {
+        "FAIL"
+    } else if edl == "UNSHOWN" {
+        "UNSHOWN"
+    } else {
+        "PASS"
+    };
+    let mut l = Line::new(b":: STRIA: end -> ");
+    l.put(first.as_bytes()).put(b" film=").put(if film.pass { b"PASS" as &[u8] } else { b"FAIL" }).put(b" edl=").put(edl.as_bytes());
+    if let Some(r) = res.reason {
+        l.put(b" edl_reason=").put(r.as_bytes());
+    } else if res.unshown.is_some() {
+        l.put(b" edl_reason=deadline");
+    }
+    if let Some(r) = film.reason {
+        l.put(b" film_reason=").put(r.as_bytes());
+    }
+    l.put(b" ").put(film.text.as_bytes());
+    let pair = |l: &mut Line, k: &[u8], v: Option<(usize, usize)>| {
+        l.put(k);
+        match v {
+            Some((a, b)) => l.dec(a as i64).put(b"/").dec(b as i64),
+            None => l.put(b"-"),
+        };
+    };
+    pair(&mut l, b" edl_pics=", res.pics);
+    pair(&mut l, b" edl_pcm=", res.pcm);
+    pair(&mut l, b" pcm_n=", res.pcm_n.map(|n| (n, 35_280)));
+    pair(&mut l, b" edl_live=", res.live);
+    pair(&mut l, b" live_pcm=", res.live_pcm.map(|n| (n as usize, 35_280)));
+    let word = |l: &mut Line, k: &[u8], v: Option<bool>, yes: &[u8], no: &[u8]| {
+        l.put(k).put(match v {
+            Some(true) => yes,
+            Some(false) => no,
+            None => b"-",
+        });
+    };
+    word(&mut l, b" live_hash=", res.live_hash, b"same", b"differs");
+    word(&mut l, b" edl_surface=", res.surface, b"ok", b"stale");
+    word(&mut l, b" edl_room=", res.room, b"shown", b"missing");
+    l.put(b" edl_clock=").put(res.clock.unwrap_or("-").as_bytes());
+    l.put(b" edl_heap_peak_kib=").dec((crate::HEAP.usage().1 / 1024) as i64);
+    let list = |l: &mut Line, k: &[u8], v: &[Option<usize>; 5]| {
+        l.put(k);
+        for (i, x) in v.iter().enumerate() {
+            if i > 0 {
+                l.put(b"/");
+            }
+            match x {
+                Some(n) => l.dec(*n as i64),
+                None => l.put(b"-"),
+            };
+        }
+    };
+    list(&mut l, b" brk_kib=", &res.brk);
+    list(&mut l, b" live_kib=", &res.live_kib);
+    if let Some((leg, cu, e)) = res.unshown {
+        l.put(b" leg=").put(leg.as_bytes()).put(b" c_ms=").dec(cu as i64).put(b" elapsed_ms=").dec(e as i64);
+    } else if let Some(c) = c {
+        l.put(b" c_ms=").dec(c as i64);
+    }
+    l.put(b" ::");
+    l.wire();
+}

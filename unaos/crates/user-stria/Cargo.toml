@@ -55,6 +55,9 @@ vein_ring3 = { path = "../../libs/sys/vein_ring3", default-features = false }
 # demux_core are already linked. font_core: the title cards' faces (DejaVu off the volume; font8x8 when none is staged).
 timeline_core = { path = "../../libs/media/timeline_core", default-features = false, features = ["render"] }
 font_core = { path = "../../libs/text/font_core" }
+# STRIAHOME C5: libm (already in the lock through timeline_core) for the self-test's STRIAHOME-TOI16 copy of
+# timeline_core render/sound.rs `to_i16` (`libm::round`), until the cloud makes that pub.
+libm = { version = "0.2", default-features = false }
 
 [features]
 default = ["av1", "h264"]

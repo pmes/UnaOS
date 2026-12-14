@@ -62,6 +62,7 @@ mod budget;
 mod edl;
 mod heap;
 mod media;
+mod selftest;
 mod sys;
 mod ui;
 
@@ -696,26 +697,36 @@ impl Session {
 
     /// The wire's end line (once).
     fn end_line(&mut self) {
+        let f = self.end_fields();
+        let mut l = Line::new(b":: STRIA: end -> ");
+        match f.reason {
+            None => l.put(b"PASS"),
+            Some(r) => l.put(b"FAIL reason=").put(r.as_bytes()),
+        };
+        l.put(b" ").put(f.text.as_bytes());
+        l.wire();
+    }
+
+    /// STRIAHOME C5 (R3.8): the end line's verdict and fields (the audio end line said here), returned so the
+    /// self-test prints them first on its ONE end line.
+    fn end_fields(&mut self) -> selftest::FilmFields {
         let under = self.underruns();
         if self.sound.is_some() && self.handle > 0 {
             let rate = self.sound.as_ref().map_or(0, |s| s.out_rate);
             Line::new(b":: STRIA: audio handle=").dec(self.handle).put(b" rate=").dec(rate as i64).put(b" underruns=").dec(under).put(b" state=end ::").wire();
         }
         let pass = if self.has_video() { self.shown > 0 } else { self.audio_frames > 0 };
-        let mut l = Line::new(b":: STRIA: end -> ");
-        if pass {
-            l.put(b"PASS");
-        } else {
-            l.put(b"FAIL reason=").put(if self.has_video() { b"no-frame" as &[u8] } else { b"no-sound" });
-        }
-        l.put(b" frames=").dec(self.shown as i64);
+        let reason = if pass { None } else { Some(if self.has_video() { "no-frame" } else { "no-sound" }) };
+        let mut l = Line::new(b"");
+        l.put(b"frames=").dec(self.shown as i64);
         l.put(b" audio=").put(if self.audio_ok { b"ok" as &[u8] } else { b"none" });
         l.put(b" drift_ms=").dec((self.sync_sum / self.shown.max(1)) as i64);
         l.put(b" late_max_ms=").dec(self.late_max as i64);
         l.put(b" dropped=").dec(self.dropped as i64);
         l.put(b" clock=").put(if self.by_audio > 0 && self.by_audio * 2 >= self.shown { b"audio" as &[u8] } else { b"wall" });
         l.put(b" ::");
-        l.wire();
+        let text = String::from(core::str::from_utf8(&l.b[..l.n - 3]).unwrap_or(""));
+        selftest::FilmFields { pass, reason, text }
     }
 
     /// Restart the sound at `at_ms` (a seek, a resume): the decoder repositioned by its own table (else from the
@@ -814,17 +825,17 @@ fn is_edl(path: &str) -> bool {
 
 /// STRIAHOME C4: open the edit at `path` (`room`: the room rule's override) and say so on the wire, or say the refusal
 /// on the wire and the window.
-pub fn open_edl(win: &mut Win, path: &str, room: Option<usize>, given: Option<(&str, &Demuxer)>) -> Option<edl::play::Player> {
+pub fn open_edl(win: &mut Win, path: &str, room: Option<usize>, given: Option<(&str, &Demuxer)>) -> Result<edl::play::Player, Refusal> {
     match edl::play::Player::open(path, room, given) {
         Ok(p) => {
             p.open_line();
             ui::fill(&mut win.fb, 0, 0, MAX_W, MAX_H, 0);
-            Some(p)
+            Ok(p)
         }
         Err(r) => {
             Line::new(b":: STRIA: open path=").put(path.as_bytes()).put(b" -> FAIL reason=").put(r.reason.as_bytes()).put(b" ::").wire();
             say(win, "Stria", &[&ui::fit(path, 99), &r.say]);
-            None
+            Err(r)
         }
     }
 }
@@ -832,7 +843,7 @@ pub fn open_edl(win: &mut Win, path: &str, room: Option<usize>, given: Option<(&
 /// Open `path` and say so on the wire (and on the window when it cannot).
 fn open(win: &mut Win, path: &str) -> Option<Cur> {
     if is_edl(path) {
-        return open_edl(win, path, None, None).map(Cur::Edl);
+        return open_edl(win, path, None, None).ok().map(Cur::Edl);
     }
     open_film(win, path).map(Cur::Film)
 }
@@ -859,7 +870,10 @@ fn open_film(win: &mut Win, path: &str) -> Option<Session> {
         }
         Err(r) => {
             Line::new(b":: STRIA: open path=").put(path.as_bytes()).put(b" -> FAIL reason=").put(r.reason.as_bytes()).put(b" ::").wire();
-            Line::new(b":: STRIA: end -> FAIL reason=open frames=0 audio=none drift_ms=0 late_max_ms=0 dropped=0 clock=wall ::").wire();
+            if !selftest::ARMED.load(core::sync::atomic::Ordering::Relaxed) {
+                // STRIAHOME C5: in self-test mode the ONE end line is `selftest::after_film`'s (film=FAIL there)
+                Line::new(b":: STRIA: end -> FAIL reason=open frames=0 audio=none drift_ms=0 late_max_ms=0 dropped=0 clock=wall ::").wire();
+            }
             say(win, "Stria", &[&ui::fit(path, 99), &r.say]);
             None
         }
@@ -910,6 +924,7 @@ fn notice_path() -> Option<String> {
 #[link_section = ".text.entry"]
 pub extern "C" fn _start() -> ! {
     budget::init(); // STRIAHOME C3: the break before any allocation (budget.rs; heap::Sbrk::grow refuses before it)
+    selftest::T0.store(now_ms(), core::sync::atomic::Ordering::Relaxed); // STRIAHOME R4.1: the self-test's clock origin
     let _ = &APP_NOTE;
     let base = landmark_base();
     // The window first (a launch during the desktop's own start may meet a busy compositor: retry for 5 s).
@@ -925,6 +940,8 @@ pub extern "C" fn _start() -> ! {
         exit(1);
     }
     let mut win = Win { id, surf: (base + 0x5000) as *mut u32, flags: unsafe { ((base + 0x4000) as *const u32).add(0x20 / 4) }, fb: alloc::vec![BG; ui::W * ui::H] };
+    // STRIAHOME C5 (R3.3): the self-test's trigger, read before the first open
+    let armed = selftest::trigger();
     let mut cur: Option<Cur> = match first_path() {
         Some(p) => open(&mut win, &p),
         None => {
@@ -933,7 +950,16 @@ pub extern "C" fn _start() -> ! {
         }
     };
     let mut t = Transport { vol: bar::VOL_MAX, muted: false, ptr: None, buttons: 0, sec: u64::MAX };
+    // the film leg's fields, waiting for the session to be dropped (R5.1(b)); a film that did not open is film=FAIL
+    let mut pending: Option<selftest::FilmFields> = match (&armed, &cur) {
+        (Some(_), None) => Some(selftest::FilmFields { pass: false, reason: Some("open"), text: String::from("frames=0 audio=none drift_ms=0 late_max_ms=0 dropped=0 clock=wall") }),
+        _ => None,
+    };
     loop {
+        if let (Some(f), Some(a)) = (pending.take(), armed.as_ref()) {
+            cur = None; // the film's session is freed BEFORE the EDL legs
+            selftest::after_film(&mut win, a, f);
+        }
         let now = now_ms();
         let mut dirty = false;
         // Input: the keys and the pointer drive the transport; Esc and the window's close quit.
@@ -1013,7 +1039,11 @@ pub extern "C" fn _start() -> ! {
         if !s.ended && s.playing && s.done(now) {
             s.ended = true;
             s.playing = false;
-            s.end_line();
+            if armed.is_some() {
+                pending = Some(s.end_fields()); // the self-test prints the ONE end line after its legs
+            } else {
+                s.end_line();
+            }
             s.audio_stop();
             dirty = true;
         }
@@ -1131,6 +1161,9 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
         l.s(" cap=").u(budget::AARCH64_INTERIM_ROOM);
         l.s(" ::\n");
         write(l.bytes());
+        if selftest::ARMED.load(core::sync::atomic::Ordering::Relaxed) {
+            write(b":: STRIA: end -> FAIL edl=FAIL edl_reason=oom ::\n");
+        }
         exit(4)
     }
     write(b":: STRIA: panic ::\n");

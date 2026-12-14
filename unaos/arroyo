@@ -5353,7 +5353,7 @@ test_aarch64() {
         mmd -i "$_apps" ::/APPS 2>/dev/null; mmd -i "$_apps" ::/system 2>/dev/null; mmd -i "$_apps" ::/system/doc 2>/dev/null
         for _p in midden:MIDDEN una:UNA lumen:LUMEN aether:AETHER stria:STRIA; do case ",${_feats}" in *",${_p%%:*},"*) "build_user_${_p%%:*}_aarch64"; mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/${_p##*:}.ELF" ::/APPS/ || return 2 ;; esac; done
         case ",${_feats}" in *",aether,"*) mcopy -o -i "$_apps" "${WORKSPACE_DIR}"/crates/user-aether/doc/*.html "${WORKSPACE_DIR}"/crates/user-aether/doc/*.pdf ::/system/doc/ || return 2 ;; esac  # PDF4KERNEL (B999): + doc/*.pdf (tests aether's fixture.pdf)
-        case ",${_feats}" in *",stria,"*) if [ -s "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ]; then mmd -i "$_apps" ::/system/test-f 2>/dev/null; mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ::/system/test-f/ || return 2; else echo -e "${COLOR_YELLOW}  ⚠ STRIAMETAL: target/testf-cache/TEST.WEBM absent (the builder fetches it, builder/testf.list) — tests stria SKIPs no-clip on this stick${COLOR_RESET}"; fi ;; esac   # STRIAMETAL (SR139): the clip `tests stria` plays
+        case ",${_feats}" in *",stria,"*) if [ -s "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ]; then mmd -i "$_apps" ::/system/test-f 2>/dev/null; mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ::/system/test-f/ || return 2; for _f in STRIAREL.WEBM STRIA.SELFTEST STRIAEDL.EDL; do if [ -s "${WORKSPACE_DIR}/target/testf-cache/${_f}" ]; then mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/testf-cache/${_f}" ::/system/test-f/ || return 2; fi; done; else echo -e "${COLOR_YELLOW}  ⚠ STRIAMETAL: target/testf-cache/TEST.WEBM absent (the builder fetches it, builder/testf.list) — tests stria SKIPs no-clip on this stick${COLOR_RESET}"; fi ;; esac   # STRIAMETAL (SR139): the clip `tests stria` plays
         STICK_IMG="$_apps"; echo -e "${COLOR_YELLOW}⚡ app stick: ${_apps} (kernel.elf + APPS/ for tests midden/una/lumen/aether):${COLOR_RESET}"; mdir -i "$_apps" ::/APPS
         ;; esac; fi
 
@@ -10983,6 +10983,9 @@ stage_jetson_el0_images() {
             staged=$((staged + 1))
             if [ -s "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ]; then
                 mkdir -p "${ESP_DIR_ARM}/system/test-f" && cp "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" "${ESP_DIR_ARM}/system/test-f/TEST.WEBM"
+                for _f in STRIAREL.WEBM STRIA.SELFTEST STRIAEDL.EDL; do  # STRIAHOME C5: the EDL legs' reel, manifest and EDL (the builder's testf-cache)
+                    if [ -s "${WORKSPACE_DIR}/target/testf-cache/${_f}" ]; then cp "${WORKSPACE_DIR}/target/testf-cache/${_f}" "${ESP_DIR_ARM}/system/test-f/${_f}"; else echo -e "${COLOR_YELLOW}  ⚠ STRIAHOME: target/testf-cache/${_f} absent — tests stria plays the film alone (no edl=) on this card${COLOR_RESET}"; fi
+                done
             else
                 echo -e "${COLOR_YELLOW}  ⚠ STRIAMETAL: target/testf-cache/TEST.WEBM absent (the builder fetches it) — tests stria SKIPs no-clip on this card${COLOR_RESET}"
             fi
@@ -13066,6 +13069,9 @@ kernel8() {
             cp "${WORKSPACE_DIR}/target/STRIA.ELF" "$KERNEL8_DIR/APPS/STRIA.ELF"
             if [ -s "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ]; then
                 mkdir -p "$KERNEL8_DIR/system/test-f" && cp "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" "$KERNEL8_DIR/system/test-f/TEST.WEBM"
+                for _f in STRIAREL.WEBM STRIA.SELFTEST STRIAEDL.EDL; do  # STRIAHOME C5: the EDL legs' reel, manifest and EDL (the builder's testf-cache)
+                    if [ -s "${WORKSPACE_DIR}/target/testf-cache/${_f}" ]; then cp "${WORKSPACE_DIR}/target/testf-cache/${_f}" "$KERNEL8_DIR/system/test-f/${_f}"; else echo -e "${COLOR_YELLOW}  ⚠ STRIAHOME: target/testf-cache/${_f} absent — tests stria plays the film alone (no edl=) on this card${COLOR_RESET}"; fi
+                done
             else
                 echo -e "${COLOR_YELLOW}  ⚠ STRIAMETAL: target/testf-cache/TEST.WEBM absent (the builder fetches it) — tests stria SKIPs no-clip on this card${COLOR_RESET}"
             fi

@@ -282,6 +282,16 @@ fn testf_generated(name: &str) -> Option<Vec<u8>> {
         "TEST.MD" => text("# UnaOS test-f\n\nA **Markdown** sample with *emphasis*, `code`, and a [link](https://example.org).\n\n- one\n- two\n\n```\nfenced block\n```\n\n| col | val |\n| --- | --- |\n| a   | 1   |\n"),
         "TEST.JSON" => text("{\n  \"name\": \"UnaOS test-f\",\n  \"formats\": [\"wav\", \"flac\", \"opus\", \"png\"],\n  \"nested\": { \"ok\": true, \"n\": 42, \"pi\": 3.14159, \"none\": null }\n}\n"),
         "TEST.CSV" => text("format,kind,container\nwav,audio,riff\nflac,audio,flac\nopus,audio,ogg\npng,image,png\n\"quoted, field\",text,csv\n"),
+        // STRIAHOME C5 (LEDGER SR1386; DESIGN-CUT0-CUT1.md R2.6, R3.1, R3.3, R4.3): STRIA.ELF's self-test manifest (read
+        // only when the kernel's `tests stria` spawns it on TEST.WEBM) and the fixture EDL its legs play: reel STRIAREL
+        // (the WEBM row of its own, TEST.WEBM's bytes), two cuts with a 4-frame dissolve at the second, two audio cuts.
+        "STRIA.SELFTEST" => text("# STRIAHOME: STRIA.ELF's self-test, read only when argv[1] is this directory's `film` row\nfilm TEST.WEBM\nedl STRIAEDL.EDL\nreel STRIAREL.WEBM\n"),
+        "STRIAEDL.EDL" => text("TITLE: STRIAEDL\nFCM: NON-DROP FRAME\n* UNA FPS 25\n* UNA SOURCE STRIAREL 00:00:02:17\n\n\
+001  STRIAREL V     C        00:00:00:12 00:00:00:22 00:00:00:00 00:00:00:10\n\
+002  STRIAREL V     C        00:00:00:22 00:00:00:22 00:00:00:10 00:00:00:10\n\
+002  STRIAREL V     D    004 00:00:01:05 00:00:01:15 00:00:00:10 00:00:00:20\n\
+003  STRIAREL A     C        00:00:00:12 00:00:00:22 00:00:00:00 00:00:00:10\n\
+004  STRIAREL A     C        00:00:01:05 00:00:01:15 00:00:00:10 00:00:00:20\n"),
         _ => None,
     }
 }
@@ -309,7 +319,14 @@ fn stage_testf(list: &std::path::Path, cache: &std::path::Path, volume: &std::pa
         if f.len() < 4 { continue; }
         let (name, pin, lic, src) = (f[0], f[1], f[2], f[3]);
         let bytes = if pin == "-" {
-            testf_generated(name)
+            let b = testf_generated(name);
+            if let Some(b) = &b {
+                // STRIAHOME C5 (R3.2): the generated rows land in the cache too, beside the fetched ones, so the aarch64
+                // lanes (arroyo's kernel8 / jetson / virt-stick staging) find all of the fixture in target/testf-cache/
+                std::fs::create_dir_all(cache).unwrap();
+                std::fs::write(cache.join(name), b).unwrap();
+            }
+            b
         } else {
             let hit = cache.join(name);
             if !hit.is_file() || std::fs::read(&hit).map(|b| hex(&b) != pin).unwrap_or(true) {
@@ -2919,16 +2936,25 @@ mod kernelfont_tests {
         let out = std::env::temp_dir().join(format!("testf-{}", std::process::id()));
         let list = out.join("list");
         std::fs::create_dir_all(&out).unwrap();
-        std::fs::write(&list, "TEST.QOI - CC0-1.0 generated:qoi\nTEST.CSV - CC0-1.0 generated:csv\n").unwrap();
+        std::fs::write(&list, "TEST.QOI - CC0-1.0 generated:qoi\nTEST.CSV - CC0-1.0 generated:csv\nSTRIA.SELFTEST - CC0-1.0 generated:stria-selftest\nSTRIAEDL.EDL - CC0-1.0 generated:stria-edl\n").unwrap();
         let staged = super::stage_testf(&list, &out.join("cache"), &out.join("vol"));
-        assert_eq!(staged, vec!["TEST.QOI".to_string(), "TEST.CSV".to_string()]);
+        assert_eq!(staged, vec!["TEST.QOI".to_string(), "TEST.CSV".to_string(), "STRIA.SELFTEST".to_string(), "STRIAEDL.EDL".to_string()]);
+        // STRIAHOME C5 (R3.2): every generated row is in the cache too, byte-equal to the staged one
+        for name in ["TEST.QOI", "TEST.CSV", "STRIA.SELFTEST", "STRIAEDL.EDL"] {
+            assert_eq!(std::fs::read(out.join("cache").join(name)).unwrap(), std::fs::read(out.join("vol/system/test-f").join(name)).unwrap(), "{name}");
+        }
+        let manifest = std::fs::read_to_string(out.join("vol/system/test-f/STRIA.SELFTEST")).unwrap();
+        assert!(manifest.contains("\nfilm TEST.WEBM\n") && manifest.contains("\nedl STRIAEDL.EDL\n") && manifest.contains("\nreel STRIAREL.WEBM\n"));
+        let edl = std::fs::read_to_string(out.join("vol/system/test-f/STRIAEDL.EDL")).unwrap();
+        assert_eq!(edl.lines().filter(|l| l.starts_with("00") && l.contains(" STRIAREL ")).count(), 5); // the five event lines (the SOURCE line names the reel too)
+        assert!(edl.lines().all(|l| !l.starts_with("00") || l.len() == 76), "{edl}");
         let qoi = std::fs::read(out.join("vol/system/test-f/TEST.QOI")).unwrap();
         assert_eq!(&qoi[..4], b"qoif");
         assert_eq!(&qoi[qoi.len() - 8..], &[0, 0, 0, 0, 0, 0, 0, 1]);
         let m = std::fs::read_to_string(out.join("vol/system/test-f/MANIFEST.txt")).unwrap();
         assert!(m.lines().any(|l| l.starts_with("TEST.QOI ")) && m.lines().any(|l| l.starts_with("TEST.CSV ")));
         let shipped = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testf.list")).unwrap();
-        for want in ["TEST.WAV", "TEST.FLAC", "TEST.OPUS", "TEST.OGG", "TEST.MP3", "TEST.AAC", "TEST.M4A", "TEST.AIF", "TEST.PNG", "APNG.PNG", "TEST.JPG", "TEST.GIF", "LOSSLESS.WEBP", "LOSSY.WEBP", "ANIM.WEBP", "TEST.BMP", "TEST.QOI", "TEST.SVG", "TEST.TXT", "TEST.MD", "TEST.JSON", "TEST.CSV", "TEST.WEBM", "TEST.MP4"] {
+        for want in ["TEST.WAV", "TEST.FLAC", "TEST.OPUS", "TEST.OGG", "TEST.MP3", "TEST.AAC", "TEST.M4A", "TEST.AIF", "TEST.PNG", "APNG.PNG", "TEST.JPG", "TEST.GIF", "LOSSLESS.WEBP", "LOSSY.WEBP", "ANIM.WEBP", "TEST.BMP", "TEST.QOI", "TEST.SVG", "TEST.TXT", "TEST.MD", "TEST.JSON", "TEST.CSV", "TEST.WEBM", "TEST.MP4", "STRIAREL.WEBM", "STRIA.SELFTEST", "STRIAEDL.EDL"] {
             assert!(shipped.lines().any(|l| l.starts_with(&format!("{want} "))), "{want} not in testf.list");
         }
         let _ = std::fs::remove_dir_all(&out);

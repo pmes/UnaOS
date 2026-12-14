@@ -1781,9 +1781,14 @@ fn window_capacity() -> usize { /* R3.5's window top */ window_top().saturating_
   replaces it on both arches. It is one function, with only `capacity()` depending on the arch.
 - **The hard backstop is R4.2.** Live bytes credit a freed block as reusable, but a freed block serves only its own
   size class (the heap never splits or merges, `heap.rs:120-123`). So an admission can pass while the break still
-  has to grow. On aarch64 a grow past `AARCH64_INTERIM_ROOM` is refused by `Sbrk::grow`. On x86 the window refuses
-  it. Either way the end is the named `:: STRIA: oom` line of R4.2, never a kernel panic. The figures that show
-  how far the two figures drift apart are on the end line, (c).
+  has to grow. On aarch64 a grow past `AARCH64_INTERIM_ROOM` is refused by `Sbrk::grow`, and the end is the named
+  `:: STRIA: oom` line of R4.2. [EXECUTOR, measurer's condition 2: the x86 sentence that stood here, "On x86 the window
+  refuses it", was FALSE.] On x86 `sys_sbrk` TERMINATES the caller past its APPFAULT ceiling (half the free kernel heap
+  at launch; `kernel/src/arch/x86_64/memory.rs` `sys_sbrk`'s ceiling check and `xwin_oom` / `xwin_ceil_arm`), with the
+  kernel's `[task] oom slot= heap_kb= ceiling_kb= reason=ceiling` line and no Stria line at all; only a grow past the
+  window cap itself answers `-ENOMEM` (then Stria's `:: STRIA: oom` line). So x86's `capacity()` is an UPPER BOUND, not
+  the room the kernel grants (`budget.rs` says so). Neither end is a kernel panic. The figures that show how far the
+  two figures drift apart are on the end line, (c).
 
 **(b) The self-test's resident set.** All figures are class-sized (live bytes count classes), at 320x240 VP8,
 against aarch64's 16 MiB.

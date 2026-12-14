@@ -291,6 +291,11 @@ impl Player {
                 }
             } else if now.saturating_sub(self.open_ms) < AUDIO_WAIT_MS {
                 return self.now_t.max(self.t0); // the ring is arming: the picture holds
+            } else {
+                // the stream never ran (Session::clock's `never-ran` rule): the wall takes the clock, the counter the sound
+                Line::new(b":: STRIA: edl audio handle=").dec(self.handle).put(b" state=never-ran ::").wire();
+                self.audio_stop();
+                self.dead = true;
             }
         }
         (self.t0 + ticks(now.saturating_sub(self.wall0) as u128 * 1_000_000, self.tb)).max(self.now_t)
