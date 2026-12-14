@@ -1,0 +1,9 @@
+go-red loop-reversal: unaos/libs/cad/brep_core/src/motion.rs
+mutation: '            l.coedges.reverse();\n' -> ''
+command: cargo test --offline -p brep_core --test motion
+rc=101
+failed tests: ['a_mirrored_body_is_valid_outward_and_its_inertia_is_the_reflected_one']
+errors: ['']
+sha256 before b504b776a4941804faa871b095da3b23b34748453bcb1dc82d1a9bdecd49dc28
+sha256 after  b504b776a4941804faa871b095da3b23b34748453bcb1dc82d1a9bdecd49dc28
+restored byte-identical: True

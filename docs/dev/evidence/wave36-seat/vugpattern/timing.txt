@@ -1,0 +1,6 @@
+brep_core tests/pattern.rs the_cost_of_6_24_and_96_holes_is_printed (dev profile, shared 4-core box, load ~5-8):
+TIMING 6 holes: 0.048 s, V rel 2.6242914138820717e-15
+TIMING 24 holes: 0.612 s, V rel 1.0263727340846684e-15
+TIMING 96 holes: 6.058 s, V rel 5.7016866035484845e-15
+probe at the cut 3bc91107a (n plain sequential differences, same plate): 6 0.068 s, 24 0.93 s, 96 16.0 s
+a step's cost grows with the holes already in the plate, so n steps are quadratic; owed VUG-BREP-PATTERN-BATCH

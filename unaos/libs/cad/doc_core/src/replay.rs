@@ -652,6 +652,7 @@ fn entity_of(s: &brep_core::Source) -> Option<EntityId> {
         Source::Operand { of, .. } => entity_of(of),
         Source::Blend { edge, .. } => edge.faces.iter().find_map(entity_of),
         Source::Corner { vertex, .. } => vertex.ring.iter().find_map(entity_of),
+        Source::Instance { of, .. } | Source::Mirror { of } => entity_of(of), // VUGPATTERN (SR1350): an instance's / a mirror's own source
     }
 }
 

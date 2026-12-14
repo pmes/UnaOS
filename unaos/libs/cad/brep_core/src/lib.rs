@@ -42,6 +42,12 @@
 //! vertex a blend replaced), edges and vertices are named by the faces that bound them ([`EdgeRef`], [`VertexRef`]),
 //! [`Brep::resolve_edge`] and its siblings refuse by name ([`NameRefusal`]), and [`Ref::to_word`] / [`Ref::from_word`]
 //! give the stable text; the four-word index form ([`Ref::Name`]) resolves by today's exact-Name rule.
+//!
+//! VUGPATTERN (LEDGER SR1350, plan arc M4): [`Brep::transformed`] (a rigid motion, geom_core's `Transform` with scale
+//! 1) and [`Brep::mirrored`] (a reflection in geom_core's `Plane`), each curve and surface kind mapped exactly
+//! (src/motion.rs's table); [`pattern`] repeats a tool along a line or about an axis into a target through THE boolean,
+//! one instance at a time, naming instance k's faces `Source::Instance` so a reference survives a change of count
+//! (src/pattern.rs); a mirrored face's source is `Source::Mirror`.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -58,6 +64,9 @@ mod earcut;
 // VUGBREP3 (SR502): fillets and chamfers.
 pub mod fillet;
 pub mod mass;
+// VUGPATTERN (SR1350): rigid motion, reflection, patterns.
+pub mod motion;
+pub mod pattern;
 // VUGNAMES (SR1331): persistent references.
 pub mod names;
 pub mod primitives;
@@ -73,6 +82,8 @@ pub use classify::{Class, Where, point_in_solid};
 pub use curve::{Curve, Frame, NurbsCurve};
 pub use fillet::{chamfer, fillet};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
+pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, Step, pattern}; // VUGPATTERN (SR1350)
+pub use geom_core::{Plane, Quat, Transform}; // VUGPATTERN (SR1350): the motion argument types, geom_core's own
 pub use names::{EdgeRef, NameRefusal, OP_WORDS, ROLE_WORDS, Ref, RefKind, Source, VertexRef, WordRefusal, answers};
 pub use surface::{Intersection, Surface, SurfaceKind, intersect};
 pub use tess::{Tessellation, tessellate};

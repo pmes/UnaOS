@@ -69,6 +69,13 @@ pub enum Source {
     Blend { op: OpKind, edge: Box<EdgeRef> },
     /// A fillet / chamfer corner patch: the vertex it replaced.
     Corner { op: OpKind, vertex: Box<VertexRef> },
+    // VUGPATTERN (LEDGER SR1350): appended last, so the derived order of every earlier source (sorted pairs, rings and
+    // `also`) and every earlier word are unchanged.
+    /// Instance `k` (k >= 1) of a pattern: the tool's own face source. Instance 0 is the original and carries no
+    /// wrapper, so a pattern of one is the original. Word `[instance <k> <src>]`.
+    Instance { k: u32, of: Box<Source> },
+    /// A face of a mirrored body (`Brep::mirrored`): the original face's source. Word `[mirror <src>]`.
+    Mirror { of: Box<Source> },
 }
 
 /// An edge by the sources of its two faces (sorted; a seam edge has the same face twice), and, only when another edge
@@ -230,6 +237,17 @@ impl W<'_> {
                 self.out.push_str(word_of(&OP_WORDS, *op));
                 self.out.push(' ');
                 self.vertex(vertex);
+                self.out.push(']');
+            }
+            // VUGPATTERN (SR1350)
+            Source::Instance { k, of } => {
+                self.out.push_str(&alloc::format!("[instance {} ", k));
+                self.src(of);
+                self.out.push(']');
+            }
+            Source::Mirror { of } => {
+                self.out.push_str("[mirror ");
+                self.src(of);
                 self.out.push(']');
             }
         }
@@ -398,6 +416,23 @@ impl R<'_> {
                 arity(3)?;
                 Ok(Source::Corner { op: op_of(&xs[1])?, vertex: Box::new(self.vertex(&xs[2])?) })
             }
+            // VUGPATTERN (SR1350): k >= 1 (instance 0 is the original, written without a wrapper).
+            "instance" => {
+                arity(3)?;
+                let (ka, kw) = word(&xs[1])?;
+                if kw.is_empty() || !kw.bytes().all(|c| c.is_ascii_digit()) {
+                    return Err(WordRefusal { at: ka, what: "bad number" });
+                }
+                let k = kw.parse::<u32>().map_err(|_| WordRefusal { at: ka, what: "bad number" })?;
+                if k == 0 {
+                    return Err(WordRefusal { at: ka, what: "instance index" });
+                }
+                Ok(Source::Instance { k, of: Box::new(self.src(&xs[2])?) })
+            }
+            "mirror" => {
+                arity(2)?;
+                Ok(Source::Mirror { of: Box::new(self.src(&xs[1])?) })
+            }
             "edge" | "vertex" => Err(WordRefusal { at, what: "not a face source" }),
             _ => Err(WordRefusal { at, what: "unknown tag" }),
         }
@@ -446,7 +481,7 @@ impl R<'_> {
         match t {
             "edge" => Ok(Ref::Edge(self.edge(n)?)),
             "vertex" => Ok(Ref::Vertex(self.vertex(n)?)),
-            "swept" | "operand" | "blend" | "corner" => Ok(Ref::Face(self.src(n)?)),
+            "swept" | "operand" | "blend" | "corner" | "instance" | "mirror" => Ok(Ref::Face(self.src(n)?)), // VUGPATTERN (SR1350)
             _ => Err(WordRefusal { at, what: "unknown tag" }),
         }
     }

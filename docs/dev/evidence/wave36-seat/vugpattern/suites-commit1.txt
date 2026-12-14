@@ -1,0 +1,22 @@
+cut 3bc91107a, cargo test --offline --locked --no-fail-fast (geom sketch mesh brep doc make step scan photo pump vugface_core vug-view), target tgt-vugC
+baseline: EXIT 0, 706 passed / 0 failed
+commit 1 tree: rc=0, 721 passed / 0 failed
+names: identical apart from these added (comm baseline vs after):
+test a_bolt_circle_of_bosses_joined_has_the_closed_form_volume
+test a_half_bracket_joined_with_its_mirror_has_no_seam_face_and_twice_the_volume
+test a_half_hole_on_the_seam_joined_with_its_mirror_is_pinned
+test a_mirror_of_a_mirror_is_the_original_bit_for_bit_on_a_coordinate_plane
+test a_mirrored_body_is_valid_outward_and_its_inertia_is_the_reflected_one
+test a_reference_to_an_instance_survives_the_count_going_up_and_down_and_the_angle_changing
+test a_rigidly_moved_body_keeps_its_mass_and_names_and_its_inertia_rotates
+test a_row_of_five_slots_has_the_closed_form_volume
+test a_scaled_transform_and_a_zero_normal_refuse_by_name
+test an_instance_that_misses_splits_or_empties_refuses_with_its_index
+test every_curve_and_surface_kind_maps_exactly_under_a_motion_and_a_mirror
+test six_then_eight_holes_on_a_bolt_circle_have_the_closed_form_volume_and_a_pattern_of_one_is_the_plain_cut
+test the_cost_of_6_24_and_96_holes_is_printed
+test the_instance_and_mirror_words_round_trip_and_refuse_by_name
+test touching_instances_refuse_tangent_faces_by_instance_and_overlapping_ones_merge_or_refuse_by_name
+removed: 0
+vug-view cube PNG sha256 after: ca3c101ed7c4857bbc9e1456254d372ef06ecd11c63955bbf1d6d1f6f37fa1b2 (equal)
+cargo check -p brep_core -p doc_core --no-default-features: rc=0
