@@ -7596,7 +7596,7 @@ impl FatFs {
         }
         // Which name: a file keeps the lower (lba, off); a folder keeps the name whose parent its `..` names (M5: a `..` of 0
         // is the root), else the lower.
-        let (kept, ret) = if a.is_dir {
+        let (mut kept, mut ret) = if a.is_dir {
             match self.resolve_dotdot(a.first) {
                 Some(d) => {
                     let d = if d == 0 { root_key } else { d };
@@ -7615,7 +7615,14 @@ impl FatFs {
         if replace::slot_open(src, a.lba, a.off) || replace::slot_open(src, b.lba, b.off) {
             return Err("open");
         }
-        let rows = replace::acl_rows(src, (kept.lba, kept.off), (ret.lba, ret.off));
+        let mut rows = replace::acl_rows(src, (kept.lba, kept.off), (ret.lba, ret.off));
+        // REVIEW-R1 condition 2b: a root/subfolder file pair where only the ROOT slot is owned keeps the root name. A
+        // root slot's row is the durable one (the rebuild resolves root names only, LEDGER SO35); moving it onto the
+        // subfolder name would leave a RAM-only row and the file public after the next reboot.
+        if rows == 2 && ret.parent == root_key && kept.parent != root_key {
+            core::mem::swap(&mut kept, &mut ret);
+            rows = 1;
+        }
         if rows == 4 {
             return Err("rows"); // M4: both slots owned, by different rows
         }

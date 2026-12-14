@@ -165,12 +165,17 @@ cross-link the chain directly.
 | W4 | as W3, earlier LFN slots retired | unchanged | nothing | as W3 |
 | row clear (EL0) | as W4 | unchanged | nothing | as W4 |
 
+A cut between W4 and the row clear (or a refused clear, logged `[fat] move: old owner row not cleared`) leaves a STALE
+durable row on the free source slot (when that slot is in the root). At the next boot's rebuild a later file created in
+that slot, or with that name in the root, ADOPTS the old owner: its maker is locked out of it. That is fail-closed
+(stricter, never looser), and it is the same state the resolve's own cut leaves (below).
+
 Cuts of the resolve itself (EL0 volume, M1):
 
 | Cut after | State |
 |---|---|
 | row copy | the pair, rows on both slots (stricter); the next resolve sees equal rows and retires |
-| `0xE5` (+ LFN) | the kept name, owned; a row stays on the free retired slot (stricter) |
+| `0xE5` (+ LFN) | the kept name, owned; a stale row stays on the free retired slot: at the rebuild a later same-slot or same-name root file adopts that owner (fail-closed lock-out of its maker) |
 | retired row clear | done |
 
 The relocating rename is the same table, with R1 in place of W1+W2 (the new run and its short entry naming the
@@ -353,3 +358,27 @@ Not run: the whole `./arroyo check`; any aarch64 lane.
 
 Each run: completion=complete, wall 300.9-301.4 s. Under M-R3 `resolve=one,nofree` still read: that pair's stub was
 created in the same second as the source, so the fields matched.
+
+### REVIEW-R1 (PASS WITH CONDITIONS), carried
+
+- Merged `exec-fatreplace` (a99848f93, the `DIR_DEPTH` AtomicU32 path) with `git merge`, no rebase.
+- (1) fs/vfs.rs rename: the destination's copied row is cleared whenever the destination does not name the chain,
+  whatever the source reads (before: only when the source still named it, so a replace-swapped source left a row on
+  the withdrawn stub).
+- (2) docs/SECURITY.md: an owned root file moved into a folder on the EL0 FAT volume is private only until the next
+  reboot (SO35 class; QUEUE FATOWNERSUBDIR, a privacy defect). Moves are not refused (seat decision). fs/fat.rs
+  `resolve_pair`: when only the retired slot has a row and it is the root slot of a root/folder pair, the root name is
+  kept (the root row is the durable one).
+- (3) unafs.rs K5B text and the vfs rename R16 comment now state the exception: NAMESPACE (IRQ-masked) is held across
+  the owner-store writes; worst span per move or resolved pair: one journaled `native_acl_write` (plus one
+  `native_acl_clear` if the RAM row fails) and one `native_acl_clear`, on top of the directory writes.
+- (5) fs/removable.rs `resolve_overdue` (x86 main loop, every `service` pass, `try_lock`): a volume no task has taken
+  10 s (`RESOLVE_START_MS`) after its hand-over is dropped from RESOLVING (its name freed), refused until replugged,
+  and said: `[volumes] not mounted /volumes/<n> reason=resolve-task-never-ran ... :: The disk could not be checked and
+  was not mounted.` plus the notification "Disk not mounted" / "The disk could not be checked and was not mounted.".
+  Read: `video::notify` is queue-only, no heap, no `wm` ("from anywhere", video/mod.rs:1258); `witness()` reads
+  atomics, takes MOUNTED and REFUSED (not held by the task at the call) and with `login` reads the users store through
+  `store_mount` (FAT reads a task may block on). Both are callable from the task. The dirty-stick leg stays owed
+  (REMRESOLVELEG); `resolve_overdue` is exercised by no lane either.
+- (6) the cut tables above name the stale durable row and its fail-closed adoption.
+- (7) aarch64 legs stay owed (MOVEWINARM).

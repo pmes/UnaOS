@@ -1583,8 +1583,8 @@ impl VfsBackend for FatBackend {
         // slot between W1 and W2 (`move_entry_at`), or before a relocating long-name rename's R1 (`rename_entry_at`), under
         // the same NAMESPACE hold; the old slot's row is cleared only after the old name is retired. A refused copy
         // withdraws the stub and answers `acl` with nothing named. After an error the live names decide (M9): the source
-        // alone live -> the destination's row is cleared; the destination alone -> the source's (the move landed); both
-        // -> both rows stay (stricter; the next resolve keeps one name). An in-place rename refreshes the row's name.
+        // not live -> the destination's row is cleared (whatever the source reads); the destination alone -> the source's
+        // (the move landed); both -> both rows stay (stricter; the next resolve keeps one name). An in-place rename refreshes the row's name.
         let acl = if crate::fs::fat::replace::acl_on(self.source) { fs.locate_in_dir(sparent, &sleaf).ok().map(|(d, l, o)| (l, o, d.first_cluster())) } else { None };
         let durable: Option<&str> = if dparent == 0 { Some(&dleaf) } else { None }; // the owner rebuild resolves root names only (LEDGER SO35)
         let (mut moved, mut refused): (Option<(u64, usize, u64, usize)>, bool) = (None, false);
@@ -1593,7 +1593,7 @@ impl VfsBackend for FatBackend {
                 let Some((_, _, first)) = acl else { return true };
                 if crate::fs::fat::replace::acl_move(self.source, sl, so, dl, dof, durable, first) { moved = Some((sl, so, dl, dof)); true } else { refused = true; false }
             };
-            let _ns = crate::fs::fat::replace::ns_hold(self.source); // R16: NAMESPACE (aarch64 EL0 volume) over the rename's locate and directory writes (and, MOVEWIN R2, the row copy between them)
+            let _ns = crate::fs::fat::replace::ns_hold(self.source); // R16: NAMESPACE (aarch64 EL0 volume) over the rename's locate and directory writes. MOVEWIN R2 (M10) EXCEPTION to K5B (unafs.rs): the hold now also spans the owner-store disk writes of the row copy (one journaled `native_acl_write`, and `native_acl_clear` on a failed RAM row); worst span: the directory writes plus that one write and one clear
             if sparent == dparent { fs.rename_entry_at(sparent, &sleaf, &dleaf, &mut step) } else { fs.move_entry_at(sparent, &sleaf, dparent, &dleaf, &mut step) }
         };
         if refused {
@@ -1602,10 +1602,12 @@ impl VfsBackend for FatBackend {
         if let (Some((sl, so, dl, dof)), Some((_, _, first))) = (moved, acl) {
             let dst = crate::fs::fat::replace::slot_names(&fs, dl, dof, first).unwrap_or(true);
             let src = crate::fs::fat::replace::slot_names(&fs, sl, so, first).unwrap_or(true);
-            if dst && !src {
+            if !dst {
+                // M9 (REVIEW-R1 condition 1): the destination does not name the chain (the stub was withdrawn, or the
+                // source was swapped by a replace so neither slot names it): its copied row goes, whatever the source reads.
+                let _ = crate::fs::fat::replace::acl_clear(self.source, dl, dof);
+            } else if !src {
                 if !crate::fs::fat::replace::acl_clear(self.source, sl, so) { serial_println!("[fat] move: old owner row not cleared {}:{} (the cut-table state: a row on the free source slot)", sl, so); }
-            } else if src && !dst {
-                let _ = crate::fs::fat::replace::acl_clear(self.source, dl, dof); // M9: the stub withdrawn after the row copy
             }
         } else if r.is_ok() && sparent == dparent { if let Some((l, o, _)) = acl { crate::fs::fat::replace::acl_rename(self.source, l, o, &dleaf); } }
         r.map(|_| ()).map_err(fat_create_err)

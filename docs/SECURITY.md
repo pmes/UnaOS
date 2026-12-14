@@ -162,6 +162,16 @@ capability-isolated software principals**, not classical login/uid multi-user.
   the owner check the way a case variant once could and then resolve on disk as an
   arbitrary public file. That collapse is load-bearing on x86 and is asserted by the
   `collapse` leg of the x86 DIRNS witness.
+- **An owned file moved into a folder is private only until the next reboot (MOVEWIN R2,
+  LEDGER SR10271; the SO35 class, a privacy defect, QUEUE FATOWNERSUBDIR).** On the
+  aarch64 EL0 FAT volume an owned ROOT file moved into a folder (`FatBackend::rename`)
+  keeps its owner row in RAM at the new slot, but the durable row is written only for a
+  root destination, because the boot rebuild resolves root names only. After the next
+  reboot the moved file has no owner row and is PUBLIC. (Before SR10271 the move cleared
+  the row first, so the file was public at once.) Moves are not refused. The mount-time
+  resolve keeps the root name of a root/folder pair when only the root slot is owned, so
+  it does not create this state itself. Closing it needs durable owner rows for entries
+  outside the root (FATOWNERSUBDIR).
 - **UnaFS stores the metadata natively**: `owner` and `grants:*` are ordinary
   typed attributes — queryable ("show every file the midi-agent can write"),
   and no on-disk format change is ever needed.

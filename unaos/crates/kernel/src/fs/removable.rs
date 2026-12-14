@@ -179,6 +179,8 @@ pub fn service() {
         let _ = crate::tests::defer("usbstor", selftest);
         let _ = crate::tests::defer("exfat", crate::fs::exfat::selftest); // EXFAT (B392): `tests exfat`, never at boot (R80)
     }
+    #[cfg(target_arch = "x86_64")]
+    resolve_overdue(); // MOVEWIN R2 (REVIEW-R1 condition 5): a dirty stick whose resolve task never started is released
     let g = crate::drivers::block::usb_publish_gen();
     if SEEN_GEN.swap(g, Ordering::AcqRel) == g {
         return;
@@ -234,11 +236,11 @@ fn reconcile() {
     for v in MOUNTED.lock().iter() {
         used.push(v.name.clone());
     }
-    for (v, _) in RESOLVING.lock().iter() {
+    for (v, _, _) in RESOLVING.lock().iter() {
         used.push(v.name.clone()); // MOVEWIN R2 (M7): a volume in its resolve holds its name
     }
     for (ix, d) in live.iter() {
-        let held = MOUNTED.lock().iter().any(|v| v.ix == *ix && v.slot_id == d.slot_id && v.num_blocks == d.num_blocks) || RESOLVING.lock().iter().any(|(v, _)| v.ix == *ix && v.slot_id == d.slot_id && v.num_blocks == d.num_blocks); // MOVEWIN R2 (M7): a volume in its resolve is not mounted twice
+        let held = MOUNTED.lock().iter().any(|v| v.ix == *ix && v.slot_id == d.slot_id && v.num_blocks == d.num_blocks) || RESOLVING.lock().iter().any(|(v, _, _)| v.ix == *ix && v.slot_id == d.slot_id && v.num_blocks == d.num_blocks); // MOVEWIN R2 (M7): a volume in its resolve is not mounted twice
         let refused = REFUSED.lock().iter().any(|(s, n)| *s == d.slot_id && *n == d.num_blocks) || ejected(d.slot_id, d.num_blocks); // QUARRY3 (B413): an ejected disk stays unmounted until it is replugged
         if held || refused {
             continue;
@@ -270,7 +272,7 @@ fn reconcile() {
                     // MOVEWIN R2 (M7): a FAT stick that arrived dirty is resolved BEFORE it enters MOUNTED, in a task (this is
                     // the x86 main loop, which must stay unmasked and lock-free); the task publishes the mount after it.
                     serial_println!("[volumes] resolving /volumes/{} source={} slot={} fs={} came_dirty=1 ::", uniq, src.name(), d.slot_id, kind);
-                    RESOLVING.lock().push((RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: kind, serial: Some(fp), fat1, st }, false));
+                    RESOLVING.lock().push((RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: kind, serial: Some(fp), fat1, st }, false, now));
                     crate::arch::sched::spawn("fat-resolve", resolve_task, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL);
                     continue;
                 }
@@ -677,19 +679,56 @@ pub fn last_eject() -> Option<(String, u32, bool)> {
 
 // ── MOVEWIN R2 (SR10271, M7) — a dirty stick is resolved before it is mounted ─────────────────────────────────────────
 
-/// Volumes between their mount and their publish: the resolve runs on them (`true` = a task took it). Their names are
-/// taken and `reconcile` does not mount them again.
-static RESOLVING: Mutex<Vec<(RemVol, bool)>> = Mutex::new(Vec::new());
+/// Volumes between their mount and their publish: the resolve runs on them (`true` = a task took it; the `u64` is the
+/// `arch::ms()` of the hand-over). Their names are taken and `reconcile` does not mount them again.
+static RESOLVING: Mutex<Vec<(RemVol, bool, u64)>> = Mutex::new(Vec::new());
+
+/// The bound on a resolve task that never starts: a volume no task has taken this long after its hand-over is released.
+#[cfg(target_arch = "x86_64")]
+const RESOLVE_START_MS: u64 = 10_000;
+
+/// MOVEWIN R2 (REVIEW-R1 condition 5), on the main loop: `sched::spawn` answers nothing, so a resolve task that never
+/// runs (no scheduler, no core) would hold the stick's name forever and never mount it. Every volume no task has taken
+/// within [`RESOLVE_START_MS`] is dropped from RESOLVING (its name is free again) and refused until it is replugged
+/// (REFUSED, as an unmountable disk), and the wire and the person are told. A volume a task HAS taken is left to it.
+/// `try_lock`: the main loop never waits here; a busy lock is the next pass's.
+#[cfg(target_arch = "x86_64")]
+fn resolve_overdue() {
+    let now = crate::arch::ms();
+    let dropped: Vec<RemVol> = {
+        let Some(mut r) = RESOLVING.try_lock() else { return };
+        if r.is_empty() {
+            return;
+        }
+        let mut out = Vec::new();
+        r.retain(|(v, taken, t)| {
+            let late = !*taken && now.saturating_sub(*t) > RESOLVE_START_MS;
+            if late {
+                out.push(v.clone());
+            }
+            !late
+        });
+        out
+    };
+    for v in dropped {
+        REFUSED.lock().push((v.slot_id, v.num_blocks));
+        serial_println!("[volumes] not mounted /volumes/{} reason=resolve-task-never-ran waited_ms>{} slot={} :: The disk could not be checked and was not mounted.", v.name, RESOLVE_START_MS, v.slot_id);
+        crate::video::notify(b"quarry", b"Disk not mounted", b"The disk could not be checked and was not mounted.", b"", 0, b"");
+    }
+}
 
 /// The resolve task: for each volume waiting, `FatFs::resolve_duplicates("dirty")` under the volume slot, then the mount
 /// is published into MOUNTED (the same lines `reconcile` says) and the next main-loop pass re-reads the registry, so a
 /// pull during the resolve is seen as a detach. A retire counts as a write (the pull's `dirty=`).
+/// Off the main loop (REVIEW-R1 condition 5, read at video/mod.rs:1258 and here): `video::notify` is queue-only (no heap,
+/// no `wm`; its doc says "from anywhere"); `witness()` reads atomics, takes MOUNTED and REFUSED (never held by this task
+/// at the call) and, with `login`, reads the users store through `store_mount` (FAT reads, which a task may block on).
 #[cfg(target_arch = "x86_64")]
 fn resolve_task(_: usize) {
     loop {
         let v = {
             let mut r = RESOLVING.lock();
-            match r.iter().position(|(_, taken)| !*taken) {
+            match r.iter().position(|(_, taken, _)| !*taken) {
                 Some(i) => {
                     r[i].1 = true;
                     r[i].0.clone()
@@ -708,7 +747,7 @@ fn resolve_task(_: usize) {
         {
             let mut r = RESOLVING.lock();
             MOUNTED.lock().push(v.clone());
-            r.retain(|(x, _)| !(x.ix == v.ix && x.slot_id == v.slot_id && x.num_blocks == v.num_blocks));
+            r.retain(|(x, _, _)| !(x.ix == v.ix && x.slot_id == v.slot_id && x.num_blocks == v.num_blocks));
         }
         crate::fs::NS_GEN.fetch_add(1, Ordering::Release);
         SEEN_GEN.store(u64::MAX, Ordering::Release); // the next `service` pass reconciles against the live registry
