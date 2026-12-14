@@ -21508,7 +21508,7 @@ fn u8x_launcher(demo_cpu: usize) {
     // WINX-7: the threads + futex + input fixture, after the loader witness so the machinery it
     // builds on is proved first. Unconditional and headless-complete — it needs no block device and
     // no panel, only the scheduler.
-    crate::tests::register("winx-threads", || winx7_launcher(TESTS_DEMO_CPU.load(Ordering::Relaxed)));
+    crate::tests::register("winx-threads", || winx7_launcher(TESTS_DEMO_CPU.load(Ordering::Relaxed))); crate::tests::register("memroom", crate::tests::memroom_selftest); // MEMROOM (SR10268): `tests memroom` — the ring-3 memory budget (SAME-LINE fold)
 
     // WINX-8: the VUG.ELF end-to-end witness. Gates on the mounted volume internally, so a run with no
     // FAT volume (or no staged VUG.ELF) skips cleanly with one honest line naming the volume.

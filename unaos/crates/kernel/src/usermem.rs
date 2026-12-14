@@ -23,7 +23,7 @@
 //! still open, or that faults between a refused call's return and its own next syscall (the refused TASK, not
 //! its siblings), ended because it ran out; any other end is an ordinary one.
 
-use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::{AcqRel, Acquire, Relaxed, Release}};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering::{AcqRel, Acquire, Relaxed, Release}};
 
 const N: usize = crate::procslot::SLOT_ID_MAX;
 /// A slotless asker (a launch before its slot is claimed, a kernel probe).
@@ -151,6 +151,7 @@ pub fn slot_begin(s: usize) {
     if s >= N {
         return;
     }
+    LAST_BEGUN.store(s, Release);
     for c in 0..3 {
         CAP[c][s].store(CAP_NEXT[c].swap(0, AcqRel), Release);
     }
@@ -187,6 +188,7 @@ pub fn slot_end(s: usize) {
         CAP[c][s].store(0, Relaxed);
     }
     if left != 0 {
+        LEAKED.fetch_add(left, Relaxed);
         serial_println!("[mem] leak slot={} held_kb={} (R90)", s, left >> 10);
     }
 }
@@ -396,8 +398,9 @@ pub fn cap_next_surface(bytes: u64) { cap_next_on(CapOn::Surface, bytes) }
 pub fn pool_limit_next(pool: Pool, bytes: u64) {
     budget(|| {
         let i = pool as usize;
-        LIMIT[i].store(bytes, Relaxed);
-        LIMIT_AT[i].store(TOT_H[i].load(Relaxed) + TOT_P[i].load(Relaxed), Relaxed);
+        let at = TOT_H[i].load(Relaxed) + TOT_P[i].load(Relaxed);
+        LIMIT[i].store(if bytes == 0 { 0 } else { bytes + at }, Relaxed); // CONDITIONS-R3 4: armed at `bytes` + what is held at arm (other programs alive during the test)
+        LIMIT_AT[i].store(at, Relaxed);
         LIMIT_ROSE[i].store(false, Relaxed);
     });
 }
@@ -443,6 +446,7 @@ pub fn refuse(r: Refusal) -> i64 {
     } else {
         (total, true, 1)
     };
+    LAST_WHY.store(r.why as u8 as usize | (s.min(N) << 8), Release);
     let name = match r.ask.what { What::Image(p) => p, _ => crate::arch::sched::current_name().unwrap_or("-") };
     if first || k <= 16 || k % 64 == 0 {
         serial_println!(
@@ -488,6 +492,7 @@ pub fn on_exit(s: usize, status: i64, faulted: bool) -> Option<u64> {
     if !oom {
         return None;
     }
+    OOM_ENDS.fetch_add(1, Relaxed);
     Some((HELD[0][s].load(Acquire) + HELD[1][s].load(Acquire)) >> 10)
 }
 
@@ -551,3 +556,24 @@ pub fn fill(b: &mut [u8], a: core::fmt::Arguments) -> usize {
     let _ = core::fmt::write(&mut w, a);
     w.n
 }
+
+// ── tests memroom's read-outs (no behaviour) ───────────────────────────────────────────────────────────────────
+static LAST_BEGUN: AtomicUsize = AtomicUsize::new(SLOT_NONE);
+static LAST_WHY: AtomicUsize = AtomicUsize::new(usize::MAX);
+static OOM_ENDS: AtomicU64 = AtomicU64::new(0);
+static LEAKED: AtomicU64 = AtomicU64::new(0);
+
+/// The slot the latest `slot_begin` opened.
+pub fn last_begun() -> usize { LAST_BEGUN.load(Acquire) }
+/// The reason word of the latest refusal of slot `s` (`SLOT_NONE` = any slot), `-` if the latest was another's.
+pub fn last_why(s: usize) -> &'static str {
+    let v = LAST_WHY.load(Acquire);
+    if v == usize::MAX || (s != SLOT_NONE && v >> 8 != s.min(N)) {
+        return "-";
+    }
+    [Why::Window, Why::Cap, Why::Global, Why::Frames, Why::FramesNone, Why::Layer, Why::Heap].iter().find(|w| **w as u8 as usize == v & 0xFF).map_or("-", |w| w.word())
+}
+/// Program ends read as "closed by memory" since boot.
+pub fn oom_ends() -> u64 { OOM_ENDS.load(Acquire) }
+/// Bytes found still held at a slot's last teardown since boot (each said as `[mem] leak`).
+pub fn leaked() -> u64 { LEAKED.load(Acquire) }

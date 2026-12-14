@@ -16386,7 +16386,7 @@ pub fn u7_launcher(demo_cpu: usize) {
     // the 16-page negotiated mapping actually landed). In-RAM (no disk), and placed AFTER the ELF-3 fb
     // verdict and the UVUG witness have printed, so its presents cannot perturb their counters; its own
     // uncounted `:: EL0: window verbs — … ::` line.
-    wcb_launcher(demo_cpu);
+    wcb_launcher(demo_cpu); crate::tests::register("memroom", crate::tests::memroom_selftest); // MEMROOM (SR10268): `tests memroom` — the ring-3 memory budget, after the EL0 ladder (SAME-LINE fold)
     u7stk!("after:wcb");
     #[cfg(feature = "desktop_firmware")] crate::video::desktop_firmware::arm(); armrouter_witness(); // ARMROUTER witness (once, ungated: the lane without desktop_firmware prints arms=[]). SHELLWIN-PI: the last panel-READING fixture has returned, however it returned, so the desktop may now place furniture on the glass. At the CALLER rather than inside `wcb_launcher` deliberately: that fn has three early SKIP returns (blob oversize, no free slot, already-done), and arming from its tail would let a skipped fixture leave the Pi desktop with no shell window at all and no line saying why. This is the SECOND of the Pi's two desktop questions and it is not `desktop_firmware::activate`'s: that one runs at the GUI handoff and asks "is this a desktop yet?", while the cascade it was called from is still running on the APs. x86 gets the ordering for free because its Kepler takeover happens after the cascade. Minting the shell window ahead of this point put a half-panel row across `[wc-j]`'s vacated-box read-backs, `[wc-f]`'s probe strip and `[clickroute]`'s hit-test: measured, `MBENCH FAIL — 104/108`. ⚠ ONE LINE, paid for by one merged in `wcb_launcher`'s tail commentary.
     u7stk!("after:pidesk_arm");
