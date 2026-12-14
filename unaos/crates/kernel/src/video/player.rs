@@ -1662,6 +1662,9 @@ mod nle_fx {
         let _ = super::vid::seek(8 * 1000 / FPS as u64);
         let mut edits = 0usize;
         for (k, w) in [b's', b']', b'u'].into_iter().zip(want.iter()) {
+            if k == b']' {
+                let _ = vplay::edit_select_at(&path, 0, 8); // R136 (STRIANOSEL SR1338): `]` needs the clip chosen; the right half, as the old pre-select chose it
+            }
             super::edit_post(crate::pal::Event::Key(k));
             super::edit_pass();
             if w.is_some() && vplay::edit_timeline() == *w {
