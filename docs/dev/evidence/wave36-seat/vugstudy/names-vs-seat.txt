@@ -1,0 +1,42 @@
+seat (volmesh_core, fea_core, doc_core): 265 tests
+this run: 284 tests
+in the seat run, absent from this run: 4
+  MISSING ('doc_core', 'tests/pattern.rs', 'solve::tests::auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not')
+  MISSING ('fea_core', 'tests/two_pins.rs', 'predicates::tests::expansions_carry_what_doubles_drop')
+  MISSING ('fea_core', 'tests/two_pins.rs', 'predicates::tests::exponent_and_scale')
+  MISSING ('fea_core', 'tests/two_pins.rs', 'predicates::tests::two_product_is_exact')
+added by this arc: 23
+  ADDED ('doc_core', 'tests/study.rs', 'every_support_and_load_kind_reads_writes_and_replays')
+  ADDED ('doc_core', 'tests/study.rs', 'read_refusals_name_the_statement')
+  ADDED ('doc_core', 'tests/study.rs', 'the_worked_document_round_trips_and_replays_to_a_typed_study')
+  ADDED ('doc_core', 'tests/study.rs', 'what_an_edit_does_to_a_study_face_is_a_fix_card')
+  ADDED ('doc_core', 'tests/study_bench.rs', 'p1_the_cantilever_through_the_document_is_timoshenko')
+  ADDED ('doc_core', 'tests/study_bench.rs', 'p2_the_thick_cylinder_through_the_document_is_lame')
+  ADDED ('doc_core', 'tests/study_bench.rs', 'p3_the_guided_cantilever_through_the_document')
+  ADDED ('doc_core', 'tests/study_bench.rs', 'p4_a_remote_force_and_a_couple_through_the_document')
+  ADDED ('doc_core', 'tests/study_bench.rs', 'p5_two_pins_through_the_document_carry_the_statics')
+  ADDED ('doc_core', 'tests/study_bench.rs', 'p6_p7_a_cut_bar_is_exact_on_the_general_road_and_follows_its_length')
+  ADDED ('doc_core', 'tests/study_bench.rs', 'p8_the_machine_and_the_document_limits')
+  ADDED ('doc_core', 'tests/study_bench.rs', 'solve::tests::auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not')
+  ADDED ('fea_core', 'tests/durable_names.rs', 'a_word_that_names_no_face_refuses_with_brep_cores_reason')
+  ADDED ('fea_core', 'tests/durable_names.rs', 'the_general_road_selects_by_durable_words_and_refuses_the_shared_index_word')
+  ADDED ('fea_core', 'tests/durable_names.rs', 'the_heap_a_mesh_body_adds_on_the_largest_fixtures')
+  ADDED ('fea_core', 'tests/durable_names.rs', 'two_words_of_one_face_are_one_face')
+  ADDED ('fea_core', 'tests/two_pins.rs', 'del3::tests::a_cubic_lattice_ties_everywhere_and_stays_valid_and_deterministic')
+  ADDED ('fea_core', 'tests/two_pins.rs', 'del3::tests::coplanar_points_and_the_cap')
+  ADDED ('fea_core', 'tests/two_pins.rs', 'del3::tests::random_points_give_a_delaunay_tetrahedralization')
+  ADDED ('fea_core', 'tests/two_pins.rs', 'size::tests::an_integral_equal_to_n_to_rounding_gives_n_pieces')
+  ADDED ('volmesh_core', 'tests/durable.rs', 'a_size_field_names_its_face_by_the_durable_word')
+  ADDED ('volmesh_core', 'tests/durable.rs', 'an_unresolved_size_word_refuses_by_name')
+  ADDED ('volmesh_core', 'tests/durable.rs', 'every_road_tags_against_the_body_it_was_asked_to_mesh')
+doc_core seat 133 now 144
+fea_core seat 84 now 89
+volmesh_core seat 48 now 51
+
+Reading of the four "MISSING" rows (the parser keys a test by the last `Running` header, and lib unit tests of other
+crates print under it): `predicates::tests::{expansions_carry_what_doubles_drop, exponent_and_scale,
+two_product_is_exact}` are geom_core's (unaos/libs/cad/geom_core/src/predicates.rs), outside this run (geom_core is
+unchanged); `solve::tests::auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not` is fea_core's
+(src/solve.rs) and passed in this run (listed under another header). Every test name of volmesh_core, fea_core and
+doc_core in the seat's 597-test run is in this run; 20 names are added by this arc (3 + 4 + 4 + 7 test fns, the rest
+attribution).

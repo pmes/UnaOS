@@ -1,0 +1,9 @@
+GO-RED 4 (SR1371): doc_core src/replay.rs fea_load: a force statement's vector reversed on its way to fea_core (the design named a support / load face swap; one statement of this road cannot swap them without breaking the types, so the mutation miswires the load's value instead)
+sha256 before: a0b8934ec82fd5c1de08b62bd97ef330767bed15ba4f41c9f94242e370295d12  -
+test p1_the_cantilever_through_the_document_is_timoshenko ... FAILED
+thread 'p1_the_cantilever_through_the_document_is_timoshenko' (1540) panicked at unaos/libs/cad/doc_core/tests/study_bench.rs:159:5:
+tip within 1 %
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 26.37s
+rc=101
+sha256 after restore: a0b8934ec82fd5c1de08b62bd97ef330767bed15ba4f41c9f94242e370295d12  -
+RESTORED-IDENTICAL

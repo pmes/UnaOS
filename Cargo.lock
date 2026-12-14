@@ -1312,9 +1312,12 @@ name = "doc_core"
 version = "0.1.0"
 dependencies = [
  "brep_core",
+ "fea_core",
  "libm",
  "make_core",
+ "material_core",
  "sketch_core",
+ "volmesh_core",
 ]
 
 [[package]]

@@ -188,6 +188,9 @@ pub struct StudyOut {
     /// Each support and load in document order with the statement it came from; every face named by its durable word.
     pub supports: Vec<(StudyItem, fea_core::Support)>,
     pub loads: Vec<(StudyItem, fea_core::Load)>,
+    /// The document's entity ids by the index of the statement that declared each (the `EntityId` a swept face's source
+    /// carries): how a refusal naming a sketch entity says it as written.
+    pub entities: BTreeMap<u32, String>,
 }
 
 /// VUGDOCPARAM (SR1334): one evaluated parameter — its id, its value, its line, and whether a [`replay_with`]
@@ -1284,6 +1287,7 @@ fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>, work: &[W
                     quarter: *quarter,
                     supports: Vec::new(),
                     loads: Vec::new(),
+                    entities: ids.names.clone(),
                 };
                 outs.push((out, true));
             }

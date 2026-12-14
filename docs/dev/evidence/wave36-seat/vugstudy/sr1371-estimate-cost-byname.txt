@@ -1,0 +1,13 @@
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.42s
+     Running tests/estimate_cost.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/427f2d5616bd094c/out/estimate_cost-427f2d5616bd094c)
+
+running 1 test
+| study | heap peak before (2d2d5901b) | heap peak after | accounted bytes before | after | run time (ms) |
+| cantilever h 5 envelope | 48955952 | 12022515 | 69442784 | 12103203 | 1578 |
+| Lame h 5 envelope | 11949056 | 2831406 | 16942112 | 2854926 | 319 |
+| Kirsch h 7.86 PCG | 100046752 | 16667382 | 141839456 | 16667382 | 3394 |
+test the_estimate_keeps_the_peak_and_the_accounted_bytes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.45s
+

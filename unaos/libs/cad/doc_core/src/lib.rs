@@ -82,6 +82,11 @@
 //!   source an edit removed is a `Failure` at its line (`Fault::NoSuchFace`, `AmbiguousFace`, `SourceGone`), the fix
 //!   card's road, never a drop. Read refusals `SecondMaterial`, `NoMaterial` (naming the operand bodies' materials),
 //!   `LoadKind`; an older build refuses the four verbs `UnknownVerb`, the format stays version 1.
+//! * VUGSTUDYSOLVE (SR1371): [`solve_study`] — a [`StudyOut`] meshed (volmesh_core's swept road when the body still is one
+//!   sweep, else the general road) and solved by fea_core under the CALLER's [`Limits`] (the machine's element count and
+//!   bytes, the mesh's heap included), each capped further by the document's optional `elements=` / `budget=`; a refusal
+//!   for size is [`StudyFault::TooLarge`] naming whose limit and the figure needed, every other refusal at the statement
+//!   it is about with the statement's id and the face word as written ([`StudyFault`]'s `Display`).
 //! * VUGMAKEMACHINELIB (SR544): a machine from a library — `machine <id> lib=<name>` resolved at [`read_with`] through
 //!   a caller's [`Lib`] (doc_core opens no file), held in the statement as [`MachineLib`], written back as `lib=`;
 //!   [`machine_of`] the ONE road from a document to make_core's `Machine`, the library's axes / tools folded in.
@@ -113,6 +118,7 @@ mod intent;
 mod lex;
 mod replay;
 pub mod standards;
+mod study; // VUGSTUDYSOLVE (SR1371)
 mod suggest;
 mod write;
 
@@ -132,6 +138,7 @@ pub use replay::machine_of; // VUGMAKEMACHINELIB (SR544)
 pub use replay::{Failure, Fault, RefKind, Replay, SketchOut, SolidOut, brep_profile, replay};
 pub use replay::BodyOut; // VUGDOCBOOL (SR1332) // VUGFACEJOURNALFAULTFIXREF (SR590): RefKind
 pub use replay::{StudyItem, StudyOut, StudySweep, face_word}; // VUGSTUDY (SR1370)
+pub use study::{Limits, Solved, StudyFault, Whose, solve_study}; // VUGSTUDYSOLVE (SR1371)
 pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
 pub use replay::{Overridden, ParamOut, replay_with}; // VUGDOCPARAM (SR1334)
 pub use replay::{edge_word, upgrade}; // VUGDOCNAMES (SR1339)
