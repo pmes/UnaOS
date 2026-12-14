@@ -2581,3 +2581,43 @@ pub fn neuter_queued_presses() -> usize {
         n
     })
 }
+
+/// READSIDE7 (review7 condition 4): the `tests acctring` seam on the one ring. Interrupts stay off for the whole
+/// fixture. Entries already queued are set aside and put back in order afterwards, through the ring's own pop/push, so
+/// the release census stays whole. `EVQ_*` is untouched, since nothing here was offered by a device.
+pub fn ring_fixture<R>(f: impl FnOnce() -> R) -> R {
+    crate::arch::without_interrupts(|| {
+        let mut held = [Event::None; QUEUE_SIZE];
+        let mut n = 0usize;
+        {
+            let mut q = EVENT_QUEUE.lock();
+            while let Some(e) = q.pop() {
+                held[n] = e;
+                n += 1;
+            }
+        }
+        let r = f();
+        let mut q = EVENT_QUEUE.lock();
+        while q.pop().is_some() {}
+        for e in &held[..n] {
+            q.push(*e);
+        }
+        r
+    })
+}
+
+/// READSIDE7: the fixture's raw push (the ring primitive; no accounting, no brightness filter).
+pub fn ring_push_raw(e: Event) -> bool {
+    EVENT_QUEUE.lock().push(e)
+}
+
+/// READSIDE7: the fixture's raw pop.
+pub fn ring_pop_raw() -> Option<Event> {
+    EVENT_QUEUE.lock().pop()
+}
+
+/// READSIDE7: the ring's occupancy.
+pub fn ring_len() -> usize {
+    EVENT_QUEUE.lock().len()
+}
+

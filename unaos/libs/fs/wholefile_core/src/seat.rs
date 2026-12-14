@@ -528,7 +528,7 @@ impl Seat {
             p.until = 0;
             return Asks { key: true, store: false };
         }
-        Asks { key: self.key_due(), store: true }
+        Asks { key: self.key_due(), store: self.flip_hold == 0 } // READSIDE7: the flip's held re-ask stays held
     }
 
     /// The controls the screen offers: the three on the accounts screen, none on any other screen.
@@ -549,6 +549,10 @@ impl Seat {
     pub(crate) fn press_mu(&mut self, c: Control, mu: u8) -> Act {
         match c {
             Control::Retry if self.done => Act::Unchanged,
+            // READSIDE7 (review7 condition 1): Retry acts only on the accounts screen the MACHINE shows. The kernel keeps
+            // the screen up while the machine asks again (Splash, "Asking again…"); a press there changes nothing (M17:
+            // it would restart the pace and skip the flip's held re-ask).
+            Control::Retry if !matches!(self.screen, Screen::Unreadable(_)) && mu != 17 => Act::Unchanged,
             Control::Retry => Act::Ask(self.retry_mu(mu)),
             Control::Restart => Act::Restart,
             Control::ShutDown => Act::ShutDown,

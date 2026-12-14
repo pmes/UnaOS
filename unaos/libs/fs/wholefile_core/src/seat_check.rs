@@ -131,6 +131,9 @@ pub struct Prog {
     pub root_ans: bool,
     /// READSIDE5: the one RootFlip before any Read/Keyed root answer has been used on this path.
     pub flipped: bool,
+    /// READSIDE7: the kernel's kept-up accounts screen ("Asking again…"): the machine left Unreadable for a Splash and has
+    /// not shown a cause or published since. Its controls stay live on the glass; Retry there must change nothing.
+    pub asking: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -366,7 +369,7 @@ pub fn expected(w: &World, unlocked: bool, answered: u8) -> Want {
 }
 
 fn expected_raw(w: &World, unlocked: bool, answered: u8) -> Want {
-    let all = Prog { arrived: 0xff, unlocked, now: 0, verdict: true, answered, root_ans: false, flipped: false };
+    let all = Prog { arrived: 0xff, unlocked, now: 0, verdict: true, answered, root_ans: false, flipped: false, asking: false };
     // row 1: a keyed native root not yet unlocked (a reader's unkeyed volume ahead of it passes the key)
     if w.keyed && !unlocked && w.root.is_some() && w.native_capable && !w.readers.contains(&Answer::Read) {
         return Want { screen: Screen::Unlock(3), copy: Copy::None, write: Write::None };
@@ -705,7 +708,7 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
     if w.root_late {
         lates.push(4);
     }
-    let p0 = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false, flipped: false };
+    let p0 = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false, flipped: false, asking: false };
     let canon = |s: &Seat, p: &Prog, a: Asks, st: Option<Seen>, k: Option<[KeyCand; KEY_CANDS]>| -> Key { (s.canon(), Prog { now: p.now.min(ROOT_WALL_MS), ..*p }, a, st, k) };
     let mut parent: HashMap<Key, (Option<Key>, Option<Choice>)> = HashMap::new();
     let k0 = canon(&Seat::new(), &p0, Seat::FIRST_ASKS, None, None);
@@ -742,12 +745,14 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
             let shown = matches!(seat.screen(), Screen::Unreadable(_));
             let mut sc = *seat;
             let ctl_ok = sc.controls() == (if shown { &CONTROLS[..] } else { &[][..] })
-                && (!shown || (sc.press(Control::Restart) == Act::Restart && sc.press(Control::ShutDown) == Act::ShutDown && sc == *seat));
+                && (!shown || (sc.press(Control::Restart) == Act::Restart && sc.press(Control::ShutDown) == Act::ShutDown && sc == *seat))
+                // READSIDE7: on the kept-up screen (asking) Retry is offered and must do nothing at all
+                && (!prog.asking || { let mut a = *seat; a.press_mu(Control::Retry, mu) == Act::Unchanged && a == *seat });
             stats.controls += shown as u64;
             if !ctl_ok && cfg.safety && found.is_none() {
                 found = Some(Violation { world: w.name.clone(), property: "SAFETY", detail: format!("the controls on {:?} are {:?} or a press changed the machine", seat.screen(), seat.controls()), sequence: seq_of(&parent, kparent) });
             }
-            let retries: &[bool] = if shown { &[false, true] } else { &[false] };
+            let retries: &[bool] = if shown || prog.asking { &[false, true] } else { &[false] };
             for dt in DTS {
                 let verdicts: &[bool] = if !w.a64 && !prog.verdict && prog.now + dt >= ROOT_WALL_MS { &[false, true] } else { &[false] };
                 for n in &noises {
@@ -793,6 +798,8 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
                                 let before = p;
                                 let (out, pass) = run_pass(w, &mut s, &p, c.noise, asks_now, mu);
                                 record(&mut p, &pass);
+                                // READSIDE7: the kernel keeps the screen up from Unreadable through every Splash that follows
+                                p.asking = matches!(out.screen, Screen::Splash(_)) && (prog.asking || matches!(seat.screen(), Screen::Unreadable(_)));
                                 let key = match pass.key {
                                     Probe::Got(k) => Some(k),
                                     Probe::NotAsked => *lastkey,
@@ -1248,7 +1255,7 @@ pub fn run_some(mu: u8, stop_first: bool, named_only: bool, depth: usize, cfg: &
 /// A violation's sequence replayed pass by pass, each pass as its trace line (SEATCHECK_EXPLAIN=1 prints it).
 pub fn explain(w: &World, seq: &[Choice], mu: u8) -> Vec<String> {
     let mut s = Seat::new();
-    let mut p = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false, flipped: false };
+    let mut p = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false, flipped: false, asking: false };
     let mut asks = Seat::FIRST_ASKS;
     let mut v = Vec::new();
     for c in seq {
@@ -1367,6 +1374,26 @@ fn retry_keeps_the_read_errors_red_first() {
     assert!(v.is_none(), "red on the fixed machine: {:?}", v.map(|b| (b.property, b.detail, b.sequence)));
 }
 
+/// READSIDE7 (review7 condition 1), red first: Retry does nothing while the kept-up screen says "Asking again…". On D2
+/// with busy rungs the screen opens (the busy budget spent), a Retry takes the machine to a Splash (the kernel keeps the
+/// screen up), and Retry is offered again there. M17 (round 6's Retry, which acted on any screen) changes the machine:
+/// RED, by SAFETY. The fixed machine answers Unchanged: GREEN.
+#[test]
+fn retry_does_nothing_while_asking_red_first() {
+    let w = defect_world("D2");
+    let cfg = Cfg { noises: Some(vec!["RungBusy"]), ..Cfg::default() };
+    let mut st = Stats::default();
+    let red = check_world(&w, 17, DEPTH_QUICK, &mut st, &cfg);
+    std::println!("ASKING M17 -> {} states={} {:?}", if red.is_some() { "RED" } else { "green" }, st.states, red.as_ref().map(|b| (b.property, &b.detail, &b.sequence)));
+    let red = red.expect("M17 (Retry acts while asking) must be red on D2 with busy rungs");
+    assert_eq!(red.property, "SAFETY", "{}", red.detail);
+    assert!(red.sequence.iter().any(|c| c.retry), "{:?}", red.sequence);
+    let mut st = Stats::default();
+    let v = check_world(&w, 0, DEPTH_QUICK, &mut st, &cfg);
+    std::println!("ASKING fixed -> {} states={}", if v.is_none() { "green" } else { "RED" }, st.states);
+    assert!(v.is_none(), "red on the fixed machine: {:?}", v.map(|b| (b.property, b.detail, b.sequence)));
+}
+
 /// The named worlds against the fixed machine at DEPTH_QUICK: no violation. Ignored by default (READSIDE4: 8.6 M states,
 /// about 170 s and 4 GB in release): `cargo test --release -p wholefile_core -- --ignored enumerate_named --nocapture`.
 #[test]
@@ -1388,7 +1415,7 @@ fn enumerate_every_world() {
     assert!(bad.is_empty(), "{} violations", bad.len());
 }
 
-pub const MUTATIONS: [&str; 17] = [
+pub const MUTATIONS: [&str; 18] = [
     "",
     "M1 (retired by READSIDE4: the pace after a publish is never read; the reset and the guard that read it are gone)",
     "M2 NotAsked reader read as Busy",
@@ -1406,6 +1433,7 @@ pub const MUTATIONS: [&str; 17] = [
     "M14 aarch64 NoRootPass read as Settled",
     "M15 the first-ask root flip publishes the FAT copy (no agreeing re-ask)",
     "M16 Retry forgets the read errors (doubted): one press plus one bad read skips a store (round 5's Retry)",
+    "M17 Retry acts on the kept-up screen while the machine asks again (round 6's Retry)",
 ];
 
 /// (mutation, the world it is aimed at (each the named world the full named run first caught it on; None: the first named world that catches it), the property that must catch it,

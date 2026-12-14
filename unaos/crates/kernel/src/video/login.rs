@@ -3512,8 +3512,8 @@ pub fn consume_char(ch: char) -> bool {
     let mut b = [0u8; 4];
     let enc = ch.encode_utf8(&mut b).as_bytes();
     let st = FORM.lock().state;
-    if st == State::Words || (st == State::Unlock && KB.lock().recovery) {
-        return true; // the words screen swallows every key; the recovery words are ASCII
+    if st == State::Words || st == State::Unreadable || (st == State::Unlock && KB.lock().recovery) {
+        return true; // the words screen swallows every key; the recovery words are ASCII. READSIDE7: the accounts screen fills no field
     }
     {
         let mut g = FORM.lock();
@@ -4201,7 +4201,7 @@ fn veil_reduce_boot() {
 
 /// Open the unreadable screen (once; a screen already up stays).
 pub fn open_unreadable() {
-    let dropped = crate::pal::neuter_queued_presses(); AFOCUS.store(0, Ordering::Relaxed); ACCT_PAINT_SAID.store(false, Ordering::Relaxed); open_as(State::Unreadable); // READSIDE4: the screen opens with Retry holding the keyboard. READSIDE6 (decision 6): presses queued before this open never press a control
+    let dropped = acct_enter(); ACCT_PAINT_SAID.store(false, Ordering::Relaxed); open_as(State::Unreadable); // READSIDE4: the screen opens with Retry holding the keyboard. READSIDE6 (decision 6): presses queued before this open never press a control
     let (c1, c2) = crate::fs::users::unreadable_cause(); // READSIDEFIX (SR10249): the cause the screen shows, on the wire too
     let act = crate::fs::users::unreadable_text().filter(|t| !t.keeps_trying).map(|t| t.action); // READSIDE3 (SR10256): the action a lasting cause gives, on the wire too
     serial_println!("[login] accounts screen open state=unreadable cause=\"{}{}{}\" action=\"{}{}{}\" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers={:?} queued_presses_dropped={}", core::str::from_utf8(c1).unwrap_or(""), if c2.is_empty() { "" } else { " " }, core::str::from_utf8(c2).unwrap_or(""), act.map_or("", |a| a.0), if act.map_or(true, |a| a.1.is_empty()) { "" } else { " " }, act.map_or("", |a| a.1), { let c = |i: u8| acct_panel_center(i).unwrap_or((-1, -1)); (c(0), c(1), c(2)) }, dropped);
@@ -4300,7 +4300,7 @@ fn acct_paint(px: &mut [u32]) {
         craft_box(px, x, y, w, h, Craft::Button, k == i as u8); // the kit's button; the keyboard ring is the accent focus ring
         let l = acct_label(*c);
         let tw = super::super::metrics::ladvance(l, false, FACE);
-        text_to(px, x + w.saturating_sub(tw) / 2, y + h.saturating_sub(CELL()) / 2, l, theme::text_primary(), x + w);
+        text_to(px, x + w.saturating_sub(tw) / 2, y + h.saturating_sub(CELL()) / 2, l, if i == 0 && crate::fs::users::accounts_asking() { theme::text_disabled() } else { theme::text_primary() }, x + w); // READSIDE7: Retry is inactive while asking
     }
     if !ACCT_PAINT_SAID.swap(true, Ordering::Relaxed) {
         let r = |i: u8| acct_rect(i);
@@ -4404,6 +4404,79 @@ pub fn asking_again() {
     if FORM.lock().state != State::Unreadable {
         return;
     }
-    serial_println!("[login] accounts screen asking again (the screen stays up; action line \"Asking again…\")");
+    serial_println!("[login] accounts screen asking again (the screen stays up; action line \"Asking again…\"; Retry inactive)");
     repaint();
+}
+
+/// READSIDE7 (review7 condition 3): the accounts screen's ENTRY, only on the step from another screen to it. The presses
+/// still queued from before (a primary-button press, a key press) become `Event::None` in their own slots and Retry takes
+/// the keyboard. A re-open of a screen already up (back from "Asking again…", a new cause) changes neither: a press the
+/// person made on the visible screen is kept, and so is the focus they moved. Returns the presses dropped.
+fn acct_enter() -> usize {
+    let dropped = crate::pal::neuter_queued_presses();
+    AFOCUS.store(0, Ordering::Relaxed);
+    dropped
+}
+
+/// Register `tests acctring` (once). Under tests-at-boot it runs from `users::seat_published`, beside `tests loginwindow`.
+pub fn acct_ring_register() {
+    static REG: AtomicBool = AtomicBool::new(false);
+    if !REG.swap(true, Ordering::AcqRel) {
+        crate::tests::register("acctring", acct_ring_fixture);
+    }
+}
+
+/// `tests acctring` (READSIDE7, review7 condition 4), headless, on the one event ring. Interrupts are off throughout, and
+/// entries already queued are set aside and put back (`pal::ring_fixture`).
+/// (1) From another screen, push Button(1), Button(0), Key('\r'), KeyUp('\r'), MouseAbsolute and an Action, then run
+///     the screen's entry (`acct_enter`, the step `open_unreadable` takes). Two presses are dropped, the ring keeps its
+///     length, and the other four are intact in their slots and in order.
+/// (2) With the screen up, a Key('\r') pushed after the open and taken off the ring through `consume_key` presses
+///     Retry (said, not done).
+/// (3) With the screen already up and the focus moved to Shut Down, the same six and a re-entry: nothing is dropped
+///     and the focus stays.
+fn acct_ring_fixture() {
+    use crate::pal::Event as E;
+    let was = HEADLESS.swap(true, Ordering::Relaxed);
+    let prev = FORM.lock().state;
+    let f0 = AFOCUS.load(Ordering::Relaxed);
+    let six = [E::Button(1), E::Button(0), E::Key(b'\r'), E::KeyUp(b'\r'), E::MouseAbsolute { x: 5, y: 7 }, E::Action(crate::video::keymap::Action::Screenshot)];
+    let kept = [E::None, E::Button(0), E::None, E::KeyUp(b'\r'), E::MouseAbsolute { x: 5, y: 7 }, E::Action(crate::video::keymap::Action::Screenshot)];
+    let drain = || {
+        let mut got = [E::None; 6];
+        let mut n = 0usize;
+        while let Some(e) = crate::pal::ring_pop_raw() {
+            if n < 6 { got[n] = e; }
+            n += 1;
+        }
+        (got, n)
+    };
+    let (d1, len1, order1, fired, d2, order2, focus_kept) = crate::pal::ring_fixture(|| {
+        FORM.lock().state = State::Closed;
+        let pushed1 = six.iter().all(|e| crate::pal::ring_push_raw(*e));
+        let d1 = acct_enter();
+        FORM.lock().state = State::Unreadable; // what `open_as` sets next
+        let len1 = crate::pal::ring_len();
+        let (got1, n1) = drain();
+        let order1 = pushed1 && n1 == 6 && got1 == kept;
+        ACCT_PICKED.store(0, Ordering::Relaxed);
+        let fired = crate::pal::ring_push_raw(E::Key(b'\r'))
+            && matches!(crate::pal::ring_pop_raw(), Some(E::Key(c)) if consume_key(c))
+            && ACCT_PICKED.load(Ordering::Relaxed) == 1;
+        AFOCUS.store(2, Ordering::Relaxed); // the person Tabbed to Shut Down on the visible screen
+        let pushed2 = six.iter().all(|e| crate::pal::ring_push_raw(*e));
+        let d2 = acct_enter();
+        let (got2, n2) = drain();
+        let order2 = pushed2 && n2 == 6 && got2 == six;
+        (d1, len1, order1, fired, d2, order2, AFOCUS.load(Ordering::Relaxed) == 2)
+    });
+    FORM.lock().state = prev;
+    AFOCUS.store(f0, Ordering::Relaxed);
+    ACCT_PICKED.store(0, Ordering::Relaxed);
+    HEADLESS.store(was, Ordering::Relaxed);
+    let ok = d1 == 2 && len1 == 6 && order1 && fired && d2 == 0 && order2 && focus_kept;
+    serial_println!(
+        ":: ACCTRING: dropped={} len={} rest_in_order={} key_after_open_fires={} already_up_dropped={} already_up_intact={} focus_kept={} -> {} ::",
+        d1, len1, order1 as u8, fired as u8, d2, order2 as u8, focus_kept as u8, if ok { "PASS" } else { "FAIL" }
+    );
 }
