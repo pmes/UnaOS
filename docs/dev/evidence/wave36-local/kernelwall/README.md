@@ -82,4 +82,18 @@ red with no row form.
 
 ## The runs (each once, R107, R113)
 
-RUNS
+All on tip 648fadaa9, each once.
+
+- `runs/gate.txt` — the gate alone: self-test `plants=90 caught=90 tags=62 -> PASS` (seven controls GREEN), then
+  `GATE-KERNELWALL: deps=47 kernel=22 app-debt=25 files=443 app-debt-files=286 app-debt-bytes=8790465 red=0`, rc=0.
+  Controls line: `edges=60 kernel-crate-edges-checked=31 kernel-crate-files-scanned=148 dirs=24 manifest-tables=6
+  build-sites=9 kernel-files-naming-app-code=0 kernel-files-handing-off=91 kernel-size=3052502 kernel-headroom=507605`.
+- `runs/bypass.txt` — the review's cases through `seedtool/bypass_r5.py` (an adapted copy: same plants, row syntax in
+  bytes). A, B, C, D, E, F, G, G2, H, I, J, N, O print RED; L prints RED (the ratchet); M on the non-Stria prefs_core
+  prints RED; M on the Stria crate timeline_core prints GREEN, as decided (a Stria crate grows freely for ring-3 Stria;
+  the kernel's features of it and the items it names are what is held). The control prints GREEN.
+- `runs/gates-selftest.txt` — `./arroyo gates --selftest`: `plant=kernelwall token=RED [mention.grew] KERNEL file
+  allocator.rs rc=1 -> CAUGHT`, `GATEPATH selftest: plants=26 caught=26 -> PASS`.
+- `runs/gates.txt` (+ `gates-kernelwall-row.txt`) — `./arroyo gates`: 26 run, 25 green; `kernelwall rc=0`. The one red
+  is `deps` (`deps-audit --check: 90 crates, 34 failing`), a base finding this branch does not touch.
+- Not run: the whole `./arroyo check` (owed once, on the merge, by the seat) and ledger-check.

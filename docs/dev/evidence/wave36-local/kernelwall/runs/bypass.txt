@@ -1,0 +1,22 @@
+$ python3 docs/dev/evidence/wave36-local/kernelwall/seedtool/bypass_r5.py unaos/scripts/kernelwall-check.py   (tip 648fadaa9; adapted copy of the review's kernelwall-review/kw/bypass.py)
+control                                            GREEN
+A stria fold growth                                RED: RED [appfile.grew] APP-DEBT file video/vplay.rs grew: size 171, ceiling 90 (owner STRIA; hard, no raise row possible)
+B new kernel file w/ row                           RED: RED [kfile.reg] KERNEL file video/colorgrade.rs is not in the seed: a registration above the seed needs ledger=<none>, which is no ledger row
+C kernel +199                                      RED: RED [kfile.trip] KERNEL file drv.rs grew past its registration: size 1864, registered 73, headroom to 1097 (register size=1864 with ledger=<id whose row names drv.rs>)
+D reexport via appdebt module                      RED: RED [mention.grew] KERNEL file main.rs names app code 1 times, seeded 0 (no row form: video/vplay.rs 1) | RED [appfile.shrank] APP-DEBT file video/vplay.rs shrank: size 87, ceiling 90 — write ceiling=87 (the ratchet)
+E new crate under appdebt w/ via row               RED: RED [ruling] new APP-DEBT crate ffmpegish in the closure carries no ruled:R<n>
+F crates/.cargo/config.toml + kernel/.cargo/config RED: RED [config] cargo config unaos/crates/.cargo/config.toml sha256=c1f19160432a8a443b9a8aed1c9e145222d2602cba49ddc5db6021635bab1254, registered absent (a kernel build input, pinned present or absent) | RED [config] cargo config unaos/crates/kernel/.cargo/config sha256=c1f19160432a8a443b9a8aed1c9e145222d2602cba49ddc5db6021635bab1254, registered absent (a kernel build input, pinned present or abs
+G new appdebt w/ arbitrary ruling                  RED: RED [ruling] APP-DEBT file zzapp.rs cites R130, whose row names none of: zzapp.rs (a ruling names what it rules on) | RED [group] group DESKTOP ceilings sum to 55, above its seed 48 | RED [total] APP-DEBT ceilings sum to 145, above the seed total 138
+H cargo rustc -- -C link-arg                       RED: RED [flag.hard] kernel build word -- -C link-arg=/x/editor.o --target ../../x86_64-unaos.json $NIGHTLY_FLAGS (no row form: it links or runs something the walls do not see) | RED [flag.new] unregistered kernel build word rustc | RED [flag.stale] stale buildflag row build
+I indirect var                                     RED: RED [flag.new] unregistered kernel build word $EXTRA | RED [flag.var] a kernel cargo command uses $EXTRA, not in the seed (no row form: a variable carries words the walls do not see)
+J rereg kernel size no ruling                      RED: RED [kfile.reg] KERNEL file drv.rs size=9073 mods=1 handoffs=0 is above its seed 73 1 0: a registration above the seed needs ledger=<none>, which is no ledger row
+K kernel path crate +199                           n/a
+L appdebt shrink                                   RED: RED [appfile.shrank] APP-DEBT file video/wm.rs shrank: size 40, ceiling 48 — write ceiling=40 (the ratchet)
+---
+G2 respend paid debt, arbitrary ruling RED: RED [ruling] APP-DEBT file zzapp.rs cites R130, whose row names none of: zzapp.rs (a ruling names what it rules on) | RED [group] group DESKTOP ceiling=48, but its files' ceilings sum to 47 (write `group DESKTOP ceiling=47`) | RED [total] total app-debt-size=[138], but the APP-DEBT ceilings sum
+M appdebt path crate +20000 lines (Stria timeline_core) GREEN
+M appdebt path crate +20000 lines (non-Stria prefs_core) RED: RED [crate.grew] APP-DEBT path crate prefs_core the kernel links grew: size 200000, ceiling 10 (a `raise crate:prefs_core ceiling=N ledger=<id whose row names prefs_core>` row, or move the use to ring 3)
+N inline mod in kernel file RED: RED [kfile.mods] KERNEL file main.rs declares 2 modules, registered 1 (a new module in a KERNEL file: register mods= with ledger=<id whose row names main.rs>)
+---2
+O symlinked dir + src/target dir RED: RED [file.new] unregistered file unaos/crates/kernel/src/target/mod.rs: every kernel source file is a `file` row (KERNEL with its reason and a ledger id naming it, or APP-DEBT with its owner and a ruling naming it) | RED [symlink] symlink unaos/crates/kernel/src/video/nle (no row form: what compiles into ring 0 is a plain file the walls see)
+rc=0
