@@ -9047,7 +9047,7 @@ fn striaselectsameattrs_selects_matches() {
     tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10)];
     let tl = tl.set_opacity(&[(0, 1)], 50).unwrap().set_gain(1, 1, -600).unwrap();
     let mut st = EditorState::new(tl.clone());
-    assert_eq!(st.verb("select-same-attrs"), Some(Err(EditError::Attrs)));
+    assert_eq!(st.verb("select-same-attrs"), Some(Err(EditError::NoClip))); // NOSEL-VERBS-ALL NV2 (SR1390, Q4): was Err(EditError::Attrs)
     st.select(0, 1).unwrap();
     st.select_add(0, 0).unwrap();
     assert_eq!(

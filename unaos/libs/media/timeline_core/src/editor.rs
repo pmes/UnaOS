@@ -12681,7 +12681,7 @@ mod striamarkersnap_tests {
 impl EditorState {
     /// STRIASELECTSAMEATTRS: select the primary and every clip whose values equal its values (see the block comment).
     pub fn select_same_attrs(&mut self, f: crate::MatchAttrs) -> Result<(), EditError> { // STRIASELECTSAMEFAMILY (SR9503): the family (bare = `MatchAttrs::ALL`)
-        let (pt, pi) = self.selection.ok_or(EditError::Attrs)?;
+        let (pt, pi) = self.selection.ok_or(EditError::NoClip)?; // NOSEL-VERBS-ALL NV2 (SR1390, the seat's Q4): nothing selected is the Need refusal (was `Attrs`, a text about attrs-copy)
         let p = self.selected().ok_or(EditError::Attrs)?.attrs();
         let video = self.timeline.tracks.get(pt).is_some_and(|tr| tr.kind == crate::Kind::Video);
         let mut picks = Vec::new();
@@ -16511,6 +16511,19 @@ pub const NOSEL: &[(&str, NoSel)] = &[
     ("slip", NoSel::Need),
     ("slide", NoSel::Need),
     ("nudge", NoSel::Need),
+    // NOSEL-VERBS-ALL NV2 (LEDGER SR1390): Need words whose nothing-selected `NoClip` now says what to select (`refusal_note`);
+    // `clips-to` (its argument form refuses `NoClip`); `select-same-attrs` (Q4: its refusal is `NoClip` now)
+    ("lift", NoSel::Need),
+    ("split-sel", NoSel::Need),
+    ("goto-sel", NoSel::Need),
+    ("move-here", NoSel::Need),
+    ("duration-", NoSel::Need),
+    ("duration+", NoSel::Need),
+    ("select-label", NoSel::Need),
+    ("transition-all", NoSel::Need),
+    ("transition-none", NoSel::Need),
+    ("clips-to", NoSel::Need),
+    ("select-same-attrs", NoSel::Need),
 ];
 
 /// STRIANOSEL: a word's kind: the exact word, else its first token, else the row whose word less a trailing `-` / `+` it is
@@ -16570,15 +16583,16 @@ impl EditorState {
     /// with nothing selected, on the target tracks (`[target]` when set: a track of another kind than the aim's is
     /// `EditError::Kind`; else every track), for each kind of the aim in turn: the clip the schedule shows / plays at the
     /// playhead (`schedule::top_in`: the highest active track whose clip there is on; a track word skips this), else the
-    /// highest target track's clip under the playhead anyway (switched off, or on a muted track). None: `NoClip`
-    /// (`NoTrack` for a track word, its refusal before this rule).
+    /// highest target track's clip under the playhead anyway (switched off, or on a muted track). None:
+    /// `EditError::NothingUnder` (NOSEL-VERBS-ALL NV2, SR1390, the seat's Q3: was `NoClip`, `NoTrack` for a track word), whose
+    /// text says what to select.
     pub fn acting_clip(&self, kind: NoSel) -> Result<(usize, usize), EditError> {
         if let Some(p) = self.selection {
             return Ok(p);
         }
-        let (aim, shown, none) = match kind {
-            NoSel::Attr(a) => (a, true, EditError::NoClip),
-            NoSel::Track(a) => (a, false, EditError::NoTrack),
+        let (aim, shown) = match kind {
+            NoSel::Attr(a) => (a, true),
+            NoSel::Track(a) => (a, false),
             _ => return Err(EditError::NoClip),
         };
         let (tl, ph) = (&self.timeline, self.playhead);
@@ -16603,7 +16617,7 @@ impl EditorState {
                 return Ok(p);
             }
         }
-        Err(none)
+        Err(EditError::NothingUnder)
     }
     /// STRIANOSEL: what the last nothing-selected word acted on (`None` after any other word).
     pub fn acted(&self) -> Option<&Acted> {

@@ -1,0 +1,4 @@
+bash unaos/scripts/ledger-check.sh at NV2's tree (rc=1, red at the cut)
+before (NV1's tree, ef5b4ea1b): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3771 rows:
+after (the SR1390 row): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3772 rows:
+lines naming SR1390 among the findings: 0

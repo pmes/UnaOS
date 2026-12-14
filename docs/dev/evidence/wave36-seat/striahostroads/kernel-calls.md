@@ -190,3 +190,17 @@ signature), `NOSEL_VERBS_ALL` 0.
 
 What the UnaOS face (STRIA.ELF; the kernel Player until STRIAHOME lands) shows: nothing new. Every word of NV1 answers and
 refuses as before through `EditorState::verb`; its band note is `refusal_note`'s, unchanged for these rows.
+
+## NOSEL-VERBS-ALL NV2 — SR1390 (kernel sha a764e87ca56419c0d3cad89c1e49cb44f9a42d34, the local origin/exec-striaunited-kernel)
+
+### KERNEL LINES THAT STOP COMPILING
+
+NONE. Changed pub items: `EditError` (+ `NothingUnder`), `EditorState::acting_clip` (its not-found error), `NOSEL` (+ 11
+rows), `select_same_attrs` (its nothing-selected error). Census at a764e87ca: no exhaustive `match` on `EditError` in
+`unaos/crates` (the kernel builds `EditError::NoClip` / `NoSource` and prints through `refusal_note`); `acting_clip` is read
+once, `.ok()` (vplay.rs:6120); `refusal_note` 7 calls, signature unchanged.
+
+What the UnaOS face (STRIA.ELF; the kernel Player until STRIAHOME lands) shows: its band note is `refusal_note`'s, so the
+same sentences as the host: a nothing-selected Need word names what to select; a kind-3 / track word with nothing under the
+playhead says so (vplay.rs's `Q` mute with nothing under it: `mute: no such clip; nothing under the playhead (select the
+clip it acts on)`, was `mute: no such track`).

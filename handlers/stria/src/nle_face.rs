@@ -3166,7 +3166,7 @@ impl Face {
         if let Some(r) = self.tc_amount_verb(v) { return Some(r); } // STRIATCENTRYFADE (SR9904): a timecode length through the typed reader, its fault named (file tail)
         match self.state.verb(v) {
             Some(Ok(())) => self.track_gain_note(self.state.acting().map(|c| audio_line(word, &c, &self.state.set_clips()))), // STRIANOSEL (SR1338): the clip a nothing-selected word acted on too; // STRIAFADESLINE (SR9254): the line names the set (file tail); STRIACLIPGAINMSG (SR9893): the success line is the face note (file tail)
-            Some(Err(e)) => self.notes.error = Some(format!("{word}: {e}")),
+            Some(Err(e)) => self.notes.error = Some(timeline_core::editor::refusal_note(&word, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
             None => return None,
         }
         Some(true)
@@ -3799,7 +3799,7 @@ impl Face {
         match (self.state.verb(v)?, named) {
             (Ok(()), Some(note)) => self.notes.set(Some(note)),
             (Ok(()), None) => {}
-            (Err(e), _) => self.notes.error = Some(format!("{v}: {e}")),
+            (Err(e), _) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -5257,7 +5257,7 @@ impl Face {
                 true
             }
             BinAct::LayRefused { word, e } => {
-                self.notes.error = Some(format!("{word}: {e}")); // STRIABINSCROLL (SR939): an unused reel's lay refused by its word
+                self.notes.error = Some(timeline_core::editor::refusal_note(&word, &e)); // STRIABINSCROLL (SR939): an unused reel's lay refused by its word // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
                 true
             }
             BinAct::Picked { row, n } => {
@@ -5439,7 +5439,7 @@ impl Face {
             Some(Ok(())) => {
                 self.track_gain_note(self.gain_track(v).and_then(|t| self.state.timeline.tracks.get(t).map(|tr| format!("track-gain: {} {}", track_word(&self.state.timeline, t), db_words(tr.gain_cdb))))); // STRIATRACKGAINMSG (SR9880): the success line is the face note (file tail); STRIACLIPGAINMSG (SR9893): the line built here, handed in
             }
-            Some(Err(e)) => self.notes.error = Some(format!("{v}: {e}")),
+            Some(Err(e)) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
             None => return None,
         }
         Some(true)
@@ -7802,7 +7802,7 @@ impl Face {
             _ if v.split_ascii_whitespace().next() == Some("dur") => match self.state.verb(v)? {
                 Ok(()) => false,
                 Err(e) => {
-                    self.notes.error = Some(format!("{v}: {e}"));
+                    self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)); // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
                     true
                 }
             },
@@ -8348,7 +8348,7 @@ impl Face {
                 let tl = &self.state.timeline;
                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
             }
-            Some(Err(e)) => self.notes.error = Some(format!("{v}: {e}")),
+            Some(Err(e)) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
             None => return None,
         }
         Some(true)
@@ -9269,7 +9269,7 @@ impl Face {
                 self.notes.error = None;
                 self.notes.set(Some(format!("opacity key cleared at {ph}")));
             }
-            Err(e) => self.notes.error = Some(format!("{word}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(&word, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -9709,7 +9709,7 @@ impl Face {
                 let ph = self.state.playhead;
                 self.notes.set(self.state.acting().map(|c| format!("env: {} at {ph}, {} points", db_words(c.gain_env.at(c.key_tick(ph))), c.gain_env.points().len())));
             }
-            Some(Err(e)) => self.notes.error = Some(format!("{v}: {e}")),
+            Some(Err(e)) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
             None => return None,
         }
         Some(true)
@@ -10021,7 +10021,7 @@ impl Face {
                     format!("env curve: {name}, {} points", c.gain_env.points().len())
                 }));
             }
-            Some(Err(e)) => self.notes.error = Some(format!("{v}: {e}")),
+            Some(Err(e)) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
             None => return None,
         }
         Some(true)
@@ -13529,7 +13529,7 @@ impl Face {
         }
         let before = self.state.timeline.sources.clone();
         if let Some(Err(e)) = self.state.verb(v) {
-            self.notes.error = Some(format!("{v}: {e}"));
+            self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)); // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         self.seq_follow(&before, v);
         Some(true)
@@ -13998,7 +13998,7 @@ impl Face {
                 self.notes.error = None;
                 self.notes.set(Some(self.state.select_note(v)));
             }
-            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -14492,7 +14492,7 @@ impl Face {
                 self.notes.error = None;
                 self.notes.set(Some(format!("through edits: {} clips", self.state.set.len())));
             }
-            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -14629,7 +14629,7 @@ impl Face {
                 self.notes.error = None;
                 self.notes.set(self.transition_seek_line());
             }
-            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -14686,7 +14686,7 @@ impl Face {
                     }
                 }));
             }
-            Err(e) => self.notes.error = Some(format!("{word}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(&word, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -14712,7 +14712,7 @@ impl Face {
                 self.notes.error = None;
                 self.notes.set(Some(n));
             }
-            Err(e) => self.notes.error = Some(format!("{word}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(&word, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -14834,7 +14834,7 @@ impl Face {
         }
         let before = (word == "undo" || word == "redo").then(|| self.state.timeline.sources.clone()); // fold3 r6 (SR9311 x SR9196): the reels before the swap, for SR9196's follow; fold3 r7: taken for the two words that follow only, none for `undo-all` / `redo-all`
         if let Some(Err(e)) = self.state.verb(word) {
-            self.notes.error = Some(format!("{word}: {e}"));
+            self.notes.error = Some(timeline_core::editor::refusal_note(&word, &e)); // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
             return Some(true);
         }
         self.notes.error = None;
@@ -14859,7 +14859,7 @@ impl Face {
                 self.notes.error = None;
                 self.notes.set(self.state.match_attrs_note(v).or_else(|| self.state.reset_attrs_note(v)).or_else(|| self.state.attrs_clip_note(v)).or_else(|| self.select_same_note(v))); // STRIASELECTSAMEATTRS (SR9480): the count note (file tail); STRIAATTRSCLIP (SR9358): the copy / paste note (timeline_core tail); STRIARESETATTRSNOTE (SR9331): the reset note (timeline_core tail)
             }
-            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -14940,7 +14940,7 @@ impl Face {
                 self.notes.error = None;
                 self.notes.set(Some(marks_note(self.state.timeline.marks, self.state.timeline.fps()))); if v.starts_with("goto-") { self.notes.set(Some(goto_mark_note(v, self.state.timeline.marks, self.state.playhead, self.state.timeline.fps()))); } // STRIAMARKSGOTO (SR9388): the goto words note the tick (file tail)
             }
-            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -15106,7 +15106,7 @@ impl Face {
                     self.notes.set(Some(format!("{v}: {}", center_tc(&self.state.timeline, c.at)))); // STRIACLIPCENTERMARKS (SR9390): the note carries the word pressed
                 }
             }
-            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -15843,7 +15843,7 @@ impl Face {
                 self.notes.error = None;
                 self.notes.set(Some(timeline_core::editor::fill_gaps_note_parts(w, filled, parts, skipped))); // STRIAFILLGAPSPARTIAL (SR9470): `, <k> part(s) filled`
             }
-            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -16198,7 +16198,7 @@ impl Face {
                 self.notes.set(Some(format!("select-here: {n} clip{} selected", if n == 1 { "" } else { "s" })));
             }
             Err(EditError::NoClip) => self.notes.error = Some(String::from("select-here: no clip under the playhead")),
-            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -16353,7 +16353,7 @@ impl Face {
                 self.notes.set(Some(if k == 1 { format!("marker-every {n}: 1 marker added") } else { format!("marker-every {n}: {k} markers added") }));
             }
             Err(EditError::Marker) => self.notes.error = Some(format!("{w}: every {unit} tick is marked")),
-            Err(e) => self.notes.error = Some(format!("{w}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(w, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -16762,7 +16762,7 @@ impl Face {
             }
             Err(EditError::NoClip) => self.notes.error = Some(format!("select-here {arg}: no {arg} clip under the playhead")),
             Err(EditError::NotKind) => self.notes.error = Some(format!("select-here: '{arg}' is not video or audio")),
-            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -16798,7 +16798,7 @@ impl Face {
         }
         match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
             Ok(()) => self.notes.set(Some(if n == 1 { format!("{w}: 1 marker renamed") } else { format!("{w}: {n} markers renamed") })),
-            Err(e) => self.notes.error = Some(format!("{w}: {e}")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(w, &e)), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
         Some(true)
     }
@@ -19836,7 +19836,7 @@ impl Face {
                 let name = |m: &timeline_core::Marker| if m.name.is_empty() { self.marker_tc(m.at) } else { m.name.clone() };
                 format!("{v}: markers {} and {} would share {}", name(p), name(q), self.marker_tc(*t))
             }
-            _ => format!("{v}: {e}"),
+            _ => timeline_core::editor::refusal_note(v, e), // NOSEL-VERBS-ALL NV2 (SR1390): the one refusal text (was format!)
         }
     }
 }
