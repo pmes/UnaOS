@@ -832,6 +832,8 @@ pub fn pending_total(pool: Pool) -> u64 { TOT_P[pool as usize].load(Acquire) }
 pub fn caller_slot() -> usize {
     #[cfg(target_arch = "x86_64")]
     { crate::arch::memory::current_slot().unwrap_or(SLOT_NONE) }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
     { crate::arch::xwin::current_slot().unwrap_or(SLOT_NONE) }
+    #[cfg(all(target_arch = "aarch64", not(feature = "aarch64_el0")))]
+    { SLOT_NONE } // no EL0 layer: every caller is a kernel task
 }
