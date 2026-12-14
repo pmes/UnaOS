@@ -6395,6 +6395,7 @@ USER_CHECK_MATRIX=(
   "user-blob-x86 x86_64  -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-blob-x86/user-blob-x86.ld"
   "user-stat     x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-stat/user-stat-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-vug      x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vug-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
+  "user-vug+cad  x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vugcad-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000 -C link-arg=--defsym=__una_stack_bytes=0x40000"
   "user-pulse    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-pulse/user-pulse-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-prefs    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-prefs/user-prefs-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-big      x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-big/user-big-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
@@ -6411,6 +6412,7 @@ USER_CHECK_MATRIX=(
   "user-elf      aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-elf/user-elf.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-stat     aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-stat/user-stat.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-vug      aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vug.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
+  "user-vug+cad  aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vugcad.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000 -C link-arg=--defsym=__una_stack_bytes=0x40000"
   "user-pulse    aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-pulse/user-pulse.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-lumen    aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-lumen/user-lumen.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-holocron aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-holocron/user-holocron.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
@@ -6434,6 +6436,7 @@ check_user_arch() {
     echo -e "${COLOR_YELLOW}⚡ Syntax Check: userspace (${_want})...${COLOR_RESET}"
     for _row in "${USER_CHECK_MATRIX[@]}"; do
         read -r _crate _arch _tgt _rustflags <<< "$_row"
+        local _feat=""; case "$_crate" in *+*) _feat="${_crate#*+}"; _crate="${_crate%%+*}" ;; esac   # VUGF2 C3: `crate+feature` checks that feature in its own target dir
         [ "$_arch" = "$_want" ] || continue
         _n=$((_n + 1))
         # `-` = take the crate's .cargo/config.toml default target; anything else is an explicit override.
@@ -6441,11 +6444,11 @@ check_user_arch() {
         [ "$_tgt" = "-" ] || _targ_arg="--target $_tgt"
         cd "$WORKSPACE_DIR/crates/$_crate"
         # `|| _rc=...` keeps set -e from aborting the loop; the failure is recorded and reported below.
-        if RUSTFLAGS="$_rustflags" cargo check --release -Z json-target-spec $_targ_arg; then
-            echo -e "${COLOR_GREEN}  ✅ ${_crate} (${_arch})${COLOR_RESET}"
+        if RUSTFLAGS="$_rustflags" cargo check --release -Z json-target-spec $_targ_arg ${_feat:+--features "$_feat" --target-dir "target/check-$_feat"}; then
+            echo -e "${COLOR_GREEN}  ✅ ${_crate}${_feat:++$_feat} (${_arch})${COLOR_RESET}"
         else
-            echo -e "${COLOR_RED}  ❌ ${_crate} (${_arch}) FAILED to compile${COLOR_RESET}"
-            _failed="${_failed} ${_crate}"
+            echo -e "${COLOR_RED}  ❌ ${_crate}${_feat:++$_feat} (${_arch}) FAILED to compile${COLOR_RESET}"
+            _failed="${_failed} ${_crate}${_feat:++$_feat}"
             _rc=1
         fi
     done

@@ -24,6 +24,15 @@ edition = "2021"
 name = "user-vug"
 path = "src/main.rs"
 
+# VUGF2 C3: the CAD face (VUGCAD.ELF, "Vug"): a SECOND bin, built only with feature `cad`, so the crystal above
+# (VUG / VUGC / VUGX / VUGK) links exactly what it linked before. It is the UnaOS face of vugface_core (`View<()>`):
+# the window, the input ring mapped onto the core's `Input`, the blit, the menu, the close sheet, open and save over
+# vein_ring3. Keys do nothing until KEYNAMECORE (D1) publishes the one ring-byte -> key-name map.
+[[bin]]
+name = "vugcad"
+path = "src/cad/main.rs"
+required-features = ["cad"]
+
 # Tiny freestanding program: size-optimised, panic=abort (no unwinder in a no_std EL0 program), lto folds
 # the routines. No dependencies.
 # VUGSCENE: `opt-level = "z"` rather than `"s"`, and it is a REQUIREMENT rather than a preference. This
@@ -44,12 +53,62 @@ opt-level = "z"
 panic = "abort"
 lto = true
 
+# VUGF2 C3 (DESIGN §R2.8): the CAD cores the `vugcad` bin links build at "s", ONE ROW PER PACKAGE BY NAME — a `"*"` row
+# would also match the build-std packages (`core`, `compiler_builtins`) the crystal links, and its `"z"` above is a
+# requirement. The vugcad bin's own code is this root package, so it shares the crystal's `"z"`.
+[profile.release.package.brep_core]
+opt-level = "s"
+[profile.release.package.crypto_core]
+opt-level = "s"
+[profile.release.package.doc_core]
+opt-level = "s"
+[profile.release.package.font_core]
+opt-level = "s"
+[profile.release.package.geom_core]
+opt-level = "s"
+[profile.release.package.git_core]
+opt-level = "s"
+[profile.release.package.libm]
+opt-level = "s"
+[profile.release.package.make_core]
+opt-level = "s"
+[profile.release.package.mesh_core]
+opt-level = "s"
+[profile.release.package.palette_core]
+opt-level = "s"
+[profile.release.package.pixel_core]
+opt-level = "s"
+[profile.release.package.probe_core]
+opt-level = "s"
+[profile.release.package.raw_core]
+opt-level = "s"
+[profile.release.package.scan_core]
+opt-level = "s"
+[profile.release.package.sketch_core]
+opt-level = "s"
+[profile.release.package.svg_core]
+opt-level = "s"
+[profile.release.package.vein_ring3]
+opt-level = "s"
+[profile.release.package.vp8_core]
+opt-level = "s"
+[profile.release.package.vugface_core]
+opt-level = "s"
+[profile.release.package.yuv_core]
+opt-level = "s"
+[profile.release.package.zip_core]
+opt-level = "s"
+
 # ABIFREEZE: the syscall ABI, imported rather than re-typed. This crate used to declare its own copy
 # of the numbers it happened to use; `una-abi` is now the single declaration, shared with both
 # kernels. It is `no_std`, has no dependencies of its own, and contains nothing but `const` — so it
 # contributes ZERO bytes to this image and the page/size budgets are unchanged.
 [dependencies]
 una-abi = { path = "../una-abi" }
+# VUGF2 C3: the CAD face's cores, optional (feature `cad`), so the crystal's dependency set is una-abi alone.
+vugface_core = { path = "../../libs/cad/vugface_core", default-features = false, optional = true }
+doc_core = { path = "../../libs/cad/doc_core", default-features = false, optional = true }
+vein_ring3 = { path = "../../libs/sys/vein_ring3", default-features = false, optional = true }
 
 # VUGSCENE: the MANUAL PIN for the adaptive detail ladder. `bg`/`run` carry a path and no argv (shell.rs:
 # `match args.first()`), so there is no runtime channel into an EL0 program — the pin is a build feature and
@@ -72,3 +131,5 @@ pinhi = []
 # 0x1f57 — 169 bytes of headroom — which is a fraction of what a second renderer costs. Composable with
 # `pinlo`/`pinhi`, which pin the mode-0 ladder and leave the kernel modes alone.
 kvug = []
+# VUGF2 C3: the `vugcad` bin and its cores.
+cad = ["dep:vugface_core", "dep:doc_core", "dep:vein_ring3"]

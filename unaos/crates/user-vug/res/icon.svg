@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Vug (UnaOS's own design): a crystal's facets in a hollow, on a slate tile. -->
+<rect x="2" y="2" width="60" height="60" rx="13" fill="#20313f"/>
+<polygon points="32,10 46,26 32,54 18,26" fill="#7fb8ff"/>
+<polygon points="32,10 46,26 32,30" fill="#4f9dff"/>
+<polygon points="18,26 32,30 32,54" fill="#3a78c9"/>
+</svg>
