@@ -671,7 +671,22 @@ fn drive<T>(fs: &mut UnaFS<H>, other_dev: &mut H, mut op: impl FnMut(&mut UnaFS<
 }
 
 /// Run the scene's operation; the caller's final answer.
+/// UNAFSPERMIT (SR10262): CHANGED (a line the measurer named, not the reviewer's): a full versioned scene's op runs
+/// inside a permit listing every version on the scene's image — without one a full volume removes nothing and
+/// answers NoSpace (tests/room_permit.rs, fault_kinds.rs `full_versioned_without_a_permit_refuses_and_keeps_every_version`).
 fn exec(sc: &Scene, fs: &mut UnaFS<H>, h2: &mut H, trace: &mut Vec<String>) -> Fin {
+    if !sc.name.contains("full-versioned") {
+        return exec_op(sc, fs, h2, trace);
+    }
+    let every: Vec<(u64, u64)> = {
+        let mut m = UnaFS::mount(MemDevice::from_bytes(sc.img.clone())).unwrap();
+        let rows = m.version_census().unwrap().rows;
+        rows.iter().flat_map(|r| m.versions(r.inode).unwrap().into_iter().map(move |v| (r.inode, v.seq))).collect()
+    };
+    fs.with_room_permit(unafs::RoomPermit::versions(every), |fs| exec_op(sc, fs, h2, trace)).unwrap()
+}
+
+fn exec_op(sc: &Scene, fs: &mut UnaFS<H>, h2: &mut H, trace: &mut Vec<String>) -> Fin {
     let root = fs.superblock().root_inode;
     let id = match fs.resolve_path("/doc.txt") {
         Ok(id) => id,

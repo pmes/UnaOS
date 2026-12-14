@@ -86,6 +86,9 @@ struct Sc {
     old: Option<Vec<u8>>,
     new: Vec<u8>,
     others: Vec<(String, Vec<u8>)>,
+    /// UNAFSPERMIT (SR10262): the op runs inside a permit listing these versions (every version on the base image), or
+    /// with no permit (`None`).
+    permit: Option<Vec<(u64, u64)>>,
 }
 
 fn flat(fs: &mut UnaFS<Dev>) -> Arc<Vec<u8>> {
@@ -124,19 +127,21 @@ fn scenes() -> Vec<Sc> {
     let (b7, n7, o7, old7) = small_v7();
     let new7 = pattern(33, 2 * BLK + 900);
     for (name, verb) in [("v7/data", V::Data { keep: false }), ("v7/data-keep", V::Data { keep: true }), ("v7/fresh", V::Fresh), ("v7/split", V::Split)] {
-        v.push(Sc { name, base: b7.clone(), blocks: n7, versioning: true, verb, old: Some(old7.clone()), new: new7.clone(), others: o7.clone() });
+        v.push(Sc { name, base: b7.clone(), blocks: n7, versioning: true, verb, old: Some(old7.clone()), new: new7.clone(), others: o7.clone(), permit: None });
     }
-    v.push(Sc { name: "v7/create-commit", base: b7.clone(), blocks: n7, versioning: true, verb: V::CreateCommit, old: None, new: new7.clone(), others: o7.clone() });
+    v.push(Sc { name: "v7/create-commit", base: b7.clone(), blocks: n7, versioning: true, verb: V::CreateCommit, old: None, new: new7.clone(), others: o7.clone(), permit: None });
     let (b6, n6, o6, old6) = small_v6();
     let new6 = pattern(44, BLK + 77);
     for (name, verb) in [("v6/data", V::Data { keep: false }), ("v6/fresh", V::Fresh), ("v6/split", V::Split)] {
-        v.push(Sc { name, base: b6.clone(), blocks: n6, versioning: false, verb, old: Some(old6.clone()), new: new6.clone(), others: o6.clone() });
+        v.push(Sc { name, base: b6.clone(), blocks: n6, versioning: false, verb, old: Some(old6.clone()), new: new6.clone(), others: o6.clone(), permit: None });
     }
-    v.push(Sc { name: "v6/create-commit", base: b6.clone(), blocks: n6, versioning: false, verb: V::CreateCommit, old: None, new: new6.clone(), others: o6.clone() });
+    v.push(Sc { name: "v6/create-commit", base: b6.clone(), blocks: n6, versioning: false, verb: V::CreateCommit, old: None, new: new6.clone(), others: o6.clone(), permit: None });
     let (bf, nf, of, oldf) = full_versioned();
     let newf = pattern(55, 8 * BLK);
+    // UNAFSPERMIT (SR10262): the full volume's drop paths run inside a permit listing every version on the base.
+    let every = every_version(&bf, nf);
     for (name, verb) in [("full-versioned/data", V::Data { keep: false }), ("full-versioned/split", V::Split)] {
-        v.push(Sc { name, base: bf.clone(), blocks: nf, versioning: true, verb, old: Some(oldf.clone()), new: newf.clone(), others: of.clone() });
+        v.push(Sc { name, base: bf.clone(), blocks: nf, versioning: true, verb, old: Some(oldf.clone()), new: newf.clone(), others: of.clone(), permit: Some(every.clone()) });
     }
     v
 }
@@ -173,7 +178,21 @@ fn of_replace<T>(r: Replaced<T>) -> A {
     }
 }
 
+/// UNAFSPERMIT (SR10262): every kept version on an image, as (inode, seq) pairs.
+fn every_version(img: &Arc<Vec<u8>>, blocks: u64) -> Vec<(u64, u64)> {
+    let mut m = UnaFS::mount(Dev::over(img.clone(), blocks)).unwrap();
+    let rows = m.version_census().unwrap().rows;
+    rows.iter().flat_map(|r| m.versions(r.inode).unwrap().into_iter().map(move |v| (r.inode, v.seq))).collect()
+}
+
 fn exec(sc: &Sc, fs: &mut UnaFS<Dev>) -> A {
+    match &sc.permit {
+        Some(list) => fs.with_room_permit(unafs::RoomPermit::versions(list.clone()), |fs| exec_op(sc, fs)).unwrap(),
+        None => exec_op(sc, fs),
+    }
+}
+
+fn exec_op(sc: &Sc, fs: &mut UnaFS<Dev>) -> A {
     let root = fs.superblock().root_inode;
     match sc.verb {
         V::Data { keep } => {
@@ -288,13 +307,6 @@ fn versions_on(sc: &Sc, img: Arc<Vec<u8>>) -> Option<u64> {
     m.version_census().ok().map(|c| c.versions)
 }
 
-/// The doc's ring length on the base image (what `replace_fresh` releases with the old inode).
-fn doc_ring(sc: &Sc) -> u64 {
-    let Ok(mut m) = UnaFS::mount(Dev::over(sc.base.clone(), sc.blocks)) else { return 0 };
-    let Ok(id) = m.resolve_path(DOC) else { return 0 };
-    m.versions(id).map(|v| v.len() as u64).unwrap_or(0)
-}
-
 fn census(sc: &Sc, through: bool, rmw: bool) -> (u64, u64, Vec<u64>) {
     let mut dev = Dev::over(sc.base.clone(), sc.blocks);
     dev.write_back = !through;
@@ -333,9 +345,11 @@ fn one(sc: &Sc, through: bool, rmw: bool, f: Fault, o: &mut Out) {
         }
     }
     let v0 = versions_dropped(&fs);
+    let p0 = fs.commit_stats().versions_permitted; // UNAFSPERMIT (SR10262)
     DROP_DOUBT.with(|x| *x.borrow_mut() = None);
     let a = exec(sc, &mut fs);
     let reported = versions_dropped(&fs) - v0;
+    let permitted = fs.commit_stats().versions_permitted - p0;
     let drop_doubt = DROP_DOUBT.with(|x| x.borrow_mut().take());
     let falses0 = o.falses.len();
     let mut resolved: Option<u64> = None;
@@ -427,14 +441,15 @@ fn one(sc: &Sc, through: bool, rmw: bool, f: Fault, o: &mut Out) {
             o.version_checked += 1;
             let before = versions_on(sc, sc.base.clone()).expect("the base mounts");
             let landed = matches!(a, A::Landed);
-            let pushed = u64::from(landed && sc.verb == (V::Data { keep: true }) && sc.old.as_ref().is_some_and(|o| !o.is_empty()));
-            // M4-2: released at the release, after the call's landed drops: the doc's ring less what those drops took.
-            let released = if landed && sc.verb == V::Fresh { doc_ring(sc).saturating_sub(reported) } else { 0 };
+            // UNAFSPERMIT (SR10262, R3-C-1): replace_fresh carries the ring (releases none) and, versioning on, keeps the
+            // replaced contents as one more version, as replace_data(keep) does.
+            let keeps = sc.verb == (V::Data { keep: true }) || (sc.verb == V::Fresh && sc.versioning);
+            let pushed = u64::from(landed && keeps && sc.old.as_ref().is_some_and(|o| !o.is_empty()));
             for (img, by) in [(img_a.clone(), "fresh"), (img_b.clone(), "fresh+cache")] {
                 let after = versions_on(sc, img).expect("it mounts");
-                if before + pushed != after + released + reported {
+                if before + pushed != after + reported + permitted {
                     o.falses.push(format!(
-                        "{what}: {st}: versions before={before} pushed={pushed} released={released} after={after} ({by}) but the answer reports {reported} dropped"
+                        "{what}: {st}: versions before={before} pushed={pushed} after={after} ({by}) but the answer reports {reported} dropped, {permitted} permitted"
                     ));
                 }
             }
@@ -956,4 +971,25 @@ fn m16_a_held_block_is_in_the_doubts_identity() {
         l => format!("{l:?}"),
     });
     assert!(matches!(l, Landing::Unknown(_)), "a held block is not in the doubt's identity: the resolve answers {l:?} for a medium that reads neither file");
+}
+
+// ---------------------------------------------------------------- UNAFSPERMIT (SR10262): the full scenes without a permit
+
+/// The `full-versioned/*` scenes with NO permit (an unattended writer): the healthy run answers NotLanded(NoSpace),
+/// issues no root-slot write, and every version stays on the medium.
+#[test]
+fn full_versioned_without_a_permit_refuses_and_keeps_every_version() {
+    for n in ["full-versioned/data", "full-versioned/split"] {
+        let mut sc = scene_named(n);
+        sc.permit = None;
+        let mut fs = mounted(&sc, false);
+        let st0 = fs.commit_stats();
+        let a = exec(&sc, &mut fs);
+        let st1 = fs.commit_stats();
+        assert!(matches!(&a, A::NotLanded(c) if c == "NoSpace"), "{n}: {a:?}");
+        assert_eq!(st1.slot_writes_issued, st0.slot_writes_issued, "{n}: no slot write");
+        assert_eq!((st1.versions_dropped, st1.versions_permitted), (st0.versions_dropped, st0.versions_permitted), "{n}");
+        let img = fs.test_device_mut().medium().flatten();
+        assert_eq!(versions_on(&sc, img), versions_on(&sc, sc.base.clone()), "{n}: every version kept");
+    }
 }

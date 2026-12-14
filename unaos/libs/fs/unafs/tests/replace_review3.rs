@@ -487,6 +487,7 @@ fn x8_a_doubt_the_answer_did_not_carry_never_answers_the_save() {
     // (b) and (d): a full versioned volume, the version-drop commit's slot write in doubt, autocommit and split.
     for path in [Path::Auto, Path::Split] {
         let (mut fs0, doc) = full(6, 4, true);
+        let all: Vec<(u64, u64)> = fs0.versions(doc).unwrap().iter().map(|v| (doc, v.seq)).collect(); // UNAFSPERMIT (SR10262)
         let base = fs0.test_device_mut().flatten();
         let new = pattern(5, 6 * BLK);
         let op = |fs: &mut UnaFS<Dev>| fs.replace_data(doc, &new, true).map(unit_as(doc));
@@ -497,10 +498,12 @@ fn x8_a_doubt_the_answer_did_not_carry_never_answers_the_save() {
                 fs.test_device_mut().fault = Some((k, Mode::ErrBefore));
                 fs.test_device_mut().arm_read_fail = rf;
             }
-            let a = match path {
-                Path::Auto => ans(op(&mut fs)),
-                Path::Split => ans(split_drive(&mut fs, op)),
-            };
+            let a = fs
+                .with_room_permit(unafs::RoomPermit::versions(all.clone()), |fs| match path {
+                    Path::Auto => ans(op(fs)),
+                    Path::Split => ans(split_drive(fs, op)),
+                })
+                .unwrap();
             (fs, a)
         };
         let (mut clean, a) = go(None);

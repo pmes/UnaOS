@@ -672,7 +672,22 @@ fn drive<T>(fs: &mut UnaFS<H>, other_dev: &mut H, mut op: impl FnMut(&mut UnaFS<
 }
 
 /// Run the scene's operation; the caller's final answer.
+/// UNAFSPERMIT (SR10262): CHANGED (a line the measurer named, not the reviewer's): a full versioned scene's op runs
+/// inside a permit listing every version on the scene's image — without one a full volume removes nothing and
+/// answers NoSpace (tests/room_permit.rs, fault_kinds.rs `full_versioned_without_a_permit_refuses_and_keeps_every_version`).
 fn exec(sc: &Scene, fs: &mut UnaFS<H>, h2: &mut H, trace: &mut Vec<String>) -> Fin {
+    if !sc.name.contains("full-versioned") {
+        return exec_op(sc, fs, h2, trace);
+    }
+    let every: Vec<(u64, u64)> = {
+        let mut m = UnaFS::mount(MemDevice::from_bytes(sc.img.clone())).unwrap();
+        let rows = m.version_census().unwrap().rows;
+        rows.iter().flat_map(|r| m.versions(r.inode).unwrap().into_iter().map(move |v| (r.inode, v.seq))).collect()
+    };
+    fs.with_room_permit(unafs::RoomPermit::versions(every), |fs| exec_op(sc, fs, h2, trace)).unwrap()
+}
+
+fn exec_op(sc: &Scene, fs: &mut UnaFS<H>, h2: &mut H, trace: &mut Vec<String>) -> Fin {
     let root = fs.superblock().root_inode;
     let id = match fs.resolve_path("/doc.txt") {
         Ok(id) => id,
@@ -1108,8 +1123,37 @@ const SHAPES: [(bool, bool); 3] = [(false, false), (true, false), (false, true)]
 
 // =================================================================== BENCH (SR10261): the drop is told, by count
 
+/// UNAFSPERMIT (SR10262): with NO permit the full volume removes nothing: NotLanded(NoSpace), the old file, every
+/// version kept, both counters unmoved.
 #[test]
-fn bench5_notlanded_after_a_version_drop_tells_the_count() {
+fn bench5_notlanded_without_a_permit_removes_nothing() {
+    let sc = scenes().into_iter().find(|s| s.name == "full-versioned/data/auto").unwrap();
+    let versions = |img: &[u8]| {
+        let mut m = UnaFS::mount(MemDevice::from_bytes(img.to_vec())).unwrap();
+        m.version_census().unwrap().versions
+    };
+    let before = versions(&sc.img);
+    let h = H::new(Core::new(sc.img.clone(), true, false));
+    let mut fs = UnaFS::mount(h.clone()).unwrap();
+    fs.set_versioning(true);
+    h.0.borrow_mut().arm(Plan::default());
+    let id = fs.resolve_path("/doc.txt").unwrap();
+    let st0 = fs.commit_stats();
+    let ans = fin_of(fs.replace_data(id, &sc.new, false)).unwrap();
+    let st1 = fs.commit_stats();
+    let img = h.0.borrow().med.clone();
+    let seen = look(&img, &sc.old, &sc.new, &sc.other);
+    let after = versions(&img);
+    eprintln!("[bench5 no permit] verb={ans:?}; fresh mount: contents {seen:?}, kept versions {before} -> {after}");
+    assert!(matches!(&ans, Fin::NotLanded(c) if c.contains("NoSpace")) && seen == Seen::Old, "{ans:?} {seen:?}");
+    assert_eq!(before, after, "nothing removed");
+    assert_eq!((st1.versions_dropped, st1.versions_permitted, st1.slot_writes_issued), (st0.versions_dropped, st0.versions_permitted, st0.slot_writes_issued));
+}
+
+/// UNAFSPERMIT (SR10262): inside a permit listing every version, the drop lands and the save's own slot write fails:
+/// NotLanded with the old file, and the answer's stats name what left the medium as PERMITTED (never as dropped).
+#[test]
+fn bench5_notlanded_after_a_permitted_drop_tells_the_count() {
     let sc = scenes().into_iter().find(|s| s.name == "full-versioned/data/auto").unwrap();
     let (_, _, _, slots) = census(&sc, true, false);
     let versions = |img: &[u8]| {
@@ -1121,17 +1165,20 @@ fn bench5_notlanded_after_a_version_drop_tells_the_count() {
     let mut fs = UnaFS::mount(h.clone()).unwrap();
     fs.set_versioning(true);
     h.0.borrow_mut().arm(Plan { w: BTreeMap::from([(*slots.last().unwrap(), WF::ErrNever)]), post: Some(Post::Healthy), ..Plan::default() });
-    let id = fs.resolve_path("/doc.txt").unwrap();
-    let d0 = fs.commit_stats().versions_dropped;
-    let ans = fin_of(fs.replace_data(id, &sc.new, false)).unwrap();
-    let dropped = fs.commit_stats().versions_dropped - d0;
+    let st0 = fs.commit_stats();
+    let mut h2 = h.clone();
+    let ans = exec(&sc, &mut fs, &mut h2, &mut Vec::new());
+    let st1 = fs.commit_stats();
     let img = h.0.borrow().med.clone();
     let seen = look(&img, &sc.old, &sc.new, &sc.other);
     let after = versions(&img);
-    eprintln!("[bench5 drop] slot writes {slots:?}: verb={ans:?}; fresh mount: contents {seen:?}, kept versions {before} -> {after}; reported dropped={dropped}");
+    let permitted = st1.versions_permitted - st0.versions_permitted;
+    eprintln!("[bench5 permit] slot writes {slots:?}: verb={ans:?}; fresh mount: contents {seen:?}, kept versions {before} -> {after}; permitted={permitted} last={:?}", fs.last_permitted());
     assert!(matches!(ans, Fin::NotLanded(_)) && seen == Seen::Old, "the save's own slot write failed and never landed: {ans:?} {seen:?}");
-    assert!(dropped > 0, "the scene's room drop landed, so the answer must tell it");
-    assert_eq!(before - after, dropped, "the reported count is not what left the medium");
+    assert!(permitted > 0, "the permitted drop landed, so the answer must tell it");
+    assert_eq!(before - after, permitted, "the reported count is not what left the medium");
+    assert_eq!(st1.versions_dropped, st0.versions_dropped, "a permitted removal is never counted as dropped");
+    assert_eq!(fs.last_permitted().len() as u64, permitted);
 }
 
 // =================================================================== the reviewer's three killers (lines 1958-2123)

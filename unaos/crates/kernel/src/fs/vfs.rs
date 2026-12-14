@@ -1934,7 +1934,7 @@ impl VfsBackend for NativeBackend {
             // shrink (`truncate_data`: same inode, blocks past the end released,
             // the tail block CoW'd zeroed) — flight 23's SYSKAT2 check 19 was a
             // native shrink refused here and EIO'd by the Linux shim's fallback.
-            fs.truncate_data(id, size).map_err(|_| { crate::fs::unafs::request_mount_discard(); VfsError::Backend("unafs-truncate") })?; // crawl B 10: a failed shrink's in-RAM version references and allocations are discarded inside the hold, as `write_root` does
+            fs.truncate_data(id, size).map_err(|e| match e { ::unafs::fs::FileSystemError::NoSpace => VfsError::Backend(crate::fs::unafs::diskfull::NOSPACE), _ => { crate::fs::unafs::request_mount_discard(); VfsError::Backend("unafs-truncate") } })?; // UNAFSPERMIT (SR10262) K2: a shrink on a full volume (it needs the CoW tail) is NoSpace -> -ENOSPC, the unwound instance kept. crawl B 10: a failed shrink's in-RAM version references and allocations are discarded inside the hold, as `write_root` does
             Ok(())
         })
         .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r }) // crawl B 9: the full-disk toast, after the hold, as `write`

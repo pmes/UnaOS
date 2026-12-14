@@ -657,7 +657,10 @@ fn review_back_to_back() {
         let n = m.resolve_path(DOC).unwrap();
         assert_ne!(n, id, "{w}");
         assert!(data_of(m, n) == b, "{w}");
-        assert!(m.versions(n).unwrap().is_empty(), "{w}");
+        // UNAFSPERMIT (SR10262, R3-C-1): the ring is carried (the replace_data's kept version included) and the replaced
+        // contents `a` are the newest version.
+        assert_eq!(m.versions(n).unwrap().len(), ov.versions.len() + 2, "{w}");
+        assert!(m.read_version(n, 0, 0, a.len() as u64).unwrap() == a, "{w}");
         assert!(matches!(m.read_inode(id), Err(FileSystemError::NotFound)), "{w}");
     };
     let both = |fs: &mut UnaFS<Dev>| match fs.replace_data(id, &a, true) {
@@ -671,7 +674,8 @@ fn review_back_to_back() {
     let vn2 = |m: &mut UnaFS<Dev>, w: &str| {
         let n = m.resolve_path(DOC).unwrap();
         assert!(data_of(m, n) == a, "{w}");
-        assert_eq!(m.versions(n).unwrap().len(), 1, "{w}");
+        // UNAFSPERMIT (SR10262, R3-C-1): the fresh inode carries the old ring and the old contents; the data replace adds b.
+        assert_eq!(m.versions(n).unwrap().len(), ov.versions.len() + 2, "{w}");
         assert!(m.read_version(n, 0, 0, b.len() as u64).unwrap() == b, "{w}");
     };
     let op2 = |fs: &mut UnaFS<Dev>| match fs.replace_fresh(root, DOC, &new_attrs(), &b) {
@@ -851,10 +855,14 @@ fn review_split_drop_returns_ok_without_replacing() {
         fs.set_autocommit(false);
         fs.hold_fresh(true);
         let root = fs.superblock().root_inode;
-        let a = match verb {
-            Verb::Data { keep } => ans(fs.replace_data(doc, &new, keep).map(unit_as(doc))),
-            Verb::Fresh => ans(fs.replace_fresh(root, DOC, &new_attrs(), &new)),
-        };
+        // UNAFSPERMIT (SR10262): the drop needs a permit naming the version.
+        let all: Vec<(u64, u64)> = fs.versions(doc).unwrap().iter().map(|v| (doc, v.seq)).collect();
+        let a = fs
+            .with_room_permit(unafs::RoomPermit::versions(all.clone()), |fs| match verb {
+                Verb::Data { keep } => ans(fs.replace_data(doc, &new, keep).map(unit_as(doc))),
+                Verb::Fresh => ans(fs.replace_fresh(root, DOC, &new_attrs(), &new)),
+            })
+            .unwrap();
         let again = fs.take_again();
         assert_eq!(a, Ans::RunAgain, "{verb:?}");
         assert!(again.is_some_and(|x| x.drop), "{verb:?}: the drop is what is staged");
@@ -864,10 +872,12 @@ fn review_split_drop_returns_ok_without_replacing() {
         fs.set_autocommit(true);
         let mut fs2 = full(30, 12, true).0;
         fs2.set_versioning(true);
-        let got = match verb {
-            Verb::Data { keep } => ans(split_drive(&mut fs2, |fs| fs.replace_data(doc, &new, keep).map(unit_as(doc)))),
-            Verb::Fresh => ans(split_drive(&mut fs2, |fs| fs.replace_fresh(root, DOC, &new_attrs(), &new))),
-        };
+        let got = fs2
+            .with_room_permit(unafs::RoomPermit::versions(all), |fs2| match verb {
+                Verb::Data { keep } => ans(split_drive(fs2, |fs| fs.replace_data(doc, &new, keep).map(unit_as(doc)))),
+                Verb::Fresh => ans(split_drive(fs2, |fs| fs.replace_fresh(root, DOC, &new_attrs(), &new))),
+            })
+            .unwrap();
         assert!(matches!(got, Ans::Landed(_)), "{verb:?}: {got:?}");
         let mut m = UnaFS::mount(fs2.test_device_mut().medium()).unwrap();
         let d = m.resolve_path(DOC).unwrap();

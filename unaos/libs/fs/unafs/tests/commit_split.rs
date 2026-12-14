@@ -551,10 +551,16 @@ fn a_full_volume_drop_is_its_own_staged_commit() {
     // UNAFSWRITE3 DROPSPLIT (B872): `nospace_room`'s drop in a split op is a staged commit of its own — flipped before the
     // retry (K8a: its freed blocks are allocatable only once it landed) — and the retried overwrite a second one. No
     // whole commit (`drive` asserts every generation step is a flip).
+    // UNAFSPERMIT (SR10262): the drop needs a permit naming the version (one write under 'CHUNK_BLOCKS' is not split).
     let (mut fs, doc) = full_versioned();
+    let all: Vec<(u64, u64)> = fs.versions(doc).unwrap().iter().map(|v| (doc, v.seq)).collect();
     let g0 = fs.root_generation();
     let c0 = fs.commit_stats().commits;
-    let (flips, seen) = drive(&mut fs, usize::MAX, |fs| fs.write_data(doc, 0, &bytes(3, 20 * BLK)).expect("the drop gives its room"));
+    let (flips, seen) = fs
+        .with_room_permit(unafs::RoomPermit::versions(all.clone()), |fs| {
+            drive(fs, usize::MAX, |fs| fs.write_data(doc, 0, &bytes(3, 20 * BLK)).expect("the drop gives its room"))
+        })
+        .unwrap();
     assert_eq!(flips, 2, "the drop, then the overwrite");
     assert_eq!(seen.len(), 1);
     assert!(seen[0].drop && !seen[0].chunk());
@@ -568,7 +574,7 @@ fn a_full_volume_drop_is_its_own_staged_commit() {
 
     // A cut after the drop's flip, before the retry: the dropped-version tree, the old contents whole.
     let (mut fs, doc) = full_versioned();
-    let (flips, _) = drive(&mut fs, 1, |fs| fs.write_data(doc, 0, &bytes(3, 20 * BLK)).unwrap());
+    let (flips, _) = fs.with_room_permit(unafs::RoomPermit::versions(all), |fs| drive(fs, 1, |fs| fs.write_data(doc, 0, &bytes(3, 20 * BLK)).unwrap())).unwrap();
     assert_eq!(flips, 1);
     let mut cut = remount_clean(fs.test_device_mut().clone());
     assert_eq!(cut.read_data(doc, 0, 30 * BLK as u64).unwrap(), bytes(2, 30 * BLK));

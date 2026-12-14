@@ -659,6 +659,7 @@ fn r13_full_volume_drop_commit_faults() {
     let mut t = Tally::default();
     for path in [Path::Auto, Path::Split] {
         let (mut fs0, doc) = full(6, 4, true);
+        let all: Vec<(u64, u64)> = fs0.versions(doc).unwrap().iter().map(|v| (doc, v.seq)).collect(); // UNAFSPERMIT (SR10262)
         let base = fs0.test_device_mut().flatten();
         let root = fs0.superblock().root_inode;
         let old = {
@@ -671,10 +672,12 @@ fn r13_full_volume_drop_commit_faults() {
             let mut fs = mount(&base, 512);
             fs.set_versioning(true);
             arm(fs.test_device_mut());
-            let a = match path {
-                Path::Auto => ans(op(&mut fs)),
-                Path::Split => ans(split_drive(&mut fs, op)),
-            };
+            let a = fs
+                .with_room_permit(unafs::RoomPermit::versions(all.clone()), |fs| match path {
+                    Path::Auto => ans(op(fs)),
+                    Path::Split => ans(split_drive(fs, op)),
+                })
+                .unwrap();
             finish(fs, a, root)
         };
         let clean = go(&|_| {});
@@ -703,10 +706,11 @@ fn r13_full_volume_drop_commit_faults() {
 #[test]
 fn r13b_full_volume_reaches_the_drop() {
     let (mut fs0, doc) = full(6, 4, true);
+    let all: Vec<(u64, u64)> = fs0.versions(doc).unwrap().iter().map(|v| (doc, v.seq)).collect(); // UNAFSPERMIT (SR10262)
     let base = fs0.test_device_mut().flatten();
     let mut fs = mount(&base, 512);
     fs.set_versioning(true);
-    let r = ans(fs.replace_data(doc, &pattern(5, 6 * BLK), true).map(unit_as(doc)));
+    let r = fs.with_room_permit(unafs::RoomPermit::versions(all), |fs| ans(fs.replace_data(doc, &pattern(5, 6 * BLK), true).map(unit_as(doc)))).unwrap();
     assert!(matches!(r, Ans::Landed(_)), "{r:?}");
     assert!(fs.test_device_mut().slot_writes.len() >= 2, "no drop commit");
 }
@@ -714,26 +718,31 @@ fn r13b_full_volume_reaches_the_drop() {
 // ------------------------------------------------------------------ r14: a drop lands, the retry fails
 
 #[test]
-fn r14_a_landed_drop_then_a_failed_retry_is_notlanded_and_nothing_names_the_drop() {
+fn r14_a_landed_drop_then_a_failed_retry_is_notlanded_and_the_permit_names_the_drop() {
+    // UNAFSPERMIT (SR10262): CHANGED — the drop runs inside a permit, and what it removed is named: `last_permitted` is
+    // the listed version and `versions_permitted` moved by one, though the replace is NotLanded.
     let (mut fs0, doc) = full(6, 4, true);
+    let all: Vec<(u64, u64)> = fs0.versions(doc).unwrap().iter().map(|v| (doc, v.seq)).collect();
     let base = fs0.test_device_mut().flatten();
     let new = pattern(5, 6 * BLK);
     let mut fs = mount(&base, 512);
     fs.set_versioning(true);
-    let _ = fs.replace_data(doc, &new, true);
+    let _ = fs.with_room_permit(unafs::RoomPermit::versions(all.clone()), |fs| fs.replace_data(doc, &new, true).map(unit_as(doc))).unwrap();
     let slots = fs.test_device_mut().slot_writes.clone();
     let mut hits = 0;
     for k in (slots[0] + 1)..slots[1] {
         let mut fs = mount(&base, 512);
         fs.set_versioning(true);
-        let c0 = fs.commit_stats().commits;
+        let (c0, p0) = (fs.commit_stats().commits, fs.commit_stats().versions_permitted);
         fs.test_device_mut().fault = Some((k, Mode::ErrBefore));
-        let r = ans(fs.replace_data(doc, &new, true).map(unit_as(doc)));
+        let r = fs.with_room_permit(unafs::RoomPermit::versions(all.clone()), |fs| ans(fs.replace_data(doc, &new, true).map(unit_as(doc)))).unwrap();
         let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
         let is_new = data_of(&mut m, doc) == new;
         assert!(matches!(r, Ans::NotLanded { .. }), "k={k}: {r:?}");
         assert!(!is_new, "k={k}: NotLanded and the medium holds the new file");
         assert_eq!(fs.commit_stats().commits, c0 + 1, "k={k}: the drop's commit (it carries no change of the replace)");
+        assert_eq!(fs.commit_stats().versions_permitted, p0 + 1, "k={k}: the drop is counted");
+        assert_eq!(fs.last_permitted(), &all[..], "k={k}: the drop is named");
         hits += 1;
     }
     eprintln!("[r14] runs where the drop landed and the retry failed: {hits}, each NotLanded with the old file");

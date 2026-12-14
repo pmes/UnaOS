@@ -117,7 +117,17 @@ fn check(sc: &Scene, verb: Verb, new: &[u8], refr: &Reference, r: &Run, t: &mut 
             let now = view(&mut m, id);
             assert!(now.data == new, "{what}: the new contents are not exactly the new bytes");
             assert_eq!(now.attrs, new_attrs(), "{what}: the fresh inode's rows");
-            assert!(now.versions.is_empty(), "{what}: a fresh inode has no versions");
+            // UNAFSPERMIT (SR10262, R3-C-1): the old file's ring is carried (seqs kept) and, versioning on (as `run_with`
+            // sets it), the replaced contents are its newest version.
+            match &sc.old {
+                Some((_, v)) if !v.data.is_empty() => {
+                    assert_eq!(now.versions.len(), v.versions.len() + 1, "{what}: the replaced contents kept");
+                    assert!(now.versions[0].2 == v.data, "{what}: the newest version is the replaced contents");
+                    assert_eq!(&now.versions[1..], &v.versions[..], "{what}: the carried ring");
+                }
+                Some((_, v)) => assert_eq!(now.versions, v.versions, "{what}: the carried ring"),
+                None => assert!(now.versions.is_empty(), "{what}: a fresh inode with no old file has no versions"),
+            }
             if let Some((old_id, _)) = &sc.old {
                 assert_ne!(id, *old_id);
                 assert!(matches!(m.read_inode(*old_id), Err(FileSystemError::NotFound)), "{what}: the old inode was not released");
@@ -442,16 +452,19 @@ fn a_full_volume_refuses_honestly_and_keeps_the_old_file() {
 
 #[test]
 fn a_full_versioned_volume_spends_old_versions_then_replaces() {
-    // Versioning on: the oldest versions are dropped (each its own commit, a split op's drop its own staged commit)
-    // when they can make the room; then the replace lands in one commit. When they cannot, NoSpace and none is dropped.
+    // UNAFSPERMIT (SR10262): inside a permit listing every version, the listed versions are dropped in ONE commit (a
+    // split op's drop its own staged commit) when they can make the room; then the replace lands in one commit. When
+    // they cannot, NoSpace and none is dropped. (Without a permit nothing is ever dropped: tests/room_permit.rs.)
     for path in [Path::Auto, Path::Split] {
         let (mut fs, doc) = full(30, 12, true);
         fs.set_versioning(true);
         assert_eq!(fs.versions(doc).unwrap().len(), 1);
+        let all: Vec<(u64, u64)> = fs.versions(doc).unwrap().iter().map(|v| (doc, v.seq)).collect();
         let g0 = fs.root_generation();
         let sc = Scene { base: medium_of(&fs).flatten(), root: fs.superblock().root_inode, old: Some((doc, view(&mut fs, doc))), others: Vec::new(), gen0: g0, free0: fs.free_blocks() };
         let new = pattern(7, 20 * BLK);
-        assert_eq!(apply(&mut fs, &sc, Verb::Data { keep: false }, path, &new), Ans::Landed(doc));
+        let a = fs.with_room_permit(unafs::RoomPermit::versions(all.clone()), |fs| apply(fs, &sc, Verb::Data { keep: false }, path, &new)).unwrap();
+        assert_eq!(a, Ans::Landed(doc));
         assert_eq!(fs.root_generation(), g0 + 2, "{path:?}: the drop, then the replace");
         let mut m = UnaFS::mount(medium_of(&fs)).unwrap();
         assert!(m.read_data(doc, 0, (20 * BLK) as u64).unwrap() == new);
@@ -463,7 +476,8 @@ fn a_full_versioned_volume_spends_old_versions_then_replaces() {
         let (mut fs, doc) = full(30, 12, true);
         fs.set_versioning(true);
         let g0 = fs.root_generation();
-        let r = ans(fs.replace_data(doc, &pattern(8, 60 * BLK), true).map(unit_as(doc)));
+        let all: Vec<(u64, u64)> = fs.versions(doc).unwrap().iter().map(|v| (doc, v.seq)).collect();
+        let r = fs.with_room_permit(unafs::RoomPermit::versions(all), |fs| ans(fs.replace_data(doc, &pattern(8, 60 * BLK), true).map(unit_as(doc)))).unwrap();
         assert!(matches!(&r, Ans::NotLanded { cause, .. } if cause == "NoSpace"), "{r:?}");
         assert_eq!(fs.root_generation(), g0, "no drop when the drops cannot make the room");
         assert_eq!(fs.versions(doc).unwrap().len(), 1);
@@ -527,9 +541,9 @@ fn a_poisoned_unwind_refuses_every_change_until_remount() {
 }
 
 #[test]
-fn a_kept_version_larger_than_the_bound_is_dropped_at_once_and_drops_older_ones_first() {
-    // The 10 % bound of a 4096-block volume is 409 blocks: a replace that keeps a 450-block old file drops the older
-    // version of ANOTHER file first (lowest seq anywhere), then its own new version too.
+fn a_kept_version_larger_than_the_bound_is_kept_and_reported() {
+    // UNAFSPERMIT (SR10262, R2-5): the 10 % bound of a 4096-block volume is 409 blocks: a replace that keeps a 450-block
+    // old file keeps it, and ANOTHER file's older version stays; the bound is a reported figure.
     clock();
     let mut fs = UnaFS::format(Dev::blank(4096), 0).unwrap();
     fs.set_versioning(true);
@@ -542,8 +556,9 @@ fn a_kept_version_larger_than_the_bound_is_dropped_at_once_and_drops_older_ones_
     fs.write_data(doc, 0, &pattern(3, 450 * BLK)).unwrap();
     let a = fs.replace_data(doc, &pattern(4, BLK), true);
     assert!(matches!(a, Replaced::Landed(())), "{a:?}");
-    assert_eq!(fs.versions(doc).unwrap().len(), 0, "the kept version, larger than the bound, was dropped at once");
-    assert_eq!(fs.versions(other).unwrap().len(), 0, "another file's older version went first");
+    assert_eq!(fs.versions(doc).unwrap().len(), 1, "the kept version, larger than the bound, stays");
+    assert_eq!(fs.versions(other).unwrap().len(), 1, "another file's older version stays");
+    assert!(fs.version_census().unwrap().kept > fs.version_bound_blocks(), "reported past the bound");
     assert!(fs.fsck(false).unwrap().is_clean());
 }
 

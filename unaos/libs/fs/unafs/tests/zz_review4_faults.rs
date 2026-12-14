@@ -634,7 +634,22 @@ fn drive<T>(fs: &mut UnaFS<H>, other_dev: &mut H, mut op: impl FnMut(&mut UnaFS<
 }
 
 /// Run the scene's operation; the caller's final answer.
+/// UNAFSPERMIT (SR10262): CHANGED (a line the measurer named, not the reviewer's): a full versioned scene's op runs
+/// inside a permit listing every version on the scene's image — without one a full volume removes nothing and
+/// answers NoSpace (tests/room_permit.rs, fault_kinds.rs `full_versioned_without_a_permit_refuses_and_keeps_every_version`).
 fn exec(sc: &Scene, fs: &mut UnaFS<H>, h2: &mut H, trace: &mut Vec<String>) -> Fin {
+    if !sc.name.contains("full-versioned") {
+        return exec_op(sc, fs, h2, trace);
+    }
+    let every: Vec<(u64, u64)> = {
+        let mut m = UnaFS::mount(MemDevice::from_bytes(sc.img.clone())).unwrap();
+        let rows = m.version_census().unwrap().rows;
+        rows.iter().flat_map(|r| m.versions(r.inode).unwrap().into_iter().map(move |v| (r.inode, v.seq))).collect()
+    };
+    fs.with_room_permit(unafs::RoomPermit::versions(every), |fs| exec_op(sc, fs, h2, trace)).unwrap()
+}
+
+fn exec_op(sc: &Scene, fs: &mut UnaFS<H>, h2: &mut H, trace: &mut Vec<String>) -> Fin {
     let root = fs.superblock().root_inode;
     let id = match fs.resolve_path("/doc.txt") {
         Ok(id) => id,
@@ -1562,18 +1577,11 @@ fn r4_notlanded_after_a_version_drop_landed() {
     let after = versions(&img);
     eprintln!("[r4 drop] slot writes {slots:?}; the replace's own slot write fails and never lands: verb={ans:?} standing={:?}; fresh mount: contents {seen:?}, versions of doc.txt {before} -> {after}", fs.standing());
     assert!(matches!(ans, Fin::NotLanded(_)) && seen == Seen::Old);
-    // UNAFSCONTRACT4 (SR10258): CHANGED from the reviewer's `assert_eq!(before, after)`. The version drop must LAND before
-    // its room can be spent (K8a: a block freed in a transaction is never re-allocated before the flip that lands the
-    // release), so on a full volume the drop and the replace cannot be one commit; NotLanded is true of the contents and
-    // the caller is told that a drop landed by `commits` moving across the call (rustdoc of `Replaced::NotLanded`, FOR-S3
-    // section 8). The test now holds that: the version count changes only together with a landed commit.
-    // UNAFSCONTRACT5 (SR10261): STRENGTHENED (review 5: the old form read `commits` since mount, not across the call).
-    // Measured across the call: the versions gone from the medium are exactly the count the answer's stats report, a
-    // commit landed for them, and the scene does drop one (the assertion is not vacuous).
-    let (landed, dropped) = (st1.commits - st0.commits, st1.versions_dropped - st0.versions_dropped);
-    assert!(before > after, "the scene's room drop did not land: versions {before} -> {after}");
-    assert_eq!((before - after) as u64, dropped, "NotLanded, versions {before} -> {after}, reported dropped {dropped}");
-    assert!(landed >= 1, "versions {before} -> {after} with no landed commit across the call");
+    // UNAFSPERMIT (SR10262): REVERTED to the reviewer's `assert_eq!(before, after)`: with no permit a full volume removes
+    // nothing (R141), so NotLanded leaves every version; neither counter moves.
+    assert_eq!(before, after, "NotLanded, and the versions changed");
+    assert_eq!(st1.versions_dropped, st0.versions_dropped);
+    assert_eq!(st1.versions_permitted, st0.versions_permitted);
 }
 
 

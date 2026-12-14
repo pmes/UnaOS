@@ -2275,8 +2275,8 @@ fn mtpphone_selftest() {
 // (`fs::unafs::versions_arm` = the bound mount's policy, `versions_on` / `read_version_on` / `restore_version_on`).
 // writes: ten writes of /doc.txt keep 8 versions with their bytes (the ring's cap); restore: version 7 becomes
 // the contents and the replaced contents are the newest version; bound: a 60-block file written three times
-// passes 10 % of the volume, so the oldest versions anywhere (the doc's) go first and the kept blocks fit the
-// bound; v7reader: the stamp is still 7 and a plain mount (no versioning: the older readers' view) opens the
+// passes 10 % of the volume, and (UNAFSPERMIT SR10262, R2-5) the bound is REPORTED: nothing is removed, every
+// version stays; v7reader: the stamp is still 7 and a plain mount (no versioning: the older readers' view) opens the
 // image, reads the kept version and fscks clean. `[fs] version inode= kept= bytes=` comes from the seam.
 // `:: FILEVERSIONS: writes=10 kept=8 restore=ok bound=ok v7reader=ok -> PASS|FAIL ::`
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
@@ -2307,7 +2307,7 @@ fn fileversions_selftest() {
         && fs.resolve_path("/doc.txt").and_then(|id| fs.read_data(id, 0, 5000)).is_ok_and(|d| d == content(1, 5000))
         && read_version_on(&mut fs, "/doc.txt", 0).is_ok_and(|d| d == content(9, 5000))
         && fs.fsck(false).is_ok_and(|r| r.is_clean());
-    // bound: 60 blocks x 2 kept versions = 120 > 102 — the doc's versions (the oldest) go, then the big file's first.
+    // bound: 60 blocks x 2 kept versions = 120 > 102 — reported, nothing removed (UNAFSPERMIT SR10262, R2-5).
     let big = alloc::vec![0x5au8; 60 * BLOCK_SIZE as usize];
     let mut wrote_big = fs.create_file(root, "big.bin".into()).is_ok();
     for t in 0..3u8 {
@@ -2317,9 +2317,9 @@ fn fileversions_selftest() {
     }
     let ledger_kept = fs.version_ledger().map(|l| l.kept()).unwrap_or(u64::MAX);
     let bound = wrote_big
-        && ledger_kept <= fs.version_bound_blocks()
-        && versions_on(&mut fs, "/doc.txt").is_ok_and(|v| v.is_empty())
-        && versions_on(&mut fs, "/big.bin").is_ok_and(|v| v.len() == 1)
+        && ledger_kept > fs.version_bound_blocks()
+        && versions_on(&mut fs, "/doc.txt").is_ok_and(|v| v.len() == 8)
+        && versions_on(&mut fs, "/big.bin").is_ok_and(|v| v.len() == 2)
         && fs.fsck(false).is_ok_and(|r| r.is_clean());
     // v7reader: stamp 7; a plain mount opens it, reads the kept version, fscks clean.
     let raw = fs.device().as_bytes().to_vec();
@@ -2329,7 +2329,7 @@ fn fileversions_selftest() {
         && UnaFS::mount(MemDevice::from_bytes(raw)).is_ok_and(|mut m| {
             !m.versioning()
                 && read_version_on(&mut m, "/big.bin", 0).is_ok_and(|d| d.len() == big.len() && d[0] == 1)
-                && m.fsck(false).is_ok_and(|r| r.is_clean() && r.versions == 1)
+                && m.fsck(false).is_ok_and(|r| r.is_clean() && r.versions == 10)
         });
     let face = fileversions_face(); let pass = writes == 10 && kept == 8 && bytes_ok && restore && bound && v7reader && face.0; // QUARRYVERSIONS (B732): the Quarry face's legs (`fileversions_face`, file tail). LINE-NEUTRAL fold, code before the comment.
     serial_println!(

@@ -57,7 +57,7 @@ const LEDGER_TAG: [u8; 4] = *b"LDGR";
 /// One kept version of a file, as stored in its ring.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VersionEntry {
-    /// Volume-monotone capture number (the bound drops the lowest first).
+    /// Volume-monotone capture number (a permit lists versions by it; the oldest listed go first).
     pub seq: u64,
     /// The contents' modification time (unix seconds) when they were replaced.
     pub mtime: u64,
@@ -292,7 +292,8 @@ impl<D: BlockDevice> UnaFS<D> {
         self.versioning
     }
 
-    /// FILEVERSIONS (B714): the volume bound in blocks ([`BOUND_PCT`] % of the volume).
+    /// FILEVERSIONS (B714): the volume bound in blocks ([`BOUND_PCT`] % of the volume). UNAFSPERMIT (SR10262, R2-5): a
+    /// REPORTED figure (compare `version_census()?.kept`); nothing is removed for it.
     pub fn version_bound_blocks(&self) -> u64 {
         self.superblock.block_count.saturating_mul(BOUND_PCT) / 100
     }
@@ -365,7 +366,6 @@ impl<D: BlockDevice> UnaFS<D> {
         inode.size = chosen.size;
         stamp_data(&mut inode);
         self.write_inode(&inode)?;
-        self.versions_bound()?;
         self.maybe_commit()
     }
 
@@ -418,8 +418,9 @@ impl<D: BlockDevice> UnaFS<D> {
     }
 
     /// Push `held` as `inode`'s newest version (it cost `released` blocks), drop the ring's oldest past
-    /// [`RING_MAX`], and re-summarise the inode's ledger row. The caller writes `inode`, then runs
-    /// [`versions_bound`](Self::versions_bound).
+    /// [`RING_MAX`] (the file's own, counted in `versions_dropped`), and re-summarise the inode's ledger row. The caller
+    /// writes `inode`. UNAFSPERMIT (SR10262, R2-5): no volume bound runs after it — the 10 % figure is reported
+    /// ([`version_bound_blocks`](Self::version_bound_blocks)), never a reason to remove.
     pub(crate) fn version_keep(&mut self, inode: &mut Inode, held: Held, released: u64) -> Result<(), FileSystemError> {
         let mut ledger = self.version_ledger()?;
         let mut ring = decode_ring(&inode.versions)?;
@@ -441,57 +442,69 @@ impl<D: BlockDevice> UnaFS<D> {
         self.put_ledger(&ledger)
     }
 
-    /// The volume bound: while the rings together keep more than [`version_bound_blocks`](Self::version_bound_blocks),
-    /// drop the OLDEST version anywhere (lowest `seq`) and release its references.
-    pub(crate) fn versions_bound(&mut self) -> Result<(), FileSystemError> {
-        let bound = self.version_bound_blocks();
+    /// UNAFSPERMIT (SR10262, R2-1/R2-4): remove exactly the listed (inode, seq) versions that still exist, in the open
+    /// transaction (the caller commits): their references released, each ring and ledger row rewritten once, every
+    /// removal counted in the transaction's `versions_permitted` and named for [`last_permitted`](Self::last_permitted).
+    /// The ONLY removal of a kept version by a permit; no path removes an unlisted one.
+    pub(crate) fn versions_remove_listed(&mut self, pairs: &[(u64, u64)]) -> Result<u64, FileSystemError> {
+        let mut ids: Vec<u64> = pairs.iter().map(|&(id, _)| id).collect();
+        ids.sort_unstable();
+        ids.dedup();
         let mut ledger = self.version_ledger()?;
-        let mut changed = false;
-        while ledger.kept() > bound && self.drop_oldest_in(&mut ledger)? {
-            changed = true;
-        }
-        if changed {
-            self.put_ledger(&ledger)?;
-        }
-        Ok(())
-    }
-
-    /// Drop the OLDEST version anywhere (lowest `seq`) out of `ledger` and release its references (a stale
-    /// row whose inode is gone is just removed). `false` = the ledger has no rows. The caller puts the ledger.
-    fn drop_oldest_in(&mut self, ledger: &mut Ledger) -> Result<bool, FileSystemError> {
-        let Some(pos) = (0..ledger.rows.len()).min_by_key(|&i| (ledger.rows[i].oldest_seq, ledger.rows[i].inode)) else {
-            return Ok(false);
-        };
-        let id = ledger.rows[pos].inode;
-        let mut inode = match self.read_inode(id) {
-            Ok(i) => i,
-            Err(FileSystemError::NotFound) => {
-                ledger.rows.remove(pos);
-                return Ok(true);
+        let mut removed = 0u64;
+        for id in ids {
+            let mut inode = match self.read_inode(id) {
+                Ok(i) => i,
+                Err(FileSystemError::NotFound) => continue,
+                Err(e) => return Err(e),
+            };
+            let ring = decode_ring(&inode.versions)?;
+            let (gone, keep): (Vec<VersionEntry>, Vec<VersionEntry>) =
+                ring.into_iter().partition(|e| pairs.iter().any(|&(i, s)| i == id && s == e.seq));
+            if gone.is_empty() {
+                continue;
             }
-            Err(e) => return Err(e),
-        };
-        let mut ring = decode_ring(&inode.versions)?;
-        if !ring.is_empty() {
-            let gone = ring.remove(0);
-            self.txn_versions_dropped += 1; // UNAFSCONTRACT5 (SR10261): counted where the transaction lands
-            self.decref_extents(&gone.extents);
-            inode.versions = encode_ring(&ring);
+            for e in &gone {
+                self.decref_extents(&e.extents);
+                self.txn_permitted.push((id, e.seq));
+            }
+            removed += gone.len() as u64;
+            inode.versions = encode_ring(&keep);
             self.write_inode(&inode)?;
+            ledger.set_row(id, &keep);
         }
-        ledger.set_row(id, &ring);
-        Ok(true)
+        if removed > 0 {
+            self.put_ledger(&ledger)?;
+            self.txn_versions_permitted += removed;
+        }
+        Ok(removed)
     }
 
-    /// A full volume's room (`write_data`/`truncate_data` on `NoSpace`): drop the oldest version anywhere, one
-    /// row's oldest entry, in the open transaction. `false` = no version is kept anywhere.
-    pub(crate) fn version_drop_oldest(&mut self) -> Result<bool, FileSystemError> {
-        let mut ledger = self.version_ledger()?;
-        let dropped = self.drop_oldest_in(&mut ledger)?;
-        if dropped {
-            self.put_ledger(&ledger)?;
+    /// UNAFSPERMIT (SR10262, R3-C-1, condition 10): `replace_fresh`'s carry — `old`'s ring moves to the new inode
+    /// `new_id` (entries keep their seq; the ledger row moves to the new id), and while versioning is on `old`'s
+    /// contents become the newest kept version there (references MOVE: `old.chunks` is emptied, so releasing `old`
+    /// frees neither). Under the ring cap the push removes that file's own oldest version, counted in
+    /// `versions_dropped`, never `versions_permitted`. `old.versions` is emptied too.
+    pub(crate) fn versions_carry(&mut self, old: &mut Inode, new_id: u64) -> Result<(), FileSystemError> {
+        let ring = decode_ring(&old.versions)?;
+        let keep = self.versioning && old.kind == FileKind::File && (old.size > 0 || !old.chunks.is_empty());
+        if ring.is_empty() && !keep {
+            return Ok(());
         }
-        Ok(dropped)
+        let mut new = self.read_inode(new_id)?;
+        new.versions = core::mem::take(&mut old.versions);
+        let mut ledger = self.version_ledger()?;
+        ledger.set_row(old.id, &[]);
+        ledger.set_row(new_id, &ring);
+        self.put_ledger(&ledger)?;
+        if keep {
+            let bc = self.superblock.block_count;
+            let released = block_set(&old.chunks, bc).len() as u64;
+            let held = Held { chunks: core::mem::take(&mut old.chunks), size: old.size, mtime: old.mtime };
+            old.size = 0;
+            self.version_keep(&mut new, held, released)?;
+        }
+        self.write_inode(&new)
     }
 
     /// `unlink`: release every version of `inode` (their references) and its ledger row. The ring's own

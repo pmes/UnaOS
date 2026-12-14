@@ -15,8 +15,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! FILEVERSIONS (rmbp-ledger B714) M2: an overwrite keeps the old contents as a version of the inode
-//! (unafs-records.md §R17). Ten writes keep eight versions with their bytes; the volume bound drops the
-//! oldest version anywhere; a remount keeps them; a restore round-trips; unlink releases them; and a
+//! (unafs-records.md §R17). Ten writes keep eight versions with their bytes; the volume bound is reported
+//! and removes nothing (UNAFSPERMIT SR10262: only a person's permit removes a version); a remount keeps them; a restore round-trips; unlink releases them; and a
 //! reader built before the record (the pre-B714 inode-block decode, reproduced below) opens every inode
 //! block of a versioned volume whose stamp is still 7.
 
@@ -138,8 +138,9 @@ fn restore_round_trips() {
     assert!(fs.restore_version(id, 99).is_err());
 }
 
+/// UNAFSPERMIT (SR10262, R2-5): the 10 % bound is a reported figure — an overwrite past it removes nothing.
 #[test]
-fn bound_drops_the_oldest_version_anywhere() {
+fn the_bound_is_reported_and_removes_nothing() {
     let mut fs = vol(1024);
     let bound = fs.version_bound_blocks();
     assert_eq!(bound, 102);
@@ -153,19 +154,21 @@ fn bound_drops_the_oldest_version_anywhere() {
     fs.write_data(b, 0, &content(4, 40 * blk)).unwrap(); // b1: 40
     fs.write_data(b, 0, &content(5, 40 * blk)).unwrap(); // b2: 40 — 100 kept, under 102
     assert_eq!(fs.version_ledger().unwrap().kept(), 100);
-    assert_eq!(fs.versions(a).unwrap().len(), 1);
-    fs.write_data(b, 0, &content(6, 40 * blk)).unwrap(); // b3: 140 → a1 (the oldest anywhere) then b1 go
-    assert!(fs.versions(a).unwrap().is_empty(), "the oldest version anywhere went first");
+    let dropped0 = fs.commit_stats().versions_dropped;
+    fs.write_data(b, 0, &content(6, 40 * blk)).unwrap(); // b3: 140 kept, past the bound: nothing removed
+    assert_eq!(fs.versions(a).unwrap().len(), 1, "a1 stays");
     let v = fs.versions(b).unwrap();
-    assert_eq!(v.len(), 2);
+    assert_eq!(v.len(), 3);
     assert_eq!(fs.read_version(b, 0, 0, 40 * blk as u64).unwrap(), content(5, 40 * blk));
-    assert_eq!(fs.read_version(b, 1, 0, 40 * blk as u64).unwrap(), content(4, 40 * blk));
+    assert_eq!(fs.read_version(b, 2, 0, 40 * blk as u64).unwrap(), content(3, 40 * blk));
     let kept = fs.version_ledger().unwrap().kept();
-    assert_eq!(kept, 80);
-    assert!(kept <= bound);
+    assert_eq!(kept, 140);
+    assert!(kept > bound, "reported past the bound");
+    assert_eq!(fs.version_census().unwrap().kept, 140);
+    assert_eq!(fs.commit_stats().versions_dropped, dropped0);
     let r = fs.fsck(false).unwrap();
     assert!(r.is_clean(), "{r:?}");
-    assert_eq!(r.version_blocks, 80);
+    assert_eq!(r.version_blocks, 140);
 }
 
 #[test]
@@ -320,27 +323,42 @@ fn restore_refuses_a_version_whose_blocks_lost_their_references() {
     assert_eq!(fs.versions(id).unwrap().len(), 1);
 }
 
+/// UNAFSPERMIT (SR10262): a full volume refuses an overwrite with NoSpace and keeps every version (no permit); the
+/// same overwrite inside a permit listing the oldest version spends exactly it and lands.
 #[test]
-fn a_full_volume_spends_the_oldest_version_before_it_refuses_an_overwrite() {
-    let mut fs = vol(512);
-    let root = fs.superblock().root_inode;
-    let doc = fs.create_file(root, "doc.bin".into()).unwrap();
+fn a_full_volume_refuses_an_overwrite_unless_a_permit_names_the_version() {
+    let build = || {
+        let mut fs = vol(512);
+        let root = fs.superblock().root_inode;
+        let doc = fs.create_file(root, "doc.bin".into()).unwrap();
+        let blk = BLOCK_SIZE as usize;
+        fs.write_data(doc, 0, &content(1, 30 * blk)).unwrap();
+        fs.write_data(doc, 0, &content(2, 30 * blk)).unwrap(); // one version: 30 blocks kept
+        assert_eq!(fs.version_ledger().unwrap().kept(), 30);
+        fs.set_versioning(false);
+        let fill = fs.create_file(root, "fill.bin".into()).unwrap();
+        let mut at = 0u64;
+        while fs.free_blocks() > 12 {
+            fs.write_data(fill, at, &content(9, blk)).unwrap();
+            at += BLOCK_SIZE;
+        }
+        fs.set_versioning(true);
+        assert!(fs.free_blocks() < 20, "the volume is full: {}", fs.free_blocks());
+        (fs, doc)
+    };
     let blk = BLOCK_SIZE as usize;
-    fs.write_data(doc, 0, &content(1, 30 * blk)).unwrap();
-    fs.write_data(doc, 0, &content(2, 30 * blk)).unwrap(); // one version: 30 blocks kept
-    assert_eq!(fs.version_ledger().unwrap().kept(), 30);
-    // Fill the volume to a dozen free blocks with versioning off (so the filler spends no version): too few for
-    // a 20-block overwrite, enough for the drop's own metadata transaction (a volume at 0 free cannot run one).
-    fs.set_versioning(false);
-    let fill = fs.create_file(root, "fill.bin".into()).unwrap();
-    let mut at = 0u64;
-    while fs.free_blocks() > 12 {
-        fs.write_data(fill, at, &content(9, blk)).unwrap();
-        at += BLOCK_SIZE;
-    }
-    fs.set_versioning(true);
-    assert!(fs.free_blocks() < 20, "the volume is full: {}", fs.free_blocks());
-    fs.write_data(doc, 0, &content(3, 20 * blk)).expect("the oldest version gives its room to the overwrite");
+    // No permit: NoSpace, the version kept, the file unchanged.
+    let (mut fs, doc) = build();
+    let v0 = fs.versions(doc).unwrap();
+    assert!(matches!(fs.write_data(doc, 0, &content(3, 20 * blk)), Err(FileSystemError::NoSpace)));
+    assert_eq!(fs.versions(doc).unwrap(), v0);
+    assert_eq!(fs.read_data(doc, 0, 30 * blk as u64).unwrap(), content(2, 30 * blk));
+    // A permit naming the oldest version: exactly it goes, the overwrite lands and keeps its own.
+    let (mut fs, doc) = build();
+    let seq = fs.versions(doc).unwrap()[0].seq;
+    let r = fs.with_room_permit(unafs::RoomPermit::versions([(doc, seq)]), |fs| fs.write_data(doc, 0, &content(3, 20 * blk))).unwrap();
+    r.expect("the permitted version gives its room");
+    assert_eq!(fs.last_permitted(), &[(doc, seq)]);
     let mut want = content(3, 20 * blk);
     want.extend_from_slice(&content(2, 30 * blk)[20 * blk..]);
     assert_eq!(fs.read_data(doc, 0, 30 * blk as u64).unwrap(), want);
