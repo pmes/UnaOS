@@ -379,7 +379,10 @@ pub fn selftest() {
     let classify = !root && apps_root && vol == "apptrust-probe";
     let obj = crate::fs::assoc::object_path(PROBE_MIME);
     let sig_obj = crate::fs::appres::signature_object(PROBE_SIG);
-    let attrs = mt.list_attrs("/", KERNEL_PRINCIPAL).is_ok() && (mt.stat(&obj).is_ok() || mt.create(&obj, NodeKind::File, KERNEL_PRINCIPAL).is_ok());
+    // FIXTURESAFE (SR10275): the probe's type and signature objects are removed at the end only if this run made them.
+    let mut fx = crate::fs::fixture::Fx::names_in("/", KERNEL_PRINCIPAL);
+    let sig_was = mt.stat(&sig_obj).is_ok();
+    let attrs = mt.list_attrs("/", KERNEL_PRINCIPAL).is_ok() && (mt.stat(&obj).is_ok() || (mt.create(&obj, NodeKind::File, KERNEL_PRINCIPAL).is_ok() && fx.own(&obj, false)));
 
     // foreign=listed: APPRES's admission of a foreign sight lists it and publishes nothing.
     let probe = crate::fs::appres::probe_app(fpath, PROBE_SIG, PROBE_MIME);
@@ -417,10 +420,10 @@ pub fn selftest() {
         "skip"
     };
     // Leave nothing: the probe type object, its signature object, the foreign row, any grant.
-    if attrs {
-        let _ = mt.unlink(&obj, KERNEL_PRINCIPAL);
-        let _ = mt.unlink(&sig_obj, KERNEL_PRINCIPAL);
+    if attrs && !sig_was {
+        fx.own(&sig_obj, false); // made by this run's admission
     }
+    let _ = fx.close(&mt);
     FOREIGN.lock().retain(|x| x.path != fpath);
     GRANTS.lock().retain(|g| g.path != fpath && !g.path.ends_with("PROBE2.ELF"));
     crate::fs::appres::forget(fpath);
@@ -538,12 +541,19 @@ fn copy_probe(mt: &MountTable) -> (&'static str, String) {
     };
     const F: &str = "/apps/APTCOPY.TMP";
     const G: &str = "/apps/APTANON.TMP";
-    let _ = mt.unlink(F, KERNEL_PRINCIPAL);
-    let _ = mt.unlink(G, KERNEL_PRINCIPAL);
-    let made = mt.create(F, NodeKind::File, &p).is_ok() && mt.write(F, 0, b"apptrust2", &p).is_ok();
+    // FIXTURESAFE (SR10275): the location (/apps's ACL) is what this tests, so its two names are made there by
+    // exclusive creates (fs::fixture::Fx::names_in) and removed only if made; a taken name SKIPs the leg untouched.
+    if let Some(n) = [F, G].iter().find(|n| mt.stat(n).is_ok()) {
+        return ("skip", alloc::format!("{} reason=name-exists name={}", p, n));
+    }
+    let mut fx = crate::fs::fixture::Fx::names_in("/apps", KERNEL_PRINCIPAL);
+    let created = mt.create(F, NodeKind::File, &p).is_ok() && fx.own(F, false);
+    let made = created && mt.write(F, 0, b"apptrust2", &p).is_ok();
     let anon = matches!(mt.create(G, NodeKind::File, "anon"), Err(crate::fs::vfs::VfsError::Denied));
-    let _ = mt.unlink(G, KERNEL_PRINCIPAL);
-    let _ = mt.unlink(F, KERNEL_PRINCIPAL);
+    if !anon && mt.stat(G).is_ok() {
+        fx.own(G, false);
+    }
+    let _ = fx.close(mt);
     (if made { "rootacl" } else { "REFUSED" }, alloc::format!("{} anon={}", p, if anon { "refused" } else { "ADMITTED" }))
 }
 

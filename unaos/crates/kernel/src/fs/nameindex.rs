@@ -119,11 +119,17 @@ pub fn selftest() {
     let (hits, scanned) = probe.as_ref().map(|f| (f.hits.len(), f.scanned)).unwrap_or((0, 0));
     let testf = crate::shell::vfs_mount_table().stat("/system/test-f").is_ok();
     let testf_ok = !testf || probe.as_ref().map(|f| f.hits.iter().any(|h| h.path.starts_with("/system/test-f"))).unwrap_or(false);
+    // FIXTURESAFE (SR10275): the KAT's two names in `/var` are made by this run (an exclusive create); when either is
+    // already there the KAT is skipped and nothing is touched (before, both were unlinked first).
+    let vt = crate::shell::vfs_mount_table();
+    let taken = ["/var/NameIndexKat.txt", "/var/nikat-moved.txt"].iter().any(|p| vt.stat(p).is_ok());
+    if taken {
+        serial_println!(":: NAMEINDEX: names={} prefix_ms={} src=index -> SKIP reason=name-exists (/var/NameIndexKat.txt or /var/nikat-moved.txt) ::", names, prefix_ms);
+        return;
+    }
     let kat = crate::fs::unafs::with_unafs(|fs| -> Result<&'static str, &'static str> {
         let count = |fs: &mut crate::fs::unafs::KernelUnaFS, q: &str| fs.find_names(q, 8).map(|f| f.hits.iter().filter(|h| h.path.contains("ikat") || h.path.contains("IndexKat")).count()).unwrap_or(99);
         let var = fs.resolve_path("/var").map_err(|_| "no-var")?;
-        let _ = fs.unlink(var, "NameIndexKat.txt");
-        let _ = fs.unlink(var, "nikat-moved.txt");
         fs.create_file(var, alloc::string::String::from("NameIndexKat.txt")).map_err(|_| "create")?;
         if count(fs, "NAMEINDEXK") != 1 {
             let _ = fs.unlink(var, "NameIndexKat.txt");
@@ -201,7 +207,7 @@ fn tx_deleted(i: usize) -> bool {
     i % 10 == 5
 }
 
-/// Remove the fixture's tree (a stale one from an interrupted run, and the run's own at the end).
+/// Remove the fixture's own tree at the end of a run (FIXTURESAFE: only ever over the TX_ROOT that run made fresh).
 fn tx_clear(mt: &crate::fs::vfs::MountTable) {
     use crate::fs::vfs::KERNEL_PRINCIPAL;
     for d in 0..TX_DIRS {
@@ -232,15 +238,20 @@ pub fn tx_selftest() {
     }
     let chunks0 = CHUNKS.load(Ordering::Acquire);
     let mt = crate::shell::vfs_mount_table();
-    tx_clear(&mt);
     if mt.stat("/var").is_err() {
         fail("no-var");
         return;
     }
-    if mt.create(TX_ROOT, NodeKind::Dir, KERNEL_PRINCIPAL).is_err() {
-        fail("mkdir");
-        return;
-    }
+    // FIXTURESAFE (SR10275): TX_ROOT is the fixture's own, made fresh by an exclusive create; a `/var/nixtx` already
+    // there (the person's, or a stopped run's) SKIPs and is left as it is. Before, `tx_clear` emptied it first.
+    // `tx_clear` now runs only over the tree this run made.
+    let fx = match crate::fs::fixture::Fx::open(&mt, "/var", "nixtx") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: NAMEINDEXTX: created=0 renamed=0 deleted=0 hits=0 misses=0 stale=0 per_op_us=0 -> SKIP reason={} ::", why);
+            return;
+        }
+    };
     for d in 0..TX_DIRS {
         if mt.create(&alloc::format!("{}/d{:02}", TX_ROOT, d), NodeKind::Dir, KERNEL_PRINCIPAL).is_err() {
             tx_clear(&mt);
@@ -305,6 +316,7 @@ pub fn tx_selftest() {
     let rebuild = CHUNKS.load(Ordering::Acquire).wrapping_sub(chunks0);
     let ready_after = ready();
     tx_clear(&mt);
+    let _ = fx.close(&mt);
     let survivors = TOTAL - TOTAL / 10;
     let reason = if c_err + r_err + u_err > 0 {
         "op-err"

@@ -124,9 +124,15 @@ pub fn selftest() {
     let owner = if stamped(&mt, "/system") { SYSTEM_OWNER } else { "none" };
     const F: &str = "/system/types/.rootacl-scratch";
     const G: &str = "/system/types/.rootacl-anon";
-    let _ = mt.unlink(F, KERNEL_PRINCIPAL);
-    let _ = mt.unlink(G, KERNEL_PRINCIPAL);
-    let made = mt.create(F, NodeKind::File, KERNEL_PRINCIPAL).is_ok() && mt.write(F, 0, b"rootacl", KERNEL_PRINCIPAL).is_ok();
+    // FIXTURESAFE (SR10275): the location (/system/types's ACL) is what this tests, so its two names are fixed; when
+    // either is already there the fixture SKIPs and touches nothing. F is an exclusive create (fs::fixture::Fx::names_in);
+    // G is removed at the end only if the anon create (which must be refused) made it.
+    if let Some(n) = [F, G].iter().find(|n| mt.stat(n).is_ok()) {
+        serial_println!(":: ROOTACL: owner={} trees={} anon_write=- admin_write=- -> SKIP reason=name-exists name={} ::", owner, trees, n);
+        return;
+    }
+    let mut fx = crate::fs::fixture::Fx::names_in("/system/types", KERNEL_PRINCIPAL);
+    let made = fx.file_at(&mt, F, b"rootacl");
     let anon = "anon";
     let tok = |r: bool| if r { "refused" } else { "ADMITTED" };
     let w = matches!(mt.write(F, 0, b"x", anon), Err(VfsError::Denied));
@@ -144,8 +150,10 @@ pub fn selftest() {
         }
         None => "no-admin",
     };
-    let _ = mt.unlink(G, KERNEL_PRINCIPAL);
-    let _ = mt.unlink(F, KERNEL_PRINCIPAL);
+    if !c && mt.stat(G).is_ok() {
+        fx.own(G, false);
+    }
+    let _ = fx.close(&mt);
     let anon_write = w && c && a && u; #[cfg(target_arch = "x86_64")] let _ = machine_store_leg(&mt); let _ = store_open_leg(admin.as_deref()); // MACHINESTOREFATROOT (rmbp-ledger B1160): the SYS_OPEN road's shared machine-store verdict, both arches (file tail), its own summary line. MACHINESTOREACL (rmbp-ledger B1150): the no-session settings folder's ring-3 refusal leg (file tail); its own summary line, not in ROOTACL's PASS. LINE-NEUTRAL append, code first
     let pass = made && owner == SYSTEM_OWNER && trees == TREES.len() && anon_write && r && admin_tok != "REFUSED";
     serial_println!(
@@ -200,7 +208,7 @@ pub fn stamp_store(mt: &MountTable, dir: &str) -> bool {
 
 /// MACHINESTORE leg of `tests rootacl`: the folder laid at kernel authority only when absent (removed after if still
 /// empty), stamped by [`stamp_store`]; then, through the ring-3 path door's body as `anon`, a write (a trailing newline
-/// at EOF of `general`, else of a kernel-laid scratch file; a wrongly admitted byte is truncated back) and a create
+/// at EOF of a kernel-laid scratch file, never the person's `general` (FIXTURESAFE SR10275); a wrongly admitted byte is truncated back) and a create
 /// beside it must both be `-EACCES`, and an `anon` read of the target must still open. One summary line.
 #[cfg(target_arch = "x86_64")]
 fn machine_store_leg(mt: &MountTable) -> bool {
@@ -211,13 +219,20 @@ fn machine_store_leg(mt: &MountTable) -> bool {
     let general = alloc::format!("{}/general", dir);
     let scratch = alloc::format!("{}/machinestore-probe", dir);
     let anon_new = alloc::format!("{}/machinestore-anon", dir);
-    let _ = mt.unlink(&anon_new, KERNEL_PRINCIPAL);
-    let is_general = matches!(mt.stat(&general), Ok(s) if matches!(s.kind, NodeKind::File));
-    let target = if is_general { general } else { scratch };
-    let laid = !is_general && {
-        let _ = mt.unlink(&target, KERNEL_PRINCIPAL);
-        mt.create(&target, NodeKind::File, KERNEL_PRINCIPAL).is_ok() && mt.write(&target, 0, b"probe\n", KERNEL_PRINCIPAL).is_ok()
-    };
+    // FIXTURESAFE (SR10275): the probe names in the machine store's folder are made by this run or not at all: when any
+    // is already there the leg SKIPs and touches nothing. The write probe targets the fixture's own scratch file, never
+    // the person's `general` store (before, `general` itself took the anon write and a truncate back).
+    let plant = alloc::format!("{}/machinestore-plant", dir);
+    if let Some(n) = [&scratch, &anon_new, &plant].iter().find(|n| mt.stat(n).is_ok()) {
+        if made_dir {
+            let _ = mt.remove_dir(&dir, KERNEL_PRINCIPAL);
+        }
+        serial_println!(":: MACHINESTORE: owner={} write=- create=- read=- plant=- boot=- fat-create=- fat-rename=- -> SKIP reason=name-exists name={} ::", if owned { SYSTEM_OWNER } else { "none" }, n);
+        return false;
+    }
+    let _ = general;
+    let target = scratch;
+    let laid = mt.create(&target, NodeKind::File, KERNEL_PRINCIPAL).is_ok() && mt.write(&target, 0, b"probe\n", KERNEL_PRINCIPAL).is_ok();
     let size = mt.stat(&target).map(|s| s.size as u64).unwrap_or(0);
     let we = path_write_as(&target, 0, size, b"\n", "anon");
     if we >= 0 {
@@ -230,8 +245,6 @@ fn machine_store_leg(mt: &MountTable) -> bool {
     let read = mt.open_read(&target, "anon").is_ok();
     // MACHINESTOREPLANT (rmbp-ledger B1156): plant as `anon` before the stamp (the folder's row lifted at kernel authority),
     // re-stamp, then prefs' ONE reader (`read_all` via `prefs::store_read`) must refuse the planted file. Named in-place hunk.
-    let plant = alloc::format!("{}/machinestore-plant", dir);
-    let _ = mt.unlink(&plant, KERNEL_PRINCIPAL);
     let _ = mt.remove_attr(&dir, "owner", KERNEL_PRINCIPAL);
     let pe: i64 = if mt.create(&plant, NodeKind::File, KERNEL_PRINCIPAL).is_ok() && mt.write(&plant, 0, b"[system]\n", KERNEL_PRINCIPAL).is_ok() && mt.set_attr(&plant, "owner", AttrValue::Str(String::from("anon")), KERNEL_PRINCIPAL).is_ok() { 0 } else { -1 }; // MACHINESTOREKERNELONLY (B1174): the VFS path wall refuses ring 3's plant at any stamp state, so the pre-wall plant is laid at kernel authority carrying the `owner=anon` row a ring-3 create stamped (fs/vfs.rs create). Named in-place hunk
     let restamped = stamp_store(mt, &dir);
@@ -265,7 +278,7 @@ fn machine_store_leg(mt: &MountTable) -> bool {
         if fat_create { "refused" } else { "ADMITTED" },
         if fat_rename { "refused" } else { "ADMITTED" },
         if pass { "PASS" } else { "FAIL" },
-        if is_general { "general" } else { "scratch" },
+        "scratch",
         we,
         made_dir as u8,
         if fat_near { "ok" } else { "REFUSED" },
@@ -384,7 +397,9 @@ fn machine_store_fat_leg() -> (bool, bool, bool) {
         let _ = t.unlink(NEW, KERNEL_PRINCIPAL);
     }
     let fat_create = matches!(c, Err(VfsError::Denied));
-    let fat_rename = matches!(t.rename("/machinestore-fat.toml", "/settings/prefs.toml", "anon"), Err(VfsError::Denied));
+    // FIXTURESAFE (SR10275): the rename's source is a name no one keeps; if one is there the probe is not sent (a broken
+    // wall would then move it over the machine's prefs.toml), and the leg answers false.
+    let fat_rename = t.stat("/machinestore-fat.toml").is_err() && matches!(t.rename("/machinestore-fat.toml", "/settings/prefs.toml", "anon"), Err(VfsError::Denied));
     let fat_near = match t.resolve("/") {
         Ok((root, _)) => t.machine_store_wall(root, "settingsx/a", "anon").is_ok() && t.machine_store_wall(root, "settings/x", KERNEL_PRINCIPAL).is_ok(),
         Err(_) => false,

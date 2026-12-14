@@ -289,7 +289,7 @@ pub fn bus_fulfil(verb: u8, body: &[u8], principal: &str, text: &mut Vec<u8>) ->
 ///
 /// Witness: `:: ATTRSURF: set=<n> get=<n> list=<n> query=<n> denied=<n> dir=<d> -> PASS|FAIL ::`.
 pub fn selftest() {
-    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as K};
+    use crate::fs::vfs::KERNEL_PRINCIPAL as K;
     const A: &str = "user:attra#9001";
     const B: &str = "user:attrb#9002";
     let mt = table();
@@ -300,11 +300,20 @@ pub fn selftest() {
         serial_println!(":: ATTRSURF: set=0 get=0 list=0 query=0 denied=0 reason=no-unafs-volume -> SKIP ::");
         return;
     };
-    let path = if dir == "/" { String::from("/ATTRSURF.T") } else { alloc::format!("{}/ATTRSURF.T", dir) };
-    let _ = mt.unlink(&path, K);
+    // FIXTURESAFE (SR10275): the file is an exclusive create in the fixture's own fresh folder `<dir>/ATTRFX`; a taken
+    // name SKIPs and nothing is touched (before, `<dir>/ATTRSURF.T` was unlinked first).
+    let mut fx = match crate::fs::fixture::Fx::open(&mt, dir, "ATTRFX") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: ATTRSURF: set=0 get=0 list=0 query=0 denied=0 dir={} -> SKIP reason={} ::", dir, why);
+            return;
+        }
+    };
+    let path = fx.at("ATTRSURF.T");
     // Created by the kernel, then GIVEN an owner — the one place a reserved key is set, and only the
     // kernel may (a non-kernel `owner` write is refused by the adapter).
-    if mt.create(&path, NodeKind::File, K).is_err() || mt.set_attr(&path, "owner", AttrValue::Str(String::from(A)), K).is_err() {
+    if !fx.file_at(&mt, &path, b"") || mt.set_attr(&path, "owner", AttrValue::Str(String::from(A)), K).is_err() {
+        let _ = fx.close(&mt);
         serial_println!(":: ATTRSURF: set=0 get=0 list=0 query=0 denied=0 dir={} reason=create -> FAIL ::", dir);
         return;
     }
@@ -337,7 +346,7 @@ pub fn selftest() {
         + matches!(mt.set_attr(&path, "attrsurf.n", AttrValue::Int(7), B), Err(VfsError::Denied)) as u32
         + (!hits(eq, B)) as u32;
     let removed = mt.remove_attr(&path, "attrsurf.s", A).is_ok() && !hits(eq, A);
-    let _ = mt.unlink(&path, K);
+    let _ = fx.close(&mt);
     let pass = set == 3 && get == 3 && list == 3 && query == 2 && denied == 3 && removed;
     serial_println!(
         ":: ATTRSURF: set={} get={} list={} query={} denied={} removed={} dir={} -> {} ::",
