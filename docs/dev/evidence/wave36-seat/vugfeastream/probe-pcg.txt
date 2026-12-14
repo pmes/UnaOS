@@ -1,0 +1,89 @@
+== cantilever h 3.333 T10: DOF 17568 nnz(Kc) 641016 Kc bytes 10396808
+  ||Kc||_2 ~ 5.3715e6 (power, 60 it); RCM + permute 0.25 s; profile natural 129219282 rcm 5126445
+  nat Jacobi3 tol 1e-9: it 1747 true res 8.067e-10 time 28.41 s heap 1124352 B (16.26 ms/it)
+  nat Jacobi3 tol 1e-10: NOT CONVERGED at the cap 6988: true res 1.116e-10 time 225.96 s
+    eps ||K|| ||u|| / ||f|| = 6.768e-10
+  nat Ic0 tol 1e-9: it 559 true res 6.010e-10 time 27.81 s heap 5830848 B (49.75 ms/it)
+start cant3 5.81
+== cantilever h 3.333 T10: DOF 17568 nnz(Kc) 641016 Kc bytes 10396808
+  ||Kc||_2 ~ 5.3715e6 (power, 60 it); RCM + permute 0.34 s; profile natural 129219282 rcm 5126445
+  nat Jacobi3 setup only: 0.03 s heap 1124352 B
+  nat Jacobi3 tol 1e-9: it 1747 true res 8.067e-10 time 24.26 s heap 1124352 B (13.89 ms/it)
+  nat Jacobi3 tol 1e-10: NOT CONVERGED at the cap 3494: true res 1.160e-10 time 57.46 s
+    eps ||K|| ||u|| / ||f|| = 6.768e-10
+  nat Ic0 setup only: 1.75 s heap 5830848 B
+  nat Ic0 tol 1e-9: it 559 true res 6.010e-10 time 17.98 s heap 5830848 B (32.16 ms/it)
+  nat Ic0 tol 1e-10: NOT CONVERGED at the cap 1118: true res 1.615e-10 time 41.31 s
+    eps ||K|| ||u|| / ||f|| = 6.768e-10
+  rcm Ic0 setup only: 1.01 s heap 5830848 B
+  rcm Ic0 tol 1e-9: it 389 true res 5.493e-10 time 11.11 s heap 5830848 B (28.56 ms/it)
+  rcm Ic0 tol 1e-10: NOT CONVERGED at the cap 778: true res 1.420e-10 time 26.70 s
+    eps ||K|| ||u|| / ||f|| = 6.768e-10
+  envelope: profile 5126445 bytes 41714288 heap 41854832 time 22.64 s true res 7.930e-10
+  lambda_min ~ 3.4427e-1 (inverse iteration, 40 it); cond_2(Kc) ~ 1.5603e7; eps cond = 3.464e-9
+  envelope u vs Jacobi3 u at 1e-9: 1.770e-10
+rc=0 cant3
+start lame25 2.41
+== Lame h 2.5: DOF 9801 nnz(Kc) 340545 Kc bytes 5527136
+  ||Kc||_2 ~ 4.1176e6 (power, 60 it); RCM + permute 0.09 s; profile natural 41103310 rcm 3442350
+  nat Jacobi3 setup only: 0.01 s heap 627264 B
+  nat Jacobi3 tol 1e-9: it 406 true res 9.670e-10 time 2.34 s heap 627264 B (5.75 ms/it)
+  nat Jacobi3 tol 1e-10: it 426 true res 9.252e-11 time 2.86 s heap 627264 B (6.71 ms/it)
+  nat Jacobi3 tol 1e-11: it 445 true res 9.479e-12 time 2.84 s heap 627264 B (6.38 ms/it)
+    eps ||K|| ||u|| / ||f|| = 2.649e-13
+  nat Ic0 setup only: 0.89 s heap 3116400 B
+  nat Ic0 tol 1e-9: it 127 true res 7.672e-10 time 2.64 s heap 3116400 B (20.83 ms/it)
+  nat Ic0 tol 1e-10: it 134 true res 8.612e-11 time 2.75 s heap 3116400 B (20.50 ms/it)
+  nat Ic0 tol 1e-11: it 141 true res 7.264e-12 time 2.64 s heap 3116400 B (18.73 ms/it)
+    eps ||K|| ||u|| / ||f|| = 2.649e-13
+  rcm Ic0 setup only: 0.60 s heap 3116400 B
+  rcm Ic0 tol 1e-9: it 96 true res 9.195e-10 time 1.90 s heap 3116400 B (19.75 ms/it)
+  rcm Ic0 tol 1e-10: it 100 true res 9.957e-11 time 2.23 s heap 3116400 B (22.30 ms/it)
+  rcm Ic0 tol 1e-11: it 105 true res 7.029e-12 time 1.96 s heap 3116400 B (18.70 ms/it)
+    eps ||K|| ||u|| / ||f|| = 2.649e-13
+  envelope: profile 3442350 bytes 27930848 heap 28009256 time 16.93 s true res 3.246e-13
+  lambda_min ~ 1.2497e2 (inverse iteration, 40 it); cond_2(Kc) ~ 3.2950e4; eps cond = 7.316e-12
+  envelope u vs Jacobi3 u at 1e-9: 8.089e-11
+rc=0 lame25
+start kirschg16 2.20
+== Kirsch graded n 16: DOF 12420 nnz(Kc) 325056 Kc bytes 5300264
+  ||Kc||_2 ~ 2.5249e7 (power, 60 it); RCM + permute 0.10 s; profile natural 64828002 rcm 3195058
+  nat Jacobi3 setup only: 0.02 s heap 794880 B
+  nat Jacobi3 tol 1e-9: it 806 true res 9.867e-10 time 5.55 s heap 794880 B (6.89 ms/it)
+  nat Jacobi3 tol 1e-10: it 848 true res 9.874e-11 time 5.48 s heap 794880 B (6.46 ms/it)
+  nat Jacobi3 tol 1e-11: it 892 true res 9.973e-12 time 5.54 s heap 794880 B (6.21 ms/it)
+    eps ||K|| ||u|| / ||f|| = 3.414e-12
+  nat Ic0 setup only: 0.59 s heap 3097248 B
+  nat Ic0 tol 1e-9: it 216 true res 8.692e-10 time 3.56 s heap 3097248 B (16.48 ms/it)
+  nat Ic0 tol 1e-10: it 225 true res 8.200e-11 time 3.54 s heap 3097248 B (15.72 ms/it)
+  nat Ic0 tol 1e-11: it 235 true res 9.774e-12 time 3.57 s heap 3097248 B (15.19 ms/it)
+    eps ||K|| ||u|| / ||f|| = 3.414e-12
+  rcm Ic0 setup only: 0.35 s heap 3097248 B
+  rcm Ic0 tol 1e-9: it 199 true res 8.342e-10 time 2.95 s heap 3097248 B (14.81 ms/it)
+  rcm Ic0 tol 1e-10: it 209 true res 9.732e-11 time 3.07 s heap 3097248 B (14.67 ms/it)
+  rcm Ic0 tol 1e-11: it 221 true res 8.024e-12 time 3.20 s heap 3097248 B (14.48 ms/it)
+    eps ||K|| ||u|| / ||f|| = 3.414e-12
+  envelope: profile 3195058 bytes 26057272 heap 26156632 time 13.63 s true res 1.496e-12
+  lambda_min ~ 1.5430e2 (inverse iteration, 40 it); cond_2(Kc) ~ 1.6364e5; eps cond = 3.633e-11
+  envelope u vs Jacobi3 u at 1e-9: 4.562e-11
+rc=0 kirschg16
+start kirsch393 2.09
+== Kirsch uniform h 3.93: DOF 49167 nnz(Kc) 1340641 Kc bytes 21843600
+  ||Kc||_2 ~ 4.6538e6 (power, 60 it); RCM + permute 0.43 s; profile natural 1023951999 rcm 28138102
+  nat Jacobi3 setup only: 0.06 s heap 3146688 B
+  nat Jacobi3 tol 1e-9: it 1184 true res 9.797e-10 time 30.79 s heap 3146688 B (26.00 ms/it)
+  nat Jacobi3 tol 1e-10: it 1240 true res 9.428e-11 time 35.49 s heap 3146688 B (28.62 ms/it)
+  nat Jacobi3 tol 1e-11: it 1284 true res 6.976e-12 time 33.78 s heap 3146688 B (26.31 ms/it)
+    eps ||K|| ||u|| / ||f|| = 2.232e-12
+  nat Ic0 setup only: 3.01 s heap 12691808 B
+  nat Ic0 tol 1e-9: it 355 true res 9.688e-10 time 22.51 s heap 12691808 B (63.40 ms/it)
+  nat Ic0 tol 1e-10: it 371 true res 8.769e-11 time 22.92 s heap 12691808 B (61.78 ms/it)
+  nat Ic0 tol 1e-11: it 383 true res 8.836e-12 time 23.56 s heap 12691808 B (61.51 ms/it)
+    eps ||K|| ||u|| / ||f|| = 2.232e-12
+  rcm Ic0 setup only: 1.55 s heap 12691808 B
+  rcm Ic0 tol 1e-9: it 271 true res 9.834e-10 time 17.02 s heap 12691808 B (62.81 ms/it)
+  rcm Ic0 tol 1e-10: it 285 true res 8.673e-11 time 17.81 s heap 12691808 B (62.48 ms/it)
+  rcm Ic0 tol 1e-11: it 296 true res 9.682e-12 time 17.67 s heap 12691808 B (59.69 ms/it)
+    eps ||K|| ||u|| / ||f|| = 2.232e-12
+rc=0 kirsch393
+ALLDONE

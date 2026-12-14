@@ -280,6 +280,11 @@ pub enum SolveRefusal {
     Asymmetric { row: usize, col: usize, upper: f64, lower: f64 },
     /// A parameter out of its domain: `name` is "rel_tol".
     Parameter { name: &'static str },
+    /// [`SymCsr::from_parts`] was handed a malformed upper-triangle CSR: `why` is "row starts" (`row_start[0]` not 0, a
+    /// decreasing start, or `row_start[n]` not the column count), "diagonal not first" (an empty row, or a row whose first
+    /// column is not its own index) or "columns not ascending" (a repeated or unsorted column); `row` is the row,
+    /// `entry` the offending position in `col` (for "row starts", the start value read).
+    Pattern { row: usize, entry: usize, why: &'static str },
 }
 
 /// `sum(count · size)` saturating, so an absurd size refuses as TooLarge instead of wrapping.
@@ -458,6 +463,65 @@ impl SymCsr {
         Ok(u)
     }
 
+    /// The bytes a [`SymCsr`] of order `n` with `nnz` stored entries holds: the row starts plus one column index and one
+    /// value per entry, saturating (VUGFEASTREAM, LEDGER SR1342). A caller building the parts for
+    /// [`SymCsr::from_parts`] checks this against its budget BEFORE it allocates them.
+    pub fn csr_bytes(n: usize, nnz: usize) -> usize {
+        bytes_of(&[(n.saturating_add(1), W), (nnz, W + F)])
+    }
+
+    /// Take an upper-triangle CSR the caller built itself (VUGFEASTREAM, LEDGER SR1342): `row_start` (n + 1 starts), `col`
+    /// and `val` (one per stored entry), in exactly the form [`SymCsr::from_triplets`] produces — each row holds columns
+    /// `>= row` strictly ascending, its diagonal first and always present. The Vecs are MOVED in, nothing is allocated, so
+    /// there is no budget here: the caller must have checked [`SymCsr::csr_bytes`] (and its own temporaries) against its
+    /// budget before allocating them. One O(nnz) pass validates, each a named refusal: `Dimension` ("row_start", "val"),
+    /// `Pattern` ("row starts", "diagonal not first", "columns not ascending"), `OutOfRange`, `Lower`, `NonFinite`
+    /// ("value"), by row and entry.
+    pub fn from_parts(n: usize, row_start: Vec<usize>, col: Vec<usize>, val: Vec<f64>) -> Result<SymCsr, SolveRefusal> {
+        if row_start.len() != n.saturating_add(1) {
+            return Err(SolveRefusal::Dimension { what: "row_start", expected: n.saturating_add(1), got: row_start.len() });
+        }
+        if val.len() != col.len() {
+            return Err(SolveRefusal::Dimension { what: "val", expected: col.len(), got: val.len() });
+        }
+        if row_start[0] != 0 {
+            return Err(SolveRefusal::Pattern { row: 0, entry: row_start[0], why: "row starts" });
+        }
+        for r in 0..n {
+            if row_start[r + 1] < row_start[r] {
+                return Err(SolveRefusal::Pattern { row: r, entry: row_start[r + 1], why: "row starts" });
+            }
+        }
+        if row_start[n] != col.len() {
+            return Err(SolveRefusal::Pattern { row: n, entry: row_start[n], why: "row starts" });
+        }
+        for r in 0..n {
+            let (s, e) = (row_start[r], row_start[r + 1]);
+            if s == e {
+                return Err(SolveRefusal::Pattern { row: r, entry: s, why: "diagonal not first" });
+            }
+            for p in s..e {
+                let c = col[p];
+                if c >= n {
+                    return Err(SolveRefusal::OutOfRange { entry: p, row: r, col: c, n });
+                }
+                if c < r {
+                    return Err(SolveRefusal::Lower { entry: p, row: r, col: c });
+                }
+                if p == s && c != r {
+                    return Err(SolveRefusal::Pattern { row: r, entry: p, why: "diagonal not first" });
+                }
+                if p > s && c <= col[p - 1] {
+                    return Err(SolveRefusal::Pattern { row: r, entry: p, why: "columns not ascending" });
+                }
+                if !val[p].is_finite() {
+                    return Err(SolveRefusal::NonFinite { what: "value", index: p });
+                }
+            }
+        }
+        Ok(SymCsr { n, row_start, col, val })
+    }
+
     /// The order n.
     pub fn n(&self) -> usize {
         self.n
@@ -516,7 +580,8 @@ impl SymCsr {
 }
 
 /// The bytes [`rcm`] allocates: the adjacency (both directions), the BFS queue, the visit stamps and the permutation.
-fn rcm_bytes(a: &SymCsr) -> usize {
+/// Public (VUGFEASTREAM, LEDGER SR1342) so a caller counting its own peak reads this arithmetic instead of copying it.
+pub fn rcm_bytes(a: &SymCsr) -> usize {
     let n = a.n;
     let off = a.nnz() - n;
     bytes_of(&[(n.saturating_add(1), W), (off.saturating_mul(2), W), (n.saturating_mul(3), W)])

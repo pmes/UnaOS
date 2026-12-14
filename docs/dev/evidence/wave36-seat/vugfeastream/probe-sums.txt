@@ -1,0 +1,13 @@
+| study | road | K checksum (fnv of the CSR bits) | u checksum (fnv of the displacement bits) | cost.bytes | heap peak | iterations | residual |
+| cantilever h 10 | Envelope | b6784c0eb8608688 | ca2b295a7b1355ac | 8692448 | 6131408 | 0 | 5.738e-11 |
+| cantilever h 10 | Pcg | b6784c0eb8608688 | aaa84442b9b5b3e3 | 8692448 | 6131408 | 526 | 7.913e-10 |
+| cantilever h 5 | Envelope | ee065910d0d4c516 | 6c8e5ac02e5d441f | 69442784 | 48955952 | 0 | 3.073e-10 |
+| cantilever h 5 | Pcg | ee065910d0d4c516 | aebfb722e8444754 | 69442784 | 48955952 | 1055 | 7.348e-10 |
+| cantilever h 5 T4 | Envelope | 3e9e0685e000af6e | 41bef05cbfcb31e9 | 11111648 | 7926320 | 0 | 2.924e-11 |
+| cantilever h 5 T4 | Pcg | 3e9e0685e000af6e | 83276a91867acf2e | 11111648 | 7926320 | 343 | 8.826e-10 |
+| lame h 5 | Envelope | f61ef3f19fc9af92 | 62a4f10bdc245a06 | 16942112 | 11949056 | 0 | 5.881e-14 |
+| lame h 5 | Pcg | f61ef3f19fc9af92 | 4177a24fdcc82a3d | 16942112 | 11949056 | 205 | 8.615e-10 |
+| kirsch h 7.86 | Envelope | ea46003182260862 | b1c7a1d0683389ed | 141839456 | 100046752 | 0 | 1.460e-12 |
+| kirsch h 7.86 | Pcg | ea46003182260862 | 7843b2a3ac824e79 | 141839456 | 100046752 | 785 | 9.586e-10 |
+| lame h 5 rotated | Envelope | - | 58ebe66981265d89 | 16942112 | - | 0 | 6.033e-14 |
+| lame h 5 rotated | Pcg | - | 03fd9a6f6d8dd252 | 16942112 | - | 205 | 8.691e-10 |

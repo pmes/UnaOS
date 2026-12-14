@@ -24,6 +24,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use geom_core::Vec3;
+use geom_core::linalg::{Precond, SymCsr};
 use material_core::{Derived, Field, MaterialError, Strength, Voigt6};
 
 use crate::FeaError;
@@ -180,6 +181,8 @@ pub struct Cost {
     pub bytes: usize,
     /// The road that solved it.
     pub road: Road,
+    /// The preconditioner PCG ran with; None on the envelope road.
+    pub precond: Option<Precond>,
     /// PCG iterations (0 on the envelope road).
     pub iterations: usize,
     /// The TRUE relative residual |K_ff u − f| / |f| recomputed after the solve.
@@ -367,9 +370,7 @@ pub(crate) fn results(
     };
     let energy = 0.5 * u.iter().zip(&ku).map(|(a, b)| a * b).sum::<f64>();
     // The estimate's bytes, beside the full K still held, counted before they are allocated.
-    const W: usize = core::mem::size_of::<usize>();
-    const F: usize = core::mem::size_of::<f64>();
-    let held_k = sv.k.nnz().saturating_mul(W + F).saturating_add((u.len() + 1).saturating_mul(W));
+    let held_k = SymCsr::csr_bytes(u.len(), sv.k.nnz());
     let vertices = match a.order {
         Order::T10 => s.mesh.corners as usize,
         Order::T4 => nn,
@@ -407,6 +408,7 @@ pub(crate) fn results(
         constrained: sv.constrained,
         bytes: sv.bytes.max(need),
         road: sv.road,
+        precond: sv.precond,
         iterations: sv.iterations,
         residual: sv.residual,
     };

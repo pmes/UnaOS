@@ -80,7 +80,17 @@ fn the_estimate_keeps_the_peak_and_the_accounted_bytes() {
         let after = PEAK.load(Relaxed) - base;
         println!("| {} | {} | {} | {} | {} | {:.0} |", label, before, after, accounted, r.cost.bytes, ms);
         assert!(after <= before, "{}: the estimate raised the heap peak {} -> {}", label, before, after);
-        assert_eq!(r.cost.bytes, accounted, "{}: the accounted peak is SR1333's", label);
+        // VUGFEASTREAM (SR1342): the accounted peak is no longer SR1333's triplet assembly; it is exact and smaller.
+        let now = match label {
+            "cantilever h 5 envelope" => ACCOUNTED_NOW[0],
+            "Lame h 5 envelope" => ACCOUNTED_NOW[1],
+            _ => ACCOUNTED_NOW[2],
+        };
+        assert!(r.cost.bytes < accounted, "{}: accounted {} not below SR1333's {}", label, r.cost.bytes, accounted);
+        assert_eq!(r.cost.bytes, now, "{}: the exact accounted peak", label);
         drop(r);
     }
 }
+
+/// VUGFEASTREAM (SR1342): `Cost.bytes` of the three studies with the streamed assembly and IC(0) (measured, exact).
+const ACCOUNTED_NOW: [usize; 3] = [11_624_952, 2_716_200, 15_394_864];

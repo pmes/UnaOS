@@ -87,20 +87,19 @@ fn refusals_by_name_before_any_answer() {
     let mut c = m.cells.clone();
     c.swap(29, 30);
     assert!(matches!(ok(&c, &m.nodes, usize::MAX), Err(FeaError::ElementInverted { element: 7, .. })));
-    // The budget: the triplet buffer (12 elements x 12 x 12 triplets), then from_full_triplets' own bytes.
+    // The budget (VUGFEASTREAM SR1342: the streamed assembly's exact figure, the larger of its two stages): the pattern
+    // stage (incidence starts, incidence, stamps, row starts, then the columns) and the value stage (the matrix plus one
+    // T4 element matrix, 12 x 12 values); refused with that figure one byte short, assembled at it.
     let n = 3 * m.nodes.len();
-    let tb = 12 * 144 * core::mem::size_of::<(usize, usize, f64)>();
-    assert_eq!(
-        ok(&m.cells, &m.nodes, tb - 1),
-        Err(FeaError::Solve(SolveRefusal::TooLarge { n, bytes: tb, budget: tb - 1 }))
-    );
     let full = ok(&m.cells, &m.nodes, usize::MAX).unwrap();
-    match ok(&m.cells, &m.nodes, full.bytes - 1) {
-        Err(FeaError::Solve(SolveRefusal::TooLarge { bytes, budget, .. })) => {
-            assert_eq!(bytes, full.bytes - tb);
-            assert_eq!(budget, full.bytes - 1 - tb);
-        }
-        other => panic!("expected the CSR stage's TooLarge, got {:?}", other),
-    }
+    let w = core::mem::size_of::<usize>();
+    let nnz = full.k.nnz();
+    let pattern = (m.nodes.len() + 1 + m.cells.len() + m.nodes.len() + n + 1 + nnz) * w;
+    let values = geom_core::linalg::SymCsr::csr_bytes(n, nnz) + 12 * 12 * 8;
+    assert_eq!(full.bytes, pattern.max(values));
+    assert_eq!(
+        ok(&m.cells, &m.nodes, full.bytes - 1),
+        Err(FeaError::Solve(SolveRefusal::TooLarge { n, bytes: full.bytes, budget: full.bytes - 1 }))
+    );
     assert!(ok(&m.cells, &m.nodes, full.bytes).is_ok());
 }

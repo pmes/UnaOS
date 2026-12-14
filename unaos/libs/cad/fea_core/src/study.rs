@@ -26,6 +26,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use geom_core::linalg::Precond;
 use geom_core::{Mat3, Tol, Vec3};
 use material_core::{Material, Process};
 use volmesh_core::{Name, VolMesh};
@@ -41,9 +42,11 @@ use crate::support::{self, FreeMode};
 /// The balance tolerance the benchmarks pass (plan §3.2: reactions balance the loads to 1e-9 relative). A documented
 /// default for [`Study::balance_rel`], not a constant the core applies on its own.
 pub const BALANCE_REL: f64 = 1e-9;
-/// PCG's stop the benchmarks pass: the true relative residual. On a bending body block-Jacobi PCG stalls near 1e-9 to
-/// 1e-10 (measured in the arc's design: 2.4e-10 on the 819-DOF cantilever, 1.06e-9 on the 5,043-DOF one), so a tighter
-/// stop is refused `NotConverged`, never returned. A documented default for [`Study::pcg_rel_tol`].
+/// PCG's stop the benchmarks pass: the true relative residual. Below a floor no preconditioner moves, a stop is refused
+/// `NotConverged`, never returned: the problem's own rounding floor, about eps ||K|| ||u|| / ||f|| (<= eps cond_2(K)),
+/// which every road attains and none beats (VUGFEASTREAM measured it at 6.8e-10 on the 17,568-DOF cantilever, where the
+/// envelope's own residual is 7.9e-10 and PCG stalls near 1.2e-10 to 1.6e-10 with either preconditioner; on the Lamé and
+/// Kirsch systems it is 2e-13 to 3e-12 and 1e-11 is reached). A documented default for [`Study::pcg_rel_tol`].
 pub const PCG_REL_TOL: f64 = 1e-9;
 /// The fewest element edges a face may carry across its smallest extent before it is flagged `MeshTooCoarse` (plan §3.3:
 /// "thinner than two T10 elements across"). A documented default for [`Study::min_across`].
@@ -94,7 +97,7 @@ pub enum Road {
     Auto,
     /// The envelope (skyline) Cholesky after reverse Cuthill-McKee: exact to rounding.
     Envelope,
-    /// Preconditioned conjugate gradient with 3x3 block-Jacobi, to `pcg_rel_tol`.
+    /// Preconditioned conjugate gradient with the study's `precond`, to `pcg_rel_tol`.
     Pcg,
 }
 
@@ -113,6 +116,12 @@ pub struct Study<'a> {
     pub supports: Vec<Support>,
     pub loads: Vec<Load>,
     pub road: Road,
+    /// PCG's preconditioner (VUGFEASTREAM): `Precond::Ic0`, the zero-fill incomplete Cholesky on the constrained system
+    /// in the reverse Cuthill-McKee order of K's pattern (the default: 4.0 to 4.5 times fewer iterations than
+    /// block-Jacobi on the benchmark systems, 1.2 to 2.2 times less time, one value per stored entry more), or
+    /// `Precond::Jacobi3`, 3x3 block-Jacobi in node order (three values per DOF: the lean choice under a tight budget,
+    /// SR1333's road bit for bit). An IC(0) breakdown is refused `Solve(IcBreakdown)`, never shifted.
+    pub precond: Precond,
     /// PCG's stop: the true relative residual (geom_core `Pcg::rel_tol`).
     pub pcg_rel_tol: f64,
     /// PCG's iteration cap (geom_core `Pcg::max_iter`); [`Study::new`] sets 4 x the DOF count.
@@ -135,7 +144,7 @@ pub struct Study<'a> {
 }
 
 impl<'a> Study<'a> {
-    /// A T10 study of `mesh` in `material` with no supports or loads, the Auto road, [`PCG_REL_TOL`], 4 x DOF PCG
+    /// A T10 study of `mesh` in `material` with no supports or loads, the Auto road, IC(0), [`PCG_REL_TOL`], 4 x DOF PCG
     /// iterations, [`BALANCE_REL`], an unlimited budget, a solid part, and the documented defaults [`MIN_ACROSS`],
     /// [`MIN_PER_QUARTER`], [`ROLLER_EDGE_DEG`], [`LINEAR_STRAIN`], [`LINEAR_DISPLACEMENT`].
     pub fn new(mesh: &'a VolMesh, material: &'a Material, tol: Tol) -> Study<'a> {
@@ -148,6 +157,7 @@ impl<'a> Study<'a> {
             supports: Vec::new(),
             loads: Vec::new(),
             road: Road::Auto,
+            precond: Precond::Ic0,
             pcg_rel_tol: PCG_REL_TOL,
             pcg_max_iter: 4 * 3 * mesh.nodes.len(),
             balance_rel: BALANCE_REL,

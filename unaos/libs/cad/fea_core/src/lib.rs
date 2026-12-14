@@ -76,7 +76,7 @@ pub use coarse::{Measure, MeshTooCoarse, coarse};
 pub use support::{FreeMode, RollerEdge};
 pub use volmesh_core::{Name, VolMesh};
 
-pub use geom_core::linalg::SolveRefusal;
+pub use geom_core::linalg::{Precond, SolveRefusal};
 use geom_core::Vec3;
 pub use material_core::MaterialError;
 
@@ -174,6 +174,11 @@ impl fmt::Display for FeaError {
                 write!(f, "ElementInverted: element {} has det J = {} at quadrature point {}", element, det_j, point)
             }
             FeaError::Material(e) => write!(f, "{}", e),
+            FeaError::Solve(SolveRefusal::IcBreakdown { pivot, value }) => write!(
+                f,
+                "Solve: IcBreakdown: the incomplete Cholesky preconditioner met the pivot {} at row {} (it can on a sound body); set the study's preconditioner to Jacobi3",
+                value, pivot
+            ),
             FeaError::Solve(e) => write!(f, "Solve: {:?}", e),
             FeaError::NodeOutOfRange { element, slot, node, nodes } => {
                 write!(f, "NodeOutOfRange: element {} slot {} names node {} of {}", element, slot, node, nodes)

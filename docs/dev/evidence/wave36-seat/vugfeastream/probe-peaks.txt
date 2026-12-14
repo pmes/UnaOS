@@ -1,0 +1,29 @@
+| study | DOF | run | road | precond | iterations | true residual | Cost.bytes | heap peak of run | time s |
+| cantilever h 10 | 819 | PCG + block-Jacobi (leanest) | Pcg | Some(Jacobi3) | 526 | 7.91e-10 | 876784 | 954043 | 0.33 |
+| cantilever h 10 | 819 | PCG + IC(0) (default preconditioner) | Pcg | Some(Ic0) | 99 | 7.99e-10 | 1060504 | 1144315 | 0.20 |
+| cantilever h 10 | 819 | default study (Auto, unlimited budget) | Envelope | None | 0 | 5.74e-11 | 1250784 | 1308387 | 0.10 |
+| cantilever h 5 | 5043 | PCG + block-Jacobi (leanest) | Pcg | Some(Jacobi3) | 1055 | 7.35e-10 | 6307120 | 6788187 | 3.70 |
+| cantilever h 5 | 5043 | PCG + IC(0) (default preconditioner) | Pcg | Some(Ic0) | 227 | 6.22e-10 | 7680616 | 8202027 | 1.96 |
+| cantilever h 5 | 5043 | default study (Auto, unlimited budget) | Envelope | None | 0 | 3.07e-10 | 11624952 | 12025331 | 1.56 |
+| cantilever h 3.333 | 17568 | PCG + block-Jacobi (leanest) | Pcg | Some(Jacobi3) | 1747 | 8.07e-10 | 22121008 | 23802632 | 19.34 |
+| cantilever h 3.333 | 17568 | PCG + IC(0) (default preconditioner) | Pcg | Some(Ic0) | 390 | 6.73e-10 | 26968048 | 28790216 | 16.04 |
+| cantilever h 3.333 | 17568 | default study (Auto, unlimited budget) | Envelope | None | 0 | 7.93e-10 | 63132576 | 64533112 | 26.93 |
+| Kirsch h 7.86 | 12366 | PCG + block-Jacobi (leanest) | Pcg | Some(Jacobi3) | 785 | 9.59e-10 | 12964256 | 14149366 | 7.02 |
+| Kirsch h 7.86 | 12366 | PCG + IC(0) (default preconditioner) | Pcg | Some(Ic0) | 205 | 9.66e-10 | 15394864 | 16678902 | 5.43 |
+| Kirsch h 7.86 | 12366 | default study (Auto, unlimited budget) | Envelope | None | 0 | 1.46e-12 | 40349504 | 41336758 | 18.23 |
+| Kirsch h 5.24 | 27441 | PCG + block-Jacobi (leanest) | Pcg | Some(Jacobi3) | 963 | 9.97e-10 | 29146256 | 31778617 | 18.46 |
+| Kirsch h 5.24 | 27441 | PCG + IC(0) (default preconditioner) | Pcg | Some(Ic0) | 239 | 8.92e-10 | 34646512 | 37498401 | 13.25 |
+| Kirsch h 5.24 | 27441 | default study (Auto, unlimited budget) | Envelope | None | 0 | 1.84e-12 | 118398744 | 120592049 | 89.21 |
+| Kirsch h 3.93 | 49167 | PCG + block-Jacobi (leanest) | Pcg | Some(Jacobi3) | 1184 | 9.80e-10 | 52507616 | 57226471 | 42.01 |
+| Kirsch h 3.93 | 49167 | PCG + IC(0) (default preconditioner) | Pcg | Some(Ic0) | 275 | 8.96e-10 | 62446072 | 67558263 | 24.34 |
+| Kirsch h 3.93 | 49167 | default study (Auto, unlimited budget) | Envelope | None | 0 | 2.97e-12 | 277612440 | 281544623 | 233.74 |
+| Kirsch graded n 16 | 12420 | PCG + block-Jacobi (leanest) | Pcg | Some(Jacobi3) | 806 | 9.87e-10 | 12888352 | 14077388 | 7.31 |
+| Kirsch graded n 16 | 12420 | PCG + IC(0) (default preconditioner) | Pcg | Some(Ic0) | 214 | 8.82e-10 | 15290080 | 16578476 | 5.13 |
+| Kirsch graded n 16 | 12420 | default study (Auto, unlimited budget) | Envelope | None | 0 | 1.50e-12 | 38448824 | 39439140 | 13.48 |
+| Lame h 5 | 1470 | PCG + block-Jacobi (leanest) | Pcg | Some(Jacobi3) | 205 | 8.61e-10 | 1549600 | 1689558 | 0.25 |
+| Lame h 5 | 1470 | PCG + IC(0) (default preconditioner) | Pcg | Some(Ic0) | 48 | 9.99e-10 | 1846168 | 1997886 | 0.23 |
+| Lame h 5 | 1470 | default study (Auto, unlimited budget) | Envelope | None | 0 | 5.88e-14 | 2716200 | 2832638 | 0.32 |
+| Lame h 2.5 | 9801 | PCG + block-Jacobi (leanest) | Pcg | Some(Jacobi3) | 406 | 9.67e-10 | 12209968 | 13148337 | 3.89 |
+| Lame h 2.5 | 9801 | PCG + IC(0) (default preconditioner) | Pcg | Some(Ic0) | 97 | 9.32e-10 | 14777512 | 15794289 | 3.61 |
+| Lame h 2.5 | 9801 | default study (Auto, unlimited budget) | Envelope | None | 0 | 3.25e-13 | 39748776 | 40530329 | 20.37 |
+rc=0
