@@ -179,7 +179,9 @@ fn pool_contains(f: u64) -> bool {
     crate::frames::contains(f)
 }
 
-/// Pages the pool can ever hand out (fixed when `frames::init` builds the pool).
+/// The pool's size in pages (granules x 512, fixed when `frames::init` builds it). It can deliver at most this less one
+/// map page per granule split into pages, so a process can meet pool exhaustion (`alloc_frame` -> `None`) below
+/// `limit_pages()`.
 pub fn pool_total() -> u64 {
     crate::frames::pool_total() / PAGE
 }
@@ -214,8 +216,9 @@ pub fn free_frame(f: u64) {
         return; // SELFBUILD4: another address space still holds this frame (copy-on-write fork)
     }
     if pool_contains(f) {
-        crate::frames::free_page(f);
-        POOL_PAGES_USED.fetch_sub(1, Ordering::Relaxed);
+        if crate::frames::free_page(f) {
+            POOL_PAGES_USED.fetch_sub(1, Ordering::Relaxed); // only a page frames released (a refused free prints its free-bad line)
+        }
     } else if let Ok(l) = core::alloc::Layout::from_size_align(4096, 4096) {
         unsafe { alloc::alloc::dealloc(f as *mut u8, l) };
     }
