@@ -197,8 +197,8 @@ pub const FB_SURFACE_STRIDE: u32 = FB_SURFACE_W * 4;
 pub const FB_SURFACE_SIZE: usize = (FB_SURFACE_STRIDE * FB_SURFACE_H) as usize;
 pub const FB_WIN_SLOTS: usize = 4;
 pub const FB_WIN_SLOT_SIZE: usize = 0x5_1000;
-pub const FB_WIN_MAX_W: u32 = 288;
-pub const FB_WIN_MAX_H: u32 = 288;
+pub const FB_WIN_MAX_W: u32 = una_abi::WIN_LEGACY_MAX_EDGE;
+pub const FB_WIN_MAX_H: u32 = una_abi::WIN_LEGACY_MAX_EDGE;
 pub const FB_REGION_SIZE: usize = FB_INFO_SIZE + FB_WIN_SLOTS * FB_WIN_SLOT_SIZE;
 
 /// Total per-address-space backing: the program window + the FB hole. 0x149000 (1.29 MiB) since the
