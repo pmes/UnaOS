@@ -100,6 +100,10 @@ pub enum FileSystemError {
     FileExists,
     #[error("Attribute too large for inline storage")]
     AttributeTooLarge,
+    /// MEMROOM (SBRKCEIL CONDITIONS-R3 1): a fallible reservation (`try_reserve`) for a result set was refused — the
+    /// caller answers `-ENOMEM`, never an abort.
+    #[error("Out of memory")]
+    OutOfMemory,
     #[error("Invalid Attribute Data")]
     InvalidAttributeData,
     #[error("Query error: {0}")]
@@ -3635,6 +3639,30 @@ impl<D: BlockDevice> UnaFS<D> {
         self.query_matches(query_str)
     }
 
+    /// MEMROOM (SBRKCEIL D3, CONDITIONS-R3 1): [`query`](Self::query) that stops collecting at `limit` hits — the
+    /// result set is never sized by stored data beyond the caller's own bound. `(hits, more)`: `more` = a hit past
+    /// `limit` exists (the caller's buffer cannot take the answer). Every result vector is `try_reserve`d;
+    /// refused = [`FileSystemError::OutOfMemory`]. On a v3–v5 volume the name walk ([`path_map`](Self::path_map))
+    /// is still built once when a hit is named (sized by the volume's names, not by the hits).
+    pub fn query_limited(&mut self, query_str: &str, limit: usize) -> Result<(Vec<QueryHit>, bool), FileSystemError> {
+        let (matched, more) = self.query_matches_upto(query_str, limit)?;
+        let mut names: Option<BTreeMap<u64, String>> = None;
+        let mut out: Vec<QueryHit> = Vec::new();
+        out.try_reserve_exact(matched.len()).map_err(|_| FileSystemError::OutOfMemory)?;
+        for (inode, score) in matched {
+            let path = if self.superblock.indexed() {
+                self.path_of(inode.id)?
+            } else {
+                if names.is_none() {
+                    names = Some(self.path_map()?);
+                }
+                names.as_ref().and_then(|m| m.get(&inode.id).cloned()).unwrap_or_default()
+            };
+            out.push(QueryHit { inode_id: inode.id, path, score });
+        }
+        Ok((out, more))
+    }
+
     // =====================================================================
     // Helpers
     // =====================================================================
@@ -4313,11 +4341,18 @@ impl<D: BlockDevice> UnaFS<D> {
     /// Parse, gather candidates, verify. The shared body of
     /// [`query`](Self::query) and [`query_inodes`](Self::query_inodes).
     fn query_matches(&mut self, query_str: &str) -> Result<Vec<(Inode, f32)>, FileSystemError> {
+        self.query_matches_upto(query_str, usize::MAX).map(|(v, _)| v)
+    }
+
+    /// [`query_matches`](Self::query_matches) stopping at `limit` hits (`true` = a further hit exists); `limit`
+    /// below `usize::MAX` reserves each push fallibly (MEMROOM, CONDITIONS-R3 1).
+    fn query_matches_upto(&mut self, query_str: &str, limit: usize) -> Result<(Vec<(Inode, f32)>, bool), FileSystemError> {
         let query = Query::parse(query_str).map_err(FileSystemError::Query)?;
         let Some(src) = self.candidate_source()? else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         };
         let candidates = self.expr_candidates(&src, &query.expr)?;
+        let bounded = limit != usize::MAX;
         let mut keys: Vec<String> = query.expr.predicates().iter().map(|p| p.key.clone()).collect();
         keys.sort();
         keys.dedup();
@@ -4341,10 +4376,16 @@ impl<D: BlockDevice> UnaFS<D> {
                 }
             }
             if let Some(score) = query.expr.eval(&mut |k: &str| values.get(k).cloned()) {
+                if results.len() >= limit {
+                    return Ok((results, true));
+                }
+                if bounded {
+                    results.try_reserve(1).map_err(|_| FileSystemError::OutOfMemory)?;
+                }
                 results.push((inode, score));
             }
         }
-        Ok(results)
+        Ok((results, false))
     }
 
     /// The absolute path of `inode_id`, derived from the v6 parent pointers

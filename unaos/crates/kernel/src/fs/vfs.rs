@@ -213,6 +213,28 @@ pub trait VfsBackend {
         Ok(self.read_dir(rel)?.into_iter().map(|e| (e.name, e.kind)).collect())
     }
 
+    /// MEMROOM (SBRKCEIL D1, CONDITIONS-R3 8): the `PATH_R_LIST` wire window of the directory `rel` from byte `off`,
+    /// at most `cap` bytes, into `out` (reserved once, fallibly). The default body (every backend today) charges
+    /// the heap pool `3 x` the directory's own size (`What::List`; refused = `-ENOMEM`, said) BEFORE reading, then
+    /// streams [`read_dir_kinds`](Self::read_dir_kinds) through [`ListWindow`] — no whole-listing byte copy. A
+    /// backend that can visit its entries one at a time overrides it and feeds [`ListWindow`] directly.
+    fn list_window(&self, rel: &str, off: u64, cap: usize, out: &mut Vec<u8>) -> Result<(), VfsError> {
+        let size = self.stat(rel).map(|s| s.size).unwrap_or(0);
+        let g = crate::usermem::ask(crate::usermem::Ask { slot: crate::usermem::SLOT_NONE, pool: crate::usermem::Pool::Heap, bytes: size.saturating_mul(3), kernel_extra: 0, limit: u64::MAX, what: crate::usermem::What::List })
+            .map_err(|r| { let _ = crate::usermem::refuse(r); VfsError::Backend("nomem") })?;
+        let r = self.read_dir_kinds(rel).and_then(|ents| {
+            let mut w = ListWindow::new(off, cap, out)?;
+            for (name, kind) in ents.iter() {
+                if w.push(name, *kind) {
+                    break;
+                }
+            }
+            Ok(())
+        });
+        crate::usermem::cancel(g);
+        r
+    }
+
     /// Metadata for the node at `rel`.
     fn stat(&self, rel: &str) -> Result<Stat, VfsError>;
 
@@ -392,6 +414,16 @@ pub trait VfsBackend {
     /// `(object id, volume-relative path)`; a hit `principal` may not read is dropped, not shown.
     fn query(&self, _expr: &str, _principal: &str) -> Result<Vec<(u64, String)>, VfsError> {
         Err(VfsError::Unsupported)
+    }
+
+    /// MEMROOM (SBRKCEIL D3, CONDITIONS-R3 1): [`query`](Self::query) stopping at `limit` readable hits; `(hits,
+    /// more)`, `more` = a further hit exists. The default asks `query` and cuts (a backend whose query can grow with
+    /// stored data overrides it, as UnaFS does).
+    fn query_limited(&self, expr: &str, principal: &str, limit: usize) -> Result<(Vec<(u64, String)>, bool), VfsError> {
+        let mut v = self.query(expr, principal)?;
+        let more = v.len() > limit;
+        v.truncate(limit);
+        Ok((v, more))
     }
 
     /// The volume's total capacity in bytes, when the medium publishes one.
@@ -844,6 +876,13 @@ impl MountTable {
     /// under the prefix that reaches them. Hits outside a rooted mount's sub-root are not reachable
     /// at that prefix and are dropped there. `Unsupported` only when NO volume answers.
     pub fn query(&self, expr: &str, principal: &str) -> Result<Vec<(u64, String)>, VfsError> {
+        self.query_limited(expr, principal, usize::MAX).map(|(v, _)| v)
+    }
+
+    /// MEMROOM (SBRKCEIL D3, CONDITIONS-R3 1): [`query`](Self::query) collecting at most `limit` hits over the whole
+    /// namespace; `(hits, more)`. Each volume is asked through `query_limited` for what is still left.
+    pub fn query_limited(&self, expr: &str, principal: &str, limit: usize) -> Result<(Vec<(u64, String)>, bool), VfsError> {
+        let mut more_any = false;
         let mut out: Vec<(u64, String)> = Vec::new();
         let mut answered = false;
         let mut asked: Vec<&dyn VfsBackend> = Vec::new();
@@ -856,8 +895,9 @@ impl MountTable {
                 continue;
             }
             asked.push(b);
-            let hits = match b.query(expr, principal) {
-                Ok(h) => h,
+            let left = limit.saturating_sub(out.len());
+            let hits = match b.query_limited(expr, principal, left) {
+                Ok((h, more)) => { more_any |= more; h }
                 Err(VfsError::Unsupported) => continue,
                 Err(e) => return Err(e),
             };
@@ -882,10 +922,13 @@ impl MountTable {
                     if !rest.starts_with('/') { p.push('/'); }
                     p.push_str(rest);
                 }
+                if limit != usize::MAX && out.try_reserve(1).is_err() {
+                    return Err(VfsError::Backend("nomem"));
+                }
                 out.push((id, p));
             }
         }
-        if answered { Ok(out) } else { Err(VfsError::Unsupported) }
+        if answered { Ok((out, more_any)) } else { Err(VfsError::Unsupported) }
     }
 
     /// One row per mount, for the `mount`/`df` listing: `(prefix, volume name,
@@ -2163,6 +2206,29 @@ impl VfsBackend for NativeBackend {
             }
             out.sort_by(|a, b| a.0.cmp(&b.0));
             Ok(out)
+        })
+        .map_err(unafs_err)?
+    }
+
+    /// MEMROOM (CONDITIONS-R3 1): the crate's `query_limited` — never a hit set sized by stored data. Hits the
+    /// principal may not read are dropped AFTER the cut, so `more` stays true and the caller refuses: conservative.
+    fn query_limited(&self, expr: &str, principal: &str, limit: usize) -> Result<(Vec<(u64, String)>, bool), VfsError> {
+        crate::fs::unafs::with_unafs_read(|fs| {
+            let (hits, more) = fs.query_limited(expr, limit).map_err(|e| match e {
+                ::unafs::fs::FileSystemError::Query(_) => VfsError::Backend("bad-query"),
+                ::unafs::fs::FileSystemError::OutOfMemory => VfsError::Backend("nomem"),
+                _ => VfsError::Backend("unafs-query"),
+            })?;
+            let mut out = Vec::new();
+            if out.try_reserve_exact(hits.len()).is_err() {
+                return Err(VfsError::Backend("nomem"));
+            }
+            for h in hits {
+                if native_read_gate(fs, h.inode_id, principal).is_ok() {
+                    out.push((h.inode_id, h.path));
+                }
+            }
+            Ok((out, more))
         })
         .map_err(unafs_err)?
     }
@@ -3702,6 +3768,60 @@ impl MountTable {
             return Err(VfsError::NotADirectory);
         }
         self.read_dir(path)
+    }
+
+    /// MEMROOM (SBRKCEIL D1): [`list_as`](Self::list_as)'s ACL, then the backend's [`VfsBackend::list_window`] —
+    /// the ring-3 listing never builds the whole directory's wire body.
+    pub fn list_window_as(&self, path: &str, principal: &str, off: u64, cap: usize) -> Result<Vec<u8>, VfsError> {
+        let st = self.open_read(path, principal)?;
+        if st.kind != NodeKind::Dir {
+            return Err(VfsError::NotADirectory);
+        }
+        let (b, rel) = self.resolve(path)?;
+        let mut out = Vec::new();
+        b.list_window(rel, off, cap.min(una_abi::PATH_IO_MAX), &mut out)?;
+        Ok(out)
+    }
+}
+
+/// MEMROOM (SBRKCEIL D1): the streaming `PATH_R_LIST` window — `listing_window`'s format (`name`, `/` for a
+/// directory, `\n`; `.` and `..` skipped) with a running byte position; only the bytes of `[off, off + cap)` are
+/// copied. `out` is reserved once (`try_reserve_exact(cap)`, refused = `nomem`).
+pub struct ListWindow<'a> {
+    pos: u64,
+    off: u64,
+    cap: usize,
+    out: &'a mut Vec<u8>,
+}
+
+impl<'a> ListWindow<'a> {
+    pub fn new(off: u64, cap: usize, out: &'a mut Vec<u8>) -> Result<Self, VfsError> {
+        out.clear();
+        out.try_reserve_exact(cap).map_err(|_| VfsError::Backend("nomem"))?;
+        Ok(ListWindow { pos: 0, off, cap, out })
+    }
+
+    /// One entry; `true` = the window is full (stop visiting).
+    pub fn push(&mut self, name: &str, kind: NodeKind) -> bool {
+        if name == "." || name == ".." {
+            return false;
+        }
+        let slash: &[u8] = if kind == NodeKind::Dir { b"/" } else { b"" };
+        for part in [name.as_bytes(), slash, b"\n"] {
+            let (start, end) = (self.pos, self.pos + part.len() as u64);
+            self.pos = end;
+            if end <= self.off {
+                continue;
+            }
+            let from = self.off.saturating_sub(start) as usize;
+            let room = self.cap - self.out.len();
+            let take = (part.len() - from).min(room);
+            self.out.extend_from_slice(&part[from..from + take]);
+            if self.out.len() == self.cap {
+                return true;
+            }
+        }
+        false
     }
 }
 

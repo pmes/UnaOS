@@ -450,8 +450,8 @@ pub fn refuse(r: Refusal) -> i64 {
             name, s as isize, WhatFmt(r.ask.what), r.ask.pool.word(), r.ask.bytes >> 10, r.held >> 10, r.room >> 10, r.free >> 10, r.why.word(), n
         );
     }
-    if matches!(r.ask.what, What::Pacer) {
-        return una_abi::ENOMEM;
+    if matches!(r.ask.what, What::Pacer | What::Query) {
+        return una_abi::ENOMEM; // Pacer and the query bound (CONDITIONS-R3 1): the line only — the caller's own buffer bound, no card
     }
     if s < N {
         RET_TID[s].store(tid_now(), Relaxed);
