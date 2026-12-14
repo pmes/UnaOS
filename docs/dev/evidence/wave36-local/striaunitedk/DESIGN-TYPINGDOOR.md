@@ -99,7 +99,7 @@ after:
 ```rust
     let (w, r) = (EDIT_QW.load(Ordering::Relaxed), EDIT_QR.load(Ordering::Acquire));
     if w.wrapping_sub(r) as usize >= EDIT_Q.len() {
-        crate::serial_println!("[nle] key 0x{:02x} refused (queue full)", b);
+        serial_println!("[nle] key 0x{:02x} refused (queue full)", b);
         return true; // the editor's byte: it does not fall through to the desktop
     }
     EDIT_Q[w as usize % EDIT_Q.len()].store(b, Ordering::Relaxed);

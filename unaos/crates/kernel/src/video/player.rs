@@ -686,6 +686,7 @@ pub fn key_route(ev: crate::pal::Event) -> bool {
         return false;
     }
     match ev {
+        crate::pal::Event::Key(b' ' | una_abi::KEY_LEFT | una_abi::KEY_RIGHT) if edit_text_up() => edit_post(ev), // the help's query / the entry line take them (the core's `help_input` / `entry_input`: a space, the caret)
         crate::pal::Event::Key(b' ') => {
             post(Act::Toggle);
             true
@@ -974,7 +975,7 @@ mod vid {
     }
     pub fn register() {
         crate::tests::register("videoplayer", fixture);
-        crate::tests::register("nle", super::nle_fx::fixture); // NLE6 (SR207): `tests nle`, the EDL mode
+        crate::tests::register_root("nle", super::nle_fx::fixture); // NLE6 (SR207): `tests nle`, the EDL mode; ROOTHOLD (SR9860): it writes its reels to the root, so it waits for the root's verdict
     }
 
     fn restart(st: &mut State) {
@@ -2283,17 +2284,34 @@ mod nle_fx {
 // which saves the EDL), then the scrubber's seek door at the playhead, so the job re-schedules the edited timeline. A
 // paused Player stays paused. Without the video arm the door takes nothing.
 
+/// The posted editing bytes, oldest first: one writer (`edit_post`, router depth), one reader (`edit_pass`). 16 bytes is a
+/// typed burst between two passes; a full queue refuses the byte (said on the wire), never overwrites one.
 #[cfg(all(target_arch = "x86_64", feature = "videoplayer"))]
-static EDIT_KEY: AtomicU8 = AtomicU8::new(0);
+static EDIT_Q: [AtomicU8; 16] = [const { AtomicU8::new(0) }; 16];
+#[cfg(all(target_arch = "x86_64", feature = "videoplayer"))]
+static EDIT_QW: AtomicU32 = AtomicU32::new(0);
+#[cfg(all(target_arch = "x86_64", feature = "videoplayer"))]
+static EDIT_QR: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(all(target_arch = "x86_64", feature = "videoplayer"))]
+fn edit_text_up() -> bool {
+    crate::video::vplay::edit_text_up() && crate::video::vplay::edit_live(&shown())
+}
 
 /// `key_route`'s arm (router depth: a store, no I/O).
 #[cfg(all(target_arch = "x86_64", feature = "videoplayer"))]
 fn edit_post(ev: crate::pal::Event) -> bool {
     let crate::pal::Event::Key(b) = ev else { return false };
-    if crate::video::vplay::edit_verb(b).is_none() || !crate::video::vplay::edit_live(&shown()) {
+    if (crate::video::vplay::edit_verb(b).is_none() && !crate::video::vplay::edit_text_up()) || !crate::video::vplay::edit_live(&shown()) {
         return false;
     }
-    EDIT_KEY.store(b, Ordering::Release);
+    let (w, r) = (EDIT_QW.load(Ordering::Relaxed), EDIT_QR.load(Ordering::Acquire));
+    if w.wrapping_sub(r) as usize >= EDIT_Q.len() {
+        serial_println!("[nle] key 0x{:02x} refused (queue full)", b);
+        return true; // the editor's byte: it does not fall through to the desktop
+    }
+    EDIT_Q[w as usize % EDIT_Q.len()].store(b, Ordering::Relaxed);
+    EDIT_QW.store(w.wrapping_add(1), Ordering::Release);
     true
 }
 
@@ -2301,12 +2319,27 @@ fn edit_post(ev: crate::pal::Event) -> bool {
 #[cfg(all(target_arch = "x86_64", feature = "videoplayer"))]
 fn edit_pass() {
     let d = EDIT_DRAG.swap(false, Ordering::AcqRel); // NLE6FACEDRAG (rmbp-ledger B975): a released drag first; a key waits a pass
-    let k = if d { 0 } else { EDIT_KEY.swap(0, Ordering::AcqRel) };
-    if k == 0 && !d {
+    let queued = !d && EDIT_QR.load(Ordering::Relaxed) != EDIT_QW.load(Ordering::Acquire);
+    if !queued && !d {
         return;
     }
     let Some((path, ms, playing)) = STATE.lock().as_ref().map(|s| (s.path.clone(), s.shown_ms, s.playing)) else { return };
-    let to = if d { crate::video::vplay::edit_drag_end(&path) } else { crate::video::vplay::edit_key(&path, k, ms) };
+    let to = if d {
+        crate::video::vplay::edit_drag_end(&path)
+    } else {
+        let mut to = None; // every queued byte in order; the last restart wins (each key's seek ms is the playhead it leaves)
+        let mut at = ms;
+        while EDIT_QR.load(Ordering::Relaxed) != EDIT_QW.load(Ordering::Acquire) {
+            let r = EDIT_QR.load(Ordering::Relaxed);
+            let k = EDIT_Q[r as usize % EDIT_Q.len()].load(Ordering::Relaxed);
+            EDIT_QR.store(r.wrapping_add(1), Ordering::Release);
+            if let Some(t) = crate::video::vplay::edit_key(&path, k, at) {
+                to = Some(t);
+                at = t;
+            }
+        }
+        to
+    };
     let Some(to) = to else { return };
     let _ = vid::seek(to);
     if let Some(st) = STATE.lock().as_mut() {
@@ -2323,8 +2356,14 @@ fn edit_close() {
         super::capture::cancel(); // NLE6FACEDRAG (rmbp-ledger B975): a drag live at the close lets the pointer go
     }
     EDIT_DRAG.store(false, Ordering::Release);
+    EDIT_QR.store(EDIT_QW.load(Ordering::Acquire), Ordering::Release);
     let _ = wm::list_furniture(OWNER, false); // NLE6KEYSTAB (rmbp-ledger B975): the NLE leaves the wc window list
     crate::video::vplay::edit_close();
+}
+
+#[cfg(not(all(target_arch = "x86_64", feature = "videoplayer")))]
+fn edit_text_up() -> bool {
+    false
 }
 
 #[cfg(not(all(target_arch = "x86_64", feature = "videoplayer")))]

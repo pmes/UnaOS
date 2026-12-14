@@ -2002,34 +2002,44 @@ fn edit_seed(jid: u32, path: &str, st: timeline_core::editor::EditorState) -> ti
         return timeline_core::editor::EditorState::new(e.st.timeline.clone());
     }
     let fresh = timeline_core::editor::EditorState::new(st.timeline.clone());
-    *g = Some(Edit { path: String::from(path), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help_table: ring_table(), hs: timeline_core::face::HelpState::default(), entry: timeline_core::face::EntryState::default() }); shuttle_close(); // STRIAKSHUTTLE (SR9061): a fresh EDL opens at 1x (file tail)
+    *g = Some(Edit { path: String::from(path), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help_table: ring_table(), hs: timeline_core::face::HelpState::default(), entry: timeline_core::face::EntryState::default() }); EDIT_OPEN.store(true, Ordering::Release); TEXT_UP.store(false, Ordering::Release); shuttle_close(); // STRIAKSHUTTLE (SR9061): a fresh EDL opens at 1x (file tail)
     fresh
 }
 
-/// The Player's EDL at `path` has an editor state (the keys are taken).
+/// The Player's EDL at `path` has an editor state (the keys are taken). The typing door (Peter, 2026-12-14): EDIT free, the
+/// path compare; EDIT busy (the band's paint holds it), [`EDIT_OPEN`]'s answer, so a byte is never refused for a held lock.
 pub fn edit_live(path: &str) -> bool {
-    EDIT.try_lock().map(|g| g.as_ref().is_some_and(|e| e.path == path)).unwrap_or(false)
+    match EDIT.try_lock() {
+        Some(g) => g.as_ref().is_some_and(|e| e.path == path),
+        None => EDIT_OPEN.load(Ordering::Acquire),
+    }
+}
+
+/// The typing door (DESIGN-TYPINGDOOR.md (a)): an editor state is open (stored by [`edit_seed`] / [`edit_close`]).
+static EDIT_OPEN: AtomicBool = AtomicBool::new(false);
+/// The typing door (a): a line is taking text: the help shows or the entry line is open, the core's own fields
+/// (`HelpState::shown`, `EntryState::text`), stored under EDIT wherever they change ([`text_up_mark`]) so router depth reads an
+/// atomic and never contends for EDIT.
+static TEXT_UP: AtomicBool = AtomicBool::new(false);
+
+/// THE one predicate player.rs asks (`edit_post`, `key_route`'s Space / Left / Right arm): is a line taking text.
+pub fn edit_text_up() -> bool {
+    TEXT_UP.load(Ordering::Acquire)
+}
+
+/// Store [`TEXT_UP`] from the editor state (EDIT held).
+fn text_up_mark(e: &Edit) {
+    TEXT_UP.store(e.hs.shown || e.entry.text.is_some(), Ordering::Release);
 }
 
 /// The editor word a key byte names: ONEKEYSKERNEL (LEDGER SR10254) timeline_core's ONE key road, `face::word` on a ring
 /// byte (the ONE table `timeline_core::keys` ROWS through its ring door: the rows this face answers). player.rs `edit_post`
 /// asks it at router depth (an empty overlay allocates nothing; a scan of ROWS, as the byte table's scan was).
 ///
-/// STRIAUNITEDK part 2 (SR10259): while the face's typing roads are up (the help shows: SR1316's `help_input` types its
-/// query), any non-zero byte is answered [`TYPING`] so player.rs's door posts it: Return, BackSpace, Tab and the unbound
-/// punctuation name no word but the typing roads take them. [`TYPING`] is the door's yes and nothing else; no road reads it
-/// ([`edit_key`] asks [`ring_word`]). `EDIT` is try-locked (router depth); busy is no, as [`edit_live`]. Owed
-/// NLE-KERNEL-TYPING-DOOR: player.rs `edit_post` asks a predicate of its own (`vplay::edit_takes`), and this goes.
+/// The typing door (Peter, 2026-12-14): a byte that names no word but a line takes is player.rs's to post, asked through
+/// [`edit_text_up`]; this answers words only.
 pub fn edit_verb(b: u8) -> Option<&'static str> {
-    ring_word(b).or_else(|| (b != 0 && EDIT.try_lock().is_some_and(|g| g.as_ref().is_some_and(edit_typing))).then_some(TYPING))
-}
-
-/// [`edit_verb`]'s yes for a byte the face's typing roads take (never a word: no road reads it).
-const TYPING: &str = "typing";
-
-/// The face's typing roads are up: the help shows, or the entry line is open (STRIAUNITEDK part 2).
-fn edit_typing(e: &Edit) -> bool {
-    e.hs.shown || e.entry.text.is_some()
+    ring_word(b)
 }
 
 /// The word a ring byte names: timeline_core's ONE key road, `face::word` through its ring door.
@@ -2074,6 +2084,7 @@ fn face_walk(e: &mut Edit, ev: &timeline_core::face::Event, router: bool) -> Nex
             Some(true)
         }
     });
+    text_up_mark(e); // the typing door: the help or the line may have opened or closed
     next
 }
 
@@ -2206,6 +2217,7 @@ fn edit_line(path: &str, line: &str, ms: u64) -> Option<u64> {
                 return None;
             }
             Some(Searched::Shown) => {
+                text_up_mark(e);
                 BAND_DIRTY.store(true, Ordering::Release);
                 serial_println!("[nle] help search query={} rows={}", e.hs.query.as_deref().unwrap_or("-"), e.hs.rows(&e.help_table).len());
                 return None;
@@ -2241,6 +2253,7 @@ fn edit_entry_open(path: &str, act: &str) -> Option<u64> {
     let mut g = EDIT.lock();
     let e = g.as_mut().filter(|e| e.path == path)?;
     e.entry.open(act)?;
+    text_up_mark(e);
     BAND_DIRTY.store(true, Ordering::Release);
     serial_println!("[nle] entry open line={}", e.entry.line().unwrap_or_default());
     None
@@ -2305,7 +2318,7 @@ pub fn edit_timeline() -> Option<timeline_core::Timeline> {
 
 /// The Player closed: its editor state goes (a later open of the same EDL reads the saved file afresh).
 pub fn edit_close() {
-    *EDIT.lock() = None; press_word_take(); SCRUB_WANT.store(i64::MIN, Ordering::Release); BAND_DIRTY.store(false, Ordering::Release); thumbs_close(); shuttle_close(); meter_clear(); *BAND_NOTE.lock() = timeline_core::face::notes::NoteState::default(); SEQ_KEPT.lock().clear(); // STRIAKROLL (LEDGER SR9003): the tool goes with the face. STRIAKTHUMBS (LEDGER SR9019): the stills go too. STRIAKSHUTTLE (SR9061): the Player closed, 1x (file tail). STRIAKMETER (SR9058): holds and latches go with the editor state (file tail). STRIAKINSERTALL (SR9090): the note goes with the editor state; STRIAKSEQSOUND (LEDGER SR9103): the Player's kept sequence frames go with it (file tail); NLE6DRAGSNAP (rmbp-ledger B977): no band to repaint (file tail)
+    *EDIT.lock() = None; EDIT_OPEN.store(false, Ordering::Release); TEXT_UP.store(false, Ordering::Release); press_word_take(); SCRUB_WANT.store(i64::MIN, Ordering::Release); BAND_DIRTY.store(false, Ordering::Release); thumbs_close(); shuttle_close(); meter_clear(); *BAND_NOTE.lock() = timeline_core::face::notes::NoteState::default(); SEQ_KEPT.lock().clear(); // STRIAKROLL (LEDGER SR9003): the tool goes with the face. STRIAKTHUMBS (LEDGER SR9019): the stills go too. STRIAKSHUTTLE (SR9061): the Player closed, 1x (file tail). STRIAKMETER (SR9058): holds and latches go with the editor state (file tail). STRIAKINSERTALL (SR9090): the note goes with the editor state; STRIAKSEQSOUND (LEDGER SR9103): the Player's kept sequence frames go with it (file tail); NLE6DRAGSNAP (rmbp-ledger B977): no band to repaint (file tail)
 }
 
 /// The present's view band: with an editor state for the live job's EDL, timeline_core's track view (`Role::Tracks`, the
@@ -3898,6 +3911,7 @@ fn help_toggled(path: &str) -> Option<u64> {
     let mut g = EDIT.lock();
     let e = g.as_mut().filter(|e| e.path == path)?;
     e.hs.toggle();
+    text_up_mark(e);
     BAND_DIRTY.store(true, Ordering::Release);
     let rows = e.hs.rows(&e.help_table);
     let cols = BAND.try_lock().and_then(|b| b.as_ref().map(|n| n.2)).map_or(0, |l| help_cols(&rows, l, 0).2.len());
@@ -3911,22 +3925,16 @@ fn help_hidden(path: &str, verb: &str) -> Option<u64> {
     let mut g = EDIT.lock();
     let e = g.as_mut().filter(|e| e.path == path)?;
     e.hs.hide();
+    text_up_mark(e);
     BAND_DIRTY.store(true, Ordering::Release);
     serial_println!("[nle] edit {} not applied (help hidden)", verb);
     None
 }
 
-/// The two bytes player.rs `key_route` takes BEFORE `edit_post` for the Player's own 5 s seek (player.rs's Left / Right
-/// arm), so the ONE table's `prev` / `next` on them never reach the editor here and the help does not promise them. Space
-/// is taken by that door too, as `Act::Toggle`, which this face takes to be the table's own `play` (it stays listed).
-/// COUPLED to player.rs: the change that hands Left / Right to `edit_post` while an EDL is live (R134 on UnaOS, owed)
-/// deletes this const in the same commit.
-const PLAYER_SEEK: [u8; 2] = [una_abi::KEY_LEFT, una_abi::KEY_RIGHT];
-
 /// The help's table on this face, built once per open EDL and held in [`Edit`] (STRIAUNITEDK SR10259 on SR1312's
 /// `face::HelpTable`; was rebuilt on every paint): timeline_core `face::HelpTable::ring` over the bytes that reach the editor HERE: a byte the
 /// kernel's keyboard fold sends (`drivers::xhci::hid_key_ascii`, asked over every usage with no modifier, Shift, Ctrl and
-/// Ctrl+Shift: Alt and Cmd send nothing, Home / End send nothing yet) that [`PLAYER_SEEK`] does not take. The fold is the
+/// Ctrl+Shift: Alt and Cmd send nothing, Home / End send nothing yet). The fold is the
 /// US table; on another layout the layout seam (`hid_layout_events`) may not send a printable byte listed here (a dead key).
 fn ring_table() -> timeline_core::face::HelpTable {
     use crate::drivers::xhci::{hid_key_ascii, HID_MOD_CTRL, HID_MOD_SHIFT};
@@ -3937,7 +3945,7 @@ fn ring_table() -> timeline_core::face::HelpTable {
         }
     }
     sent[0] = false;
-    timeline_core::face::HelpTable::ring(&|b| sent[b as usize] && !PLAYER_SEEK.contains(&b))
+    timeline_core::face::HelpTable::ring(&|b| sent[b as usize]) // the typing door (DESIGN-TYPINGDOOR.md (b)): PLAYER_SEEK went with it
 }
 
 /// A string's width in THE kernel text seam (`text::draw_with`'s pen x, nothing drawn).
@@ -5776,6 +5784,8 @@ fn nleplan_fixture() {
     let st = timeline_core::editor::EditorState::new(tl);
     let l = view::Layout::of_role(view::Role::Tracks, 640, view::RULER_H + rows * view::ROW_H, &st);
     *EDIT.lock() = Some(Edit { path: path.clone(), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help_table: ring_table(), hs: timeline_core::face::HelpState::default(), entry: timeline_core::face::EntryState::default() });
+    EDIT_OPEN.store(true, Ordering::Release); // the typing door's atomics, as edit_seed stores them
+    TEXT_UP.store(false, Ordering::Release);
     band_note(&path, 0, l);
     serial_println!("[nleplan] open path={} tb={}/{} band={}x{}", path, tb.num, tb.den, l.w, l.h);
     let door = |b: u8, ms: u64| fixture_door(&path, b, ms);
@@ -5788,7 +5798,7 @@ fn nleplan_fixture() {
     let quiet = edit_verb(b't').is_none(); // `t` has no ring row: with nothing up the door does not take it
     let q = door(b'?', 0).flatten();
     let (shown1, _, all, held) = hs();
-    let took_t = door(b't', 0).is_some(); // the help shows: `edit_verb`'s TYPING answer opens the door
+    let took_t = door(b't', 0).is_some(); // the help shows: the typing door's ONE predicate (`edit_text_up`) opens it
     let (_, query_t, ..) = hs();
     let _ = door(0x08, 0).flatten();
     let _ = door(b'z', 0).flatten();
@@ -5897,8 +5907,8 @@ fn nleplan_fixture() {
 
     // (6) the entry line (STRIAUNITEDK part 2, SR1317's EntryState in `Edit`): `enter` opens it empty; `s` `p` `l` type
     // (the core's hint names the matches); Tab completes to `split` (the core's completion); Return accepts and the word road
-    // splits (one clip more, saved, a restart); `qz` accepted is the core's not-a-word note; Escape closes. No space is typed:
-    // player.rs takes Space before the editor (NLE-KERNEL-TYPING-DOOR)
+    // splits (one clip more, saved, a restart); `qz` accepted is the core's not-a-word note; Escape closes; with the typing door
+    // a space and Left reach the line
     let entry = {
         let es = || EDIT.lock().as_ref().map_or((None, None), |e| (e.entry.line(), timeline_core::face::entry_hint(&e.entry, &timeline_core::face::NoVocab, &e.st.timeline)));
         let clips = || edit_timeline().map_or(0, |t| t.tracks.iter().map(|t| t.clips.len()).sum::<usize>());
@@ -5930,6 +5940,18 @@ fn nleplan_fixture() {
         let _ = door(b'x', ms20).flatten();
         let _ = door(0x1B, ms20).flatten();
         let (esc, _) = es();
+        // the typing door (Peter, 2026-12-14): while the line is up `edit_text_up` holds, so player.rs's `key_route` hands
+        // Space and Left to the door (its first arm); here they type a space and move the caret. Closed, it does not hold
+        // (the Player's own play / seek arms take them; that arm is player.rs's, witnessed by compile only)
+        let _ = edit_entry_open(&path, "enter");
+        let up = edit_text_up();
+        for b in [b'a', b' ', b'b', una_abi::KEY_LEFT] {
+            let _ = door(b, ms20).flatten();
+        }
+        let (spaced, _) = es();
+        let _ = door(0x1B, ms20).flatten();
+        let down = !edit_text_up();
+        serial_println!("[nleplan] entry door: up={} typed={} escape: down={}", up as u8, spaced.as_deref().unwrap_or("-"), down as u8);
         let _ = edit_entry_open(&path, "enter help"); // the core's `enter <text>` seed: no Space through the door (player.rs takes Space before it on metal)
         for b in *b"sp" {
             let _ = door(b, ms20).flatten();
@@ -5940,7 +5962,7 @@ fn nleplan_fixture() {
         let help_closed = EDIT.lock().as_ref().is_some_and(|e| !e.hs.shown);
         serial_println!("[nleplan] entry select=0,0:{} help sp: shown={} query={} return: closed={}", sel as u8, searched.as_ref().is_some_and(|s| s.0) as u8, searched.as_ref().and_then(|s| s.1.as_deref()).unwrap_or("-"), help_closed as u8);
         serial_println!("[nleplan] entry open={} typed={} hint={} tab={} return: restart={} closed={} clips={}->{} saved={} qz: note={} escape: closed={}", open.as_deref().unwrap_or("-"), typed.as_deref().unwrap_or("-"), hint.as_deref().unwrap_or("-"), tabbed.as_deref().unwrap_or("-"), ran.is_some() as u8, closed.is_none() as u8, before, after, saved as u8, note.as_deref().unwrap_or("-"), esc.is_none() as u8);
-        taken && sel && searched == Some((true, Some(String::from("sp")))) && help_closed && open.as_deref() == Some("_") && typed.as_deref() == Some("spl_") && hint.as_deref().is_some_and(|h| h.contains("split")) && tabbed.as_deref() == Some("split_") && ran.is_some() && closed.is_none() && after == before + 1 && saved && note == Some(timeline_core::face::not_a_word_note("qz")) && esc.is_none()
+        up && down && spaced.as_deref() == Some("a |b") && taken && sel && searched == Some((true, Some(String::from("sp")))) && help_closed && open.as_deref() == Some("_") && typed.as_deref() == Some("spl_") && hint.as_deref().is_some_and(|h| h.contains("split")) && tabbed.as_deref() == Some("split_") && ran.is_some() && closed.is_none() && after == before + 1 && saved && note == Some(timeline_core::face::not_a_word_note("qz")) && esc.is_none()
     };
 
     // (7) the history note (STRIAUNITEDK part 2, SR1318): `h` puts the core's note on the band (`face::history_note`, after the
@@ -6044,8 +6066,8 @@ fn nleplan_fixture() {
 }
 
 /// STRIAUNITEDK review round (SR10259): player.rs's editing-key door, its half after `key_route` (player.rs `edit_post`
-/// posts a byte only when [`edit_verb`] answers and [`edit_live`] holds; `edit_pass` hands it to [`edit_key`]). `None`: the
+/// posts a byte when [`edit_verb`] answers or [`edit_text_up`] holds, and [`edit_live`] holds; `edit_pass` hands it to [`edit_key`]). `None`: the
 /// door did not take the byte; `Some(r)`: [`edit_key`]'s answer.
 fn fixture_door(path: &str, b: u8, ms: u64) -> Option<Option<u64>> {
-    (edit_verb(b).is_some() && edit_live(path)).then(|| edit_key(path, b, ms))
+    ((edit_verb(b).is_some() || edit_text_up()) && edit_live(path)).then(|| edit_key(path, b, ms)) // player.rs `edit_post` after the typing door (DESIGN-TYPINGDOOR.md (a))
 }
