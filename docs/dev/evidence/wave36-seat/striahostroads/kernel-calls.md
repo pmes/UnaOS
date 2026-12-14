@@ -140,3 +140,42 @@ so TODAY every one of these, typed, says "not a face word"):
 | Proxy | proxy, proxy-off, proxy-all | none | `<w>: not on this face yet` |
 | Still | frame | none | `<w>: not on this face yet` |
 | Bin | bin-sort, bin-filter | none (no bin Surface) | `<w>: not on this face yet` |
+
+## Commit T — SR1356 NOSEL-TRANSITION and NOSEL-VERBS (kernel sha a764e87ca56419c0d3cad89c1e49cb44f9a42d34)
+
+### KERNEL LINES THAT STOP COMPILING
+
+NONE. Changed pub items: `editor::Acted` (+ `Edit { track, at }`), `EditorState::acting_cut`, `editor::cut_words`, `editor::NOSEL`
+(+ 9 rows), `NoSel::Transition` (doc only). Census at a764e87ca: `acting_cut` / `cut_words` 0; the kernel's two `Acted`
+matches end in `_ =>` (vplay.rs:3607, :6066), so the new variant compiles there; `NoSel::Transition` and `gap_select` are kept,
+so vplay.rs:2276-2278 still compile.
+
+### The call, and the lines it deletes
+
+vplay.rs@a764e87ca:2276-2278 (`if st.selection.is_none() && nosel_kind(verb) == Some(NoSel::Transition) && shown_clip(..)
+.is_none() { st.gap_select(verb, at); }`) GO: `EditorState::verb` now finds the edit itself (`acting_cut`). While they stay,
+nothing breaks: they pre-select the fade to black over the playhead, and the core's rule steps aside for a selected transition.
+What a person on UnaOS notices once they go: `dur-` / `dur+` / `xfade` / `xfade-curve` with nothing selected act on the edit at
+or beside the playhead (the earlier of two equidistant edits), and the band's note names it (`on V1 cut at 00:00:00:10`);
+`speed` / `rspeed` act on the clip under the playhead (kind 3).
+
+## The UnaOS face as a RING-3 caller: the whole arc (STRIA.ELF, no_std + alloc; the kernel Player until STRIAHOME lands)
+
+Checked at this tree: `cargo check -p timeline_core --no-default-features` rc 0 (no_std + alloc: suites-T.md); the four modules
+this arc added or grew (face/says.rs, edits.rs, picks.rs, words.rs) name no `std::` path, no lock, no `static mut` (a content
+search, empty), and take only plain `&` / `&mut` borrows of values a ring-3 app constructs itself (`EditorState::new`,
+`face::State::default()`, `HelpState` / `EntryState` / `NoteState` / `WordState::default()`, `HelpTable::ring(&arrives)`,
+`view::Layout` from `face::picks::lay` or `Layout::of_role`). NOTHING in the core needs a kernel service: none found.
+
+| item | the core call | what the face supplies |
+|---|---|---|
+| a typed line / a key's word | `face::word_road(w, Faced { ed, st, help, table, entry, notes, layout, facts: &NoFacts, vocab: &NoVocab, words })` | its states (above), its band `layout`, its paint of `notes` |
+| `Worded::Editor` | `EditorState::verb(w)` then `face::perform::verb(&r, ed, at, changed)` | perform the plan: repaint, save its document, seek its picture |
+| `Worded::Done(plan)` | performed already (the 13 view rows + Note / Pick / Marks / EntryEdit / Tc / Find / GradeSlider) | the plan: repaint; `seek` when `Some`; `save` only for `in` / `out` |
+| `Worded::Platform(p)` | the face's piece, else `face::not_here_note(w)` | Play / Shuttle / Stop: its transport; Cancel: `cancel_live` + its jobs; Meters, SeqRate: its arms; InfoLine: `face::info::info_said(ed, w, &NoFacts)` as a band note; the rest: not here (table above) |
+| Escape / `cancel` | `face::cancel_live(&mut st, &mut ed, &layout, Some(&mut words.find))`; declined = its key handler answers "not taken" | its jobs, only when `!c.chain` |
+| the `Line` write order | inside `word_road` (it writes `notes`) | nothing: paint `notes.error` / `notes.note` |
+| NoFacts / NoVocab | the omission rule (a clause naming a missing fact dropped) | nothing |
+| `tc` | `State.tc` (set by `word_road`) | its readout's paint: `view::tc_readout(&tl, playhead, unit)` |
+| find | `WordState.find` (set by `word_road`, cleared by `cancel_live`) | keep one `WordState` per open document |
+| the transition rule | inside `EditorState::verb` (`acting_cut`) | nothing; its note via `face::notes::acted_tail(&ed)` |

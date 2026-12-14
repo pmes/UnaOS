@@ -191,7 +191,9 @@ fn edits_speed_and_title_in_the_dispatch() {
     assert_eq!(st.timeline.sources.len(), n + 1, "a title reel");
     assert!(st.timeline.sources.last().and_then(|s| s.title.as_deref()).is_some_and(|t| t.contains("Hi")));
     let mut st = EditorState::new(synth());
-    assert_eq!(st.verb("speed"), Some(Err(EditError::NoClip)), "nothing selected: as before (no NOSEL row: the coverage forbids one; NOSEL-VERBS rides T)");
+    st.seek(5);
+    assert_eq!(st.verb("speed"), Some(Ok(())), "nothing selected: kind 3 (NOSEL-VERBS, SR1356): the clip the picture shows at the playhead");
+    assert_eq!((st.timeline.tracks[0].clips[0].rate_q16, st.selection), (0x2_0000, None));
 }
 
 /// One edit word through THE input order on a core-only face: a typed `in` reaches the band; the word table classes them.

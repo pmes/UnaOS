@@ -16237,7 +16237,8 @@ pub enum NoSel {
     Need,
     Attr(Aim),
     Track(Aim),
-    /// A transition word: unchanged, its nothing-selected rule owed (NOSEL-TRANSITION).
+    /// A transition word: with nothing selected it acts on the edit point at or nearest the playhead on the target tracks
+    /// ([`EditorState::acting_cut`], NOSEL-TRANSITION, STRIAHOSTROADS T SR1356).
     Transition,
     Same(Why),
 }
@@ -16249,9 +16250,13 @@ pub enum Acted {
     Clip { at: (usize, usize), mates: Vec<(usize, usize)> },
     /// The tracks a kind-1 word cut and the locked tracks it left as they were.
     Cut { tracks: Vec<usize>, skipped: Vec<usize> },
+    /// NOSEL-TRANSITION (STRIAHOSTROADS T, SR1356): the edit point (track, tick) a transition word acted on.
+    Edit { track: usize, at: i64 },
 }
 
-/// STRIANOSEL: THE word -> kind table, one row per `Answer::Editor` word of `crate::keys` ROWS (the coverage test holds it to them).
+/// STRIANOSEL: THE word -> kind table, one row per `Answer::Editor` word of `crate::keys` ROWS and per edit word STRIAHOSTROADS
+/// moved into THE dispatch (NOSEL-VERBS, SR1356); every other Editor word is on the owed list NOSEL-VERBS-ALL (tests/nosel.rs
+/// holds both exactly).
 pub const NOSEL: &[(&str, NoSel)] = &[
     ("mark-in", NoSel::Cut(CutForm::Top)),
     ("mark-out", NoSel::Cut(CutForm::Tail)),
@@ -16288,6 +16293,16 @@ pub const NOSEL: &[(&str, NoSel)] = &[
     ("roll+", NoSel::Need),
     ("roll-10", NoSel::Need), // STRIAHOSTROADS E (SR1354)
     ("roll+10", NoSel::Need),
+    // STRIAHOSTROADS T (SR1356): NOSEL-VERBS, the seat's ruling A: the arc's nine edit words that are no keys ROWS word
+    ("speed", NoSel::Attr(Aim::Either)),
+    ("rspeed", NoSel::Attr(Aim::Either)),
+    ("title", NoSel::Same(Why::WholeTimeline)), // lays a new card at the playhead: no selection needed
+    ("swap-prev-sync", NoSel::Need), // a spelling: its form's kind (`swap-prev sync`, Need)
+    ("swap-next-sync", NoSel::Need),
+    ("duration-ripple", NoSel::Need), // a spelling of `duration- ripple`: the selection's lengths
+    ("duration+ripple", NoSel::Need),
+    ("close-sync", NoSel::Same(Why::WholeTimeline)), // a spelling of `close-gaps sync`
+    ("close-all", NoSel::Same(Why::WholeTimeline)), // a spelling of `close-gaps all`
     ("copy", NoSel::Need),
     ("cut", NoSel::Need),
     ("paste", NoSel::Same(Why::Source)),
@@ -16567,6 +16582,10 @@ impl EditorState {
             return w;
         }
         match nosel_kind(v) {
+            Some(NoSel::Transition) if self.transition.is_none() => match self.acting_cut(v) {
+                Ok((t, at, _)) => alloc::format!("{w} ({})", cut_words(&self.timeline, t, at)), // NOSEL-TRANSITION (SR1356): the undo step names the cut
+                Err(_) => w,
+            },
             Some(k @ (NoSel::Attr(_) | NoSel::Track(_))) => match self.acting_clip(k) {
                 Ok(p) => alloc::format!("{w} ({})", crate::face::notes::clip_words(&self.timeline, p)),
                 Err(_) => w,
@@ -16599,6 +16618,7 @@ impl EditorState {
         let exact = NOSEL.iter().any(|r| r.0 == v);
         match nosel_kind(v) {
             Some(NoSel::Cut(f)) if exact && f != CutForm::AllTracks => Some(self.cut_word(f)),
+            Some(NoSel::Transition) if exact && self.transition.is_none() && self.acting_cut(v).is_ok() => Some(self.cut_transition_word(v)), // NOSEL-TRANSITION (SR1356, file tail): no edit near: the arm as before, its refusal unchanged
             Some(k @ (NoSel::Attr(_) | NoSel::Track(_))) => {
                 let (t, i) = match self.acting_clip(k) {
                     Ok(p) => p,
@@ -16675,8 +16695,8 @@ mod strianosel_tests {
                 a.select(p.0, p.1).unwrap();
                 let mut b = a.clone();
                 let ra = a.verb(w);
-                let armed = b.arm_word(w);
-                let rb = b.verb_unnamed(w);
+                let armed = b.arm_word(spelled(w));
+                let rb = b.verb_unnamed(spelled(w)); // STRIAHOSTROADS T (SR1356): a spelling row's arm is its form's (`verb` spells first)
                 b.disarm_word(armed);
                 assert_eq!(ra, rb, "{w} on {p:?}");
                 assert_eq!((&a.timeline, a.selection, &a.set), (&b.timeline, b.selection, &b.set), "{w} on {p:?}");
@@ -16777,5 +16797,86 @@ impl EditorState {
         }
         let text = crate::face::notes::title_text(v)?;
         Some(add_title(self, &title_lines(text)))
+    }
+}
+
+// ---- STRIAHOSTROADS T (LEDGER SR1356): NOSEL-TRANSITION, the transition words with nothing selected (named tail block) ----
+// R136 ("whatever others do on nothing selected"), the seat's reading for the transition words (recalled, not looked up:
+// Premiere, Final Cut and Resolve apply or adjust a transition at the edit point nearest the playhead on the targeted tracks).
+// `xfade` / `xfade-curve` act on an AUDIO edit (a clip butting the one before it); `dur-` / `dur+` on a video transition's
+// edit. THE REACH: on each target track only the two edits that bound the playhead (the last edit at or before it, the first
+// after it): a person means the edit at or beside the playhead, never one clips away, and the reach needs no frame constant.
+// THE TIE: equal distance -> the earlier edit; the same tick on two tracks -> the higher track (the one the picture shows /
+// the sound plays first). A locked track is passed over as kind 1 does. Nothing found: the word runs its own arm as before
+// (`xfade` refuses `NoClip`, `dur-` `Transition`), so a person far from any edit reads the same refusal as today.
+
+/// `V1 cut at 00:00:00:10`: an edit point as the note and the undo step name it.
+pub fn cut_words(tl: &crate::Timeline, t: usize, at: i64) -> alloc::string::String {
+    alloc::format!("{} cut at {}", tl.track_label(t), jump_tc(tl, at))
+}
+
+impl EditorState {
+    /// NOSEL-TRANSITION (SR1356): THE edit point a transition word `v` acts on with nothing selected: `(track, tick, index)`,
+    /// the index being the transition's on that track (`dur-` / `dur+`) or the incoming clip's (`xfade`, `xfade-curve`). On
+    /// the target tracks (`target` when set: a track of the wrong kind for the word is `EditError::Kind`; else every
+    /// unlocked track), among the two edits bounding the playhead on each, the nearest (the earlier on a tie, the higher
+    /// track on the same tick) that holds what the word needs: a transition at that tick (`dur`), an audio clip starting
+    /// there butting the clip before it (`xfade`), with a clip crossfade on it (`xfade-curve`). None: `EditError::Transition`.
+    pub fn acting_cut(&self, v: &str) -> Result<(usize, i64, usize), EditError> {
+        let audio = matches!(v, "xfade" | "xfade-curve");
+        let tl = &self.timeline;
+        let ph = self.playhead;
+        let tracks: Vec<usize> = match self.target {
+            Some(t) => {
+                let tr = tl.tracks.get(t).ok_or(EditError::NoTrack)?;
+                if audio && tr.kind != crate::Kind::Audio {
+                    return Err(EditError::Kind);
+                }
+                alloc::vec![t]
+            }
+            None => (0..tl.tracks.len()).filter(|&t| !tl.tracks[t].locked).collect(),
+        };
+        let mut best: Option<(i64, i64, usize, usize)> = None; // (distance, tick, track, index)
+        for &t in tracks.iter().rev() {
+            let tr = &tl.tracks[t];
+            if audio && tr.kind != crate::Kind::Audio {
+                continue;
+            }
+            let edits = tr.clips.iter().flat_map(|c| [c.at, c.end()]);
+            let prev = edits.clone().filter(|&e| e <= ph).max();
+            let next = edits.filter(|&e| e > ph).min();
+            for e in prev.into_iter().chain(next) {
+                let found = if audio {
+                    tr.clips.iter().position(|c| c.at == e).filter(|&i| tr.clips.iter().any(|o| o.end() == e) && (v != "xfade-curve" || tl.crossfade_at(t, i).is_some_and(|x| x.partner == crate::Partner::Clip)))
+                } else {
+                    tr.transitions.iter().position(|x| x.at == e)
+                };
+                let Some(i) = found else { continue };
+                let d = (e - ph).abs();
+                if best.is_none_or(|b| d < b.0 || (d == b.0 && e < b.1)) {
+                    best = Some((d, e, t, i));
+                }
+            }
+        }
+        best.map(|(_, at, t, i)| (t, at, i)).ok_or(EditError::Transition)
+    }
+
+    /// NOSEL-TRANSITION (SR1356): a transition word with nothing selected: the edit [`EditorState::acting_cut`] finds is lent
+    /// (the transition selected for `dur-` / `dur+`, the incoming clip by the click's rule for `xfade` / `xfade-curve`), the
+    /// word's own arm runs (one commit), nothing is selected after and [`Acted::Edit`] names the cut.
+    fn cut_transition_word(&mut self, v: &str) -> Result<(), EditError> {
+        let (t, at, i) = self.acting_cut(v)?;
+        if matches!(v, "xfade" | "xfade-curve") {
+            self.select(t, i)?;
+        } else {
+            self.select_transition(t, i)?;
+        }
+        let r = self.verb_unnamed(v).unwrap_or(Err(EditError::Transition));
+        self.deselect();
+        self.transition = None;
+        if r.is_ok() {
+            self.acted = Some(Acted::Edit { track: t, at });
+        }
+        r
     }
 }

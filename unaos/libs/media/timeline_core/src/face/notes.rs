@@ -1355,6 +1355,7 @@ pub fn acted_tail(st: &EditorState) -> String {
             s
         }
         Some(editor::Acted::Cut { skipped, .. }) => skipped.iter().map(|&k| format!("; {} locked: left as is", tl.track_label(k))).collect(),
+        Some(editor::Acted::Edit { track, at }) => format!(" on {}", editor::cut_words(tl, *track, *at)), // NOSEL-TRANSITION (SR1356): the cut a transition word acted on
         None => String::new(),
     }
 }

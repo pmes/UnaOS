@@ -48,6 +48,16 @@ const TABLE: &[(&str, &str, bool, &str)] = &[
     ("roll+", "Err(NoClip)", false, ""),
     ("roll-10", "Err(NoClip)", false, ""), // STRIAHOSTROADS E (SR1354)
     ("roll+10", "Err(NoClip)", false, ""),
+    // STRIAHOSTROADS T (SR1356): NOSEL-VERBS, the seat's ruling A (measured on this fixture through EditorState::verb)
+    ("speed", "Ok", true, "V1 clip 1"), // kind 3 either: the clip the picture shows at the playhead, 2x
+    ("rspeed", "Ok", true, "V1 clip 1"),
+    ("title", "Ok", true, ""), // Same: a 5 s card at the playhead, as before
+    ("swap-prev-sync", "Err(NoClip)", false, ""), // a spelling: its form `swap-prev sync`, Need
+    ("swap-next-sync", "Err(NoClip)", false, ""),
+    ("duration-ripple", "Err(NoClip)", false, ""), // a spelling of `duration- ripple`
+    ("duration+ripple", "Err(NoClip)", false, ""),
+    ("close-sync", "Ok", true, ""), // a spelling of `close-gaps sync`
+    ("close-all", "Ok", true, ""), // a spelling of `close-gaps all`
     ("copy", "Err(NoClip)", false, ""),
     ("cut", "Err(NoClip)", false, ""),
     ("paste", "Err(NoClip)", false, ""),
@@ -278,6 +288,7 @@ fn acted_on(st: &EditorState) -> String {
     match st.acted() {
         Some(Acted::Clip { at, .. }) => clip_words(&st.timeline, *at),
         Some(Acted::Cut { tracks, .. }) => tracks.iter().map(|&t| st.timeline.track_label(t)).collect::<Vec<_>>().join(" "),
+        Some(Acted::Edit { track, at }) => timeline_core::editor::cut_words(&st.timeline, *track, *at), // STRIAHOSTROADS T (SR1356)
         None => String::new(),
     }
 }
@@ -290,7 +301,7 @@ fn kind(w: &str) -> NoSel {
 /// `NoClip` says what it needs; a kind-1 `NoClip` that nothing is there to cut.
 #[test]
 fn strianosel_per_word_table() {
-    assert_eq!(TABLE.len(), 202); // STRIAHOSTROADS E (SR1354): 198 + nudge-10, nudge+10, roll-10, roll+10
+    assert_eq!(TABLE.len(), 211); // STRIAHOSTROADS E (SR1354): 198 + nudge-10, nudge+10, roll-10, roll+10; T (SR1356): + the nine NOSEL-VERBS rows
     assert_eq!(TABLE.len(), NOSEL.len());
     for &(w, want, changed, on) in TABLE {
         let mut st = fixture();
@@ -326,6 +337,7 @@ fn strianosel_table_covers_keys_rows() {
             words.push(r.verb);
         }
     }
+    words.extend(NOSEL_VERBS); // STRIAHOSTROADS T (SR1356): NOSEL-VERBS, the arc's edit words (ruling A)
     for w in &words {
         assert_eq!(NOSEL.iter().filter(|r| r.0 == *w).count(), 1, "{w}: one kind");
     }
@@ -554,4 +566,91 @@ fn strianosel_through_the_face() {
         assert_eq!(nosel_kind(w), Some(kind(w)));
         assert_eq!(st.selection, None, "{name}");
     }
+}
+
+// ---- STRIAHOSTROADS T (LEDGER SR1356): NOSEL-VERBS and NOSEL-TRANSITION (named tail block) ----
+
+/// NOSEL-VERBS (ruling A): the edit words STRIAHOSTROADS moved into THE dispatch that are no keys ROWS word; NOSEL holds them.
+const NOSEL_VERBS: [&str; 9] = ["speed", "rspeed", "title", "swap-prev-sync", "swap-next-sync", "duration-ripple", "duration+ripple", "close-sync", "close-all"];
+
+/// NOSEL-VERBS-ALL (owed, the next arc's input under R136): every other `face::WORDS` Editor row, which has NO NOSEL kind yet
+/// and keeps what it does today with nothing selected (docs/dev/evidence/wave36-seat/striahostroads/nosel-verbs-all.md, measured).
+/// Held EXACTLY: an Editor word added without a NOSEL row and without a place here goes red, and the list only shrinks.
+const NOSEL_VERBS_ALL: [&str; 78] = [
+    "lift", "kind", "ease", "pip", "crop", "track+ audio", "close-gaps", "paste-over", "gain", "fade-in", "fade-out", "track-gain",
+    "freeze-all", "scale-", "scale+", "insert-all", "insert-marked-all", "marker colour", "marker range", "marker marks", "pip left",
+    "pip right", "pip up", "pip down", "title-size-", "title-size+", "title-align", "title-ink", "env-curve", "split-sel",
+    "opacity-ease", "transition-all", "transition-none", "snapshots", "through", "goto-sel", "move-here", "match-attrs", "duration-",
+    "duration+", "gap-select", "reset-attrs", "in--", "in++", "out--", "out++", "track-clear", "track-clear-after", "track-clear-before",
+    "track-clear-marks", "attrs", "track-cut-marks", "fill-gaps", "fill-gaps-before", "marker-at-marks", "marker-clear-marks",
+    "select-here", "marker-every", "marker-keep-marks", "marker-snap", "select-same-attrs", "marker-renumber", "playhead-snap",
+    "marker-trim-marks", "select-video", "select-audio", "pitch", "close-gaps keep", "rtrim", "slip", "slide", "nudge", "clips-to",
+    "title-style", "snapshot-drop", "select-label", "select-short", "select-gaps-short",
+];
+
+/// Every Editor word of the face's word table has a NOSEL kind or is on the owed list, never both; the list is exactly the
+/// Editor words with no kind (so it can only shrink).
+#[test]
+fn striahostroads_nosel_verbs_all_is_exact() {
+    let editor: Vec<&str> = face::WORDS.iter().filter(|r| r.1 == face::Class::Editor).map(|r| r.0).collect();
+    let no_kind: Vec<&str> = editor.iter().copied().filter(|w| !NOSEL.iter().any(|r| r.0 == *w)).collect();
+    assert_eq!(no_kind, NOSEL_VERBS_ALL.to_vec(), "the owed list is exactly the Editor words with no NOSEL row, in table order");
+    for w in NOSEL_VERBS {
+        assert!(editor.contains(&w) && NOSEL.iter().any(|r| r.0 == w), "{w}: an Editor word with its kind");
+    }
+}
+
+/// THE REACH, measured: on `butted()` (V1 / A1: A[0,10)@0 | B[0,10)@10 butted, A[10,20)@25), `xfade` with nothing selected and
+/// the playhead in B (15) takes the A1 edit at 10 (the last edit at or before it; the next, 20, is a gap's start): one commit,
+/// a crossfade at 10, the note and the undo step name the cut, nothing selected after. From 30 (in the third clip) the edits
+/// bounding it are 25 (no clip ends there) and 35: no edit in reach, and the word refuses exactly as before (`NoClip`).
+#[test]
+fn striahostroads_nosel_transition_xfade_reach() {
+    let mut st = butted();
+    st.seek(15);
+    assert_eq!(st.verb("xfade"), Some(Ok(())));
+    assert!(st.timeline.audio_xfades.iter().any(|x| x.track == 1 && x.at == 10), "the crossfade on the A1 cut at 10");
+    assert_eq!((st.selection, st.set.len(), st.transition, st.undo_depth()), (None, 0, None, 1));
+    assert_eq!(acted_tail(&st), " on A1 cut at 00:00:00:10");
+    assert_eq!(st.history(1)[0].1, Some("xfade (A1 cut at 00:00:00:10)"));
+    assert_eq!(st.verb("xfade-curve"), Some(Ok(())), "the crossfade the cut now holds takes the curve word");
+    let mut st = butted();
+    st.seek(30);
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("xfade"), Some(Err(EditError::NoClip)), "no edit in reach: as before");
+    assert_eq!(st.timeline, tl0);
+}
+
+/// THE TIE: the playhead exactly between two butted audio edits (10 and 20, playhead 15) takes the EARLIER one.
+#[test]
+fn striahostroads_nosel_transition_tie_is_the_earlier() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10), Clip::new(a, 20, 30, 20)];
+    let mut st = EditorState::new(tl);
+    st.seek(15);
+    assert_eq!(st.acting_cut("xfade").map(|c| (c.0, c.1)), Ok((0, 10)));
+    st.seek(16);
+    assert_eq!(st.acting_cut("xfade").map(|c| (c.0, c.1)), Ok((0, 20)), "one frame later the later edit is nearer");
+}
+
+/// `dur-` / `dur+` with nothing selected take the transition on the edit nearest the playhead (the kernel Player's `gap_select`
+/// half goes with this rule), leave nothing selected, name the cut; a locked track is passed over; a selected transition
+/// keeps its own road.
+#[test]
+fn striahostroads_nosel_transition_dur() {
+    let mut st = butted();
+    st.timeline = st.timeline.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    st.seek(12);
+    let dur0 = st.timeline.tracks[0].transitions[0].dur;
+    assert_eq!(st.verb("dur+"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].transitions[0].dur, dur0 + 1);
+    assert_eq!((st.selection, st.transition), (None, None), "nothing selected after");
+    assert_eq!(acted_tail(&st), " on V1 cut at 00:00:00:10");
+    let mut locked = butted();
+    locked.timeline = locked.timeline.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    locked.timeline.tracks[0].locked = true;
+    locked.seek(12);
+    assert_eq!(locked.verb("dur+"), Some(Err(EditError::Transition)), "the only transition is on a locked track: as before");
 }
