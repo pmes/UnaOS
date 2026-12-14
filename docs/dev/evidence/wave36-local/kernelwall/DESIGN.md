@@ -561,3 +561,50 @@ kernel/src`. Each point, and what the design now does (this section overrides th
 
 Updated census of the seat's reading: 47 direct (22 KERNEL, 25 APP-DEBT), 24 via, 0 KERNEL->APP-DEBT edges,
 443 files (255 KERNEL, 188 APP-DEBT, 209,480 APP-DEBT lines), 11 crossings, 8 outside includes.
+
+## Round 3 — the measurer's FAIL (round 2) answered: the kernel build lines
+
+Round 2: `MEASURE: FAIL — Round 2 item 8 (build-line flags) is factually wrong`: `unaos/arroyo` has 29
+`RUSTFLAGS=` lines, most of them ring-3 builds; the kernel is built from several `cd "$WORKSPACE_DIR/crates/kernel"`
+blocks, one of them (kernel8, :12913-12916) with `RUSTFLAGS="-C link-arg=-T…/pi-baremetal.ld"`; the target-spec
+JSONs can carry link arguments. Item 8 is REPLACED by this:
+
+1. **Kernel build sites, found by shape, counted.** A kernel build site is (a) in `unaos/arroyo`, a line
+   `cd "$WORKSPACE_DIR/crates/kernel"` and the lines after it up to the next `cd "$WORKSPACE_DIR"` (or 40 lines,
+   or a line that is only `}`), and (b) in `unaos/builder/src/main.rs`, the command chain from a
+   `.current_dir(workspace_dir.join("crates/kernel"))` up to the statement's `;`. Today: arroyo 6 sites (:3749
+   x86 build, :4832 and :4843 aarch64 build, :8864 the cfg-leg workers whose cargo line is in `_cfg_slot_worker`
+   (:8769), :9271 the blob-gate check, :12913 kernel8) and builder 1 (:344-354). The registry carries
+   `buildsites arroyo=6 builder=1`; a site added or removed is RED `kernel build sites changed`. (The cfg-leg
+   worker's cargo line is outside the cd block; `_cfg_slot_worker`'s body is read as a seventh arroyo block by
+   name.)
+2. **Every flag on those sites is registered by value.** In each site the gate collects the flag-bearing tokens:
+   `RUSTFLAGS=<value>` / `.env("RUSTFLAGS", <value>)`, `--target <value>`, `--config <value>`, `-Z <value>`,
+   `--extern …`, `-L …`, `-l …`, `link-arg…`, `CARGO_ENCODED_RUSTFLAGS`, `RUSTC_WRAPPER`, `RUSTC=`. Each distinct
+   token must be a `buildflag "<token as written>" -- reason` row (today: `RUSTFLAGS="$KERNEL_FP_RUSTFLAGS"`,
+   `RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/kernel/pi-baremetal.ld"`, the builder's
+   `"-C panic=abort -C force-frame-pointers=yes"`, `--target ../../x86_64-unaos.json`,
+   `--target ../../aarch64-unaos.json`, `--target ../../aarch64-base.json`, `--target "$_ftgt"`, the builder's
+   `"../../x86_64-unaos.json"`, `-Z json-target-spec`); an unregistered token is RED naming it. `--extern`,
+   `-L`, `-l`, `RUSTC_WRAPPER`, `RUSTC=` and any `link-arg` other than the registered `-T…pi-baremetal.ld` have
+   no row form. The variables those tokens expand are pinned by value: the `KERNEL_FP_RUSTFLAGS=` and
+   `NIGHTLY_FLAGS=` definition lines (`arroyo:121`, `:127`) must equal their `buildvar` rows.
+3. **Target specs pinned.** Every `unaos/*.json` target spec (today five: aarch64-base, aarch64-unaos,
+   x86_64-base, x86_64-unaos, x86_64-unknown-none) has its link-bearing keys pinned in a `targetspec <file>
+   <canonical json of the keys>` row: `linker`, `linker-flavor`, `pre-link-args`, `post-link-args`,
+   `late-link-args`, `late-link-args-dynamic`, `late-link-args-static`, `pre-link-objects`, `post-link-objects`,
+   `pre-link-objects-fallback`, `post-link-objects-fallback`, `link-script`, `link-self-contained`. Today the only
+   link argument is `pre-link-args: --fix-cortex-a53-843419` on both aarch64 specs. A change or a new spec is RED.
+   The kernel crate's `unaos/crates/kernel/.cargo/config.toml` `rustflags` and `[build] target` are pinned the
+   same way (`kconfig` row; today `["-C", "panic=abort"]`, `../../x86_64-unaos.json`).
+4. **Self-test fixtures** for (1)-(3): a fixture arroyo text with a seventh kernel site; a fixture site with
+   `RUSTFLAGS="-C link-arg=/x/editor.o"`; a fixture with `--extern tl=…`; a fixture target spec with
+   `post-link-objects`; each RED naming its token, read by the same extraction functions as the real run.
+5. **The three smaller round-2 points.** (a) `build.rs` is checked on EVERY path crate of the closure, KERNEL and
+   APP-DEBT alike: a build script in any of them needs `build=yes` on its row (today only `unaos-xusb-fw`).
+   (b) An APP-DEBT path crate (timeline_core, pixel_core, …) has no size ceiling because ring 3 legitimately
+   grows it; what reaches ring 0 from it through an existing APP-DEBT kernel file at an equal line count is
+   NAMED OPEN under Round 2 item 9(a); the per-file ceilings and the seed still bound the kernel side.
+   (c) A `via` package's class is computed, not copied: KERNEL if any KERNEL package in the closure depends on it,
+   otherwise APP-DEBT; the row's `parent=` must be a real parent and is only its provenance (libm: KERNEL,
+   reached from unafs).
