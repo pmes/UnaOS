@@ -1954,3 +1954,31 @@ render/sound.rs, schedule.rs, vmix.rs and edl.rs.
 
 **`to_i16`.** The cloud makes it `pub` as `timeline_core::render::to_i16` in STRIAEXPORT C1. That supersedes the ask
 STRIAHOME-TOI16 (R3.8, pointer added). `selftest.rs`'s copy is deleted in the commit that moves Stria onto C1.
+
+# EXECUTOR NOTES (Cut 1, exec-striahome, base 3b85b8414)
+
+Where this design and the code at the base disagree, the code was followed:
+- **R2.2 VRun pull, "prepend `track.frame_prefix`":** demux_core `packet_at` already prepends it (`lib.rs:417-423`), so
+  `next_packet` data carries it. `VRun` does NOT prepend again. main.rs `Session::pull_video` prepends it a second time
+  (pre-existing; harmless only for tracks with an empty prefix); left as found.
+- **R2.2 "VP9, AV1 and H.264 frames are moved where the core API allows":** `each` lends a borrowed picture to both
+  callers, so `Planes` copies every codec's planes tight.
+- **R5.1 table, room row "refused as `picture`":** the room leg's open (room 4096) is refused by Stria's own admission,
+  `over-room`, before any renderer exists (R2.7's word). The `picture` refusal is the core's and is not reached.
+- **R5.1(a) x86 sentence:** corrected in place (measurer's condition 2).
+- **Line numbers at 3b85b8414:** `Renderer::new` render.rs:280, `video` :343, `step` :374, `render_all` :401,
+  `next_step` :429, `frame` :442, `audio_run` :449, `run_pcm` :455, `report_mut` :478, `sound` :541, `format_of` :628,
+  Options :238-247; `to_i16` render/sound.rs:44 (still `pub(crate)`; the self-test's copy is marked STRIAHOME-TOI16).
+- **Condition 7 (dissolve table, from the file):** read from the cached TEST.WEBM (sha 834dbada…ed59) by its Matroska
+  blocks: 82 video frames, keys 0/400/801/1201/1602/2002/2402 ms. The rule gives cuts k14 k15 k17 k18 k19 k20 k21 k23
+  k24 k25, incoming k36 k37 k38 k39 k41 k42 k43 k44 k45 k47, outgoing k26 k27 k29 k30; mutated (+40 ms) k13…k24,
+  k35…k45, k25 k26 k27 k29. The tables in R2.7 and R4.3 stand unchanged.
+- **Condition 1 (brk_kib / live_kib against 16 MiB):** NOT measured — no run showed the app's end line
+  (`runs-cut1.txt`). The table's figures stay estimates.
+- **ELF sizes (C1's record):** x86 2,087,336 B, aarch64 2,007,888 B, against aarch64's 12 MiB IMAGE_CAP.
+- **The lanes:** `arroyo test` (x86) stages no program volume and no `system/test-f`, so `tests stria` SKIPs there
+  (R2.9 said so); `kernel8-test` was red at banner-cert before boot. Neither showed the app. See `runs-cut1.txt`.
+- **The live leg's bound (R3.6/R4.1: 800 ms + 87 c)** does not count `AUDIO_WAIT_MS` (2 s): a lane whose stream opens
+  but is slow to play holds the first picture up to 2 s and may end `live-timeout`. Not changed; to be read on the first
+  run that shows the app.
+

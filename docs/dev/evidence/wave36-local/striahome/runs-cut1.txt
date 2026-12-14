@@ -1,0 +1,17 @@
+STRIAHOME Cut 1 — executor runs at 9e87b9024 (exec-striahome), 2026-12-14
+
+user-stria build (cargo build --release, both arches): rc 0 / rc 0; ELF bytes x86 2087336, aarch64 2007888 (aarch64 IMAGE_CAP 12 MiB)
+builder host test: TMPDIR=<scratch> cargo test --offline testf_generated_rows_stage — first run FAILED on the test's own count (the SOURCE line names the reel: 6 != 5), fixed in C5 (amended), second run: ok. 1 passed
+
+x86: UNAOS_STRIA=1 UNAOS_QEMU_FULL=1 ./arroyo test 240 -> rc 1 (serial-fault scan; TESTF staged=0/24, X86BIND, zeolite lines — none from Stria)
+  :: STRIAAPP: reason=STRIA.ELF-not-on-the-volume ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=bad frames=0 audio=none drift_ms=0 -> SKIP ::
+  :: TESTF: staged=0/24 missing=all -> FAIL :: reason=no-dir (looked in /system/test-f, /boot/system/test-f; the builder stages it from builder/testf.list) ::
+  no ':: STRIA: end' line: the lane stages no program volume and no system/test-f, so STRIA.ELF never ran. NOT SHOWN.
+
+aarch64: UNAOS_STRIA=1 UNAOS_QEMU_FULL=1 ./arroyo kernel8-test 300 -> rc 1 before QEMU: banner-cert red
+  feature=tests-at-boot witness=:: TESTS: deferred= hits=0 -> MISSING
+  feature=census witness=:: CENSUS: armed=all hits=0 -> MISSING
+  the kernel was not booted; no app line. NOT SHOWN.
+
+mutations (VRun::origin_ns -40 ms, ARun::origin_ns -1 ms): NOT RUN — no lane above runs the app, so neither could show a red line.
