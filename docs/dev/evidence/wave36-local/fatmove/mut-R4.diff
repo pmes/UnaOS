@@ -1,0 +1,22 @@
+diff --git a/unaos/crates/kernel/src/fs/fat.rs b/unaos/crates/kernel/src/fs/fat.rs
+index d80f34efa..e1cfa2253 100644
+--- a/unaos/crates/kernel/src/fs/fat.rs
++++ b/unaos/crates/kernel/src/fs/fat.rs
+@@ -7620,6 +7620,8 @@ impl FatFs {
+             return Err("rows"); // M4: both slots owned, by different rows
+         }
+         // M1: the row to the kept slot first (only when the kept slot has none), then the 0xE5, then the retired row.
++        replace::rtrace::step(b'e');
++        self.resolve_retire_if(&kept, &ret).map_err(|_| "stale")?; // M-R4 go-red: 0xE5 before the row move
+         if rows == 0 || rows == 2 {
+             replace::rtrace::step(b'm');
+             let key = if kept.parent == root_key { Some(resolve_name83(&kept.name)) } else { None };
+@@ -7627,8 +7629,6 @@ impl FatFs {
+                 return Err("acl");
+             }
+         }
+-        replace::rtrace::step(b'e');
+-        self.resolve_retire_if(&kept, &ret).map_err(|_| "stale")?;
+         replace::rtrace::step(b'c');
+         let _ = replace::acl_clear(src, ret.lba, ret.off);
+         Ok((kept, ret))

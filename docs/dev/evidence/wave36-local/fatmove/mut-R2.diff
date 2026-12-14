@@ -1,0 +1,13 @@
+diff --git a/unaos/crates/kernel/src/fs/fat.rs b/unaos/crates/kernel/src/fs/fat.rs
+index d80f34efa..bf3feeae0 100644
+--- a/unaos/crates/kernel/src/fs/fat.rs
++++ b/unaos/crates/kernel/src/fs/fat.rs
+@@ -7497,7 +7497,7 @@ impl FatFs {
+                     if is_dir && self.valid_cluster(first) && seen.insert(first) {
+                         queue.push_back((first, Some(first)));
+                     }
+-                    if first < 2 || first >= self.count_of_clusters + 2 {
++                    if first >= self.count_of_clusters + 2 { // M-R2 go-red
+                         continue; // empty files all share first 0 and are never touched; an out-of-volume head is a checker's
+                     }
+                     if recs.len() >= RESOLVE_CAP {
