@@ -89,6 +89,108 @@ fn scale_then_convert<T: Copy + Into<i32>>(p: &yuv_core::Picture<'_, T>, colour:
     });
 }
 
+/// STRIAHOME C2: a decoded picture borrowed from its decoder: 8-bit planes (VP8, 8-bit H.264) or 16-bit (VP9, AV1,
+/// high-bit-depth H.264). [`VDec::each`] hands it to the scaled caller ([`VDec::decode`]) and the owned one
+/// ([`VDec::decode_pic`]).
+enum PicRef<'a> {
+    U8(yuv_core::Picture<'a, u8>),
+    U16(yuv_core::Picture<'a, u16>),
+}
+
+/// STRIAHOME C2: owned plane samples, copied TIGHT (each row `w` samples, chroma rows `cw`; DESIGN-CUT0-CUT1.md R3.4).
+#[derive(Clone)]
+enum PlaneData {
+    U8([Vec<u8>; 3]),
+    U16([Vec<u16>; 3]),
+}
+
+/// STRIAHOME C2: one decoded picture the EDL source holds (`edl::source::Pic = Rc<Planes>`, the render core's
+/// `Picture`): its planes at its own size, its presentation time and the track's colour it converts by.
+#[allow(dead_code)] // STRIAHOME: no caller until C4 (edl/source.rs)
+#[derive(Clone)]
+pub struct Planes {
+    pub pts_ns: i64,
+    pub w: u32,
+    pub h: u32,
+    cw: usize,
+    ss: (u32, u32),
+    mono: bool,
+    bit_depth: u32,
+    colour: Option<Colour>,
+    data: PlaneData,
+}
+
+/// The heap's size-class rounding (heap.rs `class_of`): what a block of `n` bytes really costs.
+fn class(n: usize) -> usize {
+    n.max(16).next_power_of_two()
+}
+
+/// `p`'s visible samples, `w x h` (luma) and `cw x ch` (chroma), copied tight.
+fn tight<T: Copy>(p: &yuv_core::Picture<'_, T>, cw: usize, ch: usize) -> [Vec<T>; 3] {
+    let rows = |src: &[T], stride: usize, w: usize, h: usize| -> Vec<T> {
+        let mut v = Vec::with_capacity(w * h);
+        for r in 0..h {
+            match src.get(r * stride..r * stride + w) {
+                Some(row) => v.extend_from_slice(row),
+                None => break,
+            }
+        }
+        v
+    };
+    let (y, u, v) = if p.mono { (rows(p.y, p.y_stride, p.w, p.h), Vec::new(), Vec::new()) } else { (rows(p.y, p.y_stride, p.w, p.h), rows(p.u, p.uv_stride, cw, ch), rows(p.v, p.uv_stride, cw, ch)) };
+    [y, u, v]
+}
+
+#[allow(dead_code)] // STRIAHOME: no caller until C4 (edl/source.rs)
+impl Planes {
+    fn from_ref(p: &PicRef<'_>, pts_ns: i64, colour: Option<Colour>) -> Planes {
+        let (w, h, ss, mono, bit_depth) = match p {
+            PicRef::U8(q) => (q.w, q.h, q.ss, q.mono, q.bit_depth),
+            PicRef::U16(q) => (q.w, q.h, q.ss, q.mono, q.bit_depth),
+        };
+        let (cw, ch) = ((w + ss.0 as usize) >> ss.0, (h + ss.1 as usize) >> ss.1);
+        let data = match p {
+            PicRef::U8(q) => PlaneData::U8(tight(q, cw, ch)),
+            PicRef::U16(q) => PlaneData::U16(tight(q, cw, ch)),
+        };
+        Planes { pts_ns, w: w as u32, h: h as u32, cw, ss, mono, bit_depth, colour, data }
+    }
+
+    /// What holding it costs in this heap: the class of each plane allocation plus the `Rc` box (DESIGN R2.2).
+    pub fn bytes(&self) -> usize {
+        let planes = match &self.data {
+            PlaneData::U8(d) => d.iter().map(|v| if v.is_empty() { 0 } else { class(v.len()) }).sum::<usize>(),
+            PlaneData::U16(d) => d.iter().map(|v| if v.is_empty() { 0 } else { class(v.len() * 2) }).sum::<usize>(),
+        };
+        planes + class(core::mem::size_of::<Planes>() + 2 * core::mem::size_of::<usize>())
+    }
+
+    /// Straight RGBA at its own size into `out` (`w * h * 4`): the ONE converter (yuv_core `to_rgba`, Chroma::Nearest,
+    /// the `pick` of the track's colour at the picture's size) that [`scale_then_convert`] runs per sampled row — at the
+    /// picture's own size `nearest_rows` is the identity, so this is that road's output, unscaled.
+    pub fn rgba_into(&self, out: &mut [u8]) {
+        let (m, full) = yuv_core::pick(self.colour.map(|c| c.matrix), self.colour.and_then(|c| c.full_range), self.w, self.h);
+        let (w, h) = (self.w as usize, self.h as usize);
+        let n = (w * h * 4).min(out.len());
+        match &self.data {
+            PlaneData::U8([y, u, v]) => {
+                let p = planes(&y[..], &u[..], &v[..], w, self.cw, w, h, self.ss, self.mono, self.bit_depth);
+                yuv_core::to_rgba(&yuv_core::Picture { full, ..p }, m, yuv_core::Chroma::Nearest, false, &mut out[..n]);
+            }
+            PlaneData::U16([y, u, v]) => {
+                let p = planes(&y[..], &u[..], &v[..], w, self.cw, w, h, self.ss, self.mono, self.bit_depth);
+                yuv_core::to_rgba(&yuv_core::Picture { full, ..p }, m, yuv_core::Chroma::Nearest, false, &mut out[..n]);
+            }
+        }
+    }
+}
+
+/// STRIAHOME C2: THE Q8 gain stage (`x * gain >> 8`, clamped to PCM16): `Sound::block` and the EDL's `AudioOut` both
+/// call it, so a volume step sounds the same on a film and on an edit.
+pub fn gained(x: i64, gain: i32) -> i16 {
+    ((x * gain as i64) >> 8).clamp(-32_768, 32_767) as i16
+}
+
 /// The picture decoders (the shared cores, one enum — vplay.rs `Pic` with the host registry's VP9 and H.264).
 enum Pic {
     Vp8(Box<vp8_core::Decoder>),
@@ -156,55 +258,71 @@ impl VDec {
 
     /// Decode one packet (`data` empty = the end: H.264 drains its reorder buffer). `pts_ms` is the packet's time on
     /// the media timeline; `to_ms` maps an H.264 tag (ns, absolute) to it. A shown picture is converted into `out`
-    /// (`ow x oh`) only when `want(pts_ms)`.
+    /// (`ow x oh`) only when `want(pts_ms)`. STRIAHOME C2: the codec match is [`VDec::each`]'s; this is its scaled caller.
+    #[allow(clippy::too_many_arguments)]
     pub fn decode(&mut self, data: &[u8], pts_ms: u64, pts_ns: i64, to_ms: &dyn Fn(i64) -> u64, want: &dyn Fn(u64) -> bool, out: &mut [u32], ow: usize, oh: usize) -> Result<Out, String> {
         let colour = self.colour;
+        let _ = pts_ms; // the same number as `to_ms(pts_ns)` (the caller's rule): `each` hands the picture's own ns
+        let r = self.each(data, pts_ns, &mut |p, t| {
+            let at = to_ms(t);
+            if !want(at) {
+                return Out::Dropped(at);
+            }
+            match p {
+                PicRef::U8(pl) => scale_then_convert(&pl, colour, out, ow, oh),
+                PicRef::U16(pl) => scale_then_convert(&pl, colour, out, ow, oh),
+            }
+            Out::Shown(at)
+        })?;
+        Ok(r.unwrap_or(Out::None))
+    }
+
+    /// STRIAHOME C2: one packet decoded into OWNED planes at the picture's own size (the render core's `Picture`,
+    /// edl/source.rs), `pts_ns` the picture's presentation time (H.264: its own tag). `Ok(None)`: no picture came out.
+    #[allow(dead_code)] // STRIAHOME: no caller until C4 (edl/source.rs)
+    pub fn decode_pic(&mut self, data: &[u8], pts_ns: i64) -> Result<Option<Planes>, String> {
+        let colour = self.colour;
+        self.each(data, pts_ns, &mut |p, t| Planes::from_ref(&p, t, colour))
+    }
+
+    /// STRIAHOME C2: THE codec match — one packet through the track's decoder; a picture that comes out is handed to
+    /// `f` borrowed from the decoder (`PicRef`) with its presentation time (ns: `pts_ns`, or H.264's own tag).
+    /// `Ok(None)`: no picture (an empty `data` is the end; only H.264 drains a held picture then).
+    fn each<R>(&mut self, data: &[u8], pts_ns: i64, f: &mut dyn FnMut(PicRef<'_>, i64) -> R) -> Result<Option<R>, String> {
         match &mut self.pic {
             Pic::Vp8(d) => {
                 if data.is_empty() {
-                    return Ok(Out::None);
+                    return Ok(None);
                 }
                 let pic = match d.decode(data) {
                     Ok(Some(p)) => p,
-                    Ok(None) => return Ok(Out::None),
+                    Ok(None) => return Ok(None),
                     Err(e) => return Err(format!("vp8: {}", e)),
                 };
-                if !want(pts_ms) {
-                    return Ok(Out::Dropped(pts_ms));
-                }
                 let pl = planes(pic.y, pic.u, pic.v, pic.y_stride, pic.uv_stride, pic.width as usize, pic.height as usize, (1, 1), false, 8);
-                scale_then_convert(&pl, colour, out, ow, oh);
-                Ok(Out::Shown(pts_ms))
+                Ok(Some(f(PicRef::U8(pl), pts_ns)))
             }
             Pic::Vp9(d) => {
                 if data.is_empty() {
-                    return Ok(Out::None);
+                    return Ok(None);
                 }
-                let f = match d.decode(data) {
-                    Ok(Some(f)) => f,
-                    Ok(None) => return Ok(Out::None),
+                let fr = match d.decode(data) {
+                    Ok(Some(fr)) => fr,
+                    Ok(None) => return Ok(None),
                     Err(e) => return Err(format!("vp9: {}", e)),
                 };
-                if !want(pts_ms) {
-                    return Ok(Out::Dropped(pts_ms));
-                }
-                let (cw, _) = f.plane_size(1);
-                let (w, h) = (f.width as usize, f.height as usize);
-                let pl = planes(&f.planes[0][..], &f.planes[1][..], &f.planes[2][..], w, cw, w, h, (f.ss_x as u32, f.ss_y as u32), false, f.bit_depth as u32);
-                scale_then_convert(&pl, colour, out, ow, oh);
-                Ok(Out::Shown(pts_ms))
+                let (cw, _) = fr.plane_size(1);
+                let (w, h) = (fr.width as usize, fr.height as usize);
+                let pl = planes(&fr.planes[0][..], &fr.planes[1][..], &fr.planes[2][..], w, cw, w, h, (fr.ss_x as u32, fr.ss_y as u32), false, fr.bit_depth as u32);
+                Ok(Some(f(PicRef::U16(pl), pts_ns)))
             }
             #[cfg(feature = "av1")]
             Pic::Av1(d) => {
                 if data.is_empty() {
-                    return Ok(Out::None);
+                    return Ok(None);
                 }
                 let p = d.decode_temporal_unit(data).map_err(|e| format!("av1: {}", e))?;
-                if !want(pts_ms) {
-                    return Ok(Out::Dropped(pts_ms));
-                }
-                scale_then_convert(&av1_core::image::picture(&p), colour, out, ow, oh);
-                Ok(Out::Shown(pts_ms))
+                Ok(Some(f(PicRef::U16(av1_core::image::picture(&p)), pts_ns)))
             }
             #[cfg(feature = "h264")]
             Pic::Avc { dec, lp, ready } => {
@@ -221,23 +339,18 @@ impl VDec {
                         r
                     }
                 };
-                while let Some(f) = dec.next_frame() {
-                    ready.push_back(f);
+                while let Some(fr) = dec.next_frame() {
+                    ready.push_back(fr);
                 }
                 r.map_err(|e| format!("h264: {}", e))?;
-                let Some(f) = ready.pop_front() else { return Ok(Out::None) };
-                let at = to_ms(f.tag);
-                if !want(at) {
-                    return Ok(Out::Dropped(at));
-                }
-                let (w, h) = (f.width as usize, f.height as usize);
-                let (sw, sh) = f.chroma.sub();
-                let (ss, mono) = (((sw >> 1) as u32, (sh >> 1) as u32), f.chroma == h264_core::ChromaFormat::Mono);
-                match &f.planes16 {
-                    Some(p16) => scale_then_convert(&planes(&p16[0][..], &p16[1][..], &p16[2][..], w, w / sw, w, h, ss, mono, f.bit_depth as u32), colour, out, ow, oh),
-                    None => scale_then_convert(&planes(&f.planes[0][..], &f.planes[1][..], &f.planes[2][..], w, w / sw, w, h, ss, mono, 8), colour, out, ow, oh),
-                }
-                Ok(Out::Shown(at))
+                let Some(fr) = ready.pop_front() else { return Ok(None) };
+                let (w, h) = (fr.width as usize, fr.height as usize);
+                let (sw, sh) = fr.chroma.sub();
+                let (ss, mono) = (((sw >> 1) as u32, (sh >> 1) as u32), fr.chroma == h264_core::ChromaFormat::Mono);
+                Ok(Some(match &fr.planes16 {
+                    Some(p16) => f(PicRef::U16(planes(&p16[0][..], &p16[1][..], &p16[2][..], w, w / sw, w, h, ss, mono, fr.bit_depth as u32)), fr.tag),
+                    None => f(PicRef::U8(planes(&fr.planes[0][..], &fr.planes[1][..], &fr.planes[2][..], w, w / sw, w, h, ss, mono, 8)), fr.tag),
+                }))
             }
         }
     }
@@ -362,8 +475,7 @@ impl Sound {
                 let rest: i64 = (2..ch).map(v).sum();
                 ((v(0) * w0 + rest * w0 / 2) >> 15, (v(1) * w0 + rest * w0 / 2) >> 15)
             };
-            let l = ((l * gain as i64) >> 8).clamp(-32_768, 32_767) as i16;
-            let r = ((r * gain as i64) >> 8).clamp(-32_768, 32_767) as i16;
+            let (l, r) = (gained(l, gain), gained(r, gain));
             pend.extend_from_slice(&l.to_le_bytes());
             if self.out_ch == 2 {
                 pend.extend_from_slice(&r.to_le_bytes());
