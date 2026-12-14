@@ -662,3 +662,49 @@ pub fn last_pull() -> Option<(String, bool)> {
 pub fn last_eject() -> Option<(String, u32, bool)> {
     LAST_EJECT.lock().clone()
 }
+
+// ── REMFAT (LEDGER SR10272, REMFAT-R2) — a removable card has no Trash — TAIL-APPENDED ────────────────────────────
+// Which paths are ON a removable card is decided by the mount record ([`MOUNTED`]), never by a name pattern: a path is
+// on a card iff it is `/volumes/<leaf>` or below and `<leaf>` names a live removable mount (case-insensitive, the same
+// list as [`mounted_names`]). x86 only in practice: [`bind`] returns early off x86 and nothing calls [`service`] on
+// aarch64, so MOUNTED is always empty there and every answer is `false` (REMFAT F8). An internal disk mounted by
+// `bootdisk` (the x86 internal SD reader included, REMFAT F6) is not in MOUNTED and is not a card.
+
+/// The leaf `path` names under `/volumes`, when `path` is NORMALISED: `/volumes/<leaf>` or below, no empty, `.` or
+/// `..` component and no trailing `/` (REMFAT F5: an unnormalised path is never on a card).
+fn card_leaf(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix(crate::fs::bootdisk::VOLUMES)?.strip_prefix('/')?;
+    if rest.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
+        return None;
+    }
+    rest.split('/').next()
+}
+
+/// REMFAT: is `path` on a removable card (the card's own root included)? `false` for any unnormalised path (F5).
+pub fn on_removable(path: &str) -> bool {
+    card_of(path).is_some()
+}
+
+/// REMFAT F2: what identifies the card a path lies on — the leaf it is mounted under, the FAT fingerprint
+/// `(BS_VolID, clusters)` (`None` on exFAT), its file system, and whether its mount takes no writes (exFAT is
+/// read-only, REMFAT F7; or the source's write posture vetoes writes).
+#[derive(Clone, PartialEq, Eq)]
+pub struct CardId {
+    pub leaf: String,
+    pub serial: Option<(u32, u32)>,
+    pub fs: &'static str,
+    pub read_only: bool,
+}
+
+/// REMFAT: the card `path` lies on, or `None` when it is not on one (or is unnormalised, F5).
+pub fn card_of(path: &str) -> Option<CardId> {
+    let leaf = card_leaf(path)?;
+    let v = MOUNTED.lock().iter().find(|v| v.name.eq_ignore_ascii_case(leaf)).cloned()?;
+    let read_only = v.fs == "exfat" || v.source().write_veto().is_some();
+    Some(CardId { leaf: v.name, serial: v.serial, fs: v.fs, read_only })
+}
+
+/// REMFAT: is `path` the card's own root (`/volumes/<leaf>`)? The card itself is never deleted.
+pub fn is_card_root(path: &str) -> bool {
+    card_leaf(path).is_some() && path[crate::fs::bootdisk::VOLUMES.len() + 1..].find('/').is_none()
+}
