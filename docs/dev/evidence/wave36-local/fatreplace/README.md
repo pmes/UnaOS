@@ -538,3 +538,17 @@ All references are `arch/aarch64/syscall.rs` unless named.
      row; B's `sys_unlink` answers ENOENT and G stays.
    - Not covered: a descriptor's other paths (read, write, grants) on a recycled slot. That is QUEUE (16), with the
      0-cluster compares.
+
+### R18 closing (mechanical, no review round)
+
+- **SERIALTX.** It failed once at 2ff025888 (`masked_b=135`) and passed at fde95351f and 83aac1e34. It is not in
+  FIXTURE_FLAKES, and the reviewer read no x86 serial path in the diff. One sighting does not register a flake.
+- **Reaper.** When the volume lock is held, the head goes back to the tail WITHOUT a `REAPER_SEM` post. The reaper
+  then asks for the volume-released event (`replace::vol_release_wanted`; `VolGuard::drop` posts through
+  `reaper_kick`), re-tries once, and parks on `REAPER_SEM`. It cannot spin when the head is the only entry, and the
+  permit count does not grow.
+- **The double-orphan fixture** admits each row only after its descriptor exists.
+- **`sys_unlink`'s doc** now gives `-ENOENT` as "the handle's file was deleted or overwritten; re-open by name",
+  and `-EAGAIN` for the queue.
+- **QUEUE (17) MOVERECYCLED** is filed.
+- Type-checks only. No QEMU this step, so none of this has run.

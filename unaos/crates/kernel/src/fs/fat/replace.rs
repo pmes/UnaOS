@@ -165,8 +165,23 @@ impl Drop for VolGuard {
         if VOL_DEPTH[i].fetch_sub(1, Ordering::SeqCst) == 1 {
             VOL_OWNER[i].store(0, Ordering::SeqCst);
             VOL_LOCK[i].store(false, Ordering::SeqCst);
+            // R18 closing: the volume-released event. A waiter that parked on the release (the aarch64 reaper) is woken.
+            if VOL_RELEASE_WANTED[i].swap(false, Ordering::SeqCst) {
+                #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+                crate::arch::syscall::reaper_kick();
+            }
         }
     }
+}
+
+/// R18 closing: set by a waiter that will park until `i`'s slot is released (see `vol_release_wanted`).
+static VOL_RELEASE_WANTED: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
+
+/// R18 closing: ask for the volume-released event on `source`'s slot. The caller must re-try the lock AFTER this
+/// call (a release between its failed try and this call would otherwise be missed), then park.
+#[allow(dead_code)]
+pub(crate) fn vol_release_wanted(source: BlockSource) {
+    VOL_RELEASE_WANTED[slot_of(source)].store(true, Ordering::SeqCst);
 }
 
 /// Take `source`'s FAT volume slot for `by`; `None` = held by another owner past the budget (the caller answers busy,

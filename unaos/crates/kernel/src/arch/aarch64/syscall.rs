@@ -5080,7 +5080,7 @@ fn free_orphan_chain(first_cluster: u32) -> Reap { // R18: Freed / Requeued / Or
         // Every OTHER mount error (`NoDisk`, `Unsupported`, a structural `BadFs`) describes a condition a retry
         // cannot fix, and keeps the historical orphan path.
         Err(crate::fs::fat::FatError::Busy) => {
-            if deferred_free_push_tail(first_cluster) { // R18: at the TAIL, so the next pop is another head
+            if deferred_free_push_tail(first_cluster, true) { // R18: at the TAIL, so the next pop is another head
                 serial_println!(
                     "U11-defer: deferred free of chain @cluster {} — storage busy at mount, requeued for the next reaper pass",
                     first_cluster
@@ -5114,7 +5114,7 @@ fn free_orphan_chain(first_cluster: u32) -> Reap { // R18: Freed / Requeued / Or
         // `REAPER_SEM`, so the retry is scheduled, not spun on). Before this arm a `Busy` here leaked
         // the chain outright — the regression that surfaced when the SD card became a claimed loan.
         Err(crate::fs::fat::FatError::Busy) => {
-            if deferred_free_push_tail(first_cluster) { // R18: at the TAIL, so the next pop is another head
+            if deferred_free_push_tail(first_cluster, true) { // R18: at the TAIL, so the next pop is another head
                 serial_println!(
                     "U11-defer: deferred free of chain @cluster {} — storage busy, requeued for the next reaper pass",
                     first_cluster
@@ -5328,11 +5328,17 @@ pub fn orphan_reaper(_: usize) {
                 // R18: a ZERO-wait try-lock (no bounded spin); busy -> the head goes to the queue's TAIL and the core is ceded.
                 let vol = crate::fs::fat::replace::vol_try_lock(crate::fs::fat::BlockSource::Default);
                 if vol.is_none() {
-                    if !deferred_free_push_tail(fc) {
+                    // R18 closing: requeue WITHOUT a post (the permit count cannot grow), ask for the volume-released
+                    // event, re-try once (a release between the failed try and the ask is not missed), then PARK on
+                    // REAPER_SEM: the release or the next push wakes it. No spin even when this head is the only one.
+                    if !deferred_free_push_tail(fc, false) {
                         serial_println!("U11-defer: chain @cluster {} — volume lock busy and requeue refused, orphaned (leak)", fc);
                         free_work_done();
                     }
-                    super::sched::yield_now();
+                    crate::fs::fat::replace::vol_release_wanted(crate::fs::fat::BlockSource::Default);
+                    if crate::fs::fat::replace::vol_try_lock(crate::fs::fat::BlockSource::Default).is_none() {
+                        let _ = REAPER_SEM.wait();
+                    }
                     continue;
                 }
                 let reap = free_orphan_chain(fc);
@@ -9298,6 +9304,8 @@ fn sys_seek(handle: u64, offset: u64) -> i64 {
 /// yield a `File` (an RO-opened File, a non-File kind, no handle, or a revoked cap all give `-EACCES`) — deletion
 /// is a mutation, gated by the SAME single write CHECK, so it can never be reached without `CAP_WRITE`. A scaffold
 /// descriptor with no recorded directory location (`dir_lba == 0`) is refused (`-EACCES`).
+/// `-ENOENT` (R18): the handle's file was deleted or overwritten; re-open by name. `-EAGAIN` (R17b): no room on
+/// the reaper's queue for one more chain free; nothing was changed, retry.
 ///
 /// U11-M2 — POSIX unlink-defers-free. The NAME disappears immediately (`mark_dir_deleted` -> a re-open is
 /// `-ENOENT`), but the cluster CHAIN is freed only at the file's LAST close across ALL processes:
@@ -21807,21 +21815,25 @@ fn u11defer_check_double_orphan() -> bool {
     let Some(row_f) = openfile_incref(lba_f, off_f as u32) else {
         return false;
     };
-    let Some(af) = FreeAdmit::take() else { return false }; af.keep(); // R18: each pending row is an admitted unit
-    openfile_mark_unlink_pending_at(row_f as u32, c_f);
     let Some(fid_f) = files_alloc(A, c_f, 16, lba_f, off_f as u32) else {
         return false;
     };
     FILE_OPENROW[A as usize][fid_f].store(row_f as u32, Ordering::Release);
+    // R18 closing: admitted only once its descriptor exists, so every admitted row reaches a push (this fixture's
+    // sweep, or A's next row clear) and the count cannot drift on an early return.
+    let Some(af) = FreeAdmit::take() else { return false };
+    af.keep();
+    openfile_mark_unlink_pending_at(row_f as u32, c_f);
     let Some(row_g) = openfile_incref(lba_f, off_f as u32) else {
         return false;
     };
-    let Some(ag) = FreeAdmit::take() else { return false }; ag.keep(); // R18
-    openfile_mark_unlink_pending_at(row_g as u32, c_g);
     let Some(fid_g) = files_alloc(A, c_g, 16, lba_f, off_f as u32) else {
         return false;
     };
     FILE_OPENROW[A as usize][fid_g].store(row_g as u32, Ordering::Release);
+    let Some(ag) = FreeAdmit::take() else { return false }; // R18 closing: after its descriptor exists
+    ag.keep();
+    openfile_mark_unlink_pending_at(row_g as u32, c_g);
     if row_f == row_g {
         return false; // the skip-pending join must place the two files on DIFFERENT rows
     }
@@ -28043,7 +28055,7 @@ enum Reap {
 static REAPER_LIVE: AtomicBool = AtomicBool::new(false);
 
 /// R18: requeue at the TAIL (index 0; the pop takes the last), so a busy head does not come straight back.
-fn deferred_free_push_tail(first_cluster: u32) -> bool {
+fn deferred_free_push_tail(first_cluster: u32, post: bool) -> bool {
     let _irq = IrqGuard::mask_save();
     {
         let mut q = DEFERRED_FREE.lock();
@@ -28059,8 +28071,15 @@ fn deferred_free_push_tail(first_cluster: u32) -> bool {
         q.heads[0] = first_cluster;
         q.len = n + 1;
     }
-    REAPER_SEM.post();
+    if post {
+        REAPER_SEM.post();
+    }
     true
+}
+
+/// R18 closing: the FAT volume's released event, from `VolGuard::drop` when the reaper asked for it.
+pub(crate) fn reaper_kick() {
+    REAPER_SEM.post();
 }
 
 /// One admitted chain unit. Dropped without `keep()`, the admission is returned.
