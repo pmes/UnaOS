@@ -7310,7 +7310,9 @@ impl FatFs {
     /// "unknown, compute it". `FSI_Nxt_Free` is a hint and is left alone; the backup FSInfo copy is not written. Called
     /// from the three FAT-table write entries (`set_fat_entry`, `alloc_cluster`, `claim_run`). Once per (source,
     /// partition, volume id) per boot; a failed write is retried at the next FAT write and never fails that write.
-    /// Residual: a volume removed, written exactly by another OS and re-inserted in the same boot is not re-marked.
+    /// Residuals: a volume removed, written exactly by another OS and re-inserted in the same boot is not re-marked; a
+    /// volume whose source refuses the FSInfo write (a veto or a refusal, not Io/Busy) is "not markable": it is marked
+    /// done after one logged refusal, and its free count stays whatever was on the medium.
     fn fsinfo_unknown(&self) {
         static DONE: crate::sync::Mutex<alloc::vec::Vec<(BlockSource, u64, u32)>> = crate::sync::Mutex::new(alloc::vec::Vec::new());
         if self.kind != FatKind::Fat32 {
@@ -7339,8 +7341,17 @@ impl FatFs {
         }
         if u32le(&s, 488) != 0xFFFF_FFFF {
             s[488..492].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
-            if self.wr_sector(self.part_lba + fsi, &s).is_err() {
-                return;
+            match self.wr_sector(self.part_lba + fsi, &s) {
+                Ok(()) => {}
+                Err(FatError::Io) | Err(FatError::Busy) => return, // a device fault: retried at the next FAT write
+                Err(e) => {
+                    // R16 (review item 5): a veto or refusal (the boot FAT's seam, a read-only source, out of volume) will
+                    // answer the same every time: mark the volume done and say so once, instead of retrying per FAT write.
+                    static SAID: AtomicBool = AtomicBool::new(false);
+                    if !SAID.swap(true, Ordering::Relaxed) {
+                        serial_println!("[fat] fsinfo not markable lba={} err={:?} (free count left as it was)", self.part_lba + fsi, e);
+                    }
+                }
             }
         }
         DONE.lock().push(key);
