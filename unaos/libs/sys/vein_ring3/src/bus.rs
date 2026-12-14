@@ -13,7 +13,7 @@ use crate::sys::sys;
 use una_abi::{MboxKeep, BUS_FRAME_MAX, BUS_HDR_LEN, BUS_KIND_REQUEST, BUS_MAGIC, BUS_VERSION};
 
 /// The largest request body [`ask`] sends (a PrefDeclare stanza is the largest caller).
-const BODY_MAX: usize = 512;
+pub const BODY_MAX: usize = 512; // VUGF2 review condition 9: public, so a caller sizes a body to what `ask` accepts
 
 static mut KEEP: MboxKeep = MboxKeep::new();
 static mut TX: [u8; BUS_HDR_LEN + BODY_MAX] = [0; BUS_HDR_LEN + BODY_MAX];

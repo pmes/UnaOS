@@ -62,6 +62,24 @@ pub fn find_row(page: &[u32], id: u32) -> Option<Row> {
     None
 }
 
+/// The bytes past the info page's base this process has mapped for window surfaces: the info page, then four surface
+/// slots of `0x51000` (288 x 288 x 4 rounded up to pages, the legacy edge). A row reaching past it is refused.
+pub const SURF_SPAN: u64 = 0x1000 + 4 * 0x51000;
+
+/// VUGF2 review condition 6: a row this face may write through — at most the legacy edge each way
+/// (`una_abi::WIN_LEGACY_MAX_EDGE`), a stride that holds a row, the surface past the info page, and every row
+/// (`off + h * stride`) inside [`SURF_SPAN`]. The kernel writes the row; this is ring 3 refusing to trust it blindly.
+pub fn row_ok(r: &Row) -> bool {
+    let e = una_abi::WIN_LEGACY_MAX_EDGE;
+    r.w != 0
+        && r.h != 0
+        && r.w <= e
+        && r.h <= e
+        && r.stride as u64 >= r.w as u64 * 4
+        && r.off as u64 >= INFO_BYTES as u64
+        && r.off as u64 + r.h as u64 * r.stride as u64 <= SURF_SPAN
+}
+
 /// One straight RGBA pixel as the surface's ARGB8888 word, alpha opaque.
 #[inline]
 pub fn argb(r: u8, g: u8, b: u8) -> u32 {
@@ -115,7 +133,7 @@ impl Win {
             *w = unsafe { p.add(i).read_volatile() };
         }
         match find_row(&page, self.id as u32) {
-            Some(r) if r.stride >= r.w.saturating_mul(4) && r.off as u64 >= INFO_BYTES as u64 => {
+            Some(r) if row_ok(&r) => {
                 self.row = r;
                 true
             }
@@ -201,6 +219,20 @@ mod tests {
         let p = page_with(&[(last, [1, 42, 8, 8, 32, 4096, 0x1000])]);
         assert_eq!(find_row(&p, 42).map(|r| r.w), Some(8));
         assert_eq!(find_row(&p[..1023], 42), None, "a row cut by the page end is not read");
+    }
+
+    #[test]
+    fn a_row_past_the_edge_or_the_mapped_span_is_refused() {
+        let ok = Row { w: 288, h: 288, stride: 1152, size: 0x51000, off: 0x1000 };
+        assert!(row_ok(&ok));
+        assert!(row_ok(&Row { off: 0x1000 + 3 * 0x51000, ..ok }), "the fourth slot ends exactly at the span");
+        assert!(!row_ok(&Row { off: 0x1000 + 3 * 0x51000 + 4, ..ok }), "four bytes past the span");
+        assert!(!row_ok(&Row { w: 289, stride: 1156, ..ok }), "wider than the legacy edge");
+        assert!(!row_ok(&Row { h: 289, ..ok }), "taller than the legacy edge");
+        assert!(!row_ok(&Row { stride: 1148, ..ok }), "a stride that cannot hold the row");
+        assert!(!row_ok(&Row { off: 0x800, ..ok }), "a surface inside the info page");
+        assert!(!row_ok(&Row { w: 0, ..ok }), "an empty row");
+        assert!(!row_ok(&Row { stride: u32::MAX, ..ok }), "a stride that overflows the span (u64 arithmetic, no wrap)");
     }
 
     #[test]
