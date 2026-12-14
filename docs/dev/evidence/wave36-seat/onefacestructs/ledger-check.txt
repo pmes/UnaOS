@@ -1,0 +1,6 @@
+bash unaos/scripts/ledger-check.sh at the SR1414 tree (rc=1, red at the cut)
+before (3dc80af7e): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3779 rows:
+after (the SR1414 row): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3780 rows:
+lines naming SR1414 among the findings: 0
+(two drafts of the row were measured red first: a quoted registry line's pipes split the cell; the status word "fixed" is not
+one of open / fixed-unflown / flown / landed / dropped. Both reworded.)

@@ -11,14 +11,21 @@
 # yet), the CODEX handler its kernel files charter, its territory outside the kernel (`scope`), the face modules the
 # kernel may not name (`face`), and its WORDS: the identifiers of its key / help tables and note fns, one row per
 # feature (aliases on the row; a `*` is any run of [A-Za-z0-9_]). A `distinct` row is a word the census at the row's
-# landing found declared nowhere else in the kernel; a `word` row is a generic name that needs the app tie. A DECLARATION is `const NAME:`, `static NAME:` or
-# `fn name` in CODE (comments and string literals stripped by tools/neutral-check.py's `lex`, imported, not copied).
+# landing found declared nowhere else in the kernel; a `word` row is a generic name that needs the app tie. A DECLARATION is `const NAME:`, `static NAME:`,
+# `fn name` or (SR1414) `struct|enum|union|trait|type Name` in CODE (comments and string literals stripped by tools/neutral-check.py's `lex`, imported, not copied).
 #   rule 1 (kernel)  no kernel file declares a `distinct` word; a file under crates/kernel/src that charters the app
 #                    or names its core crate declares no `word` either: `oneface|<file>|<NAME>`; and no kernel file names a face module in code (an identifier) or
 #                    in a string (a `/` path: `#[path]`, `include!`): `oneface|<file>|face:<face>`
 #   rule 2 (rings)   in the app's scope, a word is declared only in its core: core = a crate path -> every declaration
 #                    outside the core is `oneface|<file>|<NAME>`; core = owed -> a feature declared in two or more
 #                    crates (the nearest Cargo.toml) has every declaration as a finding
+#   rule 3 (types)   ONEFACE-STRUCTS (LEDGER SR1414): a built core's own PUBLIC types (`pub struct|enum|union|trait|type` in
+#                    its src/, test files out) are its vocabulary too: a type of one of those names declared in the app's
+#                    scope outside the core, or in a kernel file tied to the app, is `oneface|<file>|<Name>` (a `type` only
+#                    when `pub`: an associated type in an `impl … for` is a binding, not a declaration). A face type that
+#                    only SHARES a name is a registry `samename` row (`<file>:<Name>`, with what the face type is); a
+#                    samename row whose declaration is gone is STALE (delete the row). No `impl` rule: an inherent impl is
+#                    on its own crate's type (rule 3 sees it), a trait impl's behaviour is its fns (DECL sees them).
 # Today's findings are the BASELINE (scripts/oneface.baseline, each row with its plan step after `  #`): a baselined key
 # passes, a NEW key fails, a baselined key that no longer matches fails as STALE (delete the row): SHRINK-ONLY.
 #
@@ -38,7 +45,9 @@
 import fnmatch, importlib.util, os, re, sys
 
 KERNEL = os.path.join('unaos', 'crates', 'kernel', 'src')
-DECL = re.compile(r'\b(?:(?:const|static)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:|fn\s+([A-Za-z_][A-Za-z0-9_]*))')
+DECL = re.compile(r'\b(?:(?:const|static)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:|fn\s+([A-Za-z_][A-Za-z0-9_]*)|(?:struct|enum|union|trait|type)\s+([A-Za-z_][A-Za-z0-9_]*))')
+# ONEFACE-STRUCTS (SR1414): a type declaration, `pub` or not (rule 3); `pub(crate)` is not the public API
+TYPE = re.compile(r'(?<![A-Za-z0-9_])(pub\s+)?(struct|enum|union|trait|type)\s+([A-Za-z_][A-Za-z0-9_]*)')
 IDENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 CHARTER = re.compile(r'CHARTER:\s*([^—|\n-]+?)\s*(?:—|--|-|\|)')
 
@@ -66,13 +75,18 @@ def parse_registry(text):
         if len(c) != 3 or not all(c):
             raise Bad(f'registry line {n}: want `app | field | value`, got {line!r}')
         app, field, val = c
-        a = apps.setdefault(app, {'core': None, 'charter': None, 'scope': [], 'face': [], 'words': [], 'distinct': []})
+        a = apps.setdefault(app, {'core': None, 'charter': None, 'scope': [], 'face': [], 'words': [], 'distinct': [], 'samename': []})
         if field in ('core', 'charter'):
             if a[field] is not None:
                 raise Bad(f'registry line {n}: {app} has two `{field}` rows')
             a[field] = val
         elif field in ('scope', 'face'):
             a[field] += val.split()
+        elif field == 'samename':  # ONEFACE-STRUCTS (SR1414): `<file>:<Name>`, a face type that only shares a core type's name
+            for v in val.split():
+                if v.count(':') != 1 or not all(v.split(':')):
+                    raise Bad(f'registry line {n}: samename wants `<file>:<Name>`, got {v!r}')
+                a['samename'].append(tuple(v.split(':')))
         elif field in ('word', 'distinct'):
             a['words'].append(val.split())
             a.setdefault('distinct', []).append(field == 'distinct')
@@ -98,35 +112,57 @@ def match_word(a, name):
 
 
 def facts(text, lex):
-    """(declared names, code identifiers, string bodies, the CHARTER owner) of one file."""
-    decls, idents, strs = [], set(), []
+    """(declared names, code identifiers, string bodies, the CHARTER owner, type declarations) of one file; a type
+    declaration is (kind, name, pub)."""
+    decls, idents, strs, types = [], set(), [], []
     for _, kind, body in lex(text):
         if kind == 'code':
             for m in DECL.finditer(body):
-                decls.append(m.group(1) or m.group(2))
+                decls.append(m.group(1) or m.group(2) or m.group(3))
+            for m in TYPE.finditer(body):
+                types.append((m.group(2), m.group(3), bool(m.group(1))))
             idents.update(IDENT.findall(body))
         else:
             strs.append(body)
     head = '\n'.join(text.split('\n')[:40])
     m = CHARTER.search(head)
-    return decls, idents, strs, (m.group(1).strip() if m else None)
+    return decls, idents, strs, (m.group(1).strip() if m else None), types
+
+
+def core_types(files, core, lex):
+    """ONEFACE-STRUCTS (SR1414): the core's public type names, read from its src/ (files named tests.rs out)."""
+    pre = core.rstrip('/') + '/src/'
+    names = set()
+    for rel, text in files.items():
+        if rel.startswith(pre) and os.path.basename(rel) != 'tests.rs':
+            names.update(n for _, n, pub in facts(text, lex)[4] if pub)
+    return names
+
+
+def face_types(types):
+    """The type declarations rule 3 reads: every struct / enum / union / trait, and a `type` only when `pub`."""
+    return [n for k, n, pub in types if k != 'type' or pub]
 
 
 def core_ident(core):
     return os.path.basename(core.rstrip('/')).replace('-', '_')
 
 
-def scan(files, crate_of, apps, lex):
-    """All findings as {key: app}. `files`: {repo-relative path: text}; `crate_of`: path -> crate dir. Returns
-    (findings, kernel files, kernel declarations)."""
+def scan(files, crate_of, apps, lex, cores=None):
+    """All findings as {key: app}. `files`: {repo-relative path: text}; `crate_of`: path -> crate dir; `cores`: {app: the
+    core's public type names} (rule 3; default: read from the core's files in `files`). Returns (findings, kernel files,
+    kernel declarations)."""
     keys, nk, nd = {}, 0, 0
     owed_seen = {}  # (app, word row) -> {crate: [(file, name)]}
+    if cores is None:
+        cores = {app: core_types(files, a['core'], lex) for app, a in apps.items() if a['core'] != 'owed'}
+    same = {app: set(a['samename']) for app, a in apps.items()}
     for rel in sorted(files):
         text = files[rel]
         in_kernel = rel.startswith(KERNEL + '/')
         if in_kernel:
             nk += 1
-        decls, idents, strs, owner = facts(text, lex)
+        decls, idents, strs, owner, types = facts(text, lex)
         if in_kernel:
             nd += len(decls)
         for app, a in apps.items():
@@ -139,11 +175,18 @@ def scan(files, crate_of, apps, lex):
                     i = match_word(a, name)
                     if i is not None and (on_app or a['distinct'][i]):
                         keys[f'oneface|{rel}|{name}'] = app
+                if on_app:  # rule 3 (SR1414): a kernel file tied to the app declares a type the core owns
+                    for name in face_types(types):
+                        if name in cores.get(app, ()) and (rel, name) not in same[app]:
+                            keys[f'oneface|{rel}|{name}'] = app
                 continue
             if not any(rel == s or rel.startswith(s.rstrip('/') + '/') for s in a['scope']):
                 continue
             if a['core'] != 'owed' and (rel == a['core'] or rel.startswith(a['core'].rstrip('/') + '/')):
                 continue
+            for name in face_types(types):  # rule 3 (SR1414): a face type of a name the core's public types own
+                if name in cores.get(app, ()) and (rel, name) not in same[app]:
+                    keys[f'oneface|{rel}|{name}'] = app
             for name in decls:
                 i = match_word(a, name)
                 if i is None:
@@ -175,10 +218,10 @@ def load_baseline(path):
     return out
 
 
-def tree(repo, apps):
+def tree(repo, apps, kernel=True):
     """{rel: text} for the kernel scope and every app scope (target/ and dot dirs skipped), and the crate map."""
     files = {}
-    tops = [KERNEL] + [s for a in apps.values() for s in a['scope']]
+    tops = ([KERNEL] if kernel else []) + [s for a in apps.values() for s in a['scope']]
     for top in tops:
         p = os.path.join(repo, top)
         if os.path.isfile(p):
@@ -216,7 +259,13 @@ def verdict(repo, reg_path, base_path, lex, quiet=False, min_files=200, min_decl
         print(f'ONEFACE: NO VERDICT — {e}')
         return 2
     files, crate_of = tree(repo, apps)
-    keys, nk, nd = scan(files, crate_of, apps, lex)
+    cores = {}
+    for app, a in apps.items():
+        if a['core'] != 'owed':
+            cf, _ = tree(repo, {app: {'scope': [a['core'].rstrip('/') + '/src']}}, kernel=False)
+            cores[app] = core_types(cf, a['core'], lex)
+    keys, nk, nd = scan(files, crate_of, apps, lex, cores)
+    gone = samename_gone(files, apps, lex)
     if nk < min_files or nd < min_decls:
         print(f'ONEFACE: NO VERDICT — the kernel scope read {nk} files (< {min_files}) or {nd} declarations (< {min_decls})')
         return 2
@@ -226,9 +275,21 @@ def verdict(repo, reg_path, base_path, lex, quiet=False, min_files=200, min_decl
         print(f'ONEFACE: NEW   {k}  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)')
     for k in stale:
         print(f'ONEFACE: STALE {k}  — the second home is gone: delete the baseline row (shrink-only)')
+    for app, rel, name in gone:
+        print(f'ONEFACE: STALE samename {app} {rel}:{name}  — that face type is gone: delete the registry `samename` row')
     print(f'ONEFACE: apps={len(apps)} {per} files={len(files)} kernel_decls={nd} findings={len(keys)} baseline={len(base)} '
-          f'new={len(new)} stale={len(stale)} -> {"FAIL" if new or stale else "PASS"}')
-    return 1 if (new or stale) else 0
+          f'new={len(new)} stale={len(stale) + len(gone)} -> {"FAIL" if new or stale or gone else "PASS"}')
+    return 1 if (new or stale or gone) else 0
+
+
+def samename_gone(files, apps, lex):
+    """ONEFACE-STRUCTS (SR1414): the samename rows whose face type is no longer declared in its file (STALE)."""
+    out = []
+    for app, a in apps.items():
+        for rel, name in a['samename']:
+            if rel not in files or name not in face_types(facts(files[rel], lex)[4]):
+                out.append((app, rel, name))
+    return out
 
 
 FIX_REG = '''stria | core | unaos/libs/media/timeline_core
@@ -238,6 +299,8 @@ stria | face | nle_face handlers/stria
 stria | distinct | EDIT_KEYS
 stria | word | KEYS
 stria | distinct | edit_*_note
+stria | word | WordState
+stria | samename | handlers/stria/src/bar.rs:Hit
 aether | core | owed
 aether | charter | Aether
 aether | scope | handlers/aether unaos/crates/user-aether
@@ -257,6 +320,12 @@ def selftest(lex):
         'handlers/stria/src/nle_face.rs': 'pub const KEYS: &[(&str, &str)] = &[("x", "split")];\n',
         'handlers/aether/src/render/mod.rs': 'fn paint_broken_icon() {}\nfn paint_marker() {}\n',
         'unaos/crates/user-aether/src/paint.rs': 'fn broken_icon() {}\n',
+        # ONEFACE-STRUCTS (SR1414): the core's public types (rule 3's vocabulary); a private one and a test file's are not
+        'unaos/libs/media/timeline_core/src/view.rs': 'pub struct Layout {}\npub enum Answer {}\npub union Clip { a: u8 }\npub trait SourceIndex {}\npub type Facts = u8;\npub enum Hit {}\nstruct Private;\n',
+        'unaos/libs/media/timeline_core/src/render/tests.rs': 'pub struct Frames;\n',
+        'handlers/stria/src/bar.rs': 'pub enum Hit { Play }\n',  # control: a registered samename
+        'handlers/stria/src/sink.rs': 'impl S for F { type Facts = u8; }\nstruct Private;\nstruct Frames;\n',  # controls: an associated type, a core-private name, a core test type
+        f'{K}video/player.rs': '//! CHARTER: Kernel — wm\nstruct Layout;\n',  # control: an untied kernel file
     })
     crate = lambda rel: '/'.join(rel.split('/')[:2]) if rel.startswith(('handlers/', 'unaos/crates/user-')) else rel.split('/src/')[0]
     try:
@@ -277,6 +346,14 @@ def selftest(lex):
         f'{K}video/zw.rs': ('//! CHARTER: Kernel — wm\n#[path = "../../../../handlers/stria/src/x.rs"] mod x;\n', 'oneface|' + K + 'video/zw.rs|face:handlers/stria'),
         'handlers/stria/src/nle.rs': ('pub static KEYS: [u8; 0] = [];\n', 'oneface|handlers/stria/src/nle.rs|KEYS'),
         'unaos/crates/user-aether/src/chrome.rs': ('fn marker_text() {}\n', None),  # one crate pair: user-aether + aether
+        # ONEFACE-STRUCTS (SR1414): a registered word declared as a type (rule 2), and rule 3 per kind, in the rings and a tied kernel file
+        'handlers/stria/src/zs.rs': ('struct WordState;\n', 'oneface|handlers/stria/src/zs.rs|WordState'),
+        'handlers/stria/src/zt.rs': ('pub struct Layout;\n', 'oneface|handlers/stria/src/zt.rs|Layout'),
+        'handlers/stria/src/ze.rs': ('enum Answer {}\n', 'oneface|handlers/stria/src/ze.rs|Answer'),
+        'handlers/stria/src/zn.rs': ('union Clip { a: u8 }\n', 'oneface|handlers/stria/src/zn.rs|Clip'),
+        'handlers/stria/src/zr.rs': ('trait SourceIndex {}\n', 'oneface|handlers/stria/src/zr.rs|SourceIndex'),
+        'handlers/stria/src/zp.rs': ('pub type Facts = u8;\n', 'oneface|handlers/stria/src/zp.rs|Facts'),
+        f'{K}video/zk.rs': ('//! CHARTER: Stria — fulfiller\nstruct Layout;\n', 'oneface|' + K + 'video/zk.rs|Layout'),
     }
     for rel, (text, key) in plants.items():
         files = dict(base_files, **{rel: text})
@@ -284,6 +361,14 @@ def selftest(lex):
         add = {key} if key else {'oneface|unaos/crates/user-aether/src/chrome.rs|marker_text', 'oneface|handlers/aether/src/render/mod.rs|paint_marker'}
         if got != want | add:
             return f'plant {rel}: want {sorted(add)} added, scanned {sorted(got - want)} added, {sorted(want - got)} lost'
+    # ONEFACE-STRUCTS (SR1414): a private `type` alias is no declaration rule 3 reads; a samename row whose type is gone is STALE
+    got = set(scan(dict(base_files, **{'handlers/stria/src/zq.rs': 'type Facts = u8;\n'}), crate, apps, lex)[0])
+    if got != want:
+        return f'a private type alias: {sorted(got - want)} added'
+    if samename_gone(base_files, apps, lex):
+        return f'samename: {samename_gone(base_files, apps, lex)} reported gone while declared'
+    if samename_gone(dict(base_files, **{'handlers/stria/src/bar.rs': 'pub fn hit() {}\n'}), apps, lex) != [('stria', 'handlers/stria/src/bar.rs', 'Hit')]:
+        return 'samename: a row whose type is gone is not reported STALE'
     # a feature in ONE crate under an owed core is no finding; under a built core the core's own copy is none (base)
     got = set(scan(dict(base_files, **{'handlers/aether/src/render/other.rs': 'fn paint_marker() {}\n'}), crate, apps, lex)[0])
     if got != want:
@@ -313,8 +398,11 @@ def main(argv):
         return 2
     if '--selftest' in argv:
         print('ONEFACE selftest: rule 1 (a kernel table, a note fn, a face named in code and by #[path]) and rule 2 (a '
-              'second table in the scope; an owed core\'s feature in two crates) red; a comment, a string, an untied '
-              'kernel KEYS, the core\'s own table and one crate green; four bad registries refused -> PASS')
+              'second table in the scope; an owed core\'s feature in two crates; a registered word as a struct) red; rule 3 '
+              '(a core public type re-declared as struct / enum / union / trait / pub type in the scope, and in a tied kernel '
+              'file) red; a comment, a string, an untied kernel KEYS and Layout, the core\'s own table, one crate, a samename '
+              'type, an associated type, a private alias, a core-private and a core test type green; a gone samename STALE; '
+              'four bad registries refused -> PASS')
         return 0
     if '--emit-baseline' in argv:
         try:
