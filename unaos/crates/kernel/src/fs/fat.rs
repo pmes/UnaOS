@@ -2712,6 +2712,31 @@ impl FatFs {
         Ok(())
     }
 
+    /// MEMROOM (SBRKCEIL D1): [`read_dir`](Self::read_dir)'s walk, one entry at a time (`first_cluster` 0 = the root);
+    /// `visit` returns true to stop. The same slot classifier and long-name assembly, no `Vec<DirEntry>`.
+    pub fn visit_dir(&self, first_cluster: u32, mut visit: impl FnMut(&DirEntry) -> bool) -> Result<(), FatError> {
+        let start = match (first_cluster, self.kind) {
+            (0, FatKind::Fat16) => None,
+            (0, FatKind::Fat32) => Some(self.root_cluster),
+            (c, _) => Some(c),
+        };
+        let mut lfn = LfnBuf::new();
+        self.walk_dir_sectors(start, |_lba, sec| {
+            for i in 0..(SECTOR_SIZE / 32) {
+                match classify_dir_slot_lfn(&sec[i * 32..i * 32 + 32], &mut lfn) {
+                    DirSlot::End => return true,
+                    DirSlot::Skip => continue,
+                    DirSlot::Entry(de) => {
+                        if visit(&de) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        })
+    }
+
     /// FAT16 fixed root directory: a contiguous run of sectors, no cluster chain.
     fn read_fixed_root16(&self) -> Result<alloc::vec::Vec<DirEntry>, FatError> {
         let mut out = alloc::vec::Vec::new();

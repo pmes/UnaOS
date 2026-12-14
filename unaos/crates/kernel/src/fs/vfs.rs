@@ -1379,6 +1379,19 @@ impl VfsBackend for FatBackend {
         &self.root
     }
 
+    /// MEMROOM (SBRKCEIL D1): the window straight off the sector walk ([`FatFs::visit_dir`]); nothing sized by the
+    /// directory is built, so nothing is charged beyond the trait's reserved `cap`.
+    fn list_window(&self, rel: &str, off: u64, cap: usize, out: &mut Vec<u8>) -> Result<(), VfsError> {
+        let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        let first = match self.entry(&fs, rel)? {
+            None => 0,
+            Some(e) if e.is_dir => e.first_cluster(),
+            Some(_) => return Err(VfsError::NotADirectory),
+        };
+        let mut w = ListWindow::new(off, cap, out)?;
+        fs.visit_dir(first, |e| w.push(e.name(), if e.is_dir { NodeKind::Dir } else { NodeKind::File })).map_err(fat_err)
+    }
+
     fn read_dir(&self, rel: &str) -> Result<Vec<DirEnt>, VfsError> {
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let entries = match self.entry(&fs, rel)? {
@@ -1835,6 +1848,22 @@ impl VfsBackend for NativeBackend {
             Ok(entries.into_iter().filter(|e| e.name != "." && e.name != ".." && e.kind != ::unafs::FileKind::System).map(|e| (e.name, native_kind(e.kind))).collect())
         })
         .map_err(unafs_err).and_then(|r| { tx.report("list", &path); r }) // VFSTXCOST (B522): `[vfs] tx` over 20 ms, after the hold
+    }
+
+    /// MEMROOM (SBRKCEIL D1): the window off `UnaFS::ls_visit` (64 KiB pieces, one entry decoded at a time): no
+    /// `Vec<DirEntry>`, no inode read per row, nothing sized by the directory, so no `What::List` charge.
+    fn list_window(&self, rel: &str, off: u64, cap: usize, out: &mut Vec<u8>) -> Result<(), VfsError> {
+        let path = native_abs(rel); let mut tx = TxCost::default();
+        let mut w = ListWindow::new(off, cap, out)?;
+        crate::fs::unafs::with_unafs_read(|fs| {
+            tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(|_| VfsError::NoSuchPath)?;
+            w.clear();
+            fs.ls_visit(id, |name, kind| name != "." && name != ".." && kind != ::unafs::FileKind::System && w.push(name, native_kind(kind))).map_err(|e| match e {
+                ::unafs::fs::FileSystemError::NotADirectory => VfsError::NotADirectory,
+                _ => VfsError::Backend("list"),
+            })
+        })
+        .map_err(unafs_err).and_then(|r| { tx.report("list", &path); r })
     }
 
 
@@ -3799,6 +3828,12 @@ impl<'a> ListWindow<'a> {
         out.clear();
         out.try_reserve_exact(cap).map_err(|_| VfsError::Backend("nomem"))?;
         Ok(ListWindow { pos: 0, off, cap, out })
+    }
+
+    /// Start over (a backend whose read hold retries its closure).
+    pub fn clear(&mut self) {
+        self.pos = 0;
+        self.out.clear();
     }
 
     /// One entry; `true` = the window is full (stop visiting).

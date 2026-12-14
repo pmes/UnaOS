@@ -2469,6 +2469,73 @@ impl<D: BlockDevice> UnaFS<D> {
         Ok(entries)
     }
 
+    /// MEMROOM (SBRKCEIL D1): [`ls`](Self::ls) one entry at a time. The blob is read in 64 KiB pieces and
+    /// decoded with a carry for an entry that straddles two; `visit(name, kind)` returns true to stop. No
+    /// `Vec<DirEntry>` and no buffer sized by the directory: the carry holds one piece plus at most one
+    /// entry (an entry over the record budget is the decode's own `LimitExceeded`), reserved fallibly.
+    pub fn ls_visit(
+        &mut self,
+        inode_id: u64,
+        mut visit: impl FnMut(&str, FileKind) -> bool,
+    ) -> Result<(), FileSystemError> {
+        use crate::codec::{Decode, DecodeErrorKind, Reader, MAX_RECORD_BYTES};
+        const PIECE: u64 = 64 * 1024;
+        let bc = self.superblock.block_count;
+        let inode = Self::read_inode_via(&mut self.device, &self.fresh_held, bc, &self.imap, inode_id)?;
+        if inode.kind != FileKind::Directory {
+            return Err(FileSystemError::NotADirectory);
+        }
+        if inode.size == 0 {
+            return Ok(());
+        }
+        let mut buf: Vec<u8> = Vec::new();
+        let mut at = 0u64; // blob bytes read so far
+        let mut left: Option<u64> = None; // entries still to visit, once the count is read
+        loop {
+            let mut p = 0usize;
+            loop {
+                if left.is_none() {
+                    if buf.len() - p < 8 {
+                        break;
+                    }
+                    let n = u64::from_le_bytes(buf[p..p + 8].try_into().map_err(|_| FileSystemError::CorruptVolume("dir count"))?);
+                    // `Reader::len`'s claim: n entries of at least MIN_LEN bytes must fit the blob.
+                    if n.saturating_mul(DirEntry::MIN_LEN as u64) > inode.size - 8 {
+                        return Err(FileSystemError::CorruptVolume("dir entry count exceeds the blob"));
+                    }
+                    left = Some(n);
+                    p += 8;
+                }
+                if left == Some(0) {
+                    return Ok(());
+                }
+                let mut r = Reader::new(&buf[p..], MAX_RECORD_BYTES, "DirEntry");
+                match DirEntry::decode(&mut r) {
+                    Ok(e) => {
+                        p += r.position();
+                        left = left.map(|n| n - 1);
+                        if visit(&e.name, e.kind) {
+                            return Ok(());
+                        }
+                    }
+                    Err(e) if matches!(e.kind, DecodeErrorKind::Truncated { .. }) && at < inode.size => break,
+                    Err(e) => return Err(crate::codec::CodecError::from(e).into()),
+                }
+            }
+            if at >= inode.size {
+                return Err(FileSystemError::CorruptVolume("dir blob ends inside its count"));
+            }
+            buf.drain(..p);
+            let piece = Self::read_from_extents_via(&mut self.device, &self.fresh_held, bc, &inode.chunks, at, PIECE, inode.size)?;
+            if piece.is_empty() {
+                return Err(FileSystemError::CorruptVolume("dir blob read short"));
+            }
+            at += piece.len() as u64;
+            buf.try_reserve(piece.len()).map_err(|_| StorageError::AllocRefused(piece.len() as u64))?;
+            buf.extend_from_slice(&piece);
+        }
+    }
+
     pub fn mkdir(&mut self, parent_id: u64, name: String) -> Result<u64, FileSystemError> {
         self.txn_guard(|fs| fs.mkdir_staged(parent_id, name))
     }
