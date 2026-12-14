@@ -4416,9 +4416,11 @@ pub fn fileopen_selftest() {
     let _ = mt.create(home_dir.trim_end_matches('/'), NodeKind::Dir, KERNEL_PRINCIPAL);
     let body = b"fileopen fixture\nsecond line\n";
     let mut staged = [false; 2];
+    // FIXTURESAFE (SR10275): the two names are this run's (exclusive creates, fs::fixture::Fx::names_in) or that leg
+    // is not staged; a /FILEOPEN.TXT or <home>/FILEOPEN.TXT already there is left as it is (both were unlinked first).
+    let mut fx = crate::fs::fixture::Fx::names_in("/", KERNEL_PRINCIPAL);
     for (i, p) in [&root, &home].iter().enumerate() {
-        let _ = mt.unlink(p, KERNEL_PRINCIPAL);
-        staged[i] = mt.create(p, NodeKind::File, KERNEL_PRINCIPAL).is_ok() && mt.write(p, 0, body, KERNEL_PRINCIPAL).is_ok();
+        staged[i] = fx.file_at(&mt, p, body);
     }
     let mut windows = 0usize;
     let mut root_v = false;
@@ -4437,9 +4439,7 @@ pub fn fileopen_selftest() {
     }
     crate::video::fileview::close();
     crate::video::textedit::close();
-    for p in [&root, &home] {
-        let _ = mt.unlink(p, KERNEL_PRINCIPAL);
-    }
+    let _ = fx.close(&mt);
     let ok = root_v && home_e && windows == 2;
     serial_println!(
         ":: FILEOPEN: root={} home={} windows={} staged={}{} -> {} ::",

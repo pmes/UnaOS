@@ -3121,7 +3121,11 @@ fn fileversions_face() -> (bool, alloc::string::String) {
         if ops::native_path(&path).is_none() {
             return (menu, format!("menu={} listed=skip restored_via_face=skip refused=skip", okf(menu)));
         }
-        let _ = ops::op_delete(&path);
+        // FIXTURESAFE (SR10275): a VersionsFace.txt already in the home (the person's, with its versions) SKIPs the face
+        // and is left as it is; before, it was deleted first. The one removed at the end is the one this run made.
+        if t.stat(&path).is_ok() {
+            return (menu, format!("menu={} listed=skip restored_via_face=skip refused=skip reason=name-exists", okf(menu)));
+        }
         let body = |k: u8| -> alloc::vec::Vec<u8> { (0..3000u32).map(|i| k.wrapping_mul(37).wrapping_add(i as u8)).collect() };
         let made = t.create(&path, NodeKind::File, P).is_ok() && t.write(&path, 0, &body(0), P).is_ok();
         let writes = (1..=3u8).filter(|&k| t.write(&path, 0, &body(k), P).is_ok()).count();

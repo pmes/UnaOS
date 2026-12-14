@@ -348,15 +348,27 @@ pub fn selftest() {
     let base = ops::home_dir();
     let scratch = join(&base, "QLIVETMP");
     let sub = join(&scratch, "SUB");
-    let _ = ops::op_delete(&scratch);
-    if ops::op_mkdir(&scratch).and_then(|_| ops::op_mkdir(&sub)).is_err() {
+    // FIXTURESAFE (SR10275): QLIVETMP is made fresh by this run (fs::fixture::Fx) or the fixture SKIPs; before, an
+    // existing <home>/QLIVETMP tree was deleted whole first. At the end only the names in it, all this run's, go.
+    let mut fx = match crate::fs::fixture::Fx::open(&t, &base, "QLIVETMP") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: QUARRYLIVE: base={} -> SKIP reason={} ::", base, why);
+            return;
+        }
+    };
+    if ops::op_mkdir(&sub).is_err() {
+        let _ = fx.close(&t);
         serial_println!(":: QUARRYLIVE: base={} reason=mkdir -> SKIP ::", base);
         return;
     }
-    let _ = t.create(&join(&sub, "IN.TXT"), NodeKind::File, P);
+    fx.own(&sub, true);
+    if t.create(&join(&sub, "IN.TXT"), NodeKind::File, P).is_ok() {
+        fx.own(&join(&sub, "IN.TXT"), false);
+    }
     let was_open = is_open();
     if !open_at(&scratch) {
-        let _ = ops::op_delete(&scratch);
+        let _ = fx.close(&t);
         serial_println!(":: QUARRYLIVE: reason=no-window -> SKIP ::");
         return;
     }
@@ -391,7 +403,8 @@ pub fn selftest() {
             _ => false,
         }
     };
-    let _ = ops::op_delete(&scratch);
+    fx.own_tree(&t);
+    let _ = fx.close(&t);
     if was_open {
         let _ = open_at(&base);
     } else {

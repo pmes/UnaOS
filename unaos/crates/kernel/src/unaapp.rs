@@ -175,22 +175,14 @@ fn lay_fixture(mt: &crate::fs::vfs::MountTable) -> Result<(), &'static str> {
             }
         }
     }
-    if mt.stat(FIX_PATH).is_ok() {
-        mt.unlink(FIX_PATH, K).map_err(|_| "fixture-unlink")?;
-    }
+    // FIXTURESAFE (SR10275): FIX_DIR is made fresh by `selftest` (fs::fixture::Fx) before this runs, so none of these
+    // names can already be there; nothing is unlinked first, and every create is exclusive.
     mt.create(FIX_PATH, NodeKind::File, K).map_err(|_| "fixture-create")?;
     match mt.write(FIX_PATH, 0, FIX_SRC, K) {
         Ok(n) if n == FIX_SRC.len() => {}
         _ => return Err("fixture-write"),
     }
-    // RING3RENAME (B608): drive g's leftover from an earlier run, so the name is free again.
-    if mt.stat(MOVED_PATH).is_ok() {
-        mt.unlink(MOVED_PATH, K).map_err(|_| "fixture-unlink-moved")?;
-    }
     // UNAIDE2: the second file the drives open from the tree.
-    if mt.stat(FIX2_PATH).is_ok() {
-        mt.unlink(FIX2_PATH, K).map_err(|_| "fixture-unlink2")?;
-    }
     mt.create(FIX2_PATH, NodeKind::File, K).map_err(|_| "fixture-create2")?;
     match mt.write(FIX2_PATH, 0, FIX2_SRC, K) {
         Ok(n) if n == FIX2_SRC.len() => Ok(()),
@@ -241,14 +233,16 @@ fn rename_drive(pid: u64, slot: u64) -> Result<u64, &'static str> {
 /// back. The word for the witness (`ok`, `bad`, or the step that failed) and the id check's word.
 fn trash_leg(mt: &crate::fs::vfs::MountTable, img: &[u8]) -> (&'static str, &'static str) {
     use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as K};
-    use una_abi::{INPUT_EV_KEY_DOWN as D, INPUT_EV_KEY_UP as U, KEY_CTRL_DIGIT};
     let home = trash_home();
     let dir = alloc::format!("{}/{}", home, TRASH_FIX_DIR);
     let victim = alloc::format!("{}/{}", dir, TRASH_LEAF);
     let tdir = alloc::format!("{}/{}", home, una_abi::TRASH_DIR_NAME);
     let trashed = alloc::format!("{}/{}", tdir, TRASH_LEAF);
-    // Lay: the home (no session: `/home`) and the fixture folder when absent, the old Trash copy gone, the file fresh.
-    let mut dirs: alloc::vec::Vec<&str> = alloc::vec![home.as_str(), dir.as_str()];
+    // Lay: the home (no session: `/home`) and the Trash when absent. FIXTURESAFE (SR10275): the fixture folder is made
+    // fresh (fs::fixture::Fx) or the leg answers `skip`, and a Trash item already named TRASH_LEAF (the person's) also
+    // answers `skip`; before, both the folder's file and that Trash item were unlinked first. At the end the leg removes
+    // its own trashed item, its file if still there, and its folder; nothing else in the Trash is touched.
+    let mut dirs: alloc::vec::Vec<&str> = alloc::vec![home.as_str()];
     if home == "/home" {
         dirs.push(tdir.as_str());
     }
@@ -257,22 +251,46 @@ fn trash_leg(mt: &crate::fs::vfs::MountTable, img: &[u8]) -> (&'static str, &'st
             return ("lay-dir", "n/a");
         }
     }
-    for p in [victim.as_str(), trashed.as_str()] {
-        if mt.stat(p).is_ok() && mt.unlink(p, K).is_err() {
-            return ("lay-unlink", "n/a");
-        }
+    if mt.stat(&trashed).is_ok() {
+        serial_println!("[unaapp] trash -> SKIP reason=name-exists name={}", trashed);
+        return ("skip", "n/a");
     }
-    if mt.create(&victim, NodeKind::File, K).is_err() || !matches!(mt.write(&victim, 0, TRASH_SRC, K), Ok(n) if n == TRASH_SRC.len()) {
+    let mut fx = match crate::fs::fixture::Fx::open(mt, &home, TRASH_FIX_DIR) {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!("[unaapp] trash -> SKIP reason={}", why);
+            return ("skip", "n/a");
+        }
+    };
+    let mut fxt = crate::fs::fixture::Fx::names_in(&tdir, K);
+    let r = trash_drive(mt, img, &home, &victim, &trashed, &mut fx);
+    if mt.stat(&trashed).is_ok() {
+        fxt.own(&trashed, false);
+    }
+    if mt.stat(&victim).is_ok() {
+        fx.own(&victim, false);
+    }
+    let _ = fxt.close(mt);
+    let _ = fx.close(mt);
+    r
+}
+
+/// The trash leg's drive, inside the fixture folder `trash_leg` made.
+fn trash_drive(mt: &crate::fs::vfs::MountTable, img: &[u8], home: &str, victim: &str, trashed: &str, fx: &mut crate::fs::fixture::Fx) -> (&'static str, &'static str) {
+    use crate::fs::vfs::KERNEL_PRINCIPAL as K;
+    use una_abi::{INPUT_EV_KEY_DOWN as D, INPUT_EV_KEY_UP as U, KEY_CTRL_DIGIT};
+    if !fx.file_at(mt, victim, TRASH_SRC) {
         return ("lay-file", "n/a");
     }
-    let id_before = mt.stat(&victim).ok().and_then(|s| s.id);
+    fx.forget(victim); // the program under test moves it to the Trash; `trash_leg` re-owns it if it is still here
+    let id_before = mt.stat(victim).ok().and_then(|s| s.id);
     // The watched line carries the two paths, so it is built here and kept for the life of the kernel (the watch
     // holds a `&'static str`; one small string per `tests una`).
     let watch: &'static str = alloc::boxed::Box::leak(
         alloc::format!(":: UNA: tree op=trash path={} to={} via=rename rc=0 ", victim, trashed).into_boxed_str(),
     );
     crate::serial_line::line_watch_arm(OPENED);
-    let (pid, slot, _) = match sc::spawn_user_image_bg_argv(img, &["UNA.ELF", victim.as_str()]) {
+    let (pid, slot, _) = match sc::spawn_user_image_bg_argv(img, &["UNA.ELF", victim]) {
         Ok(t) => {
             crate::video::wm::app_name_arm_launch(sc::owner_of_launch(t.1), IMAGE);
             t
@@ -304,14 +322,14 @@ fn trash_leg(mt: &crate::fs::vfs::MountTable, img: &[u8]) -> (&'static str, &'st
     if !exited {
         let _ = sc::bg_kill(pid, slot);
     }
-    let id_word = match (id_before, mt.stat(&trashed).ok().and_then(|s| s.id)) {
+    let id_word = match (id_before, mt.stat(trashed).ok().and_then(|s| s.id)) {
         (Some(a), Some(b)) if a == b => "same",
         (Some(_), _) => "moved",
         _ => "n/a",
     };
-    let bytes_ok = matches!(mt.read(&trashed, 0, TRASH_SRC.len() + 64), Ok(b) if b.as_slice() == TRASH_SRC);
-    let origin_ok = matches!(mt.get_attr(&trashed, una_abi::ATTR_KEY_TRASH_ORIGIN, K), Ok(crate::fs::vfs::AttrValue::Str(ref o)) if *o == victim);
-    let gone = mt.stat(&victim).is_err();
+    let bytes_ok = matches!(mt.read(trashed, 0, TRASH_SRC.len() + 64), Ok(b) if b.as_slice() == TRASH_SRC);
+    let origin_ok = matches!(mt.get_attr(trashed, una_abi::ATTR_KEY_TRASH_ORIGIN, K), Ok(crate::fs::vfs::AttrValue::Str(ref o)) if *o == victim);
+    let gone = mt.stat(victim).is_err();
     serial_println!(
         "[unaapp] trash home={} path={} to={} gone={} bytes={} origin={} id={} exited={} step={}",
         home, victim, trashed, gone, bytes_ok, origin_ok, id_word, exited, step.unwrap_or("none")
@@ -461,6 +479,24 @@ pub fn selftest() {
     // UNAMETAL2: the save leg's file, on a UnaFS root only (a FAT root is written by its mounting principal).
     let mt = crate::shell::vfs_mount_table();
     let native = matches!(mt.volume_name("/"), Ok(v) if v == "native");
+    // FIXTURESAFE (SR10275): FIX_DIR is this run's own fresh folder (fs::fixture::Fx) or the witness SKIPs, leaving a
+    // folder of that name as it is (before, its fix.rs / fix2.txt / moved.txt were unlinked and re-laid). `_fixdir`
+    // removes every name in it, all made by this run, and the folder, on every return below.
+    let mut _fixdir = FixDir(None);
+    if native {
+        for d in ["/var", "/var/tmp"] {
+            if mt.stat(d).is_err() {
+                let _ = mt.create(d, crate::fs::vfs::NodeKind::Dir, crate::fs::vfs::KERNEL_PRINCIPAL);
+            }
+        }
+        match crate::fs::fixture::Fx::open(&mt, "/var/tmp", "una") {
+            Ok(f) => _fixdir.0 = Some(f),
+            Err(why) => {
+                why_skip(&why);
+                return verdict(window, 0, 0, "skip", 0, "SKIP");
+            }
+        }
+    }
     let laid: Result<(), &'static str> = if native { lay_fixture(&mt) } else { Err("fat-root") };
     if let (true, Err(r)) = (native, laid) {
         why(r);
@@ -676,4 +712,24 @@ pub fn undo_leg() -> (&'static str, bool) {
         Some(s) => (s, false),
         None => ("ok", true),
     }
+}
+
+// ── FIXTURESAFE (LEDGER SR10275) — TAIL-APPENDED ─────────────────────────────────────────────────────────────────────
+/// The UNAAPP fixture folder ([`FIX_DIR`]), made fresh by `selftest`; dropped on every return, it removes every name in
+/// the folder (all made by this run: the laid files and what the program under test saved or renamed there) and then
+/// the folder itself.
+struct FixDir(Option<crate::fs::fixture::Fx>);
+
+impl Drop for FixDir {
+    fn drop(&mut self) {
+        if let Some(mut f) = self.0.take() {
+            let mt = crate::shell::vfs_mount_table();
+            f.own_tree(&mt);
+            let _ = f.close(&mt);
+        }
+    }
+}
+
+fn why_skip(r: &str) {
+    serial_println!(":: UNAAPP: reason={} ::", r);
 }

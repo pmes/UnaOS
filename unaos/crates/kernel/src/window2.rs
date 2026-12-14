@@ -162,7 +162,11 @@ fn fixed20m() -> String {
         let path = alloc::format!("{}window2-fixed20m.lnx", crate::arch::linuxabi::sys::home_prefix());
         let full = crate::shell::vfs_path(&path);
         let mt = crate::shell::vfs_mount_table();
-        let _ = mt.unlink(&full, crate::fs::vfs::KERNEL_PRINCIPAL);
+        // FIXTURESAFE (SR10275): the image name is this run's or the leg skips; one already in the home is left as it is
+        // (it was unlinked first). The unlink below is of the file this run made.
+        if mt.stat(&full).is_ok() {
+            return String::from("skip(name-exists)");
+        }
         if mt.create(&full, crate::fs::vfs::NodeKind::File, crate::fs::vfs::KERNEL_PRINCIPAL).is_err()
             || mt.write(&full, 0, &img, crate::fs::vfs::KERNEL_PRINCIPAL).map(|n| n != img.len()).unwrap_or(true)
         {

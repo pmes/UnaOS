@@ -621,6 +621,9 @@ pub fn selftest() {
         want.push(b'a' + (i % 26));
     }
     let mut last_err = String::from("no candidate");
+    // FIXTURESAFE (SR10275): a candidate whose TEXTEDIT.TMP already exists (the person's) is passed over, never opened,
+    // saved over or unlinked; the one unlinked below is the file this run's save made.
+    cands.retain(|p| crate::shell::vfs_mount_table().stat(p).is_err());
     for path in cands.iter() {
         if let Err(e) = open(path) {
             last_err = alloc::format!("open {}: {}", path, e);

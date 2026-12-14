@@ -252,10 +252,23 @@ fn develop_with(src: &Src, size: u64, bw: usize, bh: usize, info: &raw_core::Raw
 /// DNG ColorMatrix2 takes it (`matrix=dng`, grey kept).
 /// No real camera file is involved: a real raw's first flight is the `[facet] raw` / `[raw]` line on Peter's card.
 pub fn selftest() {
-    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as P};
     use raw_core::synth::{self, Coding, Opts};
     let mt = crate::shell::vfs_mount_table();
-    let home = crate::fs::trash::home_base();
+    let home0 = crate::fs::trash::home_base();
+    // FIXTURESAFE (SR10275): on the home the raws go in a fresh folder `<home>/RAWTEST` this run makes
+    // (fs::fixture::Fx); when that name is taken the fixture reads from RAM instead (`why=folder-exists`), as it does on
+    // an unwritable home. Before, <home>/RAWTEST.ARW, RAWTESTC.ARW and RAWTESTB.ARW were unlinked first.
+    let mut fx: Option<crate::fs::fixture::Fx> = None;
+    let mut why = "home";
+    if let Some(k) = crate::fs::vfs::home_unwritable(&mt, &home0) {
+        why = if k == "fat" { "home-not-writable(fat)" } else { "home-not-writable" };
+    } else {
+        match crate::fs::fixture::Fx::open(&mt, &home0, "RAWTEST") {
+            Ok(f) => fx = Some(f),
+            Err(_) => why = "folder-exists",
+        }
+    }
+    let home = fx.as_ref().map(|f| String::from(f.dir())).unwrap_or(home0);
     let (pa, pc, pb) = (alloc::format!("{}/RAWTEST.ARW", home), alloc::format!("{}/RAWTESTC.ARW", home), alloc::format!("{}/RAWTESTB.ARW", home));
     let (w, h) = (64u32, 32u32);
     let file = synth::arw(w, h, &synth::ramp(w, h), Coding::Plain14);
@@ -263,23 +276,18 @@ pub fn selftest() {
     let craw = synth::arw(64, 2, &codes, Coding::Craw);
     let lv = [2048u16, 1024, 1024, 1536];
     let bare = synth::arw_with(w, h, &synth::grey(w, h, lv), Coding::Plain14, Opts { preview: false, wb_rggb: Some(lv), ..Opts::default() });
-    let unlink_all = || {
-        let _ = mt.unlink(&pa, P);
-        let _ = mt.unlink(&pc, P);
-        let _ = mt.unlink(&pb, P);
-    };
     // M1 (B711): the home when a fixture may write it (QEMUSKIP's one question), else RAM.
-    let mut why = "home";
-    if let Some(k) = crate::fs::vfs::home_unwritable(&mt, &home) {
-        why = if k == "fat" { "home-not-writable(fat)" } else { "home-not-writable" };
-    } else {
+    if let Some(f) = fx.as_mut() {
         for (p, b) in [(&pa, &file), (&pc, &craw), (&pb, &bare)] {
-            let _ = mt.unlink(p, P);
-            if mt.create(p, NodeKind::File, P).is_err() || mt.write(p, 0, b, P).is_err() {
+            if !f.file_at(&mt, p, b) {
                 why = "home-write-refused";
-                unlink_all();
                 break;
             }
+        }
+    }
+    if why != "home" {
+        if let Some(f) = fx.take() {
+            let _ = f.close(&mt);
         }
     }
     let on_home = why == "home";
@@ -358,14 +366,14 @@ pub fn selftest() {
         Some(crate::fs::attrfacts::Refresh::Wrote(n)) => n,
         _ => pixel_core::raw::facts(&file).map(|f| f.count()).unwrap_or(0),
     };
-    let taken = if on_home { mt.get_attr(&pa, crate::fs::attrfacts::TAKEN, P).ok() } else { None };
+    let taken = if on_home { mt.get_attr(&pa, crate::fs::attrfacts::TAKEN, crate::fs::vfs::KERNEL_PRINCIPAL).ok() } else { None };
     let attrs_ok = match r {
         Some(crate::fs::attrfacts::Refresh::Wrote(_)) => taken == Some(crate::fs::vfs::AttrValue::Int(synth::TAKEN_UNIX)),
         Some(crate::fs::attrfacts::Refresh::NoAttrs) | None => true, // a FAT home or RAM: the facts are computed, not stored
         _ => false,
     };
-    if on_home {
-        unlink_all();
+    if let Some(f) = fx.take() {
+        let _ = f.close(&mt);
     }
     serial_println!(
         "[rawcore] store={} type={} src={} type_b={} prev={:?} full={:?} bin={:?} craw={:?} half={:?} facts_write={:?}",

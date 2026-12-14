@@ -144,6 +144,29 @@ impl Fx {
         }
     }
 
+    /// [`Fx::own_listing`] to every depth: for a fixture whose code under test lays a nested tree inside the folder this
+    /// fixture made fresh (so every name in it is the run's). Parents are recorded before children, so `close` (which
+    /// removes in reverse) empties each folder before removing it. A no-op for [`Fx::names_in`].
+    pub fn own_tree(&mut self, t: &MountTable) {
+        if !self.own_dir {
+            return;
+        }
+        let mut todo = alloc::vec![self.dir.clone()];
+        while let Some(d) = todo.pop() {
+            for e in t.read_dir(&d).unwrap_or_default() {
+                if e.name == "." || e.name == ".." {
+                    continue;
+                }
+                let p = join(&d, &e.name);
+                let is_dir = matches!(e.kind, NodeKind::Dir);
+                self.own(&p, is_dir);
+                if is_dir {
+                    todo.push(p);
+                }
+            }
+        }
+    }
+
     /// Remove `path` now, only if this fixture made it (or [`Fx::own`]ed it). False for any other name.
     pub fn remove(&mut self, t: &MountTable, path: &str) -> bool {
         let Some(i) = self.made.iter().position(|(p, _)| p == path) else { return false };
