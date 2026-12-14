@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-// STRIAHOME C3 (LEDGER SR1386; DESIGN-CUT0-CUT1.md R2.5, R3.5, R4.2, R5.1, R5.2): THE one budget rule both opens use —
+// STRIAHOME C3 (LEDGER SR10270; DESIGN-CUT0-CUT1.md R2.5, R3.5, R4.2, R5.1, R5.2): THE one budget rule both opens use —
 // a film (`Session::open`) and an edit (`edl::Player::open`). An open names its parts; each single allocation costs its
 // heap class (`class`, heap.rs `class_of`), estimates are counted raw; the sum is refused BY NAME (`over-room`, or the
 // film's `frame-over-heap`) when it is over `room()`, before any decoder exists.

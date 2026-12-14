@@ -27,7 +27,7 @@ ANIM.WEBP 292753f066add623af1e30bbeeca58f15b3d6d1052e12b13e30f21f8d3c14505 BSD-3
 TEST.BMP a9c4fbfbf8cb6df8d2d9d1484359d037aebd25078b21137bfd6c69739fcbe2e1 bmpsuite(public-domain) https://raw.githubusercontent.com/image-rs/image/main/tests/images/bmp/images/rgb24.bmp
 TEST.WEBM 834dbadab368d6dbdeaf973d8f2398a36d6fe584965781877ee46ffcc570ed59 BSD-3-Clause(Chromium) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-320x240.webm
 TEST.MP4 2081972026e679775013102a63280331d8fae236dc8efef4ce4878a822cf4501 BSD-3-Clause(Chromium) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-av1.mp4
-# STRIAHOME C5 (LEDGER SR1386; DESIGN-CUT0-CUT1.md R3.1): the EDL self-test's reel — TEST.WEBM's pin and URL under a
+# STRIAHOME C5 (LEDGER SR10270; DESIGN-CUT0-CUT1.md R3.1): the EDL self-test's reel — TEST.WEBM's pin and URL under a
 # name of its own (reel STRIAREL resolves .MP4 first, and only the WEBM is staged under this name).
 STRIAREL.WEBM 834dbadab368d6dbdeaf973d8f2398a36d6fe584965781877ee46ffcc570ed59 BSD-3-Clause(Chromium) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-320x240.webm
 TEST.QOI - CC0-1.0 generated:qoi-64x64-gradient

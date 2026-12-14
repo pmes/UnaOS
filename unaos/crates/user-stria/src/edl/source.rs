@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-// STRIAHOME C4 (LEDGER SR1386; DESIGN-CUT0-CUT1.md R2.2): the render core's `Source` in ring 3 — the reels behind an EDL,
+// STRIAHOME C4 (LEDGER SR10270; DESIGN-CUT0-CUT1.md R2.2): the render core's `Source` in ring 3 — the reels behind an EDL,
 // read off the volume and demuxed ONCE each (demux_core; a run takes a `Demuxer::share`, one parse, no byte copy), the
 // pictures decoded by the app's ONE codec match (`media::VDec::decode_pic`), the sound by audio_core's container door
 // (`container::open_demuxed` + its own seek, which primes the decoder itself), the title cards drawn by font_core over
@@ -272,6 +272,9 @@ impl AudioRun for ARun {
     fn origin_ns(&self) -> i64 {
         self.origin
     }
+    fn channels(&self) -> u16 {
+        self.ch.max(1) as u16 // the count `read` hands, the decoder's WAVE order
+    }
     fn read(&mut self, out: &mut [f32]) -> Result<Option<(Option<i64>, usize)>, Error> {
         let ch = self.ch.max(1);
         if !self.rest.is_empty() {
@@ -342,17 +345,17 @@ impl Source for Reels {
         };
         Ok(VRun { dmx, track, dec, origin, drained: false })
     }
-    fn open_audio(&mut self, src: SourceId, key_ns: i64, channels: u16) -> Result<ARun, Error> {
+    fn open_audio(&mut self, src: SourceId, key_ns: i64, _channels: u16) -> Result<ARun, Error> {
+        // STRIA-CHANNEL-MAP (SR1393): `_channels` is the project's count, a hint only — the render core maps the reel's
+        // own count (mono / stereo / 5.1) itself, so no refusal on it here
         let r = self.get(src).ok_or(Error::NoSource(src))?;
         let a = r.audio.as_ref().ok_or(Error::NoStream(src, Kind::Audio))?;
-        if a.channels != channels {
-            return Err(Error::Format { src, rate: a.rate, channels: a.channels }); // the host's refusal; STRIA-CHANNEL-MAP owed
-        }
-        let (origin, rate, ch) = (a.origin, a.rate, a.channels as usize);
+        let (origin, rate, mut ch) = (a.origin, a.rate, a.channels as usize);
         if !a.plays {
             return Ok(ARun { src: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new() });
         }
         let mut s = audio_core::container::open_demuxed(r.demux.share()).map_err(|e| Error::Decode(alloc::format!("{:?}", e)))?;
+        ch = (s.info().channels as usize).max(1); // what the decoder delivers (`channels()`), not what the container said
         // audio_core's own seek (it primes the decoder itself); never `Decoder::seek`, which drops to a ms target: the core
         // places samples by pts and discards what lies before the frame it wants
         let first = match s.seek(timeline_core::render::samples(key_ns, rate).max(0) as u64) {

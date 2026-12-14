@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-// STRIAHOME C5 (LEDGER SR1386; DESIGN-CUT0-CUT1.md R2.6, R2.7, R3.1, R3.3, R3.6, R3.8, R4.1, R4.3, R5.1): the EDL legs
+// STRIAHOME C5 (LEDGER SR10270; DESIGN-CUT0-CUT1.md R2.6, R2.7, R3.1, R3.3, R3.6, R3.8, R4.1, R4.3, R5.1): the EDL legs
 // that ride `tests stria`. The kernel spawns `["STRIA.ELF", <TEST.WEBM>]` and waits for ONE `:: STRIA: end` line; the
 // app runs these legs only when argv[0] is exactly `STRIA.ELF`, argv[1] is one of its own sample paths, and the
 // builder's manifest `<dir>/STRIA.SELFTEST` says `film TEST.WEBM`. After the film leg (the main loop, unchanged), and
@@ -103,11 +103,6 @@ pub struct FilmFields {
     pub reason: Option<&'static str>,
     /// `frames=.. audio=.. drift_ms=.. late_max_ms=.. dropped=.. clock=..`
     pub text: String,
-}
-
-/// STRIAHOME-TOI16: copy of timeline_core render/sound.rs:44-46 until the cloud makes it pub; delete then.
-fn to_i16(x: f32) -> i64 {
-    libm::round(x as f64 * 32768.0).clamp(-32768.0, 32767.0) as i64
 }
 
 fn fold(h: &mut u64, pcm: &[i16]) {
@@ -314,7 +309,7 @@ fn reference(reel: &Demuxer, tb: Timebase) -> Result<Ref, &'static str> {
             for ((s, &st), &n) in spans.iter_mut().zip(starts.iter()).zip(ns.iter()) {
                 if f + SHIFT >= st && f < st + n {
                     for c in 0..ch {
-                        s.push(to_i16(buf[i * ch + c]) as i16);
+                        s.push(timeline_core::render::to_i16(buf[i * ch + c]) as i16);
                     }
                 }
             }

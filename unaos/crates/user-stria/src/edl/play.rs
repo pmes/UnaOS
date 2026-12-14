@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-// STRIAHOME C4 (LEDGER SR1386; DESIGN-CUT0-CUT1.md R2.3, R2.4, R2.5, R4.3, R5.1, R5.3): the EDL player. It owns the
+// STRIAHOME C4 (LEDGER SR10270; DESIGN-CUT0-CUT1.md R2.3, R2.4, R2.5, R4.3, R5.1, R5.3): the EDL player. It owns the
 // edit, its reels and ONE `timeline_core::render::Renderer`, and drives it from the program's loop: the sound first
 // (`Renderer::sound` into the stream, or into a wall-paced counter where there is none), then the picture due on the
 // clock (`Renderer::video`), fitted into the window's video rect by timeline_core's ONE letterbox (`Canvas::blit_fit`).
@@ -171,7 +171,7 @@ impl Player {
             ));
         }
         let budget_b = room - (files + runs * dec_state + budget::SIDE) - slack;
-        let mut opt = Options { rate: None, proxy: false, raster };
+        let mut opt = Options { rate: None, proxy: false, raster, channels: None };
         let mut r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(|e| refuse(alloc::format!("render-refused ({:?})", e), alloc::format!("render: {:?}", e)))?;
         if let Some((rate, _)) = r.format() {
             if !(AUDIO_RATE_MIN..=AUDIO_RATE_MAX).contains(&rate) {
@@ -310,7 +310,8 @@ impl Player {
         if let Some((rate, ch)) = self.r.format() {
             if !self.opened && !self.dead && self.handle <= 0 {
                 self.opened = true;
-                let h = sys(SYS_AUDIO_OPEN, rate as u64, ch as u64, 16, 0);
+                let _ = ch; // the programme's count; the device is opened stereo always (`OUT_CH`, AudioOut duplicates mono)
+                let h = sys(SYS_AUDIO_OPEN, rate as u64, OUT_CH as u64, 16, 0);
                 self.open_ms = now;
                 if h > 0 {
                     self.handle = h;
@@ -473,6 +474,9 @@ impl FrameSink for WinOut<'_> {
 }
 
 /// The stream's sink: whole frames, at most `AUDIO_WRITE_MAX` bytes a write, through the one Q8 gain stage.
+/// The device's channel count: stereo always (STRIA-CHANNEL-MAP).
+const OUT_CH: usize = 2;
+
 struct AudioOut<'a> {
     h: i64,
     gain: i32,
@@ -489,14 +493,19 @@ impl PcmSink for AudioOut<'_> {
         if self.dead {
             return 0;
         }
-        let fsz = 2 * self.ch;
-        let frames = (pcm.len() / self.ch).min(AUDIO_WRITE_MAX / fsz);
+        // the device is ALWAYS stereo (STRIA-CHANNEL-MAP: a seek between a mono and a stereo stretch must not reopen
+        // it): a mono programme is duplicated L = R, a stereo one written as is, a wider one gives its first two
+        let ch = self.ch.max(1);
+        let fsz = 2 * OUT_CH;
+        let frames = (pcm.len() / ch).min(AUDIO_WRITE_MAX / fsz);
         if frames == 0 {
             return 0;
         }
         let mut b: Vec<u8> = Vec::with_capacity(frames * fsz);
-        for &x in &pcm[..frames * self.ch] {
-            b.extend_from_slice(&media::gained(x as i64, self.gain).to_le_bytes());
+        for f in pcm[..frames * ch].chunks_exact(ch) {
+            let (l, r) = (f[0], if ch == 1 { f[0] } else { f[1] });
+            b.extend_from_slice(&media::gained(l as i64, self.gain).to_le_bytes());
+            b.extend_from_slice(&media::gained(r as i64, self.gain).to_le_bytes());
         }
         let r = sys(SYS_AUDIO_WRITE, self.h as u64, b.as_ptr() as u64, b.len() as u64, 0);
         if r > 0 {
@@ -508,7 +517,12 @@ impl PcmSink for AudioOut<'_> {
             *self.taken += k as u64;
             if let Some(t) = self.tap.as_mut() {
                 t.pcm_taken += k as u64;
-                t.fold(&b[..k * fsz]);
+                // the tap hashes the programme's frames as the renderer gave them (its channel count), as CountOut does
+                let mut src_b: Vec<u8> = Vec::with_capacity(k * 2 * ch);
+                for &x in &pcm[..k * ch] {
+                    src_b.extend_from_slice(&media::gained(x as i64, self.gain).to_le_bytes());
+                }
+                t.fold(&src_b);
             }
             k
         } else if r == EAGAIN {

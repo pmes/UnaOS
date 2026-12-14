@@ -282,7 +282,7 @@ fn testf_generated(name: &str) -> Option<Vec<u8>> {
         "TEST.MD" => text("# UnaOS test-f\n\nA **Markdown** sample with *emphasis*, `code`, and a [link](https://example.org).\n\n- one\n- two\n\n```\nfenced block\n```\n\n| col | val |\n| --- | --- |\n| a   | 1   |\n"),
         "TEST.JSON" => text("{\n  \"name\": \"UnaOS test-f\",\n  \"formats\": [\"wav\", \"flac\", \"opus\", \"png\"],\n  \"nested\": { \"ok\": true, \"n\": 42, \"pi\": 3.14159, \"none\": null }\n}\n"),
         "TEST.CSV" => text("format,kind,container\nwav,audio,riff\nflac,audio,flac\nopus,audio,ogg\npng,image,png\n\"quoted, field\",text,csv\n"),
-        // STRIAHOME C5 (LEDGER SR1386; DESIGN-CUT0-CUT1.md R2.6, R3.1, R3.3, R4.3): STRIA.ELF's self-test manifest (read
+        // STRIAHOME C5 (LEDGER SR10270; DESIGN-CUT0-CUT1.md R2.6, R3.1, R3.3, R4.3): STRIA.ELF's self-test manifest (read
         // only when the kernel's `tests stria` spawns it on TEST.WEBM) and the fixture EDL its legs play: reel STRIAREL
         // (the WEBM row of its own, TEST.WEBM's bytes), two cuts with a 4-frame dissolve at the second, two audio cuts
         // cut at the dissolve's END (out 14): timeline_core `crossfade_of` pairs an audio cut AT a same-source dissolve
