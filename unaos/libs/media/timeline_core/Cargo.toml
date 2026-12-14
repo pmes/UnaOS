@@ -18,6 +18,9 @@ libm = { version = "0.2", default-features = false }
 yuv_core = { path = "../yuv_core" }
 
 [features]
-default = ["std"]
+default = ["std", "render"]
 # The seam only: nothing in `src/` is std-gated (midden_core's spelling, so a kernel `default-features = false` is honest).
 std = []
+# STRIARENDER (LEDGER SR1359): `render`, THE EDL render engine (`src/render.rs`) both faces drive; default on. The kernel's
+# `default-features = false` (unaos/crates/kernel/Cargo.toml:4036) leaves it off, so the kernel build is unchanged.
+render = []

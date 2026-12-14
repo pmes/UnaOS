@@ -1,0 +1,4 @@
+C1 go-reds (by name, each restored and cmp-checked):
+1. no_std: planted 'use std::vec::Vec' in render.rs -> cargo build -p timeline_core --no-default-features --features render rc=101 (E0433 cannot find std)
+2. pick hold removed (show returns the later picture) -> striarender_speed rc=101 panicked tests.rs:205 (0.5x)
+3. back cache serves the oldest (front) -> striarender_speed rc=101 panicked tests.rs:211 (reverse)
