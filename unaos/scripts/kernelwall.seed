@@ -1,0 +1,326 @@
+# GATE-KERNELWALL seed: the debt inventory of 2026-12-14 at base 99a98dab6 (R142). Frozen: its sha256 is pinned in the gate.
+direct amber_core path:unaos/libs/sys/amber_core
+appdep audio_core path:unaos/libs/media/audio_core
+direct audio_core path:unaos/libs/media/audio_core
+appdep av1_core path:unaos/libs/media/av1_core
+direct av1_core path:unaos/libs/media/av1_core
+direct cfg-if crates.io
+direct crypto_core path:unaos/libs/sys/crypto_core
+appdep demux_core path:unaos/libs/media/demux_core
+direct demux_core path:unaos/libs/media/demux_core
+appdep diag_core path:unaos/libs/sys/diag_core
+direct diag_core path:unaos/libs/sys/diag_core
+direct elf_core path:unaos/libs/sys/elf_core
+direct exfat_core path:unaos/libs/fs/exfat_core
+direct fdt crates.io
+direct font8x8 crates.io
+appdep font_core path:unaos/libs/text/font_core
+direct font_core path:unaos/libs/text/font_core
+appdep geode_core path:unaos/libs/fs/geode_core
+direct geode_core path:unaos/libs/fs/geode_core
+appdep h264_core path:unaos/libs/media/h264_core
+direct h264_core path:unaos/libs/media/h264_core
+appdep h264enc_core path:unaos/libs/media/h264enc_core
+direct h264enc_core path:unaos/libs/media/h264enc_core
+appdep holocron_core path:unaos/libs/sys/holocron_core
+direct holocron_core path:unaos/libs/sys/holocron_core
+appdep icc_core path:unaos/libs/media/icc_core
+direct icc_core path:unaos/libs/media/icc_core
+appdep jobs_core path:unaos/libs/sys/jobs_core
+direct jobs_core path:unaos/libs/sys/jobs_core
+direct lazy_static crates.io
+appdep ldso_core path:unaos/libs/sys/ldso_core
+direct ldso_core path:unaos/libs/sys/ldso_core
+direct linked_list_allocator crates.io
+appdep midden_core path:unaos/libs/sys/midden_core
+direct midden_core path:unaos/libs/sys/midden_core
+direct net path:unaos/crates/net
+direct noto-sans-mono-bitmap crates.io
+appdep palette_core path:unaos/libs/sys/palette_core
+direct palette_core path:unaos/libs/sys/palette_core
+appdep pixel_core path:unaos/libs/media/pixel_core
+direct pixel_core path:unaos/libs/media/pixel_core
+appdep prefs_core path:unaos/libs/sys/prefs_core
+direct prefs_core path:unaos/libs/sys/prefs_core
+appdep probe_core path:unaos/libs/media/probe_core
+direct probe_core path:unaos/libs/media/probe_core
+appdep rast path:unaos/crates/rast
+direct rast path:unaos/crates/rast
+direct smoltcp crates.io
+direct spin crates.io
+appdep timeline_core path:unaos/libs/media/timeline_core
+direct timeline_core path:unaos/libs/media/timeline_core
+appdep trash_core path:unaos/libs/fs/trash_core
+direct trash_core path:unaos/libs/fs/trash_core
+appdep type_core path:unaos/libs/sys/type_core
+direct type_core path:unaos/libs/sys/type_core
+appdep type_registry_core path:unaos/libs/sys/type_registry_core
+direct type_registry_core path:unaos/libs/sys/type_registry_core
+direct uart_16550 crates.io
+direct una-abi path:unaos/crates/una-abi
+direct unafs path:unaos/libs/fs/unafs
+direct unaos-boot-info path:unaos/crates/boot-info
+direct unaos-xusb-fw path:unaos/crates/xusb-fw
+direct usbnet_core path:unaos/libs/sys/usbnet_core
+appdep vein_core path:unaos/libs/sys/vein_core
+direct vein_core path:unaos/libs/sys/vein_core
+direct volatile crates.io
+appdep vp8_core path:unaos/libs/media/vp8_core
+direct vp8_core path:unaos/libs/media/vp8_core
+direct wifi_core path:unaos/libs/sys/wifi_core
+direct x86_64 crates.io
+appdep yuv_core path:unaos/libs/media/yuv_core
+direct yuv_core path:unaos/libs/media/yuv_core
+pkgfeat audio_core path:unaos/libs/media/audio_core -
+pkgfeat av1_core path:unaos/libs/media/av1_core default
+pkgfeat demux_core path:unaos/libs/media/demux_core -
+pkgfeat diag_core path:unaos/libs/sys/diag_core -
+pkgfeat font_core path:unaos/libs/text/font_core -
+pkgfeat geode_core path:unaos/libs/fs/geode_core -
+pkgfeat h264_core path:unaos/libs/media/h264_core default
+pkgfeat h264enc_core path:unaos/libs/media/h264enc_core -
+pkgfeat holocron_core path:unaos/libs/sys/holocron_core default
+pkgfeat icc_core path:unaos/libs/media/icc_core -
+pkgfeat jobs_core path:unaos/libs/sys/jobs_core -
+pkgfeat ldso_core path:unaos/libs/sys/ldso_core -
+pkgfeat midden_core path:unaos/libs/sys/midden_core installdemo,login,uvc
+pkgfeat palette_core path:unaos/libs/sys/palette_core -
+pkgfeat pixel_core path:unaos/libs/media/pixel_core default,svg
+pkgfeat prefs_core path:unaos/libs/sys/prefs_core -
+pkgfeat probe_core path:unaos/libs/media/probe_core -
+pkgfeat rast path:unaos/crates/rast -
+pkgfeat raw_core path:unaos/libs/media/raw_core -
+pkgfeat svg_core path:unaos/libs/media/svg_core default
+pkgfeat timeline_core path:unaos/libs/media/timeline_core -
+pkgfeat trash_core path:unaos/libs/fs/trash_core -
+pkgfeat type_core path:unaos/libs/sys/type_core -
+pkgfeat type_registry_core path:unaos/libs/sys/type_registry_core -
+pkgfeat vein_core path:unaos/libs/sys/vein_core -
+pkgfeat vp8_core path:unaos/libs/media/vp8_core default
+pkgfeat yuv_core path:unaos/libs/media/yuv_core -
+appfile aether.rs 461 AETHER
+appfile arch/x86_64/linuxabi/ldso.rs 269 AULE
+appfile arch/x86_64/linuxabi/selfbuild.rs 167 AULE
+appfile arch/x86_64/linuxabi/selfbuild2.rs 158 AULE
+appfile arch/x86_64/linuxabi/selfbuild3.rs 175 AULE
+appfile arch/x86_64/linuxabi/selfbuild4.rs 238 AULE
+appfile arch/x86_64/linuxabi/selfbuild5.rs 168 AULE
+appfile arch/x86_64/linuxabi/selfbuild6.rs 199 AULE
+appfile selfhost/extract.rs 1083 AULE
+appfile selfhost/inflate.rs 12 AULE
+appfile selfhost/mod.rs 436 AULE
+appfile selfhost/tar.rs 253 AULE
+appfile drivers/xhci/uvc.rs 1172 CAMERA
+appfile drivers/bt/avctp.rs 828 COMSCAN
+appfile drivers/bt/avdtp.rs 1207 COMSCAN
+appfile drivers/bt/sdp.rs 522 COMSCAN
+appfile drivers/xhci/mtp.rs 1316 COMSCAN
+appfile drivers/xhci/ptp.rs 2155 COMSCAN
+appfile fs/ptpfs.rs 365 COMSCAN
+appfile drivers/ehci/tpgest.rs 173 DESKTOP
+appfile input/gestures.rs 331 DESKTOP
+appfile loginfurn.rs 214 DESKTOP
+appfile splash.rs 1169 DESKTOP
+appfile ui.rs 280 DESKTOP
+appfile ui_status.rs 1287 DESKTOP
+appfile video/a11y.rs 333 DESKTOP
+appfile video/a11yfilter.rs 287 DESKTOP
+appfile video/appmenu.rs 347 DESKTOP
+appfile video/appswitch.rs 470 DESKTOP
+appfile video/bezel.rs 376 DESKTOP
+appfile video/capture.rs 110 DESKTOP
+appfile video/ceramic.rs 441 DESKTOP
+appfile video/clipboard.rs 585 DESKTOP
+appfile video/colour.rs 186 DESKTOP
+appfile video/crystal.rs 2322 DESKTOP
+appfile video/desktop.rs 4217 DESKTOP
+appfile video/desktop_firmware.rs 675 DESKTOP
+appfile video/desktopbuild.rs 743 DESKTOP
+appfile video/dialog.rs 1431 DESKTOP
+appfile video/dnd.rs 670 DESKTOP
+appfile video/dock.rs 5393 DESKTOP
+appfile video/dpi.rs 311 DESKTOP
+appfile video/draw.rs 1368 DESKTOP
+appfile video/filesearch.rs 599 DESKTOP
+appfile video/keymap.rs 907 DESKTOP
+appfile video/knurl.rs 487 DESKTOP
+appfile video/lag.rs 1574 DESKTOP
+appfile video/launcher.rs 1079 DESKTOP
+appfile video/lock.rs 547 DESKTOP
+appfile video/login.rs 4195 DESKTOP
+appfile video/loginrender.rs 340 DESKTOP
+appfile video/loginwindow.rs 262 DESKTOP
+appfile video/menubar.rs 4070 DESKTOP
+appfile video/metrics.rs 445 DESKTOP
+appfile video/motion.rs 351 DESKTOP
+appfile video/notify.rs 1659 DESKTOP
+appfile video/paper.rs 565 DESKTOP
+appfile video/png.rs 8 DESKTOP
+appfile video/powerui.rs 203 DESKTOP
+appfile video/prtscr.rs 2822 DESKTOP
+appfile video/rowstore.rs 158 DESKTOP
+appfile video/shortcuts.rs 350 DESKTOP
+appfile video/shotmask.rs 618 DESKTOP
+appfile video/shotsel.rs 482 DESKTOP
+appfile video/softy/chrome.rs 272 DESKTOP
+appfile video/softy/mod.rs 177 DESKTOP
+appfile video/softy/paint.rs 265 DESKTOP
+appfile video/softy/palette.rs 362 DESKTOP
+appfile video/softy/startmenu.rs 1052 DESKTOP
+appfile video/softy/taskbar.rs 910 DESKTOP
+appfile video/status.rs 1200 DESKTOP
+appfile video/statusmenu.rs 449 DESKTOP
+appfile video/strip.rs 2186 DESKTOP
+appfile video/svclatch.rs 121 DESKTOP
+appfile video/sysmenu.rs 373 DESKTOP
+appfile video/text.rs 1607 DESKTOP
+appfile video/theme.rs 1195 DESKTOP
+appfile video/toast.rs 226 DESKTOP
+appfile video/veilcost.rs 161 DESKTOP
+appfile video/wallpaper.rs 947 DESKTOP
+appfile video/wincap.rs 260 DESKTOP
+appfile video/winlist.rs 341 DESKTOP
+appfile video/winmemory.rs 423 DESKTOP
+appfile video/winmenu.rs 3385 DESKTOP
+appfile video/winsnap.rs 545 DESKTOP
+appfile video/wm.rs 34128 DESKTOP
+appfile video/zoom.rs 925 DESKTOP
+appfile window2.rs 244 DESKTOP
+appfile video/facet.rs 2342 FACET
+appfile video/facet_anim.rs 522 FACET
+appfile video/facet_raw.rs 384 FACET
+appfile fs/geodew.rs 611 GEODE
+appfile drivers/ehci/btkeyseal.rs 177 HOLOCRON
+appfile fs/holocron.rs 1836 HOLOCRON
+appfile fs/users.rs 4140 HOLOCRON
+appfile keyring.rs 932 HOLOCRON
+appfile arch/aarch64/selfup_tegra.rs 599 INSTALLER
+appfile install/abimage.rs 829 INSTALLER
+appfile install/abslot.rs 217 INSTALLER
+appfile install/clone.rs 236 INSTALLER
+appfile install/fat32.rs 426 INSTALLER
+appfile install/gpt.rs 385 INSTALLER
+appfile install/mod.rs 761 INSTALLER
+appfile install/partition.rs 1702 INSTALLER
+appfile install/pi.rs 390 INSTALLER
+appfile install/selfguard.rs 705 INSTALLER
+appfile install/selfinstall.rs 1226 INSTALLER
+appfile install/unafsmirror.rs 166 INSTALLER
+appfile install/uninstall.rs 351 INSTALLER
+appfile video/install3.rs 812 INSTALLER
+appfile video/instgui.rs 1313 INSTALLER
+appfile lumen.rs 634 LUMEN
+appfile fs/appres.rs 874 MATRIX
+appfile fs/apptrust.rs 1104 MATRIX
+appfile fs/assoc.rs 1357 MATRIX
+appfile fs/attrfacts.rs 478 MATRIX
+appfile fs/filetype.rs 532 MATRIX
+appfile fs/search.rs 176 MATRIX
+appfile fs/trash.rs 479 MATRIX
+appfile video/quarry.rs 106 MATRIX
+appfile video/quarry/attrcols.rs 546 MATRIX
+appfile video/quarry/columns.rs 1416 MATRIX
+appfile video/quarry/dragdrop.rs 742 MATRIX
+appfile video/quarry/folderview.rs 646 MATRIX
+appfile video/quarry/getinfo.rs 263 MATRIX
+appfile video/quarry/iconview.rs 229 MATRIX
+appfile video/quarry/live.rs 5588 MATRIX
+appfile video/quarry/livedir.rs 1483 MATRIX
+appfile video/quarry/millercols.rs 770 MATRIX
+appfile video/quarry/openers.rs 195 MATRIX
+appfile video/quarry/openwith.rs 162 MATRIX
+appfile video/quarry/ops.rs 1732 MATRIX
+appfile video/quarry/quicklook.rs 451 MATRIX
+appfile video/quarry/sidebar.rs 331 MATRIX
+appfile video/quarry/toolbar.rs 579 MATRIX
+appfile video/quarry/undo.rs 544 MATRIX
+appfile fs/jobs.rs 972 MICA
+appfile execname.rs 86 MIDDEN
+appfile help.rs 322 MIDDEN
+appfile help/index.rs 258 MIDDEN
+appfile middenapp.rs 323 MIDDEN
+appfile net_fetch.rs 106 MIDDEN
+appfile pwwire.rs 182 MIDDEN
+appfile shell.rs 9073 MIDDEN
+appfile shelltask.rs 604 MIDDEN
+appfile shellux.rs 202 MIDDEN
+appfile video/helpwin.rs 507 MIDDEN
+appfile video/termsel.rs 1333 MIDDEN
+appfile wifi/verb.rs 633 MIDDEN
+appfile net_dns.rs 261 NET
+appfile clock/locale.rs 429 PRINCIPIA
+appfile clock/tz.rs 194 PRINCIPIA
+appfile prefchanged_fx.rs 104 PRINCIPIA
+appfile prefs.rs 2582 PRINCIPIA
+appfile prefs_client.rs 2342 PRINCIPIA
+appfile video/appearance.rs 180 PRINCIPIA
+appfile video/loginitems.rs 147 PRINCIPIA
+appfile video/look.rs 127 PRINCIPIA
+appfile video/notifypane.rs 319 PRINCIPIA
+appfile video/settings.rs 6581 PRINCIPIA
+appfile video/settingsfiles.rs 108 PRINCIPIA
+appfile video/activity.rs 535 PULSE
+appfile video/perfhud.rs 759 PULSE
+appfile video/pulsewin.rs 1001 PULSE
+appfile sonde.rs 847 SONDE
+appfile audio/mixer.rs 1205 SOUND
+appfile drivers/hda_play.rs 1907 STRIA
+appfile soundopeners.rs 105 STRIA
+appfile striaapp.rs 177 STRIA
+appfile video/export.rs 872 STRIA
+appfile video/player.rs 2450 STRIA
+appfile video/vplay.rs 5392 STRIA
+appfile unaapp.rs 679 TABULA
+appfile video/fileview.rs 615 TABULA
+appfile video/richtext.rs 297 TABULA
+appfile video/textedit.rs 767 TABULA
+appfile selftest.rs 1219 TESTS
+appfile smallfix3.rs 143 TESTS
+appfile smallfix4.rs 87 TESTS
+appfile smallfix5.rs 100 TESTS
+appfile smallfix6.rs 96 TESTS
+appfile smallfix7.rs 53 TESTS
+appfile tests.rs 8768 TESTS
+appfile tests_watch.rs 360 TESTS
+appfile selfdiag.rs 372 VEIN
+appfile rast_demo.rs 1244 VUG
+appfile net_sntp.rs 126 ZIRCON
+appfile net_sntp_client.rs 472 ZIRCON
+group AETHER 461
+group AULE 3158
+group CAMERA 1172
+group COMSCAN 6393
+group DESKTOP 97194
+group FACET 3248
+group GEODE 611
+group HOLOCRON 7085
+group INSTALLER 10118
+group LUMEN 634
+group MATRIX 20783
+group MICA 972
+group MIDDEN 13629
+group NET 261
+group PRINCIPIA 13113
+group PULSE 2295
+group SONDE 847
+group SOUND 1205
+group STRIA 10903
+group TABULA 2358
+group TESTS 10826
+group VEIN 372
+group VUG 1244
+group ZIRCON 598
+total 209480
+cross arch/aarch64/syscall.rs holocron_core 1
+cross arch/aarch64/syscall.rs midden_core 1
+cross arch/x86_64/elf.rs midden_core 5
+cross arch/x86_64/syscall.rs holocron_core 1
+cross bootwit.rs diag_core 6
+cross drivers/dwi2c.rs prefs_core 4
+cross drivers/realsense_imu.rs probe_core 2
+cross drivers/uvc.rs probe_core 1
+cross fs/rootacl.rs prefs_core 2
+cross fs/unafs.rs type_core 3
+cross video/backlight.rs prefs_core 4
+codeinc unaos/crates/kernel/src/drivers/bt/avdtp.rs :: "../../../../../libs/media/sbc_core/src/sbc.rs"
+codeinc unaos/crates/kernel/src/install/abimage.rs :: "../../../bootloader/src/kelfsha.rs"
