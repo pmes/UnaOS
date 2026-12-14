@@ -130,6 +130,8 @@ deliberately not attempted.**
 
 ## 5. The structural finding the triage missed — `rast` and the x86 scheduler handoff are mutually exclusive
 
+> **Status (VUG exit, 2026-12-14, eac8d91e2 on `exec-cubecut`):** the `not(feature = "rast")` handoff gate is gone. The attribute is now `#[cfg(target_arch = "x86_64")]`, the `rast`/`rastmc` features and `rast_demo.rs` left the kernel, so every x86 build compiles the SCHED-X86 handoff in. This section is history.
+
 ```
 main.rs:1468   #[cfg(all(target_arch = "x86_64", not(feature = "rast")))]
 main.rs:1470       let online = unaos_kernel::arch::smp::online_aps();
