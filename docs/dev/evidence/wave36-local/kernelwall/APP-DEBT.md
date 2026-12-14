@@ -20,7 +20,7 @@ among them the kernel lock (sync.rs, which names video/lag.rs once), the block l
 EHCI drivers, the boot console, the x86 and aarch64 schedulers, the Linux personality's system calls, and the video
 surface. Each owner below is the group such a file names most. A moved file's kernel half stays when it is split; until
 then its size only goes down like every other APP-DEBT file, its mentions of app code only go down (Round 6), and a
-kernel file may name only those of its items that carry an `mitem ... kernel` row (240 of the 254 items kernel files
+kernel file may name only those of its items that carry an `mitem ... kernel` row (241 of the 255 items kernel files
 named at the seed; the other 14 are app items, named only from the files that named them then). A fix to app code a
 mixed file already holds lands on a `repair` row (Round 7).
 
