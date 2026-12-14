@@ -577,3 +577,12 @@ pub fn last_why(s: usize) -> &'static str {
 pub fn oom_ends() -> u64 { OOM_ENDS.load(Acquire) }
 /// Bytes found still held at a slot's last teardown since boot (each said as `[mem] leak`).
 pub fn leaked() -> u64 { LEAKED.load(Acquire) }
+
+/// MEMROOM (SBRKCEIL class B): a zeroed byte buffer of `n`, or `None` when the heap cannot give it — a ring-3 path's
+/// bounded per-call buffer answers `-ENOMEM` instead of halting the kernel.
+pub fn try_zeroed(n: usize) -> Option<alloc::vec::Vec<u8>> {
+    let mut v = alloc::vec::Vec::new();
+    v.try_reserve_exact(n).ok()?;
+    v.resize(n, 0);
+    Some(v)
+}

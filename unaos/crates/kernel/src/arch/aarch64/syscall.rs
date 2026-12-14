@@ -22687,6 +22687,7 @@ fn bus_cat(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, text: &mut a
         return EACCES;
     }
     let mut raw: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+    if raw.try_reserve_exact(BUS_CAT_MAX).is_err() { return una_abi::ENOMEM; } // MEMROOM (B9): the bounded read buffer, fallible
     if fs.read_at(de.first_cluster(), de.size, 0, &mut raw, BUS_CAT_MAX).is_err() {
         return EIO;
     }
@@ -22739,6 +22740,7 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
     }
     // Read the whole (bounded) source, then create + write the destination.
     let mut data: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+    if data.try_reserve_exact(BUS_CP_MAX).is_err() { return una_abi::ENOMEM; } // MEMROOM (B9): the bounded read buffer, fallible
     if fs.read_at(sde.first_cluster(), sde.size, 0, &mut data, BUS_CP_MAX).is_err() {
         return EIO;
     }
@@ -23054,7 +23056,7 @@ fn bus_reply_enqueue(asid: u64, corr: u32, verb: u8, status: i64, text: &[u8]) -
     if body.len() > crate::bus::BUS_BODY_MAX {
         return EIO; // fail closed (ls/cat/cp budgets make this unreachable)
     }
-    let mut frame = alloc::vec![0u8; crate::bus::BUS_HDR_LEN + body.len()];
+    let Some(mut frame) = crate::usermem::try_zeroed(crate::bus::BUS_HDR_LEN + body.len()) else { return una_abi::ENOMEM; }; // MEMROOM (class B): fallible
     let n = crate::bus::build_reply(verb, corr, status as i32, prin_bytes, body, &mut frame);
     debug_assert!(n == frame.len());
     let agen = ASID_GEN[asid as usize].load(Ordering::Acquire);
@@ -23147,7 +23149,7 @@ fn sys_msend(frame_ptr: u64, frame_len: u64) -> i64 {
     if len < crate::bus::BUS_HDR_LEN || len > crate::bus::BUS_FRAME_MAX {
         return EINVAL; // the whole-frame ceiling gates the copy itself
     }
-    let mut frame = alloc::vec![0u8; len];
+    let Some(mut frame) = crate::usermem::try_zeroed(len) else { return una_abi::ENOMEM; }; // MEMROOM (class B): fallible
     if copy_from_user(&mut frame, frame_ptr, len).is_err() {
         return EFAULT;
     }
@@ -25821,7 +25823,7 @@ fn sys_attrsurf(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     if n == 0 || n > crate::fs::attrsys::IN_MAX {
         return EINVAL;
     }
-    let mut inb = alloc::vec![0u8; n];
+    let Some(mut inb) = crate::usermem::try_zeroed(n) else { return una_abi::ENOMEM; }; // MEMROOM (class B): fallible
     if copy_from_user(&mut inb, a0, n).is_err() {
         return EFAULT;
     }
@@ -26114,7 +26116,7 @@ fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     if n < una_abi::PATH_IO_HDR_LEN || n > una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX + una_abi::PATH_IO_MAX {
         return EINVAL;
     }
-    let mut inb = alloc::vec![0u8; n];
+    let Some(mut inb) = crate::usermem::try_zeroed(n) else { return una_abi::ENOMEM; }; // MEMROOM (class B): fallible
     if copy_from_user(&mut inb, a0, n).is_err() {
         return EFAULT;
     }
@@ -26138,7 +26140,7 @@ fn sys_kdf(a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     if n < una_abi::KDF_HDR_LEN || n > una_abi::KDF_HDR_LEN + una_abi::KDF_PW_MAX + una_abi::KDF_SALT_MAX || a3 as usize != una_abi::KDF_OUT_LEN {
         return EINVAL;
     }
-    let mut inb = alloc::vec![0u8; n];
+    let Some(mut inb) = crate::usermem::try_zeroed(n) else { return una_abi::ENOMEM; }; // MEMROOM (class B): fallible
     if copy_from_user(&mut inb, a0, n).is_err() {
         crate::keyring::wipe(&mut inb);
         return EFAULT;
@@ -26528,7 +26530,7 @@ fn sys_spawn_path(path_ptr: u64, path_len: u64, argv_ptr: u64, argc: u64) -> i64
         words.push(alloc::string::String::from(path));
     } else {
         let dlen = argc * core::mem::size_of::<una_abi::SpawnArg>();
-        let mut desc = alloc::vec![0u8; dlen];
+        let Some(mut desc) = crate::usermem::try_zeroed(dlen) else { return una_abi::ENOMEM; }; // MEMROOM (class B): fallible
         if copy_from_user(&mut desc, argv_ptr, dlen).is_err() {
             return EFAULT;
         }
@@ -26541,7 +26543,7 @@ fn sys_spawn_path(path_ptr: u64, path_len: u64, argv_ptr: u64, argc: u64) -> i64
             if l == 0 || l > una_abi::SPAWN_ARG_MAX {
                 return EINVAL;
             }
-            let mut b = alloc::vec![0u8; l];
+            let Some(mut b) = crate::usermem::try_zeroed(l) else { return una_abi::ENOMEM; }; // MEMROOM (class B): fallible
             if copy_from_user(&mut b, p, l).is_err() {
                 return EFAULT;
             }
@@ -26629,7 +26631,7 @@ fn sys_pipe_read(pid: u64, buf: u64, len: u64) -> i64 {
     if n > 0 && !user_range_ok(buf, n, true) {
         return EFAULT;
     }
-    let mut k = alloc::vec![0u8; n];
+    let Some(mut k) = crate::usermem::try_zeroed(n) else { return una_abi::ENOMEM; }; // MEMROOM (class B): fallible
     match crate::pipe::read(asid as usize, pipe_gen(asid), pid, &mut k, pipe_alive) {
         Read::Data(c) => match copy_to_user(buf, &k[..c], c) {
             Ok(()) => c as i64,

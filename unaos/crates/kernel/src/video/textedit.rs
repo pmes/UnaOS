@@ -385,9 +385,9 @@ fn apply(st: &mut State, op: Op) -> bool {
         Op::Type(c) => { edited = insert(st, &[c]); edited }
         Op::Paste => {
             let n = crate::video::clipboard::fresh_len();
-            let mut buf = alloc::vec![0u8; n];
+            let mut buf = crate::usermem::try_zeroed(n).unwrap_or_default(); // MEMROOM (class C): fallible; no memory = nothing pasted
             let got = crate::video::clipboard::get(&mut buf);
-            edited = insert(st, &buf[..got]);
+            edited = insert(st, &buf[..got.min(buf.len())]);
             edited
         }
         Op::Back => { edited = backspace(st); edited }
