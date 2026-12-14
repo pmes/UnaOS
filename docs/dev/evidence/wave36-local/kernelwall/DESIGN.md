@@ -182,14 +182,14 @@ closure, via, crossings and includes counts.)
 
 | way in | status |
 |---|---|
-| `#[path]` to a file outside kernel/src | CLOSED: RED, no row form |
-| a `build.rs` (or `build =`) generating code | CLOSED for the kernel crate: RED, no row form. A path dependency's own build.rs runs inside that registered crate; its growth is seen by the crate `lines=` tripwire, not its generated output (named, partial) |
-| `include!` of code outside kernel/src | CLOSED: RED, no row form; data includes need a row |
-| a workspace `[patch]` / `[replace]` / `.cargo` source replacement | CLOSED in the repo's manifests and configs; a source replacement in `~/.cargo/config.toml` (outside the repo) is invisible to `cargo metadata` and named OPEN (it would also change every crate's bytes under the Cargo.lock checksums, which cargo refuses for crates.io sources) |
-| a feature flag turning on an optional dependency | CLOSED: the closure is resolved with `--all-features`, so every optional dependency is registered before any knob can arm it |
+| `#[path]` to a file outside kernel/src | WRONG as first written (two exist: sbc_core's encoder, the bootloader's kelfsha.rs; see Build and Round 5): RED past the seed, the two seeded ones ratcheted |
+| a `build.rs` (or `build =`) generating code | RED for the kernel crate: RED, no row form. A path dependency's own build.rs runs inside that registered crate; its growth is seen by the crate `lines=` tripwire, not its generated output (named, partial) |
+| `include!` of code outside kernel/src | RED past the seed (targets resolved with realpath in Round 5); data includes need a row |
+| a workspace `[patch]` / `[replace]` / `.cargo` source replacement | NOT CLOSED as first written: only three configs were pinned (the review planted `unaos/crates/.cargo/config.toml` and `kernel/.cargo/config`); Round 5 pins all eight, present or absent; a source replacement in `~/.cargo/config.toml` (outside the repo) is invisible to `cargo metadata` and named OPEN (it would also change every crate's bytes under the Cargo.lock checksums, which cargo refuses for crates.io sources) |
+| a feature flag turning on an optional dependency | RED (Round 5: features from the kernel's own resolution, `cargo tree -p unaos-kernel`): the closure is resolved with `--all-features`, so every optional dependency is registered before any knob can arm it |
 | vendored code pasted into an existing KERNEL file | PARTIAL: the KERNEL tripwire (max(200, 25 %)) forces a visible re-registration; the symbol wall catches it if it names an APP-DEBT crate; below the tripwire and naming no crate it is not seen (OPEN, named) |
-| a git dependency | CLOSED: any source but crates.io or an in-repo path is RED with no row form |
-| a renamed package | CLOSED: a dependency key that differs from its package is RED; rows key on package name and source, so a renamed directory is a new dependency |
+| a git dependency | RED: any source but crates.io or an in-repo path is RED with no row form |
+| a renamed package | RED: a dependency key that differs from its package is RED; rows key on package name and source, so a renamed directory is a new dependency |
 | a new KERNEL file holding app code with no APP-DEBT crate use | OPEN (named): the file needs a row with a reason, which is a visible diff, but the gate cannot judge the reason |
 | a re-export (`pub use <app crate>`) from a registered APP-DEBT file used by KERNEL files through the kernel's own path | PARTIAL: the symbol wall counts crate names, not types reached through `crate::video::vplay::…`; module-level calls from KERNEL files into APP-DEBT files are not counted (OPEN, named; a call walk like nonet-check.py's is the closing tool) |
 
@@ -667,3 +667,54 @@ The measurement corrected one claim of this design: two `#[path]` modules DO rea
 (drivers/bt/avdtp.rs -> libs/media/sbc_core/src/sbc.rs; install/abimage.rs -> crates/bootloader/src/kelfsha.rs).
 They are seeded `include … code=yes lines=` rows; a third is red. Build-script content of in-repo crates
 (xusb-fw's build.rs) is pinned by sha256, and xusb-fw's OUT_DIR `include!` is the one non-literal include allowed.
+
+## Round 5 (2026-12-14) — the seat's decisions on the independent review (REVIEW: FAIL)
+
+The review of 99a98dab6..244c4c553 planted bypasses (`kernelwall-review/kw/bypass.py`); fourteen came back GREEN. These
+are the seat's decisions, built as written; the review is the measure and its reviewer re-reads.
+
+1. **Unit.** Every ceiling, tripwire, crate size and include size is the byte count of the comment-stripped,
+   whitespace-stripped text (string contents kept), not a newline count: the tree folds code onto existing lines
+   (1,381 LINE-NEUTRAL / FOLDED markers). Re-seeded in that unit at 99a98dab6. (case A)
+2. **Classification.** arch/x86_64/syscall.rs, arch/aarch64/syscall.rs, main.rs, arch/aarch64/display_tegra.rs and
+   video/fnrow.rs are APP-DEBT (the first four mixed); install/abslot.rs is KERNEL (the boot path). No path-prefix
+   default: every KERNEL file's reason is its own. Mechanical re-judge: a KERNEL file naming an APP-DEBT kernel module or
+   crate is mixed (APP-DEBT, split owed), unless every mention is a hand-off — a mention of a MIXED file, whose kernel
+   half the split keeps (syscall, main, wm, users, the TESTS files, mixer, xhci/uvc, tpgest, colour, pwwire,
+   display_tegra, and every file this rule moves). Owner: the group the file names most. 94 files moved.
+3. **Call wall and KERNEL growth.** (a) Each KERNEL file's count of mentions of APP-DEBT modules and crates (and of
+   aliases an APP-DEBT file re-exports with `pub use <crate> as <alias>`) is seeded and only goes down; a rise is RED with
+   no row form. (case D) (b) A KERNEL row whose `size=` or `mods=` is above its seed, or a KERNEL row not in the seed,
+   needs `ledger=<id>` resolving to a ledger row that names the file. (cases B, J) The silent headroom stays, in bytes:
+   max(1024, min(size/4, 8192)). A new `mod` (inline or not) in a KERNEL file is a `mods=` rise. (cases C, N)
+   The mentions in (a) are of app code: pure APP-DEBT modules, APP-DEBT crates and their re-exported aliases. A
+   mention of a file seeded MIXED is a hand-off (the rule of item 2) and is counted apart as `handoffs=`: seeded, and a
+   rise is a registration naming a ledger row that names the file, as for `size=`. Reason: the mention rule makes the
+   kernel lock (sync.rs), the block layer, video/mod.rs and 110 other files mixed, and 91 KERNEL files name them; held
+   with no row form, no driver could take a new lock. The hole this leaves (a ledger-named hand-off may reach the app
+   half of a mixed file) is in the header.
+4. **Citations.** A `ruled:` row cites a RULINGS row whose text names its subject (file path or crate name; seeded rows
+   may name SR10264, which R142's row does). A `raise` row's ledger row names the file or crate. A new APP-DEBT file is
+   RED without a ruling naming it, whatever headroom was freed. (cases G, G2)
+5. **Closure.** A `via` row not in the seed whose class is APP-DEBT needs a ruling naming the crate. (case E) Every
+   APP-DEBT path crate the kernel links has a size ratchet with a `raise crate:<name>` row form (ledger row names the
+   crate) — except the eight Stria crates, which ring-3 Stria must be free to grow: for those the kernel's resolved
+   features and the set of their items named from kernel files are seeded and may not grow, with no row form.
+   (case M) Growth inside a function the kernel already calls stays a hole, said in the header.
+6. **Configs and flags.** `.cargo/config` and `.cargo/config.toml` are pinned in every directory from crates/kernel up
+   to the repo root, present or absent (eight pins). (case F) Kernel cargo commands are tokenised (env prefixes, every
+   word, `-C` values and everything after `--`); link-arg / link-args / --extern / -L / -l / wrappers / linkers are
+   RED with no row form (the Pi linker script excepted). A `$VAR` on a kernel cargo command not in the seed is RED with
+   no row form; the seed holds the ones there today. (cases H, I)
+7. **Walk.** A symlink under kernel/src or inside a linked path crate is RED; `target` is skipped only at a crate
+   root; include and `#[path]` targets resolve with realpath. (case O)
+8. **Features.** From `cargo tree -p unaos-kernel --all-features --target all -e normal,build --offline` (the kernel's
+   own resolution: 0.1 s offline), not the workspace-unified metadata. syn, for one, resolves without `full` for the
+   kernel alone.
+9. **Plants.** Every RED line carries a tag unique to its check (`RED [tag] …`); every tag has a plant that asserts on
+   it, and the self-test fails if a tag has none. Live controls on the real tree: edges seen, manifest tables parsed,
+   directories walked and build sites found must be above their floors, so a zero finding is not a broken pattern. The
+   two walls that expect zero findings on the tree (`edge`: no KERNEL crate depends on an APP-DEBT crate; `crate.names`:
+   no KERNEL path crate names one) print how much they looked at and give NO VERDICT under 10 edges / 10 files. The arroyo
+   plant adds an editor call to a REGISTERED KERNEL file (allocator.rs).
+12. **Docs.** The run discipline cites R107 and R113. The LOCKTYPE comment is back on its own `_gates_one` row.
