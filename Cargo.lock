@@ -2914,6 +2914,7 @@ dependencies = [
  "una-abi",
  "unafs",
  "usage_core",
+ "yuv_core",
 ]
 
 [[package]]

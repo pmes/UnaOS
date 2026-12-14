@@ -70,6 +70,18 @@ impl Volume for StdVolume {
     }
 }
 
+impl StdVolume {
+    /// AMBERHOVER (SR1380): at most `max` bytes from the start of `path` (a text's head for the hover card); `None`
+    /// when it cannot be read. Never reads past `max`.
+    pub fn head(&self, path: &str, max: u64) -> Option<Vec<u8>> {
+        use std::io::Read;
+        let f = std::fs::File::open(self.abs(path)).ok()?;
+        let mut out = Vec::new();
+        f.take(max).read_to_end(&mut out).ok()?;
+        Some(out)
+    }
+}
+
 /// AMBERUSAGE (SR1358): the usage view's walk over the same `StdVolume` (the ONE std walker; Amber Bytes' `amber
 /// usage <folder>` uses it too). Blocks are the host's own count (`st_blocks`, 512-byte units): sharing below a file
 /// is invisible to std, a hard link is counted once (by device and inode). The host's free space is not read (std

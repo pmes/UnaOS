@@ -5,6 +5,8 @@
 //! face of `usage_core` (where a volume's space went; the check before a big job). Every number and every sentence
 //! is the core's; this file opens the target, prints, and renders the core's view to a PNG.
 //!
+//! The outdated list is `usage_core::candidates::offered` (AMBERHOVER SR1380: only what frees something by itself).
+//!
 //! NOTHING IS REMOVED, by design, in this arc (the README's safety rule: a destructive verb gets its own interlock,
 //! a later `--apply` arc). An image is read into RAM and mounted from the copy, so not even a mount-time repair or
 //! reclaim drain can write to the person's file; a folder is walked with Matrix's `StdVolume` (the one std walker).
@@ -13,7 +15,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use unafs::{MemDevice, UnaFS};
-use usage_core::candidates::{Candidate, candidates, plan};
+use usage_core::candidates::{Candidate, offered, plan};
 use usage_core::face::{Face, Input, Key, Mods, Target, candidate_line, paint};
 use usage_core::fit::{Job, Need, fit, fit_words};
 use usage_core::model::{Budget, Config, NodeKind, Usage, Who, build};
@@ -125,7 +127,7 @@ pub fn report(u: &Usage, o: &Opts) -> String {
     let _ = writeln!(out, "Where it went:");
     let of = u.nodes[u.root].blocks.max(1);
     tree(u, u.root, 0, of, o, &mut out);
-    let c = candidates(u);
+    let c = offered(u);
     if c.is_empty() {
         let _ = writeln!(out, "Nothing here looks outdated.");
     } else {
@@ -143,7 +145,7 @@ pub fn report(u: &Usage, o: &Opts) -> String {
 
 /// The plan for the candidates numbered `picked` (1-based, as printed).
 pub fn plan_report(u: &Usage, picked: &[usize], o: &Opts) -> Result<String, String> {
-    let c: Vec<Candidate> = candidates(u);
+    let c: Vec<Candidate> = offered(u);
     let mut order = Vec::new();
     for &k in picked {
         if k == 0 || k > c.len() {

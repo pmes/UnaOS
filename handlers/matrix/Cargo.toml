@@ -27,6 +27,8 @@ trash_core = { path = "../../unaos/libs/fs/trash_core" }
 matrix_core = { path = "../../unaos/libs/fs/matrix_core" }
 # AMBERUSAGE (SR1358, R140): the by-size view of the Finder is usage_core's face; its `unafs` feature is the vault walk.
 usage_core = { path = "../../unaos/libs/fs/usage_core", features = ["unafs"] }
+# AMBERHOVER (SR1380): a poster frame is fitted into the card with THE one nearest resampler (yuv_core::scale), in-tree no_std.
+yuv_core = { path = "../../unaos/libs/media/yuv_core" }
 
 [dev-dependencies]
 tempfile = "3"

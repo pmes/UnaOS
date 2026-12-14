@@ -138,6 +138,14 @@ space is not read), `UsageView::of_vault` walks a UnaFS vault with `usage_core::
 until the person confirms and then goes to the ONE Trash (trash_core through the vault). Nothing in the view deletes.
 Frames of the view driven by a scripted person: `docs/dev/evidence/wave36-seat/amberusage/frames.md`.
 
+**The hover card (AMBERHOVER, SR1366 / SR1380; Peter, R144).** Whatever the pointer rests on (or `i` on the
+selection) gets a card with context, from `usage_core::card`. A picture, a film, a sound or a text asks the face's
+preview hook; on the host `usage::BusPreviews` answers it over the roads that already exist: Facet decodes a picture
+(`FacetCommand::ImageOpen` / `ImageRender`, the same delegation an Open makes), Stria opens a film or a sound paused
+(`SMessage::MediaPoster`: its length, its first picture, fitted into the card with yuv_core's one resampler), and a
+text's first lines are read through `StdVolume::head` (at most 2048 bytes). It never waits: Pending until the answer
+has come in on the bus, one request in flight, a refusal is simply no preview.
+
 ## How it plugs into the bus
 
 Matrix is a domain handler in the sense of the userspace architecture: a crate
