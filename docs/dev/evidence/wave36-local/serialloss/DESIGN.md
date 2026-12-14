@@ -243,7 +243,19 @@ Built as designed, with the conditions, and these differences:
 - The verdict carries `staged=` and `residue=`; the REQUIRE rows match them.
 - The marker's tag is recorded by `note_lost_tag` (serial_ring.rs tail) from `defer_contended`'s Lost arm.
 - `FORBID \[serial\] dropped \d+ lines` also matches a truncation-only marker (`dropped 0 lines, truncated <t>`).
-  Kept as the design and the conditions wrote it; x86-default.spec already REQUIREs `trunc=0`.
+  Kept as the design and the conditions wrote it, and a ring-truncation-only marker reds the lane BY DESIGN: the line
+  on the wire is cut, and a cut verdict line breaks a tally as badly as a lost one (serial_ring.rs `SLOT_LEN` note).
+  (Corrected after review REVIEW-7966268c9 condition 2: x86-default.spec's `trunc=0` does NOT cover this. That field
+  is serial_line's `TRUNC`, the `Buf` cut at `LINE_MAX` 2048; the marker's `truncated` is the ring's `TRUNCATED`, the
+  stage cut at `SLOT_LEN` 1536. A 1537-2047-B line staged under contention gives `[serial] dropped 0 lines,
+  truncated 1 ...` with `trunc=0` still true, and the FORBID reds that lane although nothing was lost.)
+- aarch64 tear exposure of the fixture's two flushes (review condition 3). Both `drain(raw_write_str)` calls (the
+  pre-drain and the `residue=` flush) run unmasked and hold the drainer token but not `SERIAL_PORT`. On aarch64 another
+  core's `_print` writes its own line under `SERIAL_PORT` without the drainer token (arch/aarch64/serial.rs:242-274),
+  so bytes from a flush and that line can interleave on the wire. DRAINCAP, SERWIRE, PWRDRAIN and SERWIT-1B's
+  `draincap_wire` already carry the same exposure on every aarch64 witness boot. x86 is not exposed: every UART
+  write there holds the drainer token. The Pi capture shows no tear near SERLINE. No code change is made here; a
+  later arc can route all fixture flushes through a `SERIAL_PORT`-guarded sink.
 
 Runs (excerpts in runs.txt beside this file; full logs in exec/scratch/serialloss/logs/):
 - x86, `UNAOS_QEMU_FULL=1 ./arroyo test 300` at e5c5848fc: completion=complete, wall 339.4 s. SERLINE PASS, 16
@@ -266,8 +278,13 @@ Runs (excerpts in runs.txt beside this file; full logs in exec/scratch/seriallos
 - Go-red 1 (the masked arm calls `serial_ring::note_dropped()` instead of `forward`): wire
   `[serial] dropped 16 lines, truncated 0 (staging ring full, depth 64) last=? -> FAIL ::`,
   `:: SERLINE: masked=16 handed=16 sub=0 staged=0 dropped=16 residue=0 -> FAIL ::`, census `defer_lost=16 ... -> FAIL`,
-  COUNT 0, rc=1. PWRDRAIN also went red (`lines=65 bytes=4433 want_bytes=4352`): its uncapped drain carried the
-  pending 81-byte loss marker.
+  COUNT 0, rc=1. PWRDRAIN also went red, but not because of the change (corrected after review
+  REVIEW-7966268c9 condition 1). The loss marker (88 B, serial-gored1.log:785) came before the PWRDRAIN fill, and
+  PWRDRAIN's own pre-drain cleared it. The 81-B extra line in `lines=65 bytes=4433` is a foreign `[lock] held-too-long
+  ... released=1` (:985) staged by another core during the fill; the `lines`/`bytes` clauses are `>=` and passed. The
+  failing clause is `residue=13`: thirteen lines from the concurrent `tests lockreg` tasks (:987-999) were staged
+  between `power_drain` and the residue drain. That is a concurrency flake of PWRDRAIN's strict `residue == 0`,
+  filed as QUEUE PWRDRAINRESIDUE.
 - Go-red 2 (the masked arm does nothing): `:: SERLINE: masked=16 handed=0 sub=0 staged=0 dropped=0 residue=0 -> FAIL ::`,
   COUNT 0, census `defer_lost=0 ... -> PASS` and no marker (the case only the fixture and the COUNT can see), rc=1.
 - Type-checks (cargo check, JOBS=4): x86 witness+tests-at-boot+census, x86 plain, aarch64 baremetal+skip_xhci+
