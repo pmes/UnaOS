@@ -81,6 +81,16 @@ pub enum Fault {
     NotManifold { name: String, vertex: brep_core::Id },
     /// A stored word that does not read (only a Doc built in code can hold one): brep_core's named reason.
     BadEdgeWord { name: String, what: &'static str },
+    // VUGPATTERN (SR1351): a pattern's instance and a circular step that reaches a full turn.
+    /// Instance `k` of a pattern did not combine: `fault` is `Brep(e)` (brep_core's own words: two instances that touch
+    /// are Contact "tangent faces", through cutters that overlap Unsupported "partial cut across a curved face"),
+    /// `EmptyBody`, `MultipleSolids` or `Missed`.
+    Instance { k: u32, fault: alloc::boxed::Box<Fault> },
+    /// The instance changed nothing (no face of it is in the body: a hole off the part, a boss inside it); only inside
+    /// `Instance`. Refused, never skipped: the count would draw short.
+    Missed,
+    /// A circular pattern's step whose instances would reach a full turn: the largest count that fits.
+    FullTurn { max: u32 },
 }
 
 /// VUGDOCBOOL (SR1332): a live body after replay — `id` the statement that opened it (an extrude / revolve with
@@ -394,6 +404,16 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
             }
             Stmt::Boolean { id, op, a, b } => {
                 boolean(&mut r, &mut built, &mut bodies, (id, *op, a, b), line, bt);
+                continue;
+            }
+            // VUGPATTERN (SR1351)
+            Stmt::Pattern { id, of, kind, count } => {
+                let feature = doc.stmts.iter().map(|x| x.plain()).find(|x| x.id() == Some(of.as_str()));
+                pattern_step(&mut r, &mut built, &mut bodies, (id, feature, of, kind, *count), line, |f| sweep(f, &by_id, &work, bt, &ids), bt);
+                continue;
+            }
+            Stmt::Mirror { id, of, plane_o, plane_n, join } => {
+                mirror_step(&mut r, &mut built, &mut bodies, (id, of, *plane_o, *plane_n, *join), line, bt);
                 continue;
             }
             _ => {}
@@ -852,6 +872,9 @@ impl core::fmt::Debug for Fault {
             Fault::EmptyBody => f.write_str("EmptyBody"), // VUGDOCBOOL (SR1332)
             Fault::MultipleSolids { solids } => write!(f, "MultipleSolids({})", solids),
             Fault::NotSweep => f.write_str("NotSweep"),
+            Fault::Instance { k, fault } => write!(f, "Instance({}, {:?})", k, fault), // VUGPATTERN (SR1351)
+            Fault::Missed => f.write_str("Missed"),
+            Fault::FullTurn { max } => write!(f, "FullTurn(max {})", max),
         }
     }
 }
@@ -1006,5 +1029,111 @@ fn stand(bodies: &mut [Body], s: &Stmt, built: &BTreeSet<String>, r: &Replay) {
             _ => Err(id.clone()),
         };
         b.at = id.clone();
+    }
+}
+
+// ---- VUGPATTERN (SR1351): a pattern and a mirror replay onto the body table ----
+
+/// `Pattern`: the combining feature `of` (the statement `feature`; a Doc built in code may hold another: `NotSweep`) must
+/// have replayed (else `Upstream(of)`), its body be live (else `Upstream`); its tool is rebuilt by THE `sweep` and
+/// brep_core's `pattern` combines instances 1 .. count into the body with the feature's op (instance 0 is the feature
+/// itself, already in it). Success stands the pattern in the body and pushes its solid; a refusal holds the body and is
+/// the failure, by name: `Instance { k, Brep(e) | EmptyBody | MultipleSolids | Missed }`, `FullTurn { max }`, a bad
+/// layout as `Brep(e)`.
+fn pattern_step(
+    r: &mut Replay,
+    built: &mut BTreeSet<String>,
+    bodies: &mut [Body],
+    (id, feature, of, kind, count): (&String, Option<&Stmt>, &String, &crate::PatternKind, u32),
+    line: u32,
+    build: impl Fn(&Stmt) -> Option<Result<Brep, Fault>>,
+    tol: Tol,
+) {
+    let Some(Stmt::Combined { feature, op, into }) = feature else { return fail(r, line, id, Fault::NotSweep) };
+    if !built.contains(of) {
+        return fail(r, line, id, Fault::Upstream(of.clone()));
+    }
+    let (k, base) = match live(bodies, into) {
+        Ok(kb) => kb,
+        Err(w) => return fail(r, line, id, Fault::Upstream(w)),
+    };
+    let tool = match build(feature) {
+        Some(Ok(t)) => t,
+        Some(Err(f)) => return fail(r, line, id, f),
+        None => return fail(r, line, id, Fault::Upstream(of.clone())),
+    };
+    let layout = match kind {
+        crate::PatternKind::Linear { dir, spacing } => brep_core::Layout::Linear { dir: bv3(*dir), spacing: *spacing, count },
+        crate::PatternKind::Circular { axis_o, axis_d, angle } => brep_core::Layout::Circular {
+            axis_o: bv3(*axis_o),
+            axis_d: bv3(*axis_d),
+            step: angle.map_or(brep_core::Step::Full, brep_core::Step::Angle),
+            count,
+        },
+    };
+    match brep_core::pattern(&base, &tool, *op, &layout, 1, tol) {
+        Ok(p) => {
+            bodies[k].brep = Ok(p.brep.clone());
+            bodies[k].at = id.clone();
+            built.insert(id.clone());
+            r.solids.push(SolidOut { id: id.clone(), brep: p.brep });
+        }
+        Err(e) => {
+            bodies[k].brep = Err(id.clone());
+            use brep_core::{InstanceFault as I, PatternRefusal as P};
+            let f = match e {
+                P::Layout(b) => Fault::Brep(b),
+                P::FullTurn { max } => Fault::FullTurn { max },
+                P::Instance { k, why } => {
+                    let inner = match why {
+                        I::Boolean(b) => Fault::Brep(b),
+                        I::Empty => Fault::EmptyBody,
+                        I::Split { solids } => Fault::MultipleSolids { solids: solids as usize },
+                        I::Missed => Fault::Missed,
+                    };
+                    Fault::Instance { k, fault: alloc::boxed::Box::new(inner) }
+                }
+            };
+            fail(r, line, id, f);
+        }
+    }
+}
+
+/// `Mirror`: the body `of` live (else `Upstream`), reflected by `Brep::mirrored` in the plane through `plane_o` normal to
+/// `plane_n` (a zero normal: `Brep(Degenerate)`); `join` settles the union into the body and stands there (held on any
+/// failure), else the reflection opens a new body named `id` after the others (absent on a failure, like an extrude's).
+fn mirror_step(
+    r: &mut Replay,
+    built: &mut BTreeSet<String>,
+    bodies: &mut Vec<Body>,
+    (id, of, plane_o, plane_n, join): (&String, &String, [f64; 3], [f64; 3], bool),
+    line: u32,
+    tol: Tol,
+) {
+    let (k, base) = match live(bodies, of) {
+        Ok(kb) => kb,
+        Err(w) => return fail(r, line, id, Fault::Upstream(w)),
+    };
+    let got = brep_core::Plane::from_point_normal(bv3(plane_o), bv3(plane_n))
+        .map_err(|d| Fault::Brep(brep_core::Refusal::Degenerate(d)))
+        .and_then(|p| base.mirrored(&p).map_err(Fault::Brep));
+    let got = if join { got.and_then(|m| settle(&base, &m, brep_core::Op::Union, tol)) } else { got };
+    match got {
+        Ok(res) => {
+            built.insert(id.clone());
+            r.solids.push(SolidOut { id: id.clone(), brep: res.clone() });
+            if join {
+                bodies[k].brep = Ok(res);
+                bodies[k].at = id.clone();
+            } else {
+                bodies.push(Body { id: id.clone(), at: id.clone(), brep: Ok(res) });
+            }
+        }
+        Err(f) => {
+            if join {
+                bodies[k].brep = Err(id.clone());
+            }
+            fail(r, line, id, f);
+        }
     }
 }

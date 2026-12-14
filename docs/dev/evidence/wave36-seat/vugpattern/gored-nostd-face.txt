@@ -1,0 +1,9 @@
+go-red nostd-face: unaos/libs/cad/vugface_core/src/journal.rs
+mutation: 'fn value_keys(s: &Stmt)' -> 'fn _x() { std::println!("x"); }\nfn value_keys(s: &Stmt)'
+command: cargo check --offline -p vugface_core --no-default-features
+rc=101
+failed tests: []
+errors: ['', '[E0433]']
+sha256 before 7fe0efd364d29e037d2e1c4bdded1b0ecf1c24756dde2d3b530b215504e52f4a
+sha256 after  7fe0efd364d29e037d2e1c4bdded1b0ecf1c24756dde2d3b530b215504e52f4a
+restored byte-identical: True

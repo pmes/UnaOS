@@ -16,6 +16,7 @@ use crate::{
 };
 use crate::{BOOL_OPS, COMBINES}; // VUGDOCBOOL (SR1332)
 use crate::{Expr, Slot}; // VUGDOCPARAM (SR1334)
+use crate::PatternKind; // VUGPATTERN (SR1351)
 use alloc::collections::BTreeMap;
 
 /// The shortest text that parses back to the same bits: core::fmt's shortest round-trip digits (no ryu in the tree),
@@ -115,9 +116,22 @@ impl<'a> W<'a> {
         self.key(k);
         self.num(x);
     }
+    /// VUGPATTERN (SR1351, VUG-DOC-PARAM-INT): an integer through THE slot table too — a driven integer writes its
+    /// `(<expr>)` back; with no slot (every document before) the integer, byte for byte as before.
     fn u(&mut self, k: &str, n: u64) {
         self.key(k);
-        let _ = write!(self.out, "{}", n);
+        let slot = self.slots.and_then(|m| m.get(&Slot { key: self.key.clone(), at: 0 }));
+        match slot {
+            Some(e) => {
+                self.out.push('(');
+                self.out.push_str(&e.text());
+                self.out.push(')');
+            }
+            None => {
+                let _ = write!(self.out, "{}", n);
+            }
+        }
+        self.at += 1;
     }
     fn s(&mut self, k: &str, v: &str) {
         self.key(k);
@@ -392,6 +406,37 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                     w.out.push(')');
                 }
                 None => w.out.push_str(&f64_text(*value)),
+            }
+        }
+        // VUGPATTERN (SR1351): the module doc's table; `as=new` never written, `angle=full` as the word.
+        Stmt::Pattern { id, of, kind, count } => {
+            w.head("pattern", id);
+            w.w("of", of);
+            match kind {
+                PatternKind::Linear { dir, spacing } => {
+                    w.w("kind", "linear");
+                    w.arr("dir", dir);
+                    w.f("spacing", *spacing);
+                }
+                PatternKind::Circular { axis_o, axis_d, angle } => {
+                    w.w("kind", "circular");
+                    w.arr("axis_o", axis_o);
+                    w.arr("axis_d", axis_d);
+                    match angle {
+                        Some(a) => w.f("angle", *a),
+                        None => w.w("angle", "full"),
+                    }
+                }
+            }
+            w.u("count", *count as u64);
+        }
+        Stmt::Mirror { id, of, plane_o, plane_n, join } => {
+            w.head("mirror", id);
+            w.w("of", of);
+            w.arr("plane_o", plane_o);
+            w.arr("plane_n", plane_n);
+            if *join {
+                w.w("as", "join");
             }
         }
         Stmt::Driven { stmt: inner, exprs } => {

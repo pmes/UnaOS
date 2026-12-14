@@ -1,0 +1,9 @@
+go-red ceiling: unaos/libs/cad/doc_core/src/lex.rs
+mutation: 'if n > MAX_PATTERN_COUNT as u64 {' -> 'if false && n > MAX_PATTERN_COUNT as u64 {'
+command: cargo test --offline -p doc_core --test pattern
+rc=101
+failed tests: ['an_integer_slot_takes_an_expression_within_lin_of_a_whole_number_and_refuses_the_rest_by_name', 'replay_names_the_instance_that_touches_misses_or_reaches_a_full_turn']
+errors: ['']
+sha256 before 3b853c42980b80f5e969da0dc1a8fc0e24df5d8d4c5f8f6e4fc5b927efcbe26a
+sha256 after  3b853c42980b80f5e969da0dc1a8fc0e24df5d8d4c5f8f6e4fc5b927efcbe26a
+restored byte-identical: True

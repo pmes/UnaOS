@@ -246,7 +246,9 @@ fn every_expression_refusal_names_line_and_column() {
     // In a statement's slot: the reference rule is the same, and an expression in an integer slot refuses BadNumber.
     case("point q sketch=s1 x=(later) y=0", "later", 0, What::UnknownRef("later".into()));
     case("point q sketch=s1 x=(p1) y=0", "p1", 0, What::WrongTarget("p1".into()));
-    case("machine m loaded=(1) lib=shop", "(", 0, What::BadNumber);
+    // VUGPATTERN (SR1351, VUG-DOC-PARAM-INT) flipped this case: `loaded=(1)` now reads (an integer slot takes an
+    // expression within the document's lin of a whole number); the refusal at the slot is a fractional one's.
+    case("machine m loaded=(1.5) lib=shop", "(", 0, What::NotAnInteger { key: "loaded".into(), value: 1.5 });
     case("fillet f1 on=plate edges=[[extrude cap_end (0) 0]] r=1", "(", 0, What::BadNumber);
     // A forward reference: declared on a LATER line is not yet declared (SR1332's UnknownRef for a later body).
     let (l, c, w, line) = refused("param x value=(y)\nparam y value=1");
@@ -612,7 +614,9 @@ fn an_expression_reads_in_every_f64_slot_the_lexer_has() {
     assert_eq!(covered, all, "every f64 key of the enumeration carries an expression");
     assert!(text.contains("outline=[[(z+0) (z+0)] [(z+10) (z+0)]"), "a pts list slot");
     assert!(text.contains("islands=[[[(z+2) (z+2)]"), "a nested polys list slot");
-    // An expression in an integer slot refuses BadNumber at the value.
+    // VUGPATTERN (SR1351, VUG-DOC-PARAM-INT) flipped this table: an expression in an integer slot READS (and writes back
+    // byte-identical) when it is within the document's lin of a whole number; a fractional one refuses NotAnInteger at
+    // the value (it refused BadNumber before the integer rule).
     for (from, to) in [
         ("tool number=1 ", "tool number=(1) "),
         (" nof=2 ", " nof=(2) "),
@@ -621,10 +625,15 @@ fn an_expression_reads_in_every_f64_slot_the_lexer_has() {
         (" after=1 ", " after=(1) "),
         ("peck=1 tool=1 ", "peck=1 tool=(1) "),
     ] {
-        let bad = EVERY_SLOT.replacen(from, to, 1);
-        let r = read(&bad).expect_err(to);
-        let line = bad.lines().nth(r.line as usize - 1).unwrap();
-        assert_eq!((r.col, r.what), (col(line, "(", 0), What::BadNumber), "{to}");
+        let good = EVERY_SLOT.replacen(from, to, 1);
+        let d = read(&good).unwrap_or_else(|r| panic!("{to}: {r:?}"));
+        assert_eq!(write(&d), good, "{to}: written back");
+        let key = to.trim().rsplit(' ').next().unwrap().split('=').next().unwrap().to_string();
+        let n: f64 = to.split('(').nth(1).unwrap().trim_end_matches(|c| c == ')' || c == ' ').parse().unwrap();
+        let frac = good.replacen(to, &to.replace(")", "+0.5)"), 1);
+        let r = read(&frac).expect_err(to);
+        let line = frac.lines().nth(r.line as usize - 1).unwrap();
+        assert_eq!((r.col, r.what), (col(line, "(", 0), What::NotAnInteger { key, value: n + 0.5 }), "{to}");
     }
 }
 

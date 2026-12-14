@@ -13,10 +13,10 @@
 //!   verb) split into `key=value` items, so no variant has code of its own. Two values are the same when their text is,
 //!   or token by token: brackets and strings equal, integer words equal as integers, other numbers within the
 //!   documents' Tol (BP-vug-2: per component the coarser of the two; `ang` for the radian keys — arc `start` / `end`,
-//!   revolve `angle`, the `angle` constraint's `angle`, tool `sig` — `lin` for every other).
+//!   revolve `angle`, the `angle` constraint's `angle`, tool `sig`, a pattern's `angle` — `lin` for every other).
 //! * The header's Tol is compared exactly, as a Changed on the pseudo-id [`HEADER_ID`].
 //! * Order is a change only where replay reads it: extrude, revolve, fillet / chamfer (SR524), the combining features
-//!   and booleans (VUGDOCBOOL, SR1332) and the Ops. The ids
+//!   and booleans (VUGDOCBOOL, SR1332), patterns and mirrors (VUGPATTERN, SR1351) and the Ops. The ids
 //!   both documents hold, in the new order and mapped to their old position, keep their longest increasing run
 //!   (patience sort); each other one is a [`Entry::Moved`] with its 1-based positions among the ordered statements.
 //! * The entries: the header change, the Removed in old order, then per statement of the new document its Moved,
@@ -209,6 +209,7 @@ fn ordered(s: &Stmt) -> bool {
     matches!(s, Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } | Stmt::Op { .. })
         || matches!(s, Stmt::Combined { .. } | Stmt::Boolean { .. }) // VUGDOCBOOL (SR1332): replay reads their order
         || matches!(s, Stmt::Referenced { .. }) // VUGDOCNAMES (SR1339): a fillet / chamfer in the source form
+        || matches!(s, Stmt::Pattern { .. } | Stmt::Mirror { .. }) // VUGPATTERN (SR1351): replay reads their order
 }
 
 /// The ordered statements both documents hold that left the longest increasing run: key -> (old, new) 1-based
@@ -334,7 +335,7 @@ fn fields(overb: &str, oitems: &[(&str, &str)], nverb: &str, nitems: &[(&str, &s
 
 /// The keys whose numbers are radians (measured from the writer and make_core's `Tool::sig`).
 fn angle_key(verb: &str, key: &str) -> bool {
-    matches!((verb, key), ("arc", "start") | ("arc", "end") | ("revolve", "angle") | ("angle", "angle") | ("tool", "sig"))
+    matches!((verb, key), ("arc", "start") | ("arc", "end") | ("revolve", "angle") | ("angle", "angle") | ("tool", "sig") | ("pattern", "angle")) // VUGPATTERN (SR1351)
 }
 
 /// A value's tokens: `[`, `]`, a whole string with its quotes, or a word.

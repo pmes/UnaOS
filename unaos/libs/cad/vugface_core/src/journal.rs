@@ -279,6 +279,7 @@ pub fn value(s: &Stmt) -> Option<f64> {
         Stmt::Revolve { angle, .. } => Some(angle.to_degrees()),
         Stmt::Fillet { r, .. } => Some(*r),
         Stmt::Chamfer { d1, .. } => Some(*d1),
+        Stmt::Pattern { count, .. } => Some(*count as f64), // VUGPATTERN (SR1351): a pattern row's value is its count
         _ => None,
     }
 }
@@ -748,6 +749,7 @@ pub fn solid_stmts(doc: &Doc) -> Vec<Stmt> {
         .iter()
         .filter(|s| match bare(s) { // VUGFACEBODIES (SR1340): a cut, a join, a boolean and a driven feature feed a solid
             Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } | Stmt::Boolean { .. } => true,
+            Stmt::Pattern { .. } | Stmt::Mirror { .. } => true, // VUGPATTERN (SR1351): a refused count names its line and keeps the body
             Stmt::Sketch { id: sk, .. }
             | Stmt::Point { sketch: sk, .. }
             | Stmt::Line { sketch: sk, .. }
@@ -1554,6 +1556,7 @@ fn angle_keys(s: &Stmt) -> &'static [&'static str] {
     match bare(s) {
         Stmt::Revolve { .. } | Stmt::Constraint { c: Cons::Angle(..), .. } => &["angle"],
         Stmt::Arc { .. } => &["start", "end"],
+        Stmt::Pattern { kind: doc_core::PatternKind::Circular { .. }, .. } => &["angle"], // VUGPATTERN (SR1351): `full` shown as the word
         _ => &[],
     }
 }
@@ -1733,6 +1736,9 @@ fn value_keys(s: &Stmt) -> &'static [&'static str] {
         Stmt::Revolve { .. } => &["angle"],
         Stmt::Fillet { .. } => &["r"],
         Stmt::Chamfer { .. } => &["d1", "d2"],
+        // VUGPATTERN (SR1351): the count, then the pair's second value (a linear step in mm, a circular step in degrees).
+        Stmt::Pattern { kind: doc_core::PatternKind::Linear { .. }, .. } => &["count", "spacing"],
+        Stmt::Pattern { kind: doc_core::PatternKind::Circular { .. }, .. } => &["count", "angle"],
         _ => &[],
     }
 }
@@ -1752,7 +1758,26 @@ impl Journal {
         if keys.is_empty() {
             return Err(format!("line {n}: no value"));
         }
+        let own = stmt_text(s);
         let toks: Vec<String> = match t {
+            // VUGPATTERN (SR1351): a pattern row: `n` the count, `n,w` the count and the step (mm, or degrees written in
+            // radians), an expression the count alone; a count that is no whole number is written as typed and refused
+            // by THE reader (BadNumber) by name.
+            _ if matches!(bare(s), Stmt::Pattern { .. }) => {
+                let keep = |k: &str| slot_token(&own, &Slot { key: k.to_string(), at: 0 }).ok_or_else(|| format!("line {n}: no value"));
+                let count = |v: f64| if v >= 0.0 && libm::trunc(v) == v && v < 4294967296.0 { format!("{}", v as u64) } else { doc_core::f64_text(v) };
+                match t {
+                    Typed::Literal(v, second) => {
+                        let step = match second {
+                            Some(w) if keys[1] == "angle" => doc_core::f64_text(w.to_radians()),
+                            Some(w) => doc_core::f64_text(*w),
+                            None => keep(keys[1])?,
+                        };
+                        vec![count(*v), step]
+                    }
+                    Typed::Expr(e) => vec![format!("({})", e.text()), keep(keys[1])?],
+                }
+            }
             Typed::Literal(v, second) if matches!(s, Stmt::Param { .. }) => {
                 if second.is_some() {
                     return Err(format!("line {n}: Invalid"));
@@ -1780,7 +1805,6 @@ impl Journal {
                 vec![format!("({})", e.text()); keys.len()]
             }
         };
-        let own = stmt_text(s);
         let mut words: Vec<String> = own.split(' ').map(String::from).collect();
         for (k, tok) in keys.iter().zip(toks) {
             let head = format!("{k}=");
@@ -1903,7 +1927,7 @@ fn edit_key(d: &mut Design, enter: bool, esc: bool, back: bool, ch: Option<char>
         restore_preview(d);
         return Some(true);
     }
-    let pair = matches!(d.journal.doc.stmts.get(d.journal.cursor).map(bare), Some(Stmt::Chamfer { .. })); // VUGFACETREEEDITR (SR528): a chamfer row takes d1,d2
+    let pair = matches!(d.journal.doc.stmts.get(d.journal.cursor).map(bare), Some(Stmt::Chamfer { .. } | Stmt::Pattern { .. })); // VUGFACETREEEDITR (SR528): a chamfer row takes d1,d2; VUGPATTERN (SR1351): a pattern row count,step
     let buf = d.journal.edit.as_mut()?;
     if type_value(buf, ch, back, pair) {
         d.journal.refused = None;

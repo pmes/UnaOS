@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use make_core::{Aabb3, Axis, Feeds, Fixture, Op, Power, SliceParams, Stock, StockShape, Tool, Vec2, Vec3};
 
 use crate::{
-    AXES, Cons, Doc, FACE_DIRS, FORMAT, KINEMATICS, MACHINE_KINDS, MachineStmt, POWER_KINDS, PRef, Pose, Refusal, SIDES, Stmt, YESNO,
+    AXES, Cons, Doc, FACE_DIRS, FORMAT, KINEMATICS, MACHINE_KINDS, MAX_PATTERN_COUNT, MachineStmt, POWER_KINDS, PRef, PatternKind, Pose, Refusal, SIDES, Stmt, YESNO,
     TOOL_KINDS, Tol, UNITS, VERSION, What, of_word,
 };
 use crate::replay::{Look, read_word, spell_word}; // VUGDOCNAMES (SR1339): THE word road (brep_core's grammar)
@@ -281,7 +281,7 @@ pub fn read_with(text: &str, lib: &dyn Lib) -> Result<Doc, Refusal> {
 /// expression parsed and resolved, never evaluated, and kept), every later expression reads it. [`crate::replay_with`]'s.
 pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f64>) -> Result<Doc, Refusal> {
     let mut doc: Option<Doc> = None;
-    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0 }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
+    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0 }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
     for (n, raw) in text.split('\n').enumerate() {
         let line = n as u32 + 1;
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
@@ -292,7 +292,9 @@ pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f6
             d.stmts.push(s);
             d.lines.push(line);
         } else {
-            doc = Some(header(t, line)?);
+            let d = header(t, line)?;
+            st.lin = d.tol.lin; // VUGPATTERN (SR1351): the whole-number band of an integer slot's expression
+            doc = Some(d);
         }
     }
     doc.ok_or(Refusal { line: 1, col: 1, what: What::NoHeader })
@@ -305,9 +307,9 @@ fn header(t: Toks, line: u32) -> Result<Doc, Refusal> {
     if let Some((_, col)) = t.id {
         return Err(Refusal { line, col, what: What::Trailing });
     }
-    let mut f = Fields { line, vcol: t.vcol, items: t.items };
+    let mut f = Fields { line, vcol: t.vcol, items: t.items, lin: 0.0 };
     let vv = f.req("version")?;
-    let version = int(&vv, "version", line)?;
+    let version = int(&vv, "version", line, 0.0)?;
     if version != VERSION as u64 {
         return Err(Refusal { line, col: vv.col, what: What::Version(version.min(u32::MAX as u64) as u32) });
     }
@@ -347,6 +349,10 @@ struct State {
     /// the index of the statement being read.
     ents: BTreeMap<String, u32>,
     at: u32,
+    /// VUGPATTERN (SR1351): each combining extrude / revolve and the body it combines into (what a pattern's `of=` may
+    /// name), and the header's `lin` (an integer slot's whole-number band).
+    combining: BTreeMap<String, String>,
+    lin: f64,
 }
 
 impl State {
@@ -398,6 +404,24 @@ impl State {
             None => Err((col, What::UnknownRef(name.to_string()))),
             Some((Kind::Param, _)) => Ok(self.params.get(name).copied().unwrap_or(0.0)),
             Some(_) => Err((col, What::WrongTarget(name.to_string()))),
+        }
+    }
+
+    /// VUGPATTERN (SR1351): a pattern's `of=`: declared earlier (`UnknownRef`), a feature (`WrongTarget`), a combining
+    /// extrude / revolve (`NotPatternable`), its body not consumed by a boolean since (`Consumed`).
+    fn pattern_of(&self, v: &V, line: u32) -> Result<String, Refusal> {
+        let name = ref_word(v, "of", line)?;
+        let at = |what| Err(Refusal { line, col: v.col, what });
+        match self.decls.get(name) {
+            None => at(What::UnknownRef(name.to_string())),
+            Some((Kind::Feature, _)) => match self.combining.get(name) {
+                None => at(What::NotPatternable(name.to_string())),
+                Some(body) => match self.bodies.get(body) {
+                    Some(Some(by)) => at(What::Consumed { body: body.clone(), by: by.clone() }),
+                    _ => Ok(name.to_string()),
+                },
+            },
+            Some(_) => at(What::WrongTarget(name.to_string())),
         }
     }
 
@@ -453,17 +477,30 @@ fn num(v: &V, key: &str, line: u32) -> Result<f64, Refusal> {
     Ok(x)
 }
 
-fn int(v: &V, key: &str, line: u32) -> Result<u64, Refusal> {
-    // VUGDOCPARAM (SR1334): an integer slot takes no expression (VUG-DOC-PARAM-INT owed): the number refusal.
-    if let Val::Expr { .. } = &v.val {
-        return Err(Refusal { line, col: v.col, what: What::BadNumber });
+/// THE integer slot (every one: machine `loaded`, tool `number` / `nof`, the Ops' `tool` / `perimeters` / `top_layers` /
+/// `bottom_layers` / `after` / `passes`, a pattern's `count`; the header's `version`). VUGPATTERN (SR1351,
+/// VUG-DOC-PARAM-INT): an evaluated `(<expr>)` is its value w = round(v) (half away from zero) when |v - w| <= `lin`, the
+/// document's one Tol (5.9999999999 is 6); else `NotAnInteger { key, value }` at the value's column (5.5); a negative w
+/// is `BadNumber` (the literal `-1`'s refusal). An unevaluated expression (the header's: never driven) is `BadNumber`.
+fn int(v: &V, key: &str, line: u32, lin: f64) -> Result<u64, Refusal> {
+    if let Val::Expr { value, .. } = &v.val {
+        let at = |what| Refusal { line, col: v.col, what };
+        let Some(x) = *value else { return Err(at(What::BadNumber)) };
+        let w = libm::round(x);
+        if !(libm::fabs(x - w) <= lin) {
+            return Err(at(What::NotAnInteger { key: key.to_string(), value: x }));
+        }
+        if w < 0.0 || w >= 18446744073709551616.0 {
+            return Err(at(What::BadNumber));
+        }
+        return Ok(w as u64);
     }
     let Val::Word(w) = &v.val else { return Err(bad(v, key, line)) };
     w.parse::<u64>().map_err(|_| Refusal { line, col: v.col, what: What::BadNumber })
 }
 
-fn int_max(v: &V, key: &str, line: u32, max: u64) -> Result<u64, Refusal> {
-    let n = int(v, key, line)?;
+fn int_max(v: &V, key: &str, line: u32, max: u64, lin: f64) -> Result<u64, Refusal> {
+    let n = int(v, key, line, lin)?;
     if n > max {
         return Err(Refusal { line, col: v.col, what: What::BadNumber });
     }
@@ -538,6 +575,8 @@ struct Fields {
     line: u32,
     vcol: u32,
     items: Vec<Item>,
+    /// VUGPATTERN (SR1351): the document's `lin`, THE integer slot's whole-number band.
+    lin: f64,
 }
 
 impl Fields {
@@ -554,7 +593,7 @@ impl Fields {
     }
     fn u32(&mut self, k: &'static str) -> Result<u32, Refusal> {
         let v = self.req(k)?;
-        Ok(int_max(&v, k, self.line, u32::MAX as u64)? as u32)
+        Ok(int_max(&v, k, self.line, u32::MAX as u64, self.lin)? as u32)
     }
     fn nums<const N: usize>(&mut self, k: &'static str) -> Result<[f64; N], Refusal> {
         let v = self.req(k)?;
@@ -624,7 +663,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
         return Err(Refusal { line, col: vcol, what: What::UnknownVerb(verb.clone()) });
     }
     let slots = if verb == "param" { BTreeMap::new() } else { drive(&mut items, line, st)? };
-    let mut f = Fields { line, vcol, items };
+    let mut f = Fields { line, vcol, items, lin: st.lin };
     let s = match verb.as_str() {
         "sketch" => {
             let id = need_id(tid, line, vcol)?;
@@ -697,7 +736,10 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             f.done()?;
             let name = st.declare(id, line, Kind::Feature, None)?;
             match (op, into) {
-                (Some(op), Some(into)) => Stmt::Combined { feature: alloc::boxed::Box::new(with_id(s, name)), op, into },
+                (Some(op), Some(into)) => {
+                    st.combining.insert(name.clone(), into.clone()); // VUGPATTERN (SR1351): a pattern may name it
+                    Stmt::Combined { feature: alloc::boxed::Box::new(with_id(s, name)), op, into }
+                }
                 _ => {
                     st.bodies.insert(name.clone(), None);
                     with_id(s, name)
@@ -723,13 +765,66 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             st.bodies.insert(name.clone(), None);
             Stmt::Boolean { id: name, op, a, b }
         }
+        // VUGPATTERN (SR1351): the module doc's table.
+        "pattern" => {
+            let id = need_id(tid, line, vcol)?;
+            let ov = f.req("of")?;
+            let of = st.pattern_of(&ov, line)?;
+            let kv = f.req("kind")?;
+            let kind = match &kv.val {
+                Val::Word(w) if w == "linear" => PatternKind::Linear { dir: f.nums::<3>("dir")?, spacing: f.f64("spacing")? },
+                Val::Word(w) if w == "circular" => {
+                    let axis_o = f.nums::<3>("axis_o")?;
+                    let axis_d = f.nums::<3>("axis_d")?;
+                    let av = f.req("angle")?;
+                    let angle = match &av.val {
+                        Val::Word(w) if w == "full" => None,
+                        _ => Some(num(&av, "angle", line)?),
+                    };
+                    PatternKind::Circular { axis_o, axis_d, angle }
+                }
+                _ => return Err(bad(&kv, "kind", line)),
+            };
+            let cv = f.req("count")?;
+            let n = int(&cv, "count", line, f.lin)?;
+            if n == 0 {
+                return Err(bad(&cv, "count", line));
+            }
+            if n > MAX_PATTERN_COUNT as u64 {
+                return Err(Refusal { line, col: cv.col, what: What::TooManyInstances { count: n, max: MAX_PATTERN_COUNT } });
+            }
+            f.done()?;
+            let id = st.declare(id, line, Kind::Feature, None)?;
+            Stmt::Pattern { id, of, kind, count: n as u32 }
+        }
+        "mirror" => {
+            let id = need_id(tid, line, vcol)?;
+            let ov = f.req("of")?;
+            let of = st.body(&ov, "of", line)?;
+            let plane_o = f.nums::<3>("plane_o")?;
+            let plane_n = f.nums::<3>("plane_n")?;
+            let join = match f.opt("as") {
+                None => false,
+                Some(v) => match &v.val {
+                    Val::Word(w) if w == "new" => false,
+                    Val::Word(w) if w == "join" => true,
+                    _ => return Err(bad(&v, "as", line)),
+                },
+            };
+            f.done()?;
+            let id = st.declare(id, line, Kind::Feature, None)?;
+            if !join {
+                st.bodies.insert(id.clone(), None);
+            }
+            Stmt::Mirror { id, of, plane_o, plane_n, join }
+        }
         "machine" => {
             let id = need_id(tid, line, vcol)?;
             if st.machine {
                 return Err(Refusal { line, col: vcol, what: What::SecondMachine });
             }
             let loaded = match f.opt("loaded") {
-                Some(v) => Some(int_max(&v, "loaded", line, u32::MAX as u64)? as u32),
+                Some(v) => Some(int_max(&v, "loaded", line, u32::MAX as u64, f.lin)? as u32),
                 None => None,
             };
             // VUGMAKEMACHINELIB (SR544): `lib=<name>` takes the machine, its axes and tools from the library; the part
@@ -788,7 +883,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                     let lf = f.f64("lf")?;
                     let apmx = f.f64("apmx")?;
                     let nv = f.req("nof")?;
-                    let nof = int_max(&nv, "nof", line, u8::MAX as u64)? as u8;
+                    let nof = int_max(&nv, "nof", line, u8::MAX as u64, f.lin)? as u8;
                     let sig = f.f64("sig")?;
                     // VUGMAKETOOLCC (SR538): `ramp=<deg>` and `cc=yes|no`, each absent = None (VUG-MAKE-RAMP-DOC); a ramp
                     // outside (0, 90) is kept as data, the pocket refusing it by name.
@@ -938,10 +1033,10 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
 }
 
 /// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
-const VERBS: [&str; 26] = [
+const VERBS: [&str; 28] = [
     "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
     "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "fillet", "chamfer",
-    "scan", "photo", "param",
+    "scan", "photo", "param", "pattern", "mirror", // VUGPATTERN (SR1351)
 ];
 
 /// VUGDOCPARAM (SR1334): the pre-pass — each `(<expr>)` leaf of every item, left to right, parsed at its column,

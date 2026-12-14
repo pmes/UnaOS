@@ -46,6 +46,25 @@
 //!   document id names one entity; [`upgrade`] rewrites index words to the source words the replayed body mints
 //!   ([`write`] stays a pure Doc -> text), [`edge_word`] spells a reference a face picked; a source an edge word names
 //!   that is not on the body is `Fault::SourceGone` at the statement's line, naming the id as written.
+//! * VUGPATTERN (SR1351, plan arc D3's pattern / mirror half): a feature made once and repeated, and a body mirrored —
+//!   [`Stmt::Pattern`] repeats a combining extrude / revolve's tool with that feature's op into that feature's body
+//!   (brep_core's `pattern`, instance 0 being the feature itself), [`Stmt::Mirror`] a body's reflection as a new body or
+//!   joined to it; instance k's faces are `[operand 1 [instance k s]]`, so a fillet on "the third hole" survives a
+//!   change of count and refuses `SourceGone` naming the instance when the count drops below it. The two statements:
+//!
+//!   | statement | keys (writer order) | example |
+//!   |---|---|---|
+//!   | `pattern` linear | `of=<feature> kind=linear dir=[x y z] spacing=<mm> count=<n>` | `pattern p1 of=h1 kind=linear dir=[1 0 0] spacing=18 count=5`: five slots 18 mm apart along x |
+//!   | `pattern` circular, a full turn | `of=<feature> kind=circular axis_o=[x y z] axis_d=[x y z] angle=full count=<n>` | `pattern p2 of=h1 kind=circular axis_o=[50 50 0] axis_d=[0 0 1] angle=full count=6`: six holes TAU / 6 apart |
+//!   | `pattern` circular, a step | the same with `angle=<rad>`: the angle FROM ONE INSTANCE TO THE NEXT | `... angle=0.5235987755982988 count=4`: four holes 30 degrees apart (0, 30, 60, 90) |
+//!   | `mirror` | `of=<body> plane_o=[x y z] plane_n=[x y z]` and `as=join` (absent: `as=new`, never written) | `mirror m1 of=half plane_o=[0 0 0] plane_n=[1 0 0] as=join`: the symmetric whole |
+//!
+//!   `of=` of a pattern names a combining extrude / revolve (`as=join|cut|common into=`); any other feature (a new-body
+//!   extrude, a fillet, a chamfer, a boolean, a pattern, a mirror) is `NotPatternable`. `count` is 1 to
+//!   [`MAX_PATTERN_COUNT`] (above: `TooManyInstances` with the number), an integer or an expression (VUG-DOC-PARAM-INT:
+//!   every integer slot takes `(<expr>)` evaluating within the document's `lin` of a whole number, else `NotAnInteger`);
+//!   a step angle whose instances would reach a full turn fails at replay `FullTurn { max }`, the largest count that
+//!   fits. An older build refuses both verbs `UnknownVerb` at their line and column 1; the format stays version 1.
 //! * VUGMAKEMACHINELIB (SR544): a machine from a library — `machine <id> lib=<name>` resolved at [`read_with`] through
 //!   a caller's [`Lib`] (doc_core opens no file), held in the statement as [`MachineLib`], written back as `lib=`;
 //!   [`machine_of`] the ONE road from a document to make_core's `Machine`, the library's axes / tools folded in.
@@ -274,7 +293,30 @@ pub enum Stmt {
     /// bracketed word spelled with the document's own entity ids (an index word among them is its `[op role a b]`).
     /// Text, never numbers: a statement inserted earlier cannot re-point a stored word. A [`Stmt::Driven`] wraps one.
     Referenced { edit: Box<Stmt>, edges: Vec<String> },
+    // VUGPATTERN (SR1351): a feature repeated, a body mirrored (the module doc's table).
+    /// `pattern <id> of=<feature> kind=... count=<n>`: the combining feature `of`'s tool repeated `count` times (instance
+    /// 0 is the feature itself) with its op into its body; the pattern stands in that body.
+    Pattern { id: String, of: String, kind: PatternKind, count: u32 },
+    /// `mirror <id> of=<body> plane_o= plane_n= [as=join]`: the body's reflection in the plane through `plane_o` normal
+    /// to `plane_n`, a new body named `id`, or (`join`) united with the body, standing in it.
+    Mirror { id: String, of: String, plane_o: [f64; 3], plane_n: [f64; 3], join: bool },
 }
+
+/// VUGPATTERN (SR1351): where a pattern's instances go.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PatternKind {
+    /// Instance k translated by k * spacing along `dir`.
+    Linear { dir: [f64; 3], spacing: f64 },
+    /// Instance k rotated about the axis through `axis_o` along `axis_d` by k * `angle` (None, written `full`: TAU / count).
+    Circular { axis_o: [f64; 3], axis_d: [f64; 3], angle: Option<f64> },
+}
+
+/// VUGPATTERN (SR1351): the largest `count` a pattern statement takes. Each instance is one boolean over the body built
+/// so far, so the cost is quadratic in the count: measured (brep_core tests/pattern.rs, dev profile, a 4-core shared
+/// box) 6 holes 0.05 s, 24 holes 0.6 s, 96 holes 6 to 16 s. A face regenerates the document on every edit; past 100 a
+/// typo (6000) would freeze it for hours, so the reader refuses `TooManyInstances` with the number. One boolean for
+/// all instances (owed VUG-BREP-PATTERN-BATCH) is what raises it.
+pub const MAX_PATTERN_COUNT: u32 = 100;
 
 /// VUGDOCPARAM (SR1334): where an expression stands in its statement — the key and the 0-based index of the number
 /// among that key's numbers, left to right (`dir=[0 0 (t)]` is `dir` 2).
@@ -312,6 +354,7 @@ impl Stmt {
             Stmt::Param { id, .. } => Some(id), // VUGDOCPARAM (SR1334)
             Stmt::Driven { stmt, .. } => stmt.id(),
             Stmt::Referenced { edit, .. } => edit.id(), // VUGDOCNAMES (SR1339)
+            Stmt::Pattern { id, .. } | Stmt::Mirror { id, .. } => Some(id), // VUGPATTERN (SR1351)
             Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
     }
@@ -375,6 +418,8 @@ impl Stmt {
             }
             // VUGDOCNAMES (SR1339): the edit's own references; a source word's entity is a source, not a dependency.
             Stmt::Referenced { edit, .. } => edit.refs(),
+            // VUGPATTERN (SR1351): a pattern's feature, a mirror's body.
+            Stmt::Pattern { of, .. } | Stmt::Mirror { of, .. } => alloc::vec![of.as_str()],
             Stmt::Sketch { .. }
             | Stmt::Machine(_)
             | Stmt::Axis(_)
@@ -487,6 +532,14 @@ pub enum What {
     UnknownFunction(String),
     /// A function called with the wrong number of arguments.
     ArgCount { func: &'static str, want: u8, got: u8 },
+    // VUGPATTERN (SR1351)
+    /// A pattern's `of=` names a feature that is not a combining extrude / revolve (a new-body extrude, a fillet, a
+    /// chamfer, a boolean, a pattern, a mirror): the id.
+    NotPatternable(String),
+    /// An integer slot's expression is not within the document's `lin` of a whole number (VUG-DOC-PARAM-INT).
+    NotAnInteger { key: String, value: f64 },
+    /// A pattern count above [`MAX_PATTERN_COUNT`].
+    TooManyInstances { count: u64, max: u32 },
 }
 
 // The word tables: one per enum, read by word and written by value (the ONE spelling of each).

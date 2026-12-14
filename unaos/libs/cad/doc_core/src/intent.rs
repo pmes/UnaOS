@@ -208,6 +208,10 @@ fn fault_name(f: &Fault) -> String {
         Fault::WrongKind { name: n, .. } => format!("wrong-kind({})", n),
         Fault::NotManifold { name: n, .. } => format!("not-manifold({})", n),
         Fault::BadEdgeWord { name: n, what } => format!("bad-edge-word({}: {})", n, what),
+        // VUGPATTERN (SR1351): a pattern's instance (its inner fault's word) and a step past a full turn.
+        Fault::Instance { k, fault } => format!("instance({} {})", k, fault_name(fault)),
+        Fault::Missed => String::from("missed"),
+        Fault::FullTurn { max } => format!("full-turn(max {})", max),
     }
 }
 

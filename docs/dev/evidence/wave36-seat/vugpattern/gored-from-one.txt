@@ -1,0 +1,9 @@
+go-red from-one: unaos/libs/cad/doc_core/src/replay.rs
+mutation: 'brep_core::pattern(&base, &tool, *op, &layout, 1, tol)' -> 'brep_core::pattern(&base, &tool, *op, &layout, 0, tol)'
+command: cargo test --offline -p doc_core --test pattern
+rc=101
+failed tests: ['a_linear_row_of_holes_has_the_closed_form_volume', 'an_integer_slot_takes_an_expression_within_lin_of_a_whole_number_and_refuses_the_rest_by_name', 'fillets_on_instances_0_2_and_5_follow_their_holes_through_counts_8_4_and_6', 'replay_names_the_instance_that_touches_misses_or_reaches_a_full_turn', 'six_holes_on_a_bolt_circle_and_eight_by_override_with_the_text_untouched']
+errors: ['']
+sha256 before 3ae4080f781f1f1438acf2c4a1ff118c6bc83727a0abf63f98f4a3fab09a9ecc
+sha256 after  3ae4080f781f1f1438acf2c4a1ff118c6bc83727a0abf63f98f4a3fab09a9ecc
+restored byte-identical: True
