@@ -3312,9 +3312,10 @@ fn ensure_home_native(name: &[u8]) -> Option<Result<&'static str, UsersError>> {
                         return Some(Err(UsersError::Volume));
                     }
                     serial_println!("[users] home={} held={} row={} inside_foreign={} -> fresh home", leaf, held, row.as_deref().unwrap_or("none"), overflow || inside.iter().any(|r| r != want && r != pathauth_core::MACHINE_OWNER));
-                    // PATHAUTH3 (SR10257): said on the glass too, once, at the login that held it — not only on serial.
+                    // PATHAUTH3 (SR10257): said on the glass too, once, at the login that held it — not only on serial. No restore road
+                    // exists yet (`/home` is `machine`): the words say so (QUEUE HELDHOME-RESTORE).
                     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-                    let _ = crate::video::dialog::notice(b"Files set aside", alloc::format!("Your earlier files were set aside because their ownership could not be checked.\nAn administrator can restore them from {}.", held).as_bytes());
+                    let _ = crate::video::dialog::notice(b"Files set aside", alloc::format!("Your earlier files were set aside and are kept at {}.\nThis version of UnaOS cannot put them back yet.", held).as_bytes());
                     verdict = "created";
                 }
             }
