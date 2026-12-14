@@ -255,16 +255,17 @@ fn every_body_refusal_names_its_line() {
         ex("far", "s2", "s2l1", 10.0, "")
     );
     assert_eq!(only_failure(&apart), (line_of(&apart, "boolean u"), "u".into(), Fault::MultipleSolids { solids: 2 }));
-    // A cutter flush with both faces of the plate: brep_core's coincident-face Contact, kept whole and carried with
-    // what to do (condition (a) of the MEASURE; the brep_core site is bool.rs:396).
+    // A cutter flush with both faces of the plate is NOT a refusal (VUGFLUSHFOLD SR1344): brep_core settles coincident
+    // faces (SR1337), so it replays to the through hole, V = 12000 - 250 pi (MEASURED 1.6e-16) and A = 3800 + 50 pi
+    // (the plate's 3800 less the two r 5 discs plus the bore 2 pi 5 10), 7 faces. (Until SR1344 this case asserted
+    // `Fault::Flush` with its hint "extend it past the face"; both are retired.)
     let flush = plate_with(0.0, 10.0, " as=cut into=plate");
-    let (l, id, f) = only_failure(&flush);
-    assert_eq!((l, id.as_str()), (line_of(&flush, "extrude hole"), "hole"));
-    let Fault::Flush { refusal, hint } = &f else { panic!("{f:?}") };
-    assert!(matches!(refusal, Refusal::Contact { what: "coincident faces", .. }), "{refusal:?}");
-    assert_eq!(*hint, doc_core::FLUSH_HINT);
-    let words = format!("{f:?}");
-    assert!(words.contains("coincident faces") && words.ends_with("the cutter's end is flush with a face of the body: extend it past the face"), "{words}");
+    let b = bodies(&flush);
+    assert_eq!(b.len(), 1);
+    assert_eq!((b[0].id.as_str(), b[0].at.as_str(), b[0].brep.faces.len()), ("plate", "hole", 7));
+    let m = properties(&b[0].brep, Tol::DEFAULT).expect("mass");
+    assert!(((m.volume - (12000.0 - 250.0 * PI)) / (12000.0 - 250.0 * PI)).abs() <= PIN, "{}", m.volume);
+    assert!(((m.area - (3800.0 + 50.0 * PI)) / (3800.0 + 50.0 * PI)).abs() <= PIN, "{}", m.area);
     // A cut into a body whose opener failed waits on the opener (an outer entity that closes no loop: NoProfile).
     let open = format!(
         "{HEAD}sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=10 y=0\nline s1l1 sketch=s1 a=s1a b=s1b\n{}{}{}",

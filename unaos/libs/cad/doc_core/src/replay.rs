@@ -67,9 +67,8 @@ pub enum Fault {
     MultipleSolids { solids: usize },
     /// A `Combined` whose feature is not an extrude / revolve (only a Doc built in code can hold one).
     NotSweep,
-    /// brep_core's coincident-face refusal (`Refusal::Contact { what: "coincident faces", .. }`, brep_core
-    /// `src/bool.rs:396`), kept whole, with what the person does about it ([`FLUSH_HINT`]).
-    Flush { refusal: brep_core::Refusal, hint: &'static str },
+    // VUGFLUSHFOLD (SR1344): `Flush` (brep_core's coincident-face refusal with a hint) retired: SR1337 settles
+    // coincident faces, so every boolean refusal is brep_core's own, carried as `Brep` by its own name.
     // VUGDOCNAMES (SR1339): brep_core's `NameRefusal`s on an edge word, by name; `name` the word without its outer
     // brackets.
     /// A source the word names is on no face of the `on` solid (brep_core `SourceGone`): `source` that source's word
@@ -83,10 +82,6 @@ pub enum Fault {
     /// A stored word that does not read (only a Doc built in code can hold one): brep_core's named reason.
     BadEdgeWord { name: String, what: &'static str },
 }
-
-/// VUGDOCBOOL (SR1332): what to do about brep_core's coincident-face refusal on a combine or boolean (booleans with
-/// coincident faces are VUG-BREP-COINCIDENT, owed by brep_core).
-pub const FLUSH_HINT: &str = "the cutter's end is flush with a face of the body: extend it past the face";
 
 /// VUGDOCBOOL (SR1332): a live body after replay — `id` the statement that opened it (an extrude / revolve with
 /// `as=new`, or a boolean), `at` the statement standing in it now (the last combine or edit), `brep` its solid.
@@ -856,7 +851,6 @@ impl core::fmt::Debug for Fault {
             Fault::EmptyBody => f.write_str("EmptyBody"), // VUGDOCBOOL (SR1332)
             Fault::MultipleSolids { solids } => write!(f, "MultipleSolids({})", solids),
             Fault::NotSweep => f.write_str("NotSweep"),
-            Fault::Flush { refusal, hint } => write!(f, "Brep({:?}): {}", refusal, hint),
         }
     }
 }
@@ -898,8 +892,9 @@ fn sweep(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids
     Some(got.map_err(Fault::Brep))
 }
 
-/// brep_core's boolean by `op`, settled into ONE body: brep_core's refusal passed through by its own name (the
-/// coincident-face Contact wrapped with [`FLUSH_HINT`], never renamed), no solid `EmptyBody`, several `MultipleSolids`.
+/// brep_core's boolean by `op`, settled into ONE body: brep_core's refusal passed through by its own name as `Brep`
+/// (never renamed or wrapped: SR1337's names, e.g. `boolean::SLIVER`, say what to do themselves; VUGFLUSHFOLD SR1344),
+/// no solid `EmptyBody`, several `MultipleSolids`.
 fn settle(a: &Brep, b: &Brep, op: brep_core::Op, tol: Tol) -> Result<Brep, Fault> {
     let got = match op {
         brep_core::Op::Union => brep_core::union(a, b, tol),
@@ -907,7 +902,6 @@ fn settle(a: &Brep, b: &Brep, op: brep_core::Op, tol: Tol) -> Result<Brep, Fault
         brep_core::Op::Intersection => brep_core::intersection(a, b, tol),
     };
     match got {
-        Err(e @ brep_core::Refusal::Contact { what: "coincident faces", .. }) => Err(Fault::Flush { refusal: e, hint: FLUSH_HINT }),
         Err(e) => Err(Fault::Brep(e)),
         Ok(r) if r.solids.is_empty() => Err(Fault::EmptyBody),
         Ok(r) if r.solids.len() > 1 => Err(Fault::MultipleSolids { solids: r.solids.len() }),

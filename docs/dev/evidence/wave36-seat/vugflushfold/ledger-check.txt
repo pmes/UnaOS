@@ -1,0 +1,4 @@
+bash unaos/scripts/ledger-check.sh, rc=1 each:
+base: GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3743 rows:; findings naming SR1337 or SR1344: 0
+merge: GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3744 rows:; findings naming SR1337 or SR1344: 0
+after: GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3745 rows:; findings naming SR1337 or SR1344: 1 (GATE-BRANCH: refs/heads/exec-rmbp-vugflushfold b03b614ad UNREGISTERED, the seat registers the ref, rule 21; no ledger-row finding names SR1344)

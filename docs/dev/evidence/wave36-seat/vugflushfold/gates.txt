@@ -1,0 +1,7 @@
+./arroyo gates (from unaos/), rc=1:
+base: GATES: 25 run 24 green -> FAIL  (logs: target/gates/)
+  red: gate=deps rc=1 deps-audit --check (policy any): 90 crates, 34 failing
+merge: GATES: 25 run 24 green -> FAIL  (logs: target/gates/)
+  red: gate=deps rc=1 deps-audit --check (policy any): 90 crates, 34 failing
+after: GATES: 25 run 24 green -> FAIL  (logs: target/gates/)
+  red: gate=deps rc=1 deps-audit --check (policy any): 90 crates, 34 failing

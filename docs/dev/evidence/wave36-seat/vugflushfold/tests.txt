@@ -1,0 +1,24 @@
+t2.log:running 3 tests
+t2.log:skin: V 11214.601954412276 want 11214.601954412276 rel 0e0
+t2.log:test a_cutter_short_of_the_far_face_by_one_and_a_half_tol_leaves_a_real_skin ... ok
+t2.log:sliver, cutter up: [Failure { line: 15, id: "hole", fault: Brep(Contact { what: "sliver thinner than the tolerance: make the offset zero or more than twice the tolerance", a: Id(22), b: Id(8) }) }]
+t2.log:sliver, cutter down: [Failure { line: 15, id: "hole", fault: Brep(Contact { what: "sliver thinner than the tolerance: make the offset zero or more than twice the tolerance", a: Id(21), b: Id(8) }) }]
+t2.log:through hole: V 11214.60183660255 rel 1.6219830450056505e-16, A 3957.0796326794907 rel 2.298398784451741e-16
+t2.log:sliver, boss foot: [Failure { line: 15, id: "boss", fault: Brep(Contact { what: "sliver thinner than the tolerance: make the offset zero or more than twice the tolerance", a: Id(21), b: Id(8) }) }]
+t2.log:test the_through_hole_a_person_writes_reads_replays_and_round_trips ... ok
+t2.log:edge-only join: [Failure { line: 21, id: "side", fault: Brep(CoEdgeCount { edge: Id(22), uses: 4 }) }]
+t2.log:edge-only boolean: [Failure { line: 22, id: "u", fault: Brep(CoEdgeCount { edge: Id(22), uses: 4 }) }]
+t2.log:corner-only join: [Failure { line: 21, id: "corner", fault: Brep(Contact { what: "solids meet at a vertex", a: Id(7), b: Id(1) }) }]
+t2.log:coaxial cylinders, turned sketches: [Failure { line: 9, id: "e2", fault: Brep(Contact { what: "partial overlap of coincident cylinder faces", a: Id(8), b: Id(8) }) }]
+t2.log:rod lying on the plate: [Failure { line: 15, id: "rod", fault: Brep(Contact { what: "edge tangent to face", a: Id(22), b: Id(3) }) }]
+t2.log:test every_refusal_sr1337_added_reaches_the_document_by_name_at_its_line ... ok
+t2.log:test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+t2.log:EXIT 0 2026-12-14T11:52:53Z
+t3.log:running 2 tests
+t3.log:flush through hole: volume 11214.60183660255 want 11214.601836602551 rel 1.6219830450056505e-16
+t3.log:flush cut: volume 11558.21353308893 want 11558.213533088936 rel 4.721290357731601e-16
+t3.log:flush through hole top FNV 0x6f99dd2dd6773889
+t3.log:test the_flush_through_hole_a_person_writes_draws_the_hole ... ok
+t3.log:test a_flush_cut_commits_one_line_and_draws_the_same_through_hole ... ok
+t3.log:test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.09s
+t3.log:EXIT 0 2026-12-14T11:52:57Z
