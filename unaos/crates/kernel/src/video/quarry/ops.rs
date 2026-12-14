@@ -1838,6 +1838,9 @@ struct CardArm {
     keyup: u64,
 }
 static CARD_ARMED: crate::sync::Mutex<Option<CardArm>> = crate::sync::Mutex::new(None);
+/// `tests remtrash` only: stands in for a live session while its legs run (a `login` boot reaches the fixture with no
+/// session open; a person at Quarry always has one). Set and cleared inside [`remtrash_legs`], nowhere else.
+static FIXTURE_SESSION: AtomicBool = AtomicBool::new(false);
 
 /// Is an immediate delete armed and inside its window (the label reads `Click again: Delete`)?
 fn card_armed_live() -> bool {
@@ -1867,7 +1870,7 @@ fn card_check(paths: &[String]) -> Result<crate::fs::removable::CardId, String> 
         return Err(String::from("nothing is selected"));
     }
     #[cfg(feature = "login")]
-    if session_user().is_none() && !crate::fs::users::root_session() {
+    if session_user().is_none() && !crate::fs::users::root_session() && !FIXTURE_SESSION.load(Ordering::Acquire) {
         return Err(String::from("no session is open"));
     }
     // without `login` there is no user session at all: the machine's one session is root's (R63), always live
@@ -2086,6 +2089,18 @@ pub(crate) fn remtrash_legs(dir: &str, home: Option<&str>) -> (String, bool) {
     let one = |p: &String| alloc::vec![p.clone()];
     // label: the menu's own Delete row over a card file
     let (r2, r3, r4, r5, r6, r7) = (mk("RT2.TXT"), mk("RT3.TXT"), mk("RT4.TXT"), mk("RT5.TXT"), mk("RT6.TXT"), mk("RT7.TXT"));
+    // nosession: with no session open the first press is refused and nothing is armed or deleted (F1); then the
+    // fixture stands in for a session for the legs below
+    card_disarm();
+    #[cfg(feature = "login")]
+    let nosession = if session_user().is_none() && !crate::fs::users::root_session() {
+        if matches!(card_press(&one(&r2), true), CardPress::Refused(ref w) if w == "no session is open") && here(&r2) && !card_armed_live() { "refused" } else { "BAD" }
+    } else {
+        "live"
+    };
+    #[cfg(not(feature = "login"))]
+    let nosession = "live";
+    FIXTURE_SESSION.store(true, Ordering::Release);
     let label = if delete_label_for(&one(&r2)) == "Delete Immediately" { "immediate" } else { "other" };
     // quarry: the first press arms and deletes nothing; an at-once second press is too soon; a click past 500 ms deletes
     card_disarm();
@@ -2131,13 +2146,14 @@ pub(crate) fn remtrash_legs(dir: &str, home: Option<&str>) -> (String, bool) {
         }
         None => (String::from("skip"), true),
     };
+    FIXTURE_SESSION.store(false, Ordering::Release);
     for p in [&r2, &r3, &r4, &r5, &r6, &r7] {
         let _ = t.unlink(p, P);
     }
-    let ok = label == "immediate" && armed && soon && deleted && ign && kdel && rearm && perm && dock && mixed.1;
+    let ok = nosession != "BAD" && label == "immediate" && armed && soon && deleted && ign && kdel && rearm && perm && dock && mixed.1;
     let s = alloc::format!(
-        "label={} quarry={} soon={} repeat={},{} rearm={} perm={} dock={} mixed={}",
-        label, quarry, if soon { "kept" } else { "BAD" }, if ign { "ignored" } else { "BAD" }, if kdel { "deleted" } else { "kept" },
+        "nosession={} label={} quarry={} soon={} repeat={},{} rearm={} perm={} dock={} mixed={}",
+        nosession, label, quarry, if soon { "kept" } else { "BAD" }, if ign { "ignored" } else { "BAD" }, if kdel { "deleted" } else { "kept" },
         if rearm { "kept" } else { "BAD" }, if perm { "armed" } else { "BAD" }, if dock { "refused" } else { "BAD" }, mixed.0
     );
     (s, ok)

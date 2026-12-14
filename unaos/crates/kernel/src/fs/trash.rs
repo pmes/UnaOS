@@ -512,7 +512,7 @@ pub(crate) fn write_whole(mt: &MountTable, path: &str, bytes: &[u8]) -> Result<&
 // mounts under `/volumes/<leaf>`. On aarch64 MOUNTED is always empty (`removable::bind` returns early, nothing calls
 // `service`), so this fixture always SKIPs there (F8). A SKIP is not a pass.
 //
-// `:: REMTRASH: card=<leaf> trash=refused,kept norm=refused notcard=passthrough label=immediate quarry=armed,deleted
+// `:: REMTRASH: card=<leaf> trash=refused,kept norm=refused notcard=passthrough nosession=refused|live label=immediate quarry=armed,deleted
 // soon=kept repeat=ignored,deleted rearm=kept perm=armed dock=refused mixed=[trashed=1 refused=1 deleted=0]|skip
 // home=trashed|skip -> PASS ::`
 

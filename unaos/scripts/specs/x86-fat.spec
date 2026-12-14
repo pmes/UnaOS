@@ -359,6 +359,7 @@ FORBID FATREPLACE:.*-> SKIP
 FORBID :: FATRACE:
 
 # --- REMFAT (LEDGER SR10272, REMFAT-R2): `tests remtrash` — a removable card has no Trash. It needs a removable FAT
-# --- card, i.e. `UNAOS_USB2=sf`; without one it prints `:: REMTRASH: card=- -> SKIP ::`, which this lane (one stick)
-# --- reads, so the PASS is REQUIREd in x86-usb2.spec (the two-stick leg) and only the FAIL is FORBIDden here.
+# --- card, i.e. `UNAOS_USB2=sf`. On a `tests-at-boot` build it runs at the first removable mount, so this lane (one
+# --- stick, no card) prints no REMTRASH line; the PASS is REQUIREd in x86-usb2.spec (the two-stick leg) and only the
+# --- FAIL is FORBIDden here.
 FORBID :: REMTRASH: .* -> FAIL
