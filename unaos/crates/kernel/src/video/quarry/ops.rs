@@ -1030,17 +1030,26 @@ fn listed(t: &MountTable, dir: &str, name: &str) -> Option<u64> {
 pub fn selftest() {
     let t = mt();
     let base = home_base();
-    let scratch = join(&base, "QOPSTMP");
-    let _ = delete_tree(&t, &scratch, 0);
     if !exists(&t, &base) {
         let _ = t.create(&base, NodeKind::Dir, P);
     }
+    // FIXTURESAFE (SR10275): the scratch folder is the fixture's own, made fresh by an exclusive create; a folder of
+    // that name already there (the person's, or one a stopped run left) SKIPs and is left as it is, never deleted.
+    let fx = match crate::fs::fixture::Fx::open(&t, &base, "QOPSTMP") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: QUARRYOPS: ops=[mkdir,rename,copy,delete] base={} -> SKIP reason={} ::", base, why);
+            return;
+        }
+    };
+    let scratch = String::from(fx.dir());
     let (mut ok, mut refused) = (0u32, 0u32);
     // mkdir
     let sub = join(&scratch, "SUBDIR");
-    let mk = op_mkdir(&scratch).and_then(|_| op_mkdir(&sub));
+    let mk = op_mkdir(&sub);
     log_op("mkdir", "-", &sub, &mk);
     if let Err(e) = &mk {
+        let _ = fx.close(&t);
         serial_println!(":: QUARRYOPS: ops=[mkdir,rename,copy,delete] base={} reason={} -> SKIP ::", base, e);
         return;
     }
@@ -1050,7 +1059,7 @@ pub fn selftest() {
     // rename (long name: the LFN round trip)
     let a = join(&scratch, "A.TXT");
     let long = "quarry long name file.txt";
-    let _ = t.create(&a, NodeKind::File, P).and_then(|_| t.write(&a, 0, b"hello", P));
+    let _ = t.create(&a, NodeKind::File, P).and_then(|_| t.write(&a, 0, b"hello", P)); // inside the fresh folder: the name was free
     let dst = join(&scratch, long);
     let rn = op_rename(&a, &dst);
     log_op("rename", &a, &dst, &rn);
@@ -1068,12 +1077,13 @@ pub fn selftest() {
     if cp_ok {
         ok += 1;
     }
-    // delete (tree) and confirm absence from the parent listing
+    // delete (tree) and confirm absence from the parent listing: the tree is the fixture's own folder and what it made
     let dl = op_delete(&scratch);
     log_op("delete", &scratch, "-", &dl);
     if dl.is_ok() && listed(&t, &base, "QOPSTMP").is_none() {
         ok += 1;
     }
+    let _ = fx.close(&t); // a no-op when the delete leg removed the folder; otherwise it removes it only if empty
     // the refusals
     if ns_check("/var/tmp/QOPS.TXT", true).is_err() { // SMALLFIX3 (B416): outside the home, off the sacred boot FAT (R99) — a namespace refusal, never a write
         refused += 1;
