@@ -1,7 +1,7 @@
 # x86-vugcad-wc.spec — VUGF2 K2 (CLOSEHOLD) gate, legs 1-3, on the compositor build. The close request, the app menu
 # and the sheet are `wc`-only on x86 (sysmenu.rs quit_request / appquit_bound_task), so this leg is its own run:
 #
-#   QEMU gate:  UNAOS_WC=1 UNAOS_UNAFS=1 UNAOS_VUGCADTYPIST=1 ./arroyo test <secs>   (the banner shows `wc`)
+#   QEMU gate:  UNAOS_WC=1 UNAOS_UNAFS=1 UNAOS_TESTS_AT_BOOT= UNAOS_VUGCADTYPIST=1 ./arroyo test 240   (the banner shows `wc` and no `tests-at-boot`: the battery opens and focuses its own windows, see x86_vugcad_typist)
 #               -> target/serial.log; transcript target/vugcad-typist.log.
 #
 # No login: the WC login screen would take the typed keys, and no leg here saves.
