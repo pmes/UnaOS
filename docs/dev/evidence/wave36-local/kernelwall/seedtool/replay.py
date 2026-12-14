@@ -21,10 +21,10 @@ for d, ds, fs in os.walk(ks):
         if f.endswith('.rs'):
             ws, co = lex2(open(os.path.join(ks, f), errors='replace').read())
             M['files'][f] = {'code': co}
-            for m in PATHMOD.finditer(ws):
-                if co[m.start()] == ws[m.start()]:
-                    tgt = os.path.relpath(os.path.realpath(os.path.join(ks, os.path.dirname(f), m.group(1))), rk)
-                    M['pathdecl'][tgt] = modsegs(f)
+            for lit, name in path_decls(ws, co):   # Round 8: the declared module name, as the gate's measure does
+                tgt = os.path.relpath(os.path.realpath(os.path.join(ks, os.path.dirname(f), lit)), rk)
+                if name:
+                    M['pathdecl'][tgt] = list(modsegs(f)) + [name]
         else:
             M['files'][f] = {}
 ctx = call_context(M, appowner, mixed, appnames)

@@ -1,5 +1,5 @@
-# python3 replay.py 30   (the third review's replay.py, copied: imports this gate (481be7fe7) as kwc and the reviewer's Round 6 copy as kwc_r6 to show bare words no longer counted; mixed size by the Round 7 headroom rule; a per-reason tally; run once; rc=0)
-leaves 173 ['a11y', 'a11yfilter', 'abimage', 'activity', 'aether', 'appearance', 'appmenu', 'appres', 'appswitch', 'apptrust', 'assoc', 'attrcols', 'attrfacts', 'avctp', 'avdtp', 'bezel', 'btkeyseal', 'capture', 'ceramic', 'chrome', 'clipboard', 'clone', 'columns', 'crystal', 'desktop', 'desktop_firmware', 'desktopbuild', 'dialog', 'dnd', 'dock', 'dpi', 'dragdrop', 'draw', 'execname', 'export', 'extract', 'facet', 'facet_anim', 'facet_raw', 'fat32', 'filesearch', 'filetype', 'fileview', 'fnrow', 'folderview', 'geodew', 'gestures', 'getinfo', 'gpt', 'hda_play', 'help', 'helpwin', 'holocron', 'iconview', 'index', 'inflate', 'install', 'install3', 'instgui', 'jobs', 'keymap', 'keyring', 'knurl', 'lag', 'launcher', 'ldso', 'live', 'livedir', 'locale', 'lock', 'login', 'loginfurn', 'loginitems', 'loginrender', 'loginwindow', 'look', 'lumen', 'menubar', 'metrics', 'middenapp', 'millercols', 'motion', 'mtp', 'net_dns', 'net_fetch', 'net_sntp', 'net_sntp_client', 'notify', 'notifypane', 'openers', 'openwith', 'ops', 'paint', 'palette', 'paper', 'partition', 'perfhud', 'pi', 'player', 'png', 'powerui', 'prefchanged_fx', 'prefs', 'prefs_client', 'prtscr', 'ptp', 'ptpfs', 'pulsewin', 'quarry', 'quicklook', 'rast_demo', 'richtext', 'rowstore', 'sdp', 'search', 'selfbuild', 'selfbuild2', 'selfbuild3', 'selfbuild4', 'selfbuild5', 'selfbuild6', 'selfdiag', 'selfguard', 'selfhost', 'selfinstall', 'selfup_tegra', 'settings', 'settingsfiles', 'shell', 'shelltask', 'shellux', 'shortcuts', 'shotmask', 'shotsel', 'sidebar', 'softy', 'sonde', 'soundopeners', 'splash', 'startmenu', 'status', 'statusmenu', 'striaapp', 'strip', 'svclatch', 'sysmenu', 'tar', 'taskbar', 'termsel', 'text', 'textedit', 'theme', 'toast', 'toolbar', 'trash', 'tz', 'ui', 'ui_status', 'unaapp', 'unafsmirror', 'undo', 'uninstall', 'veilcost', 'verb', 'vplay', 'wallpaper', 'wincap', 'window2', 'winlist', 'winmemory', 'winmenu', 'winsnap', 'zoom']
+# python3 replay.py 30   (seedtool/replay.py: the third review's replay, copied, importing the gate of 9bbe06cb8; Round 8: #[path] modules take their declared names as the gate's measure does; run once)
+leaves 173 ['a11y', 'a11yfilter', 'abimage', 'activity', 'aether', 'anim', 'appearance', 'appmenu', 'appres', 'appswitch', 'apptrust', 'assoc', 'attrcols', 'attrfacts', 'avctp', 'avdtp', 'bezel', 'btkeyseal', 'capture', 'ceramic', 'chrome', 'clipboard', 'clone', 'columns', 'crystal', 'desktop', 'desktop_firmware', 'desktopbuild', 'dialog', 'dnd', 'dock', 'dpi', 'dragdrop', 'draw', 'execname', 'export', 'extract', 'facet', 'fat32', 'filesearch', 'filetype', 'fileview', 'fnrow', 'folderview', 'fx', 'geodew', 'gestures', 'getinfo', 'gpt', 'help', 'holocron', 'iconview', 'index', 'inflate', 'install', 'install3', 'instgui', 'jobs', 'keymap', 'keyring', 'knurl', 'lag', 'launcher', 'ldso', 'live', 'livedir', 'locale', 'lock', 'login', 'loginfurn', 'loginitems', 'loginrender', 'loginwindow', 'look', 'lumen', 'menubar', 'metrics', 'middenapp', 'millercols', 'motion', 'mtp', 'net_dns', 'net_fetch', 'net_sntp', 'net_sntp_client', 'notify', 'notifypane', 'openers', 'openwith', 'ops', 'paint', 'palette', 'paper', 'partition', 'perfhud', 'pi', 'play', 'player', 'png', 'powerui', 'prefs', 'prefs_client', 'prtscr', 'ptp', 'ptpfs', 'pulsewin', 'quarry', 'quicklook', 'rast_demo', 'raw', 'richtext', 'rowstore', 'sdp', 'search', 'selfbuild', 'selfbuild2', 'selfbuild3', 'selfbuild4', 'selfbuild5', 'selfbuild6', 'selfdiag', 'selfguard', 'selfhost', 'selfinstall', 'selfup_tegra', 'settings', 'settingsfiles', 'shell', 'shelltask', 'shellux', 'shortcuts', 'shotmask', 'shotsel', 'sidebar', 'softy', 'sonde', 'soundopeners', 'splash', 'startmenu', 'status', 'statusmenu', 'striaapp', 'strip', 'svclatch', 'sysmenu', 'tar', 'taskbar', 'termsel', 'text', 'textedit', 'theme', 'toast', 'toolbar', 'trash', 'tz', 'ui', 'ui_status', 'unaapp', 'unafsmirror', 'undo', 'uninstall', 'veilcost', 'verb', 'vplay', 'wallpaper', 'wincap', 'window', 'window2', 'winlist', 'winmemory', 'winmenu', 'winsnap', 'zoom']
 e91673da1 kernel/x86: GATE-FAMILY — the x86 tests-ladder registration is ladder_register, not a twin
     arch/x86_64/syscall.rs[M] mixed-grew+10(silent)
     smallfix7.rs[M] -
@@ -14,7 +14,7 @@ c3054f29f kernel/tests: ROOTHOLD (SR9860) — under tests-at-boot the registry h
     fs/bootdisk.rs[M] item tests.rs::root_release[unclassified] mixed-grew+133(silent)
     tests.rs[M] item fs/bootdisk.rs::root_pass_open[unclassified] mixed-grew+1247(silent)
 140ee70cd kernel/ehci: TPDRAG (SR9860) — the fixture's expected deltas go through finemotion::step2,
-    drivers/ehci/mod.rs[M] mixed-grew+104(silent)
+    drivers/ehci/mod.rs[M] r6-token-only+1(a bare word: no longer counted) mixed-grew+104(silent)
 74475285d fs/unafs: nvme_lba_spans names the BlockDevice trait by path (check leg x86-zenbook-image)
     fs/unafs.rs[M] mixed-grew+31(silent)
 3770dd5bc wcpar/wifi: the fixture stall carries `witness`, the S9 route read carries `wifi10` (check
@@ -67,9 +67,9 @@ dfbdace30 wm: F39ARMLATEADOPT — gate the late arm's adopt on the stale-stamp r
     bus_route.rs[M] mixed-shrank(ceiling edit)
     video/wm.rs[M] mixed-shrank(ceiling edit)
 95b1576d9 bus_route: F39APPSFOLDERNS — admit the /apps/<name>/<NAME>.ELF folder form in path_names, 
-    bus_route.rs[M] mixed-grew+1544(silent)
+    bus_route.rs[M] r6-token-only+10(a bare word: no longer counted) mixed-grew+1544(silent)
 d1a0dabe7 bus_route: F39ARMFORGETLATEARM — stamp the late arm with the tenant's mint generation and 
-    bus_route.rs[M] item video/wm.rs::app_mint_note[unclassified] mixed-grew+1816(silent)
+    bus_route.rs[M] r6-token-only+4(a bare word: no longer counted) item video/wm.rs::app_mint_note[unclassified] mixed-grew+1816(silent)
     video/wm.rs[M] mixed-grew+1540(silent)
 7fd25eff0 prefs: RELAY-QUEUED-SET — keep a timed-out relayed SET and let the kernel fulfiller apply 
     bus_route.rs[M] mention+1(prefs_client.rs 14) token+{'prefs_client': 1} mixed-grew+39(silent)
@@ -81,10 +81,11 @@ b4cb36a81 hidstall: F39HIDWHONOTICK — name the cause of the gap split's who=?
   1  RED new app name in a MIXED file (no row form): aether
   1  RED new app name in a MIXED file (no row form): type_core
   6  mitem row (unclassified item)
-  2  red under Round 6 on a bare word, not counted now
+  5  red under Round 6 on a bare word, not counted now
   6  repair row (names the file already named)
 commits with a RED reason: 2
 
-real	11m2.098s
-user	10m51.408s
-sys	0m1.307s
+real	11m3.801s
+user	10m36.095s
+sys	0m2.125s
+rc=0

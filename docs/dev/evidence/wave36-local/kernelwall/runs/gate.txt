@@ -1,11 +1,11 @@
-# python3 unaos/scripts/kernelwall-check.py   (run once on tip 481be7fe7; rc=0)
+# python3 unaos/scripts/kernelwall-check.py   (run once on tip 9bbe06cb8)
   selftest control unmutated fixture -> GREEN
   selftest control DESKTOP growth under a raise row naming SR61, whose ledger row names video/wm.rs -> GREEN
   selftest control KERNEL file re-registered on ledger=SR60, whose row names drv.rs (printed for the merge reviewer) -> GREEN
   selftest control KERNEL file shrank and size= lowered with no row -> GREEN
   selftest control local bindings and format arguments named like app modules in KERNEL drv.rs (dock, vplay) -> GREEN
   selftest control MIXED sched.rs grows within headroom(seed) with no row -> GREEN
-  selftest control a repair row: MIXED wm.rs names vplay once more (a name it named at the seed) on fresh SR65 -> GREEN
+  selftest control a repair row: MIXED wm.rs names vplay once more (a name it named at the seed) on fresh SR65, counts written -> GREEN
   selftest control MERGE REVIEW against a base registry that already holds the raise row prints nothing -> GREEN
   selftest control KERNEL file names a kernel item of a MIXED file (sched.rs::sched1) -> GREEN
   selftest control MIXED sched.rs fence fix under a raise naming sched.rs (case S2) -> GREEN
@@ -54,6 +54,19 @@
   selftest MIXED wm.rs swaps its vplay mention for dock at an equal count -> CAUGHT RED [mention.new] MIXED file video/wm.rs names app code it did not name at the seed: dock, video/dock.rs (no row form; a repair row admits only names the file already men
   selftest two growth rows cite one ledger id                             -> CAUGHT RED [ledger.reused] ledger=SR61 is cited by 2 registry rows (lines 15, 62): one fresh ledger id per growth row
   selftest a repair row whose ledger id a raise row cites                 -> CAUGHT RED [ledger.reused] ledger=SR61 is cited by 2 registry rows (lines 62, 63): one fresh ledger id per growth row
+  selftest a repair allowance stockpiled past the registered counts (case G4) -> CAUGHT RED [repair.unused] MIXED file video/wm.rs: seed plus repair rows allow mentions=1000 tokens=1000, registered 11 11 — a repair grants exactly the growth it ships (lower t
+  selftest a changed growth row cites the ledger id a merge-base row cites (case G1) -> CAUGHT RED [ledger.reused] ledger=SR60 on registry line 15 is already cited by a row of the merge-base registry (file drv.rs KERNEL size=51685 mods=1 mentions=1 tokens=0 led): a
+  selftest a same-file $m:tt macro passes vplay into a path (case L1)     -> CAUGHT RED [token.grew] KERNEL file main.rs holds 1 app-module tokens, seeded 0 (no row form: vplay 1)
+  selftest a macro_export $m:tt macro in drv.rs, invoked from main.rs with vplay (case L2) -> CAUGHT RED [token.grew] KERNEL file main.rs holds 1 app-module tokens, seeded 0 (no row form: vplay 1)
+  selftest a macro_export $m:ident macro in drv.rs, invoked from main.rs with vplay (case L3) -> CAUGHT RED [token.grew] KERNEL file main.rs holds 1 app-module tokens, seeded 0 (no row form: vplay 1)
+  selftest KERNEL drv.rs re-exports prefs_core as pc; main.rs calls crate::drv::pc (case R2) -> CAUGHT RED [wide] KERNEL file drv.rs has `use` pub alias prefs_core as pc (1, seeded 0): a glob or alias of app code or of a module holding it reaches it by a name no path wall 
+  selftest KERNEL drv.rs re-exports prefs_core::*; main.rs calls crate::drv::set_theme (case R3) -> CAUGHT RED [wide] KERNEL file drv.rs has `use` pub glob prefs_core::* (1, seeded 0): a glob or alias of app code or of a module holding it reaches it by a name no path wall sees
+  selftest KERNEL drv.rs re-exports four prefs_core items in a brace (case R8) -> CAUGHT RED [wide] KERNEL file drv.rs has `use` pub plain prefs_core::account_store (1, seeded 0): a glob or alias of app code or of a module holding it reaches it by a name no p
+  selftest extern crate prefs_core as pc in a KERNEL file                 -> CAUGHT RED [wide] KERNEL file main.rs has `use` extern crate prefs_core as pc (1, seeded 0): a glob or alias of app code or of a module holding it reaches it by a name no path w
+  selftest a new #[cfg_attr(.., path)] module compiling video/vplay.rs (case L8) -> CAUGHT RED [pathmod] main.rs compiles APP-DEBT file video/vplay.rs under another module path (#[path] or cfg_attr path; no row form: app code is reached by its own module path, 
+  selftest cfg_attr path swapped onto the existing mod drv (case L8b)     -> CAUGHT RED [pathmod] main.rs compiles APP-DEBT file video/vplay.rs under another module path (#[path] or cfg_attr path; no row form: app code is reached by its own module path, 
+  selftest a plain #[path] onto the existing mod drv (case L8c)           -> CAUGHT RED [pathmod] main.rs compiles APP-DEBT file video/vplay.rs under another module path (#[path] or cfg_attr path; no row form: app code is reached by its own module path, 
+  selftest #[path] mod pl with mods= raised on a ledger row (case L12b)   -> CAUGHT RED [pathmod] main.rs compiles APP-DEBT file video/vplay.rs under another module path (#[path] or cfg_attr path; no row form: app code is reached by its own module path, 
   selftest a repair row on a KERNEL file                                  -> CAUGHT RED [repair.kernel] repair row for drv.rs: a KERNEL file (a repair row is for app code already in a MIXED file only)
   selftest a repair row admitting a new app module (dock) in MIXED wm.rs  -> CAUGHT RED [repair.new] MIXED file video/wm.rs names app code it did not name at the seed: dock, video/dock.rs (no row form; a repair row admits only names the file already ment
   selftest a repair row with no ledger row                                -> CAUGHT RED [repair.ledger] repair row for video/wm.rs: ledger=SR99, which is no ledger row
@@ -129,16 +142,17 @@
   selftest top-level export RUSTFLAGS                                     -> CAUGHT RED [buildenv] unregistered build environment in unaos/arroyo: export RUSTFLAGS="-C link-arg=/x/editor.o" (it reaches every kernel cargo line below it)
   selftest export CARGO_TARGET_..._LINKER                                 -> CAUGHT RED [buildenv] unregistered build environment in unaos/scripts/x.sh: export CARGO_TARGET_AARCH64_UNAOS_LINKER=/x/wrap.sh (it reaches every kernel cargo line below it)
   selftest stale buildenv row                                             -> CAUGHT RED [buildenv.stale] stale buildenv row unaos/arroyo :: export RUSTC_ZZ=1
-KERNELWALL selftest: plants=118 caught=118 tags=77 -> PASS
+KERNELWALL selftest: plants=131 caught=131 tags=79 -> PASS
 DEBT: 25 APP-DEBT dependencies (audio_core av1_core demux_core diag_core font_core geode_core h264_core h264enc_core holocron_core icc_core jobs_core ldso_core midden_core palette_core pixel_core prefs_core probe_core rast timeline_core trash_core type_core type_registry_core vein_core vp8_core yuv_core); through them: raw_core svg_core
 DEBT: 286 APP-DEBT files, size 8790465 (113 mixed, split owed), by owner (files/size): DESKTOP 117/4855175 · MIDDEN 32/641760 · MATRIX 26/575185 · PRINCIPIA 20/503931 · INSTALLER 18/341290 · TESTS 8/321354 · STRIA 6/267258 · COMSCAN 8/261540 · HOLOCRON 7/250586 · ZIRCON 5/173373 · SONDE 4/126790 · AULE 13/100970 · FACET 3/66479 · TABULA 4/52637 · NET 2/45573 · PULSE 3/39248 · LUMEN 2/38585 · CAMERA 1/28020 · SOUND 1/24249 · MICA 1/20727 · VUG 1/17424 · VEIN 2/14195 · GEODE 1/13056 · AETHER 1/11060
 DEBT GREW — 0 raised since the seed
-MERGE REVIEW — 0 growth(s) the gate admits on a ledger row and cannot judge, against base the seed (merge base 131d89584 of HEAD and main has no registry); the independent reviewer reads each (file, bytes, ledger id):
-GATE-KERNELWALL controls: edges=60 kernel-crate-edges-checked=31 kernel-crate-files-scanned=148 dirs=24 manifest-tables=6 build-sites=9 kernel-files-naming-app-code=0 mixed-items-named=1544 kernel-size=3052502 kernel-headroom=507605
+MERGE REVIEW — 0 growth(s) the gate admits on a ledger row and cannot judge, against base the seed (merge base 131d89584 of HEAD and main predates the gate: no registry there); the independent reviewer reads each (file, bytes, ledger id):
+GATE-KERNELWALL controls: edges=60 kernel-crate-edges-checked=31 kernel-crate-files-scanned=148 dirs=24 manifest-tables=6 build-sites=9 kernel-files-naming-app-code=0 mixed-items-named=1555 kernel-size=3052502 kernel-headroom=507605
 GATE-KERNELWALL closure: crates=68 via=21 includes=10 raised=0 strict=off (unit: bytes, comments and whitespace removed)
 KERNELWALL: PASS (debt printed above)
 GATE-KERNELWALL: deps=47 kernel=22 app-debt=25 files=443 app-debt-files=286 app-debt-bytes=8790465 red=0
 
-real	2m39.312s
-user	2m34.518s
-sys	0m0.652s
+real	2m28.541s
+user	2m25.195s
+sys	0m0.613s
+rc=0

@@ -1,4 +1,4 @@
-$ ./arroyo gates   (tip 820b2b650)
+$ ./arroyo gates   (tip ce59cbcea)
 [0;33m⚡ kernel features: ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite[0m
 gate=charter rc=0 ✅ charter (GATE-CHARTER: 443 kernel files, 305 declare an owner or are registered, 138 grandfathered by charter-scope.baseline; every kernel dotfile is on the allowlist)
 gate=arch rc=0 ✅ arch (GATE-ARCH: 443 kernel files; 18 baseline findings, none new)

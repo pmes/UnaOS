@@ -152,26 +152,22 @@ sync.rs:622 (`crate::video::lag::pump_step_now()`); video/wcg.rs:334 (`use super
 
 ## The runs (each once, R107, R113)
 
-Round 7, each once: the gate and the replay on tip 481be7fe7; `./arroyo gates` on tip 820b2b650, which changes only
-docs after 481be7fe7.
+Round 8, each once: the gate and the replay on tip 9bbe06cb8; `./arroyo gates` on tip ce59cbcea, which changes only
+DESIGN.md and README.md after it.
 
-- `runs/gate.txt` — the gate alone, rc=0, 2 min 39 s: `KERNELWALL selftest: plants=118 caught=118 tags=77 -> PASS`
-  (twelve controls GREEN, among them local bindings and a format argument named `dock` and `vplay`, a lowered size=
-  with no row, a mixed file growing within its headroom, a repair row, and MERGE REVIEW printing 0 rows against a base
-  that holds the raise row). Plants for T (alias), T2 (glob), T4 (macro argument), T5 (`{self as v}`), T6 (`r#vplay`),
-  V (mixed sched.rs names vplay) and D (an alias re-exported through vplay) print RED. Then
+- `runs/gate.txt` — the gate alone, rc=0, 2 min 29 s: `KERNELWALL selftest: plants=131 caught=131 tags=79 -> PASS`
+  (twelve controls GREEN). The review's cases L1, L2, L3, R2, R3, R8, G4, G1, L8, L8b, L8c and L12b are plants and
+  print RED, as do T, T2, T4, T5, T6, V and D. Then
   `GATE-KERNELWALL: deps=47 kernel=22 app-debt=25 files=443 app-debt-files=286 app-debt-bytes=8790465 red=0`; controls
   `edges=60 kernel-crate-edges-checked=31 kernel-crate-files-scanned=148 dirs=24 manifest-tables=6 build-sites=9
-  kernel-files-naming-app-code=0 mixed-items-named=1544 kernel-size=3052502 kernel-headroom=507605`; MERGE REVIEW 0
-  rows against the seed (the merge base 131d89584 of HEAD and main has no registry).
-- `runs/replay30.txt` — the third review's 30-commit replay (copy: `seedtool/replay.py`), 11 min. Per reason, commits
-  of 30: 6 need an `mitem` row (an unclassified item); 6 need a `repair` row (bus_route.rs's prefs relay: names it
-  already named); 2 are RED on a new app name in a mixed file, both in path position (2289a5496: fs/unafs.rs newly names
-  `type_core`; 96a372673: main.rs newly names `unaos_kernel::aether::ensure()`); 2 were red under Round 6 on bare words
-  and are not counted now. 0 commits go red on a local binding. Every size change in the 30 is silent under the
-  Round 7 headroom rule (no raise row needed).
+  kernel-files-naming-app-code=0 mixed-items-named=1555 kernel-size=3052502 kernel-headroom=507605`; MERGE REVIEW 0
+  rows against the seed (the merge base 131d89584 of HEAD and main predates the gate).
+- `runs/replay30.txt` — the 30-commit replay (copy: `seedtool/replay.py`), 11 min. Per reason, commits of 30: 6 need
+  an `mitem` row; 6 need a `repair` row; 2 are RED on a new app name in a mixed file, both in path position (2289a5496
+  `type_core`, 96a372673 `unaos_kernel::aether::ensure()`); 5 would count a bare word under Round 6's rule (with this
+  round's leaves) and are not counted now. 0 commits go red on a local binding.
 - `runs/gates.txt` — `./arroyo gates`: `GATES: 26 run 25 green -> FAIL`; `gate=kernelwall rc=0`; the one red is
   `gate=deps rc=1 deps-audit --check (policy any): 90 crates, 34 failing`, a base finding this branch does not touch.
 - `runs/bypass2.txt` — Round 6's run of the second review's cases (aa0d8dc11), kept as it ran.
-- Not run: `./arroyo gates --selftest`, the reviewer's bypass3.py and more3.py (their cases T, T2, T4, T5, T6, V, D are
-  plants of the self-test above), the whole `./arroyo check` (owed once, on the merge) and ledger-check.
+- Not run: `./arroyo gates --selftest`, the reviewer's kw3/kw4 harnesses (their cases are plants of the self-test
+  above), the whole `./arroyo check` (owed once, on the merge) and ledger-check.
