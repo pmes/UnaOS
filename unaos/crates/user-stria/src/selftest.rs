@@ -70,6 +70,10 @@ const A_CUT: i64 = RUN_TICKS + DISSOLVE;
 const A_RUNS: [(i64, i64); 2] = [(CUT_SRC, A_CUT), (IN_SRC + DISSOLVE, STEPS as i64 - A_CUT)];
 /// The sound mutation's shift (1 ms at 44.1 kHz): each reference span must differ from itself shifted by it (R2.7).
 const SHIFT: usize = 44;
+/// The room leg's override (review B4): over the reel's class (256 KiB), under the edit's need (~6.5 MiB measured).
+const ROOM_EDIT: usize = 1 << 20;
+/// The reel leg's override: under the reel's class, so `Reels::load` refuses it by name before reading it.
+const ROOM_REEL: usize = 4096;
 /// The sentinel the live and room legs paint before they run (R2.7).
 const SENTINEL: u32 = 0x00FF00;
 
@@ -199,6 +203,7 @@ struct Res {
     /// `(at_i - at_0) - (t_i - t_0) * 40` — as (min, max). A clock running fast or slow shows here.
     live_late: Option<(i64, i64)>,
     dims: Option<bool>,
+    room_reel: Option<bool>,
     surface: Option<bool>,
     room: Option<bool>,
     clock: Option<&'static str>,
@@ -551,9 +556,11 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         *v = SENTINEL;
     }
     win.present();
-    let refused = match crate::open_edl(win, &edl_path, Some(4096), None) {
+    // review B4: the room sits BETWEEN the reel's class (256 KiB) and the edit's need (~6.5 MiB), so the reel is
+    // admitted at load and the refusal must come from Player::open's own sum: its reason carries no `reel=`
+    let refused = match crate::open_edl(win, &edl_path, Some(ROOM_EDIT), None) {
         Ok(_) => false,
-        Err(r) => r.reason.starts_with("over-room"),
+        Err(r) => r.reason.starts_with("over-room") && !r.reason.contains("reel="),
     };
     let mut dim = false;
     for y in 40..80usize {
@@ -566,6 +573,15 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
     res.room = Some(refused && dim);
     if !(refused && dim) {
         res.fail("room");
+    }
+    // review B4's second leg: under the reel's own class the per-reel admission (condition 4) refuses first, naming it
+    let reel_named = match crate::open_edl(win, &edl_path, Some(ROOM_REEL), None) {
+        Ok(_) => false,
+        Err(r) => r.reason.starts_with("over-room reel=STRIAREL "),
+    };
+    res.room_reel = Some(reel_named);
+    if !reel_named {
+        res.fail("room-reel");
     }
     res.sample(4);
     end(&film, &res, Some(c))
@@ -625,6 +641,7 @@ fn end(film: &FilmFields, res: &Res, c: Option<u64>) {
     };
     word(&mut l, b" edl_surface=", res.surface, b"ok", b"stale");
     word(&mut l, b" edl_room=", res.room, b"shown", b"missing");
+    word(&mut l, b" edl_room_reel=", res.room_reel, b"named", b"missing");
     word(&mut l, b" edl_dims=", res.dims, b"refused", b"ADMITTED");
     l.put(b" edl_clock=").put(res.clock.unwrap_or("-").as_bytes());
     l.put(b" edl_heap_peak_kib=").dec((crate::HEAP.usage().1 / 1024) as i64);

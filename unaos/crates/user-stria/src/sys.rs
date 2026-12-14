@@ -136,7 +136,7 @@ pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
         }
         if r < 0 {
             if n == 0 && r == ENOSYS {
-                return read_open(path, max);
+                return read_open(path, max, if exact { Some(size) } else { None });
             }
             // review B2: a refusal mid-file is the refusal, never a shorter file
             return Err(r);
@@ -155,25 +155,37 @@ pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
 }
 
 /// The classic handle verbs: SYS_OPEN (read-only) + SYS_READ until short.
-fn read_open(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
+fn read_open(path: &[u8], max: usize, exact: Option<usize>) -> Result<Vec<u8>, i64> {
     let h = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0, 0);
     if h < 0 {
         return Err(h);
     }
     let mut v: Vec<u8> = Vec::new();
     let mut buf = [0u8; 4096];
+    // review condition A: a refused read or reserve is the refusal, and with stat's size fewer bytes is Err(EIO) —
+    // never a shorter file
+    let mut res: Result<(), i64> = Ok(());
     while v.len() < max {
         let k = sys(SYS_READ, h as u64, buf.as_mut_ptr() as u64, buf.len() as u64, 0);
-        if k <= 0 {
+        if k < 0 {
+            res = Err(k);
+            break;
+        }
+        if k == 0 {
             break;
         }
         let k = (k as usize).min(max - v.len());
         if v.try_reserve(k).is_err() {
             crate::budget::clear_oom(); // a refusal handled here, not an oom end
+            res = Err(una_abi::ENOMEM);
             break;
         }
         v.extend_from_slice(&buf[..k]);
     }
     sys(SYS_CLOSE, h as u64, 0, 0, 0);
+    res?;
+    if exact.is_some_and(|n| v.len() < n) {
+        return Err(una_abi::EIO);
+    }
     Ok(v)
 }

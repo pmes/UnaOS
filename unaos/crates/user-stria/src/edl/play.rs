@@ -248,7 +248,10 @@ impl Player {
         }
         // need <= room, and need = outside + core with core >= slack (slack is c + 3(c - raw) <= 4c <= core): no underflow
         let budget_b = room.saturating_sub(sm.outside).saturating_sub(sm.slack);
-        let mut opt = Options { rate: None, proxy: false, raster, channels: None };
+        // review B3: the RENDER CORE maps every reel into the device's count (mono both sides, stereo as is, 5.1 by
+        // ITU-R BS.775, STRIA-CHANNEL-MAP SR1393); `None` would keep a 5.1-only range at 6 channels. This one value
+        // reaches `renderer()`, every restart and the self-test's offline leg.
+        let mut opt = Options { rate: None, proxy: false, raster, channels: Some(OUT_CH as u16) };
         let mut r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(|e| refuse(alloc::format!("render-refused ({:?})", e), alloc::format!("render: {:?}", e)))?;
         if let Some((rate, _)) = r.format() {
             if !(AUDIO_RATE_MIN..=AUDIO_RATE_MAX).contains(&rate) {
@@ -387,8 +390,12 @@ impl Player {
         if let Some((rate, ch)) = self.r.format() {
             if !self.opened && !self.dead && self.handle <= 0 {
                 self.opened = true;
-                let _ = ch; // the programme's count; the device is opened stereo always (`OUT_CH`, AudioOut duplicates mono)
-                let h = sys(SYS_AUDIO_OPEN, rate as u64, OUT_CH as u64, 16, 0);
+                // the device is opened stereo always (`OUT_CH`); the core hands 1 or 2 (Options.channels). Any other
+                // count is refused by name (review B3), never written with channels dropped.
+                let h = if (1..=OUT_CH as u16).contains(&ch) { sys(SYS_AUDIO_OPEN, rate as u64, OUT_CH as u64, 16, 0) } else { una_abi::EINVAL };
+                if h == una_abi::EINVAL && !(1..=OUT_CH as u16).contains(&ch) {
+                    Line::new(b":: STRIA: edl audio refused reason=channels channels=").dec(ch as i64).put(b" ::").wire();
+                }
                 self.open_ms = now;
                 if h > 0 {
                     self.handle = h;
@@ -572,8 +579,14 @@ impl PcmSink for AudioOut<'_> {
             return 0;
         }
         // the device is ALWAYS stereo (STRIA-CHANNEL-MAP: a seek between a mono and a stereo stretch must not reopen
-        // it): a mono programme is duplicated L = R, a stereo one written as is, a wider one gives its first two
+        // it): a mono programme is duplicated L = R, a stereo one written as is. Any other count is a refusal (review
+        // B3: the downmix is the core's, `Options.channels`), never a silent drop of channels 3+.
         let ch = self.ch.max(1);
+        if ch > OUT_CH {
+            Line::new(b":: STRIA: edl audio refused reason=channels channels=").dec(ch as i64).put(b" ::").wire();
+            self.dead = true;
+            return 0;
+        }
         let fsz = 2 * OUT_CH;
         let frames = (pcm.len() / ch).min(AUDIO_WRITE_MAX / fsz);
         if frames == 0 {

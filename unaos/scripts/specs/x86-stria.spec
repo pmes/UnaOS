@@ -17,13 +17,16 @@
 # RUN-BY: knobleg — the line above, by hand; mbench --replay on its serial.log
 
 # --- the app's one end line: film AND every EDL leg -----------------------------------------------------------------
-REQUIRE :: STRIA: end -> PASS film=PASS edl=PASS .*edl_pics=20/20 edl_pcm=2/2 .*edl_live=(\d+)/\1 .*live_hash=same live_late_ms=-?\d+/-?\d+ edl_surface=ok edl_room=shown edl_dims=refused
+REQUIRE :: STRIA: end -> PASS film=PASS edl=PASS .*edl_pics=20/20 edl_pcm=2/2 .*edl_live=(\d+)/\1 .*live_hash=same live_late_ms=-?\d+/-?\d+ edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused
 FORBID :: STRIA: end -> (FAIL|UNSHOWN)
 # --- the kernel's verdict on the spawn ----------------------------------------------------------------------------
 REQUIRE :: STRIAAPP: image=/apps/STRIA\.ELF window=elf .* -> PASS ::
 FORBID :: STRIAAPP: .* -> (FAIL|SKIP) ::
 # --- the room leg's refusal is named REFUSED (never `-> FAIL`) -------------------------------------------------------
-REQUIRE :: STRIA: open path=\S*STRIAEDL\.EDL -> REFUSED reason=over-room
+# review B4: the edit's own sum refuses at a 1 MiB room (no `reel=`), and the per-reel admission names the reel at 4 KiB
+REQUIRE :: STRIA: open path=\S*STRIAEDL\.EDL -> REFUSED reason=over-room need_kib=\d+ room_kib=1024 ::
+REQUIRE :: STRIA: open path=\S*STRIAEDL\.EDL -> REFUSED reason=over-room reel=STRIAREL need_kib=\d+ room_kib=4 ::
+FORBID :: STRIA: edl audio refused reason=channels
 # --- review B1's go-red: the crafted size is refused, never admitted ------------------------------------------------
 REQUIRE :: STRIA: edl dims size=2147483648x3221225472 runs=4 old_need_kib=\d+ -> refused ::
 FORBID :: STRIA: (oom|panic)
