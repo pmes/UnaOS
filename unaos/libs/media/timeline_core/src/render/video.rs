@@ -362,15 +362,23 @@ fn pull<V: VideoRun>(r: &mut Run<V>, budget: &Budget) -> Result<Option<Held<V::P
     }))
 }
 
+/// RENDERGUARD-PTS (LEDGER SR1402): a picture's time on its run's clock (`pts - origin`), saturating and clamped to
+/// +-2^62 ns (146 years), so the pick's and the schedule's `+- tol` (half a tick) never overflow.
+pub(crate) fn rel(pts: i64, origin: i64) -> i64 {
+    pts.saturating_sub(origin).clamp(-(1 << 62), 1 << 62)
+}
+
 /// The picture on screen at source time `target` (ns): the first within `tol`; earlier ones decoded unseen; a later
-/// one (a source slower than the timeline) holds the last.
+/// one (a source slower than the timeline) holds the last. RENDERGUARD-PTS (SR1402), the rule for a lying pts: a picture
+/// whose time goes BACKWARDS (before the target) is decoded unseen and becomes the held one; a jump forward (to i64::MAX)
+/// holds the last picture shown to the run's end (the jumped picture is never pulled past).
 fn show<V: VideoRun>(r: &mut Run<V>, target: i64, tol: i64, runup: &mut u64, budget: &Budget) -> Result<Held<V::Pic>, Error> {
     loop {
         if r.peeked.is_none() {
             r.peeked = pull(r, budget)?;
         }
         let Some(f) = r.peeked.as_ref() else { return Err(Error::Short(r.src)) };
-        let rel = f.pts_ns() - r.origin;
+        let rel = rel(f.pts_ns(), r.origin);
         if rel < target - tol {
             *runup += 1;
             r.last = r.peeked.take();
@@ -389,9 +397,9 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
     let target = cx.tl.tb.to_ns(src_t);
     let tol = cx.tol;
     let Some(r) = slot.as_mut().filter(|r| r.src == id && seek.is_none()) else { return Ok(None) };
-    let Some(shown) = r.last.as_ref().map(|f| f.pts_ns() - r.origin) else { return Ok(None) };
+    let Some(shown) = r.last.as_ref().map(|f| rel(f.pts_ns(), r.origin)) else { return Ok(None) };
     let origin = r.origin;
-    match back_step(target, shown, tol, r.back.front().map(|f| f.pts_ns() - origin)) {
+    match back_step(target, shown, tol, r.back.front().map(|f| rel(f.pts_ns(), origin))) {
         BackStep::Forward => return Ok(None),
         BackStep::Hold => return Ok(r.last.clone()),
         BackStep::Drop => {
@@ -399,7 +407,7 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
             return Ok(None);
         }
         BackStep::Cached => {
-            let f = back_pick(&r.back, target, tol, |f| f.pts_ns() - origin).cloned().expect("the front qualifies");
+            let f = back_pick(&r.back, target, tol, |f| rel(f.pts_ns(), origin)).cloned().expect("the front qualifies");
             r.last = Some(f.clone());
             if r.v.stood_in() {
                 src.event(Event::StandIn(id));
@@ -428,7 +436,7 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
             r.peeked = pull(r, cx.budget)?;
         }
         let rel = match r.peeked.as_ref() {
-            Some(f) => f.pts_ns() - r.origin,
+            Some(f) => rel(f.pts_ns(), r.origin),
             None => break,
         };
         if rel > target + tol {

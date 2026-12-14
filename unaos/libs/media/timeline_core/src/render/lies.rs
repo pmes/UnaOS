@@ -18,6 +18,8 @@ const ID: SourceId = SourceId(0);
 #[derive(Clone)]
 struct LPic {
     t: i64,
+    /// RENDERGUARD-PTS (SR1402): its pts (ns, the run's own clock: `t` ticks after the run's origin, unless a lie).
+    pts: i64,
     w: u32,
     h: u32,
     bytes: usize,
@@ -30,7 +32,7 @@ struct LPic {
 
 impl Picture for LPic {
     fn pts_ns(&self) -> i64 {
-        self.t * TICK_NS
+        self.pts
     }
     fn size(&self) -> (u32, u32) {
         (self.w, self.h)
@@ -40,7 +42,7 @@ impl Picture for LPic {
     }
     fn rgba_into(&self, out: &mut [u8]) {
         let n = self.wrote.min(out.len());
-        out[..n].fill(0x77);
+        out[..n].fill(0x70 | (self.t & 0xf) as u8); // which picture: 0x70 + its tick
     }
     fn planes(&self) -> Option<Planes<'_>> {
         let y = self.planes?;
@@ -52,6 +54,9 @@ impl Picture for LPic {
 struct LRun {
     next: i64,
     pic: LPic,
+    origin: i64,
+    /// RENDERGUARD-PTS (SR1402): picture `.0` (its tick) states pts `.1`.
+    lie: Option<(i64, i64)>,
 }
 
 impl VideoRun for LRun {
@@ -61,13 +66,18 @@ impl VideoRun for LRun {
             return Ok(None);
         }
         self.next += 1;
-        Ok(Some(LPic { t: self.next - 1, ..self.pic.clone() }))
+        let t = self.next - 1;
+        let pts = match self.lie {
+            Some((at, p)) if at == t => p,
+            _ => self.origin + t * TICK_NS,
+        };
+        Ok(Some(LPic { t, pts, ..self.pic.clone() }))
     }
     fn track_size(&self) -> (u32, u32) {
         (self.pic.w, self.pic.h)
     }
     fn origin_ns(&self) -> i64 {
-        0
+        self.origin
     }
 }
 
@@ -75,6 +85,10 @@ struct LAud {
     next: i64,
     /// Frames a read claims beyond what `out` holds.
     over: usize,
+    origin: i64,
+    /// RENDERGUARD-PTS (SR1402): block `.0` (counted from 0) states pts `.1`.
+    lie: Option<(usize, i64)>,
+    block: usize,
 }
 
 impl AudioRun for LAud {
@@ -82,7 +96,7 @@ impl AudioRun for LAud {
         1000
     }
     fn origin_ns(&self) -> i64 {
-        0
+        self.origin
     }
     fn channels(&self) -> u16 {
         2
@@ -90,7 +104,11 @@ impl AudioRun for LAud {
     fn read(&mut self, out: &mut [f32]) -> Result<Option<(Option<i64>, usize)>, Error> {
         let k = (out.len() / 2).min(64);
         out[..k * 2].fill(0.25);
-        let pts = self.next * 1_000_000;
+        let pts = match self.lie {
+            Some((b, p)) if b == self.block => p,
+            _ => self.origin + self.next * 1_000_000,
+        };
+        self.block += 1;
         self.next += k as i64;
         Ok(Some((Some(pts), if self.over > 0 { out.len() / 2 + self.over } else { k })))
     }
@@ -110,11 +128,16 @@ struct Liar {
     seq: Option<((u32, u32), (u32, u32, usize))>,
     reverse: bool,
     adopt: bool,
+    /// RENDERGUARD-PTS (SR1402): the runs' origin (ns), a picture's and an audio block's lying pts, the clip's ticks.
+    origin: i64,
+    vlie: Option<(i64, i64)>,
+    alie: Option<(usize, i64)>,
+    len: i64,
 }
 
 impl Default for Liar {
     fn default() -> Liar {
-        Liar { facts: (4, 2), pic_bytes: 32, pic: (4, 2), bytes: 32, wrote: usize::MAX, planes: None, over: 0, title: None, seq: None, reverse: false, adopt: false }
+        Liar { facts: (4, 2), pic_bytes: 32, pic: (4, 2), bytes: 32, wrote: usize::MAX, planes: None, over: 0, title: None, seq: None, reverse: false, adopt: false, origin: 0, vlie: None, alie: None, len: 3 }
     }
 }
 
@@ -140,11 +163,11 @@ impl Source for Liar {
     }
     fn open_video(&mut self, _: SourceId, key_ns: i64, _: bool) -> Result<LRun, Error> {
         let buf = alloc::rc::Rc::new(alloc::vec![0u8; self.planes.map_or(0, |_| 64)]);
-        let pic = LPic { t: 0, w: self.pic.0, h: self.pic.1, bytes: self.bytes, wrote: self.wrote, planes: self.planes, buf };
-        Ok(LRun { next: key_ns / TICK_NS, pic })
+        let pic = LPic { t: 0, pts: 0, w: self.pic.0, h: self.pic.1, bytes: self.bytes, wrote: self.wrote, planes: self.planes, buf };
+        Ok(LRun { next: key_ns / TICK_NS, pic, origin: self.origin, lie: self.vlie })
     }
     fn open_audio(&mut self, _: SourceId, key_ns: i64, _: u16) -> Result<LAud, Error> {
-        Ok(LAud { next: key_ns / 1_000_000, over: self.over })
+        Ok(LAud { next: key_ns / 1_000_000, over: self.over, origin: self.origin, lie: self.alie, block: 0 })
     }
     fn title(&mut self, _: &str, _: &crate::TitleStyle, w: u32, h: u32) -> crate::view::Still {
         let (tw, th, len) = self.title.unwrap_or((w, h, w as usize * h as usize * 4));
@@ -178,12 +201,16 @@ struct Sink {
     first: Option<Vec<u8>>,
     planes: bool,
     took: usize,
+    /// RENDERGUARD-PTS (SR1402): each frame's first byte (which picture), and the stream's PCM.
+    shown: Vec<u8>,
+    pcm: Vec<i16>,
 }
 
 impl FrameSink for Sink {
     fn present(&mut self, _: i64, w: u32, h: u32, rgba: &[u8]) {
         assert_eq!(rgba.len() as u64, w as u64 * h as u64 * 4, "the renderer hands on exactly its size");
         self.sizes.push((w, h));
+        self.shown.push(rgba[0]);
         self.first.get_or_insert_with(|| rgba.to_vec());
     }
     fn takes_planes(&self) -> bool {
@@ -196,10 +223,11 @@ impl FrameSink for Sink {
 }
 
 #[derive(Default)]
-struct Pcm;
+struct Pcm(Vec<i16>);
 
 impl PcmSink for Pcm {
     fn write(&mut self, _: u64, pcm: &[i16]) -> usize {
+        self.0.extend_from_slice(pcm);
         pcm.len() / 2
     }
 }
@@ -218,10 +246,10 @@ fn one(liar: &Liar, title: bool, audio: bool) -> Timeline {
         }
     }
     tl.add_track(Kind::Video);
-    tl.tracks[0].clips = alloc::vec![Clip::new(id, 0, 3, 0)];
+    tl.tracks[0].clips = alloc::vec![Clip::new(id, 0, liar.len, 0)];
     if audio {
         tl.add_track(Kind::Audio);
-        tl.tracks[1].clips = alloc::vec![Clip::new(id, 0, 3, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(id, 0, liar.len, 0)];
     }
     if liar.reverse { tl.set_reverse(0, 0, true).expect("reversible") } else { tl }
 }
@@ -232,8 +260,9 @@ fn run_in(liar: Liar, title: bool, audio: bool, budget: Budget, opt: Options, pl
     let mut src = liar;
     let mut r = Renderer::new(&tl, 0..tl.end_playing(), &src, &Liar::default(), budget, opt)?;
     let mut f = Sink { planes, ..Default::default() };
-    let mut p = Pcm;
+    let mut p = Pcm::default();
     r.render_all(&mut src, &mut f, if audio { Some(&mut p) } else { None })?;
+    f.pcm = p.0;
     Ok((f, r.size()))
 }
 
@@ -344,7 +373,7 @@ fn renderguard_picture_bytes_lie_saturates() {
 fn renderguard_a_short_rgba_into_leaves_zeros() {
     let (f, _) = plain(Liar { wrote: 8, ..Default::default() }).unwrap();
     let first = f.first.unwrap();
-    assert_eq!((&first[..8], &first[8..]), (&[0x77u8; 8][..], &[0u8; 24][..]), "zero-filled before the source writes");
+    assert_eq!((&first[..8], &first[8..]), (&[0x70u8; 8][..], &[0u8; 24][..]), "zero-filled before the source writes");
 }
 
 #[test]
@@ -441,4 +470,75 @@ fn renderguard_zero_fill_cost_at_1080p() {
     }
     let conv = t.elapsed() / n;
     std::println!("1080p per frame: rgba_buf (reserve + zero) {ours:?}; c14639468's vec![0; n] {before:?}; to_rgba {conv:?}; rgba_buf / to_rgba = {:.2} %; (rgba_buf - vec) / to_rgba = {:.2} % [{keep}]", 100.0 * ours.as_secs_f64() / conv.as_secs_f64(), 100.0 * (ours.as_secs_f64() - before.as_secs_f64()) / conv.as_secs_f64());
+}
+
+// ---- RENDERGUARD-PTS (LEDGER SR1402): a lying pts (named tail block) ----
+// Written FIRST against SR1400's tree (evidence renderguard/gored-pts.txt): the picture and audio pts of i64::MIN under an
+// origin overflowed `pts - origin`; an audio pts of i64::MAX grew a silence hole to 9.2e15 frames (an allocation abort).
+
+/// The audio stream a 3-tick clip (120 frames at 1000 Hz) plays: `.0` frames of the first block's 0.25 then silence?
+fn heard(liar: Liar) -> Vec<i16> {
+    run(liar, false, true, Options::default()).unwrap().0.pcm
+}
+
+/// 64 frames of the first block (0.25 on both sides, 8192) then `rest` silent frames.
+fn block_then_silence(rest: usize) -> Vec<i16> {
+    let mut v = alloc::vec![8192i16; 64 * 2];
+    v.extend(core::iter::repeat_n(0i16, rest * 2));
+    v
+}
+
+#[test]
+fn renderguard_pts_audio_block_at_i64_max_is_the_runs_end() {
+    let pcm = heard(Liar { alie: Some((1, i64::MAX)), ..Default::default() });
+    assert_eq!(pcm, block_then_silence(56), "the second block past the run: silence to the run's end, no hole grown to it");
+}
+
+#[test]
+fn renderguard_pts_audio_block_at_i64_min_is_dropped() {
+    let pcm = heard(Liar { alie: Some((1, i64::MIN)), origin: 1_000_000, ..Default::default() });
+    assert_eq!(pcm, block_then_silence(56), "a block before the buffered end: its frames dropped (the third, at 128, is past the run)");
+}
+
+#[test]
+fn renderguard_pts_audio_first_block_at_i64_max_is_silence() {
+    let pcm = heard(Liar { alie: Some((0, i64::MAX)), ..Default::default() });
+    assert_eq!(pcm, alloc::vec![0i16; 120 * 2], "the first block past the run: the whole run silent, the buffer seated at what is asked");
+}
+
+#[test]
+fn renderguard_pts_audio_an_honest_gap_is_today_silence() {
+    // the second block 10 frames late (a real gap): silence for the gap, then the block (byte for byte today's)
+    let pcm = heard(Liar { alie: Some((1, 74 * 1_000_000)), ..Default::default() });
+    let mut want = alloc::vec![8192i16; 64 * 2];
+    want.extend(core::iter::repeat_n(0i16, 10 * 2));
+    want.extend(core::iter::repeat_n(8192i16, 46 * 2));
+    assert_eq!(pcm, want);
+}
+
+#[test]
+fn renderguard_pts_video_jump_to_i64_max_holds_the_last() {
+    let (f, _) = plain(Liar { vlie: Some((2, i64::MAX)), len: 5, ..Default::default() }).unwrap();
+    assert_eq!(f.shown, [0x70, 0x71, 0x71, 0x71, 0x71], "a jump forward holds the last picture shown to the run's end");
+}
+
+#[test]
+fn renderguard_pts_video_backwards_is_run_up_then_held() {
+    let (f, _) = plain(Liar { vlie: Some((3, 0)), len: 5, ..Default::default() }).unwrap();
+    assert_eq!(f.shown, [0x70, 0x71, 0x72, 0x73, 0x74], "picture 3 stating tick 0 is decoded unseen at tick 3 and held there");
+}
+
+#[test]
+fn renderguard_pts_video_i64_min_under_an_origin() {
+    let (f, _) = plain(Liar { vlie: Some((2, i64::MIN)), origin: 1, len: 5, ..Default::default() }).unwrap();
+    assert_eq!(f.shown, [0x70, 0x71, 0x72, 0x73, 0x74], "pts - origin saturates: picture 2 is run-up, then held at tick 2");
+    let (f, _) = plain(Liar { vlie: Some((2, i64::MIN)), origin: 1, len: 5, reverse: true, ..Default::default() }).unwrap();
+    assert_eq!(f.shown.len(), 5, "reversed: the backward cache's times saturate too");
+}
+
+#[test]
+fn renderguard_pts_samples_saturate() {
+    assert_eq!(samples(i64::MAX, u32::MAX), i64::MAX, "the i128 product's index saturates, never wraps");
+    assert_eq!(samples(i64::MIN, u32::MAX), i64::MIN);
+    assert_eq!((samples(1_500_000, 1000), samples(-1_500_000, 1000)), (2, -2), "half away from zero, as before");
 }

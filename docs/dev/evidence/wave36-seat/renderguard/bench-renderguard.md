@@ -23,3 +23,8 @@ Also: `AudioRun::read` returning more frames than `out.len() / channels` is `Err
 `Picture::bytes` and `VideoFacts::pic_bytes` are summed saturating (a lie meets your budget, never a wrap);
 `Picture::rgba_into` is handed a zero-filled buffer, so a short write leaves zeros (owed RGBA-INTO-COUNT: the trait may
 later return the count written).
+
+## RENDERGUARD-PTS (SR1402)
+A lying pts no longer reaches arithmetic: `pts - origin` saturates (audio and video), a picture's run time is clamped to
++-2^62 ns, an audio block whose pts lies past what the run asks for is the run's end (silence, no hole grown to it), and a
+block before the buffered end is dropped. Nothing changes for an honest stream.

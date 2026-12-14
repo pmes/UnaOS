@@ -45,3 +45,15 @@ render*.rs, not edited) is reached only with checked sides.
 `export_core/src/drive.rs`: `DriveFail`'s Display matches `render::Error` exhaustively (my design's grep looked for
 `E::` and missed its `R::` alias): the two variants worded as the export's sentences and pinned
 (`renderguard_drive_words_name_the_reel`). The host's `from_core` arms were granted by the PASS.
+
+## SR1402 RENDERGUARD-PTS (added to the arc by the seat)
+- Audio (`render/sound.rs`): `samples()` takes its product in i128 and saturates into i64; `pts - origin` saturating.
+  A block whose pts lies past the sample asked for waits (`Aud::pend`) and only the silence up to that sample is laid:
+  every ask is inside the run the schedule plays, so a block past the run is the run's end (a pts of i64::MAX: silence
+  to the run's end, no hole grown to it). The first block seats the buffer at `min(pts, want)`. A block before the
+  buffered end has its covered frames dropped (i64::MIN: the whole block). `seat`'s distances saturate. An honest gap
+  is byte for byte today's (pinned). Preroll's `t_ns - pre` saturating (pre < 2^32 x 10^9 < 2^63).
+- Video (`render/video.rs`): a picture's time on its run's clock is `rel(pts, origin)`: saturating and clamped to
+  +-2^62 ns, so the pick's and the schedule's `+- tol` (schedule.rs back_step, not edited) never overflow. THE PICK'S
+  RULE for a lying pts: a picture whose time goes backwards (before the target) is decoded unseen and becomes the held
+  one; a jump forward (i64::MAX) holds the last picture shown to the run's end.
