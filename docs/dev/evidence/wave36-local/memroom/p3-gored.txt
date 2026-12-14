@@ -1,0 +1,7 @@
+# go-red, x86 ./arroyo test 300, x86 map_elf_model with the OLD bind order (bind before xwin_free), not committed
+[mem] drift at=release n=1 new=1 (R90)
+[memroom] leg=elf slot=0 held_kb=0 drift=19 total_before_kb=0 total_after_kb=0
+:: MEMROOM: cap=ok global=ok second=ok kdf=- read=- oom=ok elf=FAIL list=ok query=ok kill=ok leaked_kb=0 drift=19 cards=0 pool=frames -> FAIL ::
+# go-red, x86 UNAOS_LUMEN=1 ./arroyo test 300 at 0f144c0c4, kdf_for's charge dropped, not committed
+[memroom] leg=kdf m_kib=19456 r=0 reason=global
+:: MEMROOM: cap=ok global=ok second=ok kdf=FAIL read=- oom=ok list=ok query=ok kill=ok leaked_kb=0 cards=0 pool=frames -> FAIL ::
