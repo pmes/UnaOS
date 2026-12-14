@@ -134,21 +134,26 @@ sync.rs:622 (`crate::video::lag::pump_step_now()`); video/wcg.rs:334 (`use super
 
 ## The runs (each once, R107, R113)
 
-Round 6, each once, on the gate and seed of aa0d8dc11 (the docs commit after it changes no file the gate reads but
-LEDGER.md's SR10264 row, a frozen id, and QUEUE.md's KERNELWALL row, whose KWOUT ids are unchanged).
+Round 7, each once: the gate and the replay on tip 481be7fe7; `./arroyo gates` on tip 820b2b650, which changes only
+docs after 481be7fe7.
 
-- `runs/gate.txt` — the gate alone: self-test `plants=106 caught=106 tags=72 -> PASS` (seven controls GREEN), then
-  `GATE-KERNELWALL: deps=47 kernel=22 app-debt=25 files=443 app-debt-files=286 app-debt-bytes=8790465 red=0`, rc=0,
-  2 min 28 s. Controls line: `edges=60 kernel-crate-edges-checked=31 kernel-crate-files-scanned=148 dirs=24
-  manifest-tables=6 build-sites=9 kernel-files-naming-app-code=0 mixed-items-named=1544 kernel-size=3052502
-  kernel-headroom=507605`. MERGE REVIEW printed 0 rows.
-- `runs/bypass2.txt` — the second review's `bypass2.py`, copied with one change (`handoffs=0` written `tokens=0` in its
-  three new-file rows; `handoffs=` is gone) beside a copy of the gate whose only difference is the SEED_SHA256 line
-  (the harness passes its own seed hash). RED: A, B, C2, C3, C4, D, D2, D3, D4 (both), E, F, G2, H, I, M2, N, O, O2, R,
-  S1, S3, T, T2, T3, T4, U, U2, V, and J in the first block (its row puts `ledger=` after the reason). GREEN: control,
-  S2 (with its raise in MERGE REVIEW), M (a Stria crate grows freely), A2 (a doc comment is not code), and the named
-  holes: B2 and J in the fixes block (both in MERGE REVIEW), C, P, Q (inside the silent headroom), I2 (a seeded
-  `$VAR`'s value).
-- Not run this round: `./arroyo gates`, `./arroyo gates --selftest` (their Round 5 logs remain; the kernelwall plant's
-  token, `RED [mention.grew] KERNEL file allocator.rs`, is the message this gate still prints), the whole
-  `./arroyo check` (owed once, on the merge, by the seat) and ledger-check.
+- `runs/gate.txt` — the gate alone, rc=0, 2 min 39 s: `KERNELWALL selftest: plants=118 caught=118 tags=77 -> PASS`
+  (twelve controls GREEN, among them local bindings and a format argument named `dock` and `vplay`, a lowered size=
+  with no row, a mixed file growing within its headroom, a repair row, and MERGE REVIEW printing 0 rows against a base
+  that holds the raise row). Plants for T (alias), T2 (glob), T4 (macro argument), T5 (`{self as v}`), T6 (`r#vplay`),
+  V (mixed sched.rs names vplay) and D (an alias re-exported through vplay) print RED. Then
+  `GATE-KERNELWALL: deps=47 kernel=22 app-debt=25 files=443 app-debt-files=286 app-debt-bytes=8790465 red=0`; controls
+  `edges=60 kernel-crate-edges-checked=31 kernel-crate-files-scanned=148 dirs=24 manifest-tables=6 build-sites=9
+  kernel-files-naming-app-code=0 mixed-items-named=1544 kernel-size=3052502 kernel-headroom=507605`; MERGE REVIEW 0
+  rows against the seed (the merge base 131d89584 of HEAD and main has no registry).
+- `runs/replay30.txt` — the third review's 30-commit replay (copy: `seedtool/replay.py`), 11 min. Per reason, commits
+  of 30: 6 need an `mitem` row (an unclassified item); 6 need a `repair` row (bus_route.rs's prefs relay: names it
+  already named); 2 are RED on a new app name in a mixed file, both in path position (2289a5496: fs/unafs.rs newly names
+  `type_core`; 96a372673: main.rs newly names `unaos_kernel::aether::ensure()`); 2 were red under Round 6 on bare words
+  and are not counted now. 0 commits go red on a local binding. Every size change in the 30 is silent under the
+  Round 7 headroom rule (no raise row needed).
+- `runs/gates.txt` — `./arroyo gates`: `GATES: 26 run 25 green -> FAIL`; `gate=kernelwall rc=0`; the one red is
+  `gate=deps rc=1 deps-audit --check (policy any): 90 crates, 34 failing`, a base finding this branch does not touch.
+- `runs/bypass2.txt` — Round 6's run of the second review's cases (aa0d8dc11), kept as it ran.
+- Not run: `./arroyo gates --selftest`, the reviewer's bypass3.py and more3.py (their cases T, T2, T4, T5, T6, V, D are
+  plants of the self-test above), the whole `./arroyo check` (owed once, on the merge) and ledger-check.
