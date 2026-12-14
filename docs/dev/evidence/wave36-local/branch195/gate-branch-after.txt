@@ -1,0 +1,5 @@
+GATE-BRANCH: refs=2682 reached=569 unreached=2113 registered=735 (of them reached=100) owed=19 debt=406 red=1478 nv=0 skipped-lines=2 shallow=no strict=off (UNAOS_BRANCH_STRICT=1 arms LOST) wall=2.3s
+GATE-BRANCH: OWED — 19 ref(s) registered LOST; NOT findings, each names the queue that owes the rescue:
+GATE-BRANCH: DEBT — 406 fold(s) are on a non-track line and on no track (109 on exec-keeper-trunk + origin/claude/optimistic-ramanujan-r3qyu5 + origin/exec-keeper-trunk · 297 on exec-keeper-trunk + origin/exec-keeper-trunk); they clear when a track reaches them. NOT findings; the first 5 follow, the registry's FOLDED-OFF-TRACK lines are the full list:
+GATE-BRANCH: RED — 1478 finding(s):
+GATE-BRANCH: NOTATION — 11 emitted line(s) carried a token from the harness fault-scan family or a markdown cell delimiter, and were printed in the declared escaped form (SR11: ⟨q:X·…⟩ and ¦)
