@@ -283,6 +283,31 @@ pub fn selftest() {
             if ok { t.refused += 1 } else { t.hole("fat-home-recreated") }
             let _ = crate::fs::users::pathwit_unpark(other);
         }
+        // PATHAUTH3 R2.5 (SR10269) fat-unlink-open: a FAT file unlinked while open keeps serving its holder (the name is
+        // marked deleted, the chain waits), and a new file under the old name is not the held one.
+        {
+            let f = "/PAWITUO.TXT";
+            let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+            match (mt.put_file(f, b"kept", KERNEL_PRINCIPAL).is_ok(), crate::fs::openobj::open_obj(f, true, true, KERNEL_PRINCIPAL).ok()) {
+                (true, Some(pin)) => {
+                    let is_fat = matches!(pin.key, crate::fs::openobj::ObjKey::Fat { .. });
+                    let unlinked = mt.unlink(f, KERNEL_PRINCIPAL).is_ok();
+                    let name_gone = mt.stat(f).is_err();
+                    let reads = crate::fs::openobj::read_obj(&pin, 0, 16).is_ok_and(|b| b == b"kept");
+                    let writes = crate::fs::openobj::write_obj(&pin, 0, b"K").is_ok() && crate::fs::openobj::read_obj(&pin, 0, 1).is_ok_and(|b| b == b"K");
+                    let grow_refused = crate::fs::openobj::write_obj(&pin, 4, b"more").is_err();
+                    let remade = mt.put_file(f, b"new!", KERNEL_PRINCIPAL).is_ok();
+                    let still = crate::fs::openobj::read_obj(&pin, 0, 16).is_ok_and(|b| b == b"Kept");
+                    drop(pin);
+                    crate::fs::openobj::reap();
+                    let ok = is_fat && unlinked && name_gone && reads && writes && grow_refused && remade && still;
+                    serial_println!("[pathauth] probe=fat-unlink-open fat={} unlinked={} name-gone={} reads={} writes={} grow-refused={} remade={} still={} -> {}", is_fat, unlinked, name_gone, reads, writes, grow_refused, remade, still, if ok { "served (the holder keeps it)" } else { "REFUSED (control broken)" });
+                    control(&mut t, "fat-unlink-open", ok, "op=unlink-while-open");
+                }
+                _ => serial_println!("[pathauth] probe=fat-unlink-open skip (could not make the file)"),
+            }
+            let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        }
         let pp = "/OTHER.BIN";
         let fresh = !exists(&mt, pp);
         if fresh && mt.put_file(pp, LEAF_BYTES, KERNEL_PRINCIPAL).is_ok() && owner_row("OTHER.BIN", true) {

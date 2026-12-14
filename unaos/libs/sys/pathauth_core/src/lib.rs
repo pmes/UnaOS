@@ -473,6 +473,42 @@ pub enum VolBind<'a> {
 }
 
 /// PATHAUTH3 R2.2 (SR10269): the kernel always; the bound principal; nobody else (`card-other-session`).
+/// PATHAUTH3 R2.6 (SR10269): what a FAT open object was when it was pinned — its 8.3 name (raw bytes 0..11), its create
+/// stamp (bytes 13..18) and its first cluster (bytes 20..22 high, 26..28 low; 0 = no cluster yet).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FatPinRec {
+    pub name: [u8; 11],
+    pub stamp: [u8; 5],
+    pub cluster: u32,
+}
+
+impl FatPinRec {
+    /// The record of the raw 32-byte directory entry `raw`.
+    pub fn of(raw: &[u8; 32]) -> FatPinRec {
+        let mut name = [0u8; 11];
+        name.copy_from_slice(&raw[0..11]);
+        let mut stamp = [0u8; 5];
+        stamp.copy_from_slice(&raw[13..18]);
+        FatPinRec { name, stamp, cluster: fat_raw_cluster(raw) }
+    }
+}
+
+/// The first cluster of a raw FAT directory entry.
+pub fn fat_raw_cluster(raw: &[u8; 32]) -> u32 {
+    (u16::from_le_bytes([raw[20], raw[21]]) as u32) << 16 | u16::from_le_bytes([raw[26], raw[27]]) as u32
+}
+
+/// PATHAUTH3 R2.6 (SR10269): is the raw entry at a pinned slot still the pinned object? A free or deleted slot is not;
+/// the 8.3 name and the create stamp must match; the first cluster must match unless the pin was taken when the file
+/// had none (its first write gives it one). The table's `Gone` state is the kernel's half of the answer.
+pub fn fat_obj_live(raw: &[u8; 32], pin: &FatPinRec) -> bool {
+    if raw[0] == 0 || raw[0] == 0xE5 {
+        return false;
+    }
+    let now = FatPinRec::of(raw);
+    now.name == pin.name && now.stamp == pin.stamp && (pin.cluster == 0 || now.cluster == pin.cluster)
+}
+
 pub fn vol_bind_verdict(bind: VolBind, p: &str) -> Verdict {
     match bind {
         _ if p == "kernel" => Verdict::Permit("kernel"),
@@ -1014,6 +1050,33 @@ mod tests2 {
         assert!(foreign_fat_read("/HOME/X", "kernel", None).unwrap().permitted());
         assert!(foreign_fat_read("/PHOTOS/A.JPG", a, Some(a)).is_none());
         assert!(session_only(a, Some(a)) && !session_only(a, None));
+    }
+
+    #[test]
+    fn a_fat_pin_holds_only_its_own_entry() {
+        let mut raw = [0u8; 32];
+        raw[0..11].copy_from_slice(b"NOTES   TXT");
+        raw[13..18].copy_from_slice(&[1, 2, 3, 4, 5]);
+        raw[26] = 9; // cluster 9
+        let pin = FatPinRec::of(&raw);
+        assert!(fat_obj_live(&raw, &pin));
+        let mut other = raw;
+        other[0..11].copy_from_slice(b"OTHER   TXT");
+        assert!(!fat_obj_live(&other, &pin), "a new name in the slot is another object");
+        let mut del = raw;
+        del[0] = 0xE5;
+        assert!(!fat_obj_live(&del, &pin), "a deleted slot is not the object");
+        let mut stamp = raw;
+        stamp[15] = 0xAA;
+        assert!(!fat_obj_live(&stamp, &pin), "another create stamp is another object");
+        let mut moved = raw;
+        moved[26] = 10;
+        assert!(!fat_obj_live(&moved, &pin), "another chain is another object");
+        let mut empty = raw;
+        empty[26] = 0;
+        let ep = FatPinRec::of(&empty);
+        assert!(fat_obj_live(&raw, &ep), "a pinned empty file keeps its pin when its first write gives it a cluster");
+        assert_eq!(fat_raw_cluster(&{ let mut r = raw; r[20] = 1; r }), (1 << 16) | 9);
     }
 
     #[test]

@@ -559,6 +559,8 @@ impl RemFat {
 
 impl crate::fs::vfs::VfsBackend for RemFat {
     fn volume_name(&self) -> &str { self.inner.volume_name() }
+    fn fat_slot(&self, rel: &str) -> Option<Result<crate::fs::vfs::FatSlot, crate::fs::vfs::VfsError>> { self.inner.fat_slot(rel) } // PATHAUTH3 R2.6 (SR10269)
+    fn fat_pin_write(&self, rel: &str, w: crate::fs::vfs::FatPinWrite<'_>) -> Result<(usize, u32), crate::fs::vfs::VfsError> { self.mutate(|| self.inner.fat_pin_write(rel, w)) }
     fn mount_root(&self) -> &str { self.inner.mount_root() }
     fn on_volume(&self, rel: &str) -> String { self.inner.on_volume(rel) }
     fn read_dir(&self, rel: &str) -> Result<Vec<crate::fs::vfs::DirEnt>, crate::fs::vfs::VfsError> { self.inner.read_dir(rel) }

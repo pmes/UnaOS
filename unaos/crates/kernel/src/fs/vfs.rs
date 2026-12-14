@@ -166,7 +166,7 @@ pub struct DirEnt {
 /// it forwards `rel` verbatim so each backend applies its own on-disk rule.
 pub trait VfsBackend {
     /// The volume's own name (`"native"`, `"usb"`, …) — for tracing/listing.
-    fn volume_name(&self) -> &str;
+    fn volume_name(&self) -> &str; fn fat_slot(&self, _rel: &str) -> Option<Result<FatSlot, VfsError>> { None } fn fat_pin_write(&self, _rel: &str, _w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> { Err(VfsError::Unsupported) } // PATHAUTH3 R2.6 (SR10269): FAT open objects (vfs.rs tail)
 
     /// LAYOUT (orin 18): the VOLUME-relative directory this mount is rooted at, or `""` when the
     /// mount IS the volume root.
@@ -1323,7 +1323,7 @@ fn fat_create_err(e: crate::fs::fat::FatError) -> VfsError {
 /// deliberately not consulted for writes). The direct callers reproduce the first check and not the
 /// second.
 impl VfsBackend for FatBackend {
-    fn volume_name(&self) -> &str {
+    fn fat_slot(&self, rel: &str) -> Option<Result<FatSlot, VfsError>> { Some(self.fat_slot_of(rel)) } fn fat_pin_write(&self, rel: &str, w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> { self.fat_pin_write_of(rel, w) } fn volume_name(&self) -> &str { // PATHAUTH3 R2.6 (SR10269)
         &self.volume
     }
 
@@ -1608,7 +1608,7 @@ impl VfsBackend for FatBackend {
         if de.is_dir {
             return Err(VfsError::IsADirectory); // directory removal is a separate verb
         }
-        fs.delete_located(dir_lba, dir_off, de.first_cluster()).map_err(fat_err)?;
+        if crate::fs::openobj::fat_begin_unlink(self.source, dir_lba, dir_off, de.first_cluster(), de.size) { return fat_unlink_pinned(&fs, self.source, dir_lba, dir_off, de.first_cluster()); } fs.delete_located(dir_lba, dir_off, de.first_cluster()).map_err(fat_err)?; // PATHAUTH3 R2.5 (SR10269): an open entry's chain waits for its last close
         Ok(())
     }
 
@@ -4449,4 +4449,80 @@ pub fn native_orphans_free(ids: &[u64]) -> usize {
         ids.iter().filter(|&&id| crate::fs::openobj::native_pins(id).0 == 0 && fs.unlink(od, &crate::fs::openobj::orphan_leaf(id)).is_ok()).count()
     })
     .unwrap_or(0)
+}
+
+// =====================================================================================================================
+// PATHAUTH3 R2.5 / R2.6 (LEDGER SR10269) — the FAT half of an open object (fs/openobj.rs holds the table).
+// =====================================================================================================================
+
+/// A FAT directory entry's slot: `(source, dir_lba, dir_off, raw 32 bytes)`.
+pub type FatSlot = (crate::fs::fat::BlockSource, u64, usize, [u8; 32]);
+
+/// One write through a FAT pin: the slot, the chain and size the table holds now, the offset and bytes, the opener,
+/// and whether the object still has a name (an orphan is written in place only, with no ACL re-ask).
+#[derive(Clone, Copy)]
+pub struct FatPinWrite<'a> {
+    pub slot: (u64, usize),
+    pub cluster: u32,
+    pub size: u32,
+    pub off: u32,
+    pub data: &'a [u8],
+    pub who: &'a str,
+    pub named: bool,
+}
+
+impl MountTable {
+    /// The FAT slot of `path` (`None`: not a FAT entry — another backend, or a volume root).
+    pub fn fat_slot(&self, path: &str) -> Option<Result<FatSlot, VfsError>> {
+        let (b, rel) = self.resolve(path).ok()?;
+        if components(rel).next().is_none() {
+            return None;
+        }
+        b.fat_slot(rel)
+    }
+
+    /// A write through a FAT pin opened at `path` (the mount it was opened on).
+    #[allow(clippy::too_many_arguments)]
+    pub fn fat_pin_write(&self, path: &str, slot: (u64, usize), cluster: u32, size: u32, off: u32, data: &[u8], who: &str, named: bool) -> Result<(usize, u32), VfsError> {
+        let (b, rel) = self.resolve(path)?;
+        b.fat_pin_write(rel, FatPinWrite { slot, cluster, size, off, data, who, named })
+    }
+}
+
+impl FatBackend {
+    fn fat_slot_of(&self, rel: &str) -> Result<FatSlot, VfsError> {
+        let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        let (parent, leaf) = self.parent(&fs, rel)?;
+        let (_, lba, off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
+        let raw = fs.entry_raw_at(lba, off).map_err(fat_err)?;
+        Ok((self.source, lba, off, raw))
+    }
+
+    fn fat_pin_write_of(&self, rel: &str, w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> {
+        if w.named {
+            self.authorize_write(rel, w.who, pathauth_core::Want::Modify)?;
+        }
+        let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        if !w.named {
+            return fs.write_at(w.cluster, w.size, w.off, w.data).map(|n| (n, w.cluster)).map_err(fat_err);
+        }
+        match fs.write_grow(w.cluster, w.size, w.slot.0, w.slot.1, w.off, w.data) {
+            Ok((n, _, first)) => Ok((n, first)),
+            Err(crate::fs::fat::FatError::BadChain) if w.off > w.size => Err(VfsError::Unsupported),
+            Err(e) => Err(fat_err(e)),
+        }
+    }
+}
+
+/// `FatBackend::unlink` of a pinned entry: mark the name deleted only; the chain stays allocated (recorded in the
+/// open-object table) until the last pin goes — or is freed now if it went meanwhile.
+fn fat_unlink_pinned(fs: &crate::fs::fat::FatFs, source: crate::fs::fat::BlockSource, lba: u64, off: usize, cluster: u32) -> Result<(), VfsError> {
+    let marked = fs.mark_dir_deleted(lba, off);
+    let held = crate::fs::openobj::fat_end_unlink(source, lba, off, marked.is_ok());
+    marked.map_err(fat_err)?;
+    if !held {
+        let _ = fs.free_chain(cluster);
+    }
+    serial_println!("[openobj] fat orphan held={} cluster={}", held, cluster);
+    Ok(())
 }

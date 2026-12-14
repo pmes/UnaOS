@@ -29,10 +29,13 @@ pub struct MountKey {
 }
 
 /// The object's identity on its mount.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ObjKey {
     /// A native UnaFS inode id.
     Native(u64),
+    /// A FAT directory entry (commit 12): its table serial, its block source, its slot, and what the entry was at
+    /// pin time (`pathauth_core::fat_obj_live` compares the slot's raw bytes with it on every use).
+    Fat { serial: u64, source: crate::fs::fat::BlockSource, lba: u64, off: usize, rec: pathauth_core::FatPinRec },
     /// A volume with no object key of its own yet: the path the object was authorized at.
     Path(String),
 }
@@ -52,6 +55,23 @@ pub enum State {
 struct Entry {
     count: u32,
     state: State,
+    /// A FAT object's slot and chain (the chain and size are what an orphan keeps).
+    fat: Option<FatEnt>,
+}
+
+#[derive(Clone, Copy)]
+struct FatEnt {
+    source: crate::fs::fat::BlockSource,
+    lba: u64,
+    off: usize,
+    cluster: u32,
+    size: u32,
+}
+
+/// A queued orphan whose last pin went.
+enum Reap {
+    Native(u64),
+    Fat(crate::fs::fat::BlockSource, u32),
 }
 
 static OPEN: crate::sync::Mutex<BTreeMap<(MountKey, u64), Entry>> = crate::sync::Mutex::new(BTreeMap::new());
@@ -76,6 +96,29 @@ pub type ObjRef = Arc<Pin>;
 
 impl Drop for Pin {
     fn drop(&mut self) {
+        if let ObjKey::Fat { serial, .. } = self.key {
+            let k = (self.mk, serial);
+            let reap = open_table(|t| {
+                let last = match t.get_mut(&k) {
+                    Some(e) => {
+                        e.count = e.count.saturating_sub(1);
+                        (e.count == 0).then_some((e.state, e.fat))
+                    }
+                    None => None,
+                };
+                if last.is_some() {
+                    t.remove(&k);
+                }
+                match last {
+                    Some((State::Orphan, Some(f))) => Some((f.source, f.cluster)),
+                    _ => None,
+                }
+            });
+            if let Some((src, cl)) = reap {
+                crate::arch::without_interrupts(|| REAP.lock().push(Reap::Fat(src, cl)));
+                REAP_PENDING.store(true, core::sync::atomic::Ordering::Release);
+            }
+        }
         if let ObjKey::Native(id) = self.key {
             let k = (self.mk, id);
             let reap = open_table(|t| {
@@ -93,7 +136,7 @@ impl Drop for Pin {
             });
             if reap {
                 // No I/O here: the last holder of an orphan queues it; `reap` frees it at the next quiet point.
-                crate::arch::without_interrupts(|| REAP.lock().push(id));
+                crate::arch::without_interrupts(|| REAP.lock().push(Reap::Native(id)));
                 REAP_PENDING.store(true, core::sync::atomic::Ordering::Release);
             }
         }
@@ -101,7 +144,7 @@ impl Drop for Pin {
 }
 
 /// PATHAUTH3 R2.5 (SR10269): native orphans whose last pin went, waiting for `reap`.
-static REAP: crate::sync::Mutex<Vec<u64>> = crate::sync::Mutex::new(Vec::new());
+static REAP: crate::sync::Mutex<Vec<Reap>> = crate::sync::Mutex::new(Vec::new());
 pub static REAP_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// The orphan directory was made (and emptied) by this boot's stamp step: a pinned unlink may move a file there.
 pub static ORPHANS_READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -142,7 +185,14 @@ pub fn reap() {
     if !REAP_PENDING.swap(false, core::sync::atomic::Ordering::AcqRel) {
         return;
     }
-    let ids: Vec<u64> = crate::arch::without_interrupts(|| core::mem::take(&mut *REAP.lock()));
+    let all: Vec<Reap> = crate::arch::without_interrupts(|| core::mem::take(&mut *REAP.lock()));
+    let mut ids: Vec<u64> = Vec::new();
+    for r in all {
+        match r {
+            Reap::Native(id) => ids.push(id),
+            Reap::Fat(src, cl) => fat_reap(src, cl),
+        }
+    }
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     {
         let n = ids.len();
@@ -189,7 +239,7 @@ pub fn open_obj(path: &str, read: bool, write: bool, who: &str) -> Result<ObjRef
             let mut bound = 0u64;
             let r = crate::fs::vfs::native_obj_open(&abs, who, read, write, &mut |id| {
                 bound = id;
-                open_table(|t| t.entry((mk, id)).or_insert(Entry { count: 0, state: State::Live }).count += 1);
+                open_table(|t| t.entry((mk, id)).or_insert(Entry { count: 0, state: State::Live, fat: None }).count += 1);
             });
             match r {
                 Ok((id, _, _)) => {
@@ -217,6 +267,10 @@ pub fn open_obj(path: &str, read: bool, write: bool, who: &str) -> Result<ObjRef
         mt.authorize_write(path, who, pathauth_core::Want::Modify)?;
     }
     let vol = mt.volume_id(path).ok().flatten().unwrap_or(0);
+    if let Some(slot) = mt.fat_slot(path) {
+        let (source, lba, off, raw) = slot?;
+        return fat_bind(vol, source, lba, off, raw, path, write, who);
+    }
     Ok(Arc::new(Pin { mk: MountKey { vol, inst: 0 }, key: ObjKey::Path(String::from(path)), path: String::from(path), write, who: String::from(who) }))
 }
 
@@ -230,6 +284,7 @@ pub fn read_obj(pin: &Pin, off: u64, len: usize) -> Result<Vec<u8>, VfsError> {
         }
         #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
         ObjKey::Native(_) => Err(VfsError::Unsupported),
+        ObjKey::Fat { .. } => fat_read(pin, off, len),
         ObjKey::Path(p) => crate::shell::vfs_mount_table().read(p, off, len),
     }
 }
@@ -244,6 +299,7 @@ pub fn stat_obj(pin: &Pin) -> Result<(bool, u64, Option<u64>), VfsError> {
         }
         #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
         ObjKey::Native(_) => Err(VfsError::Unsupported),
+        ObjKey::Fat { .. } => fat_stat(pin),
         ObjKey::Path(p) => crate::shell::vfs_mount_table().stat(p).map(|s| (s.kind == crate::fs::vfs::NodeKind::Dir, s.size, s.mtime)),
     }
 }
@@ -261,6 +317,7 @@ pub fn write_obj(pin: &Pin, off: u64, data: &[u8]) -> Result<usize, VfsError> {
         }
         #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
         ObjKey::Native(_) => Err(VfsError::Unsupported),
+        ObjKey::Fat { .. } => fat_write(pin, off, data),
         ObjKey::Path(p) => crate::shell::vfs_mount_table().write(p, off, data, &pin.who),
     }
 }
@@ -278,6 +335,7 @@ pub fn truncate_obj(pin: &Pin, len: u64) -> Result<(), VfsError> {
         }
         #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
         ObjKey::Native(_) => Err(VfsError::Unsupported),
+        ObjKey::Fat { .. } => fat_truncate(pin, len),
         ObjKey::Path(p) => crate::shell::vfs_mount_table().truncate(p, len, &pin.who),
     }
 }
@@ -287,5 +345,208 @@ fn gone_check(id: u64) -> Result<State, VfsError> {
     match native_pins(id).1 {
         State::Gone => Err(VfsError::NoSuchPath),
         s => Ok(s),
+    }
+}
+
+// =====================================================================================================================
+// PATHAUTH3 R2.5 / R2.6 / C7 (SR10269) — FAT open objects. A pin holds the directory entry's slot and what the entry
+// was; every use reads the slot's raw 32 bytes (`FatFs::entry_raw_at`) and asks `pathauth_core::fat_obj_live`. An
+// unlink of a pinned entry marks the name deleted only (U11-M2's precedent): the chain stays allocated, recorded in the
+// table, until the last pin goes; `reap` frees it. `fat.rs` calls `fat_slot_gone` / `fat_chain_gone` at the top of
+// `mark_dir_deleted` / `free_chain`, so any other delete of a pinned entry turns its pins `Gone` (-ENOENT).
+// Lock order: the volume-bind table (INST) before OPEN; OPEN is never held across disk I/O.
+// =====================================================================================================================
+
+static FAT_SERIAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+
+fn fat_inst(source: crate::fs::fat::BlockSource) -> u32 {
+    crate::fs::volbind::instance_of(crate::fs::volbind::Key::Src(source)).unwrap_or(0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fat_bind(vol: u64, source: crate::fs::fat::BlockSource, lba: u64, off: usize, raw: [u8; 32], path: &str, write: bool, who: &str) -> Result<ObjRef, VfsError> {
+    let mk = MountKey { vol, inst: fat_inst(source) };
+    let rec = pathauth_core::FatPinRec::of(&raw);
+    let size = u32::from_le_bytes([raw[28], raw[29], raw[30], raw[31]]);
+    let serial = open_table(|t| {
+        let at = |e: &Entry| e.fat.is_some_and(|f| f.source == source && f.lba == lba && f.off == off);
+        if t.iter().any(|(k, e)| k.0 == mk && e.state == State::Unlinking && at(e)) {
+            return Err(VfsError::Backend("busy"));
+        }
+        let found = t.iter_mut().find(|(k, e)| k.0 == mk && e.state == State::Live && at(e)).map(|(k, e)| {
+            e.count += 1;
+            k.1
+        });
+        Ok(found.unwrap_or_else(|| {
+            let s = FAT_SERIAL.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            t.insert((mk, s), Entry { count: 1, state: State::Live, fat: Some(FatEnt { source, lba, off, cluster: rec.cluster, size }) });
+            s
+        }))
+    })?;
+    Ok(Arc::new(Pin { mk, key: ObjKey::Fat { serial, source, lba, off, rec }, path: String::from(path), write, who: String::from(who) }))
+}
+
+/// The pinned FAT object now: `(state, first cluster, size, is_dir)`, after the instance and liveness checks.
+fn fat_now(pin: &Pin) -> Result<(State, u32, u32, bool), VfsError> {
+    let ObjKey::Fat { serial, source, lba, off, rec } = pin.key else { return Err(VfsError::Unsupported) };
+    if pin.mk.inst != 0 && crate::fs::volbind::instance_of(crate::fs::volbind::Key::Src(source)) != Some(pin.mk.inst) {
+        serial_println!("[openobj] io refused reason=instance-gone path={}", pin.path);
+        return Err(VfsError::Backend("io"));
+    }
+    let ent = open_table(|t| t.get(&(pin.mk, serial)).map(|e| (e.state, e.fat)));
+    let Some((state, Some(f))) = ent else { return Err(VfsError::NoSuchPath) };
+    match state {
+        State::Gone => Err(VfsError::NoSuchPath),
+        State::Orphan => Ok((State::Orphan, f.cluster, f.size, false)),
+        s => {
+            let fs = crate::fs::fat::mount_source(source).map_err(|_| VfsError::Backend("io"))?;
+            let raw = fs.entry_raw_at(lba, off).map_err(|_| VfsError::Backend("io"))?;
+            if !pathauth_core::fat_obj_live(&raw, &rec) {
+                open_table(|t| {
+                    if let Some(e) = t.get_mut(&(pin.mk, serial)) {
+                        if e.state == State::Live {
+                            e.state = State::Gone;
+                        }
+                    }
+                });
+                return Err(VfsError::NoSuchPath);
+            }
+            let size = u32::from_le_bytes([raw[28], raw[29], raw[30], raw[31]]);
+            Ok((s, pathauth_core::fat_raw_cluster(&raw), size, raw[11] & 0x10 != 0))
+        }
+    }
+}
+
+fn fat_source_of(pin: &Pin) -> crate::fs::fat::BlockSource {
+    match pin.key {
+        ObjKey::Fat { source, .. } => source,
+        _ => crate::fs::fat::BlockSource::Default,
+    }
+}
+
+fn fat_read(pin: &Pin, off: u64, len: usize) -> Result<Vec<u8>, VfsError> {
+    let (_, cluster, size, dir) = fat_now(pin)?;
+    if dir {
+        return Err(VfsError::IsADirectory);
+    }
+    if off >= size as u64 || len == 0 {
+        return Ok(Vec::new());
+    }
+    let fs = crate::fs::fat::mount_source(fat_source_of(pin)).map_err(|_| VfsError::Backend("io"))?;
+    let mut out = Vec::new();
+    fs.read_at(cluster, size, off as u32, &mut out, len).map_err(|_| VfsError::Backend("io"))?;
+    Ok(out)
+}
+
+fn fat_stat(pin: &Pin) -> Result<(bool, u64, Option<u64>), VfsError> {
+    let (_, _, size, dir) = fat_now(pin)?;
+    Ok((dir, size as u64, None))
+}
+
+fn fat_write(pin: &Pin, off: u64, data: &[u8]) -> Result<usize, VfsError> {
+    let ObjKey::Fat { serial, lba, off: slot, .. } = pin.key else { return Err(VfsError::Unsupported) };
+    let (state, cluster, size, dir) = fat_now(pin)?;
+    if dir {
+        return Err(VfsError::IsADirectory);
+    }
+    let named = state != State::Orphan;
+    let off32: u32 = off.try_into().map_err(|_| VfsError::Unsupported)?;
+    if !named && off32 as u64 + data.len() as u64 > size as u64 {
+        serial_println!("[openobj] fat orphan grow refused");
+        return Err(VfsError::Backend("io"));
+    }
+    let mt = crate::shell::vfs_mount_table();
+    let (n, new_first) = mt.fat_pin_write(&pin.path, (lba, slot), cluster, size, off32, data, &pin.who, named)?;
+    if new_first != cluster {
+        open_table(|t| {
+            if let Some(Entry { fat: Some(f), .. }) = t.get_mut(&(pin.mk, serial)) {
+                f.cluster = new_first;
+            }
+        });
+    }
+    Ok(n)
+}
+
+fn fat_truncate(pin: &Pin, len: u64) -> Result<(), VfsError> {
+    let (_, _, size, dir) = fat_now(pin)?;
+    if dir {
+        return Err(VfsError::IsADirectory);
+    }
+    if len == size as u64 {
+        return Ok(());
+    }
+    if len > size as u64 {
+        let zeros = alloc::vec![0u8; (len - size as u64) as usize];
+        return fat_write(pin, size as u64, &zeros).map(|_| ());
+    }
+    serial_println!("[openobj] fat shrink refused path={} (no in-place shrink through an open object)", pin.path);
+    Err(VfsError::Backend("io"))
+}
+
+/// `fat.rs` hook (top of `mark_dir_deleted`): a live pinned entry at this slot is gone (an `Unlinking` one is this
+/// table's own deferred unlink and is left alone).
+pub fn fat_slot_gone(source: crate::fs::fat::BlockSource, lba: u64, off: usize) {
+    open_table(|t| {
+        for e in t.values_mut() {
+            if e.state == State::Live && e.fat.is_some_and(|f| f.source == source && f.lba == lba && f.off == off) {
+                e.state = State::Gone;
+            }
+        }
+    });
+}
+
+/// `fat.rs` hook (top of `free_chain`): a live pinned entry on this chain is gone.
+pub fn fat_chain_gone(source: crate::fs::fat::BlockSource, cluster: u32) {
+    if cluster < 2 {
+        return;
+    }
+    open_table(|t| {
+        for e in t.values_mut() {
+            if e.state == State::Live && e.fat.is_some_and(|f| f.source == source && f.cluster == cluster) {
+                e.state = State::Gone;
+            }
+        }
+    });
+}
+
+/// `FatBackend::unlink` step 2: the entry at this slot is pinned → `Unlinking` (true; the caller marks the name
+/// deleted only); not pinned → false (today's delete).
+pub fn fat_begin_unlink(source: crate::fs::fat::BlockSource, lba: u64, off: usize, cluster: u32, size: u32) -> bool {
+    open_table(|t| {
+        let mut any = false;
+        for e in t.values_mut() {
+            if e.state == State::Live && e.count > 0 && e.fat.is_some_and(|f| f.source == source && f.lba == lba && f.off == off) {
+                e.state = State::Unlinking;
+                e.fat = Some(FatEnt { source, lba, off, cluster, size });
+                any = true;
+            }
+        }
+        any
+    })
+}
+
+/// After the name is marked deleted: `Orphan` (chain kept). `true` when a pin still holds it; `false` = the last pin
+/// went meanwhile and the caller frees the chain now. `ok = false` (the mark failed): back to `Live`.
+pub fn fat_end_unlink(source: crate::fs::fat::BlockSource, lba: u64, off: usize, ok: bool) -> bool {
+    open_table(|t| {
+        let mut held = false;
+        for e in t.values_mut() {
+            if e.state == State::Unlinking && e.fat.is_some_and(|f| f.source == source && f.lba == lba && f.off == off) {
+                e.state = if ok { State::Orphan } else { State::Live };
+                held |= e.count > 0;
+            }
+        }
+        held
+    })
+}
+
+/// Free a FAT orphan's chain (its last pin went). The volume gone: the entry is dropped (lost clusters, benign).
+fn fat_reap(source: crate::fs::fat::BlockSource, cluster: u32) {
+    match crate::fs::fat::mount_source(source) {
+        Ok(fs) => match fs.free_chain(cluster) {
+            Ok(c) => serial_println!("[openobj] fat orphan freed clusters={}", c.len()),
+            Err(_) => serial_println!("[openobj] fat orphan dropped reason=chain"),
+        },
+        Err(_) => serial_println!("[openobj] fat orphan dropped reason=volume-gone"),
     }
 }

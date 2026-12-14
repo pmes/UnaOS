@@ -3991,7 +3991,7 @@ impl FatFs {
     /// safety-critical FIRST step of any delete: after it the file is gone from the directory, but its clusters
     /// are still marked used — a crash here loses clusters (benign, chkdsk-reclaimable), never aliases live data.
     pub fn mark_dir_deleted(&self, dir_lba: u64, dir_off: usize) -> Result<(), FatError> {
-        if dir_off + 32 > SECTOR_SIZE {
+        crate::fs::openobj::fat_slot_gone(self.source, dir_lba, dir_off); if dir_off + 32 > SECTOR_SIZE { // PATHAUTH3 R2.5 (SR10269): a pinned entry deleted by any path is gone to its holders
             return Err(FatError::Io);
         }
         // F3-M2: the sector RMW under DIR_MUTATION — a racing size-publish RMW of a sibling slot in this
@@ -4013,7 +4013,7 @@ impl FatFs {
     /// freeing a chain a live entry still points at would alias. A 0-length file (`first_cluster == 0`) owns no
     /// clusters, so this is a no-op returning the empty chain.
     pub fn free_chain(&self, first_cluster: u32) -> Result<alloc::vec::Vec<u32>, FatError> {
-        let chain = self.chain_clusters(first_cluster)?;
+        crate::fs::openobj::fat_chain_gone(self.source, first_cluster); let chain = self.chain_clusters(first_cluster)?; // PATHAUTH3 R2.5 (SR10269)
         for &c in &chain {
             self.set_fat_entry(c, 0)?;
         }
@@ -7094,4 +7094,19 @@ fn push_nvme_sources(_out: &mut alloc::vec::Vec<BlockSource>) {}
 pub fn preemptoff_span_probe() -> ((bool, bool), (bool, bool)) {
     let probe = || (!crate::arch::irqs_masked(), crate::arch::sched::preemptoff::witness().0);
     (with_fat_lock(probe), with_dir_lock(probe))
+}
+
+// PATHAUTH3 R2.6 (LEDGER SR10269): the raw 32 bytes of the directory slot at (`dir_lba`, `dir_off`) — one sector read.
+// `DirEntry` does not keep the create stamp; `pathauth_core::fat_obj_live` compares it.
+impl FatFs {
+    pub fn entry_raw_at(&self, dir_lba: u64, dir_off: usize) -> Result<[u8; 32], FatError> {
+        if dir_off + 32 > SECTOR_SIZE {
+            return Err(FatError::Io);
+        }
+        let mut buf = [0u8; SECTOR_SIZE];
+        self.rd_sector(dir_lba, &mut buf)?;
+        let mut raw = [0u8; 32];
+        raw.copy_from_slice(&buf[dir_off..dir_off + 32]);
+        Ok(raw)
+    }
 }
