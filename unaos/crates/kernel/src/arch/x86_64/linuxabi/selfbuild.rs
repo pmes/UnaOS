@@ -86,7 +86,6 @@ fn exists(path: &str) -> Option<u64> {
 /// probe_missing=[…] -> PASS|FAIL|SKIP ::`. PASS = tcc compiled HELLO.C into a file AND that file ran and printed its line.
 /// The probe is measurement (its count and `-ENOSYS` list), not part of the verdict.
 pub fn selftest() {
-    let out = alloc::format!("{}hello.lnx", super::sys::home_prefix());
     if exists(TCC).is_none() || exists(SRC).is_none() {
         serial_println!(
             ":: SELFBUILD1: tcc=skip hello=skip probe=none probe_syscalls=0 probe_missing=[] -> SKIP reason=tcc-hello-not-staged ::"
