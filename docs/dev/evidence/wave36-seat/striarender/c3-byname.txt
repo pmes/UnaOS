@@ -1,0 +1,6 @@
+cargo test -p stria --test nle nlesizeswitch: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1394 filtered out; finished in 24.40s
+cargo test -p stria --test nle striaspeedreverse: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1392 filtered out; finished in 0.04s
+cargo test -p stria --test nle striaseqholes: test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 1371 filtered out; finished in 0.08s
+cargo test -p stria --test nle striaproxy: test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 1362 filtered out; finished in 3.47s
+cargo test -p stria --test nle striastack: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 1389 filtered out; finished in 0.17s
+cargo test -p stria --test nle striatitle: test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 1377 filtered out; finished in 0.17s

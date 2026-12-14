@@ -414,3 +414,61 @@ fn striarender_sound_preroll_makes_reverse_windows_exact() {
         assert_eq!(got, one, "windows of {frames} frames");
     }
 }
+
+// ---- STRIAPAN (LEDGER SR861) / STRIAPANAUTOMATION (LEDGER SR9050): the pan in the mix, moved with `mix_into` from Stria's
+// nle.rs by STRIARENDER C4 (LEDGER SR1362); the assertions are the host's, unchanged. ----
+
+fn pan_layer(pan_cq8: i8) -> crate::schedule::Layer {
+    crate::schedule::Layer { track: 0, src: SourceId(0), src_t: 0, seek: None, gain_cdb: 0, pan_cq8, pan_to: pan_cq8, env: [crate::schedule::ENV_ONE, crate::schedule::ENV_ONE] }
+}
+
+/// A stereo frame through `mix_into` at centre is the unpanned arithmetic exactly; hard left / right keep their own
+/// channel at +3.01 dB (x 92681 / 65536) and silence the other; mono ignores pan.
+#[test]
+fn striapan_mix_into_stereo_and_mono() {
+    use super::sound::{mix_into, to_i16};
+    use crate::schedule::pan_mix_q16 as pan_mix;
+    let pcm = [0.5f32, -0.25, 0.125, 0.75];
+    let mix = |p: i8, ch: usize| {
+        let mut acc = alloc::vec![0i64; pcm.len()];
+        mix_into(&mut acc, &pcm, &pan_layer(p), (pcm.len() / ch) as i64, 0, ch);
+        acc
+    };
+    let plain: Vec<i64> = pcm.iter().map(|&x| to_i16(x)).collect();
+    assert_eq!(mix(0, 2), plain, "centre is unity");
+    assert_eq!(pan_mix(0, 2), [65536, 65536]);
+    assert_eq!(pan_mix(127, 2), [0, 92681]);
+    assert_eq!(pan_mix(-128, 2), [92681, 0]);
+    let g = |x: i64| (x * (65536 * 92681 >> 16) * 65536) >> 32;
+    assert_eq!(mix(-127, 2), alloc::vec![g(plain[0]), 0, g(plain[2]), 0]);
+    assert_eq!(mix(127, 2), alloc::vec![0, g(plain[1]), 0, g(plain[3])]);
+    assert_eq!(mix(127, 1), plain, "a mono render ignores pan");
+    assert_eq!(mix(-128, 1), plain);
+}
+
+/// A stereo layer panned from hard left at its first tick to hard right at its end edge ramps each channel's factor
+/// linearly over the run; a layer with equal edges mixes exactly as the static pan.
+#[test]
+fn striapanautomation_mix_into_ramps_between_edges() {
+    use super::sound::{mix_into, to_i16};
+    use crate::schedule::pan_mix_q16 as pan_mix;
+    let pcm = [0.5f32; 8];
+    let l = crate::schedule::Layer { pan_cq8: -127, pan_to: 127, ..pan_layer(0) };
+    let mut acc = alloc::vec![0i64; pcm.len()];
+    mix_into(&mut acc, &pcm, &l, 4, 0, 2);
+    let (hi, x) = (92681i64, to_i16(0.5));
+    let f = |a: i64, b: i64, j: i64| (x * (65536 * (a + (b - a) * j / 4) >> 16) * 65536) >> 32;
+    let want: Vec<i64> = (0..4).flat_map(|j| [f(hi, 0, j), f(0, hi, j)]).collect();
+    assert_eq!(acc, want);
+    assert_eq!((acc[0], acc[1]), (f(hi, 0, 0), 0), "the first frame is the hard-left edge");
+    let flat = crate::schedule::Layer { pan_cq8: 64, pan_to: 64, ..l };
+    let (mut a, mut b) = (alloc::vec![0i64; 8], alloc::vec![0i64; 8]);
+    mix_into(&mut a, &pcm, &flat, 4, 0, 2);
+    let w = pan_mix(64, 2);
+    for (j, fr) in pcm.chunks(2).enumerate() {
+        for (c, &s) in fr.iter().enumerate() {
+            b[j * 2 + c] += (to_i16(s) * (65536 * w[c] >> 16) * 65536) >> 32;
+        }
+    }
+    assert_eq!(a, b, "equal edges are the static pan");
+}

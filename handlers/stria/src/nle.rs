@@ -50,7 +50,7 @@ use gneiss_pal::dsp::audio::resample;
 use gneiss_pal::dsp::audio_track::{AudioTrackDecoder, Timing};
 use gneiss_pal::dsp::demux::{DecodeTime, Demuxer, TrackKind, build};
 use gneiss_pal::dsp::video::{Frame, VideoDecoder, decoder_for, reorder_depth, colour_of};
-use timeline_core::schedule::{AudioRun, Layer, ScheduleError, audio_runs, schedule};
+use timeline_core::schedule::{ScheduleError, schedule};
 use timeline_core::{Kind, SizePolicy, SourceId, SourceIndex, Timebase, Timeline};
 use crate::decode_swap::{DecodeSwap, Swap};
 use gneiss_pal::dsp::demux::Track;
@@ -305,8 +305,7 @@ fn samples(ns: i64, rate: u32) -> i64 {
 }
 
 /// A video decode run from one keyframe.
-struct Vid {
-    src: SourceId,
+pub(crate) struct Vid {
     origin: i64,
     track_id: u32,
     cursor: Demuxer,
@@ -318,13 +317,9 @@ struct Vid {
     /// SWAPBACK-NLECACHE (SR388): the reel's slot this run's decoder and swap go back to when it closes.
     park: ReelPark,
     pending: VecDeque<Frame>,
-    peeked: Option<Frame>,
-    last: Option<Frame>,
     done: bool,
-    /// NLESIZESWITCH (SR384): the size of the last frame this run showed (`reel_rgba`'s one line per change).
-    size: Option<(u32, u32)>,
-    /// STRIASPEEDREVERSE (SR9067): the frames a BACKWARD run decoded up to its target (the last [`timeline_core::schedule::BACK_CACHE`]), served in reverse.
-    back: VecDeque<Frame>,
+    /// STRIARENDER (SR1361): the run decodes the source's attached proxy (its size seeded, no size line per paint).
+    proxied: bool,
 }
 
 impl Vid {
@@ -344,7 +339,7 @@ impl Vid {
         if let Some(hit) = swap.reseed(&mut dec, track, &cursor, origin + key_ns) { // SWAPBACKSEEK (SR353): the run's keyframe with every set in effect there
             log::info!("[STRIA] :: nle reseed reel={} cache={}", src.0, if hit { "hit" } else { "miss" });
         }
-        Ok(Vid { src, origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), peeked: None, last: None, done: false, size: None, back: VecDeque::new() })
+        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), done: false, proxied: false })
     }
     fn pull(&mut self) -> Result<Option<Frame>, RenderError> {
         loop {
@@ -368,27 +363,6 @@ impl Vid {
             }
         }
     }
-    /// The frame on screen at source time `target` (ns): the first frame within `tol` of it; frames before are
-    /// decoded unseen; if the next frame is later (a source slower than the timeline) the last one holds.
-    fn show(&mut self, target: i64, tol: i64, runup: &mut u64) -> Result<Frame, RenderError> {
-        loop {
-            if self.peeked.is_none() {
-                self.peeked = self.pull()?;
-            }
-            let Some(f) = self.peeked.as_ref() else { return Err(RenderError::Short(self.src)) };
-            let rel = f.pts_ns - self.origin;
-            if rel < target - tol {
-                *runup += 1;
-                self.last = self.peeked.take();
-                continue;
-            }
-            if rel <= target + tol {
-                self.last = self.peeked.take();
-                return Ok(self.last.clone().expect("just set"));
-            }
-            return Ok(self.last.clone().unwrap_or_else(|| f.clone()));
-        }
-    }
 }
 
 /// An audio decode run from one sync point; `buf[0]` is source sample `buf_at`.
@@ -404,9 +378,6 @@ struct Aud {
     buf_at: i64,
     started: bool,
     done: bool,
-    /// NLE4B: the windowed-sinc converter (its table) for the last output rate asked of `take_at`.
-    rs: Option<resample::Sinc>,
-    kept: Option<Kept>, // STRIASPEEDPITCHPRESERVE (SR9921): a kept-pitch clip's stretch stream on this slot (file tail)
 }
 
 impl Aud {
@@ -422,12 +393,7 @@ impl Aud {
         let mut cursor = m.demux.share();
         cursor.seek_track(i, origin + key_ns);
         let ch = channels.max(1) as usize;
-        Ok(Aud { src, origin, track_id: track.id, rate, ch, cursor, dec, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None, kept: None })
-    }
-    /// Source samples `start..start + n`, interleaved (sample-exact; a hole in the stream is silence).
-    fn take(&mut self, start: i64, n: i64) -> Result<Vec<f32>, RenderError> {
-        self.fill(start + n, false)?;
-        Ok(self.drain(start, n))
+        Ok(Aud { src, origin, track_id: track.id, rate, ch, cursor, dec, buf: Vec::new(), buf_at: 0, started: false, done: false })
     }
     /// Decode until source sample `want` is buffered; at the stream's end `Short`, or (`soft`) whatever there is.
     fn fill(&mut self, want: i64, soft: bool) -> Result<(), RenderError> {
@@ -490,152 +456,64 @@ impl Aud {
     }
 }
 
-/// Render output ticks `range` of `tl` (see the module docs).
+/// Render output ticks `range` of `tl` (see the module docs). STRIARENDER (LEDGER SR1361): the video road is
+/// timeline_core's `render` (the ONE engine both faces drive), over this crate's [`Host`] source; this fn drives its steps
+/// in the schedule's order with the sink's stop and frame-wanted per step, one PCM call per audio run (STRIARENDER C4,
+/// LEDGER SR1362: the sound is the engine's too, one stream).
 pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sink: &mut dyn RenderSink) -> Result<RenderReport, RenderError> {
-    let on = tl.playing(); let tl: &Timeline = &on; let steps = schedule(tl, range.clone(), &SeqRated(sources, tl)).map_err(RenderError::Schedule)?; // STRIASEQFACE (SR9088): the length check reads each sequence reel's effective rate (file tail); STRIACLIPOFFMORE (SR9219): ONE playing view per render (timeline_core `Timeline::playing`): the schedule, the audio runs and the render's own reads
-    let runs = audio_runs(tl, range, &SeqRated(sources, tl)).map_err(RenderError::Schedule)?; // STRIASEQFACE (SR9088): the same length check (file tail)
+    use timeline_core::render::{Budget, Next, Options, Renderer};
+    let on = tl.playing(); let tl: &Timeline = &on; // STRIACLIPOFFMORE (SR9219): ONE playing view per render
+    let mut host = Host { s: sources, tl };
+    let opt = Options { rate: (sources.audio_rate > 0).then_some(sources.audio_rate), proxy: sink.proxy() }; // STRIAPROXYMEDIA (SR882): the sink says whether an attached proxy decodes
+    let mut rr = Renderer::new(tl, range, &host, &SeqRated(sources, tl), Budget::UNBOUNDED, opt).map_err(from_core)?; // STRIASEQFACE (SR9088): the schedule reads each sequence reel's effective rate
     let mut r = RenderReport::default();
-    let afmt = format_walk(tl, &steps, sources, &mut r)?; // STRIAAACRATECAPFACE (SR9871): the format walk, ONE fn the face's export check asks too (file tail)
-    title_size(tl, sources, &steps, &mut r); if r.width == 0 && steps.iter().find(|s| s.kind == Kind::Video).is_some_and(|s| sink.frame_wanted(s.out_t)) { // STRIATITLECLIP (SR828): a title-only range's size (file tail); STRIALOUDNESSNEXT (SR995): only a sink that wants the first video frame is refused (file tail)
+    (r.width, r.height) = rr.size();
+    if r.width == 0 && rr.steps().iter().find(|s| s.kind == Kind::Video).is_some_and(|s| sink.frame_wanted(s.out_t)) { // STRIALOUDNESSNEXT (SR995): only a sink that wants the first video frame is refused
         return Err(RenderError::NoSize);
     }
+    let afmt = rr.format();
     if let Some((rate, ch)) = afmt {
         (r.rate, r.channels) = (rate, ch);
     }
-    let (w, h) = (r.width, r.height);
-    let black: Vec<u8> = [0u8, 0, 0, 255].repeat(w as usize * h as usize);
-    let tol = tl.tb.to_ns(1) / 2; let proxy = sink.proxy(); // STRIAPROXYMEDIA (SR882): the sink says whether an attached proxy decodes (file tail)
-    let mut vmix_run: Option<Vid> = None; let mut stack_runs: [Option<Vid>; timeline_core::schedule::STACK_UNDER] = Default::default(); // STRIASTACK (SR9066): each stack layer's own run. NLE3: a transition's outgoing run
-    let mut vid: Option<Vid> = None;
-    // NLE4: one audio decoder per track; the k-th audio step is the k-th mix run.
-    let mut auds: Vec<Option<Aud>> = (0..2 * tl.tracks.len()).map(|_| None).collect(); // NLE3b: + the under slots
-    let mut run_of = runs.iter(); let mut stand_in_audio: Vec<SourceId> = Vec::new(); // NLESTANDINAUDIOEDITOR (SR713): the reels whose audio drew the silent stand-in
-    for s in &steps {
-        if sink.stop() { r.stopped = Some(s.out_t); break; } if s.kind == Kind::Video && !sink.frame_wanted(s.out_t) { continue; } if s.kind == Kind::Video && w == 0 { return Err(RenderError::NoSize); } // STRIALOUDNESSNEXT (SR995): a wanted frame with nothing sized is refused at its step; STRIALOUDNESSMORE (SR961): a sink that declines the frame costs no decode; NLE5DEXPORTSTOP (SR705): the sink said stop: no decode past this step
-        match (s.kind, s.src) {
-            (Kind::Video, None) => {
-                timeline_core::vmix::hand_on(s, &mut vid, &mut vmix_run, &mut stack_runs, |v| v.src); vmix_take(s, &mut vid, &mut vmix_run); timeline_core::vmix::take_stack(s, &mut stack_runs); // STRIASTACKINDEX (SR9173): the runs moved between slots first (timeline_core vmix.rs tail, the later handoff over SR9092's hand_stack); STRIASTACKKERNEL (SR9092): a layer that changes slot keeps its run; STRIASTACK (SR9066). NLE3cBLACK: a to-black tick takes the live outgoing run; a gap drops it
-                match s.vmix {
-                    Some(_) => sink.frame(s.out_t, w, h, &vmix_frame(tl, sources, s, &mut vmix_run, &mut stack_runs, &black, w, h, tol, &mut r, proxy)?),
-                    None => sink.frame(s.out_t, w, h, &black),
-                }
+    while let Some(n) = rr.next_step() {
+        let s = match n {
+            Next::Video(s) | Next::Audio(s, _) => s,
+        };
+        if sink.stop() { r.stopped = Some(s.out_t); break; } // NLE5DEXPORTSTOP (SR705): the sink said stop: no decode past this step
+        match n {
+            Next::Video(s) => {
+                if !sink.frame_wanted(s.out_t) { continue; } // STRIALOUDNESSMORE (SR961): a sink that declines the frame costs no decode
+                if r.width == 0 { return Err(RenderError::NoSize); }
+                let (fw, fh, rgba) = rr.frame(&mut host, &s).map_err(from_core)?;
+                sink.frame(s.out_t, fw, fh, &rgba);
                 r.frames += 1;
             }
-            (Kind::Video, Some(src)) => {
-                timeline_core::vmix::hand_on(s, &mut vid, &mut vmix_run, &mut stack_runs, |v| v.src); vmix_take(s, &mut vid, &mut vmix_run); timeline_core::vmix::take_stack(s, &mut stack_runs); // STRIASTACKINDEX (SR9173): the runs moved between slots first (timeline_core vmix.rs tail, the later handoff over SR9092's hand_stack); STRIASTACKKERNEL (SR9092): a layer that changes slot keeps its run; STRIASTACK (SR9066): a stack index the step leaves empty drops its run
-                let f = vid_frame(tl, sources, &mut vid, src, s.src_t, s.seek, tol, &mut r, proxy)?;
-                let (rgba, fw, fh) = reel_rgba(sources, src, &f, &mut vid, w, h, reel_fit(tl, src, shows_alone(tl, s)), tl.grade_at(s.track, s.out_t, false))?; let rgba = cropped(tl, s.track, s.out_t, false, rgba, fw, fh, reel_fit(tl, src, s.vmix.is_none())); // STRIAGRADEMORE (SR957): the clip's grade inside reel_rgba, on the source frame before the fit, so the bars stay FIELD (file tail); STRIACOLORLIFT (SR869): the clip's grade on the frame it holds; NLESIZESWITCH (SR384): a switched frame letterboxed into its reel's first size; NLESIZEPOLICY (SR394): by the reel's size policy; STRIAKOPACITYRUNLINE (SR9155): a kept opaque tick is alone (file tail).
-                sink.frame(s.out_t, fw, fh, &vmix_frame(tl, sources, s, &mut vmix_run, &mut stack_runs, &rgba, w, h, tol, &mut r, proxy)?);
-                r.frames += 1;
-            }
-            (Kind::Audio, _) => {
-                let run = run_of.next().expect("one mix run per audio step");
-                let Some((rate, ch)) = afmt else { continue };
-                let s0 = samples(tl.tb.to_ns(s.out_t), rate);
-                let n = samples(tl.tb.to_ns(s.out_t + s.len), rate) - s0;
-                let mut taps = sink.taps_tracks().then(Vec::new); // NLE4C: the per-track sums, when the sink meters them
-                let pcm = mix_run(tl, run, sources, &mut auds, rate, ch, n, &mut r.seeks, taps.as_mut())?; note_audio_stand_in(&auds, &mut stand_in_audio, &mut r); // NLESTANDINAUDIOEDITOR (SR713)
-                sink.pcm(s.out_t, rate, ch, &pcm);
-                if let Some(t) = taps {
-                    tap_tracks(tl, sink, s.out_t, rate, ch, t);
+            Next::Audio(..) if afmt.is_none() => {} // no audio format: the run renders no sound (the host's rule)
+            Next::Audio(s, ri) => {
+                let (rate, ch) = afmt.expect("checked above");
+                let taps = sink.taps_tracks(); // NLE4C: the per-track sums, when the sink meters them
+                let Some((n, pcm, sums)) = rr.run_pcm(&mut host, ri, taps).map_err(from_core)? else { continue };
+                sink.pcm(s.out_t, rate, ch, &pcm.iter().map(|&v| v as f32 / 32768.0).collect::<Vec<f32>>()); // the one PCM16 stream as the host's f32 (out_f32: i16 / 32768)
+                if let Some(t) = sums {
+                    for (ti, acc) in t.iter().enumerate() {
+                        if tl.tracks.get(ti).is_some_and(|tr| tr.kind == Kind::Audio) {
+                            sink.track_pcm(s.out_t, ti, rate, ch, &acc.iter().map(|&v| v as f32 / 32768.0).collect::<Vec<f32>>());
+                        }
+                    }
                 }
                 r.pcm_frames += n as u64;
             }
         }
     }
+    r.seeks = rr.report().seeks;
+    r.stand_in_audio = rr.report().stand_in_audio; // NLESTANDINAUDIOEDITOR (SR713): the reels whose audio played the silent stand-in, each once (the engine counts them)
+    r.runup_frames = rr.report().runup_frames;
     Ok(r)
 }
 
-impl Aud {
-    /// NLE4: output samples `out_start..out_start + n` at `out_rate` (counted from the source's origin): the source's
-    /// own samples when the rates agree, else NLE4B's windowed sinc (`resample::Sinc`, its table kept in `rs`; the window's
-    /// neighbours past the media's end hold).
-    fn take_at(&mut self, out_start: i64, n: i64, out_rate: u32) -> Result<Vec<f32>, RenderError> {
-        if self.rate == out_rate {
-            return self.take(out_start, n);
-        }
-        if n <= 0 {
-            return Ok(Vec::new());
-        }
-        if self.rs.as_ref().map(|s| s.rates()) != Some((self.rate, out_rate)) {
-            self.rs = Some(resample::Sinc::new(self.rate, out_rate, self.ch));
-        }
-        let h = self.rs.as_ref().expect("built above").delay() as i64;
-        let (i0, _, _) = resample::linear_pos(out_start, self.rate, out_rate);
-        let (i1, _, _) = resample::linear_pos(out_start + n - 1, self.rate, out_rate);
-        self.fill(i1 + 1, false)?;
-        self.fill(i1 + h + 1, true)?;
-        self.seat(i0 - h + 1);
-        Ok(self.rs.as_ref().expect("built above").at(&self.buf, self.buf_at, out_start, n as usize))
-    }
-}
 
-/// NLE4: one mix run's `n` output samples at the project format: each layer on its track's decoder (opened at its
-/// `seek`, or when the track's source changed), x gain x envelope, summed in i64 and clamped to i16 once.
-#[allow(clippy::too_many_arguments)]
-fn mix_run(
-    tl: &Timeline,
-    run: &AudioRun,
-    sources: &Sources,
-    auds: &mut [Option<Aud>],
-    rate: u32,
-    ch: u16,
-    n: i64,
-    seeks: &mut u64,
-    mut taps: Option<&mut Vec<Vec<i64>>>,
-) -> Result<Vec<f32>, RenderError> {
-    let n = n.max(0);
-    let mut acc = vec![0i64; n as usize * ch as usize];
-    if let Some(t) = taps.as_mut() {
-        **t = vec![vec![0i64; acc.len()]; auds.len() / 2]; // NLE4C: one accumulator per track
-    }
-    // NLE3b: a layer followed by another of its own track is a crossfade's UNDER layer: its own slot; a track with no
-    // under layer in this run drops its under slot.
-    let tracks = auds.len() / 2;
-    let under = |li: usize| run.under(li); // NLE6MIXAUDIO (rmbp-ledger B953): timeline_core's one slot rule
-    for t in 0..tracks {
-        if !(0..run.layers.len()).any(|li| under(li) && run.layers[li].track == t) {
-            auds[tracks + t] = None;
-        }
-    }
-    for (li, l) in run.layers.iter().enumerate() {
-        let slot = &mut auds[if under(li) { tracks + l.track } else { l.track }];
-        if !reversed_layer(tl, run, li) && (l.seek.is_some() || slot.as_ref().map(|a| a.src) != Some(l.src)) { // STRIASPEEDREVERSE (SR9067): a reversed layer opens its own slot (file tail)
-            let key = match l.seek {
-                Some(k) => k,
-                None => sources.keyframe_ns(l.src, Kind::Audio, tl.tb.to_ns(l.src_t)).ok_or(RenderError::NoStream(l.src, Kind::Audio))?,
-            };
-            *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
-            *seeks += 1;
-        }
-        let start = samples(tl.tb.to_ns(l.src_t), rate);
-        let kept = take_kept(tl, run, li, sources, slot, rate, ch, n, seeks)?; // STRIASPEEDPITCHPRESERVE (SR9921): a kept-pitch layer re-opens its slot before the run's own tick and is stretched (file tail)
-        let pcm = match kept { Some(p) => p, None => match take_reversed(tl, run, li, sources, slot, rate, ch, n, seeks)? { Some(p) => p, None => take_rated(tl, run, li, slot.as_mut().expect("opened above"), start, n, rate)? } }; // STRIASPEEDPITCHPRESERVE (SR9921): a kept-pitch layer first (file tail); STRIASPEEDREVERSE (SR9067): a reversed layer read forward and reversed (file tail); STRIACLIPSPEED (SR829): a rated clip's layer through the same Sinc at the effective rate (file tail)
-        mix_into(&mut acc, &pcm, l, n, ch.max(1) as usize);
-        if let Some(t) = taps.as_mut() {
-            mix_into(&mut t[l.track], &pcm, l, n, ch.max(1) as usize); // NLE4C: the same terms, the master acc untouched
-        }
-    }
-    Ok(out_f32(acc))
-}
 
-/// NLE4: add one layer into the accumulator: each sample as i16, x its gain (Q16) x its envelope (Q16, linear from
-/// `env[0]` at the run's first sample toward `env[1]` at its end edge).
-fn mix_into(acc: &mut [i64], pcm: &[f32], l: &Layer, n: i64, ch: usize) {
-    let g = gneiss_pal::dsp::audio::ramp::gain_q16(l.gain_cdb); let pw = timeline_core::schedule::pan_edges_q16(l, ch); // STRIAKPANPOINT (SR9134): the one edge pair (schedule.rs tail); STRIAPANAUTOMATION (SR9050): the factor at both edges (file tail); STRIAPAN (SR861): the pan factor per channel (file tail); NLE6MIXAUDIO (rmbp-ledger B953): audio_core's one curve
-    let (e0, e1) = (l.env[0] as i64, l.env[1] as i64);
-    for (j, frame) in pcm.chunks(ch).enumerate() {
-        let e = gneiss_pal::dsp::audio::ramp::at(e0, e1, j as i64, n);
-        for (c, &x) in frame.iter().enumerate() {
-            acc[j * ch + c] += (to_i16(x) * (g * pan_frame(&pw, c.min(1), j as i64, n) >> 16) * e) >> 32;
-        }
-    }
-}
 
-/// NLE4: an `f32` sample (full scale +-1) as a 16-bit value, rounded and clamped.
-fn to_i16(x: f32) -> i64 {
-    (x as f64 * 32768.0).round().clamp(-32768.0, 32767.0) as i64
-}
 
 /// The synthetic sources' audio rate, and sample `i` of the synthetic source whose frame ordinals start at `base`:
 /// `(base / 1000 mod 3) * 10000 + i mod 10000` (so a sample names its source and its index). NLE6UTP1SYNTH (SR749): both
@@ -654,78 +532,9 @@ pub fn synth_source_with(base: u32, frames: u32, fps: u32, x: &build::Mp4Extras)
     build::synth_reel(base, frames, fps, x) // NLE6UTP1SYNTH (SR749): the body moved to demux_core's build (ONE source)
 }
 
-/// The frame at source tick `src_t` of `src` from the decode run `run`: a step with `seek`, or a run on another
-/// source (or none), opens a fresh run at the keyframe (the run-up is decoded unseen); otherwise the run decodes on.
-/// Shared by a step's own source and a transition's outgoing source (NLE3).
-#[allow(clippy::too_many_arguments)]
-fn vid_frame(
-    tl: &Timeline,
-    sources: &Sources,
-    run: &mut Option<Vid>,
-    src: SourceId,
-    src_t: i64,
-    seek: Option<i64>,
-    tol: i64,
-    r: &mut RenderReport,
-    proxy: bool, // STRIAPROXYMEDIA (SR882): open on the source's attached proxy when one is (the preview's render)
-) -> Result<Frame, RenderError> {
-    if let Some(f) = title_frame(tl, sources, run, src, src_t, r) { return Ok(f); } if let Some(f) = seq_frame_hold(tl, sources, run, src, src_t)? { return Ok(f); } let target = tl.tb.to_ns(src_t); // STRIASEQHOLESMORE (SR9159): under hold an unreadable file is a hole, picked past (file tail); STRIATITLECLIP (SR828): a title's frame is its cached still (file tail); STRIAIMPORTIMAGESEQUENCE (SR888): a sequence's frame is one file read and decoded (file tail)
-    if let Some(f) = vid_back(tl, sources, run, src, src_t, seek, tol, r)? { return Ok(f); } if seek.is_some() || run.as_ref().map(|v| v.src) != Some(src) { // STRIASPEEDREVERSE (SR9067): a run stepping backwards is served from its back cache (file tail)
-        let key = match seek {
-            Some(k) => k,
-            None => sources.keyframe_ns(src, Kind::Video, target).ok_or(RenderError::NoStream(src, Kind::Video))?,
-        };
-        *run = None; *run = Some(match sources.proxied(src, proxy) { Some(p) => Vid::open(&p, src, key).map(|mut v| { v.size = Some((v.track.width, v.track.height)); v })?, None => Vid::open(sources.get(src)?, src, key)? }); // STRIAPROXYMEDIA (SR882): the attached proxy's run, its size seeded (no size-switch line per paint); SWAPBACK-NLECACHE-SHARED (SR397): the outgoing run parks before the new open takes the reel's slot
-        r.seeks += 1;
-    }
-    let f = run.as_mut().expect("opened above").show(target, tol, &mut r.runup_frames);
-    if run.as_ref().is_some_and(|v| v.stood_in) {
-        sources.note_stand_in(src);
-    }
-    f
-}
 
-/// NLE3: outside a transition the outgoing run is dropped; at a transition tick whose outgoing source continues the
-/// live run (`seek` none) and is not already the mix run, that run becomes the mix run (the step's own source then
-/// opens its run at the cut, as a plain cut does).
-fn vmix_take(s: &timeline_core::schedule::Step, vid: &mut Option<Vid>, vmix_run: &mut Option<Vid>) {
-    timeline_core::vmix::take_outgoing(s, vid, vmix_run, |v| v.src); // NLE6MIX (B899): the ONE rule, shared with the kernel Player
-}
 
-/// NLE3: the RGBA a video step shows: its own RGBA `b` (`w x h`), or inside a transition `b` mixed with the outgoing
-/// source's frame from `vmix_run` (NLE3cBLACK: `b` is the gap's black for a transition to black).
-#[allow(clippy::too_many_arguments)]
-fn vmix_frame(
-    tl: &Timeline,
-    sources: &Sources,
-    s: &timeline_core::schedule::Step,
-    vmix_run: &mut Option<Vid>,
-    stack_runs: &mut [Option<Vid>; timeline_core::schedule::STACK_UNDER], // STRIASTACK (SR9066): the layers under the mixed one
-    b: &[u8],
-    w: u32,
-    h: u32,
-    tol: i64,
-    r: &mut RenderReport,
-    proxy: bool, // STRIAPROXYMEDIA (SR882): handed to the outgoing source's vid_frame
-) -> Result<Vec<u8>, RenderError> {
-    let Some(m) = s.vmix else { return Ok(b.to_vec()) };
-    let a = match m.src {
-        Some(src) => {
-            let a = vid_frame(tl, sources, vmix_run, src, m.src_t, m.seek, tol, r, proxy)?;
-            stack_rgba(tl, sources, s, stack_runs, cropped(tl, s.track, s.out_t, true, reel_rgba(sources, src, &a, vmix_run, w, h, reel_fit(tl, src, false), tl.grade_at(s.track, s.out_t, true))?.0, w, h, reel_fit(tl, src, false)), w, h, tol, r)? // STRIAGRADEMORE (SR957): the outgoing clip's grade inside reel_rgba (file tail); STRIACOLORLIFT (SR869): the outgoing clip's grade; NLESIZESWITCH (SR384): the outgoing source's frame, as the step's own; STRIASTACK (SR9066): composited over the stack under it (file tail).
-        }
-        // NLE3c: from black: the outgoing is opaque black (the gap's black).
-        None => [0u8, 0, 0, 255].repeat(w as usize * h as usize),
-    };
-    Ok(xformed(tl, s, &a, b, w, h).unwrap_or_else(|| if shows_alone(tl, s) { b.to_vec() } else { vmix_rgba(m.kind, m.t, &a, b, w, h) })) // STRIAPOSITIONSCALE (SR879): a placed clip over the track below (file tail); STRIAKOPACITYRUNLINE (SR9155): a kept opaque tick hands its own frame on, at its own size (file tail)
-}
 
-/// NLE3: the outgoing frame `a` and the incoming frame `b` (RGBA, `w x h`) mixed at the incoming's weight `t`.
-fn vmix_rgba(kind: timeline_core::TransitionKind, t: timeline_core::schedule::Frac, a: &[u8], b: &[u8], w: u32, h: u32) -> Vec<u8> {
-    let mut out = a.to_vec();
-    timeline_core::vmix::mix_step(kind, t, &mut out, b, w, h); // NLE6MIX (B899): the ONE mix fn, shared with the kernel Player
-    out
-}
 
 /// EDITMAP (LEDGER SR223): a media file as its own timeline.
 impl Sources {
@@ -761,19 +570,7 @@ impl Sources {
 // THE METERS (NLE4C, LEDGER SR301)
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// NLE4: the mix accumulator as the PCM sent: each sum clamped to 16 bits once, as `f32` (full scale +-1).
-fn out_f32(acc: Vec<i64>) -> Vec<f32> {
-    acc.into_iter().map(|a| a.clamp(-32768, 32767) as f32 / 32768.0).collect()
-}
 
-/// NLE4C: hand each AUDIO track's own sum of the run just sent to the sink.
-fn tap_tracks(tl: &Timeline, sink: &mut dyn RenderSink, out_t: i64, rate: u32, ch: u16, taps: Vec<Vec<i64>>) {
-    for (t, acc) in taps.into_iter().enumerate() {
-        if tl.tracks.get(t).is_some_and(|tr| tr.kind == Kind::Audio) {
-            sink.track_pcm(out_t, t, rate, ch, &out_f32(acc));
-        }
-    }
-}
 
 /// NLE4C: one meter's reading. `track` is the audio track's index in [`Timeline::tracks`], `None` the master.
 pub use timeline_core::view::MeterLevel; // STRIAKMETER (SR9058): the reading type lives in timeline_core::view, both faces paint it
@@ -869,13 +666,6 @@ impl Sources {
     }
 }
 
-/// COLOURONE (LEDGER SR328): a frame of source `src` as RGBA, converted by its reel's colour (`Track::colour`, the
-/// container's else the bitstream's) through `dsp::video::Frame::to_rgba_colour`. Both of the render's frame -> RGBA
-/// lines (a step's own source and a transition's outgoing source) call it. AV1PLAYERCOLOUR (SR347): by the reel track's `chroma_of`.
-fn src_rgba(sources: &Sources, src: SourceId, f: &Frame, run: Option<&Track>) -> Vec<u8> {
-    let track = run.or_else(|| sources.get(src).ok().and_then(|m| m.video.map(|i| &m.demux.tracks()[i]))); // STRIAPROXYMEDIA (SR882): the run's own track (a proxy's colour; the same track for an original)
-    f.to_rgba_colour(track.and_then(|t| t.colour.as_ref()), track.map_or(gneiss_pal::dsp::video::Chroma::Nearest, gneiss_pal::dsp::video::chroma_of))
-}
 
 // ── NLESIZESWITCH (LEDGER SR384): the editor's run across a mid-stream size switch (handlers.md §5 NLEPROBE-HDR's NLE-SIZE-SWITCH) ──
 /// A frame of source `src` as RGBA at the project size `w x h`, for both of the render's frame -> RGBA sites. The frame is
@@ -888,37 +678,7 @@ fn src_rgba(sources: &Sources, src: SourceId, f: &Frame, run: Option<&Track>) ->
 /// through the same painter's `Canvas::blit_policy` (` fit=<name>` appended to the line), Adopt hands the frame on at its own
 /// size (`[STRIA] :: nle size switch reel=<id> <W>x<H> adopted`); returns the RGBA and its size.
 #[allow(clippy::too_many_arguments)] // STRIAGRADEMORE (SR957): the grade made it eight
-fn reel_rgba(sources: &Sources, src: SourceId, f: &Frame, run: &mut Option<Vid>, w: u32, h: u32, fit: SizePolicy, g: timeline_core::Grade) -> Result<(Vec<u8>, u32, u32), RenderError> { // STRIAGRADEMORE (SR957): `g` the step's clip grade (file tail)
-    let now = (f.width, f.height);
-    let reel = sources.get(src).ok().and_then(|m| m.video.map(|i| (m.demux.tracks()[i].width, m.demux.tracks()[i].height))).filter(|&(rw, rh)| rw > 0 && rh > 0).unwrap_or(now);
-    let last = run.as_mut().and_then(|v| v.size.replace(now)); let rt = run.as_ref().map(|v| &v.track); // STRIAPROXYMEDIA (SR882): the run's track converts its frame
-    if now == (w, h) {
-        return Ok((graded(g, src_rgba(sources, src, f, rt)), w, h));
-    }
-    let bx = timeline_core::reel_box(reel, (w, h)); // STRIAFITHOSTREEL (SR9926): a reel whose first size is not the project's is placed in the project's box, not refused (file tail of timeline_core lib.rs)
-    let rgba = graded(g, src_rgba(sources, src, f, rt)); let fit = proxy_fit(fit, rt, reel); // STRIAPROXYMORE (SR979): a proxied run's frame up-fits to the reel under Adopt (file tail)
-    if fit == SizePolicy::Adopt {
-        if last != Some(now) {
-            log::info!("[STRIA] :: nle size {} reel={} {}x{} adopted", if reel == bx { "switch" } else { "fit" }, src.0, now.0, now.1);
-        }
-        return Ok((rgba, now.0, now.1));
-    }
-    if last != Some(now) {
-        let tok = if fit == SizePolicy::Letterbox { String::new() } else { format!(" fit={}", fit.name()) };
-        log::info!("[STRIA] :: nle size {} reel={} {}x{}->{}x{} scaled{}", if reel == bx { "switch" } else { "fit" }, src.0, now.0, now.1, bx.0, bx.1, tok);
-    }
-    use timeline_core::view::{Canvas, FIELD, Order, Still};
-    let mut c = Canvas::new(bx.0, bx.1, Order::Rgba);
-    c.rect(0, 0, bx.0 as i64, bx.1 as i64, FIELD);
-    c.blit_policy(&Still { width: now.0, height: now.1, rgba }, 0, 0, bx.0, bx.1, fit);
-    Ok((c.px, bx.0, bx.1))
-}
 
-/// NLESIZEPOLICY (LEDGER SR394): source `src`'s size policy on `tl` (absent: Letterbox). `alone` is false inside a
-/// transition: the mix is one size, so Adopt mixes as Letterbox there.
-fn reel_fit(tl: &Timeline, src: SourceId, alone: bool) -> SizePolicy {
-    tl.reel_fit(src, alone) // STRIAKCROP (SR9010) and STRIAHANDLEFIT (SR9117): the rule lifted into timeline_core, the kernel Player's mix fit calls it too
-}
 
 /// SWAPBACK-NLECACHE (LEDGER SR388): the editor's runs park their decoder across runs. A run's close (a cut, a seek step, the
 /// end of a render: every preview tick is one render) hands its decoder and [`DecodeSwap`] (its parked spans, LRU, keyed by set
@@ -939,18 +699,6 @@ impl Drop for Vid {
 }
 
 // ---- NLESTANDINAUDIOEDITOR (LEDGER SR713): the editor's audio reels on media.rs's silent stand-in (named tail block) ----
-/// NLESTANDINAUDIOEDITOR (LEDGER SR713): the editor's audio reel opens through [`crate::media::AudioSwap::open`] (`Aud::open`),
-/// so a reel whose audio no decoder takes, or whose decoder refuses a packet, renders silence instead of failing the render.
-/// After each mix run, a live slot whose decoder reads "stand-in" (the open-time stand-in, or a refused decoder parked at the
-/// run's end) adds its reel once; [`RenderReport::stand_in_audio`] is their count. Local to one [`render`]: no lock.
-fn note_audio_stand_in(auds: &[Option<Aud>], reels: &mut Vec<SourceId>, r: &mut RenderReport) {
-    for a in auds.iter().flatten() {
-        if a.dec.name() == "stand-in" && !reels.contains(&a.src) {
-            reels.push(a.src);
-        }
-    }
-    r.stand_in_audio = reels.len() as u32;
-}
 
 // ---- STRIAINFOREEL (LEDGER SR743): a reel's one-line summary for a person (named tail block) ----
 /// STRIAINFOREEL (LEDGER SR743): the editor's reels say what they are, as the Player's open does (SR734's `summary_line`).
@@ -1127,30 +875,7 @@ fn titled(tl: &Timeline, src: SourceId) -> bool {
     tl.source(src).is_some_and(|s| s.title.is_some())
 }
 
-/// STRIATITLECLIP: when nothing sized the frame and a video step (or its outgoing) is a title, the size rule above.
-fn title_size(tl: &Timeline, sources: &Sources, steps: &[timeline_core::schedule::Step], r: &mut RenderReport) {
-    if r.width != 0 {
-        return;
-    }
-    // STRIAKTITLE (SR9009): the rule is timeline_core's `view::title_size` (the kernel Player calls the same fn)
-    let size = timeline_core::view::title_size(tl, steps, |id| {
-        if let Some(q) = sources.seq(id) { return Some((q.w, q.h)); } let m = sources.get(id).ok()?; // STRIASEQMORE (SR978): a sequence reel sizes a title-only range by its first file (file tail)
-        let t = &m.demux.tracks()[m.video?];
-        (t.width > 0 && t.height > 0).then_some((t.width, t.height))
-    });
-    if let Some(wh) = size {
-        (r.width, r.height) = wh;
-    }
-}
 
-/// STRIATITLECLIP: the frame of title source `src` at source tick `src_t` (`None`: not a title): the cached still at the
-/// render's size as an RGBA `Frame`. The live decode run is dropped (parked), so the next media step opens by its seek.
-fn title_frame(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: SourceId, src_t: i64, r: &RenderReport) -> Option<Frame> {
-    let text = tl.source(src)?.title.as_deref()?;
-    *run = None;
-    let still = sources.title_card_cached(text, &tl.source(src)?.title_style, r.width, r.height); // STRIAFREEZETHREE (SR9029): the source's style
-    Some(Frame { width: still.width, height: still.height, pts_ns: tl.tb.to_ns(src_t), pixels: gneiss_pal::dsp::video::Pixels::Rgba(still.rgba.clone()) })
-}
 
 /// STRIATITLECLIP: `text` as a `w` x `h` RGBA still: opaque black, white ink, one line through text_host at `h / 10` px (8 at
 /// least), shrunk once to 90% of the width when wider, centred on its line box (STRIAFREEZETHREE SR9029: [`title_card`] at the default style).
@@ -1174,31 +899,7 @@ impl Sources {
 // crossfade's UNDER layer and a fade-to-silence tail play the outgoing's rate at its rate (STRIACLIPSPEEDTHREESTRIAREVERSERATE SR9031:SR9152src_atpast its end). The video needs no
 // arm: the schedule names `src_at(t)` and `Vid::show` decodes and drops forward (rate > 1) or holds the last frame (rate < 1).
 // A clip with `keep_pitch` is read at 1x and time-stretched instead (STRIASPEEDPITCHPRESERVE SR9921, file tail).
-/// STRIACLIPSPEED: layer `li`'s `n` output samples at `rate`: exactly `take_at(start, n, rate)` at 1x, else `take_at` at the
-/// effective rate from the layer's `src_t`.
-#[allow(clippy::too_many_arguments)]
-fn take_rated(tl: &Timeline, run: &AudioRun, li: usize, a: &mut Aud, start: i64, n: i64, rate: u32) -> Result<Vec<f32>, RenderError> {
-    let q = run.layer_rate(tl, li); // STRIAKSPEED (SR9012): the rule lifted into timeline_core (schedule.rs `AudioRun::layer_rate`), the kernel Player calls it too
-    if q == 0x1_0000 || q == 0 {
-        return a.take_at(start, n, rate);
-    }
-    let eff = timeline_core::schedule::rated_hz(rate, q); // STRIAKSPEED (SR9012): the effective rate lifted into timeline_core (schedule.rs `rated_hz`)
-    let l = &run.layers[li];
-    a.take_at(samples(tl.tb.to_ns(l.src_t), eff), n, eff)
-}
 // ---- STRIACROP (LEDGER SR867): a step's frame through the clip's crop (named tail block) ----
-/// The RGBA `rgba` (`w x h`) a video step on `track` at `out_t` holds, through its clip's crop (`outgoing`: a transition's
-/// outgoing clip, `Timeline::crop_at`) by timeline_core's ONE crop pass `crop_frame`, placed by the reel's policy `fit` over
-/// the preview band's black `FIELD`. No crop (or no track): `rgba` as it came, byte for byte.
-#[allow(clippy::too_many_arguments)]
-fn cropped(tl: &Timeline, track: Option<usize>, out_t: i64, outgoing: bool, rgba: Vec<u8>, w: u32, h: u32, fit: SizePolicy) -> Vec<u8> {
-    let crop = track.map_or(timeline_core::Crop::NONE, |ti| tl.crop_at(ti, out_t, outgoing));
-    if crop == timeline_core::Crop::NONE || (!outgoing && track.is_some_and(|ti| tl.xform_at(ti, out_t) != timeline_core::Xform::NONE)) { // STRIAPOSITIONSCALE (SR879): a placed clip's crop is applied inside its rect (xformed)
-        return rgba;
-    }
-    let (px, _) = rgba.as_chunks::<4>();
-    timeline_core::crop_frame(px, w as usize, h as usize, crop, fit, timeline_core::view::FIELD).into_flattened()
-}
 
 // ---- STRIALOUDNESSREADOUT (LEDGER SR866): a range's integrated loudness through render (named tail block) ----
 
@@ -1261,57 +962,10 @@ pub fn loudness_watched(tl: &Timeline, range: std::ops::Range<i64>, sources: &So
 }
 
 // ---- STRIACOLORLIFT (LEDGER SR869): the step's clip grade on the RGBA the render holds (named tail block) ----
-/// The frame `rgba` (straight RGBA) through timeline_core's ONE per-pixel pass [`timeline_core::Grade::apply`]; an
-/// IDENTITY grade hands the frame back untouched (no pass: an ungraded timeline renders byte-identically).
-fn graded(g: timeline_core::Grade, mut rgba: Vec<u8>) -> Vec<u8> {
-    if g != timeline_core::Grade::IDENTITY {
-        g.apply(&mut rgba);
-    }
-    rgba
-}
 
 // ---- STRIAPAN (LEDGER SR861): the clip's pan in the mix (named tail block) ----
 
-/// STRIAPAN: the per-channel factor (Q16, 65536 = unity) `mix_into` multiplies a layer's gain by: timeline_core's ONE rule
-/// [`timeline_core::schedule::pan_mix_q16`] (STRIAKPAN SR9015 lifted it there; the kernel Player calls it too). A
-/// full-scale clip panned hard can exceed full scale on its side, and `out_f32`'s clamp catches it.
-fn pan_mix(pan_cq8: i8, ch: usize) -> [i64; 2] {
-    timeline_core::schedule::pan_mix_q16(pan_cq8, ch)
-}
 
-#[cfg(test)]
-mod striapan_tests {
-    use super::*;
-    use timeline_core::SourceId;
-    use timeline_core::schedule::ENV_ONE;
-
-    fn layer(pan_cq8: i8) -> Layer {
-        Layer { track: 0, src: SourceId(0), src_t: 0, seek: None, gain_cdb: 0, pan_cq8, pan_to: pan_cq8, env: [ENV_ONE, ENV_ONE] }
-    }
-
-    /// A stereo frame through `mix_into` at centre is the unpanned arithmetic exactly; hard left / right keep their own
-    /// channel at +3.01 dB (x 92681 / 65536) and silence the other; mono ignores pan.
-    #[test]
-    fn striapan_mix_into_stereo_and_mono() {
-        let pcm = [0.5f32, -0.25, 0.125, 0.75];
-        let mix = |p: i8, ch: usize| {
-            let mut acc = vec![0i64; pcm.len()];
-            mix_into(&mut acc, &pcm, &layer(p), (pcm.len() / ch) as i64, ch);
-            acc
-        };
-        let plain: Vec<i64> = pcm.iter().map(|&x| to_i16(x)).collect();
-        assert_eq!(mix(0, 2), plain, "centre is unity");
-        assert_eq!(pan_mix(0, 2), [65536, 65536]);
-        assert_eq!(pan_mix(127, 2), [0, 92681]);
-        assert_eq!(pan_mix(-128, 2), [92681, 0]);
-        let g = |x: i64| (x * (65536 * 92681 >> 16) * 65536) >> 32;
-        assert_eq!(mix(-127, 2), vec![g(plain[0]), 0, g(plain[2]), 0]);
-        assert_eq!(mix(127, 2), vec![0, g(plain[1]), 0, g(plain[3])]);
-        assert_eq!(mix(127, 1), plain, "a mono render ignores pan");
-        assert_eq!(mix(-128, 1), plain);
-        println!("striapan: stereo hard right {:?}, centre {:?}", mix(127, 2), mix(0, 2));
-    }
-}
 
 // ---- STRIANORMALIZE (LEDGER SR878): one source range's exact peak through the audio road (named tail block) ----
 
@@ -1452,31 +1106,22 @@ impl Sources {
     }
 }
 
-/// STRIAIMPORTIMAGESEQUENCE: [`render`]'s sizing loop: `true` when `src` is a sequence (the step has no `Media` to read),
-/// after sizing the frame from the sequence's first file when a video step finds the frame unsized.
-fn seq_size(sources: &Sources, src: SourceId, kind: Kind, r: &mut RenderReport) -> bool {
-    let Some(q) = sources.seq(src) else { return false };
-    if kind == Kind::Video && r.width == 0 {
-        (r.width, r.height) = (q.w, q.h);
-    }
-    true
-}
 
 /// STRIAIMPORTIMAGESEQUENCE: the frame of sequence source `src` at source tick `src_t` (`Ok(None)`: not a sequence): file
 /// `first + src_t` read and decoded by `decode_png` as an RGBA `Frame`. The live decode run is dropped (parked), as the
 /// title arm does, so the next media step opens by its seek. A tick past the last file is [`RenderError::Short`]; a hole
 /// `image sequence reel=<id> frame <n> missing (<path>)`; a bad file [`RenderError::Decode`].
-fn seq_frame(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: SourceId, src_t: i64) -> Result<Option<Frame>, RenderError> {
-    let Some(q) = sources.seq(src) else { return Ok(None) };
-    *run = None;
-    let r = sources.seq_rate_in(tl, src); let n = seq_file(tl, sources, q, src, src_t)?; // STRIASEQHOLESMORE (SR9159): the pick is ONE fn the hold walk re-reads (file tail); STRIASEQHOLES (SR9137): under hold a missing file is the nearest present one below it (file tail); STRIASEQREPORT (SR943): tick to file at the reel's rate (file tail)
-    if let Some(f) = q.held_frame(n, q.frame_in(src_t, n, r), tl.tb.to_ns(src_t)) { return Ok(Some(f)); } let path = q.path(n); let stamp = seq_stamp(&path); // STRIASEQRATEEDL (SR9053): the frame of an animated file at this tick (file tail); STRIASEQTHREE (SR9022): the file's stamp before its read (file tail); STRIASEQINFO (SR940): a repaint of the kept frame reads no file (file tail)
+/// STRIARENDER (LEDGER SR1361): sequence `src`'s file number `n` read, decoded upright and kept, canvas `i` handed on (the
+/// render core's pick chose `n` and `i`: `timeline_core::render` seq road). A missing file and a bad one by name.
+fn seq_read_n(sources: &Sources, src: SourceId, n: u64, i: usize) -> Result<Frame, RenderError> {
+    let q = sources.seq(src).ok_or(RenderError::NoSource(src))?;
+    let path = q.path(n); let stamp = seq_stamp(&path); // STRIASEQTHREE (SR9022): the file's stamp before its read (file tail)
     let bytes = std::fs::read(&path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => RenderError::Demux(format!("image sequence reel={} frame {n} missing ({path})", src.0)),
         _ => RenderError::Demux(format!("image sequence reel={} frame {n} ({path}): {e}", src.0)),
     })?;
     let mut img = timeline_core::seq::decode(&bytes).map_err(|e| RenderError::Decode(format!("image sequence reel={} frame {n} ({path}): {e:?}", src.0)))?; // STRIAKSEQ (SR9065): timeline_core's upright decode, the Player's too; STRIASEQTHREE (SR9022): turned upright by its EXIF orientation (file tail); STRIASEQMORE (SR978): the sniffing decode, every format seq_format names
-    Ok(Some(q.keep(n, img.width, img.height, seq_canvases(img.frames.take(), img.rgba), q.frame_in(src_t, n, r), tl.tb.to_ns(src_t), stamp))) // STRIASEQRATEEDL (SR9053): every canvas of an animated file kept, this tick's handed on (file tail); STRIASEQTHREE (SR9022): kept with its stamp (file tail); STRIASEQINFO (SR940): kept as the reel's one frame (file tail)
+    Ok(q.keep(n, img.width, img.height, seq_canvases(img.frames.take(), img.rgba), i, 0, stamp)) // STRIASEQRATEEDL (SR9053): every canvas of an animated file kept, this tick's handed on (file tail); STRIASEQTHREE (SR9022): kept with its stamp (file tail)
 }
 
 // ---- STRIASEQINFO (LEDGER SR940): a sequence reel's line and its kept frame (named tail block) ----
@@ -1578,13 +1223,6 @@ impl Sources {
 }
 
 // ---- STRIAPOSITIONSCALE (LEDGER SR879): a placed clip's frame over the track below (named tail block) ----
-/// The RGBA a video step shows when its clip is placed (`Clip::xform`, picture-in-picture): the step's own frame `b`
-/// (`w x h`, uncropped: `cropped` leaves a placed clip's frame alone) with its crop, placed by its reel's policy into the
-/// placement's rect over the lower frame `a` (the schedule's outgoing: the track below, or black) at the step's mix weight,
-/// by timeline_core's `Timeline::place_step` (STRIAKXFORM SR9011: the rule the kernel Player calls too). `None` when the step's clip is not placed (the mix as before).
-fn xformed(tl: &Timeline, s: &timeline_core::schedule::Step, a: &[u8], b: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
-    Some(tl.place_step(s, a.as_chunks::<4>().0, b.as_chunks::<4>().0, w as usize, h as usize)?.into_flattened()) // STRIAKXFORM (LEDGER SR9011): the one placement rule, lifted into timeline_core
-}
 
 // ---- STRIAPROXYOFF (LEDGER SR915): detach a source's proxy (named tail block) ----
 impl Sources {
@@ -1654,12 +1292,6 @@ impl Seq {
 // Every other sink keeps the default `true`. Owed: NLE-LOUDNESS-AUDIOONLY-NOSIZE (render's `NoSize` check, before the step
 // loop, still refuses a measure whose video steps have no sized reel).
 // ---- STRIAPROXYMORE (LEDGER SR979): an Adopt reel's proxy up-fits (named tail block) ----
-/// STRIAPROXYMORE (LEDGER SR979): the policy [`reel_rgba`] paints a frame by. A run whose track size is not the reel's is a
-/// proxied run (SR882: the proxy is a scaled stand-in of frames at the reel's size): Adopt fits it as Letterbox, so the
-/// preview shows the reel's size, not the proxy's. An original's run (its track IS the reel's) keeps `fit` unchanged.
-fn proxy_fit(fit: SizePolicy, run: Option<&Track>, reel: (u32, u32)) -> SizePolicy {
-    if fit == SizePolicy::Adopt && run.is_some_and(|t| (t.width, t.height) != reel) { SizePolicy::Letterbox } else { fit }
-}
 // ---- STRIASEQMORE (LEDGER SR978): sequence formats, fractional rates, the title size (named tail block) ----
 /// STRIASEQMORE (LEDGER SR978): the bytes [`Sources::add_sequence`] reads of a sequence's first file for its header: long enough
 /// for a JPEG whose EXIF APP1 (up to 64 KiB) and ICC APP2 segments sit before the SOF that [`gneiss_pal::dsp::image::facts_of`]
@@ -1928,44 +1560,7 @@ impl Sources {
 }
 // ---- STRIAPANAUTOMATION (LEDGER SR9050): the pan factor ramped between a run's two edges (named tail block) ----
 
-/// STRIAPANAUTOMATION: channel `c`'s pan factor at frame `j` of a run of `n` frames: the ONE law's factor at the run's first
-/// tick (`pw[0]`, from `Layer::pan_cq8`) ramped to the one at its end edge (`pw[1]`, `Layer::pan_to`) by the envelope's own
-/// interpolation (`ramp::at`). Equal edges (every unautomated layer) give `pw[0][c]` exactly: byte-identical.
-fn pan_frame(pw: &[[i64; 2]; 2], c: usize, j: i64, n: i64) -> i64 {
-    gneiss_pal::dsp::audio::ramp::at(pw[0][c], pw[1][c], j, n)
-}
 
-#[cfg(test)]
-mod striapanautomation_tests {
-    use super::*;
-    use timeline_core::SourceId;
-    use timeline_core::schedule::ENV_ONE;
-
-    /// A stereo layer panned from hard left at its first tick to hard right at its end edge ramps each channel's factor
-    /// linearly over the run; a layer with equal edges mixes exactly as the static pan.
-    #[test]
-    fn striapanautomation_mix_into_ramps_between_edges() {
-        let pcm = [0.5f32; 8];
-        let l = Layer { track: 0, src: SourceId(0), src_t: 0, seek: None, gain_cdb: 0, pan_cq8: -127, pan_to: 127, env: [ENV_ONE, ENV_ONE] };
-        let mut acc = vec![0i64; pcm.len()];
-        mix_into(&mut acc, &pcm, &l, 4, 2);
-        let (hi, x) = (92681i64, to_i16(0.5));
-        let f = |a: i64, b: i64, j: i64| (x * (65536 * (a + (b - a) * j / 4) >> 16) * 65536) >> 32;
-        let want: Vec<i64> = (0..4).flat_map(|j| [f(hi, 0, j), f(0, hi, j)]).collect();
-        assert_eq!(acc, want);
-        assert_eq!((acc[0], acc[1]), (f(hi, 0, 0), 0), "the first frame is the hard-left edge");
-        let flat = Layer { pan_cq8: 64, pan_to: 64, ..l };
-        let (mut a, mut b) = (vec![0i64; 8], vec![0i64; 8]);
-        mix_into(&mut a, &pcm, &flat, 4, 2);
-        let w = pan_mix(64, 2);
-        for (j, fr) in pcm.chunks(2).enumerate() {
-            for (c, &s) in fr.iter().enumerate() {
-                b[j * 2 + c] += (to_i16(s) * (65536 * w[c] >> 16) * 65536) >> 32;
-            }
-        }
-        assert_eq!(a, b, "equal edges are the static pan");
-    }
-}
 
 // ---- STRIANORMALIZELUFS (LEDGER SR9054): one clip's loudness through the one measure (named tail block) ----
 // `normalize lufs` reads the selected clip ALONE at unity: a clone of the timeline with every other clip, every
@@ -2021,14 +1616,6 @@ impl Sources {
     }
 }
 
-impl Seq {
-    /// STRIASEQRATEEDL: the canvas of file `n` shown at source tick `k`: `k` minus the file's first tick (`ticks(n - first)`,
-    /// the inverse of `file_at`), so frame order across the ticks the file covers (not the file's own delays: the seat's
-    /// ruling). 0 at every tick with no rate (one tick per file).
-    fn frame_in(&self, k: i64, n: u64, rate: SeqRate) -> usize { // STRIASEQFACE (SR9088): the rate a parameter (file tail)
-        usize::try_from(k.saturating_sub(self.ticks(n.saturating_sub(self.first), rate))).unwrap_or(0)
-    }
-}
 
 /// STRIASEQRATEEDL: a decoded file's canvases back to back: every composited frame of an animation (more than one), else
 /// `first` (the still's own bytes, no copy).
@@ -2062,30 +1649,6 @@ fn seq_pick_vec(all: Vec<u8>, w: u32, h: u32, i: usize) -> Vec<u8> {
 // then goes over at `vmix.t`. Every layer decodes on its own run (`stack_runs[j]`) through `vid_frame` / `reel_rgba`, and
 // every mix is timeline_core's ONE `vmix::mix_step`. An empty stack returns the frame untouched (byte-identical).
 
-/// STRIASTACK: `top` (the frame of `s.vmix`'s source, `w x h`) composited over `s.stack`.
-#[allow(clippy::too_many_arguments)]
-fn stack_rgba(
-    tl: &Timeline,
-    sources: &Sources,
-    s: &timeline_core::schedule::Step,
-    stack_runs: &mut [Option<Vid>; timeline_core::schedule::STACK_UNDER],
-    top: Vec<u8>,
-    w: u32,
-    h: u32,
-    tol: i64,
-    r: &mut RenderReport,
-) -> Result<Vec<u8>, RenderError> {
-    if s.stack == timeline_core::schedule::NO_STACK {
-        return Ok(top);
-    }
-    let mut top = top; // STRIASTACKKERNEL (SR9092): the order is timeline_core's ONE `vmix::stack_composite`, the kernel Player's too
-    timeline_core::vmix::stack_composite(s, &mut top, w, h, |j, m| -> Result<Vec<u8>, RenderError> {
-        let src = m.src.expect("stack_composite asks only for a layer with a source");
-        let a = vid_frame(tl, sources, &mut stack_runs[j], src, m.src_t, m.seek, tol, r, false)?;
-        Ok(reel_rgba(sources, src, &a, &mut stack_runs[j], w, h, reel_fit(tl, src, false), timeline_core::Grade::IDENTITY)?.0)
-    })?;
-    Ok(top)
-}
 // ---- STRIASPEEDREVERSE (LEDGER SR9067): a reversed clip on the one render — the back cache and the reversed take (named tail block) ----
 // The schedule names a reversed clip's source ticks DESCENDING and seeks only at its first step (timeline_core's `src_at`
 // continuity). VIDEO: a continuing run (same source, no seek) whose target is behind the frame it last showed is served by
@@ -2097,83 +1660,6 @@ fn stack_rgba(
 // re-opens the layer's slot at the keyframe at or before `lo`, reads the run's `n` samples FORWARD from `lo` through THE
 // `take_rated` (the 1x copy or the rated Sinc: a clone of the run whose layer starts at `lo`) and reverses the frames.
 // STRIAKREVERSE (SR9095): the back-cache rule, its size (`BACK_CACHE`) and the frame reversal are timeline_core's, the Player's too.
-use timeline_core::schedule::{back_keep, back_pick, back_step, reverse_frames, BackStep};
-/// STRIASPEEDREVERSE: the frame at `src_t` when run `run` (same `src`, no `seek`) steps backwards; `None`: the normal road.
-#[allow(clippy::too_many_arguments)]
-fn vid_back(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: SourceId, src_t: i64, seek: Option<i64>, tol: i64, r: &mut RenderReport) -> Result<Option<Frame>, RenderError> {
-    let target = tl.tb.to_ns(src_t);
-    let Some(v) = run.as_mut().filter(|v| v.src == src && seek.is_none()) else { return Ok(None) };
-    let Some(shown) = v.last.as_ref().map(|f| f.pts_ns - v.origin) else { return Ok(None) };
-    let origin = v.origin;
-    match back_step(target, shown, tol, v.back.front().map(|f| f.pts_ns - origin)) { // STRIAKREVERSE (SR9095): timeline_core's ONE back-cache rule
-        BackStep::Forward => return Ok(None),
-        BackStep::Hold => return Ok(v.last.clone()),
-        BackStep::Drop => {
-            *run = None;
-            return Ok(None);
-        }
-        BackStep::Cached => {
-            let f = back_pick(&v.back, target, tol, |f| f.pts_ns - origin).cloned().expect("the front qualifies");
-            v.last = Some(f.clone());
-            if v.stood_in {
-                sources.note_stand_in(src);
-            }
-            return Ok(Some(f));
-        }
-        BackStep::Refill => {}
-    }
-    let key = sources.keyframe_ns(src, Kind::Video, target).ok_or(RenderError::NoStream(src, Kind::Video))?;
-    *run = None;
-    *run = Some(Vid::open(sources.get(src)?, src, key)?);
-    r.seeks += 1;
-    let v = run.as_mut().expect("opened above");
-    loop {
-        if v.peeked.is_none() {
-            v.peeked = v.pull()?;
-        }
-        let rel = match v.peeked.as_ref() {
-            Some(f) => f.pts_ns - v.origin,
-            None => break,
-        };
-        if rel > target + tol {
-            break;
-        }
-        let f = v.peeked.take().expect("just seen");
-        back_keep(&mut v.back, f); // STRIAKREVERSE (SR9095): the last BACK_CACHE kept (timeline_core)
-        r.runup_frames += 1;
-    }
-    let f = match v.back.back() {
-        Some(f) => {
-            r.runup_frames = r.runup_frames.saturating_sub(1);
-            f.clone()
-        }
-        None => v.peeked.clone().ok_or(RenderError::Short(src))?,
-    };
-    v.last = Some(f.clone());
-    if v.stood_in {
-        sources.note_stand_in(src);
-    }
-    Ok(Some(f))
-}
-/// STRIASPEEDREVERSE: layer `li` of `run` plays a reversed clip (timeline_core's `AudioRun::layer_clip`).
-fn reversed_layer(tl: &Timeline, run: &AudioRun, li: usize) -> bool {
-    run.reverse_lo(tl, li).is_some() // STRIAREVERSEHANDLE (SR9130): a reversed clip, or a reversed outgoing's handle (under layer, fade to silence)
-}
-/// STRIASPEEDREVERSE: a reversed layer's `n` output samples: its slot re-opened at the keyframe at or before the run's lowest
-/// source tick, read forward from there through THE `take_rated`, the frames reversed; `None`: not a reversed layer.
-#[allow(clippy::too_many_arguments)]
-fn take_reversed(tl: &Timeline, run: &AudioRun, li: usize, sources: &Sources, slot: &mut Option<Aud>, rate: u32, ch: u16, n: i64, seeks: &mut u64) -> Result<Option<Vec<f32>>, RenderError> {
-    let Some(lo) = run.reverse_lo(tl, li) else { return Ok(None) }; // STRIAKREVERSE (SR9095): timeline_core's ONE reversed-layer read; STRIAREVERSEHANDLE (SR9130): timeline_core's one lowest tick, handles included
-    let l = run.layers[li];
-    let key = sources.keyframe_ns(l.src, Kind::Audio, tl.tb.to_ns(lo)).ok_or(RenderError::NoStream(l.src, Kind::Audio))?;
-    *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
-    *seeks += 1;
-    let mut fwd = run.clone();
-    fwd.layers[li].src_t = lo;
-    let mut pcm = take_rated(tl, &fwd, li, slot.as_mut().expect("opened above"), samples(tl.tb.to_ns(lo), rate), n, rate)?;
-    reverse_frames(&mut pcm, ch.max(1) as usize); // STRIAKREVERSE (SR9095): timeline_core's ONE frame reversal
-    Ok(Some(pcm))
-}
 // ---- STRIANORMALIZELUFSMORE (LEDGER SR9086): clip_alone measures a clip on a fresh track (named tail block) ----
 // `clip_alone` rebuilds every track through `Timeline::add_track` (the ONE `Track` literal) instead of clearing the clone's,
 // so a per-track flag (SR837's mute / solo, SR864's track gain, SR9200's lock; all folded) is at its default: a clip on a muted
@@ -2441,10 +1927,6 @@ impl Sources {
 // picture is the top clip's own; `reel_fit` read any mix as "not alone", so an Adopt reel letterboxed there. The step's
 // mix is named by timeline_core's ONE `schedule::mix_for` (the kernel Player's `mix_what` reads it too).
 
-/// STRIAKOPACITYRUNLINE: step `s` shows its own frame alone: no mix, or SR9135's kept opaque tick (the lower run still decodes).
-fn shows_alone(tl: &Timeline, s: &timeline_core::schedule::Step) -> bool {
-    s.vmix.is_none() || timeline_core::schedule::mix_for(tl, s) == Some(timeline_core::schedule::MixFor::OpacityRun)
-}
 // ---- STRIASEQPATH (LEDGER SR9144): the sequence pattern in the document, a reopen with no --src (named tail block) ----
 // A sequence reel's pattern rides the EDL as `* UNA SEQPATH <reel> "<pattern>"` (timeline_core `Source::seq_path`): the
 // save copy ([`Sources::seq_rated`]) writes the pattern the reel was opened at (a `--src` or the face's `seq` word alike),
@@ -2505,34 +1987,7 @@ const SEQ_SKIPPED: usize = 16;
 /// STRIASEQHOLESMORE: at most this many unreadable files one frame pick walks past before it refuses.
 #[allow(dead_code)] const SEQ_HOLD_TRIES: usize = timeline_core::seq::HOLD_TRIES; // STRIASEQHOLESLIFT (SR9875): the bound is timeline_core's, the Player's too (`seq::hold_next` applies it; the name stays for the docs and the fold)
 
-/// STRIASEQHOLESMORE: the file number sequence reel `q` (source `src`) shows at source tick `src_t`: the tick at the reel's
-/// effective rate, [`RenderError::Short`] past the last file, then [`Seq::present`] under the model's hole policy. THE pick
-/// [`seq_frame`] and [`seq_frame_hold`] both read.
-fn seq_file(tl: &Timeline, sources: &Sources, q: &Seq, src: SourceId, src_t: i64) -> Result<u64, RenderError> {
-    let r = sources.seq_rate_in(tl, src);
-    let n = q.own_file(src_t, r).ok_or(RenderError::Short(src))?; // STRIASEQSKIPFACE (SR9178): the own-file pick is ONE Seq fn the strip's marks read too (file tail)
-    Ok(q.present(n, tl.source(src).is_some_and(|s| s.seq_holes)))
-}
 
-/// STRIASEQHOLESMORE: [`seq_frame`] under the reel's hole policy: refuse (or not a sequence) is `seq_frame` itself; under hold a
-/// read or decode failure records the picked file as skipped and picks again, until a frame, no new file to record (nothing
-/// usable is left), or [`SEQ_HOLD_TRIES`]; then the last failure, by name.
-fn seq_frame_hold(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: SourceId, src_t: i64) -> Result<Option<Frame>, RenderError> {
-    let Some(q) = sources.seq(src).filter(|_| tl.source(src).is_some_and(|s| s.seq_holes)) else { return seq_frame(tl, sources, run, src, src_t) };
-    let mut tries = 0;
-    loop {
-        match seq_frame(tl, sources, run, src, src_t) {
-            Err(e @ (RenderError::Decode(_) | RenderError::Demux(_))) if seq_hold_more(tl, sources, q, src, src_t, tries) => { // STRIASEQHOLESLIFT (SR9875): timeline_core's `seq::hold_next` decides the next try, bound `SEQ_HOLD_TRIES` (file tail)
-                let n = seq_file(tl, sources, q, src, src_t)?;
-                if let Err(e) = q.hold_step(src, n, e) { // STRIASEQHOLESUPFAIL (SR9858): a missing pick is not recorded; no file left names the range (file tail)
-                    return Err(e);
-                }
-                tries += 1;
-            }
-            r => return r.map_err(|e| if tries < SEQ_HOLD_TRIES { q.upfail(e) } else { e }), // STRIASEQHOLESLIFT (SR9875)'s fold note with SR9858: an all-undecodable reel refused by `seq_hold_more` keeps the `; hold: no usable file` tail
-        }
-    }
-}
 
 impl Seq {
     /// STRIASEQHOLESMORE: file number `m` exists and is not recorded skipped at its current stamp.
@@ -2977,91 +2432,12 @@ impl Sources {
 // heard) that a plain run must not read from: the next non-kept layer on that slot re-opens it at its own keyframe (+1
 // seek), exactly as `mix_run` opens one. An under layer or a handle past the clip's end has no covering clip (`layer_clip`
 // is None) and is heard at tape pitch (NLE-SPEED-PITCH-HANDLE owed).
-use gneiss_pal::dsp::audio::stretch::Wsola;
 
 /// STRIASPEEDPITCHPRESERVE: the source frames a kept stream reads at a time.
-const KEPT_CHUNK: i64 = 4096;
 
-/// STRIASPEEDPITCHPRESERVE: one slot's kept-pitch stream: the stretch, the clip it plays (speed, `at` and `src_in` in
-/// project samples), the next 1x source sample to read, the output sample the next run must start at, and stretched
-/// frames pulled but not yet heard.
-struct Kept {
-    w: Wsola,
-    q: u32,
-    oc: i64,
-    s_in: i64,
-    next: i64,
-    out_next: i64,
-    out: Vec<f32>,
-}
 
-/// STRIASPEEDPITCHPRESERVE: `v / 0x1_0000`, rounded half away from zero.
-fn kept_q16(v: i128) -> i64 {
-    (if v >= 0 { (v + 0x8000) >> 16 } else { -((-v + 0x8000) >> 16) }) as i64
-}
 
-/// STRIASPEEDPITCHPRESERVE: THE MAP: the source sample output sample `x` of the clip at `oc` / `s_in` hears at speed `q`.
-fn kept_map(x: i64, oc: i64, s_in: i64, q: u32) -> i64 {
-    s_in + kept_q16((x - oc) as i128 * q as i128)
-}
 
-/// STRIASPEEDPITCHPRESERVE: layer `li`'s `n` output samples when its covering clip keeps its pitch at a speed other than 1x
-/// (see the block comment); `None` otherwise, after re-opening a slot that last served a kept stream at the layer's own
-/// keyframe so the plain read that follows starts clean.
-#[allow(clippy::too_many_arguments)]
-fn take_kept(tl: &Timeline, run: &AudioRun, li: usize, sources: &Sources, slot: &mut Option<Aud>, rate: u32, ch: u16, n: i64, seeks: &mut u64) -> Result<Option<Vec<f32>>, RenderError> {
-    let l = run.layers[li];
-    let q = run.layer_rate(tl, li);
-    let Some(c) = run.layer_clip(tl, li).filter(|c| c.keep_pitch && q != 0x1_0000 && q != 0) else {
-        if slot.as_ref().is_some_and(|a| a.kept.is_some()) {
-            let key = sources.keyframe_ns(l.src, Kind::Audio, tl.tb.to_ns(l.src_t)).ok_or(RenderError::NoStream(l.src, Kind::Audio))?;
-            *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
-            *seeks += 1;
-        }
-        return Ok(None);
-    };
-    let chn = ch.max(1) as usize;
-    let n = n.max(0);
-    let oc = samples(tl.tb.to_ns(c.at), rate);
-    let window = played_ns(tl.tb, &c); // STRIANORMALIZERATEONE (SR10164): the kept window `played_src` states (file tail)
-    let s_in = samples(window.start, rate);
-    let s_out = samples(window.end, rate);
-    let o = samples(tl.tb.to_ns(run.out_t), rate);
-    let live = slot.as_mut().and_then(|a| a.kept.take()).filter(|k| k.q == q && k.oc == oc && k.s_in == s_in && k.out_next == o);
-    let (mut k, skip) = match live {
-        Some(k) => (k, 0usize),
-        None => {
-            let g = rate.max(1) as i64;
-            let anchor = oc + (o - oc).max(0) / g * g;
-            let s_anchor = kept_map(anchor, oc, s_in, q);
-            let pre = kept_q16((rate / 25) as i128 * q as i128);
-            let in_start = (s_anchor - pre).max(s_in);
-            let back = (((s_anchor - in_start) as i128 * 0x1_0000 + q as i128 / 2) / q as i128) as i64;
-            let at_ns = (in_start as i128 * 1_000_000_000 / rate.max(1) as i128) as i64;
-            let key = sources.keyframe_ns(l.src, Kind::Audio, at_ns).ok_or(RenderError::NoStream(l.src, Kind::Audio))?;
-            *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
-            *seeks += 1;
-            let mut w = Wsola::new(rate, chn as u16);
-            w.set_rate(q as f64 / 65536.0);
-            (Kept { w, q, oc, s_in, next: in_start, out_next: o, out: Vec::new() }, ((o - anchor) + back).max(0) as usize)
-        }
-    };
-    let a = slot.as_mut().expect("opened above or by mix_run");
-    let want = (skip + n as usize) * chn;
-    while k.out.len() < want {
-        let real = (s_out - k.next).clamp(0, KEPT_CHUNK);
-        let mut pcm = if real > 0 { a.take_at(k.next, real, rate)? } else { Vec::new() };
-        pcm.resize(KEPT_CHUNK as usize * chn, 0.0);
-        k.w.push(&pcm);
-        k.next += KEPT_CHUNK;
-        k.w.pull(&mut k.out);
-    }
-    k.out.drain(..skip * chn);
-    let pcm: Vec<f32> = k.out.drain(..n as usize * chn).collect();
-    k.out_next = o + n;
-    a.kept = Some(k);
-    Ok(Some(pcm))
-}
 
 // ---- STRIAWATCHRELINKSAVE (LEDGER SR9931): a relinked movie reel's file read back from the document (named tail block) ----
 // The face's `relink` keeps a movie reel's new file on the document (timeline_core `Source::media_path`, `* UNA MEDIAPATH`);
@@ -3097,25 +2473,6 @@ impl Seq {
     fn served(&self, n: u64) -> Option<u64> {
         Some(self.present(n, true)).filter(|&m| m != n)
     }
-    /// STRIASEQHOLESUPFAIL: one retry step of [`seq_frame_hold`] after failure `e` on picked file `n` (reel `src`): a missing pick
-    /// (the walk found nothing usable) is not recorded and refuses through [`Seq::upfail`]; a pick already recorded (no
-    /// progress) refuses the same way; a newly recorded pick is `Ok` (pick again).
-    fn hold_step(&self, src: SourceId, n: u64, e: RenderError) -> Result<(), RenderError> {
-        if std::fs::metadata(self.path(n)).is_err() || !self.skip(src, n, &e) {
-            return Err(self.upfail(e));
-        }
-        Ok(())
-    }
-    /// STRIASEQHOLESUPFAIL: refusal `e` naming the reel's range: a read or decode failure gains
-    /// `; hold: no usable file in <first>..=<last>` (same variant); any other error is handed back unchanged.
-    fn upfail(&self, e: RenderError) -> RenderError {
-        let tail = format!("; hold: no usable file in {}..={}", self.first, self.last);
-        match e {
-            RenderError::Demux(s) => RenderError::Demux(s + &tail),
-            RenderError::Decode(s) => RenderError::Decode(s + &tail),
-            e => e,
-        }
-    }
 }
 // ---- STRIASEQHOLESLIFT (LEDGER SR9875): the hold walk and its bound are timeline_core's (named tail block) ----
 // NLE-SEQ-HOLES-LIFT. [`Seq::present`] walks by timeline_core's `seq::hold_pick`, [`SEQ_HOLD_TRIES`] is `seq::HOLD_TRIES`,
@@ -3129,14 +2486,6 @@ impl Seq {
 // `seq_frame_hold`'s match: `r => return r.map_err(|e| if tries < SEQ_HOLD_TRIES { q.upfail(e) } else { e }),`.
 // Kernel: no line (the Player already calls `seq::hold_next`).
 
-/// STRIASEQHOLESLIFT (LEDGER SR9875): after a read or decode failure with `tries` failures already recorded, `true` when
-/// timeline_core's `seq::hold_next` names a next file for sequence reel `q` (source `src`) at source tick `src_t`: within
-/// [`SEQ_HOLD_TRIES`] and the pick over usable files is not a recorded one. `false` (refuse the failure): past the bound,
-/// nothing usable left, or no own file.
-fn seq_hold_more(tl: &Timeline, sources: &Sources, q: &Seq, src: SourceId, src_t: i64, tries: usize) -> bool {
-    let Some(own) = q.own_file(src_t, sources.seq_rate_in(tl, src)) else { return false };
-    timeline_core::seq::hold_next(own, q.first, q.last, true, tries + 1, |m| q.usable(m), |m| q.skipped_at(m)).is_some()
-}
 
 impl Seq {
     /// STRIASEQHOLESLIFT (LEDGER SR9875): file number `m` is recorded skipped at its current stamp. The record's own lock, held
@@ -3189,35 +2538,6 @@ impl Sources {
 }
 
 // ---- STRIAAACRATECAPFACE (LEDGER SR9871): render's format walk, ONE fn the face asks too (named tail block) ----
-/// [`render`]'s format walk over its `steps`: the first video reel's track sizes `r` (a sequence reel by its first file,
-/// a title sizes nothing), the first audio reel's track gives the mix `(rate, channels)`, then a non-zero
-/// [`Sources::set_audio_rate`] overrides the rate. `None`: no audio step in the range (render then sends no pcm).
-fn format_walk(tl: &Timeline, steps: &[timeline_core::schedule::Step], sources: &Sources, r: &mut RenderReport) -> Result<Option<(u32, u16)>, RenderError> {
-    let mut afmt: Option<(u32, u16)> = None;
-    for s in steps {
-        let Some(src) = s.src.or(s.vmix.and_then(|m| m.src)) else { continue }; // NLE3cBLACK: a to-black step sizes by its outgoing
-        if titled(tl, src) || seq_size(sources, src, s.kind, r) { continue; } let m = sources.get(src)?; // STRIATITLECLIP (SR828): a title sizes no frame (file tail); STRIAIMPORTIMAGESEQUENCE (SR888): a sequence sizes by its first file's header (file tail)
-        match s.kind {
-            Kind::Video if r.width == 0 => {
-                if let Some(i) = m.video {
-                    let t = &m.demux.tracks()[i];
-                    (r.width, r.height) = (t.width, t.height);
-                }
-            }
-            Kind::Audio if afmt.is_none() => {
-                if let Some(i) = m.audio {
-                    let t = &m.demux.tracks()[i];
-                    afmt = Some((t.sample_rate, t.channels.max(1)));
-                }
-            }
-            _ => {}
-        }
-    }
-    if sources.audio_rate > 0 {
-        afmt = afmt.map(|(_, ch)| (sources.audio_rate, ch));
-    }
-    Ok(afmt)
-}
 
 /// The mix format [`render`] would give ticks `range` of `tl`: the same playing view and schedule, then [`format_walk`]
 /// over a scratch report. The face's export verb asks it before any job (`nle_face` STRIAAACRATECAPFACE tail).
@@ -3225,7 +2545,8 @@ pub fn mix_format(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources)
     let on = tl.playing();
     let tl: &Timeline = &on;
     let steps = schedule(tl, range, &SeqRated(sources, tl)).map_err(RenderError::Schedule)?;
-    format_walk(tl, &steps, sources, &mut RenderReport::default())
+    let rate = (sources.audio_rate > 0).then_some(sources.audio_rate);
+    timeline_core::render::format_of(tl, &steps, &Host { s: sources, tl }, rate).map_err(from_core) // STRIARENDER (SR1361): the engine's ONE format walk
 }
 
 /// SR10230: `tl` with every clip on a video track whose reel has no video stream switched off (`Clip.off`: the playing
@@ -3273,14 +2594,7 @@ impl MixMeters {
 /// empty clip and for a kept-pitch clip; else `lo .. lo + ceil(len x rate)` with `lo` = `src_in` forward, `src_at(end - 1)`
 /// reversed (the ceil can only over-read a fraction of a tick: a normalize lands lower, never above its target).
 pub fn played_src(c: &timeline_core::Clip) -> std::ops::Range<i64> {
-    let q = if c.rate_q16 == 0 { 0x1_0000 } else { c.rate_q16 };
-    let len = c.len();
-    if q == 0x1_0000 || len <= 0 || c.keep_pitch {
-        return c.src_in..c.src_out;
-    }
-    let span = ((len as i128 * q as i128 + 0xFFFF) >> 16) as i64;
-    let lo = if c.reverse { c.src_at(c.end() - 1) } else { c.src_in };
-    lo..lo + span
+    timeline_core::render::played_src(c) // STRIARENDER (SR1362): the ONE rule, moved into the render core (its kept-pitch window)
 }
 
 /// STRIANORMALIZERATE (SR10136): [`played_src`] as source time in nanoseconds on timebase `tb` (the range `peak_mix` reads).
@@ -3331,5 +2645,230 @@ mod striaseqdirnames_tests {
         let p = format!("{dir}frame_%04d.png");
         let e = src.add_sequence(s, &p).unwrap_err().to_string();
         assert_eq!(e, format!("demux: image sequence {p}: {io}"));
+    }
+}
+
+// ---- STRIARENDER (LEDGER SR1361): this crate's face of timeline_core::render (named tail block) ----
+// The render engine is timeline_core's `render` (both faces). The host supplies its source: `Host` over `Sources` (the
+// schedule's rated view, each reel's facts, a decode run per keyframe open on the reel or its proxy through `Vid`, the
+// sequence files through `Seq`, the title cards through the cache) and prints the engine's picture events as its own
+// log lines, byte for byte: `[STRIA] :: nle size <switch|fit> reel=<id> <W>x<H>-><w>x<h> scaled[ fit=<name>]` and
+// `[STRIA] :: nle size <switch|fit> reel=<id> <W>x<H> adopted`; a stand-in run marks its reel ([`Sources::note_stand_in`]).
+
+/// STRIARENDER: a decoded frame and the colour its run's track converts it by (`src_rgba`'s rule).
+#[derive(Clone)]
+pub(crate) struct HostPic {
+    f: Frame,
+    colour: Option<gneiss_pal::dsp::demux::colour::Colour>,
+    chroma: gneiss_pal::dsp::video::Chroma,
+}
+
+impl timeline_core::render::Picture for HostPic {
+    fn pts_ns(&self) -> i64 {
+        self.f.pts_ns
+    }
+    fn size(&self) -> (u32, u32) {
+        (self.f.width, self.f.height)
+    }
+    fn bytes(&self) -> usize {
+        self.f.width as usize * self.f.height as usize * 4
+    }
+    fn rgba_into(&self, out: &mut [u8]) {
+        out.copy_from_slice(&self.f.to_rgba_colour(self.colour.as_ref(), self.chroma));
+    }
+}
+
+impl timeline_core::render::VideoRun for Vid {
+    type Pic = HostPic;
+    fn pull(&mut self) -> Result<Option<HostPic>, timeline_core::render::Error> {
+        let f = Vid::pull(self).map_err(to_core)?;
+        Ok(f.map(|f| HostPic { f, colour: self.track.colour, chroma: gneiss_pal::dsp::video::chroma_of(&self.track) }))
+    }
+    fn track_size(&self) -> (u32, u32) {
+        (self.track.width, self.track.height)
+    }
+    fn origin_ns(&self) -> i64 {
+        self.origin
+    }
+    fn proxied(&self) -> bool {
+        self.proxied
+    }
+    fn stood_in(&self) -> bool {
+        self.stood_in
+    }
+}
+
+/// STRIARENDER: an audio decode run (`Aud::open`'s decoder or silent stand-in) as the engine reads it: each packet's
+/// samples in order, a block cut to fit the engine's buffer continuing with no pts.
+pub(crate) struct HostAud {
+    origin: i64,
+    track_id: u32,
+    rate: u32,
+    ch: usize,
+    cursor: Demuxer,
+    dec: Box<dyn AudioTrackDecoder>,
+    rest: Vec<f32>,
+}
+
+impl timeline_core::render::AudioRun for HostAud {
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+    fn origin_ns(&self) -> i64 {
+        self.origin
+    }
+    fn read(&mut self, out: &mut [f32]) -> Result<Option<(Option<i64>, usize)>, timeline_core::render::Error> {
+        let ch = self.ch;
+        if !self.rest.is_empty() {
+            let k = (out.len() / ch).min(self.rest.len() / ch);
+            out[..k * ch].copy_from_slice(&self.rest[..k * ch]);
+            self.rest.drain(..k * ch);
+            return Ok(Some((None, k)));
+        }
+        loop {
+            match self.cursor.next_packet() {
+                Some(p) if p.track == self.track_id => {
+                    let b = self.dec.decode(&p).map_err(|e| timeline_core::render::Error::Decode(e.to_string()))?;
+                    if b.samples.is_empty() {
+                        continue;
+                    }
+                    let k = (out.len() / ch).min(b.samples.len() / ch);
+                    out[..k * ch].copy_from_slice(&b.samples[..k * ch]);
+                    self.rest = b.samples[k * ch..].to_vec();
+                    return Ok(Some((Some(b.pts_ns), k)));
+                }
+                Some(_) => {}
+                None => return Ok(None),
+            }
+        }
+    }
+    fn stood_in(&self) -> bool {
+        self.dec.name() == "stand-in"
+    }
+}
+
+/// STRIARENDER: the host's source for one render: the media behind `tl`'s sources.
+pub(crate) struct Host<'a> {
+    s: &'a Sources,
+    tl: &'a Timeline,
+}
+
+impl SourceIndex for Host<'_> {
+    fn duration(&self, src: SourceId) -> Option<i64> {
+        SeqRated(self.s, self.tl).duration(src)
+    }
+    fn keyframe_ns(&self, src: SourceId, kind: Kind, t_ns: i64) -> Option<i64> {
+        SeqRated(self.s, self.tl).keyframe_ns(src, kind, t_ns)
+    }
+}
+
+impl timeline_core::render::Source for Host<'_> {
+    type V = Vid;
+    type A = HostAud;
+    fn facts(&self, tl: &Timeline, src: SourceId) -> Option<timeline_core::render::Facts> {
+        use timeline_core::render::{AudioFacts, Facts, SeqFacts, VideoFacts};
+        if let Some(q) = self.s.seq(src) {
+            let hold = tl.source(src).is_some_and(|x| x.seq_holes);
+            return Some(Facts { seq: Some(SeqFacts { first: q.first, last: q.last, w: q.w, h: q.h, rate: self.s.seq_rate_in(tl, src), hold }), ..Default::default() });
+        }
+        let m = self.s.get(src).ok()?;
+        let video = m.video.map(|i| {
+            let t = &m.demux.tracks()[i];
+            VideoFacts { w: t.width, h: t.height, origin_ns: m.v0, pic_bytes: t.width as usize * t.height as usize * 4 }
+        });
+        let audio = m.audio.map(|i| {
+            let t = &m.demux.tracks()[i];
+            AudioFacts { rate: t.sample_rate, channels: t.channels, origin_ns: m.a0, preroll: 0 } // the host's opens as before: no pre-roll (STRIARENDER-PREROLL-HOST owed)
+        });
+        Some(Facts { video, audio, seq: None })
+    }
+    fn open_video(&mut self, src: SourceId, key_ns: i64, proxy: bool) -> Result<Vid, timeline_core::render::Error> {
+        match self.s.proxied(src, proxy) {
+            Some(p) => Vid::open(&p, src, key_ns).map(|mut v| { v.proxied = true; v }).map_err(to_core), // STRIAPROXYMEDIA (SR882): the attached proxy's run, its size seeded
+            None => Vid::open(self.s.get(src).map_err(to_core)?, src, key_ns).map_err(to_core),
+        }
+    }
+    fn open_audio(&mut self, src: SourceId, key_ns: i64, channels: u16) -> Result<HostAud, timeline_core::render::Error> {
+        let m = self.s.get(src).map_err(to_core)?;
+        let a = Aud::open(m, src, key_ns, channels).map_err(to_core)?;
+        Ok(HostAud { origin: a.origin, track_id: a.track_id, rate: a.rate, ch: a.ch, cursor: a.cursor, dec: a.dec, rest: Vec::new() })
+    }
+    fn title(&mut self, text: &str, style: &timeline_core::TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
+        (*self.s.title_card_cached(text, style, w, h)).clone()
+    }
+    fn seq_usable(&self, src: SourceId, n: u64) -> bool {
+        self.s.seq(src).is_some_and(|q| q.usable(n))
+    }
+    fn seq_exists(&self, src: SourceId, n: u64) -> bool {
+        self.s.seq(src).is_some_and(|q| std::fs::metadata(q.path(n)).is_ok())
+    }
+    fn seq_skipped(&self, src: SourceId, n: u64) -> bool {
+        self.s.seq(src).is_some_and(|q| q.skipped_at(n))
+    }
+    fn seq_skip(&mut self, src: SourceId, n: u64, e: &timeline_core::render::Error) -> bool {
+        self.s.seq(src).is_some_and(|q| q.skip(src, n, &from_core(e.clone())))
+    }
+    fn seq_kept(&mut self, src: SourceId, n: u64, i: usize) -> Option<(u32, u32, Vec<u8>)> {
+        let f = self.s.seq(src)?.held_frame(n, i, 0)?;
+        rgba_of(f)
+    }
+    fn seq_read(&mut self, src: SourceId, n: u64, i: usize) -> Result<(u32, u32, Vec<u8>), timeline_core::render::Error> {
+        let f = seq_read_n(self.s, src, n, i).map_err(to_core)?;
+        rgba_of(f).ok_or_else(|| timeline_core::render::Error::Decode(format!("image sequence reel={} frame {n}: not RGBA", src.0)))
+    }
+    fn event(&mut self, e: timeline_core::render::Event) {
+        match e {
+            timeline_core::render::Event::StandIn(id) => self.s.note_stand_in(id),
+            timeline_core::render::Event::Size { src, from, to, fit, adopted, switch } => {
+                let kind = if switch { "switch" } else { "fit" };
+                if adopted {
+                    log::info!("[STRIA] :: nle size {} reel={} {}x{} adopted", kind, src.0, from.0, from.1);
+                } else {
+                    let tok = if fit == SizePolicy::Letterbox { String::new() } else { format!(" fit={}", fit.name()) };
+                    log::info!("[STRIA] :: nle size {} reel={} {}x{}->{}x{} scaled{}", kind, src.0, from.0, from.1, to.0, to.1, tok);
+                }
+            }
+        }
+    }
+}
+
+/// STRIARENDER: a kept / read sequence frame's RGBA.
+fn rgba_of(f: Frame) -> Option<(u32, u32, Vec<u8>)> {
+    match f.pixels {
+        gneiss_pal::dsp::video::Pixels::Rgba(v) => Some((f.width, f.height, v)),
+        _ => None,
+    }
+}
+
+/// STRIARENDER: the host's refusal as the engine's, one to one.
+fn to_core(e: RenderError) -> timeline_core::render::Error {
+    use timeline_core::render::Error as E;
+    match e {
+        RenderError::Schedule(x) => E::Schedule(x),
+        RenderError::NoSource(s) => E::NoSource(s),
+        RenderError::NoStream(s, k) => E::NoStream(s, k),
+        RenderError::Demux(x) => E::Demux(x),
+        RenderError::Decode(x) => E::Decode(x),
+        RenderError::Format { src, rate, channels } => E::Format { src, rate, channels },
+        RenderError::Short(s) => E::Short(s),
+        RenderError::NoSize => E::NoSize,
+        RenderError::Size { src, width, height } => E::Decode(format!("source {} frame {width}x{height}", src.0)),
+        RenderError::Edit(x) => E::Decode(format!("{x:?}")),
+    }
+}
+
+/// STRIARENDER: the engine's refusal as the host's, one to one (the host's budget is unbounded: no `Room`).
+fn from_core(e: timeline_core::render::Error) -> RenderError {
+    use timeline_core::render::Error as E;
+    match e {
+        E::Schedule(x) => RenderError::Schedule(x),
+        E::NoSource(s) => RenderError::NoSource(s),
+        E::NoStream(s, k) => RenderError::NoStream(s, k),
+        E::Demux(x) => RenderError::Demux(x),
+        E::Decode(x) => RenderError::Decode(x),
+        E::Format { src, rate, channels } => RenderError::Format { src, rate, channels },
+        E::Short(s) => RenderError::Short(s),
+        E::NoSize => RenderError::NoSize,
+        E::Room { what, need, free } => RenderError::Decode(format!("room: {what} need={need} free={free}")),
     }
 }
