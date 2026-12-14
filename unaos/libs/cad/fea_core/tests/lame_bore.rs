@@ -90,8 +90,8 @@ fn quarter_study<'a>(m: &'a VolMesh, mat: &'a material_core::Material) -> Study<
 
 /// (hoop r_i, hoop r_o, σ_r r_i, σ_r r_o, u_r r_o) relative errors and max |u_r(r_i)| (mm).
 fn sample(m: &VolMesh, r: &StudyResult) -> ([f64; 5], f64) {
-    let ni = face_nodes(m, hole_at(m, 0.0, 0.0, RI), Order::T10);
-    let no = face_nodes(m, hole_at(m, 0.0, 0.0, RO), Order::T10);
+    let ni = face_nodes(m, &hole_at(m, 0.0, 0.0, RI), Order::T10);
+    let no = face_nodes(m, &hole_at(m, 0.0, 0.0, RO), Order::T10);
     let e = [
         mean(&ni, |k| hoop(&r.nodal_stress[k], m.nodes[k])) / st(RI) - 1.0,
         mean(&no, |k| hoop(&r.nodal_stress[k], m.nodes[k])) / st(RO) - 1.0,

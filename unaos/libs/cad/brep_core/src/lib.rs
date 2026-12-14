@@ -84,7 +84,7 @@ pub use fillet::{chamfer, fillet};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
 pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, Step, pattern}; // VUGPATTERN (SR1350)
 pub use geom_core::{Plane, Quat, Transform}; // VUGPATTERN (SR1350): the motion argument types, geom_core's own
-pub use names::{EdgeRef, NameRefusal, OP_WORDS, ROLE_WORDS, Ref, RefKind, Source, VertexRef, WordRefusal, answers};
+pub use names::{EdgeRef, NameRefusal, OP_WORDS, ROLE_WORDS, Ref, RefKind, Source, VertexRef, WordRefusal, answers, strip0}; // VUGSTUDYLIFT (SR1386): strip0
 pub use surface::{Intersection, Surface, SurfaceKind, intersect};
 pub use tess::{Tessellation, tessellate};
 pub use topo::{Brep, CoEdge, Edge, Entity, Face, Id, Loop, Name, OpKind, Role, Shell, Solid, UvBox, Vertex};

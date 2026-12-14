@@ -140,8 +140,9 @@ fn study(
         for b in &m.mesh.boundary {
             let hits: Vec<_> = body.faces.iter().filter(|x| x.id == b.face).collect();
             assert_eq!(hits.len(), 1);
-            assert_eq!(hits[0].name, b.name);
-            assert_eq!(body.faces.iter().filter(|x| x.name == b.name).count(), 1);
+            let tagged = m.mesh.body.faces.iter().find(|x| x.id == b.face).expect("tagged on the mesh's body");
+            assert_eq!(hits[0].name, tagged.name);
+            assert_eq!(body.faces.iter().filter(|x| x.name == tagged.name).count(), 1);
             for &k in &b.nodes {
                 assert!(hits[0].surface.distance(m.mesh.nodes[k as usize]) <= 1e-9, "{name}: node off its face");
             }
@@ -157,7 +158,8 @@ fn study(
         let mut area: BTreeMap<u64, (f64, Option<EntityId>, Role)> = BTreeMap::new();
         for b in &m.mesh.boundary {
             let x: [Vec3; 6] = std::array::from_fn(|k| m.mesh.nodes[b.nodes[k] as usize]);
-            let e = area.entry(b.face.0).or_insert((0.0, b.src, b.name.role));
+            let role = m.mesh.body.faces.iter().find(|f| f.id == b.face).unwrap().name.role;
+            let e = area.entry(b.face.0).or_insert((0.0, b.src, role));
             e.0 += t6_area(&x);
         }
         let mut total = 0.0;
@@ -368,7 +370,7 @@ fn graded_quarter_annulus_toward_the_bore() {
             Some(_) => (10.0 * plen(m, &pq, 0, 3), false),
         })
     };
-    let bore = |n: u32| vec![FaceSize { name: side(OpKind::Extrude, 0, 3), h: 10.0 * FRAC_PI_2 / (2 * n) as f64 }];
+    let bore = |n: u32| vec![FaceSize { face: volmesh_core::Ref::Name(side(OpKind::Extrude, 0, 3)), h: 10.0 * FRAC_PI_2 / (2 * n) as f64 }];
     let mut seen = Seen::new();
     study("quarter annulus toward r_i", &p, &s, 5.0, &bore, 10.0 * exact_a, &vol, &faces, &|_, _| false, &mut seen);
     // The bore carries twice the pieces of the outer arc: graded toward r_i.

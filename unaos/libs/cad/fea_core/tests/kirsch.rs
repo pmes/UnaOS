@@ -58,7 +58,7 @@ fn hole_in_a_plate_kirsch_and_heywood() {
     for (h, pieces) in [(7.86, 2), (5.24, 3), (3.93, 4)] {
         let m = mesh(&p, 2.0, h);
         let hole = name_where(&m, |x| ((x.x * x.x + x.y * x.y).sqrt() - 10.0).abs() <= 1e-9);
-        let on_circle = face_nodes(&m, hole, Order::T10)
+        let on_circle = face_nodes(&m, &hole, Order::T10)
             .iter()
             .map(|&k| ((m.nodes[k].x.powi(2) + m.nodes[k].y.powi(2)).sqrt() - 10.0).abs())
             .fold(0.0f64, f64::max);

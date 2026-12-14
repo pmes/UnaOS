@@ -40,20 +40,20 @@ fn a_face_the_body_does_not_carry_refuses_no_such_face() {
     let p = quarter_plate();
     let s = extrude_z(&p, 2.0);
     let missing = Name { op: OpKind::Extrude, role: Role::Side, a: 0, b: 99 };
-    let r = mesh_sweep_sized(&s, &params(10.0), &sized(None, vec![FaceSize { name: missing, h: 1.0 }], 1.3), T);
-    assert_eq!(r.clone().unwrap_err(), Refusal::NoSuchFace { name: missing });
+    let r = mesh_sweep_sized(&s, &params(10.0), &sized(None, vec![FaceSize { face: volmesh_core::Ref::Name(missing), h: 1.0 }], 1.3), T);
+    assert_eq!(r.clone().unwrap_err(), Refusal::NoSuchFace { face: volmesh_core::Ref::Name(missing), why: volmesh_core::NameRefusal::NoSuch { kind: volmesh_core::RefKind::Face } });
     let text = r.unwrap_err().to_string();
     println!("{text}");
-    assert!(text.contains("NoSuchFace") && text.contains("Side") && text.contains("99"));
+    assert!(text.contains("NoSuchFace") && text.contains("[extrude side 0 99]"));
     // A full revolve has no cap.
     let w = wall();
     let cap = Name { op: OpKind::Revolve, role: Role::CapEnd, a: 0, b: 0 };
-    let r = mesh_sweep_sized(&revolve_y(&w, TAU), &params(8.0), &sized(Some(4), vec![FaceSize { name: cap, h: 1.0 }], 1.3), T);
-    assert_eq!(r.unwrap_err(), Refusal::NoSuchFace { name: cap });
+    let r = mesh_sweep_sized(&revolve_y(&w, TAU), &params(8.0), &sized(Some(4), vec![FaceSize { face: volmesh_core::Ref::Name(cap), h: 1.0 }], 1.3), T);
+    assert_eq!(r.unwrap_err(), Refusal::NoSuchFace { face: volmesh_core::Ref::Name(cap), why: volmesh_core::NameRefusal::NoSuch { kind: volmesh_core::RefKind::Face } });
     // A name of another operation.
     let other = Name { op: OpKind::Revolve, role: Role::Side, a: 0, b: 1 };
-    let r = mesh_sweep_sized(&s, &params(10.0), &sized(None, vec![FaceSize { name: other, h: 1.0 }], 1.3), T);
-    assert_eq!(r.unwrap_err(), Refusal::NoSuchFace { name: other });
+    let r = mesh_sweep_sized(&s, &params(10.0), &sized(None, vec![FaceSize { face: volmesh_core::Ref::Name(other), h: 1.0 }], 1.3), T);
+    assert_eq!(r.unwrap_err(), Refusal::NoSuchFace { face: volmesh_core::Ref::Name(other), why: volmesh_core::NameRefusal::NoSuch { kind: volmesh_core::RefKind::Face } });
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn a_size_at_or_below_tol_lin_refuses() {
     let p = quarter_plate();
     let s = extrude_z(&p, 2.0);
     let hole = Name { op: OpKind::Extrude, role: Role::Side, a: 0, b: 4 };
-    let r = mesh_sweep_sized(&s, &params(10.0), &sized(None, vec![FaceSize { name: hole, h: 5e-7 }], 1.3), T);
+    let r = mesh_sweep_sized(&s, &params(10.0), &sized(None, vec![FaceSize { face: volmesh_core::Ref::Name(hole), h: 5e-7 }], 1.3), T);
     assert_eq!(r.unwrap_err(), Refusal::SizeBelowTol { size: 5e-7 });
     let r = mesh_sweep_sized(&s, &params(1e-7), &sized(Some(4), vec![], 1.3), T);
     assert_eq!(r.unwrap_err(), Refusal::SizeBelowTol { size: 1e-7 });
@@ -72,7 +72,7 @@ fn a_size_at_or_below_tol_lin_refuses() {
     assert!((size - 10.0 * std::f64::consts::FRAC_PI_2 / n as f64).abs() < 1e-18);
     println!("{}", Refusal::SizeBelowTol { size });
     // A non-finite face size is a bad parameter.
-    let r = mesh_sweep_sized(&s, &params(10.0), &sized(None, vec![FaceSize { name: hole, h: f64::NAN }], 1.3), T);
+    let r = mesh_sweep_sized(&s, &params(10.0), &sized(None, vec![FaceSize { face: volmesh_core::Ref::Name(hole), h: f64::NAN }], 1.3), T);
     assert_eq!(r.unwrap_err(), Refusal::BadParam("face size"));
 }
 
@@ -82,7 +82,7 @@ fn a_size_at_or_below_tol_lin_refuses() {
 fn a_flat_element_refuses_aspect() {
     let p = bar();
     let s = extrude_z(&p, 0.2);
-    let face = |h: f64| vec![FaceSize { name: Name { op: OpKind::Extrude, role: Role::Side, a: 0, b: 0 }, h }];
+    let face = |h: f64| vec![FaceSize { face: volmesh_core::Ref::Name(Name { op: OpKind::Extrude, role: Role::Side, a: 0, b: 0 }), h }];
     let r = mesh_sweep_sized(&s, &params(30.0), &sized(None, face(30.0), 1.3), T);
     let Err(e @ Refusal::Aspect { degrees, centroid, .. }) = r else { panic!("{r:?}") };
     let text = e.to_string();
@@ -99,7 +99,7 @@ fn a_flat_element_refuses_aspect() {
 fn a_revolve_without_the_curvature_rule_keeps_mesh_too_coarse() {
     let w = wall();
     let face = Name { op: OpKind::Revolve, role: Role::Side, a: 0, b: 1 };
-    let r = mesh_sweep_sized(&revolve_y(&w, TAU), &params(20.0), &sized(None, vec![FaceSize { name: face, h: 2.0 }], 1.3), T);
+    let r = mesh_sweep_sized(&revolve_y(&w, TAU), &params(20.0), &sized(None, vec![FaceSize { face: volmesh_core::Ref::Name(face), h: 2.0 }], 1.3), T);
     let Err(Refusal::MeshTooCoarse { entity: Entity::Sweep, .. }) = r else { panic!("{r:?}") };
 }
 

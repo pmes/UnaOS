@@ -32,8 +32,8 @@ fn a_roller_on_one_face_leaves_a_slide_plane_and_a_turn() {
     let start = name_where(&m, |x| x.z == 0.0);
     let end = name_where(&m, |x| x.z == 100.0);
     let mut s = Study::new(&m, &mat, T);
-    s.supports = vec![Support::Roller { face: start }];
-    s.loads = vec![Load::Force { face: end, total: Vec3::new(0.0, 0.0, 100.0) }];
+    s.supports = vec![Support::Roller { face: start.clone() }];
+    s.loads = vec![Load::Force { face: end.clone(), total: Vec3::new(0.0, 0.0, 100.0) }];
     let modes = free_modes(&s).unwrap();
     println!("roller on one face: {:?}", modes);
     assert_eq!(modes.len(), 2);
@@ -64,11 +64,11 @@ fn held_free_and_pinned_bodies() {
         s.supports = sup;
         s
     };
-    assert!(free_modes(&s(vec![Support::Fixed { face: start }])).unwrap().is_empty());
+    assert!(free_modes(&s(vec![Support::Fixed { face: start.clone() }])).unwrap().is_empty());
     let three = vec![
         Support::Roller { face: name_where(&m, |x| x.x == 0.0) },
         Support::Roller { face: name_where(&m, |x| x.y == 0.0) },
-        Support::Roller { face: start },
+        Support::Roller { face: start.clone() },
     ];
     assert!(free_modes(&s(three)).unwrap().is_empty());
     let pinned = free_modes(&s(vec![Support::Point { at: Vec3::ZERO, axes: [true; 3] }])).unwrap();
@@ -97,7 +97,7 @@ fn a_small_fixed_face_still_holds_the_body() {
     let m = mesh(&p, 1.0, 1.0);
     let small = name_where(&m, |x| (x.y - x.x - 9.3).abs() <= 1e-9);
     let mut s = Study::new(&m, &mat, T);
-    s.supports = vec![Support::Fixed { face: small }];
+    s.supports = vec![Support::Fixed { face: small.clone() }];
     let modes = free_modes(&s).unwrap();
     println!("chamfer face 0.99 x 1 mm Fixed on a 100 x 10 x 1 body: free modes {:?}", modes);
     assert!(modes.is_empty());

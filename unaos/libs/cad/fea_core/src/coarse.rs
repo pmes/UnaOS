@@ -25,7 +25,7 @@ use alloc::vec::Vec;
 
 use geom_core::Vec3;
 use geom_core::linalg::jacobi_sym;
-use volmesh_core::{BoundaryTri, Name};
+use volmesh_core::{BoundaryTri, Id};
 
 use crate::FeaError;
 use crate::study::Study;
@@ -43,7 +43,8 @@ pub enum Measure {
 /// A face meshed more coarsely than the caller asked: `have` against `want`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshTooCoarse {
-    pub name: Name,
+    /// The body face (VUGSTUDYNAMES, SR1364: its Id on the mesh's body; `VolMesh::face_ref` spells it).
+    pub face: Id,
     pub measure: Measure,
     pub have: f64,
     pub want: f64,
@@ -64,21 +65,21 @@ pub fn coarse(s: &Study) -> Result<Vec<MeshTooCoarse>, FeaError> {
             return Err(FeaError::NodeOutOfRange { element: b.element as usize, slot: t, node: n as usize, nodes: m.nodes.len() });
         }
     }
-    let mut names: Vec<Name> = Vec::new();
+    let mut names: Vec<Id> = Vec::new();
     for b in &m.boundary {
-        if !names.contains(&b.name) {
-            names.push(b.name);
+        if !names.contains(&b.face) {
+            names.push(b.face);
         }
     }
     let x = |i: u32| m.nodes[i as usize];
     let mut out = Vec::new();
     for name in names {
-        let tris: Vec<&BoundaryTri> = m.boundary.iter().filter(|b| b.name == name).collect();
+        let tris: Vec<&BoundaryTri> = m.boundary.iter().filter(|b| b.face == name).collect();
         // Across.
         if s.min_across > 0 {
             if let Some(hops) = across(&m.nodes, &tris, tol.lin) {
                 if hops < s.min_across {
-                    out.push(MeshTooCoarse { name, measure: Measure::Across, have: hops as f64, want: s.min_across as f64 });
+                    out.push(MeshTooCoarse { face: name, measure: Measure::Across, have: hops as f64, want: s.min_across as f64 });
                 }
             }
         }
@@ -100,7 +101,7 @@ pub fn coarse(s: &Study) -> Result<Vec<MeshTooCoarse>, FeaError> {
                 }
                 let quarter = core::f64::consts::FRAC_PI_2;
                 if phi > quarter / s.min_per_quarter as f64 + tol.ang {
-                    out.push(MeshTooCoarse { name, measure: Measure::PerQuarterTurn, have: quarter / phi, want: s.min_per_quarter as f64 });
+                    out.push(MeshTooCoarse { face: name, measure: Measure::PerQuarterTurn, have: quarter / phi, want: s.min_per_quarter as f64 });
                 }
             }
         }

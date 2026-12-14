@@ -21,9 +21,22 @@ name = "doc_core"
 version = "0.1.0"
 dependencies = [
  "brep_core",
+ "fea_core",
  "libm",
  "make_core",
+ "material_core",
  "sketch_core",
+ "volmesh_core",
+]
+
+[[package]]
+name = "fea_core"
+version = "0.1.0"
+dependencies = [
+ "geom_core",
+ "libm",
+ "material_core",
+ "volmesh_core",
 ]
 
 [[package]]
@@ -58,6 +71,13 @@ dependencies = [
  "geom_core",
  "libm",
  "scan_core",
+]
+
+[[package]]
+name = "material_core"
+version = "0.1.0"
+dependencies = [
+ "geom_core",
 ]
 
 [[package]]
@@ -141,6 +161,16 @@ name = "vein_ring3"
 version = "0.1.0"
 dependencies = [
  "una-abi",
+]
+
+[[package]]
+name = "volmesh_core"
+version = "0.1.0"
+dependencies = [
+ "brep_core",
+ "geom_core",
+ "libm",
+ "sketch_core",
 ]
 
 [[package]]

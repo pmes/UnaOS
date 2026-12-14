@@ -32,17 +32,17 @@ fn elongation_ratio_is_the_modulus_ratio() {
     s.supports = vec![
         Support::Point { at: Vec3::ZERO, axes: [true, true, false] },
         Support::Point { at: Vec3::new(10.0, 0.0, 0.0), axes: [false, true, false] },
-        Support::Roller { face: start },
+        Support::Roller { face: start.clone() },
     ];
-    s.loads = vec![Load::Force { face: end, total: Vec3::new(0.0, 0.0, 100.0) }];
+    s.loads = vec![Load::Force { face: end.clone(), total: Vec3::new(0.0, 0.0, 100.0) }];
     let (along, _, x) = both_roads("transverse along the build axis", &s);
     assert!(x <= 1e-9, "roads {}", x);
     let mut s2 = s.clone();
     // A quarter turn about y: material x -> part −z, material z -> part x (columns are the images of the material axes).
     s2.build = Some(Mat3::from_cols(Vec3::new(0.0, 0.0, -1.0), Vec3::Y, Vec3::X));
     let (across, _) = timed("transverse across the build axis", &s2);
-    let da = face_mean(&m, end, &along).z;
-    let dc = face_mean(&m, end, &across).z;
+    let da = face_mean(&m, &end, &along).z;
+    let dc = face_mean(&m, &end, &across).z;
     let (ea, ec) = (100.0 * 20.0 / (100.0 * 2000.0), 100.0 * 20.0 / (100.0 * 3000.0));
     let ratio = da / dc;
     println!(

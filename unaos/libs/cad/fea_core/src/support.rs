@@ -294,13 +294,14 @@ pub(crate) fn plane_deviation(points: &[Vec3], tris: &[&[usize]]) -> (Vec3, f64)
 /// degrees plus the study's `roller_edge_deg`: singular-suspect. The roller is a symmetry plane (or frictionless
 /// contact), so the corner reflects to a free-free wedge of twice the angle, which is singular past 180 degrees
 /// (Williams, J. Appl. Mech. 19 (1952) 526-528); a roller on part of a flat face (180 degrees) is the strongest case.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RollerEdge {
     /// The roller support's index in the study.
     pub support: usize,
-    /// The roller's face and the free face it meets.
-    pub roller: volmesh_core::Name,
-    pub free: volmesh_core::Name,
+    /// The roller's face as its support names it, and the free face it meets by its body Id (VUGSTUDYNAMES, SR1364:
+    /// `VolMesh::face_ref` spells it).
+    pub roller: volmesh_core::Ref,
+    pub free: volmesh_core::Id,
     /// The midpoint of the shared element edge (mm).
     pub at: Vec3,
     /// The interior dihedral angle there (degrees).
@@ -320,7 +321,8 @@ pub struct RollerEdge {
 pub(crate) fn roller_edge_list(s: &Study, fits: &[Option<Cylinder>]) -> Vec<(RollerEdge, [usize; 3])> {
     use alloc::collections::BTreeMap;
     let m = s.mesh;
-    let held: Vec<volmesh_core::Name> = s.supports.iter().filter_map(|sp| sp.face()).collect();
+    // VUGSTUDYNAMES (SR1364): the held faces by body Id (`frames` refused every word that does not resolve first).
+    let held: Vec<volmesh_core::Id> = s.supports.iter().filter_map(|sp| sp.face()).filter_map(|r| face_id(m, r, "support", 0).ok()).collect();
     let mut edges: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
     for (ti, b) in m.boundary.iter().enumerate() {
         for k in 0..3 {
@@ -336,11 +338,12 @@ pub(crate) fn roller_edge_list(s: &Study, fits: &[Option<Cylinder>]) -> Vec<(Rol
             Support::Cylinder { face, radial: true, axial: false, tangential: false } => face,
             _ => continue,
         };
+        let Ok(fid) = face_id(m, face, "support", si) else { continue };
         let fit = fits.get(si).copied().flatten();
         for (&(p, q), tris) in &edges {
             for &tr in tris {
                 let br = &m.boundary[tr];
-                if br.name != *face {
+                if br.face != fid {
                     continue;
                 }
                 let nr = (x(br.nodes[1]) - x(br.nodes[0])).cross(x(br.nodes[2]) - x(br.nodes[0]));
@@ -356,7 +359,7 @@ pub(crate) fn roller_edge_list(s: &Study, fits: &[Option<Cylinder>]) -> Vec<(Rol
                 };
                 for &tf in tris {
                     let bf = &m.boundary[tf];
-                    if held.contains(&bf.name) {
+                    if held.contains(&bf.face) {
                         continue;
                     }
                     let (Some(kp), Some(kq)) = ((0..3).find(|&k| bf.nodes[k] == p), (0..3).find(|&k| bf.nodes[k] == q)) else {
@@ -387,7 +390,7 @@ pub(crate) fn roller_edge_list(s: &Study, fits: &[Option<Cylinder>]) -> Vec<(Rol
                         _ => 5,
                     };
                     out.push((
-                        RollerEdge { support: si, roller: *face, free: bf.name, at: mid, degrees: alpha.to_degrees() },
+                        RollerEdge { support: si, roller: face.clone(), free: bf.face, at: mid, degrees: alpha.to_degrees() },
                         [p as usize, q as usize, bf.nodes[km] as usize],
                     ));
                 }
@@ -397,8 +400,25 @@ pub(crate) fn roller_edge_list(s: &Study, fits: &[Option<Cylinder>]) -> Vec<(Rol
     out
 }
 
-fn tris_named(a: &Active, name: &volmesh_core::Name) -> Vec<usize> {
-    a.faces.iter().enumerate().filter(|(_, (n, _))| n == name).map(|(i, _)| i).collect()
+/// VUGSTUDYNAMES (SR1364): THE face lookup of a study: the durable word `r` resolved on the mesh's body by
+/// `VolMesh::face` (brep_core's `resolve_face`), the face's Id returned; `Ambiguous` is `AmbiguousFace` with the
+/// count, every other refusal `NoSuchFace` with brep_core's reason; `item` / `index` name the support or load.
+pub(crate) fn face_id(m: &volmesh_core::VolMesh, r: &volmesh_core::Ref, item: &'static str, index: usize) -> Result<volmesh_core::Id, FeaError> {
+    let slot = m.face(r).map_err(|why| match why {
+        volmesh_core::NameRefusal::Ambiguous { count, .. } => FeaError::AmbiguousFace { face: r.clone(), item, index, count },
+        why => FeaError::NoSuchFace { face: r.clone(), item, index, why },
+    })?;
+    Ok(m.body.faces[slot as usize].id)
+}
+
+/// The active boundary faces (indices into `Active::faces`) on the body face `id`.
+fn tris_of(a: &Active, id: volmesh_core::Id) -> Vec<usize> {
+    a.faces.iter().enumerate().filter(|(_, (f, _))| *f == id).map(|(i, _)| i).collect()
+}
+
+/// A face that resolves but carries no boundary triangle of this mesh.
+fn no_tris(r: &volmesh_core::Ref, item: &'static str, index: usize) -> FeaError {
+    FeaError::NoSuchFace { face: r.clone(), item, index, why: volmesh_core::NameRefusal::NoSuch { kind: volmesh_core::RefKind::Face } }
 }
 
 /// The distinct active nodes of the triangles `tris` (indices into `Active::faces`) and their corner triangles, re-indexed.
@@ -427,9 +447,9 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
     for (si, sup) in s.supports.iter().enumerate() {
         match sup.face() {
             Some(face) => {
-                let t = tris_named(a, &face);
+                let t = tris_of(a, face_id(s.mesh, face, "support", si)?);
                 if t.is_empty() {
-                    return Err(FeaError::NoSuchFace { name: face, item: "support", index: si });
+                    return Err(no_tris(face, "support", si));
                 }
                 sup_tris.push(t);
             }
@@ -440,13 +460,17 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
     for (li, load) in s.loads.iter().enumerate() {
         match load.face() {
             Some(face) => {
-                let t = tris_named(a, &face);
+                let id = face_id(s.mesh, face, "load", li)?;
+                let t = tris_of(a, id);
                 if t.is_empty() {
-                    return Err(FeaError::NoSuchFace { name: face, item: "load", index: li });
+                    return Err(no_tris(face, "load", li));
                 }
+                // VUGSTUDYNAMES (SR1364): one FACE, however its words are spelled (two words, one face, are caught).
                 for (si, sup) in s.supports.iter().enumerate() {
-                    if sup.face() == Some(face) {
-                        return Err(FeaError::LoadOnSupport { load: li, support: si, name: face });
+                    if let Some(sf) = sup.face() {
+                        if face_id(s.mesh, sf, "support", si)? == id {
+                            return Err(FeaError::LoadOnSupport { load: li, support: si, face: face.clone() });
+                        }
                     }
                 }
                 load_tris.push(t);
@@ -458,16 +482,17 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
     // Allocated at the first bearing only (no study without one allocates a byte more than SR1342's).
     let mut load_fits: Vec<Option<Cylinder>> = Vec::new();
     for (li, load) in s.loads.iter().enumerate() {
-        if let crate::study::Load::Bearing { face, total } = *load {
+        if let crate::study::Load::Bearing { face, total } = load {
+            let total = *total;
             if !total.is_finite() {
                 return Err(FeaError::NonFinite { what: "load", index: li });
             }
             let (pts, tr) = tri_points(a, &load_tris[li]);
             let c = cylinder::fit(&pts, &tr, tol)
-                .map_err(|deviation| FeaError::NotCylindrical { name: face, item: "load", index: li, deviation })?;
+                .map_err(|deviation| FeaError::NotCylindrical { face: face.clone(), item: "load", index: li, deviation })?;
             let axial = total.dot(c.axis);
             if !(axial.abs() <= tol.ang * total.mag()) {
-                return Err(FeaError::BearingAlongAxis { load: li, name: face, axial });
+                return Err(FeaError::BearingAlongAxis { load: li, face: face.clone(), axial });
             }
             if load_fits.is_empty() {
                 load_fits = vec![None; s.loads.len()];
@@ -536,7 +561,7 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
                     }
                 }
             }
-            Support::Roller { face } => {
+            Support::Roller { ref face } => {
                 let tris: Vec<&[usize]> = sup_tris[si].iter().map(|&t| &a.faces[t].1[..a.face_nodes]).collect();
                 let (normal, deviation) = plane_deviation(a.nodes, &tris);
                 if deviation <= tol.lin {
@@ -548,17 +573,17 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
                     }
                 } else {
                     let (pts, tr) = tri_points(a, &sup_tris[si]);
-                    let c = cylinder::fit(&pts, &tr, tol).map_err(|_| FeaError::RollerNotPlanar { support: si, name: face, deviation })?;
+                    let c = cylinder::fit(&pts, &tr, tol).map_err(|_| FeaError::RollerNotPlanar { support: si, face: face.clone(), deviation })?;
                     keep(&mut fits, si, c);
                     for node in face_nodes(&sup_tris[si]) {
                         push(&mut nodes, node, snap(c.radial(a.nodes[node]), tol), 0.0, si, false)?;
                     }
                 }
             }
-            Support::Cylinder { face, radial, axial, tangential } => {
+            Support::Cylinder { ref face, radial, axial, tangential } => {
                 let (pts, tr) = tri_points(a, &sup_tris[si]);
                 let c = cylinder::fit(&pts, &tr, tol)
-                    .map_err(|deviation| FeaError::NotCylindrical { name: face, item: "support", index: si, deviation })?;
+                    .map_err(|deviation| FeaError::NotCylindrical { face: face.clone(), item: "support", index: si, deviation })?;
                 keep(&mut fits, si, c);
                 let hard = axial || tangential;
                 for node in face_nodes(&sup_tris[si]) {
@@ -570,10 +595,10 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
                     }
                 }
             }
-            Support::CylinderMoved { face, radial, tangential, by } => {
+            Support::CylinderMoved { ref face, radial, tangential, by } => {
                 let (pts, tr) = tri_points(a, &sup_tris[si]);
                 let c = cylinder::fit(&pts, &tr, tol)
-                    .map_err(|deviation| FeaError::NotCylindrical { name: face, item: "support", index: si, deviation })?;
+                    .map_err(|deviation| FeaError::NotCylindrical { face: face.clone(), item: "support", index: si, deviation })?;
                 let bm = by.mag();
                 if bm > 0.0 {
                     let angle = libm::acos((by.dot(c.axis).abs() / bm).min(1.0));

@@ -64,9 +64,9 @@ fn size_field_refusals_name_what() {
     assert!((max_h - 5.0 * std::f64::consts::FRAC_PI_4).abs() < 1e-12);
     println!("{e}");
     let missing = Name { op: OpKind::Extrude, role: Role::Side, a: 0, b: 99 };
-    let f = SizeField { per_quarter_turn: Some(4), faces: vec![FaceSize { name: missing, h: 1.0 }], grade: 1.3 };
-    assert_eq!(mesh_general(&b, &params(5.0), &f, T).unwrap_err(), Refusal::NoSuchFace { name: missing });
-    let tiny = SizeField { per_quarter_turn: None, faces: vec![FaceSize { name: b.faces[0].name, h: 5e-7 }], grade: 1.3 };
+    let f = SizeField { per_quarter_turn: Some(4), faces: vec![FaceSize { face: volmesh_core::Ref::Name(missing), h: 1.0 }], grade: 1.3 };
+    assert_eq!(mesh_general(&b, &params(5.0), &f, T).unwrap_err(), Refusal::NoSuchFace { face: volmesh_core::Ref::Name(missing), why: volmesh_core::NameRefusal::NoSuch { kind: volmesh_core::RefKind::Face } });
+    let tiny = SizeField { per_quarter_turn: None, faces: vec![FaceSize { face: volmesh_core::Ref::Name(b.faces[0].name), h: 5e-7 }], grade: 1.3 };
     assert_eq!(mesh_general(&bar(), &params(5.0), &tiny, T).unwrap_err(), Refusal::SizeBelowTol { size: 5e-7 });
     for (h, budget, grade, what) in [(0.0, 10, 1.3, "h"), (5.0, 0, 1.3, "budget"), (5.0, 10, 1.0, "grade")] {
         let f = SizeField { per_quarter_turn: None, faces: vec![], grade };

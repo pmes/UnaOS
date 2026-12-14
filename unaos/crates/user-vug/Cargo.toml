@@ -62,6 +62,8 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.doc_core]
 opt-level = "s"
+[profile.release.package.fea_core]
+opt-level = "s"
 [profile.release.package.font_core]
 opt-level = "s"
 [profile.release.package.geom_core]
@@ -71,6 +73,8 @@ opt-level = "s"
 [profile.release.package.libm]
 opt-level = "s"
 [profile.release.package.make_core]
+opt-level = "s"
+[profile.release.package.material_core]
 opt-level = "s"
 [profile.release.package.mesh_core]
 opt-level = "s"
@@ -89,6 +93,8 @@ opt-level = "s"
 [profile.release.package.svg_core]
 opt-level = "s"
 [profile.release.package.vein_ring3]
+opt-level = "s"
+[profile.release.package.volmesh_core]
 opt-level = "s"
 [profile.release.package.vp8_core]
 opt-level = "s"

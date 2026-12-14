@@ -37,7 +37,7 @@ fn a_bar_hung_by_a_traction_equal_to_its_weight_is_balanced() {
             Support::Point { at: Vec3::new(10.0, 0.0, L), axes: [false, true, true] },
             Support::Point { at: Vec3::new(0.0, 10.0, L), axes: [false, false, true] },
         ];
-        s.loads = vec![Load::Gravity { g: Vec3::new(0.0, 0.0, -G) }, Load::Force { face: top, total: Vec3::new(0.0, 0.0, weight) }];
+        s.loads = vec![Load::Gravity { g: Vec3::new(0.0, 0.0, -G) }, Load::Force { face: top.clone(), total: Vec3::new(0.0, 0.0, weight) }];
         let (r, _) = timed(&format!("traction-hung h {}", h), &s);
         let rmax = r.reactions.iter().map(|x| x.force.mag()).fold(0.0f64, f64::max) / weight;
         let mids: Vec<usize> = (0..r.displacement.len()).filter(|&k| m.nodes[k].z == 50.0).collect();

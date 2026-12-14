@@ -159,7 +159,7 @@ fn not_swept_names_the_fillet_face_and_the_boolean_edge() {
     let edge = b.edges.iter().find(|e| e.name.role == Role::Sweep).unwrap().id;
     let filleted = brep_core::fillet(&b, &[edge], 2.0, T).unwrap();
     let Ok(BodyMesh::General(g)) = mesh_body_sized(&filleted, &s, &params(5.0), &q4, T) else { panic!("filleted") };
-    assert!(g.mesh.boundary.iter().any(|t| t.name.op == OpKind::Fillet), "the fillet face is meshed and named");
+    assert!(g.mesh.boundary.iter().any(|t| g.mesh.body.faces.iter().any(|f| f.id == t.face && f.name.op == OpKind::Fillet)), "the fillet face is meshed and named");
     let hole = Profile { outer: circle(5.0, 5.0, 2.0, TAU, 0), holes: vec![] };
     let cyl = brep_core::extrude(&hole, &Frame::WORLD.moved(Vec3::new(0.0, 0.0, -5.0)), Vec3::Z, 40.0, T).unwrap();
     let cut = brep_core::difference(&b, &cyl, T).unwrap();

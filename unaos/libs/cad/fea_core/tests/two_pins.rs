@@ -104,9 +104,9 @@ fn two_pins_carry_the_statics_and_nothing_depends_on_the_axes() {
     let um = a.displacement.iter().fold(0.0f64, |s, v| s.max(v.mag()));
     let du = a.displacement.iter().zip(&b.displacement).fold(0.0f64, |s, (ua, ub)| s.max((rot.mul_vec3(*ua) - *ub).mag())) / um;
     let dr = (0..2).map(|k| (rot.mul_vec3(a.reactions[k].force) - b.reactions[k].force).mag()).fold(0.0f64, f64::max) / P;
-    let hole1 = sr.supports[0];
+    let hole1 = sr.supports[0].clone();
     let Support::Cylinder { face, .. } = hole1 else { unreachable!() };
-    let c = cylinder(&mr, face, T).unwrap();
+    let c = cylinder(&mr, &face, T).unwrap();
     let axis_err = c.axis.cross(rot.mul_vec3(Vec3::Z)).mag();
     let point_err = {
         let d = c.point - rot.mul_vec3(Vec3::new(15.0, 15.0, 2.5));

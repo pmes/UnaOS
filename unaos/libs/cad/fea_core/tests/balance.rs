@@ -47,9 +47,9 @@ fn energy_is_half_the_work_and_reactions_add_up() {
     let tip = name_where(&m, |x| x.z == 100.0);
     let mut s = Study::new(&m, &mat, T);
     s.supports = vec![Support::Fixed { face: name_where(&m, |x| x.z == 0.0) }];
-    s.loads = vec![Load::Force { face: tip, total: Vec3::new(0.0, -100.0, 0.0) }];
+    s.loads = vec![Load::Force { face: tip.clone(), total: Vec3::new(0.0, -100.0, 0.0) }];
     let (r, _) = timed("clapeyron h 5", &s);
-    let work = 0.5 * Vec3::new(0.0, -100.0, 0.0).dot(face_mean(&m, tip, &r));
+    let work = 0.5 * Vec3::new(0.0, -100.0, 0.0).dot(face_mean(&m, &tip, &r));
     let rel = (r.energy / work - 1.0).abs();
     println!("strain energy {:.12e} N mm, half the work {:.12e} N mm, rel {:.2e}", r.energy, work, rel);
     assert!(rel <= PIN_CLAPEYRON);

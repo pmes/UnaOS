@@ -194,7 +194,7 @@ pub fn verify(name: &str, b: &Brep, g: &GeneralMesh) -> Report {
     for bt in &m.boundary {
         let Some(Entity::Face(fi)) = b.find(bt.face) else { panic!("{name}: boundary face {:?} is not a face", bt.face) };
         let f = &b.faces[fi as usize];
-        assert_eq!(f.name, bt.name, "{name}: Name");
+        assert!(m.body.faces.iter().any(|x| x.id == bt.face && x.name == f.name), "{name}: Name (the face of the mesh's body)");
         for &n in &bt.nodes {
             let dd = f.surface.distance(m.nodes[n as usize]);
             assert!(dd <= 1e-9, "{name}: node {n} {dd:e} off its face");

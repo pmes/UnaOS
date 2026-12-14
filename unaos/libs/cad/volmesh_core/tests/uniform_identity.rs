@@ -39,8 +39,12 @@ pub fn digest(m: &VolMesh) -> u64 {
             h.bytes(&v.to_le_bytes());
         }
     }
+    // VUGSTUDYNAMES (SR1364): a `BoundaryTri` no longer carries its face's generator `Name`; the Debug text the pins
+    // were measured on is rebuilt with that Name read off the face of `VolMesh::body` the triangle names, so the SAME
+    // bytes are hashed and an unchanged pin says the mesh, its Ids and its Names did not move.
     for b in &m.boundary {
-        h.bytes(format!("{b:?}").as_bytes());
+        let name = m.body.faces.iter().find(|f| f.id == b.face).map(|f| f.name).expect("the triangle's face is a face of the mesh's body");
+        h.bytes(format!("BoundaryTri {{ nodes: {:?}, element: {:?}, name: {:?}, face: {:?}, src: {:?} }}", b.nodes, b.element, name, b.face, b.src).as_bytes());
     }
     h.0
 }

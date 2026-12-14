@@ -82,8 +82,9 @@ fn study(
         for b in &m.mesh.boundary {
             let hits: Vec<_> = body.faces.iter().filter(|f| f.id == b.face).collect();
             assert_eq!(hits.len(), 1, "{name}: face Id");
-            assert_eq!(hits[0].name, b.name, "{name}: Name");
-            assert_eq!(body.faces.iter().filter(|f| f.name == b.name).count(), 1, "{name}: Name not unique");
+            let tagged = m.mesh.body.faces.iter().find(|f| f.id == b.face).expect("tagged on the mesh's body");
+            assert_eq!(hits[0].name, tagged.name, "{name}: Name");
+            assert_eq!(body.faces.iter().filter(|f| f.name == tagged.name).count(), 1, "{name}: Name not unique");
             for &n in &b.nodes {
                 assert!(hits[0].surface.distance(m.mesh.nodes[n as usize]) <= 1e-9, "{name}: node off its face");
             }
@@ -98,7 +99,8 @@ fn study(
         let mut area: BTreeMap<u64, (f64, Option<EntityId>, Role)> = BTreeMap::new();
         for b in &m.mesh.boundary {
             let x: [Vec3; 6] = std::array::from_fn(|k| m.mesh.nodes[b.nodes[k] as usize]);
-            let e = area.entry(b.face.0).or_insert((0.0, b.src, b.name.role));
+            let role = m.mesh.body.faces.iter().find(|f| f.id == b.face).unwrap().name.role;
+            let e = area.entry(b.face.0).or_insert((0.0, b.src, role));
             e.0 += t6_area(&x);
         }
         let mut total = 0.0;

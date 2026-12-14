@@ -24,7 +24,7 @@ use crate::sweep::Map;
 use crate::{COUNT_ROUNDING, ESTIMATE_SLACK, MAX_ARC_STEP, Refusal, SizeField};
 use alloc::vec;
 use alloc::vec::Vec;
-use brep_core::{Brep, Role};
+use brep_core::{Brep, Name, NameRefusal, RefKind, Role};
 use core::f64::consts::{FRAC_PI_2, TAU};
 use geom_core::{Tol, Vec2};
 
@@ -176,9 +176,10 @@ impl Field {
 }
 
 /// Resolve `field` on the validated profile `loops` of the sweep `map`, whose replayed body is `body`, at far field
-/// `h`: the curvature sizes (`SizeBelowTol` at or below tol.lin), then each face size by exact Name on the body
-/// (`NoSuchFace` when the body carries no face of that Name, or one that is neither a side nor a cap).
-pub(crate) fn resolve(loops: &Loops, map: &Map, body: &Brep, field: &SizeField, h: f64, tol: Tol) -> Result<Field, Refusal> {
+/// `h`: the curvature sizes (`SizeBelowTol` at or below tol.lin), then each face size: `names[k]` is `field.faces[k]`'s
+/// face on the replay, its durable word already resolved on the tag body (VUGSTUDYNAMES, SR1364, lib.rs
+/// `replay_sizes`); `NoSuchFace` (the word as given) when that face is neither a side nor a cap.
+pub(crate) fn resolve(loops: &Loops, map: &Map, body: &Brep, field: &SizeField, names: &[Name], h: f64, tol: Tol) -> Result<Field, Refusal> {
     let mut own: Vec<Vec<f64>> = loops.iter().map(|l| vec![f64::INFINITY; l.len()]).collect();
     if let Some(n) = field.per_quarter_turn {
         for (li, l) in loops.iter().enumerate() {
@@ -194,14 +195,14 @@ pub(crate) fn resolve(loops: &Loops, map: &Map, body: &Brep, field: &SizeField, 
         }
     }
     let mut h_far = h;
-    for f in &field.faces {
-        let none = Refusal::NoSuchFace { name: f.name };
-        let face = body.faces.iter().find(|x| x.name == f.name).ok_or(none)?;
+    for (f, name) in field.faces.iter().zip(names) {
+        let none = Refusal::NoSuchFace { face: f.face.clone(), why: NameRefusal::NoSuch { kind: RefKind::Face } };
+        let face = body.faces.iter().find(|x| x.name == *name).ok_or_else(|| none.clone())?;
         match face.name.role {
             Role::CapStart | Role::CapEnd => h_far = h_far.min(f.h),
             Role::Side => {
                 let li = face.name.a as usize;
-                let l = loops.get(li).ok_or(none)?;
+                let l = loops.get(li).ok_or_else(|| none.clone())?;
                 let n = l.len() as u32;
                 let j = face.name.b;
                 if j >= n {

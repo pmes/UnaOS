@@ -29,24 +29,24 @@ fn every_new_support_refusal_names_what_and_where() {
         s.loads = loads;
         s
     };
-    let force = vec![Load::Force { face: end, total: Vec3::new(0.0, -100.0, 0.0) }];
+    let force = vec![Load::Force { face: end.clone(), total: Vec3::new(0.0, -100.0, 0.0) }];
     // A cylinder support on a plane.
-    let e = run(&study(vec![Support::Cylinder { face: cap, radial: true, axial: true, tangential: true }], force.clone())).unwrap_err();
+    let e = run(&study(vec![Support::Cylinder { face: cap.clone(), radial: true, axial: true, tangential: true }], force.clone())).unwrap_err();
     show("Cylinder on a plane", &e);
-    assert_eq!(e, FeaError::NotCylindrical { name: cap, item: "support", index: 0, deviation: f64::INFINITY });
+    assert_eq!(e, FeaError::NotCylindrical { face: cap.clone(), item: "support", index: 0, deviation: f64::INFINITY });
     // A moved cylinder on a plane.
-    let e = free_modes(&study(vec![Support::CylinderMoved { face: cap, radial: true, tangential: false, by: Vec3::ZERO }], vec![])).unwrap_err();
+    let e = free_modes(&study(vec![Support::CylinderMoved { face: cap.clone(), radial: true, tangential: false, by: Vec3::ZERO }], vec![])).unwrap_err();
     assert!(matches!(e, FeaError::NotCylindrical { item: "support", index: 0, .. }));
     // A cylinder support on the cone.
     let ring = cone_ring(5.0);
     let cone = cone_face(&ring);
     let mut s = Study::new(&ring, &mat, T);
-    s.supports = vec![Support::Cylinder { face: cone, radial: true, axial: false, tangential: false }];
+    s.supports = vec![Support::Cylinder { face: cone.clone(), radial: true, axial: false, tangential: false }];
     let e = free_modes(&s).unwrap_err();
     show("Cylinder on the cone", &e);
-    assert!(matches!(e, FeaError::NotCylindrical { name, deviation, .. } if name == cone && deviation > 0.5 && deviation.is_finite()));
+    assert!(matches!(e, FeaError::NotCylindrical { face: name, deviation, .. } if name == cone && deviation > 0.5 && deviation.is_finite()));
     // A moved cylinder slid off its axis.
-    let e = free_modes(&study(vec![Support::CylinderMoved { face: h1, radial: true, tangential: false, by: Vec3::new(0.1, 0.0, 0.1) }], vec![]))
+    let e = free_modes(&study(vec![Support::CylinderMoved { face: h1.clone(), radial: true, tangential: false, by: Vec3::new(0.1, 0.0, 0.1) }], vec![]))
         .unwrap_err();
     show("CylinderMoved off its axis", &e);
     match e {
@@ -59,26 +59,26 @@ fn every_new_support_refusal_names_what_and_where() {
     show("PointMoved on a free axis", &e);
     assert_eq!(e, FeaError::MovedFree { support: 0, axis: 1 });
     // A non-finite displacement.
-    let e = free_modes(&study(vec![Support::Moved { face: end, by: Vec3::new(f64::NAN, 0.0, 0.0) }], vec![])).unwrap_err();
+    let e = free_modes(&study(vec![Support::Moved { face: end.clone(), by: Vec3::new(f64::NAN, 0.0, 0.0) }], vec![])).unwrap_err();
     show("Moved by NaN", &e);
     assert_eq!(e, FeaError::NonFinite { what: "support", index: 0 });
     // A load on a pinned face, and on a moved face.
-    let e = run(&study(vec![Support::Cylinder { face: h1, radial: true, axial: true, tangential: true }], vec![Load::Pressure { face: h1, p: 1.0 }]))
+    let e = run(&study(vec![Support::Cylinder { face: h1.clone(), radial: true, axial: true, tangential: true }], vec![Load::Pressure { face: h1.clone(), p: 1.0 }]))
         .unwrap_err();
     show("load on a pin", &e);
-    assert_eq!(e, FeaError::LoadOnSupport { load: 0, support: 0, name: h1 });
-    let e = run(&study(vec![Support::Moved { face: end, by: Vec3::new(0.0, 0.0, 0.1) }], force.clone())).unwrap_err();
-    assert_eq!(e, FeaError::LoadOnSupport { load: 0, support: 0, name: end });
+    assert_eq!(e, FeaError::LoadOnSupport { load: 0, support: 0, face: h1.clone() });
+    let e = run(&study(vec![Support::Moved { face: end.clone(), by: Vec3::new(0.0, 0.0, 0.1) }], force.clone())).unwrap_err();
+    assert_eq!(e, FeaError::LoadOnSupport { load: 0, support: 0, face: end.clone() });
     // NoLoad: a moved support that does not move, and no load.
-    let e = run(&study(vec![Support::Cylinder { face: h1, radial: true, axial: true, tangential: true }, Support::Moved { face: h2, by: Vec3::ZERO }], vec![]))
+    let e = run(&study(vec![Support::Cylinder { face: h1.clone(), radial: true, axial: true, tangential: true }, Support::Moved { face: h2.clone(), by: Vec3::ZERO }], vec![]))
         .unwrap_err();
     show("Moved by zero, no load", &e);
     assert_eq!(e, FeaError::NoLoad);
     // ... and the legal case: the same study with the second hole slid 0.01 mm along its axis runs, with no load.
     let r = run(&study(
         vec![
-            Support::Cylinder { face: h1, radial: true, axial: true, tangential: true },
-            Support::CylinderMoved { face: h2, radial: true, tangential: false, by: Vec3::new(0.0, 0.0, 0.01) },
+            Support::Cylinder { face: h1.clone(), radial: true, axial: true, tangential: true },
+            Support::CylinderMoved { face: h2.clone(), radial: true, tangential: false, by: Vec3::new(0.0, 0.0, 0.01) },
         ],
         vec![],
     ))

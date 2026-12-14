@@ -1,0 +1,10 @@
+GO-RED 1 (SR1364): volmesh_core src/lib.rs sweep_sized: the re-tag on the caller's body removed
+sha256 before: a0c60432b3177f69a9cb876672765cfb316a685db8038ca7aea38c2c81fb36e9  -
+test an_unresolved_size_word_refuses_by_name ... ok
+test every_road_tags_against_the_body_it_was_asked_to_mesh ... FAILED
+test a_size_field_names_its_face_by_the_durable_word ... ok
+thread 'every_road_tags_against_the_body_it_was_asked_to_mesh' (24073) panicked at unaos/libs/cad/volmesh_core/tests/durable.rs:50:5:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+rc=101
+sha256 after restore: a0c60432b3177f69a9cb876672765cfb316a685db8038ca7aea38c2c81fb36e9  -
+RESTORED-IDENTICAL

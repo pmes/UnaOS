@@ -44,7 +44,7 @@ fn cantilever_under_its_own_weight() {
         let root = name_where(&m, |x| x.z == 0.0);
         let tip = name_where(&m, |x| x.z == L);
         let mut s = Study::new(&m, &mat, T);
-        s.supports = vec![Support::Fixed { face: root }];
+        s.supports = vec![Support::Fixed { face: root.clone() }];
         s.loads = vec![Load::Gravity { g: Vec3::new(0.0, -G, 0.0) }];
         let r = if h == 10.0 {
             let (re, _, x) = both_roads("gravity cantilever h 10", &s);
@@ -60,7 +60,7 @@ fn cantilever_under_its_own_weight() {
         } else {
             timed(&format!("gravity cantilever h {:.3}", h), &s).0
         };
-        let tipw = -face_mean(&m, tip, &r).y;
+        let tipw = -face_mean(&m, &tip, &r).y;
         let reac = r.reactions[0].force.y;
         println!("| {:.3} | {:+.4} % | {:+.3e} |", h, 100.0 * (tipw / timo - 1.0), reac / weight - 1.0);
         assert!(r.recalled, "steel-s235's figures are recalled and the result says so");
@@ -91,7 +91,7 @@ fn bar_hanging_under_its_own_weight() {
         s.supports = vec![
             Support::Point { at: Vec3::new(0.0, 0.0, L), axes: [true, true, false] },
             Support::Point { at: Vec3::new(10.0, 0.0, L), axes: [false, true, false] },
-            Support::Roller { face: top },
+            Support::Roller { face: top.clone() },
         ];
         s.loads = vec![Load::Gravity { g: Vec3::new(0.0, 0.0, -G) }];
         let r = if h == 10.0 {
@@ -101,7 +101,7 @@ fn bar_hanging_under_its_own_weight() {
         } else {
             timed(&format!("hanging h {:.3}", h), &s).0
         };
-        let dl = -face_mean(&m, bottom, &r).z;
+        let dl = -face_mean(&m, &bottom, &r).z;
         let mids: Vec<usize> = (0..r.displacement.len()).filter(|&k| m.nodes[k].z == 50.0).collect();
         let szz = mean(&mids, |k| r.nodal_stress[k][2]);
         let reac: f64 = r.reactions.iter().map(|x| x.force.z).sum();

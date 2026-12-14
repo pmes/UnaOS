@@ -1,0 +1,7 @@
+unaos/libs/cad/fea_core/tests/bench/mod.rs: removed {} added {'99': 1}
+unaos/libs/cad/fea_core/tests/cylinder_fit.rs: removed {'99': 1} added {}
+unaos/libs/cad/fea_core/tests/general_bracket.rs: removed {'100': 1, '1': 1} added {}
+unaos/libs/cad/fea_core/tests/general_kirsch.rs: removed {'100': 1, '1': 1, '2': 1} added {}
+unaos/libs/cad/fea_core/tests/refuse.rs: removed {'99': 1} added {}
+unaos/libs/cad/volmesh_core/tests/graded_refuse.rs: removed {} added {'0': 1}
+files with a changed numeric literal (comments excluded): 6 of 34 modified test files

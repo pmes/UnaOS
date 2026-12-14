@@ -1,0 +1,8 @@
+test a_split_or_removed_source_still_refuses_by_name ... FAILED
+test an_index_word_a_tool_shares_is_the_bodys_face_and_a_split_one_refuses ... ok
+test a_source_word_written_before_a_boolean_names_its_face_through_later_booleans ... FAILED
+test each_piece_of_a_split_face_has_its_own_word ... ok
+test two_pieces_with_one_source_and_one_ring_are_not_named ... ok
+test operand_zero_is_peeled_and_operand_one_never_is ... FAILED
+test a_piece_word_never_names_the_other_piece ... FAILED
+test result: FAILED. 3 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

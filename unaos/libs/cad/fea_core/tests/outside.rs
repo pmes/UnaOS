@@ -40,8 +40,8 @@ fn each_test_trips_alone_together_or_not_at_all() {
         ("E 2 GPa, S_y 235, P 100 N, limit 50 % of the diagonal", &soft, 100.0, 0.5, None),
     ] {
         let mut s = Study::new(&m, mat, T);
-        s.supports = vec![Support::Fixed { face: root }];
-        s.loads = vec![Load::Force { face: tip, total: Vec3::new(0.0, -p, 0.0) }];
+        s.supports = vec![Support::Fixed { face: root.clone() }];
+        s.loads = vec![Load::Force { face: tip.clone(), total: Vec3::new(0.0, -p, 0.0) }];
         s.linear_displacement = ratio;
         let (r, _) = timed(label, &s);
         match r.outside_linear {

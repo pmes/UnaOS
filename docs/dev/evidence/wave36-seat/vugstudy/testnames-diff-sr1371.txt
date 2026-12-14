@@ -1,0 +1,21 @@
+132a133,143
+> unaos/libs/cad/doc_core/tests/study.rs::every_support_and_load_kind_reads_writes_and_replays
+> unaos/libs/cad/doc_core/tests/study.rs::read_refusals_name_the_statement
+> unaos/libs/cad/doc_core/tests/study.rs::the_worked_document_round_trips_and_replays_to_a_typed_study
+> unaos/libs/cad/doc_core/tests/study.rs::what_an_edit_does_to_a_study_face_is_a_fix_card
+> unaos/libs/cad/doc_core/tests/study_bench.rs::p1_the_cantilever_through_the_document_is_timoshenko
+> unaos/libs/cad/doc_core/tests/study_bench.rs::p2_the_thick_cylinder_through_the_document_is_lame
+> unaos/libs/cad/doc_core/tests/study_bench.rs::p3_the_guided_cantilever_through_the_document
+> unaos/libs/cad/doc_core/tests/study_bench.rs::p4_a_remote_force_and_a_couple_through_the_document
+> unaos/libs/cad/doc_core/tests/study_bench.rs::p5_two_pins_through_the_document_carry_the_statics
+> unaos/libs/cad/doc_core/tests/study_bench.rs::p6_p7_a_cut_bar_is_exact_on_the_general_road_and_follows_its_length
+> unaos/libs/cad/doc_core/tests/study_bench.rs::p8_the_machine_and_the_document_limits
+152a164,167
+> unaos/libs/cad/fea_core/tests/durable_names.rs::a_word_that_names_no_face_refuses_with_brep_cores_reason
+> unaos/libs/cad/fea_core/tests/durable_names.rs::the_general_road_selects_by_durable_words_and_refuses_the_shared_index_word
+> unaos/libs/cad/fea_core/tests/durable_names.rs::the_heap_a_mesh_body_adds_on_the_largest_fixtures
+> unaos/libs/cad/fea_core/tests/durable_names.rs::two_words_of_one_face_are_one_face
+219a235,237
+> unaos/libs/cad/volmesh_core/tests/durable.rs::a_size_field_names_its_face_by_the_durable_word
+> unaos/libs/cad/volmesh_core/tests/durable.rs::an_unresolved_size_word_refuses_by_name
+> unaos/libs/cad/volmesh_core/tests/durable.rs::every_road_tags_against_the_body_it_was_asked_to_mesh

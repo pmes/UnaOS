@@ -25,9 +25,9 @@ fn transverse<'a>(m: &'a fea_core::VolMesh, mat: &'a material_core::Material) ->
     s.supports = vec![
         Support::Point { at: Vec3::ZERO, axes: [true, true, false] },
         Support::Point { at: Vec3::new(10.0, 0.0, 0.0), axes: [false, true, false] },
-        Support::Roller { face: start },
+        Support::Roller { face: start.clone() },
     ];
-    s.loads = vec![Load::Force { face: end, total: Vec3::new(0.0, 0.0, 100.0) }];
+    s.loads = vec![Load::Force { face: end.clone(), total: Vec3::new(0.0, 0.0, 100.0) }];
     s
 }
 

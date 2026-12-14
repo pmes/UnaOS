@@ -439,6 +439,80 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 w.w("as", "join");
             }
         }
+        // VUGSTUDY (SR1370): the study statements, keys in the reader's order; the optional caps written only when set.
+        Stmt::Material { id, of, lib } => {
+            w.head("material", id);
+            w.w("of", of);
+            w.w("lib", lib);
+        }
+        Stmt::Study { id, of, h, elements, budget, quarter } => {
+            w.head("study", id);
+            w.w("of", of);
+            w.f("h", *h);
+            if let Some(n) = elements {
+                w.u("elements", *n);
+            }
+            if let Some(n) = budget {
+                w.u("budget", *n);
+            }
+            if let Some(n) = quarter {
+                w.u("quarter", *n as u64);
+            }
+        }
+        Stmt::Support { id, study, kind, face } => {
+            use crate::SupportKind as K;
+            w.head("support", id);
+            w.w("study", study);
+            w.w("kind", kind.word());
+            if let Some(f) = face {
+                w.w("face", f);
+            }
+            let yes = |b: bool| word_of(&YESNO, b);
+            match kind {
+                K::Fixed | K::Roller => {}
+                K::Cylinder { radial, axial, tangential } => {
+                    w.w("radial", yes(*radial));
+                    w.w("axial", yes(*axial));
+                    w.w("tangential", yes(*tangential));
+                }
+                K::Moved { by } => w.arr("by", by),
+                K::CylinderMoved { radial, tangential, by } => {
+                    w.w("radial", yes(*radial));
+                    w.w("tangential", yes(*tangential));
+                    w.arr("by", by);
+                }
+                K::Point { at, axes } | K::PointMoved { at, axes, .. } => {
+                    w.arr("at", at);
+                    let names: alloc::vec::Vec<&str> = ["x", "y", "z"].iter().zip(axes).filter(|(_, on)| **on).map(|(n, _)| *n).collect();
+                    w.key("axes");
+                    w.out.push('[');
+                    w.out.push_str(&names.join(" "));
+                    w.out.push(']');
+                    if let K::PointMoved { by, .. } = kind {
+                        w.arr("by", by);
+                    }
+                }
+            }
+        }
+        Stmt::Load { id, study, kind, face } => {
+            use crate::LoadKind as K;
+            w.head("load", id);
+            w.w("study", study);
+            if let Some(f) = face {
+                w.w("face", f);
+            }
+            match kind {
+                K::Force(v) => w.arr("force", v),
+                K::Pressure(p) => w.f("pressure", *p),
+                K::Bearing(v) => w.arr("bearing", v),
+                K::Remote { force, at } => {
+                    w.arr("remote", force);
+                    w.arr("at", at);
+                }
+                K::Moment(v) => w.arr("moment", v),
+                K::Gravity(v) => w.arr("gravity", v),
+            }
+        }
         Stmt::Driven { stmt: inner, exprs } => {
             let outer = w.slots.replace(exprs);
             stmt(w, inner);

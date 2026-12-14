@@ -755,9 +755,9 @@ fn one_round(
         if six.iter().any(|&n| !(bf.surface.distance(nodes[n as usize]) <= tol.lin)) {
             return Err(Refusal::Untagged { triangle: tri as u32 });
         }
-        boundary.push(BoundaryTri { nodes: six, element: elem[&tin], name: bf.name, face: bf.id, src: None });
+        boundary.push(BoundaryTri { nodes: six, element: elem[&tin], face: bf.id, src: None });
     }
-    let mesh = VolMesh { nodes, corners, tets, boundary };
+    let mesh = VolMesh { nodes, corners, tets, boundary, body: body.clone() };
     let stats = GeneralStats {
         nodes: mesh.nodes.len() as u32,
         corners,

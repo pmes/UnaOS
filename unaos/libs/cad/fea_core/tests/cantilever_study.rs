@@ -53,8 +53,8 @@ fn cantilever_t10_converges_to_timoshenko_and_t4_locks() {
         for order in [Order::T10, Order::T4] {
             let mut s = Study::new(&m, &mat, T);
             s.order = order;
-            s.supports = vec![Support::Fixed { face: root }];
-            s.loads = vec![Load::Force { face: tip, total: Vec3::new(0.0, -P, 0.0) }];
+            s.supports = vec![Support::Fixed { face: root.clone() }];
+            s.loads = vec![Load::Force { face: tip.clone(), total: Vec3::new(0.0, -P, 0.0) }];
             let r = if order == Order::T10 {
                 let (re, _rp, x) = both_roads(&format!("cantilever h {:.3} T10", h), &s);
                 rows.push(("roads", h, x));
@@ -70,11 +70,11 @@ fn cantilever_t10_converges_to_timoshenko_and_t4_locks() {
             } else {
                 timed(&format!("cantilever h {:.3} T4", h), &s).0
             };
-            let w = -face_mean(&m, tip, &r).y;
+            let w = -face_mean(&m, &tip, &r).y;
             let mids: Vec<usize> = (0..r.displacement.len()).filter(|&k| m.nodes[k].z == 50.0 && m.nodes[k].y == H).collect();
             assert!(!mids.is_empty(), "a node layer at z = 50 on y = 10");
             let szz = mean(&mids, |k| r.nodal_stress[k][2]);
-            let roots: Vec<usize> = face_nodes(&m, root, order);
+            let roots: Vec<usize> = face_nodes(&m, &root, order);
             let peak = roots.iter().map(|&k| r.nodal_von_mises[k]).fold(0.0f64, f64::max);
             println!(
                 "| {:.3} | {:?} | {:.5} | {:+.4} % | {:+.4} % | {:.2} | ({:.2}, {:.2}, {:.2}) {:.2} | {} |",

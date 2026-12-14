@@ -1,0 +1,11 @@
+GO-RED 2 (SR1364): fea_core src/support.rs face_id: an index word resolved by first match instead of brep_core's resolve_face
+sha256 before: f5821536402f656f27f97f9766950cac962a6538d62d4a105225bd48ea0e8046  -
+test a_word_that_names_no_face_refuses_with_brep_cores_reason ... ok
+test two_words_of_one_face_are_one_face ... ok
+test the_heap_a_mesh_body_adds_on_the_largest_fixtures ... ok
+test the_general_road_selects_by_durable_words_and_refuses_the_shared_index_word ... FAILED
+thread 'the_general_road_selects_by_durable_words_and_refuses_the_shared_index_word' (25421) panicked at unaos/libs/cad/fea_core/tests/durable_names.rs:47:28:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.42s
+rc=101
+sha256 after restore: f5821536402f656f27f97f9766950cac962a6538d62d4a105225bd48ea0e8046  -
+RESTORED-IDENTICAL

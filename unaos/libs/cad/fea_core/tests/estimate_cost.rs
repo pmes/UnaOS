@@ -97,4 +97,7 @@ fn the_estimate_keeps_the_peak_and_the_accounted_bytes() {
 /// out (the active view, the frames, the load vector, the result's vectors, the estimate's fits, IC(0)'s permuted
 /// right-hand side), so the figures grow from 11,624,952 / 2,716,200 / 15,394,864 to these, measured; the heap peaks
 /// beside them (stream_peak.rs) are unchanged and now at or below them.
-const ACCOUNTED_NOW: [usize; 3] = [12_106_019, 2_856_158, 16_678_902];
+// VUGSTUDYNAMES (SR1364): the active boundary faces are keyed by their body face Id (8 bytes) where they were keyed by
+// the four-field Name (12, padded): every figure 8 bytes per boundary triangle lower (352 / 154 / 1,440 triangles),
+// moved from 12,106,019 / 2,856,158 / 16,678,902.
+const ACCOUNTED_NOW: [usize; 3] = [12_103_203, 2_854_926, 16_667_382];

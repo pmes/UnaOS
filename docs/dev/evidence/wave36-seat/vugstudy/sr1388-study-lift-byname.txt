@@ -1,0 +1,19 @@
+load-gate: load 1.58 avail 15198 MB at 20:53:57
+line 24, root: AmbiguousFace: the face [extrude cap_start 0 0] is 2 faces of the body; choose one: [piece [operand 0 [extrude cap_start 0 0]] [touch [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l3]] [operand 0 [swept extrude s1l4]] [operand 1 [swept extrude s4l4]]]] (40.0 mm^2, touches [operand 0 [swept extrude s1l4]], [operand 1 [swept extrude s4l4]]) or [piece [operand 0 [extrude cap_start 0 0]] [touch [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l2]] [operand 0 [swept extrude s1l3]] [operand 1 [swept extrude s4l2]]]] (40.0 mm^2, touches [operand 0 [swept extrude s1l2]], [operand 1 [swept extrude s4l2]]); the body's other faces are [operand 0 [extrude cap_end 0 0]], [operand 0 [swept extrude s1l1]], [operand 0 [swept extrude s1l2]], [operand 0 [swept extrude s1l3]], [operand 0 [swept extrude s1l4]], [operand 1 [extrude cap_end 0 0]], [operand 1 [swept extrude s4l2]], [operand 1 [swept extrude s4l4]]
+line 26, tip: NoSuchFace: the face [extrude cap_end 0 0] is no face of the body; its faces are [operand 0 [extrude cap_start 0 0]], [operand 0 [swept extrude s1l1]], [operand 0 [swept extrude s1l2]], [operand 0 [swept extrude s1l3]], [operand 0 [swept extrude s1l4]], [operand 1 [extrude cap_start 0 0]]
+line 26, tip: SourceGone: the word [operand 0 [extrude cap_end 0 0]] is on no face of the body (a later edit removed it, or its entity is gone)
+test a_cut_that_removes_the_loaded_face_refuses_at_that_line_only ... ok
+plain: energy 9.459832 N mm, tip 0.189197 mm, peak von Mises z 45..55 33.1030 MPa
+plain: energy 9.459832 N mm, tip 0.189197 mm, peak von Mises z 45..55 33.1030 MPa
+root on the piece at x 0..4 (4621 nodes, 2799 T10); 1 round(s), 28 quality insertions, 0 relocations, 0 peeled, 0 untangling moves, 0 bad left): tip 0.231412 mm
+square hole at z 48..52 (4308 nodes, 2606 T10); 1 round(s), 33 quality insertions, 1 relocations, 0 peeled, 0 untangling moves, 0 bad left): energy 9.795468 N mm (+3.5480 %), tip 0.195910 mm, peak von Mises z 45..55 65.2603 MPa (net section 50 MPa, plain 33.1030)
+test a_hole_through_the_web_keeps_every_word_and_raises_the_stress_past_the_net_section ... ok
+root on the piece at x 6..10 (4621 nodes, 2799 T10); 1 round(s), 28 quality insertions, 0 relocations, 0 peeled, 0 untangling moves, 0 bad left): tip 0.230346 mm
+line 14, root: NoSuchFace: the piece [piece [operand 0 [extrude cap_start 0 0]] [touch [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l3]] [operand 0 [swept extrude s1l4]] [operand 1 [swept extrude s4l4]]]] is not split off any more: its face is one face again, [extrude cap_start 0 0]; its faces are [extrude cap_start 0 0], [extrude cap_end 0 0], [swept extrude s1l1], [swept extrude s1l2], [swept extrude s1l3], [swept extrude s1l4]
+test a_groove_splitting_the_supported_face_offers_two_distinct_words_and_either_solves ... FAILED
+test an_operand_word_resolves_with_its_boolean_and_after_it_is_removed ... ok
+boss x 2..8 y 10..14 z 20..80 (5490 nodes, 3380 T10); 1 round(s), 37 quality insertions, 3 relocations, 0 peeled, 0 untangling moves, 0 bad left): energy 7.198517 N mm (-23.9044 %), tip 0.143971 mm
+test a_joined_boss_keeps_every_word_and_stiffens_the_bar ... ok
+three holes at z 50, 65, 80 (4290 nodes, 2562 T10); 1 round(s), 46 quality insertions, 0 relocations, 0 peeled, 0 untangling moves, 3 bad left): energy 10.017765 N mm (+2.2694 % over one hole), tip 0.200355 mm
+test a_patterned_hole_keeps_every_word_and_softens_more_than_one_hole ... ok
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 46.81s

@@ -1,0 +1,16 @@
+   Compiling doc_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 0.89s
+     Running tests/study_bench.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/doc_core/57380cc9de7e6212/out/study_bench-57380cc9de7e6212)
+
+running 1 test
+64 MiB window: swept mesh: 1681 nodes (273 corners), 960 T10, min 2D angle 45.00 deg, min dihedral 26.57 deg, volume 10000.000000 mm3 (body 10000.000000) solved, 12223183 bytes
+TooLarge: study t1 (line 13) needs 1080 elements, past this machine's limit of 100; a coarser h asks for less
+TooLarge: study t1 (line 13) needs 1080 elements, past the document's elements=50; raise or remove elements=
+TooLarge: study t1 (line 13) needs 3461212 bytes, past this machine's limit of 2000000; a coarser h asks for less
+TooLarge: study t1 (line 13) needs 3461212 bytes, past the document's budget=2000000; raise or remove budget=
+press (line 25): LoadOnSupport: load press is on [operand 1 [extrude cap_end 0 0]], held by support hold
+study t1 (line 7) did not mesh: MeshTooCoarse: at h 20 the sketch entity k spans more than 45 degrees of its circle per element edge; h=3.926991 or quarter=<n> meshes it
+test p8_the_machine_and_the_document_limits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.16s
+

@@ -293,14 +293,10 @@ pub(crate) fn resolve(b: &Brep, h: f64, field: &SizeField, tol: Tol) -> Result<F
     let beta = field.grade - 1.0;
     let mut src: Vec<(Src, f64)> = Vec::new();
     for fs in &field.faces {
-        let hit: Vec<usize> = (0..b.faces.len()).filter(|&i| b.faces[i].name == fs.name).collect();
-        if hit.is_empty() {
-            return Err(Refusal::NoSuchFace { name: fs.name });
-        }
-        for i in hit {
-            let (lo, hi) = face_box(b, i);
-            src.push((Src::Face { surface: b.faces[i].surface, lo, hi }, fs.h));
-        }
+        // VUGSTUDYNAMES (SR1364): the durable word resolves to ONE face (THE resolver), never every face of a Name.
+        let i = crate::face_slot(b, &fs.face)? as usize;
+        let (lo, hi) = face_box(b, i);
+        src.push((Src::Face { surface: b.faces[i].surface, lo, hi }, fs.h));
     }
     if let Some(n) = field.per_quarter_turn {
         for (i, f) in b.faces.iter().enumerate() {

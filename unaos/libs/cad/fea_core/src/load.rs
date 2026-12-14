@@ -226,22 +226,24 @@ pub struct BearingPressure {
 /// The bearing pressure a force `total` puts on the face `face` of `mesh` (six-node boundary triangles): the same fit,
 /// the same refusals (`NoSuchFace`, `NotCylindrical`, `BearingAlongAxis`, `FaceSingular`, `NonFinite`) and the same
 /// (p0, p1) a study's `Load::Bearing` assembles. Refusals name load 0.
-pub fn bearing_pressure(mesh: &volmesh_core::VolMesh, face: volmesh_core::Name, total: Vec3, tol: geom_core::Tol) -> Result<BearingPressure, FeaError> {
+pub fn bearing_pressure(mesh: &volmesh_core::VolMesh, face: &volmesh_core::Ref, total: Vec3, tol: geom_core::Tol) -> Result<BearingPressure, FeaError> {
     if !total.is_finite() {
         return Err(FeaError::NonFinite { what: "load", index: 0 });
     }
     let c = crate::cylinder::cylinder(mesh, face, tol).map_err(|e| match e {
-        FeaError::NotCylindrical { name, deviation, .. } => FeaError::NotCylindrical { name, item: "load", index: 0, deviation },
-        FeaError::NoSuchFace { name, .. } => FeaError::NoSuchFace { name, item: "load", index: 0 },
+        FeaError::NotCylindrical { face, deviation, .. } => FeaError::NotCylindrical { face, item: "load", index: 0, deviation },
+        FeaError::NoSuchFace { face, why, .. } => FeaError::NoSuchFace { face, item: "load", index: 0, why },
+        FeaError::AmbiguousFace { face, count, .. } => FeaError::AmbiguousFace { face, item: "load", index: 0, count },
         e => e,
     })?;
     let axial = total.dot(c.axis);
     if !(axial.abs() <= tol.ang * total.mag()) {
-        return Err(FeaError::BearingAlongAxis { load: 0, name: face, axial });
+        return Err(FeaError::BearingAlongAxis { load: 0, face: face.clone(), axial });
     }
+    let id = crate::support::face_id(mesh, face, "load", 0)?;
     let tris: Vec<Vec<Vec3>> =
-        mesh.boundary.iter().filter(|b| b.name == face).map(|b| b.nodes.iter().map(|&i| mesh.nodes[i as usize]).collect()).collect();
-    let (p0, p1) = bearing_coefficients(&tris, &c, total, tol).ok_or(FeaError::FaceSingular { load: 0, name: face })?;
+        mesh.boundary.iter().filter(|b| b.face == id).map(|b| b.nodes.iter().map(|&i| mesh.nodes[i as usize]).collect()).collect();
+    let (p0, p1) = bearing_coefficients(&tris, &c, total, tol).ok_or(FeaError::FaceSingular { load: 0, face: face.clone() })?;
     Ok(BearingPressure { cylinder: c, p0, p1 })
 }
 

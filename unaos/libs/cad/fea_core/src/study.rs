@@ -7,7 +7,8 @@
 //! t/mm³ (material_core's internal unit), accelerations mm/s² (gravity 9810), energy N mm.
 //!
 //! A study is a [`VolMesh`] (volmesh_core, the C3D10 order), one material with its optional build orientation, the
-//! supports and loads on the brep face [`Name`]s the mesh's boundary triangles carry, and the solve parameters, all the
+//! supports and loads on brep faces named by their durable brep_core [`Ref`] (VUGSTUDYNAMES, SR1364: resolved by
+//! `Brep::resolve_face` on the body the mesh carries, `VolMesh::face`), and the solve parameters, all the
 //! caller's (none is a hidden constant): the road, PCG's stop and iteration cap, the balance tolerance, the byte budget
 //! and the `Tol` every geometric comparison takes (BP-vug-2).
 //!
@@ -35,7 +36,7 @@ use alloc::vec::Vec;
 use geom_core::linalg::Precond;
 use geom_core::{Mat3, Tol, Vec3};
 use material_core::{Material, Process};
-use volmesh_core::{Name, VolMesh};
+use volmesh_core::{Id, Ref, VolMesh};
 
 use crate::FeaError;
 use crate::assemble::constitutive;
@@ -76,28 +77,28 @@ pub const LINEAR_DISPLACEMENT: f64 = 0.01;
 
 /// A support on the body. The face supports name a brep face; the cylinder ones fit the face's axis and radius from its
 /// own nodes ([`crate::cylinder`]) and refuse `NotCylindrical` when it is not a cylinder.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Support {
     /// All three displacements zero on every node of the face.
-    Fixed { face: Name },
+    Fixed { face: Ref },
     /// The displacement along the face's NORMAL zero, the rest free (a symmetry plane, frictionless contact): on a
     /// planar face its plane normal, on a cylindrical face the radial direction at each node (a frictionless pin through
     /// a hole, a shaft in a plain bearing: the same as `Cylinder { radial: true, axial: false, tangential: false }`,
     /// VUGFEASUPPORTS). A face that is neither refuses `RollerNotPlanar`.
-    Roller { face: Name },
+    Roller { face: Ref },
     /// The flagged axes (x, y, z) of the node within `Tol.lin` of `at` held.
     Point { at: Vec3, axes: [bool; 3] },
     /// A pin or bearing on a cylindrical face (a hole wall or a shaft): in each node's own frame from the fitted axis,
     /// the radial direction held when `radial`, the axial when `axial`, the tangential (rotation about the axis) when
     /// `tangential`. A frictionless pin is radial only; a pin with a head and a nut adds axial; a keyed or bonded shaft
     /// adds tangential.
-    Cylinder { face: Name, radial: bool, axial: bool, tangential: bool },
+    Cylinder { face: Ref, radial: bool, axial: bool, tangential: bool },
     /// The face translated rigidly by `by` (mm): all three displacements of every node prescribed (a gripped end
     /// pushed or pulled).
-    Moved { face: Name, by: Vec3 },
+    Moved { face: Ref, by: Vec3 },
     /// A cylinder support whose AXIAL displacement is prescribed: the face slides along its fitted axis by `by` (which
     /// must lie along the axis within `Tol.ang`, else `MovedOffAxis`); radial and tangential held at zero when flagged.
-    CylinderMoved { face: Name, radial: bool, tangential: bool, by: Vec3 },
+    CylinderMoved { face: Ref, radial: bool, tangential: bool, by: Vec3 },
     /// The flagged axes of the node within `Tol.lin` of `at` held at `by`'s components (a component on an unflagged
     /// axis must be zero, else `MovedFree`).
     PointMoved { at: Vec3, axes: [bool; 3], by: Vec3 },
@@ -105,8 +106,8 @@ pub enum Support {
 
 impl Support {
     /// The face a face support names (None for the point supports).
-    pub fn face(&self) -> Option<Name> {
-        match *self {
+    pub fn face(&self) -> Option<&Ref> {
+        match self {
             Support::Fixed { face }
             | Support::Roller { face }
             | Support::Cylinder { face, .. }
@@ -118,29 +119,29 @@ impl Support {
 }
 
 /// A load on the body.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Load {
     /// A total force (N) spread as a uniform traction over the face.
-    Force { face: Name, total: Vec3 },
+    Force { face: Ref, total: Vec3 },
     /// A pressure (MPa), positive into the body, following the (curved) face normal.
-    Pressure { face: Name, p: f64 },
+    Pressure { face: Ref, p: f64 },
     /// An acceleration (mm/s²); the body force is ρ g.
     Gravity { g: Vec3 },
     /// A force (N) carried through a pin or a shaft by the half of a CYLINDRICAL face facing it: the cosine bearing
     /// pressure p0 cos θ over |θ| < 90 degrees about the force (crate::load `bearing_pressure`), its resultant exactly
     /// `total` and its moment about the fitted axis zero. A component along the axis refuses `BearingAlongAxis`.
-    Bearing { face: Name, total: Vec3 },
+    Bearing { face: Ref, total: Vec3 },
     /// A force (N) acting at the point `at` (a lever, a bracket arm), carried by the face as the least-squares traction
     /// with the same resultant force and moment about any point (crate::load `remote_traction`).
-    Remote { face: Name, force: Vec3, at: Vec3 },
+    Remote { face: Ref, force: Vec3, at: Vec3 },
     /// A couple (N mm) carried by the face as the least-squares traction with zero resultant force.
-    Moment { face: Name, moment: Vec3 },
+    Moment { face: Ref, moment: Vec3 },
 }
 
 impl Load {
     /// The face a face load names (None for gravity).
-    pub fn face(&self) -> Option<Name> {
-        match *self {
+    pub fn face(&self) -> Option<&Ref> {
+        match self {
             Load::Force { face, .. }
             | Load::Pressure { face, .. }
             | Load::Bearing { face, .. }
@@ -234,12 +235,12 @@ impl<'a> Study<'a> {
 }
 
 /// The mesh as the study's element order sees it: the active nodes, the flat connectivity and the boundary faces (3 or
-/// 6 nodes each) with their names.
+/// 6 nodes each) with the Id of the body face each lies on (VUGSTUDYNAMES, SR1364: `BoundaryTri::face`).
 pub(crate) struct Active<'a> {
     pub order: Order,
     pub nodes: &'a [Vec3],
     pub cells: Vec<usize>,
-    pub faces: Vec<(Name, [usize; 6])>,
+    pub faces: Vec<(Id, [usize; 6])>,
     /// Nodes per boundary face: 3 (T4) or 6 (T10).
     pub face_nodes: usize,
 }
@@ -264,7 +265,7 @@ impl<'a> Active<'a> {
     /// The bytes this view holds (FEA-RESULT-BYTES): its two vectors' capacities, exact.
     pub fn bytes(&self) -> usize {
         self.cells.capacity().saturating_mul(core::mem::size_of::<usize>())
-            .saturating_add(self.faces.capacity().saturating_mul(core::mem::size_of::<(Name, [usize; 6])>()))
+            .saturating_add(self.faces.capacity().saturating_mul(core::mem::size_of::<(Id, [usize; 6])>()))
     }
 }
 
@@ -293,7 +294,7 @@ pub(crate) fn active<'a>(s: &Study<'a>) -> Result<Active<'a>, FeaError> {
             }
             f[slot] = n as usize;
         }
-        faces.push((b.name, f));
+        faces.push((b.face, f));
     }
     Ok(Active { order: s.order, nodes, cells, faces, face_nodes: fk })
 }
@@ -363,14 +364,14 @@ fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, boo
                     add(&mut f, fnodes, &fe);
                 }
             }
-            Load::Bearing { total, face } => {
+            Load::Bearing { total, ref face } => {
                 if !total.is_finite() {
                     return Err(FeaError::NonFinite { what: "load", index: li });
                 }
                 // The fit and the axial refusal ran in `support::frames`.
-                let c = faces.fits.get(li).copied().flatten().ok_or(FeaError::NotCylindrical { name: face, item: "load", index: li, deviation: f64::INFINITY })?;
+                let c = faces.fits.get(li).copied().flatten().ok_or(FeaError::NotCylindrical { face: face.clone(), item: "load", index: li, deviation: f64::INFINITY })?;
                 let tris: Vec<Vec<Vec3>> = faces.loads[li].iter().map(|&t| a.face_coords(&a.faces[t].1)).collect();
-                let (p0, p1) = bearing_coefficients(&tris, &c, total, s.tol).ok_or(FeaError::FaceSingular { load: li, name: face })?;
+                let (p0, p1) = bearing_coefficients(&tris, &c, total, s.tol).ok_or(FeaError::FaceSingular { load: li, face: face.clone() })?;
                 for (k, &t) in faces.loads[li].iter().enumerate() {
                     let fnodes = &a.faces[t].1[..a.face_nodes];
                     let fe = face_traction_field(&tris[k], &|x, n| bearing_traction(&c, total, p0, p1, x, n))?;
@@ -379,13 +380,13 @@ fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, boo
             }
             Load::Remote { .. } | Load::Moment { .. } => {
                 let (face, force, couple) = match *load {
-                    Load::Remote { face, force, at } => {
+                    Load::Remote { ref face, force, at } => {
                         if !(force.is_finite() && at.is_finite()) {
                             return Err(FeaError::NonFinite { what: "load", index: li });
                         }
                         (face, force, Err(at))
                     }
-                    Load::Moment { face, moment } => {
+                    Load::Moment { ref face, moment } => {
                         if !moment.is_finite() {
                             return Err(FeaError::NonFinite { what: "load", index: li });
                         }
@@ -394,7 +395,7 @@ fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, boo
                     _ => unreachable!(),
                 };
                 let tris: Vec<Vec<Vec3>> = faces.loads[li].iter().map(|&t| a.face_coords(&a.faces[t].1)).collect();
-                let (lin, rot, c) = remote_traction(&tris, force, couple).ok_or(FeaError::FaceSingular { load: li, name: face })?;
+                let (lin, rot, c) = remote_traction(&tris, force, couple).ok_or(FeaError::FaceSingular { load: li, face: face.clone() })?;
                 for (k, &t) in faces.loads[li].iter().enumerate() {
                     let fnodes = &a.faces[t].1[..a.face_nodes];
                     let fe = face_traction_field(&tris[k], &|x, _| lin + rot.cross(x - c))?;
@@ -439,7 +440,7 @@ pub fn run(s: &Study) -> Result<StudyResult, FeaError> {
         .len()
         .saturating_mul(k)
         .saturating_mul(core::mem::size_of::<usize>())
-        .saturating_add(s.mesh.boundary.len().saturating_mul(core::mem::size_of::<(Name, [usize; 6])>()))
+        .saturating_add(s.mesh.boundary.len().saturating_mul(core::mem::size_of::<(Id, [usize; 6])>()))
         .saturating_add(nn.saturating_mul(support::NODE_FRAME_BYTES));
     if pre > s.budget {
         return Err(FeaError::TooLarge { elements: s.mesh.tets.len(), dofs: 3 * nn, bytes: pre, budget: s.budget });

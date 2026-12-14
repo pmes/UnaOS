@@ -16,7 +16,7 @@ use fea_core::{Load, Measure, MeshTooCoarse, Study, Support, coarse};
 use geom_core::Vec3;
 
 fn show(label: &str, flags: &[MeshTooCoarse]) {
-    let words: Vec<String> = flags.iter().map(|f| format!("{:?} {:?} {} {}: have {:.3} want {}", f.name.role, f.measure, f.name.a, f.name.b, f.have, f.want)).collect();
+    let words: Vec<String> = flags.iter().map(|f| format!("{:?} {:?}: have {:.3} want {}", f.face, f.measure, f.have, f.want)).collect();
     println!("  {}: {} flag(s) {:?}", label, flags.len(), words);
 }
 
@@ -32,7 +32,7 @@ fn edges_per_quarter_turn_and_across_match_the_mesher() {
         let flags = coarse(&s).unwrap();
         let q: Vec<&MeshTooCoarse> = flags.iter().filter(|f| f.measure == Measure::PerQuarterTurn).collect();
         assert_eq!(q.len(), 1, "one curved face, the hole");
-        assert_eq!(q[0].name, hole);
+        assert_eq!(q[0].face, bench::id_of(&m, &hole));
         assert!((q[0].have - pieces).abs() <= 1e-12, "{} pieces per quarter circle at h {}: {}", pieces, h, q[0].have);
         let at_defaults = coarse(&Study::new(&m, &mat, T)).unwrap();
         show(&format!("kirsch h {} defaults", h), &at_defaults);
@@ -57,9 +57,9 @@ fn edges_per_quarter_turn_and_across_match_the_mesher() {
         let flags = coarse(&s).unwrap();
         let ri = name_where(&m, |x| ((x.x * x.x + x.y * x.y).sqrt() - 10.0).abs() <= 1e-9);
         let ro = name_where(&m, |x| ((x.x * x.x + x.y * x.y).sqrt() - 20.0).abs() <= 1e-9);
-        let have = |n| flags.iter().find(|f| f.name == n && f.measure == Measure::PerQuarterTurn).unwrap().have;
-        println!("| lame h {} | inner {:.3}, outer {:.3} | {} |", h, have(ri), have(ro), flags.iter().filter(|f| f.measure == Measure::Across).count());
-        assert!((have(ri) - inner).abs() <= 1e-12 && (have(ro) - outer).abs() <= 1e-12);
+        let have = |n: &fea_core::Ref| flags.iter().find(|f| f.face == bench::id_of(&m, n) && f.measure == Measure::PerQuarterTurn).unwrap().have;
+        println!("| lame h {} | inner {:.3}, outer {:.3} | {} |", h, have(&ri), have(&ro), flags.iter().filter(|f| f.measure == Measure::Across).count());
+        assert!((have(&ri) - inner).abs() <= 1e-12 && (have(&ro) - outer).abs() <= 1e-12);
         show(&format!("lame h {} defaults", h), &coarse(&Study::new(&m, &mat, T)).unwrap());
     }
     for (h, hops) in [(10.0, 1.0), (5.0, 2.0)] {
