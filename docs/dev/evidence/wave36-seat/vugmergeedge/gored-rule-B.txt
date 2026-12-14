@@ -1,0 +1,9 @@
+go-red rule-B: src/bool.rs
+mutation: 'fn merge_faces(kept: &mut Vec<(Sub, bool)>, we: &[WEdge], own: &[Vec<(usize, u32, u32)>], tol: Tol) -> u32 {' -> 'fn merge_faces(kept: &mut Vec<(Sub, bool)>, we: &[WEdge], own: &[Vec<(usize, u32, u32)>], tol: Tol) -> u32 {\n    if true { return 0; }'
+command: cargo test -p brep_core --test merge
+rc=101
+failed tests: ['a_hole_through_a_merged_face_stays_one_inner_loop_and_meshes', 'a_plug_filling_a_hole_of_its_radius_gives_the_box_back', 'a_reference_to_a_merged_face_follows_operand_zero_and_a_part_lifts_onto_the_merged_face', 'a_source_two_faces_answer_refuses_ambiguous_with_the_count_never_the_first', 'boxes_sharing_a_wall_are_the_shapes_a_person_counts', 'left_as_two_a_merge_that_would_pinch', 'left_as_two_a_vertex_ring_naming_a_merged_part', 'left_as_two_one_operands_own_split_faces', 'regularising_a_regularised_body_changes_nothing_and_the_same_operands_give_the_same_bytes', 'stacked_coaxial_cylinders_are_one_cylinder_where_the_seams_allow', 'the_fixed_point_needs_more_than_one_pass']
+errors: ['', '']
+sha256 before 068bc9f892bb248727764ec51f44dfe07f5f1909c175de6807ef4212e5aa367f
+sha256 after  068bc9f892bb248727764ec51f44dfe07f5f1909c175de6807ef4212e5aa367f
+restored byte-identical: True

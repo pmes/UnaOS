@@ -26,6 +26,11 @@
 //! on a face, a shared wall): coincident faces are imprinted and their fragments classified ON-same / ON-opposite by
 //! the one table, [`select`]; a non-manifold result refuses by name.
 //!
+//! VUGMERGEEDGE (LEDGER SR1348) regularises every boolean's result (src/bool.rs step 6c): two faces of the two
+//! operands on one surface become one face, and two edges of one curve meeting at a vertex only their two faces share
+//! become one edge, to a fixed point; [`combine`] reports what it merged ([`Regularised`]); a merged face lists its other
+//! parts' sources in `Face::also`, and a reference to any part resolves to it ([`answers`], the lift rule).
+//!
 //! VUGBREPSWAP (LEDGER SR492): the siblings are the real crates by path, re-exported here (the crates themselves for
 //! sketch_core's `Edge` / `Loop`, which share names with this crate's topology); src/dep.rs and its shims are gone.
 //!
@@ -62,13 +67,13 @@ pub mod tess;
 pub mod topo;
 pub mod validate;
 
-pub use boolean::{Op, difference, faces_named, intersection, select, union};
+pub use boolean::{Op, Regularised, combine, difference, faces_named, intersection, select, union};
 pub use build::{extrude, revolve};
 pub use classify::{Class, Where, point_in_solid};
 pub use curve::{Curve, Frame, NurbsCurve};
 pub use fillet::{chamfer, fillet};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
-pub use names::{EdgeRef, NameRefusal, OP_WORDS, ROLE_WORDS, Ref, RefKind, Source, VertexRef, WordRefusal};
+pub use names::{EdgeRef, NameRefusal, OP_WORDS, ROLE_WORDS, Ref, RefKind, Source, VertexRef, WordRefusal, answers};
 pub use surface::{Intersection, Surface, SurfaceKind, intersect};
 pub use tess::{Tessellation, tessellate};
 pub use topo::{Brep, CoEdge, Edge, Entity, Face, Id, Loop, Name, OpKind, Role, Shell, Solid, UvBox, Vertex};

@@ -1,0 +1,9 @@
+go-red name-rule: src/names.rs
+mutation: 'face.src == *s || face.also.contains(s)' -> 'face.src == *s'
+command: cargo test -p brep_core --test merge --test coincident
+rc=101
+failed tests: ['a_reference_to_a_merged_face_follows_operand_zero_and_a_part_lifts_onto_the_merged_face', 'a_source_two_faces_answer_refuses_ambiguous_with_the_count_never_the_first', 'kept_fragments_carry_the_operand_they_were_kept_from', 'left_as_two_a_vertex_ring_naming_a_merged_part']
+errors: ['', '', '']
+sha256 before 19f854bfd52abb667dec8f789661028bac766e0ad87294fbc95ef1d3fdfa1c7e
+sha256 after  19f854bfd52abb667dec8f789661028bac766e0ad87294fbc95ef1d3fdfa1c7e
+restored byte-identical: True

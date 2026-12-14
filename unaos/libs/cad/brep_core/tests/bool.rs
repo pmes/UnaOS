@@ -123,12 +123,13 @@ fn disjoint_intersection_is_empty() {
 }
 
 // VUGCOINCIDENT (SR1337): this pair (bottoms and tops on one plane) refused `Contact "coincident faces"` until SR1337;
-// it now unites to 8 + 8 - 2 = 14 with A's bottom and top kept whole (the same-side skin, one copy) beside B's L-shaped
-// remainders: A's six faces and B's six (two of each operand's walls split by the section lines).
+// it now unites to 8 + 8 - 2 = 14. VUGMERGEEDGE (SR1348): A's bottom (top) and B's L-shaped remainder lie on one plane
+// and now merge into one face, so the result is the prism of the union footprint, an octagon: 8 sides + 2 = 10 faces
+// (was 12: A's six and B's six).
 #[test]
 fn coplanar_union_keeps_one_skin() {
     let a = cube(2.0, (0.0, 0.0, 0.0));
     let b = moved(box_(2.0, 2.0, 2.0, T).unwrap(), Vec3::new(1.0, 1.0, 0.0));
     let r = union(&a, &b, T).expect("union");
-    check(&r, 8.0 + 8.0 - 2.0, 12);
+    check(&r, 8.0 + 8.0 - 2.0, 10);
 }

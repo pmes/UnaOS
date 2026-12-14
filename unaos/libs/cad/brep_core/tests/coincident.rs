@@ -123,16 +123,18 @@ fn a_boss_standing_on_the_top_face_joins() {
 
 // --- walls ----------------------------------------------------------------------------------------------------------
 
-/// The flush pairs: (name, A, B, V(A u B), A(A u B), faces(A u B)). Coplanar outer faces are LEFT AS TWO faces (a face
-/// merged across operands would carry two operands' sources; owed VUG-BREP-MERGE-COPLANAR).
+/// The flush pairs: (name, A, B, V(A u B), A(A u B), faces(A u B)). VUGMERGEEDGE (SR1348): coplanar outer faces of the
+/// two operands are now ONE face (the merged face keeps operand 0's source and lists operand 1's in `also`), so each
+/// union has the faces a person counts; before SR1348 they were left as two (10 / 12 / 11).
 fn walls() -> Vec<(&'static str, Brep, Brep, f64, f64, usize)> {
     vec![
-        // Full wall: two unit cubes side by side, V 2, A of the 2 x 1 x 1 box 10; 5 + 5 faces.
-        ("full wall", bx(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), bx(1.0, 0.0, 0.0, 2.0, 1.0, 1.0), 2.0, 10.0, 10),
-        // Partial wall: 2-cubes offset by half a side; contact 1 x 2; V 16, A 24 + 24 - 4; 6 + 6 faces.
-        ("partial wall", bx(0.0, 0.0, 0.0, 2.0, 2.0, 2.0), bx(2.0, 1.0, 0.0, 4.0, 3.0, 2.0), 16.0, 44.0, 12),
-        // L: 2 x 1 x 1 and 1 x 1 x 1 on its back; contact 1; V 3, A 10 + 6 - 2; 6 + 5 faces.
-        ("L", bx(0.0, 0.0, 0.0, 2.0, 1.0, 1.0), bx(0.0, 1.0, 0.0, 1.0, 2.0, 1.0), 3.0, 14.0, 11),
+        // Full wall: two unit cubes side by side, V 2, A of the 2 x 1 x 1 box 10; the 2 x 1 x 1 box: 6 faces (was 10).
+        ("full wall", bx(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), bx(1.0, 0.0, 0.0, 2.0, 1.0, 1.0), 2.0, 10.0, 6),
+        // Partial wall: 2-cubes offset by half a side; contact 1 x 2; V 16, A 24 + 24 - 4; the prism of an 8-gon
+        // footprint: 8 sides + 2 = 10 faces (was 12).
+        ("partial wall", bx(0.0, 0.0, 0.0, 2.0, 2.0, 2.0), bx(2.0, 1.0, 0.0, 4.0, 3.0, 2.0), 16.0, 44.0, 10),
+        // L: 2 x 1 x 1 and 1 x 1 x 1 on its back; contact 1; V 3, A 10 + 6 - 2; an L prism: 6 sides + 2 = 8 (was 11).
+        ("L", bx(0.0, 0.0, 0.0, 2.0, 1.0, 1.0), bx(0.0, 1.0, 0.0, 1.0, 2.0, 1.0), 3.0, 14.0, 8),
     ]
 }
 
@@ -182,13 +184,14 @@ fn a_corner_notch_flush_on_three_faces() {
 #[test]
 fn coaxial_cylinders_of_one_radius_stack_and_cut() {
     let r2 = 2.0;
-    // Stacked, heights 3 and 4: one cylinder V = pi 4 7, A = 2 pi 2 7 + 2 pi 4; the shared cap gone, the two side
-    // faces left as two (4 faces).
+    // Stacked, heights 3 and 4: one cylinder V = pi 4 7, A = 2 pi 2 7 + 2 pi 4; the shared cap gone and, VUGMERGEEDGE
+    // (SR1348), the two side faces one (seams on one generator): the cylinder's 3 faces (was 4).
     let lo = cyl(0.0, 0.0, 0.0, r2, 3.0, 1.0, 0.0);
-    check("stacked", &union(&lo, &cyl(0.0, 0.0, 3.0, r2, 4.0, 1.0, 0.0), T).expect("stack"), 28.0 * PI, 36.0 * PI, 4);
+    check("stacked", &union(&lo, &cyl(0.0, 0.0, 3.0, r2, 4.0, 1.0, 0.0), T).expect("stack"), 28.0 * PI, 36.0 * PI, 3);
     // Seams 1 rad apart: the shared circle is split at both seams, so each side face's top / bottom is a chain of two
     // arcs off its uniform u grid; tess.rs (VUGCOINCIDENT 2/2) zips the strip between the chains, and the mesh is
-    // watertight with its volume within chord x area (`check`).
+    // watertight with its volume within chord x area (`check`). SR1348 leaves these two side faces as two (their u
+    // ranges start on different generators; owed VUG-BREP-MERGE-SEAMS): 4 faces, unchanged.
     let turned = union(&lo, &cyl(0.0, 0.0, 3.0, r2, 4.0, 1.0, 1.0), T).expect("stack, seams apart");
     check("stacked, seams 1 rad apart", &turned, 28.0 * PI, 36.0 * PI, 4);
     // Overlapping z 0..10 and 5..15 (seams on one generator).
@@ -198,8 +201,9 @@ fn coaxial_cylinders_of_one_radius_stack_and_cut() {
     let short_a = 2.0 * PI * 2.0 * 5.0 + 8.0 * PI;
     check("cylinder minus coaxial", &difference(&a, &b, T).expect("difference"), short, short_a, 3);
     check("cylinder common coaxial", &intersection(&a, &b, T).expect("intersection"), short, short_a, 3);
-    // Union: A's side face kept whole (6b), B's upper part, A's bottom, B's top.
-    check("cylinder union coaxial", &union(&a, &b, T).expect("union"), 60.0 * PI, 60.0 * PI + 8.0 * PI, 4);
+    // Union: A's side face kept whole (6b) and B's upper part, one face since SR1348 (abutting v ranges, one seam
+    // generator), A's bottom, B's top: 3 faces (was 4).
+    check("cylinder union coaxial", &union(&a, &b, T).expect("union"), 60.0 * PI, 60.0 * PI + 8.0 * PI, 3);
     empty("cylinder minus itself", &difference(&a, &a.clone(), T).expect("difference"));
 }
 
@@ -262,10 +266,11 @@ fn mass(r: &Brep) -> (f64, f64, usize) {
     (m.volume, m.area, r.faces.len())
 }
 
-/// (pair, faces of A u B, faces of B u A) where they differ.
-// hole: the plate (6) / the plate with the cutter's two cap discs (8); pocket: 6 / 7 (its top disc); notch: the 2-cube
-// (6) / its three L faces, three untouched faces and the small cube's three outer squares (9).
-const FACES_AB_BA: &[(&str, usize, usize)] = &[("hole", 6, 8), ("pocket", 6, 7), ("notch", 6, 9)];
+/// (pair, faces of A u B, faces of B u A) where they differ. VUGMERGEEDGE (SR1348): none any more. Before it: hole
+/// (6, 8: the plate with the cutter's two cap discs), pocket (6, 7: its top disc), notch (6, 9: three L faces, three
+/// untouched and the small cube's three outer squares); a skin kept from the first operand is now merged into the face
+/// around it, so A u B and B u A have the same face count for every pair (asserted below, the table empty).
+const FACES_AB_BA: &[(&str, usize, usize)] = &[];
 
 #[test]
 fn union_commutes_and_a_is_its_difference_united_with_its_common() {
@@ -451,10 +456,11 @@ fn overhang_open_slot_side_coplanar_cutter_and_twin_pockets() {
     // Two blind pockets 4 deep, floors coplanar at z = 6, overlapping by 5 x 5: V = 12000 - 4 (100 + 100 - 25);
     // A = 3800 - 175 (top opening) + 175 (floor) + 4 x (perimeter of the union footprint, 60). Faces: the plate's six,
     // the first floor (kept whole: its overlap with the second cutter's bottom is ON-opposite, kept by A - B, and 6b
-    // re-merges it), the second floor's L, eight wall pieces.
+    // re-merges it), the second floor's L, eight wall pieces. VUGMERGEEDGE (SR1348): the two floors (one per operand)
+    // are one face: 15 (was 16): the plate's 6, one floor, the 8 walls of the union footprint.
     let p1 = difference(&plate(), &bx(5.0, 5.0, 6.0, 15.0, 15.0, 10.0), T).expect("pocket 1");
     let r = difference(&p1, &bx(10.0, 10.0, 6.0, 20.0, 20.0, 10.0), T).expect("pocket 2");
-    check("twin pockets", &r, 12000.0 - 700.0, PLATE_A + 240.0, 16);
+    check("twin pockets", &r, 12000.0 - 700.0, PLATE_A + 240.0, 15);
 }
 
 // --- chains: the result of a flush boolean is the operand of the next (MEASURE condition 2) -------------------------
@@ -496,11 +502,11 @@ fn flush_booleans_chain() {
     check("boss then cut", &c, 12500.0 - 135.0 * PI, a, 12);
     assert!(j.resolve_face(&top_after(1)).is_ok() && c.resolve_face(&top_after(2)).is_ok(), "the top resolves");
     // (c) two notches meeting at a corner: the 2-cube minus [1,2]^3 then minus [1,2] x [0,1] x [1,2]: an L prism, V = 8 -
-    // 1 - 1; A = 2 x 3 (the L caps) + 8 x 2 (the L's perimeter times its length); the notch walls x = 1 and floors z = 1
-    // are each two coplanar faces, one per cut (10 faces).
+    // 1 - 1; A = 2 x 3 (the L caps) + 8 x 2 (the L's perimeter times its length). VUGMERGEEDGE (SR1348): the notch
+    // walls x = 1 and floors z = 1, two coplanar faces each (one per cut), are one each: an L prism, 8 faces (was 10).
     let n1 = difference(&bx(0.0, 0.0, 0.0, 2.0, 2.0, 2.0), &bx(1.0, 1.0, 1.0, 2.0, 2.0, 2.0), T).expect("notch 1");
     let n2 = difference(&n1, &bx(1.0, 0.0, 1.0, 2.0, 1.0, 2.0), T).expect("notch 2");
-    check("two notches", &n2, 6.0, 22.0, 10);
+    check("two notches", &n2, 6.0, 22.0, 8);
 }
 
 // --- names (SR1331 through the coincident road) --------------------------------------------------------------------
@@ -528,7 +534,9 @@ fn kept_fragments_carry_the_operand_they_were_kept_from() {
     let got = u.resolve_face(&Ref::Face(Source::Operand { k: 0, of: Box::new(before.clone()) })).expect("resolves");
     assert!(matches!(u.faces[got as usize].surface, Surface::Plane { f } if f.z.z < -0.5));
     let theirs = u.resolve_face(&Ref::Face(Source::Operand { k: 1, of: Box::new(before) })).expect("B's L-shaped rest");
-    assert_ne!(got, theirs);
+    // VUGMERGEEDGE (SR1348): B's L-shaped rest is merged into A's bottom (one plane, two operands), so B's word lifts to
+    // the same face (the lift rule); before SR1348 it named a face of its own (assert_ne).
+    assert_eq!(got, theirs);
 }
 
 // --- the table (MEASURE condition 5) -------------------------------------------------------------------------------
@@ -557,9 +565,11 @@ fn the_table_is_pinned_and_every_result_is_regularised() {
     // and break the closed forms below.
     let a = bx(0.0, 0.0, 0.0, 2.0, 2.0, 2.0);
     let b = union(&bx(1.0, 0.0, 0.0, 3.0, 2.0, 2.0), &bx(0.0, 0.0, 2.0, 2.0, 2.0, 3.0), T).expect("the L");
-    check("L operand", &b, 12.0, 24.0 + 16.0 - 4.0, 12);
-    // A u B = [0,3] x [0,2] x [0,2] plus [0,2] x [0,2] x [2,3]: V 16, A 32 + 16 - 8.
-    check("all four: union", &union(&a, &b, T).unwrap(), 16.0, 40.0, 14);
+    // VUGMERGEEDGE (SR1348): the L is itself a union, now regularised: its xz profile is an 8-gon, 10 faces (was 12).
+    check("L operand", &b, 12.0, 24.0 + 16.0 - 4.0, 10);
+    // A u B = [0,3] x [0,2] x [0,2] plus [0,2] x [0,2] x [2,3]: V 16, A 32 + 16 - 8; a prism of a 6-gon xz profile, 8
+    // faces (was 14).
+    check("all four: union", &union(&a, &b, T).unwrap(), 16.0, 40.0, 8);
     // A n B = [1,2] x [0,2] x [0,2]: V 4, A 16.
     check("all four: intersection", &intersection(&a, &b, T).unwrap(), 4.0, 16.0, 6);
     // A - B = [0,1] x [0,2] x [0,2]: V 4, A 16.

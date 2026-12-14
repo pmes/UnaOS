@@ -1,0 +1,9 @@
+go-red fixed-point: src/bool.rs
+mutation: 'if a + b == 0 {\n            break;\n        }' -> 'if a + b == 0 || true {\n            break;\n        }'
+command: cargo test -p brep_core --test merge --test coincident
+rc=101
+failed tests: ['every_entity_of_every_fixture_mints_and_resolves_back_or_refuses_ambiguous', 'stacked_coaxial_cylinders_are_one_cylinder_where_the_seams_allow', 'the_fixed_point_needs_more_than_one_pass', 'the_table_is_pinned_and_every_result_is_regularised']
+errors: ['', '', '']
+sha256 before 068bc9f892bb248727764ec51f44dfe07f5f1909c175de6807ef4212e5aa367f
+sha256 after  068bc9f892bb248727764ec51f44dfe07f5f1909c175de6807ef4212e5aa367f
+restored byte-identical: True
