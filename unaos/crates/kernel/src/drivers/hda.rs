@@ -4141,7 +4141,7 @@ pub fn pumphda_selftest() {
         serial_println!(":: PUMPHDA: -> SKIP(parked) :: (PUMPHDA B1091: the hda step is parked; nothing would pick the start up)");
         return;
     }
-    let Some(path) = play::fixture_file() else {
+    let Some((fx, path)) = play::fixture_file() else {
         serial_println!(":: PUMPHDA: -> SKIP(no-home) :: (PUMPHDA B1091: no writable home for the synth WAV)");
         return;
     };
@@ -4165,7 +4165,7 @@ pub fn pumphda_selftest() {
     }
     start_slow_arm(0);
     play::stop_all();
-    play::fixture_drop(&path);
+    play::fixture_drop(fx);
     let (p1, d1, i1, last) = pumphda_counts();
     let (posts, done, inline) = (p1.wrapping_sub(p0), d1.wrapping_sub(d0), i1.wrapping_sub(i0));
     let opened = crate::audio::mixer::hda_opens().wrapping_sub(o0);

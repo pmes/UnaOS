@@ -6141,7 +6141,7 @@ fn sinkall_start(sink: &str) -> Option<u64> {
         serial_println!("[sinkall] leg start sink={} -> not-measured (the ring is the HDA stream's)", sink);
         return None;
     }
-    let Some(path) = play::fixture_file() else {
+    let Some((fx, path)) = play::fixture_file() else {
         serial_println!("[sinkall] leg start sink={} -> not-measured (no writable home for the fixture)", sink);
         return None;
     };
@@ -6153,7 +6153,7 @@ fn sinkall_start(sink: &str) -> Option<u64> {
     if !done {
         play::stop_all();
     }
-    play::fixture_drop(&path);
+    play::fixture_drop(fx);
     serial_println!(
         "[sinkall] leg start sink={} done={} epoch_moved={} start_gap_ms={} refill_ms={} reattach={} walk={} crst={} replayed={}",
         sink, done as u8, moved as u8, gap.map_or(-1, |g| g as i64), play::REFILL_MS, { let sc = crate::drivers::hda::start_counts(); sc.0.wrapping_sub(sc0.0) }, { let sc = crate::drivers::hda::start_counts(); sc.1.wrapping_sub(sc0.1) }, { let sc = crate::drivers::hda::start_counts(); sc.2.wrapping_sub(sc0.2) }, { let sc = crate::drivers::hda::start_counts(); sc.3.wrapping_sub(sc0.3) }
