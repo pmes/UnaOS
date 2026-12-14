@@ -626,3 +626,37 @@ fn snapshot_blocks_are_merged_runs_shared_between_generations() {
     fs.snapshot_drop(g1).unwrap();
     assert!(matches!(fs.snapshot_blocks(g1), Err(FileSystemError::SnapshotNotFound(_))));
 }
+
+/// The cloud seat's addition: `permit_frees` answers, removing nothing, exactly the `data_free_change` that
+/// `drop_versions` then reports — on a volume where blocks are shared INSIDE the list (two listed versions name one
+/// block) and OUTSIDE it (a listed version shares blocks with the live file and with an unlisted version), with a
+/// stale pair counted apart.
+#[test]
+fn permit_frees_equals_what_drop_versions_reports() {
+    let mut fs = vol(1024);
+    let root = fs.superblock().root_inode;
+    let a = fs.create_file(root, "a".into()).unwrap();
+    fs.write_data(a, 0, &content(1, 4 * BLK)).unwrap();
+    fs.write_data(a, 0, &content(2, BLK)).unwrap(); // v1 = the 4 first blocks; live shares blocks 1..3
+    fs.write_data(a, BLOCK_SIZE, &content(3, BLK)).unwrap(); // v2 shares block 0' with live, blocks 1..3 with v1
+    fs.write_data(a, 2 * BLOCK_SIZE, &content(4, BLK)).unwrap(); // v3 (unlisted) shares blocks with v2 and live
+    let b = fs.create_file(root, "b".into()).unwrap();
+    fs.write_data(b, 0, &content(5, 3 * BLK)).unwrap();
+    fs.write_data(b, 0, &content(6, 3 * BLK)).unwrap(); // b's version shares nothing
+    let va = kept(&mut fs, &[a]);
+    let vb = kept(&mut fs, &[b]);
+    assert_eq!((va.len(), vb.len()), (3, 1));
+    let listed = vec![va[0], va[1], vb[0], (a, 9999)];
+    let permit = RoomPermit::versions(listed.clone());
+    let (free0, st0) = (fs.free_blocks(), fs.commit_stats());
+    let est = fs.permit_frees(&permit).unwrap();
+    assert_eq!((est.live, est.stale), (3, 1), "{est:?}");
+    assert_eq!((fs.free_blocks(), fs.commit_stats()), (free0, st0), "the estimate removed nothing and wrote nothing");
+    assert_eq!(kept(&mut fs, &[a, b]).len(), 4);
+    // v1's block 0 (only v1) and blocks only v1 and v2 name are freed; blocks the live file or v3 also name are not.
+    assert!(est.data_free_change >= 3 + 1, "{est:?}");
+    let d = fs.drop_versions(permit).unwrap();
+    assert_eq!(d.removed.len(), 3);
+    assert_eq!(d.data_free_change, est.data_free_change, "the estimate and the act agree on an unchanged volume: {est:?} {d:?}");
+    assert!(fs.fsck(false).unwrap().is_clean());
+}

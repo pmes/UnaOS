@@ -216,6 +216,18 @@ pub struct DroppedVersions {
     pub removed: Vec<(u64, u64)>,
 }
 
+/// UNAFSPERMIT (SR10262, the cloud seat's addition): what [`UnaFS::permit_frees`] answers — what removing a permit's
+/// listed versions would free, computed by the same refcount arithmetic as the room pre-check, nothing removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermitFrees {
+    /// The change [`UnaFS::free_blocks`] would show (blocks as a person can use them: the reserve taken off).
+    pub data_free_change: u64,
+    /// Listed pairs that are kept versions now.
+    pub live: u64,
+    /// Listed pairs skipped: the inode is gone, or its ring no longer holds that seq.
+    pub stale: u64,
+}
+
 /// UNAFSPERMIT (SR10262, R2-6): holds a permit's scope; its `Drop` clears the permit, so neither a return nor a panic
 /// caught around [`UnaFS::with_room_permit`] can leave one in force.
 struct PermitGuard<'a, D: BlockDevice> {
@@ -3492,8 +3504,21 @@ impl<D: BlockDevice> UnaFS<D> {
             return Ok(Some(Vec::new()));
         }
         let present = self.permit_present(listed)?;
+        Ok(match self.permit_freeable(&present, |freeable| avail + freeable >= need as i128)?.0 {
+            Some(k) => Some(present[..=k].iter().map(|&(seq, id, _)| (id, seq)).collect()),
+            None => None,
+        })
+    }
+
+    /// UNAFSPERMIT (SR10262): THE arithmetic of a permit, shared by the room pre-check
+    /// ([`permit_prefix`](Self::permit_prefix)) and [`permit_frees`](Self::permit_frees): for each oldest-first prefix
+    /// of `present`, the blocks whose every reference comes from that prefix (`m_P(b)` over a deduplicated block map
+    /// equals the block's refcount). Answers the first prefix index where `enough(freeable)` holds, and the last
+    /// freeable count computed (the whole list's when none held). A refcount-map read fault is `Storage(Io)`.
+    fn permit_freeable(&mut self, present: &[(u64, u64, ExtentList)], enough: impl Fn(i128) -> bool) -> Result<(Option<usize>, i128), FileSystemError> {
         let bc = self.superblock.block_count;
         let mut refs: alloc::collections::BTreeMap<u64, u32> = alloc::collections::BTreeMap::new();
+        let mut freeable = 0i128;
         for (k, (_, _, extents)) in present.iter().enumerate() {
             for e in extents {
                 for i in 0..e.length.div_ceil(BLOCK_SIZE) {
@@ -3503,7 +3528,7 @@ impl<D: BlockDevice> UnaFS<D> {
                     }
                 }
             }
-            let mut freeable = 0i128;
+            freeable = 0;
             for (&b, &m) in &refs {
                 if self.refmap.refcount(&mut self.device, b) == m {
                     freeable += 1;
@@ -3512,11 +3537,28 @@ impl<D: BlockDevice> UnaFS<D> {
             if self.refmap.faulted() {
                 return Err(FileSystemError::Storage(StorageError::Io("refcount map leaf unreadable".into())));
             }
-            if avail + freeable >= need as i128 {
-                return Ok(Some(present[..=k].iter().map(|&(seq, id, _)| (id, seq)).collect()));
+            if enough(freeable) {
+                return Ok((Some(k), freeable));
             }
         }
-        Ok(None)
+        Ok((None, freeable))
+    }
+
+    /// UNAFSPERMIT (SR10262, asked by the cloud seat): what removing `permit`'s listed versions would free, WITHOUT
+    /// removing anything — the same arithmetic the room pre-check runs (one function, `permit_freeable`), over the whole
+    /// list. `data_free_change` is in blocks as a person can use them (the change [`free_blocks`](Self::free_blocks)
+    /// would show: the reserve taken off). It counts the data and ring blocks the listed versions alone reference; the
+    /// removal's own commit rewrites metadata copy-on-write (inode blocks, map leaves), which nets to zero on a volume
+    /// whose old metadata no snapshot pins — with a snapshot the drop can show less (see
+    /// [`DroppedVersions::map_change`]). Read only: the committed tree on a non-Settled instance, like every read.
+    pub fn permit_frees(&mut self, permit: &RoomPermit) -> Result<PermitFrees, FileSystemError> {
+        self.read_gate()?;
+        let present = self.permit_present(permit.listed())?;
+        let (_, freeable) = self.permit_freeable(&present, |_| false)?;
+        let (free, reserve) = (self.refmap.free_blocks(), self.reserve_blocks());
+        let after = free.saturating_add(freeable.max(0) as u64).saturating_sub(reserve);
+        let live = present.len() as u64;
+        Ok(PermitFrees { data_free_change: after - free.saturating_sub(reserve), live, stale: permit.listed().len() as u64 - live })
     }
     /// UNAFSCONTRACT2 (SR10246): a version drop's error as the op's cause — the drop's own cause on a Settled instance,
     /// `MustRemount` on a non-Settled one (a drop commit in doubt never carries the op's changes). UNAFSCONTRACT4
