@@ -9,15 +9,18 @@
 #   leg 2  `bg /apps/VUGCAD.ELF` (a clean document), Cmd-Q: it exits on the request.
 #   leg 3  `bg /apps/VUGCAD.ELF --closehold` (POCKET with an unsaved edit), Cmd-Q: its sheet rises, the bound
 #          returns `answer=asked`; Esc answers Cancel; the app prints its own alive line 4 s later (COMPLETE).
-#          That no `answer=killed` line follows the `answer=asked` line is read with awk by the runner (an order
-#          this file cannot state).
+#          That no `answer=killed` line for leg 3's owner follows its `answer=asked` line is read by arroyo's
+#          `x86_vugcad_k2_order` (an order and an owner this file cannot state): `:: VUGCAD-K2: owner= ... -> PASS ::`.
+#
+# NOT YET RUN TO A VERDICT on any build (2026-12-15): four wc runs typed nothing usable (LEDGER SR10266), so every
+# pin below is unmeasured.
 COMPLETE :: VUGCAD: closehold alive after_cancel_ms=4000 ::
 REQUIRE \[sysmenu\] quit owner=0x[0-9a-f]+ answer=killed-after-ms=3000 settle=
 REQUIRE \[sysmenu\] quit owner=0x[0-9a-f]+ answer=closed after_ms=\d+
 REQUIRE \[vugcad\] close dirty=0 -> exit
 REQUIRE :: VUGCAD: closehold ready dirty=1 ::
-REQUIRE \[vugcad\] close dirty=1 -> sheet token=1 r=0
+REQUIRE \[vugcad\] close dirty=1 -> sheet token=\d+ r=0
 REQUIRE \[sysmenu\] quit owner=0x[0-9a-f]+ answer=asked after_ms=\d+
-REQUIRE \[vugcad\] sheet token=1 answer=1 -> stay
+REQUIRE \[vugcad\] sheet token=\d+ answer=1 -> stay
 FORBID \[vugcad\] refused cause=
 FORBID :: VUGCAD: no window

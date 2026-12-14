@@ -5934,6 +5934,24 @@ x86_install_typist() { # $1 = QMP port, $2 = the capture arroyo is about to writ
     echo "[typist] install sequence typed: install / install global 2 / install global 1 / install --gui + Enter + Enter" >&2
 }
 
+# VUGF2 review condition 3: K2's leg-3 ORDER, which a spec cannot state. The owner is read off leg 3's own
+# `[sysmenu] quit owner=<o> answer=asked` line (the one after `:: VUGCAD: closehold ready`), and that owner must have
+# NO `answer=killed` line after it, while the alive line must follow it. One verdict line, rc 1 on any miss.
+x86_vugcad_k2_order() { # $1 = the capture
+    awk '
+        index($0, ":: VUGCAD: closehold ready") { ready = 1 }
+        ready && !owner && index($0, "[sysmenu] quit owner=") && index($0, "answer=asked") {
+            split($0, f, "owner="); split(f[2], g, " "); owner = g[1]; next
+        }
+        owner && index($0, "[sysmenu] quit owner=" owner " ") && index($0, "answer=killed") { killed = 1 }
+        owner && index($0, ":: VUGCAD: closehold alive after_cancel_ms=4000 ::") { alive = 1 }
+        END {
+            ok = (owner != "" && !killed && alive)
+            printf(":: VUGCAD-K2: owner=%s asked=%d killed_after=%d alive=%d -> %s ::\n", owner == "" ? "-" : owner, owner != "", killed, alive, ok ? "PASS" : "FAIL")
+            exit ok ? 0 : 1
+        }' "$1"
+}
+
 # VUGF2 C6 (DESIGN §R2.9, §R3.3): the VUGCAD typist. Every burst holds on a line the previous one caused, as above.
 # Plain build (no UNAOS_WC): `login <name> <password>` with the LOGINST fixture's pair, read by awk out of the ONE
 # line that holds it (fs/users.rs `boot2_login_entry`) and never written a second time; hold on `logged in as`; then
@@ -6432,6 +6450,9 @@ test_x86_64() {
     # printed the things it is supposed to print. Its rc is the verb's rc — `test-fat` inherits it
     # the same way it inherits the fault scan, by ending in this function.
     if ! x86_spec_replay "$SERIAL_LOG"; then
+        return 1
+    fi
+    if [ -n "${UNAOS_VUGCADTYPIST:-}" ] && [ -n "${UNAOS_WC:-}" ] && ! x86_vugcad_k2_order "$SERIAL_LOG"; then
         return 1
     fi
     echo -e "${COLOR_GREEN}✅ Test run complete — the boot reached its last fixture (serial.log line ${X86_TEST_LINE}), the log is clean, and every pinned line of its spec is present. Full log saved at ${SERIAL_LOG}${COLOR_RESET}"
