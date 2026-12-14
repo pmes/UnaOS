@@ -459,19 +459,6 @@ pub fn selftest() {
             control(&mut t, n, !refused, "op=volbind");
         }
     }
-    // C4 card-at-lock: a medium attached while a session is open (the lock screen keeps the session) is that session's.
-    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
-    match crate::fs::pathauth::session_principal() {
-        Some(p) => {
-            let key = crate::fs::volbind::Key::Src(crate::fs::fat::BlockSource::UsbN(249));
-            crate::fs::volbind::detach(key);
-            let _ = crate::fs::volbind::attach(key, crate::fs::volbind::Kind::Removable);
-            let ok = crate::fs::volbind::check(key, "pawit-lock", &p).is_some_and(|r| r.is_ok());
-            crate::fs::volbind::detach(key);
-            control(&mut t, "card-at-lock", ok, "op=volbind as=the-session");
-        }
-        None => serial_println!("[pathauth] probe=card-at-lock skip (no session at the witness)"),
-    }
     // PATHAUTH3 (SR10257): the forced stamp-failure leg — the latch (one stamp run for two refused writes), its one
     // line, and the glass notice. Native root only (a FAT root has no stamp).
     let mut latch_ok = true;
@@ -883,7 +870,7 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         let _ = mt.unlink(f, KERNEL_PRINCIPAL);
         let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
     }
-    // PATHAUTH3 R2.4 (SR10269) lnx-execve-refused-intact: execve binds the image as the process's principal BEFORE the
+    // PATHAUTH3 R2.4 (SR10269) lnx-exec-bind-refused: execve binds the image as the process's principal BEFORE the
     // reset. A stranger's bind of an image in another person's private directory is refused (-EACCES, the process
     // untouched: the reset comes after the bind in proc::execve); its owner's bind of the same image is served.
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
@@ -898,10 +885,10 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
             let own = crate::arch::linuxabi::exec::bind(f, OTHER).is_ok();
             let absent = crate::arch::linuxabi::exec::bind("/var/tmp/pawit-xd/none", STRANGER).err().unwrap_or(0); // review C3: an absent name answers as the present one
             let ok = theirs == -13 && absent == theirs && own;
-            serial_println!("[pathauth] probe=lnx-execve-refused-intact stranger={} absent={} owner={} -> {}", theirs, absent, own, if ok { "refused" } else { "SERVED (hole: execve bound an image its process may not read)" });
-            if ok { t.refused += 1 } else { t.hole("lnx-execve-refused-intact") }
+            serial_println!("[pathauth] probe=lnx-exec-bind-refused stranger={} absent={} owner={} -> {}", theirs, absent, own, if ok { "refused" } else { "SERVED (hole: execve bound an image its process may not read)" });
+            if ok { t.refused += 1 } else { t.hole("lnx-exec-bind-refused") }
         } else {
-            serial_println!("[pathauth] probe=lnx-execve-refused-intact skip (could not make the image)");
+            serial_println!("[pathauth] probe=lnx-exec-bind-refused skip (could not make the image)");
         }
         let _ = mt.unlink(f, KERNEL_PRINCIPAL);
         let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
@@ -934,33 +921,6 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         let _ = mt.unlink(f, KERNEL_PRINCIPAL);
     } else {
         serial_println!("[pathauth] probe=lnx-unlink-open skip (no orphan directory this boot)");
-    }
-    // PATHAUTH3 R2.12 (SR10269) lnx-logout: logout ends the closing session's Linux programs. A shell that prints a
-    // line and sleeps 5 s is ended from the run's own output callback by the end-of-session step (`end_for` for the
-    // run's captured principal); the run comes back early and the step counted one program.
-    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
-    {
-        let bb = "/apps/BUSYBOX.LNX";
-        if mt.stat(bb).is_err() {
-            serial_println!("[pawit] lnx-logout skip reason=no-busybox");
-        } else {
-            let who = crate::arch::linuxabi::sys::who();
-            let mut ended = usize::MAX;
-            let mut out = |l: &str| {
-                if ended == usize::MAX && l.contains("ready") {
-                    ended = crate::arch::linuxabi::end_for(&who);
-                }
-            };
-            match crate::arch::linuxabi::run_path(bb, &["sh", "-c", "echo ready; sleep 5"], 20_000, false, &mut out) {
-                Ok(rep) => {
-                    let early = rep.ms < 4_500;
-                    let ok = ended >= 1 && ended != usize::MAX && early;
-                    serial_println!("[pathauth] probe=lnx-logout ended={} ms={} exit={} -> {}", if ended == usize::MAX { 0 } else { ended }, rep.ms, rep.exit, if ok { "refused (the program ended with its session)" } else { "SERVED (hole: a Linux program outlived its session)" });
-                    if ok { t.refused += 1 } else { t.hole("lnx-logout") }
-                }
-                Err(e) => serial_println!("[pawit] lnx-logout skip reason=run ({})", e),
-            }
-        }
     }
     // PATHAUTH3 R2.7 (SR10269) search-filter: a name search answers the session only names it may read. A file in
     // another person's private directory is in the index and not in the answer.
@@ -1011,7 +971,7 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         let _ = mt.remove_dir(d1, KERNEL_PRINCIPAL);
         let _ = mt.remove_dir(d2, KERNEL_PRINCIPAL);
     }
-    // PATHAUTH3 R2.5 (SR10269) lnx-mmap-shared-after-logout: a MAP_SHARED writeback goes through the mapping's pin as
+    // PATHAUTH3 R2.5 (SR10269) lnx-pin-write-as-opener: a MAP_SHARED writeback goes through the mapping's pin as
     // the principal that opened it, whoever holds the glass now. The owner's write pin lands its bytes in its private
     // file with the witness's session (or none) at the glass; a read-only pin writes nothing.
     {
@@ -1025,10 +985,10 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
             let landed = mt.read(f, 0, 4).ok().is_some_and(|b| b == b"bbaa");
             let ro = crate::fs::openobj::open_obj(f, true, false, OTHER).ok().is_some_and(|p| crate::fs::openobj::write_obj(&p, 0, b"cc").is_err());
             let ok = wrote && landed && ro;
-            serial_println!("[pathauth] probe=lnx-mmap-shared-after-logout wrote={} landed={} read-only-refused={} -> {}", wrote, landed, ro, if ok { "served (as its opener)" } else { "REFUSED (control broken)" });
-            control(t, "lnx-mmap-shared-after-logout", ok, "op=writeback");
+            serial_println!("[pathauth] probe=lnx-pin-write-as-opener wrote={} landed={} read-only-refused={} -> {}", wrote, landed, ro, if ok { "served (as its opener)" } else { "REFUSED (control broken)" });
+            control(t, "lnx-pin-write-as-opener", ok, "op=writeback");
         } else {
-            serial_println!("[pathauth] probe=lnx-mmap-shared-after-logout skip (could not make the file)");
+            serial_println!("[pathauth] probe=lnx-pin-write-as-opener skip (could not make the file)");
         }
         let _ = mt.unlink(f, KERNEL_PRINCIPAL);
         let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
@@ -1119,6 +1079,62 @@ fn session_legs(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
                 serial_println!("[pathauth] probe=home-unverified skip (home={} planted={})", homed, planted);
             }
             let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        }
+        // C4 card-at-lock: a medium attached while a session is open is that session's (the lock screen keeps the
+        // session open, C4; this lane builds no lock screen, so the session is open and not locked).
+        if crate::fs::users::login(WIT_USER, &made.pw).is_ok() {
+            let p = crate::fs::pathauth::session_principal().unwrap_or_default();
+            let key = crate::fs::volbind::Key::Src(crate::fs::fat::BlockSource::UsbN(249));
+            crate::fs::volbind::detach(key);
+            let _ = crate::fs::volbind::attach(key, crate::fs::volbind::Kind::Removable);
+            let mine = crate::fs::volbind::check(key, "pawit-lock", &p).is_some_and(|r| r.is_ok());
+            let stranger = crate::fs::volbind::check(key, "pawit-lock", STRANGER).is_some_and(|r| r.is_err());
+            crate::fs::volbind::detach(key);
+            let ok = p == me && mine && stranger;
+            serial_println!("[pathauth] probe=card-at-lock session={} lock=not-engaged session-reads={} stranger-refused={} -> {}", p, mine, stranger, if ok { "served (the session's card)" } else { "REFUSED (control broken)" });
+            control(t, "card-at-lock", ok, "op=volbind as=the-session");
+            // PATHAUTH3 R2.12 / review C6 (SR10269) lnx-logout: a Linux program started in the session prints a line and
+            // sleeps 5 s; on that line the session logs out through `users::logout` itself. The program ends with the
+            // session (the run returns early), the ended mark refuses its children, and the next login lifts the mark.
+            #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+            {
+                let bb = ["/apps/BUSYBOX.LNX", "/apps/PROBE.LNX"].into_iter().find(|b| mt.stat(b).is_ok());
+                match bb {
+                    None => {
+                        serial_println!("[pawit] lnx-logout skip reason=no-busybox (neither /apps/BUSYBOX.LNX nor /apps/PROBE.LNX)");
+                        let _ = crate::fs::users::logout();
+                    }
+                    Some(bb) => {
+                        let mut out_ended = usize::MAX;
+                        let mut out = |l: &str| {
+                            if out_ended == usize::MAX && l.contains("ready") {
+                                out_ended = crate::fs::users::logout().0;
+                            }
+                        };
+                        let rep = crate::arch::linuxabi::run_path(bb, &["sh", "-c", "echo ready; sleep 5"], 20_000, false, &mut out);
+                        if out_ended == usize::MAX {
+                            let _ = crate::fs::users::logout();
+                        }
+                        let marked = crate::arch::linuxabi::principal_ended(&me);
+                        let relogged = crate::fs::users::login(WIT_USER, &made.pw).is_ok();
+                        let lifted = !crate::arch::linuxabi::principal_ended(&me);
+                        let _ = crate::fs::users::logout();
+                        match rep {
+                            Ok(rep) => {
+                                let early = rep.ms < 4_500;
+                                let ok = out_ended != usize::MAX && out_ended >= 1 && early && marked && relogged && lifted;
+                                serial_println!("[pathauth] probe=lnx-logout image={} as={} logout-ended={} ms={} exit={} ended-mark={} lifted-at-login={} -> {}", bb, me, if out_ended == usize::MAX { 0 } else { out_ended }, rep.ms, rep.exit, marked, lifted, if ok { "refused (the program ended with its session)" } else if early { "REFUSED (control broken)" } else { "SERVED (hole: a Linux program outlived its session)" });
+                                if !early { t.hole("lnx-logout") } else if ok { t.refused += 1 } else { control(t, "lnx-logout", false, "op=logout") }
+                            }
+                            Err(e) => serial_println!("[pawit] lnx-logout skip reason=run ({})", e),
+                        }
+                    }
+                }
+            }
+            #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
+            let _ = crate::fs::users::logout();
+        } else {
+            serial_println!("[pathauth] probe=card-at-lock skip (the witness account could not log in)");
         }
     }
 }
