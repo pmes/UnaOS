@@ -3738,14 +3738,14 @@ impl FatFs {
     ///   * `Io`/`BadChain`/`NoDisk` propagate from the primitives.
     /// A rename to the SAME canonical 8.3 name (e.g. `foo.txt` -> `FOO.TXT`, which resolve to the same
     /// on-disk slot) is a no-op success. LFN2: the old entry's VFAT run goes with its old name, see §LFN2.
-    pub fn rename_entry(
+    pub fn rename_entry_at(
         &self,
         parent_first_cluster: u32,
         old_leaf: &str,
-        new_leaf: &str,
+        new_leaf: &str, at: &mut dyn FnMut(u64, usize, u64, usize) -> bool, // MOVEWIN R2 (M10): passed to a RELOCATING long-name rename only (`rename_lfn_in_dir`); an in-place rename keeps its slot and never calls it
     ) -> Result<(DirEntry, u64, usize), FatError> {
         // Validate the new name up front so a bad name mutates nothing.
-        let Some(raw) = format_83(new_leaf) else { return self.rename_lfn_in_dir(parent_first_cluster, old_leaf, new_leaf); }; // LFN2 (B182): an 8.3 NEW name takes the body below (whose field write now also retires the old VFAT run); anything else is a long name and routes to §LFN2 at the file tail, which refuses what `lfn_units` refuses — exactly FATLFN's create dispatch.
+        let Some(raw) = format_83(new_leaf) else { return self.rename_lfn_in_dir(parent_first_cluster, old_leaf, new_leaf, at); }; // LFN2 (B182): an 8.3 NEW name takes the body below (whose field write now also retires the old VFAT run); anything else is a long name and routes to §LFN2 at the file tail, which refuses what `lfn_units` refuses — exactly FATLFN's create dispatch.
         // Locate the source (NotFound if absent).
         let (_de, lba, off) = self.locate_in_dir(parent_first_cluster, old_leaf)?; let expect = { let mut sb = [0u8; SECTOR_SIZE]; self.rd_sector(lba, &mut sb)?; let mut e = [0u8; 11]; e.copy_from_slice(&sb[off..off + 11]); e }; // R14: the located 11 bytes, re-checked under DIR by the write
         // Dest-exists check (locate-first, the create discipline). A hit at the SAME slot means the
@@ -3792,12 +3792,12 @@ impl FatFs {
     ///   * `Unsupported` -> `new_leaf` already exists in `dst_parent` (the dest-exists backstop — the
     ///                      caller confirms absence first and surfaces -EEXIST locally);
     ///   * `NoSpace`     -> `dst_parent` has no free slot; `Io`/`BadChain`/`NoDisk` from the primitives.
-    pub fn move_entry(
+    pub fn move_entry_at(
         &self,
         src_parent: u32,
         leaf: &str,
         dst_parent: u32,
-        new_leaf: &str,
+        new_leaf: &str, at: &mut dyn FnMut(u64, usize, u64, usize) -> bool, // MOVEWIN R2 (M10): called once after W1 with (src_lba, src_off, dst_lba, dst_off), before W2; `false` withdraws the stub and answers Io (see `move_entry` at the file tail)
     ) -> Result<(DirEntry, u64, usize), FatError> {
         // Validate the new name up front so a bad name mutates nothing (create_in_dir re-validates).
         if format_83(new_leaf).is_none() {
@@ -3829,13 +3829,13 @@ impl FatFs {
         };
         // 1. Publish the DESTINATION entry FIRST (crash order). `create_in_dir` writes a fresh
         //    0-cluster entry (its own DIR_MUTATION slot RMW); a full `dst_parent` is an honest NoSpace.
-        let (_, dlba, doff) = self.create_in_dir(dst_parent, new_leaf, attr)?;
+        let (_, dlba, doff) = self.create_in_dir(dst_parent, new_leaf, attr)?; if !at(src_lba, src_off, dlba, doff) { let _ = self.mark_dir_deleted_if(dlba, doff, format_83(new_leaf).as_ref(), 0); return Err(FatError::Io); } // MOVEWIN R2 (M10): the caller's step between W1 and W2 (the aarch64 owner row's move); refused = the stub withdrawn, nothing named
         // 2+3 (R14) in ONE re-entrant DIR hold: re-read the SOURCE (live, its located name, `head`, its size — a swap that
         //    published in between is never copied into a second name), publish head+size into the destination (a transient
         //    duplicate), then mark the source `0xE5` WITHOUT freeing the chain. On a mismatch the fresh destination is marked
         //    `0xE5` (R15 MOVEWIN: when both entries are in one sector, the publish and the retire are ONE write).
         //    R16: a changed source answers Stale (only when the stub's withdraw lands: nothing of the move is left); every other error after step 1 answers Io and leaves ONE live name (R16 review item 2): a hold that never wrote, or a failed same-sector write, withdraws the stub; a failed source retire re-reads the source (still live on `head`: withdraw the destination; gone: keep it). No FAT write and no slot scan in the hold. A Busy re-runs the hold only before its first write.
-        let dname = format_83(new_leaf).unwrap_or([0u8; 11]); let sz = src_de.size; let r = with_dir_lock_src(self.source, "move_entry", || -> Result<u8, FatError> { let mut b = [0u8; SECTOR_SIZE]; self.rd_sector(src_lba, &mut b)?; if !replace::slot_entry_is(&b, src_off, Some(&src_name), Some(head)) || u32le(&b, src_off + 28) != sz { return Ok(1); } if dlba == src_lba { if !replace::slot_entry_is(&b, doff, Some(&dname), Some(0)) { return Ok(2); } b[doff + 20..doff + 22].copy_from_slice(&((head >> 16) as u16).to_le_bytes()); b[doff + 26..doff + 28].copy_from_slice(&((head & 0xFFFF) as u16).to_le_bytes()); b[doff + 28..doff + 32].copy_from_slice(&sz.to_le_bytes()); let t = lfn_retire_in_sector(&mut b, src_off, None); if self.wr_sector(src_lba, &b).is_err() { return Ok(3); } self.lfn_retire_prior(src_lba, t); return Ok(0); } if self.write_dir_entry_fields_if(dlba, doff, Some(&dname), 0, head, sz).is_err() { return Ok(4); } if self.mark_dir_deleted_if(src_lba, src_off, Some(&src_name), head).is_err() { return Ok(5); } Ok(0) }); // R15 (MOVEWIN): both entries in ONE sector -> ONE write (the replace rule's one-sector commit). R16: the hold reports WHAT it reached; the unwinding runs after it, below
+        let dname = format_83(new_leaf).unwrap_or([0u8; 11]); let sz = src_de.size; let r = with_dir_lock_src(self.source, "move_entry", || -> Result<u8, FatError> { let mut b = [0u8; SECTOR_SIZE]; self.rd_sector(src_lba, &mut b)?; if !replace::slot_entry_is(&b, src_off, Some(&src_name), Some(head)) || u32le(&b, src_off + 28) != sz { return Ok(1); } if dlba == src_lba { if !replace::slot_entry_is(&b, doff, Some(&dname), Some(0)) { return Ok(2); } let mut f = [0u8; 21]; f.copy_from_slice(&b[src_off + 11..src_off + 32]); b[doff + 11..doff + 32].copy_from_slice(&f); let t = lfn_retire_in_sector(&mut b, src_off, None); if self.wr_sector(src_lba, &b).is_err() { return Ok(3); } self.lfn_retire_prior(src_lba, t); return Ok(0); } if self.write_dir_entry_copy_if(dlba, doff, Some(&dname), 0, &b[src_off + 11..src_off + 32]).is_err() { return Ok(4); } if self.mark_dir_deleted_if(src_lba, src_off, Some(&src_name), head).is_err() { return Ok(5); } Ok(0) }); // R15 (MOVEWIN): both entries in ONE sector -> ONE write (the replace rule's one-sector commit). R16: the hold reports WHAT it reached; the unwinding runs after it, below
         let src_live = || { let mut b = [0u8; SECTOR_SIZE]; self.rd_sector(src_lba, &mut b).is_ok() && replace::slot_entry_is(&b, src_off, Some(&src_name), Some(head)) }; let stub_out = || self.mark_dir_deleted_if(dlba, doff, Some(&dname), 0); match r { Ok(0) => {} Ok(1) => return match stub_out() { Ok(()) => Err(FatError::Stale), Err(_) => Err(FatError::Io) }, Ok(2) => return Err(FatError::Io), Ok(4) => { let _ = stub_out().or_else(|_| self.mark_dir_deleted_if(dlba, doff, Some(&dname), head)); return Err(FatError::Io); } Ok(5) => { if src_live() { let _ = self.mark_dir_deleted_if(dlba, doff, Some(&dname), head); } return Err(FatError::Io); } _ => { let _ = stub_out(); return Err(FatError::Io); } } // R16: 1 source changed (Stale once the stub is withdrawn); 2 the stub slot is no longer ours; 3 / Err the hold's write failed or it never wrote: withdraw the stub (a landed same-sector write left the source retired and the stub naming `head`, which the 0-compare leaves alone); 5 with the source unreadable keeps both (stated); 4 the destination fields write failed; 5 the source retire failed
         // Re-read the finished destination entry so the returned DirEntry is what a reader sees.
         match self.locate_in_dir(dst_parent, new_leaf) {
@@ -6529,7 +6529,7 @@ impl FatFs {
         &self,
         first_cluster: u32,
         old_leaf: &str,
-        new_leaf: &str,
+        new_leaf: &str, at: &mut dyn FnMut(u64, usize, u64, usize) -> bool, // MOVEWIN R2 (M10): a relocating rename calls it once with (old slot, new short slot) after the run is chosen and before R1; `false` = Io, nothing written
     ) -> Result<(DirEntry, u64, usize), FatError> {
         let units = lfn_units(new_leaf).ok_or(FatError::Unsupported)?;
         let slots = lfn_slot_count(&units);
@@ -6563,7 +6563,7 @@ impl FatFs {
             r
         } else {
             self.free_run_or_grow(self.dir_start(first_cluster), slots + 1)?
-        };
+        }; if !in_place { let (nl, no) = run[run.len() - 1]; if !at(lba, off, nl, no) { return Err(FatError::Io); } } // MOVEWIN R2 (M10): the caller's step before R1 (the new run and short entry) when the entry relocates
         // R14: ONE re-entrant DIR hold from the re-read of the short entry to the last write: the entry must still be the 32
         // bytes located above (else Stale, nothing written), a relocating run's target slots must still read free; no FAT
         // write and no slot scan inside. R16 (review item 3): Busy / Stale only BEFORE the first write; once write_lfn_run was tried every error answers Io, and when the old short entry still reads as located the new short entry is withdrawn (one live name).
@@ -7357,3 +7357,37 @@ impl FatFs {
         DONE.lock().push(key);
     }
 }
+
+// ─────────── MOVEWIN R2 — the by-reference move copies the whole entry; the caller's step between W1 and W2 ───────────
+impl FatFs {
+    /// FATMOVE: [`FatFs::move_entry_at`] with no step between W1 and W2 (every caller but the aarch64 EL0 volume's
+    /// `FatBackend::rename`, which moves the owner row there).
+    pub fn move_entry(&self, src_parent: u32, leaf: &str, dst_parent: u32, new_leaf: &str) -> Result<(DirEntry, u64, usize), FatError> {
+        self.move_entry_at(src_parent, leaf, dst_parent, new_leaf, &mut |_, _, _, _| true)
+    }
+
+    /// [`FatFs::rename_entry_at`] with no step before a relocating long-name rename's R1.
+    pub fn rename_entry(&self, parent_first_cluster: u32, old_leaf: &str, new_leaf: &str) -> Result<(DirEntry, u64, usize), FatError> {
+        self.rename_entry_at(parent_first_cluster, old_leaf, new_leaf, &mut |_, _, _, _| true)
+    }
+
+    /// MOVEWIN R2 (W2): one compared sector RMW under DIR. The slot must be a live entry carrying `name` (when given)
+    /// and naming `expect_first`; then bytes 11..32 of the slot (attribute, NTRes case bits, create tenth/time/date,
+    /// access date, first-cluster high, modify time/date, first-cluster low, size) become `fields`. The 11 name bytes
+    /// stay the slot's own. `Stale` with nothing written on a compare miss.
+    fn write_dir_entry_copy_if(&self, lba: u64, off: usize, name: Option<&[u8; 11]>, expect_first: u32, fields: &[u8]) -> Result<(), FatError> {
+        if off + 32 > SECTOR_SIZE || fields.len() != 21 {
+            return Err(FatError::Io);
+        }
+        with_dir_lock_src(self.source, "write_dir_entry_copy_if", || {
+            let mut buf = [0u8; SECTOR_SIZE];
+            self.rd_sector(lba, &mut buf)?;
+            if !replace::slot_entry_is(&buf, off, name, Some(expect_first)) {
+                return Err(FatError::Stale);
+            }
+            buf[off + 11..off + 32].copy_from_slice(fields);
+            self.wr_sector(lba, &buf)
+        })
+    }
+}
+
