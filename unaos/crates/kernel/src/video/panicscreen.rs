@@ -471,7 +471,7 @@ fn boot_number(mt: &crate::fs::vfs::MountTable, claim: bool) -> u64 {
         let mut w = Slice { b: &mut d, n: 0 };
         let _ = write!(w, "{}\n", n);
         let k = w.n;
-        let _ = mt.put_file(last, &d[..k], crate::fs::vfs::KERNEL_PRINCIPAL);
+        let _ = mt.put_file_atomic(last, &d[..k], crate::fs::vfs::KERNEL_PRINCIPAL); // UNAFSPERMIT (SR10262): the swap keeps the old file on NoSpace (boot.last; the marker stays put_file)
     }
     n
 }

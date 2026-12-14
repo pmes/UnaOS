@@ -311,7 +311,7 @@ impl Exp {
 /// `body` as the whole of `path` (replaced if it exists), through the ONE VFS writer as the shell writes (the kernel
 /// principal). Kept by name for the editor's EDL save (NLE6KEYS).
 pub(crate) fn write_file(path: &str, body: &[u8]) -> Result<u64, String> {
-    crate::shell::vfs_mount_table().put_file(path, body, crate::fs::vfs::KERNEL_PRINCIPAL).map(|n| n as u64).map_err(|e| alloc::format!("write {}: {:?}", path, e))
+    crate::shell::vfs_mount_table().put_file_atomic(path, body, crate::fs::vfs::KERNEL_PRINCIPAL).map(|_| body.len() as u64).map_err(|e| alloc::format!("write {}: {:?}", path, e))
 }
 
 /// `nle export <edl> <out.mp4|out.mkv> [--qp N] [--gop N] [--bframes N] [--bitrate KBPS | --crf N] [--aac KBPS] [--preset NAME]`: arm and start; the job prints the progress and the end.

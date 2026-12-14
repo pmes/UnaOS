@@ -1304,7 +1304,7 @@ pub fn op_open_version(path: &str, seq: u64) -> Result<String, String> {
         _ => alloc::format!("{} (version {})", name, seq),
     };
     let dst = join(&dir, &copy);
-    t.put_file(&dst, &bytes, P).map_err(err_s)?; // VFSPUTSWEEP (B983)
+    t.put_file_atomic(&dst, &bytes, P).map_err(err_s)?; // VFSPUTSWEEP (B983)
     Ok(dst)
 }
 

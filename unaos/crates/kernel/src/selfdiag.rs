@@ -147,8 +147,8 @@ pub fn path_fulfil(nr: u64, inb: &[u8], caller: &str, cap: usize) -> Result<(Vec
         if off != 0 {
             return Err(una_abi::EINVAL);
         }
-        let w = mt.put_file(path, data, who).map_err(|e| errno(&e))?;
-        return Ok((Vec::new(), w as i64));
+        let made = match mt.stat(path) { Ok(st) if st.kind == NodeKind::Dir => return Err(una_abi::EISDIR), Ok(_) => mt.truncate(path, 0, who).map(|_| ()), Err(_) => mt.create(path, NodeKind::File, who).map(|_| ()) }; made.map_err(|e| errno(&e))?; // UNAFSPERMIT (SR10262): in place, as x86 `path_write_as` (owner/grant rows kept; no `<path>.new`)
+        let w = mt.write_all_at(path, 0, data, who).map_err(|e| errno(&e))?; return Ok((Vec::new(), w as i64));
     }
     let st = mt.stat(path).map_err(|e| errno(&e))?;
     if st.kind == NodeKind::Dir {

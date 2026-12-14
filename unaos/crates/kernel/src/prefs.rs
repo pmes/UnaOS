@@ -193,7 +193,7 @@ fn read_all(p: &str) -> Option<Vec<u8>> {
 }
 
 fn write_all(p: &str, b: &[u8]) -> Result<(), String> {
-    store_mt().put_file(p, b, crate::fs::vfs::KERNEL_PRINCIPAL).map(|_| ()).map_err(|e| alloc::format!("write {}: {:?}", p, e)) // VFSPUTONE (rmbp-ledger B964): prefs' binding (its store, its String error) on the ONE VFS whole-file writer
+    store_mt().put_file_atomic(p, b, crate::fs::vfs::KERNEL_PRINCIPAL).map(|_| ()).map_err(|e| alloc::format!("write {}: {:?}", p, e)) // VFSPUTONE (rmbp-ledger B964): prefs' binding (its store, its String error) on the ONE VFS whole-file writer
 }
 
 /// `<home>/settings` — a plain folder in the home (R98: no link, no dot).

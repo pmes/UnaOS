@@ -569,7 +569,7 @@ fn fs_write(console: &mut Console, arg: &str, data: &[u8]) {
     if vfs_is_dir(&mt, &path) {
         return console.println(&alloc::format!("write: {}: is a directory (-EISDIR)", path));
     }
-    match mt.put_file(&path, data, SHELL_PRINCIPAL) { // VFSPUTSWEEP (B983): unlink + create + every byte
+    match mt.put_file_atomic(&path, data, SHELL_PRINCIPAL).map(|_| data.len()) { // VFSPUTSWEEP (B983): unlink + create + every byte
         Ok(0) => vfs_say(console, &alloc::format!("wrote 0 bytes to {}", path)),
         Ok(n) => vfs_say(console, &alloc::format!("wrote {} bytes to {} ({} bytes)", n, path, n)),
         Err(e) => vfs_fail(console, "write", &path, e),

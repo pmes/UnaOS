@@ -173,7 +173,7 @@ pub fn flush(why: &str) {
         n = last + 1;
         BOOT_N.store(n, Ordering::Relaxed);
         first = true;
-        let _ = mt.put_file(&last_path(), format!("{}\n", n).as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL); // VFSPUTONE (rmbp-ledger B964): the ONE VFS whole-file writer
+        let _ = mt.put_file_atomic(&last_path(), format!("{}\n", n).as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL); // VFSPUTONE (rmbp-ledger B964): the ONE VFS whole-file writer
         if n > KEEP {
             let _ = mt.unlink(&witness_path(n - KEEP), crate::fs::vfs::KERNEL_PRINCIPAL);
         }
@@ -189,7 +189,7 @@ pub fn flush(why: &str) {
     )
     .into_bytes();
     text.extend_from_slice(&body);
-    let ok = mt.put_file(&witness_path(n), &text, crate::fs::vfs::KERNEL_PRINCIPAL).is_ok();
+    let ok = mt.put_file_atomic(&witness_path(n), &text, crate::fs::vfs::KERNEL_PRINCIPAL).is_ok(); // UNAFSPERMIT (SR10262): the swap keeps the old file on NoSpace
     STATE.store(if ok { 1 } else { 3 }, Ordering::Relaxed);
     if ok {
         WRITES.fetch_add(1, Ordering::Relaxed);
@@ -213,7 +213,7 @@ pub(crate) fn fill_next_boot(mt: &crate::fs::vfs::MountTable, prev: u64, n: u64,
     let k = o.len();
     let mut all = md.clone();
     all.extend_from_slice(&add[..k]);
-    mt.put_file(&p, &all, crate::fs::vfs::KERNEL_PRINCIPAL).is_ok()
+    mt.put_file_atomic(&p, &all, crate::fs::vfs::KERNEL_PRINCIPAL).is_ok() // UNAFSPERMIT (SR10262): the swap keeps the old file on NoSpace
 }
 
 fn trim(b: &[u8]) -> &[u8] {
