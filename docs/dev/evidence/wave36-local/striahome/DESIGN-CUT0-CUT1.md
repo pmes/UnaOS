@@ -1429,7 +1429,7 @@ value on either arch (audio_core's seeks prime themselves, audio_core/src/contai
 - The main loop, unchanged: `cur = Some(Cur::Film(session))` from `open(&mut win, argv[1])`.
 - In self-test mode, the end branch (`main.rs:848-854`) calls `end_fields()` (today's `end_line` body, `:584-605`,
   returning the fields) instead of printing them.
-- It then calls `selftest::after_film(&mut win, film_fields)`. That runs legs 1-3 synchronously; the live leg's
+- [R5: the film session is DROPPED (`cur = None`) BEFORE `after_film`, not after; ROUND 5 §R5.1(b).] It then calls `selftest::after_film(&mut win, film_fields)`. That runs legs 1-3 synchronously; the live leg's
   mini-loop calls `edl::Player::tick` and drains input so Esc and close still quit.
 - `after_film` prints the ONE end line, and sets `cur = None`.
 - The program then sits in the loop's idle arm (`main.rs:840-843`, `sleep_ms(50)`), its window showing the room leg's
@@ -1438,7 +1438,7 @@ value on either arch (audio_core's seeks prime themselves, audio_core/src/contai
   R2.7); `after_film` runs the EDL legs all the same.
 
 **The i16 rounding rule.** `timeline_core` `render/sound.rs:44` `to_i16` is `pub(crate)`. **The ask to the cloud
-seat, `STRIAHOME-TOI16`** (the seat files it in `docs/dev/QUEUE.md`):
+seat, `STRIAHOME-TOI16`** [R5: the cloud makes it `pub` as `timeline_core::render::to_i16` in STRIAEXPORT C1; ROUND 5 §R5.3] (the seat files it in `docs/dev/QUEUE.md`):
 - make it `pub`;
 - re-export it beside `samples` (`render.rs:35`: `pub use sound::{played_src, samples, to_i16, CHUNK};`).
 
@@ -1491,7 +1491,7 @@ Elapsed time is `sys::now_ms()` (`user-stria/src/sys.rs:58`), counted from a `T0
 statement, right after `budget::init()`.
 
 **The per-frame cost `c`.**
-- `c` is measured on the lane: `c_ms = ref_ms / 84`, where `ref_ms` is the reference decode's own wall time, and 84
+- [R5: the reference decode now also decodes k26..k30 and blends 4 pictures for the dissolve oracle, so its work is 97, not 84: `c_ms = ref_ms / 97` and the `ref` row is `97 × c_film`; ROUND 5 §R5.1(b).] `c` is measured on the lane: `c_ms = ref_ms / 84`, where `ref_ms` is the reference decode's own wall time, and 84
   is its work (48 decodes + 36 conversions, R3.6).
 - Before the reference decode, only the film leg's figure exists: `c_film = film_ms / 82`. It is used once, to decide
   whether to start the reference decode at all.
@@ -1667,8 +1667,10 @@ R2.5's `R = min(video tracks, 4)` is wrong for any mixed or stacked timeline (po
 admission uses this R. One track with a dissolve costs the same as 4 tracks.
 
 **The envelope, restated** (MiB). Same formula as R2.5/R3.4: pictures 2 × R × picture class; decoder refs
-R × bytes_per_px × w × h; rasters 4 × class(4wh); WORK 4. Room: x86 60.5, aarch64 15.7 (AARCH64_INTERIM_ROOM less
-the 512 KiB framebuffer class). "left" is room − need; `—` is refused.
+R × bytes_per_px × w × h; rasters 4 × class(4wh); WORK 4. Room: x86 60.5, aarch64 15.5 (AARCH64_INTERIM_ROOM less
+the 512 KiB framebuffer class) [R5: was misprinted 15.7; the figures below were computed with 15.5]. [R5: WORK 4 MiB is
+replaced by a named 1 MiB side allowance and room is taken from LIVE bytes; this table and the refused list are
+restated in ROUND 5 §R5.1.] "left" is room − need; `—` is refused.
 
 | codec, size | cuts only, 1 track: need | x86 left | a64 left | any mix or stack (R=4): need | x86 left | a64 left |
 |---|---|---|---|---|---|---|
@@ -1734,7 +1736,7 @@ panic mid-play). This list replaces R2.5's and R3.4's:
 Under the origin mutation, both sides of every dissolve step change, so all 4 steps turn red (R4.1's 20-of-20).
 
 **The expected picture for a dissolve step** is built by the test, not read from the renderer:
-- the reference decode's RGBA of the outgoing pick is `out`, and of the incoming pick is `b`;
+- [R5: when these pictures are kept and freed: ROUND 5 §R5.1(b).] the reference decode's RGBA of the outgoing pick is `out`, and of the incoming pick is `b`;
 - the weight is written in the test as `Frac { num: j + 1, den: 4 + 1 }`. That is the schedule's formula
   (`schedule.rs:437`, linear ease). The test does NOT take it from `Step::vmix`;
 - the blend is `timeline_core::vmix::mix_step(TransitionKind::Dissolve, t, out, b, 320, 240)` (`vmix.rs:22`).
@@ -1747,3 +1749,203 @@ Under the origin mutation, both sides of every dissolve step change, so all 4 st
 **The test section gains one line** (the round-2 test list, offline leg): "One fixture event (002) is a 4-frame
 dissolve, so R = 4 and the mix run is exercised; its 4 steps compare against `mix_step` of the two reference
 pictures at weight (j+1)/5."
+
+# ROUND 5
+
+The measurer's read of round 4 (`5613f4bcf`) held the panic path, the BRK0 startup order, the dissolve fixture
+under both mutations, the UNSHOWN deadline and R = 4. This round fixes the one blocker (R5.1) and takes two
+conditions (R5.2) and the cloud's C5 (R5.3). The seat adopts the fixes as written.
+
+## R5.1 Room is counted from LIVE bytes, and the self-test's resident set is stated
+
+**The flaw.** R3.5's `room()` subtracts `SYS_SBRK(0) − brk0`. That is the break's HIGH-WATER mark, and the heap
+never gives memory back (`heap.rs:12`). After the film leg and the reference decode, the break stays where they
+pushed it. Memory they freed sits on the class free lists, and later legs can reuse it, but `room()` counts it as
+spent. So later opens were checked against memory the self-test had already used and freed.
+
+**(a) The rule.**
+```rust
+/// What a new open may still take: the capacity less the bytes handed out NOW (freed blocks are reusable).
+pub fn room() -> usize {
+    let live = crate::HEAP.usage().0;                      // heap.rs:101, live bytes by class size
+    capacity().saturating_sub(live)
+}
+#[cfg(target_arch = "aarch64")]
+fn capacity() -> usize { AARCH64_INTERIM_ROOM.min(window_capacity()) }
+#[cfg(not(target_arch = "aarch64"))]
+fn capacity() -> usize { window_capacity() }
+/// window top (window_base + USER_WINDOW_BYTES − USER_STACK_MAX − 4096) less brk0: fixed for the program's life.
+fn window_capacity() -> usize { /* R3.5's window top */ window_top().saturating_sub(brk0()) }
+```
+- **x86 had the same flaw:** its room was `window top − SYS_SBRK(0)`, also a high-water figure. The live-bytes rule
+  replaces it on both arches. It is one function, with only `capacity()` depending on the arch.
+- **The hard backstop is R4.2.** Live bytes credit a freed block as reusable, but a freed block serves only its own
+  size class (the heap never splits or merges, `heap.rs:120-123`). So an admission can pass while the break still
+  has to grow. On aarch64 a grow past `AARCH64_INTERIM_ROOM` is refused by `Sbrk::grow`. On x86 the window refuses
+  it. Either way the end is the named `:: STRIA: oom` line of R4.2, never a kernel panic. The figures that show
+  how far the two figures drift apart are on the end line, (c).
+
+**(b) The self-test's resident set.** All figures are class-sized (live bytes count classes), at 320x240 VP8,
+against aarch64's 16 MiB.
+
+What changes in the code:
+- **The film session is DROPPED before the EDL legs.** The end branch (`main.rs:848-854`) no longer calls
+  `after_film` while `cur` is borrowed. It sets `pending = Some(end_fields())` and calls `s.audio_stop()`. At the
+  loop's top level, after the last use of `s`:
+  ```rust
+  if let Some(f) = pending.take() { cur = None; selftest::after_film(&mut win, f); }
+  ```
+  So `cur = None` runs BEFORE the legs. R3.8's "sets `cur = None`" after them is superseded.
+- **The reference decode keeps 4 pictures, not 8.**
+  - Kept: the 4 OUTGOING picks (k26, k27, k29, k30), as RGBA. Each is 307,200 B, in the 512 KiB class, so 2 MiB
+    in all.
+  - Why 4 is enough: the reference decode reads the 400 ms run (to k30) before the 801 ms run, so all the outgoing
+    picks exist before any incoming one. When incoming pick k36+j is converted, the test blends it with outgoing
+    j at weight (j+1)/5 (R4.3), hashes the result as expected step 10+j, and frees outgoing j.
+  - All 4 are freed by the time k39 is converted. The ref leg ends holding only the 20 expected hashes. No picture
+    outlives the ref leg.
+  - The ref leg's work is now 48 + 5 decodes, 36 + 4 conversions and 4 blends, so 97 units. R4.1's divisor and the
+    `ref` row are corrected in place.
+- **The offline leg's state is freed before the live leg opens.** The `Renderer`, its `Runs` and the leg's
+  `SourceIndex` runs are dropped at the offline leg's end. The reel's bytes (one 256 KiB class) are read once and
+  shared by the ref, offline and live legs; they are freed after the live leg.
+
+**The arithmetic at each open** (aarch64; room = 16 MiB − live at that open). Decoder state is R × 460,800 B raw.
+"side" is the 1 MiB allowance of (d). These are estimates until the first run prints (c).
+
+| open | live before it (MiB) | room (MiB) | need (MiB) | left (MiB) |
+|---|---|---|---|---|
+| film (`Session::open`) | FB 0.50 + manifest and EDL text ≤ 0.06 = 0.56 | 15.44 | file 0.25 + refs 0.44 + side 1.00 = 1.69 | 13.75 |
+| ref (after the film drop) | 0.56 | 15.44 | file 0.25 + refs 0.44 + 1 picture 0.19 + 1 RGBA 0.50 + 4 kept RGBA 2.00 + side 1.00 = 4.38 | 11.06 |
+| offline (R = 4) | 0.56 + reel 0.25 = 0.81 | 15.19 | pictures 2×4×0.1875 = 1.50 + refs 4×0.44 = 1.76 + rasters 4×0.50 = 2.00 + side 1.00 = 6.26 | 8.93 |
+| live (R = 4, offline freed) | 0.81 | 15.19 | 6.26, as offline | 8.93 |
+| room (`Budget::bytes(1)`) | 0.81 | 15.19 | 0, refused as `picture` before any decoder | — |
+
+The expected high-water mark: the ref leg's five 512 KiB blocks (one RGBA, four kept) are reused by the offline
+leg's four 512 KiB rasters. The offline leg's decoder and picture classes are reused by the live leg, which has the
+same codec, size and R. So the break should top out near 0.81 + 6.26 + the ref leg's 512 KiB-class surplus, about
+7.6 MiB. With no reuse at all, the sum of the legs is about 18.6 MiB. That is over 16, and R4.2's refusal names it.
+The end line's figures (c) tell which case the lane is in.
+
+**(c) The end line carries the figures.** Two fields are added to the ONE end line (R3.8/R4.1). Each is sampled at
+the end of each leg, after that leg's frees:
+```
+brk_kib=<film>/<ref>/<offline>/<live>/<room> live_kib=<film>/<ref>/<offline>/<live>/<room>
+```
+- `brk_kib` is `(SYS_SBRK(0) − brk0) / 1024`.
+- `live_kib` is `HEAP.usage().0 / 1024`.
+- A leg not run (UNSHOWN, or after a FAIL that stops the legs) prints `-` in its slot.
+- `edl_heap_peak_kib` stays as it is.
+
+**(d) WORK goes.** `WORK` = 4 MiB (`main.rs:93`) was demanded at admission but nothing ever allocates against it
+by name. It is DELETED from both admissions (`Session::open`, `main.rs:320`; `edl::Player::open`). In its place is
+`SIDE = 1 << 20`, with named uses. These are the things R2.5 listed as not counted, which ARE allocated after
+admission:
+- the demuxer's order tables, one copy per run (`demux_core/src/lib.rs:367-376`);
+- the audio decoder's state (Vorbis setup and codebooks), at most 2 audio runs open, and the sinc's tables;
+- the `run_pcm` / `sound` chunk buffers (`render.rs:440`, `render/sound.rs:211`) and the live leg's sound ring.
+
+`SIDE`'s size is an estimate, stated as one. Its doc comment names those uses. The first run's `live_kib` and
+`edl_heap_peak_kib` give the measured figure, and an under-estimate ends in the named oom of R4.2.
+
+**The envelope, restated** with `SIDE` 1 MiB for `WORK` 4 MiB. It supersedes R4.3's table. Room is x86 60.5 and
+aarch64 15.5, i.e. capacity less the framebuffer's 512 KiB live; "left" is what remains for the reel files, and `—`
+means refused. The figures come from `scratch/striahome/envelope.py`.
+
+| codec, size | cuts, 1 track: need | x86 left | a64 left | any mix or stack (R=4): need | x86 left | a64 left |
+|---|---|---|---|---|---|---|
+| VP8 320x240 | 3.8 | 56.7 | 11.7 | 6.3 | 54.2 | 9.2 |
+| VP8 640x360 | 7.1 | 53.4 | 8.4 | 13.3 | 47.2 | 2.2 |
+| VP8 1280x720 | 25.3 | 35.2 | — | 50.1 | 10.4 | — |
+| VP8 1920x1080 | 50.9 | 9.6 | — | 104.5 | — | — |
+| VP9 320x240 | 5.9 | 54.5 | 9.6 | 14.8 | 45.7 | 0.7 |
+| VP9 640x360 | 13.1 | 47.4 | 2.4 | 37.4 | 23.1 | — |
+| VP9 1280x720 | 49.4 | 11.1 | — | 146.5 | — | — |
+| VP9 1920x1080 | 104.3 | — | — | 318.3 | — | — |
+| AV1 320x240 | 5.8 | 54.7 | 9.7 | 14.2 | 46.3 | 1.3 |
+| AV1 640x360 | 12.7 | 47.8 | 2.8 | 35.6 | 24.9 | — |
+| AV1 1280x720 | 47.6 | 12.9 | — | 139.4 | — | — |
+| AV1 1920x1080 | 100.4 | — | — | 302.5 | — | — |
+| H.264 8-bit 320x240 | 5.3 | 55.2 | 10.2 | 12.1 | 48.4 | 3.4 |
+| H.264 8-bit 640x360 | 11.5 | 49.0 | 4.0 | 30.9 | 29.6 | — |
+| H.264 8-bit 1280x720 | 42.9 | 17.6 | — | 120.4 | — | — |
+| H.264 8-bit 1920x1080 | 90.4 | — | — | 262.7 | — | — |
+
+**Refused by name at open** (this replaces R4.3's list; a row with "left" smaller than its reel files is refused
+too):
+- **x86:** unchanged from R4.3:
+  - VP8 1920x1080 with any mix or stack, including a single track with one dissolve (104.5 > 60.5);
+  - VP9, AV1 and H.264 at 1280x720 with any mix or stack;
+  - VP9, AV1 and H.264 at 1920x1080, even cuts only.
+- **aarch64:**
+  - every codec at 1280x720 and above;
+  - VP9, AV1 and H.264 at 640x360 with any mix or stack.
+  - VP8 640x360 mixed, VP9/AV1 320x240 mixed and VP9/AV1 640x360 cuts now fit. They have 0.7 to 2.8 MiB left for
+    files, so they are admitted only with small reels.
+
+## R5.2 Conditions
+
+**`AARCH64_INTERIM_ROOM` is `pub(crate)`** in `user-stria/src/budget.rs`: `pub(crate) const AARCH64_INTERIM_ROOM:
+usize = 16 << 20;`. Only `budget.rs`, `heap.rs` (R4.2) and `main.rs`'s panic handler read it.
+
+**`OOM_NEED` is cleared on every graceful refusal path,** so a later, unrelated panic is not named oom:
+- `budget.rs` gains `pub fn clear_oom() { OOM_NEED.store(0, Ordering::Relaxed); }`.
+- `user-stria/src/sys.rs:109-111`, before:
+  ```rust
+      if v.try_reserve_exact(size).is_err() {
+          return Err(una_abi::ENOMEM);
+      }
+  ```
+  after:
+  ```rust
+      if v.try_reserve_exact(size).is_err() {
+          crate::budget::clear_oom(); // a refusal handled here, not an oom end
+          return Err(una_abi::ENOMEM);
+      }
+  ```
+- `user-stria/src/sys.rs:149-151`, the same: `crate::budget::clear_oom();` before the `break`.
+- Library paths that refuse gracefully (`try_reserve` in pixel_core and raw_core: `gif.rs`, `jpeg.rs`, `lib.rs`,
+  `png/decode.rs`, `png/encode.rs`, `svg.rs`, `webp.rs`; `cr2.rs`, `decode.rs`, `lib.rs`, `nef.rs`, `tiff.rs`,
+  `wb.rs`) cannot call into Stria. For them, and for any path not listed, the heap clears the note on the next
+  successful allocation. `heap.rs:143-152`, in `alloc`, after `i.peak = i.peak.max(i.live);`:
+  ```rust
+              if crate::budget::OOM_NEED.load(Ordering::Relaxed) != 0 {
+                  crate::budget::OOM_NEED.store(0, Ordering::Relaxed);
+              }
+  ```
+  A real oom goes from the null grow, through `handle_alloc_error`, to the panic with no allocation in between, so
+  its note is still set. A graceful refusal followed by any successful allocation is cleared. The only case left
+  open is a library refusal followed by an unrelated panic with no allocation in between; that is stated here as
+  a residual.
+
+**For the executor: the dissolve's incoming side.**
+- The incoming side goes through `own` (`render/video.rs:135-146` at `ae22e8e9d`), with
+  `tl.reel_fit(id, false)`: `s.vmix.is_none()` is false on a dissolve step.
+- The outgoing side goes through `reel_fit(o, false)` (`:169`).
+- `place_step` (`:178`) returns `None` for a plain dissolve.
+- All three are identity for a 320x240 reel into a 320x240 programme. So the oracle's `out` and `b` are the
+  reference decode's RGBA as it is, with no fit, crop or placement applied.
+
+## R5.3 The cloud's C5: the new base and `Options.raster`
+
+**The base moves to `origin/exec-rmbp-striarender` `3b85b8414`.** This designer did not read `3b85b8414`: it is not
+in this worktree's object store, and fetching is outside this brief. **Every line number cited at `ae22e8e9d` in
+this file must be re-checked by the executor at `3b85b8414`** before it is used. This covers render.rs, render/video.rs,
+render/sound.rs, schedule.rs, vmix.rs and edl.rs.
+
+**Where Stria passes `Options.raster`.** C5 gives `Options { rate, proxy, raster }`, where
+`raster: Option<(u32, u32)>` and `None` is today's behaviour (the programme's own size).
+- Stria builds `Options` in one place: `edl::Player::open`, as the last argument to `Renderer::new`
+  (`render.rs:273` at `ae22e8e9d`, re-checked at `3b85b8414`).
+- Stria passes `None` for every reel at or above 1920x1080, and whenever the window's picture area is not smaller
+  than the source size.
+- It passes `Some((w, h))`, the window's picture area, ONLY when that area is below the source size in both
+  dimensions.
+- The admission (R5.1) computes its raster term at the size the core will really use: `class(4·w·h)` of the
+  `Some`, or of the programme size for `None`.
+- The self-test fixture (320x240 into a larger window) passes `None`, so its figures above are unchanged.
+- The offline leg of a `Some` render does not compare against the reference decode's pictures. Cut 1's self-test
+  passes only `None`.
+
+**`to_i16`.** The cloud makes it `pub` as `timeline_core::render::to_i16` in STRIAEXPORT C1. That supersedes the ask
+STRIAHOME-TOI16 (R3.8, pointer added). `selftest.rs`'s copy is deleted in the commit that moves Stria onto C1.
