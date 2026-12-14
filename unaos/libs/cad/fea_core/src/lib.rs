@@ -32,6 +32,11 @@
 //!   the singular-suspect roller edges (`on_support`). [`richardson`]: the same study on two or three meshes gives each
 //!   reported quantity an error estimate, or says `OnSupport` / `Moved` where no bound exists, and `unconverged`.
 //!
+//! * [`cylinder`] and the supports of VUGFEASUPPORTS (LEDGER SR1349): a pin or bearing on a cylindrical face (`Support::
+//!   Cylinder`, its axis and radius FITTED from the face's own nodes, `NotCylindrical` otherwise), a `Roller` on a plane
+//!   OR a cylinder (the normal direction held), and PRESCRIBED displacement (`Moved`, `CylinderMoved`, `PointMoved`)
+//!   through the same elimination, with the balance and the energy identity restated for it (`StudyResult::work`).
+//!
 //! Every unsupported input is a named [`FeaError`], never a wrong number and never a panic.
 
 #![no_std]
@@ -49,6 +54,7 @@ pub mod study;
 pub mod estimate;
 pub mod richardson;
 pub mod coarse;
+pub mod cylinder;
 
 mod result;
 mod solve;
@@ -68,12 +74,14 @@ pub use study::{
     Study, Support, free_modes, roller_edges, run,
 };
 pub use result::{
-    Balance, Cost, Criterion, ErrorEstimate, Exceeds, OutsideLinear, Peak, Reaction, Safety, StudyResult, Tripped, Worst,
+    Balance, Cost, Criterion, ErrorEstimate, Exceeds, OutsideLinear, Peak, PinReaction, Reaction, Safety, StudyResult, Tripped,
+    Work, Worst,
 };
 pub use estimate::{Patches, compliance, energy_error};
 pub use richardson::{Extrapolated, Level, MIN_RATIO, Richardson, UNCONVERGED, extrapolate, richardson};
 pub use coarse::{Measure, MeshTooCoarse, coarse};
 pub use support::{FreeMode, RollerEdge};
+pub use cylinder::{Cylinder, cylinder};
 pub use volmesh_core::{Name, VolMesh};
 
 pub use geom_core::linalg::{Precond, SolveRefusal};
@@ -116,9 +124,21 @@ pub enum FeaError {
     /// Load `load` (a force or pressure) is on a face support `support` holds: the load would go straight into the
     /// reaction.
     LoadOnSupport { load: usize, support: usize, name: Name },
-    /// Roller `support` is on a face that is not planar: a node lies `deviation` mm off the plane of its first triangle,
-    /// past `Tol.lin`. A roller on a curved face (radial restraint) is not modelled (owed FEA-PIN).
+    /// Roller `support` is on a face that is NEITHER planar NOR cylindrical: a node lies `deviation` mm off the plane of
+    /// its first triangle, past `Tol.lin`, and no cylinder fits its nodes within `Tol.lin` (a cone, a sphere, a torus).
+    /// A roller on a cylinder holds the radial direction (VUGFEASUPPORTS).
     RollerNotPlanar { support: usize, name: Name, deviation: f64 },
+    /// A support or a load (`item` "support", "load" or "face", `index` its place in the study) needs a cylindrical face
+    /// and `name` is not one: `deviation` is the largest distance (mm) of a face node from the best-fit cylinder, past
+    /// `Tol.lin`, or infinity for a planar face (a plane's fit runs off to an infinite radius).
+    NotCylindrical { name: Name, item: &'static str, index: usize, deviation: f64 },
+    /// Supports `other` (first) and `support` prescribe different displacements at node `node`: along a direction both
+    /// hold they differ by `gap` mm, past `Tol.lin` (a moved face sharing nodes with a fixed one).
+    SupportsConflict { node: usize, support: usize, other: usize, gap: f64 },
+    /// Moved cylinder `support`'s displacement is not along its fitted axis: `angle` radians off it, past `Tol.ang`.
+    MovedOffAxis { support: usize, angle: f64 },
+    /// Moved point `support` has a non-zero displacement on axis `axis` (0 x, 1 y, 2 z), which it does not hold.
+    MovedFree { support: usize, axis: usize },
     /// Point support `support` names a point no mesh node lies within `Tol.lin` of.
     NoSuchNode { support: usize, at: Vec3 },
     /// The study has no load, or every load assembles to zero.
@@ -218,6 +238,32 @@ impl fmt::Display for FeaError {
                 support,
                 name_words(name),
                 deviation
+            ),
+            FeaError::NotCylindrical { name, item, index, deviation } => write!(
+                f,
+                "NotCylindrical: {} {} names {}, which is not a cylinder: {}",
+                item,
+                index,
+                name_words(name),
+                if deviation.is_finite() {
+                    alloc::format!("a node lies {:e} mm off the best-fit cylinder", deviation)
+                } else {
+                    String::from("the face is planar")
+                }
+            ),
+            FeaError::SupportsConflict { node, support, other, gap } => write!(
+                f,
+                "SupportsConflict: supports {} and {} hold node {} to displacements {:e} mm apart",
+                other, support, node, gap
+            ),
+            FeaError::MovedOffAxis { support, angle } => {
+                write!(f, "MovedOffAxis: moved cylinder {} is moved {:e} rad off its axis", support, angle)
+            }
+            FeaError::MovedFree { support, axis } => write!(
+                f,
+                "MovedFree: moved point {} moves along {}, which it does not hold",
+                support,
+                ["x", "y", "z"][(*axis).min(2)]
             ),
             FeaError::NoSuchNode { support, at } => {
                 write!(f, "NoSuchNode: point support {} at ({}, {}, {}) is on no mesh node", support, at.x, at.y, at.z)

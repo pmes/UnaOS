@@ -11,10 +11,13 @@
 //! caller's (none is a hidden constant): the road, PCG's stop and iteration cap, the balance tolerance, the byte budget
 //! and the `Tol` every geometric comparison takes (BP-vug-2).
 //!
-//! * Supports are HOMOGENEOUS (the held displacement is zero; a prescribed non-zero displacement is owed,
-//!   FEA-PRESCRIBED). `Fixed`: all three DOF of every node of the face. `Roller`: the face-normal DOF only, on a planar
-//!   face (symmetry planes, frictionless sliding); a curved face refuses `RollerNotPlanar`. `Point`: the flagged axes of
-//!   the node at a point (removing rigid modes in a test).
+//! * Supports. `Fixed`: all three DOF of every node of the face. `Roller`: the face-normal DOF only (symmetry planes,
+//!   frictionless sliding), on a planar face its normal and, VUGFEASUPPORTS (LEDGER SR1349), on a CYLINDRICAL face the
+//!   radial direction (a frictionless pin); any other face refuses `RollerNotPlanar`. `Point`: the flagged axes of the
+//!   node at a point. `Cylinder`: radial / axial / tangential in each node's frame from the face's fitted axis
+//!   (`crate::cylinder`), `NotCylindrical` otherwise. PRESCRIBED (FEA-PRESCRIBED, SR1349): `Moved` (a face translated
+//!   rigidly), `CylinderMoved` (a cylinder face slid along its axis), `PointMoved`; through the same elimination
+//!   (crate::solve), with the reactions, the balance and the energy identity restated for them (crate::result).
 //! * `Force` is a total vector spread as a UNIFORM traction over the face (its area by the same quadrature the traction
 //!   integrates, so the assembled total equals the given vector to rounding); a uniform traction applies no moment about
 //!   the face's centroid. `Pressure` is the follower load, positive INTO the body. `Gravity` is the body force ρ g with
@@ -68,15 +71,47 @@ pub const LINEAR_STRAIN: f64 = 1.0;
 /// §3.3: "a displacement past 1 % of the body's size"). A documented default for [`Study::linear_displacement`].
 pub const LINEAR_DISPLACEMENT: f64 = 0.01;
 
-/// A support on the body.
+/// A support on the body. The face supports name a brep face; the cylinder ones fit the face's axis and radius from its
+/// own nodes ([`crate::cylinder`]) and refuse `NotCylindrical` when it is not a cylinder.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Support {
     /// All three displacements zero on every node of the face.
     Fixed { face: Name },
-    /// The displacement along the face's normal zero (the face must be planar).
+    /// The displacement along the face's NORMAL zero, the rest free (a symmetry plane, frictionless contact): on a
+    /// planar face its plane normal, on a cylindrical face the radial direction at each node (a frictionless pin through
+    /// a hole, a shaft in a plain bearing: the same as `Cylinder { radial: true, axial: false, tangential: false }`,
+    /// VUGFEASUPPORTS). A face that is neither refuses `RollerNotPlanar`.
     Roller { face: Name },
     /// The flagged axes (x, y, z) of the node within `Tol.lin` of `at` held.
     Point { at: Vec3, axes: [bool; 3] },
+    /// A pin or bearing on a cylindrical face (a hole wall or a shaft): in each node's own frame from the fitted axis,
+    /// the radial direction held when `radial`, the axial when `axial`, the tangential (rotation about the axis) when
+    /// `tangential`. A frictionless pin is radial only; a pin with a head and a nut adds axial; a keyed or bonded shaft
+    /// adds tangential.
+    Cylinder { face: Name, radial: bool, axial: bool, tangential: bool },
+    /// The face translated rigidly by `by` (mm): all three displacements of every node prescribed (a gripped end
+    /// pushed or pulled).
+    Moved { face: Name, by: Vec3 },
+    /// A cylinder support whose AXIAL displacement is prescribed: the face slides along its fitted axis by `by` (which
+    /// must lie along the axis within `Tol.ang`, else `MovedOffAxis`); radial and tangential held at zero when flagged.
+    CylinderMoved { face: Name, radial: bool, tangential: bool, by: Vec3 },
+    /// The flagged axes of the node within `Tol.lin` of `at` held at `by`'s components (a component on an unflagged
+    /// axis must be zero, else `MovedFree`).
+    PointMoved { at: Vec3, axes: [bool; 3], by: Vec3 },
+}
+
+impl Support {
+    /// The face a face support names (None for the point supports).
+    pub fn face(&self) -> Option<Name> {
+        match *self {
+            Support::Fixed { face }
+            | Support::Roller { face }
+            | Support::Cylinder { face, .. }
+            | Support::Moved { face, .. }
+            | Support::CylinderMoved { face, .. } => Some(face),
+            Support::Point { .. } | Support::PointMoved { .. } => None,
+        }
+    }
 }
 
 /// A load on the body.
@@ -88,6 +123,16 @@ pub enum Load {
     Pressure { face: Name, p: f64 },
     /// An acceleration (mm/s²); the body force is ρ g.
     Gravity { g: Vec3 },
+}
+
+impl Load {
+    /// The face a face load names (None for gravity).
+    pub fn face(&self) -> Option<Name> {
+        match *self {
+            Load::Force { face, .. } | Load::Pressure { face, .. } => Some(face),
+            Load::Gravity { .. } => None,
+        }
+    }
 }
 
 /// Which of geom_core's sparse roads solves the constrained system.
@@ -234,7 +279,9 @@ pub(crate) fn active<'a>(s: &Study<'a>) -> Result<Active<'a>, FeaError> {
 
 /// The connectivity and rigid-mode checks alone (what a face shows while supports are picked): `Ok(empty)` when the
 /// supports hold the body, `Ok(modes)` naming each free rigid motion, or the refusal of an earlier step (`NoSuchFace`,
-/// `LoadOnSupport`, `RollerNotPlanar`, `NoSuchNode`, `Disconnected`, `NodeOutOfRange`).
+/// `LoadOnSupport`, `RollerNotPlanar`, `NotCylindrical`, `NoSuchNode`, `NonFinite`, `MovedOffAxis`, `MovedFree`,
+/// `SupportsConflict`, `Disconnected`, `NodeOutOfRange`). A pin's held directions are rows like any other, so one
+/// frictionless pin through one hole names the slide along its axis and the turn about it.
 ///
 /// The rank threshold is the study's `Tol.ang`, used here and only here for this: an eigenvalue of the 6x6 support
 /// matrix at most `tol.ang` times the largest is a free mode. A mode free in exact arithmetic computes as O(1e-16) of
@@ -253,8 +300,8 @@ pub fn free_modes(s: &Study) -> Result<Vec<FreeMode>, FeaError> {
 /// `NodeOutOfRange`). Their nodes, and the elements touching them, read `on_support` in a result.
 pub fn roller_edges(s: &Study) -> Result<Vec<support::RollerEdge>, FeaError> {
     let a = active(s)?;
-    support::frames(s, &a)?;
-    Ok(support::roller_edge_list(s).into_iter().map(|(e, _)| e).filter(|e| e.degrees > 90.0 + s.roller_edge_deg).collect())
+    let fr = support::frames(s, &a)?;
+    Ok(support::roller_edge_list(s, &fr.fits).into_iter().map(|(e, _)| e).filter(|e| e.degrees > 90.0 + s.roller_edge_deg).collect())
 }
 
 /// The assembled global load vector (node-major, 3 per active node) and whether a recalled density went into it.
@@ -323,11 +370,14 @@ pub fn run(s: &Study) -> Result<StudyResult, FeaError> {
         return Err(FeaError::Unconstrained { modes });
     }
     let d = constitutive(s.material, s.build.as_ref())?;
-    if s.loads.is_empty() {
+    // NoLoad (VUGFEASUPPORTS): no load AND no prescribed motion. A study held at a moved face and loaded by nothing
+    // else is legal: the motion is its load.
+    let moving = frames.moved.is_some();
+    if s.loads.is_empty() && !moving {
         return Err(FeaError::NoLoad);
     }
     let (f, rho_recalled) = loads(s, &a, &frames.faces)?;
-    if f.iter().all(|&v| v == 0.0) {
+    if f.iter().all(|&v| v == 0.0) && !moving {
         return Err(FeaError::NoLoad);
     }
     let solved = solve::solve(s, &a, &frames, &d, &f)?;

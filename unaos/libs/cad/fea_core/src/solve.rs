@@ -52,6 +52,9 @@ pub(crate) struct Solved {
     pub bytes: usize,
     pub constrained: usize,
     pub elements: usize,
+    /// Σ_i |(K_fc ū_c)_i| over the nodes (the free part, per node): the LIFTING forces the prescribed motion puts on
+    /// the free system, which PCG's stop is relative to (zero when nothing is prescribed). The balance's scale.
+    pub lift: f64,
 }
 
 fn rot_t(q: &Option<geom_core::Mat3>, v: Vec3) -> Vec3 {
@@ -253,6 +256,53 @@ pub(crate) fn solve(s: &Study, a: &Active, fr: &Frames, d: &Derived<Voigt6>, f: 
             fp[3 * i + c] = if held[3 * i + c] { 0.0 } else { x };
         }
     }
+    // PRESCRIBED DISPLACEMENT (FEA-PRESCRIBED, VUGFEASUPPORTS): the SAME elimination, non-homogeneous by its right-hand
+    // side alone. Split the local DOF into free (f) and held (c) with the held values ū_c (the node frames' prescribed
+    // values). The full system K u = f + r (r the reactions, zero on the free rows) restricted to the free rows reads
+    // K_ff u_f = f_f − K_fc ū_c. With ū the prescribed field in the GLOBAL frame (Σ w_k d_k per node, zero on free
+    // nodes) and y = K ū, the local y_i = Q_iᵀ y_i is (Qᵀ K Q ū_local)_i, and because ū_local is zero on every free local
+    // DOF its free rows are exactly K_fc ū_c: so fp_f −= Q_iᵀ y_i. A held row of Kc carries only the diagonal dmean (its
+    // row and column were dropped by `walk`), so it is decoupled: its right-hand side stays ZERO, as for a homogeneous
+    // study (a dmean · ū_c there would inflate the norm PCG stops against and loosen the free rows, measured: an
+    // Unbalanced 1.4e-7 on the guided cantilever), the true residual below is the free system's, and only then are the
+    // held unknowns SET to ū_c, exactly. No penalty: a penalty would spread K's diagonal by many orders and cost both
+    // roads their accuracy. A homogeneous study runs none of this.
+    let mut lift = 0.0f64;
+    let pres: Option<Vec<f64>> = match &fr.moved {
+        None => None,
+        Some(_) => {
+            let mut ug = vec![0.0f64; n];
+            for i in 0..nodes {
+                let g = fr.moved_at(i);
+                ug[3 * i] = g.x;
+                ug[3 * i + 1] = g.y;
+                ug[3 * i + 2] = g.z;
+            }
+            let mut y = vec![0.0f64; n];
+            k.mul(&ug, &mut y)?;
+            let mut pl = vec![0.0f64; n];
+            for i in 0..nodes {
+                let ul = rot_t(&qs[i], Vec3::new(ug[3 * i], ug[3 * i + 1], ug[3 * i + 2]));
+                let yl = rot_t(&qs[i], Vec3::new(y[3 * i], y[3 * i + 1], y[3 * i + 2]));
+                let mut free2 = 0.0;
+                for (c, yc) in [yl.x, yl.y, yl.z].into_iter().enumerate() {
+                    if !held[3 * i + c] {
+                        free2 += yc * yc;
+                    }
+                }
+                lift += libm::sqrt(free2);
+                for (c, (uc, yc)) in [(ul.x, yl.x), (ul.y, yl.y), (ul.z, yl.z)].into_iter().enumerate() {
+                    let r = 3 * i + c;
+                    if held[r] {
+                        pl[r] = uc;
+                    } else {
+                        fp[r] -= yc;
+                    }
+                }
+            }
+            Some(pl)
+        }
+    };
     let solve_vectors = n.saturating_mul(3).saturating_mul(F);
     // The natural-order Kc: the envelope's, block-Jacobi's, and Auto's to try the envelope factor on.
     let natural = s.road != Road::Pcg || s.precond == Precond::Jacobi3;
@@ -304,7 +354,7 @@ pub(crate) fn solve(s: &Study, a: &Active, fr: &Frames, d: &Derived<Voigt6>, f: 
     }
     let precond = if road == Road::Pcg { Some(s.precond) } else { None };
     // (the system solved, its right-hand side, the answer in node-major global DOF order, the road's peak)
-    let (kc, rhs, sol, perm, stage) = match (road, precond) {
+    let (kc, rhs, mut sol, perm, stage) = match (road, precond) {
         (Road::Pcg, Some(Precond::Ic0)) => {
             drop(kc_nat.take());
             // The RCM order of K's pattern, its bytes from geom_core's own count.
@@ -376,6 +426,14 @@ pub(crate) fn solve(s: &Study, a: &Active, fr: &Frames, d: &Derived<Voigt6>, f: 
     let rr: f64 = rhs.iter().zip(&y).map(|(b, ax)| (b - ax) * (b - ax)).sum();
     let bb: f64 = rhs.iter().map(|b| b * b).sum();
     let residual = if bb > 0.0 { libm::sqrt(rr / bb) } else { libm::sqrt(rr) };
+    if let Some(pl) = &pres {
+        for j in 0..n {
+            let old = perm.as_ref().map_or(j, |p| p[j]);
+            if held[old] {
+                sol.x[j] = pl[old];
+            }
+        }
+    }
     let x: Vec<f64> = match &perm {
         None => sol.x,
         Some(perm) => {
@@ -397,7 +455,7 @@ pub(crate) fn solve(s: &Study, a: &Active, fr: &Frames, d: &Derived<Voigt6>, f: 
         u[3 * i + 1] = g.y;
         u[3 * i + 2] = g.z;
     }
-    Ok(Solved { u, k, road, precond, iterations: sol.iterations, residual, bytes: peak, constrained: constrained_dofs, elements })
+    Ok(Solved { u, k, road, precond, iterations: sol.iterations, residual, bytes: peak, constrained: constrained_dofs, elements, lift })
 }
 
 #[cfg(test)]

@@ -150,6 +150,35 @@ pub struct Reaction {
     pub support: usize,
     pub force: Vec3,
     pub moment: Vec3,
+    /// For a support on a cylinder (Cylinder, CylinderMoved, a Roller on a cylinder): the force split along the fitted
+    /// axis, what a bolt or a pin is sized by (VUGFEASUPPORTS). None for every other support.
+    pub pin: Option<PinReaction>,
+}
+
+/// A pin's reaction split along its fitted axis: `axial` = force · axis (N, signed along `axis`), `radial` the rest
+/// (N, perpendicular to the axis: the shear the pin carries), its magnitude `shear` and unit direction `direction`
+/// (zero when there is no radial force).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PinReaction {
+    pub axis: Vec3,
+    pub point: Vec3,
+    pub axial: f64,
+    pub radial: Vec3,
+    pub shear: f64,
+    pub direction: Vec3,
+}
+
+/// The two work terms of the energy identity (Clapeyron's theorem restated for prescribed displacement, VUGFEASUPPORTS).
+/// K u = f + r with r the reactions (zero on every free DOF up to the solve's residual), so the strain energy
+/// U = ½ uᵀ K u = ½ (fᵀ u + Σ_i r_i · u_i) = ½ (`loads` + `supports`). With homogeneous supports r_i · u_i = 0 at every
+/// held node (the reaction lies along the held directions, the displacement across them) and U = ½ fᵀ u alone; with a
+/// moved support the reactions do work on its prescribed motion and `supports` carries it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Work {
+    /// fᵀ u (N mm): the work of the applied loads.
+    pub loads: f64,
+    /// Σ_i r_i · u_i over the held nodes (N mm): the work of the reactions on the supports' displacement.
+    pub supports: f64,
 }
 
 /// THE BALANCE CHECK: the applied force and moment (about `centre`) and the reactions'. The reactions are r = K u − f
@@ -163,9 +192,11 @@ pub struct Balance {
     pub applied_moment: Vec3,
     pub reaction_force: Vec3,
     pub reaction_moment: Vec3,
-    /// |F + R| / Σ |f_i| (the sum of the nodal force magnitudes: one scale whether or not the loads have a net force).
+    /// |F + R| / S, S = Σ |f_i| (the sum of the nodal force magnitudes: one scale whether or not the loads have a net
+    /// force) plus, VUGFEASUPPORTS, the reaction magnitudes at moved nodes (zero when nothing is prescribed).
     pub force_rel: f64,
-    /// |M_F + M_R| / (Σ |f_i| L + |M_F|), L the active nodes' bounding-box diagonal.
+    /// |M_F + M_R| / (S L + |M_F|), L the active nodes' bounding-box diagonal, S the force scale (Σ |f_i| plus the moved
+    /// nodes' reaction magnitudes, VUGFEASUPPORTS).
     pub moment_rel: f64,
 }
 
@@ -210,6 +241,8 @@ pub struct StudyResult {
     pub balance: Balance,
     /// ½ uᵀ K u (N mm).
     pub energy: f64,
+    /// The two work terms whose half-sum is `energy` (the identity, [`Work`]).
+    pub work: Work,
     pub cost: Cost,
     /// A figure the study used (stiffness, density or strength) is still recalled.
     pub recalled: bool,
@@ -321,9 +354,12 @@ pub(crate) fn results(
     sv.k.mul(u, &mut ku)?;
     let (c, l) = centre(a);
     let mut reactions: Vec<Reaction> =
-        (0..s.supports.len()).map(|si| Reaction { support: si, force: Vec3::ZERO, moment: Vec3::ZERO }).collect();
+        (0..s.supports.len()).map(|si| Reaction { support: si, force: Vec3::ZERO, moment: Vec3::ZERO, pin: None }).collect();
     let (mut fsum, mut msum, mut fabs) = (Vec3::ZERO, Vec3::ZERO, 0.0f64);
     let (mut rsum, mut rmom) = (Vec3::ZERO, Vec3::ZERO);
+    // The reaction magnitudes at MOVED nodes (VUGFEASUPPORTS) join the balance scale: a study held at a moved face may
+    // carry no load at all, and there the reactions are the only forces. Zero when nothing is prescribed.
+    let (mut movedabs, mut wsup) = (0.0f64, 0.0f64);
     for i in 0..nn {
         let fi = v3(f, i);
         let x = a.nodes[i] - c;
@@ -345,6 +381,10 @@ pub(crate) fn results(
         }
         rsum += p;
         rmom += x.cross(p);
+        wsup += p.dot(v3(u, i));
+        if fr.is_moved(i) {
+            movedabs += p.mag();
+        }
         let re = &mut reactions[nf.owner];
         re.force += p;
         re.moment += x.cross(p);
@@ -352,9 +392,16 @@ pub(crate) fn results(
     // ONE scale for every load set (FEA-BALANCE-SELFEQ, LEDGER SR1335): the sum of the nodal force magnitudes Σ |f_i|,
     // never |Σ f|, which a self-equilibrated set (a traction balancing gravity) makes a rounding residue, so the quotient
     // refused a correct result. For loads all along one direction Σ |f_i| = |Σ f|.
-    let fscale = fabs;
+    // BALANCE WITH PRESCRIBED MOTION: K annihilates the rigid motions (vᵀ K u = uᵀ K v = 0 for every rigid v and ANY u),
+    // so Σ_i (K u)_i = 0 and Σ_i x_i × (K u)_i = 0 whether or not u_c is zero; F + R is therefore still exactly the
+    // rigid projection of the free residual. Only the SCALE changes, to the forces the solve was given: the loads Σ |f_i|,
+    // the reactions at moved nodes (a moved-only study has no load), and the lifting forces Σ |(K_fc ū_c)_i| on the free
+    // system, which PCG's relative stop is measured against (without them a PCG study measured Unbalanced 1.5e-9 to
+    // 6.6e-9 at its own converged stop). All three extra terms are zero, and the scale SR1335's bit for bit, when nothing
+    // is prescribed.
+    let fscale = fabs + movedabs + sv.lift;
     let force_rel = (fsum + rsum).mag() / fscale;
-    let mden = fabs * l + msum.mag();
+    let mden = fscale * l + msum.mag();
     let moment_rel = (msum + rmom).mag() / if mden > 0.0 { mden } else { 1.0 };
     if !(force_rel <= s.balance_rel) || !(moment_rel <= s.balance_rel) {
         return Err(FeaError::Unbalanced { force_rel, moment_rel, tolerance: s.balance_rel });
@@ -369,6 +416,16 @@ pub(crate) fn results(
         moment_rel,
     };
     let energy = 0.5 * u.iter().zip(&ku).map(|(a, b)| a * b).sum::<f64>();
+    let work = Work { loads: u.iter().zip(f).map(|(a, b)| a * b).sum::<f64>(), supports: wsup };
+    for re in reactions.iter_mut() {
+        if let Some(c) = fr.fits.get(re.support).copied().flatten() {
+            let axial = re.force.dot(c.axis);
+            let radial = re.force - c.axis * axial;
+            let shear = radial.mag();
+            let direction = if shear > 0.0 { radial * (1.0 / shear) } else { Vec3::ZERO };
+            re.pin = Some(PinReaction { axis: c.axis, point: c.point, axial, radial, shear, direction });
+        }
+    }
     // The estimate's bytes, beside the full K still held, counted before they are allocated.
     let held_k = SymCsr::csr_bytes(u.len(), sv.k.nnz());
     let vertices = match a.order {
@@ -425,6 +482,7 @@ pub(crate) fn results(
         reactions,
         balance,
         energy,
+        work,
         cost,
         recalled,
         peak_displacement: pd,

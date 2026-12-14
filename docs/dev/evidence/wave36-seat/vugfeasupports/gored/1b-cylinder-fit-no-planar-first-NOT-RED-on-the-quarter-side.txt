@@ -1,0 +1,13 @@
+mutation of /home/user/exec/vugfeasupports/unaos/libs/cad/fea_core/src/cylinder.rs
+--- old
+    if plane <= tol.lin {
+        return Err(f64::INFINITY);
+--- new
+    if false && plane <= tol.lin {
+        return Err(f64::INFINITY);
+command: cargo test --offline --locked -p fea_core --test cylinder_fit
+rc=0
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+sha256 before 3c35f085e2fe6aea35e842e59acc709b67fb5efad9f5d5b8902366e71dafc3fd
+sha256 after  3c35f085e2fe6aea35e842e59acc709b67fb5efad9f5d5b8902366e71dafc3fd
+restored byte-identical: True

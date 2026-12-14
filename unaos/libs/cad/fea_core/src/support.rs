@@ -19,7 +19,8 @@ use geom_core::linalg::jacobi_sym;
 use geom_core::{Mat3, Tol, Vec3};
 
 use crate::FeaError;
-use crate::study::{Active, Load, Study, Support};
+use crate::cylinder::{self, Cylinder};
+use crate::study::{Active, Study, Support};
 
 /// A rigid motion the supports leave free.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -140,6 +141,37 @@ impl NodeFrame {
         }
     }
 
+    /// [`NodeFrame::push`] carrying a PRESCRIBED value (VUGFEASUPPORTS): the constraint u · dir = `v`, with `w` the
+    /// node's values along its orthonormal held directions. Against the held (d_k, w_k) the remainder r = dir − Σ (dir ·
+    /// d_k) d_k; independent (|r| > `Tol.ang`): d_new = r / |r| (the same direction `push` makes) with w_new = (v − Σ
+    /// (dir · d_k) w_k) / |r|, because u · dir = Σ (dir · d_k) w_k + |r| u · d_new. Dependent: u · dir is already fixed at
+    /// Σ (dir · d_k) w_k, which must equal `v` within `Tol.lin`, else `Err((other, gap))` names the support that held it
+    /// first and the gap (mm). A node at its third direction keeps checking.
+    fn push_value(&mut self, w: &mut [f64; 3], dir: Vec3, v: f64, owner: usize, hard: bool, tol: Tol) -> Result<(), (usize, f64)> {
+        self.hard |= hard;
+        let mut r = dir;
+        let mut implied = 0.0;
+        for k in 0..self.n {
+            let c = dir.dot(self.d[k]);
+            r = r - self.d[k] * c;
+            implied += c * w[k];
+        }
+        let m = r.mag();
+        if self.n < 3 && m > tol.ang {
+            let d = snap(r * (1.0 / m), tol);
+            // The value along the stored (snapped) direction: u · d = (v − implied) / m up to the snap.
+            w[self.n] = (v - implied) / m;
+            self.d[self.n] = d;
+            self.n += 1;
+            if self.owner == usize::MAX {
+                self.owner = owner;
+            }
+            return Ok(());
+        }
+        let gap = (v - implied).abs();
+        if gap <= tol.lin { Ok(()) } else { Err((self.owner, gap)) }
+    }
+
     /// True when every held direction is a coordinate axis (the node keeps the global frame, bitwise).
     pub fn axis_aligned(&self) -> bool {
         self.d[..self.n].iter().all(|v| [Vec3::X, Vec3::Y, Vec3::Z].iter().any(|a| *v == *a || *v == -*a))
@@ -188,6 +220,28 @@ pub(crate) struct Faces {
 pub(crate) struct Frames {
     pub nodes: Vec<NodeFrame>,
     pub faces: Faces,
+    /// The PRESCRIBED values (mm) along each node's held directions `d[k]`, allocated only when a support carries a
+    /// non-zero `by` (a homogeneous study holds none: its frames are SR1333's, byte for byte).
+    pub moved: Option<Vec<[f64; 3]>>,
+    /// The fitted cylinder of each support that needs one (Cylinder, CylinderMoved, a Roller on a cylinder), by index.
+    pub fits: Vec<Option<Cylinder>>,
+}
+
+impl Frames {
+    /// The prescribed displacement of node `i` in the global frame: Σ w_k d_k (zero when nothing is prescribed).
+    pub fn moved_at(&self, i: usize) -> Vec3 {
+        match &self.moved {
+            None => Vec3::ZERO,
+            Some(w) => {
+                let nf = &self.nodes[i];
+                (0..nf.n).fold(Vec3::ZERO, |s, k| s + nf.d[k] * w[i][k])
+            }
+        }
+    }
+    /// Whether node `i` carries a non-zero prescribed value.
+    pub fn is_moved(&self, i: usize) -> bool {
+        self.moved.as_ref().is_some_and(|w| w[i].iter().any(|&x| x != 0.0))
+    }
 }
 
 impl Frames {
@@ -237,17 +291,16 @@ pub struct RollerEdge {
 /// node indices (mesh numbering). The angle uses the roller's plane normal and the free triangle's QUADRATIC surface
 /// normal at the shared edge's mid node (the measured error on a true right angle: 0.81 degrees at 45-degree arc
 /// pieces); the edge is convex when the free triangle's third corner lies inside the roller's plane.
-pub(crate) fn roller_edge_list(s: &Study) -> Vec<(RollerEdge, [usize; 3])> {
+///
+/// VUGFEASUPPORTS: a frictionless support on a CYLINDER (a Roller on a cylindrical face, a radial-only `Cylinder`) is
+/// the same frictionless contact on a curved face; its normal at the shared edge is the TRUE radial direction of the
+/// fitted cylinder at the edge's mid node, oriented like the roller triangle's outward normal (a flat chord triangle's
+/// normal would be off by up to half the arc it spans). `fits` holds each support's fitted cylinder (None: planar).
+/// Every face support's face counts as held (not free); a planar roller's angle is computed exactly as before.
+pub(crate) fn roller_edge_list(s: &Study, fits: &[Option<Cylinder>]) -> Vec<(RollerEdge, [usize; 3])> {
     use alloc::collections::BTreeMap;
     let m = s.mesh;
-    let held: Vec<volmesh_core::Name> = s
-        .supports
-        .iter()
-        .filter_map(|sp| match sp {
-            Support::Fixed { face } | Support::Roller { face } => Some(*face),
-            Support::Point { .. } => None,
-        })
-        .collect();
+    let held: Vec<volmesh_core::Name> = s.supports.iter().filter_map(|sp| sp.face()).collect();
     let mut edges: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
     for (ti, b) in m.boundary.iter().enumerate() {
         for k in 0..3 {
@@ -258,7 +311,12 @@ pub(crate) fn roller_edge_list(s: &Study) -> Vec<(RollerEdge, [usize; 3])> {
     let x = |i: u32| m.nodes[i as usize];
     let mut out = Vec::new();
     for (si, sp) in s.supports.iter().enumerate() {
-        let Support::Roller { face } = sp else { continue };
+        let face = match sp {
+            Support::Roller { face } => face,
+            Support::Cylinder { face, radial: true, axial: false, tangential: false } => face,
+            _ => continue,
+        };
+        let fit = fits.get(si).copied().flatten();
         for (&(p, q), tris) in &edges {
             for &tr in tris {
                 let br = &m.boundary[tr];
@@ -269,7 +327,13 @@ pub(crate) fn roller_edge_list(s: &Study) -> Vec<(RollerEdge, [usize; 3])> {
                 if !(nr.mag() > 0.0) {
                     continue;
                 }
-                let nr = nr * (1.0 / nr.mag());
+                let nr = match fit {
+                    None => nr * (1.0 / nr.mag()),
+                    Some(c) => {
+                        let e = c.radial((x(p) + x(q)) * 0.5);
+                        if e.dot(nr) < 0.0 { -e } else { e }
+                    }
+                };
                 for &tf in tris {
                     let bf = &m.boundary[tf];
                     if held.contains(&bf.name) {
@@ -317,51 +381,116 @@ fn tris_named(a: &Active, name: &volmesh_core::Name) -> Vec<usize> {
     a.faces.iter().enumerate().filter(|(_, (n, _))| n == name).map(|(i, _)| i).collect()
 }
 
+/// The distinct active nodes of the triangles `tris` (indices into `Active::faces`) and their corner triangles, re-indexed.
+fn tri_points(a: &Active, tris: &[usize]) -> (Vec<Vec3>, Vec<[usize; 3]>) {
+    let mut ids: Vec<usize> = tris.iter().flat_map(|&t| a.faces[t].1[..a.face_nodes].iter().copied()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let at = |n: usize| ids.binary_search(&n).unwrap_or(0);
+    let local = tris.iter().map(|&t| {
+        let f = &a.faces[t].1;
+        [at(f[0]), at(f[1]), at(f[2])]
+    });
+    let local = local.collect();
+    (ids.iter().map(|&i| a.nodes[i]).collect(), local)
+}
+
 /// Resolve every support and load face (`NoSuchFace`), refuse a load on a held face (`LoadOnSupport`), a roller on a
-/// non-planar face (`RollerNotPlanar`) and a point on no node (`NoSuchNode`), and build the node frames.
+/// face neither planar nor cylindrical (`RollerNotPlanar`), a cylinder support on a face that is not a cylinder
+/// (`NotCylindrical`), a point on no node (`NoSuchNode`), a non-finite `by` (`NonFinite { "support" }`), a moved
+/// cylinder's `by` off its axis (`MovedOffAxis`), a moved point's `by` on a free axis (`MovedFree`) and two supports
+/// prescribing different displacements at one node (`SupportsConflict`), and build the node frames.
 pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
     let tol = s.tol;
     let mut nodes = vec![NodeFrame::FREE; a.nodes.len()];
     let mut sup_tris: Vec<Vec<usize>> = Vec::with_capacity(s.supports.len());
     for (si, sup) in s.supports.iter().enumerate() {
-        match sup {
-            Support::Fixed { face } | Support::Roller { face } => {
-                let t = tris_named(a, face);
+        match sup.face() {
+            Some(face) => {
+                let t = tris_named(a, &face);
                 if t.is_empty() {
-                    return Err(FeaError::NoSuchFace { name: *face, item: "support", index: si });
+                    return Err(FeaError::NoSuchFace { name: face, item: "support", index: si });
                 }
                 sup_tris.push(t);
             }
-            Support::Point { .. } => sup_tris.push(Vec::new()),
+            None => sup_tris.push(Vec::new()),
         }
     }
     let mut load_tris = Vec::with_capacity(s.loads.len());
     for (li, load) in s.loads.iter().enumerate() {
-        match load {
-            Load::Force { face, .. } | Load::Pressure { face, .. } => {
-                let t = tris_named(a, face);
+        match load.face() {
+            Some(face) => {
+                let t = tris_named(a, &face);
                 if t.is_empty() {
-                    return Err(FeaError::NoSuchFace { name: *face, item: "load", index: li });
+                    return Err(FeaError::NoSuchFace { name: face, item: "load", index: li });
                 }
                 for (si, sup) in s.supports.iter().enumerate() {
-                    if let Support::Fixed { face: sf } | Support::Roller { face: sf } = sup {
-                        if sf == face {
-                            return Err(FeaError::LoadOnSupport { load: li, support: si, name: *face });
-                        }
+                    if sup.face() == Some(face) {
+                        return Err(FeaError::LoadOnSupport { load: li, support: si, name: face });
                     }
                 }
                 load_tris.push(t);
             }
-            Load::Gravity { .. } => load_tris.push(Vec::new()),
+            None => load_tris.push(Vec::new()),
         }
     }
+    // Prescribed values exist only when some support moves (a homogeneous study allocates nothing for them).
+    let mut moved: Option<Vec<[f64; 3]>> = None;
     for (si, sup) in s.supports.iter().enumerate() {
+        let by = match *sup {
+            Support::Moved { by, .. } | Support::CylinderMoved { by, .. } | Support::PointMoved { by, .. } => by,
+            _ => continue,
+        };
+        if !by.is_finite() {
+            return Err(FeaError::NonFinite { what: "support", index: si });
+        }
+        if by != Vec3::ZERO && moved.is_none() {
+            moved = Some(vec![[0.0f64; 3]; a.nodes.len()]);
+        }
+    }
+    // Allocated at the first fitted cylinder only: a study without one keeps SR1342's heap to the byte (stream_peak.rs
+    // pins it; one Option<Cylinder> per support measured +72 bytes there).
+    let mut fits: Vec<Option<Cylinder>> = Vec::new();
+    let nsup = s.supports.len();
+    let keep = |fits: &mut Vec<Option<Cylinder>>, si: usize, c: Cylinder| {
+        if fits.is_empty() {
+            *fits = vec![None; nsup];
+        }
+        fits[si] = Some(c);
+    };
+    let conflict = |node: usize, si: usize, (other, gap): (usize, f64)| FeaError::SupportsConflict { node, support: si, other, gap };
+    // One push: the value-carrying one when anything is prescribed, SR1333's otherwise (the same directions).
+    let mut push = |nodes: &mut [NodeFrame], node: usize, dir: Vec3, v: f64, si: usize, hard: bool| -> Result<(), FeaError> {
+        match moved.as_mut() {
+            None => {
+                nodes[node].push(dir, si, hard, tol);
+                Ok(())
+            }
+            Some(w) => nodes[node].push_value(&mut w[node], dir, v, si, hard, tol).map_err(|c| conflict(node, si, c)),
+        }
+    };
+    for (si, sup) in s.supports.iter().enumerate() {
+        let face_nodes = |t: &[usize]| -> Vec<usize> {
+            let mut v: Vec<usize> = t.iter().flat_map(|&t| a.faces[t].1[..a.face_nodes].iter().copied()).collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
         match *sup {
             Support::Fixed { .. } => {
                 for &t in &sup_tris[si] {
                     for &node in &a.faces[t].1[..a.face_nodes] {
                         for d in [Vec3::X, Vec3::Y, Vec3::Z] {
-                            nodes[node].push(d, si, true, tol);
+                            push(&mut nodes, node, d, 0.0, si, true)?;
+                        }
+                    }
+                }
+            }
+            Support::Moved { by, .. } => {
+                for &t in &sup_tris[si] {
+                    for &node in &a.faces[t].1[..a.face_nodes] {
+                        for d in [Vec3::X, Vec3::Y, Vec3::Z] {
+                            push(&mut nodes, node, d, by.dot(d), si, true)?;
                         }
                     }
                 }
@@ -369,17 +498,70 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
             Support::Roller { face } => {
                 let tris: Vec<&[usize]> = sup_tris[si].iter().map(|&t| &a.faces[t].1[..a.face_nodes]).collect();
                 let (normal, deviation) = plane_deviation(a.nodes, &tris);
-                if !(deviation <= tol.lin) {
-                    return Err(FeaError::RollerNotPlanar { support: si, name: face, deviation });
-                }
-                let normal = snap(normal, tol);
-                for &t in &sup_tris[si] {
-                    for &node in &a.faces[t].1[..a.face_nodes] {
-                        nodes[node].push(normal, si, false, tol);
+                if deviation <= tol.lin {
+                    let normal = snap(normal, tol);
+                    for &t in &sup_tris[si] {
+                        for &node in &a.faces[t].1[..a.face_nodes] {
+                            push(&mut nodes, node, normal, 0.0, si, false)?;
+                        }
+                    }
+                } else {
+                    let (pts, tr) = tri_points(a, &sup_tris[si]);
+                    let c = cylinder::fit(&pts, &tr, tol).map_err(|_| FeaError::RollerNotPlanar { support: si, name: face, deviation })?;
+                    keep(&mut fits, si, c);
+                    for node in face_nodes(&sup_tris[si]) {
+                        push(&mut nodes, node, snap(c.radial(a.nodes[node]), tol), 0.0, si, false)?;
                     }
                 }
             }
-            Support::Point { at, axes } => {
+            Support::Cylinder { face, radial, axial, tangential } => {
+                let (pts, tr) = tri_points(a, &sup_tris[si]);
+                let c = cylinder::fit(&pts, &tr, tol)
+                    .map_err(|deviation| FeaError::NotCylindrical { name: face, item: "support", index: si, deviation })?;
+                keep(&mut fits, si, c);
+                let hard = axial || tangential;
+                for node in face_nodes(&sup_tris[si]) {
+                    let er = snap(c.radial(a.nodes[node]), tol);
+                    for (on, d) in [(radial, er), (axial, c.axis), (tangential, snap(c.axis.cross(er), tol))] {
+                        if on {
+                            push(&mut nodes, node, d, 0.0, si, hard)?;
+                        }
+                    }
+                }
+            }
+            Support::CylinderMoved { face, radial, tangential, by } => {
+                let (pts, tr) = tri_points(a, &sup_tris[si]);
+                let c = cylinder::fit(&pts, &tr, tol)
+                    .map_err(|deviation| FeaError::NotCylindrical { name: face, item: "support", index: si, deviation })?;
+                let bm = by.mag();
+                if bm > 0.0 {
+                    let angle = libm::acos((by.dot(c.axis).abs() / bm).min(1.0));
+                    if !(angle <= tol.ang) {
+                        return Err(FeaError::MovedOffAxis { support: si, angle });
+                    }
+                }
+                keep(&mut fits, si, c);
+                for node in face_nodes(&sup_tris[si]) {
+                    let er = snap(c.radial(a.nodes[node]), tol);
+                    if radial {
+                        push(&mut nodes, node, er, 0.0, si, true)?;
+                    }
+                    if tangential {
+                        push(&mut nodes, node, snap(c.axis.cross(er), tol), 0.0, si, true)?;
+                    }
+                    push(&mut nodes, node, c.axis, by.dot(c.axis), si, true)?;
+                }
+            }
+            Support::Point { at, axes } | Support::PointMoved { at, axes, .. } => {
+                let by = match *sup {
+                    Support::PointMoved { by, .. } => by,
+                    _ => Vec3::ZERO,
+                };
+                for (c, v) in [by.x, by.y, by.z].into_iter().enumerate() {
+                    if !axes[c] && v != 0.0 {
+                        return Err(FeaError::MovedFree { support: si, axis: c });
+                    }
+                }
                 let mut best = (f64::INFINITY, usize::MAX);
                 for (i, x) in a.nodes.iter().enumerate() {
                     let d = x.dist(at);
@@ -392,13 +574,13 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
                 }
                 for (c, &on) in axes.iter().enumerate() {
                     if on {
-                        nodes[best.1].push([Vec3::X, Vec3::Y, Vec3::Z][c], si, true, tol);
+                        push(&mut nodes, best.1, [Vec3::X, Vec3::Y, Vec3::Z][c], [by.x, by.y, by.z][c], si, true)?;
                     }
                 }
             }
         }
     }
-    for (re, ns) in roller_edge_list(s) {
+    for (re, ns) in roller_edge_list(s, &fits) {
         if re.degrees > 90.0 + s.roller_edge_deg {
             for n in ns {
                 if n < nodes.len() {
@@ -407,7 +589,7 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
             }
         }
     }
-    Ok(Frames { nodes, faces: Faces { loads: load_tris } })
+    Ok(Frames { nodes, faces: Faces { loads: load_tris }, moved, fits })
 }
 
 /// Refuse `Disconnected { pieces }` when the elements form more than one body (union-find over shared nodes).
