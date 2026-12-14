@@ -501,6 +501,8 @@ pub mod perform; // STRIAUNITEDK (SR10259): what a face performs after an answer
 pub mod info; // STRIAFACENOTES (SR1319): the info lines (4c-iv)
 pub mod vocab; // STRIAWORDROAD B (SR1346): the entry line's argument vocabulary and usage lines (both faces)
 pub mod words; // STRIAWORDROAD (SR1345): THE word table and THE face word road (both faces)
+pub mod says; // STRIAHOSTROADS N (SR1353): the list and info words' lines (both faces)
+pub use says::Line;
 pub use words::{cancel_live, class_of, not_here_note, word_road, Cancelled, Class, Faced, Own, Plat, Worded, WORDS};
 pub mod notes; // STRIAFACENOTES (SR1319 .. SR1322): the message row's text and storage (4c-iv .. 4c-vi)
 pub use notes::{NoFacts, NoteFacts, NoteState, Said};
@@ -1332,12 +1334,15 @@ pub fn ring_help_rows(arrives: &dyn Fn(u8) -> bool) -> Vec<(String, &'static str
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HelpTable {
     rows: Vec<(String, &'static str)>,
+    /// STRIAHOSTROADS N (SR1353): the `(key, word)` pairs the rows were built from (the host's spellings, the ring's labels),
+    /// so `key-for` / `key-of` / `words` read the face's ONE key table, the one the help reads ([`HelpTable::keys`]).
+    keys: Vec<(String, &'static str)>,
 }
 
 impl HelpTable {
     /// The host face's table over its key table (`KEYS`, or a keys file's): every spelling reaches the host.
     pub fn host<S: AsRef<str>>(keys: &[(S, &'static str)]) -> HelpTable {
-        HelpTable { rows: keys::help_rows(keys) }
+        HelpTable { rows: keys::help_rows(keys), keys: keys.iter().map(|(k, a)| (String::from(k.as_ref()), *a)).collect() }
     }
     /// A ring face's table: `(ring_label, word)` of every [`keys::ROWS`] row the ring door answers for its byte and whose
     /// byte `arrives` (the face's fact: what its keyboard sends and its own door does not take first), in ROWS order, one
@@ -1375,12 +1380,28 @@ impl HelpTable {
                 rows.push((format!("{c}"), n.reason()));
             }
         }
-        HelpTable { rows }
+        HelpTable { rows, keys: pairs }
     }
     /// The rows, read per paint.
     pub fn rows(&self) -> &[(String, &'static str)] {
         &self.rows
     }
+    /// STRIAHOSTROADS N (SR1353): the face's key table, `(key, word)`: the host's spellings (its `KEYS` or keys file), the
+    /// ring's labels (one per row the ring door answers and whose byte arrives).
+    pub fn keys(&self) -> &[(String, &'static str)] {
+        &self.keys
+    }
+}
+
+/// STRIAKEYFORHELP (SR9889; moved from stria nle_face.rs by STRIAHOSTROADS N, SR1353): the labels of every key of `keys`
+/// that fires `act`, in table order (a key with no label, an AppKit private character, is left out).
+pub fn keys_for_in<'a, S: AsRef<str>>(keys: &'a [(S, &'static str)], act: &str) -> Vec<&'a str> {
+    keys.iter().filter(|(_, a)| *a == act).filter_map(|(k, _)| keys::key_label(k.as_ref())).collect()
+}
+
+/// STRIAKEYFORHELP (SR9889; moved by SR1353): the word the key named `name` fires (its spelling or its label), if any.
+pub fn action_of_in<S: AsRef<str>>(keys: &[(S, &'static str)], name: &str) -> Option<&'static str> {
+    keys.iter().find(|(k, _)| k.as_ref() == name || keys::key_label(k.as_ref()) == Some(name)).map(|(_, a)| *a)
 }
 
 #[cfg(test)]

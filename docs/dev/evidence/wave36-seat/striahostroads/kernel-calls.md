@@ -49,3 +49,29 @@ items from there: `timeline_core::face::cancel_live(&mut face_state, &mut editor
 "not taken" to its window's input dispatch (or `face::dispatch`'s `false` when it walks `face::ORDER`). Nothing in it reads a
 kernel lock, a std path or a kernel-only type: `cancel_live` takes plain `&mut` borrows and allocates nothing; the note is an
 `alloc::string::String`. Evidence: `cargo check -p timeline_core --no-default-features` (no_std + alloc) rc in suites-C.md.
+
+## Commit N — SR1353 THE LIST AND INFO WORDS (kernel sha a764e87ca56419c0d3cad89c1e49cb44f9a42d34)
+
+### KERNEL LINES THAT STOP COMPILING
+
+NONE. Changed pub items: `face::Faced` (`width` -> `layout`, + `facts`, `vocab`), `face::Own` (+ `Note`, `Pick`), `face::Plat`
+(+ `InfoLine`), `face::HelpTable` (a private field), `face::NoteFacts` (+ a defaulted `fit`), `face::info` (+ `playhead_info_*`),
+new `face::says`, `face::keys_for_in` / `action_of_in`. Census at a764e87ca over `unaos/crates`: `Faced` 0, `Worded` 0, `Plat::` 0,
+`Own::` 0, `face::Class` / `Class::{Editor,Core,Platform,HostRoad}` 0, `NoteFacts` 0, `face::says` 0; `HelpTable` is built only by
+`HelpTable::ring` (vplay.rs:3942) and named as a return type (`fn ring_table() -> HelpTable {`): no struct literal. The bench's
+DESIGN-WORDROAD.md (docs at that tip) plans a `Faced { .., width }`: its code must take the new literal (faced-migration.md).
+
+### The UnaOS face's calls (STRIA.ELF; the kernel Player until STRIAHOME lands), ring-3 no_std + alloc
+
+Every one of the 31 words below is ONE call, `face::word_road(w, Faced { .., layout, facts: &face::NoFacts, vocab: &face::NoVocab })`,
+which performs it and writes the note storage in the host's order (`face::Line`); the face supplies only its band `Layout`
+(the hover and view words read it) and paints `notes` as it does. Nothing in `face::says` / `face::info` touches a lock, a
+std path or a kernel type (no_std check rc 0, suites-N.md).
+
+| word(s) | the core fn word_road runs | what a person on UnaOS sees that they did not |
+|---|---|---|
+| words, key-for, key-of | says::words / key_for / key_of over `HelpTable::keys` (the ring labels) | the words and the keys that fire them on THIS keyboard |
+| stats, sources-info, clip-info, track-info, doc-info, view-info, playhead-info, undo-info, marks-info, transition-info, marker-info | info::*_said / *_note (doc-info / undo-info with NoFacts: "untitled, never saved", no save named) | the info lines the host shows |
+| used, unused, transitions, markers, gaps (+ all, longest, shortest), selection, marker-list, transition-list, track-list, selection-list, source-list, clip-list, clipboard-info | says::* | the list lines |
+| used-prev, used-next, gap-longest, gap-shortest | says::* (they seek: `plan.seek`) | the step lands the playhead and says where |
+| info | `Plat::InfoLine`: the face's standing line; with none, `face::info::info_said(ed, w, &face::NoFacts)` noted on the band | the selection's media line (as a note: the standing line's clock is the face's, absent) |

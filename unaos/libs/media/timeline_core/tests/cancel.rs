@@ -160,7 +160,8 @@ fn striacanceldeclines_typed_cancel_says_so() {
     use timeline_core::face::{not_here_note, notes::nothing_to_cancel_note, word_road, Faced, HelpTable, Plat, Worded};
     let mut f = Face::new(Live::Nothing);
     let table = HelpTable::host(KEYS);
-    let w = word_road("cancel", Faced { ed: &mut f.ed, st: &mut f.st, help: &mut f.help, table: &table, entry: &mut f.entry, notes: &mut f.notes, width: 320 });
+    let layout = Layout::of(320, 160, &f.ed);
+    let w = word_road("cancel", Faced { ed: &mut f.ed, st: &mut f.st, help: &mut f.help, table: &table, entry: &mut f.entry, notes: &mut f.notes, layout, facts: &timeline_core::face::NoFacts, vocab: &NoVocab });
     assert_eq!(w, Worded::Platform(Plat::Cancel));
     let l = Layout::of(320, 160, &f.ed);
     if !cancel_live(&mut f.st, &mut f.ed, &l, None).ended {

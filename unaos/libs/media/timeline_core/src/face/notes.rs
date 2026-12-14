@@ -51,6 +51,11 @@ pub trait NoteFacts {
     fn tc(&self) -> Option<TcUnit> {
         None
     }
+    /// STRIAHOSTROADS N (SR1353): `line` fitted to the face's message row (the host: its font's elide over the row's width,
+    /// STRIAWORDSSYNTAX's `words_fit`); a face with no font measure leaves the line whole.
+    fn fit(&self, line: String) -> String {
+        line
+    }
 }
 
 /// The face with no platform facts (the kernel Player's band today): every [`NoteFacts`] default.

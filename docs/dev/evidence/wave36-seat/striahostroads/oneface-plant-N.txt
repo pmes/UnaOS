@@ -1,0 +1,8 @@
+# STRIAHOSTROADS commit N (SR1353): GATE-ONEFACE plant (unaos/scripts/oneface-check.py)
+clean: gate=oneface rc=0 ONEFACE: apps=2 stria=8 aether=12 files=673 kernel_decls=36098 findings=20 baseline=20 new=0 stale=0 -> PASS
+plant fn keys_for_in, fn playhead_info_line, const WORDS_SHOWN appended to nle_face.rs (rc=1):
+ONEFACE: NEW   oneface|handlers/stria/src/nle_face.rs|WORDS_SHOWN  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/nle_face.rs|keys_for_in  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/nle_face.rs|playhead_info_line  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: apps=2 stria=11 aether=12 files=673 kernel_decls=36098 findings=23 baseline=20 new=3 stale=0 -> FAIL
+removed (restored by copy, sha256 -c OK) rc=0: ONEFACE: apps=2 stria=8 aether=12 files=673 kernel_decls=36098 findings=20 baseline=20 new=0 stale=0 -> PASS

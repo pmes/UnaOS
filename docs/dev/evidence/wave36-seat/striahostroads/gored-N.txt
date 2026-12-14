@@ -1,0 +1,7 @@
+# STRIAHOSTROADS commit N (SR1353): go-red, each file restored by copy, sha256 -c OK
+1. the write-order table: Line::Info stands its note WITHOUT clearing the error (the host's info_say order broken)
+   cargo test -p timeline_core --test says -> rc=101: 4 passed 1 failed: thread 'says_write_order_per_word' (14680) panicked at unaos/libs/media/timeline_core/tests/says.rs:178:9:
+2. the word table: ("stats", Class::Core(Own::Note)) back to Class::HostRoad
+   cargo test -p timeline_core --lib -- face::words -> rc=101: 6 passed 1 failed: thread 'face::words::tests::words_table_covers_the_population' (15138) panicked at unaos/libs/media/timeline_core/src/face/words.rs:498:9:
+3. no_std: fn _gored() -> std::vec::Vec<u8> appended to face/says.rs
+   cargo check -p timeline_core --no-default-features -> rc=101: error[E0433]: cannot find module or crate `std` in this scope

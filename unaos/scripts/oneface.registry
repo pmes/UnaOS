@@ -52,6 +52,8 @@ stria | word | entry_usage arg_kind        # census: 0
 stria | word | set_clips                   # census: 0
 # STRIACANCELDECLINES (LEDGER SR1352): whether Escape / `cancel` has anything to end is the core's answer (face::words).
 stria | word | cancel_live nothing_to_cancel_note  # census: 0 (4d05e3395)
+# STRIAHOSTROADS N (LEDGER SR1353): the list and info words' lines and their helpers live in timeline_core::face::says / info.
+stria | word | keys_for_in action_of_in key_actions words_noun words_syntax WORDS_SHOWN gaps_len gaps_at gaps_extreme source_clip_counts clip_list_track playhead_info_line  # census: 0 (a764e87ca)
 
 aether | core | owed                # the ONE paint core under unaos/libs/web/ (QUEUE.md 2026-12-01 row), not built yet
 aether | charter | Aether
