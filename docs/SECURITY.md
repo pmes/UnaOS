@@ -1059,12 +1059,22 @@ shipped) and run on NO lane; none is `[x]`.
 - [ ] **The home walk has no depth bound.** `users::home_inside_rows` walks every depth under the 512-entry cap; past
   the cap, an unreadable directory, or an unreadable row is overflow, and the home is held (was: depth 3, deeper rows
   never asked).
-- [ ] **The tree stamp fails closed.** `stamp_trees_once` returns a result; every step that fails (a tree not made, a
-  row not written, `/var/log` not listed or over 512 entries) leaves the trees unstamped, said once as `[pathauth] trees
-  NOT stamped reason=…`, and while unstamped the ring-3 mutating doors refuse with `[pathauth] door=<path-write|attr-set|
-  linux-exec> refused reason=unstamped:<why>` (`-EACCES`; a Linux program does not start). A caller that finds the
-  stamp running waits for it (bounded at 5000 ticks, then `stamp-busy`, a refusal). A direct entry of `/var/log` whose
-  row is not `machine` (a program's plant) is held aside as `/var/log/.held-<name>-<k>` under its own rows.
+- [ ] **The tree stamp fails closed, heals what is on disk, and latches (rev1 after re-review).** The first stamp is a
+  boot step, `[boot] step=tree-stamp`, in `users::boot80_root_and_seed` right after the root's first bind (both arches,
+  every `login` build), not on a ring-3 call. What is already on disk cannot lock the machine: a kernel tree that is not
+  a directory, a `/var/log` that cannot be listed, holds more than 512 entries, or has no free held name is itself
+  renamed aside to `/.held-<tree>-<k>` and made fresh; a direct entry of `/var/log` whose row is not `machine` (a
+  program's plant) is held as `/var/log/.held-<k>` — held names are built by the kernel, never from the plant's name
+  (the UnaFS name limit is 255 bytes). A failure that still remains LATCHES for the boot: one stamp run, one line
+  `[pathauth] trees NOT stamped reason=… latched=boot`; every non-kernel mutating verb of `MountTable` (create, write,
+  truncate, unlink, rename, rmdir, the attribute sets, batch create — the path wall `machine_store_wall`, so Copy to
+  Apps, install, the editor, screenshots and every later door too) answers `-EACCES`; the first refusal is shown on
+  the glass once as a "Storage read-only" error notice: "Files cannot be saved. The system's folders could not be
+  secured at startup. Restart; if this repeats, the disk needs repair." (not remembered across boots, unlike
+  `refused_by`: a disk that fails every boot says so every boot). A caller that finds the stamp running waits, bounded
+  at 5000 ms of `arch::ms()`, then `stamp-busy` for that call. Witness `probe=stamp-latch` (test images): the next
+  stamp forced to fail, two `anon` creates → both refused, `stamp_runs=1`, latched. Open: a build without `login` has
+  no boot step; its first mutating verb stamps.
 - [ ] **x86 `irqstorage` dynamic `SYS_OPEN` asks the boot-FAT posture first.** `open_dynamic_ondisk` asks
   `boot_fat_read` / `boot_fat_write` / `boot_fat_create` as the caller before any `submit_stat` / `submit_create`.
 - [ ] **One object from check to read.** `MountTable::read_as` authorizes, stats and reads in one backend call: on a
@@ -1074,6 +1084,21 @@ shipped) and run on NO lane; none is `[x]`.
   (design3 §1+2 binds those by slot).
 - [ ] **`SYS_SPAWN_PATH` answers `-EACCES` for absent and forbidden alike where the caller may not look** (both arches,
   `hide_absent`; `hide_absent` also covers `-ENOTDIR` now).
+- [ ] **OPEN — a Linux program still reads at the kernel's authority (round-1 findings 1 and 2; x86, `linuxabi`, ON the
+  image line: `UNAOS_LINUXABI=1` in `scripts/image-line.env`).** The loader (`ldso.rs` `KSpace::open` / `read_file` /
+  `wants`, and `SYS_DLOPEN` through its gate) opens and reads with no principal, so `dlopen` maps a file the program
+  could not `open(2)`; `read(fd)`, `fstat`, the page-in of a file mapping and the exec image's reads re-resolve the
+  PATH on every call with no ACL, so a file unlinked and replaced under the same name is read as the new object; and
+  `who()` reads the LIVE session on every call, so a program started as `anon` acts as whoever logs in next, and one
+  started by a person keeps acting after they log out. The fix is designed in
+  `dev/evidence/wave36-local/pathauth/design3.md` §1+2 (principal captured at exec, descriptors and mappings bound to
+  the object, the loader as the process principal, log out ends that person's Linux processes), with an independent
+  measurer; not coded.
+- [ ] **A legacy home held aside is said on the glass.** When `ensure_home` holds a home aside at first login, besides
+  the serial line it posts one notice: "Your earlier files were set aside because their ownership could not be
+  checked. An administrator can restore them from <path>." Compiled, unrun.
+- Evidence: the captures under `round2/` were taken at 9c3c37ccc, before the fail-closed stamp, `desc_nearest_ok`,
+  `read_as`, the `open_dynamic_ondisk` verdict and the empty-store rule existed; they show none of this section.
 - Designed, not coded (design3.md, for the measurer): the Linux ABI's captured principal and object-bound descriptors and
   mappings (1+2), row-less objects inheriting the nearest row for read, write, query and listing, with `/var/tmp` as an
   explicit `scratch` row (6), FAT homes bound to the uid and a foreign card's homes for the session's user only (11b),
