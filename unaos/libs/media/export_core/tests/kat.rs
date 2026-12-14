@@ -69,3 +69,19 @@ fn striaexport_estimate_is_closed_form() {
     assert_eq!(estimate(&Options::new(Box::new(H264Encoder::new(26, 25).with_quality(23, 25, 1)), AudioOut::None), 250, tb), None, "a quality stream");
     assert_eq!(estimate(&Options::new(Box::new(PngSequence), AudioOut::None), 250, tb), None, "stills");
 }
+
+/// STRIAEXPORT (SR1376): the host's f32 -> i16 (`nle_export::pcm16`, as written before it called the core: f32 x 32768,
+/// `round`, clamp, `as i16`) is THE rule `timeline_core::render::to_i16` (f64, `libm::round`): equal over a sweep of
+/// ~1.05 M f32 bit patterns (every sign, exponent and a spread of mantissas) and the edges, NaN and the infinities.
+#[test]
+fn striaexport_host_pcm16_is_to_i16() {
+    let host = |x: f32| (x * 32768.0).round().clamp(-32768.0, 32767.0) as i16;
+    let mut n = 0u64;
+    for bits in (0u32..=u32::MAX).step_by(4099).chain([0, 0x8000_0000, 0x3f80_0000, 0xbf80_0000, 0x7f80_0000, 0xff80_0000, 0x7fc0_0000, 1, 0x3800_0000, 0xb800_0000]) {
+        let x = f32::from_bits(bits);
+        assert_eq!(timeline_core::render::to_i16(x) as i16, host(x), "{x:e} ({bits:#010x})");
+        assert_eq!(timeline_core::render::to_i16(x), host(x) as i64, "{x:e}: in range, the i64 is the i16");
+        n += 1;
+    }
+    assert!(n > 1_000_000);
+}

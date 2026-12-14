@@ -73,7 +73,7 @@ impl From<std::io::Error> for ExportError {
 
 /// f32 PCM to 16-bit: the inverse of the decoders' `s as f32 / 32768.0`, rounded and clamped.
 pub fn pcm16(x: f32) -> i16 {
-    (x * 32768.0).round().clamp(-32768.0, 32767.0) as i16
+    timeline_core::render::to_i16(x) as i16 // STRIAEXPORT (SR1376): THE rule, the render core's (the same: export_core kat `striaexport_host_pcm16_is_to_i16`)
 }
 
 /// STRIAEXPORT (SR1375): the core's refusals as the host's, each onto the variant it was before the move (so every

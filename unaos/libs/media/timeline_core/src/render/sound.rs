@@ -40,8 +40,10 @@ pub fn played_src(c: &crate::Clip) -> core::ops::Range<i64> {
     lo..lo + span
 }
 
-/// An `f32` sample (full scale +-1) as a 16-bit value, rounded and clamped.
-pub(crate) fn to_i16(x: f32) -> i64 {
+/// An `f32` sample (full scale +-1) as a 16-bit value, rounded and clamped. THE rule (STRIAEXPORT SR1376, public as
+/// `timeline_core::render::to_i16`): `x` x 32768 in f64 (exact), rounded half away from zero (`libm::round`), clamped to
+/// -32768..=32767; NaN gives 0 (the saturating cast), +-infinity the clamp's ends.
+pub fn to_i16(x: f32) -> i64 {
     libm::round(x as f64 * 32768.0).clamp(-32768.0, 32767.0) as i64
 }
 

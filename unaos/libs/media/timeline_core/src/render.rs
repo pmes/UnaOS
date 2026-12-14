@@ -33,6 +33,7 @@ use crate::{Kind, SourceId, SourceIndex, Timeline};
 
 pub use budget::Budget;
 pub use sound::{played_src, samples, CHUNK};
+pub use sound::to_i16; // STRIAEXPORT (SR1376): the ONE f32 -> i16 rule, public (the ring-3 self-test and the host's `pcm16` read it)
 
 /// A decoded picture the source holds until the renderer converts it.
 pub trait Picture: Clone {
@@ -710,5 +711,38 @@ impl<S: Source> Renderer<S> {
         self.runs.hand(s);
         video::own_planes(&mut cx, &mut self.runs, src, s, id, sink)?;
         Ok(true)
+    }
+}
+
+/// STRIAEXPORT (SR1376): [`to_i16`]'s rule pinned at its edges (as it was before it was made public).
+#[cfg(test)]
+mod to_i16_pins {
+    use super::to_i16;
+
+    #[test]
+    fn striaexport_to_i16_edges() {
+        let lsb = 1.0f32 / 32768.0;
+        let pins: [(f32, i64); 16] = [
+            (0.0, 0),
+            (-0.0, 0),
+            (1.0, 32767),
+            (-1.0, -32768),
+            (1.0 + lsb, 32767),
+            (-1.0 - lsb, -32768),
+            (2.0, 32767),
+            (-2.0, -32768),
+            (0.5 * lsb, 1),
+            (-0.5 * lsb, -1),
+            (0.49 * lsb, 0),
+            (-0.49 * lsb, 0),
+            (1.5 * lsb, 2),
+            (32766.5 * lsb, 32767),
+            (f32::INFINITY, 32767),
+            (f32::NEG_INFINITY, -32768),
+        ];
+        for (x, want) in pins {
+            assert_eq!(to_i16(x), want, "{x:e}");
+        }
+        assert_eq!(to_i16(f32::NAN), 0, "NaN: the saturating cast");
     }
 }

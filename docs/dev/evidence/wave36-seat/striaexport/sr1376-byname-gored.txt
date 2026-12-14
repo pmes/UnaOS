@@ -1,0 +1,25 @@
+# STRIAEXPORT SR1376: the ONE f32 -> i16 rule public, and the planes rule under STRIARENDER C5's raster: by name and go-red
+by name (R143):
+cargo test -p timeline_core --lib striaexport_to_i16 -> rc=0
+test render::to_i16_pins::striaexport_to_i16_edges ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 868 filtered out; finished in 0.00s
+cargo test -p export_core --test kat striaexport -> rc=0
+test striaexport_estimate_is_closed_form ... ok
+test striaexport_aac_cap_is_refused ... ok
+test striaexport_refusals_read_as_sentences ... ok
+test striaexport_host_pcm16_is_to_i16 ... ok
+test striaexport_wav_raw_png_files ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+cargo test -p export_core -p demux_core striaexport (merge 2c32cd375's tree, before the to_i16 edits) -> rc=0, 18 passed (striaexport_raster_takes_no_planes among them)
+
+go-red (originals restored from copies, sha256 sound.rs b27db30ab2cde0f2, render.rs 46da001d5a3734e7 before and after):
+1. to_i16 rounds by libm::trunc: cargo test -p timeline_core --lib striaexport_to_i16 -> rc=101
+test render::to_i16_pins::striaexport_to_i16_edges ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 868 filtered out; finished in 0.00s
+   cargo test -p export_core --test kat -- striaexport_host_pcm16_is_to_i16 -> rc=101
+test striaexport_host_pcm16_is_to_i16 ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.01s
+2. Renderer::new fit_pull: false (runs hold source pictures under a raster): cargo test -p export_core --test planes striaexport_raster_takes_no_planes -> rc=101
+test striaexport_raster_takes_no_planes ... FAILED
+
+thread 'striaexport_raster_takes_no_planes' (9956) panicked at unaos/libs/media/export_core/tests/planes.rs:118:9:
