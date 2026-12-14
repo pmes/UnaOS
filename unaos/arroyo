@@ -2688,6 +2688,7 @@ fi
 # aarch64. Default OFF => module + call site vanish, smoltcp not pulled, byte-identical. See
 # arch_arm64.md §PI-GENET and scripts/pi-genet-bench.md.
 [ -n "${UNAOS_GENET:-}" ] && _feats="${_feats}genet,"
+[ -n "${UNAOS_GENET_FSROUTE:-}" ] && _feats="${_feats}genet_fsroute,"   # PATHAUTH3 (SR10269): the Pi's HTTP /fs routes (no principal; QUEUE GENETFS). Never on an image line: scripts/genetfs-gate.sh
 # PI-NET-13: UNAOS_NETTEST=1 arms the QEMU TCP/HTTP/mDNS regression gate — a hardware-free in-kernel
 # loopback seam + scripted smoltcp peer that drives the SAME pool/reaper/http/mdns service code the GENET
 # path runs (the GENET datapath no-ops under QEMU raspi4b, so this is the only off-metal coverage). Implies
@@ -9337,6 +9338,7 @@ BRACEPY
     [ -f "${WORKSPACE_DIR}/target/user_blob.bin" ] || build_user_blob
     local _krc=0
     check_kernel_cfg || _krc=1
+    bash "$WORKSPACE_DIR/scripts/genetfs-gate.sh" || _krc=1   # PATHAUTH3 (SR10269): no image line carries the principal-free /fs routes
 
     # GATE-USER: the ring-3 crates, per arch, AFTER the kernel legs. Ordering is deliberate — the kernel
     # is what most edits touch, so its diagnostics stay at the top of the scrollback; and a userspace stub
@@ -12666,6 +12668,9 @@ kernel8() {
     # TDMA/RDMA rings, and binds smoltcp + DHCP/ping. OFF => the module + call site vanish and kernel8 is
     # byte-identical to baseline (smoltcp not pulled). On QEMU the probe classifies honestly; positive
     # link/DHCP verification is attended metal. See scripts/pi-genet-bench.md.
+    if [ -n "${UNAOS_GENET_FSROUTE:-}" ]; then
+        K8_FEATS="${K8_FEATS},genet_fsroute"   # PATHAUTH3 (SR10269): the HTTP /fs routes, off every image line (scripts/genetfs-gate.sh)
+    fi
     if [ -n "${UNAOS_GENET:-}" ]; then
         K8_FEATS="${K8_FEATS},genet"
         echo -e "${COLOR_YELLOW}  • UNAOS_GENET: BCM2711 GENET v5 GbE + smoltcp bind (M1 probe classifies QEMU modelling; attended-metal for link/DHCP)${COLOR_RESET}"

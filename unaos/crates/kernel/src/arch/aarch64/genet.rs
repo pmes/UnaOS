@@ -1758,7 +1758,7 @@ mod metal {
         if path == b"/" {
             return Route::Status;
         }
-        if path == b"/fs" || path == b"/fs/" {
+        if cfg!(not(feature = "genet_fsroute")) && (path == b"/fs" || path.starts_with(b"/fs/")) { return Route::NotFound; } if path == b"/fs" || path == b"/fs/" { // PATHAUTH3 R2.7 (SR10269): /fs reads with no principal — off unless genet_fsroute (QUEUE GENETFS)
             return Route::FsList;
         }
         // PIUSB-27: the USB sub-namespace — checked BEFORE the generic `/fs/<NAME>` case so `usb` is a

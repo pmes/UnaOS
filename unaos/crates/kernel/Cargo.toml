@@ -2261,6 +2261,11 @@ genet = ["dep:smoltcp"]
 # `genet` build. Enable via `UNAOS_NETTEST=1 UNAOS_PI=1 ./arroyo kernel8-test`.
 nettest = ["genet"]
 
+# PATHAUTH3 R2.7 (LEDGER SR10269): the Pi's HTTP `/fs`, `/fs/<NAME>`, `/fs/usb/...` routes read files with no principal
+# (QUEUE GENETFS). OFF unless this feature is named: neither `genet` nor `nettest` implies it, and no
+# scripts/image-line-*.env may export its knob UNAOS_GENET_FSROUTE (scripts/genetfs-gate.sh, run by `./arroyo check`).
+genet_fsroute = ["genet"]
+
 # NS-SPAN (K7 WATCH rider): instrument the IRQ-masked namespace-lock hold at the three fused K6/K3/K5
 # persist sites (`sys_fgrant_revoke_2phase`, `native_persist_grants`, `native_persist_grow`) — read
 # CNTPCT at ns-take and ns-release, track the per-site WORST-CASE hold in ticks, and emit ONE serial line

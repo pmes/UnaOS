@@ -345,6 +345,7 @@ pub fn truncate_obj(pin: &Pin, len: u64) -> Result<(), VfsError> {
 }
 
 /// A pinned native object that went `Gone` answers "no such path".
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn gone_check(id: u64) -> Result<State, VfsError> {
     match native_pins(id).1 {
         State::Gone => Err(VfsError::NoSuchPath),
