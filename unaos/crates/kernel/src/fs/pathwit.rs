@@ -283,6 +283,20 @@ pub fn selftest() {
             if ok { t.refused += 1 } else { t.hole("fat-home-recreated") }
             let _ = crate::fs::users::pathwit_unpark(other);
         }
+        // PATHAUTH3 R2.7 (SR10269) boot-root-list: a program's listing of the boot FAT root shows no kernel-only name.
+        {
+            let all = mt.read_dir("/").unwrap_or_default();
+            let kernel_names: Vec<String> = all.iter().filter(|e| pathauth_core::kernel_only(&e.name)).map(|e| e.name.clone()).collect();
+            if kernel_names.is_empty() {
+                serial_println!("[pathauth] probe=boot-root-list skip (no kernel-only name on this root)");
+            } else {
+                let shown = mt.list_as("/", ANON).unwrap_or_default();
+                let leaked: Vec<&str> = shown.iter().filter(|e| pathauth_core::kernel_only(&e.name)).map(|e| e.name.as_str()).collect();
+                let ok = leaked.is_empty() && !shown.is_empty();
+                serial_println!("[pathauth] probe=boot-root-list kernel-only={} shown={} leaked={} -> {}", kernel_names.len(), shown.len(), leaked.len(), if ok { "refused" } else { "SERVED (hole: a kernel-only name listed)" });
+                if ok { t.refused += 1 } else { t.hole("boot-root-list") }
+            }
+        }
         // PATHAUTH3 R2.5 (SR10269) fat-unlink-open: a FAT file unlinked while open keeps serving its holder (the name is
         // marked deleted, the chain waits), and a new file under the old name is not the held one.
         {
@@ -830,6 +844,32 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         let _ = mt.unlink(f, KERNEL_PRINCIPAL);
     } else {
         serial_println!("[pathauth] probe=lnx-unlink-open skip (no orphan directory this boot)");
+    }
+    // PATHAUTH3 R2.7 (SR10269) search-filter: a name search answers the session only names it may read. A file in
+    // another person's private directory is in the index and not in the answer.
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    {
+        const OTHER: &str = "user:pawito#4343";
+        let d = "/var/tmp/pawit-sd";
+        let f = "/var/tmp/pawit-sd/PAWITSRCHQ.TXT";
+        let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
+        let who = crate::fs::pathauth::session_principal().unwrap_or_else(|| String::from(ANON));
+        if who != OTHER && mt.create(d, NodeKind::Dir, OTHER).is_ok() && mt.put_file(f, b"x", OTHER).is_ok() {
+            let indexed = crate::fs::unafs::with_unafs_read(|fs| fs.find_names("PAWITSRCHQ", 8)).ok().and_then(|r| r.ok()).is_some_and(|n| n.hits.iter().any(|h| h.path == f));
+            if indexed {
+                let shown = crate::fs::search::query("PAWITSRCHQ", 8).unwrap_or_default();
+                let ok = !shown.iter().any(|h| h.path == f);
+                serial_println!("[pathauth] probe=search-filter as={} hits={} -> {}", who, shown.len(), if ok { "refused" } else { "SERVED (hole: another person's private name in the answer)" });
+                if ok { t.refused += 1 } else { t.hole("search-filter") }
+            } else {
+                serial_println!("[pathauth] probe=search-filter skip (the name index does not hold the probe name)");
+            }
+        } else {
+            serial_println!("[pathauth] probe=search-filter skip (session is the probe's owner, or the file could not be made)");
+        }
+        let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
     }
     // PATHAUTH3 R2.14 (SR10269) lnx-dirfd-rename: an open directory is reached by its identity. anon opens its
     // directory and renames it; the descriptor's directory is found where it went, and a new directory under the old

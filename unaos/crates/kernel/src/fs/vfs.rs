@@ -3807,7 +3807,7 @@ impl MountTable {
         if st.kind != NodeKind::Dir {
             return Err(VfsError::NotADirectory);
         }
-        self.read_dir(path)
+        self.read_dir(path).map(|v| self.list_filter(path, v, principal)) // PATHAUTH3 R2.7 (SR10269): per entry
     }
 }
 
@@ -4557,4 +4557,24 @@ pub fn native_obj_path(id: u64) -> Option<String> {
     })
     .ok()
     .flatten()
+}
+
+/// PATHAUTH3 R2.7 (SR10269): a listing shows its caller only the entries it may read (each entry asked through the
+/// same read door; a Doubt hides it). The kernel sees every entry.
+impl MountTable {
+    fn list_filter(&self, path: &str, ents: Vec<DirEnt>, principal: &str) -> Vec<DirEnt> {
+        if principal == KERNEL_PRINCIPAL {
+            return ents;
+        }
+        let before = ents.len();
+        let base = path.trim_end_matches('/');
+        let kept: Vec<DirEnt> = ents
+            .into_iter()
+            .filter(|e| e.name == "." || e.name == ".." || pathauth_core::list_entry_visible(Some(self.open_read(&alloc::format!("{}/{}", base, e.name), principal).is_ok())))
+            .collect();
+        if kept.len() != before {
+            serial_println!("[pathauth] list filtered path={} hidden={} principal={}", path, before - kept.len(), principal);
+        }
+        kept
+    }
 }

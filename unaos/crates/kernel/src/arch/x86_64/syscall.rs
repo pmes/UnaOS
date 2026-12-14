@@ -24763,7 +24763,7 @@ fn busx_ls_line(text: &mut alloc::vec::Vec<u8>, name: &str, size: u32) -> bool {
 /// `sys_open` can resolve on this arch, which is the same thing aarch64's `ls` enumerates there. No
 /// denial leg (names are not ACL-protected; CONTENT is, at cat — `owned_access_ok` sits in `bus_cat`,
 /// exactly as it sits in `sys_open`). Truncates honestly at `BUSX_LS_TEXT_MAX`.
-fn busx_ls(text: &mut alloc::vec::Vec<u8>) -> i64 {
+#[allow(dead_code)] fn busx_ls(text: &mut alloc::vec::Vec<u8>) -> i64 { // PATHAUTH3 R2.7: the caller-blind listing, kept for the record; bus `ls` is busx_ls_as
     for (k, n) in STAGED_NAMES.iter().enumerate() {
         let Some(b) = staged_bytes(k as u32) else {
             continue; // not published this boot — a name sys_open would miss, so ls must not claim it
@@ -25032,7 +25032,7 @@ fn busx_msend_for(row: usize, cgen: u64, frame: &[u8]) -> i64 {
     }
     let mut text: alloc::vec::Vec<u8> = alloc::vec::Vec::new(); #[cfg(feature = "busreg")] { match crate::bus_route::route_request(&BUSREG_OPS, row, cgen, busreg_caller_stamp(row, cgen), &hdr, body) { crate::bus_route::Route::Kernel => {} crate::bus_route::Route::Relayed => return 0, crate::bus_route::Route::Reply(st) => return busx_reply_enqueue(row, hdr.corr, hdr.verb, st, &[]) } }
     let status = match hdr.verb {
-        crate::bus::BUS_VERB_LS => busx_ls(&mut text),
+        crate::bus::BUS_VERB_LS => busx_ls_as(row, cgen, &mut text), // PATHAUTH3 R2.7 (SR10269): only what the caller may read
         crate::bus::BUS_VERB_CAT => match crate::bus::cat_body_parse(body) {
             Ok(nb) => match core::str::from_utf8(nb) {
                 Ok(name) => busx_cat(row, cgen, name, &mut text),
@@ -32508,4 +32508,34 @@ pub fn fat_owner_row(source: crate::fs::fat::BlockSource, vol_path: &str, princi
         return Row::Refuses;
     }
     if owned_access_ok(id, row, slot_gen(row), CAP_READ) { Row::Admits } else { Row::Refuses }
+}
+
+/// PATHAUTH3 R2.7 (LEDGER SR10269): bus `ls` as its caller (`row`, `cgen`): `busx_ls`'s namespace, with every created
+/// name whose owner row refuses the caller left out (the same `owned_access_ok(CAP_READ)` `cat` asks) and the
+/// kernel-only set left out. Staged files carry no row and stay listed.
+fn busx_ls_as(row: usize, cgen: u64, text: &mut alloc::vec::Vec<u8>) -> i64 {
+    for (k, n) in STAGED_NAMES.iter().enumerate() {
+        let Some(b) = staged_bytes(k as u32) else {
+            continue;
+        };
+        if !busx_ls_line(text, n, b.len() as u32) {
+            text.extend_from_slice(b"...\n");
+            return 0;
+        }
+    }
+    let _ns = ns_lock();
+    for (id, n) in U10_NAMES.iter().enumerate() {
+        if STAGED_NAMES.contains(n) || DYN_DELETED_G[id].load(Ordering::Acquire) || !created_entry_live(id) {
+            continue;
+        }
+        let reads = row != SHARED_ROW && owned_access_ok(id, row, cgen, CAP_READ);
+        if !pathauth_core::boot_fat_list_entry(n, false, reads) {
+            continue;
+        }
+        if !busx_ls_line(text, n, created_name_size(id)) {
+            text.extend_from_slice(b"...\n");
+            return 0;
+        }
+    }
+    0
 }

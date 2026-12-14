@@ -508,7 +508,13 @@ pub fn section(q: &str, walk: &[search::Hit]) -> Vec<Row> {
             got = Some(a);
         }
     }
-    let a = got.unwrap_or_else(|| answer_walk(walk, &p, &recent));
+    let mut a = got.unwrap_or_else(|| answer_walk(walk, &p, &recent));
+    {
+        // PATHAUTH3 R2.7 (SR10269): a hit is shown only when the session (or anon) may read it.
+        let who = crate::fs::pathauth::session_principal().unwrap_or_else(|| String::from("anon"));
+        let mt = crate::shell::vfs_mount_table();
+        a.rows.retain(|r| mt.open_read(&r.path, &who).is_ok());
+    }
     let us = crate::hidstall::now_us().saturating_sub(t0);
     serial_println!("[search] q={} hits={} ms={} us={} src={} cand={}", q.len(), a.rows.len(), us / 1000, us, a.src, a.cand);
     a.rows

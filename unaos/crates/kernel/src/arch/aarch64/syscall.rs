@@ -22598,7 +22598,7 @@ fn bus_sanitize(b: u8) -> u8 {
 /// ls: list the FAT root (name + size per line, directories marked with a trailing '/'). No
 /// denial leg — FAT root listing is public exactly as the in-kernel shell's ls is (names are not
 /// ACL-protected; content is, at cat/open). Truncates honestly at BUS_LS_TEXT_MAX.
-fn bus_ls(text: &mut alloc::vec::Vec<u8>) -> i64 {
+#[allow(dead_code)] fn bus_ls(text: &mut alloc::vec::Vec<u8>) -> i64 { // PATHAUTH3 R2.7: the caller-blind listing, kept for the record; bus `ls` is bus_ls_as
     let fs = match crate::fs::fat::mount() {
         Ok(fs) => fs,
         Err(crate::fs::fat::FatError::NoDisk) => return ENODEV,
@@ -23092,7 +23092,7 @@ fn sys_msend_for(asid: u64, agen: u64, ppid: PrincipalRecord, frame: &[u8]) -> i
     // Fulfill under the INVOKER's identity (verdict D) — synchronously, in this SVC context.
     let mut text: alloc::vec::Vec<u8> = alloc::vec::Vec::new(); #[cfg(feature = "busreg")] { let mut pw = [0u8; 32]; ppid.write(&mut pw); match crate::bus_route::route_request(&BUSREG_OPS, asid as usize, agen, pw, &hdr, body) { crate::bus_route::Route::Kernel => {} crate::bus_route::Route::Relayed => return 0, crate::bus_route::Route::Reply(st) => return bus_reply_enqueue(asid, hdr.corr, hdr.verb, st, &[]) } }
     let status = match hdr.verb {
-        crate::bus::BUS_VERB_LS => bus_ls(&mut text),
+        crate::bus::BUS_VERB_LS => bus_ls_as(asid, agen, ppid, &mut text), // PATHAUTH3 R2.7 (SR10269): only what the caller may read
         crate::bus::BUS_VERB_CAT => match crate::bus::cat_body_parse(body) {
             // cat_body_parse admits printable ASCII only, so from_utf8 cannot fail — but stay
             // fail-closed rather than unwrap.
@@ -28061,4 +28061,53 @@ pub fn pathwit_desc() -> alloc::vec::Vec<(&'static str, &'static str, &'static s
         ("own-row", "/K2PRIV.BIN", DescWant::Write, Row::Admits, "prog:K2OWN.BIN"),
     ];
     p.iter().map(|&(n, path, w, r, who)| (n, path, who, desc_core(path, w, r, who, "witness"))).collect()
+}
+
+/// PATHAUTH3 R2.7 (LEDGER SR10269): bus `ls` as its caller: `bus_ls`'s FAT root listing, with every kernel-only name and
+/// every entry whose owner row refuses the caller left out (`pathauth_core::boot_fat_list_entry`; the row is the same
+/// `owned_access_ok(CAP_READ)` `cat` asks). The kernel (`asid == 0`) sees every entry.
+fn bus_ls_as(asid: u64, agen: u64, ppid: PrincipalRecord, text: &mut alloc::vec::Vec<u8>) -> i64 {
+    let fs = match crate::fs::fat::mount() {
+        Ok(fs) => fs,
+        Err(crate::fs::fat::FatError::NoDisk) => return ENODEV,
+        Err(crate::fs::fat::FatError::Busy) => return EAGAIN,
+        Err(_) => return EIO,
+    };
+    let entries = match fs.read_root() {
+        Ok(e) => e,
+        Err(_) => return EIO,
+    };
+    for de in entries.iter() {
+        let name = de.name();
+        let reads = match fs.find_located(name) {
+            Ok((_, lba, off)) => owned_access_ok(lba, off as u32, asid, agen, CAP_READ, ppid),
+            Err(_) => false,
+        };
+        if !pathauth_core::boot_fat_list_entry(name, asid == 0, reads) {
+            continue;
+        }
+        if text.len() + name.len() + 13 > BUS_LS_TEXT_MAX {
+            text.extend_from_slice(b"...\n");
+            break;
+        }
+        text.extend_from_slice(name.as_bytes());
+        if de.is_dir {
+            text.push(b'/');
+        }
+        text.push(b' ');
+        let mut numbuf = [0u8; 10];
+        let mut n = de.size;
+        let mut i = numbuf.len();
+        loop {
+            i -= 1;
+            numbuf[i] = b'0' + (n % 10) as u8;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        text.extend_from_slice(&numbuf[i..]);
+        text.push(b'\n');
+    }
+    0
 }

@@ -140,7 +140,8 @@ pub fn query(prefix: &str, limit: usize) -> Option<Vec<Hit>> {
             return None;
         }
         let hidden = |p: &str| ["/volumes", "/system/types", "/proc", "/dev"].iter().any(|s| p == *s || (p.starts_with(s) && p.as_bytes().get(s.len()) == Some(&b'/')));
-        return Some(f.hits.into_iter().filter(|h| !hidden(&h.path)).take(limit).map(|h| Hit { path: h.path, dir: h.dir }).collect());
+        let who = crate::fs::pathauth::session_principal().unwrap_or_else(|| alloc::string::String::from("anon")); // PATHAUTH3 R2.7 (SR10269): hits the session may read
+        return Some(f.hits.into_iter().filter(|h| !hidden(&h.path) && mt.open_read(&h.path, &who).is_ok()).take(limit).map(|h| Hit { path: h.path, dir: h.dir }).collect());
     }
     #[allow(unreachable_code)]
     {

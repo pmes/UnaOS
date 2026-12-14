@@ -473,6 +473,18 @@ pub enum VolBind<'a> {
 }
 
 /// PATHAUTH3 R2.2 (SR10269): the kernel always; the bound principal; nobody else (`card-other-session`).
+/// PATHAUTH3 R2.7 (SR10269): does a listing show an entry to its caller? Only when the caller may read the entry
+/// itself: `Some(true)`. A refusal (`Some(false)`) or a Doubt (`None`: the walk could not decide) hides it.
+pub fn list_entry_visible(read: Option<bool>) -> bool {
+    read == Some(true)
+}
+
+/// PATHAUTH3 R2.7 (SR10269): does a boot-FAT root listing show `name` to its caller? The kernel sees every name;
+/// anyone else never sees a kernel-only name (`USERS.DAT`, `HCRON`, …) and otherwise sees what its row lets it read.
+pub fn boot_fat_list_entry(name: &str, kernel: bool, row_reads: bool) -> bool {
+    kernel || (!kernel_only(name) && row_reads)
+}
+
 /// PATHAUTH3 R2.6 (SR10269): what a FAT open object was when it was pinned — its 8.3 name (raw bytes 0..11), its create
 /// stamp (bytes 13..18) and its first cluster (bytes 20..22 high, 26..28 low; 0 = no cluster yet).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1050,6 +1062,19 @@ mod tests2 {
         assert!(foreign_fat_read("/HOME/X", "kernel", None).unwrap().permitted());
         assert!(foreign_fat_read("/PHOTOS/A.JPG", a, Some(a)).is_none());
         assert!(session_only(a, Some(a)) && !session_only(a, None));
+    }
+
+    #[test]
+    fn a_listing_shows_only_what_its_caller_may_read() {
+        assert!(list_entry_visible(Some(true)));
+        assert!(!list_entry_visible(Some(false)));
+        assert!(!list_entry_visible(None), "a Doubt hides the entry");
+        for n in ["USERS.DAT", "USERS.NEW", "HCRON", "UNAFS.ATR"] {
+            assert!(!boot_fat_list_entry(n, false, true), "{} is listed to a program", n);
+            assert!(boot_fat_list_entry(n, true, false), "{} is hidden from the kernel", n);
+        }
+        assert!(boot_fat_list_entry("APPS", false, true));
+        assert!(!boot_fat_list_entry("K2PRIV.BIN", false, false), "a private file is listed to another program");
     }
 
     #[test]
