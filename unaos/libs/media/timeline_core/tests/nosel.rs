@@ -225,6 +225,46 @@ const TABLE: &[(&str, &str, bool, &str)] = &[
     ("track+ video", "Ok", true, ""),
     ("track-", "Err(NoTrack)", false, ""),
     ("freeze", "Ok", true, ""),
+    // NOSEL-VERBS-ALL NV1 (SR1389): measured at 58b35539e (nosel-verbs-all.md); no behaviour moves
+    ("paste-over", "Err(NoClip)", false, ""),
+    ("insert-all", "Err(NoClip)", false, ""),
+    ("insert-marked-all", "Err(NoMarks(Both))", false, ""),
+    ("gap-select", "Ok", true, ""),
+    ("in--", "Err(MarkUnset)", false, ""),
+    ("in++", "Err(MarkUnset)", false, ""),
+    ("out--", "Err(MarkUnset)", false, ""),
+    ("out++", "Err(MarkUnset)", false, ""),
+    ("marker colour", "Err(Marker)", false, ""),
+    ("marker range", "Err(Marker)", false, ""),
+    ("marker marks", "Err(Marker)", false, ""),
+    ("marker-at-marks", "Err(Marks)", false, ""),
+    ("marker-clear-marks", "Err(NoMarks(Both))", false, ""),
+    ("marker-every", "Err(Marker)", false, ""),
+    ("marker-keep-marks", "Err(NoMarks(Both))", false, ""),
+    ("marker-snap", "Err(Marker)", false, ""),
+    ("marker-renumber", "Err(Marker)", false, ""),
+    ("marker-trim-marks", "Err(NoMarks(Both))", false, ""),
+    ("through", "Ok", false, ""),
+    ("select-here", "Ok", false, ""),
+    ("select-video", "Ok", false, ""),
+    ("select-audio", "Ok", false, ""),
+    ("select-short", "Err(ShortLength)", false, ""),
+    ("select-gaps-short", "Err(ShortLength)", false, ""),
+    ("track+ audio", "Ok", true, ""),
+    ("freeze-all", "Ok", true, ""),
+    ("snapshots", "Ok", false, ""),
+    ("snapshot-drop", "Err(Snapshot)", false, ""),
+    ("playhead-snap", "Ok", false, ""),
+    ("match-attrs", "Err(Match)", false, ""),
+    ("track-clear", "Err(TrackClear)", false, ""),
+    ("track-clear-after", "Err(TrackClear)", false, ""),
+    ("track-clear-before", "Err(TrackClear)", false, ""),
+    ("track-clear-marks", "Err(NoMarks(Both))", false, ""),
+    ("track-cut-marks", "Err(NoMarks(Both))", false, ""),
+    ("rtrim", "None", false, ""),
+    ("slip", "None", false, ""),
+    ("slide", "None", false, ""),
+    ("nudge", "None", false, ""),
 ];
 
 fn fixture() -> EditorState {
@@ -301,7 +341,7 @@ fn kind(w: &str) -> NoSel {
 /// `NoClip` says what it needs; a kind-1 `NoClip` that nothing is there to cut.
 #[test]
 fn strianosel_per_word_table() {
-    assert_eq!(TABLE.len(), 211); // STRIAHOSTROADS E (SR1354): 198 + nudge-10, nudge+10, roll-10, roll+10; T (SR1356): + the nine NOSEL-VERBS rows
+    assert_eq!(TABLE.len(), 250); // NOSEL-VERBS-ALL NV1 (SR1389): + 39; STRIAHOSTROADS E (SR1354): 198 + nudge-10, nudge+10, roll-10, roll+10; T (SR1356): + the nine NOSEL-VERBS rows
     assert_eq!(TABLE.len(), NOSEL.len());
     for &(w, want, changed, on) in TABLE {
         let mut st = fixture();
@@ -338,6 +378,7 @@ fn strianosel_table_covers_keys_rows() {
         }
     }
     words.extend(NOSEL_VERBS); // STRIAHOSTROADS T (SR1356): NOSEL-VERBS, the arc's edit words (ruling A)
+    words.extend(NOSEL_VERBS_ALL_KINDED); // NOSEL-VERBS-ALL (SR1389 onward)
     for w in &words {
         assert_eq!(NOSEL.iter().filter(|r| r.0 == *w).count(), 1, "{w}: one kind");
     }
@@ -576,17 +617,17 @@ const NOSEL_VERBS: [&str; 9] = ["speed", "rspeed", "title", "swap-prev-sync", "s
 /// NOSEL-VERBS-ALL (owed, the next arc's input under R136): every other `face::WORDS` Editor row, which has NO NOSEL kind yet
 /// and keeps what it does today with nothing selected (docs/dev/evidence/wave36-seat/striahostroads/nosel-verbs-all.md, measured).
 /// Held EXACTLY: an Editor word added without a NOSEL row and without a place here goes red, and the list only shrinks.
-const NOSEL_VERBS_ALL: [&str; 78] = [
-    "lift", "kind", "ease", "pip", "crop", "track+ audio", "close-gaps", "paste-over", "gain", "fade-in", "fade-out", "track-gain",
-    "freeze-all", "scale-", "scale+", "insert-all", "insert-marked-all", "marker colour", "marker range", "marker marks", "pip left",
-    "pip right", "pip up", "pip down", "title-size-", "title-size+", "title-align", "title-ink", "env-curve", "split-sel",
-    "opacity-ease", "transition-all", "transition-none", "snapshots", "through", "goto-sel", "move-here", "match-attrs", "duration-",
-    "duration+", "gap-select", "reset-attrs", "in--", "in++", "out--", "out++", "track-clear", "track-clear-after", "track-clear-before",
-    "track-clear-marks", "attrs", "track-cut-marks", "fill-gaps", "fill-gaps-before", "marker-at-marks", "marker-clear-marks",
-    "select-here", "marker-every", "marker-keep-marks", "marker-snap", "select-same-attrs", "marker-renumber", "playhead-snap",
-    "marker-trim-marks", "select-video", "select-audio", "pitch", "close-gaps keep", "rtrim", "slip", "slide", "nudge", "clips-to",
-    "title-style", "snapshot-drop", "select-label", "select-short", "select-gaps-short",
+const NOSEL_VERBS_ALL: [&str; 39] = [
+    "lift", "kind", "ease", "pip", "crop", "close-gaps", "gain", "fade-in", "fade-out", "track-gain", "scale-", "scale+",
+    "pip left", "pip right", "pip up", "pip down", "title-size-", "title-size+", "title-align", "title-ink", "env-curve",
+    "split-sel", "opacity-ease", "transition-all", "transition-none", "goto-sel", "move-here", "duration-", "duration+",
+    "reset-attrs", "attrs", "fill-gaps", "fill-gaps-before", "select-same-attrs", "pitch", "close-gaps keep", "clips-to",
+    "title-style", "select-label",
 ];
+
+/// NOSEL-VERBS-ALL (SR1389 onward): the owed words given their kind in this arc, in the order they were given it; the drift
+/// gate reads them beside keys ROWS and NOSEL_VERBS.
+const NOSEL_VERBS_ALL_KINDED: [&str; 39] = ["paste-over", "insert-all", "insert-marked-all", "gap-select", "in--", "in++", "out--", "out++", "marker colour", "marker range", "marker marks", "marker-at-marks", "marker-clear-marks", "marker-every", "marker-keep-marks", "marker-snap", "marker-renumber", "marker-trim-marks", "through", "select-here", "select-video", "select-audio", "select-short", "select-gaps-short", "track+ audio", "freeze-all", "snapshots", "snapshot-drop", "playhead-snap", "match-attrs", "track-clear", "track-clear-after", "track-clear-before", "track-clear-marks", "track-cut-marks", "rtrim", "slip", "slide", "nudge"];
 
 /// Every Editor word of the face's word table has a NOSEL kind or is on the owed list, never both; the list is exactly the
 /// Editor words with no kind (so it can only shrink).
