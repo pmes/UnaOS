@@ -922,7 +922,7 @@ pub fn ensure_home(name: &[u8]) -> Result<&'static str, UsersError> {
     let found = match fs.locate_in_dir(home_fc, leaf) {
         Ok((de, _, _)) if de.is_dir => fat_home_judge(&fs, home_fc, leaf, uid)?, // "exists" (kept / adopted) or "held" (parked)
         Ok(_) => return Err(UsersError::Volume),
-        Err(FatError::NotFound) => "absent",
+        Err(FatError::NotFound) => { parked_home_refuse(&fs, home_fc, leaf, uid)?; "absent" } // review C8 (SR10269): no fresh home while this uid's home is parked
         Err(e) => return Err(map_fat(e)),
     };
     let verdict = match found {
@@ -4565,6 +4565,12 @@ fn delete_unpark_home(p: &Parked) {
         _ => false,
     };
     serial_println!("[users] home=HOME/{} restored={} record={}", p.leaf, back, rec);
+    if !(back && rec) {
+        // Review C8 (SR10269): the rollback could not put the home back. Said on the glass; `ensure_home` refuses to
+        // make this user a fresh home while the parked one is there.
+        let text = alloc::format!("Deleting the account {} did not finish, and its home folder could not be put back. Nothing in it was lost: it is kept as HOME/{}. The account will get no home folder until it is put back; ask the person who looks after this computer.", p.leaf, p.parked);
+        screen_notice(b"Home folder set aside", text.as_bytes());
+    }
 }
 
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
@@ -4619,4 +4625,25 @@ fn linux_begin_for(principal: &str) {
     crate::arch::linuxabi::session_begin(principal);
     #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
     let _ = principal;
+}
+
+/// Review c10cdcc19 C8 (SR10269): `HOME/<uid 8 hex>.<NNN>` of THIS uid exists (a rollback that could not put a home
+/// back, or a home held for this uid): no fresh home is made beside it. Uids are never reissued in one store, so a
+/// parked home of a live uid is that user's own data. `Err(Volume)` with one serial line.
+fn parked_home_refuse(fs: &FatFs, home_fc: u32, leaf: &str, uid: u32) -> Result<(), UsersError> {
+    let stem = alloc::format!("{:08X}.", uid);
+    let ents = fs.read_dir(home_fc).map_err(map_fat)?;
+    if let Some(e) = ents.iter().find(|e| e.is_dir && e.name().len() == 12 && e.name().to_ascii_uppercase().starts_with(&stem)) {
+        serial_println!("[users] home=HOME/{} refused reason=parked-home-of-this-uid parked=HOME/{}", leaf, e.name());
+        return Err(UsersError::Volume);
+    }
+    Ok(())
+}
+
+/// Review C8 witness: park `HOME/<name>` in place under `uid` (what a rollback that could not put it back leaves).
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn pathwit_park(name: &str, uid: u32) -> bool {
+    let Ok(fs) = store_mount() else { return false };
+    let Ok(Some(home)) = fat_dir_fc(&fs, 0, "HOME", false) else { return false };
+    fat_park_home(&fs, home, name, uid).is_ok()
 }

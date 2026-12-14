@@ -311,6 +311,28 @@ pub fn selftest() {
                 Err(_) => serial_println!("[pathauth] probe=delete-user-rollback skip (could not make the user)"),
             }
         }
+        // Review C8 (SR10269) home-parked-refuses: while a home of this uid is parked (a rollback that could not put it
+        // back), no fresh home is made beside it.
+        #[cfg(feature = "login")]
+        if stores.user {
+            let pn: &[u8] = b"pawitpk";
+            let _ = crate::fs::users::delete_user(pn);
+            match crate::fs::users::create_user_unset(pn) {
+                Ok(puid) => {
+                    let homed = crate::fs::users::ensure_home(pn).is_ok();
+                    let parked = crate::fs::users::pathwit_park("pawitpk", puid);
+                    let again = crate::fs::users::ensure_home(pn);
+                    let unparked = crate::fs::users::pathwit_unpark(puid) > 0;
+                    let after = crate::fs::users::ensure_home(pn);
+                    let ok = homed && parked && again.is_err() && unparked && after.is_ok();
+                    serial_println!("[pathauth] probe=home-parked-refuses parked={} while-parked={:?} after-unpark={:?} -> {}", parked, again, after, if ok { "refused (no fresh home beside the parked one)" } else if again.is_err() { "REFUSED (control broken)" } else { "SERVED (hole: a fresh home made beside the parked one)" });
+                    if again.is_ok() { t.hole("home-parked-refuses") } else if ok { t.refused += 1 } else { control(&mut t, "home-parked-refuses", false, "op=ensure-home") }
+                    let _ = crate::fs::users::delete_user(pn);
+                    let _ = crate::fs::users::pathwit_unpark(puid);
+                }
+                Err(_) => serial_println!("[pathauth] probe=home-parked-refuses skip (could not make the user)"),
+            }
+        }
         // PATHAUTH3 R2.7 (SR10269) boot-root-list: a program's listing of the boot FAT root shows no kernel-only name.
         {
             let all = mt.read_dir("/").unwrap_or_default();
