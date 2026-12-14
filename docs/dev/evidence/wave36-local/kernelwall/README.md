@@ -8,7 +8,7 @@ the base's.
   independent reviews.
 - `APP-DEBT.md` — the debt by owner, in plain words.
 - `seedtool/` — the seat's classification (`classes.py`, `kreasons.py`: one reason per KERNEL file; `kitems.py`: the
-  254 items of MIXED files that KERNEL files name, 240 kernel and 14 app), the mention-rule re-judge (`rejudge.py`,
+  255 items of MIXED files that KERNEL files name, 241 kernel and 14 app), the mention-rule re-judge (`rejudge.py`,
   `mentions.py`), the first-use cites, and `seedgen.py`, which wrote
   `unaos/scripts/kernelwall.registry` and `kernelwall.seed` through the gate's own `measure` and `generate`.
 - `runs/` — each run once (R107, R113): the gate on the tree with its self-test (`gate.txt`), the third review's
@@ -48,13 +48,15 @@ Each answer is a line of `unaos/scripts/kernelwall.registry`, made in the merge 
 | `RED [appfile.grew] … (owner STRIA; hard, no raise row possible)` | none: the Player and editor only shrink. Move the change to Stria in ring 3. |
 | `RED [kfile.trip] KERNEL file X grew past its silent ceiling …` | write `size=N` on that row with `ledger=<id>`: a ledger row written for this change (not one that existed at the seed, and cited by no other registry row) that names X as a whole path. It prints under MERGE REVIEW in the merge that adds it. |
 | `RED [kfile.shrank] KERNEL file X shrank … write size=N` | write `size=N`, no row needed. The lowered size= is the exact limit: refilling the deleted bytes is `kfile.trip`, and raising size= back above min(seed, the merge-base size=) needs a ledger row |
-| `RED [ledger.reused] ledger=X is cited by N registry rows` | one fresh ledger id per growth row: write a ledger row for this change and cite it |
+| `RED [ledger.reused] ledger=X is cited by N registry rows` / `… already cited by a row of the merge-base registry` | one fresh ledger id per growth row, across merges too: write a ledger row for this change and cite it |
 | `RED [kfile.mods] KERNEL file X declares N modules …` | the same: `mods=N` with `ledger=<id>` naming X |
 | `RED [ledger.frozen]` / `RED [ledger.subject]` | the cited ledger id existed at the seed, or its row does not name the file as a whole path (`main.rs` inside `builder/src/main.rs` does not count): cite a row written for the change that names it |
-| `RED [mention.grew]` / `RED [token.grew] KERNEL or MIXED file X …` | none: a KERNEL file or a MIXED file may not name more app code (pure-app modules, APP-DEBT crates, re-exported aliases), nor hold more tokens that are the leaf name of a pure-app module (`vplay`, `dock`, …) in path position (`vplay::`, `::vplay`, `r#vplay`), in a `use` tree, or as an argument of a macro defined in the same file with an `$x:ident` or `$x:path` fragment (a local variable or format argument named `status` does not count). A raise row does not pay for it. A fix to app code a MIXED file already holds: a `repair` row (below). Otherwise move the use to ring 3. |
+| `RED [mention.grew]` / `RED [token.grew] KERNEL or MIXED file X …` | none: a KERNEL file or a MIXED file may not name more app code (pure-app modules, APP-DEBT crates, re-exported aliases), nor hold more tokens that are the leaf name of a pure-app module (`vplay`, `dock`, …) in path position (`vplay::`, `::vplay`, `r#vplay`), in a `use` tree, or as an argument of any invocation, in any file, of a crate macro whose body puts a fragment (any type, `tt` included) in path position (a local variable or format argument named `status` does not count). A raise row does not pay for it. A fix to app code a MIXED file already holds: a `repair` row (below). Otherwise move the use to ring 3. |
 | `RED [mention.new]` / `RED [repair.new] … names app code it did not name at the seed` | none: a KERNEL or MIXED file never names a new app module, crate or leaf, even at an equal count, and a repair row does not admit one |
 | (a repair of app code already in a MIXED file) | `repair M mentions=+N tokens=+N ledger=<id> -- <what was repaired>`: the ledger id is fresh (not frozen, cited by no other row, its row names M); prints under MERGE REVIEW. On a KERNEL file it is `RED [repair.kernel]` |
-| `RED [wide] … use glob/alias …` | none: a `use` glob or alias (`{self as v}` included) of an APP-DEBT module or a module holding one, beyond the 54 seeded, has no row form. Name the kernel item by its path. |
+| `RED [wide] … use glob/alias …` | none: a `use` glob or alias (`{self as v}` included) of an APP-DEBT module or a module holding one, an alias, glob or `pub use` (brace entries too) of an APP-DEBT crate, or `extern crate X as Y` of one, beyond the 57 seeded, has no row form. Name the kernel item by its path. |
+| `RED [pathmod] F compiles APP-DEBT file T under another module path` | none: a `#[path]` or `cfg_attr(.., path)` onto an APP-DEBT file, beyond the 40 seeded, has no row form |
+| `RED [repair.unused] … seed plus repair rows allow …` | lower the repair rows so seed + repairs equals the registered mentions= / tokens= (a repair grants exactly the growth it ships) |
 | `RED [item.unclassified] … names M::I, an item of MIXED file M with no mitem row` | classify it: `mitem M::I kernel -- <why it is kernel business>` (prints under MERGE REVIEW), or it is app code and the call moves to ring 3 |
 | `RED [item.app] … names M::I, an app item …` | none: an app item of a MIXED file is named only from the files that named it at the seed |
 | `RED [stria.mention] X names a Stria crate N times` | none: a non-Stria file never names more of the eight Stria crates |
@@ -73,9 +75,12 @@ sha256; a growth cites none of them.
 
 **MERGE REVIEW.** Every run prints a `MERGE REVIEW` block listing each raise row, each repair row, each KERNEL
 registration above the seed (file, size, ledger id) and each new `kernel` item row that differs from the registry at the
-merge base, green or red. The base is `git merge-base HEAD <ref>` with `<ref>` = `$UNAOS_KERNELWALL_BASE`, else `main`;
-when there is no merge base, the registry did not exist there, or the tree is not a git work tree's top, the base is
-the seed and every such row prints. The block's header names the base. The gate admits these on a ledger row; it
+merge base, green or red. The base is `git merge-base HEAD <ref>` with `<ref>` = `$UNAOS_KERNELWALL_BASE`, else `main`.
+A missing ref or no merge base is NO VERDICT (rc 2). The base is the seed only when the merge base predates the gate
+(no registry there) or the tree is not a git work tree's top (a fixture or a harness copy); the block's header names
+the base. For the merge-review run `UNAOS_KERNELWALL_BASE` must not be set to anything but the trunk being merged
+onto, and that trunk ref must be current: in this clone the local `main` is far behind the trunk (10,434 commits at
+the review of 81b8cf243), so the seat merging sets `UNAOS_KERNELWALL_BASE` to the trunk it merges onto, fetched. The gate admits these on a ledger row; it
 cannot judge what the bytes are. The independent merge review reads each.
 
 **Silent headroom.** A KERNEL file whose `size=` is still its seed size may grow without a row up to seed +
@@ -96,6 +101,21 @@ cannot newly name a pure-app module, an APP-DEBT crate or a pure-app leaf in pat
 
 ## The holes (named in the gate's header)
 
+Open after Round 8, the last round (the gate merges with these):
+
+- An app function behind a `kernel` mitem: a MIXED file's item classified kernel whose body is (or becomes) app code;
+  the item row is judged once, in MERGE REVIEW.
+- App logic inside an existing kernel item's body (a MIXED file's growth within its headroom or under a raise row).
+- App code in a macro body or a string script inside a KERNEL file's headroom.
+- An app function installed into an existing runtime hook (a pure-app file passes a fn pointer to a kernel hook the
+  kernel already calls).
+- A #[path] chain is resolved one level: a module declared by #[path] inside a file itself declared by #[path] takes
+  the declaring file's own path, not its alias.
+- `UNAOS_KERNELWALL_BASE` set to a ref other than the trunk (or a stale trunk) changes what MERGE REVIEW prints; the
+  README's run rule above is the only guard.
+
+Named since earlier rounds:
+
 - Self-contained app logic in a KERNEL file that names no app code (above).
 - Code swapped inside a pure-app file at an equal size.
 - Method calls on an already-named Stria type, and growth inside any Stria item the kernel already names (the item
@@ -104,9 +124,7 @@ cannot newly name a pure-app module, an APP-DEBT crate or a pure-app leaf in pat
 - A second crates.io version of a registered crate (rows key on name and source).
 - crates/bootloader, the builder and dev-dependencies (ring 0 is the kernel crate); `~/.cargo` and the shell
   environment.
-- The merge base is taken against `main` unless `UNAOS_KERNELWALL_BASE` names another ref; a branch whose merge base
-  has no registry is reviewed against the seed (every off-seed row prints), and a row equal to the base's prints no
-  more, so a reviewer of an earlier merge is trusted for it.
+- A row equal to the merge base's prints no more in MERGE REVIEW, so the reviewer of the earlier merge is trusted for it.
 - Items of crate roots (lib.rs, main.rs) are not item rows; items named only from MIXED files are held by their seeded
   (file, item) pairs (1,290 of them), not classified.
 

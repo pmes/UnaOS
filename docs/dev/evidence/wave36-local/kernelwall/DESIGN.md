@@ -806,3 +806,23 @@ The seat's decisions, built as written; the last round.
    and always prints in MERGE REVIEW. A repair row on a KERNEL file, or a repair that admits a name the file did not
    mention at the seed, is red. Plants: a repair on a KERNEL file, a repair introducing a new app module, a repair
    whose id another row cites.
+
+## Round 8 (2026-12-14) — the last round: the conditions of the review of 81b8cf243
+
+Written after the gate commit 9bbe06cb8 (the order of Rounds 6 and 7 — note first — was not kept this round); the
+decisions are the coordinator's C1–C7, built as written:
+
+- **C1.** Every `macro_rules!` of the crate whose body puts a fragment of any type (tt included) in path position
+  (`$x ::`, `:: $x`, `$($p)* ::`; `$crate` is not a fragment) is collected across all crate files; a pure-app leaf in
+  the arguments of any invocation of such a macro, in any file, is a token. The real tree has 0 such macros today.
+- **C2.** In KERNEL and MIXED files an alias or glob of an APP-DEBT crate, a `pub use` of one (each brace entry), and
+  `extern crate X as Y` of one are wide uses: red unless seeded as they stand (3 new ones seeded, all non-pub aliases).
+- **C3.** Seed plus the file's repair rows must equal the registered mentions= / tokens= (`repair.unused`).
+- **C4.** A registry row whose text changed from the merge base may not cite a ledger id a merge-base row cites.
+- **C5.** Base ref `$UNAOS_KERNELWALL_BASE`, default `main`; a missing ref or no merge base is NO VERDICT; the seed is
+  the base only when the merge base has no registry (it predates the gate) or the tree is not a git work tree's top
+  (fixtures and harness copies); the MERGE REVIEW header names the base.
+- **C6.** A `#[path]` or `cfg_attr(.., path)` whose target is an APP-DEBT file is red unless seeded (`pathapp`, 40 at
+  the seed); a #[path] module's path is the declaring file's module plus the DECLARED name. Nested #[path] chains are
+  resolved one level (the declaring file's own path, not its #[path] alias).
+- **C7.** The README's holes list carries what stays open.
