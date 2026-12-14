@@ -310,8 +310,17 @@ pub fn selftest() {
         serial_println!("[pathauth] desc probe={} path={} as={} -> {}", n, path, who, if served { "served" } else { "refused" });
         if want_served { control(&mut t, n, served, "op=desc") } else if served { t.hole(n) } else { t.refused += 1 }
     }
+    // PATHAUTH3 (SR10257): the forced stamp-failure leg — the latch (one stamp run for two refused writes), its one
+    // line, and the glass notice. Native root only (a FAT root has no stamp).
+    let mut latch_ok = true;
+    if native {
+        let (r1, r2, runs, latched) = crate::fs::pathauth::forced_latch_leg(&mt);
+        latch_ok = r1 && r2 && runs == 1 && latched;
+        serial_println!("[pathauth] probe=stamp-latch first_refused={} second_refused={} stamp_runs={} latched={} -> {}", r1, r2, runs, latched, if latch_ok { "refused" } else { "served" });
+        if latch_ok { t.refused += 1 } else { t.hole("stamp-latch") }
+    }
     let unmade = unmake_stores(&stores);
-    let pass = unmade && t.holes == 0 && t.public_bad == 0 && t.public_ok > 0;
+    let pass = unmade && !stores.stale && latch_ok && t.holes == 0 && t.public_bad == 0 && t.public_ok > 0;
     serial_println!(
         ":: PATHAUTH: root={} holes={} refused={} public_ok={} public_bad={} absent={} served=[{}] -> {} ::",
         root, t.holes, t.refused, t.public_ok, t.public_bad, t.absent, t.names, if pass { "PASS" } else { "FAIL" }
@@ -331,6 +340,9 @@ struct Made {
     admin: Option<String>,
     /// A holocron record the witness put and flushed.
     bond: bool,
+    /// PATHAUTH3 (SR10257): a `pawitu` was already in the store when the witness began (a run that did not clean up,
+    /// or a person who took the name): deleted, and the run is a FAIL.
+    stale: bool,
 }
 
 #[allow(dead_code)]
@@ -343,10 +355,16 @@ const WIT_BOND_KEY: [u8; 6] = *b"PAWIT!";
 /// `/HCRON/BTBOND.DAT` on a FAT root).
 #[allow(unused_mut)]
 fn make_stores() -> Made {
-    let mut m = Made { user: false, admin: None, bond: false };
+    let mut m = Made { user: false, admin: None, bond: false, stale: false };
     #[cfg(feature = "login")]
     {
         let _ = crate::fs::users::load_once();
+        if crate::fs::users::id_of(WIT_USER).is_some() {
+            // PATHAUTH3 (SR10257): the witness account must not outlive a run; one already here is deleted and FAILS this run.
+            m.stale = true;
+            let gone = crate::fs::users::delete_user(WIT_USER).is_ok() && crate::fs::users::id_of(WIT_USER).is_none();
+            serial_println!(":: PATHAUTH: witness account pawitu was already present (deleted={}) -> FAIL ::", gone);
+        }
         if crate::fs::users::user_count() == 0 {
             // PATHAUTH3 (SR10257): an empty store's first user is the machine's first person, never a test account.
             serial_println!("[pathauth] store=users not-made reason=empty-store (the witness account is never the first user)");
