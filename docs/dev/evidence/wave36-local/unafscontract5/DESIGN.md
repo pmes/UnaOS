@@ -79,21 +79,27 @@ Three states of a doubt whose write (root slot, block 0) itself returned an erro
 
 1. CLASSIFY, NEVER SETTLE, BY A SECOND LOOK. The settle (`txn_unwind`) keeps its one answering look (and the put-back) as
    today: its Landing is the answer. When that ends Unknown with `why` `Flush` or `Read` after a failed write, up to TWO
-   more looks run only to CLASSIFY the doubt: a look that reads block 0 (ours) and a valid root record (any result but
-   `Flush`, `Read`, `Superblock`, `NoRoot`, `Behind`) marks the doubt WHOLE (`write_failed` cleared: its meaning becomes
-   "the write in doubt returned an error AND no look since read the block whole"); a look that sees damage records that
-   `why` (DAMAGED); two more failed looks leave it UNCHECKED. The answer stays Unknown with the same doubt, so every
-   test that builds a doubt this way still gets one, and the doubt's own resolve settles it. Under F a look after an Ok
-   flush reads what is final, so WHOLE is never wrong. The reviewer's case (slot write Err, next flush fails once) then
-   answers Unknown, cause `Storage(Io)`, `at_risk()` false — what `r5_at_risk_is_answered_for_a_volume_that_is_whole`
-   accepts.
+   more looks run only to CLASSIFY the doubt (round 2 point 3: WHOLE is defined by what the look READ, not by a `why`
+   list): a look whose flush returned Ok, whose block-0 view is `b0` or `b0_alt`, and whose `read_active` returned
+   `Some(rec)` with `rec.generation >= old.generation` marks the doubt WHOLE (`write_failed` cleared; its meaning becomes
+   "the write in doubt returned an error AND no look since read the block whole"). A classifying look that sees `NoRoot`
+   or `Behind` on a root-slot doubt runs the R0 put-back first (old record into its slot, flush) and classifies again
+   (round 2 point 2: DAMAGED is only said after the crate's own put-back); a block 0 that is not a superblock, or a root
+   block still not whole after the put-back, records that `why` (DAMAGED); looks that keep failing leave it UNCHECKED. The
+   answer stays Unknown with the same doubt in every case — WHOLE is never Landed or NotLanded until a resolve reads the
+   medium (seat ruling 3) — so every test that builds a doubt this way still gets one, and its own resolve settles it.
+   Under F a look after an Ok flush reads what is final, so WHOLE is never wrong. The reviewer's case (slot write Err,
+   next flush fails once) then answers Unknown, cause `Storage(Io)`, `at_risk()` false — what
+   `r5_at_risk_is_answered_for_a_volume_that_is_whole` accepts. Rustdoc: on a doubt a resolve returns, `at_risk()` /
+   `damaged()` describe that look through that device only.
 2. LOOK AFTER A PUT-BACK. A put-back write (root record or block 0) that errs is followed by a look instead of
    `unsettled(why)`: it may have landed. Under F the look is final.
 3. THE CAUSE (unchanged rule, new meaning): every answer whose doubt is `at_risk()` carries a cause naming VolumeAtRisk
    (A6 kept; the split driver's drop flip and the reviewers' oracles read only the cause); `damaged()` tells the two at-risk
    states apart: DAMAGED = no resolve helps; UNCHECKED = resolve again, it settles when the device answers. A WHOLE doubt
    is ordinary doubt. Result routes unchanged (`VolumeAtRisk` for an at-risk doubt).
-4. BLOCK 0. `block0_now` retries up to three looks (a block-0 read-back decides a put-back, not an answer);
+4. BLOCK 0. `block0_now` retries up to three looks (under F a later look is final; New / Old decide whether the
+   migration goes on, both read from the medium);
    `Block0::AtRisk` carries the `why` (`Superblock` when it read other bytes after the put-back: DAMAGED; `Flush`/`Read`
    when it could not look: UNCHECKED); the block-0 doubts get that `why` instead of a fixed `Superblock`.
 5. THE VERSION-DROP COMMIT CARRIES ITS DOUBT (autocommit path, and the Result ops through `nospace_room`: the drop commit
@@ -101,7 +107,7 @@ Three states of a doubt whose write (root slot, block 0) itself returned an erro
    becomes the op's error carrying the DROP's own doubt (never the save's; SR10250 x8 holds: `own.commit` is reset on
    each try, :3404-3405):
    - `FileSystemError::DropInDoubt(Box<Doubt>)` — the op's own change did not land; a version drop it committed is in
-     doubt and the doubt is not `at_risk()` (its slot write returned Ok, or a look read the volume whole). Resolve it:
+     doubt and the doubt is not `at_risk()`. Resolve it:
      Landed = the drop landed (versions gone), NotLanded = it did not (versions kept), Unknown = not yet.
    - `FileSystemError::DropVolumeAtRisk(Box<Doubt>)` — the same with the drop's doubt `at_risk()` (`damaged()` says
      whether a resolve can settle it). The name carries VolumeAtRisk: on `NotLanded` the cause is the only place the
@@ -181,6 +187,43 @@ meaning of `damaged()`.
   red does not break the check; it runs with `--release --features review5`, 20 green, 1 red by design, recorded. Cost, stated: the gated target
 takes all 21 tests (the X8/X10/X12 killers included) out of `./arroyo check`'s debug leg; the mutation pass and the
 release suite run them.
+
+
+## Seat rulings of 2026-12-14 (after round 2), built into this design
+
+R-1. Versions dropped are told, from the crate's own knowledge. `Replaced` cannot change shape while the reviewer's file
+   goes in unedited (A9: it matches every variant and `NotLanded`'s fields without `..`), so the count rides where
+   `commits` already rides for the same question: a new counter `CommitStats::versions_dropped` — the kept versions
+   removed by commits of this instance that LANDED (a full volume's room drop `version_drop_oldest`, the volume bound
+   `versions_bound`, the ring cap in `version_keep`: every `ring.remove` in versions.rs; NOT versions released with an
+   unlinked file). Counted per transaction (`txn_versions_dropped`, incremented at each removal) and added to the stats
+   only where the transaction lands: `commit_flip` after its flush returned Ok, and the settle's read-back Landed in
+   `txn_unwind`; zeroed by every unwind. A drop whose commit is in doubt is NOT counted: that is `DropInDoubt` /
+   `DropVolumeAtRisk`, whose doubt's resolve says whether the versions went. The caller reads `versions_dropped` before
+   and after the call (inside the hold), for every answer: Landed, NotLanded, Unknown. FOR-S3 section 8: NotLanded =
+   "not saved; your current file is untouched; the oldest N kept versions were removed to make room" with N that
+   difference (N = 0: nothing else said); Landed after drops the same second clause.
+R-1b. Tests: (i) a bench file `tests/zz_review5_bench.rs` that copies the reviewer's harness (device, scenes, oracle) and
+   runs the same scene as `r5_notlanded_after_a_version_drop_landed`: asserts NotLanded, contents Old, and the reported
+   `versions_dropped` difference == versions before - after on a fresh mount (`version_census().versions`); (ii) the
+   enumeration (`fault_kinds_every_write_and_read_index`): for every Landed / NotLanded answer, on both cut images,
+   `before + pushed - after == reported` (`pushed` = 1 for a Landed keep-version replace of a non-empty file, else 0);
+   a mismatch is a FALSE.
+R-1c. The reviewer's file goes into tests/ UNEDITED. `r5_notlanded_after_a_version_drop_landed` stays red by the
+   reviewer's design (the cloud seat amends it); it is excluded BY NAME, alone, with the reason beside the exclusion.
+R-2. Where it runs (replaces the `required-features` proposal of round 1). The file cannot be split without editing it,
+   so: its target is declared in Cargo.toml with `required-features = ["review5-heavy"]` (an empty feature, not in
+   `default`; the declaration carries a comment with the heavy command and the one `--skip`, with its reason); the heavy
+   stage (the same release stage the review-4 enumerations use: the evidence's release suite run and the mutation pass's
+   heavy stage) runs `cargo test --release -p unafs --features review5-heavy --test zz_review5_faults -- --skip
+   r5_notlanded_after_a_version_drop_landed`. The three killer tests (`r5_x8_*`, `r5_x10_x11_*`, `r5_x12_*`) are copied
+   with their harness into the bench file `tests/zz_review5_bench.rs`, which is NOT gated, so `./arroyo check`'s debug
+   leg keeps them (with R-1b (i)). The evidence says which stage runs what.
+R-3. The enumeration prints per state (Landed, NotLanded, NotLanded with a drop variant, Unknown WHOLE-or-plain,
+   UNCHECKED, DAMAGED): answers and FALSE (0 required), with the at-risk population split (UNCHECKED vs DAMAGED, and how
+   many of each had every image mount whole) for comparison with the reviewer's 5,315 of 5,798.
+R-4. Every match on `FileSystemError` across the workspace was read (A10): all have a wildcard; `./arroyo check` compiles
+   the kernel to show it; if a kernel match needed an arm, only that arm, each line listed in the commit body.
 
 ## Order of commits
 
