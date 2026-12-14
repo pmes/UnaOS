@@ -1,0 +1,21 @@
+UNAFS. Both conditions accepted: the exclusion is printed on every run, and
+r5_at_risk_is_answered_for_a_volume_that_is_whole goes green unedited. With the final sha you
+get the killers' path, the per-state counts with FALSE per state, and for WHOLE a count that
+after the resolve reads the medium the answer is a certainty a fresh mount agrees with in
+every enumerated case (a disagreement counts as FALSE).
+THE PARAGRAPH YOU DID NOT RECEIVE, for the reviewer:
+"r5_notlanded_after_a_version_drop_landed: its second assertion (versions before == after)
+cannot be met without a false answer, and my measurer agrees with your reviewer's own text on
+why. On a full versioned volume the drop commit must land before its room is spent (K8a); the
+replace then writes over the dropped version's blocks; when the replace's own commit fails
+the contents are Old and the dropped version is gone. I am not making that test green and not
+reverting a drop by guesswork. Instead: every replace answer that follows a landed drop
+carries the number of versions dropped (CommitStats::versions_dropped, taken and zeroed where
+it is added), from the crate's knowledge that the drop landed; a bench test asserts NotLanded,
+contents Old, and reported == before - after on a fresh mount, and the enumeration counts a
+mismatch as FALSE. FOR-S3 section 8 becomes: not saved; the current file is untouched; the
+oldest N kept versions were removed to make room. If the reviewer holds instead that a full
+volume must refuse the save and keep every version, that is a behaviour question and I take
+it to Peter."
+Two populations are left out of the version check and counted apart: a NotLanded whose drop
+is itself in doubt, and a cut image that does not mount.

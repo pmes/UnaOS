@@ -1,0 +1,14 @@
+== G11-trait-impl-on-doubt: rc=101 test result_types_have_no_unclassified_public_route ... FAILED test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s  RED: result_types_have_no_unclassified_public_route  error: test failed, to rerun pass `--test contract_api`
+== X14-carried-not-checked: rc=101 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.11s  RED: migration_second_commit_at_risk_resolves_landed  error: test failed, to rerun pass `--test fault_kinds`
+== N15-dropped-not-zeroed-on-unwind: rc=101 test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 22 filtered out; finished in 64.47s  RED: r5_notlanded_after_a_version_drop_landed  error: test failed, to rerun pass `--test zz_review5_faults`
+== N17-ring-cap-not-counted: rc=101 test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 22 filtered out; finished in 64.32s  RED: r6_ring_cap_drop_is_counted  error: test failed, to rerun pass `--test zz_review5_faults`
+== N5-classify-no-put-back: rc=101 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 23 filtered out; finished in 49.96s  RED: r6_whole_unchecked_damaged_are_true  error: test failed, to rerun pass `--test zz_review5_faults`
+== N6-damage-not-recorded: rc=101 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 23 filtered out; finished in 41.70s  RED: r6_whole_unchecked_damaged_are_true  error: test failed, to rerun pass `--test zz_review5_faults`
+== N7-damaged-always-false: rc=101 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 23 filtered out; finished in 65.45s  RED: r6_whole_unchecked_damaged_are_true  error: test failed, to rerun pass `--test zz_review5_faults`
+== N8-no-look-after-failed-put-back: rc=101 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 23 filtered out; finished in 38.74s  RED: r6_whole_unchecked_damaged_are_true  error: test failed, to rerun pass `--test zz_review5_faults`
+== N9-block0-one-look: rc=101 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 23 filtered out; finished in 60.89s  RED: r6_whole_unchecked_damaged_are_true  error: test failed, to rerun pass `--test zz_review5_faults`
+== N10-block0-why-always-damage: rc=101 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 23 filtered out; finished in 47.44s  RED: r6_whole_unchecked_damaged_are_true  error: test failed, to rerun pass `--test zz_review5_faults`
+== N4-whole-ignores-block0: rc=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 54.59s  RED:  
+restored
+SRC-PRISTINE
+ALLDONE

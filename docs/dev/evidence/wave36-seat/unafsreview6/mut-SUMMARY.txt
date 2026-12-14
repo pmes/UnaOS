@@ -1,0 +1,21 @@
+== G8-mut-fn-on-doubt: rc=101 test result_types_have_no_unclassified_public_route ... FAILED test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s  RED: result_types_have_no_unclassified_public_route 
+== G9-pub-field-on-doubt: rc=101 test result_types_have_no_unclassified_public_route ... FAILED test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s  RED: result_types_have_no_unclassified_public_route 
+== G10-derive-default-on-doubt: rc=101  RED: 
+== N1-classify-removed: rc=101 test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 248.99s  RED: r5_at_risk_is_answered_for_a_volume_that_is_whole 
+== N4-whole-ignores-block0: rc=0 test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 211.48s  RED: 
+== N5-classify-no-put-back: rc=0 test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 221.21s  RED: 
+== N6-damage-not-recorded: rc=0 test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 177.58s  RED: 
+== N7-damaged-always-false: rc=0 test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 206.48s  RED: 
+== N8-no-look-after-failed-put-back: rc=0 test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 221.83s  RED: 
+== N9-block0-one-look: rc=0 test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 181.10s  RED: 
+== N10-block0-why-always-damage: rc=0 test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 176.97s  RED: 
+== N11-drop-doubt-not-handed: rc=101 test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 216.99s  RED: r5_notlanded_after_a_version_drop_landed 
+== N12-drop-at-risk-not-split: rc=101 test result: FAILED. 10 passed; 3 failed; 0 ignored; 0 measured; 10 filtered out; finished in 195.98s  RED: r6_whole_unchecked_damaged_are_true r5_notlanded_after_a_version_drop_landed r5_two_faults_at_block0_and_the_root_block 
+== N13-dropped-not-counted-at-flip: rc=101 test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 207.16s  RED: r5_notlanded_after_a_version_drop_landed 
+== N14-dropped-not-counted-at-settle: rc=101 test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 222.97s  RED: r5_notlanded_after_a_version_drop_landed 
+== N15-dropped-not-zeroed-on-unwind: rc=0 test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 224.16s  RED: 
+== N16-dropped-added-not-taken: rc=101 test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 229.80s  RED: r5_notlanded_after_a_version_drop_landed 
+== N17-ring-cap-not-counted: rc=0 test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 195.92s  RED: 
+restored
+SRC-PRISTINE
+ALLDONE
