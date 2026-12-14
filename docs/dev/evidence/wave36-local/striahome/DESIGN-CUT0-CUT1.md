@@ -1982,3 +1982,19 @@ Where this design and the code at the base disagree, the code was followed:
   but is slow to play holds the first picture up to 2 s and may end `live-timeout`. Not changed; to be read on the first
   run that shows the app.
 
+
+### Executor notes, round 2 (the lane that starts STRIA.ELF; `runs-cut1.txt` ROUND 2)
+
+- **R4.3's sound cut (DESIGN vs CODE):** timeline_core `Timeline::crossfade_of` (lib.rs:799, NLE3b / STRIAXFADEPAIRTOP)
+  turns an audio cut that sits at a same-source video dissolve into an audio crossfade of the dissolve's length, so the
+  fixture's sound was three runs, the middle one two layers (`:: STRIA: unfit-layer run=1 out_t=10 len=4 layers=2 …`).
+  The code wins: the EDL's audio rows now cut at out 14 (003 src 12..26 at 0..14, 004 src 34..40 at 14..20), the
+  reference takes per-run lengths (`A_RUNS`), pcm_n stays 35280. The video rows and R4.3's dissolve table are unchanged.
+- **The lanes, corrected:** the default `arroyo test` stick DOES carry APPS/STRIA.ELF and the three test-f files; the
+  at-boot battery runs before x86 QEMU's deferred SCSI bring-up binds it (~130 s). The x86 lane that shows the app is the
+  deferred battery (`UNAOS_TESTS_AT_BOOT=`, honoured by the builder since 5449a8800) with `tests stria` typed once the
+  stick binds, plus `UNAOS_HDA=1 UNAOS_HDATONE=1` for a sink.
+- **Condition 1:** measured on x86 only — brk_kib peaks 7784, live_kib peaks 2058 (KiB), under 16 MiB. aarch64 NOT measured.
+- **The live leg's bound:** x86 ended `edl_live=7/7` on the audio clock; no `live-timeout`; AUDIO_WAIT_MS not touched.
+- **Reads:** sys.rs asks a refused read/stat chunk again (8 times, 20..160 ms apart); x86 QEMU's stick answered −EIO
+  mid-file. The room leg's refusal is said `-> REFUSED` (it is the leg's subject, not a fault).

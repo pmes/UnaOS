@@ -7,7 +7,14 @@ x86: UNAOS_STRIA=1 UNAOS_QEMU_FULL=1 ./arroyo test 240 -> rc 1 (serial-fault sca
   :: STRIAAPP: reason=STRIA.ELF-not-on-the-volume ::
   :: STRIAAPP: image=/apps/STRIA.ELF window=bad frames=0 audio=none drift_ms=0 -> SKIP ::
   :: TESTF: staged=0/24 missing=all -> FAIL :: reason=no-dir (looked in /system/test-f, /boot/system/test-f; the builder stages it from builder/testf.list) ::
-  no ':: STRIA: end' line: the lane stages no program volume and no system/test-f, so STRIA.ELF never ran. NOT SHOWN.
+  no ':: STRIA: end' line, so STRIA.ELF never ran. NOT SHOWN.
+  CORRECTED by the round below: the lane DOES stage both (the builder's DEFAULTMEDIUM stick, builder/usb-boot.img, is
+  make-fat-img.sh `sf` over target/x86_64_data, which carries APPS/STRIA.ELF and system/test-f/{STRIAREL.WEBM,
+  STRIA.SELFTEST,STRIAEDL.EDL}; mdir read them). The cause is ORDER: x86 QEMU's usb-storage SCSI bring-up is deferred to
+  the main loop and the stick binds as root at ~130 s (serial line 2011, `[vfs] root = boot volume ... match=/KERNEL.ELF`),
+  after the at-boot battery ran `tests stria` (line 1132, registered with tests::register, not register_root) and TESTF
+  (line 1769, after its ROOTHOLD released at 121 s with verdict=none). At line 1132 the only mounted volume was the
+  SDHC4c card (not /apps), hence not-on-the-volume.
 
 aarch64: UNAOS_STRIA=1 UNAOS_QEMU_FULL=1 ./arroyo kernel8-test 300 -> rc 1 before QEMU: banner-cert red
   feature=tests-at-boot witness=:: TESTS: deferred= hits=0 -> MISSING
@@ -15,3 +22,90 @@ aarch64: UNAOS_STRIA=1 UNAOS_QEMU_FULL=1 ./arroyo kernel8-test 300 -> rc 1 befor
   the kernel was not booted; no app line. NOT SHOWN.
 
 mutations (VRun::origin_ns -40 ms, ARun::origin_ns -1 ms): NOT RUN — no lane above runs the app, so neither could show a red line.
+
+==== ROUND 2 (the coordinator's follow-up): a lane that starts STRIA.ELF — 2026-12-14, tips 974840f69 -> 5449a8800 (+ arroyo fix)
+Scratch: /home/pmes/src/github.com/pmes/exec/scratch/striahome-build/ (x86-run*.out/.serial.log/.typist, x86-mut*.{out,serial.log,diff},
+a64-run*.out/.serial.log, a64-virt*.out/.serial.log, x86-typed.sh, mutate.sh). Every log read with awk index().
+
+x86 lanes tried, in order (each ONE run):
+  run2  UNAOS_STRIA=1 UNAOS_NOSDHCI=1 UNAOS_QEMU_FULL=1 ./arroyo test-fat part 240 -> rc 1 at esp-x86's banner-cert, before QEMU:
+          feature=census witness=:: CENSUS: armed=all hits=0 -> MISSING   (kernel.elf: 0 hits for `:: FIRSTBOOT: stage=`,
+          `:: CENSUS: armed` too — the callers live under cfg(login); KERNEL8CERT 71938c923 on another branch is that fix)
+  run3  same + UNAOS_WC=1 -> rc 1, the same banner-cert red plus `feature=wc witness=[wc-x] activate bare hits=0 -> MISSING`
+  run4  scripts/make-fat-img.sh part -> rc 1 `'sfdisk' not found` (this bench); `sf` built (APPS/STRIA.ELF + the three files
+        on it); UNAOS_STRIA=1 UNAOS_NOSDHCI=1 UNAOS_FATIMG=sf UNAOS_NOSRC=1 UNAOS_QEMU_FULL=1 ./arroyo test 240 -> rc 1:
+          [bootdisk] root candidates: sdhc=absent ahci=absent usb=absent chose=none prefer=none   (never bound: the stick's
+          kernel.elf was run3's build, not the booted one — fs::bootdisk matches the booted kernel's bytes)
+          :: STRIAAPP: reason=no-program-volume ::
+  run5  the DEFAULTMEDIUM `./arroyo test` + `tests stria` typed over QMP (scripts/qmp_type.py --marker '[vfs] root = boot volume')
+        once the stick bound (+132.2 s): `:: [midden] cmd="tests stria" -> Host verb=tests ::`, then 300 s ran out inside the
+        verb's ensure chain (NOTELEMETRY / IDLENET 60 s windows). run6 (600 s): `:: TESTS: stria -> NOT-FOUND ::` — under
+        tests-at-boot a fixture runs at registration and is not in the table afterwards.
+  run7  UNAOS_TESTS_AT_BOOT= (empty) -> arroyo's banner dropped tests-at-boot but the builder's list kept it (builder read
+        is_ok()); FIXED in 5449a8800 (builder/src/main.rs:860, non-empty arms it, as arroyo reads it).
+  run8  the knob honoured: `:: TESTS: deferred=59 fire=tests at_boot=0 ::`, root at +6 s, `:: TESTS: run stria ::`, the app RAN:
+          :: STRIA: open path=/system/test-f/TEST.WEBM -> FAIL reason=demux (truncated container) ::
+          :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> FAIL reason=read code=-5 ::
+          (beside `[xhci] loan masked claim -> Busy who=block why=holder-preemptible`) -> read/stat retry, 5449a8800
+  run10 film PASS; `:: STRIA: open path=/system/test-f/STRIAEDL.EDL -> FAIL reason=reel-missing reel=STRIAREL ::` -> stat retry
+  run11 + UNAOS_HDA=1: `[audio] open ... -> refused=no-hda-stream (this kernel was built without UNAOS_HDATONE)`; EDL ran:
+          edl_reason=unfit-layer edl_pcm=1/2
+  run12 + UNAOS_HDATONE=1 (audio open ok, clock=audio), the diagnostic line:
+          :: STRIA: unfit-layer run=1 out_t=10 len=4 layers=2 [trk=1 src_t=22 gain_cdb=0 pan=0/0 env=65536/0] [trk=1 src_t=30 gain_cdb=0 pan=0/0 env=0/65536] ::
+        DESIGN vs CODE: timeline_core Timeline::crossfade_of (lib.rs:799) makes R4.3's audio cut at out 10 (under the
+        same-source video dissolve) a 4-tick audio crossfade. The code wins: the sound cut moves to out 14 (5449a8800).
+  run13 qemu `-qmp tcp:127.0.0.1:5813` Address already in use (run9 the same on 4791) — not mine; the typist now takes a free port.
+  run14 the first PASS end line; arroyo's fault scan red on the room leg's asked-for refusal (`-> FAIL reason=over-room`),
+        said `-> REFUSED` since 5449a8800.
+
+THE x86 LANE (and why): the default `./arroyo test` machine — the only x86 QEMU medium the kernel binds as root that carries
+APPS/STRIA.ELF + system/test-f with THIS build's kernel — with the deferred battery (tests-at-boot off) so `tests stria` is in
+the table, run by typing it once the stick binds:
+  UNAOS_TESTS_AT_BOOT= UNAOS_HDA=1 UNAOS_HDATONE=1 UNAOS_STRIA=1 UNAOS_QEMU_FULL=1 \
+    UNAOS_QEMU_EXTRA="-qmp tcp:127.0.0.1:<free port>,server,nowait" ./arroyo test 300
+  + python3 -I scripts/qmp_type.py --port <p> --wait 0 --marker '[vfs] root = boot volume' --marker-log target/serial.log \
+      --text 'tests stria' --enter                                                   (scratch x86-typed.sh)
+
+x86 run15 at 5449a8800 (THE RUN), end line verbatim:
+  :: STRIA: open path=/system/test-f/TEST.WEBM tracks=v:vp8 a:vorbis dur_ms=2744 size=320x240 bytes=219229 need_kib=1730 room_kib=62151 ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL edl=1 tracks=v1a1 reels=1 dur_ms=800 size=320x240 rate=44100 need_kib=6410 room_kib=61681 ::
+  :: STRIA: edl end shown=7 dropped=13 refusals=0 clock=audio ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room need_kib=6666 room_kib=4 ::
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=31 audio=ok drift_ms=12 late_max_ms=31 dropped=51 clock=audio edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=7/7 live_pcm=35280/35280 live_hash=same edl_surface=ok edl_room=shown edl_clock=audio edl_heap_peak_kib=6650 brk_kib=3172/5500/7784/7784/7784 live_kib=512/982/2058/704/704 c_ms=11 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=31 audio=ok drift_ms=12 -> PASS ::
+  The LANE's own verdict: rc 1 `x86_64 test -> TRUNCATED (did not reach :: zeolite: metrics ...)` — the x86-default spec's
+  end marker belongs to the at-boot battery this lane defers. The app's end line is whole; the lane is not a pass.
+  brk_kib (legs ref/offline/live/room/end) peaks 7784 KiB, live_kib peaks 2058 KiB: both under 16 MiB — measured on x86 ONLY;
+  condition 1's aarch64 figures are NOT measured (no aarch64 run reached the app, below).
+  live leg: no `live-timeout` (edl_live=7/7, edl_clock=audio); AUDIO_WAIT_MS not touched.
+
+mutations, ONCE each, x86, same lane (scratch mutate.sh: sed one line, run, `git checkout --` the file):
+  VRun::origin_ns  `self.origin` -> `self.origin - 40_000_000` (edl/source.rs:249):
+    :: STRIA: end -> FAIL film=PASS edl=FAIL edl_reason=pics frames=23 audio=ok drift_ms=17 late_max_ms=108 dropped=59 clock=audio edl_pics=0/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=0/5 live_pcm=35280/35280 live_hash=same edl_surface=ok edl_room=shown edl_clock=audio edl_heap_peak_kib=6650 brk_kib=3172/5500/7784/7784/7784 live_kib=512/982/2058/704/704 c_ms=16 ::
+    :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=23 audio=ok drift_ms=17 -> FAIL ::
+  ARun::origin_ns  `self.origin` -> `self.origin - 1_000_000` (edl/source.rs:273):
+    :: STRIA: end -> FAIL film=PASS edl=FAIL edl_reason=pcm frames=37 audio=ok drift_ms=17 late_max_ms=69 dropped=45 clock=audio edl_pics=20/20 edl_pcm=0/2 pcm_n=35280/35280 edl_live=5/5 live_pcm=35280/35280 live_hash=same edl_surface=ok edl_room=shown edl_clock=audio edl_heap_peak_kib=6650 brk_kib=3172/5500/7716/7716/7716 live_kib=512/982/2058/704/704 c_ms=13 ::
+    :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=37 audio=ok drift_ms=17 -> FAIL ::
+    (the ARun mutation reds the offline pcm leg only; the live leg still says live_hash=same — it compares live against
+    offline, both shifted alike)
+  restored: `status_after_restore=[]` after each; tip unchanged.
+
+aarch64 (NOT SHOWN — no run reached the app's end line):
+  run2  UNAOS_STRIA=1 UNAOS_PIDESK=1 UNAOS_QEMU_FULL=1 ./arroyo kernel8-test 300 -> rc 1 before QEMU, banner-cert:
+          feature=tests-at-boot witness=:: TESTS: deferred= hits=0 -> MISSING
+          feature=census witness=:: CENSUS: armed=all hits=0 -> MISSING
+        (other trees' kernel8.img read-only: 0 hits too; KERNEL8CERT 71938c923: both literals' callers live under cfg(login))
+  run3  + UNAOS_LOGIN=1 (image-line-pi.env's knob) -> banner-cert ok=7 missing/leak=0, QEMU booted the full 300.5 s wall;
+        `[vfs] root mount / = native unafs volume`, `[login] boot session=root desktop=true`, but NO `:: TESTS:`, `:: CENSUS:`,
+        `:: FIRSTBOOT:` or `:: STRIA` line in 25113 lines: the boot never reached the battery. MBENCH FAIL 126/128 required,
+        78 forbidden; pi4-desktop.spec 3/4, 28 forbidden (SHARD-PRESS, wc-g fbbad=974/116480 among them, not Stria's).
+  virt1 UNAOS_FATIMG=sf UNAOS_VIRT_EL0=1 UNAOS_LOGIN=1 UNAOS_STRIA=1 UNAOS_QEMU_FULL=1 ./arroyo test-arm 300 (ARMAETHER's line)
+        -> rc 1 silently after `Packaging ESP`: test_aarch64's app-stick `mmd -i ... ::/APPS` answers 1 on fat-sf.img's
+        existing APPS/ and `set -e` (arroyo:33) ended the verb. FIXED: `|| true` on the four mmd calls (arroyo:5353, :5356).
+  virt2 the same line after the fix: stick staged (aarch64 STRIA.ELF + the three files), `[vfs] root = boot volume ...
+        match=/KERNEL.ELF`, then
+          :: STRIAAPP: reason=spawn-refused (no core is at EL1 to host a background EL0 task on this platform (EL0-EL1CORE)) ::
+          :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=0 audio=none drift_ms=0 -> FAIL ::
+        and a kernel panic at crates/kernel/src/arch/aarch64/sched.rs:11503:16 (serial-arm.log:663). The EL1 AP drop is
+        `apsrun`/`orinel1ap`, Tegra-only. Kernel work; not this cut's.
+  So: condition 1's brk/live against the 16 MiB aarch64 cap is NOT measured; the aarch64 live leg is NOT run.
