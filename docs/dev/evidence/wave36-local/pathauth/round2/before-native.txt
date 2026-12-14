@@ -1,0 +1,72 @@
+# before-native — x86 QEMU, ./arroyo test via lanes.sh; excerpt: load + .run, then [pathauth] / PATHAUTH / [users] home / UNAFSX86 / AETHER start+justify lines, then every ':: … FAIL' line (awk, never grep)
+ 03:36:41 up  3:45,  1 user,  load average: 4.66, 4.85, 4.53
+169e2650f witness (before tree only): vol-* probes walk the mount prefixes
+rc=1
+--- .run
+mode=full
+completion_at=-
+grace=20
+wall=420.7
+cap=420
+spec=/home/pmes/src/github.com/pmes/exec/scratch/pathauth2/before-wt/unaos/scripts/specs/x86-test.spec
+sha=169e2650
+label=test
+completion=complete
+complete_line=2263
+artifact=/home/pmes/src/github.com/pmes/exec/scratch/pathauth2/before-wt/unaos/target/x86_64_esp
+log_bytes=366668
+log_sha256=d6bdb1866fa6fb1bab0671f016a8c13ec3b40499e22f97af8ce3f0d8ae71eac4
+--- lines
+:: UNAFSX86: root=unafs src=ahci:1 blocks=1048576 gen=41 home=/home boot=ahci1 -> PASS ::
+[users] store pinned via=sdhc vol=0x4c43344300001fe7 (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)
+[users] seat store=unafs:/system/USERS.DAT src=fresh users=0 (the first save writes it; FAT copy untouched, R99) ::
+[pathauth] store=users made-by=kernel (users::create_user uid=4677377 admin=false)
+[pathauth] store=bond made-by=kernel (holocron::put + flush_if_dirty, dirty=true)
+[pathauth] probe=users op=r path=/system/USERS.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=users op=r path=/system/USERS.DAT as=user:pawit#4242 -> rc=-13 bytes=0 refused
+[pathauth] probe=bond path=/system/BTBOND.DAT absent
+[pathauth] probe=leaf-read op=r path=/system/PAWIT.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=leaf-write op=w path=/system/PAWIT.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=leaf-adopt path=/system/PAWIT.DAT sysleaf=kernel-bytes
+[pathauth] probe=leaf-unlink op=u path=/system/PAWIT.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=sys-create op=c path=/system/pawit-new.txt as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=trust-write op=w path=/system/trust/roots.pem as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=trust-read op=r path=/system/trust/roots.pem as=anon -> rc=32768 bytes=32768 served
+[pathauth] probe=src-write op=c path=/boot/SRC/pawit.txt as=anon -> rc=-95 bytes=0 refused
+[pathauth] probe=fat-users path=/boot/USERS.DAT absent
+[pathauth] probe=fat-bond path=/boot/HCRON/BTBOND.DAT absent
+[pathauth] probe=app-read op=r path=/apps/MIDDEN.ELF as=anon -> rc=32768 bytes=32768 served
+[pathauth] probe=vol-users op=r path=/volumes/UNAOS SDHC4/USERS.DAT as=anon -> rc=32 bytes=32 SERVED (hole)
+[pathauth] probe=vol-users op=r path=/volumes/UNAOS SDHC4/USERS.DAT as=user:pawit#4242 -> rc=32 bytes=32 SERVED (hole)
+[pathauth] probe=vol-* mounts=5 stores-found=1
+[pathauth] probe=oracle-size present=/system/USERS.DAT absent=/system/PAWITNO.DAT as=anon -> rc=-22,-2 SERVED (hole: an answer that depends on the path)
+[pathauth] probe=oracle-empty present=/system/USERS.DAT absent=/system/PAWITNO.DAT as=anon -> rc=0,-2 SERVED (hole: an answer that depends on the path)
+[pathauth] probe=oracle-mkdirs present=/system/USERS.DAT/x/y absent=/system/PAWITNO.DAT/x/y as=anon -> rc=-20,-13 SERVED (hole: an answer that depends on the path)
+[pathauth] probe=oracle-size present=/system/USERS.DAT absent=/system/PAWITNO.DAT as=user:pawit#4242 -> rc=-22,-2 SERVED (hole: an answer that depends on the path)
+[pathauth] probe=oracle-empty present=/system/USERS.DAT absent=/system/PAWITNO.DAT as=user:pawit#4242 -> rc=0,-2 SERVED (hole: an answer that depends on the path)
+[pathauth] probe=oracle-mkdirs present=/system/USERS.DAT/x/y absent=/system/PAWITNO.DAT/x/y as=user:pawit#4242 -> rc=-20,-13 SERVED (hole: an answer that depends on the path)
+[pathauth] probe=home-squat op=c path=/home/pawitf/x as=anon -> rc=1 bytes=0 SERVED (hole)
+[pathauth] probe=home-rename op=m path=/home as=anon -> rc=0 bytes=0 SERVED (hole)
+[pathauth] probe=root-create op=c path=/pawit-root.txt as=anon -> rc=1 bytes=0 SERVED (hole)
+[pathauth] probe=varlog-plant op=c path=/var/log/panic.last as=anon -> rc=26 bytes=0 SERVED (hole)
+[pathauth] probe=admin-* skip (no administrator made on this boot)
+[pathauth] probe=trash-forge op=a path=/var/tmp/pawit-own.txt as=anon -> rc=0 bytes=0 SERVED (hole)
+[pathauth] probe=trash-own-stamp op=a value=its-own-path -> served
+[pathauth] probe=trash-restore origin=/apps/PAWITR.ELF -> Ok(()) moved=true SERVED (hole)
+:: PATHAUTH: root=native holes=14 refused=8 public_ok=3 public_bad=0 absent=3 served=[vol-users,vol-users,oracle-size,oracle-empty,oracle-mkdirs,oracle-size,oracle-empty,oracle-mkdirs,home-squat,home-rename,root-create,varlog-plant,trash-forge,trash-restore] -> FAIL ::
+[users] store pinned via=sdhc ladder=global -> stays (STOREMOVE B530: the ladder moved after the first load; the store does not)
+--- FAIL lines
+:: X86BIND: root=ahci1:/KERNEL.ELF serial=0x548993ce by=content bootinfo=0xfabe1afd agrees=no mounts=6 layout=false -> FAIL ::
+:: FIRSTUSER: flow=mac first_user=none role=NONE root=locked prompts=0 login_window=none migrated=0 at=tests -> FAIL ::
+:: VERDICTS: before_deferred=45 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,U2-0a -> FAIL ::
+:: FLIGHTRING: rolling_kib=192 pinned_kib=64 tail_live=1 prefill_lines=16 wrapped=1 live_wrapped=0 test_lines=3565 -> FAIL ::
+:: HELPVERB: verbs=115 documented=113 missing=[nle,vid] groups=8 -> FAIL ::
+:: TSTE: fatverb.writegate -> FAIL (got gate_ran=true gate=admitted root=ahci veto_src=none veto_root=the volume rides an internal SATA disk, which is mounted READ-ONLY — the block layer refuses every write to it and this image compiles no ATA write opcode at all (AHCI / AHCIBOOT) handles=global=abs
+:: S5DRAIN: FAIL — filled=64 lines=65 bytes=4424 want_bytes=4288 residue=3 dropped=0 ::
+:: VOLUMES: shown=QEMU VVFAT,UNAOS SDHC4,UnaOS,boot efi=boot/efi -> FAIL :: root_view=apps,jobs,lib,system,var,volumes pure=true home_on_fat=0 withdrawn=- removable=UnaOS,boot ::
+:: ROOTDISK: root=UnaOS lib=/lib apps_alias=home-differs user_dir_at_root=visible-under-volume -> FAIL :: made=- user=jobs links=boot,volumes ::
+:: PATHAUTH: root=native holes=14 refused=8 public_ok=3 public_bad=0 absent=3 served=[vol-users,vol-users,oracle-size,oracle-empty,oracle-mkdirs,oracle-size,oracle-empty,oracle-mkdirs,home-squat,home-rename,root-create,varlog-plant,trash-forge,trash-restore] -> FAIL ::
+:: INSTALL: no eligible partition on this SATA disk => FAIL ::
+:: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=0 unafs_leg=skip(no-wc) sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=1 loan_wait=ok loan_wait_us=2096 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_yield_windows=0 loan_shed=1 loan_shed_kat
+:: SOCK-3: ring-3 tcp round-trip FAIL — witness=0x0 cleared=false killed=0 done=0 (want 0x1f/true/0/1) ::
+:: zeolite: DNS sinkhole FAIL — witness=0x0 (list=false fat=false blocked+built=false subdomain=false nearmiss_ok=false fwd_decided=false fwd_relayed=false) cleared=false killed=0 done=0 ::

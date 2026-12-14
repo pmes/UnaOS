@@ -1,0 +1,44 @@
+# PREEMPTAUDIT — native knobs (UNAOS_UNAFS UNAOS_SELFDIAG UNAOS_AHCI UNAOS_AHCI_WRITE UNAOS_AHCIROOT), ./arroyo test 420, x86 QEMU, one at a time
+# base = 99a98dab6, tip = 25624bb35 (PATHAUTH's tip). Note: no UnaFS card attached on these runs (root=boot); PREEMPTAUDIT is a scheduler witness.
+== preempt-base-1
+ 21:20:41 up 2 days,  2:44,  1 user,  load average: 9.21, 12.91, 16.20
+99a98dab6 docs/evidence: the bench's plans, the two failed-save reviews and its state note
+sha=99a98dab
+completion=complete
+:: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=0 unafs_leg=skip(no-wc) sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=0 loan_wait=ok loan_wait_us=2422 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_y
+:: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=0 unafs_leg=skip(no-wc) sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=0 loan_wait=ok loan_wait_us=2124 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_y
+== preempt-base-2
+ 21:49:56 up 2 days,  3:14,  1 user,  load average: 7.65, 8.89, 10.74
+99a98dab6 docs/evidence: the bench's plans, the two failed-save reviews and its state note
+sha=99a98dab
+completion=complete
+:: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=0 unafs_leg=skip(no-wc) sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=0 loan_wait=ok loan_wait_us=2441 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_y
+:: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=0 unafs_leg=skip(no-wc) sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=0 loan_wait=ok loan_wait_us=2133 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_y
+== preempt-base-3
+ 22:40:10 up 2 days,  4:04,  1 user,  load average: 11.49, 13.97, 15.41
+99a98dab6 docs/evidence: the bench's plans, the two failed-save reviews and its state note
+sha=99a98dab
+completion=complete
+:: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=0 unafs_leg=skip(no-wc) sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=2 loan_wait=ok loan_wait_us=2260 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_y
+:: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=0 unafs_leg=skip(no-wc) sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=0 loan_wait=ok loan_wait_us=2267 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_y
+== preempt-tip-1
+ 21:29:28 up 2 days,  2:53,  1 user,  load average: 7.54, 10.63, 13.86
+25624bb35 docs/LEDGER: SR10251 names its evidence files as committed (check.txt, twoboot.txt)
+sha=25624bb3
+completion=complete
+:: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=0 unafs_leg=skip(no-wc) sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=0 loan_wait=ok loan_wait_us=2285 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_y
+:: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=0 unafs_leg=skip(no-wc) sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=0 loan_wait=ok loan_wait_us=2183 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_y
+== preempt-tip-2
+ 22:12:53 up 2 days,  3:37,  1 user,  load average: 27.75, 14.96, 12.62
+25624bb35 docs/LEDGER: SR10251 names its evidence files as committed (check.txt, twoboot.txt)
+sha=25624bb3
+completion=complete
+:: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=0 unafs_leg=skip(no-wc) sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=0 loan_wait=ok loan_wait_us=2542 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_y
+:: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=0 unafs_leg=skip(no-wc) sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=0 loan_wait=ok loan_wait_us=4457 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_y
+== preempt-tip-3
+ 22:56:04 up 2 days,  4:20,  1 user,  load average: 9.79, 12.91, 14.83
+25624bb35 docs/LEDGER: SR10251 names its evidence files as committed (check.txt, twoboot.txt)
+sha=25624bb3
+completion=complete
+:: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=0 unafs_leg=skip(no-wc) sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=0 loan_wait=ok loan_wait_us=2974 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_y
+:: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=0 unafs_leg=skip(no-wc) sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=0 loan_wait=ok loan_wait_us=2186 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_y

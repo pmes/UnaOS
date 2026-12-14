@@ -1,0 +1,55 @@
+# ./arroyo check (CARGO_BUILD_JOBS=4, UNAOS_MEDIA_VECTORS set, nothing downloaded), whole, in a detached worktree of exec-pathauth
+## 9c3c37ccc
+ 04:43:11 up  4:51,  1 user,  load average: 2.18, 3.65, 3.80
+9c3c37ccc witness: PATHAUTH2 vol-* probes walk the mount table's prefixes, not a listing of /volumes
+rc=1
+--- cfg legs, userspace, verdict lines
+✅ x86_64 OK
+✅ aarch64 OK
+✅ bootloader OK
+  · x86-mix-1 (slot 0) 76.8s rc=101
+  · x86-mix-2 (slot 0) 69.5s rc=101
+  · x86-mix-5 (slot 0) 48.2s rc=101
+  · x86-mix-6 (slot 0) 46.7s rc=101
+  · x86-mix-7 (slot 0) 73.8s rc=101
+❌ kernel cfg coverage FAILED (crate unaos-kernel), legs: x86-mix-1 x86-mix-2 x86-mix-5 x86-mix-6 x86-mix-7
+✅ userspace x86_64 OK (15 crates)
+✅ userspace aarch64 OK (11 crates)
+test provider::tests::holocron_daemon_end_to_end ... FAILED
+---- provider::tests::holocron_daemon_end_to_end stdout ----
+thread 'provider::tests::holocron_daemon_end_to_end' (764133) panicked at handlers/vein/src/provider.rs:565:44:
+called `Result::unwrap()` on an `Err` value: Error { kind: InvalidInput, message: "path must be shorter than SUN_LEN" }
+    provider::tests::holocron_daemon_end_to_end
+  ❌ a root-workspace host test suite FAILED
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 25 failing
+GATES: 25 run 24 green -> FAIL  (logs: target/gates/)
+❌ check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)
+legs rc=0: 117
+first error of a red leg:
+error[E0425]: cannot find function `pathwit_desc` in module `crate::arch::syscall`
+   --> crates/kernel/src/fs/pathwit.rs:308:57
+
+## 0cc722203 (the code tip)
+ 06:12:20 up  6:20,  1 user,  load average: 3.36, 4.08, 4.68
+0cc722203 witness: the aarch64 descriptor probes ask target_arch too — the x86 mix legs carry aarch64_el0
+rc=1
+--- cfg legs, userspace, verdict lines
+✅ x86_64 OK
+✅ aarch64 OK
+✅ bootloader OK
+✅ kernel cfg coverage OK (98 legs)
+✅ userspace x86_64 OK (15 crates)
+✅ userspace aarch64 OK (11 crates)
+test provider::tests::holocron_daemon_end_to_end ... FAILED
+---- provider::tests::holocron_daemon_end_to_end stdout ----
+thread 'provider::tests::holocron_daemon_end_to_end' (879783) panicked at handlers/vein/src/provider.rs:565:44:
+called `Result::unwrap()` on an `Err` value: Error { kind: InvalidInput, message: "path must be shorter than SUN_LEN" }
+    provider::tests::holocron_daemon_end_to_end
+  ❌ a root-workspace host test suite FAILED
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 25 failing
+GATES: 25 run 24 green -> FAIL  (logs: target/gates/)
+❌ check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)
+legs rc=0: 122
+first error of a red leg:
+
+# GATE-HOSTTESTS: vein's holocron_daemon_end_to_end binds a unix socket under TMPDIR, which arroyo pins to <tree>/target/host-tests-tmp; from this scratch worktree that path is longer than SUN_LEN. handlers/vein and the holocron crates are unchanged on this branch since base 99a98dab6. SR10251's check (../check.txt) had the same root-workspace suite red at gneiss_pal.

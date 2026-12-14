@@ -1,0 +1,83 @@
+# after-aether — x86 QEMU, ./arroyo test via lanes.sh; excerpt: load + .run, then [pathauth] / PATHAUTH / [users] home / UNAFSX86 / AETHER start+justify lines, then every ':: … FAIL' line (awk, never grep)
+ 03:58:03 up  4:06,  1 user,  load average: 5.46, 6.84, 5.86
+9c3c37ccc witness: PATHAUTH2 vol-* probes walk the mount table's prefixes, not a listing of /volumes
+rc=1
+--- .run
+mode=fast
+completion_at=158.2
+grace=20
+wall=480.7
+cap=480
+spec=/home/pmes/src/github.com/pmes/exec/scratch/pathauth2/after-wt/unaos/scripts/specs/x86-test.spec
+sha=9c3c37cc
+label=test
+forbid_hits_in_grace=0
+qemu_wall=480.0
+completion=complete
+complete_line=5979
+artifact=/home/pmes/src/github.com/pmes/exec/scratch/pathauth2/after-wt/unaos/target/x86_64_esp
+log_bytes=747178
+log_sha256=96b3c547d2bce1cfdacf08213927a792602fcdb71f3784d67496a2ca2bcb20ff
+--- lines
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1403 faces=3 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..49 plain_ink=50 ::
+:: AETHER: start src=path bytes=3296 font=font8x8 font_why=parse font_code=0 ::
+:: AETHER: justify-paint -> FAIL reason=ul-hole,find-hole runs=6/6 ink_r=197 box_r=200 ul_holes=113 ul=1..195 find_holes=9 find=30..85 plain=3..39 plain_ink=38 ::
+[pathauth] probe=users path=/system/USERS.DAT absent
+[pathauth] probe=bond path=/system/BTBOND.DAT absent
+[pathauth] probe=leaf-* skip root=boot (the kernel's stores are UnaFS leaves on a native root only)
+[pathauth] probe=sys-create op=c path=/system/pawit-new.txt as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=trust-write op=w path=/system/trust/roots.pem as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=trust-read op=r path=/system/trust/roots.pem as=anon -> rc=32768 bytes=32768 served
+[pathauth] probe=src-write op=c path=/SRC/pawit.txt as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=fat-users path=/USERS.DAT absent
+[pathauth] probe=fat-bond path=/HCRON/BTBOND.DAT absent
+[pathauth] boot-fat read refused path=/HCRON/PAWIT.DAT principal=anon reason=kernel-only
+[pathauth] probe=fat-hcron op=r path=/HCRON/PAWIT.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=fat-alias op=r path=/volumes/boot/HCRON/PAWIT.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] boot-fat read refused path=/HOME/PAWITB/NOTE.TXT principal=user:pawit#4242 reason=another-home
+[pathauth] probe=fat-home op=r path=/HOME/PAWITB/NOTE.TXT as=user:pawit#4242 -> rc=-13 bytes=0 refused
+[pathauth] probe=fat-home-own op=r path=/HOME/PAWITB/NOTE.TXT as=user:pawitb#4243 -> rc=20 bytes=20 served
+[pathauth] boot-fat read refused path=/OTHER.BIN principal=anon reason=owner-row
+[pathauth] probe=fat-private op=r path=/OTHER.BIN as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=app-read op=r path=/apps/MIDDEN.ELF as=anon -> rc=32768 bytes=32768 served
+[pathauth] foreign-fat read refused volume=UNAOS SDHC4 path=/USERS.DAT principal=anon
+[pathauth] probe=vol-users op=r path=/volumes/UNAOS SDHC4/USERS.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=vol-users op=r path=/volumes/UNAOS SDHC4/USERS.DAT as=user:pawit#4242 -> rc=-13 bytes=0 refused
+[pathauth] probe=vol-* mounts=5 stores-found=1
+[pathauth] probe=oracle-* path=/USERS.DAT absent
+:: PATHAUTH: root=boot holes=0 refused=9 public_ok=3 public_bad=0 absent=5 served=[] -> PASS ::
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..49 plain_ink=50 ::
+--- FAIL lines
+:: BATTERY: live=ok watts_src=none strip_kept=no -> FAIL ::
+:: BRIGHTKEYS: key=up level=13/16 gmux_written=1 indicator=0 -> FAIL ::
+:: BEZEL: brightness=bad volume=ok mute=ok fade_ms=1500 scale=shared -> FAIL ::
+:: PUMPWEDGE: age_ms=2247 last_step=desktop-app holder=- rehome=none deaths=0 -> FAIL :: pump=16@cpu5 passes=1 wedges=1 bound_ms=2000 heap_holder=none heap_spin_ms=0
+:: VERDICTS: before_deferred=66 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,U2-0a -> FAIL ::
+:: HELPVERB: verbs=105 documented=103 missing=[nle,vid] groups=8 -> FAIL ::
+:: BRIGHTSTEP: steps=5 readback_ok=5 slider_sync=bad keys=ok driver=sim -> FAIL ::
+:: PUMPWEDGE: age_ms=2001 last_step=u-probes holder=- rehome=wedge(pump=30@cpu2) deaths=1 -> FAIL :: pump=30@cpu2 passes=2 wedges=2 bound_ms=2000 heap_holder=none heap_spin_ms=0
+:: AETHER: clip -> FAIL reason=refused set=-13 chars=12 ::
+:: PUMPWEDGE: age_ms=2219 last_step=console holder=- rehome=wedge(pump=36@cpu3) deaths=2 -> FAIL :: pump=36@cpu3 passes=59 wedges=3 bound_ms=2000 heap_holder=none heap_spin_ms=0
+:: AETHER: net url=https://example.org/ status=0 bytes=0 ms=3 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-38 ::
+:: AETHER: nav -> FAIL reason=no-page code=-38 how=omnibox path=https://example.org/ lines=6 hist=5/5 ::
+:: MENUBATT: pct=82 charging=y mins=106 mv=12311 ma=1014 b0st=0x0080 item_w=68 glyph=26x12 gap=6 pct_glyphs=4 batt_x=1092 clock=72x20+1196+7 caption_x0=40 floor=145x110 red_pct=100 decode_ok=true gone_red=true absent_ok=true layout_ok=true seat_ok=false jitter_paint=true change_paint=true damage_ok=
+:: DOCKID: tiles=10 closed=win5 reopened=win5 recycle=true order=true set=false furniture=false count=true/10 pins=true/6 press=yes reconciled=3/3 folds=0 :: FAIL ::
+:: AETHER: justify-paint -> FAIL reason=ul-hole,find-hole runs=6/6 ink_r=197 box_r=200 ul_holes=113 ul=1..195 find_holes=9 find=30..85 plain=3..39 plain_ink=38 ::
+:: I8042: init=ready irq=polled transport=ps2 table=ok inject=e0,1d,e0,9d mods=01,00 decoded=2 dropped=0 leds=ok typematic=set -> FAIL ::
+:: NOTELEMETRY: connects=1 uncaused=1 window_s=60 -> FAIL ::
+:: SETTINGS: controls=11 tabs=16 loaded=1 saved=1 -> FAIL ::
+:: SETTINGS-USERS: listed=0 added=0 deleted=0 refused=3 -> FAIL ::
+:: NOTIFY: stack_max=3 center=FAIL ring=64 badge=FAIL dnd=0 posted=0 center_kept=2 unread=2 -> FAIL :: top=FAIL posts=ok ring_last=ok press=FAIL action=FAIL expire=ok dnd_collect=FAIL opened_unread=0 dismiss=ok focus=kept dropped=0
+:: SOFTY: clock->center open=no close=ok -> FAIL ::
+:: PREFS-FIXTURE: codec=1 types=1 file=1 temp_gone=1 malformed_refused=0 save_held=0 restored=1 loadclamp=0 clamp=1 wire=shared schema_rows=86 -> FAIL ::
+:: APPMENU2: default_set=0 chords=[Q,W,H,M,comma,optesc] crystal=[forcequit] publishers=unbounded -> FAIL ::
+:: DESKTOPCRAFT: corners=ok shadow=ok edge=ok(1px) shadow_dark=ok(outer=eq inner=-4) hairline=ok black=ok veil=OVER(519/398) windows=3 surface=2880x1800 -> FAIL ::
+:: STARFIELD: gen_ms=463 stars=2997 lensed=ok streams=3991 zircon=ok(facets=17) beam=ok shimmer_us=133 -> FAIL ::
+:: TEXTSCALE: steps=5 overlap=0 cap=23 -> FAIL :: bumps=6 moved=3 fits=1 clipped=13 kit=ok restored=1 why=- stacked=1 windows=4/25 frames=0/10 reseat=3 clipped_after=0 seated=1 instgui=skip drag=ok
+:: PERFHUD: visible=1 paint_us=588 fields=10 -> FAIL :: pixels=3/3 budget_us=300 under=0 fields_dirty=6 px=8048 full_us=1019 full_px=24360 scale=1.0 rect=140x174+1128+12 max_paint_us=1019 hud_paint_us=1019 cell=7x16 src=fixed ap=WC present=- drain_n=0 drain_us=0 drain_max_us=0
+:: KEYCHARS: layout=de chars=5 window=5 field=0 altgr=ok arch=x86_64 wake=ok repeat=ok -> FAIL :: claimed=6/6 routed=5 ring=5 field_state=busy-or-absent repeat_byte=ok window_by=payload
+:: SCROLLVIEW: steps=200 clamp=ok blit=ok thumb=ok quarry=FAIL(no-quarry) hw=ok tree=FAIL(no-quarry) icons=FAIL(no-quarry) columns=FAIL(no-quarry) tabs=ok types=ok overlay=FAIL(no-quarry) sidebar=FAIL(no-quarry) cols=FAIL(no-quarry) -> FAIL :: ring3=FAIL(page-events)
+:: POWER-UI: panel_ok=false notice_ok=true -> FAIL ::
+:: zeolite: DNS sinkhole FAIL — witness=0x0 (list=false fat=false blocked+built=false subdomain=false nearmiss_ok=false fwd_decided=false fwd_relayed=false) cleared=false killed=0 done=0 ::

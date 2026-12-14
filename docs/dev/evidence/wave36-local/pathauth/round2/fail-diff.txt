@@ -1,0 +1,82 @@
+# FAIL lines (digits as N, first 110 chars, sorted unique), before vs after; x86 QEMU
+=== before-fat2 (169e2650f) -> after-fat (9c3c37ccc)
+3c3
+< :: PATHAUTH: root=boot holes=N refused=N public_ok=N public_bad=N absent=N served=[vol-users,vol-users] -> FAI
+---
+> :: SOCK-N: ring-N tcp round-trip FAIL — witness=NxN cleared=false killed=N done=N (want NxNf/true/N/N) ::
+=== before-native (169e2650f) -> after-native (9c3c37ccc)
+5d4
+< :: PATHAUTH: root=native holes=N refused=N public_ok=N public_bad=N absent=N served=[vol-users,vol-users,oracl
+7c6
+< :: ROOTDISK: root=UnaOS lib=/lib apps_alias=home-differs user_dir_at_root=visible-under-volume -> FAIL :: made
+---
+> :: PWRDRAIN: FAIL — filled=N lines=N bytes=N want_bytes=N residue=N dropped=N ::
+12,13c11,12
+< :: VOLUMES: shown=QEMU VVFAT,UNAOS SDHCN,UnaOS,boot efi=boot/efi -> FAIL :: root_view=apps,jobs,lib,system,var
+< :: XNBIND: root=ahciN:/KERNEL.ELF serial=NxNce by=content bootinfo=NxfabeNafd agrees=no mounts=N layout=false 
+---
+> :: VOLUMES: shown=QEMU VVFAT,UNAOS SDHCN,UnaOS,boot efi=boot/efi -> FAIL :: root_view=apps,home,jobs,lib,syste
+> :: XNBIND: root=ahciN:/KERNEL.ELF serial=NxNcNaN by=content bootinfo=NxfabeNafd agrees=no mounts=N layout=fals
+=== base-aether (99a98dab6) -> after-aether (9c3c37ccc)
+2c2
+< :: AETHER: nav -> FAIL reason=no-page code=-N how=omnibox path=/system/doc/panel.html lines=N hist=N/N ::
+---
+> :: AETHER: justify-paint -> FAIL reason=ul-hole,find-hole runs=N/N ink_r=N box_r=N ul_holes=N ul=N..N find_hol
+5d4
+< :: AETHERPANEL: nav=Some("FAIL reason=no-page code=-N how=omnibox path=/system/doc/panel.html lines=N hist=N/N
+9d7
+< :: BOOTLIST: probe entries=N heavy=N budget_skips=N summary=bad -> FAIL ::
+13d10
+< :: DOCK: strip tiles=N at x=N w=N glyphs=N, probe=(N,N) model=true geom=true restore=true specific=true miss=t
+26d22
+< :: PUMPWEDGE: age_ms=N last_step=net holder=- rehome=wedge(pump=N@cpuN) deaths=N -> FAIL :: pump=N@cpuN passes
+
+# SOCK-3 / PWRDRAIN / ROOTDISK FAIL counts across every run of this arc (flake check)
+base-fat         SOCK3=1 PWRDRAIN=0 ROOTDISK=0
+preempt-base-1   SOCK3=0 PWRDRAIN=1 ROOTDISK=0
+preempt-base-2   SOCK3=0 PWRDRAIN=1 ROOTDISK=0
+preempt-base-3   SOCK3=0 PWRDRAIN=1 ROOTDISK=0
+preempt-tip-1    SOCK3=0 PWRDRAIN=0 ROOTDISK=0
+preempt-tip-2    SOCK3=0 PWRDRAIN=0 ROOTDISK=0
+preempt-tip-3    SOCK3=0 PWRDRAIN=1 ROOTDISK=0
+before-fat       SOCK3=1 PWRDRAIN=0 ROOTDISK=0
+before-fat2      SOCK3=0 PWRDRAIN=0 ROOTDISK=0
+after-fat        SOCK3=1 PWRDRAIN=0 ROOTDISK=0
+before-native    SOCK3=1 PWRDRAIN=0 ROOTDISK=1
+after-native     SOCK3=1 PWRDRAIN=1 ROOTDISK=0
+
+# AETHER start / justify-paint lines
+== base-aether
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..49 plain_ink=50 ::
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..49 plain_ink=50 ::
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1769 faces=3 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..49 plain_ink=50 ::
+== after-aether
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1403 faces=3 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..49 plain_ink=50 ::
+:: AETHER: start src=path bytes=3296 font=font8x8 font_why=parse font_code=0 ::
+:: AETHER: justify-paint -> FAIL reason=ul-hole,find-hole runs=6/6 ink_r=197 box_r=200 ul_holes=113 ul=1..195 find_holes=9 find=30..85 plain
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..49 plain_ink=50 ::
+== SR10251 before-aether (0451edaf, pre-PATHAUTH), from ../before-aether-serial.log
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+:: AETHER: start src=path bytes=3296 font=font8x8 font_why=parse font_code=0 ::
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1434 faces=2 ::
+
+=== base-aether (99a98dab6) -> after-aether2 (0cc722203)
+2c2
+< :: AETHER: nav -> FAIL reason=no-page code=-N how=omnibox path=/system/doc/panel.html lines=N hist=N/N ::
+---
+> :: AETHER: justify-paint -> FAIL reason=ul-hole,find-hole runs=N/N ink_r=N box_r=N ul_holes=N ul=N..N find_hol
+5d4
+< :: AETHERPANEL: nav=Some("FAIL reason=no-page code=-N how=omnibox path=/system/doc/panel.html lines=N hist=N/N
+9d7
+< :: BOOTLIST: probe entries=N heavy=N budget_skips=N summary=bad -> FAIL ::
+26d23
+< :: PUMPWEDGE: age_ms=N last_step=net holder=- rehome=wedge(pump=N@cpuN) deaths=N -> FAIL :: pump=N@cpuN passes
+
+# The aether second-start font fallback (font=font8x8 font_why=parse, justify-paint FAIL), per run: 0451edaf (pre-PATHAUTH) 1 of 1; SR10251 after b2c08223 1 of 1 (../aether-diff.txt); base 99a98dab6 0 of 1; PATHAUTH2 9c3c37ccc 1 of 1; 0cc722203 1 of 1. Not settled: present before both arcs, absent on the one base run.
+
+# after-native2 (0cc722203) booted the SAME card after-native had already written (first user una made, ESP rebuilt at the new commit), so its FIRSTUSER / BOOTFAT / ROOTDISK / ROOTDISKN / XNBIND / VOLUMES lines are a second boot's and are not compared; its PATHAUTH line is read: holes=0 refused=23, home-held refused.

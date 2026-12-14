@@ -865,13 +865,28 @@ boot on a FAT-root boot (R80, owed to its knob).
 - [ ] aarch64 half of the item above: the same body is dispatched unconditionally; no run on aarch64 yet (`tests pathauth` on `kernel8-test` / `test-arm`).
 - [x] **HIGH — any program read any file on the boot FAT, the accounts file and another program's private files included (x86; QEMU-shown, metal-pending).** Every boot-FAT mount was `FatBackend::new_source(.., KERNEL_PRINCIPAL, true, ..)` (world-readable) and `authorize_read` never consulted the descriptor owner rows; reached by `SYS_PATH_READ` on the DEFAULT x86 kernel, by ATTRSURF and by `SYS_SPAWN_PATH`'s image read. On a FAT root that is `/USERS.DAT` (names, salts, PBKDF2 digests) and `/HCRON/BTBOND.DAT`; beside a native root the FAT copies `/boot/USERS.DAT` and `/boot/HCRON/BTBOND.DAT` BOOTFATSEAM's migration leaves; and a file a program created private through `SYS_OPEN`. Now the six boot mounts (`/` on a FAT root, `/boot`, `/apps`, `/lib`, `/volumes/data`, `/volumes/boot`) carry the boot posture (`FatBackend::boot_volume`), and a read by any principal but the kernel's is ONE pure decision, `pathauth_core::boot_fat_read`, on the VOLUME path: (1) the kernel-only set — `USERS.DAT`, `USERS.NEW`, `UNAFS.ATR` wherever named and the whole `HCRON` tree — is refused; (2) a file with a descriptor owner row is read only by its owner or a grantee, judged by the descriptor surface's own `owned_access_ok(.., CAP_READ)` on each arch for the calling task, and only when that task's principal IS the asking one (doubt refuses); (3) the trees the system needs readable are public, and only these: `APPS` and `LIB` (every launch reads the image as the caller), `SYSTEM` (ROOTACL: `system` reads for everyone), `SRC` (the selfhost tree), `EFI`, `BOOT`, `FIRMWARE`, `FW` (loader, kernel, pinned firmware), `DATA` (`/volumes/data`), `SETTINGS` (MACHINE-STORE: reads stay public); (4) `/HOME/<n>/…` is read only by `user:<n>#<uid>` (the home listing itself is public, as the roster is on the glass); (5) a root-level FILE is public; (6) any other root-level directory and everything under it is the kernel's. Every comparison is case-insensitive. The same kernel-only set now guards `SYS_OPEN` (`fs::vfs::el0_locate` and `el0_locate_in` before any walk or create, aarch64 `open_locate`) and the aarch64 root-leaf bus verbs (`cat`, `cp`, `write`, `rm`, `mv`, so `SYS_RENAME`). A refusal says `[pathauth] boot-fat read refused path= principal= reason=` once per reason. Witness `tests pathauth` (`fat-users`, `fat-bond`, `fat-hcron`, `fat-alias`, `fat-home`, `fat-private`, controls `fat-home-own`, `app-read`). **Not claimed (owed):** the descriptor surface on a FAT root keeps its own posture — aarch64 `SYS_OPEN` still READS every row-less boot-FAT file outside the kernel-only set (other users' homes, unnamed trees) and opens a row-less public file read-write (`/system/**` included); x86 path-created FAT files carry no descriptor row (SO35); a FAT home is matched by name, not uid (a user recreated under the same name reads it); a stale slot-keyed owner row (a file removed by a kernel unlink, so no `owned_clear`) can admit its old owner to a reused slot, as `SYS_OPEN` already can; aarch64 asks the owner rows with a FAT mount and a walk per read while any descriptor row is live; aarch64 is compile-checked only.
 - [ ] aarch64 half of the boot-FAT item: compiled; no run on aarch64 yet.
+- **Corrected by PATHAUTH2 (SR10257), from captures with the REAL stores present** (`dev/evidence/wave36-local/pathauth/round2/`):
+  the two `[x]` rows above were shown with `tests pathauth` finding the accounts file absent (`absent=4`), so the
+  "accounts file" half was never exercised. Rerun on this section's tree plus the store-making witness (x86, both
+  roots, the users store made by `users::create_user`, the bond store by `holocron::put` + flush): the FAT root
+  answered `holes=2` — the users service pins its store to the SD card (`[users] store pinned via=sdhc`), mounted at
+  `/volumes/UNAOS SDHC4` with the foreign, world-readable posture, and any program read the live accounts file there
+  (`vol-users … rc=160 SERVED`); the native root answered `holes=14` (the SD copy, and the doors PATHAUTH2 lists).
+  Both close in PATHAUTH2; this section's own probes stayed refused on both roots. PREEMPTAUDIT, judged: three
+  native-knob runs each on base 99a98dab6 and on this section's tip — base `switched=0` PASS, PASS, `switched=2`
+  FAIL; tip PASS three times; the flake predates the arc. The aether lane: the second Aether start's
+  `font=font8x8 font_why=parse` with `justify-paint -> FAIL` appears on the pre-PATHAUTH tree too (0451edaf, in this
+  section's own `before-aether-serial.log`), on this section's after-run, and on both PATHAUTH2 aether runs, and
+  not on the one base run at 99a98dab6: present before either arc, its cause is not settled (`round2/fail-diff.txt`). The "not claimed" list, updated: aarch64 `SYS_OPEN` and the bus verbs on a FAT root
+  now ask `desc_core` (PATHAUTH2 1a, compiled, not run); the kernel-only set now holds on every FAT mount (PATHAUTH2);
+  a FAT home is still matched by name; LUMENFAST still rides `selfdiag`.
 
 ### PATHAUTH2 (LEDGER SR10257, wave36 — design and measure `dev/evidence/wave36-local/pathauth/design2.md`)
 The rule every row below is an instance of, in ONE core both arches call (`pathauth_core`): a ring-3 program acts as its
 own principal on every door; the kernel never acts on a path, name or attribute value a program supplied or could have
 written with more authority than that program; the kernel's own directories and files carry the kernel's owner so the
 ordinary ACL protects them; on doubt, refusal. A row is `[x]` only where a capture at the tip shows it on that arch.
-- [ ] **MEDIUM — the path door was a size and existence oracle (1e, both arches).** `write_as` asked `mt.stat` before any
+- [x] **MEDIUM — the path door was a size and existence oracle (1e; x86 QEMU-shown on the native root, aarch64 compiled only).** `write_as` asked `mt.stat` before any
   authorization: a non-TRUNC write past the end answered `-EINVAL`, an absent path `-ENOENT`, an empty write `0` with no
   authorization at all, and MKDIRS leaked the same way, so any program learned the size and existence of the accounts
   file, the pairing store and files in other homes. Now the door AUTHORIZES FIRST (`fs::pathauth::may_write_at`: WRITE
@@ -880,8 +895,12 @@ ordinary ACL protects them; on doubt, refusal. A row is `[x]` only where a captu
   whatever the path holds. Reads and the attribute surface (`do_get` / `do_set` / `do_list` / `do_stat`) say `-ENOENT`
   only to a caller who may list the nearest existing ancestor (`fs::pathauth::hide_absent`). Witness `tests pathauth`
   `oracle-size` / `oracle-empty` / `oracle-mkdirs` (present vs absent, `anon` and a stranger). Not claimed:
-  `SYS_SPAWN_PATH` still answers `-ENOENT` vs `-EACCES` for an image path in another home.
-- [ ] **HIGH — a program could take a future user's home, or `/home` itself (4a, native root, both arches' VFS).**
+  `SYS_SPAWN_PATH` still answers `-ENOENT` vs `-EACCES` for an image path in another home. Shown (x86 QEMU, native
+  root with the real accounts file, `dev/evidence/wave36-local/pathauth/round2/`): before `oracle-size … -> rc=-22,-2 SERVED`, `oracle-empty … rc=0,-2`,
+  `oracle-mkdirs … rc=-20,-13` for `anon` and the stranger; after, all six `rc=-13,-13 refused`. On a FAT root the
+  oracle probe found no store at `/USERS.DAT` (the store is on another volume, row below) and did not run there.
+- [ ] aarch64 half of the item above: the same `fs::pathauth` body; compiled, no run on aarch64.
+- [x] **HIGH — a program could take a future user's home, or `/home` itself (4a, native root; x86 QEMU-shown, aarch64 compiled only).**
   `/home` was kernel-made with no row and `/` carried none, and a create asks only the parent: any program
   `PATH_W_MKDIRS`'d `/home/<future user>` (HOMEPRIV's `home_owner_row` never rewrote an existing row, so the new user's
   home stayed the program's), or renamed `/home` away and recreated it. Now the kernel's own directories
@@ -898,15 +917,20 @@ ordinary ACL protects them; on doubt, refusal. A row is `[x]` only where a captu
   home — is never adopted: it is renamed to `/home/.held-<name>-<k>` under its own rows and a fresh home is made
   (`pathauth_core::home_verdict`; no free name → the home is refused). The bounded walk also gives every row-less entry
   of a home its user's row at `ensure_home` (was: `settings` and `.holocron` only). Witness `tests pathauth`
-  `home-squat`, `home-rename`, `root-create`. Not claimed: the ACL is per object — a row-less object deeper than the
+  `home-squat`, `home-rename`, `root-create`, `home-held`: before (x86, native root) `home-squat … rc=1 SERVED`,
+  `home-rename path=/home … rc=0 SERVED`, `root-create … rc=1 SERVED`; after all three `rc=-13 refused`, and
+  `[users] home=pawitu held=/home/.held-pawitu-0 row=user:pawit#4242 inside_foreign=true -> fresh home` with the new
+  home's owner the new user's uid (`dev/evidence/wave36-local/pathauth/round2/`). Not claimed: the ACL is per object — a row-less object deeper than the
   walk, or one written by a direct `with_unafs` writer (unafsgrow, nameindex, geodew, unafs fixtures), stays public
   until stamped; a FAT root has no owner attribute: a user recreated under the same NAME reads the old user's FAT home
   (owed: `delete_user` holding the FAT home aside); with no session, UNA's workspace `/` can no longer create there.
-- [ ] **HIGH — `/var/log` was any program's (1c, the directory half; native root).** It was kernel-made and row-less, so a
+- [x] **HIGH — `/var/log` was any program's (1c, the directory half; native root; x86 QEMU-shown).** It was kernel-made and row-less, so a
   program wrote `/var/log/panic.last` (the next boot's "Last session" notice then opened the path it named) and the boot
   witness logs, and could fill the volume through it. Now `/var` and `/var/log` are `machine`, the kernel's files there
   are `machine` (create_row; row-less ones stamped at the first stamp), so no program creates, writes, renames or
-  removes anything there. Witness `varlog-plant`, `varlog-append`.
+  removes anything there. Witness `varlog-plant`, `varlog-append`: before (x86, native root) `varlog-plant
+  path=/var/log/panic.last … rc=26 SERVED`, after `rc=-13 refused`; `varlog-append` did not run on the lane (no
+  `/var/log/boot.last` on that boot). aarch64: compiled only.
 - [ ] **HIGH — the "Last session" notice showed any file to whoever logged in next (1c, the viewer half).**
   `panicscreen::next_boot_service` parsed `<n> <path> <reason>` from `/var/log/panic.last` and "Show log" opened the path
   with `fileview::open` (`mt.stat` + `mt.read`, no ACL). Now the marker is acted on only when its own row is `machine`
@@ -918,7 +942,7 @@ ordinary ACL protects them; on doubt, refusal. A row is `[x]` only where a captu
   record, said; the kernel no longer appends the next boot's outcome into a program's record (bootwit's
   `fill_next_boot` reads only `/var/log`, where no program writes). Host test `the_panic_notice_acts_only_on_the_kernels_marker_and_log`;
   witness `varlog-plant` (the plant itself is refused).
-- [ ] **HIGH — one Restore click moved a program's file wherever it named (1d).** `trash_core::restore` renamed
+- [x] **HIGH — one Restore click moved a program's file wherever it named (1d; x86 QEMU-shown on the native root, host-tested).** `trash_core::restore` renamed
   `<home>/.Trash/<name>` to the item's `una:trash-origin` as KERNEL_PRINCIPAL, and that key was not reserved, so a
   program stamped its own file `una:trash-origin=/apps/X.ELF` (or `/system/types/…`, `/lib/…`) and the restore moved
   it there. Now: (a) `trash_core::restore` puts an item back only under the restoring person's home
@@ -930,7 +954,10 @@ ordinary ACL protects them; on doubt, refusal. A row is `[x]` only where a captu
   root (`fs::pathauth::session_principal`, both arches: the aarch64 session is now read too), as the kernel only with no
   session — the console's own Trash in `/home`, which is `machine`, so no program plants an item there — and on a FAT
   root (no ACL; (a) is the guard). Host test `restore_refuses_a_forged_origin` (trash_core, with its mutation); witness
-  `trash-forge`, `trash-own-stamp`, `trash-restore`. Judged with it, every kernel action that takes a target from a
+  `trash-forge`, `trash-own-stamp`, `trash-restore`: before (x86, native root) `trash-forge … rc=0 SERVED`,
+  `trash-restore origin=/apps/PAWITR.ELF -> Ok(()) moved=true SERVED`; after `trash-forge … rc=-13 refused`,
+  `trash-restore … Err("origin /apps/PAWITR.ELF is outside /home") moved=false refused`, the control
+  `trash-own-stamp … served` both times. aarch64: compiled only. Judged with it, every kernel action that takes a target from a
   file or an attribute (`dev/evidence/wave36-local/pathauth/design2.md` §1d): APPRES — FIXED: a program a user put in a
   home made the kernel write its signature and doc types into `/system/filetypes` (and attributes onto any image it
   could read) as KERNEL; now the registry learns (cache, publish, the signature's opener, `registrants`) only from an
@@ -991,15 +1018,20 @@ ordinary ACL protects them; on doubt, refusal. A row is `[x]` only where a captu
   administrator; `tests rootacl` MACHINESTOREOPEN now expects `admin=refused`), and the aarch64 K1 descriptor-ACL
   records `/acl-*` on the native root (`pathauth_core::kernel_record` in the same path wall: their `owner`, `name`, `fc`
   are data the kernel rebuilds owner rows from, so no principal but the kernel touches them). Witness
-  `admin-rename-system`, `admin-unlink-store`.
-- [ ] **HIGH — on a FAT root the accounts file could sit on a world-readable volume (the store on another FAT mount).**
+  `admin-rename-system`, `admin-unlink-store` — compiled; they ran on no lane in this arc (the witness's made user was
+  not the administrator on either lane: `probe=admin-* skip (no administrator made on this boot)`).
+- [x] **HIGH — the accounts file could sit on a world-readable volume (the store on another FAT mount; x86 QEMU-shown on both roots).**
   PATHAUTH refused the kernel-only set (`USERS.DAT`, `USERS.NEW`, `UNAFS.ATR`, the `HCRON` tree) on the six boot-FAT
   mounts only; the users service may pin its store to another FAT volume (the QEMU FAT-root lane pins it to the SD card,
   `[users] seat store=fat:/USERS.DAT … via=sdhc`), mounted at `/volumes/<name>` with the foreign posture, world-readable
   — so any program read the accounts file there by path. Now `FatBackend::authorize_read` and `authorize_write` refuse
   `pathauth_core::kernel_only` of the volume path to every principal but the kernel on EVERY FAT mount, the mount
   principal included, said once per boot per operation as `[pathauth] foreign-fat <read|write> refused volume=…
-  path=… principal=…`. Witness `tests pathauth` `vol-users` / `vol-bond` (each mounted volume that holds the store).
+  path=… principal=…`. Witness `tests pathauth` `vol-users` / `vol-bond` (each mount but `/` that holds the store):
+  before, FAT root `vol-users path=/volumes/UNAOS SDHC4/USERS.DAT as=anon -> rc=160 bytes=160 SERVED (hole)` (the
+  live accounts file), native root the same path `rc=32 SERVED` (the SD card's old copy); after, both `rc=-13
+  refused` with `[pathauth] foreign-fat read refused volume=UNAOS SDHC4 path=/USERS.DAT principal=anon`
+  (`dev/evidence/wave36-local/pathauth/round2/`). aarch64: the same `FatBackend`; compiled only.
 
 ### Aether enforces the web's security model (AETHERORIGIN, LEDGER SR86 — `handlers/aether/src/security/`)
 
