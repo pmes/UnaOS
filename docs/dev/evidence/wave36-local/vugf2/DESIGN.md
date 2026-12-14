@@ -1608,6 +1608,9 @@ key codes itself, a second copy of behaviour that belongs in one core (R108). **
 WITHOUT D1 with pointer, ACTION, RESIZE, the menu and the close sheet; text entry and key shortcuts stay off and the
 `vugcad` window answers a key with nothing (no local decode table). When D1 lands, C3 gains keys by calling it. The
 C6 test's typist legs that type are SKIP `no-D1` until then; the pointer and menu legs run.
+[CLOSED 2026-12-15: keyname_core (KEYNAMECORE, SR1399, from 6ac00389a) is on `exec-vugf2`; the `vugcad` key path
+calls `keyname_core::ring_key` (Char with no modifier, Named by its GTK name, chords dropped) and the selftest's key
+leg reads `keys=ok(...)`; not run on any build.]
 
 ## Open points
 
