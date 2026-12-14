@@ -342,3 +342,38 @@ is there, then write). The tree was restored afterwards with `git apply -R`. The
 
 The old code's deleting is shown by reading, at the lines cited above (9f3737330). No run was made of the old code
 over a planted file.
+
+## Executor notes, round 3 (review R2, 2026-12-14)
+
+REVIEW-R2 passed the branch with conditions and closed the blocker. This round carries the three conditions, in commit
+39c3a9a98:
+- **C2a:** `live::key_route` now notes every key down and up at its top (`ops::note_key_event`), before every door
+  inside it. The first key-down after Quarry got the keyboard back counts as held until its own key-up: a
+  `PressState`'s `seen_focused` is cleared by a key event Quarry sees while it does not hold the keyboard. The
+  status line for that case is "nothing deleted: the first key after Quarry got the keyboard back does not confirm;
+  release it and press again". New leg `focus=kept`: click-arm; a key released elsewhere; `E` pressed where Quarry
+  does not see its down; then `E`'s repeat arrives in Quarry. It is ignored (`reason=focus`) and the file is kept.
+  This was done inside Quarry's code; no router file and no guarded file was touched. **Residue:** if the keyboard
+  leaves Quarry and comes back with no key event reaching Quarry's router in between (focus moved by the pointer
+  alone), and a key's down was taken by a door ahead of Quarry in the x86 router (`launcher`, `appswitch`,
+  `shortcuts`, `shotsel`, `softy` in `wc_route_event`), that key's first repeat in Quarry reads fresh. Closing it
+  needs either a note in the router before those doors (arch/x86_64/syscall.rs, not guarded, but outside Quarry) or
+  a focus-change count in wm.
+- **C3a:** on the menu's Return road (`PICK_MENU_KEY`), the arm notice says "choose Click again: Delete" only. It
+  says "press the key again or choose Click again: Delete" only for a key verb (`D`, Shift+Delete).
+- **C7a:** the fixture no longer calls `removable::service`; it only reads what the main loop mounted. The arm and
+  key state is a `PressState`. The real presses use `LIVE`. The fixture's legs make their own instance and no longer
+  write `MENU_DEL`: the `label` leg asks `label_for(del_kind(..), ..)`, the same function `Item::label` uses. The
+  fixture still shares the undo journal (the `mixed` leg's one batch) and posts toasts, on test builds only.
+- The four C4 gaps the reviewer lists are written at `CardArm`: the 8.3 alias spelling, files added inside an armed
+  folder, empty files sharing the key (0, 0), and a same-size replacement that reuses the cluster within 5 s.
+
+Runs at 39c3a9a98, all type-checks rc=0:
+- x86 shipping set `wc,quarry,facet,login`;
+- x86 lane set `wc,quarry,facet,login,witness,tests-at-boot,ehcihid`;
+- aarch64 `desktop_firmware,quarry,baremetal,pi,login`.
+
+There was one lane run. It completed (`completion=complete`, wall 301.2 s), and the fixture ran on a task
+(`[tests] remtrash on=task cpu=2`). Serial log: `remtrash-r2-lane-serial.log`.
+
+`:: REMTRASH: card=UNAOS clobber=refused trash=refused,kept norm=refused notcard=passthrough nosession=refused label=immediate quarry=armed,deleted soon=kept repeat=ignored,deleted clickkey=deleted focus=kept swap=rearmed,kept rearm=kept perm=armed dock=refused mixed=[trashed=1 refused=1 deleted=0] home=trashed -> PASS ::`
