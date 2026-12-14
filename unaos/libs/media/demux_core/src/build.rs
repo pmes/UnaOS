@@ -1635,6 +1635,14 @@ impl<S: Sink> MuxStream<S> {
         }
     }
 
+    /// STREAM-FMP4 (SR1406): the time the written fragments hold ([`Fmp4Stream::written_ns`]); 0 on the other layouts.
+    pub fn written_ns(&self) -> u64 {
+        match self {
+            MuxStream::Fmp4(m) => m.written_ns(),
+            _ => 0,
+        }
+    }
+
     /// [`Mp4Stream::track`] (never refused) or [`MkvStream::track`] (refuses a codec it does not write, by name).
     pub fn track(&mut self, spec: TrackSpec) -> Result<usize, alloc::string::String> {
         match self {

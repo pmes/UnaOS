@@ -238,12 +238,17 @@ pub struct Options {
     /// The PCM's (rate, channels) when the face knows it before the first audio (`Renderer::format`): [`estimate`] and
     /// the `PcmSink` road read it; the host's road names it per call.
     pub audio_fmt: Option<(u32, u16)>,
+    /// STREAM-FMP4 (SR1406): the MP4 written FRAGMENTED (`build::MuxStream::begin_fragmented`, the default rule: 1 s
+    /// fragments at video keyframes, the `mfra` at the end): it can be played while it is written, and a stopped or
+    /// interrupted export leaves it whole up to its last fragment. False (the default): the progressive MP4, its moov
+    /// at the end. Matroska ignores it.
+    pub fragmented: bool,
 }
 
 impl Options {
     /// `video` and `audio` into an MP4, no chapters, reels (2, 2).
     pub fn new(video: alloc::boxed::Box<dyn Encoder>, audio: AudioOut) -> Options {
-        Options { video, audio, container: Container::Mp4, chapters: Vec::new(), reels: (2, 2), audio_fmt: None }
+        Options { video, audio, container: Container::Mp4, chapters: Vec::new(), reels: (2, 2), audio_fmt: None, fragmented: false }
     }
 }
 

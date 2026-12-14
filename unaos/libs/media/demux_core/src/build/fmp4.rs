@@ -135,6 +135,8 @@ pub struct Fmp4Stream<S: Sink> {
     seq: u32,
     held_bytes: u64,
     fragments: u64,
+    /// The clock track's ticks in the fragments written.
+    written: u64,
 }
 
 impl<S: Sink> Fmp4Stream<S> {
@@ -143,7 +145,7 @@ impl<S: Sink> Fmp4Stream<S> {
         let one = super::mp4(&[], &Mp4Options::default());
         let n = u32::from_be_bytes([one[0], one[1], one[2], one[3]]) as usize;
         sink.write_at(0, &one[..n])?;
-        Ok(Fmp4Stream { sink, end: n as u64, video_bytes: 0, rule, x: Mp4Extras::default(), tracks: Vec::new(), moov: false, seq: 0, held_bytes: 0, fragments: 0 })
+        Ok(Fmp4Stream { sink, end: n as u64, video_bytes: 0, rule, x: Mp4Extras::default(), tracks: Vec::new(), moov: false, seq: 0, held_bytes: 0, fragments: 0, written: 0 })
     }
 
     fn late(&self, what: &str) -> Result<(), String> {
@@ -249,6 +251,7 @@ impl<S: Sink> Fmp4Stream<S> {
         self.end = Out::at(&out);
         drop(trafs);
         let c = self.clock();
+        self.written += self.tracks[c].ticks;
         if self.rule.mfra {
             // The fragment's first sync sample of the clock track: its pts and its 1-based number.
             let t = &mut self.tracks[c];
@@ -285,6 +288,11 @@ impl<S: Sink> Fmp4Stream<S> {
     /// The fragments written whole so far: from the first one the file is whole, up to its last.
     pub fn fragments(&self) -> u64 {
         self.fragments
+    }
+
+    /// The time the written fragments hold (ns, the clock track's): what a file cut now plays.
+    pub fn written_ns(&self) -> u64 {
+        self.tracks.get(self.clock()).map_or(0, |t| (self.written as u128 * 1_000_000_000 / t.spec.timescale.max(1) as u128) as u64)
     }
 
     /// Write the held fragment, the moov when no fragment was ever cut, then the `mfra` (the rule's); the sink and the
