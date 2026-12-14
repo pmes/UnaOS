@@ -2434,3 +2434,6 @@ refs/remotes/origin/exec-rmbp-vugnames     d48264d3 IN-FLIGHT cloud             
 refs/remotes/origin/exec-rmbp-vugquadric   1094b823 IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-vugvolgraded 04e29786 IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-vugvolmesh   066553e9 IN-FLIGHT cloud                     2026-12-14
+refs/remotes/origin/exec-fatreplace 44529177a IN-FLIGHT rmbp 2026-12-14
+refs/remotes/origin/exec-ledgerclassb e92d9fbe6 IN-FLIGHT rmbp 2026-12-14
+refs/remotes/origin/exec-striaunited-kernel 5b1e3a63f IN-FLIGHT rmbp 2026-12-14
