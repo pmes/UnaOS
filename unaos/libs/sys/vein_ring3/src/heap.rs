@@ -365,6 +365,37 @@ mod tests {
         assert_eq!(h.try_grow(1 << 20), 0);
     }
 
+    /// MEMROOM (SBRKCEIL R8, third review 1): Holocron's request gate admits a request when `spare + room >=
+    /// REQ_WORST`. Replay the handlers' allocations, all live at once and in their order, on a heap that has exactly
+    /// `REQ_WORST` bytes (at least `GROW_MIN`): every one must be served.
+    #[cfg(feature = "tls")]
+    #[test]
+    fn holocron_request_worst_fits() {
+        use crate::holocron::{FILE_CAP, REQ_WORST};
+        use holocron_core::frame::FRAME_MAX;
+        // The heap never grows by less than GROW_MIN, so that is the least a gate's figure can mean.
+        let have = REQ_WORST.max(GROW_MIN);
+        let h = arena(have);
+        assert_eq!(h.try_grow(have), have);
+        let path_req = una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX;
+        let steps: [(&str, usize); 7] = [
+            ("request-body", FRAME_MAX),
+            ("read-buf", una_abi::PATH_IO_MAX),
+            ("path-req", path_req),
+            ("out", FILE_CAP),
+            ("copy", FILE_CAP),
+            ("reply-body", FRAME_MAX),
+            ("reply-frame", FRAME_MAX),
+        ];
+        unsafe {
+            for (what, n) in steps {
+                let p = h.alloc(Layout::from_size_align(n, 1).unwrap());
+                assert!(!p.is_null(), "{what} ({n} B) refused in a heap of {have} B (REQ_WORST = {REQ_WORST})");
+            }
+        }
+        assert_eq!(h.grow.calls.get(), 1, "served from the working set, no further SYS_SBRK");
+    }
+
     #[test]
     fn exhaustion_is_null_not_a_crash() {
         let h = arena(GROW_MIN * 2);

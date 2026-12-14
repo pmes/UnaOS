@@ -212,8 +212,8 @@ fn on_unafs(path: &str) -> bool {
 
 // ---- the store: SYS_PATH_READ / SYS_PATH_WRITE ----------------------------------------------------------
 
-/// A secret file's ceiling on read (header + SECRET_MAX + tag, generously).
-const FILE_CAP: usize = 64 * 1024;
+/// A secret file's ceiling on read (header + SECRET_MAX + tag, generously); shared with the request gate's bound.
+use vein_ring3::holocron::FILE_CAP;
 
 fn path_req(path: &str, flags: u16, offset: u64, data: &[u8]) -> Option<Vec<u8>> {
     let p = path.as_bytes();
@@ -230,8 +230,11 @@ fn path_req(path: &str, flags: u16, offset: u64, data: &[u8]) -> Option<Vec<u8>>
 }
 
 /// The whole file (`flags` 0) or a directory's listing (`PATH_R_LIST`): `Ok(None)` when absent.
+/// MEMROOM (SBRKCEIL R8, third review 1): `out` is reserved ONCE at `FILE_CAP` (fallibly) and the cap is checked
+/// before each append, so it never doubles through the heap's classes; the peak is what `REQ_WORST` counts.
 fn read_all(path: &str, flags: u16) -> Result<Option<Vec<u8>>, StoreError> {
     let mut out = Vec::new();
+    out.try_reserve_exact(FILE_CAP).map_err(|_| StoreError)?;
     let mut buf = alloc::vec![0u8; PATH_IO_MAX];
     loop {
         let req = path_req(path, flags, out.len() as u64, &[]).ok_or(StoreError)?;
@@ -245,10 +248,12 @@ fn read_all(path: &str, flags: u16) -> Result<Option<Vec<u8>>, StoreError> {
         if r == 0 {
             break;
         }
-        out.extend_from_slice(&buf[..r as usize]);
-        if out.len() > FILE_CAP {
+        if out.len() + r as usize > FILE_CAP {
+            holocron_core::zero::wipe(&mut buf);
+            holocron_core::zero::wipe(&mut out);
             return Err(StoreError);
         }
+        out.extend_from_slice(&buf[..r as usize]);
     }
     holocron_core::zero::wipe(&mut buf);
     Ok(Some(out))
@@ -560,9 +565,9 @@ fn state_name(s: RingState) -> &'static [u8] {
     }
 }
 
-/// MEMROOM (SBRKCEIL R8): one request's worst case on the heap — the request frame, the reply frame and the sealed
-/// file each read and re-sealed (an estimate over `frame::FRAME_MAX`, not a measurement).
-const REQ_WORST: usize = 6 * frame::FRAME_MAX;
+/// MEMROOM (SBRKCEIL R8, third review 1): one request's worst case on the heap, from the handlers
+/// (`vein_ring3::holocron::REQ_WORST`: the read buffer, `out` at `FILE_CAP` and one copy, three frames, a page).
+use vein_ring3::holocron::REQ_WORST;
 /// What Holocron grows its heap to at start: two requests' worst case (the ring read and its re-seal, and a reply).
 const WORKING_SET: usize = 2 * REQ_WORST;
 
