@@ -128,3 +128,24 @@ mutation, no aarch64 run, no repeat:
   instead of the whole-edit sum (round 2: need_kib=6666).
   live_late_ms=-10/267 (condition 9, REPORTED, not judged): the latest shown picture was 267 ms behind the first
   picture's pace; edl_live=4/4 shown this run (7/7 in round 2), dropped pictures not judged.
+
+ROUND 4 (2026-12-14) — confirm review of 30b9a702b carried (049159467: B3 Options.channels = Some(2), AudioOut refuses
+a count over 2; B4 room leg at 1 MiB must refuse from the edit's sum with no reel=, a second leg at 4 KiB must name the
+reel; A read_open). ONE x86 run at 049159467 (x86-typed.sh x86-run17 300), the same knob line and typed tests stria:
+  :: STRIA: edl dims size=2147483648x3221225472 runs=4 old_need_kib=2050 -> refused ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room need_kib=6666 room_kib=1024 ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room reel=STRIAREL need_kib=256 room_kib=4 ::
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=5 audio=ok drift_ms=18 late_max_ms=32 dropped=77 clock=audio edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=4/4 live_pcm=35280/35280 live_hash=same live_late_ms=-27/253 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=6650 brk_kib=3172/5500/7784/7784/7784 live_kib=512/982/2058/704/704 c_ms=20 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=5 audio=ok drift_ms=18 -> PASS ::
+  lane rc 1 TRUNCATED (the deferred battery's zeolite marker, as every round); x86-stria.spec replay: MBENCH PASS 5/5, 0
+  forbidden.
+  PACING, the three runs side by side (shown = edl_live's count; film frames/dropped from the film leg):
+    run   code        film frames/dropped  edl_live  live_late_ms  c_ms
+    15    5449a8800   31/51                7/7       (not reported) 11
+    16    bd7321aab   37/45                4/4       -10/267        15
+    17    049159467    5/77                4/4       -27/253        20
+  shown stayed at 4 in both runs on the merged core, but c_ms did NOT stay near run15's 11: it rose to 15, then 20, and
+  the film leg (which shares none of the merged core's sound path) fell to 5 frames in run17. The box was loaded
+  (uptime at the end of run17: load 6.44 / 9.62 / 10.04 over 1/5/15 min). These runs cannot separate box load from a
+  sound-path cost in the merged core; the coordinator's test (low shown at an unchanged c_ms) was not met, so
+  STRIALIVEPACE is NOT filed. A quiet-box run would decide it.
