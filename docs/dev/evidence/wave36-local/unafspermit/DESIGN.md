@@ -585,3 +585,43 @@ O3: the cloud CAN compute what dropping a snapshot returns: the blocks in that s
 snapshot's runs and not reached by its live walk, from `snapshot_blocks` of every retained generation plus the live
 walk. The one gap is the live tree's spill-index blocks, which the cloud's walk does not see; such a block can be
 counted as returned when the live tree still holds it. No crate count is needed for the rest.
+
+# ROUND 3 CONDITIONS (measurer + seat)
+
+Round 3 (3cf79efdd) measured PASS with these conditions; they bind the build and supersede round 3 where they differ.
+
+1. `replace_fresh` also charges the new inode's own extent spill (`write_inode` in `create_file_with_attrs_inner`,
+   fs.rs:4016: many small inline attributes leave little room for inline extents) through the same encoder as
+   `attr_spills`; `room_threshold_per_verb` adds an attribute set that spills the inode and a parent directory large
+   enough that its rewrite nearly spends the reserve; "no run answers NoSpace after a landed permitted drop" must hold
+   there, or the charge adds the directory record (built: the charge adds the directory's rewrite).
+2. When the empty prefix already passes and the op still answers NoSpace, the charge is wrong: a debug assertion,
+   nothing removed, never a loop.
+3. (seat) A permit is REFUSED on a chunked op: `nospace_room` ignores a permit when `chunk_span` split the write; only
+   `replace_data`, `replace_fresh` and the unsplit `write_data` carry one. Round 3's "sized for the whole
+   data.len()" is DROPPED for the split path. Tested.
+4. `drop_versions` returns a named struct: `map_change: i64` (the refmap's unsaturated free count after minus
+   before), `data_free_change: u64` (the change in `free_blocks()`, what a person can use), `removed: Vec<(u64,u64)>`.
+   The negative `map_change` case is tested.
+5. (seat) C5 (selfdiag.rs:150-151) does NOT move to `put_file_atomic`: it becomes the in-place form the non-selfdiag
+   path uses (x86 syscall.rs:30934: truncate(path, 0) then write), so selfdiag and normal kernels behave alike, owner
+   and grant rows are kept, and no `<path>.new` of the caller's is touched. Its own selfdiag-kernel test (one run).
+6. (seat) C9 (trash.rs:136) is DROPPED: the index file is only used on volumes with no object identity (FAT), where
+   nothing was masked, and a temp copy can fail on a full volume after the move already happened.
+7. Evidence states what `put_file_atomic` costs the other stores: the whole new size is needed while the old exists;
+   on a full volume the old copy is kept and the store says nothing beyond the `[fs] full` line and the toast;
+   bootwit's `boot.last` unchanged means the next boot reuses its number.
+8. C7/C8 (panicscreen): `put_file` kept for the panic marker (C7 dropped); only `boot.last` (C8) atomic, and only if
+   the panic path's hold and heap budget cover the swap (read; if not, both stay and the evidence says so).
+9. The QUEUE entry for the two streaming writers (export.rs:289, shotmask.rs:414) says this arc makes the loss
+   reachable (an export over an existing name on a full volume loses the old output and leaves a partial new one) and
+   that export should call fit before it starts.
+10. Carried ring: the push of the replaced contents under the cap removes that file's own oldest version, counted in
+    `versions_dropped`, never `versions_permitted`, also when a permit was in force (the listed drop lands first on the
+    old id, then the push). `replace_fresh_keeps_the_replaced_contents_as_newest` asserts carried entries keep their
+    seq and the ledger row moves to the new id. Documented: `replace_fresh` now keeps the replaced data blocks, so a
+    volume fills faster.
+11. `./arroyo check` ONCE on commit 4's tree (the kernel lines), LAWS line 309.
+Runs (binding): the go-red test red at commit 1, then green; `cargo test --release -p unafs` once at the last commit;
+the named mutation ("the removal ignores the list") once; the selfdiag test of item 5 once; the kernel FILEVERSIONS
+leg (K1) once on its lane. No other mutations, no repeats.
