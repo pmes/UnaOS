@@ -45,6 +45,7 @@
 | UNA | yes | yes | vessel `una` (panes = handler cores) |
 | LUMEN | yes | yes | vessel `lumen` (Vein's face; `vein_ring3`) |
 | VUG (+VUGX/VUGC/VUGK variants) | yes | yes | Vug |
+| VUGCAD (`user-vug --bin vugcad --features cad`, VUGF2 C3/C4; `build_user_vugcad_x86` in `test_x86_64` and `esp_x86`, staged `APPS/VUGCAD.ELF`) | yes | type-checked (`user-vug+cad` matrix row); no aarch64 caller | Vug (the UnaOS face of `vugface_core`, `View<()>`); keys do nothing until D1 (KEYNAMECORE) |
 | PREFS, NET, DIAG, BIG | yes | no aarch64 recipe found | probes/fixtures (owner `unverified`) |
 | ABIPROBE | committed fixture (`unaos/fixtures/ABIPROBE-v1.ELF`), never rebuilt by the image | no | the ABI gate (`tests abielf`, B693) |
 | MICRING3 | yes (build_user_micring3_x86, B744; builder stages it) | no | `tests micring3` fixture (`unaos/crates/user-micring3`, B736) |

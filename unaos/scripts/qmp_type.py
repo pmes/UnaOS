@@ -258,6 +258,7 @@ def main():
     ap.add_argument("--wait", type=float, default=11.0, help="seconds to boot before typing")
     ap.add_argument("--text", default="", help="characters to type via send-key")
     ap.add_argument("--enter", action="store_true", help="press Enter after the text")
+    ap.add_argument("--chord", action="append", default=[], help="VUGF2: after the text, ONE send-key of these comma-separated qcodes held together (e.g. meta_l,q for Cmd-Q, esc alone); repeatable, --char-delay apart")
     ap.add_argument("--char-delay", type=float, default=0.18)
     ap.add_argument("--postwait", type=float, default=2.0, help="seconds after typing before the shot")
     # XHCIKBD: `--out` is optional now — the burst fixture wants no screendump. Every pre-existing
@@ -346,6 +347,13 @@ def main():
         time.sleep(a.char_delay)
     if a.enter:
         qmp.execute("send-key", {"keys": [{"type": "qcode", "data": "ret"}]})
+    for c in a.chord:
+        keys = [k for k in c.split(",") if k]
+        r = qmp.execute("send-key", {"keys": [{"type": "qcode", "data": k} for k in keys]})
+        if "error" in r:
+            raise SystemExit(f"[qmp] send-key chord {c!r} failed: {r['error']}")
+        print(f"[qmp] chord {c!r} sent", file=sys.stderr)
+        time.sleep(a.char_delay)
 
     if a.bursts > 0:
         keys = [k for k in a.burst_keys.split(",") if k]

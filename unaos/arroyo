@@ -5522,6 +5522,14 @@ X86_TEST_SPEC="${WORKSPACE_DIR}/scripts/specs/x86-test.spec"
 # is this same variable, so the two readings cannot drift apart. `UNAOS_SPLASHLANE` is set only by
 # `test_splash`'s re-exec, so nothing else in this script can land here.
 [ -n "${UNAOS_SPLASHLANE:-}" ] && X86_TEST_SPEC="${WORKSPACE_DIR}/scripts/specs/x86-splash.spec"
+# VUGF2 C6: THE VUGCAD TYPIST LEG ends on the app's own line, not on the battery's: the selftest line on the plain
+# build (x86-vugcad.spec), the closehold alive line on the `wc` build (x86-vugcad-wc.spec, K2's gate legs 1-3). The
+# battery's zeolite metrics line can print before the typist has typed, so x86-test.spec's COMPLETE would end the run
+# under it. `UNAOS_VUGCADTYPIST` is arroyo-only (as UNAOS_INSTTYPIST): it arms the typist and picks the spec.
+if [ -n "${UNAOS_VUGCADTYPIST:-}" ]; then
+    if [ -n "${UNAOS_WC:-}" ]; then X86_TEST_SPEC="${WORKSPACE_DIR}/scripts/specs/x86-vugcad-wc.spec"
+    else X86_TEST_SPEC="${WORKSPACE_DIR}/scripts/specs/x86-vugcad.spec"; fi
+fi
 
 # Ask the settled capture whether the run reached its end. Sets three globals for the caller:
 #   X86_TEST_VERDICT  complete | truncated | nosignal | unknown
@@ -5654,6 +5662,11 @@ x86_pick_capture_spec() {
     # line arms UNAOS_SELFHOST, whose arm below would skip the replay; this lane stubs the selfbuild staging and has its own spec.
     if [ -n "${UNAOS_ZENBOOKLANE:-}" ]; then
         X86_REPLAY_SPEC="$X86_ZENBOOK_SPEC"
+        return 0
+    fi
+    # VUGF2 C6: the VUGCAD typist leg replays the spec that ended it (X86_TEST_SPEC, set above from UNAOS_WC).
+    if [ -n "${UNAOS_VUGCADTYPIST:-}" ]; then
+        X86_REPLAY_SPEC="$X86_TEST_SPEC"
         return 0
     fi
     if [ -n "${UNAOS_SELFHOST:-}" ]; then
@@ -5921,6 +5934,49 @@ x86_install_typist() { # $1 = QMP port, $2 = the capture arroyo is about to writ
     echo "[typist] install sequence typed: install / install global 2 / install global 1 / install --gui + Enter + Enter" >&2
 }
 
+# VUGF2 C6 (DESIGN §R2.9, §R3.3): the VUGCAD typist. Every burst holds on a line the previous one caused, as above.
+# Plain build (no UNAOS_WC): `login <name> <password>` with the LOGINST fixture's pair, read by awk out of the ONE
+# line that holds it (fs/users.rs `boot2_login_entry`) and never written a second time; hold on `logged in as`; then
+# `bg /apps/VUGCAD.ELF --selftest`. The pair appears only in this typist's transcript (target/vugcad-typist.log),
+# which is never copied into docs/dev/evidence.
+# `wc` build: K2's gate legs 1-3 (x86-vugcad-wc.spec): PULSE.ELF + Cmd-Q (killed at the bound), VUGCAD.ELF clean +
+# Cmd-Q (closed), VUGCAD.ELF --closehold + Cmd-Q (asked) and Esc (the sheet's Cancel). No login on this build.
+x86_vugcad_typist() { # $1 = QMP port, $2 = the capture arroyo is about to write, $3 = the verb's wall
+    local port="$1" log="$2" secs="$3" budget
+    budget=$(( secs > 40 ? secs - 20 : secs ))
+    local -a q=(python3 "${WORKSPACE_DIR}/scripts/qmp_type.py" --port "$port" --connect-timeout 900
+                --marker-log "$log" --marker-timeout "$budget" --char-delay 0.10 --postwait 0)
+    if [ -z "${UNAOS_WC:-}" ]; then
+        local pair
+        pair="$(awk -F'b"' 'index($0,"fn boot2_login_entry()") { split($2,n,"\""); split($3,w,"\""); print n[1] " " w[1]; exit }' \
+                "${WORKSPACE_DIR}/crates/kernel/src/fs/users.rs")"
+        [ -n "$pair" ] && [ "${pair#* }" != "$pair" ] || { echo "[typist] no login pair read from fs/users.rs boot2_login_entry — nothing typed" >&2; return 1; }
+        "${q[@]}" --marker '[crispy] theme=' --marker ':: zeolite: resolver bound :53' \
+                  --wait 4 --text "login ${pair}" --enter || return $?
+        # The marker check (2026-12-14, this tree) found the LOGINST seed does not land on a FAT root
+        # (`:: LOGIN: users+session -> FAIL — create_user reason=volume volume=el0-fat`), so `logged in as` may never
+        # print. Hold on it for 30 s; on a miss say so here and launch anyway: the selftest's save leg then names the
+        # surface it got, and the spec's pins (not this typist) decide.
+        "${q[@]}" --marker-timeout 30 --marker 'logged in as' --wait 2 --text 'bg /apps/VUGCAD.ELF --selftest' --enter \
+          || { echo "[typist] 'logged in as' not on the wire within 30 s — launching without a session" >&2
+               "${q[@]}" --wait 1 --text 'bg /apps/VUGCAD.ELF --selftest' --enter || return $?; }
+        echo "[typist] vugcad sequence typed: login / bg /apps/VUGCAD.ELF --selftest" >&2
+        return 0
+    fi
+    # leg 1: an app that never reads CLOSE_REQ.
+    "${q[@]}" --marker '[crispy] theme=' --marker ':: zeolite: resolver bound :53' \
+              --wait 4 --text 'bg /apps/PULSE.ELF' --enter || return $?
+    "${q[@]}" --wait 6 --chord meta_l,q || return $?
+    # leg 2: VUGCAD with a clean document exits on the request.
+    "${q[@]}" --marker 'answer=killed-after-ms=' --wait 3 --text 'bg /apps/VUGCAD.ELF' --enter || return $?
+    "${q[@]}" --marker '[vugcad] menu publish' --wait 4 --chord meta_l,q || return $?
+    # leg 3: VUGCAD with an unsaved edit: the sheet rises, Esc answers Cancel, the app stays.
+    "${q[@]}" --marker '[vugcad] close dirty=0 -> exit' --wait 3 --text 'bg /apps/VUGCAD.ELF --closehold' --enter || return $?
+    "${q[@]}" --marker ':: VUGCAD: closehold ready' --wait 4 --chord meta_l,q || return $?
+    "${q[@]}" --marker 'answer=asked' --wait 2 --chord esc || return $?
+    echo "[typist] vugcad K2 sequence typed: PULSE + Cmd-Q / VUGCAD + Cmd-Q / VUGCAD --closehold + Cmd-Q + Esc" >&2
+}
+
 # ── INSTALL4 (rmbp-ledger B619): the SSD verb, typed — `install ssd --dry-run`, then the write ──────────────────
 # The partition legs above never typed `install ssd`, never wrote a SATA disk through the verb and never booted off
 # one (docs/dev/evidence/install4/AUDIT.md row 14). This typist drives the verb on a build whose ONLY SATA target is
@@ -5976,7 +6032,7 @@ test_x86_64() {
     # start). The shooter runs in the background: it retries the QMP connect while the builder
     # compiles, waits UNAOS_QMP_WAIT (default secs-3) after QEMU appears, then dumps — inside the
     # builder's kill window. `|| true` guards keep this additive under `set -e`.
-    local qmp_pid="" qmp_port="" typist_pid="" ptr_pid="" inst_pid="" rel_pid=""
+    local qmp_pid="" qmp_port="" typist_pid="" ptr_pid="" inst_pid="" rel_pid="" vugcad_pid=""
     # XHCIKBD (B45): the burst typist rides the SAME QMP socket as the shooter — one port, one
     # `-qmp` in UNAOS_QEMU_EXTRA, armed when either consumer wants it. Never a second QMP path.
     # XHCIHUB (SMALLFIX2): the POINTER typist is the third consumer of that one socket, and is
@@ -5987,7 +6043,7 @@ test_x86_64() {
     # connect for its whole `--connect-timeout` and types nothing.
     # PTRLANE is the FIFTH consumer of that one socket, named here for the reason the fourth was.
     if [ -n "${UNAOS_QMP_SHOT:-}" ] || [ -n "${UNAOS_XHCIKBD:-}" ] || [ -n "${UNAOS_XHCIHUB:-}" ] \
-       || [ -n "${UNAOS_INSTTYPIST:-}" ] || [ -n "${UNAOS_PTRLANE:-}" ]; then
+       || [ -n "${UNAOS_INSTTYPIST:-}" ] || [ -n "${UNAOS_PTRLANE:-}" ] || [ -n "${UNAOS_VUGCADTYPIST:-}" ]; then   # VUGF2 C6: the VUGCAD typist is the sixth consumer
         qmp_port="${UNAOS_QMP_PORT:-4464}"
         while lsof -iTCP:"$qmp_port" -sTCP:LISTEN >/dev/null 2>&1; do qmp_port=$((qmp_port + 1)); done
         export UNAOS_QEMU_EXTRA="${UNAOS_QEMU_EXTRA:-} -qmp tcp:127.0.0.1:${qmp_port},server,nowait"
@@ -6187,6 +6243,14 @@ test_x86_64() {
         inst_pid=$!
         echo -e "${COLOR_YELLOW}⚡ INSTALLTYPIST armed: port ${qmp_port}, 4 typed commands + 2 Enters, each held on a witness line the previous one printed; transcript -> target/install-typist.log${COLOR_RESET}"
     fi
+    # VUGF2 C6: the VUGCAD typist. Sidecar removed first and unconditionally (the PTRPRESS rule above).
+    rm -f "${WORKSPACE_DIR}/target/vugcad-typist.log"
+    if [ -n "${UNAOS_VUGCADTYPIST:-}" ]; then
+        x86_vugcad_typist "$qmp_port" "$SERIAL_LOG" "$secs" \
+            2> "${WORKSPACE_DIR}/target/vugcad-typist.log" &
+        vugcad_pid=$!
+        echo -e "${COLOR_YELLOW}⚡ VUGCADTYPIST armed: port ${qmp_port}, $([ -n "${UNAOS_WC:-}" ] && echo "K2 legs 1-3 (wc)" || echo "login + bg /apps/VUGCAD.ELF --selftest"); spec ${X86_TEST_SPEC##*/}; transcript -> target/vugcad-typist.log${COLOR_RESET}"
+    fi
 
     echo -e "${COLOR_CYAN}⚡ Headless x86_64 test (${secs}s). Serial -> ${SERIAL_LOG}${COLOR_RESET}"
     rm -f "$SERIAL_LOG"
@@ -6205,6 +6269,7 @@ test_x86_64() {
     if [ -n "$ptr_pid" ]; then wait "$ptr_pid" 2>/dev/null || true; fi  # XHCIHUB — reaped like its two siblings; its exit code is for the transcript, the VERDICT is the wire's.
     if [ -n "$rel_pid" ]; then wait "$rel_pid" 2>/dev/null || true; fi   # PTRLANE — reaped like its siblings; a typist that never saw its markers moved nothing, and x86-ptr.spec reds on the counts that never printed.
     if [ -n "$inst_pid" ]; then wait "$inst_pid" 2>/dev/null || true; fi # INSTALLTYPIST — reaped like the three above. A typist that broke mid-chain leaves its markers unmet and the spec replay reds on the pins that never printed; the transcript says which burst stopped.
+    if [ -n "$vugcad_pid" ]; then wait "$vugcad_pid" 2>/dev/null || true; fi # VUGF2 C6: reaped like INSTALLTYPIST's
     # QEMU-FAST, SR7's owed half, now paid: `test` no longer sits out a blind wall. The wall lives
     # in builder/src/main.rs (the builder owns this QEMU, not this script), so the WAIT was plumbed
     # through there — `qemu_test_wall` runs the SAME `scripts/qemu_await.py` over the SAME spec the
