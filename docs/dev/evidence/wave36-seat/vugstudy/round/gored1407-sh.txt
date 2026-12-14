@@ -1,0 +1,15 @@
+#!/bin/bash
+cd /home/user/exec/vugstudy
+G=/root/unaos-bench/scratch/cloud/wave36/vugstudy/lift/gored.py; R=/root/unaos-bench/scratch/cloud/wave36/vugstudy/round; CG=/root/unaos-bench/scratch/cloud/wave36/vugstudy/lift/cg.sh
+FS=unaos/libs/cad/fea_core/src/solve.rs; FL=unaos/libs/cad/geom_core/src/linalg.rs
+one() { # file old new log test
+  python3 $G "$1" apply "$2" "$3" || return
+  trap "python3 $G '$1' revert '$2' '$3'" EXIT
+  $CG test -p fea_core --test "$5" > "$R/$4" 2>&1
+  python3 $G "$1" revert "$2" "$3"; trap - EXIT
+  echo "== $4"; grep -a -E "^test |test result|panicked at" -A1 "$R/$4" | cut -c1-220
+}
+one $FS '            Some(b) if b <= left && flops <= ENVELOPE_FLOPS => Road::Envelope,' '            Some(b) if b <= left && flops == flops => Road::Envelope, // GO-RED' sr1407-gored-cost-off.txt road_cost
+one $FS 'pub const IC0_SHIFTS: [f64; 4] = [0.0, 1e-3, 1e-2, 1e-1];' 'pub const IC0_SHIFTS: [f64; 4] = [0.0, 0.0, 0.0, 0.0]; // GO-RED' sr1407-gored-shift-off.txt road_cost
+one $FL '        if j % 64 == 0 && !watch(j) {' '        if j % 64 == 0 && !watch(j) && false { // GO-RED' sr1407-gored-stop-off.txt stop
+echo GORED-DONE

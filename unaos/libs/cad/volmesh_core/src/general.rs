@@ -8,8 +8,11 @@
 //! 2. PROTECTION: no node of another face strictly inside a face triangle's equatorial ball, and no triangle of a face
 //!    sharing no edge with it (an opposite wall) nearer the ball's centre than its radius; a violation adds size sources
 //!    (RESTART_GAP x the measured gap, within 5 % .. 75 % of the triangle's longest edge) and the round restarts;
-//! 3. interior points: the leaf centres and corners of an octree over the body's box (a leaf split while its side is
-//!    past the field's Lipschitz lower bound on it), kept when brep_core's `point_in_solid` says Inside and the point is
+//! 3. interior points: the leaf centres and corners of an octree over the body's box (FEAROUNDHOLE SR1408: a leaf split
+//!    while its side is past the field AT ITS CENTRE, [`Octree::Centre`]; SR1341's rule, past the field's Lipschitz lower
+//!    bound over the leaf, h(c) − (grade − 1) 0.866 side, [`Octree::LowerBound`], meshed near a small hole at 0.35 to
+//!    0.69 of the field's own size: the round-hole cantilever 27,312 tetrahedra against 20,851; a uniform field is the
+//!    same under both, the bound clamped to h), kept when brep_core's `point_in_solid` says Inside and the point is
 //!    outside every surface triangle's CLOSED equatorial ball (THE CAP LEMMA: a sphere through a triangle's circle,
 //!    centred on one side, meets the other side only inside the equatorial ball; so a point outside that ball is never
 //!    in both circumspheres of the tetrahedra sharing the triangle, and Bowyer-Watson never removes the triangle);
@@ -193,7 +196,7 @@ fn estimate(b: &Brep, f: &Field3, lo: Vec3, hi: Vec3, tol: Tol) -> u64 {
 /// The interior points (module doc step 3), in the octree's depth-first order. Positions are integers in units of
 /// 2^-DEPTH of the root cube's side, converted by ONE formula, so a leaf's centre and a smaller leaf's corner at the same
 /// place are the same point bit for bit (and deduplicated on the integers).
-fn interior(b: &Brep, f: &Field3, grid: &BallGrid, lo: Vec3, hi: Vec3, cap: usize, tol: Tol) -> Result<Vec<Vec3>, Refusal> {
+fn interior(b: &Brep, f: &Field3, grid: &BallGrid, lo: Vec3, hi: Vec3, cap: usize, octree: Octree, tol: Tol) -> Result<Vec<Vec3>, Refusal> {
     const DEPTH: u32 = 40;
     let side = (hi.x - lo.x).max(hi.y - lo.y).max(hi.z - lo.z);
     let unit = side / (1u64 << DEPTH) as f64;
@@ -203,7 +206,10 @@ fn interior(b: &Brep, f: &Field3, grid: &BallGrid, lo: Vec3, hi: Vec3, cap: usiz
     while let Some((o, s)) = stack.pop() {
         let c = at([o[0] + s / 2, o[1] + s / 2, o[2] + s / 2]);
         let len = s as f64 * unit;
-        let h = (f.at(c) - f.beta * len * 0.8660254037844386).max(f.min);
+        let h = match octree {
+            Octree::Centre => f.at(c).max(f.min),
+            Octree::LowerBound => (f.at(c) - f.beta * len * 0.8660254037844386).max(f.min),
+        };
         if len > h && s >= 4 {
             let half = s / 2;
             for k in (0..8u64).rev() {
@@ -297,9 +303,56 @@ enum Round {
     Again(Vec<(Vec3, f64)>, &'static str),
 }
 
+/// FEAROUNDHOLE (LEDGER SR1408): how the interior octree (module doc step 3) decides a leaf is small enough.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Octree {
+    /// Split while the leaf's side exceeds the field at its centre (the default since SR1408).
+    Centre,
+    /// SR1341's rule: split while the side exceeds the field's Lipschitz lower bound over the leaf. Kept so a study can
+    /// be compared with the finer mesh it gave (doc_core's tests/study_round_fine.rs); no default road takes it.
+    LowerBound,
+}
+
+/// FEAROUNDHOLE (LEDGER SR1408): the general road's options: the restart rounds (`crate::MAX_ROUNDS` by default) and the
+/// octree rule ([`Octree::Centre`] by default).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GeneralOptions {
+    pub max_rounds: u32,
+    pub octree: Octree,
+}
+
+impl Default for GeneralOptions {
+    fn default() -> Self {
+        GeneralOptions { max_rounds: crate::MAX_ROUNDS, octree: Octree::Centre }
+    }
+}
+
+/// FEAROUNDHOLE (LEDGER SR1408): where the general road is, as [`mesh_general_watched`] reports it: the round and the
+/// step in words ("the surface", "inserting points", "quality", "quadratic nodes").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshProgress {
+    pub round: u32,
+    pub step: &'static str,
+}
+
 /// Mesh `body` by the general road under `field`, `params.h` the far field: [`crate::mesh_general`] is this with
 /// `crate::MAX_ROUNDS`; a smaller `max_rounds` reaches `NotConforming` sooner (the termination test).
 pub fn mesh_general_rounds(body: &Brep, params: &MeshParams, field: &SizeField, max_rounds: u32, tol: Tol) -> Result<GeneralMesh, Refusal> {
+    mesh_general_watched(body, params, field, GeneralOptions { max_rounds, octree: Octree::Centre }, tol, &mut |_| true)
+}
+
+/// FEAROUNDHOLE (LEDGER SR1408): the general road with its options and a watch asked at each round's start and steps,
+/// every 1,024 points inserted and every 1,024 quality candidates; false stops it: `Refusal::Stopped { round }`, every
+/// buffer dropped (no thread). A watch that always continues gives the mesh [`mesh_general_rounds`] gives.
+pub fn mesh_general_watched(
+    body: &Brep,
+    params: &MeshParams,
+    field: &SizeField,
+    opts: GeneralOptions,
+    tol: Tol,
+    watch: &mut dyn FnMut(MeshProgress) -> bool,
+) -> Result<GeneralMesh, Refusal> {
+    let max_rounds = opts.max_rounds;
     let h = params.h;
     if !(h.is_finite() && h > 0.0) {
         return Err(Refusal::BadParam("h"));
@@ -346,7 +399,10 @@ pub fn mesh_general_rounds(body: &Brep, params: &MeshParams, field: &SizeField, 
     let mut last = lo;
     let mut log: Vec<(&'static str, u32, f64)> = Vec::new();
     for round in 1..=max_rounds {
-        match one_round(body, params, &f, &doms, lo, hi, body_volume, round, tol)? {
+        if !watch(MeshProgress { round, step: "starting a round" }) {
+            return Err(Refusal::Stopped { round });
+        }
+        match one_round(body, params, &f, &doms, lo, hi, body_volume, round, opts.octree, tol, watch)? {
             Round::Done(mut m) => {
                 m.stats.estimate = est;
                 m.log = log;
@@ -379,12 +435,16 @@ fn one_round(
     hi: Vec3,
     body_volume: f64,
     round: u32,
+    octree: Octree,
     tol: Tol,
+    watch: &mut dyn FnMut(MeshProgress) -> bool,
 ) -> Result<Round, Refusal> {
+    let mut ask = |step: &'static str| if watch(MeshProgress { round, step }) { Ok(()) } else { Err(Refusal::Stopped { round }) };
     let max = params.max_elements;
     let cap = usize::try_from(max.saturating_mul(4).saturating_add(4096)).unwrap_or(usize::MAX);
     // 1. The surface.
     let s = surface::mesh_surface(body, doms, f, max, tol)?;
+    ask("the surface")?;
     // 2. Protection.
     let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
     let grid = BallGrid::new(balls.clone(), lo, hi);
@@ -480,9 +540,12 @@ fn one_round(
         return Ok(Round::Again(again, why));
     }
     // 3. Interior points; 4. Delaunay.
-    let inner = interior(body, f, &grid, lo, hi, cap, tol)?;
+    let inner = interior(body, f, &grid, lo, hi, cap, octree, tol)?;
     let mut d = Del::new(lo, hi, cap)?;
     for (k, &p) in s.pos.iter().enumerate() {
+        if k % 1024 == 0 {
+            ask("inserting points")?;
+        }
         match d.insert(p)? {
             Insert::New(id) if id == k as u32 + 4 => {}
             Insert::Full => return Err(Refusal::TooLarge { elements: d.live as u64, budget: max }),
@@ -490,7 +553,10 @@ fn one_round(
         }
     }
     let mut interior_points = 0u32;
-    for &p in &inner {
+    for (k, &p) in inner.iter().enumerate() {
+        if k % 1024 == 0 {
+            ask("inserting points")?;
+        }
         match d.insert(p)? {
             Insert::New(_) => interior_points += 1,
             Insert::Duplicate(_) | Insert::Blocked => {}
@@ -587,7 +653,12 @@ fn one_round(
     let mut queue: VecDeque<u32> = d.tets().filter(|&t| inside[t as usize]).collect();
     let bad_before = queue.iter().filter(|&&t| bad(quality(pts4(&d, t)))).count() as u32;
     let mut inserted = 0u32;
+    let mut asked = 0usize;
     while let Some(t) = queue.pop_front() {
+        asked += 1;
+        if asked % 1024 == 0 {
+            ask("quality")?;
+        }
         if !d.alive[t as usize] || !inside[t as usize] || !bad(quality(pts4(&d, t))) {
             continue;
         }
@@ -696,6 +767,7 @@ fn one_round(
     let mut vols: Vec<f64> = Vec::with_capacity(ins.len());
     let mut vlin = 0.0;
     let mut inverted: Vec<(Vec3, f64)> = Vec::new();
+    ask("quadratic nodes")?;
     for (e, &t) in ins.iter().enumerate() {
         let v = d.tv[t as usize];
         let mut tt = [0u32; 10];

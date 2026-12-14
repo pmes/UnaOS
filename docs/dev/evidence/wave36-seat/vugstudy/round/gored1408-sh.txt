@@ -1,0 +1,22 @@
+#!/bin/bash
+cd /home/user/exec/vugstudy
+G=/root/unaos-bench/scratch/cloud/wave36/vugstudy/lift/gored.py; R=/root/unaos-bench/scratch/cloud/wave36/vugstudy/round; CG=/root/unaos-bench/scratch/cloud/wave36/vugstudy/lift/cg.sh
+FG=unaos/libs/cad/volmesh_core/src/general.rs
+one() { # file old new log test
+  python3 $G "$1" apply "$2" "$3" || return
+  trap "python3 $G '$1' revert '$2' '$3'" EXIT
+  $CG test -p volmesh_core --test "$5" > "$R/$4" 2>&1
+  python3 $G "$1" revert "$2" "$3"; trap - EXIT
+  echo "== $4"; grep -a -E "^test |test result|panicked at" -A2 "$R/$4" | cut -c1-220
+}
+one $FG '            Octree::Centre => f.at(c).max(f.min),' '            Octree::Centre => (f.at(c) - f.beta * len * 0.8660254037844386).max(f.min), // GO-RED' sr1408-gored-octree-off.txt octree
+one $FG '        if k % 1024 == 0 {
+            ask("inserting points")?;
+        }
+        match d.insert(p)? {
+            Insert::New(_) => interior_points += 1,' '        if k % 1024 == 0 && false {
+            ask("inserting points")?;
+        }
+        match d.insert(p)? {
+            Insert::New(_) => interior_points += 1,' sr1408-gored-stop-off.txt mesh_stop
+echo GORED-DONE

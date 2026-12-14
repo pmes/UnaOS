@@ -1,0 +1,10 @@
+load-gate: load 5.76 avail 15155 MB at 23:08:59
+     Running tests/octree.rs 
+test a_uniform_field_meshes_the_same_under_both_rules ... ok
+test the_centre_rule_meshes_a_round_hole_in_fewer_elements ... FAILED
+round hole h 5 q 4: centre 27312 tets (mesh: 38938 nodes (5164 corners), 27312 T10, dihedral 5.02 .. 169.37 deg, min face angle 23.39 deg, volume 9874.337891 mm3 (body 9874.336294); 1 round(s), 222 quality insertions, 61 relocations, 0 peeled, 2 untangling moves, 47 bad left), lower bound 27312 tets (mesh: 38938 nodes (5164 corners), 27312 T10, dihedral 5.02 .. 169.37 deg, min face angle 23.39 deg, volume 9874.337891 mm3 (body 9874.336294); 1 round(s), 222 quality insertions, 61 relocations, 0 peeled, 2 untangling moves, 47 bad left)
+thread 'the_centre_rule_meshes_a_round_hole_in_fewer_elements' (17555) panicked at unaos/libs/cad/volmesh_core/tests/octree.rs:48:5:
+assertion `left == right` failed
+  left: (27312, 27312)
+ right: (20851, 27312)
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.04s

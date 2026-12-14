@@ -81,6 +81,7 @@ pub use geom_core::{Tol, Vec2, Vec3};
 pub use quadratic::{t6_area, t10_check, t10_volume};
 pub use sketch_core::{EntityId, Profile};
 pub use general::mesh_general_rounds;
+pub use general::{GeneralOptions, MeshProgress, Octree, mesh_general_watched}; // FEAROUNDHOLE (SR1408)
 pub use stats::Stats;
 pub use brep_core::SurfaceKind;
 
@@ -296,6 +297,9 @@ pub enum Refusal {
     /// The general road did not conform within `rounds` (restart rounds, or chain reconciliations); `at` is the last
     /// place it failed.
     NotConforming { rounds: u32, at: Vec3 },
+    /// FEAROUNDHOLE (LEDGER SR1408): the caller's watch ([`mesh_general_watched`]) answered false in round `round`; no
+    /// mesh, nothing held.
+    Stopped { round: u32 },
 }
 
 impl fmt::Display for Refusal {
@@ -368,6 +372,7 @@ impl fmt::Display for Refusal {
                 "NotConforming: the mesh did not conform to the body within {rounds} rounds; last at ({:.3}, {:.3}, {:.3})",
                 at.x, at.y, at.z
             ),
+            Refusal::Stopped { round } => write!(f, "Stopped: meshing was stopped in round {round}; there is no mesh"),
         }
     }
 }
