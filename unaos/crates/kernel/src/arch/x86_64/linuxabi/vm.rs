@@ -169,115 +169,24 @@ impl Vm {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The user frame pool: Usable RAM above the fixed-image window (64 MiB since WINDOW2), outside the kernel heap, reachable through the identity map.
+// The user frame pool: since BIGWIN F1 it is `crate::frames` (Usable RAM above the fixed-image window, outside the kernel
+// heap, reachable through the identity map; whole 2 MiB granules). The shim keeps its counters and its one first-frame line.
 // ---------------------------------------------------------------------------------------------
 
-struct Pool {
-    regs: [(u64, u64); 32],
-    n: usize,
-    cur: usize,
-    bump: u64,
-    /// Head of the intrusive free list (the next pointer lives in the free frame itself), 0 = empty.
-    free: u64,
-    total: u64,
-    ready: bool,
-}
-
-static POOL: crate::sync::Mutex<Pool> = crate::sync::Mutex::new(Pool { regs: [(0, 0); 32], n: 0, cur: 0, bump: 0, free: 0, total: 0, ready: false });
 static POOL_LOGGED: AtomicBool = AtomicBool::new(false);
-const MIB2: u64 = 2 << 20;
-/// Physical addresses at/above PML4[2] (1 TiB) alias the process's private window in its own CR3: never pooled.
-const POOL_CEIL: u64 = 0x0000_0100_0000_0000;
 
-fn pool_init(p: &mut Pool) {
-    p.ready = true;
-    let (hs, hl) = memory::selfbuild3_heap_window();
-    let mut cut: Vec<(u64, u64)> = Vec::new();
-    for (s, e) in memory::selfbuild3_usable_ram() {
-        let s = ((s.max(super::elf::IMAGE_LIMIT)) + PAGE - 1) & !(PAGE - 1); // WINDOW2: above the 64 MiB fixed-image window (was 16 MiB) — a pooled frame there would be shadowed by a process's image
-        let e = e.min(POOL_CEIL) & !(PAGE - 1);
-        if s >= e {
-            continue;
-        }
-        // Subtract the heap window.
-        let (h0, h1) = (hs, hs + hl);
-        let parts = if hl == 0 || h1 <= s || h0 >= e {
-            [(s, e), (0, 0)]
-        } else {
-            [(s, h0.max(s)), (h1.min(e), e)]
-        };
-        for (a, b) in parts {
-            if a >= b {
-                continue;
-            }
-            // Keep the prefix the identity map really reaches (VA == PA), probed every 2 MiB and at the last page.
-            let mut end = a;
-            let mut probe = a;
-            while probe < b {
-                if memory::translate(probe) != Some(probe) {
-                    break;
-                }
-                end = ((probe & !(MIB2 - 1)) + MIB2).min(b);
-                probe = end;
-            }
-            if end > a && memory::translate(end - PAGE) != Some(end - PAGE) {
-                end = a;
-            }
-            if end > a {
-                cut.push((a, end));
-            }
-        }
-    }
-    for (a, b) in cut.into_iter().take(32) {
-        p.regs[p.n] = (a, b);
-        p.n += 1;
-        p.total += (b - a) / PAGE;
-    }
-    p.bump = if p.n > 0 { p.regs[0].0 } else { 0 };
+fn pool_contains(f: u64) -> bool {
+    crate::frames::contains(f)
 }
 
-fn pool_contains(p: &Pool, f: u64) -> bool {
-    p.regs[..p.n].iter().any(|&(a, b)| f >= a && f < b)
-}
-
-/// Pages the pool can ever hand out (initialises it on first use).
+/// Pages the pool can ever hand out (fixed when `frames::init` builds the pool).
 pub fn pool_total() -> u64 {
-    x86_64::instructions::interrupts::without_interrupts(|| {
-        let mut p = POOL.lock();
-        if !p.ready {
-            pool_init(&mut p);
-        }
-        p.total
-    })
+    crate::frames::pool_total() / PAGE
 }
 
 /// One zeroed frame from the pool, or `None` when it is exhausted (or the machine has no RAM past the heap).
 pub fn pool_alloc() -> Option<u64> {
-    let f = x86_64::instructions::interrupts::without_interrupts(|| {
-        let mut p = POOL.lock();
-        if !p.ready {
-            pool_init(&mut p);
-        }
-        if p.free != 0 {
-            let f = p.free;
-            p.free = unsafe { core::ptr::read_volatile(f as *const u64) };
-            return Some(f);
-        }
-        while p.cur < p.n {
-            let (a, b) = p.regs[p.cur];
-            if p.bump < a {
-                p.bump = a;
-            }
-            if p.bump + PAGE <= b {
-                let f = p.bump;
-                p.bump += PAGE;
-                return Some(f);
-            }
-            p.cur += 1;
-        }
-        None
-    })?;
-    unsafe { core::ptr::write_bytes(f as *mut u8, 0, PAGE as usize) };
+    let f = crate::frames::alloc_page_zeroed()?;
     let used = POOL_PAGES_USED.fetch_add(1, Ordering::Relaxed) + 1;
     POOL_PEAK.fetch_max(used, Ordering::Relaxed);
     if !POOL_LOGGED.swap(true, Ordering::AcqRel) {
@@ -304,17 +213,8 @@ pub fn free_frame(f: u64) {
     if super::cow::unshare(f) {
         return; // SELFBUILD4: another address space still holds this frame (copy-on-write fork)
     }
-    let pooled = x86_64::instructions::interrupts::without_interrupts(|| {
-        let mut p = POOL.lock();
-        if p.ready && pool_contains(&p, f) {
-            unsafe { core::ptr::write_volatile(f as *mut u64, p.free) };
-            p.free = f;
-            true
-        } else {
-            false
-        }
-    });
-    if pooled {
+    if pool_contains(f) {
+        crate::frames::free_page(f);
         POOL_PAGES_USED.fetch_sub(1, Ordering::Relaxed);
     } else if let Ok(l) = core::alloc::Layout::from_size_align(4096, 4096) {
         unsafe { alloc::alloc::dealloc(f as *mut u8, l) };
