@@ -360,10 +360,7 @@ pub fn help_rows_with(map: &Keymap) -> Vec<(String, &'static str)> {
 /// `slip-` -> `slip -1`, `slip+` -> `slip 1`, `slide-` -> `slide -1`, `slide+` -> `slide 1` (one frame, in ticks);
 /// `slip-10` -> `slip -10` ... (the count exactly [`crate::editor::SLIP_STEP`]); None for any other word; roll-/roll+/roll-10/roll+10 -> roll <d> (STRIAROLLKEYS SR893).
 pub fn slipslide_word(v: &str) -> Option<String> {
-    crate::editor::slipslide_word(v).or_else(|| { // STRIAKSLIP (LEDGER SR9002): the rule lives in timeline_core, THE dispatch calls it too
-        let (word, rest) = match v.strip_prefix("nudge") { Some(r) => ("nudge", r), None => ("roll", v.strip_prefix("roll")?) }; // STRIANUDGE (SR855): and `nudge±[10]` -> `nudge <d>`; STRIAROLLKEYS (SR893): the roll words ride the same rewrite onto SR851's `roll <d>`
-        crate::editor::slipslide_word(&format!("slip{rest}")).map(|w| format!("{word}{}", &w["slip".len()..])) // SR9837: host-only prefixes over the one step rule (the editor takes nudge± / roll± in its own arms)
-    })
+    crate::editor::slipslide_word(v) // STRIAKSLIP (LEDGER SR9002): the rule lives in timeline_core; STRIAHOSTROADS E (SR1354): its nudge / roll prefixes too, so THE dispatch answers `nudge-10` / `roll+10` on both faces
 }
 
 /// STRIATOPTAILKEYS: a KEYS action that is one of the editor's trim-to-playhead or extend words.
@@ -502,6 +499,7 @@ pub mod info; // STRIAFACENOTES (SR1319): the info lines (4c-iv)
 pub mod vocab; // STRIAWORDROAD B (SR1346): the entry line's argument vocabulary and usage lines (both faces)
 pub mod words; // STRIAWORDROAD (SR1345): THE word table and THE face word road (both faces)
 pub mod says; // STRIAHOSTROADS N (SR1353): the list and info words' lines (both faces)
+pub mod edits; // STRIAHOSTROADS E (SR1354): in / out and the title fields' entry-line words (both faces)
 pub use says::Line;
 pub use words::{cancel_live, class_of, not_here_note, word_road, Cancelled, Class, Faced, Own, Plat, Worded, WORDS};
 pub mod notes; // STRIAFACENOTES (SR1319 .. SR1322): the message row's text and storage (4c-iv .. 4c-vi)

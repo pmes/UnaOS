@@ -65,6 +65,12 @@ pub enum Own {
     Note,
     /// STRIAHOSTROADS N (SR1353): a step word that seeks or selects, then says its line ([`super::says`]): its plan seeks.
     Pick,
+    /// STRIAHOSTROADS E (SR1354): `in` / `out [<tc>]`: the marks, one commit through `EditorState::set_marks` ([`super::edits`]);
+    /// their refusals are composed text an `EditError` cannot carry. The plan saves when the marks changed.
+    Marks,
+    /// STRIAHOSTROADS E (SR1354): `title-ink-edit` / `title-size-edit` / `retitle-edit`: the entry line opens on the selected
+    /// title's field ([`super::edits`]).
+    EntryEdit,
 }
 
 impl Own {
@@ -123,11 +129,11 @@ pub const WORDS: &[(&str, Class)] = &[
     ("delete", Class::Editor), ("undo", Class::Editor), ("redo", Class::Editor), ("zoom-", Class::Editor), ("zoom+", Class::Editor),
     ("[", Class::Editor), ("]", Class::Editor), ("{", Class::Editor), ("}", Class::Editor), ("lift", Class::Editor),
     ("size", Class::Editor), ("save", Class::Platform(Plat::Document)), ("export", Class::Platform(Plat::Export)),
-    ("frame", Class::Platform(Plat::Still)), ("in", Class::HostRoad), ("out", Class::HostRoad), ("kind", Class::Editor),
+    ("frame", Class::Platform(Plat::Still)), ("in", Class::Core(Own::Marks)), ("out", Class::Core(Own::Marks)), ("kind", Class::Editor),
     ("ease", Class::Editor), ("slip-", Class::Editor), ("slip+", Class::Editor), ("slide-", Class::Editor), ("slide+", Class::Editor),
     ("preset", Class::Platform(Plat::Export)), ("export-skip", Class::Platform(Plat::Export)),
-    ("export-clear", Class::Platform(Plat::Export)), ("export-list", Class::Platform(Plat::Export)), ("close-sync", Class::HostRoad),
-    ("close-all", Class::HostRoad), ("gap", Class::Editor), ("pip", Class::Editor), ("crop", Class::Editor),
+    ("export-clear", Class::Platform(Plat::Export)), ("export-list", Class::Platform(Plat::Export)), ("close-sync", Class::Editor),
+    ("close-all", Class::Editor), ("gap", Class::Editor), ("pip", Class::Editor), ("crop", Class::Editor),
     ("history", Class::Core(Own::History)), ("recover", Class::Platform(Plat::Document)), ("snap", Class::Core(Own::Snap)),
     ("meters-reset", Class::Platform(Plat::Meters)), ("track-up", Class::Editor), ("track-down", Class::Editor), ("info", Class::Platform(Plat::InfoLine)),
     ("loudness", Class::Platform(Plat::Measure)), ("link", Class::Editor), ("unlink", Class::Editor), ("track+ video", Class::Editor),
@@ -135,7 +141,7 @@ pub const WORDS: &[(&str, Class)] = &[
     ("cut", Class::Editor), ("paste", Class::Editor), ("paste-insert", Class::Editor), ("paste-over", Class::Editor),
     ("tc", Class::HostRoad), ("xfade", Class::Editor), ("zoom-fit", Class::Core(Own::Fit)), ("zoom-sel", Class::Core(Own::Fit)),
     ("insert", Class::Editor), ("overwrite", Class::Editor), ("roll-", Class::Editor), ("roll+", Class::Editor), ("mark", Class::Editor),
-    ("unmark", Class::Editor), ("speed", Class::HostRoad), ("mute", Class::Editor), ("solo", Class::Editor), ("title", Class::HostRoad),
+    ("unmark", Class::Editor), ("speed", Class::Editor), ("mute", Class::Editor), ("solo", Class::Editor), ("title", Class::Editor),
     ("gain-", Class::Editor), ("gain+", Class::Editor), ("gain", Class::Editor), ("fade-in", Class::Editor), ("fade-out", Class::Editor),
     ("track-gain", Class::Editor), ("opacity-", Class::Editor), ("opacity+", Class::Editor), ("bright-", Class::Editor),
     ("bright+", Class::Editor), ("contrast-", Class::Editor), ("contrast+", Class::Editor), ("sat-", Class::Editor),
@@ -207,20 +213,20 @@ pub const WORDS: &[(&str, Class)] = &[
     ("transition-pick", Class::HostRoad), ("key-of", Class::Core(Own::Note)), ("playhead-snap", Class::Editor),
     ("clipboard-info", Class::Core(Own::Note)), ("deselect-track", Class::HostRoad), ("clip-pick", Class::HostRoad),
     ("source-select", Class::HostRoad), ("marker-trim-marks", Class::Editor), ("marker-pick", Class::HostRoad),
-    ("select-video", Class::Editor), ("select-audio", Class::Editor), ("duration-ripple", Class::HostRoad),
-    ("duration+ripple", Class::HostRoad), ("pitch", Class::Editor), ("close-gaps keep", Class::Editor),
-    ("open-recent", Class::Platform(Plat::Open)), ("retitle-edit", Class::HostRoad), ("relink-edit", Class::Platform(Plat::Open)),
-    ("swap-prev-sync", Class::HostRoad), ("swap-next-sync", Class::HostRoad), ("title-ink-edit", Class::HostRoad),
-    ("title-size-edit", Class::HostRoad), ("seq-edit", Class::Platform(Plat::Sequence)), ("grade-slider", Class::HostRoad),
+    ("select-video", Class::Editor), ("select-audio", Class::Editor), ("duration-ripple", Class::Editor),
+    ("duration+ripple", Class::Editor), ("pitch", Class::Editor), ("close-gaps keep", Class::Editor),
+    ("open-recent", Class::Platform(Plat::Open)), ("retitle-edit", Class::Core(Own::EntryEdit)), ("relink-edit", Class::Platform(Plat::Open)),
+    ("swap-prev-sync", Class::Editor), ("swap-next-sync", Class::Editor), ("title-ink-edit", Class::Core(Own::EntryEdit)),
+    ("title-size-edit", Class::Core(Own::EntryEdit)), ("seq-edit", Class::Platform(Plat::Sequence)), ("grade-slider", Class::HostRoad),
     ("help", Class::Core(Own::Help)),
     // the keys ROWS words not in VERBS, in ROWS order
     ("shuttle-", Class::Platform(Plat::Shuttle("shuttle-"))), ("stop", Class::Platform(Plat::Stop)),
     ("shuttle+", Class::Platform(Plat::Shuttle("shuttle+"))), ("mark-in", Class::Editor), ("mark-out", Class::Editor),
     ("home", Class::Editor), ("end", Class::Editor), ("cancel", Class::Platform(Plat::Cancel)), ("prev 10", Class::Editor),
-    ("next 10", Class::Editor), ("nudge-", Class::Editor), ("nudge+", Class::Editor), ("nudge-10", Class::HostRoad),
-    ("nudge+10", Class::HostRoad), ("mark in", Class::Editor), ("mark out", Class::Editor), ("mark clear", Class::Editor),
+    ("next 10", Class::Editor), ("nudge-", Class::Editor), ("nudge+", Class::Editor), ("nudge-10", Class::Editor),
+    ("nudge+10", Class::Editor), ("mark in", Class::Editor), ("mark out", Class::Editor), ("mark clear", Class::Editor),
     ("slip-10", Class::Editor), ("slip+10", Class::Editor), ("slide-10", Class::Editor), ("slide+10", Class::Editor),
-    ("roll-10", Class::HostRoad), ("roll+10", Class::HostRoad), ("crop-l+", Class::Editor), ("crop-l-", Class::Editor),
+    ("roll-10", Class::Editor), ("roll+10", Class::Editor), ("crop-l+", Class::Editor), ("crop-l-", Class::Editor),
     ("crop-t+", Class::Editor), ("crop-t-", Class::Editor), ("crop-r+", Class::Editor), ("crop-r-", Class::Editor),
     ("crop-b+", Class::Editor), ("crop-b-", Class::Editor), ("enter goto", Class::Core(Own::Entry)), ("enter", Class::Core(Own::Entry)),
     ("point prev", Class::Editor), ("point next", Class::Editor), ("top", Class::Editor), ("tail", Class::Editor),
@@ -365,6 +371,17 @@ fn perform(own: Own, row: &str, w: &str, mut f: Faced) -> Worded {
                 None => Worded::NotAWord,
             }
         }
+        Own::Marks | Own::EntryEdit => {
+            let armed = f.ed.arm_word(w); // the word names its undo step, as the host face's `Face::verb` armed it around its arm
+            let n = f.ed.commits();
+            let done = if own == Own::Marks { super::edits::marks(w, &mut f) } else { super::edits::entry_edit(w, &mut f) };
+            let changed = f.ed.commits() != n;
+            f.ed.disarm_word(armed);
+            match done {
+                Some(()) => Worded::Done(Plan { repaint: true, save: changed, seek: None, sound: None }),
+                None => Worded::NotAWord,
+            }
+        }
         Own::RollTool | Own::Snap | Own::Fit | Own::Headers | Own::RippleAll => Worded::NotAWord, // a form the arm does not take
     }
 }
@@ -495,7 +512,7 @@ mod tests {
         }
         assert_eq!(WORDS.len(), p.len());
         let n = |f: fn(&Class) -> bool| WORDS.iter().filter(|r| f(&r.1)).count();
-        assert_eq!((n(|c| *c == Class::Editor), n(|c| matches!(c, Class::Core(_))), n(|c| matches!(c, Class::Platform(_))), n(|c| *c == Class::HostRoad)), (277, 44, 51, 34)); // STRIAHOSTROADS N (SR1353): 31 HostRoad rows -> Core (Note 27, Pick 4), `info` -> Platform(InfoLine)
+        assert_eq!((n(|c| *c == Class::Editor), n(|c| matches!(c, Class::Core(_))), n(|c| matches!(c, Class::Platform(_))), n(|c| *c == Class::HostRoad)), (289, 49, 51, 17)); // STRIAHOSTROADS N (SR1353): 31 HostRoad rows -> Core (Note 27, Pick 4), `info` -> Platform(InfoLine); E (SR1354): 12 -> Editor, 5 -> Core (Marks 2, EntryEdit 3)
     }
 
     /// An Editor row is answered by `EditorState::verb` in one of the four forms; no other row in any (one meaning a word).

@@ -28,6 +28,8 @@ const TABLE: &[(&str, &str, bool, &str)] = &[
     ("next 10", "Ok", false, ""),
     ("nudge-", "Err(NoClip)", false, ""),
     ("nudge+", "Err(NoClip)", false, ""),
+    ("nudge-10", "Err(NoClip)", false, ""), // STRIAHOSTROADS E (SR1354): the step words joined THE dispatch, kind 2 (the seat's Q2)
+    ("nudge+10", "Err(NoClip)", false, ""),
     ("[", "Err(NoClip)", false, ""),
     ("]", "Err(NoClip)", false, ""),
     ("mark in", "Ok", true, ""),
@@ -44,6 +46,8 @@ const TABLE: &[(&str, &str, bool, &str)] = &[
     ("mark", "Ok", true, ""),
     ("roll-", "Err(NoClip)", false, ""),
     ("roll+", "Err(NoClip)", false, ""),
+    ("roll-10", "Err(NoClip)", false, ""), // STRIAHOSTROADS E (SR1354)
+    ("roll+10", "Err(NoClip)", false, ""),
     ("copy", "Err(NoClip)", false, ""),
     ("cut", "Err(NoClip)", false, ""),
     ("paste", "Err(NoClip)", false, ""),
@@ -286,7 +290,7 @@ fn kind(w: &str) -> NoSel {
 /// `NoClip` says what it needs; a kind-1 `NoClip` that nothing is there to cut.
 #[test]
 fn strianosel_per_word_table() {
-    assert_eq!(TABLE.len(), 198);
+    assert_eq!(TABLE.len(), 202); // STRIAHOSTROADS E (SR1354): 198 + nudge-10, nudge+10, roll-10, roll+10
     assert_eq!(TABLE.len(), NOSEL.len());
     for &(w, want, changed, on) in TABLE {
         let mut st = fixture();

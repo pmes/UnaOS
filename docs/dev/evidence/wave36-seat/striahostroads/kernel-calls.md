@@ -75,3 +75,22 @@ std path or a kernel type (no_std check rc 0, suites-N.md).
 | used, unused, transitions, markers, gaps (+ all, longest, shortest), selection, marker-list, transition-list, track-list, selection-list, source-list, clip-list, clipboard-info | says::* | the list lines |
 | used-prev, used-next, gap-longest, gap-shortest | says::* (they seek: `plan.seek`) | the step lands the playhead and says where |
 | info | `Plat::InfoLine`: the face's standing line; with none, `face::info::info_said(ed, w, &face::NoFacts)` noted on the band | the selection's media line (as a note: the standing line's clock is the face's, absent) |
+
+## Commit E — SR1354 THE EDIT WORDS (kernel sha a764e87ca56419c0d3cad89c1e49cb44f9a42d34)
+
+### KERNEL LINES THAT STOP COMPILING
+
+NONE. Changed pub items: `EditorState::verb` (resolves `editor::spelled` first; same signature), `editor::slipslide_word`
+(takes `nudge` / `roll`), `face::slipslide_word` (now the editor's), new `editor::{SPELLINGS, spelled, SPEED_CYCLE, TITLE_SECS,
+speed_word, speed_verb, next_speed, rspeed_cycle, add_title}`, `face::edits`, `face::Own::{Marks, EntryEdit}`, three refusal
+consts in `face::notes`, `keys::ROWS` (six rows' `answer` value), `editor::NOSEL` (+4 rows). Census at a764e87ca: every new
+name 0; `slipslide_word` 0; `Answer::` / `NOSEL` / `editor::verb` named only in comments (vplay.rs) and `st.gap_select(verb, at)`
+(vplay.rs:2277, the dur half commit T replaces).
+
+### The UnaOS face's calls (STRIA.ELF; the kernel Player until STRIAHOME lands)
+
+| word(s) | the call | what a person on UnaOS sees that they did not |
+|---|---|---|
+| speed, rspeed (bare), title, nudge±10, roll±10, swap-*-sync, duration±ripple, close-sync, close-all | `EditorState::verb(w)` on the editor road (`word_road` answers `Worded::Editor`), its plan `perform::verb` | each acts (before: "not a face word"); the ±10 steps also from their chords once the ring carries Ctrl+arrows (owed: no byte) |
+| in, out [<tc>] | `word_road`: `Worded::Done(plan)`, `plan.save` when the marks changed; the refusal on `notes.error` | the in / out marks from typed words, with the host's refusals |
+| title-ink-edit, title-size-edit, retitle-edit | `word_road`: the entry line opens seeded (`EntryState`), or the refusal | the title's ink / size / text editable from the entry line |

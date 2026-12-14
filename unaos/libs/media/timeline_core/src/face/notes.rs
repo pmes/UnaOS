@@ -1318,6 +1318,13 @@ pub fn needs_selection_note(word: &str) -> String {
     format!("{word}: {}; {SELECT_THE_CLIP}", EditError::NoClip)
 }
 
+/// STRIATITLEINKFIELD (SR9976; moved from stria nle_face.rs by STRIAHOSTROADS E, SR1354): `title-ink-edit` with no title selected.
+pub const TITLE_INK_EDIT_REFUSAL: &str = "title-ink-edit: select a title clip first (the selected clip, if any, is not a title)";
+/// STRIATITLESIZEFIELD (SR9940; moved by SR1354): `title-size-edit` with no title selected.
+pub const TITLE_SIZE_EDIT_REFUSAL: &str = "title-size-edit: select a title clip first (the selected clip, if any, is not a title)";
+/// STRIARETITLEEDIT (moved by SR1354): `retitle-edit` with no title selected.
+pub const RETITLE_EDIT_REFUSAL: &str = "retitle-edit: select a title clip first (the selected clip, if any, is not a title)";
+
 /// STRIACANCELDECLINES (LEDGER SR1352): a TYPED `cancel` that ended nothing (no help, no entry line, nothing core-live, no
 /// platform job running) says so; the key declines instead (`face::words::cancel_live`).
 pub fn nothing_to_cancel_note() -> String {
