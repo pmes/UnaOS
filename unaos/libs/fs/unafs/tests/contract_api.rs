@@ -487,6 +487,195 @@ fn scan_file(file: &str, src: &str, names: &[String], out: &mut Scan) {
     }
 }
 
+/// UNAFSCONTRACT5 (SR10261), the fifth review's C2: the RESULT TYPES. A route past every gate need not name `UnaFS`: a
+/// `pub fn` on `Doubt` that clears what decides `at_risk()` (G8), a `pub` field on it (G9). Every `pub` field of their
+/// structs, every `pub fn` of their inherent impls, every fn of a trait impl for them, and `Doubt`'s derive list are
+/// listed, whatever they name, and pinned in [`RESULT_API`].
+const RESULT_TYPES: &[&str] =
+    &["Doubt", "Landing", "Replaced", "CommitFate", "CommitError", "Standing", "Unsettled", "StagedCommit", "OpAgain", "CommitStats", "FlipOutcome", "FileSystemError"];
+
+/// What the result-type scan found: `Type::fn`, `Type::Trait::fn`, `Type.field`, `Type#derive(..)`, and the `pub fn`s of
+/// `Doubt` that take `&mut self` (never allowed).
+#[derive(Default, Debug)]
+struct ResultScan {
+    api: Vec<String>,
+    doubt_mut_self: Vec<String>,
+}
+
+fn scan_results(src: &str, out: &mut ResultScan) {
+    let t = toks(&strip(src));
+    let mut i = 0;
+    while i < t.len() {
+        if is_id(t.get(i), "struct") {
+            if let Some(Tok::Id(n)) = t.get(i + 1) {
+                if RESULT_TYPES.contains(&n.as_str()) {
+                    let n = n.clone();
+                    // the derive list: `# [ derive ( A , B ) ]` in the attributes right before `pub struct`
+                    let mut b = i;
+                    while b > 0 && !matches!(t[b - 1], Tok::P(';') | Tok::P('}')) {
+                        b -= 1;
+                    }
+                    for k in b..i {
+                        if is_id(t.get(k), "derive") && t.get(k + 1) == Some(&Tok::P('(')) {
+                            let mut d = Vec::new();
+                            let mut m = k + 2;
+                            while m < i && t[m] != Tok::P(')') {
+                                if let Tok::Id(x) = &t[m] {
+                                    d.push(x.clone());
+                                }
+                                m += 1;
+                            }
+                            out.api.push(format!("{n}#derive({})", d.join(",")));
+                        }
+                    }
+                    let mut k = i + 2;
+                    while k < t.len() && t[k] != Tok::P('{') && t[k] != Tok::P(';') && t[k] != Tok::P('(') {
+                        k += 1;
+                    }
+                    if t.get(k) == Some(&Tok::P('{')) {
+                        let (end, inner) = block(&t, k);
+                        let mut d = 0;
+                        for (j, x) in inner.iter().enumerate() {
+                            match x {
+                                Tok::P('{') | Tok::P('(') | Tok::P('[') | Tok::P('<') => d += 1,
+                                Tok::P('}') | Tok::P(')') | Tok::P(']') | Tok::P('>') => d -= 1,
+                                Tok::Id(p) if p == "pub" && d == 0 && inner.get(j + 1) != Some(&Tok::P('(')) => {
+                                    if let Some(Tok::Id(f)) = inner.get(j + 1) {
+                                        out.api.push(format!("{n}.{f}"));
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+        }
+        if is_id(t.get(i), "impl") {
+            let mut k = i + 1;
+            let mut d = 0;
+            while k < t.len() {
+                match t[k] {
+                    Tok::P('<') => d += 1,
+                    Tok::P('>') => d -= 1,
+                    Tok::P('{') if d <= 0 => break,
+                    Tok::P(';') if d <= 0 => break,
+                    _ => {}
+                }
+                k += 1;
+            }
+            if t.get(k) != Some(&Tok::P('{')) {
+                i = k;
+                continue;
+            }
+            let (tr, ty) = header(&t[i + 1..k]);
+            let (end, inner) = block(&t, k);
+            if let Some(ty) = ty.filter(|n| RESULT_TYPES.contains(&n.as_str())) {
+                let mut d = 0i32;
+                for j in 0..inner.len() {
+                    match &inner[j] {
+                        Tok::P('{') => d += 1,
+                        Tok::P('}') => d -= 1,
+                        Tok::Id(f) if f == "fn" && d == 0 => {
+                            let Some(Tok::Id(name)) = inner.get(j + 1) else { continue };
+                            let mut b = j;
+                            while b > 0 && matches!(&inner[b - 1], Tok::Id(q) if ["const", "async", "unsafe", "extern", "default"].contains(&q.as_str())) {
+                                b -= 1;
+                            }
+                            match &tr {
+                                Some(tn) => out.api.push(format!("{ty}::{tn}::{name}")),
+                                None if b > 0 && is_id(inner.get(b - 1), "pub") => {
+                                    out.api.push(format!("{ty}::{name}"));
+                                    let mut m = j + 1;
+                                    let mut sig = Vec::new();
+                                    while m < inner.len() && inner[m] != Tok::P('{') && inner[m] != Tok::P(';') {
+                                        sig.push(inner[m].clone());
+                                        m += 1;
+                                    }
+                                    let mut_self = sig.windows(3).any(|w| w[0] == Tok::P('&') && is_id(w.get(1), "mut") && is_id(w.get(2), "self"))
+                                        || sig.windows(3).any(|w| is_id(w.first(), "mut") && is_id(w.get(1), "self") && w[2] == Tok::P(':'));
+                                    if ty == "Doubt" && mut_self {
+                                        out.doubt_mut_self.push(name.clone());
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+}
+
+/// UNAFSCONTRACT5 (SR10261): the result types' public surface as it stands, pinned. A name here and not in the source,
+/// or in the source and not here, is red: a new `pub fn` or `pub` field on a result type is a deliberate change of this
+/// table. `Doubt` has no public field, takes `&self` in every `pub fn`, and derives exactly `Debug, Clone, PartialEq, Eq`
+/// (a `Default` would let a caller forge a doubt).
+const RESULT_API: &[&str] = &[
+    // RESULT_API_PINNED (UNAFSCONTRACT5, SR10261)
+    "CommitError#derive(Debug)",
+    "CommitError.cause",
+    "CommitError.fate",
+    "CommitStats#derive(Debug,Clone,Copy,Default,PartialEq,Eq)",
+    "CommitStats.blocks_written",
+    "CommitStats.commits",
+    "CommitStats.held_direct",
+    "CommitStats.last_commit_blocks",
+    "CommitStats.slot_writes_issued",
+    "CommitStats.snapshots_created",
+    "CommitStats.snapshots_dropped",
+    "CommitStats.versions_dropped",
+    "Doubt#derive(Debug,Clone,PartialEq,Eq)",
+    "Doubt::at_risk",
+    "Doubt::carries_landed",
+    "Doubt::damaged",
+    "Doubt::ident_blocks",
+    "Doubt::new_root",
+    "Doubt::old",
+    "Doubt::resolve",
+    "Doubt::why",
+    "FileSystemError::From::from",
+    "OpAgain#derive(Debug,Clone,Copy,PartialEq,Eq)",
+    "OpAgain.drop",
+    "OpAgain::chunk",
+    "Replaced::map",
+    "StagedCommit::blocks",
+    "StagedCommit::fresh_blocks",
+    "StagedCommit::node_blocks",
+    "StagedCommit::write_staged",
+];
+
+fn result_api() -> ResultScan {
+    let mut out = ResultScan::default();
+    for (_, src) in crate_sources() {
+        scan_results(&src, &mut out);
+    }
+    out
+}
+
+#[test]
+fn result_types_have_no_unclassified_public_route() {
+    let sc = result_api();
+    let found: BTreeSet<String> = sc.api.iter().cloned().collect();
+    assert_eq!(found.len(), sc.api.len(), "a result-type entry twice: {:?}", sc.api);
+    let table: BTreeSet<String> = RESULT_API.iter().map(|s| s.to_string()).collect();
+    let missing: Vec<_> = found.difference(&table).collect();
+    let stale: Vec<_> = table.difference(&found).collect();
+    eprintln!("[api] result types: {} entries: {found:?}", found.len());
+    assert!(missing.is_empty(), "public routes on result types that are not pinned (a pub fn or pub field on Doubt & co. is a route past every gate): {missing:?}");
+    assert!(stale.is_empty(), "pinned result-type entries that are not in the source: {stale:?}");
+    assert!(sc.doubt_mut_self.is_empty(), "a pub fn on Doubt takes &mut self: {:?}", sc.doubt_mut_self);
+    assert!(found.contains("Doubt#derive(Debug,Clone,PartialEq,Eq)"), "Doubt's derive list moved");
+    assert!(!found.iter().any(|e| e.starts_with("Doubt.")), "a pub field on Doubt");
+}
+
 /// `(index after the block's closing brace, the tokens inside)` for the block opening at `t[open]`.
 fn block(t: &[Tok], open: usize) -> (usize, Vec<Tok>) {
     let mut d = 0;
@@ -958,6 +1147,16 @@ fn the_scanner_finds_every_impl_shape() {
         ("G3 trait impl for another type", "impl<D: BlockDevice> From<&UnaFS<D>> for Option<Doubt> { fn from(fs: &UnaFS<D>) -> Self { None } }", "Option::impl From"),
         ("G6 method on StagedCommit", "impl StagedCommit { pub fn force_flip<D: BlockDevice>(&self, fs: &mut UnaFS<D>) {} }", "StagedCommit::force_flip"),
     ];
+    // UNAFSCONTRACT5 (SR10261): the fifth review's G8 and G9 — routes on a result type that never name UnaFS.
+    let mut rs = ResultScan::default();
+    scan_results("impl Doubt { pub fn forget_risk(&mut self) { self.write_failed = false; self.carried = None; self.why = None; } }", &mut rs);
+    assert!(rs.api.contains(&"Doubt::forget_risk".to_string()) && rs.doubt_mut_self == vec!["forget_risk".to_string()], "G8 missed: {rs:?}");
+    let mut rs = ResultScan::default();
+    scan_results("#[derive(Debug, Clone, PartialEq, Eq)]\npub struct Doubt { old: RootRecord, pub carried: Option<Vec<u8>>, why: Option<Unsettled> }", &mut rs);
+    assert!(rs.api.contains(&"Doubt.carried".to_string()) && rs.api.contains(&"Doubt#derive(Debug,Clone,PartialEq,Eq)".to_string()), "G9 missed: {rs:?}");
+    let mut rs = ResultScan::default();
+    scan_results("#[derive(Debug, Clone, Default)]\npub struct Doubt { old: RootRecord }", &mut rs);
+    assert!(rs.api.contains(&"Doubt#derive(Debug,Clone,Default)".to_string()), "derive Default missed: {rs:?}");
     for (shape, src, want) in shapes {
         let srcs = vec![("planted.rs".to_string(), src.to_string())];
         let (sc, free) = scan(&srcs);
