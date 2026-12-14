@@ -314,7 +314,7 @@ fn say_drift(at: &str, drift: bool) {
     if !drift {
         return;
     }
-    let (t, n) = (crate::arch::ticks(), DRIFT.load(Relaxed));
+    let (t, n) = (crate::arch::ms(), DRIFT.load(Relaxed)); // third review 6: milliseconds, not ticks (raspi4b's tick is frozen at 0)
     let last = DRIFT_SAID_MS.load(Relaxed);
     if last != 0 && t.wrapping_sub(last) < 1000 {
         return;
@@ -767,7 +767,7 @@ pub fn try_zeroed_for(n: usize, what: &str) -> Option<alloc::vec::Vec<u8>> {
     let mut v = alloc::vec::Vec::new();
     if v.try_reserve_exact(n).is_err() {
         let k = ZERO_FAILS.fetch_add(1, Relaxed) + 1;
-        let (t, last) = (crate::arch::ticks(), ZERO_SAID_MS.load(Relaxed));
+        let (t, last) = (crate::arch::ms(), ZERO_SAID_MS.load(Relaxed)); // third review 6: milliseconds, not ticks
         if (last == 0 || t.wrapping_sub(last) >= 1000) && ZERO_SAID_MS.compare_exchange(last, t.max(1), AcqRel, Relaxed).is_ok() {
             serial_println!(
                 "[mem] REFUSED name={} slot={} what={} pool=heap ask_kb={} free_kb={} reason=heap n={} (R90)",
