@@ -9320,6 +9320,16 @@ BRACEPY
       -Z build-std=core,compiler_builtins,alloc -Z build-std-features=compiler-builtins-mem
     cd "$WORKSPACE_DIR"
     echo -e "${COLOR_GREEN}✅ bootloader OK${COLOR_RESET}"
+    # GATE-RASTLIB: `crates/rast` lost its one kernel dependent at the VUG exit (rast_demo.rs deleted).
+    # `cargo test -p rast` below builds the std test cfg only, so without these two legs the no_std build
+    # the crate exists for is compiled by nothing. Both kernel targets, the kernel's own flags.
+    echo -e "${COLOR_YELLOW}⚡ Syntax Check: rast (no_std, x86_64-unaos + aarch64-unaos)...${COLOR_RESET}"
+    cd "$WORKSPACE_DIR/crates/rast"
+    for _rl_target in ../../x86_64-unaos.json ../../aarch64-unaos.json; do
+        cargo check --release --target "$_rl_target" $NIGHTLY_FLAGS
+    done
+    cd "$WORKSPACE_DIR"
+    echo -e "${COLOR_GREEN}✅ rast (no_std, both kernel targets) OK${COLOR_RESET}"
 
     # GATE-CFG: the cfg-gated coverage legs, immediately behind the two DEFAULT kernel legs so all the
     # kernel verdicts sit together in the scrollback. The default legs stay first and unchanged: they
