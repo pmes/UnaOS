@@ -56,6 +56,8 @@ stria | word | cancel_live nothing_to_cancel_note  # census: 0 (4d05e3395)
 stria | word | keys_for_in action_of_in key_actions words_noun words_syntax WORDS_SHOWN gaps_len gaps_at gaps_extreme source_clip_counts clip_list_track playhead_info_line  # census: 0 (a764e87ca)
 # STRIAHOSTROADS E (LEDGER SR1354): the edit words the host spelled or performed live in timeline_core (editor.rs tail, face::edits).
 stria | word | spelled SPELLINGS speed_word speed_verb next_speed rspeed_cycle SPEED_CYCLE TITLE_SECS mark_arg TITLE_INK_EDIT_REFUSAL TITLE_SIZE_EDIT_REFUSAL RETITLE_EDIT_REFUSAL  # census: 0 (a764e87ca)
+# STRIAHOSTROADS P (LEDGER SR1355): the pick / find / goto / tc words, the face's layout rule and the word road's memory live in timeline_core::face::picks.
+stria | word | WordState tc_unit_of goto_target view_selection_span source_select_line GRADE_SLIDER_CH GRADE_SLIDER_USAGE  # census: 0 (a764e87ca); `lay` stays unregistered (a generic name)
 
 aether | core | owed                # the ONE paint core under unaos/libs/web/ (QUEUE.md 2026-12-01 row), not built yet
 aether | charter | Aether

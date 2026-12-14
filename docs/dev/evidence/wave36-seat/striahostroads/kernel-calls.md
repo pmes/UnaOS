@@ -94,3 +94,49 @@ name 0; `slipslide_word` 0; `Answer::` / `NOSEL` / `editor::verb` named only in 
 | speed, rspeed (bare), title, nudge±10, roll±10, swap-*-sync, duration±ripple, close-sync, close-all | `EditorState::verb(w)` on the editor road (`word_road` answers `Worded::Editor`), its plan `perform::verb` | each acts (before: "not a face word"); the ±10 steps also from their chords once the ring carries Ctrl+arrows (owed: no byte) |
 | in, out [<tc>] | `word_road`: `Worded::Done(plan)`, `plan.save` when the marks changed; the refusal on `notes.error` | the in / out marks from typed words, with the host's refusals |
 | title-ink-edit, title-size-edit, retitle-edit | `word_road`: the entry line opens seeded (`EntryState`), or the refusal | the title's ink / size / text editable from the entry line |
+
+## Commit P — SR1355 PICKS, FIND, GOTO, TC, GRADE-SLIDER, ROWS; HostRoad DELETED (kernel sha a764e87ca56419c0d3cad89c1e49cb44f9a42d34)
+
+### KERNEL LINES THAT STOP COMPILING
+
+NONE. Changed pub items: `face::Class` (`HostRoad` deleted), `face::Worded` (`HostRoad` deleted), `face::Own` (+ `Tc`, `Find`,
+`GradeSlider`), `face::State` (+ `tc`), `face::Faced` (+ `words: &mut WordState`), `face::NoteFacts` (+ defaulted `canvas`), new
+`face::picks` (`lay`, `WordState`, `tc_unit_of`, `goto_target`, `view_selection_span`, `source_select_line`, `GRADE_SLIDER_*`).
+Census at a764e87ca: `HostRoad` 0, `WordState` 0, `Faced` 0, `Own::` 0, `NoteFacts` 0; `face::State` is built only by
+`State::default()` (no literal: `face::State {` 0), so the new field compiles there.
+
+### The UnaOS face's calls (STRIA.ELF; the kernel Player until STRIAHOME lands)
+
+`Faced` gains `words: &mut face::WordState` (the face keeps one beside its `face::State`); faced-migration.md has the literal.
+
+| word(s) | the call | what a person on UnaOS sees that they did not |
+|---|---|---|
+| clip-pick, source-select, transition-pick, marker-pick, deselect-track, select-at-markers, select-view, view-selection, goto | `word_road` (`Worded::Done`, `plan.seek` when the playhead moved) | picks by number, selects, the view brought to the selection, typed goto |
+| tc | `word_road`; the band's readout reads `e.face.tc` (`view::tc_readout(tl, playhead, unit)` when `Some`) | `t` / typed `tc` steps the readout (the key row stays Host until KEYROWS-HOSTROADS) |
+| find-clip, find-next, find-prev | `word_road` with the face's `WordState`; Escape: `cancel_live(.., Some(&mut words.find))` | find a clip by reel / title text and step through the matches |
+| grade-slider | `word_road` (the slider's channel in `e.face.grade_slider`) | the slider armed by a typed word |
+| rows-up, rows-down | `word_road` over the band layout | the band's rows scroll by word |
+| reel-length | `Worded::Platform(Plat::Open)`: the face's file length (`SourceIndex::duration`), else `not_here_note` | `reel-length: not on this face yet` (unchanged meaning, now named a platform piece) |
+
+### `not_here_note` after P: only a Platform word a face has no performer for (MEASURE condition 5)
+
+Every word is now Editor, Core or Platform. What the UnaOS face shows for each `Plat` once it routes typed words through
+`word_road` (its performers measured at vplay.rs@4d05e3395 in SR1347's kernel-calls.md; a764e87ca has not adopted the road,
+so TODAY every one of these, typed, says "not a face word"):
+
+| Plat | words | performer on UnaOS | shows |
+|---|---|---|---|
+| Play, Shuttle, Stop | play, shuttle-, shuttle+, stop | the Player's transport (`shuttle_key`) | acts |
+| Cancel | cancel | `face::cancel_live` (SR1352) | ends a live thing; typed with nothing live: `cancel: nothing to cancel` |
+| Meters | meters-reset | `meter_reset` | acts |
+| SeqRate | seqrate | the Player's seqrate arm | acts |
+| InfoLine | info | none (no standing line with its clock); its text: `face::info::info_said(&e.st, w, &face::NoFacts)` -> `Said::Note(t)` to the band's note, `Said::Error(e)` to its error | the selection's media line as a note (MEASURE condition 4: the call the bench adds; it lacks only the standing line's clock and the reel summary, a fact NoFacts omits) |
+| Open | open-recent, relink-edit, relink, keys-save, keys-save!, keys-load, reel-length | none | `<w>: not on this face yet` |
+| Document | save, recover, changed, undo-saved, redo-saved, goto-saved | none as words (the Player saves through its own job) | `<w>: not on this face yet` |
+| Export | export, export-* , preset, export marker(s), export-preset | none as words (`nle export` is a shell verb) | `<w>: not on this face yet` |
+| Loop | loop, loop-marks, play-around, play-marks, through-marks | none | `<w>: not on this face yet` |
+| Sequence | seq, seq-holes, seq-retry, seq-relink, seq-edit | none | `<w>: not on this face yet` |
+| Measure | loudness, normalize | none | `<w>: not on this face yet` |
+| Proxy | proxy, proxy-off, proxy-all | none | `<w>: not on this face yet` |
+| Still | frame | none | `<w>: not on this face yet` |
+| Bin | bin-sort, bin-filter | none (no bin Surface) | `<w>: not on this face yet` |

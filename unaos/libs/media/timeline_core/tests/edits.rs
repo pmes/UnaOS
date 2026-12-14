@@ -9,7 +9,7 @@
 
 use timeline_core::editor::{refusal_note, spelled, EditorState, SPELLINGS};
 use timeline_core::face::notes::{needs_selection_note, TITLE_INK_EDIT_REFUSAL};
-use timeline_core::face::{dispatch, word_road, Class, EntryState, Event, Faced, HelpState, HelpTable, Input, NoFacts, NoVocab, NoteState, Own, Road, State, Surfaces, Worded, KEYS, WORDS};
+use timeline_core::face::{dispatch, word_road, Class, EntryState, Event, Faced, HelpState, HelpTable, Input, NoFacts, NoVocab, NoteState, Own, Road, State, Surfaces, WordState, Worded, KEYS, WORDS};
 use timeline_core::view::Layout;
 use timeline_core::{Clip, EditError, Kind, SourceId, Timebase, Timeline};
 
@@ -33,15 +33,16 @@ struct Face {
     table: HelpTable,
     entry: EntryState,
     notes: NoteState,
+    words: WordState,
 }
 
 impl Face {
     fn new(tl: Timeline) -> Face {
-        Face { ed: EditorState::new(tl), st: State::default(), help: HelpState::default(), table: HelpTable::host(KEYS), entry: EntryState::default(), notes: NoteState::default() }
+        Face { ed: EditorState::new(tl), st: State::default(), help: HelpState::default(), table: HelpTable::host(KEYS), entry: EntryState::default(), notes: NoteState::default(), words: WordState::default() }
     }
     fn word(&mut self, w: &str) -> Worded {
         let layout = Layout::of(320, 160, &self.ed);
-        word_road(w, Faced { ed: &mut self.ed, st: &mut self.st, help: &mut self.help, table: &self.table, entry: &mut self.entry, notes: &mut self.notes, layout, facts: &NoFacts, vocab: &NoVocab })
+        word_road(w, Faced { ed: &mut self.ed, st: &mut self.st, help: &mut self.help, table: &self.table, entry: &mut self.entry, notes: &mut self.notes, layout, facts: &NoFacts, vocab: &NoVocab, words: &mut self.words })
     }
     fn marks(&self) -> (Option<i64>, Option<i64>) {
         self.ed.timeline.marks

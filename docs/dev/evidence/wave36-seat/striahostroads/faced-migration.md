@@ -8,7 +8,7 @@ tracks and its two fact traits, because the list / info / hover / view words rea
 
 | SR1345 .. SR1352 | SR1353 on |
 |---|---|
-| `Faced { ed: &mut e.st, st: &mut e.face, help: &mut e.hs, table: &e.help_table, entry: &mut e.entry, notes: &mut notes, width: band_w }` | `Faced { ed: &mut e.st, st: &mut e.face, help: &mut e.hs, table: &e.help_table, entry: &mut e.entry, notes: &mut notes, layout: band_layout, facts: &face::NoFacts, vocab: &face::NoVocab }` |
+| `Faced { ed: &mut e.st, st: &mut e.face, help: &mut e.hs, table: &e.help_table, entry: &mut e.entry, notes: &mut notes, width: band_w }` | `Faced { ed: &mut e.st, st: &mut e.face, help: &mut e.hs, table: &e.help_table, entry: &mut e.entry, notes: &mut notes, layout: band_layout, facts: &face::NoFacts, vocab: &face::NoVocab, words: &mut e.words }` (`words` from SR1355) |
 
 - `layout: view::Layout` is the band's laid-out tracks as the face paints them (the same value its press / hit road reads).
   `layout.w` replaces `width`: the fit words (`zoom-fit`, `zoom-sel`) fill `layout.w`; `clip-info` / `track-info` read the
@@ -18,6 +18,9 @@ tracks and its two fact traits, because the list / info / hover / view words rea
   `words` lines are not fitted to a font, `NoteFacts::fit` returns the line whole).
 - `vocab: &dyn face::EntryFacts`: a face with no exporter passes `&face::NoVocab` (the usage forms `words <text>` lists are
   then the core's; `export`'s is absent).
+- `words: &mut face::WordState` (SR1355): the word road's own memory, the last `find-clip` text; the face keeps one beside its
+  `face::State` (`WordState::default()` at open) and passes it to `cancel_live` too (`Some(&mut words.find)`).
+- `face::State` gains `tc` (the readout's unit, default off): built by `State::default()` as today.
 - `table: &face::HelpTable` is unchanged in type; it now also holds the face's key pairs (`HelpTable::keys`): build it with
   `HelpTable::ring(&arrives)` as today, and `key-for` / `key-of` / `words` answer with the ring's labels.
 
@@ -32,5 +35,5 @@ DESIGN-WORDROAD.md at a764e87ca). Every other word may be sent with the last pai
 `Worded::Editor` (run `EditorState::verb` on the editor road), `Worded::Done(plan)` (repaint; seek when `plan.seek` is
 `Some`: the pick / step words; `plan.save` is false for every list and info word), `Worded::Platform(p)` (perform the piece or
 show `face::not_here_note(w)`; for `Plat::InfoLine` the text is `face::info::info_said(ed, w, &face::NoFacts)`, shown as a
-band note when the face has no standing line), `Worded::HostRoad` (until SR1355: `not_here_note`), `Worded::NotAWord`
+band note when the face has no standing line), `Worded::NotAWord`
 (`face::not_a_word_note`). The note storage (`notes`) already holds the line in its order (`face::Line`).

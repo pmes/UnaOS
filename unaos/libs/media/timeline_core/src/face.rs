@@ -421,6 +421,9 @@ pub struct State {
     pub row0: usize,
     /// STRIATRACKHEIGHT (SR9290): the face's step on `view::ROW_LADDER` (view state: not the document, no undo step).
     pub row_step: usize,
+    /// STRIATIMECODEDISPLAY (SR872; moved from the host face by STRIAHOSTROADS P, SR1355): the playhead readout's unit (`None`:
+    /// off, the default), set by the `tc` word (`face::picks`).
+    pub tc: Option<view::TcUnit>,
     /// STRIADRAGNOTE (SR9466): a drag note was just written; the click that trails its release spares it.
     pub drag_noted: bool,
     /// STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood ([`HOVER_DWELL`]).
@@ -477,6 +480,7 @@ impl Default for State {
             xform_cursor: "default",
             magnets_at: None,
             fit: None,
+            tc: None, // STRIAHOSTROADS P (SR1355): the readout off, the host face's default
         }
     }
 }
@@ -500,6 +504,8 @@ pub mod vocab; // STRIAWORDROAD B (SR1346): the entry line's argument vocabulary
 pub mod words; // STRIAWORDROAD (SR1345): THE word table and THE face word road (both faces)
 pub mod says; // STRIAHOSTROADS N (SR1353): the list and info words' lines (both faces)
 pub mod edits; // STRIAHOSTROADS E (SR1354): in / out and the title fields' entry-line words (both faces)
+pub mod picks; // STRIAHOSTROADS P (SR1355): the pick / select / find / goto words, tc, grade-slider and the ONE layout rule (both faces)
+pub use picks::WordState;
 pub use says::Line;
 pub use words::{cancel_live, class_of, not_here_note, word_road, Cancelled, Class, Faced, Own, Plat, Worded, WORDS};
 pub mod notes; // STRIAFACENOTES (SR1319 .. SR1322): the message row's text and storage (4c-iv .. 4c-vi)

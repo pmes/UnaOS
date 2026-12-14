@@ -7,7 +7,7 @@
 //! every one of these words into the real `Face::verb` (now through this road), unchanged.
 
 use timeline_core::editor::EditorState;
-use timeline_core::face::{dispatch, word_road, Class, EntryState, Event, Faced, HelpState, HelpTable, Input, NoFacts, NoVocab, NoteState, Own, Road, State, Surfaces, Worded, KEYS, VERBS, WORDS};
+use timeline_core::face::{dispatch, word_road, Class, EntryState, Event, Faced, HelpState, HelpTable, Input, NoFacts, NoVocab, NoteState, Own, Road, State, Surfaces, WordState, Worded, KEYS, VERBS, WORDS};
 use timeline_core::view::Layout;
 use timeline_core::{Clip, Kind, Timeline};
 
@@ -31,15 +31,16 @@ struct Face {
     table: HelpTable,
     entry: EntryState,
     notes: NoteState,
+    words: WordState,
 }
 
 impl Face {
     fn new(tl: Timeline) -> Face {
-        Face { ed: EditorState::new(tl), st: State::default(), help: HelpState::default(), table: HelpTable::host(KEYS), entry: EntryState::default(), notes: NoteState::default() }
+        Face { ed: EditorState::new(tl), st: State::default(), help: HelpState::default(), table: HelpTable::host(KEYS), entry: EntryState::default(), notes: NoteState::default(), words: WordState::default() }
     }
     fn word(&mut self, w: &str) -> Worded {
         let layout = Layout::of(320, 160, &self.ed);
-        word_road(w, Faced { ed: &mut self.ed, st: &mut self.st, help: &mut self.help, table: &self.table, entry: &mut self.entry, notes: &mut self.notes, layout, facts: &NoFacts, vocab: &NoVocab })
+        word_road(w, Faced { ed: &mut self.ed, st: &mut self.st, help: &mut self.help, table: &self.table, entry: &mut self.entry, notes: &mut self.notes, layout, facts: &NoFacts, vocab: &NoVocab, words: &mut self.words })
     }
     /// (error, note) after `w`, both taken.
     fn say(&mut self, w: &str) -> (Option<String>, Option<String>) {
@@ -177,9 +178,10 @@ fn says_write_order_per_word() {
         };
         assert_eq!(got, want, "{w}: {:?} / {:?}", f.notes.error, f.notes.note);
     }
-    // every Note / Pick row of the table has a write-order row (the 31 words this commit moved)
+    // every row `face::says` performs has a write-order row (the Note rows and its four Pick steps; the other Pick rows are
+    // `face::picks`', SR1355)
     for (w, c) in WORDS {
-        if matches!(c, Class::Core(Own::Note | Own::Pick)) {
+        if matches!(c, Class::Core(Own::Note)) || matches!(*w, "used-prev" | "used-next" | "gap-longest" | "gap-shortest") {
             assert!(WRITE_ORDER.iter().any(|(x, _)| x.split_ascii_whitespace().next() == Some(*w)), "{w}: a write-order row");
         }
     }

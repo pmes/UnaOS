@@ -191,7 +191,6 @@ pub struct Face {
     pub scan: NormalizeScan, // STRIANORMALIZELUFS (SR9054): a success line on the message row, read after last_error, cleared by the next acting input (file tail); STRIANORMALIZETHREE (SR9035): the normalize scan (synchronous, or off the face's thread under `serve`; file tail)
     sources_gen: u64, reloaded: Vec<(timeline_core::SourceId, u64)>, watch_at: Option<std::time::Instant>, watch_seen: WatchSeen, // STRIAPROXYWORKERSCAN (SR9132): the idle watch's last scan (file tail); STRIAPROXYWATCH (SR9079): the one sources generation and each source's last reload generation (file tail)
     peaks: WavePeaks, // STRIAWAVEFORM (SR827): each audio source's peak table, scanned once at the first paint that shows it (file tail)
-    tc: Option<TcUnit>, // STRIATIMECODEDISPLAY (SR872): the playhead readout's unit on the message row's left half (`None`: off, the default) (file tail)
     slip_view: Option<SlipView>, // STRIASLIPVIEW (SR858): a slip drag's first / last frame pair, cached and throttled (file tail)
     meter_hold: MeterHold, // STRIAMETERSCLIPHOLD (SR862): the meters' 2 s peak hold and the clip latch (file tail)
     info: Option<SourceInfo>, // STRIASOURCEINFO (SR875): the `info` word's standing line and its face ticks left (file tail)
@@ -209,7 +208,7 @@ pub struct Face {
     seq_offer: Option<(String, usize, usize, u64)>, // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the line the Seq File press opened, the offered run's index, the run count and its file count (was EntryEd's; the host's file scan) (file tail)
     /// STRIAKSTACKPAINT (SR9143): the paint's ONE one-tick video step, set and cleared on `paint_role`'s paint line ([`Face::stack_cache`]).
     stack_paint: Option<Result<Option<timeline_core::schedule::Step>, timeline_core::schedule::ScheduleError>>, // STRIASTACKINDEX (SR9173): a refusal the real index makes rides the cache (file tail)
-    find_text: Option<String>, // STRIAFINDNEXT (SR9225): the last matched `find-clip` text, stepped by `find-next` / `find-prev`, cleared by Escape (file tail)
+    pub words: timeline_core::face::WordState, // STRIAFINDNEXT (SR9225) / STRIAHOSTROADS P (SR1355): the word road's memory (the last matched `find-clip` text), timeline_core::face's; the readout's unit is `core.tc`
     around: Option<Around>, // STRIAPLAYAROUND (SR9278): a bounded play-around: where it stops, where the playhead goes back to (file tail)
     through_marks: bool, // STRIATHROUGHMARK (SR9299): the painter marks every through edit (`through-marks`, off by default: file tail)
     recent: Vec<String>, // STRIARECENTOPEN (SR9816): the recent documents as Principia's `stria.recent` lists them, newest first (`Face::with_recent`; refolded by an open; file tail)
@@ -221,7 +220,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), help_table: timeline_core::face::HelpTable::host(&keys_builtin()), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, notes: timeline_core::face::NoteState { error: lost, ..Default::default() }, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: timeline_core::face::HelpState::default(), frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), export_preset: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: timeline_core::face::EntryState::default(), seq_offer: None, watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, find_text: None, looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
+        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), help_table: timeline_core::face::HelpTable::host(&keys_builtin()), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, notes: timeline_core::face::NoteState { error: lost, ..Default::default() }, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: timeline_core::face::HelpState::default(), frame_saved: None, peaks: WavePeaks::default(),  slip_view: None, loudness: None, meter_hold: MeterHold::default(), info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), export_preset: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: timeline_core::face::EntryState::default(), seq_offer: None, watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, words: timeline_core::face::WordState::default(), looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
             .through_marks_opened() // STRIACLIPTHROUGHMARKSAVE (SR9913): the document's saved through-marks flag (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
@@ -292,7 +291,7 @@ impl Face {
     fn verb_unnamed(&mut self, v: &str) -> bool {
         if let Some(r) = self.seq_edit_word(v) { return r; } // STRIASEQFACEDIALOG (SR9961): the Seq File button opens the entry line on a seq import (file tail)
         if let Some(r) = self.relink_edit_word(v) { return r; } // STRIAWATCHRELINKBUTTON (SR9941): the Relink Reel button opens the entry line (file tail)
-        if let Some(r) = self.open_recent_verb(v) { return r; } if let Some(r) = self.reel_length_verb(v) { return r; } if let Some(r) = self.marks_decor_word(v) { return r; } if let Some(r) = self.marks_lock_word(v) { return r; } if let Some(r) = self.extract_markers_word(v) { return r; } if let Some(r) = self.select_here_kind_alone_word(v) { return r; } if let Some(r) = self.select_kind_word(v) { return r; } if let Some(r) = self.marker_trim_marks_verb(v) { return r; } if let Some(r) = self.source_select_word(v) { return r; } if let Some(r) = self.clip_pick_word(v) { return r; } if let Some(r) = self.deselect_track_word(v) { return r; } if let Some(r) = self.playhead_snap_verb(v) { return r; } if let Some(r) = self.marker_renumber_verb(v) { return r; } if let Some(r) = self.select_here_kind_word(v) { return r; } if let Some(r) = self.view_selection_word(v) { return r; } if let Some(r) = self.marker_snap_verb(v) { return r; } if let Some(r) = self.marker_keep_marks_verb(v) { return r; } if let Some(r) = self.razor_note_word(v) { return r; } if let Some(r) = self.select_view_word(v) { return r; } if let Some(r) = self.marker_every_verb(v) { return r; } if let Some(r) = self.select_here_word(v) { return r; } if let Some(r) = self.marker_clear_marks_verb(v) { return r; } if let Some(r) = self.marker_at_marks_verb(v) { return r; } if let Some(r) = self.fill_gaps_word(v) { return r; } if let Some(r) = self.move_note_word(v) { return r; } if let Some(r) = self.marker_selection_verb(v) { return r; } if let Some(r) = self.redo_saved_word(v) { return r; } if let Some(r) = self.changed_word(v) { return r; } if let Some(r) = self.purge_word(v) { return r; } if let Some(r) = self.undo_saved_word(v) { return r; } if let Some(r) = self.center_word(v) { return r; } if let Some(r) = self.goto_saved_word(v) { return r; } if let Some(r) = self.mark_span_note(v) { return r; } if let Some(r) = self.goto_redo_word(v) { return r; } if let Some(r) = self.marks_step_word(v) { return r; } if let Some(r) = self.match_attrs_word(v) { return r; } if let Some(r) = self.undo_count_word(v) { return r; } if let Some(r) = self.gap_word(v) { return r; } if let Some(r) = self.marks_play_word(v) { return r; } if let Some(r) = self.goto_edit_word(v) { return r; } if let Some(r) = self.duration_word(v) { return r; } if let Some(r) = self.short_word(v) { return r; } if let Some(r) = self.through_marks_word(v) { return r; } if let Some(r) = self.transition_seek_word(v) { return r; } if let Some(r) = self.rows_scroll_word(v) { return r; } if let Some(r) = self.goto_sel_word(v) { return r; } if let Some(r) = self.through_word(v) { return r; } if let Some(r) = self.around_word(v) { return r; } if let Some(r) = self.loop_word(v) { return r; } if let Some(r) = self.snapshot_word(v) { return r; } if let Some(r) = self.transition_all_note_word(v) { return r; } if let Some(r) = self.label_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.select_word(v) { return r; } if let Some(r) = self.find_step_word(v) { return r; } if let Some(r) = self.track_lock_word(v) { return r; } if let Some(r) = self.binsort_kept_verb(v) { return r; } if let Some(r) = self.transition_all_word(v) { return r; } if let Some(r) = self.find_clip_word(v) { return r; } if let Some(r) = self.keys_verb(v) { return r; } if let Some(r) = self.relink_verb(v) { return r; } if let Some(r) = self.sequndo_verb(v) { return r; } if let Some(r) = self.seqrelink_verb(v) { return r; } if let Some(r) = self.env_curve_face_verb(v) { return r; } if let Some(r) = self.transition_step_note(v) { return r; } if let Some(r) = self.env_face_verb(v) { return r; } if let Some(r) = self.normalize_lufs_verb(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.target_verb(v) { return r; } if let Some(r) = self.proxy_words(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.meter_reset_verb(v) { return r; } if let Some(r) = self.normalize_verb(v) { return r; } if let Some(r) = self.proxy_verb(v) { return r; } if let Some(r) = self.gaps_note_verb(v) { return r; } if let Some(r) = self.track_order_word(v) { return r; } if let Some(r) = self.laid_verb(v) { return r; } if let Some(r) = self.xform_note_verb(v) { return r; } if let Some(r) = self.preset_verb(v) { return r; } if let Some(r) = self.transition_len_verb(v) { return r; } if let Some(r) = self.track_flag_face_verb(v) { return r; } if let Some(r) = self.seqimport_verb(v) { return r; } if let Some(r) = self.seqretry_verb(v) { return r; } if let Some(r) = self.seqholes_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_pick_word(v) { return r; } if let Some(r) = self.select_at_markers_verb(v) { return r; } if let Some(r) = self.marker_pick_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.info_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_marker_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.frame_verb(v) { return r; } if let Some(r) = self.clip_audio_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.tc_verb(v) { return r; } if let Some(r) = self.nudge_verb(v) { return r; } if let Some(r) = self.track_remove_verb(v) { return r; } if let Some(r) = self.loudness_verb(v) { return r; } if let Some(r) = self.autosave_verb(v) { return r; } if let Some(r) = self.pan_face_verb(v) { return r; } if let Some(r) = self.track_gain_face_verb(v) { return r; } if let Some(r) = self.export_queue_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } if let Some(r) = self.marker_marks_verb(v) { return r; } if let Some(r) = self.goto_verb(v) { return r; } if let Some(r) = self.tc_amount_verb(v) { return r; } if let Some(r) = self.export_again_verb(v) { return r; } if let Some(r) = self.export_preset_verb(v) { return r; } if let Some(r) = self.marker_step_verb(v) { return r; } if let Some(r) = self.mark_markers_verb(v) { return r; } // STRIANORMALIZE (SR878): the normalize word (file tail); STRIACLIPGAINFACE (SR838): the gain / fade words and their message (file tail); STRIATRACKGAINSTEP (SR901): the track gain words and their message (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); STRIAPANFACE (SR897): the pan words and their readout (file tail); STRIATRACKORDERKEYS (SR922): the track words name the move (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRACKADDREMOVE (SR856): `track-` names what went (file tail); STRIAGAPSBLACK (SR909): the close-gaps note of removed black fades (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); STRIATRACKGAINTHREE (SR9024): mute / solo and their note (file tail); STRIATRACKSTHREE (SR9038): `headers` (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAGAINENVELOPE (SR9047): the env words and their note (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` and its note (file tail); STRIAEXPORTRANGE (SR9075): `export marker(s)` before `export` takes the words (file tail); STRIASEQFACE (SR9088): the `seqrate` word (file tail); STRIASEQIMPORT (SR9122): the `seq` word (file tail); STRIASEQSKIPFACE (SR9178): the `seq-retry` word (file tail); STRIAEXPORTAGAIN (SR9183): export-again (file tail); STRIAKEYSLIVE (SR9195): `keys-save` / `keys-load` (file tail); STRIASEQRELINKUNDO (SR9196): unreached since fold3 r6, `undo_count_word` takes undo / redo first and runs the follow (file tail); STRIAEXPORTPRESET (SR9198): export-presets / export-preset save|run|drop <name> (file tail); STRIACLIPFIND (SR9211): `find-clip <text>` selects and steps through the clips of a reel (file tail); STRIATRANSITIONALL (SR9217): a refused `transition-all` names its first refused cut (file tail); STRIABINSORT (SR9214): the bin's view words (file tail); STRIATRACKLOCKALL (SR9226): every `track-lock` word names the locked tracks on the note (file tail); STRIAFINDNEXT (SR9225): `find-next` / `find-prev` (file tail); STRIACLIPLABELMORE (SR9227): the label words and their note (file tail); STRIASELECTMORE (SR9231): the select words name what they selected on the note (file tail); STRIATIMELINEINFO (SR9228): `stats [<reel>]` on the note, no commit (file tail); STRIATRANSITIONALLMORE (SR9236): both transition-all words write their count note (file tail); STRIASNAPSHOT (SR9239): the snapshot words and their note (file tail); STRIAPLAYAROUND (SR9278): the bounded play-around word (file tail); STRIACLIPHEALMORE (SR9281): `through` and its count note (file tail); STRIAGOTOSELECTION (SR9288): `goto-sel` and its note (file tail); STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIATHROUGHMARK (SR9299): the `through-marks` view toggle and its note (file tail); STRIASELECTSHORT (SR9296): `select-short` / `select-gaps-short` and their note (file tail); STRIADURATIONFACE (SR9302): the duration words and the length note (file tail); STRIAGOTOEDIT (SR9305): `goto-edit` and its note (file tail); STRIAPLAYMARKS (SR9313): the marked range on the same bound (file tail); STRIAGAPWORDSKEYS (SR9307): the gap words and their note (file tail); STRIAUNDOCOUNT (SR9311): undo / redo name the two depths or refuse by name, then the open sequence files follow the model (file tail); STRIASOURCEUSED (SR9316): `used [all]` and its note (file tail); STRIAMARKSNUDGE (SR9312): the marks step words and their note (file tail); STRIAGOTOREDO (SR9326): `goto-redo` and its note (file tail); STRIAMARKSELECTIONNOTE (SR9333): the mark words name the span they set (file tail); STRIAGOTOSAVED (SR9344): `goto-saved` and its note (file tail); STRIAMARKERSNOTE (SR9342): the markers note (file tail); STRIACLIPCENTERMORE (SR9346): `clip-center` and its note (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` refuses or walks back to the save (file tail); STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` (file tail); STRIACHANGEDNOTE (SR9360): `changed` and its note (file tail); STRIAMARKBETWEENMARKERS (SR9376): the span note (file tail); STRIASOURCEUSEDNEXT (SR9387): `used-next` / `used-prev` and their note (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` refuses or walks forward to the save (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips`, first (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); STRIAGAPSNOTE (SR9416): the `gaps` note, read-only (file tail); STRIASELECTIONNOTE (SR9421): the selection word's note (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection`, first (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIAMOVEHOPNOTE (SR9419): `clips-up` / `clips-down` / `clips-to` leave a note (file tail); STRIACLIPINFO (SR9422): the clip-info note (file tail); STRIATRACKINFO (SR9423): the track note (file tail); STRIAMARKSINFO (SR9425): the marks-info view word (file tail); STRIAUNDOINFO (SR9434): `undo-info` leaves the history note (file tail); STRIATRANSITIONINFO (SR9439): the selected transition's note (file tail); STRIAMARKERINFO (SR9440): `marker-info` (file tail); STRIAPLAYHEADINFO (SR9438): the playhead note (file tail); STRIASOURCESINFO (SR9441): `sources-info` and its note (file tail); STRIAVIEWINFO (SR9449): the shown span and rows note, view only (file tail); STRIADOCINFO (SR9455): `doc-info` leaves the document note (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks`, first (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks`, first (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIASELECTHERE (SR9461): the select-here note (file tail); STRIAMARKERLIST (SR9468): `marker-list` (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>`, first (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIASELECTVIEW (SR9473): select the clips wholly in view, view only (file tail); STRIARAZORNOTE (SR9469): split-all / split-sel name what they cut (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks`, first (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRANSITIONLIST (SR9478): a track's transitions on the note (file tail); STRIAMARKERSNAP (SR9477): `marker-snap`, first (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection`, first (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRACKLIST (SR9487): the track list note (file tail); STRIASELECTIONLIST (SR9488): the selection-list word's note (file tail); STRIAVIEWSELECTION (SR9490): bring the selection into view, view only (file tail); STRIACLIPLIST (SR9485): the clip-list note (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIAMARKERRENUMBER (SR9494): `marker-renumber`, first (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRANSITIONPICK (SR9497): the n-th listed transition (file tail); STRIAPLAYHEADSNAP (SR9500): `playhead-snap`, first (file tail); STRIAMARKERSNAP (SR9477): `marker-snap` (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection`, first (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIACLIPBOARDNOTE (SR9501): the clipboard-info note (file tail); STRIADESELECTTRACK (SR9506): the deselect-track note (file tail); STRIACLIPPICK (SR9509): the clip-pick word (file tail); STRIASOURCESELECT (SR9510): `source-select <name>` and its note (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks`, first (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIAMARKERPICK (SR9511): `marker-pick <n>` (file tail); STRIASELECTKIND (SR9505): the select-kind note (file tail); SR9837 COMPOSED: SR9227's label_word and SR9394's link_note_word ahead of SR9231's select_word (its `select-` catch-all was written on a base with no select-label / select-linked); STRIARECENTOPEN (SR9816): `open-recent <n>` (file tail); STRIATITLEEDITBUTTON (SR9881): the Retitle button opens the entry line on the selected title (file tail); STRIAPROXYWATCHLENGTH (SR9958): `reel-length <reel>` (file tail); STRIAEXTRACTMARKERS (SR9824): `extract-marks` names the markers it moves or the two that would share a tick, first (file tail); STRIAEXTRACTMARKSLOCKS (SR9827): lift-marks / extract-marks over locked tracks, first (file tail); STRIAEXTRACTXFADENOTE (SR10092): the range words name the joins they dropped / trimmed on the note, first (file tail)
+        if let Some(r) = self.open_recent_verb(v) { return r; } if let Some(r) = self.reel_length_verb(v) { return r; } if let Some(r) = self.marks_decor_word(v) { return r; } if let Some(r) = self.marks_lock_word(v) { return r; } if let Some(r) = self.extract_markers_word(v) { return r; } if let Some(r) = self.select_here_kind_alone_word(v) { return r; } if let Some(r) = self.select_kind_word(v) { return r; } if let Some(r) = self.marker_trim_marks_verb(v) { return r; } if let Some(r) = self.playhead_snap_verb(v) { return r; } if let Some(r) = self.marker_renumber_verb(v) { return r; } if let Some(r) = self.select_here_kind_word(v) { return r; } if let Some(r) = self.marker_snap_verb(v) { return r; } if let Some(r) = self.marker_keep_marks_verb(v) { return r; } if let Some(r) = self.razor_note_word(v) { return r; } if let Some(r) = self.marker_every_verb(v) { return r; } if let Some(r) = self.select_here_word(v) { return r; } if let Some(r) = self.marker_clear_marks_verb(v) { return r; } if let Some(r) = self.marker_at_marks_verb(v) { return r; } if let Some(r) = self.fill_gaps_word(v) { return r; } if let Some(r) = self.move_note_word(v) { return r; } if let Some(r) = self.marker_selection_verb(v) { return r; } if let Some(r) = self.redo_saved_word(v) { return r; } if let Some(r) = self.changed_word(v) { return r; } if let Some(r) = self.purge_word(v) { return r; } if let Some(r) = self.undo_saved_word(v) { return r; } if let Some(r) = self.center_word(v) { return r; } if let Some(r) = self.goto_saved_word(v) { return r; } if let Some(r) = self.mark_span_note(v) { return r; } if let Some(r) = self.goto_redo_word(v) { return r; } if let Some(r) = self.marks_step_word(v) { return r; } if let Some(r) = self.match_attrs_word(v) { return r; } if let Some(r) = self.undo_count_word(v) { return r; } if let Some(r) = self.gap_word(v) { return r; } if let Some(r) = self.marks_play_word(v) { return r; } if let Some(r) = self.goto_edit_word(v) { return r; } if let Some(r) = self.duration_word(v) { return r; } if let Some(r) = self.short_word(v) { return r; } if let Some(r) = self.through_marks_word(v) { return r; } if let Some(r) = self.transition_seek_word(v) { return r; } if let Some(r) = self.goto_sel_word(v) { return r; } if let Some(r) = self.through_word(v) { return r; } if let Some(r) = self.around_word(v) { return r; } if let Some(r) = self.loop_word(v) { return r; } if let Some(r) = self.snapshot_word(v) { return r; } if let Some(r) = self.transition_all_note_word(v) { return r; } if let Some(r) = self.label_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.select_word(v) { return r; } if let Some(r) = self.track_lock_word(v) { return r; } if let Some(r) = self.binsort_kept_verb(v) { return r; } if let Some(r) = self.transition_all_word(v) { return r; } if let Some(r) = self.keys_verb(v) { return r; } if let Some(r) = self.relink_verb(v) { return r; } if let Some(r) = self.sequndo_verb(v) { return r; } if let Some(r) = self.seqrelink_verb(v) { return r; } if let Some(r) = self.env_curve_face_verb(v) { return r; } if let Some(r) = self.transition_step_note(v) { return r; } if let Some(r) = self.env_face_verb(v) { return r; } if let Some(r) = self.normalize_lufs_verb(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.target_verb(v) { return r; } if let Some(r) = self.proxy_words(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.meter_reset_verb(v) { return r; } if let Some(r) = self.normalize_verb(v) { return r; } if let Some(r) = self.proxy_verb(v) { return r; } if let Some(r) = self.gaps_note_verb(v) { return r; } if let Some(r) = self.track_order_word(v) { return r; } if let Some(r) = self.laid_verb(v) { return r; } if let Some(r) = self.xform_note_verb(v) { return r; } if let Some(r) = self.preset_verb(v) { return r; } if let Some(r) = self.transition_len_verb(v) { return r; } if let Some(r) = self.track_flag_face_verb(v) { return r; } if let Some(r) = self.seqimport_verb(v) { return r; } if let Some(r) = self.seqretry_verb(v) { return r; } if let Some(r) = self.seqholes_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.info_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_marker_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.frame_verb(v) { return r; } if let Some(r) = self.clip_audio_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.nudge_verb(v) { return r; } if let Some(r) = self.track_remove_verb(v) { return r; } if let Some(r) = self.loudness_verb(v) { return r; } if let Some(r) = self.autosave_verb(v) { return r; } if let Some(r) = self.pan_face_verb(v) { return r; } if let Some(r) = self.track_gain_face_verb(v) { return r; } if let Some(r) = self.export_queue_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } if let Some(r) = self.marker_marks_verb(v) { return r; } if let Some(r) = self.tc_amount_verb(v) { return r; } if let Some(r) = self.export_again_verb(v) { return r; } if let Some(r) = self.export_preset_verb(v) { return r; } if let Some(r) = self.marker_step_verb(v) { return r; } if let Some(r) = self.mark_markers_verb(v) { return r; } // STRIANORMALIZE (SR878): the normalize word (file tail); STRIACLIPGAINFACE (SR838): the gain / fade words and their message (file tail); STRIATRACKGAINSTEP (SR901): the track gain words and their message (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); STRIAPANFACE (SR897): the pan words and their readout (file tail); STRIATRACKORDERKEYS (SR922): the track words name the move (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRACKADDREMOVE (SR856): `track-` names what went (file tail); STRIAGAPSBLACK (SR909): the close-gaps note of removed black fades (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); STRIATRACKGAINTHREE (SR9024): mute / solo and their note (file tail); STRIATRACKSTHREE (SR9038): `headers` (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAGAINENVELOPE (SR9047): the env words and their note (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` and its note (file tail); STRIAEXPORTRANGE (SR9075): `export marker(s)` before `export` takes the words (file tail); STRIASEQFACE (SR9088): the `seqrate` word (file tail); STRIASEQIMPORT (SR9122): the `seq` word (file tail); STRIASEQSKIPFACE (SR9178): the `seq-retry` word (file tail); STRIAEXPORTAGAIN (SR9183): export-again (file tail); STRIAKEYSLIVE (SR9195): `keys-save` / `keys-load` (file tail); STRIASEQRELINKUNDO (SR9196): unreached since fold3 r6, `undo_count_word` takes undo / redo first and runs the follow (file tail); STRIAEXPORTPRESET (SR9198): export-presets / export-preset save|run|drop <name> (file tail); STRIACLIPFIND (SR9211): `find-clip <text>` selects and steps through the clips of a reel (file tail); STRIATRANSITIONALL (SR9217): a refused `transition-all` names its first refused cut (file tail); STRIABINSORT (SR9214): the bin's view words (file tail); STRIATRACKLOCKALL (SR9226): every `track-lock` word names the locked tracks on the note (file tail); STRIAFINDNEXT (SR9225): `find-next` / `find-prev` (file tail); STRIACLIPLABELMORE (SR9227): the label words and their note (file tail); STRIASELECTMORE (SR9231): the select words name what they selected on the note (file tail); STRIATIMELINEINFO (SR9228): `stats [<reel>]` on the note, no commit (file tail); STRIATRANSITIONALLMORE (SR9236): both transition-all words write their count note (file tail); STRIASNAPSHOT (SR9239): the snapshot words and their note (file tail); STRIAPLAYAROUND (SR9278): the bounded play-around word (file tail); STRIACLIPHEALMORE (SR9281): `through` and its count note (file tail); STRIAGOTOSELECTION (SR9288): `goto-sel` and its note (file tail); STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIATHROUGHMARK (SR9299): the `through-marks` view toggle and its note (file tail); STRIASELECTSHORT (SR9296): `select-short` / `select-gaps-short` and their note (file tail); STRIADURATIONFACE (SR9302): the duration words and the length note (file tail); STRIAGOTOEDIT (SR9305): `goto-edit` and its note (file tail); STRIAPLAYMARKS (SR9313): the marked range on the same bound (file tail); STRIAGAPWORDSKEYS (SR9307): the gap words and their note (file tail); STRIAUNDOCOUNT (SR9311): undo / redo name the two depths or refuse by name, then the open sequence files follow the model (file tail); STRIASOURCEUSED (SR9316): `used [all]` and its note (file tail); STRIAMARKSNUDGE (SR9312): the marks step words and their note (file tail); STRIAGOTOREDO (SR9326): `goto-redo` and its note (file tail); STRIAMARKSELECTIONNOTE (SR9333): the mark words name the span they set (file tail); STRIAGOTOSAVED (SR9344): `goto-saved` and its note (file tail); STRIAMARKERSNOTE (SR9342): the markers note (file tail); STRIACLIPCENTERMORE (SR9346): `clip-center` and its note (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` refuses or walks back to the save (file tail); STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` (file tail); STRIACHANGEDNOTE (SR9360): `changed` and its note (file tail); STRIAMARKBETWEENMARKERS (SR9376): the span note (file tail); STRIASOURCEUSEDNEXT (SR9387): `used-next` / `used-prev` and their note (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` refuses or walks forward to the save (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips`, first (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); STRIAGAPSNOTE (SR9416): the `gaps` note, read-only (file tail); STRIASELECTIONNOTE (SR9421): the selection word's note (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection`, first (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIAMOVEHOPNOTE (SR9419): `clips-up` / `clips-down` / `clips-to` leave a note (file tail); STRIACLIPINFO (SR9422): the clip-info note (file tail); STRIATRACKINFO (SR9423): the track note (file tail); STRIAMARKSINFO (SR9425): the marks-info view word (file tail); STRIAUNDOINFO (SR9434): `undo-info` leaves the history note (file tail); STRIATRANSITIONINFO (SR9439): the selected transition's note (file tail); STRIAMARKERINFO (SR9440): `marker-info` (file tail); STRIAPLAYHEADINFO (SR9438): the playhead note (file tail); STRIASOURCESINFO (SR9441): `sources-info` and its note (file tail); STRIAVIEWINFO (SR9449): the shown span and rows note, view only (file tail); STRIADOCINFO (SR9455): `doc-info` leaves the document note (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks`, first (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks`, first (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIASELECTHERE (SR9461): the select-here note (file tail); STRIAMARKERLIST (SR9468): `marker-list` (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>`, first (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIASELECTVIEW (SR9473): select the clips wholly in view, view only (file tail); STRIARAZORNOTE (SR9469): split-all / split-sel name what they cut (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks`, first (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRANSITIONLIST (SR9478): a track's transitions on the note (file tail); STRIAMARKERSNAP (SR9477): `marker-snap`, first (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection`, first (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRACKLIST (SR9487): the track list note (file tail); STRIASELECTIONLIST (SR9488): the selection-list word's note (file tail); STRIAVIEWSELECTION (SR9490): bring the selection into view, view only (file tail); STRIACLIPLIST (SR9485): the clip-list note (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIAMARKERRENUMBER (SR9494): `marker-renumber`, first (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRANSITIONPICK (SR9497): the n-th listed transition (file tail); STRIAPLAYHEADSNAP (SR9500): `playhead-snap`, first (file tail); STRIAMARKERSNAP (SR9477): `marker-snap` (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection`, first (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIACLIPBOARDNOTE (SR9501): the clipboard-info note (file tail); STRIADESELECTTRACK (SR9506): the deselect-track note (file tail); STRIACLIPPICK (SR9509): the clip-pick word (file tail); STRIASOURCESELECT (SR9510): `source-select <name>` and its note (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks`, first (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIAMARKERPICK (SR9511): `marker-pick <n>` (file tail); STRIASELECTKIND (SR9505): the select-kind note (file tail); SR9837 COMPOSED: SR9227's label_word and SR9394's link_note_word ahead of SR9231's select_word (its `select-` catch-all was written on a base with no select-label / select-linked); STRIARECENTOPEN (SR9816): `open-recent <n>` (file tail); STRIATITLEEDITBUTTON (SR9881): the Retitle button opens the entry line on the selected title (file tail); STRIAPROXYWATCHLENGTH (SR9958): `reel-length <reel>` (file tail); STRIAEXTRACTMARKERS (SR9824): `extract-marks` names the markers it moves or the two that would share a tick, first (file tail); STRIAEXTRACTMARKSLOCKS (SR9827): lift-marks / extract-marks over locked tracks, first (file tail); STRIAEXTRACTXFADENOTE (SR10092): the range words name the joins they dropped / trimmed on the note, first (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -437,7 +436,7 @@ impl Face {
     /// was anchored or inside that view (else the page holding the playhead).
     pub fn layout(&self) -> Layout {
         let (w, h) = self.canvas;
-        Layout::of_role(self.pointer_role(), w, h, &self.state).anchor(self.core.view, self.state.playhead).with_headers(self.core.headers, &self.state).with_rows(self.pointer_role(), self.row_h()).with_row0(self.core.row0) // STRIAZOOMFITMORE (SR965): THE anchor rule, timeline_core's (the Player's view band reads it too); STRIATRACKSTHREE (SR9038): the header column when on (timeline_core view.rs tail); STRIATRACKHEIGHT (SR9290): the face's row height step (file tail); STRIATRACKHEIGHTSCROLL (SR9356): the face's first shown row (file tail)
+        timeline_core::face::picks::lay(self.pointer_role(), w, h, &self.state, &self.core) // STRIAZOOMFITMORE (SR965): THE anchor rule, timeline_core's (the Player's view band reads it too); STRIATRACKSTHREE (SR9038): the header column when on (timeline_core view.rs tail); STRIATRACKHEIGHT (SR9290): the face's row height step (file tail); STRIATRACKHEIGHTSCROLL (SR9356): the face's first shown row (file tail)
     }
     /// The last pointer position the surface reported (cleared by another Surface's pointer message: `Face::pointer_leave`).
     pub fn pointer(&self) -> Option<(f64, f64)> {
@@ -492,7 +491,7 @@ impl Face {
             ReleaseArm::EnvDel { clip, s, points, result } => self.gain_env_del_note(clip, s, points, result), // STRIAGAINENVDEL (SR9110): a Shift-click on an envelope point removed it (file tail)
             ReleaseArm::OpacityDel { clip, s, result } => self.opacity_key_del_note(clip, s, result), // STRIAOPACITYDRAGDEL (SR9138): a Shift-click on an opacity point removed it (file tail)
             ReleaseArm::Commit(d) => {
-                let _ = timeline_core::face::perform::commit(&mut self.core, &mut self.state, &mut self.notes, d, self.tc); // STRIAFACENOTES (LEDGER SR1320): the ONE `Drag::finish` and its notes are timeline_core::face's (`perform::commit`, the kernel Player's too); this face repaints on every committed release, as before
+                let tc = self.core.tc; let _ = timeline_core::face::perform::commit(&mut self.core, &mut self.state, &mut self.notes, d, tc); // STRIAFACENOTES (LEDGER SR1320): the ONE `Drag::finish` and its notes are timeline_core::face's (`perform::commit`, the kernel Player's too); this face repaints on every committed release, as before
                 true
             }
         }
@@ -3422,30 +3421,17 @@ impl Face {
 pub use timeline_core::view::{TcUnit, tc_text, tc_text_tb}; // STRIAKTC (SR9018): the readout's unit and text, lifted into timeline_core::view (the kernel Player's band calls them too)
 
 impl Face {
-    /// The `tc` word: the next unit in the cycle (off first); `None` for any other word.
-    fn tc_verb(&mut self, v: &str) -> Option<bool> {
-        if let Some(r) = self.tc_set(v) { return Some(r); } if v != "tc" { // STRIATCSET (SR908): `tc <unit>` sets the unit directly (file tail)
-            return None;
-        }
-        self.tc = match self.tc {
-            None => Some(TcUnit::Timecode),
-            Some(TcUnit::Timecode) => Some(TcUnit::Frames),
-            Some(TcUnit::Frames) => Some(TcUnit::Seconds),
-            Some(TcUnit::Seconds) => None,
-        };
-        Some(true)
-    }
     /// The readout's unit (`None`: off).
     pub fn tc_unit(&self) -> Option<TcUnit> {
-        self.tc
+        self.core.tc
     }
     /// The playhead in the readout's unit while it is on.
     pub fn tc_readout(&self) -> Option<String> {
-        self.tc.map(|u| view::tc_readout(&self.state.timeline, self.state.playhead, u)) // STRIAKTC (SR9018): THE readout text, timeline_core's (the fps rule and SR964's NTSC base; the Player's band reads it too)
+        self.core.tc.map(|u| view::tc_readout(&self.state.timeline, self.state.playhead, u)) // STRIAKTC (SR9018): THE readout text, timeline_core's (the fps rule and SR964's NTSC base; the Player's band reads it too)
     }
     /// The message's left edge: 0 with the readout off, the row's middle with it on.
     fn tc_split(&self, l: Layout) -> u32 {
-        if self.tc.is_some() { l.w / 2 } else { 0 }
+        if self.core.tc.is_some() { l.w / 2 } else { 0 }
     }
     /// The readout over the message row's left half (called by `paint_message` once the row is known to show); unchanged off.
     fn paint_tc(&self, px: Vec<u8>, l: Layout) -> Vec<u8> {
@@ -4935,7 +4921,6 @@ impl Face {
 impl Face {
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.grade_slider_verb(v) { return r; } // STRIAGRADESLIDER (SR9986): `grade-slider [bright|contrast|sat|off]` arms the grade slider (file tail)
         let v = timeline_core::editor::spelled(v); // STRIACLIPSWAPSYNCBUTTON (SR9968) / STRIAHOSTROADS E (SR1354): a button word's spelling is its form (`editor::SPELLINGS`), before the undo entry is named
         if let Some(r) = self.undo_jump_verb(v) { return r; } if let Some(r) = self.core_word(v) { return r; } // STRIAWORDROAD (SR1345): THE face word road, timeline_core::face::words (a Core word performed there, the typed transport words here; file tail)
         let mark = (self.state.commits(), self.state.undo_depth()); // STRIATRACKDUPMETERS (SR10121): the step count and undo depth before the word (file tail)
@@ -4962,17 +4947,17 @@ impl Face {
 
 pub use timeline_core::face::{KEYMAP_UNBIND, Keymap, KeymapError, parse_keymap};
 pub use timeline_core::face::info::{grade_note, info_line, reel_places_line, reel_words, INFO_CAP, TRACK_INFO_BUTTON}; // STRIAFACENOTES (LEDGER SR1319): the info lines live in timeline_core::face::info (re-exported under the same names)
-use timeline_core::face::info::{clip_info_note, clip_info_track, track_info_count, track_info_label, transition_info_label, transition_info_line, view_info_time};
+use timeline_core::face::info::track_info_count;
 #[cfg(test)]
 use timeline_core::face::info::view_info_more; // STRIAVIEWINFOMORE's inline KAT reads it
 use timeline_core::face::Said;
 pub use timeline_core::face::notes::db_words; // STRIAFACENOTES (LEDGER SR1320): the gain words' text lives in timeline_core::face::notes (re-exported under the same name)
 use timeline_core::face::notes::{audio_line, move_note};
 pub use timeline_core::face::notes::{export_line, export_line_passes, pass_of, GOTO_USAGE}; // STRIAFACENOTES (LEDGER SR1322): the export lines and usage helpers live in timeline_core::face::notes (re-exported under the same names)
-use timeline_core::face::notes::{find_marker_refusal, marker_move_refusal, preset_name_refusal, recover_refusal, straddle_refusal, FIND_CLIP_USAGE};
+use timeline_core::face::notes::{marker_move_refusal, preset_name_refusal, recover_refusal, straddle_refusal};
 pub use timeline_core::face::notes::{retitle_line, title_ink_line, title_size_line, title_text, RIPPLE_ALL_NOTE, ROLL_TOOL_NOTE}; // STRIAFACENOTES (LEDGER SR1321): the edit notes live in timeline_core::face::notes (re-exported under the same names)
 pub use timeline_core::editor::pan_line; // STRIAPANKEYNOTE (SR9177): the one reading, timeline_core's
-use timeline_core::face::notes::{changed_label, goto_mark_note, marker_line, marks_note, placement_note, seq_offer_text, straddle_note, sync_markers_note, tick_words, transition_list_track};
+use timeline_core::face::notes::{changed_label, goto_mark_note, marker_line, marks_note, placement_note, seq_offer_text, straddle_note, sync_markers_note, tick_words};
 #[cfg(test)]
 use timeline_core::face::notes::{transition_len_phrase, SEQ_OFFER_AGAIN}; // the inline KATs read them
 #[cfg(test)]
@@ -5277,7 +5262,8 @@ impl Face {
             }
             BinAct::Picked { row, n } => {
                 let reel = self.state.timeline.sources.get(row).map(|s| s.reel.clone()).unwrap_or_default();
-                self.source_select_noted(&reel, n) // STRIASOURCESELECTBIN (SR9903)
+                timeline_core::face::picks::source_select_line(&reel, n).write(&mut self.notes); // STRIASOURCESELECTBIN (SR9903); STRIAHOSTROADS P (SR1355): the line is timeline_core::face::picks'
+                true
             }
             BinAct::Moved(m) => self.moved(hc, m), // STRIABINDRAG (SR9981): the carried drag's move
             BinAct::Released(r) => {
@@ -5409,31 +5395,8 @@ mod striaprojectbin_tests {
 // `last_error`. The key `t` (a KEYS row, its HELP phrase) fires bare `tc` through `Face::verb`. Stria-view: `tc:<unit>`.
 // Owed: NLE-TC-KERNEL, NLE-TC-DROPFRAME (SR872's), NLE-TC-SET-BUTTON (the one TC button cycles).
 
-/// STRIATCSET (SR908): a `tc` argument as a unit: `off` -> `Some(None)`, a [`TcUnit::word`] -> `Some(Some(unit))`, else `None`.
-pub fn tc_unit_of(w: &str) -> Option<Option<TcUnit>> {
-    if w == TC_OFF { // STRIAENTRYWORDS (SR9169): the one off word (file tail)
-        return Some(None);
-    }
-    TcUnit::ALL.into_iter().find(|u| u.word() == w).map(Some) // STRIAENTRYWORDS (SR9169): the one unit list (file tail)
-}
 
 impl Face {
-    /// `tc <unit>`: sets the readout's unit (`None` unless the first word is `tc` and an argument follows).
-    fn tc_set(&mut self, v: &str) -> Option<bool> {
-        let mut words = v.split_whitespace();
-        if words.next() != Some("tc") {
-            return None;
-        }
-        let args: Vec<&str> = words.collect();
-        if args.is_empty() {
-            return None;
-        }
-        match (args.len(), tc_unit_of(args[0])) {
-            (1, Some(u)) => self.tc = u,
-            _ => self.notes.error = Some(format!("tc: unknown unit {} ({})", args.join(" "), tc_units())), // STRIAENTRYHINT (SR9193): the one unit list the hint reads too (file tail)
-        }
-        Some(true)
-    }
 }
 
 #[cfg(test)]
@@ -9830,23 +9793,6 @@ impl Face {
 
 
 impl Face {
-    /// `goto <timecode|frames>`: seeks the playhead to the typed tick (clamped to the timeline as every seek is). `None` for
-    /// any other word.
-    fn goto_verb(&mut self, v: &str) -> Option<bool> {
-        let mut words = v.split_whitespace();
-        if words.next() != Some("goto") {
-            return None;
-        }
-        let args: Vec<&str> = words.collect();
-        match args.as_slice() {
-            [a] => match goto_target(a, self.state.playhead, &self.state.timeline) { // STRIAGOTOMORE (SR9097): `goto +<tc>` / `goto -<tc>` from the playhead (file tail)
-                Ok(t) => self.state.seek(t),
-                Err(m) => self.notes.error = Some(format!("goto: {m}{}", usage_tail("goto"))), // STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
-            },
-            _ => self.notes.error = Some(String::from(GOTO_USAGE)),
-        }
-        Some(true)
-    }
 }
 
 #[cfg(test)]
@@ -10845,14 +10791,6 @@ mod striapacetail_tests {
 // It shows on the message row (`message_text`) as `<text>_`, labels on only, so every labels-off golden is byte-identical.
 // Owed: NLE-TC-ENTRY-FADE (BUILT by SR9904) / -MARKER (BUILT by SR9915: `marker-move <tc>` in `tc_amount_verb`) / -NUDGE (BUILT by SR9902: `nudge <tc>` in `tc_amount_verb`), NLE-TC-ENTRY-SRCRATE (BUILT by SR9991: `src_rate_amount` in `tc_amount_verb`), NLE-TC-ENTRY-KERNEL, NLE-TC-ENTRY-CURSOR, NLE-TC-ENTRY-APPKIT-CHORD.
 
-/// STRIAGOTOMORE (SR9097): the tick `goto <a>` names: a signed `a` is relative to the playhead `ph`, else absolute.
-fn goto_target(a: &str, ph: i64, tl: &Timeline) -> Result<i64, String> {
-    if a.starts_with(['+', '-']) {
-        timeline_core::edl::tc_delta(a, tl).map(|d| ph.saturating_add(d))
-    } else {
-        timeline_core::edl::tc_entry(a, tl)
-    }
-}
 
 impl Face {
     /// `slip` / `slide <tc>`, `rtrim in|out <tc>`, `fade-in` / `fade-out` / `fade-both <tc>` (SR9904: unsigned), `nudge <tc>` (SR9902) and `marker-move <tc>` (SR9915, a position through `goto_target`): the timecode as ticks, then the integer word through
@@ -13773,28 +13711,6 @@ mod striamatchframe_tests {
 // (`find-clip: no clip of <text>`, the selection and the playhead as they were).
 
 impl Face {
-    /// STRIACLIPFIND: the `find-clip` word; `None` for any other word.
-    fn find_clip_word(&mut self, v: &str) -> Option<bool> {
-        let rest = v.strip_prefix("find-clip")?;
-        if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
-            return None;
-        }
-        let text = rest.trim();
-        if text.is_empty() {
-            self.notes.error = Some(FIND_CLIP_USAGE.into()); // STRIACLIPFINDMARKER (SR9805): the one usage text names both forms (file tail)
-        } else if let Some(e) = text.strip_prefix('@').and_then(|m| find_marker_refusal(&self.state.timeline, m)) { // STRIACLIPFINDMARKER (SR9805): `@<marker text>` refused by true texts, else the parent's find (file tail)
-            self.notes.error = Some(e);
-        } else {
-            match self.state.find(text, false).1 {
-                0 => self.notes.error = Some(format!("find-clip: no clip of {text}")),
-                n => {
-                    self.notes.error = None; self.find_text = Some(text.to_string()); // STRIAFINDNEXT (SR9225): the matched text is kept for find-next / find-prev
-                    self.notes.set(Some(format!("find-clip: {n} clip{} of {text}", if n == 1 { "" } else { "s" })));
-                }
-            }
-        }
-        Some(true)
-    }
 }
 
 // ---- STRIAENTRYUSAGE (LEDGER SR9210): every argument word's usage — its refusal and the hint read one row (named tail block) ----
@@ -14042,26 +13958,6 @@ impl Face {
 // removed them) it is refused as find-clip's no match, the text kept. View-only: no undo step, the document not dirtied.
 
 impl Face {
-    /// STRIAFINDNEXT: the `find-next` / `find-prev` words; `None` for any other word.
-    fn find_step_word(&mut self, v: &str) -> Option<bool> {
-        let back = match v {
-            "find-next" => false,
-            "find-prev" => true,
-            _ => return None,
-        };
-        let Some(text) = self.find_text.clone() else {
-            self.notes.error = Some(format!("{v}: find-clip <text> first"));
-            return Some(true);
-        };
-        match self.state.find(&text, back) {
-            (_, 0) => self.notes.error = Some(format!("{v}: no clip of {text}")),
-            (k, n) => {
-                self.notes.error = None;
-                self.notes.set(Some(format!("find-clip: {k} of {n} clip{} of {text}", if n == 1 { "" } else { "s" })));
-            }
-        }
-        Some(true)
-    }
 }
 // ---- STRIACLIPLABELMORE (LEDGER SR9227): the label words' note and the reel line's label tag (named tail block) ----
 // `label [<w>]` / `select-label [<w>]` go through timeline_core's ONE verb dispatch; a success is the face note
@@ -15352,15 +15248,6 @@ impl Face {
 // paint reads the same first row; at 0 (the default) the layout and every golden are unchanged.
 
 impl Face {
-    /// STRIATRACKHEIGHTSCROLL: a scroll word steps the first shown row (true: taken; a refusal names itself on the message
-    /// row); `None` for any other word.
-    fn rows_scroll_word(&mut self, v: &str) -> Option<bool> {
-        match view::row0_step(&self.layout(), v)? {
-            Ok(r) => self.core.row0 = r,
-            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
-        }
-        Some(true)
-    }
     /// STRIATRACKHEIGHTSCROLL: the first track row this face shows (its layout's, clamped).
     pub fn row0(&self) -> usize {
         self.layout().row0
@@ -16146,13 +16033,6 @@ impl Face {
 // `EditorState::verb`, no commit, not dirty; the playhead, the selection, the marks, the zoom and the scroll untouched.
 
 impl Face {
-    /// STRIASELECTVIEW (SR9473): the face's one layout, the tick under the band's left edge and under its last pixel column,
-    /// and the wholly shown track rows (`row0 ..` the fit read off `Layout::row0_max`); `view-info` and `select-view` read it.
-    fn view_shown(&self) -> (Layout, i64, i64, core::ops::Range<usize>) {
-        let l = self.layout();
-        let (first, last, rows) = timeline_core::face::info::view_shown(&l); // STRIAFACENOTES (SR1319): timeline_core::face's
-        (l, first, last, rows)
-    }
 }
 
 
@@ -16297,22 +16177,6 @@ impl Face {
 // kept: `select-at-markers: no marker` (marker-info's words), `select-at-markers: no clip starts on a marker`.
 
 impl Face {
-    /// STRIASELECTMARKERCLIPS (SR9463): the `select-at-markers` word's note or refusal; `None` for any other word.
-    fn select_at_markers_verb(&mut self, v: &str) -> Option<bool> {
-        if v.trim() != "select-at-markers" {
-            return None;
-        }
-        match self.state.select_at_markers() {
-            Ok(n) => {
-                self.notes.error = None;
-                self.notes.set(Some(format!("select-at-markers: {n} clip{} selected", if n == 1 { "" } else { "s" })));
-            }
-            Err(EditError::Marker) => self.notes.error = Some("select-at-markers: no marker".to_string()),
-            Err(EditError::NoClip) => self.notes.error = Some("select-at-markers: no clip starts on a marker".to_string()),
-            Err(e) => self.notes.error = Some(format!("select-at-markers: {e}")),
-        }
-        Some(true)
-    }
 }
 
 // ---- STRIASELECTHERE (LEDGER SR9461): the select-here note (named tail block) ----
@@ -16504,29 +16368,6 @@ impl Face {
 // lies on a shown row, so `follow_primary` does not move the band). No editor fn: the span and rows are the face's layout.
 
 impl Face {
-    /// STRIASELECTVIEW: `select-view` selects the clips wholly in view (true: taken); `None` for any other word.
-    fn select_view_word(&mut self, v: &str) -> Option<bool> {
-        if v != "select-view" {
-            return None;
-        }
-        let (_, first, last, shown) = self.view_shown();
-        let mut picks = Vec::new();
-        for (t, tr) in self.state.timeline.tracks.iter().enumerate().take(shown.end).skip(shown.start) {
-            for (i, c) in tr.clips.iter().enumerate() {
-                if c.at >= first && c.end() <= last + 1 {
-                    picks.push((t, i));
-                }
-            }
-        }
-        if picks.is_empty() {
-            self.notes.error = Some("select-view: no clip lies wholly in view".to_string());
-            return Some(true);
-        }
-        self.state.select_many(&picks, false);
-        let n = picks.len();
-        self.notes.set(Some(if n == 1 { "select-view: 1 clip selected".to_string() } else { format!("select-view: {n} clips selected") }));
-        Some(true)
-    }
 }
 
 #[cfg(test)]
@@ -16812,30 +16653,6 @@ impl Face {
 // Nothing selected refuses by name; a selection wholly in view (span and primary row) notes so and moves nothing. View
 // state only: no `EditorState::verb`, no undo step, not dirty; the playhead, zoom and selection untouched.
 impl Face {
-    /// STRIAVIEWSELECTION: `view-selection` brings the selection into view (true: taken); `None` for any other word; STRIAVIEWTRANSITION (SR9507): a selected transition when no clip is.
-    fn view_selection_word(&mut self, v: &str) -> Option<bool> {
-        if v != "view-selection" {
-            return None;
-        }
-        let Some((row, s, e)) = self.view_selection_span() else {
-            self.notes.error = Some("view-selection: nothing is selected".to_string());
-            return Some(true);
-        };
-        let (_, first, last, shown) = self.view_shown();
-        let span_in = s >= first && e <= last + 1;
-        if span_in && shown.contains(&row) {
-            self.notes.set(Some("view-selection: the selection is already in view".to_string()));
-            return Some(true);
-        }
-        self.show_row(row);
-        if !span_in {
-            self.core.view = Some((s.max(0), self.state.playhead));
-        }
-        let (_, first, last, _) = self.view_shown();
-        let tl = &self.state.timeline;
-        self.notes.set(Some(format!("view-selection: showing {} .. {}, row {}", view_info_time(tl, first), view_info_time(tl, last), row + 1)));
-        Some(true)
-    }
 }
 #[cfg(test)]
 mod striaviewselection_tests {
@@ -17044,43 +16861,6 @@ mod striadraglive_tests {
 // the count. Owed NLE-TRANSITION-PICK-KERNEL, NLE-TRANSITION-PICK-KEY, NLE-TRANSITION-PICK-SEEK.
 
 impl Face {
-    /// STRIATRANSITIONPICK: the `transition-pick <n>` word (or its refusal); `None` for any other word.
-    fn transition_pick_word(&mut self, v: &str) -> Option<bool> {
-        let rest = v.strip_prefix("transition-pick")?;
-        if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
-            return None;
-        }
-        let rest = rest.trim();
-        let t = match transition_list_track(&self.state) {
-            Ok(t) => t,
-            Err(e) => {
-                self.notes.error = Some(format!("transition-pick: {e}"));
-                return Some(true);
-            }
-        };
-        let label = transition_info_label(&self.state.timeline, t);
-        let n = self.state.timeline.tracks.get(t).map_or(0, |tr| tr.transitions.len());
-        let count = format!("{n} transition{}", if n == 1 { "" } else { "s" });
-        let k = rest.parse::<usize>().ok().filter(|k| (1..=n).contains(k));
-        let refusal = match k {
-            _ if n == 0 => Some(format!("transition-pick: no transition on {label}, {count}")),
-            None if rest.is_empty() => Some(format!("transition-pick: give a number 1 to {n}, {label} has {count}")),
-            None => Some(format!("transition-pick: {rest} is not 1 to {n}, {label} has {count}")),
-            Some(_) => None,
-        };
-        if let Some(r) = refusal {
-            self.notes.error = Some(r);
-            return Some(true);
-        }
-        match self.state.select_transition(t, k.unwrap_or(1) - 1) {
-            Ok(()) => {
-                self.notes.error = None;
-                self.notes.set(Some(transition_info_line(&self.state)));
-            }
-            Err(e) => self.notes.error = Some(format!("transition-pick: {e}")),
-        }
-        Some(true)
-    }
 }
 
 // ---- STRIAKEYOF (LEDGER SR9502): the key-of word names the action a key fires (named tail block) ----
@@ -17149,18 +16929,6 @@ impl Face {
 // parent's refusal). Everything after (the in-view test, `Face::show_row`, the anchor `Face.view`, the note) is shared.
 
 impl Face {
-    /// STRIAVIEWTRANSITION: the row and tick span `[s, e)` `view-selection` brings into view: the clip set, else the
-    /// selected transition; `None` when neither is selected.
-    fn view_selection_span(&self) -> Option<(usize, i64, i64)> {
-        if let Some((row, _)) = self.state.selection {
-            let tl = &self.state.timeline;
-            let (s, e) = self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i)).fold((i64::MAX, i64::MIN), |(s, e), c| (s.min(c.at), e.max(c.end())));
-            return Some((row, s, e));
-        }
-        let (track, _) = self.state.transition?;
-        let x = self.state.selected_transition()?;
-        Some((track, x.at, x.at + x.dur))
-    }
 }
 
 #[cfg(test)]
@@ -17273,22 +17041,6 @@ impl Face {
 // NLE-DESELECT-TRACK-KERNEL.
 
 impl Face {
-    /// STRIADESELECTTRACK: the `deselect-track` word, its count or refusal on the message row; `None` for any other word.
-    fn deselect_track_word(&mut self, v: &str) -> Option<bool> {
-        if v != "deselect-track" {
-            return None;
-        }
-        let label = self.state.selection.map(|(t, _)| track_info_label(&self.state.timeline, t));
-        match (self.state.deselect_track(), label) {
-            (Ok((n, m)), Some(label)) => {
-                self.notes.error = None;
-                self.notes.set(Some(format!("{v}: {} on {label} dropped, {m} kept", track_info_count(n, "clip"))));
-            }
-            (Err(EditError::OneTrack), Some(label)) => self.notes.error = Some(format!("{v}: every selected clip is on {label}")),
-            _ => self.notes.error = Some(format!("{v}: nothing selected")),
-        }
-        Some(true)
-    }
 }
 
 // ---- STRIACLIPPICK (LEDGER SR9509): the clip-pick word selects the n-th clip of clip-list's track (named tail block) ----
@@ -17302,50 +17054,6 @@ impl Face {
 
 impl Face {
 
-    /// STRIACLIPPICK: the `clip-pick <n>` word, the n-th clip of the listed track selected and noted; `None` for any
-    /// other word.
-    fn clip_pick_word(&mut self, v: &str) -> Option<bool> {
-        let mut words = v.split_ascii_whitespace();
-        if words.next() != Some("clip-pick") {
-            return None;
-        }
-        let arg: Vec<&str> = words.collect();
-        let Some(t) = timeline_core::face::says::clip_list_track(&self.state) else {
-            self.notes.error = Some("clip-pick: no such track".into());
-            return Some(true);
-        };
-        let tl = &self.state.timeline;
-        let n = tl.tracks[t].clips.len();
-        let label = clip_info_track(tl, t);
-        let count = format!("{n} clip{} on {label}", if n == 1 { "" } else { "s" });
-        let range = if n == 1 { "1".to_string() } else { format!("1 to {n}") };
-        let pick = match arg.as_slice() {
-            _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")),
-            [] => Err(format!("clip-pick: needs a clip number, {range} ({count})")),
-            [w] => match w.parse::<usize>() {
-                Ok(k) if (1..=n).contains(&k) => Ok(k - 1),
-                _ => Err(format!("clip-pick: {w} is not {range} ({count})")),
-            },
-            _ => Err(format!("clip-pick: {} is not {range} ({count})", arg.join(" "))),
-        };
-        let i = match pick {
-            Ok(i) => i,
-            Err(e) => {
-                self.notes.error = Some(e);
-                return Some(true);
-            }
-        };
-        self.state.transition = None;
-        if let Err(e) = self.state.select(t, i) {
-            self.notes.error = Some(format!("clip-pick: {e}"));
-            return Some(true);
-        }
-        let tl = &self.state.timeline;
-        let note = clip_info_note(tl, "clip-pick", t, tl.tracks[t].clips[i]);
-        self.notes.error = None;
-        self.notes.set(Some(note));
-        Some(true)
-    }
 }
 
 // ---- STRIASOURCESELECT (LEDGER SR9510): `source-select <name>`, every clip of the named source selected (named tail block) ----
@@ -17360,46 +17068,6 @@ impl Face {
 // STRIASOURCESELECTBINID (SR10137): everything after the name lookup is `source_select_pick`, shared with the bin's
 // Ctrl / Cmd release, which hands over its row's own SourceId (so a duplicated reel's later row selects its own clips).
 impl Face {
-    /// STRIASOURCESELECT: the `source-select` word; `None` for any other word.
-    fn source_select_word(&mut self, v: &str) -> Option<bool> {
-        let rest = v.strip_prefix("source-select")?;
-        if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
-            return None;
-        }
-        let name = rest.trim();
-        if name.is_empty() {
-            self.notes.error = Some("source-select: usage: source-select <name>".into());
-            return Some(true);
-        }
-        let tl = &self.state.timeline;
-        let Some(id) = tl.source_by_reel(name).map(|s| s.id) else {
-            self.notes.error = Some(format!("source-select: no source named {name}"));
-            return Some(true);
-        };
-        Some(self.source_select_pick(id, name))
-    }
-    /// STRIASOURCESELECTBINID (SR10137): THE pick by id: every clip of source `id` selected (not additive), the note
-    /// naming `name`; `source-select: <name> is unused` when no clip plays it, the selection kept. The word hands over the id
-    /// `source_by_reel` found; the bin's Ctrl / Cmd release hands over its row's own id. STRIAFACEBINB (LEDGER SR1310): the
-    /// pick is timeline_core::face's `select_source`; the text is [`Face::source_select_noted`].
-    fn source_select_pick(&mut self, id: timeline_core::SourceId, name: &str) -> bool {
-        let n = timeline_core::face::select_source(&mut self.state, id);
-        self.source_select_noted(name, n)
-    }
-    /// STRIASOURCESELECTBINID (SR10137): the pick's message row: `source-select: <name> is unused` (`n` None), else the
-    /// count note with the refusal line cleared.
-    fn source_select_noted(&mut self, name: &str, n: Option<usize>) -> bool {
-        let Some(n) = n else {
-            self.notes.error = Some(format!("source-select: {name} is unused"));
-            return true;
-        };
-        self.notes.error = None;
-        self.notes.set(Some(match n {
-            1 => format!("source-select {name}: 1 clip selected"),
-            _ => format!("source-select {name}: {n} clips selected"),
-        }));
-        true
-    }
 }
 
 // ---- STRIAMARKERTRIMMARKS (LEDGER SR9512): the marker-trim-marks word's note and refusals (named tail block) ----
@@ -17451,45 +17119,6 @@ fn trim_left(k: usize) -> String {
 // 3 markers`, `marker-pick: 7 is not 1 to 3, 3 markers`, `marker-pick: marker past the end at <tc>`.
 
 impl Face {
-    /// STRIAMARKERPICK (SR9511): the `marker-pick [<n>]` word; `None` for any other word.
-    fn marker_pick_verb(&mut self, v: &str) -> Option<bool> {
-        let v = v.trim();
-        let rest = v.strip_prefix("marker-pick")?;
-        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-            return None;
-        }
-        let rest = rest.trim();
-        let t = self.state.jump_targets(timeline_core::editor::Jump::Marker);
-        let n = t.len();
-        if n == 0 {
-            self.notes.error = Some("marker-pick: no marker".to_string());
-            return Some(true);
-        }
-        let range = format!("1 to {n}, {n} marker{}", if n == 1 { "" } else { "s" });
-        let k = match rest.parse::<i64>() {
-            Ok(k) if k >= 1 && k <= n as i64 => k as usize,
-            Ok(k) => {
-                self.notes.error = Some(format!("marker-pick: {k} is not {range}"));
-                return Some(true);
-            }
-            Err(_) if rest.is_empty() => {
-                self.notes.error = Some(format!("marker-pick: no number, {range}"));
-                return Some(true);
-            }
-            Err(_) => {
-                self.notes.error = Some(format!("marker-pick: '{rest}' is not {range}"));
-                return Some(true);
-            }
-        };
-        let x = t[k - 1];
-        if x > self.state.jump_end() {
-            self.notes.error = Some(format!("marker-pick: marker past the end at {}", self.marker_tc(x)));
-            return Some(true);
-        }
-        self.state.seek(x);
-        self.notes.set(Some(timeline_core::face::info::marker_info_note(&self.state))); // STRIAHOSTROADS N (SR1353): `marker-info`'s line (its arm moved to timeline_core::face::says)
-        Some(true)
-    }
 }
 
 // ---- STRIASELECTKIND (LEDGER SR9505): the select-video / select-audio words' note (named tail block) ----
@@ -18685,49 +18314,11 @@ mod striaseqfacedialogscancount_tests {
 // primary's delta). A release that moved nothing is the click it always was. A refusal is `drag: <EditError>` in
 // `last_error`. The arm stays on until `grade-slider off`. Every other press is unchanged.
 
-/// STRIAGRADESLIDER (SR9986): the usage line of a misshapen `grade-slider` word.
-pub const GRADE_SLIDER_USAGE: &str = "grade-slider: grade-slider | grade-slider bright | grade-slider contrast | grade-slider sat | grade-slider off";
 
-/// STRIAGRADESLIDER (SR9986): the grade values' names, in `view::GradeDrag::ch` order.
-const GRADE_SLIDER_CH: [&str; 3] = ["bright", "contrast", "sat"];
 
 
 
 impl Face {
-    /// STRIAGRADESLIDER (SR9986): the `grade-slider` words (see the block head); `None` for any other word.
-    fn grade_slider_verb(&mut self, v: &str) -> Option<bool> {
-        let mut w = v.split_ascii_whitespace();
-        if w.next()? != "grade-slider" {
-            return None;
-        }
-        let arg: Vec<&str> = w.collect();
-        let ch = match arg.as_slice() {
-            [] => match self.core.grade_slider.ch {
-                None => Some(0),
-                Some(c) if c < 2 => Some(c + 1),
-                Some(_) => None,
-            },
-            ["off"] => None,
-            [name] => match GRADE_SLIDER_CH.iter().position(|n| n == name) {
-                Some(i) => Some(i as u8),
-                None => {
-                    self.notes.set(None);
-                    self.notes.error = Some(GRADE_SLIDER_USAGE.into());
-                    return Some(true);
-                }
-            },
-            _ => {
-                self.notes.set(None);
-                self.notes.error = Some(GRADE_SLIDER_USAGE.into());
-                return Some(true);
-            }
-        };
-        self.core.grade_slider.ch = ch;
-        self.core.grade_slider.drag = None;
-        self.notes.error = None;
-        self.notes.set(Some(format!("grade-slider: {}", ch.map_or("off", |c| GRADE_SLIDER_CH[c as usize]))));
-        Some(true)
-    }
     /// STRIAGRADESLIDER (SR9986): a move while a grade slider drag is live (`face::drag_move`'s `Grade`): the note reads the
     /// reached grade with ` ..` when it changed (the repaint).
     fn grade_slider_live(&mut self, g: Option<timeline_core::Grade>) -> bool {
@@ -19162,7 +18753,7 @@ impl Face {
         self.core.ripple_all = old.core.ripple_all;
         self.core.row_step = old.core.row_step;
         self.through_marks = old.through_marks;
-        self.tc = old.tc;
+        self.core.tc = old.core.tc;
         self.entry = timeline_core::face::EntryState { text: None, ..std::mem::take(&mut old.entry) }; // STRIAFACEENTRY (SR1317): the caret / fired lines / cycle carry, the open text does not (as EntryEd did)
         self.seq_offer = std::mem::take(&mut old.seq_offer);
         self.export_preset = old.export_preset;
@@ -19196,7 +18787,7 @@ mod striarecentopen_tests {
         f.core.ripple_all = true;
         f.core.row_step = view::ROW_DEFAULT + 1;
         f.through_marks = true;
-        f.tc = Some(TcUnit::Frames);
+        f.core.tc = Some(TcUnit::Frames);
         f.entry.hist.push("goto 10".to_string());
         f.export_preset = crate::nle_export::preset_named("web");
         f.state.seek(17);
@@ -19210,7 +18801,7 @@ mod striarecentopen_tests {
         assert!(f.core.headers && f.core.snap_off && f.core.roll_tool && f.core.ripple_all && f.through_marks);
         assert_eq!(f.bin_view.filter, "B");
         assert_eq!(f.core.row_step, view::ROW_DEFAULT + 1);
-        assert_eq!(f.tc, Some(TcUnit::Frames));
+        assert_eq!(f.core.tc, Some(TcUnit::Frames));
         assert_eq!(f.entry.hist, vec!["goto 10".to_string()]);
         assert_eq!(f.export_preset.map(|p| p.name), Some("web"));
         assert_eq!(f.recent()[0], two.to_string_lossy(), "the list refolded, the opened document first");
@@ -19363,7 +18954,8 @@ pub use timeline_core::editor::{add_title, next_speed, rspeed_cycle, speed_verb,
 pub use timeline_core::face::notes::{RETITLE_EDIT_REFUSAL, TITLE_INK_EDIT_REFUSAL, TITLE_SIZE_EDIT_REFUSAL}; // STRIAHOSTROADS E (SR1354): the title fields' refusals are timeline_core::face's
 #[cfg(test)]
 use timeline_core::face::edits::mark_arg; // STRIADROPFRAMEFACE's inline KAT reads it (moved to timeline_core::face::edits, SR1354)
-use timeline_core::face::says::{gaps_at, gaps_len}; // STRIAHOSTROADS N (SR1353): the gap lengths' rules are timeline_core::face::says' (the close-gaps lines read them)
+use timeline_core::face::says::{gaps_at, gaps_len};
+pub use timeline_core::face::picks::{goto_target, tc_unit_of, GRADE_SLIDER_USAGE}; // STRIAHOSTROADS P (SR1355): goto's target, the tc unit words and the grade slider's usage are timeline_core::face::picks' // STRIAHOSTROADS N (SR1353): the gap lengths' rules are timeline_core::face::says' (the close-gaps lines read them)
 
 // ---- STRIASOURCESELECTBIN (LEDGER SR9903): a Ctrl / Cmd release on a bin row selects every clip of its source (named tail block) ----
 // NLE-SOURCE-SELECT-BIN (SR9510's owed "a click on a bin entry"). A plain release on a bin row inserts its reel (SR885 /
@@ -21639,13 +21231,15 @@ struct HostFacts<'a> {
     labels: &'a Option<TextStyle>,
     /// The message row's width for a fitted line (`words`): the face's width less the timecode readout's half and 4 px.
     row_w: f32,
+    /// The face's canvas and role (`face::picks::lay`), STRIAHOSTROADS P (SR1355).
+    canvas: (Role, u32, u32),
 }
 
 /// The face's facts over its fields (STRIAHOSTROADS N, SR1353: field borrows, so a word road holding the face's `&mut`
 /// states can hold them beside it; `Face::facts` builds the same from a whole-face borrow).
 macro_rules! host_facts {
     ($f:expr, $l:expr) => {
-        HostFacts { sources: &$f.sources, pcache: &$f.pcache, seq_count_cache: &$f.seq_count_cache, doc_path: &$f.doc_path, clean: &$f.clean, tc: $f.tc, labels: &$f.labels, row_w: $l.w as f32 - ((if $f.tc.is_some() { $l.w / 2 } else { 0 }) + 4) as f32 }
+        HostFacts { sources: &$f.sources, pcache: &$f.pcache, seq_count_cache: &$f.seq_count_cache, doc_path: &$f.doc_path, clean: &$f.clean, tc: $f.core.tc, labels: &$f.labels, canvas: ($f.pointer_role(), $f.canvas.0, $f.canvas.1), row_w: $l.w as f32 - ((if $f.core.tc.is_some() { $l.w / 2 } else { 0 }) + 4) as f32 }
     };
 }
 
@@ -21674,6 +21268,9 @@ impl timeline_core::face::NoteFacts for HostFacts<'_> {
     }
     fn tc(&self) -> Option<view::TcUnit> {
         self.tc
+    }
+    fn canvas(&self) -> Option<(Role, u32, u32)> {
+        Some(self.canvas)
     }
     fn fit(&self, line: String) -> String {
         match self.labels.as_ref() { Some(style) => elide_hint(style, &line, self.row_w), None => line } // STRIAWORDSSYNTAX (SR9937): the note fitted to the row (was `words_fit`)
@@ -21712,7 +21309,7 @@ impl Face {
         let layout = self.layout();
         let facts = host_facts!(self, layout); // STRIAHOSTROADS N (SR1353): the face's facts over its fields, beside the `&mut` states
         let vocab = EntryVocab { offer: &self.seq_offer };
-        let faced = timeline_core::face::Faced { ed: &mut self.state, st: &mut self.core, help: &mut self.help, table: &self.help_table, entry: &mut self.entry, notes: &mut self.notes, layout, facts: &facts, vocab: &vocab };
+        let faced = timeline_core::face::Faced { ed: &mut self.state, st: &mut self.core, help: &mut self.help, table: &self.help_table, entry: &mut self.entry, notes: &mut self.notes, layout, facts: &facts, vocab: &vocab, words: &mut self.words };
         match timeline_core::face::word_road(v, faced) {
             Worded::Done(plan) => Some(plan.repaint),
             Worded::Platform(p @ (Plat::Shuttle(_) | Plat::Stop | Plat::Cancel)) => {
@@ -21721,7 +21318,7 @@ impl Face {
                 }
                 Some(true) // a typed transport word is taken even when it had nothing to do (nothing playing; nothing to cancel, noted)
             }
-            Worded::Editor | Worded::Platform(_) | Worded::HostRoad | Worded::NotAWord => None,
+            Worded::Editor | Worded::Platform(_) | Worded::NotAWord => None,
         }
     }
     /// The transport's performer, for a key (`Face::key`'s Shuttle / Stop / Cancel roads) and a typed word alike: a shuttle
@@ -21740,7 +21337,7 @@ impl Face {
                 self.sync_audio();
                 true
             }
-            timeline_core::face::Plat::Cancel => { let l = self.layout(); let c = timeline_core::face::cancel_live(&mut self.core, &mut self.state, &l, Some(&mut self.find_text)); if c.noted { self.notes.set(None); } c.ended | (!c.chain && (self.cancel_export() || self.cancel_loudness() || self.cancel_proxy() || self.cancel_normalize())) } // STRIACANCELDECLINES (SR1352): the core ends its live things in this face's order (bin carry | find | (drag || header)) and says whether any ended; this face's platform jobs follow only when no drag or header did. STRIAPROXYOFF (SR915), NLEFACEEXPORT (SR694), STRIANORMALIZELUFSMORE (SR9086): the running jobs, in that order
+            timeline_core::face::Plat::Cancel => { let l = self.layout(); let c = timeline_core::face::cancel_live(&mut self.core, &mut self.state, &l, Some(&mut self.words.find)); if c.noted { self.notes.set(None); } c.ended | (!c.chain && (self.cancel_export() || self.cancel_loudness() || self.cancel_proxy() || self.cancel_normalize())) } // STRIACANCELDECLINES (SR1352): the core ends its live things in this face's order (bin carry | find | (drag || header)) and says whether any ended; this face's platform jobs follow only when no drag or header did. STRIAPROXYOFF (SR915), NLEFACEEXPORT (SR694), STRIANORMALIZELUFSMORE (SR9086): the running jobs, in that order
             _ => false,
         }
     }

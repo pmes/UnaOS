@@ -161,7 +161,7 @@ fn striacanceldeclines_typed_cancel_says_so() {
     let mut f = Face::new(Live::Nothing);
     let table = HelpTable::host(KEYS);
     let layout = Layout::of(320, 160, &f.ed);
-    let w = word_road("cancel", Faced { ed: &mut f.ed, st: &mut f.st, help: &mut f.help, table: &table, entry: &mut f.entry, notes: &mut f.notes, layout, facts: &timeline_core::face::NoFacts, vocab: &NoVocab });
+    let w = word_road("cancel", Faced { ed: &mut f.ed, st: &mut f.st, help: &mut f.help, table: &table, entry: &mut f.entry, notes: &mut f.notes, layout, facts: &timeline_core::face::NoFacts, vocab: &NoVocab, words: &mut timeline_core::face::WordState::default() });
     assert_eq!(w, Worded::Platform(Plat::Cancel));
     let l = Layout::of(320, 160, &f.ed);
     if !cancel_live(&mut f.st, &mut f.ed, &l, None).ended {

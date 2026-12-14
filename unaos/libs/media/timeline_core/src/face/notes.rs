@@ -56,6 +56,11 @@ pub trait NoteFacts {
     fn fit(&self, line: String) -> String {
         line
     }
+    /// STRIAHOSTROADS P (SR1355): the face's canvas, `(role, width, height)`, its tracks are laid on (`face::picks::lay`),
+    /// so a word that moves the view reads the face's layout back exactly; `None`: the face's given layout re-anchored.
+    fn canvas(&self) -> Option<(crate::view::Role, u32, u32)> {
+        None
+    }
 }
 
 /// The face with no platform facts (the kernel Player's band today): every [`NoteFacts`] default.
