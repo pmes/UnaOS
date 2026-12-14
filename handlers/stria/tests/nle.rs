@@ -20169,7 +20169,7 @@ fn striatracklockall_key_help_and_note() {
     assert!(!KEYS.iter().any(|k| k.0 == "Ctrl+Alt+l"), "SR10230: the desktop's screen lock chord is bound to nothing");
     assert!(!KEYS.contains(&("Ctrl+Shift+L", "track-lock")) && !KEYS.contains(&("Meta+Shift+L", "track-lock")));
     assert!(HELP.iter().any(|(a, _)| *a == "track-lock"));
-    assert_eq!(help_phrase("track-lock"), "lock / unlock the selected clip's track");
+    assert_eq!(help_phrase("track-lock"), "lock / unlock the clip's track"); // STRIAWORDROAD C (SR1347): NOSEL-HELP, the track word's nothing-selected kind
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(1, 1).unwrap();
@@ -21104,7 +21104,7 @@ fn striafadesline_set_line_and_the_chord() {
     let row = rows.iter().find(|r| r.0.split(" / ").any(|k| k == "Ctrl+Shift+B")).expect("a help row");
     assert!(row.0.split(" / ").any(|k| k == "Meta+Shift+B"), "{:?}", row.0);
     assert_eq!(row.1, stria::nle_face::help_phrase("fade-both"));
-    assert_eq!(row.1, "clear both fades of the selection");
+    assert_eq!(row.1, "clear both fades of the clip"); // STRIAWORDROAD C (SR1347): NOSEL-HELP, kind 3
 }
 // ---- STRIAPLAYLOOP (LEDGER SR9253): `loop` — a forward play wraps at the out mark to the in mark (named tail block) ----
 

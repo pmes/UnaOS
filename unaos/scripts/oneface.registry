@@ -28,7 +28,7 @@ stria | word | help_verb            # census: 1 (video/vplay.rs), generic as HEL
 # STRIAFACENOTES (LEDGER SR1322, the seat's word): the editor's note fns live in timeline_core::face (face/info.rs, face/notes.rs).
 # EXACT NAMES BY DESIGN, never widen them to wildcards: measured at SR1322's tree over the stria scope, `*_refusal` / `*_usage`
 # matched 40 declarations (about 25 test fns named `*_refusal`, and the word-road adapters that stay host: usage_refusal,
-# refusal_usage, entry_usage, export_usage, preset_plan_refusal), `*_drag_note` a test fn, `*_info_line` the playhead-info
+# refusal_usage, export_usage, preset_plan_refusal; entry_usage moved to the core with STRIAWORDROAD B SR1346), `*_drag_note` a test fn, `*_info_line` the playhead-info
 # text not moved yet (NOTES-MORE), and `job_line` is the export job's host adapter: a wildcard would be baselined into
 # silence. A name joins its row when its fn moves into the core.
 stria | word | info_line reel_places_line           # census: 1 untied (smolnet.rs `info_line`): generic
@@ -39,6 +39,17 @@ stria | word | export_line export_line_passes       # census: 0
 stria | word | find_marker_refusal marker_move_refusal preset_name_refusal recover_refusal straddle_refusal razor_locked_text close_gaps_all_refusal # census: 0
 # STRIANOSEL (LEDGER SR1338, R136): the nothing-selected rule's names live in timeline_core::editor (one resolver, one table).
 stria | distinct | acting_clip cut_tracks nosel_kind NOSEL  # census: 0 (3644fd3ee)
+# STRIAWORDROAD (LEDGER SR1345): THE word table and THE face word road live in timeline_core::face::words. `class_of` is NOT
+# registered: an unrelated allocator size-class fn of that name is declared in unaos/crates/user-stria/src/heap.rs (the
+# app's scope) and in kernel sync.rs / video/lag.rs. `WORDS` is a `word` (the kernel declares untied WORDS statics).
+stria | distinct | word_road not_here_note  # census: 0 (6c5b1b124)
+stria | word | WORDS refit                 # census: 3 untied WORDS (tests.rs, ring3abi.rs, hsp_tegra.rs), 0 refit in the kernel
+# STRIAWORDROAD B (LEDGER SR1346): the entry line's argument vocabulary lives in timeline_core::face::vocab (the host keeps its
+# exporter's facts, `EntryVocab`, and one usage adapter, `face_usage`).
+stria | distinct | ENTRY_ARGS ENTRY_USAGE arg_matches aac_rate_hint arg_values  # census: 0 (6c5b1b124 + SR1345)
+stria | word | entry_usage arg_kind        # census: 0
+# STRIAWORDROAD C (LEDGER SR1347): the selection set's clips are `EditorState::set_clips` (the host composed them itself).
+stria | word | set_clips                   # census: 0
 
 aether | core | owed                # the ONE paint core under unaos/libs/web/ (QUEUE.md 2026-12-01 row), not built yet
 aether | charter | Aether

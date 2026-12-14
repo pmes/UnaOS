@@ -138,7 +138,7 @@ pub const ROWS: &[KeyRow] = &[
     row(Key::Named(Named::Delete), 0, &["\u{f728}", "Delete"], "delete", Section::Edit, Answer::Editor, Faces::Both),
     row(Key::Named(Named::Home), 0, &["\u{f729}", "Home"], "home", Section::Play, Answer::Editor, Faces::Host), // STRIAKEYSDEFAULT (SR1312): no ring byte (the fold sends none; NLE-JUMP-ENDS-KERNEL-BYTES makes these Both)
     row(Key::Named(Named::End), 0, &["\u{f72b}", "End"], "end", Section::Play, Answer::Editor, Faces::Host),
-    row(Key::Named(Named::Escape), 0, &["Escape"], "cancel", Section::File, Answer::Face, Faces::Host),
+    row(Key::Named(Named::Escape), 0, &["Escape"], "cancel", Section::File, Answer::Face, Faces::Both), // STRIAWORDROAD C (SR1347): 0x1B closes the help on UnaOS too (`face::route` Dismiss), else the cancel road
     row(Key::Named(Named::KpDelete), 0, &["KP_Delete"], "delete", Section::Edit, Answer::Editor, Faces::Host),
     row(Key::Named(Named::BackSpace), 0, &["BackSpace"], "delete", Section::Edit, Answer::Editor, Faces::Both),
     row(Key::Char('z'), CTRL, &["Ctrl+z"], "undo", Section::Edit, Answer::Editor, Faces::Both),
@@ -272,7 +272,7 @@ pub const ROWS: &[KeyRow] = &[
     row(Key::Named(Named::Up), ALT | SHIFT, &["Alt+Shift+Up"], "env+", Section::Audio, Answer::Editor, Faces::Host),
     row(Key::Char('g'), CTRL, &["Ctrl+g"], "enter goto", Section::Play, Answer::Face, Faces::Host),
     row(Key::Char('g'), META, &["Meta+g"], "enter goto", Section::Play, Answer::Face, Faces::Host),
-    row(Key::Named(Named::Return), CTRL, &["Ctrl+Return"], "enter", Section::File, Answer::Face, Faces::Host),
+    row(Key::Named(Named::Return), CTRL, &["Ctrl+Return"], "enter", Section::File, Answer::Face, Faces::Both), // STRIAWORDROAD C (SR1347): the opener: 0x8E opens the entry line on UnaOS (the kernel holds its EntryState)
     row(Key::Named(Named::Return), META, &["Meta+Return"], "enter", Section::File, Answer::Face, Faces::Host),
     row(Key::Char('a'), 0, &["a"], "reverse", Section::Picture, Answer::Editor, Faces::Both),
     row(Key::Char('k'), ALT, &["Alt+k"], "opacity-key", Section::Picture, Answer::Editor, Faces::Host),
@@ -726,7 +726,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("history", "list the last undo steps"), ("info", "name the selected clip's source for 5 seconds"), // STRIASOURCEINFOKEY (SR942): the Ctrl+i / Meta+i row
     ("snap", "drag snap on / off (Alt: this drag only)"), // STRIASNAPMORE (SR952)
     ("bright-", "brightness down one step"), ("bright+", "brightness up one step"), ("contrast-", "contrast down one step"), ("contrast+", "contrast up one step"), ("sat-", "saturation down one step"), ("sat+", "saturation up one step"), // STRIAGRADEMORE (SR957): the grade keys' phrases
-    ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), ("clip-off", "switch the selection off / on"), ("select-fwd", "select every clip from the playhead on"), ("select-back", "select every clip up to the playhead"), ("select-track", "select every clip on the track"), ("select-invert", "select every clip not selected"), ("select-under", "select every clip under the playhead"), ("select-same", "select every clip of the same reel"), // STRIACLIPOFFMORE (SR9219); STRIAOPACITYMORE (SR958); STRIATRACKLABEL (SR9248): the select chords' phrases
+    ("opacity-", "clip 10 % more transparent"), ("opacity+", "clip 10 % more opaque"), ("clip-off", "switch the clip off / on"), ("select-fwd", "select every clip from the playhead on"), ("select-back", "select every clip up to the playhead"), ("select-track", "select every clip on the track"), ("select-invert", "select every clip not selected"), ("select-under", "select every clip under the playhead"), ("select-same", "select every clip of the same reel"), // STRIACLIPOFFMORE (SR9219); STRIAOPACITYMORE (SR958); STRIATRACKLABEL (SR9248): the select chords' phrases
     ("pan-", "pan the clip one eighth left"), ("pan", "centre the clip's pan"), ("pan+", "pan the clip one eighth right"), // STRIAPANMORE (SR959): the Alt pan keys' phrases
     ("meters-reset", "clear the meters' clip caps and peak holds"), // STRIAMETERSMORE (SR962)
     ("roll-tool", "roll tool on / off: drag a clip edge to roll its cut"), // STRIAROLLMORE (SR954)
@@ -766,16 +766,16 @@ pub const HELP: &[(&str, &str)] = &[
     ("seqrate", "the clip's image sequence: next frame rate"), // STRIAKSEQRATEFACE (SR9151): the `@` key's row
     ("target", "step the insert target track (off, V1, ... , off)"), // STRIAKTARGET (SR9182): moves to timeline_core editor::HELP with SR9128 at the fold
     ("pan-key", "set a pan point at the playhead"), ("pan-unkey", "clear the pan point at the playhead"), // STRIAKPANKEYS (SR9189): the pan point keys' phrases
-    ("track-lock", "lock / unlock the selected clip's track"), // STRIATRACKLOCKALL (SR9226)
+    ("track-lock", "lock / unlock the clip's track"), // STRIATRACKLOCKALL (SR9226)
     ("split-all", "cut every track at the playhead"), // STRIARAZORKEYS (SR9223)
     ("split-marks", "cut every track at the export marks"), // STRIARAZORKERNEL (SR9244)
-    ("label", "step the selection's colour label"), // STRIACLIPLABELMORE (SR9227)
+    ("label", "step the clip's colour label"), // STRIACLIPLABELMORE (SR9227)
     ("top", "cut each clip under the playhead before it"), ("tail", "cut each clip under the playhead after it"), ("top-ripple", "cut before the playhead and close the gap"), ("tail-ripple", "cut after the playhead and close the gap"), ("extend-in", "extend the selection's start to the playhead"), ("extend-out", "extend the selection's end to the playhead"), // STRIATOPTAILKEYS (SR9232)
     ("dup", "duplicate the selection after its last clip"), ("dup-ripple", "duplicate the selection, pushing later clips on"), // STRIACLIPDUPMORE (SR9230): the dup chords' phrases
     ("find-next", "next clip of the last find-clip"), ("find-prev", "previous clip of the last find-clip"), // STRIAFINDKEYS (SR9242)
     ("swap-prev", "swap the selection with the clip before it"), ("swap-next", "swap the selection with the clip after it"), // STRIACLIPSWAPKEYS (SR9246)
     ("stats", "the document's facts on the note"), // STRIASTATSMORE (SR9252)
-    ("fade-both", "clear both fades of the selection"), // STRIAFADESLINE (SR9254): the Ctrl / Cmd+Shift+B chord
+    ("fade-both", "clear both fades of the clip"), // STRIAFADESLINE (SR9254): the Ctrl / Cmd+Shift+B chord
     ("extend-in-ripple", "extend the selection's start to the playhead, push the rest on"), ("extend-out-ripple", "extend the selection's end to the playhead, push the rest on"), // STRIAEXTENDKEYS (SR9270)
     ("reverse-order", "reverse the order of the selected run"), // STRIAREVERSEKEYS (SR9274)
     ("select-marks", "select the clips inside the in / out marks"), // STRIASELECTMARKSMORE (SR9276)
@@ -839,7 +839,6 @@ pub fn help_phrase(act: &'static str) -> &'static str {
 /// host-only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Performer {
-    Cancel,
     Save,
     Timecode,
     RippleAll,
@@ -852,11 +851,10 @@ impl Performer {
     /// The help's reason text (its key column is the count of words).
     pub fn reason(self) -> &'static str {
         match self {
-            Performer::Cancel => "need the cancel road (the drag, the export, the find), not on this face yet (WORDROADS)",
             Performer::Save => "need the save command, not on this face yet (WORDROADS)",
             Performer::Timecode => "need the timecode readout, not on this face yet (WORDROADS)",
             Performer::RippleAll => "need the ripple-all tool, not on this face yet (WORDROADS)",
-            Performer::EntryLine => "need the entry line's paint and the goto word, not on this face yet (the line is face::entry, 4c)", // STRIAFACEENTRY (SR1317): the core performs the line; the UnaOS face lacks its paint and a performer for `goto` (the host word road, WORDROADS)
+            Performer::EntryLine => "need the goto word, not on this face yet (WORDROADS)", // STRIAWORDROAD C (SR1347): the entry line and its paint are on both faces; `goto` is a host-road word (face::words)
             Performer::Find => "need find, not on this face yet (WORDROADS)",
             Performer::ExportQueue => "need the export queue, not on this face yet (WORDROADS)",
         }
@@ -864,13 +862,11 @@ impl Performer {
 }
 
 /// The words of the [`Faces::Host`] rows whose byte the UnaOS keyboard sends, each with the performer it needs.
-pub const HOST_PERFORMERS: [(&str, Performer); 8] = [
-    ("cancel", Performer::Cancel),
+pub const HOST_PERFORMERS: [(&str, Performer); 6] = [
     ("save", Performer::Save),
     ("tc", Performer::Timecode),
     ("ripple-all", Performer::RippleAll),
     ("enter goto", Performer::EntryLine),
-    ("enter", Performer::EntryLine),
     ("find-next", Performer::Find),
     ("export-skip", Performer::ExportQueue),
 ];
@@ -1129,8 +1125,11 @@ mod onekeys_tests {
 
     /// The host help rows other than the rows of [`R134_WORDS`], as the help shows them (keys / phrase, one per line),
     /// FNV-1a: pinned at SR1301's cut (5bb59bf55, measured on the unchanged table), so `h` and the digits becoming
-    /// `Faces::Both` change nothing a host user reads.
-    const HELP_REST_FNV: u64 = 0x313a3a81a1e0299d;
+    /// `Faces::Both` change nothing a host user reads. STRIAWORDROAD C (SR1347): re-pinned for NOSEL-HELP's six phrases (opacity-,
+    /// opacity+, clip-off, track-lock, label, fade-both: "the clip", which with nothing selected is the clip under the
+    /// playhead), the only change: with them reverted and the rows of this commit kept the old pin 0x313a3a81a1e0299d still
+    /// held (measured).
+    const HELP_REST_FNV: u64 = 0x426bf81799719e20;
 
     /// R134 moves only the six keys' rows on the host: every other help row is byte-identical to the cut's.
     #[test]
@@ -1340,7 +1339,8 @@ mod keysdefault_tests {
     /// The help rows on each face, pinned. Before SR1312 (30b243bcb): host 236; UnaOS (the kernel's predicate) 84 = 83 keyed
     /// + one count row. After: host 247 (+11: split, {, }, zoom0, size, unmark, gap, close-gaps sync, track+ video, track-,
     /// freeze); UnaOS 102 = 93 keyed (+10: mark in / out / clear, slide- / +, copy, cut, paste, link, trim-marks) + 9 reason
-    /// rows (the chord, the face's own door, seven performers).
+    /// rows (the chord, the face's own door, seven performers). STRIAWORDROAD C (SR1347): UnaOS 103 = 95 keyed (+2: Escape's
+    /// cancel, Ctrl+Return's enter) + 8 reason rows (six performers: Cancel's goes).
     #[test]
     fn keysdefault_help_counts() {
         let host = crate::face::HelpTable::host(&HOST_KEYS);
@@ -1353,7 +1353,7 @@ mod keysdefault_tests {
         assert_eq!(ring.rows(), &crate::face::ring_help_rows(&kernel_arrives)[..]);
     }
     const KEYSDEFAULT_HOST_HELP: usize = 247;
-    const KEYSDEFAULT_RING_HELP: (usize, usize) = (93, 102);
+    const KEYSDEFAULT_RING_HELP: (usize, usize) = (95, 103); // STRIAWORDROAD C (SR1347): +2 keyed (Escape cancel, Ctrl+Return enter), -1 reason row (Performer::Cancel's); was (93, 102)
 
     /// Transcribed once from ROWS at SR1312's tip (a scratch program printed each row; the ring byte is `ring_byte`'s).
     const ROWS_PIN: &[Pin] = &[
@@ -1370,7 +1370,7 @@ mod keysdefault_tests {
         (Key::Named(Named::Delete), 0, Faces::Both, "delete", Some(0x7F)),
         (Key::Named(Named::Home), 0, Faces::Host, "home", None),
         (Key::Named(Named::End), 0, Faces::Host, "end", None),
-        (Key::Named(Named::Escape), 0, Faces::Host, "cancel", Some(0x1B)),
+        (Key::Named(Named::Escape), 0, Faces::Both, "cancel", Some(0x1B)),
         (Key::Named(Named::KpDelete), 0, Faces::Host, "delete", None),
         (Key::Named(Named::BackSpace), 0, Faces::Both, "delete", Some(0x08)),
         (Key::Char('z'), 1, Faces::Both, "undo", Some(0x1A)),
@@ -1501,7 +1501,7 @@ mod keysdefault_tests {
         (Key::Named(Named::Up), 6, Faces::Host, "env+", None),
         (Key::Char('g'), 1, Faces::Host, "enter goto", Some(0x07)),
         (Key::Char('g'), 8, Faces::Host, "enter goto", None),
-        (Key::Named(Named::Return), 1, Faces::Host, "enter", Some(0x8E)),
+        (Key::Named(Named::Return), 1, Faces::Both, "enter", Some(0x8E)),
         (Key::Named(Named::Return), 8, Faces::Host, "enter", None),
         (Key::Char('a'), 0, Faces::Both, "reverse", Some(0x61)),
         (Key::Char('k'), 2, Faces::Host, "opacity-key", None),

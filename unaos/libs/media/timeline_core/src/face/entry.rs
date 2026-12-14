@@ -82,21 +82,25 @@ impl EntryState {
     }
 }
 
-/// The face's argument vocabulary, asked by the completion and the hint. The defaults are a face with no vocabulary of its
-/// own (the kernel Player today): no argument values, the editor's own usage lines ([`crate::editor::usage_of`]), no rate
-/// hint, no dialog offer. The host face answers from its ONE argument table (`ENTRY_ARGS`), its usage table and its Seq File
-/// offer (its word roads' lists: WORDROADS).
+/// The face's PLATFORM facts the entry line's vocabulary asks (STRIAWORDROAD B, LEDGER SR1346: the vocabulary itself, which
+/// word takes what and its usage lines, is the core's, [`super::vocab`]). Every method defaults to a face with no exporter
+/// and no dialog (the kernel Player today, [`NoVocab`]): no export words, no AAC rates, no export usage, no offer. The host
+/// face answers from its exporter's tables (its video formats, `nle_export`'s audio words and rates) and its Seq File offer.
 pub trait EntryFacts {
-    /// The values argument `k` (0: the first after the verb) of `verb` takes that start with `prefix`, in the face's order.
-    fn args(&self, _tl: &Timeline, _verb: &str, _k: usize, _prefix: &str) -> Vec<String> {
+    /// `export`'s argument words: the exporter's video formats, audio words and `--all`, in its parser's order.
+    fn export_words(&self, _tl: &Timeline) -> Vec<String> {
         Vec::new()
     }
-    /// The usage line of `verb`.
-    fn usage(&self, verb: &str) -> Option<String> {
-        crate::editor::usage_of(verb).map(String::from)
+    /// The `aac:<k>` rates the exporter names for `tl` (its default, its presets', the document's saved presets'), ascending.
+    fn aac_rates(&self, _tl: &Timeline) -> Vec<String> {
+        Vec::new()
     }
-    /// A hint for an argument no value matched (the host: the AAC rate rule).
-    fn arg_hint(&self, _verb: &str, _k: usize, _prefix: &str) -> Option<String> {
+    /// The exporter's AAC rate for a bare `aac` (kb/s).
+    fn default_aac_kbps(&self) -> Option<u32> {
+        None
+    }
+    /// `export`'s usage line (the exporter's formats and words).
+    fn export_usage(&self) -> Option<String> {
         None
     }
     /// A note the face shows while the open line is exactly `line` (the host: the Seq File offer's run).
@@ -127,7 +131,7 @@ pub fn not_a_word_note(line: &str) -> String {
 
 /// While the line is open (`None` while closed, and for every input that is not a key): the typed text inserted at the
 /// caret; Left / Right / Home / End (and their keypad names) move the caret, Delete and BackSpace remove a char, Up / Down
-/// recall the fired lines, Tab completes (the first word over [`VERBS`], an argument over [`EntryFacts::args`]; a repeated
+/// recall the fired lines, Tab completes (the first word over [`VERBS`], an argument over [`super::vocab::arg_matches`]; a repeated
 /// Tab cycles), Return fires the line ([`Entered::Accept`], pushed on the history first), Escape closes it
 /// ([`Entered::Cancelled`]); any other key is taken and ignored. A ring byte is the host key it names
 /// ([`super::help::spelling`]: Tab is 0x09); a byte no key delivers is an other key.
@@ -263,7 +267,7 @@ fn complete(es: &mut EntryState, facts: &dyn EntryFacts, tl: &Timeline) -> bool 
 }
 
 /// STRIAENTRYARGS (SR9141): a Tab with the caret past the first word: the word under it completes through
-/// [`EntryFacts::args`] (the prefix is the word up to the caret, the whole word replaced; a repeated Tab cycles and wraps).
+/// [`super::vocab::arg_matches`] (the prefix is the word up to the caret, the whole word replaced; a repeated Tab cycles and wraps).
 /// `None` while the text before the caret has no whitespace (the VERBS completion runs).
 fn arg_complete(es: &mut EntryState, facts: &dyn EntryFacts, tl: &Timeline) -> Option<bool> {
     let e = es.text.as_deref()?;
@@ -278,7 +282,7 @@ fn arg_complete(es: &mut EntryState, facts: &dyn EntryFacts, tl: &Timeline) -> O
         None => (e.chars().skip(s).take(at - s).collect::<String>(), 0),
     };
     let Some(&verb) = before.first() else { return Some(false) };
-    let m = facts.args(tl, verb, before.len() - 1, &prefix);
+    let m = super::vocab::arg_matches(tl, facts, verb, before.len() - 1, &prefix); // STRIAWORDROAD B (SR1346): the core's vocabulary
     if m.is_empty() {
         return Some(false);
     }
@@ -295,7 +299,7 @@ fn arg_complete(es: &mut EntryState, facts: &dyn EntryFacts, tl: &Timeline) -> O
 
 /// STRIAENTRYHINT (SR9193): what the word under the caret can be: the face's offer for exactly this line first; for the first
 /// word its usage line, else the count and first [`ENTRY_HINT_SHOWN`] VERBS words it starts; for an argument the count and
-/// first values ([`EntryFacts::args`]), else the face's argument hint, else the verb's usage. `None` while closed, blank, or
+/// first values ([`super::vocab::arg_matches`]), else the face's argument hint, else the verb's usage. `None` while closed, blank, or
 /// nothing is known.
 pub fn entry_hint(es: &EntryState, facts: &dyn EntryFacts, tl: &Timeline) -> Option<String> {
     if let Some(h) = es.text.as_deref().and_then(|l| facts.offer(l)) {
@@ -311,10 +315,10 @@ pub fn entry_hint(es: &EntryState, facts: &dyn EntryFacts, tl: &Timeline) -> Opt
     };
     let Some(&verb) = before.first() else {
         let first = e.split_whitespace().next().unwrap_or("");
-        return facts.usage(first).or_else(|| hint_list(&verb_matches(&prefix)));
+        return super::vocab::entry_usage(facts, first).or_else(|| hint_list(&verb_matches(&prefix)));
     };
-    let m = facts.args(tl, verb, before.len() - 1, &prefix);
-    hint_list(&m).or_else(|| facts.arg_hint(verb, before.len() - 1, &prefix)).or_else(|| facts.usage(verb))
+    let m = super::vocab::arg_matches(tl, facts, verb, before.len() - 1, &prefix);
+    hint_list(&m).or_else(|| super::vocab::aac_rate_hint(facts, verb, before.len() - 1, &prefix)).or_else(|| super::vocab::entry_usage(facts, verb))
 }
 
 /// `<count>: <the first ENTRY_HINT_SHOWN, space-separated>`; `None` when there are none.
@@ -466,25 +470,29 @@ mod faceentry_tests {
         assert_eq!(es.hist, ["ab", "cd", "dr"]);
     }
 
-    /// A face's vocabulary: two reels for `size`'s first argument, a usage line for `goto`, an offer for one exact line.
+    /// A face's platform facts: an offer for one exact line (STRIAWORDROAD B SR1346: the reels and the usage lines are the
+    /// core's vocabulary now, read from the timeline and `vocab::ENTRY_USAGE`).
     struct Vocab;
     impl EntryFacts for Vocab {
-        fn args(&self, _tl: &Timeline, verb: &str, k: usize, prefix: &str) -> Vec<String> {
-            if verb == "size" && k == 0 { ["A", "AB", "B"].iter().filter(|r| r.starts_with(prefix)).map(|r| r.to_string()).collect() } else { Vec::new() }
-        }
-        fn usage(&self, verb: &str) -> Option<String> {
-            (verb == "goto").then(|| "goto <tc>".to_string()).or_else(|| crate::editor::usage_of(verb).map(String::from))
-        }
         fn offer(&self, line: &str) -> Option<String> {
             (line == "seq S /d/").then(|| "run 1 of 2".to_string())
         }
+    }
+
+    /// A timeline whose reels are A, AB, B (`size`'s first argument).
+    fn reels() -> Timeline {
+        let mut tl = Timeline::new(25);
+        for r in ["A", "AB", "B"] {
+            tl.add_source(r, 10);
+        }
+        tl
     }
 
     /// STRIAENTRYARGS / STRIAENTRYHINT: an argument completes and cycles through the face's values; the hint names the
     /// usage first, then the count and first three; the offer wins for its exact line.
     #[test]
     fn faceentry_arg_complete_and_hint() {
-        let tl = Timeline::new(25);
+        let tl = reels();
         let mut es = EntryState::default();
         es.text = Some("size A".into()); // `enter size A` would seed `size A ` (entry_text adds the space)
         let tab = |es: &mut EntryState| entry_input(&ev(Input::Key(KeyIn::Host { name: "Tab", text: false })), es, &Vocab, &tl);
@@ -497,7 +505,7 @@ mod faceentry_tests {
         assert_eq!(es.text.as_deref(), Some("size A"), "wraps");
         let mut g = EntryState::default();
         g.open("enter goto");
-        assert_eq!(entry_hint(&g, &Vocab, &tl).as_deref(), Some("goto <tc>"));
+        assert_eq!(entry_hint(&g, &Vocab, &tl).as_deref(), Some("goto <timecode|frames>"), "the core's goto usage (STRIAWORDROAD B SR1346; was the test face's `goto <tc>`)");
         g.text = Some("seq S /d/".into());
         assert_eq!(entry_hint(&g, &Vocab, &tl).as_deref(), Some("run 1 of 2"));
         g.text = Some("zz".into());
