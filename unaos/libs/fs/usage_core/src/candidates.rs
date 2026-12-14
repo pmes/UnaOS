@@ -193,6 +193,15 @@ pub fn candidates(u: &Usage) -> Vec<Candidate> {
     out
 }
 
+/// The candidates OFFERED for freeing space (the face's outdated-first list, `amber usage`'s numbers): those that
+/// return more than nothing BY THEMSELVES — never `Exact(0)`, `AtMost(0)`, `AtLeast(0)` or `Pinned`. [`candidates`]
+/// stays the complete set the arithmetic uses (a kept version that frees nothing alone frees its blocks once the
+/// older ones are gone, the order the file system drops them in); one not offered stays visible in its file's
+/// versions.
+pub fn offered(u: &Usage) -> Vec<Candidate> {
+    candidates(u).into_iter().filter(|c| !matches!(c.returns, Returns::Pinned { .. }) && c.returns.shown() > 0).collect()
+}
+
 /// What removing the candidates `set` (indices into `cands`) together returns, counting only EXACT candidates: the
 /// sum of exact returns, with shared blocks counted once and a file's versions folded into its own removal.
 pub fn freed(u: &Usage, cands: &[Candidate], set: &[usize]) -> u64 {

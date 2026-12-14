@@ -29,7 +29,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::candidates::{Candidate, CandidateKind, Plan, candidates, plan};
+use crate::candidates::{Candidate, CandidateKind, Plan, offered, plan};
+use crate::card::{self, Ask, Content, Layout, MAX_BYTES, MAX_LINES, Preview, Previews};
 use crate::class::{Age, Class};
 use crate::model::{NodeKind, Usage};
 use crate::treemap::{Cell, Rect, Show, hit, merge_small, squarify};
@@ -80,6 +81,26 @@ pub enum Input {
     Release { x: i32, y: i32 },
     Key(Key, Mods),
     Resize { w: i32, h: i32 },
+    /// The face's clock (monotonic milliseconds): the core holds none. A card shows when the pointer has rested on
+    /// the same thing for `Face::dwell_ms`.
+    Tick { ms: u64 },
+}
+
+/// The card on screen (AMBERHOVER, [`card`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Card {
+    pub item: Item,
+    pub content: Content,
+    pub layout: Layout,
+    /// Where it is (fixed while it shows: an answer only fills it).
+    pub rect: Rect,
+    /// The cell or list row it describes.
+    pub cell: Rect,
+    /// The preview's answer: `None` before the first ask.
+    pub answer: Option<Preview>,
+    /// How many times the preview hook was asked for this card.
+    pub asks: u32,
+    pub by_key: bool,
 }
 
 /// What the platform is asked to do. Nothing here has happened yet.
@@ -183,11 +204,19 @@ pub struct Face {
     pub cands: Vec<Candidate>,
     /// Candidates picked for removal, in the order picked.
     pub picked: Vec<usize>,
+    /// The card on screen, if any.
+    pub card: Option<Card>,
+    /// How long the pointer rests before the card shows (the face's to set).
+    pub dwell_ms: u64,
+    now_ms: u64,
+    hover_since: u64,
+    hover_at: (i32, i32),
+    hover_rect: Rect,
 }
 
 impl Face {
     pub fn new(usage: Usage, w: i32, h: i32) -> Face {
-        let cands = candidates(&usage);
+        let cands = offered(&usage);
         let root = usage.root;
         let mut f = Face {
             usage,
@@ -205,6 +234,12 @@ impl Face {
             rows: Vec::new(),
             cands,
             picked: Vec::new(),
+            card: None,
+            dwell_ms: 500,
+            now_ms: 0,
+            hover_since: 0,
+            hover_at: (0, 0),
+            hover_rect: Rect::default(),
         };
         f.relayout();
         f
@@ -473,20 +508,55 @@ impl Face {
     /// One event in; what the platform should do out.
     pub fn input(&mut self, ev: Input) -> Vec<Effect> {
         let mut fx = Vec::new();
+        // Anything but a pointer move, the clock or the card's own keys closes the card and restarts the rest.
         match ev {
+            Input::Move { .. } | Input::Tick { .. } | Input::Key(Key::Char('i'), _) | Input::Key(Key::Esc, _) => {}
+            _ => {
+                self.card = None;
+                self.hover_since = self.now_ms;
+            }
+        }
+        match ev {
+            Input::Tick { ms } => {
+                self.now_ms = ms;
+                if self.card.is_none() {
+                    if let Some(it) = self.hover.clone() {
+                        if ms.saturating_sub(self.hover_since) >= self.dwell_ms {
+                            let (a, r) = (self.hover_at, self.hover_rect);
+                            self.show_card(it, a, r, false);
+                        }
+                    }
+                }
+            }
             Input::Resize { w, h } => {
                 self.w = w.max(0);
                 self.h = h.max(0);
                 self.relayout();
             }
             Input::Move { x, y } => {
-                self.hover = if self.map_rect().contains(x, y) {
-                    self.cell_at(x, y).map(|i| self.cells[i].item.clone())
-                } else if self.pane_rect().contains(x, y) && self.panel == Panel::List {
-                    self.row_at(y).map(|i| self.rows[i].clone())
+                let pr = self.pane_rect();
+                let (now, rect) = if self.map_rect().contains(x, y) {
+                    match self.cell_at(x, y) {
+                        Some(i) => (Some(self.cells[i].item.clone()), self.cells[i].cell.rect),
+                        None => (None, Rect::default()),
+                    }
+                } else if pr.contains(x, y) && self.panel == Panel::List {
+                    match self.row_at(y) {
+                        Some(i) => (Some(self.rows[i].clone()), Rect::new(pr.x, pr.y + i as i32 * ROW, pr.w, ROW)),
+                        None => (None, Rect::default()),
+                    }
                 } else {
-                    None
+                    (None, Rect::default())
                 };
+                // STEADY: on the same thing, nothing changes (the card stays put, nothing is asked again).
+                if now.as_ref().map(|i| i.target) != self.hover.as_ref().map(|i| i.target) {
+                    self.card = None;
+                    self.hover_since = self.now_ms;
+                    self.hover_rect = rect;
+                    // A list row's card opens from the row's left edge, over the map.
+                    self.hover_at = if pr.contains(x, y) { (pr.x, rect.y) } else { (x, y) };
+                }
+                self.hover = now;
             }
             Input::Release { .. } => {}
             Input::Press { x, y, clicks, mods } => {
@@ -547,6 +617,22 @@ impl Face {
                     let t = self.single_selected_target();
                     if let Some(t) = t {
                         self.drill(t);
+                    }
+                }
+                Key::Esc if self.card.is_some() => {
+                    self.card = None;
+                }
+                Key::Char('i') => {
+                    if self.card.is_some() {
+                        self.card = None;
+                    } else if let Some(t) = self.single_selected_target() {
+                        let found = self.cells.iter().filter(|c| c.item.target == t).max_by_key(|c| c.cell.depth).map(|c| (c.item.clone(), c.cell.rect));
+                        let pr = self.pane_rect();
+                        let row = self.rows.iter().position(|r| r.target == t).map(|i| (self.rows[i].clone(), Rect::new(pr.x, pr.y + i as i32 * ROW, pr.w, ROW)));
+                        if let Some((it, r)) = found.or(row) {
+                            let anchor = if r.x >= pr.x && pr.w > 0 { (pr.x, r.y) } else { r.centre() };
+                            self.show_card(it, anchor, r, true);
+                        }
                     }
                 }
                 Key::Back | Key::Esc => {
@@ -614,6 +700,31 @@ impl Face {
             },
         }
         fx
+    }
+
+    /// Show the card for `item` near `anchor`, describing `cell`.
+    fn show_card(&mut self, item: Item, anchor: (i32, i32), cell: Rect, by_key: bool) {
+        let content = card::content(&self.usage, &item, self.level_total());
+        let layout = card::layout(&content, self.w);
+        let rect = card::place(anchor, layout.w, layout.h, cell, Rect::new(0, 0, self.w, self.h));
+        self.card = Some(Card { item, content, layout, rect, cell, answer: None, asks: 0, by_key });
+    }
+
+    /// The face's frame pass: ask the preview hook for the card on screen, until it answers (Pending asks again
+    /// next pass; any other answer is kept and never asked again). True when the card changed.
+    pub fn poll(&mut self, previews: &mut dyn Previews) -> bool {
+        let Some(c) = self.card.as_mut() else { return false };
+        let (Some(kind), Some(path)) = (c.content.kind, c.content.path.clone()) else { return false };
+        if matches!(c.answer, Some(ref a) if *a != Preview::Pending) {
+            return false;
+        }
+        let (bw, bh) = if c.layout.boxr.w > 0 { (c.layout.boxr.w as u32, c.layout.boxr.h as u32) } else { (card::BOX_W, card::BOX_H) };
+        let ask = Ask { path, kind, max_w: bw, max_h: bh, max_bytes: MAX_BYTES, max_lines: MAX_LINES };
+        c.asks += 1;
+        let a = card::accept(&ask, previews.preview(&ask));
+        let changed = c.answer.as_ref() != Some(&a);
+        c.answer = Some(a);
+        changed
     }
 
     fn single_selected_target(&self) -> Option<Target> {
@@ -963,5 +1074,65 @@ pub fn paint(f: &Face, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
             }
         }
     }
+    if let Some(c) = &f.card {
+        paint_card(f, c, &mut px, w, h, labels);
+    }
     px
 }
+
+/// The card: on top of everything, its size fixed (an answer only fills the box and the reserved lines).
+fn paint_card(f: &Face, c: &Card, px: &mut [u8], w: i32, h: i32, labels: Option<&mut dyn Text>) {
+    use palette_core as p;
+    let d = f.dark;
+    let r = c.rect;
+    fill(px, w, h, r, tok(p::SURFACE_OVERLAY, d));
+    frame(px, w, h, r, 1, tok(p::LINE_STRONG, d));
+    let l = &c.layout;
+    if l.boxr.w > 0 {
+        let b = Rect::new(r.x + l.boxr.x, r.y + l.boxr.y, l.boxr.w, l.boxr.h);
+        fill(px, w, h, b, tok(p::SURFACE_SUNKEN, d));
+        if let Some(Preview::Still { still, .. }) = &c.answer {
+            // Centred, 1:1, never stretched.
+            let (sw, sh) = (still.w as i32, still.h as i32);
+            let (ox, oy) = (b.x + (b.w - sw) / 2, b.y + (b.h - sh) / 2);
+            for yy in 0..sh {
+                for xx in 0..sw {
+                    let (qx, qy) = (ox + xx, oy + yy);
+                    if qx < 0 || qy < 0 || qx >= w || qy >= h {
+                        continue;
+                    }
+                    let si = ((yy * sw + xx) * 4) as usize;
+                    let o = ((qy * w + qx) * 4) as usize;
+                    px[o..o + 3].copy_from_slice(&still.rgba[si..si + 3]);
+                    px[o + 3] = 255;
+                }
+            }
+        }
+    }
+    let Some(t) = labels else { return };
+    let (ink, ink2) = (tok(p::TEXT_PRIMARY, d), tok(p::TEXT_SECONDARY, d));
+    let clip = (r.x + PAD_X, r.x + r.w - PAD_X);
+    let top = if l.boxr.w > 0 { l.boxr.y + l.boxr.h + card::GAP } else { card::PAD };
+    let mut y = r.y + top;
+    for line in &l.title {
+        t.text(px, w as u32, h as u32, line, r.x + PAD_X, y + 11, ink, clip);
+        y += card::LINE;
+    }
+    for line in &l.facts {
+        t.text(px, w as u32, h as u32, line, r.x + PAD_X, y + 11, ink2, clip);
+        y += card::LINE;
+    }
+    let mut y = r.y + l.reserved_y;
+    let more: Vec<String> = match (&c.answer, c.content.kind) {
+        (Some(Preview::Still { length_ns: Some(n), .. }) | Some(Preview::Length(n)), _) => alloc::vec![format!("Length {}", card::length(*n))],
+        (Some(Preview::Lines(ls)), _) => ls.iter().map(|s| words::shorten_end(s, l.chars)).collect(),
+        (None | Some(Preview::Pending), Some(card::PreviewKind::Film | card::PreviewKind::Sound)) => alloc::vec![String::from("Length \u{2026}")],
+        _ => Vec::new(),
+    };
+    for line in more.iter().take(l.reserved) {
+        t.text(px, w as u32, h as u32, line, r.x + PAD_X, y + 11, ink2, clip);
+        y += card::LINE;
+    }
+}
+
+const PAD_X: i32 = card::PAD;

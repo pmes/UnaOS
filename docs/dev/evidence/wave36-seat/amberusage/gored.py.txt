@@ -3,7 +3,13 @@ R='/home/user/exec/amberusage/'
 C=R+'unaos/libs/fs/usage_core/'
 S='/root/unaos-bench/scratch/cloud/wave36/amberusage/'
 M=[
- ('sizes-never-cut','src/words.rs','    for (i, floor) in steps {','    for (i, floor) in steps.into_iter().take(0) {','narrow','no_row_cuts_its_size'),
+ ('card-folder-dates','src/model.rs','            nd.oldest = sum.oldest;','            nd.oldest = 0;','card','c1_the_words_per_kind'),
+ ('card-dwell','src/face.rs','                        if ms.saturating_sub(self.hover_since) >= self.dwell_ms {','                        if true {','card','c2_the_card_waits_for_the_pointer_to_rest'),
+ ('card-reask','src/face.rs','        if matches!(c.answer, Some(ref a) if *a != Preview::Pending) {','        if false {','card','c3_the_preview_arrives_without_moving_the_card'),
+ ('card-steady','src/face.rs','                if now.as_ref().map(|i| i.target) != self.hover.as_ref().map(|i| i.target) {','                if true {','card','c3_the_preview_arrives_without_moving_the_card'),
+ ('card-centred','src/face.rs','            let (ox, oy) = (b.x + (b.w - sw) / 2, b.y + (b.h - sh) / 2);','            let (ox, oy) = (b.x, b.y);','card','c3_the_preview_arrives_without_moving_the_card'),
+ ('card-clamp','src/card.rs','    r.x = r.x.min(view.x + view.w - r.w).max(view.x);\n    r.y = r.y.min(view.y + view.h - r.h).max(view.y);','    let _ = view;','card','c4_the_card_stays_in_the_view'),
+ ('card-offered','src/candidates.rs','    candidates(u).into_iter().filter(|c| !matches!(c.returns, Returns::Pinned { .. }) && c.returns.shown() > 0).collect()','    candidates(u)','card','c7_the_list_offers_only_what_frees_something'),
 ]
 M_ALL=[
  ('identity','src/model.rs','            self.vers_b += vers;','            self.vers_b += 2 * vers;','volume','parts_sum_to_the_volume'),

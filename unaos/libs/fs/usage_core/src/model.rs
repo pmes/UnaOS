@@ -135,6 +135,9 @@ pub struct Node {
     pub blocks: u64,
     /// Entries at or below it (itself included).
     pub items: u64,
+    /// The oldest and newest change of a file at or below it (unix seconds; 0 = none known).
+    pub oldest: u64,
+    pub newest: u64,
     /// Inside a Trash folder (or the Trash folder itself).
     pub in_trash: bool,
     /// The Trash folder of a home.
@@ -287,6 +290,8 @@ impl Bits {
 
 /// What a walked entry returns to its parent.
 struct Sum {
+    oldest: u64,
+    newest: u64,
     blocks: u64,
     vers: u64,
     trash_b: u64,
@@ -396,7 +401,8 @@ impl Walker<'_> {
             Kind::Symlink => NodeKind::Link,
             Kind::Other => NodeKind::Other,
         };
-        let mut sum = Sum { blocks: own + vers, vers: if in_trash { 0 } else { vers }, trash_b: 0, items: 1, node: None };
+        let known = f.kind == Kind::File && f.mtime > 0;
+        let mut sum = Sum { oldest: if known { f.mtime } else { 0 }, newest: if known { f.mtime } else { 0 }, blocks: own + vers, vers: if in_trash { 0 } else { vers }, trash_b: 0, items: 1, node: None };
         let retained_here = depth <= self.budget.max_depth;
         let node = if retained_here {
             self.alloc(Node {
@@ -412,6 +418,8 @@ impl Walker<'_> {
                 trash_b: 0,
                 blocks: 0,
                 items: 1,
+                oldest: 0,
+                newest: 0,
                 in_trash,
                 is_trash,
                 trashed_at: f.trashed_at,
@@ -453,6 +461,15 @@ impl Walker<'_> {
             let mut rest_items = 0u64;
             let mut rest_vers = 0u64;
             let mut rest_trash = 0u64;
+            let (mut rest_old, mut rest_new) = (0u64, 0u64);
+            let span = |o: &mut u64, n: &mut u64, so: u64, sn: u64| {
+                if so > 0 && (*o == 0 || so < *o) {
+                    *o = so;
+                }
+                if sn > *n {
+                    *n = sn;
+                }
+            };
             for e in list {
                 if e.name.is_empty() || e.name == "." || e.name == ".." {
                     continue;
@@ -483,6 +500,7 @@ impl Walker<'_> {
                 sum.vers += s.vers;
                 sum.trash_b += s.trash_b;
                 sum.items += s.items;
+                span(&mut sum.oldest, &mut sum.newest, s.oldest, s.newest);
                 match s.node {
                     Some(i) => kept.push((s.blocks, e.name, i)),
                     None => {
@@ -490,6 +508,7 @@ impl Walker<'_> {
                         rest_items += s.items;
                         rest_vers += s.vers;
                         rest_trash += s.trash_b;
+                        span(&mut rest_old, &mut rest_new, s.oldest, s.newest);
                     }
                 }
             }
@@ -511,6 +530,8 @@ impl Walker<'_> {
                         rest_items += nd.items;
                         rest_vers += nd.vers;
                         rest_trash += nd.trash_b;
+                        let (so, sn) = (nd.oldest, nd.newest);
+                        span(&mut rest_old, &mut rest_new, so, sn);
                         self.release(i);
                     }
                 }
@@ -528,6 +549,8 @@ impl Walker<'_> {
                         trash_b: rest_trash,
                         blocks: rest_blocks,
                         items: rest_items,
+                        oldest: rest_old,
+                        newest: rest_new,
                         in_trash,
                         is_trash: false,
                         trashed_at: None,
@@ -560,6 +583,8 @@ impl Walker<'_> {
             nd.vers = sum.vers;
             nd.trash_b = sum.trash_b;
             nd.items = sum.items;
+            nd.oldest = sum.oldest;
+            nd.newest = sum.newest;
         }
         sum.node = node;
         Ok(Some(sum))
@@ -751,6 +776,8 @@ fn unreachable_node() -> Node {
         trash_b: 0,
         blocks: 0,
         items: 0,
+        oldest: 0,
+        newest: 0,
         in_trash: false,
         is_trash: false,
         trashed_at: None,

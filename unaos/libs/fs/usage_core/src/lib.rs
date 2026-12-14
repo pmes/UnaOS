@@ -22,6 +22,7 @@
 //! * [`fullsave`] — R138's answer for a person's own save on a full volume.
 //! * [`fit`] — R141's check before a big job: fits, or short by how much, and the options a person has.
 //! * [`words`] — every sentence a person reads, in plain words and sizes.
+//! * [`card`] — the hover card (AMBERHOVER): context for whatever the pointer rests on, and the preview hook.
 //! * [`face`] — the interactive view: a state machine driven by input events, painted into RGBA.
 //!
 //! Nothing in this crate removes, writes or moves anything: the answers are data a face shows and a person acts on.
@@ -32,6 +33,7 @@
 extern crate alloc;
 
 pub mod candidates;
+pub mod card;
 pub mod class;
 pub mod face;
 pub mod fit;
@@ -43,9 +45,10 @@ pub mod treemap;
 pub mod unafs_walk;
 pub mod words;
 
-pub use candidates::{Candidate, CandidateKind, Plan, Returns, Undo, candidates, freed, plan};
+pub use candidates::{Candidate, CandidateKind, Plan, Returns, Undo, candidates, freed, offered, plan};
+pub use card::{Ask, Preview, PreviewKind, Previews, Still};
 pub use class::{Age, Class};
-pub use face::{Effect, Face, Input, Key, Mode, Mods, Panel, Text};
+pub use face::{Card, Effect, Face, Input, Key, Mode, Mods, Panel, Text};
 pub use fit::{FitAnswer, FitOption, Job, Need, Verdict, fit};
 pub use fullsave::{SaveAnswer, full_save};
 pub use held::{Blocks, Costs, Facts, Held, MemHeld, SnapReach, Totals, Version};

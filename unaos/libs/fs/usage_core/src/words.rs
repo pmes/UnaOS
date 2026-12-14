@@ -170,3 +170,13 @@ pub fn fit_parts(parts: &[(String, bool)], sep: &str, max: i32, measure: &mut dy
     }
     cur.join(sep)
 }
+
+/// `s` cut at its END to `chars` characters with an ellipsis (a text file's own line, never a size).
+pub fn shorten_end(s: &str, chars: usize) -> String {
+    if s.chars().count() <= chars {
+        return String::from(s);
+    }
+    let mut out: String = s.chars().take(chars.saturating_sub(1)).collect();
+    out.push('\u{2026}');
+    out
+}

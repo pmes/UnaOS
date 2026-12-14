@@ -73,7 +73,7 @@ fn check(f: &Face, measures: bool, sizes: &[String]) -> usize {
 #[test]
 fn no_row_cuts_its_size() {
     let u = usage();
-    let cands = usage_core::candidates(&u);
+    let cands = usage_core::offered(&u);
     let mut f = Face::new(u.clone(), 480, 320);
     assert!(f.pane_rect().w < 200, "a narrow pane");
     for measures in [true, false] {
