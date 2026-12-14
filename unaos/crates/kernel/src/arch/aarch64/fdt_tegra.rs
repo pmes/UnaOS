@@ -1860,7 +1860,8 @@ fn nvdisplay_reg_census(fdt: &Fdt<'_>, node: &[u8], reg: &PropWords) {
 /// returns the count. Unlike `reserved_carveouts` (fixed 2 + 2 cells) it reads the cell counts the tree declares: the
 /// root's `#address-cells`/`#size-cells` (depth-1 props) for `/memory`, `/reserved-memory`'s own (depth-2 props) for its
 /// children, defaults 2/1 when absent; one `for_each_prop` pass (an FDT lists a node's props before its subnodes). Zero
-/// sizes are skipped. `*capped` is set when a `reg` runs past `MAX_WORDS` or `out` fills.
+/// sizes are skipped. `*capped` is set when a `reg` runs past `MAX_WORDS`, `out` fills, or (`reserved`) a child's cell
+/// counts are outside 1..=2.
 pub fn mem_banks(dtb_addr: u64, dtb_size: usize, reserved: bool, out: &mut [(u64, u64)], capped: &mut bool) -> usize {
     if dtb_addr == 0 || dtb_size == 0 || dtb_size > 4 * 1024 * 1024 || out.is_empty() {
         return 0;
@@ -1897,6 +1898,9 @@ pub fn mem_banks(dtb_addr: u64, dtb_size: usize, reserved: bool, out: &mut [(u64
             (root_ac, root_sc)
         };
         if !(1..=2).contains(&ac) || !(1..=2).contains(&sc) {
+            if reserved {
+                *capped = true; // a /reserved-memory child this reader cannot decode is a carve-out it cannot report
+            }
             return;
         }
         let words = PropWords::capture(blob, e.val_off, e.val_len);

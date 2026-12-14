@@ -45,7 +45,7 @@ impl Source {
 }
 
 /// A contiguous allocation: whole granules (`granules > 0`) or pages of one split granule (`pages > 0`), never both.
-#[derive(Clone, Copy)]
+/// Not `Copy`: `free_run` takes it by value, so a run is given back once.
 pub struct Run { pa: u64, granules: u32, pages: u32 }
 
 struct Shared<T>(UnsafeCell<T>);
@@ -312,17 +312,23 @@ pub fn alloc_page_zeroed() -> Option<u64> {
     Some(pa)
 }
 
-/// Give back one page. Outside the pool: `[frames] free-foreign` once, ignored. Invalid: `[frames] free-bad` once
-/// per kind, no state change.
-pub fn free_page(pa: u64) {
+/// Give back one page; `true` when it was released. Outside the pool: `[frames] free-foreign` once, ignored. Invalid:
+/// `[frames] free-bad` once per kind, no state change; both answer `false`.
+pub fn free_page(pa: u64) -> bool {
     if !contains(pa) {
-        return say_foreign(pa);
+        say_foreign(pa);
+        return false;
     }
     if pa & (PAGE - 1) != 0 {
-        return say_bad(pa, Why::Align);
+        say_bad(pa, Why::Align);
+        return false;
     }
-    if let Err(w) = locked(|st| release_pages(st, pa, 1)) {
-        say_bad(pa, w);
+    match locked(|st| release_pages(st, pa, 1)) {
+        Ok(()) => true,
+        Err(w) => {
+            say_bad(pa, w);
+            false
+        }
     }
 }
 
@@ -572,7 +578,8 @@ fn cut_unmapped(b: &mut Build, mask: u64) {
 }
 
 /// Orin: the staged Usable regions, less every window `memory::init` seated (heap, NET-4B, NET-4A, GA10B4), the DTB
-/// `/reserved-memory` carve-outs with a `reg`, the protected holes, the DTB blob and every GiB not declared RAM.
+/// `/reserved-memory` carve-outs with a `reg` (a full 64-entry buffer empties the pool), the protected holes, the DTB
+/// blob and every GiB not declared RAM.
 #[cfg(all(target_arch = "aarch64", feature = "tegra", not(feature = "pi")))]
 fn sources(b: &mut Build) -> Source {
     use crate::arch::mmu_tegra;
@@ -587,6 +594,11 @@ fn sources(b: &mut Build) -> Source {
     { let (x, l) = mmu_tegra::ga10b4_nc_window(); b.cut(x, x + l); b.name("ga10b4"); }
     let mut rv = [(0u64, 0u64); 64];
     let n = crate::arch::fdt_tegra::reserved_carveouts(s.dtb.0, s.dtb.1, &mut rv);
+    if n == rv.len() {
+        // The carve-out buffer filled: entries past it would go uncut. Fail closed (an empty pool), say capped.
+        b.capped = true;
+        return Source::None;
+    }
     for &(x, l) in &rv[..n] { b.cut(x, x.saturating_add(l)); }
     b.name("resv");
     let mut holes = [(0u64, 0u64, 0u8); mmu_tegra::MAX_HOLES];
@@ -598,8 +610,9 @@ fn sources(b: &mut Build) -> Source {
     Source::Uefi
 }
 
-/// Pi 4: RAM from the DTB `/memory` banks, else the firmware's ARM-memory tag, else none. Cuts: `[0, 96 MiB)` (armstub,
-/// spin table, image, `.bss`, boot stack, heap region), the `L2_USER` block, the DTB blob, `/reserved-memory` (DTB path),
+/// Pi 4: RAM from the DTB `/memory` banks, else the firmware's ARM-memory tag (inside the first GiB), else none. Cuts:
+/// `[0, 96 MiB)` (armstub, spin table, image, `.bss`, boot stack, heap region), the `L2_USER` block, the DTB blob,
+/// `/reserved-memory` (whenever a DTB is present; an entry it cannot keep empties the pool),
 /// the VideoCore carve-out, the firmware framebuffer when it lies in a bank, and everything from 3 GiB up (the identity
 /// map ends there).
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
@@ -612,7 +625,8 @@ fn sources(b: &mut Build) -> Source {
     let n = if s.dtb.1 > 0 { fdt_tegra::mem_banks(s.dtb.0, s.dtb.1, false, &mut banks, &mut capped) } else { 0 };
     let (src, nb) = if n > 0 {
         (Source::Dtb, n)
-    } else if let Some((base, size)) = mailbox::get_arm_memory() {
+    } else if let Some((base, size)) = mailbox::get_arm_memory().filter(|&(b0, l)| l > 0 && b0.saturating_add(l) <= 1 << 30) {
+        // Accepted only inside the first GiB (the L1[0] identity block); any other answer leaves the pool empty.
         banks[0] = (base, size);
         (Source::Mailbox, 1)
     } else {
@@ -624,12 +638,16 @@ fn sources(b: &mut Build) -> Source {
     b.cut(0, top.max(96 << 20)); b.name("low96");
     let (x, e) = crate::arch::boot::user_l2_block(); b.cut(x, e); b.name("l2user");
     b.cut(s.dtb.0, s.dtb.0 + s.dtb.1 as u64); b.name("dtb");
-    if src == Source::Dtb {
+    if s.dtb.1 > 0 {
         let mut rv = [(0u64, 0u64); 16];
         let mut c = false;
         let n = fdt_tegra::mem_banks(s.dtb.0, s.dtb.1, true, &mut rv, &mut c);
+        if c {
+            // A /reserved-memory entry could not be read or kept: fail closed (an empty pool), say capped.
+            b.capped = true;
+            return Source::None;
+        }
         for &(x, l) in &rv[..n] { b.cut(x, x.saturating_add(l)); }
-        b.capped |= c;
         b.name("resv");
     }
     if let Some((x, l)) = mailbox::get_vc_memory() { b.cut(x, x + l); b.name("vc"); }
@@ -653,6 +671,7 @@ pub fn init() {
     }
     let mut b = Build::new();
     let src = sources(&mut b);
+    let none_capped = b.capped;
     if src == Source::None {
         b = Build::new();
     }
@@ -664,7 +683,7 @@ pub fn init() {
     let (nr, ng, capped) = b.publish();
     SOURCE.store(src as u8, Ordering::Relaxed);
     if src == Source::None {
-        crate::bootlog_println!("[frames] pool source=none ranges=0 granules=0 mib=0 cut=- capped=0");
+        crate::bootlog_println!("[frames] pool source=none ranges=0 granules=0 mib=0 cut=- capped={}", none_capped as u8); // capped=1: a fail-closed source
     } else {
         crate::bootlog_println!("[frames] pool source={} ranges={} granules={} mib={} cut={} capped={}", src.name(), nr, ng, ng * 2, names, capped as u8);
     }
@@ -679,8 +698,9 @@ fn split_bit(g: usize) -> bool {
     locked(|st| st.split(g))
 }
 
-/// `tests frames`: runs, pages, re-join and zeroing on the live pool, leaving it as found. On `tests-at-boot` builds it
-/// runs at `init`'s tail (nothing allocated yet); elsewhere `tests frames` fires it.
+/// `tests frames`: runs, pages, re-join, refused frees, a page run and zeroing on the live pool, leaving it as found.
+/// On `tests-at-boot` builds it runs at `init`'s tail (nothing allocated yet); elsewhere `tests frames` fires it.
+/// The Orin SKIPs before allocating: dynamically placed `/reserved-memory` entries are not cut yet (CONDITIONS-F1 13).
 pub fn selftest() {
     if crate::tests::defer("frames", selftest) {
         return;
@@ -691,17 +711,27 @@ pub fn selftest() {
         serial_println!(":: FRAMES: src=none granules=0 -> SKIP reason=no-pool ::");
         return;
     }
+    if cfg!(feature = "tegra") {
+        serial_println!(":: FRAMES: src={} granules={} -> SKIP reason=orin-residual ::", src.name(), ng);
+        return;
+    }
     if live_pages() != 0 {
         serial_println!(":: FRAMES: src={} granules={} live={} -> SKIP reason=busy ::", src.name(), ng, live_pages());
         return;
     }
     let f0 = free_bytes();
+    // One scan under the lock, plain integers only (nothing is allocated under FRAMES).
     let (lo_g, hi_g, nfree, next_free) = locked(|st| {
-        let free: alloc::vec::Vec<usize> = (0..ng).filter(|&g| !st.used(g)).collect();
-        let lo = free.first().copied();
-        let hi = free.last().copied();
+        let (mut lo, mut hi, mut n) = (None, None, 0usize);
+        for g in 0..ng {
+            if !st.used(g) {
+                if lo.is_none() { lo = Some(g); }
+                hi = Some(g);
+                n += 1;
+            }
+        }
         let next = lo.is_some_and(|g| g + 1 < range_span(g).1 && !st.used(g + 1));
-        (lo, hi, free.len(), next)
+        (lo, hi, n, next)
     });
     let (Some(lo_g), Some(hi_g)) = (lo_g, hi_g) else {
         serial_println!(":: FRAMES: src={} granules={} -> SKIP reason=small-pool ::", src.name(), ng);
@@ -713,45 +743,72 @@ pub fn selftest() {
         return;
     }
     let mut why: &str = "";
+    let mut fail = |w: &'static str, ok: bool| if !ok && why.is_empty() { why = w; };
     // 2. Two 2 MiB runs: bottom-up and contiguous.
     let r1 = alloc_run(GRANULE);
     let r2 = alloc_run(GRANULE);
-    let runs_ok = matches!((r1, r2), (Some(a), Some(b)) if run_pa(&a) == lo && run_pa(&b) == lo + GRANULE);
-    if !runs_ok { why = "runs"; }
+    let runs_ok = matches!((&r1, &r2), (Some(a), Some(b)) if run_pa(a) == lo && run_pa(b) == lo + GRANULE);
+    fail("runs", runs_ok);
     // 3. Three pages: the first splits the HIGHEST granule; pages go down from its top.
     let (p1, p2, p3) = (alloc_page(), alloc_page(), alloc_page());
     let top = hi + GRANULE - PAGE;
     let pages_ok = p1 == Some(top) && p2 == Some(top - PAGE) && p3 == Some(top - 2 * PAGE) && split_bit(hi_g);
-    if !pages_ok && why.is_empty() { why = "pages"; }
+    fail("pages", pages_ok);
     for p in [p1, p2, p3].into_iter().flatten() {
         unsafe { core::ptr::write_bytes(p as *mut u8, 0xA5, PAGE as usize) };
     }
+    // 7(b). The map page of the split granule is refused; 7(c). a page inside a WHOLE taken granule (r1) is refused.
+    let fb = free_bytes();
+    let map_refused = !free_page(hi) && free_bytes() == fb && split_bit(hi_g);
+    let whole_refused = !free_page(lo + PAGE) && free_bytes() == fb;
     // 4. Free them: the granule re-joins and only the two runs stay out.
     for p in [p3, p2, p1].into_iter().flatten() {
         free_page(p);
     }
     let rejoin = !split_bit(hi_g) && free_bytes() == f0 - 2 * GRANULE;
-    if !rejoin && why.is_empty() { why = "rejoin"; }
+    fail("rejoin", rejoin);
+    // 7(a). A second free of p1 after the re-join changes nothing.
+    let fb = free_bytes();
+    let double_refused = p1.is_some_and(|p| !free_page(p)) && free_bytes() == fb;
+    fail("refuse-map", map_refused);
+    fail("refuse-whole", whole_refused);
+    fail("refuse-double", double_refused);
     // 5. Free the runs.
     for r in [r2, r1].into_iter().flatten() {
         free_run(r);
     }
-    if free_bytes() != f0 && why.is_empty() { why = "runs-free"; }
+    fail("runs-free", free_bytes() == f0);
     // 6. A zeroed page lands where p1 was (it held 0xA5) and reads all zero.
     let z = alloc_page_zeroed();
     let zero = z.is_some() && z == p1 && (0..512).all(|i| unsafe { core::ptr::read_volatile((z.unwrap_or(0) as *const u64).add(i)) } == 0);
     if let Some(z) = z {
         free_page(z);
     }
+    fail("zero", zero);
+    // 7(d). A three-page run: contiguous at the top of the (re-)split highest granule; 0xA5, zero_run, reads zero,
+    // free_run, the granule re-joins.
+    let pagerun = match alloc_run(3 * PAGE) {
+        Some(r) => {
+            let at = run_pa(&r);
+            let placed = at == hi + GRANULE - 3 * PAGE && run_bytes(&r) == 3 * PAGE && split_bit(hi_g);
+            unsafe { core::ptr::write_bytes(at as *mut u8, 0xA5, 3 * PAGE as usize) };
+            zero_run(&r, || {});
+            let zeroed = (0..3 * 512).all(|i| unsafe { core::ptr::read_volatile((at as *const u64).add(i)) } == 0);
+            free_run(r);
+            placed && zeroed && !split_bit(hi_g) && free_bytes() == f0
+        }
+        None => false,
+    };
+    fail("pagerun", pagerun);
     let end = free_bytes();
-    if !zero && why.is_empty() { why = "zero"; }
-    if (end != f0 || split_bit(hi_g)) && why.is_empty() { why = "end"; }
+    fail("end", end == f0 && !split_bit(hi_g));
+    let refuse = map_refused && whole_refused && double_refused;
     serial_println!(
-        ":: FRAMES: src={} granules={} lo={:#x} hi={:#x} runs={} pages={} rejoin={} zero={} free_kb={}->{} -> {} ::",
+        ":: FRAMES: src={} granules={} lo={:#x} hi={:#x} runs={} pages={} rejoin={} refuse={} pagerun={} zero={} free_kb={}->{} -> {} ::",
         src.name(), ng, lo, hi,
         if runs_ok { "bottom-contig" } else { "bad" },
         if pages_ok { "top" } else { "bad" },
-        rejoin as u8, zero as u8, f0 / 1024, end / 1024,
+        rejoin as u8, refuse as u8, pagerun as u8, zero as u8, f0 / 1024, end / 1024,
         if why.is_empty() { alloc::string::String::from("PASS") } else { alloc::format!("FAIL reason={}", why) }
     );
 }
