@@ -5756,6 +5756,20 @@ fn nleplan_fixture() {
         serial_println!(":: NLEPLAN: reason=busy (an EDL is open in the Player) -> SKIP ::");
         return;
     }
+    // the fixture before this one (`tests nle`, a root since the typing door) closes its Players by `stop`, which leaves
+    // JOB held and LIVE set for an exited jid (`job_exit` releases LIVE only for the current GEN): wait for an end, then
+    // clear the job as the scrub leg does, so the shuttle's hold and the scrub's idle test read no stale job
+    let t0 = now();
+    while !finished() && now().saturating_sub(t0) < 5000 {
+        crate::arch::sched::sleep_ms(10);
+    }
+    let stale = !finished();
+    if stale {
+        stop();
+        LIVE.store(false, Ordering::Release);
+    }
+    *JOB.lock() = None;
+    serial_println!("[nleplan] settle stale_job={}", stale as u8);
     let mut tl = Timeline::new(30);
     tl.tb = Timebase { num: 1001, den: 30000 };
     let a = tl.add_source("NLEPLANA", 600);
