@@ -148,7 +148,11 @@ pub struct PtpFs {
 
 /// The hot-plug provider: the camera's mount while a session is open.
 pub fn provide() -> Option<(String, Box<dyn VfsBackend>)> {
-    let name = ptp::volume_name()?;
+    let Some(name) = ptp::volume_name() else {
+        crate::fs::volbind::detach(crate::fs::volbind::Key::Ptp); // PATHAUTH3 R2.2 (SR10269): the session closed: a new one is a new instance
+        return None;
+    };
+    crate::fs::volbind::attach(crate::fs::volbind::Key::Ptp, crate::fs::volbind::Kind::Removable);
     Some((alloc::format!("/volumes/{}", name), Box::new(PtpFs { name })))
 }
 
@@ -245,7 +249,7 @@ impl VfsBackend for PtpFs {
     }
 
     fn authorize_read(&self, _rel: &str, _principal: &str) -> Result<(), VfsError> {
-        Ok(()) // world-readable: the card is the user's (R130 law 3), as a USB stick's FAT is
+        crate::fs::volbind::check(crate::fs::volbind::Key::Ptp, &self.name, _principal).unwrap_or(Ok(())) // PATHAUTH3 R2.2 (SR10269): the session present at plug-in; then world-readable (R130 law 3)
     }
 
     fn write_veto(&self) -> Option<&'static str> {
@@ -253,6 +257,7 @@ impl VfsBackend for PtpFs {
     }
 
     fn authorize_write(&self, _rel: &str, _principal: &str, _want: pathauth_core::Want) -> Result<(), VfsError> {
+        crate::fs::volbind::check(crate::fs::volbind::Key::Ptp, &self.name, _principal).unwrap_or(Ok(()))?; // PATHAUTH3 R2.2 (SR10269)
         writable() // the phone is the user's, as its read posture says (R130 law 3)
     }
 

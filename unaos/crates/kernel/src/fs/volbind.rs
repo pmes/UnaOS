@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! CHARTER: Kernel — fs-core
+//!
+//! PATHAUTH3 R2.2 (LEDGER SR10269) — a removable volume is bound to the session present when it was inserted.
+//!
+//! One per-boot table of mount INSTANCES, keyed by the medium (`Key`): a removable FAT or exFAT volume gets an
+//! instance when `removable::reconcile` mounts it and loses it when the disk leaves (a re-insert is a new instance);
+//! a fixed data disk `bootdisk` mounts under `/volumes` gets one at its first mount and keeps it all boot; the phone
+//! (`PtpFs`) gets one while its session is open. Each instance is `Bound(principal)` when a session is open at attach,
+//! else `Unbound`. Login binds every `Unbound` instance to the new principal. Logout: a removable instance bound to the
+//! closing principal goes `Ended` (refused to everyone but the kernel until it is pulled and re-inserted); a FIXED
+//! disk goes back to `Unbound` (C3: an internal data disk follows whoever logs in next).
+//!
+//! The verdict is pure (`pathauth_core::vol_bind_verdict`). It is asked first in `authorize_read` / `authorize_write`
+//! of the backends over these media; never on the boot FAT, the users store's volume (R2.0 answer 2), the native root.
+//! The table is taken under `without_interrupts` and never held across I/O.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU32, Ordering};
+
+use crate::fs::fat::BlockSource;
+use crate::fs::vfs::{VfsError, KERNEL_PRINCIPAL};
+
+/// What an instance is of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    /// A FAT / exFAT medium by its block source.
+    Src(BlockSource),
+    /// The PTP / MTP device (one at a time).
+    Ptp,
+}
+
+/// Removable media end at logout; fixed data disks go back to unbound (C3).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Removable,
+    Fixed,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Bind {
+    Unbound,
+    Bound(String),
+    Ended,
+}
+
+struct Inst {
+    key: Key,
+    inst: u32,
+    kind: Kind,
+    bind: Bind,
+    /// The refusal notice was raised for this instance in the session numbered here (once per instance per session).
+    said: u64,
+}
+
+static INST: crate::sync::Mutex<Vec<Inst>> = crate::sync::Mutex::new(Vec::new());
+static NEXT: AtomicU32 = AtomicU32::new(1);
+/// Counts sessions (login and logout each move it): the notice is said once per instance per session.
+static SESSION_NO: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+
+fn table<R>(f: impl FnOnce(&mut Vec<Inst>) -> R) -> R {
+    crate::arch::without_interrupts(|| f(&mut INST.lock()))
+}
+
+/// The session principal now (`None` with nobody logged in).
+fn present() -> Option<String> {
+    crate::fs::pathauth::session_principal()
+}
+
+/// A medium was mounted: a new instance bound to the session present now. A key already live keeps its instance (a
+/// fixed disk is mounted on every table build).
+pub fn attach(key: Key, kind: Kind) -> u32 {
+    let who = present();
+    table(|t| {
+        if let Some(i) = t.iter().find(|i| i.key == key) {
+            return i.inst;
+        }
+        let inst = NEXT.fetch_add(1, Ordering::AcqRel);
+        let bind = match who { Some(p) => Bind::Bound(p), None => Bind::Unbound };
+        serial_println!("[volbind] attach inst={} kind={:?} bind={}", inst, kind, match &bind { Bind::Bound(p) => p.as_str(), _ => "unbound" });
+        t.push(Inst { key, inst, kind, bind, said: 0 });
+        inst
+    })
+}
+
+/// The medium left: its instance is dropped (a re-insert gets a new one).
+pub fn detach(key: Key) {
+    table(|t| t.retain(|i| i.key != key));
+}
+
+/// The live instance of `key`, if any.
+pub fn instance_of(key: Key) -> Option<u32> {
+    table(|t| t.iter().find(|i| i.key == key).map(|i| i.inst))
+}
+
+/// Login: every unbound instance becomes the new principal's.
+pub fn on_login(principal: &str) {
+    SESSION_NO.fetch_add(1, Ordering::AcqRel);
+    login_where(principal, None);
+}
+
+/// Logout of `closing`: its removable instances end; its fixed ones go back to unbound (C3).
+pub fn on_logout(closing: &str) {
+    SESSION_NO.fetch_add(1, Ordering::AcqRel);
+    logout_where(closing, None);
+}
+
+fn login_where(principal: &str, only: Option<Key>) {
+    table(|t| {
+        for i in t.iter_mut().filter(|i| i.bind == Bind::Unbound && only.map_or(true, |k| k == i.key)) {
+            i.bind = Bind::Bound(String::from(principal));
+        }
+    });
+}
+
+fn logout_where(closing: &str, only: Option<Key>) {
+    table(|t| {
+        for i in t.iter_mut().filter(|i| only.map_or(true, |k| k == i.key)) {
+            if matches!(&i.bind, Bind::Bound(p) if p == closing) {
+                i.bind = if i.kind == Kind::Fixed { Bind::Unbound } else { Bind::Ended };
+            }
+        }
+    });
+}
+
+/// The bind verdict for `principal` on the instance of `key`. No instance: `None` (this medium is not bound here).
+pub fn check(key: Key, volume: &str, principal: &str) -> Option<Result<(), VfsError>> {
+    if principal == KERNEL_PRINCIPAL {
+        return None;
+    }
+    let sess = SESSION_NO.load(Ordering::Acquire);
+    let (inst, verdict, other, say) = table(|t| {
+        let i = t.iter_mut().find(|i| i.key == key)?;
+        let b = match &i.bind {
+            Bind::Unbound => pathauth_core::VolBind::Unbound,
+            Bind::Bound(p) => pathauth_core::VolBind::Bound(p.as_str()),
+            Bind::Ended => pathauth_core::VolBind::Ended,
+        };
+        let v = pathauth_core::vol_bind_verdict(b, principal);
+        let other = match &i.bind { Bind::Ended => "ended", Bind::Unbound => "unbound", Bind::Bound(_) => "other" };
+        let say = !v.permitted() && i.said != sess;
+        if say {
+            i.said = sess;
+        }
+        Some((i.inst, v, other, say))
+    })?;
+    if verdict.permitted() {
+        return Some(Ok(()));
+    }
+    serial_println!("[volbind] refused vol={} inst={} who={} bind={}", volume, inst, principal, other);
+    if say {
+        crate::fs::users::screen_notice(b"Card in use", b"This card was inserted by another user. Remove it and insert it again to use it.");
+    }
+    Some(Err(VfsError::Denied))
+}
+
+/// The witness's legs: drive a pretend medium through attach / login / logout and ask the verdict.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn pathwit_legs() -> Vec<(&'static str, bool, bool)> {
+    // (name, refused, want_refused)
+    let key = Key::Src(BlockSource::UsbN(250));
+    let (a, b) = ("user:pawitva#90001", "user:pawitvb#90002");
+    let mut out = Vec::new();
+    // card-other-session: A's card, B asks.
+    detach(key);
+    table(|t| t.push(Inst { key, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Removable, bind: Bind::Bound(String::from(a)), said: 0 }));
+    out.push(("card-other-session", check(key, "pawit-card", b).is_some_and(|r| r.is_err()), true));
+    out.push(("card-own-session", check(key, "pawit-card", a).is_some_and(|r| r.is_err()), false));
+    // card-ended: A logs out; A and B both refused until a re-insert.
+    logout_where(a, Some(key));
+    out.push(("card-ended", check(key, "pawit-card", a).is_some_and(|r| r.is_err()) && check(key, "pawit-card", b).is_some_and(|r| r.is_err()), true));
+    // card-unbound-login: inserted with no session, A logs in, A opens.
+    detach(key);
+    table(|t| t.push(Inst { key, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Removable, bind: Bind::Unbound, said: 0 }));
+    out.push(("card-unbound-anon", check(key, "pawit-card", "anon").is_some_and(|r| r.is_err()), true));
+    login_where(a, Some(key));
+    out.push(("card-unbound-login", check(key, "pawit-card", a).is_some_and(|r| r.is_err()), false));
+    // fixed-follows-login (C3): a fixed disk bound to A goes back to unbound at A's logout and binds to B at B's login.
+    detach(key);
+    table(|t| t.push(Inst { key, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Fixed, bind: Bind::Bound(String::from(a)), said: 0 }));
+    logout_where(a, Some(key));
+    login_where(b, Some(key));
+    out.push(("fixed-follows-login", check(key, "pawit-disk", b).is_some_and(|r| r.is_err()), false));
+    detach(key);
+    // The pretend logins/logouts touched only this key's instance.
+    out
+}

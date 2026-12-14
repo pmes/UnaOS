@@ -104,6 +104,7 @@ pub fn perf_op<T>(_op: &str, _path: &str, f: impl FnOnce() -> T) -> T {
 /// knob-off `fs/mod.rs` line numbering above is untouched.
 #[cfg(feature = "login")]
 pub mod users;
+pub mod volbind; // PATHAUTH3 R2.2 (SR10269): removable volumes bound to the session present at insert
 
 /// NSGEN (LEDGER SR3): **the VFS NAMESPACE GENERATION — one arch-neutral counter that every
 /// listing-changing mutation the mount table performs advances exactly once.**

@@ -225,6 +225,7 @@ fn reconcile() {
         serial_println!("[storage] pull vol={} slot={} -> unsafe dirty={}", v.name, v.slot_id, dirty as u8);
         *LAST_PULL.lock() = Some((v.name.clone(), dirty));
         depart(&v.name, v.serial);
+        crate::fs::volbind::detach(crate::fs::volbind::Key::Src(v.source())); // PATHAUTH3 R2.2 (SR10269): a re-insert is a new instance
         serial_println!("[volumes] unmounted /volumes/{} reason=detached slot={} ::", v.name, v.slot_id); crate::video::notify(b"quarry", b"Disk ejected", alloc::format!("{} was removed", v.name).as_bytes(), b"", 0, b""); // NOTIFY (B418): the detach is a notification
         changed = true;
     }
@@ -266,7 +267,7 @@ fn reconcile() {
                     "[volumes] mounted /volumes/{} source={} slot={} fs={} removable=1 ::",
                     uniq, src.name(), d.slot_id, kind
                 );
-                crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: kind, serial: Some(fp), fat1, st }); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
+                crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: kind, serial: Some(fp), fat1, st }); crate::fs::volbind::attach(crate::fs::volbind::Key::Src(src), crate::fs::volbind::Kind::Removable); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume. PATHAUTH3 R2.2: bound to the session present now
                 changed = true;
             }
             Err(e) => {
@@ -280,7 +281,7 @@ fn reconcile() {
                         "[volumes] mounted /volumes/{} source={} slot={} fs=exfat removable=1 ::",
                         uniq, src.name(), d.slot_id
                     );
-                    crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: false }) }); // NOTIFY (B418)
+                    crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: false }) }); crate::fs::volbind::attach(crate::fs::volbind::Key::Src(src), crate::fs::volbind::Kind::Removable); // NOTIFY (B418). PATHAUTH3 R2.2
                     changed = true;
                     continue;
                 }

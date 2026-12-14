@@ -228,7 +228,12 @@ impl VfsBackend for ExfatBackend {
     }
 
     fn authorize_read(&self, _rel: &str, _principal: &str) -> Result<(), VfsError> {
-        Ok(())
+        crate::fs::volbind::check(crate::fs::volbind::Key::Src(self.source), &self.volume, _principal).unwrap_or(Ok(())) // PATHAUTH3 R2.2 (SR10269)
+    }
+
+    fn authorize_write(&self, _rel: &str, _principal: &str, _want: pathauth_core::Want) -> Result<(), VfsError> {
+        crate::fs::volbind::check(crate::fs::volbind::Key::Src(self.source), &self.volume, _principal).unwrap_or(Ok(()))?; // PATHAUTH3 R2.2 (SR10269)
+        Err(VfsError::Unsupported) // read-only (write owed, B392)
     }
 
     fn write_veto(&self) -> Option<&'static str> {

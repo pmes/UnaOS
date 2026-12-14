@@ -325,6 +325,30 @@ pub fn selftest() {
         serial_println!("[pathauth] desc probe={} path={} as={} -> {}", n, path, who, if served { "served" } else { "refused" });
         if want_served { control(&mut t, n, served, "op=desc") } else if served { t.hole(n) } else { t.refused += 1 }
     }
+    // PATHAUTH3 R2.2 (SR10269): removable media are bound to the session present at insert (a pretend medium driven
+    // through the bind table; the gate is the one every /volumes backend asks first).
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    for (n, refused, want_refused) in crate::fs::volbind::pathwit_legs() {
+        serial_println!("[pathauth] probe={} -> {}", n, if refused { "refused" } else { "served" });
+        if want_refused {
+            if refused { t.refused += 1 } else { t.hole(n) }
+        } else {
+            control(&mut t, n, !refused, "op=volbind");
+        }
+    }
+    // C4 card-at-lock: a medium attached while a session is open (the lock screen keeps the session) is that session's.
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    match crate::fs::pathauth::session_principal() {
+        Some(p) => {
+            let key = crate::fs::volbind::Key::Src(crate::fs::fat::BlockSource::UsbN(249));
+            crate::fs::volbind::detach(key);
+            let _ = crate::fs::volbind::attach(key, crate::fs::volbind::Kind::Removable);
+            let ok = crate::fs::volbind::check(key, "pawit-lock", &p).is_some_and(|r| r.is_ok());
+            crate::fs::volbind::detach(key);
+            control(&mut t, "card-at-lock", ok, "op=volbind as=the-session");
+        }
+        None => serial_println!("[pathauth] probe=card-at-lock skip (no session at the witness)"),
+    }
     // PATHAUTH3 (SR10257): the forced stamp-failure leg — the latch (one stamp run for two refused writes), its one
     // line, and the glass notice. Native root only (a FAT root has no stamp).
     let mut latch_ok = true;

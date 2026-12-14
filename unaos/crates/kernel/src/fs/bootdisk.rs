@@ -1395,7 +1395,7 @@ pub fn bind(mt: &mut crate::fs::vfs::MountTable) {
         // point really is `/volumes/` + this name. `point` is what gets MOUNTED; `name` is what
         // gets PRINTED; `plan` built both from the same value in the same statement.
         let vol_name = h.name.as_str();
-        let be = FatBackend::new_source(vol_name, KERNEL_PRINCIPAL, true, h.source);
+        let be = FatBackend::new_source(vol_name, KERNEL_PRINCIPAL, true, h.source); crate::fs::volbind::attach(crate::fs::volbind::Key::Src(h.source), crate::fs::volbind::Kind::Fixed); // PATHAUTH3 R2.2 / C3 (SR10269): a fixed data disk follows whoever is logged in
         // ONE sample, from the backend being mounted — not a second derivation of the posture.
         let rw = !be.read_only();
         if announce {

@@ -1471,7 +1471,7 @@ impl VfsBackend for FatBackend {
         if self.boot && principal != KERNEL_PRINCIPAL {
             return self.boot_read(_rel, principal); // PATHAUTH (SR10251): the boot FAT's posture, not the mount capability
         }
-        if principal != KERNEL_PRINCIPAL && pathauth_core::kernel_only(&self.on_volume(_rel)) {
+        if let Some(r) = self.bind_check(principal) { r?; } if principal != KERNEL_PRINCIPAL && pathauth_core::kernel_only(&self.on_volume(_rel)) { // PATHAUTH3 R2.2 (SR10269): the bind first (C2)
             // PATHAUTH2 (SR10257): the kernel-only set (the accounts file, the ACL store, the HCRON tree) on EVERY FAT
             // mount, not only the six boot mounts: the users store may live on another FAT volume (the QEMU FAT-root
             // lane pins it to the SD card, mounted world-readable at `/volumes/<name>`), and on doubt the name refuses.
@@ -1499,7 +1499,7 @@ impl VfsBackend for FatBackend {
         // surfacing from deep in `write_grow`. This is not an ACL refusal
         // (`Denied`): the principal may be perfectly authorized; the VOLUME has
         // no writable surface. A future world-writable USB flag would relax this.
-        if crate::fs::bootfat::refuse(&self.volume, &self.root, _rel, principal) || self.read_only() { // ROOTDISK2 (B401, R99): the boot FAT is sacred — refused for every principal, root included, unless `fat_unlock` is held
+        if let Some(r) = self.bind_check(principal) { r?; } if crate::fs::bootfat::refuse(&self.volume, &self.root, _rel, principal) || self.read_only() { // PATHAUTH3 R2.2: the bind first. ROOTDISK2 (B401, R99): the boot FAT is sacred — refused for every principal, root included, unless `fat_unlock` is held
             return Err(VfsError::Unsupported);
         }
         // FOREIGN-VOLUME WRITE POSTURE (doc §5, extended by VFS-2): the volume's
@@ -4283,5 +4283,21 @@ impl FatBackend {
             serial_println!("[pathauth] foreign-fat read refused volume={} path={} principal={} reason={}", self.volume, vol, principal, v.reason());
             Some(Err(VfsError::Denied))
         }
+    }
+}
+
+// PATHAUTH3 R2.2 (LEDGER SR10269): the volume-bind gate of a FAT backend over a `/volumes` medium.
+impl FatBackend {
+    /// `None` = this medium has no instance (the boot FAT, an unbound path) or the store volume (R2.0 answer 2).
+    fn bind_check(&self, principal: &str) -> Option<Result<(), VfsError>> {
+        if self.boot {
+            return None;
+        }
+        let r = crate::fs::volbind::check(crate::fs::volbind::Key::Src(self.source), &self.volume, principal)?;
+        #[cfg(feature = "login")]
+        if r.is_err() && crate::fs::fat::mount_source(self.source).is_ok_and(|fs| crate::fs::users::is_store_volume(&fs)) {
+            return None; // the users store's own volume follows the boot posture, never a session bind
+        }
+        Some(r)
     }
 }

@@ -461,6 +461,27 @@ pub fn nearest_row(levels: impl IntoIterator<Item = Result<bool, ()>>, max: usiz
     Eff::None
 }
 
+/// PATHAUTH3 R2.2 (SR10269): what a removable (or fixed `/volumes`) medium's instance is bound to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolBind<'a> {
+    /// Inserted with no session; the next login binds it.
+    Unbound,
+    /// Bound to the session present at insert (or the login that followed).
+    Bound(&'a str),
+    /// Its session logged out: refused until it is pulled and inserted again.
+    Ended,
+}
+
+/// PATHAUTH3 R2.2 (SR10269): the kernel always; the bound principal; nobody else (`card-other-session`).
+pub fn vol_bind_verdict(bind: VolBind, p: &str) -> Verdict {
+    match bind {
+        _ if p == "kernel" => Verdict::Permit("kernel"),
+        VolBind::Bound(q) if q == p => Verdict::Permit("card-own-session"),
+        VolBind::Ended => Verdict::Deny("card-ended"),
+        _ => Verdict::Deny("card-other-session"),
+    }
+}
+
 /// PATHAUTH3 R1c (SR10269): what `ensure_home` does with a FAT home it found, given the uid its HOMEUID record holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FatHome {
@@ -993,6 +1014,21 @@ mod tests2 {
         assert!(foreign_fat_read("/HOME/X", "kernel", None).unwrap().permitted());
         assert!(foreign_fat_read("/PHOTOS/A.JPG", a, Some(a)).is_none());
         assert!(session_only(a, Some(a)) && !session_only(a, None));
+    }
+
+    #[test]
+    fn a_card_is_bound_to_the_session_present_at_insert() {
+        // PATHAUTH3 R2.2 (SR10269). Go-red: an unbound card served to anyone.
+        let (a, b) = ("user:a#1", "user:b#2");
+        assert!(vol_bind_verdict(VolBind::Bound(a), a).permitted());
+        assert!(!vol_bind_verdict(VolBind::Bound(a), b).permitted());
+        assert!(!vol_bind_verdict(VolBind::Bound(a), "anon").permitted());
+        assert!(!vol_bind_verdict(VolBind::Unbound, a).permitted());
+        assert!(!vol_bind_verdict(VolBind::Ended, a).permitted());
+        for bnd in [VolBind::Unbound, VolBind::Ended, VolBind::Bound(a)] {
+            assert!(vol_bind_verdict(bnd, "kernel").permitted());
+        }
+        assert_eq!(vol_bind_verdict(VolBind::Bound(a), b).reason(), "card-other-session");
     }
 
     #[test]
