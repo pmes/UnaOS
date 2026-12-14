@@ -1,0 +1,20 @@
+SR1393 runs on this commit's tree, each once:
+cargo build -p timeline_core --no-default-features --features render -> rc=0
+cargo test -p timeline_core --lib -> rc=0; 881 passed, 0 failed (render::tests 30, chmap 11)
+cargo test -p export_core --no-fail-fast -> rc=0; 18 passed
+cargo test -p stria --no-fail-fast -> rc=101; 1807 passed, 1 failed: striaentryusage_bare_word_refused_with_usage (tests/nle.rs, the known container-font red); the two channel-refusal tests pass unchanged (the host still opens at the project's count)
+     Running unittests src/lib.rs (<tgt>/debug/build/stria/af5c7bc0052644df/out/stria-af5c7bc0052644df)
+test result: ok. 307 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.30s
+     Running tests/audio.rs (<tgt>/debug/build/stria/2d72c4fa025b396a/out/audio-2d72c4fa025b396a)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+     Running tests/media.rs (<tgt>/debug/build/stria/6e62409487358f3c/out/media-6e62409487358f3c)
+test result: ok. 54 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.24s
+     Running tests/nle.rs (<tgt>/debug/build/stria/555395dbb3052f3e/out/nle-555395dbb3052f3e)
+test result: FAILED. 1394 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 71.44s
+     Running tests/nle_export.rs (<tgt>/debug/build/stria/ef5869af21f764d4/out/nle_export-ef5869af21f764d4)
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.11s
+     Running tests/onekeys.rs (<tgt>/debug/build/stria/321f60162dc9dd9d/out/onekeys-321f60162dc9dd9d)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/wordroad.rs (<tgt>/debug/build/stria/0cbbd86e191c13fb/out/wordroad-0cbbd86e191c13fb)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.41s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

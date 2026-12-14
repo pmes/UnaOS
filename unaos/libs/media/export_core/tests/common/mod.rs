@@ -163,6 +163,9 @@ impl AudioRun for ARun {
     fn rate(&self) -> u32 {
         RATE
     }
+    fn channels(&self) -> u16 {
+        2 // STRIA-CHANNEL-MAP (SR1393): the harness's reels are stereo
+    }
     fn origin_ns(&self) -> i64 {
         0
     }
@@ -288,7 +291,7 @@ impl timeline_core::render::PcmSink for Collect {
 
 pub fn renderer(tl: &Timeline, src: &Synth) -> timeline_core::render::Renderer<Synth> {
     let end = tl.end_playing();
-    timeline_core::render::Renderer::new(tl, 0..end, src, src, timeline_core::render::Budget::UNBOUNDED, timeline_core::render::Options { rate: Some(RATE), proxy: false, raster: None }).unwrap()
+    timeline_core::render::Renderer::new(tl, 0..end, src, src, timeline_core::render::Budget::UNBOUNDED, timeline_core::render::Options { rate: Some(RATE), proxy: false, raster: None, channels: None }).unwrap()
 }
 
 /// `tl` exported through [`export_core::drive`] into `MemFiles` with `o` (its fields), its tb `1/25`.

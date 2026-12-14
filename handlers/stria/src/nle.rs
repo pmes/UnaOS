@@ -2542,9 +2542,10 @@ impl Sources {
 pub fn mix_format(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources) -> Result<Option<(u32, u16)>, RenderError> {
     let on = tl.playing();
     let tl: &Timeline = &on;
-    let steps = schedule(tl, range, &SeqRated(sources, tl)).map_err(RenderError::Schedule)?;
+    let steps = schedule(tl, range.clone(), &SeqRated(sources, tl)).map_err(RenderError::Schedule)?;
+    let runs = timeline_core::schedule::audio_runs(tl, range, &SeqRated(sources, tl)).map_err(RenderError::Schedule)?; // STRIA-CHANNEL-MAP (SR1393): the project count reads every layer's reel
     let rate = (sources.audio_rate > 0).then_some(sources.audio_rate);
-    timeline_core::render::format_of(tl, &steps, &Host { s: sources, tl }, rate).map_err(from_core) // STRIARENDER (SR1361): the engine's ONE format walk
+    timeline_core::render::format_of(tl, &steps, &runs, &Host { s: sources, tl }, rate, None).map_err(from_core) // STRIARENDER (SR1361): the engine's ONE format walk
 }
 
 /// SR10230: `tl` with every clip on a video track whose reel has no video stream switched off (`Clip.off`: the playing
@@ -2712,6 +2713,9 @@ impl timeline_core::render::AudioRun for HostAud {
     fn rate(&self) -> u32 {
         self.rate
     }
+    fn channels(&self) -> u16 {
+        self.ch as u16 // STRIA-CHANNEL-MAP (SR1393): opened at the project's count (Aud::open refuses another), so this is it
+    }
     fn origin_ns(&self) -> i64 {
         self.origin
     }
@@ -2878,7 +2882,7 @@ pub(crate) fn from_core(e: timeline_core::render::Error) -> RenderError { // STR
 pub(crate) fn core_render<'a>(tl: &'a Timeline, sources: &'a Sources, range: std::ops::Range<i64>, proxy: bool) -> Result<(Host<'a>, timeline_core::render::Renderer<Host<'a>>), RenderError> {
     use timeline_core::render::{Budget, Options, Renderer};
     let host = Host { s: sources, tl };
-    let opt = Options { rate: (sources.audio_rate > 0).then_some(sources.audio_rate), proxy, raster: None }; // STRIARENDER C5 (SR1385): the host renders at the programme raster // STRIAPROXYMEDIA (SR882): the sink says whether an attached proxy decodes
+    let opt = Options { rate: (sources.audio_rate > 0).then_some(sources.audio_rate), proxy, raster: None, channels: None }; // STRIARENDER C5 (SR1385): the host renders at the programme raster // STRIAPROXYMEDIA (SR882): the sink says whether an attached proxy decodes
     let rr = Renderer::new(tl, range, &host, &SeqRated(sources, tl), Budget::UNBOUNDED, opt).map_err(from_core)?; // STRIASEQFACE (SR9088): the schedule reads each sequence reel's effective rate
     Ok((host, rr))
 }
