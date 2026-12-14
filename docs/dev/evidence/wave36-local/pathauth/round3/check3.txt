@@ -55,3 +55,13 @@ armd rc=0
 armimg rc=0
 legsrc=0
 ./arroyo gates (before the rev1 commits, same code): GATES: 25 run 24 green -> FAIL  (logs: target/gates/)
+
+Rev2 at 8207ba420: four compile legs (x86t, x86img, armt, armimg):
+x86t rc=0
+x86img rc=0
+armt rc=0
+armimg rc=0
+legsrc=0
+cargo test -p pathauth_core (once): test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test tests2::the_stamp_heals_only_on_positive_evidence ... ok
+./arroyo gates: GATES: 25 run 24 green -> FAIL  (logs: target/gates/)

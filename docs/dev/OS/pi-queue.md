@@ -56,6 +56,8 @@ Gates on 2dda36e8: `bash unaos/scripts/ledger-check.sh` 245 findings (+0, the ba
 · S22 / S23  parked patches in `plans/unaos/wip/` (u11 measure twin; pi4-owed-tail-reland) — apply or archive, never leave loose
 · SO7 / B26  `kernel8-test` flaky under host load — the pi half is the quiet-box run that measures the rate
 
+· NEW 2026-12-14  PATHAUTH3-ARM (LEDGER SR10257, branch `exec-pathauth`) — OWED BEFORE ANY aarch64 PATHAUTH ROW IN SECURITY.md IS MARKED, AND BEFORE METAL BOOTS A CARD WITH PEOPLE'S DATA: (1) the aarch64 `tests pathauth` witness on a NATIVE root, read with awk: `[boot] step=tree-stamp … ok`, `[pathauth] desc probe=` lines from `desc_open_ok` / `desc_nearest_ok` (another home's absent, directory and file-in-path cases all `-EACCES`), `spawn_path_checked` through `MountTable::read_as`, and `:: PATHAUTH: root=native holes=0 … -> PASS ::` (`./arroyo test-arm` at 55fdc64e7 mounted no FAT volume and ran no `tests pathauth`); (2) one forced run of EACH heal arm of `fs::pathauth::stamp_trees` — a FILE at a kernel tree (`/var/log`), a `/var/log` of 513 entries, a plant with no free held name — each showing `[pathauth] tree held=… to=/.held-…` and the glass notice naming it, and a stat with no answer showing a latch and no rename; (3) a `wc` / `desktop_firmware` lane showing the "Storage read-only" notice of a latched stamp on the glass (the x86 native lane has no `wc`: `notice=no-glass`).
+
 ## SHARED, ROUTED TO THE TRUNK QUEUE (listed so the cut is visible)
 · SP2 / SP4 / SP5 / SP6 / SP11 / SP18 are process records, not jobs — they stay in LEDGER.md
 · the virt-leg ownership question is settled (LAWS §3, R39 amendment): virt legs are pi's; any aarch64 seat may run them for its own landing

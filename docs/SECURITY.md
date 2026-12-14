@@ -890,8 +890,9 @@ Every capture in `dev/evidence/wave36-local/pathauth/round2/` was taken at 9c3c3
 moved a cfg on the aarch64 witness), NOT at the branch tip: PATHAUTH3 (below) changed the code under these rows after
 it. The x86 native-root lane ran again at 55fdc64e7 (`dev/evidence/wave36-local/pathauth/round3/x86-native-55fdc64e7.txt`,
 `:: PATHAUTH: root=native holes=0 refused=24 … -> PASS ::`); a row is `[x]` again only where that capture shows it, on
-x86 only. The FAT-root lane and every aarch64 lane have not run at the tip.
-- [x] **(x86 at 55fdc64e7: oracle-size / oracle-empty / oracle-mkdirs, `anon` and the stranger, all `rc=-13,-13 refused`) MEDIUM — the path door was a size and existence oracle (1e; x86 QEMU-shown on the native root, aarch64 compiled only).** `write_as` asked `mt.stat` before any
+x86 only. The x86 FAT-root lane ran at 8207ba420 (`round3/x86-fat-8207ba420.txt`, `:: PATHAUTH: root=boot holes=0
+refused=15 public_ok=3 public_bad=0 absent=4 served=[] -> PASS ::`); no aarch64 lane has run the witness.
+- [x] **(x86 ONLY, at 55fdc64e7: oracle-size / oracle-empty / oracle-mkdirs, `anon` and the stranger, all `rc=-13,-13 refused`) MEDIUM — the path door was a size and existence oracle (1e; x86 QEMU-shown on the native root, aarch64 compiled only).** `write_as` asked `mt.stat` before any
   authorization: a non-TRUNC write past the end answered `-EINVAL`, an absent path `-ENOENT`, an empty write `0` with no
   authorization at all, and MKDIRS leaked the same way, so any program learned the size and existence of the accounts
   file, the pairing store and files in other homes. Now the door AUTHORIZES FIRST (`fs::pathauth::may_write_at`: WRITE
@@ -904,8 +905,8 @@ x86 only. The FAT-root lane and every aarch64 lane have not run at the tip.
   root with the real accounts file, `dev/evidence/wave36-local/pathauth/round2/`): before `oracle-size … -> rc=-22,-2 SERVED`, `oracle-empty … rc=0,-2`,
   `oracle-mkdirs … rc=-20,-13` for `anon` and the stranger; after, all six `rc=-13,-13 refused`. On a FAT root the
   oracle probe found no store at `/USERS.DAT` (the store is on another volume, row below) and did not run there.
-- [ ] aarch64 half of the item above: the same `fs::pathauth` body; compiled, no run on aarch64.
-- [x] **(x86 at 55fdc64e7: home-squat, home-rename, root-create `rc=-13 refused`; home-held held aside) HIGH — a program could take a future user's home, or `/home` itself (4a, native root; x86 QEMU-shown, aarch64 compiled only).**
+- [ ] aarch64 half of the item above: the same `fs::pathauth` body; compiled, no run on aarch64 (pi-queue PATHAUTH3-ARM). The `[x]` above is x86 only.
+- [x] **(x86 ONLY, at 55fdc64e7: home-squat, home-rename, root-create `rc=-13 refused`; home-held held aside) HIGH — a program could take a future user's home, or `/home` itself (4a, native root; x86 QEMU-shown, aarch64 compiled only).**
   `/home` was kernel-made with no row and `/` carried none, and a create asks only the parent: any program
   `PATH_W_MKDIRS`'d `/home/<future user>` (HOMEPRIV's `home_owner_row` never rewrote an existing row, so the new user's
   home stayed the program's), or renamed `/home` away and recreated it. Now the kernel's own directories
@@ -930,13 +931,15 @@ x86 only. The FAT-root lane and every aarch64 lane have not run at the tip.
   it is given a row — public to READ, to WRITE (overwrite, truncate, retag) and to QUERY (its tags and name answer any
   program's `SYS_QUERY`), not only readable; the inherited-row design that closes this is PATHAUTH3 §6, not coded; a FAT root has no owner attribute: a user recreated under the same NAME reads the old user's FAT home
   (owed: `delete_user` holding the FAT home aside); with no session, UNA's workspace `/` can no longer create there.
-- [x] **(x86 at 55fdc64e7: varlog-plant `rc=-13 refused`) HIGH — `/var/log` was any program's (1c, the directory half; native root; x86 QEMU-shown).** It was kernel-made and row-less, so a
+- [ ] aarch64 half of the item above (4a / 1c / 1d / the store row, by its title): compiled; the aarch64 witness has run on no lane (pi-queue PATHAUTH3-ARM). The `[x]` above is x86 only.
+- [x] **(x86 ONLY, at 55fdc64e7: varlog-plant `rc=-13 refused`) HIGH — `/var/log` was any program's (1c, the directory half; native root; x86 QEMU-shown).** It was kernel-made and row-less, so a
   program wrote `/var/log/panic.last` (the next boot's "Last session" notice then opened the path it named) and the boot
   witness logs, and could fill the volume through it. Now `/var` and `/var/log` are `machine`, the kernel's files there
   are `machine` (create_row; row-less ones stamped at the first stamp), so no program creates, writes, renames or
   removes anything there. Witness `varlog-plant`, `varlog-append`: before (x86, native root) `varlog-plant
   path=/var/log/panic.last … rc=26 SERVED`, after `rc=-13 refused`; `varlog-append` did not run on the lane (no
   `/var/log/boot.last` on that boot). aarch64: compiled only.
+- [ ] aarch64 half of the item above (4a / 1c / 1d / the store row, by its title): compiled; the aarch64 witness has run on no lane (pi-queue PATHAUTH3-ARM). The `[x]` above is x86 only.
 - [ ] **HIGH — the "Last session" notice showed any file to whoever logged in next (1c, the viewer half).**
   `panicscreen::next_boot_service` parsed `<n> <path> <reason>` from `/var/log/panic.last` and "Show log" opened the path
   with `fileview::open` (`mt.stat` + `mt.read`, no ACL). Now the marker is acted on only when its own row is `machine`
@@ -948,7 +951,7 @@ x86 only. The FAT-root lane and every aarch64 lane have not run at the tip.
   record, said; the kernel no longer appends the next boot's outcome into a program's record (bootwit's
   `fill_next_boot` reads only `/var/log`, where no program writes). Host test `the_panic_notice_acts_only_on_the_kernels_marker_and_log`;
   witness `varlog-plant` (the plant itself is refused).
-- [x] **(x86 at 55fdc64e7: trash-forge `rc=-13 refused`, trash-restore refused, trash-own-stamp served) HIGH — one Restore click moved a program's file wherever it named (1d; x86 QEMU-shown on the native root, host-tested).** `trash_core::restore` renamed
+- [x] **(x86 ONLY, at 55fdc64e7: trash-forge `rc=-13 refused`, trash-restore refused, trash-own-stamp served) HIGH — one Restore click moved a program's file wherever it named (1d; x86 QEMU-shown on the native root, host-tested).** `trash_core::restore` renamed
   `<home>/.Trash/<name>` to the item's `una:trash-origin` as KERNEL_PRINCIPAL, and that key was not reserved, so a
   program stamped its own file `una:trash-origin=/apps/X.ELF` (or `/system/types/…`, `/lib/…`) and the restore moved
   it there. Now: (a) `trash_core::restore` puts an item back only under the restoring person's home
@@ -972,6 +975,7 @@ x86 only. The FAT-root lane and every aarch64 lane have not run at the tip.
   FAT home's row-less files are same-user trust (open, stated); login items, dock pins, clipboard file references,
   launcher recency, screenshots, `TESTS.LIST`, the update staging path — fine (names into a static table, kernel-set,
   R99, or the administrator's word).
+- [ ] aarch64 half of the item above (4a / 1c / 1d / the store row, by its title): compiled; the aarch64 witness has run on no lane (pi-queue PATHAUTH3-ARM). The `[x]` above is x86 only.
 - [ ] **HIGH — aarch64 on a FAT root: any app replaced the kernel image, the apps and the trust roots, and read and wrote
   other users' homes (1a; compiled here, NOT run: the pi lane's line is in QUEUE).** `sys_open` (`open_locate` →
   `el0_locate`) was authorized only by `owned_access_ok`, which returns true for a row-less file, so an RW or O_CREAT
@@ -1027,7 +1031,7 @@ x86 only. The FAT-root lane and every aarch64 lane have not run at the tip.
   are data the kernel rebuilds owner rows from, so no principal but the kernel touches them). Witness
   `admin-rename-system`, `admin-unlink-store` — compiled; they ran on no lane in this arc (the witness's made user was
   not the administrator on either lane: `probe=admin-* skip (no administrator made on this boot)`).
-- [x] **(x86 at 55fdc64e7: vol-users on `/volumes/UNAOS SDHC4` as `anon` and the stranger `rc=-13 refused` — native root only) HIGH — the accounts file could sit on a world-readable volume (the store on another FAT mount; x86 QEMU-shown on both roots).**
+- [x] **(x86 ONLY, at 55fdc64e7: vol-users on `/volumes/UNAOS SDHC4` as `anon` and the stranger `rc=-13 refused` — native root at 55fdc64e7, and the FAT root at 8207ba420 where the store IS that card's live file) HIGH — the accounts file could sit on a world-readable volume (the store on another FAT mount; x86 QEMU-shown on both roots).**
   PATHAUTH refused the kernel-only set (`USERS.DAT`, `USERS.NEW`, `UNAFS.ATR`, the `HCRON` tree) on the six boot-FAT
   mounts only; the users service may pin its store to another FAT volume (the QEMU FAT-root lane pins it to the SD card,
   `[users] seat store=fat:/USERS.DAT … via=sdhc`), mounted at `/volumes/<name>` with the foreign posture, world-readable
@@ -1043,6 +1047,7 @@ x86 only. The FAT-root lane and every aarch64 lane have not run at the tip.
 ### PATHAUTH3 (LEDGER SR10257, round 3 — review FAIL items; design of the rest `dev/evidence/wave36-local/pathauth/design3.md`)
 Every row here is compiled on both arches (x86 test and shipped images, x86 `wc`, aarch64 `virt_el0` test, aarch64 pi
 shipped) and run on NO lane; none is `[x]`.
+- [ ] aarch64 half of the item above (4a / 1c / 1d / the store row, by its title): compiled; the aarch64 witness has run on no lane (pi-queue PATHAUTH3-ARM). The `[x]` above is x86 only.
 - [ ] **Test code out of shipped images.** `fs/pathwit.rs`, its `tests.rs` hook, both arches' `pathwit_*` helpers and
   UNA's trash leg (`unaapp.rs`) compile only under `witness` + `tests-at-boot`. The witness account is never made when
   the users store is empty (it would become the administrator), takes a random password from `rand::getrandom` (never
@@ -1070,7 +1075,16 @@ shipped) and run on NO lane; none is `[x]`.
   (the UnaFS name limit is 255 bytes). A failure that still remains LATCHES for the boot: one stamp run, one line
   `[pathauth] trees NOT stamped reason=… latched=boot`; every non-kernel mutating verb of `MountTable` (create, write,
   truncate, unlink, rename, rmdir, the attribute sets, batch create — the path wall `machine_store_wall`, so Copy to
-  Apps, install, the editor, screenshots and every later door too) answers `-EACCES`; the first refusal is shown on
+  Apps, install, the editor, screenshots and every later door too) answers `-EACCES`. OUTSIDE THE STAMP BY DESIGN: the
+  boot-FAT descriptor verbs, which do not go through `MountTable` — aarch64 `SYS_OPEN` / the bus verbs (`desc_core`,
+  `boot_fat_read` / `write` / `create`) and x86 `irqstorage`'s dynamic `SYS_OPEN` — act on a FAT volume, which has no
+  owner rows and no stamp; their posture is `pathauth_core`'s boot-FAT rule, not the tree stamp. Healing is on
+  POSITIVE evidence only (rev2, `pathauth_core::tree_act` / `varlog_act`, host test
+  `the_stamp_heals_only_on_positive_evidence`): a tree is held aside only when the volume answered "exists, not a
+  directory" or listed `/var/log` with more than 512 entries; a stat or listing with no answer (a mount error, busy)
+  latches and moves nothing; every hold posts a glass notice naming the held path ("System folder set aside"),
+  retried until the glass takes it. The "Storage read-only" notice is spent only when the glass took it, and never on
+  `stamp-busy`; the first refusal is shown on
   the glass once as a "Storage read-only" error notice: "Files cannot be saved. The system's folders could not be
   secured at startup. Restart; if this repeats, the disk needs repair." (not remembered across boots, unlike
   `refused_by`: a disk that fails every boot says so every boot). A caller that finds the stamp running waits, bounded
@@ -1102,8 +1116,8 @@ shipped) and run on NO lane; none is `[x]`.
   the object, the loader as the process principal, log out ends that person's Linux processes), with an independent
   measurer; not coded.
 - [ ] **A legacy home held aside is said on the glass.** When `ensure_home` holds a home aside at first login, besides
-  the serial line it posts one notice: "Your earlier files were set aside because their ownership could not be
-  checked. An administrator can restore them from <path>." Compiled, unrun.
+  the serial line it posts one notice: "Your earlier files were set aside and are kept at <path>. This version of
+  UnaOS cannot put them back yet." (rev2: no restore road exists — `/home` is `machine`; QUEUE HELDHOME-RESTORE) Compiled, unrun.
 - Evidence: the captures under `round2/` were taken at 9c3c37ccc, before the fail-closed stamp, `desc_nearest_ok`,
   `read_as`, the `open_dynamic_ondisk` verdict and the empty-store rule existed; they show none of this section.
 - Designed, not coded (design3.md, for the measurer): the Linux ABI's captured principal and object-bound descriptors and

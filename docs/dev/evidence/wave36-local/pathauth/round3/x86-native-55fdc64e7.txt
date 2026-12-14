@@ -1,6 +1,22 @@
 # x86 native lane at 55fdc64e7 — excerpt by awk: .run, [pathauth], :: PATHAUTH, [users] home, [boot] step=tree-stamp, [notice]
 # card: ./arroyo test 30 (stage) then ./arroyo twoboot --build-card, at 55fdc64e7
 # command: UNAOS_QEMU_FULL=1 UNAOS_UNAFS=1 UNAOS_SELFDIAG=1 UNAOS_AHCI=1 UNAOS_AHCI_WRITE=1 UNAOS_AHCIROOT=1 UNAOS_LOGIN=1 UNAOS_HOLOCRON=1 UNAOS_AHCI_DISK=<card> ./arroyo test 900
+# rc=1 CAUSE (read with awk from the run's own serial.log, sha256 b6e421c3… = the .run's log_sha256): arroyo's first verdict, scan_serial_faults over FAULT_PATTERNS '-> FAIL|FAIL ::|FAIL — |PANIC|panicked at |EXCEPTION:', matched 14 lines, none of them PATHAUTH: X86BIND (layout=false), FIRSTUSER, VERDICTS, FLIGHTRING, HELPVERB (missing=[nle,vid]), TSTE fatverb.writegate, PWRDRAIN, VOLUMES, ROOTDISK, ROOTDISK2 (unlock_path=broken), BOOTFAT (unlock_path=broken), INSTALL (no eligible partition), SOCK-3, zeolite. NOT a truncation: wall=900.7 against cap=900 is the full wall (completion_at=- means no early exit), and the completion marker is present (completion=complete complete_line=2267). Whether these 14 also FAIL at base was not measured (no base run this round); the run at 49c35d749 carried these 14 names plus PREEMPTAUDIT.
+# the 14 lines:
+#   815: :: X86BIND: root=ahci5:/kernel.elf serial=0xfabe1afd by=content bootinfo=0xfabe1afd agrees=yes mounts=6 layout=false -> FAIL ::
+#   827: :: FIRSTUSER: flow=mac first_user=una role=admin root=locked prompts=0 login_window=none migrated=0 at=tests -> FAIL ::
+#   899: :: VERDICTS: before_deferred=47 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,
+#   981: :: FLIGHTRING: rolling_kib=192 pinned_kib=64 tail_live=1 prefill_lines=16 wrapped=1 live_wrapped=0 test_lines=3565 -> FAIL ::
+#   982: :: HELPVERB: verbs=115 documented=113 missing=[nle,vid] groups=8 -> FAIL ::
+#   984: :: TSTE: fatverb.writegate -> FAIL (got gate_ran=true gate=admitted root=ahci veto_src=none veto_root=the volume rides an internal SATA disk, which is mounted R
+#   1150: :: PWRDRAIN: FAIL — filled=64 lines=65 bytes=4435 want_bytes=4352 residue=3 dropped=0 ::
+#   1251: :: VOLUMES: shown=UNAOS,UNAOS SDHC4,UnaOS,boot efi=boot/efi -> FAIL :: root_view=apps,home,jobs,lib,system,var,volumes pure=true home_on_fat=0 withdrawn=- remov
+#   1279: :: ROOTDISK: root=UnaOS lib=/lib+stale-esp-LIB apps_alias=same-inode user_dir_at_root=visible-under-volume -> FAIL :: made=- user=jobs links=boot,volumes ::
+#   1284: :: ROOTDISK2: apps=unafs lib=unafs var=unafs boot_fat=readonly unlock_path=broken rmdir=ok image_mb=4096 -> FAIL :: links=volumes-only progs=35 cleaned=- ::
+#   1289: :: BOOTFAT: write_as_root=refused unlock_path=broken relocked=1 -> FAIL :: refusals_said=2 ::
+#   1746: :: INSTALL: no eligible partition on this SATA disk => FAIL ::
+#   2169: :: SOCK-3: ring-3 tcp round-trip FAIL — witness=0x0 cleared=false killed=0 done=0 (want 0x1f/true/0/1) ::
+#   2266: :: zeolite: DNS sinkhole FAIL — witness=0x0 (list=false fat=false blocked+built=false subdomain=false nearmiss_ok=false fwd_decided=false fwd_relayed=false) cle
 x86 runrc=1
 [0;33m⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,holocron,login,tests-at-boot,census,smolnet,selfdiag,sdwrite,ahci,ahci-write,unafs,ahciroot[0m
 --- .run
