@@ -94,6 +94,17 @@ pub fn value_to_wire(v: &AttrValue, out: &mut Vec<u8>) {
     }
 }
 
+/// The bytes [`value_to_wire`] writes for `v` (header + payload), without writing them.
+pub fn value_wire_len(v: &AttrValue) -> usize {
+    una_abi::AttrWireHdr { tag: 0, _rsv: [0; 3], len: 0 }.to_bytes().len()
+        + match v {
+            AttrValue::Int(_) | AttrValue::Float(_) => 8,
+            AttrValue::Str(s) => s.len(),
+            AttrValue::Blob(b) => b.len(),
+            AttrValue::Vector(x) => x.len() * 4,
+        }
+}
+
 /// Decode a validated `(tag, payload)` (from `una_abi::attr_wire_parse`) into a value.
 pub fn value_from_wire(tag: u8, p: &[u8]) -> Result<AttrValue, i64> {
     let w8 = |p: &[u8]| { let mut a = [0u8; 8]; a.copy_from_slice(&p[..8]); a };
@@ -162,23 +173,52 @@ pub fn do_set(req: &[u8], principal: &str) -> i64 {
 
 /// `SYS_ATTR_GET` / `BUS_VERB_ATTR_GET`: `out` receives one value wire.
 pub fn do_get(req: &[u8], principal: &str, out: &mut Vec<u8>) -> i64 {
+    do_get_cap(req, principal, out, una_abi::ATTR_OUT_MAX)
+}
+
+/// MEMROOM (SBRKCEIL D4): `do_get` for a caller buffer of `cap` bytes — a value whose wire is over
+/// `min(cap, ATTR_OUT_MAX)` is `-ERANGE` before a byte of it is copied to `out`; `out` is reserved once, fallibly.
+pub fn do_get_cap(req: &[u8], principal: &str, out: &mut Vec<u8>, cap: usize) -> i64 {
     let (p, k, rest) = tryi!(una_abi::attr_req_parse(req));
     if !rest.is_empty() {
         return una_abi::EINVAL;
     }
     let (path, key) = (tryi!(user_path(p)), tryi!(user_key(k)));
     match table().get_attr(path, key, principal) {
-        Ok(v) => { value_to_wire(&v, out); 0 }
+        Ok(v) => {
+            let n = value_wire_len(&v);
+            if n > cap.min(una_abi::ATTR_OUT_MAX) {
+                return una_abi::ERANGE;
+            }
+            if out.try_reserve_exact(n).is_err() {
+                return una_abi::ENOMEM;
+            }
+            value_to_wire(&v, out);
+            0
+        }
         Err(e) => errno_of(&e),
     }
 }
 
 /// `SYS_ATTR_LIST` / `BUS_VERB_ATTR_LIST`: `out` receives `[key_len u16][key][value wire]` rows.
 pub fn do_list(path: &[u8], principal: &str, out: &mut Vec<u8>) -> i64 {
+    do_list_cap(path, principal, out, una_abi::ATTR_OUT_MAX)
+}
+
+/// MEMROOM (SBRKCEIL D2): `do_list` for a caller buffer of `cap` bytes — `out` is reserved ONCE
+/// (`min(cap, ATTR_OUT_MAX)`, fallibly) and the list stops with `-ERANGE` the moment the next row would pass it.
+pub fn do_list_cap(path: &[u8], principal: &str, out: &mut Vec<u8>, cap: usize) -> i64 {
     let path = tryi!(user_path(path));
+    let bound = cap.min(una_abi::ATTR_OUT_MAX);
     match table().list_attrs(path, principal) {
         Ok(rows) => {
+            if out.try_reserve_exact(bound).is_err() {
+                return una_abi::ENOMEM;
+            }
             for (k, v) in rows {
+                if out.len() + 2 + k.len() + value_wire_len(&v) > bound {
+                    return una_abi::ERANGE;
+                }
                 out.extend_from_slice(&(k.len() as u16).to_le_bytes());
                 out.extend_from_slice(k.as_bytes());
                 value_to_wire(&v, out);
@@ -264,8 +304,8 @@ pub fn syscall_fulfil(nr: u64, inb: &[u8], principal: &str, cap: usize) -> Resul
     let mut out = Vec::new();
     let r = match nr {
         una_abi::SYS_ATTR_SET => do_set(inb, principal),
-        una_abi::SYS_ATTR_GET => do_get(inb, principal, &mut out),
-        una_abi::SYS_ATTR_LIST => do_list(inb, principal, &mut out),
+        una_abi::SYS_ATTR_GET => do_get_cap(inb, principal, &mut out, cap), // MEMROOM (D4): checked before the copy
+        una_abi::SYS_ATTR_LIST => do_list_cap(inb, principal, &mut out, cap), // MEMROOM (D2): stops at the caller's buffer
         una_abi::SYS_QUERY => do_query_cap(inb, principal, &mut out, cap), // MEMROOM (D3): bounded by the caller's buffer
         una_abi::SYS_STAT => do_stat(inb, principal, &mut out),
         _ => una_abi::ENOSYS,
