@@ -13,8 +13,8 @@ A2. `Doubt::at_risk()` = `write_failed && why.is_some_and(about_the_medium)` (:8
 A3. `Doubt::look` (:913-942): flush (:914), block 0 against `b0`/`b0_alt` (:915-921), `read_active` (:922-926), the
     carried check `active == carried root` (:927-931), `active == new` (:932-934), `active == old` with the inner
     `if self.carried.is_some() { return Err(Neither) }` (:935-938, the reviewer's X15), Behind/Neither (:941).
-A4. `carried` is set in exactly one place, `txn_unwind` :816, to `(a.old, landed_written.ident())`, on the doubt `u`
-    whose `old` is the same `a.old` (:781). Every other `Doubt { .. }` literal sets `carried: None` (:1935, :2009,
+A4. `carried` is set in exactly one place, `txn_unwind` :4816, to `(a.old, landed_written.ident())`, on the doubt `u`
+    whose `old` is the same `a.old` (:4781). Every other `Doubt { .. }` literal sets `carried: None` (:1935, :2009,
     :4787). So a carried root always equals the doubt's `old`, and :936-938 cannot be reached (`grep -n "carried" src/fs.rs`).
 A5. The instance's settle (`txn_unwind` :4771-4869): ONE resolve (:4790); on `NoRoot`/`Behind` after a failed slot
     write, the put-back of the old record (:4794-4803); a put-back write or flush that errs answers
@@ -30,15 +30,16 @@ A7. `rewrite_block0` (:1954-1982): write+flush; on error one read-back (`block0_
 A8. A version-drop commit inside `nospace_room` is run by `self.commit()` (:3181), which drops the fate
     (`commit_answer().map_err(|e| e.cause)`, :1827); the error becomes `drop_cause(standing, e)` (:3186, :3205-3211):
     `VolumeAtRisk` kept, else the cause on Settled, else `MustRemount`. `replace_txn` turns any `Err(cause)` with no own
-    commit fate into `Replaced::NotLanded { cause, unwound }` (:3360). So a drop commit in doubt reaches the caller as
+    commit fate into `Replaced::NotLanded { cause, unwound }` (:3361). So a drop commit in doubt reaches the caller as
     `NotLanded { MustRemount | VolumeAtRisk }` and its doubt is lost.
 A9. `Replaced` has five variants (:1070-1102) and `NotLanded { cause, unwound }` exactly two fields; the reviewer's
-    file matches both exhaustively without `..` (zz_review5_faults.rs:579-588 `fin_of`) and matches
+    file matches every variant and `NotLanded`'s fields without `..` (zz_review5_faults.rs:579-588 `fin_of`) and matches
     `Err(FileSystemError::VolumeAtRisk)` as a unit variant (:2190, :2263, :2322). So neither `Replaced` nor the
     `VolumeAtRisk` variant can change shape while that file goes in unedited.
 A10. `FileSystemError` derives `Error, Debug` only (src/fs.rs:88), no `Clone`/`Copy`/`PartialEq`. Outside the crate
     every match on it has a wildcard arm or is a `matches!`: tools/unafs/src/main.rs:111-120, :871-874 (`e =>`),
-    kernel fs/geodew.rs:49-54 (`_ =>`), fs/vfs.rs:2024-2030 (`_ =>`), the rest `matches!` (grep over the repo of
+    kernel fs/geodew.rs:49-54 (`_ =>`), fs/vfs.rs:2024-2030 (`_ =>`), handlers/holocron/src/unafs_store.rs:169 and
+    vessels/una-installer/src/landing.rs:328 (wildcards), the rest `matches!` (grep over the repo of
     `FileSystemError::` outside `unaos/libs/fs/unafs/`). tools/unafs wraps it with `anyhow::Error::new(e)` (needs
     `Send + Sync + 'static`).
 A11. The commit records held blocks into the identity at :2148 (`self.written.note(*b, bytes)`, the whole-commit arm of
@@ -65,62 +66,62 @@ A16. `./arroyo check` runs `cargo test -p unafs` in the DEBUG profile (unaos/arr
 
 ## The contract after this arc (C1)
 
-Three states of a doubt whose write (root slot, block 0) itself returned an error, decided by the LAST look:
+MEASURE round 1 FAILED this section (a look that settles the answer turns four doubt-producing tests into panics; an
+unchecked cause without "VolumeAtRisk" loses the signal on the split driver's drop flip). Revised:
 
-| state | `why` of the last look | `at_risk()` | new `damaged()` | what a resolve does |
-|---|---|---|---|---|
-| shown whole | (settled: no doubt left) | — | — | — |
-| UNCHECKED | `Flush`, `Read` (the look could not be made) | true | false | looks again: settles (Landed / NotLanded) once the device answers, or finds it DAMAGED |
-| DAMAGED | `Superblock`, `NoRoot`, `Behind` (the look read the block and saw it not whole, after the crate's own put-back) | true | true | cannot settle it: a resolve writes nothing; the volume needs repair before it mounts |
+Three states of a doubt whose write (root slot, block 0) itself returned an error:
 
-`at_risk()` keeps its meaning (the volume may not mount; the reviewers' oracles key on it, and the oracle needs it
-true for every image that might not mount). `damaged()` is new: `write_failed && why ∈ {Superblock, NoRoot, Behind}`.
-Both describe the device the last look went through (see C3).
+| state | what the crate saw | `at_risk()` | new `damaged()` | cause on the answer | what a resolve does |
+|---|---|---|---|---|---|
+| WHOLE | the answer's look failed, but a later CLASSIFYING look read block 0 as the volume's and the root block holding a valid record (old, new, or another) | false | false | the I/O error (plain Unknown) | settles it when the device answers |
+| UNCHECKED | no look read the blocks (every flush or read failed) | true | false | `VolumeAtRisk` | looks again: settles, or finds it DAMAGED |
+| DAMAGED | a look read the block and saw it not whole (`Superblock`, `NoRoot`, `Behind`), after the crate's own put-back | true | true | `VolumeAtRisk` | cannot settle it (a resolve writes nothing); the volume needs repair before it mounts |
 
-Changes:
-1. LOOK AGAIN. The settle (`txn_unwind`) and the block-0 read-back look up to THREE times while a look fails at its
-   flush or a read (`Flush`, `Read`); a look that read the blocks is final. Under F an Ok flush covers every write before
-   it, so a later look is as good as the first. This turns the reviewer's case (slot write Err, next flush fails once)
-   into NotLanded, and every `Post::Flush(1) / Read(1) / Read(2) / Both(1,1)` run into a certainty.
-2. LOOK AFTER A PUT-BACK. A put-back write (root record or block 0) that errs is followed by a look (with the retries)
-   instead of `unsettled(why)`: it may have landed (review: "A put-back write that errs is not looked at again").
-3. THE ANSWER'S CAUSE. On an answer that CARRIES a doubt (`Replaced::Unknown`, `CommitFate::Unknown`): `VolumeAtRisk`
-   only when `doubt.damaged()`; an UNCHECKED doubt keeps the error of the write in doubt as its cause (`Storage(Io)`)
-   and says `at_risk()`; the person is told "may or may not be saved; the disk did not answer the check, so whether the
-   volume opens is not known yet; check again". Landed is still never given while the doubt is at risk (A6 order kept).
-   On an answer that carries NO doubt (the Result routes `commit()`, `stage()`, `flip()`, every Result op through them,
-   grow, the key slots): `VolumeAtRisk` for any at-risk doubt, damaged or unchecked — there is nothing to resolve, and
-   the person must be told the volume may not mount. One helper `result_cause(CommitError)` does this for the three
-   Result routes.
-4. BLOCK 0. `block0_now` returns `Result<digest, Unsettled>` (`Flush` / `Read`); `Block0::AtRisk` carries the `why`
-   (`Superblock` when the read-back saw other bytes after the put-back, `Flush`/`Read` when it could not look) and the
-   write's error; `migrate_maps` builds its doubt with that `why` and returns the write's error (unchecked) or
-   `VolumeAtRisk` (damaged); `answer` then decides as in 3.
-5. THE VERSION-DROP COMMIT CARRIES ITS DOUBT. `nospace_room` runs the drop commit with `commit_answer()`; a
-   `CommitFate::Unknown(d)` becomes the op's error carrying the DROP's own doubt (never the save's; SR10250 x8 holds):
-   - `FileSystemError::DropInDoubt(Box<Doubt>)` — the op's own change did not land (it issued no slot write); a version
-     drop it committed is in doubt and the doubt is not at risk (its slot write returned Ok, its flush failed). Resolve
-     it: Landed = the drop landed (versions gone), NotLanded = it did not (versions kept), Unknown = not yet.
-   - `FileSystemError::DropVolumeAtRisk(Box<Doubt>)` — the same with the drop's doubt at risk (`damaged()` says whether a
-     resolve can settle it). The name carries "VolumeAtRisk" because a cause naming it is the one signal that the volume
-     may not mount on an answer whose shape (`NotLanded`) cannot carry `at_risk()` (A9); the review's oracle keys on it.
-   `Box`: `FileSystemError` is in every `Result` of the crate; the doubt is ~200 bytes. No `Clone`/`PartialEq` is
-   needed (A10). `Replaced::NotLanded { cause: DropInDoubt(..) | DropVolumeAtRisk(..) }` stays NotLanded: the file is
-   certainly the old one. Before: `NotLanded { MustRemount }` / `{ VolumeAtRisk }` with no doubt (A8).
-   A Result op through `nospace_room` (write_data, truncate_data) answers the same two errors. `drop_cause` keeps its
-   other arms (a drop that fails BEFORE its commit, :3167-3172).
+1. CLASSIFY, NEVER SETTLE, BY A SECOND LOOK. The settle (`txn_unwind`) keeps its one answering look (and the put-back) as
+   today: its Landing is the answer. When that ends Unknown with `why` `Flush` or `Read` after a failed write, up to TWO
+   more looks run only to CLASSIFY the doubt: a look that reads block 0 (ours) and a valid root record (any result but
+   `Flush`, `Read`, `Superblock`, `NoRoot`, `Behind`) marks the doubt WHOLE (`write_failed` cleared: its meaning becomes
+   "the write in doubt returned an error AND no look since read the block whole"); a look that sees damage records that
+   `why` (DAMAGED); two more failed looks leave it UNCHECKED. The answer stays Unknown with the same doubt, so every
+   test that builds a doubt this way still gets one, and the doubt's own resolve settles it. Under F a look after an Ok
+   flush reads what is final, so WHOLE is never wrong. The reviewer's case (slot write Err, next flush fails once) then
+   answers Unknown, cause `Storage(Io)`, `at_risk()` false — what `r5_at_risk_is_answered_for_a_volume_that_is_whole`
+   accepts.
+2. LOOK AFTER A PUT-BACK. A put-back write (root record or block 0) that errs is followed by a look instead of
+   `unsettled(why)`: it may have landed. Under F the look is final.
+3. THE CAUSE (unchanged rule, new meaning): every answer whose doubt is `at_risk()` carries a cause naming VolumeAtRisk
+   (A6 kept; the split driver's drop flip and the reviewers' oracles read only the cause); `damaged()` tells the two at-risk
+   states apart: DAMAGED = no resolve helps; UNCHECKED = resolve again, it settles when the device answers. A WHOLE doubt
+   is ordinary doubt. Result routes unchanged (`VolumeAtRisk` for an at-risk doubt).
+4. BLOCK 0. `block0_now` retries up to three looks (a block-0 read-back decides a put-back, not an answer);
+   `Block0::AtRisk` carries the `why` (`Superblock` when it read other bytes after the put-back: DAMAGED; `Flush`/`Read`
+   when it could not look: UNCHECKED); the block-0 doubts get that `why` instead of a fixed `Superblock`.
+5. THE VERSION-DROP COMMIT CARRIES ITS DOUBT (autocommit path, and the Result ops through `nospace_room`: the drop commit
+   is that call's own commit). `nospace_room` runs the drop commit with `commit_answer()`; `CommitFate::Unknown(d)`
+   becomes the op's error carrying the DROP's own doubt (never the save's; SR10250 x8 holds: `own.commit` is reset on
+   each try, :3404-3405):
+   - `FileSystemError::DropInDoubt(Box<Doubt>)` — the op's own change did not land; a version drop it committed is in
+     doubt and the doubt is not `at_risk()` (its slot write returned Ok, or a look read the volume whole). Resolve it:
+     Landed = the drop landed (versions gone), NotLanded = it did not (versions kept), Unknown = not yet.
+   - `FileSystemError::DropVolumeAtRisk(Box<Doubt>)` — the same with the drop's doubt `at_risk()` (`damaged()` says
+     whether a resolve can settle it). The name carries VolumeAtRisk: on `NotLanded` the cause is the only place the
+     at-risk signal can live (A9).
+   `Box`: `FileSystemError` is in every `Result` of the crate. `drop_cause` keeps its arms for a drop that fails before
+   its commit (:3167-3172). The split path is unchanged: the drop flip answers `CommitFate::Unknown(d)` with cause
+   `VolumeAtRisk` when at risk, and FOR-S3 section 4 tells S3 to keep that doubt and its cause for the person.
 
 ## C2 — the gate sees the result types whatever they name
 
 `contract_api.rs`: a second scan, `RESULT_TYPES` = Doubt, Landing, Replaced, CommitFate, CommitError, Standing,
-Unsettled, StagedCommit, OpAgain, CommitStats. For each: every `pub` field of its struct (any `pub` at depth 0 not
+Unsettled, StagedCommit, OpAgain, CommitStats, FlipOutcome, FileSystemError. For each: every `pub` field of its struct (any `pub` at depth 0 not
 followed by `(`), every `pub fn` of an inherent impl of it, every fn of a trait impl for it, listed as `Type::name` /
 `Type.field`, and checked against a pinned table `RESULT_API` (names and pub fields allowed today; CommitError's
 `cause`, `fate`; CommitStats' counters; Doubt: none). A name not in the table, or in the table and not in the source,
 is red. Doubt's listed fns must take `&self` (a `&mut self` pub fn on Doubt is red even if someone adds it to the
 table). The self-test `the_scanner_finds_every_impl_shape` gains G8 (`impl Doubt { pub fn forget_risk(&mut self) .. }`
 -> `Doubt::forget_risk`) and G9 (`pub struct Doubt { .., pub carried: .. }` -> `Doubt.carried`). The mutation pass
-plants G1-G9 into the real `src/` and runs the gate: each must be red.
+plants G1-G9 into the real `src/` and runs the gate: each must be red. Derives: the scanner reads the `#[derive(..)]` of
+`struct Doubt` and pins it to `Debug, Clone, PartialEq, Eq` (a `Default` would let a caller forge a doubt).
 
 ## C3 — the sibling residue
 
@@ -141,7 +142,8 @@ root (NotLanded) and a sibling that received the identical save at the same cloc
 9 point 3: split by the table above — DAMAGED (cause `VolumeAtRisk` on a doubt-carrying answer, or `damaged()`): no
 resolve settles it, the volume needs repair; UNCHECKED (`at_risk()` and not `damaged()`): resolve again in the hold, it
 settles when the device answers; no "repair" wording on it. Section 2 and section 8 gain the drop doubt
-(`DropInDoubt` / `DropVolumeAtRisk`) and the Result-op meaning of `VolumeAtRisk`.
+(`DropInDoubt` / `DropVolumeAtRisk`), section 4 the split path's drop flip doubt (keep it and its cause), and the
+meaning of `damaged()`.
 
 ## The review's other items
 
@@ -162,8 +164,8 @@ settles when the device answers; no "repair" wording on it. Section 2 and sectio
 
 ## The two review-5 tests that fail on the base
 
-- `r5_at_risk_is_answered_for_a_volume_that_is_whole`: goes green through change 1 (the second look settles
-  NotLanded with cause `Storage(Io)`, `at_risk()` false).
+- `r5_at_risk_is_answered_for_a_volume_that_is_whole`: goes green through change 1 (the classifying look reads the
+  volume whole: Unknown, cause `Storage(Io)`, `at_risk()` false).
 - `r5_notlanded_after_a_version_drop_landed`: CANNOT go green without a false answer, and the design does not try. It
   asserts NotLanded AND the version count unchanged after the replace's own slot write fails on the full volume. The
   drop must land before its room is spent (K8a, src/fs.rs:3136-3138: a block freed in a transaction is never
@@ -176,7 +178,9 @@ settles when the device answers; no "repair" wording on it. Section 2 and sectio
   all green"; it is handed back as an open point. Proposal: the file goes into tests/ byte-identical; its target is
   declared in Cargo.toml with `required-features = ["review5"]` (an empty feature, not in `default`, reaching no other
   feature) so the debug leg of `./arroyo check` does not run 170,000 debug-profile fault runs (A16) and the by-design
-  red does not break the check; it runs with `--release --features review5`, 20 green, 1 red by design, recorded.
+  red does not break the check; it runs with `--release --features review5`, 20 green, 1 red by design, recorded. Cost, stated: the gated target
+takes all 21 tests (the X8/X10/X12 killers included) out of `./arroyo check`'s debug leg; the mutation pass and the
+release suite run them.
 
 ## Order of commits
 
