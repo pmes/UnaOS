@@ -1866,9 +1866,11 @@ fn card_check(paths: &[String]) -> Result<crate::fs::removable::CardId, String> 
     if paths.is_empty() {
         return Err(String::from("nothing is selected"));
     }
+    #[cfg(feature = "login")]
     if session_user().is_none() && !crate::fs::users::root_session() {
         return Err(String::from("no session is open"));
     }
+    // without `login` there is no user session at all: the machine's one session is root's (R63), always live
     let mut id: Option<crate::fs::removable::CardId> = None;
     for p in paths {
         if p.split('/').skip(1).any(|c| c.is_empty() || c == "." || c == "..") {
