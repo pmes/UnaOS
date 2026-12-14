@@ -24,7 +24,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use una_abi::{
     input_ev_pack, input_ev_payload, input_ev_type, input_ev_xy, input_ev_xy_payload, BUS_HDR_LEN, BUS_KIND_REPLY, BUS_MAGIC, EAGAIN, INPUT_EV_ACTION,
-    INPUT_EV_BUTTON, INPUT_EV_CLOSE_REQ, INPUT_EV_DIALOG_ANSWER, INPUT_EV_KEY_DOWN, INPUT_EV_MENU_PICK, INPUT_EV_MOUSE_ABS, INPUT_EV_WHEEL, INPUT_EV_WIN_RESIZE,
+    INPUT_EV_BUTTON, INPUT_EV_CLOSE_REQ, INPUT_EV_DIALOG_ANSWER, INPUT_EV_KEY_DOWN, INPUT_EV_KEY_UP, INPUT_EV_MENU_PICK, INPUT_EV_MOUSE_ABS, INPUT_EV_WHEEL, INPUT_EV_WIN_RESIZE,
     MRECV_NOWAIT,
 };
 use vein_ring3::files::{self, Files, Home};
@@ -181,6 +181,9 @@ struct App {
     asking: Option<(u8, Ask)>,
     token: u8,
     hold: bool,
+    /// The ring byte of the last KEY_DOWN with no KEY_UP since (0 = none): a second KEY_DOWN of the same byte is the
+    /// kernel's typematic repeat (sched.rs:8422; a repeat sends no KEY_UP between).
+    key_held: u8,
 }
 
 /// What one ring event asks of the loop.
@@ -193,6 +196,13 @@ enum Step {
 }
 
 impl App {
+    /// A text field holds the keys (the row edit, the edge tool's value, a pull's distance, a dimension's value): there a
+    /// held BackSpace keeps repeating.
+    fn typing(&self) -> bool {
+        let d = &self.view.design;
+        d.journal.edit.is_some() || self.view.fillet.is_some() || d.pull.is_some() || d.face.as_ref().is_some_and(|f| f.edit.is_some())
+    }
+
     fn granted(&self) -> (u32, u32) {
         (self.win.row.w, self.win.row.h)
     }
@@ -213,7 +223,9 @@ impl App {
                 let mut r = false;
                 for i in 0..8u8 {
                     let bit = 1u8 << i;
-                    if now & bit != 0 && was & bit == 0 {
+                    if now & bit != 0 && was & bit == 0 && self.asking.is_some() {
+                        // VUGF2 review 4 item 2: no press reaches the document while its close question is pending
+                    } else if now & bit != 0 && was & bit == 0 {
                         if let Some(b) = Button::from_wire(i) {
                             r |= self.view.input(m, Input::Press { button: b, mods: 0, x: self.ptr.0, y: self.ptr.1 });
                         }
@@ -227,15 +239,34 @@ impl App {
                 let d = p as u8 as i8; // the HID wheel byte, sign-extended: + is away from the person
                 Step::Redraw(self.view.input(m, Input::Wheel { dy: -(d as f64) * WHEEL_DETENT_DY }))
             }
+            INPUT_EV_KEY_UP => {
+                if p as u8 == self.key_held {
+                    self.key_held = 0;
+                }
+                Step::Redraw(false)
+            }
             INPUT_EV_KEY_DOWN => {
+                let b = p as u8;
+                let repeat = b == self.key_held;
+                self.key_held = b;
+                if self.asking.is_some() {
+                    return Step::Redraw(false); // VUGF2 review 4 item 2: the close question pending (shown or queued): no key edits the document
+                }
+                // VUGF2 review 4 item 1: a HELD Delete / BackSpace (a repeat: no KEY_UP since the press) is dropped while the
+                // tree panel's row or a sketch entity is the target, so holding it deletes one row, not row after row with
+                // their dependants; a text field keeps BackSpace's repeat.
+                if repeat && (b == 0x7F || (b == 0x08 && !self.typing())) {
+                    return Step::Redraw(false);
+                }
                 let mut buf = [0u8; 4];
-                match key_name(p as u8, &mut buf) {
+                match key_name(b, &mut buf) {
                     Some(k) => Step::Redraw(self.view.input(m, Input::Key(k))),
                     None => Step::Redraw(false), // a chord (modifiers != 0) or a byte no key delivers
                 }
             }
             INPUT_EV_ACTION => {
                 let k = match p as u8 {
+                    ACTION_UNDO | ACTION_REDO if self.asking.is_some() => return Step::Redraw(false), // VUGF2 review 4 item 2
                     ACTION_UNDO => "u",
                     ACTION_REDO => "U",
                     ACTION_HELP => "?",
@@ -259,7 +290,7 @@ impl App {
             },
             INPUT_EV_CLOSE_REQ => self.close(Ask::Close),
             INPUT_EV_DIALOG_ANSWER => self.answer(((p >> 8) & 0xFF) as u8, (p & 0xFF) as usize),
-            _ => Step::Redraw(false), // key releases, REL motion (an ABS follows), CHAR (>= U+0080: not keyname_core's table), and every other kind
+            _ => Step::Redraw(false), // REL motion (an ABS follows), CHAR (>= U+0080: not keyname_core's table), and every other kind
         }
     }
 
@@ -613,6 +644,7 @@ pub extern "C" fn _start() -> ! {
         asking: None,
         token: { let t = now_ms(); (t ^ (t >> 8) ^ (t >> 16)) as u8 }, // VUGF2 review condition 1: a first token salted by the clock (SYS_GETPID is aarch64-only), so a stale answer to a previous tenant's sheet does not match this one
         hold: false,
+        key_held: 0,
     };
     if arg1 == Some("--selftest") {
         let code = selftest(&mut app, t0, base_brk);
