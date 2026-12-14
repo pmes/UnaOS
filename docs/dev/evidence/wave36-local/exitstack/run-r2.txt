@@ -1,0 +1,33 @@
+== run r2 ==
+-- tree: HEAD 9051c07036357234af8f49a70b16c6fe7cee4960; git diff at run start: 0 lines --
+-- machine (uptime + free -g + qemu list + UNAOS_SMP at start; uptime at end) --
+ 07:34:20 up  4:07,  1 user,  load average: 3.03, 3.27, 3.31
+Mem:              22           4           3           0          15          18
+UNAOS_SMP=6
+ 07:49:30 up  4:22,  1 user,  load average: 2.17, 2.53, 2.95
+-- banner --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit (standing unrelated FAIL lines on the base too; completion is read from the sidecar) --
+rc=1
+-- sidecar --
+mode=full
+wall=900.6
+sha=9051c070
+completion=complete
+complete_line=6409
+log_sha256=42e4b08564b2d7b7f65bb39063db8fe305727d7e03c2e5dd210109176f3550a6
+-- artifact (LC_ALL=C grep -a -o -F on kernel.elf) --
+  'U2-0b: a windowed ring-3 #DB kill' = 2
+  'stack=ist (a teardown off the task slab' = 1
+  'ring3-kill vec=' = 1
+  'site=exit (within a quarter' = 1
+  '[exstk2]' = 0
+-- awk: SCHED-X86 split, OVERFLOW, KERNEL PANIC, guard hit, U2-0b, ring3-kill, exit-room, [exstk2], SCROLLVIEW + its step lines, [svwit], LOGINRENDER --
+794: [stack] OVERFLOW task=lockreg-guard stack=0x3672088..0x3676088 fault=0x3671d28 rip=0x3c4f2166 via=df -> task halted
+3790: [stack] ring3-kill vec=1 off-slab rsp=0x3cb50ea0 -> task slab rsp=0x3956f10
+3795: [task] terminate id=105 name=u1b-dbwin cause=fault:1:0x10000000046 freed_kb=0 windows=1
+3796: :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS (owned=true killed=1 moved=1 cleared=true teardown=slab high=5888 of 32768 ist_db=224 of 8192 cpu=3) ::
+3985: :: LOGINRENDER: handler_max_ms=201 zero_pass_max_ms=201 worst_what=quarry:794 moved=wallpaper-probe:0,prefs-watch:15 -> FAIL :: bound_ms=100 anchor=desktop window=closed window_s=29 turns=121 zero_pass_turns=113
+5891: :: SCROLLVIEW: steps=200 clamp=ok blit=ok thumb=ok quarry=ok hw=ok tree=ok icons=ok columns=ok tabs=ok types=ok overlay=ok sidebar=ok cols=ok -> FAIL :: ring3=FAIL(page-events)
+-- completion line 6409 --
+6409: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::

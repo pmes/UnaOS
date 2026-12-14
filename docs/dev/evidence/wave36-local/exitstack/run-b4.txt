@@ -1,0 +1,32 @@
+== run b4 ==
+-- tree: HEAD eafed61c15bf45265251b592b01c46aa5b3327db; git diff at run start: 0 lines --
+-- machine (uptime + free -g + qemu list + UNAOS_SMP at start; uptime at end) --
+ 05:49:32 up  2:22,  1 user,  load average: 1.10, 1.12, 1.40
+Mem:              22           4           0           0          17          17
+UNAOS_SMP=6
+ 06:06:12 up  2:39,  1 user,  load average: 1.00, 1.46, 1.93
+-- banner --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit (standing unrelated FAIL lines on the base too; completion is read from the sidecar) --
+rc=1
+-- sidecar --
+mode=full
+wall=900.7
+sha=eafed61c
+completion=complete
+complete_line=6268
+log_sha256=d6ee1047c2153bddf0a64f719fccd32a1002a6ce2b3c19b4f0528a90ac1b322c
+-- artifact (LC_ALL=C grep -a -o -F on kernel.elf) --
+  'U2-0b: a windowed ring-3 #DB kill' = 0
+  'stack=ist (a teardown off the task slab' = 0
+  'ring3-kill vec=' = 0
+  'site=exit (within a quarter' = 0
+  '[exstk2]' = 0
+-- awk: SCHED-X86 split, OVERFLOW, KERNEL PANIC, guard hit, U2-0b, ring3-kill, exit-room, [exstk2], SCROLLVIEW + its step lines, [svwit], LOGINRENDER --
+783: [stack] OVERFLOW task=lockreg-guard stack=0x3640108..0x3644108 fault=0x363fda8 rip=0x3c54a4d6 via=df -> task halted
+3869: :: LOGINRENDER: handler_max_ms=312 zero_pass_max_ms=107 worst_what=quarry:993 moved=wallpaper-probe:0,prefs-watch:15 -> FAIL :: bound_ms=100 anchor=desktop window=closed window_s=29 turns=120 zero_pass_turns=109
+5736: [scrollview] quarry step=4 dr=-1000 off=0 row y=333 differs from the full paint
+5765: [scrollview] pane step d=-3 off=8277 row y=116 differs from the full paint
+5768: :: SCROLLVIEW: steps=200 clamp=ok blit=ok thumb=ok quarry=FAIL(the blitted list differs from a full paint) hw=ok tree=ok icons=FAIL(the blitted pane differs from a full paint) columns=ok tabs=ok types=ok overlay=ok sideb
+-- completion line 6268 --
+6268: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::

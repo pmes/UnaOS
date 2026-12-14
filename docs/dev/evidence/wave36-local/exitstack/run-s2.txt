@@ -1,0 +1,46 @@
+== run s2 ==
+-- tree: HEAD f6de48087f51d4fb3477b5a4ffdb2f1f7418cc13; git diff at run start: 96 lines --
+-- machine (uptime + free -g + qemu list + UNAOS_SMP at start; uptime at end) --
+ 03:53:14 up 26 min,  1 user,  load average: 1.49, 1.83, 1.62
+Mem:              22           5           3           0          13          17
+UNAOS_SMP=6
+ 04:09:48 up 42 min,  1 user,  load average: 1.10, 1.23, 1.54
+-- banner --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit (standing unrelated FAIL lines on the base too; completion is read from the sidecar) --
+rc=1
+-- sidecar --
+mode=full
+wall=900.7
+sha=f6de4808-dbf6337
+completion=complete
+complete_line=6205
+log_sha256=80bbe32433034003d4867f26a0e9b6cd8c4b62acaa5c60fa1fb2c0a3611cc2d0
+-- artifact (LC_ALL=C grep -a -o -F on kernel.elf) --
+  'U2-0b: a windowed ring-3 #DB kill' = 2
+  'stack=ist (a teardown off the task slab' = 1
+  'ring3-kill vec=' = 1
+  'site=exit (within a quarter' = 1
+  '[exstk2]' = 1
+-- awk: SCHED-X86 split, OVERFLOW, KERNEL PANIC, guard hit, U2-0b, ring3-kill, exit-room, [exstk2], SCROLLVIEW + its step lines, [svwit], LOGINRENDER --
+794: [stack] OVERFLOW task=lockreg-guard stack=0x3641108..0x3645108 fault=0x3640da8 rip=0x3c37d846 via=df -> task halted
+1940: [exstk2] close-pass taker=render cpu=1 waited_ms=152 kicked=0 owe_ms=10389 done_ms=10541
+2117: [exstk2] close-pass taker=usb-pump cpu=2 waited_ms=0 kicked=0 owe_ms=11628 done_ms=11649
+2652: [exstk2] close-pass taker=usb-pump cpu=2 waited_ms=121 kicked=0 owe_ms=13320 done_ms=13441
+2941: [exstk2] close-pass taker=usb-pump cpu=2 waited_ms=0 kicked=0 owe_ms=15740 done_ms=15801
+3697: [stack] ring3-kill vec=1 off-slab rsp=0x3cb86ea0 -> task slab rsp=0x3957f10
+3702: [task] terminate id=97 name=u1b-dbwin cause=fault:1:0x10000000046 freed_kb=0 windows=1
+3703: :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS (owned=true killed=1 moved=1 cleared=true teardown=slab high=5856 of 32768 ist_db=224 of 8192 cpu=3) ::
+3721: [exstk2] close-pass taker=usb-pump cpu=2 waited_ms=10 kicked=0 owe_ms=24351 done_ms=24377
+3744: [exstk2] close-pass taker=render cpu=1 waited_ms=56 kicked=0 owe_ms=24467 done_ms=24523
+3759: [exstk2] close-pass taker=usb-pump cpu=2 waited_ms=57 kicked=0 owe_ms=24525 done_ms=24583
+3794: [exstk2] close-pass taker=usb-pump cpu=2 waited_ms=2 kicked=0 owe_ms=24601 done_ms=24623
+3825: [exstk2] close-pass taker=usb-pump cpu=2 waited_ms=2 kicked=0 owe_ms=24712 done_ms=24727
+3848: [exstk2] close-pass taker=usb-pump cpu=2 waited_ms=1 kicked=1 owe_ms=25041 done_ms=25053
+3884: :: LOGINRENDER: handler_max_ms=106 zero_pass_max_ms=106 worst_what=quarry.font:752 moved=wallpaper-probe:0,prefs-watch:15 -> FAIL :: bound_ms=100 anchor=desktop window=closed window_s=29 turns=120 zero_pass_turns=109
+5598: [exstk2] close-pass taker=usb-pump cpu=2 waited_ms=3 kicked=0 owe_ms=105587 done_ms=105642
+5690: [svwit] quarry ok ms0=105947 ms=106192 gate_held=2/23
+5712: :: SCROLLVIEW: steps=200 clamp=ok blit=ok thumb=ok quarry=ok hw=ok tree=ok icons=ok columns=ok tabs=ok types=ok overlay=ok sidebar=ok cols=ok -> FAIL :: ring3=FAIL(page-events)
+5901: [exstk2] close-pass taker=usb-pump cpu=2 waited_ms=2 kicked=0 owe_ms=109259 done_ms=109274
+-- completion line 6205 --
+6205: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::

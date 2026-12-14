@@ -1,0 +1,35 @@
+== run r1 ==
+-- tree: HEAD 9051c07036357234af8f49a70b16c6fe7cee4960; git diff at run start: 0 lines --
+-- machine (uptime + free -g + qemu list + UNAOS_SMP at start; uptime at end) --
+ 07:17:16 up  3:50,  1 user,  load average: 1.46, 1.28, 2.32
+Mem:              22           4           1           0          16          17
+UNAOS_SMP=6
+ 07:34:20 up  4:07,  1 user,  load average: 3.03, 3.27, 3.31
+-- banner --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit (standing unrelated FAIL lines on the base too; completion is read from the sidecar) --
+rc=1
+-- sidecar --
+mode=full
+wall=900.7
+sha=9051c070
+completion=complete
+complete_line=6296
+log_sha256=07e4335a3605f9b0aaa11d2b1d5ff5728c6a2e38db229843584f02eb17d50eb1
+-- artifact (LC_ALL=C grep -a -o -F on kernel.elf) --
+  'U2-0b: a windowed ring-3 #DB kill' = 2
+  'stack=ist (a teardown off the task slab' = 1
+  'ring3-kill vec=' = 1
+  'site=exit (within a quarter' = 1
+  '[exstk2]' = 0
+-- awk: SCHED-X86 split, OVERFLOW, KERNEL PANIC, guard hit, U2-0b, ring3-kill, exit-room, [exstk2], SCROLLVIEW + its step lines, [svwit], LOGINRENDER --
+794: [stack] OVERFLOW task=lockreg-guard stack=0x367a088..0x367e088 fault=0x3679d28 rip=0x3c4f2166 via=df -> task halted
+3717: [stack] ring3-kill vec=1 off-slab rsp=0x3cb50ea0 -> task slab rsp=0x3956f10
+3722: [task] terminate id=96 name=u1b-dbwin cause=fault:1:0x10000000046 freed_kb=0 windows=1
+3723: :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS (owned=true killed=1 moved=1 cleared=true teardown=slab high=5888 of 32768 ist_db=224 of 8192 cpu=3) ::
+3893: :: LOGINRENDER: handler_max_ms=119 zero_pass_max_ms=119 worst_what=quarry.font:743 moved=wallpaper-probe:0,prefs-watch:15 -> FAIL :: bound_ms=100 anchor=desktop window=closed window_s=29 turns=121 zero_pass_turns=114
+5746: [scrollview] quarry step=3 dr=23 off=504 row y=193 differs from the full paint
+5777: [scrollview] pane step d=1000 off=8544 row y=383 differs from the full paint
+5782: :: SCROLLVIEW: steps=200 clamp=ok blit=ok thumb=ok quarry=FAIL(the blitted list differs from a full paint) hw=ok tree=ok icons=FAIL(the blitted pane differs from a full paint) columns=ok tabs=ok types=ok overlay=ok sideb
+-- completion line 6296 --
+6296: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::

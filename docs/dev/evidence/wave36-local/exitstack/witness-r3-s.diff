@@ -1,0 +1,78 @@
+diff --git a/unaos/crates/kernel/src/video/quarry/live.rs b/unaos/crates/kernel/src/video/quarry/live.rs
+index 735ac56f5..8f8b7ae97 100644
+--- a/unaos/crates/kernel/src/video/quarry/live.rs
++++ b/unaos/crates/kernel/src/video/quarry/live.rs
+@@ -5075,25 +5075,27 @@ pub fn scrollview_probe() -> Result<usize, &'static str> {
+     }
+     a.resize(g.w * g.h, 0);
+     b.resize(g.w * g.h, 0);
+-    list_rows_paint(&mut m, &mut a, 0, lvis);
++    let wms0 = crate::arch::ms(); let mut wg: u64 = 0; let mut wn: u32 = 0; let wgs = |wg: &mut u64, wn: &mut u32| { if crate::video::wm::wit_gate() { *wg |= 1 << (*wn).min(63); } *wn += 1; }; wgs(&mut wg, &mut wn);
++    list_rows_paint(&mut m, &mut a, 0, lvis); wgs(&mut wg, &mut wn);
+     let rows: [isize; 7] = [3, 7, -5, lvis as isize + 2, -1000, 1000, -3];
+     for (k, &dr) in rows.iter().enumerate() {
+         let st = view.step(dr * rh as isize);
+         view.offset = st.off;
+-        let painted = list_step_core(&mut m, &mut a, &st);
++        wgs(&mut wg, &mut wn); let painted = list_step_core(&mut m, &mut a, &st); wgs(&mut wg, &mut wn);
+         if st.blit_px > 0 && painted > st.blit_px + (st.strip.1 - st.strip.0) * vp.2 + 2 * rh * vp.2 {
+             return Err("a step painted more than its strip and the two selection rows");
+         }
+         b.iter_mut().for_each(|p| *p = 0);
+-        list_rows_paint(&mut m, &mut b, 0, lvis);
++        list_rows_paint(&mut m, &mut b, 0, lvis); wgs(&mut wg, &mut wn);
+         for y in vp.1..vp.1 + vp.3 {
+             let o = y * g.w;
+             if a[o + vp.0..o + vp.0 + vp.2] != b[o + vp.0..o + vp.0 + vp.2] {
+-                serial_println!("[scrollview] quarry step={} dr={} off={} row y={} differs from the full paint", k, dr, st.off, y);
++                serial_println!("[scrollview] quarry step={} dr={} off={} row y={} differs from the full paint", k, dr, st.off, y); { let wms1 = crate::arch::ms(); let mut c: Vec<u32> = alloc::vec![0; g.w * g.h]; list_rows_paint(&mut m, &mut c, 0, lvis); let (mut da, mut db, mut nd, mut fx) = (0usize, 0usize, 0usize, usize::MAX); for x in vp.0..vp.0 + vp.2 { let i = o + x; if a[i] != c[i] { da += 1; } if b[i] != c[i] { db += 1; } if a[i] != b[i] { nd += 1; if fx == usize::MAX { fx = x; } } } let rows_d = (vp.1..vp.1 + vp.3).filter(|yy| a[yy * g.w + vp.0..yy * g.w + vp.0 + vp.2] != b[yy * g.w + vp.0..yy * g.w + vp.0 + vp.2]).count(); let i = o + fx.min(g.w - 1); serial_println!("[svwit] quarry FAIL ms0={} ms_fail={} gate_mask={:#x} samples={} owed_close={} task={} rows_differing={} px_differing_in_row={} third_vs_step={} third_vs_full={} first_x={} a={:#x} b={:#x}", wms0, wms1, wg, wn, crate::video::wm::wit_close_owed(), crate::arch::sched::current_name().unwrap_or("-"), rows_d, nd, da, db, fx, a[i], b[i]); }
+                 return Err("the blitted list differs from a full paint");
+             }
+         }
+     }
++    serial_println!("[svwit] quarry ok ms0={} ms={} gate_mask={:#x} samples={}", wms0, crate::arch::ms(), wg, wn);
+     Ok(rows.len())
+ }
+ 
+diff --git a/unaos/crates/kernel/src/video/winmemory.rs b/unaos/crates/kernel/src/video/winmemory.rs
+index 6816410f7..f570390f0 100644
+--- a/unaos/crates/kernel/src/video/winmemory.rs
++++ b/unaos/crates/kernel/src/video/winmemory.rs
+@@ -421,3 +421,4 @@ pub(super) fn kick_queued() {
+ pub fn saves() -> u32 {
+     SAVES.load(Ordering::Relaxed)
+ }
++pub(super) fn wit_queued() -> bool { !QUEUE.lock().is_empty() }
+diff --git a/unaos/crates/kernel/src/video/wm.rs b/unaos/crates/kernel/src/video/wm.rs
+index 163100539..9d3e8cf7b 100644
+--- a/unaos/crates/kernel/src/video/wm.rs
++++ b/unaos/crates/kernel/src/video/wm.rs
+@@ -34163,9 +34163,11 @@ fn close_pass_owe() -> bool {
+     if !crate::arch::irqs_masked() {
+         return false; // an unmasked caller (the render lane, a fixture, the pump) paints at once, as before
+     }
+-    CLOSE_PASS_OWED.store(true, core::sync::atomic::Ordering::Release);
++    CLOSE_PASS_OWED.store(true, core::sync::atomic::Ordering::Release); WIT_OWE_MS.store(crate::arch::ms(), core::sync::atomic::Ordering::Relaxed);
+     true
+ }
++static WIT_OWE_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
++static WIT_TAKES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+ #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+ #[inline(always)]
+ fn close_pass_owe() -> bool {
+@@ -34191,9 +34193,15 @@ pub fn close_pass_run() {
+     if !CLOSE_PASS_OWED.swap(false, AcqRel) {
+         return;
+     }
++    let wq = winmemory::wit_queued(); let waited = crate::arch::ms().saturating_sub(WIT_OWE_MS.load(Relaxed));
+     composite();
+     winmemory::kick_queued();
++    if WIT_TAKES.fetch_add(1, Relaxed) < 64 { serial_println!("[exstk2] close-pass taker={} cpu={} waited_ms={} kicked={} owe_ms={} done_ms={}", crate::arch::sched::current_name().unwrap_or("-"), crate::arch::sched::meter_current_cpu(), waited, wq as u8, WIT_OWE_MS.load(Relaxed), crate::arch::ms()); }
+ }
+ #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+ #[inline(always)]
+ pub fn close_pass_run() {}
++#[cfg(all(target_arch = "x86_64", feature = "wc"))] pub fn wit_close_owed() -> bool { CLOSE_PASS_OWED.load(core::sync::atomic::Ordering::Relaxed) }
++#[cfg(target_arch = "x86_64")] pub fn wit_gate() -> bool { COMP_GATE.load(core::sync::atomic::Ordering::Relaxed) }
++#[cfg(not(target_arch = "x86_64"))] pub fn wit_gate() -> bool { false }
++#[cfg(not(all(target_arch = "x86_64", feature = "wc")))] pub fn wit_close_owed() -> bool { false }

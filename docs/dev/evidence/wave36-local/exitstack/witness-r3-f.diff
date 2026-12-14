@@ -1,0 +1,23 @@
+diff --git a/unaos/crates/kernel/src/video/quarry/live.rs b/unaos/crates/kernel/src/video/quarry/live.rs
+index 735ac56f5..6abfe94ec 100644
+--- a/unaos/crates/kernel/src/video/quarry/live.rs
++++ b/unaos/crates/kernel/src/video/quarry/live.rs
+@@ -5089,7 +5089,7 @@ pub fn scrollview_probe() -> Result<usize, &'static str> {
+         for y in vp.1..vp.1 + vp.3 {
+             let o = y * g.w;
+             if a[o + vp.0..o + vp.0 + vp.2] != b[o + vp.0..o + vp.0 + vp.2] {
+-                serial_println!("[scrollview] quarry step={} dr={} off={} row y={} differs from the full paint", k, dr, st.off, y);
++                serial_println!("[scrollview] quarry step={} dr={} off={} row y={} differs from the full paint", k, dr, st.off, y); { let mut c: Vec<u32> = alloc::vec![0; g.w * g.h]; list_rows_paint(&mut m, &mut c, 0, lvis); let (mut da, mut db, mut nd, mut x0, mut x1) = (0usize, 0usize, 0usize, usize::MAX, 0usize); for yy in vp.1..vp.1 + vp.3 { for x in vp.0..vp.0 + vp.2 { let i = yy * g.w + x; if a[i] != c[i] { da += 1; } if b[i] != c[i] { db += 1; } if a[i] != b[i] { nd += 1; x0 = x0.min(x); x1 = x1.max(x); } } } let rows_d = (vp.1..vp.1 + vp.3).filter(|yy| a[yy * g.w + vp.0..yy * g.w + vp.0 + vp.2] != b[yy * g.w + vp.0..yy * g.w + vp.0 + vp.2]).count(); let i = o + x0.min(g.w - 1); serial_println!("[svwit] quarry FAIL px_a_vs_b={} rows={} x={}..{} of vp x={}..{} third_vs_step={} third_vs_full={} at_first a={:#x} b={:#x} c={:#x} ink={:#x} surface={:#x} gate_now={} ms={}", nd, rows_d, x0, x1, vp.0, vp.0 + vp.2, da, db, a[i], b[i], c[i], theme::text_primary(), theme::surface_content(), crate::video::wm::wit_gate(), crate::arch::ms()); }
+                 return Err("the blitted list differs from a full paint");
+             }
+         }
+diff --git a/unaos/crates/kernel/src/video/wm.rs b/unaos/crates/kernel/src/video/wm.rs
+index 6ab81c480..4523c0bb6 100644
+--- a/unaos/crates/kernel/src/video/wm.rs
++++ b/unaos/crates/kernel/src/video/wm.rs
+@@ -34199,3 +34199,5 @@ pub fn close_pass_run() {
+ #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+ #[inline(always)]
+ pub fn close_pass_run() {}
++#[cfg(target_arch = "x86_64")] pub fn wit_gate() -> bool { COMP_GATE.load(core::sync::atomic::Ordering::Relaxed) }
++#[cfg(not(target_arch = "x86_64"))] pub fn wit_gate() -> bool { false }

@@ -1,0 +1,34 @@
+== run f5 ==
+-- tree: HEAD 9051c07036357234af8f49a70b16c6fe7cee4960; git diff at run start: 23 lines --
+-- machine (uptime + free -g + qemu list + UNAOS_SMP at start; uptime at end) --
+ 06:45:05 up  3:17,  1 user,  load average: 1.33, 2.71, 3.84
+Mem:              22           4           2           0          16          18
+UNAOS_SMP=6
+ 07:01:58 up  3:34,  1 user,  load average: 1.35, 3.06, 4.24
+-- banner --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit (standing unrelated FAIL lines on the base too; completion is read from the sidecar) --
+rc=1
+-- sidecar --
+mode=full
+wall=900.9
+sha=9051c070-dacc1ab
+completion=complete
+complete_line=6363
+log_sha256=34b7cc4d7a1a7696f3363c7dc94b5d660efb318c01750715611669f04aff151b
+-- artifact (LC_ALL=C grep -a -o -F on kernel.elf) --
+  'U2-0b: a windowed ring-3 #DB kill' = 2
+  'stack=ist (a teardown off the task slab' = 1
+  'ring3-kill vec=' = 1
+  'site=exit (within a quarter' = 1
+  '[exstk2]' = 0
+-- awk: SCHED-X86 split, OVERFLOW, KERNEL PANIC, guard hit, U2-0b, ring3-kill, exit-room, [exstk2], SCROLLVIEW + its step lines, [svwit], LOGINRENDER --
+783: [stack] OVERFLOW task=lockreg-guard stack=0x3641108..0x3645108 fault=0x3640da8 rip=0x3c4be0d6 via=df -> task halted
+3779: [stack] ring3-kill vec=1 off-slab rsp=0x3cb90ea0 -> task slab rsp=0x3957ee0
+3785: [task] terminate id=103 name=u1b-dbwin cause=fault:1:0x10000000046 freed_kb=0 windows=1
+3786: :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS (owned=true killed=1 moved=1 cleared=true teardown=slab high=5880 of 32768 ist_db=224 of 8192 cpu=3) ::
+3955: :: LOGINRENDER: handler_max_ms=195 zero_pass_max_ms=176 worst_what=quarry.font:1202 moved=wallpaper-probe:0,prefs-watch:15 -> FAIL :: bound_ms=100 anchor=desktop window=closed window_s=29 turns=121 zero_pass_turns=110
+5863: [scrollview] pane step d=6 off=979 row y=383 differs from the full paint
+5867: :: SCROLLVIEW: steps=200 clamp=ok blit=ok thumb=ok quarry=ok hw=ok tree=ok icons=FAIL(the blitted pane differs from a full paint) columns=ok tabs=ok types=ok overlay=ok sidebar=ok cols=ok -> FAIL :: ring3=FAIL(page-event
+-- completion line 6363 --
+6363: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
