@@ -2450,5 +2450,5 @@ refs/remotes/origin/exec-rmbp-vugfeasupports b31ea4cf IN-FLIGHT cloud           
 refs/remotes/origin/exec-rmbp-amberusage   8b564663 IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-striarender  c1463946 IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-vugstudy     8b8eb03c IN-FLIGHT cloud                     2026-12-15
-refs/remotes/origin/exec-rmbp-striahostroads 5e8fc91f IN-FLIGHT cloud                     2026-12-15
+refs/remotes/origin/exec-rmbp-striahostroads 6ac00389 IN-FLIGHT cloud                     2026-12-15
 refs/remotes/origin/exec-rmbp-striaexport  5e8fc91f IN-FLIGHT cloud                     2026-12-15
