@@ -31,7 +31,7 @@ fn witness_ok<D: ::unafs::BlockDevice>(fs: &mut UnaFS<D>) -> bool {
     fs.read_data(id, 0, WITNESS.len() as u64).is_ok_and(|d| d == WITNESS)
 }
 
-/// Find or make `/var/tmp`, replace `unafsgrow.img` with `bytes`, and read it back.
+/// Find or make `/var/tmp`, write `unafsgrow.img` (a name this run makes) with `bytes`, read it back, remove it.
 fn persist(k: &mut crate::fs::unafs::KernelUnaFS, bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
     let root = k.superblock.root_inode;
     let var = match k.resolve_path("/var") {
@@ -42,12 +42,15 @@ fn persist(k: &mut crate::fs::unafs::KernelUnaFS, bytes: &[u8]) -> Result<Vec<u8
         Ok(id) => id,
         Err(_) => k.mkdir(var, "tmp".into()).map_err(|_| "mkdir /var/tmp failed")?,
     };
+    // FIXTURESAFE (SR10275): an image already at that name (the person's, or a stopped run's) is left as it is and the
+    // leg runs in RAM (it used to be unlinked first). The image this run makes is removed once read back.
     if k.resolve_path("/var/tmp/unafsgrow.img").is_ok() {
-        k.unlink(tmp, NAME).map_err(|_| "unlink of the old image failed")?;
+        return Err("name-exists /var/tmp/unafsgrow.img (left as it is)");
     }
     let id = k.create_file(tmp, NAME.into()).map_err(|_| "create failed")?;
-    k.write_data(id, 0, bytes).map_err(|_| "write failed")?;
-    k.read_data(id, 0, bytes.len() as u64).map_err(|_| "readback failed")
+    let back = k.write_data(id, 0, bytes).map_err(|_| "write failed").and_then(|_| k.read_data(id, 0, bytes.len() as u64).map_err(|_| "readback failed"));
+    let _ = k.unlink(tmp, NAME);
+    back
 }
 
 pub fn selftest() {
