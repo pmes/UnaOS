@@ -350,6 +350,40 @@ pub fn selftest() {
             }
             let _ = mt.unlink(f, KERNEL_PRINCIPAL);
         }
+        // B1 (SR10269) fat-reap-other-medium: a FAT file unlinked while open, whose medium is swapped before the last
+        // close, is never freed on the medium in the slot at reap time. The swap is the table's own record of the medium
+        // made to name another one (`pathwit_pretend_other_medium`); the cluster must stay allocated on this medium.
+        #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+        {
+            let f = "/PAWITRM.TXT";
+            let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+            match (mt.put_file(f, b"medium", KERNEL_PRINCIPAL).is_ok(), crate::fs::openobj::open_obj(f, true, false, KERNEL_PRINCIPAL).ok()) {
+                (true, Some(pin)) => {
+                    let src = match pin.key { crate::fs::openobj::ObjKey::Fat { source, .. } => Some(source), _ => None };
+                    let unlinked = mt.unlink(f, KERNEL_PRINCIPAL).is_ok();
+                    let cl = crate::fs::openobj::pathwit_pretend_other_medium(&pin);
+                    let io_refused = crate::fs::openobj::read_obj(&pin, 0, 6).is_err();
+                    drop(pin);
+                    crate::fs::openobj::reap();
+                    let fs = src.and_then(|x| crate::fs::fat::mount_source(x).ok());
+                    let kept = match (cl, fs.as_ref()) {
+                        (Some(c), Some(fs)) if c >= 2 => fs.fat_entry_copy(c, 0).is_ok_and(|v| v != 0),
+                        _ => false,
+                    };
+                    let ok = unlinked && cl.is_some() && io_refused && kept;
+                    serial_println!("[pathauth] probe=fat-reap-other-medium unlinked={} io-refused={} chain-kept={} -> {}", unlinked, io_refused, kept, if ok { "refused (nothing freed on the other medium)" } else { "SERVED (hole: the orphan's chain was freed on the medium in the slot)" });
+                    if ok { t.refused += 1 } else { t.hole("fat-reap-other-medium") }
+                    // The chain is this medium's lost clusters now: give them back.
+                    if let (Some(c), Some(fs)) = (cl, fs) {
+                        if kept {
+                            let _ = fs.free_chain(c);
+                        }
+                    }
+                }
+                _ => serial_println!("[pathauth] probe=fat-reap-other-medium skip (could not make the file)"),
+            }
+            let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        }
         let pp = "/OTHER.BIN";
         let fresh = !exists(&mt, pp);
         if fresh && mt.put_file(pp, LEAF_BYTES, KERNEL_PRINCIPAL).is_ok() && owner_row("OTHER.BIN", true) {

@@ -66,12 +66,16 @@ struct FatEnt {
     off: usize,
     cluster: u32,
     size: u32,
+    /// The medium the pin was taken on: `FatFs::volume_fingerprint` (BS_VolID, cluster count) at bind time. Every use
+    /// and the reap compare it with the medium in the slot now (B1: a swapped card is another medium).
+    fp: (u32, u32),
 }
 
 /// A queued orphan whose last pin went.
 enum Reap {
     Native(u64),
-    Fat(crate::fs::fat::BlockSource, u32),
+    /// source, first cluster, the pin's instance, the medium's fingerprint at bind time.
+    Fat(crate::fs::fat::BlockSource, u32, u32, (u32, u32)),
 }
 
 static OPEN: crate::sync::Mutex<BTreeMap<(MountKey, u64), Entry>> = crate::sync::Mutex::new(BTreeMap::new());
@@ -110,12 +114,13 @@ impl Drop for Pin {
                     t.remove(&k);
                 }
                 match last {
-                    Some((State::Orphan, Some(f))) => Some((f.source, f.cluster)),
+                    Some((State::Orphan, Some(f))) => Some((f.source, f.cluster, f.fp)),
                     _ => None,
                 }
             });
-            if let Some((src, cl)) = reap {
-                crate::arch::without_interrupts(|| REAP.lock().push(Reap::Fat(src, cl)));
+            if let Some((src, cl, fp)) = reap {
+                let inst = self.mk.inst;
+                crate::arch::without_interrupts(|| REAP.lock().push(Reap::Fat(src, cl, inst, fp)));
                 REAP_PENDING.store(true, core::sync::atomic::Ordering::Release);
             }
         }
@@ -190,7 +195,7 @@ pub fn reap() {
     for r in all {
         match r {
             Reap::Native(id) => ids.push(id),
-            Reap::Fat(src, cl) => fat_reap(src, cl),
+            Reap::Fat(src, cl, inst, fp) => fat_reap(src, cl, inst, fp),
         }
     }
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
@@ -371,6 +376,7 @@ fn fat_inst(source: crate::fs::fat::BlockSource) -> u32 {
 #[allow(clippy::too_many_arguments)]
 fn fat_bind(vol: u64, source: crate::fs::fat::BlockSource, lba: u64, off: usize, raw: [u8; 32], path: &str, write: bool, who: &str) -> Result<ObjRef, VfsError> {
     let mk = MountKey { vol, inst: fat_inst(source) };
+    let fp = crate::fs::fat::mount_source(source).map_err(|_| VfsError::Backend("io"))?.volume_fingerprint();
     let rec = pathauth_core::FatPinRec::of(&raw);
     let size = u32::from_le_bytes([raw[28], raw[29], raw[30], raw[31]]);
     let serial = open_table(|t| {
@@ -384,7 +390,7 @@ fn fat_bind(vol: u64, source: crate::fs::fat::BlockSource, lba: u64, off: usize,
         });
         Ok(found.unwrap_or_else(|| {
             let s = FAT_SERIAL.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            t.insert((mk, s), Entry { count: 1, state: State::Live, fat: Some(FatEnt { source, lba, off, cluster: rec.cluster, size }) });
+            t.insert((mk, s), Entry { count: 1, state: State::Live, fat: Some(FatEnt { source, lba, off, cluster: rec.cluster, size, fp }) });
             s
         }))
     })?;
@@ -400,6 +406,12 @@ fn fat_now(pin: &Pin) -> Result<(State, u32, u32, bool), VfsError> {
     }
     let ent = open_table(|t| t.get(&(pin.mk, serial)).map(|e| (e.state, e.fat)));
     let Some((state, Some(f))) = ent else { return Err(VfsError::NoSuchPath) };
+    // B1 (SR10269): the medium in the slot now is the one the pin was taken on (an instance-0 mount — the boot FAT, the
+    // store — has no instance to compare, so the fingerprint is the only check there; asked in every state).
+    if !same_medium(source, f.fp) {
+        serial_println!("[openobj] io refused reason=medium-changed path={}", pin.path);
+        return Err(VfsError::Backend("io"));
+    }
     match state {
         State::Gone => Err(VfsError::NoSuchPath),
         State::Orphan => Ok((State::Orphan, f.cluster, f.size, false)),
@@ -522,7 +534,8 @@ pub fn fat_begin_unlink(source: crate::fs::fat::BlockSource, lba: u64, off: usiz
         for e in t.values_mut() {
             if e.state == State::Live && e.count > 0 && e.fat.is_some_and(|f| f.source == source && f.lba == lba && f.off == off) {
                 e.state = State::Unlinking;
-                e.fat = Some(FatEnt { source, lba, off, cluster, size });
+                let fp = e.fat.map(|f| f.fp).unwrap_or((0, 0));
+                e.fat = Some(FatEnt { source, lba, off, cluster, size, fp });
                 any = true;
             }
         }
@@ -545,9 +558,21 @@ pub fn fat_end_unlink(source: crate::fs::fat::BlockSource, lba: u64, off: usize,
     })
 }
 
-/// Free a FAT orphan's chain (its last pin went). The volume gone: the entry is dropped (lost clusters, benign).
-fn fat_reap(source: crate::fs::fat::BlockSource, cluster: u32) {
+/// Is the medium mounted at `source` now the one whose fingerprint is `fp`?
+fn same_medium(source: crate::fs::fat::BlockSource, fp: (u32, u32)) -> bool {
+    crate::fs::fat::mount_source(source).is_ok_and(|fs| fs.volume_fingerprint() == fp)
+}
+
+/// Free a FAT orphan's chain (its last pin went) — only on the medium it was pinned on: the same instance (a removable
+/// slot) and the same volume fingerprint. Anything else drops the record; the chain is lost on the medium that left
+/// (benign: lost clusters, never another file's).
+fn fat_reap(source: crate::fs::fat::BlockSource, cluster: u32, inst: u32, fp: (u32, u32)) {
+    if inst != 0 && crate::fs::volbind::instance_of(crate::fs::volbind::Key::Src(source)) != Some(inst) {
+        serial_println!("[openobj] fat orphan dropped reason=instance-gone");
+        return;
+    }
     match crate::fs::fat::mount_source(source) {
+        Ok(fs) if fs.volume_fingerprint() != fp => serial_println!("[openobj] fat orphan dropped reason=medium-changed"),
         Ok(fs) => match fs.free_chain(cluster) {
             Ok(c) => serial_println!("[openobj] fat orphan freed clusters={}", c.len()),
             Err(_) => serial_println!("[openobj] fat orphan dropped reason=chain"),
@@ -638,4 +663,16 @@ pub fn current_path(pin: &Pin) -> Result<String, VfsError> {
             }
         }
     }
+}
+
+/// B1 witness (SR10269): make the table remember `pin`'s FAT object as taken on ANOTHER medium (its fingerprint
+/// flipped), which is what a card swap leaves behind; returns the first cluster the entry holds. Test images only.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn pathwit_pretend_other_medium(pin: &Pin) -> Option<u32> {
+    let ObjKey::Fat { serial, .. } = pin.key else { return None };
+    open_table(|t| {
+        let f = t.get_mut(&(pin.mk, serial))?.fat.as_mut()?;
+        f.fp.0 ^= 0x5a5a_5a5a;
+        Some(f.cluster)
+    })
 }
