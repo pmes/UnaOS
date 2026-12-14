@@ -490,3 +490,51 @@ round. Everything below is by reading the code.
    - The structural bounds also hold: 4 descriptors per process (`NFILE`) and 16 open-file rows (`NOPENFILE`).
 
 Not run: kernel8-test (base red, as above), the whole `./arroyo check`, mutations, a spec replay.
+
+## R18 (the R17/R17b review's conditions; the last round on this branch): the witness at 2ff025888
+
+Lane `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300`, clean tree at 2ff025888, run once (rc=1, run to its end, not
+truncated: 2727 lines; one other seat's QEMU at its start). FATREPLACE PASS at line 1969 of
+`r18-testfat-sf-serial.log`, the same fields as R17 and R17b; excerpt `r18-testfat-sf-excerpt.log`.
+
+Red: the six base reds plus `SERIALTX`, which is not in FIXTURE_FLAKES:
+`masked_b=135 (want 0) ... residue=7 dropped=0` (serial line 1095). It is not from this round: R18's diff reaches x86
+only as one constant `false` argument to `defer_old`, which answers `false` off aarch64 EL0, and SERIALTX passed at
+fde95351f and 83aac1e34. It was not re-run.
+
+Type-checks once at 2ff025888: x86 (witness) and aarch64 (witness, virt_el0), 0 errors, and no warnings beyond R17b's.
+
+**The aarch64 changes of R15, R16, R17, R17b and R18 have run on NO lane.** x86 does not compile them. The one
+aarch64 lane that mounts the EL0 FAT volume (`./arroyo kernel8-test`) stops at its pre-boot banner-cert base red
+(R17). They are owed ONE kernel8-test run once that lane's base red is fixed (another worker is on it).
+
+All references are `arch/aarch64/syscall.rs` unless named.
+
+1. **The reaper acts on what a pass did.**
+   - `free_orphan_chain` (5060) returns `Reap::{Freed, Requeued, Orphaned}` (28036). The reaper (5338) returns the
+     FREE_WORK unit on Freed or Orphaned, never on Requeued. The global flag is gone.
+   - The double-orphan fixture admits its two pending rows (21810 and the next mark) and frees through
+     `queue_chain_free` (21832). It then waits for FREE_WORK to drain before its fresh-mount check, so the count
+     cannot drift.
+2. **Zero-wait lock.** The reaper takes the volume lock with `replace::vol_try_lock` (fs/fat/replace.rs:177: one
+   compare-and-swap, re-entrant by owner) at 5329. On busy, and on a Busy mount or free inside `free_orphan_chain`,
+   the head goes to the queue's TAIL (`deferred_free_push_tail`, 28046; the pop takes the last), then the reaper
+   yields. There is no 4 x `hw_wait_budget` spin.
+3. **No reaper.** The reaper marks itself live (5312). `FreeAdmit::take` prints one loud `U11-defer: WARNING` line
+   (28073) when no reaper task runs. QUEUE REAPEREVERYWHERE is filed.
+4. **Empty files.** `FatBackend` unlink and truncate(0) (fs/vfs.rs:1549, 1519) call `defer_old` with no
+   `first != 0` short-circuit, so an EL0 opener of an empty file gets its row marked. A pending head of 0 is never
+   queued and holds no admission.
+5. **sys_unlink after slot recycling. BUILT, with one field.**
+   - `OpenFileRow.name_gone` (4923) is set when a NAME is deleted:
+     - `sys_unlink`'s own row (27956);
+     - every live row of the slot when `openfile_mark_pending_or_none_by_dir` is called with `gone`: from
+       `sys_unlink`'s other-row mark, `bus_rm`, `bus_write`'s truncate, and `FatBackend` unlink/truncate.
+   - A replace passes `gone = false` (its name stays), so a replace's defer is told apart from an unlink by that one
+     field.
+   - `sys_unlink` through a row whose name is gone answers ENOENT: before the ACL clear (9346; the field only ever
+     turns true) and again under NAMESPACE before the `0xE5` (9387).
+   - The reviewer's sequence: A and B share F's row; A unlinks (the row gets `name_gone`); G reuses the slot on a new
+     row; B's `sys_unlink` answers ENOENT and G stays.
+   - Not covered: a descriptor's other paths (read, write, grants) on a recycled slot. That is QUEUE (16), with the
+     0-cluster compares.
