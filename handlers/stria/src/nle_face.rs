@@ -3205,7 +3205,7 @@ impl Face {
         let word = v.split_ascii_whitespace().next().filter(|w| matches!(*w, "gain-" | "gain+" | "gain" | "fade-in" | "fade-out" | "fade-both"))?; // STRIAFADEBOTH (SR9233): the message line prints both fades
         if let Some(r) = self.tc_amount_verb(v) { return Some(r); } // STRIATCENTRYFADE (SR9904): a timecode length through the typed reader, its fault named (file tail)
         match self.state.verb(v) {
-            Some(Ok(())) => self.track_gain_note(self.state.acting().map(|c| audio_line(word, &c, &self.set_clips()))), // STRIANOSEL (SR1338): the clip a nothing-selected word acted on too; // STRIAFADESLINE (SR9254): the line names the set (file tail); STRIACLIPGAINMSG (SR9893): the success line is the face note (file tail)
+            Some(Ok(())) => self.track_gain_note(self.state.acting().map(|c| audio_line(word, &c, &self.state.set_clips()))), // STRIANOSEL (SR1338): the clip a nothing-selected word acted on too; // STRIAFADESLINE (SR9254): the line names the set (file tail); STRIACLIPGAINMSG (SR9893): the success line is the face note (file tail)
             Some(Err(e)) => self.notes.error = Some(format!("{word}: {e}")),
             None => return None,
         }
@@ -3220,12 +3220,7 @@ impl Face {
 // two or more the line is the primary's fades plus ` on <n> clips` when every clip of the set has them, else
 // `fade-in <lo..hi>, fade-out <lo..hi> on <n> clips` (STRIAGAINRANGE SR9284) (a bare fade-in / fade-out skips a clip the playhead is off). A one-clip line is unchanged.
 // `Ctrl+Shift+B` / `Meta+Shift+B` (KEYS) fire the bare `fade-both` word (clear) through `Face::verb`.
-impl Face {
-    /// Every clip of the selection's set, in set order.
-    fn set_clips(&self) -> Vec<Clip> {
-        self.state.set.iter().filter_map(|&(t, i)| self.state.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).copied()).collect()
-    }
-}
+// STRIAWORDROAD C (LEDGER SR1347): the set's clips are timeline_core's `EditorState::set_clips` (both faces).
 
 
 #[cfg(test)]

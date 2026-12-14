@@ -98,6 +98,11 @@ impl EditorState {
         self.selection = None;
         self.set.clear();
     }
+    /// STRIAWORDROAD C (LEDGER SR1347): every clip of the selection's set, in set order (an index no longer in the timeline
+    /// is skipped). Both faces read it (the host face's gain / fade line names the set; it composed this itself before).
+    pub fn set_clips(&self) -> Vec<Clip> {
+        self.set.iter().filter_map(|&(t, i)| self.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).copied()).collect()
+    }
     /// Move the playhead to `t`, clamped to `0..=timeline.end()`.
     pub fn seek(&mut self, t: i64) {
         self.playhead = t.clamp(0, self.timeline.end().max(0));
@@ -9264,7 +9269,7 @@ impl EditorState {
     /// Move the selection so its earliest start (`end`: its latest end) lands on the playhead; see the block comment.
     pub fn move_here(&mut self, end: bool) -> Result<(), EditError> {
         let primary = self.selection.ok_or(EditError::NoClip)?;
-        let clips: Vec<Clip> = self.set.iter().filter_map(|&(t, i)| self.timeline.tracks.get(t)?.clips.get(i).copied()).collect();
+        let clips: Vec<Clip> = self.set_clips(); // STRIAWORDROAD C (SR1347): the ONE reader of the set's clips
         let edge = if end { clips.iter().map(|c| c.end()).max() } else { clips.iter().map(|c| c.at).min() };
         let delta = self.playhead - edge.ok_or(EditError::NoClip)?;
         if delta == 0 {

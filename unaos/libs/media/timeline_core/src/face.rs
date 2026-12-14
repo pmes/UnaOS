@@ -1295,7 +1295,7 @@ mod facepress_tests {
 // count undo. It now runs this module's key road: a ring byte -> [`word`] (its `KeyIn::Ring` arm reads
 // [`ring_word_row`], the ONE ring door), the help toggle / dismiss -> [`route`], the help rows -> [`ring_help_rows`] over
 // the existing [`keys::help_rows`]. The door answers the rows the table says the on-UnaOS face answers: a
-// [`keys::Faces::Host`] row (the host face alone) has no key on the ring even when its byte arrives (Escape, Ctrl+s, ..).
+// [`keys::Faces::Host`] row (the host face alone) has no key on the ring even when its byte arrives (Ctrl+s, Ctrl+g, ..; Escape and Ctrl+Return are Both since STRIAWORDROAD C SR1347).
 // Which bytes ARRIVE is the platform's fact (the kernel's keyboard fold; Home / End send none yet): the face hands it in.
 
 /// The row the ring door answers for a ring byte: [`keys::ring_row`]'s row unless the table gives it to the host face alone.
@@ -1404,7 +1404,8 @@ mod onekeyskernel_tests {
         assert_eq!(host_only, keys::HOST_PERFORMERS.len(), "host-only rows with a ring byte: one per HOST_PERFORMERS word");
         // the kernel Player's witness keys (player.rs `tests nle` keys leg): s ] u, then f
         assert_eq!([ring(b's'), ring(b']'), ring(b'u'), ring(b'f')], [Some("split"), Some("]"), Some("undo"), Some("size")]);
-        assert_eq!(ring(0x1B), None, "Escape is the host's cancel");
+        assert_eq!(ring(0x1B), Some("cancel"), "Escape is Both (STRIAWORDROAD C SR1347; was the host's cancel, None on the ring)");
+        assert_eq!(ring(0x8E), Some("enter"), "Ctrl+Return opens the entry line on both faces (STRIAWORDROAD C SR1347)");
     }
 
     /// R134 on the ring: h history, 1..6 grade, b / B nudge, Left / Right one frame; H and 7 nothing.

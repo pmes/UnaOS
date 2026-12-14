@@ -48,6 +48,8 @@ stria | word | WORDS refit                 # census: 3 untied WORDS (tests.rs, r
 # exporter's facts, `EntryVocab`, and one usage adapter, `face_usage`).
 stria | distinct | ENTRY_ARGS ENTRY_USAGE arg_matches aac_rate_hint arg_values  # census: 0 (6c5b1b124 + SR1345)
 stria | word | entry_usage arg_kind        # census: 0
+# STRIAWORDROAD C (LEDGER SR1347): the selection set's clips are `EditorState::set_clips` (the host composed them itself).
+stria | word | set_clips                   # census: 0
 
 aether | core | owed                # the ONE paint core under unaos/libs/web/ (QUEUE.md 2026-12-01 row), not built yet
 aether | charter | Aether

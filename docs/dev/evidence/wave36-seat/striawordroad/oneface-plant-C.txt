@@ -1,0 +1,3 @@
+clean rc=0 ONEFACE: apps=2 stria=8 aether=12 files=673 kernel_decls=36098 findings=20 baseline=20 new=0 stale=0 -> PASS
+plant set_clips in nle_face.rs rc=1 ONEFACE: NEW   oneface|handlers/stria/src/nle_face.rs|set_clips  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+removed rc=0 ONEFACE: apps=2 stria=8 aether=12 files=673 kernel_decls=36098 findings=20 baseline=20 new=0 stale=0 -> PASS
