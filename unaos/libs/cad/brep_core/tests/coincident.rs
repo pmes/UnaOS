@@ -186,15 +186,11 @@ fn coaxial_cylinders_of_one_radius_stack_and_cut() {
     // faces left as two (4 faces).
     let lo = cyl(0.0, 0.0, 0.0, r2, 3.0, 1.0, 0.0);
     check("stacked", &union(&lo, &cyl(0.0, 0.0, 3.0, r2, 4.0, 1.0, 0.0), T).expect("stack"), 28.0 * PI, 36.0 * PI, 4);
-    // Seams 1 rad apart: the shared circle is split at both seams. The body validates and its mass is the closed form;
-    // tess.rs snaps a cylinder face's boundary to its uniform u grid and refuses the seam vertex off it by name
-    // (`Triangulation`), owed VUG-BREP-TESS-CHAIN.
+    // Seams 1 rad apart: the shared circle is split at both seams, so each side face's top / bottom is a chain of two
+    // arcs off its uniform u grid; tess.rs (VUGCOINCIDENT 2/2) zips the strip between the chains, and the mesh is
+    // watertight with its volume within chord x area (`check`).
     let turned = union(&lo, &cyl(0.0, 0.0, 3.0, r2, 4.0, 1.0, 1.0), T).expect("stack, seams apart");
-    assert_eq!(validate(&turned, T).expect("validates").faces, 4);
-    let m = properties(&turned, T).unwrap();
-    println!("stacked, seams 1 rad apart: volume rel {:e}, area rel {:e}", rel(m.volume, 28.0 * PI), rel(m.area, 36.0 * PI));
-    assert!(rel(m.volume, 28.0 * PI) <= PIN_V && rel(m.area, 36.0 * PI) <= PIN_A);
-    assert!(matches!(tessellate(&turned, CHORD, T), Err(Refusal::Triangulation { .. })));
+    check("stacked, seams 1 rad apart", &turned, 28.0 * PI, 36.0 * PI, 4);
     // Overlapping z 0..10 and 5..15 (seams on one generator).
     let a = cyl(0.0, 0.0, 0.0, r2, 10.0, 1.0, 0.0);
     let b = cyl(0.0, 0.0, 5.0, r2, 10.0, 1.0, 0.0);
@@ -205,6 +201,37 @@ fn coaxial_cylinders_of_one_radius_stack_and_cut() {
     // Union: A's side face kept whole (6b), B's upper part, A's bottom, B's top.
     check("cylinder union coaxial", &union(&a, &b, T).expect("union"), 60.0 * PI, 60.0 * PI + 8.0 * PI, 4);
     empty("cylinder minus itself", &difference(&a, &a.clone(), T).expect("difference"));
+}
+
+#[test]
+fn a_cylinder_side_off_its_u_grid_tessellates_watertight_and_converges() {
+    // VUGCOINCIDENT 2/2: the stacked coaxial cylinders with seams 1 rad apart (r 2, heights 3 + 4). At each chord the
+    // mesh is closed and edge-manifold (every directed edge once, its reverse present; chi = 2), and the triangle sums
+    // approach the closed forms V = pi 4 7, A = 2 pi 2 7 + 2 pi 4 as the chord shrinks (the inscribed polygon's
+    // deficit falls with the chord).
+    let lo = cyl(0.0, 0.0, 0.0, 2.0, 3.0, 1.0, 0.0);
+    let turned = union(&lo, &cyl(0.0, 0.0, 3.0, 2.0, 4.0, 1.0, 1.0), T).unwrap();
+    let (v, a) = (28.0 * PI, 36.0 * PI);
+    let mut last = (f64::INFINITY, f64::INFINITY);
+    for chord in [0.05, 0.01, 0.002] {
+        let t = tessellate(&turned, chord, T).expect("tessellate");
+        assert_eq!(manifold_chi(&t.mesh).expect("watertight"), 2, "chord {chord}");
+        let mv = mesh_volume(&t.mesh);
+        let ma: f64 = t
+            .mesh
+            .triangles
+            .iter()
+            .map(|tr| {
+                let (p, q, r) = (t.mesh.positions[tr[0] as usize], t.mesh.positions[tr[1] as usize], t.mesh.positions[tr[2] as usize]);
+                (q - p).cross(r - p).mag() * 0.5
+            })
+            .sum();
+        let (ev, ea) = ((mv - v).abs(), (ma - a).abs());
+        println!("chord {chord}: mesh volume {mv} (err {ev:e}), mesh area {ma} (err {ea:e}), {} triangles", t.mesh.triangles.len());
+        assert!(ev <= chord * a && ea <= chord * a, "chord {chord}");
+        assert!(ev < last.0 && ea < last.1, "chord {chord}: the error falls");
+        last = (ev, ea);
+    }
 }
 
 // --- the identities, every flush pair ------------------------------------------------------------------------------

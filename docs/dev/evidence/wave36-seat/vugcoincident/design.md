@@ -251,3 +251,12 @@ sketch frame moved along its normal, the default way a second sketch is placed o
 generator and supported; a sketch frame turned about the axis turns the seam, and an overlapping pair then refuses
 "partial overlap of coincident cylinder faces" (stacked, touching only along a circle, is supported at any seam angle).
 A user meets the refusal only by overlapping two equal coaxial cylinders drawn in differently-oriented sketch frames.
+
+2/2 (the seat's grant after item 3: "brep_core/src/tess.rs, as a SECOND commit (same ledger id, 2/2)"): tess.rs
+`strip`. A cylinder face whose boundary carries a node the uniform u grid does not meet (or does not use) is the strip
+between its bottom and top node chains, zipped by u, with a fan from the second node of a chain over each straight
+side's nodes; each triangle counter-clockwise in (u, v), flipped with the face, every boundary node used (watertight),
+the chord witness unchanged (a miss halves the step). Where the grid meets every boundary node the grid is kept, so
+every face that tessellated before tessellates byte-for-byte as before (cones, spheres, tori keep the grid road and its
+Triangulation refusal). What a face shows for the offset-seam stacked cylinder: commit 1 alone, the refusal
+`Triangulation` at that body; with 2/2, the cylinder drawn, closed, at the face's chord.
