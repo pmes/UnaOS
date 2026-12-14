@@ -5963,10 +5963,13 @@ x86_vugcad_typist() { # $1 = QMP port, $2 = the capture arroyo is about to write
         echo "[typist] vugcad sequence typed: login / bg /apps/VUGCAD.ELF --selftest" >&2
         return 0
     fi
-    # leg 1: an app that never reads CLOSE_REQ. Held on `[crispy] theme=` ALONE: the K2 run of 2026-12-14 (wc build,
-    # 240 s, 5770 serial lines) never printed `:: zeolite: resolver bound :53`, so the plain build's pair typed nothing
-    # here; the 20 s settle is the shell's time to come up behind the theme line.
-    "${q[@]}" --marker '[crispy] theme=' --wait 20 --text 'bg /apps/PULSE.ELF' --enter || return $?
+    # leg 1: an app that never reads CLOSE_REQ. Held on the same pair as the plain build, AFTER the boot battery: on the
+    # wc build the battery opens and focuses its own windows (wmtest, Activity, Settings, ...) for minutes — a burst held
+    # on `[crispy] theme=` alone (+14 s) was typed into the battery and launched nothing (2026-12-14, 83f1b2f15), and the
+    # battery was still running at 240 s (5470+ lines) when the pair had not yet printed. Run this leg with a wall that
+    # outlasts the battery (`./arroyo test 480`).
+    "${q[@]}" --marker '[crispy] theme=' --marker ':: zeolite: resolver bound :53' \
+              --wait 4 --text 'bg /apps/PULSE.ELF' --enter || return $?
     "${q[@]}" --wait 6 --chord meta_l,q || return $?
     # leg 2: VUGCAD with a clean document exits on the request.
     "${q[@]}" --marker 'answer=killed-after-ms=' --wait 3 --text 'bg /apps/VUGCAD.ELF' --enter || return $?
