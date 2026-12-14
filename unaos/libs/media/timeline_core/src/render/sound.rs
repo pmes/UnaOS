@@ -40,8 +40,10 @@ pub fn played_src(c: &crate::Clip) -> core::ops::Range<i64> {
     lo..lo + span
 }
 
-/// An `f32` sample (full scale +-1) as a 16-bit value, rounded and clamped.
-pub(crate) fn to_i16(x: f32) -> i64 {
+/// An `f32` sample (full scale +-1) as a 16-bit value, rounded and clamped. THE rule (STRIAEXPORT SR1376, public as
+/// `timeline_core::render::to_i16`): `x` x 32768 in f64 (exact), rounded half away from zero (`libm::round`), clamped to
+/// -32768..=32767; NaN gives 0 (the saturating cast), +-infinity the clamp's ends.
+pub fn to_i16(x: f32) -> i64 {
     libm::round(x as f64 * 32768.0).clamp(-32768.0, 32767.0) as i64
 }
 
@@ -182,7 +184,7 @@ fn open<S: Source>(m: &mut Mix, src: &mut S, id: SourceId, t_ns: i64, seek: Opti
     };
     let a = src.open_audio(id, key, m.ch)?;
     *m.seeks += 1;
-    Ok(Aud { src: id, origin: a.origin_ns(), rate: a.rate(), ch: m.ch.max(1) as usize, a, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None, kept: None, block: Vec::new() })
+    Ok(Aud { src: id, origin: a.origin_ns(), rate: a.rate(), ch: a.channels().max(1) as usize, a, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None, kept: None, block: Vec::new() })
 }
 
 /// The per-layer state a run carries across its chunks: a reversed layer's window.
@@ -191,6 +193,8 @@ pub(crate) struct RevWin {
     /// Output frames `at..at + len` of the run, already reversed.
     at: usize,
     pcm: Vec<f32>,
+    /// STRIA-CHANNEL-MAP (SR1393): the window's channel count (its reel's own).
+    ch: usize,
 }
 
 /// Run `run`'s output frames `j0..j0 + k` (of `n`) on `auds`: the master acc and, with `taps`, each track's own sum.
@@ -235,17 +239,37 @@ pub(crate) fn mix_chunk<S: Source>(
                 None => rated(m, run, li, auds[si].as_mut().expect("opened above"), j0, k)?,
             },
         };
-        mix_into(&mut acc, &pcm, l, n, j0, chn);
+        // STRIA-CHANNEL-MAP (SR1393): the layer is at its reel's own count; a count the map has no layout for is refused by name
+        let (from, rate) = auds[si].as_ref().map_or((chn, m.rate), |a| (a.ch, a.rate));
+        if !maps(from, chn) {
+            return Err(Error::Format { src: l.src, rate, channels: from as u16 });
+        }
+        mix_into(&mut acc, &pcm, l, n, j0, from, chn);
         if let Some(t) = taps.as_mut() {
-            mix_into(&mut t[l.track], &pcm, l, n, j0, chn);
+            mix_into(&mut t[l.track], &pcm, l, n, j0, from, chn);
         }
     }
     Ok(acc)
 }
 
+/// STRIA-CHANNEL-MAP (LEDGER SR1393): a reel of `from` channels plays in a project of `to`: the same count, or one the
+/// map has a layout for (mono -> stereo, stereo -> mono, 5.1 -> stereo or mono).
+pub(crate) fn maps(from: usize, to: usize) -> bool {
+    from == to || matches!((from, to), (1, 2) | (2, 1) | (6, 2) | (6, 1))
+}
+
+/// ITU-R BS.775's 1 / sqrt 2 in Q16: round(65536 / 1.41421356) (the centre and the surrounds into each front side).
+pub(crate) const DOWNMIX_Q16: i128 = 46341;
+
 /// One layer into the acc: each sample as i16, x its gain (Q16) x its pan (Q16, ramped between the run's edges) x its
 /// envelope (Q16, linear from `env[0]` at the run's first frame toward `env[1]` at its end edge); `j0` the chunk's frame.
-pub(crate) fn mix_into(acc: &mut [i64], pcm: &[f32], l: &Layer, n: i64, j0: i64, ch: usize) {
+/// STRIA-CHANNEL-MAP (LEDGER SR1393): `pcm` is at the reel's `from` channels, the acc at the project's `to`. The same count
+/// is today's term, byte for byte; otherwise [`mix_mapped`] maps it inside the one product.
+pub(crate) fn mix_into(acc: &mut [i64], pcm: &[f32], l: &Layer, n: i64, j0: i64, from: usize, to: usize) {
+    if from != to {
+        return mix_mapped(acc, pcm, l, n, j0, from, to);
+    }
+    let ch = to;
     let g = audio_core::ramp::gain_q16(l.gain_cdb);
     let pw = schedule::pan_edges_q16(l, ch);
     let (e0, e1) = (l.env[0] as i64, l.env[1] as i64);
@@ -255,6 +279,40 @@ pub(crate) fn mix_into(acc: &mut [i64], pcm: &[f32], l: &Layer, n: i64, j0: i64,
         for (c, &x) in frame.iter().enumerate() {
             let p = audio_core::ramp::at(pw[0][c.min(1)], pw[1][c.min(1)], jj, n);
             acc[j * ch + c] += (to_i16(x) * (g * p >> 16) * e) >> 32;
+        }
+    }
+}
+
+/// STRIA-CHANNEL-MAP (LEDGER SR1393): one layer of a `from`-channel reel into a `to`-channel acc, the map inside the one
+/// product, per output channel `c` with `k` = gain x pan(c) (Q16) and `e` the envelope (Q16), floored like every term:
+/// - 1 -> 2: `x16 * k * e >> 32` on each side (unity: the pan's centre is unity, so a centred mono reel is as loud as alone);
+/// - 2 -> 1: `(L16 + R16) * k * e >> 33` (exact (L + R) / 2, one floor);
+/// - 6 -> 2 (WAVE order FL FR FC LFE BL BR): `L = FL<<16 + c (FC + BL)`, `R = FR<<16 + c (FC + BR)`, c = [`DOWNMIX_Q16`],
+///   LFE dropped, `(side * k * e) >> 48` in i128; 6 -> 1: `((L + R) * k * e) >> 49`.
+/// A mono or stereo reel never takes the i128 arm.
+fn mix_mapped(acc: &mut [i64], pcm: &[f32], l: &Layer, n: i64, j0: i64, from: usize, to: usize) {
+    let g = audio_core::ramp::gain_q16(l.gain_cdb);
+    let pw = schedule::pan_edges_q16(l, to);
+    let (e0, e1) = (l.env[0] as i64, l.env[1] as i64);
+    for (j, f) in pcm.chunks(from).enumerate() {
+        if f.len() < from {
+            break;
+        }
+        let jj = j0 + j as i64;
+        let e = audio_core::ramp::at(e0, e1, jj, n);
+        let x = |i: usize| to_i16(f[i]);
+        for c in 0..to {
+            let k = g * audio_core::ramp::at(pw[0][c.min(1)], pw[1][c.min(1)], jj, n) >> 16;
+            acc[j * to + c] += match from {
+                1 => (x(0) * k * e) >> 32,
+                2 => ((x(0) + x(1)) * k * e) >> 33,
+                _ => {
+                    let w = |i: usize| x(i) as i128;
+                    let side = |s: usize, b: usize| (w(s) << 16) + DOWNMIX_Q16 * (w(2) + w(b));
+                    let (num, sh) = if to == 1 { (side(0, 4) + side(1, 5), 49) } else if c == 0 { (side(0, 4), 48) } else { (side(1, 5), 48) };
+                    ((num * k as i128 * e as i128) >> sh) as i64
+                }
+            };
         }
     }
 }
@@ -289,7 +347,7 @@ fn reversed<S: Source>(m: &mut Mix, src: &mut S, run: &Run, li: usize, lo: i64, 
     let mut j = j0 as usize;
     let end = (j0 + k) as usize;
     while j < end {
-        if !(w.at..w.at + w.pcm.len() / chn).contains(&j) {
+        if !(w.at..w.at + w.pcm.len() / w.ch.max(1)).contains(&j) {
             let len = m.rev_chunk.min(n as usize - j).max(1);
             let a = n as usize - j - len; // forward frames a..a + len are output frames j..j + len reversed
             let t_ns = if a == 0 {
@@ -304,14 +362,17 @@ fn reversed<S: Source>(m: &mut Mix, src: &mut S, run: &Run, li: usize, lo: i64, 
                 reach * 1_000_000_000 / srate.max(1) as i64
             };
             *slot = Some(open(m, src, l.src, t_ns, None)?);
+            let rc = slot.as_ref().map_or(chn, |a| a.ch); // STRIA-CHANNEL-MAP (SR1393): the reel's own count
             let mut pcm = rated(m, &fwd, li, slot.as_mut().expect("opened above"), a as i64, len as i64)?;
-            schedule::reverse_frames(&mut pcm, chn);
+            schedule::reverse_frames(&mut pcm, rc);
             w.at = j;
             w.pcm = pcm;
+            w.ch = rc;
         }
-        let from = (j - w.at) * chn;
-        let take = (end - j).min(w.pcm.len() / chn - (j - w.at));
-        out.extend_from_slice(&w.pcm[from..from + take * chn]);
+        let wc = w.ch.max(1);
+        let from = (j - w.at) * wc;
+        let take = (end - j).min(w.pcm.len() / wc - (j - w.at));
+        out.extend_from_slice(&w.pcm[from..from + take * wc]);
         j += take;
     }
     Ok(out)
@@ -330,7 +391,6 @@ fn kept<S: Source>(m: &mut Mix, src: &mut S, run: &Run, li: usize, slot: &mut Op
         }
         return Ok(None);
     };
-    let chn = m.ch.max(1) as usize;
     let n = n.max(0);
     let oc = samples(m.tl.tb.to_ns(c.at), rate);
     let p = played_src(&c);
@@ -348,12 +408,13 @@ fn kept<S: Source>(m: &mut Mix, src: &mut S, run: &Run, li: usize, slot: &mut Op
             let back = (((s_anchor - in_start) as i128 * 0x1_0000 + q as i128 / 2) / q as i128) as i64;
             let at_ns = (in_start as i128 * 1_000_000_000 / rate.max(1) as i128) as i64;
             *slot = Some(open(m, src, l.src, at_ns, None)?);
-            let mut w = Wsola::new(rate, chn as u16);
+            let mut w = Wsola::new(rate, slot.as_ref().map_or(1, |a| a.ch) as u16); // STRIA-CHANNEL-MAP (SR1393): the reel's own count
             w.set_rate(q as f64 / 65536.0);
             (Kept { w, q, oc, s_in, next: in_start, out_next: o, out: Vec::new() }, ((o - anchor) + back).max(0) as usize)
         }
     };
     let a = slot.as_mut().expect("opened above or by the run");
+    let chn = a.ch; // STRIA-CHANNEL-MAP (SR1393): the stretch runs at the reel's own count
     let want = (skip + n as usize) * chn;
     while k.out.len() < want {
         let real = (s_out - k.next).clamp(0, KEPT_CHUNK);

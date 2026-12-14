@@ -1,0 +1,259 @@
+start 17:28:33 load=5.81 mem=15204MB: cargo test -p nle
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:569:106
+    |
+558 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+569 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6910:9
+     |
+6910 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6910 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6910:9
+     |
+6910 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6910 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6916:9
+     |
+6916 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6916 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6916:9
+     |
+6916 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6916 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+   Compiling stria v0.1.0 (/home/user/exec/striahostroads/handlers/stria)
+warning: unnecessary parentheses around `if` condition
+    --> handlers/stria/src/nle_face.rs:8349:124
+     |
+8349 | ..."{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+     |                                           ^                                               ^
+     |
+     = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+     |
+8349 -                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+8349 +                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if if word == "solo" { tr.solo } else { tr.muted } { "on" } else { "off" }))));
+     |
+
+warning: unused variable: `frac`
+    --> handlers/stria/src/nle_face.rs:1376:9
+     |
+1376 |     let frac = |db: f64| view::db_frac(db, METER_VIEW_DB); // STRIACLIPGAINFACE (SR838): the ONE dB map, lifted to timeline_core view
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_frac`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `pan_mix` is never used
+    --> handlers/stria/src/nle.rs:1278:4
+     |
+1278 | fn pan_mix(pan_cq8: i8, ch: usize) -> [i64; 2] {
+     |    ^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `laid` is never read
+   --> handlers/stria/src/nle_face.rs:202:5
+    |
+155 | pub struct Face {
+    |            ---- field in this struct
+...
+202 |     laid: Option<String>, keys: Vec<(String, &'static str)>, looping: bool, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's...
+    |     ^^^^
+
+warning: method `hover_moved` is never used
+    --> handlers/stria/src/nle_face.rs:2736:8
+     |
+2713 | impl Face {
+     | --------- method in this implementation
+...
+2736 |     fn hover_moved(&mut self, was: Option<(usize, usize)>) -> bool {
+     |        ^^^^^^^^^^^
+
+warning: method `laid_line` is never used
+    --> handlers/stria/src/nle_face.rs:6011:8
+     |
+5994 | impl Face {
+     | --------- method in this implementation
+...
+6011 |     fn laid_line(&self, w: &str) -> Option<String> {
+     |        ^^^^^^^^^
+
+warning: method `want` is never used
+    --> handlers/stria/src/nle_face.rs:9051:8
+     |
+9049 | impl Thumbs {
+     | ----------- method in this implementation
+9050 |     /// STRIATHUMBNAILSTHREE (SR9044): mark `(src, tick)` wanted by this paint; true when it is keyed already.
+9051 |     fn want(&mut self, src: timeline_core::SourceId, tick: i64) -> bool {
+     |        ^^^^
+
+warning: constant `ENTRY_ELLIPSIS` is never used
+     --> handlers/stria/src/nle_face.rs:13729:7
+      |
+13729 | const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
+      |       ^^^^^^^^^^^^^^
+
+warning: `stria` (lib) generated 8 warnings (run `cargo fix --lib -p stria` to apply 2 suggestions)
+   Compiling nle v0.1.0 (/home/user/exec/striahostroads/tools/nle)
+warning: unused variable: `track`
+   --> tools/nle/src/main.rs:174:21
+    |
+174 | ...   let track = s.track.and_then(|t| tl.track_name(t)).unwrap_or_else(|| "-".into()); // STRIATRACKGAINTHREE (SR9024): timeline_c...
+    |           ^^^^^ help: if this is intentional, prefix it with an underscore: `_track`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nle` (bin "nle" test) generated 1 warning (run `cargo fix --bin "nle" -p nle --tests` to apply 1 suggestion)
+warning: `nle` (bin "nle") generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized] target(s) in 6.76s
+     Running unittests src/main.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/nle/57b9a7914fdb38cd/out/nle-57b9a7914fdb38cd)
+
+running 3 tests
+test striaexportframetc_tests::striaexportframetc_tc_word_needs_fps ... ok
+test striaexportframetc_tests::striaexportframetc_tc_word_kats ... ok
+test striaexportframetc_tests::striaexportframetc_tc_word_round_trips ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/cli.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/nle/5275b91757c24036/out/cli-5275b91757c24036)
+
+running 57 tests
+test cli_completions_flags_pin ... ok
+test cli_completions_install_dir ... ok
+test cli_completions_install_force ... ok
+test cli_completions_free ... ok
+test cli_completions_files ... ok
+test cli_completions_install_refusals ... ok
+test cli_completions_scripts ... ok
+test cli_completions_uninstall_words ... ok
+test cli_completions_pass_words ... ok
+test cli_completions_values ... ok
+test cli_completions_verb_flags_scan ... ok
+test cli_completions_uninstall ... ok
+test cli_completions_install_paths ... ok
+test cli_completions_verb_flags_text ... ok
+test cli_export_explicit_crf_bitrate_still_exclusive ... ok
+test cli_completions_verb_flags_bash ... ok
+test cli_export_preset_refused_by_name ... ok
+test cli_export_raw_writes_the_frames ... ok
+test cli_export_refuses_by_name ... ok
+test cli_help_examples_end_sections ... ok
+test cli_export_two_pass_plan_words ... ok
+test cli_help_exits_zero_on_stdout ... ok
+test cli_help_full_usage_frozen ... ok
+test cli_help_unknown_verb_as_today ... ok
+test cli_help_verb_sections ... ok
+test cli_no_verb_prints_usage ... ok
+test cli_positional_refusals ... ok
+test cli_stats_prints_the_facts ... ok
+test cli_unknown_word_did_you_mean ... ok
+test cli_usage_lists_every_flag ... ok
+test cli_usage_names_the_tables ... ok
+test cli_verbs_pinned_to_dispatch ... ok
+test striachaptersclirange_empty_marked_range_refused ... ok
+test striachaptersclirange_export_renders_the_marked_range ... ok
+test cli_help_examples_run ... ok
+test striaclirange_explicit_range_wins ... ok
+test striaclirange_range_refused_by_name ... ok
+test striaclirangetc_marks_prints_json ... ok
+test striaclirangetc_range_takes_timecodes ... ok
+test striaclirange_schedule_and_render_take_the_marked_range ... ok
+test striaclirangetc_tc_refused_by_name ... ok
+test striaexportchapterscli_export_writes_chapters ... ok
+test striaexportframetcclitest_timecode_is_its_tick ... ok
+test striaexportframeformatclitest_frame_refuses_non_png ... ok
+test striaexportframeusage_usage_names_frame ... ok
+test striaexportframetcclitest_timecode_refused_by_name ... ok
+test striaexportpresetsnext_cli_scale_one_is_the_bare_export ... ok
+test striaframecliverb_frame_help_is_the_usage ... ok
+test striaframecliverb_frame_is_a_cli_word ... ok
+test striaframerangeclitest_png_empty_marks_refused ... ok
+test cli_export_preset_bitrate_overrides_its_crf ... ok
+test striastacktool_schedule_prints_the_stack ... ok
+test striatcntscnewcli_fps_doc_names_ntsc ... ok
+test striawitnessjsonescface_marks_names_escaped ... ok
+test cli_export_preset_proxy_is_its_knobs ... ok
+test striaframerangeclitest_png_writes_the_marked_frames ... ok
+test striaexportpresetsnext_cli_preset_scale_then_knob_wins ... ok
+
+test result: ok. 57 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.38s
+
+rc=0 end 17:28:44

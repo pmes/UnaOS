@@ -490,3 +490,37 @@ fn cropped(tl: &Timeline, track: Option<usize>, out_t: i64, outgoing: bool, rgba
     let (px, _) = rgba.as_chunks::<4>();
     crate::crop_frame(px, w as usize, h as usize, crop, fit, FIELD).into_flattened()
 }
+
+// ---- STRIAEXPORT (LEDGER SR1365): `own` with the planes hook (named tail block) ----
+/// [`own`] for a step with no mix, presented through `sink`: the SOURCE picture the run holds (`Held::Src`; never a
+/// picture fitted under a caller's raster) untouched at the raster (identity grade, no crop, the programme's size) goes to `present_planes` when it has planes and the sink takes them (the run's size
+/// recorded as `reel_rgba` records it); else `own`'s own RGBA to `present`.
+pub(crate) fn own_planes<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mut S, s: &Step, id: SourceId, sink: &mut dyn super::FrameSink) -> Result<(), Error> {
+    let held = runs.held();
+    if let Err((need, free)) = cx.budget.fits(held, cx.raster() + pic_bytes(cx, src, id)) {
+        return Err(Error::Room { what: "picture", need, free });
+    }
+    let f = frame(cx, &mut runs.live, src, id, s.src_t, s.seek, cx.proxy)?;
+    let tl = cx.tl;
+    let g = tl.grade_at(s.track, s.out_t, false);
+    let crop = s.track.map_or(crate::Crop::NONE, |ti| tl.crop_at(ti, s.out_t, false));
+    let uncropped = crop == crate::Crop::NONE || s.track.is_some_and(|ti| tl.xform_at(ti, s.out_t) != crate::Xform::NONE);
+    // STRIARENDER C5 (SR1385): under a caller's raster a run holds fitted RGBA (`Held::Fit`), never the source picture:
+    // planes are offered only for a source picture the run really holds (`Held::Src`), at the raster's size.
+    if let Shot::Pic(Held::Src(p)) = &f {
+        if g == Grade::IDENTITY && uncropped && p.size() == (cx.w, cx.h) {
+            if let Some(pl) = p.planes() {
+                if sink.present_planes(cx.out_t, &pl) {
+                    if let Some(r) = runs.live.as_mut() {
+                        r.size = Some(p.size());
+                    }
+                    return Ok(());
+                }
+            }
+        }
+    }
+    let (rgba, fw, fh) = reel_rgba(cx, src, id, &f, &mut runs.live, tl.reel_fit(id, shows_alone(tl, s)), g);
+    let px = cropped(tl, s.track, s.out_t, false, rgba, fw, fh, tl.reel_fit(id, s.vmix.is_none()));
+    sink.present(cx.out_t, fw, fh, &px);
+    Ok(())
+}

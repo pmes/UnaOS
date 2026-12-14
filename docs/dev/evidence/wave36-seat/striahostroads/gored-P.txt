@@ -1,0 +1,5 @@
+# STRIAHOSTROADS commit P (SR1355): go-red, each file restored by copy, sha256 -c OK
+1. find-clip keeps no text (face/picks.rs): cargo test -p timeline_core --test picks -> rc=101, 6 passed 1 failed:
+   thread 'picks_find_as_the_host' (27461) panicked at unaos/libs/media/timeline_core/tests/picks.rs:113:5:
+2. goto reclassed Platform(Open) (face/words.rs): cargo test -p timeline_core --lib -- face::words -> rc=101, 6 passed 1 failed:
+   thread 'face::words::tests::words_table_covers_the_population' (28083) panicked at unaos/libs/media/timeline_core/src/face/words.rs:536:9:

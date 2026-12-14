@@ -1,0 +1,5 @@
+# NOSEL-VERBS-ALL NV1 (SR1389): go-red, editor.rs restored by copy, sha256 -c OK
+The ("playhead-snap", Same(Navigation)) row dropped from NOSEL: cargo test -p timeline_core --no-fail-fast --test nosel -> rc=101,
+11 passed 3 failed: striahostroads_nosel_verbs_all_is_exact (nosel.rs:638: the word is an Editor word with no row and not on
+the owed list), strianosel_per_word_table (nosel.rs:345: TABLE 250 vs NOSEL 249), strianosel_table_covers_keys_rows
+(nosel.rs:383: a KINDED word without its row).

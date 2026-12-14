@@ -591,6 +591,46 @@ pub fn doc_info_said(ed: &EditorState, v: &str, facts: &dyn NoteFacts) -> Option
     Some(Said::Note(format!("doc-info: {}{state}{}", doc_info_name(facts), doc_info_holds(&ed.timeline))))
 }
 
+/// STRIAPLAYHEADINFO (moved from stria nle_face.rs by STRIAHOSTROADS N, SR1353): the `playhead-info` line: the playhead's
+/// time and the clips under it, three named (`playhead-info: 00:00:01:05, 1 clip: A on V1`), or why there are none.
+pub fn playhead_info_line(tl: &Timeline, ph: i64) -> String {
+    let time = playhead_info_time(tl, ph);
+    let end = tl.end();
+    if end <= 0 {
+        return format!("playhead-info: {time}, empty timeline");
+    }
+    if ph >= end {
+        return format!("playhead-info: {time}, at the end");
+    }
+    let hits: Vec<String> = tl
+        .clips_at(ph)
+        .into_iter()
+        .map(|(i, ci)| {
+            let c = tl.tracks[i].clips[ci];
+            format!("{} on {}", tl.source(c.src).map_or("?", |s| s.reel.as_str()), playhead_info_track(tl, i))
+        })
+        .collect();
+    if hits.is_empty() {
+        return format!("playhead-info: {time}, no clip");
+    }
+    let n = hits.len();
+    let mut s = format!("playhead-info: {time}, {n} clip{}: {}", if n == 1 { "" } else { "s" }, hits[..n.min(3)].join(", "));
+    if n > 3 {
+        s.push_str(", ..");
+    }
+    s
+}
+
+/// The playhead's time on the `playhead-info` line: THE tc rule (STRIAMARKSELNOTETC SR9817).
+pub fn playhead_info_time(tl: &Timeline, t: i64) -> String {
+    crate::editor::jump_tc(tl, t)
+}
+
+/// A track's name on the `playhead-info` line: THE label rule (STRIASELECTIONNOTELABEL SR9843).
+pub fn playhead_info_track(tl: &Timeline, track: usize) -> String {
+    tl.track_label(track)
+}
+
 #[cfg(test)]
 mod faceinfo_tests {
     use super::*;

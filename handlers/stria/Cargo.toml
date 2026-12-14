@@ -28,6 +28,8 @@ anyhow = "1.0"
 timeline_core = { path = "../../unaos/libs/media/timeline_core" }
 # NLE5B (SR206): the H.264 export encodes through H264ENC's encoder and its RGBA -> I420 (`yuv`), the tree's one converter.
 h264enc_core = { path = "../../unaos/libs/media/h264enc_core" }
+# STRIAEXPORT (SR1375): the export sink is the one core both faces link (`nle_export` is its host face).
+export_core = { path = "../../unaos/libs/media/export_core" }
 # NLE2 (SR201): the editor face names its clips through the host font stack quartzite's chrome uses (seat grant).
 text_host = { path = "../../libs/text_host" }
 log = "0.4"

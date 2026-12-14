@@ -1,0 +1,2002 @@
+start 17:47:14 load=4.70 mem=15087MB: cargo test -p timeline_core --no-fail-fast
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:569:106
+    |
+558 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+569 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6910:9
+     |
+6910 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6910 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6910:9
+     |
+6910 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6910 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6916:9
+     |
+6916 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6916 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6916:9
+     |
+6916 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6916 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused imports: `String`, `ToString`, and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/face/words.rs:641:13
+    |
+641 |         let mut probe = f.ed.clone();
+    |             ----^^^^^
+    |             |
+    |             help: remove this `mut`
+
+warning: unused return value of `editor::EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6910:9
+     |
+6910 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6910 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `editor::EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6916:9
+     |
+6916 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6916 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+warning: `timeline_core` (lib test) generated 9 warnings (5 duplicates) (run `cargo fix --lib -p timeline_core --tests` to apply 2 suggestions)
+   Compiling timeline_core v0.1.0 (/home/user/exec/striahostroads/unaos/libs/media/timeline_core)
+    Finished `test` profile [unoptimized] target(s) in 0.83s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/6f737b836a5d75cc/out/timeline_core-6f737b836a5d75cc)
+
+running 849 tests
+test editor::striabinmore_tests::striabinmore_refusals_commit_nothing ... ok
+test editor::striabinmore_tests::striabinmore_one_track_is_place_at_playhead ... ok
+test editor::striabinmore_tests::striabinmore_two_tracks_one_commit_one_undo ... ok
+test editor::striaclipdup_tests::striaclipdup_dup_lays_after_the_last_one_undo ... ok
+test editor::striaclipdup_tests::striaclipdup_refusals_by_name_leave_the_state ... ok
+test editor::striaclipdup_tests::striaclipdup_dup_ripple_ripples_and_copies_no_transition ... ok
+test editor::striaclipdup_tests::striaclipdup_set_keeps_its_layout_across_tracks ... ok
+test editor::striaclipdupfromblackbutt_tests::striaclipdupfromblackbutt_copy_head_butted_refused ... ok
+test editor::striaclipdupfromblackbutt_tests::striaclipdupfromblackbutt_copy_head_inside_refused ... ok
+test editor::striaclipdupfromblackbutt_tests::striaclipdupfromblackbutt_insert_untouched ... ok
+test editor::striaclipdupfromblackbutt_tests::striaclipdupfromblackbutt_copy_here_fade_moves ... ok
+test editor::striaclipdupfromblackbutt_tests::striaclipdupfromblackbutt_unpicked_fade_untouched ... ok
+test editor::striaclipdupfromblackinside_tests::striaclipdupfromblackinside_copy_head_butted_refused ... ok
+test editor::striaclipdupfromblackinside_tests::striaclipdupfromblackinside_fade_end_edge_moves ... ok
+test editor::striaclipdupfromblackinside_tests::striaclipdupfromblackinside_copy_here_fade_moves ... ok
+test editor::striaclipdupfromblackinside_tests::striaclipdupfromblackinside_guard_refuses_lost_fade ... ok
+test editor::striaclipdupfromblackinside_tests::striaclipdupfromblackinside_starts_inside_refused ... ok
+test editor::striaclipdupfromblackover_tests::striaclipdupfromblackover_copy_head_butted_refused ... ok
+test editor::striaclipdupfromblackinside_tests::striaclipdupfromblackinside_unpicked_fade_untouched ... ok
+test editor::striaclipdupfromblackover_tests::striaclipdupfromblackover_predicate ... ok
+test editor::striaclipdupfromblackover_tests::striaclipdupfromblackover_delta_zero_same ... ok
+test editor::striaclipdupfromblackover_tests::striaclipdupfromblackover_delta_below_zero_same ... ok
+test editor::striaclipdupfromblackover_tests::striaclipdupfromblackover_past_end_fade_moves ... ok
+test editor::striaclipdupfromblackover_tests::striaclipdupfromblackover_unpicked_fade_untouched ... ok
+test editor::striaclipdupfromblackover_tests::striaclipdupfromblackover_to_black_tail_moves ... ok
+test editor::striaclipdupfromblackpast_tests::striaclipdupfromblackpast_copy_head_butted_refused ... ok
+test editor::striaclipdupfromblackpast_tests::striaclipdupfromblackpast_predicate ... ok
+test editor::striaclipdupfromblackover_tests::striaclipdupfromblackover_whole_cover_fade_moves ... ok
+test editor::striaclipdupfromblackpast_tests::striaclipdupfromblackpast_last_tick_fade_moves ... ok
+test editor::striaclipdupfromblackpast_tests::striaclipdupfromblackpast_copy_here_fade_moves ... ok
+test editor::striaclipdupfromblackpast_tests::striaclipdupfromblackpast_unpicked_fade_untouched ... ok
+test editor::striaclipdupkernel_tests::striaclipdupkernel_from_black_butted_not_copied ... ok
+test editor::striaclipdupfromblackpast_tests::striaclipdupfromblackpast_whole_cover_moves ... ok
+test editor::striaclipdupkernel_tests::striaclipdupkernel_from_black_copied ... ok
+test editor::striaclipdupkernel_tests::striaclipdupkernel_to_black_butted_not_copied ... ok
+test editor::striaclipdupkernel_tests::striaclipdupkernel_to_black_refused_refuses_the_word ... ok
+test editor::striaclipdupkernel_tests::striaclipdupkernel_to_black_copied ... ok
+test editor::striaclipdupmore_tests::striaclipdupmore_audio_xfade_copied ... ok
+test editor::striaclipdupmore_tests::striaclipdupmore_dup_copies_the_joining_transition ... ok
+test editor::striaclipdupmore_tests::striaclipdupmore_outer_edge_not_copied ... ok
+test editor::striaclipdupmore_tests::striaclipdupmore_dup_ripple_copies_the_join ... ok
+test editor::striaclipdupmore_tests::striaclipdupmore_refused_copy_refuses_the_word ... ok
+test editor::striaclipduptoblackbutt_tests::striaclipduptoblackbutt_copy_tail_butted_refused ... ok
+test editor::striaclipduptoblackbutt_tests::striaclipduptoblackbutt_ripple_to_black_moves ... ok
+test editor::striaclipduptoblackbutt_tests::striaclipduptoblackbutt_run_to_black_moves ... ok
+test editor::striaclipduptoblackbutt_tests::striaclipduptoblackbutt_unpicked_black_untouched ... ok
+test editor::striaclipduptoblackinsert_tests::striaclipduptoblackinsert_insert_open_tail_moves ... ok
+test editor::striaclipduptoblackinsert_tests::striaclipduptoblackinsert_carve_onto_tail_refused ... ok
+test editor::striaclipduptoblackinsert_tests::striaclipduptoblackinsert_insert_shift_onto_tail_refused ... ok
+test editor::striaclipduptoblackover_tests::striaclipduptoblackover_copy_tail_butted_refused ... ok
+test editor::striaclipduptoblackover_tests::striaclipduptoblackover_delta_below_zero_same ... ok
+test editor::striaclipduptoblackover_tests::striaclipduptoblackover_insert_untouched ... ok
+test editor::striaclipduptoblackover_tests::striaclipduptoblackover_delta_zero_same ... ok
+test editor::striaclipduptoblackover_tests::striaclipduptoblackover_predicate ... ok
+test editor::striaclipduptoblackover_tests::striaclipduptoblackover_unpicked_black_untouched ... ok
+test editor::striaclipduptoblackover_tests::striaclipduptoblackover_past_end_fade_moves ... ok
+test editor::striaclipduptoblackover_tests::striaclipduptoblackover_whole_cover_fade_moves ... ok
+test editor::striaclipgainface_tests::fade_words_frames_timecode_playhead_and_refusal ... ok
+test editor::striaclipgainface_tests::gain_words_step_set_and_refuse_through_one_commit ... ok
+test editor::striaclipreplace_tests::striaclipreplace_in_mark_beats_playhead ... ok
+test editor::striaclipreplace_tests::striaclipreplace_bare_word_only ... ok
+test editor::striaclipreplace_tests::striaclipreplace_refusals_by_name ... ok
+test editor::striaclipreplace_tests::striaclipreplace_swaps_source_keeps_the_rest ... ok
+test editor::striacopyheretrack_tests::striacopyheretrack_set_keeps_its_track_offsets ... ok
+test editor::striacopyheretrack_tests::striacopyheretrack_join_rides_onto_the_target_track ... ok
+test editor::striacopyheretrack_tests::striacopyheretrack_single_clip_bare_is_copy_here_and_label_names_the_track ... ok
+test editor::striacopyheretrack_tests::striacopyheretrack_refusals_by_name_leave_the_state ... ok
+test editor::striacopypaste_tests::striacopypaste_copy_paste_at_the_playhead_one_undo ... ok
+test editor::striacopypaste_tests::striacopypaste_cut_lifts_and_paste_puts_it_back ... ok
+test editor::striacopypaste_tests::striacopypaste_set_keeps_its_layout_across_tracks ... ok
+test editor::striacopypaste_tests::striacopypaste_refusals_by_name_leave_the_state ... ok
+test editor::striacropface_tests::striacropface_set_crop_refusals_refuse_the_whole_set ... ok
+test editor::striaentrywords_tests::striaentrywords_edge_and_mark_words ... ok
+test editor::striacropface_tests::striacropface_steps_and_clear_over_the_set_one_commit ... ok
+test editor::striaentryusage_tests::striaentryusage_usage_names_the_words ... ok
+test editor::striaentryusagekernel_tests::striaentryusagekernel_usage_of_reads_the_consts ... ok
+test editor::striafadeset_tests::striafadeset_bare_fade_skips_clips_off_the_playhead ... ok
+test editor::striafadeboth_tests::striafadeboth_sets_both_fades_of_the_set_one_commit ... ok
+test editor::striafadeboth_tests::striafadeboth_refused_whole_and_bare_clears ... ok
+test editor::striafadeset_tests::striafadeset_numeric_fade_refused_whole ... ok
+test editor::striafillgappartialrate_tests::striafillgappartialrate_derivation_steps ... ok
+test editor::striafadeset_tests::striafadeset_numeric_fades_every_clip_of_the_set_one_commit ... ok
+test editor::striafreezemore_tests::striafreezemore_retitle_one_undo_step ... ok
+test editor::striafillgappartialrate_tests::striafillgappartialrate_room_never_refused ... ok
+test editor::striafreezemore_tests::striafreezemore_retitle_refuses_media_and_no_selection ... ok
+test editor::striafreezethree_tests::striafreezethree_typed_line_break ... ok
+test editor::striafreezethree_tests::striafreezethree_title_style_one_undo_step ... ok
+test editor::striafreezethree_tests::striafreezethree_title_style_refusals ... ok
+test editor::striagainenvelope_tests::striagainenvelope_refusals ... ok
+test editor::striagainenvcurve_tests::striagainenvcurve_refusals ... ok
+test editor::striagainenvcurve_tests::striagainenvcurve_words ... ok
+test editor::striainsertallav_tests::striainsertallav_av_source_lays_once ... ok
+test editor::striagainenvelope_tests::striagainenvelope_words ... ok
+test editor::striainsertallav_tests::striainsertallav_insert_marked_all_one_track ... ok
+test editor::striainsertallav_tests::striainsertallav_laid_tracks_are_plain_inserts ... ok
+test editor::striainsertallratedroom_tests::striainsertallratedroom_insert_marked_all_refused_whole ... ok
+test editor::striainsertallratedroom_tests::striainsertallratedroom_other_notes_unchanged ... ok
+test editor::striainsertallratedroom_tests::striainsertallratedroom_insert_all_refused_whole ... ok
+test editor::striainsertallav_tests::striainsertallav_single_track_unchanged ... ok
+test editor::striainsertmarks_tests::striainsertmarks_overwrite_fills_the_marked_range_and_keeps_the_end ... ok
+test editor::striainsertmarks_tests::striainsertmarks_insert_fills_the_marked_range_from_the_clip_in ... ok
+test editor::striainsertmarkskeysnext_tests::striainsertmarkskeysnext_insert_all_ripples_every_track_and_undoes_once ... ok
+test editor::striainsertmarks_tests::striainsertmarks_refusals_by_name_leave_the_state ... ok
+test editor::striainsertmarkskeysnext_tests::striainsertmarkskeysnext_target_steers_the_insert_roads ... ok
+test editor::striainsertmarkskeysnext_tests::striainsertmarkskeysnext_marked_and_reel_shapes ... ok
+test editor::striainsertoverwrite_tests::striainsertoverwrite_insert_splits_ripples_the_track_and_undoes_once ... ok
+test editor::striainsertoverwrite_tests::striainsertoverwrite_overwrite_cuts_the_hole_and_keeps_the_end ... ok
+test editor::striainsertoverwrite_tests::striainsertoverwrite_argument_form_by_frames_and_timecode ... ok
+test editor::striainsertoverwrite_tests::striainsertoverwrite_refusals_by_name_leave_the_state ... ok
+test editor::striainsertoverwrite_tests::striainsertoverwrite_repeat_appends_and_edl_round_trips ... ok
+test editor::striajumprefuse_tests::striajumprefuse_non_integer_rate_words_the_tick ... ok
+test editor::striajumprefuse_tests::striajumprefuse_still_jumps_word_why ... ok
+test editor::striajumptcone_tests::striajumptcone_jump_tc_is_the_face_rule ... ok
+test editor::striajumptcone_tests::striajumptcone_marker_past_the_end_says_so ... ok
+test editor::striakbandrefusal_tests::striakbandrefusal_note_of_a_refused_verb ... ok
+test editor::striakbanddragrefusal_tests::striakbanddragrefusal_note_is_drag_colon_why ... ok
+test editor::striakbandrefusal_tests::striakbandrefusal_note_is_word_colon_why ... ok
+test editor::striakbandsave_tests::striakbandsave_edit_note_is_the_laid_line ... ok
+test editor::striakbandsave_tests::striakbandsave_edit_note_names_the_target ... ok
+test editor::striakcutjump_tests::striakcutjump_arrow_bytes_name_the_cut_words ... ok
+test editor::striakbandsave_tests::striakbandsave_edit_note_none_for_other_words ... ok
+test editor::striakcutjumpmore_tests::striakcutjumpmore_bytes_name_home_and_end ... ok
+test editor::striakcutjump_tests::striakcutjump_arrow_key_jumps_through_the_one_dispatch ... ok
+test editor::striakcutjumpmore_tests::striakcutjumpmore_home_end_move_the_playhead_only ... ok
+test editor::striakhelp_tests::striakhelp_phrase_falls_back_to_the_word ... ok
+test editor::striakhelp_tests::striakhelp_player_words_have_phrases ... ok
+test editor::striakhelptransport_tests::striakhelptransport_player_transport_words_have_phrases ... ok
+test editor::striakinsert_tests::striakinsert_lays_the_six_words ... ok
+test editor::striakinsert_tests::striakinsert_player_sequence_marked ... ok
+test editor::striakhelp_tests::striakhelp_phrases_non_empty_and_distinct ... ok
+test editor::striakinsert_tests::striakinsert_player_sequence_w_then_w_appends ... ok
+test editor::striakinsertall_tests::striakinsertall_laid_line_frames_off_integer_rate ... ok
+test editor::striakinsertall_tests::striakinsertall_laid_line_names_the_laid_clip ... ok
+test editor::striakmarkerjump_tests::striakmarkerjump_keys_name_the_marker_jump_words ... ok
+test editor::striakmarkerjump_tests::striakmarkerjump_key_word_jumps_through_the_one_dispatch ... ok
+test editor::striakshuttle_tests::striakshuttle_direction_change ... ok
+test editor::striakshuttle_tests::striakshuttle_ladder_host_ceiling ... ok
+test editor::striakshuttle_tests::striakshuttle_stop_is_one ... ok
+test editor::striakshuttle_tests::striakshuttle_from_paused_is_one ... ok
+test editor::striakshuttlehold_tests::striakshuttlehold_ceiling_few_frames ... ok
+test editor::striakshuttle_tests::striakshuttle_ladder_kernel_ceiling ... ok
+test editor::striakshuttlehold_tests::striakshuttlehold_ceiling_lags ... ok
+test editor::striakshuttlehold_tests::striakshuttlehold_ceiling_opens ... ok
+test editor::striakshuttlehold_tests::striakshuttlehold_ladder_to_eight ... ok
+test editor::striaktarget_tests::striaktarget_bare_target_steps_and_steers ... ok
+test editor::strialinkautoinsert_tests::strialinkautoinsert_av_insert_links_and_moves_together ... ok
+test editor::strialinkautoinsert_tests::strialinkautoinsert_drop_v2_a1_links ... ok
+test editor::strialinkautoinsert_tests::strialinkautoinsert_undo_removes_clips_and_link ... ok
+test editor::strialinkautoinsert_tests::strialinkautoinsert_unlinked_pair_stays_unlinked ... ok
+test editor::strialinkautoinsert_tests::strialinkautoinsert_video_only_stays_unlinked ... ok
+test editor::striamarkerclearmarks_tests::striamarkerclearmarks_refusals_and_word ... ok
+test editor::striamarkerclips_tests::striamarkerclips_selection_track_and_refusals ... ok
+test editor::striamarkbetweenmarkers_tests::striamarkbetweenmarkers_span ... ok
+test editor::striamarkeredge_tests::striamarkeredge_refusals_word_why ... ok
+test editor::striamarkeredge_tests::striamarkeredge_words_seek_the_first_and_last_marker ... ok
+test editor::striamarkerclearmarks_tests::striamarkerclearmarks_removes_inside_once ... ok
+test editor::striamarkerevery_tests::striamarkerevery_grid_whole_and_range_once ... ok
+test editor::striamarkerevery_tests::striamarkerevery_refusals_and_word ... ok
+test editor::striamarkereverytc_tests::striamarkereverytc_word_forms ... ok
+test editor::striamarkereverytc_tests::striamarkereverytc_ticks_and_limits ... ok
+test editor::striamarkerclips_tests::striamarkerclips_marks_highest_video_track_once ... ok
+test editor::striamarkerjump_tests::striamarkerjump_cut_steps_every_clip_edge_and_stops_at_the_ends ... ok
+test editor::striamarkerjump_tests::striamarkerjump_words ... ok
+test editor::striamarkerjump_tests::striamarkerjump_marker_steps_the_markers_and_skips_past_the_end ... ok
+test editor::striamarkerjumpkeysnext_tests::striamarkerjumpkeysnext_colour_is_one_commit ... ok
+test editor::striamarkerjumpkeysnext_tests::striamarkerjumpkeysnext_words ... ok
+test editor::striamarkerkeepmarks_tests::striamarkerkeepmarks_refusals_word_and_clear_wrapper ... ok
+test editor::striamarkerjumpkeysnext_tests::striamarkerjumpkeysnext_range_is_one_commit ... ok
+test editor::striamarkermarks_tests::striamarkermarks_marks_in_and_out_once ... ok
+test editor::striamarkermarks_tests::striamarkermarks_one_mark_and_refusals ... ok
+test editor::striamarkermarksranges_tests::striamarkermarksranges_side_rule ... ok
+test editor::striamarkerkeepmarks_tests::striamarkerkeepmarks_removes_outside_once ... ok
+test editor::striamarkermarksranges_tests::striamarkermarksranges_walk_skips_straddlers ... ok
+test editor::striamarkermovetc_tests::striamarkermovetc_no_fps_refuses_tc_keeps_tick ... ok
+test editor::striamarkermovetc_tests::striamarkermovetc_timecode_moves_marker_one_commit ... ok
+test editor::striamarkermovetc_tests::striamarkermovetc_word_parses_a_timecode ... ok
+test editor::striamarkerpick_tests::striamarkerpick_jump_end_is_the_jump_limit ... ok
+test editor::striamarkermove_tests::striamarkermove_refusals_change_nothing ... ok
+test editor::striamarkermove_tests::striamarkermove_word_parses_the_tick ... ok
+test editor::striamarkermove_tests::striamarkermove_moves_marker_and_playhead_one_commit ... ok
+test editor::striamarkerranges_tests::striamarkerranges_marks_to_marker_is_one_commit ... ok
+test editor::striamarkerranges_tests::striamarkerranges_word ... ok
+test editor::striamarkerranges_tests::striamarkerranges_range_end_is_a_jump_target ... ok
+test editor::striamarkerrenumber_tests::striamarkerrenumber_rule_refusals_and_word ... ok
+test editor::striamarkerrenumber_tests::striamarkerrenumber_renames_auto_in_time_order_once ... ok
+test editor::striamarkerrenumberrename_tests::striamarkerrenumberrename_renamed_is_the_rename_op ... ok
+test editor::striamarkerselection_tests::striamarkerselection_refusals_and_word ... ok
+test editor::striamarkersnap_tests::striamarkersnap_collision_tie_and_refusals ... ok
+test editor::striamarkerrenumberrename_tests::striamarkerrenumberrename_renumber_keeps_every_style ... ok
+test editor::striamarkerselection_tests::striamarkerselection_marks_set_across_tracks_once ... ok
+test editor::striamarkersnote_tests::striamarkersnote_note ... ok
+test editor::striamarkersnap_tests::striamarkersnap_moves_within_a_second_keeping_style ... ok
+test editor::striamarkerstep_tests::striamarkerstep_refusals_change_nothing ... ok
+test editor::striamarkerstep_tests::striamarkerstep_words ... ok
+test editor::striamarkertrimmarks_tests::striamarkertrimmarks_taken_start_and_refusals ... ok
+test editor::striamarkerstep_tests::striamarkerstep_step_is_one_commit_and_the_playhead_follows ... ok
+test editor::striamarkkeystoggle_tests::striamarkkeystoggle_mark_toggle_clears_only_at_the_mark ... ok
+test editor::striamarkertrimmarks_tests::striamarkertrimmarks_trims_both_sides_once ... ok
+test editor::striamarkkeystoggle_tests::striamarkkeystoggle_toggle_word_both_playheads ... ok
+test editor::striamarkwordtoggle_tests::striamarkwordtoggle_words_toggle_the_loaded_source_marks ... ok
+test editor::striamatchframe_tests::striamatchframe_same_reel_marks_kept_and_matched_cleared ... ok
+test editor::striamarkwordtoggle_tests::striamarkwordtoggle_words_toggle_the_timeline_marks ... ok
+test editor::striamatchframe_tests::striamatchframe_gap_refused_by_name ... ok
+test editor::striamatchframe_tests::striamatchframe_selected_covering_wins ... ok
+test editor::striamatchframe_tests::striamatchframe_top_video_when_selection_does_not_cover ... ok
+test editor::striamatchrate_tests::striamatchrate_reversed ... ok
+test editor::striamatchrate_tests::striamatchrate_clamps ... ok
+test editor::striamatchrate_tests::striamatchrate_round_trip ... ok
+test editor::striamatchrate_tests::striamatchrate_two_x ... ok
+test editor::striamatchreverse_tests::striamatchreverse_refused_by_name ... ok
+test editor::striamatchreverse_tests::striamatchreverse_next_and_wrap ... ok
+test editor::striamatchreverse_tests::striamatchreverse_round_trip ... ok
+test editor::striamatchreverse_tests::striamatchreverse_word_shape ... ok
+test editor::striamultiselect_tests::striamultiselect_gain_refused_whole ... ok
+test editor::striamultiselect_tests::striamultiselect_gain_steps_every_clip_of_the_set ... ok
+test editor::striamultiselectmore_tests::striamultiselectmore_set_moves_down_a_track_one_commit ... ok
+test editor::striamultiselectmore_tests::striamultiselectmore_toggle_removes_member_and_primary_moves ... ok
+test editor::striamultiselectnext_tests::striamultiselectnext_audio_xfade_follows_the_set ... ok
+test editor::strianormalizelufsmore_tests::strianormalizelufsmore_set_gains_one_commit ... ok
+test editor::striamultiselectnext_tests::striamultiselectnext_half_picked_cut_still_refused ... ok
+test editor::strianosel_tests::strianosel_kind_lookup ... ok
+test editor::striamultiselectnext_tests::striamultiselectnext_set_carries_its_dissolve_down_a_track ... ok
+test editor::striapastehere_tests::striapastehere_copy_here_overwrites_at_the_playhead_one_undo ... ok
+test editor::striapastehere_tests::striapastehere_insert_pushes_what_is_there_later ... ok
+test editor::striapastehere_tests::striapastehere_set_keeps_its_offsets_on_its_own_tracks ... ok
+test editor::striapasteinsert_tests::striapasteinsert_contiguous_set_inserts_contiguously ... ok
+test editor::striapasteinsert_tests::striapasteinsert_paste_insert_ripples_the_track_one_undo ... ok
+test editor::striapastehere_tests::striapastehere_refusals_by_name_leave_the_state ... ok
+test editor::striapasteinsert_tests::striapasteinsert_paste_over_carves_one_undo ... ok
+test editor::striapasteinsert_tests::striapasteinsert_refusals_by_name_leave_the_state ... ok
+test editor::striaplayheadsnap_tests::striaplayheadsnap_nearest_tie_earlier_and_refusals ... ok
+test editor::striaproxywatchlength_tests::striaproxywatchlength_lengthen_and_shorten_one_commit ... ok
+test editor::striaproxywatchlength_tests::striaproxywatchlength_past_a_clip_equal_and_unknown_commit_nothing ... ok
+test editor::striareplacekeys_tests::striareplacekeys_point_before_zero_refuses_the_word ... ok
+test editor::striareplacekeys_tests::striareplacekeys_points_keep_their_timeline_ticks ... ok
+test editor::striareplacekeys_tests::striareplacekeys_unkeyed_clip_stays_unkeyed ... ok
+test editor::striareplacelinked_tests::striareplacelinked_a_refused_mirror_refuses_the_word ... ok
+test editor::striareplacelinked_tests::striareplacelinked_bare_word_unchanged ... ok
+test editor::striareplacelinked_tests::striareplacelinked_mirror_on_an_unlaid_kind_is_left_alone ... ok
+test editor::striareplacelinked_tests::striareplacelinked_replaces_the_clip_and_its_mirror ... ok
+test editor::striaselectmarkerclips_tests::striaselectmarkerclips_refusals_keep_the_selection ... ok
+test editor::striaselectmarkerclips_tests::striaselectmarkerclips_selects_clips_on_markers ... ok
+test editor::striasourcedrag_tests::striasourcedrag_drop_on_the_named_row_one_commit ... ok
+test editor::striasourcedrag_tests::striasourcedrag_drop_refusals ... ok
+test editor::striasourcekept_tests::striasourcekept_keep_writes_the_loaded_monitor ... ok
+test editor::striasourcekept_tests::striasourcekept_open_restores_or_refuses ... ok
+test editor::striasourcemarksdoc_tests::striasourcemarksdoc_reload_shows_the_reels_marks ... ok
+test editor::striasourcemarksdoc_tests::striasourcemarksdoc_set_source_marks_refusals ... ok
+test editor::striasourcemarksdoc_tests::striasourcemarksdoc_undo_keeps_source_marks ... ok
+test editor::striasourcememory_tests::striasourcememory_mark_words_mark_the_loaded_source ... ok
+test editor::striasourceplay_tests::striasourceplay_reel_is_the_whole_source_per_kind ... ok
+test editor::striasourceplay_tests::striasourceplay_seek_clamps_and_shown_tick_follows ... ok
+test editor::striasourcescrub_tests::striasourcescrub_tc_is_the_standing_lines_text ... ok
+test editor::striasourceviewer_tests::striasourceviewer_bare_source_matches_the_frame ... ok
+test editor::striasourceviewer_tests::striasourceviewer_insert_lays_the_marked_range ... ok
+test editor::striasourceviewer_tests::striasourceviewer_load_step_mark_push_nothing ... ok
+test editor::striasourceviewer_tests::striasourceviewer_refusals ... ok
+test editor::striasourceviewer_tests::striasourceviewer_view_and_line ... ok
+test editor::striatargetheader_tests::striatargetheader_retrack_moves_target ... ok
+test editor::striatcentrynudge_tests::striatcentrynudge_usage_of_nudge ... ok
+test editor::striatcentrysrcrate_tests::striatcentrysrcrate_tc_src_delta_through_the_rate ... ok
+test editor::striatitlestyleface_tests::striatitlestyleface_one_step_each ... ok
+test editor::striatitlestyleface_tests::striatitlestyleface_title_step_math ... ok
+test editor::striatitlestylehover_tests::striatitlestylehover_clip_title_style ... ok
+test editor::striaplayheadsnap_tests::striaplayheadsnap_tick_zero_and_marks_are_not_edges ... ok
+test editor::striatitlestyleface_tests::striatitlestyleface_refusals ... ok
+test editor::striatrackgain_tests::striatrackgain_verb_refusals ... ok
+test editor::striatrackgain_tests::striatrackgain_verb_sets_through_one_commit ... ok
+test editor::striatrackgainkeysnext_tests::striatrackgainkeysnext_channel_refusals ... ok
+test editor::striatrackgainkeysnext_tests::striatrackgainkeysnext_mute_by_channel ... ok
+test editor::striatrackgainstep_tests::striatrackgainstep_steps_one_db_each ... ok
+test editor::striatrackgainthree_tests::striatrackgainthree_track_gain_by_channel ... ok
+test editor::striatrackgainthree_tests::striatrackgainthree_track_gain_channel_refusals ... ok
+test editor::striatrackoplockpicks_tests::striatrackoplockpicks_refused_commit_puts_every_pick_back ... ok
+test editor::striatrackopmap_tests::striatrackopmap_target_follows_track_up_and_dup ... ok
+test editor::striatrackopmap_tests::striatrackopmap_undo_redo_remap_the_picks_of_up_and_dup ... ok
+test editor::striawatchrelinksave_tests::striawatchrelinksave_keep_media_path_no_undo_step_survives_undo ... ok
+test editor::striatrackgainstep_tests::striatrackgainstep_refusals ... ok
+test editor::verb_tests::verb_is_the_host_dispatch ... ok
+test edl::striaclipspeed_tests::striaclipspeed_m2_refusals_by_name ... ok
+test editor::strianosel_tests::strianosel_with_a_selection_every_word_is_its_arm ... ok
+test edl::striaentrywords_tests::striaentrywords_kind_codes_parse ... ok
+test edl::striaclipspeed_tests::striaclipspeed_m2_round_trip ... ok
+test edl::striaclirangetc_tests::striaclirangetc_tc_ticks_round_trips ... ok
+test edl::striaexportpreset_tests::striaexportpreset_unquote_head ... ok
+test edl::striaexportpreset_tests::striaexportpreset_malformed_lines_refused ... ok
+test edl::striaexportpresetedlcolon_tests::striaexportpresetedlcolon_colon_name_still_parses ... ok
+test edl::striaexportpreset_tests::striaexportpreset_lines_round_trip ... ok
+test edl::striaexportpresetopts_tests::striaexportpresetopts_bad_knob_lines_refused ... ok
+test edl::striafreezethree_tests::striafreezethree_default_style_writes_no_line ... ok
+test edl::striaexportpresetopts_tests::striaexportpresetopts_knob_round_trip ... ok
+test edl::striafreezethree_tests::striafreezethree_bad_titlestyle_lines_are_syntax ... ok
+test editor::striaunitedk_gain_tests::striaunitedk_gain_step_word_is_the_step_words ... ok
+test edl::striafreezethree_tests::striafreezethree_titlestyle_round_trips ... ok
+test edl::striagainenvcurve_tests::striagainenvcurve_edl ... ok
+test edl::striamarkerjumpkeysnext_tests::striamarkerjumpkeysnext_malformed_style_lines_refused ... ok
+test edl::striagainenvelope_tests::striagainenvelope_edl_round_trip ... ok
+test edl::striagainenvelope_tests::striagainenvelope_edl_refusals ... ok
+test edl::striamarkers_tests::striamarkers_malformed_marker_lines_refused ... ok
+test edl::striamarkers_tests::striamarkers_markers_round_trip_after_the_mark_line ... ok
+test edl::striamarkerjumpkeysnext_tests::striamarkerjumpkeysnext_style_lines_round_trip ... ok
+test edl::striaspeedreverse_tests::striaspeedreverse_m2_sign_round_trips ... ok
+test edl::striatitleclip_tests::striatitleclip_bad_title_lines_are_syntax ... ok
+test edl::striatitleclip_tests::striatitleclip_quote_pair_and_malformed ... ok
+test edl::striatitleclip_tests::striatitleclip_no_title_writes_no_title_line ... ok
+test edl::striatitleclip_tests::striatitleclip_title_round_trips_with_quote_and_backslash ... ok
+test edl::striatrackgain_tests::striatrackgain_edl_refusals ... ok
+test edl::striatrackgain_tests::striatrackgain_edl_round_trip ... ok
+test edl::striatrackmutesolo_tests::striatrackmutesolo_edl_refusals ... ok
+test edl::striatrackmutesolo_tests::striatrackmutesolo_edl_round_trip ... ok
+test edl::striawatchrelinksave_tests::striawatchrelinksave_mediapath_refusals ... ok
+test face::bin::facebin_tests::facebin_absent_face_answers_none ... ok
+test edl::striawatchrelinksave_tests::striawatchrelinksave_mediapath_round_trip ... ok
+test face::bin::facebin_tests::facebin_carry_as_host ... ok
+test face::bin::facebin_tests::facebin_input_seam ... ok
+test face::bin::facebin_tests::facebin_lost_and_unused ... ok
+test face::bin::facebin_tests::facebin_ranged_carry_as_host ... ok
+test face::bin::facebin_tests::facebin_release_mods ... ok
+test face::bin::facebin_tests::facebin_thumb_and_wheel_as_host ... ok
+test face::drag::facedrag_tests::facedrag_input_seam ... ok
+test face::drag::facedrag_tests::facedrag_commit_as_host ... ok
+test face::drag::facedrag_tests::facedrag_scrub_per_tick_as_host ... ok
+test face::drag::facedrag_tests::facedrag_state_default_is_the_face_opening ... ok
+test face::drag::facedrag_tests::facedrag_still_release_is_click_as_host ... ok
+test face::drag::facedrag_tests::facedrag_wheel_table ... ok
+test face::drag::facedrag_tests::facedrag_wheel_zoom_as_host ... ok
+test face::drag::facedrag_tests::facedrag_xfade_edge_as_host ... ok
+test face::entry::faceentry_tests::faceentry_arg_complete_and_hint ... ok
+test face::entry::faceentry_tests::faceentry_caret_and_recall ... ok
+test face::entry::faceentry_tests::faceentry_default_facts ... ok
+test face::entry::faceentry_tests::faceentry_escape_cancels_only_the_line ... ok
+test face::entry::faceentry_tests::faceentry_goto_opened_typed_completed_accepted ... ok
+test face::entry::faceentry_tests::faceentry_input_table ... ok
+test face::facecore_tests::facecore_effects ... ok
+test face::facecore_tests::facecore_host_word_every_row ... ok
+test face::facecore_tests::facecore_input_seam ... ok
+test face::facecore_tests::facecore_keymap_refusals ... ok
+test face::facecore_tests::facecore_overlay ... ok
+test face::facecore_tests::facecore_ring_word_every_row ... ok
+test face::facecore_tests::facecore_route_every_row ... ok
+test face::facepress_tests::facepress_click_order ... ok
+test face::facepress_tests::facepress_drag_move_as_host ... ok
+test face::facepress_tests::facepress_drag_transition_edge_as_host ... ok
+test face::facepress_tests::facepress_drag_trim_as_host ... ok
+test face::facepress_tests::facepress_input_seam ... ok
+test face::facepress_tests::facepress_order_table ... ok
+test face::facepress_tests::facepress_unknown_mods ... ok
+test face::help::facehelp_tests::facehelp_enter_and_chords_dismiss ... ok
+test face::help::facehelp_tests::facehelp_input_table ... ok
+test face::help::facehelp_tests::facehelp_kernel_no_query ... ok
+test face::help::facehelp_tests::facehelp_no_match_keeps_the_filter ... ok
+test face::help::facehelp_tests::facehelp_pointer_while_shown ... ok
+test face::help::facehelp_tests::facehelp_ring_bytes_type_as_host_keys ... ok
+test face::help::facehelp_tests::facehelp_search_word ... ok
+test face::help::facehelp_tests::facehelp_typing_narrows_and_question_dismisses ... ok
+test face::info::faceinfo_tests::faceinfo_host_table ... ok
+test face::info::faceinfo_tests::faceinfo_no_facts_table ... ok
+test face::info::faceinfo_tests::faceinfo_stats_cap ... ok
+test face::notes::facenotes_clear_tests::facenotes_clear_on_table ... ok
+test face::notes::facenotes_clear_tests::facenotes_set_and_clear ... ok
+test face::notes::facenotes_edit_tests::facenotes_edit_host_table ... ok
+test face::notes::facenotes_edit_tests::facenotes_edit_no_facts ... ok
+test face::notes::facenotes_export_tests::facenotes_export_host_table ... ok
+test face::notes::facenotes_export_tests::facenotes_export_no_facts ... ok
+test face::notes::facenotes_outcome_tests::facenotes_outcome_host_table ... ok
+test face::notes::facenotes_outcome_tests::facenotes_outcome_no_facts ... ok
+test face::notes::strianosel_notes_tests::strianosel_acted_tail ... ok
+test face::notes::strianosel_notes_tests::strianosel_note_texts ... ok
+test face::onekeyskernel_tests::onekeyskernel_door_is_ring_row_minus_host ... ok
+test face::onekeyskernel_tests::onekeyskernel_help_rows ... ok
+test face::onekeyskernel_tests::onekeyskernel_r134_on_the_ring ... ok
+test face::perform::perform_commit_tests::perform_commit_refusal ... ok
+test face::perform::perform_commit_tests::perform_commit_trim_move_edge_as_host ... ok
+test face::perform::perform_magnets_tests::perform_magnets_cached_per_generation ... ok
+test face::perform::perform_magnets_tests::perform_magnets_uncached_without_generation ... ok
+test face::perform::perform_tests::perform_move_every_answer ... ok
+test face::perform::perform_tests::perform_ms_tick_is_out_ms_inverse ... ok
+test face::perform::perform_tests::perform_press_every_answer ... ok
+test face::perform::perform_tests::perform_release_every_arm ... ok
+test face::perform::perform_tests::perform_snap_word ... ok
+test face::perform::perform_tests::perform_verb_plan ... ok
+test face::preview::facepreview_tests::facehistory_input_table ... ok
+test face::preview::facepreview_tests::facehistory_shown_picked_cleared_reoffered ... ok
+test face::preview::facepreview_tests::facehistory_stack_note ... ok
+test face::preview::facepreview_tests::facehistory_word_and_note ... ok
+test face::preview::facepreview_tests::facepreview_crop_drag_as_host ... ok
+test face::preview::facepreview_tests::facepreview_cursor_as_host ... ok
+test face::preview::facepreview_tests::facepreview_history_pick_as_host ... ok
+test face::preview::facepreview_tests::facepreview_meter_as_host ... ok
+test face::preview::facepreview_tests::facepreview_split_pointer_as_host ... ok
+test face::preview::facepreview_tests::facepreview_xform_drag_as_host ... ok
+test face::route::faceroute_tests::faceroute_dispatch_offers_in_order_and_stops ... ok
+test face::route::faceroute_tests::faceroute_input_seam ... ok
+test face::route::faceroute_tests::faceroute_leave_as_host ... ok
+test face::route::faceroute_tests::faceroute_order_is_the_host_on ... ok
+test face::drag::facedrag_tests::facedrag_move_table ... ok
+test face::drag::facedrag_tests::facedrag_unknown_mods ... ok
+test face::route::faceroute_tests::faceroute_stale_grab_as_host ... ok
+test face::route::faceroute_tests::faceroute_takes_as_host ... ok
+test face::drag::facedrag_tests::facedrag_release_table ... ok
+test face::source::facesource_tests::facesource_drag_split_as_host ... ok
+test face::source::facesource_tests::facesource_scrub_as_host ... ok
+test face::source::facesource_tests::facesource_scrub_split_as_host ... ok
+test face::source::facesource_tests::facesource_snap_as_host ... ok
+test face::vocab::tests::striaentryargaacrate_rates_and_rule ... ok
+test face::vocab::tests::striaentryargs_table_and_word ... ok
+test face::vocab::tests::striaentryargtrack_rows_read_track_label ... ok
+test face::vocab::tests::striaentryusagekernel_one_table ... ok
+test face::vocab::tests::striaentrywords_rows_read_the_parsers_lists ... ok
+test face::vocab::tests::vocab_novocab_core_vocabulary ... ok
+test face::words::tests::words_core_arms ... ok
+test face::words::tests::words_core_words_never_save_or_touch_the_document ... ok
+test face::words::tests::words_editor_rows_are_the_dispatch ... ok
+test face::words::tests::words_fit_and_refit ... ok
+test face::words::tests::words_route_is_the_table ... ok
+test face::words::tests::words_table_covers_the_population ... ok
+test face::words::tests::words_through_dispatch ... ok
+test keys::keysdefault_tests::keysdefault_help_counts ... ok
+test keys::keysdefault_tests::keysdefault_no_ring_reasons_are_the_fold ... ok
+test keys::keysdefault_tests::keysdefault_ring_map_is_the_fold ... ok
+test keys::keysdefault_tests::keysdefault_rows_pin ... ok
+test keys::onekeys_tests::keyrulings_host_help_rest_unchanged ... ok
+test keys::onekeys_tests::keyrulings_r134_rows ... ok
+test keys::onekeys_tests::onekeys_every_verb_dispatches ... ok
+test keys::onekeys_tests::onekeys_help_rows_come_from_rows ... ok
+test keys::onekeys_tests::onekeys_host_keys_are_the_rows ... ok
+test keys::onekeys_tests::onekeys_jump_tables_agree ... ok
+test keys::onekeys_tests::onekeys_ring_key_name_map_total ... ok
+test keys::onekeys_tests::onekeys_ring_unreached_pin ... ok
+test keys::onekeys_tests::onekeys_rows_unique ... ok
+test schedule::striagainenvcurve_tests::striagainenvcurve_runs ... ok
+test schedule::striagainenvelope_tests::striagainenvelope_runs ... ok
+test schedule::striagainenvrate_tests::striagainenvrate_runs_follow_the_clock ... ok
+test schedule::striakreverse_tests::striakreverse_back_keep_caps_and_back_pick_takes_the_newest_at_or_before ... ok
+test schedule::striakreverse_tests::striakreverse_back_step_names_each_arm ... ok
+test schedule::striakreverse_tests::striakreverse_reverse_frames_keeps_the_channel_order ... ok
+test schedule::striakreverse_tests::striakreverse_reversed_lo_is_the_runs_lowest_source_tick ... ok
+test schedule::striakreversewitness_tests::striakreversewitness_back_span_ignores_skips_and_reads_past_the_target ... ok
+test schedule::striakreversewitness_tests::striakreversewitness_back_span_keeps_the_last_cache_of_a_visible_gop ... ok
+test schedule::striakreversewitness_tests::striakreversewitness_back_span_none_when_no_read_qualifies ... ok
+test schedule::striaopacityratefold_tests::striaopacityratefold_fast_clip_skips_the_dip ... ok
+test striachaptersclirange_tests::striachaptersclirange_export_range ... ok
+test striachaptersmkv_tests::striachaptersmkv_with_chapters ... ok
+test striachaptersmp4_tests::striachaptersmp4_chapter_starts ... ok
+test striachaptersrange_tests::striachaptersrange_with_chapters_ranged ... ok
+test striaclipdurationsteprate_tests::striaclipdurationsteprate_step_len_derivation ... ok
+test striaclipspeed_tests::striaclipspeed_len_and_src_at_kats ... ok
+test striaclipspeed_tests::striaclipspeed_speed_q16_reads_decimals_exactly ... ok
+test striaclipspeed_tests::striaclipspeed_split_and_insert_cut_on_the_frame_grid ... ok
+test striaclipspeed_tests::striaclipspeed_trim_in_slide_and_set_rate ... ok
+test striaclipspeed_tests::striaclipspeed_validate_and_the_following_clip ... ok
+test striaclipspeedmore_tests::striaclipspeedmore_drag_trim_lands_under_the_pointer_and_rspeed_is_one_step ... ok
+test striaclipspeedmore_tests::striaclipspeedmore_ripple_set_rate_shifts_the_rest_of_the_track ... ok
+test striaclipspeedmore_tests::striaclipspeedmore_slide_rated_neighbours_follow_through_src_at ... ok
+test striaclipspeedthree_tests::striaclipspeedthree_handle_room_kats ... ok
+test striaclipspeedthree_tests::striaclipspeedthree_the_mix_reads_the_outgoing_at_its_rate ... ok
+test striaclipspeedthree_tests::striaclipspeedthree_trim_keys_step_one_timeline_tick_on_a_fast_clip ... ok
+test striaclipspeedthree_tests::striaclipspeedthree_validate_measures_the_handle_at_the_outgoing_rate ... ok
+test striaexportpreset_tests::striaexportpreset_drop_by_name ... ok
+test striaexportpreset_tests::striaexportpreset_put_replaces_in_place ... ok
+test striaexportpresetedlcolon_tests::striaexportpresetedlcolon_name_rule ... ok
+test striafreezeframe_tests::striafreezeframe_edl_round_trip ... ok
+test striafreezeframe_tests::striafreezeframe_hold_rate_exact ... ok
+test striafreezeframe_tests::striafreezeframe_inserts_and_ripples ... ok
+test striafreezeframe_tests::striafreezeframe_one_undo_step ... ok
+test striafreezeframe_tests::striafreezeframe_refusals ... ok
+test striafreezelen_tests::striafreezelen_all_or_nothing ... ok
+test striafreezelen_tests::striafreezelen_all_ripples_every_track ... ok
+test striafreezelen_tests::striafreezelen_exact_or_refused ... ok
+test striafreezelen_tests::striafreezelen_one_undo_step ... ok
+test striafreezelen_tests::striafreezelen_words ... ok
+test striafreezelook_tests::striafreezelook_default_look_unchanged ... ok
+test striafreezelook_tests::striafreezelook_edl_round_trip ... ok
+test striafreezelook_tests::striafreezelook_every_field_sorted ... ok
+test striafreezelook_tests::striafreezelook_freeze_all_keeps_the_look ... ok
+test striafreezelook_tests::striafreezelook_hold_keeps_the_look ... ok
+test striafreezelook_tests::striafreezelook_keys_collapse_to_the_frozen_tick ... ok
+test striafreezelook_tests::striafreezelook_one_undo_step ... ok
+test striafreezemarkers_tests::striafreezemarkers_all_moves_markers_at_or_after ... ok
+test striafreezemarkers_tests::striafreezemarkers_one_undo_step ... ok
+test striafreezemarkers_tests::striafreezemarkers_plain_freeze_leaves_markers ... ok
+test striafreezemarks_tests::striafreezemarks_all_moves_marks_at_or_after ... ok
+test striafreezemarks_tests::striafreezemarks_one_undo_step ... ok
+test striafreezemarks_tests::striafreezemarks_plain_freeze_leaves_marks ... ok
+test striafreezemix_tests::striafreezemix_cut_tick_and_past_the_mix ... ok
+test striafreezemix_tests::striafreezemix_from_black_and_to_black ... ok
+test striafreezemix_tests::striafreezemix_inside_the_mix_refused ... ok
+test striafreezemix_tests::striafreezemix_refusal_pushes_no_undo_step ... ok
+test striafreezemore_tests::striafreezemore_set_title_retypes_only_a_title ... ok
+test striafreezetbtext_tests::striafreezetbtext_text ... ok
+test striafreezetbtext_tests::striafreezetbtext_words ... ok
+test striafreezethree_tests::striafreezethree_set_title_style_only_titles ... ok
+test striafreezethree_tests::striafreezethree_title_style_words ... ok
+test striagainenvcurve_tests::striagainenvcurve_value ... ok
+test striagainenvelope_tests::striagainenvelope_points_and_value ... ok
+test striagainenvelope_tests::striagainenvelope_set_and_split ... ok
+test striagainenvrate_tests::striagainenvrate_ramps_over ... ok
+test striainsertallmarkers_tests::striainsertallmarkers_av_source_double_ride_follows_the_double_ripple ... ok
+test striainsertallmarkers_tests::striainsertallmarkers_one_undo_step ... ok
+test striainsertallmarkers_tests::striainsertallmarkers_place_moves_markers_at_or_after ... ok
+test striainsertallmarkers_tests::striainsertallmarkers_single_track_insert_leaves_markers ... ok
+test striainsertallratedroom_tests::striainsertallratedroom_on_grid_lays ... ok
+test striainsertallratedroom_tests::striainsertallratedroom_place_refuses_off_grid ... ok
+test striainsertallratedroom_tests::striainsertallratedroom_unrated_pin ... ok
+test striakfreeze_tests::striakfreeze_held_ticks ... ok
+test striakfreeze_tests::striakfreeze_rated_unheld ... ok
+test strialockguardindex_tests::strialockguardindex_change_or_removal_refuses ... ok
+test strialockguardindex_tests::strialockguardindex_moved_locked_track_passes ... ok
+test strialockguardreplace_tests::strialockguardreplace_channel_pairs_by_kind_ordinal ... ok
+test strialockguardreplace_tests::strialockguardreplace_replace_kats ... ok
+test strialockguardreplace_tests::strialockguardreplace_unchanged_kinds_pair_by_identity ... ok
+test striamarkerchapters_tests::striamarkerchapters_ffmetadata ... ok
+test striamarkerjumpkeysnext_tests::striamarkerjumpkeysnext_colour_marker ... ok
+test striamarkerjumpkeysnext_tests::striamarkerjumpkeysnext_range_marker ... ok
+test striamarkerrename_tests::striamarkerrename_rename_marker_keeps_the_tick ... ok
+test striamarkerrename_tests::striamarkerrename_unmark_all ... ok
+test striamarkers_tests::striamarkers_mark_sorted_insert_and_refusals ... ok
+test striamarkers_tests::striamarkers_unmark_and_default_names ... ok
+test striamarkers_tests::striamarkers_validate_refuses_disorder ... ok
+test striamarkerstep_tests::striamarkerstep_move_keeps_fields_and_order ... ok
+test striamarkerstep_tests::striamarkerstep_move_refusals ... ok
+test striamultiselecttrackmovexfadedest_tests::striamultiselecttrackmovexfadedest_audio_xfade_carried_past_dest_clip ... ok
+test striamultiselecttrackmovexfadedest_tests::striamultiselecttrackmovexfadedest_dest_clip_at_old_cut_tick_carried ... ok
+test striamultiselecttrackmovexfadedest_tests::striamultiselecttrackmovexfadedest_dest_clip_ending_at_old_cut_tick_carried ... ok
+test striamultiselecttrackmovexfadedest_tests::striamultiselecttrackmovexfadedest_landing_on_dest_clip_is_overlap ... ok
+test striarateoffgridtext_tests::striarateoffgridtext_sites_sort ... ok
+test striarateoffgridtext_tests::striarateoffgridtext_texts ... ok
+test striareverseedit_tests::striareverseedit_editor_edges_name_the_timeline_edge ... ok
+test striareverseedit_tests::striareverseedit_slide_follows_a_reversed_neighbour ... ok
+test striareverseedit_tests::striareverseedit_split_and_overwrite_cut_a_reversed_clip ... ok
+test striareverseedit_tests::striareverseedit_transition_onto_a_reversed_incoming_survives_its_tail_trim ... ok
+test striareverseedit_tests::striareverseedit_trims_anchor_the_edge_showing_the_moved_source_edge ... ok
+test striareversehandle_tests::striareversehandle_audio_handles_run_backwards ... ok
+test striareversehandle_tests::striareversehandle_negative_elst_rate_lays_a_reversed_clip ... ok
+test striareversehandle_tests::striareversehandle_reversed_outgoing_validates_at_1x ... ok
+test striareversehandle_tests::striareversehandle_room_and_tick_both_directions ... ok
+test striareversehandle_tests::striareversehandle_schedule_handle_counts_down_without_a_seek ... ok
+test striareverserate_tests::striareverserate_handle_layers_name_their_outgoing ... ok
+test striareverserate_tests::striareverserate_rated_outgoings_validate_by_the_rated_room ... ok
+test striareverserate_tests::striareverserate_room_counts_the_handle_ticks_inside_the_source_at_every_rate ... ok
+test striareverserate_tests::striareverserate_schedule_handle_runs_at_the_rate_without_a_seek ... ok
+test striarippleallmarkers_tests::striarippleallmarkers_collision_refuses_the_whole_trim ... ok
+test striarippleallmarkers_tests::striarippleallmarkers_lengthen_moves_and_grows ... ok
+test striarippleallmarkers_tests::striarippleallmarkers_one_undo_step ... ok
+test striarippleallmarkers_tests::striarippleallmarkers_shorten_maps_into_the_span_start ... ok
+test striarippleallmarks_tests::striarippleallmarks_collapse_clears_out ... ok
+test striarippleallmarks_tests::striarippleallmarks_freeze_unchanged ... ok
+test striarippleallmarks_tests::striarippleallmarks_lengthen_is_sr931s_rule ... ok
+test striarippleallmarks_tests::striarippleallmarks_one_undo_step ... ok
+test striarippleallmarks_tests::striarippleallmarks_shorten_maps_marks ... ok
+test striaspeedpitchpreserve_tests::striaspeedpitchpreserve_edl_line_round_trips ... ok
+test striaspeedpitchpreserve_tests::striaspeedpitchpreserve_flag_toggles_and_refuses_reverse_and_range ... ok
+test striaspeedpitchpreserve_tests::striaspeedpitchpreserve_word_is_one_commit_and_undoes ... ok
+test striaspeedreverse_tests::striaspeedreverse_audio_crossfade_outgoing_refused ... ok
+test striaspeedreverse_tests::striaspeedreverse_editor_word_is_one_undo_step_and_trims_refuse ... ok
+test striaspeedreverse_tests::striaspeedreverse_handles_cuts_and_slides_refused_by_name ... ok
+test striaspeedreverse_tests::striaspeedreverse_src_at_descends_at_every_rate_and_len_stays ... ok
+test striatrackgain_tests::striatrackgain_set_and_refusals ... ok
+test striatrackgainkeysnext_tests::striatrackgainkeysnext_track_name_round_trip ... ok
+test striatracklock_tests::striatracklock_guard_kats ... ok
+test striatrackmutesolo_tests::striatrackmutesolo_active_tracks_kats ... ok
+test striatrackmutesolo_tests::striatrackmutesolo_schedule_follows_the_rule ... ok
+test striawitnessjsonescface_tests::striawitnessjsonescface_info_json_control ... ok
+test striawitnessjsonescface_tests::striawitnessjsonescface_json_str ... ok
+test view::drag_tests::kernel_drag_pin ... ok
+test view::head_tests::head_box_shows_the_still_and_the_bar_continues ... ok
+test view::head_tests::head_narrow_clip_stays_inside_its_body ... ok
+test view::head_tests::head_none_and_audio_unchanged ... ok
+test view::head_tests::head_size_and_still ... ok
+test view::kscrub_tests::striakscrub_scrub_tick_is_the_pointer ... ok
+test view::kscrub_tests::striakscrub_scrub_tick_none_off_ruler ... ok
+test view::message_row_tests::message_row_is_taken_from_the_preview_band ... ok
+test view::message_row_tests::message_row_paints_bg_and_hits_nothing ... ok
+test view::ripple_drag_tests::plain_out_handle_leaves_the_gap ... ok
+test view::ripple_drag_tests::ripple_at_a_transitioned_cut_is_the_rtrim ... ok
+test view::ripple_drag_tests::ripple_past_the_source_is_refused ... ok
+test view::ripple_drag_tests::ripple_snaps_and_alt_unsnaps ... ok
+test view::ripple_drag_tests::shift_on_the_in_handle_ripples_keeping_the_head ... ok
+test view::ripple_drag_tests::shift_on_the_out_handle_ripples ... ok
+test view::ripple_drag_tests::shift_slip_on_the_handle_keeps_the_slip ... ok
+test view::ripple_more_tests::ripple_in_alt_unsnaps ... ok
+test view::ripple_more_tests::ripple_in_snaps_the_out_edge ... ok
+test view::ripple_more_tests::ripple_out_ignores_the_riders_edges ... ok
+test view::slipdrag_tests::slip_drag_past_the_source_is_refused ... ok
+test view::slipdrag_tests::slip_press_on_the_body_is_the_slip_word ... ok
+test view::slipdrag_tests::slip_press_on_the_handle_is_the_slide_word ... ok
+test view::snap_tests::kernel_drag_snap_paint_pin ... ok
+test view::striabandcursorcost_tests::striabandcursorcost_hit_is_the_begin_without_the_select ... ok
+test view::striabandcursorcost_tests::striabandcursorcost_widget_middle_is_pointer ... ok
+test view::striabandcursorroll_tests::striabandcursorroll_rolled_handle_names_the_roll ... ok
+test view::striabandcursors_tests::striabandcursors_press_cursor_per_zone ... ok
+test view::striabinheaderhint_tests::striabinheaderhint_default_view_paints_nothing_new ... ok
+test view::striabinheaderhint_tests::striabinheaderhint_hint_is_what_the_click_does ... ok
+test view::striabinheaderhint_tests::striabinheaderhint_hint_names_the_next_order ... ok
+test view::striabinheaderhint_tests::striabinheaderhint_no_room_no_hint ... ok
+test view::striabinheaderhint_tests::striabinheaderhint_no_width_no_hint ... ok
+test view::striabinmore_tests::striabinmore_thumb_geometry ... ok
+test view::striabinmore_tests::striabinmore_thumb_paints_only_on_overflow ... ok
+test view::striabinscroll_tests::striabinscroll_hit_shifts_by_the_offset ... ok
+test view::striabinscroll_tests::striabinscroll_paint_crops_the_shifted_rows ... ok
+test view::striabinscroll_tests::striabinscroll_top_clamps_to_the_list ... ok
+test view::striabinsort_tests::striabinsort_default_is_document_order ... ok
+test view::striabinsort_tests::striabinsort_filter_reel_or_facts ... ok
+test view::striabinsort_tests::striabinsort_hit_maps_shown_row_to_source ... ok
+test view::striabinsort_tests::striabinsort_paint_default_same_bytes_header_when_set ... ok
+test view::striabinsort_tests::striabinsort_sort_orders_stably ... ok
+test view::striabinsortmore_tests::striabinsortmore_desc_reverses_stably ... ok
+test view::striabinsortmore_tests::striabinsortmore_field_filter_reel_kind ... ok
+test view::striabinsortmore_tests::striabinsortmore_header_hit_only_on_its_slot ... ok
+test view::striabinsortmore_tests::striabinsortmore_header_names_direction_and_field ... ok
+test view::striabinsortmore_tests::striabinsortmore_paint_default_unchanged ... ok
+test view::striabinsortmore_tests::striabinsortmore_sort_word_repeat_toggles ... ok
+test view::striabinthree_tests::striabinthree_range_bar_paints_only_its_band ... ok
+test view::striabinthree_tests::striabinthree_range_maps_the_strip_to_ticks ... ok
+test view::striabinthree_tests::striabinthree_thumb_top_inverts_the_thumb ... ok
+test view::striaclipgaindrag_tests::striaclipgaindrag_begin_grab ... ok
+test view::striaclipgaindrag_tests::striaclipgaindrag_grab ... ok
+test view::striaclipgaindrag_tests::striaclipgaindrag_landing_one_undo ... ok
+test view::striaclipgaindragenv_tests::striaclipgaindragenv_curve_grab_first ... ok
+test view::striaclipgaindragenv_tests::striaclipgaindragenv_example_rides ... ok
+test view::striaclipgaindragenv_tests::striaclipgaindragenv_flat_line_drags_gain ... ok
+test view::striaclipgaindragword_tests::striaclipgaindragword_history ... ok
+test view::striaclipgaindragword_tests::striaclipgaindragword_word ... ok
+test view::striaclipgainface_tests::fade_in_of_half_the_clip_ramps_through_mid_at_a_quarter ... ok
+test view::striaclipgainface_tests::gain_line_mid_at_unity_higher_at_plus_12_and_none_on_a_plain_clip ... ok
+test view::striaclipgainface_tests::gain_y_and_db_frac_pins ... ok
+test view::striacropdraghandles_tests::striacropdraghandles_cropped_inside_is_the_move_grip ... ok
+test view::striacropdraghandles_tests::striacropdraghandles_hover_is_the_press_rule ... ok
+test view::striacropdraghandles_tests::striacropdraghandles_paint_none_untouched_and_the_handle ... ok
+test view::striacrophovercursor_tests::striacrophovercursor_cropped_inside_moves ... ok
+test view::striacrophovercursor_tests::striacrophovercursor_edges_and_corners ... ok
+test view::striacropmore_tests::striacropmore_begin_refusals ... ok
+test view::striacropmore_tests::striacropmore_corner_right_bottom_and_clamp ... ok
+test view::striacropmore_tests::striacropmore_left_edge_drag_commits_once ... ok
+test view::striacropmore_tests::striacropmore_paint_none_untouched_and_the_frame_inset ... ok
+test view::striacropthree_tests::striacropthree_move_refusals ... ok
+test view::striacropthree_tests::striacropthree_move_whole_rect ... ok
+test view::striadragnotetc_tests::striadragnotetc_transition_and_unit_notes ... ok
+test view::striadragshownscrub_tests::striadragshownscrub_scrub_replays_once ... ok
+test view::striadragshownsource_tests::striadragshownsource_other_drag_keys_no_source ... ok
+test view::striadragshownsource_tests::striadragshownsource_unload_and_reload_replay ... ok
+test view::striadragshownsqueeze_tests::striadragshownsqueeze_squeeze_is_a_key_field ... ok
+test view::striagainenvdel_tests::striagainenvdel_db_snap ... ok
+test view::striagainenvdel_tests::striagainenvdel_removal ... ok
+test view::striagainenvdel_tests::striagainenvdel_tick_snap ... ok
+test view::striagainenvdrag_tests::striagainenvdrag_no_grab ... ok
+test view::striagainenvdrag_tests::striagainenvdrag_point_and_line ... ok
+test view::striagainenvdrag_tests::striagainenvdrag_y_round_trip ... ok
+test view::striagainenvelope_tests::striagainenvelope_band ... ok
+test view::striagainenvrate_tests::striagainenvrate_drag_on_a_2x_clip ... ok
+test view::striagradeface_tests::striagradeface_badge_only_when_graded ... ok
+test view::striagradeslider_tests::striagradeslider_drag_steps_and_clamps ... ok
+test view::striagradeslider_tests::striagradeslider_unmoved_commits_nothing_and_shown_is_scratch ... ok
+test view::striakdragnotes_tests::striakdragnotes_finish_note ... ok
+test view::striakgainenv_tests::striakgainenv_envelope_order ... ok
+test view::striakgainenv_tests::striakgainenv_transition_order ... ok
+test view::striakmeter_tests::striakmeter_hold_ticks ... ok
+test view::striakmeter_tests::striakmeter_strip_rule ... ok
+test view::striakmeter_tests::striakmeter_tracks_band_has_track_bars_no_master ... ok
+test view::striakmeterreset_tests::striakmeterreset_pair_caps_queue ... ok
+test view::striakmeterreset_tests::striakmeterreset_pair_close_flushes_leftover ... ok
+test view::striakmeterreset_tests::striakmeterreset_pair_mismatch_drops_under ... ok
+test view::striakmeterreset_tests::striakmeterreset_pair_new_id_new_span ... ok
+test view::striakmeterreset_tests::striakmeterreset_pair_passthrough_without_xfade ... ok
+test view::striakmeterreset_tests::striakmeterreset_pair_sums_per_frame ... ok
+test view::striakmultisel_tests::striakmultisel_shift_marquee_adds_to_the_set ... ok
+test view::striakopacitydrag_tests::striakopacitydrag_player_press ... ok
+test view::striakopacitynote_tests::striakopacitynote_note ... ok
+test view::striaksnap_tests::striaksnap_alt_with_default_off_snaps ... ok
+test view::striaksnap_tests::striaksnap_press_nosnap_is_alt_against_the_default ... ok
+test view::striaksnapshow_tests::striaksnapshow_badge_hit_is_its_box ... ok
+test view::striaksnapshow_tests::striaksnapshow_badge_off_paints_inside_its_box ... ok
+test view::striaksnapshow_tests::striaksnapshow_badge_paints_nothing_when_snap_is_on ... ok
+test view::striaksnapshow_tests::striaksnapshow_badge_skips_a_layout_without_a_ruler ... ok
+test view::striakstereowave_tests::striakstereowave_peaks_bytes_matches_finish ... ok
+test view::striakthumbs_tests::striakthumbs_want_heads_before_tiles ... ok
+test view::striakthumbs_tests::striakthumbs_want_none_when_all_held ... ok
+test view::striakthumbs_tests::striakthumbs_want_offcanvas_head_then_tiles ... ok
+test view::striakthumbs_tests::striakthumbs_want_skips_narrow_and_nopicture ... ok
+test view::striaktitle_tests::striaktitle_title_fit_centres_and_shrinks_once ... ok
+test view::striaktitle_tests::striaktitle_title_size_default_when_no_media ... ok
+test view::striaktitle_tests::striaktitle_title_size_first_untitled_size ... ok
+test view::striaktitle_tests::striaktitle_title_size_none_without_title ... ok
+test view::striaktitlestyle_tests::striaktitlestyle_fit_aligns_left_right ... ok
+test view::striaktitlestyle_tests::striaktitlestyle_fit_default_is_title_fit ... ok
+test view::striaktitlestyle_tests::striaktitlestyle_fit_size_scales_px ... ok
+test view::striaktitlestyle_tests::striaktitlestyle_title_look_default ... ok
+test view::striakwaveform_tests::striakwaveform_peaks_of_bucket_aligned_steps ... ok
+test view::striakwaveform_tests::striakwaveform_peaks_want_order_audio_only ... ok
+test view::striakwaveform_tests::striakwaveform_peaks_want_skips_held_and_runs_dry ... ok
+test view::striakwavepartial_tests::striakwavepartial_peaks_seen_audio_on_canvas_only ... ok
+test view::striakwavepartial_tests::striakwavepartial_short_table_paints_the_scanned_part ... ok
+test view::striakwavepartial_tests::striakwavepartial_visible_first_then_the_full_rule ... ok
+test view::striamarkerjumpkeysnext_tests::striamarkerjumpkeysnext_colour_and_range_paint ... ok
+test view::striamarkers_tests::striamarkers_marker_paints_only_in_the_ruler ... ok
+test view::striamultiselectmore_tests::striamultiselectmore_drag_set_to_another_row ... ok
+test view::striamultiselectmore_tests::striamultiselectmore_shift_still_press_on_member_toggles ... ok
+test view::striamultiselectnext_tests::striamultiselectnext_toggle_keeps_the_primary ... ok
+test view::striaopacitydragdel_tests::striaopacitydragdel_pct_snap ... ok
+test view::striaopacitydragdel_tests::striaopacitydragdel_removal ... ok
+test view::striaopacitydragdel_tests::striaopacitydragdel_tick_snap ... ok
+test view::striaopacitydragfresh_tests::striaopacitydragfresh_pct_guide ... ok
+test view::striaopacitydragfresh_tests::striaopacitydragfresh_removal_unselected ... ok
+test view::striaopacitydragpt_tests::striaopacitydragpt_no_grab ... ok
+test view::striaopacitydragpt_tests::striaopacitydragpt_point_and_curve ... ok
+test view::striaopacitydragpt_tests::striaopacitydragpt_set_paints_every_keyed_clip ... ok
+test view::striaopacitydragpt_tests::striaopacitydragpt_y_round_trip ... ok
+test view::striaopacityratefold_tests::striaopacityratefold_grab_and_drag_at_2x ... ok
+test view::striaperfcanvasfill_tests::striaperfcanvasfill_filled_is_new_then_rect ... ok
+test view::striaperfcanvasfill_tests::striaperfcanvasfill_preview_role_shapes_no_label ... ok
+test view::striaperfcanvasfill_tests::striaperfcanvasfill_rect_matches_the_per_pixel_loop ... ok
+test view::striaperfcanvasfill_tests::striaperfcanvasfill_short_tracks_canvas_is_the_tall_ones_top ... ok
+test view::striaperfdragshown_tests::striaperfdragshown_get_replays_once_per_drag_value ... ok
+test view::striaperfdragshown_tests::striaperfdragshown_refused_op_is_cached ... ok
+test view::striaperflabelstringclip_tests::striaperflabelstringclip_buffer_kept ... ok
+test view::striaperflabelstringclip_tests::striaperflabelstringclip_label_text ... ok
+test view::striaperflabelstringclip_tests::striaperflabelstringclip_paint_strings ... ok
+test view::striaperfrolecullmarks_tests::striaperfrolecullmarks_marks_on_is_the_band_with_its_reach ... ok
+test view::striaperfrolecullmarks_tests::striaperfrolecullmarks_short_canvas_is_the_tall_ones_top ... ok
+test view::striaperfrolecullmarks_tests::striaperfrolecullmarks_thin_rows_keep_the_rising_widget ... ok
+test view::striaprojectbin_tests::striaprojectbin_hit_maps_rows_and_refuses_off_canvas ... ok
+test view::striaprojectbin_tests::striaprojectbin_paint_rows_and_swatches ... ok
+test view::striaprojectbin_tests::striaprojectbin_rows_kind_duration_and_word ... ok
+test view::striaratelandingzero_tests::striaratelandingzero_opacity_press_no_travel ... ok
+test view::striaratelandingzerogain_tests::striaratelandingzerogain_press_no_travel ... ok
+test view::striaratelandingzerogain_tests::striaratelandingzerogain_reversed_press_no_travel ... ok
+test view::striareverseedit_tests::striareverseedit_badge_only_on_a_reversed_body_inside_its_box ... ok
+test view::striaripplethree_tests::striaripplethree_all_riders_cover_every_track ... ok
+test view::striaripplethree_tests::striaripplethree_synced_leaves_other_drags ... ok
+test view::striaripplethree_tests::striaripplethree_synced_ripple_moves_every_track ... ok
+test view::striarollmore_tests::roll_snap_skips_its_own_cut_and_takes_the_playhead ... ok
+test view::striarollmore_tests::roll_tool_leaves_gaps_ripple_and_slide ... ok
+test view::striarollmore_tests::roll_tool_on_the_in_handle_rolls_the_previous_cut ... ok
+test view::striarollmore_tests::roll_tool_on_the_out_handle_rolls_the_cut ... ok
+test view::striarollnext_tests::roll_cue_paints_only_when_on ... ok
+test view::striarollnext_tests::roll_cuts_are_the_cuts_a_press_rolls ... ok
+test view::striarollnext_tests::roll_cuts_leave_the_state_alone ... ok
+test view::striarulerlabelfit_tests::striarulerlabelfit_edge_label_not_painted ... ok
+test view::striarulerlabelfit_tests::striarulerlabelfit_fits_whole ... ok
+test view::striarulerlabelfit_tests::striarulerlabelfit_no_width_as_before ... ok
+test view::striascrollfollowhit_tests::striascrollfollowhit_drawn_part_is_hit ... ok
+test view::striascrollfollowhit_tests::striascrollfollowhit_fitting_rows_identity ... ok
+test view::striascrollfollowhit_tests::striascrollfollowhit_handle_past_band_is_refused ... ok
+test view::striascrollfollowhit_tests::striascrollfollowhit_widget_past_band_is_refused ... ok
+test view::striaseqbin_tests::striaseqbin_facts_ride_the_label ... ok
+test view::striaseqbin_tests::striaseqbin_no_facts_same_bytes ... ok
+test view::striashiftclicksnapmove_tests::striashiftclicksnapmove_removal_at_zoom_four ... ok
+test view::striashiftclicksnapmove_tests::striashiftclicksnapmove_still_press_keeps_delta_zero ... ok
+test view::striasnapdrag_tests::striasnapdrag_move_snaps_to_a_mark ... ok
+test view::striasnapdrag_tests::striasnapdrag_scrub_snaps_to_the_out_mark ... ok
+test view::striasnapdrag_tests::striasnapdrag_targets_carry_zero_and_the_marks ... ok
+test view::striasnapdrag_tests::striasnapdrag_trim_in_snaps_to_tick_zero ... ok
+test view::striasnapmagnetaudio_tests::striasnapmagnetaudio_magnets_map_through_src_at ... ok
+test view::striasnapmagnetaudio_tests::striasnapmagnetaudio_move_snaps_to_an_onset_not_its_own ... ok
+test view::striasnapmagnetaudio_tests::striasnapmagnetaudio_onsets_rise_floor_and_gap ... ok
+test view::striasourcedrag_tests::striasourcedrag_drop_lays_the_marked_range_at_the_drop_tick ... ok
+test view::striasourcedrag_tests::striasourcedrag_drop_snaps_to_a_clip_edge ... ok
+test view::striasourcedrag_tests::striasourcedrag_insert_off_tracks_and_unloaded ... ok
+test view::striasourceghost_tests::striasourceghost_box_clamps_onto_the_canvas ... ok
+test view::striasourceghost_tests::striasourceghost_no_still_is_the_empty_box ... ok
+test view::striasourceghost_tests::striasourceghost_paints_nothing_by_default ... ok
+test view::striasourceghost_tests::striasourceghost_paints_the_still_above_the_pointer ... ok
+test view::striastillclicksnapedge_tests::striastillclicksnapedge_crossed_tick_still_snaps ... ok
+test view::striastillclicksnapedge_tests::striastillclicksnapedge_still_edge_keeps_delta_zero ... ok
+test view::striastillclicksnaptrim_tests::striastillclicksnaptrim_crossed_tick_still_snaps ... ok
+test view::striastillclicksnaptrim_tests::striastillclicksnaptrim_still_handle_keeps_delta_zero ... ok
+test view::striatargetheader_tests::striatargetheader_mark_sits_in_the_header_column ... ok
+test view::striatargetheader_tests::striatargetheader_no_column_keeps_the_row_bar ... ok
+test view::striatargetpaint_tests::striatargetpaint_each_target_row_paints_the_bar ... ok
+test view::striatargetpaint_tests::striatargetpaint_off_paints_nothing ... ok
+test view::striatargetpaint_tests::striatargetpaint_player_a_then_paint_shows_the_bar ... ok
+test view::striatcthree_tests::striatcthree_ruler_reads_drop_frame ... ok
+test view::striathroughmark_tests::striathroughmark_paint_on_off ... ok
+test view::striathumbnailsthree_tests::striathumbnailsthree_env_sub_is_the_tick_at_zoom_one_and_lerps_between ... ok
+test view::striathumbnailsthree_tests::striathumbnailsthree_fade_in_rises_inside_a_tick ... ok
+test view::striathumbsrate_tests::striathumbsrate_double_speed_strip_spans_the_whole_source ... ok
+test view::striathumbsrate_tests::striathumbsrate_half_speed_strip_runs_at_half_rate ... ok
+test view::striathumbsrate_tests::striathumbsrate_one_x_unchanged_and_want_names_rated_keys ... ok
+test view::striathumbsratetail_tests::striathumbsratetail_double_speed_tail_is_the_last_played_frame ... ok
+test view::striathumbsratetail_tests::striathumbsratetail_tail_reads_the_clip_last_tick_at_every_rate ... ok
+test view::striathumbsreverse_tests::striathumbsreverse_head_tick_is_the_first_played_frame ... ok
+test view::striathumbsreverse_tests::striathumbsreverse_one_x_strip_in_played_order ... ok
+test view::striathumbsreverse_tests::striathumbsreverse_want_names_played_keys ... ok
+test view::striatrackflagsrow0paint_tests::striatrackflagsrow0paint_ruler_is_plain_when_scrolled ... ok
+test view::striatrackgaindrag_tests::striatrackgaindrag_begin_on_badge_only ... ok
+test view::striatrackgaindrag_tests::striatrackgaindrag_rect_is_the_painted_badge ... ok
+test view::striatrackgaindrag_tests::striatrackgaindrag_update_finish_note ... ok
+test view::striatrackgainrow0paint_tests::striatrackgainrow0paint_ruler_is_plain_when_scrolled ... ok
+test view::striatrackgainstep_tests::striatrackgainstep_badge_paint ... ok
+test view::striatrackgainstep_tests::striatrackgainstep_db_text_pins ... ok
+test view::striatrackheaderrow0paint_tests::striatrackheaderrow0paint_corner_is_plain_when_scrolled ... ok
+test view::striatrackheight_tests::striatrackheight_default_is_identity ... ok
+test view::striatrackheight_tests::striatrackheight_hit_reads_the_layout ... ok
+test view::striatrackheightfit_tests::striatrackheightfit_default_place_unchanged ... ok
+test view::striatrackheightfit_tests::striatrackheightfit_label_moves_right_of_widget ... ok
+test view::striatrackheightfit_tests::striatrackheightfit_no_measure_or_no_room_drops ... ok
+test view::striatrackheightmore_tests::striatrackheightmore_default_label_unchanged ... ok
+test view::striatrackheightmore_tests::striatrackheightmore_small_rows_drop_the_label_under_the_widget ... ok
+test view::striatrackheightscroll_tests::striatrackheightscroll_default_is_identity ... ok
+test view::striatrackheightscroll_tests::striatrackheightscroll_offset_moves_hit_and_paint ... ok
+test view::striatrackheightscroll_tests::striatrackheightscroll_step_refuses_at_both_ends ... ok
+test view::striatrackheightwheel_tests::striatrackheightwheel_header_at_reads_row0 ... ok
+test view::striatracklock_tests::striatracklock_lock_mark_paint ... ok
+test view::striatracklockrow0paint_tests::striatracklockrow0paint_ruler_is_plain_when_scrolled ... ok
+test view::striatrackmutesolo_tests::striatrackmutesolo_badge_and_dim_paint ... ok
+test view::striatrackscrollfollow_tests::striatrackscrollfollow_fitting_rows_keep_zero ... ok
+test view::striatrackscrollfollow_tests::striatrackscrollfollow_offset_follows_row ... ok
+test view::striatracktargetrow0paint_tests::striatracktargetrow0paint_hidden_target_paints_no_bar ... ok
+test view::striaundohistrippledrag_tests::striaundohistrippledrag_longest_name_fits ... ok
+test view::striaundohistrippledrag_tests::striaundohistrippledrag_trim_drags_name_their_commit ... ok
+test view::striawaveformlaneroom_tests::striawaveformlaneroom_tall_row_shows_every_lane ... ok
+test view::striawaveformlaneroom_tests::striawaveformlaneroom_ten_lanes_and_room ... ok
+test view::striawaveformstereo_tests::striawaveformstereo_lod_range_max_is_exact ... ok
+test view::striawaveformstereo_tests::striawaveformstereo_peaks_of_keeps_each_channel ... ok
+test view::striawaveformstereo_tests::striawaveformstereo_two_half_height_envelopes ... ok
+test view::striawavemulti_tests::striawavemulti_lanes_paint_in_their_strips ... ok
+test view::striawavemulti_tests::striawavemulti_six_lanes_and_fold ... ok
+test view::striaxformaligned_tests::striaxformaligned_guide_without_snap_delta ... ok
+test view::striaxformalignmore_tests::striaxformalignmore_cursor_per_corner ... ok
+test view::striaxformhandles_tests::striaxformhandles_rest_and_handles_paint ... ok
+test view::striaxformhandles_tests::striaxformhandles_snap_move_and_corner ... ok
+test view::striaxformhover_tests::striaxformhover_guides_follow_the_snap ... ok
+test view::striaxformhover_tests::striaxformhover_hover_paints_the_corner ... ok
+test view::striaxformthree_tests::striaxformthree_drag_moves_and_scales ... ok
+test view::striaxformthree_tests::striaxformthree_paint_none_is_identical ... ok
+test view::striazoomfitrulerlabels_tests::striazoomfitrulerlabels_squeezed_measured ... ok
+test view::striazoomfitrulerlabels_tests::striazoomfitrulerlabels_squeezed_no_width ... ok
+test view::striazoomfitrulerlabels_tests::striazoomfitrulerlabels_stride_as_before ... ok
+test view::striazoomfitrulerlabels_tests::striazoomfitrulerlabels_unsqueezed_as_before ... ok
+test view::strip_tests::strip_missing_tiles_keep_the_bar_and_no_head_paints_nothing ... ok
+test view::strip_tests::strip_paints_head_middles_tail_inside_the_body ... ok
+test view::strip_tests::strip_tiles_narrow_one_head_and_filmstrip ... ok
+test view::tests::kernel_keys_labels_pin ... ok
+test view::tests::kernel_keys_view_pin ... ok
+test view::tests::kernel_zoom_keys_pin ... ok
+test view::tick_kind_tests::striaseqholesall_tick_mark_inks ... ok
+test view::tick_mark_tests::striaseqskipface_tick_marks_paint_only_the_bar ... ok
+test view::tick_unserved_tests::striaseqholesupfail_unserved_cap_inks ... ok
+test view::waveform_tests::peaks_of_sine_silence_click_stereo ... ok
+test view::waveform_tests::waveform_body_not_flat_and_video_unchanged ... ok
+test view::waveform_tests::waveform_fade_in_tapers ... ok
+test view::waveform_tests::waveform_gain_minus_6db_halves_the_bars ... ok
+test vmix::striaopacityrun_tests::striaopacityrun_full_dissolve_is_the_incoming ... ok
+test vmix::tests::clock_quarter ... ok
+test vmix::tests::kernel_fixture_pins ... ok
+test vmix::tests::take_outgoing_rule ... ok
+test face::route::faceroute_tests::faceroute_order_table has been running for over 60 seconds
+test face::route::faceroute_tests::faceroute_picture_asked_only_on_a_picture_press has been running for over 60 seconds
+test face::route::faceroute_tests::faceroute_unknown_mods has been running for over 60 seconds
+test face::route::faceroute_tests::faceroute_picture_asked_only_on_a_picture_press ... ok
+test face::route::faceroute_tests::faceroute_unknown_mods ... ok
+test face::route::faceroute_tests::faceroute_order_table ... ok
+
+test result: ok. 849 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 745.33s
+
+     Running tests/cancel.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/27017cf6701490a1/out/cancel-27017cf6701490a1)
+
+running 3 tests
+test striacanceldeclines_cancel_live_order ... ok
+test striacanceldeclines_escape_four_states_both_sides ... ok
+test striacanceldeclines_typed_cancel_says_so ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/editlist.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/4cd38d08176060f3/out/editlist-4cd38d08176060f3)
+
+running 9 tests
+test a_rate_is_refused_by_name ... ok
+test a_repeat_is_two_clips_over_the_same_source_range ... ok
+test a_trim_maps_from_the_negative_pts_origin ... ok
+test an_edit_list_over_clips_already_there_is_validated ... ok
+test an_empty_list_is_the_identity ... ok
+test duration_zero_is_the_rest_of_the_source ... ok
+test one_tick_of_rounding_past_the_end_is_clamped_and_more_is_refused ... ok
+test two_segments_are_two_clips ... ok
+test an_empty_first_edit_starts_the_first_clip_at_the_dwell ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/edits.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/b54c7fbb4ba21a0b/out/edits-b54c7fbb4ba21a0b)
+
+running 7 tests
+test edits_in_out_are_one_commit_each ... ok
+test edits_speed_and_title_in_the_dispatch ... ok
+test edits_spellings_are_their_forms ... ok
+test edits_in_out_take_a_typed_timecode ... ok
+test edits_through_dispatch_on_a_core_only_face ... ok
+test edits_title_fields_refuse_without_a_title ... ok
+test edits_step_words_in_the_dispatch ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/edl.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/adb1d7ed4164bc24/out/edl-adb1d7ed4164bc24)
+
+running 69 tests
+test a_real_editors_edl_reads ... ok
+test nle5drangesave_mark_refusals_are_named ... ok
+test nle5drangesave_the_editors_mark_words_commit_and_write ... ok
+test nle5drangesave_the_mark_line_round_trips_byte_exact ... ok
+test nlesizepolicy_blit_policy_samples_by_the_place ... ok
+test nlesizepolicy_place_is_the_one_geometry ... ok
+test nlewipes_ease_refusals_are_named ... ok
+test nlewipes_the_ease_line_round_trips_byte_exact ... ok
+test nlexfadepower_audio_transitions_and_xfade_lines_are_refused_by_name ... ok
+test refusals_are_named ... ok
+test striaclipdisable_off_round_trips ... ok
+test striacliplabel_round_trip_and_refusals ... ok
+test striacliplink_edl_group_refusals ... ok
+test striacliplink_edl_group_round_trip ... ok
+test striacliplink_edl_group_zero_writes_nothing ... ok
+test striaclipname_edl_refusals ... ok
+test striaclipname_round_trip_quoted ... ok
+test striaclipthroughmarksave_line_round_trips ... ok
+test striacolorlift_color_line_round_trips ... ok
+test nlesizepolicy_edl_round_trip_carries_the_reels_policy ... ok
+test striacolorlift_color_refusals_are_named ... ok
+test striadropframeface_entry_reads_drop_frame ... ok
+test striadropframeface_entry_refuses_by_name ... ok
+test striafithostreel_reel_box_is_the_project ... ok
+test striagotomore_tc_delta_signs ... ok
+test striahandlefit_reel_fit_is_the_policy_and_adopt_mixes_letterbox ... ok
+test striamarksall_whole_programme_and_refusals ... ok
+test nlexfadepower_the_a_only_d_event_round_trips_byte_exact ... ok
+test striamarksgoto_seek_no_commit ... ok
+test striamarksnudge_steps_and_refusals ... ok
+test striamarksnudgeten_steps_ten_and_refusals ... ok
+test striaopacity_alpha_line_round_trips_and_refusals_are_named ... ok
+test striaopacitykeys_alphakeys_round_trip_and_refusals ... ok
+test striaperfthree_timecode_in_matches ... ok
+test striaseqholes_line_refusals ... ok
+test striaseqholes_line_round_trips ... ok
+test striaseqpath_bad_lines_are_syntax ... ok
+test striaseqpath_none_writes_no_line ... ok
+test striaseqpath_round_trips_quoted ... ok
+test striaseqrateedl_seqrate_refused_by_name ... ok
+test striaseqrateedl_seqrate_round_trips ... ok
+test striaseqrelinkundo_seqpath_size_round_trips ... ok
+test striakmarkers_the_players_key_words_mark_save_and_paint_the_band ... ok
+test striaopacityease_alphakeys_token ... ok
+test striasourcekept_sourcemon_refusals ... ok
+test striasourcekept_sourcemon_round_trip ... ok
+test striasourcemarksdoc_srcmark_refusals ... ok
+test striasourcemarksdoc_srcmark_round_trip ... ok
+test striatcntsc24edl_reads_and_refuses ... ok
+test striasnapshotedl_write_parse_kept ... ok
+test striatcntsc48new_media_tb ... ok
+test striatcntsc48new_round_trips ... ok
+test striatcntscnew_media_tb ... ok
+test striatcthree_drop_frame_round_trips ... ok
+test striatcntsc24new_media_tb ... ok
+test striatcntsc24edl_round_trips ... ok
+test striatcthree_drop_refusals ... ok
+test striatcthree_drop_number_inverse ... ok
+test striatracklock_word_and_guard ... ok
+test striatracklockall_all_none_others ... ok
+test striatracklockempty_trailing_flags_round_trip ... ok
+test striatracklockempty_trailing_lock_round_trips ... ok
+test striatracklockempty_word_saves ... ok
+test striatracklockkernel_locked_line ... ok
+test timecodes ... ok
+test writer_output_is_the_known_text_and_reads_back ... ok
+test striatcthree_foreign_drop_frame_reads ... ok
+test striatracklock_lock_line_round_trip_and_refusals ... ok
+test striatcmore_timecode_drop_counts_smpte ... ok
+
+test result: ok. 69 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/mix.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/281fbeb50bc6857a/out/mix-281fbeb50bc6857a)
+
+running 51 tests
+test a_fade_breaks_the_run_at_its_knee ... ok
+test a_gap_is_a_run_with_no_layers ... ok
+test a_split_keeps_the_gain_and_clamps_the_fades ... ok
+test gain_and_fades_are_validated ... ok
+test nle3b_a_dissolve_crossfades_the_paired_audio ... ok
+test nlexfadepower_a_bl_transition_fades_its_audio_from_and_to_silence ... ok
+test nle3b_the_pairing_rule_and_the_audio_handle ... ok
+test nlexfadepower_an_audio_only_crossfade_mixes_like_the_paired_one ... ok
+test nlexfadepower_equal_power_weights_keep_the_power_and_linear_is_unchanged ... ok
+test nlexfadepower_the_explicit_record_is_validated_and_follows_its_cut ... ok
+test striakpan_pan_mix_q16_is_the_compensated_law ... ok
+test striakpankeys_top_audio_is_the_heard_clip ... ok
+test striakpanpoint_pan_edges_q16_reads_both_edges ... ok
+test striapan_edl_round_trip_and_refusals ... ok
+test striapan_law_hard_left_centre_hard_right ... ok
+test striapan_layers_carry_the_clip_pan ... ok
+test striapan_set_pan_and_split ... ok
+test striapan_verb_one_undo_step_and_refusals ... ok
+test striapanautomation_edl_round_trip_and_refusals ... ok
+test striapanautomation_pan_keys_at_with_without ... ok
+test striapanautomation_runs_split_at_the_pan_and_carry_both_edges ... ok
+test striapanautomation_words_one_undo_step_and_refusals ... ok
+test striapanautoptnote_note_reads_the_landed_point ... ok
+test striapanautoptshare_pan_point_beats_the_envelope_line ... ok
+test overlapping_tracks_mix_in_one_run ... ok
+test striapanautowrite_curve_paints_on_the_selected_keyed_clip ... ok
+test striapanautowrite_pan_drag_writes_the_point ... ok
+test striapanautowrite_pan_words_write_the_point_at_the_playhead ... ok
+test striapandragpt_move_pan_key_refusals_and_no_commit ... ok
+test striapandragpt_point_drag_clamps_at_neighbours_and_source ... ok
+test striapandragpt_point_drag_moves_tick_and_pan ... ok
+test striapandragpt_set_writes_points_at_the_playhead ... ok
+test striapanface_step_words_on_the_eighth_grid ... ok
+test striapanface_tick_paints_only_off_centre ... ok
+test striapanautowrite_under_layer_splits_at_its_pan ... ok
+test striapanmore_set_pans_every_clip_in_one_step ... ok
+test striapanrate_drag_at_2x ... ok
+test striapannext_pan_drag_on_the_grip ... ok
+test striapankeynote_pan_note_reads_and_types_back ... ok
+test striapanrate_words_set_the_shown_tick ... ok
+test striapanrateedge_shown_rule ... ok
+test striapanrateedge_point_nav_and_grab ... ok
+test striapanset_pan_headroom_q16_keeps_the_product ... ok
+test striapanset_pan_key_side_words_set_the_point ... ok
+test striaratelandingzero_key_moved ... ok
+test striaratelandingzero_pan_press_no_travel ... ok
+test striatrackgain_layers_carry_the_track_gain ... ok
+test the_edl_carries_gain_and_fades_only_when_set ... ok
+test striapanrate_heard_and_shown ... ok
+test the_edl_round_trips_gain_and_fades ... ok
+test striapanautoptsharecursor_hover_names_what_the_press_grabs ... ok
+
+test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/nosel.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/2bce252946b67553/out/nosel-2bce252946b67553)
+
+running 14 tests
+test striahostroads_nosel_transition_dur ... ok
+test striahostroads_nosel_transition_tie_is_the_earlier ... ok
+test striahostroads_nosel_transition_xfade_reach ... ok
+test strianosel_boundaries ... ok
+test strianosel_history_names_the_clip ... ok
+test strianosel_kind1_skips_a_locked_track ... ok
+test strianosel_kind3_stacked_takes_the_shown_clip ... ok
+test strianosel_linked_pair_is_click_then_word ... ok
+test striahostroads_nosel_verbs_all_is_exact ... ok
+test strianosel_table_covers_keys_rows ... ok
+test strianosel_per_word_table ... ok
+test strianosel_selection_stays_nothing_and_undo_is_one_step ... ok
+test strianosel_through_the_face ... ok
+test strianosel_target_tracks ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/ops.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/8b593b5905fa2bc2/out/ops-8b593b5905fa2bc2)
+
+running 612 tests
+test exportcolourprim_reels_colour_is_the_one_pair ... ok
+test fold3r4_freeze_on_a_pitch_kept_clip_present_answer ... ok
+test insert_splits_and_ripples ... ok
+test many_ops_are_one_transaction ... ok
+test nle3eslip_slide_moves_the_clip_and_its_neighbours ... ok
+test nle3eslip_slip_slides_the_source_window ... ok
+test nle3etrimstretch_ripple_trims_shift_the_rest_of_the_track ... ok
+test overwrite_carves_without_ripple ... ok
+test ripple_delete_closes_the_hole_and_lift_leaves_it ... ok
+test split_keeps_the_frames ... ok
+test striaaacrateplus_kbps_word_digits_only ... ok
+test striaalignclips_refusals ... ok
+test striaalignclips_start_and_end ... ok
+test striaalignendhere_end_here ... ok
+test striaalignleadahead_ahead_still_refused ... ok
+test move_refuses_overlap_and_kind ... ok
+test striaalignleadahead_butt_rider_ahead ... ok
+test striaalignleadahead_here_rider_ahead ... ok
+test striaalignendhere_refusals ... ok
+test striaalignleadcross_leader_into_rider_spot ... ok
+test striaalignleadcross_no_retry_same ... ok
+test striaalignleadcross_still_rider_refused ... ok
+test striaalignlinked_butt_pairs ... ok
+test striaalignlinked_mates_ride ... ok
+test striaalignlinked_primary_group_stays ... ok
+test striaalignlinkedcross_riders_pass ... ok
+test striaalignlinkedcross_true_collision_refused ... ok
+test striaalignmore_here ... ok
+test striaalignmore_here_refusals ... ok
+test striaattrsclip_copy_paste_across_selections ... ok
+test striaattrsclip_family_and_refusals ... ok
+test striaattrsshow_note_clip_slot_refusal ... ok
+test striaattrsshowset_note_over_the_set ... ok
+test striaattrsshowwhich_families_named ... ok
+test striaattrsshowwho_members_named ... ok
+test striaaudiocrossfade_refusals_by_name ... ok
+test striaalignleadcross_butt_between_kept ... ok
+test striaaudiocrossfade_runs_follow_the_curve ... ok
+test striaaudiocrossfade_word_puts_and_takes_one_record ... ok
+test striachangeddetail_differing_tracks_and_off_track ... ok
+test striachangednote_tracks_differing ... ok
+test striaclipboardstalepaste_paste_follows_track_add ... ok
+test striaclipboardstalepaste_paste_insert_over_follow ... ok
+test striaclipboardstalepaste_paste_no_track_op_unchanged ... ok
+test striaclipboardstalepaste_paste_out_of_step_recorded ... ok
+test striaclipboardstalepaste_paste_refused_track_removed ... ok
+test striaclipboardstalepaste_refused_paste_keeps_clipboard ... ok
+test striaclipboardstaletrack_track_now_add_remove ... ok
+test striaclipboardstaletrack_track_now_out_of_step ... ok
+test striaclipboardstaletrack_track_now_swap_dup ... ok
+test striaclipcenter_word_centers_the_selected_clip ... ok
+test striaclipcentermarks_word_centers_on_the_marks_middle ... ok
+test striaclipcentermore_set_moves_whole_by_the_primary_delta ... ok
+test striaclipdisable_off_body_is_dimmed ... ok
+test striaclipdisable_toggle_is_one_commit ... ok
+test striaclipduration_duration_word_is_one_undo_step ... ok
+test striaclipduration_set_duration_moves_the_out_edge ... ok
+test striaclipdurationrate_editor_words_one_commit ... ok
+test striaclipdurationrate_fast_clip_by_timeline_ticks ... ok
+test striaclipdurationrate_reversed_clip_by_its_end ... ok
+test striaclipdurationrate_slow_clip_on_and_off_grid ... ok
+test striaclipdurationsteprate_odd_slow_rate ... ok
+test striaclipdurationsteprate_one_tick_pinned ... ok
+test striaclipdurationsteprate_reversed_slow ... ok
+test striaclipdurationsteprate_slow_steps_on_grid ... ok
+test striaclipdurnoteall_selection_lens ... ok
+test striaclipdurstepripple_step_ripple_pushes_track ... ok
+test striaclipdurstepripple_two_picks_sum_on_one_track ... ok
+test striaclipfillgap_fills_through_trim_out ... ok
+test striaclipfillgap_refusals_change_nothing ... ok
+test striaclipfillgapmore_before_through_trim_in ... ok
+test striaclipfillgapmore_refusals_change_nothing ... ok
+test striachangedall_off_track_differences ... ok
+test striaclipfillgapmore_set_one_commit ... ok
+test striaclipfindmarker_finds_by_marker_and_steps ... ok
+test striaclipheal_heal_inverts_split ... ok
+test striaclipheal_word_heals_the_selection_in_one_commit ... ok
+test striacliphealmore_bare_heal_heals_every_track_in_one_commit ... ok
+test striacliphealmore_through_is_what_heal_joins ... ok
+test striacliphealmore_through_word_selects_without_a_commit ... ok
+test striacliphealrate_heal_word_over_a_reversed_split ... ok
+test striacliphealrate_rated_split_heals_rounding_refused ... ok
+test striacliphealrate_reversed_split_heals ... ok
+test striacliplabel_select_label_is_view_only ... ok
+test striacliplabel_stripe_paints_only_when_labelled ... ok
+test striacliplabel_word_one_commit_and_cycle ... ok
+test striacliplabelkernel_bare_label_note_as_the_player_reads_it ... ok
+test striacliplabelmore_bare_select_label_and_note ... ok
+test striacliplabelpalette_one_table ... ok
+test striacliplink_delete_and_lift_take_the_group ... ok
+test striacliplink_link_unlink_words ... ok
+test striaaudiocrossfade_paint_shows_the_bracket ... ok
+test striacliplink_mates_and_set_group ... ok
+test striacliplink_move_set_moves_the_group ... ok
+test striacliplink_select_takes_the_group ... ok
+test striacliplink_split_at_playhead_is_split_for_group_zero ... ok
+test striacliplink_split_linked_pairs_halves ... ok
+test striacliplink_trim_carries_the_group ... ok
+test striacliplink_unlink_lets_one_member_be_selected_alone ... ok
+test striaclipname_carried_by_split_and_moves ... ok
+test striaclipname_refusals ... ok
+test striaclipname_word_one_commit_and_clear ... ok
+test striaclipnameset_elide_pure ... ok
+test striaclipnameset_long_name_elides ... ok
+test striaclipnameset_names_every_clip_of_the_set ... ok
+test striaclipoffkernel_edits_counts_the_undo_road ... ok
+test striaclipoffmore_end_playing_skips_off_clips ... ok
+test striaclipoffmore_label_says_off ... ok
+test striaclipreplacelink_a_refused_mate_refuses_the_word ... ok
+test striaclipreplacelink_mate_from_another_reel_is_left_alone ... ok
+test striaclipreplacelink_mate_on_an_unlaid_kind_is_left_alone ... ok
+test striaclipreplacelink_replace_all_follows_the_link ... ok
+test striaclipreverseaudiopair_locked_track_refuses ... ok
+test striaclipreverseaudiopair_text_names_both ... ok
+test striaclipreverseaudiopair_word_refuses_parting ... ok
+test striaclipreverseedge_audio_edge_explicit_rides_derived_refuses ... ok
+test striaclipfind_selects_and_steps ... ok
+test striaclipreverseedge_edge_transitions_stay_on_the_edges ... ok
+test striaclipreverseedge_inner_black_flips ... ok
+test striaclipreversesync_mirrors_in_one_op ... ok
+test striaclipreversesync_unmirrored_and_partial ... ok
+test striaclipsattop_host_words_take_the_shown_clip ... ok
+test striaclipsatwalk_order_on_three_tracks ... ok
+test striaclipsbutt_butts_each_track ... ok
+test striaclipsbutt_refusals ... ok
+test striaclipswap_swap_keeps_span_gap_and_fields ... ok
+test striaclipswap_words_are_one_undo_step ... ok
+test striaclipswapaudio_derived_follows_in_two_swaps ... ok
+test striaclipswapaudio_pair_cut_xfade_is_carried ... ok
+test striaclipswapaudio_refusals ... ok
+test striaclipswapaudio_run_carries_and_inner_rides ... ok
+test striaclipswapaudiopair_bare_video_swap_refuses_parting ... ok
+test striaclipswapaudiopair_unmirrored_sync_refuses_unpaired_passes ... ok
+test striaclipswapedgegap_both_fades_with_a_run ... ok
+test striaclipswapedgegap_from_black_moves_with_the_gap ... ok
+test striaclipswapedgegap_refusals ... ok
+test striaclipswapedgegap_sync_audio_fade_follows ... ok
+test striaclipswapedgegap_to_black_moves_with_the_gap ... ok
+test striaclipswapedgegap_word_one_undo_step ... ok
+test striaclipswapedgeouter_from_black_head_stays_on_the_span_head ... ok
+test striaclipswapedgeouter_refusals ... ok
+test striaclipswapedgeouter_sync_audio_fade_follows ... ok
+test striaclipswapedgeouter_to_black_tail_stays_on_the_span_tail ... ok
+test striaclipswapedgeouter_word_one_undo_step ... ok
+test striaclipswapedgeplain_bare_word_parts_audio_sync_follows ... ok
+test striaclipswapedgeplain_head_stays_on_the_span_head ... ok
+test striaclipswapedgeplain_refusals ... ok
+test striaclipswapedgeplain_tail_stays_on_the_span_tail ... ok
+test striaclipswapkeys_pair_cut_transition_is_carried ... ok
+test striaclipswapkeys_refusals ... ok
+test striaclipswapkeys_run_neighbour_cut_moves_to_the_new_cut ... ok
+test striaclipswaplinks_alone_stays_one_track ... ok
+test striaclipswaplinks_linked_pair_swaps_by_links ... ok
+test striaclipswaplinks_strict_refusals ... ok
+test striaclipswapmore_block_moves_past_neighbour ... ok
+test striaclipswapmore_inner_transition_rides ... ok
+test striaclipswapmore_set_words ... ok
+test striaclipswapsync_derived_crossfade_follows ... ok
+test striaclipreversesync_lifts_inner_pin ... ok
+test striaclipswapsync_mirrors_swap_in_one_op ... ok
+test striaclipswapsync_refusals_and_partial ... ok
+test striaclipsyncedgesamereel_foreign_black_still_pins ... ok
+test striaclipsyncedgesamereel_swap_tail_fade_follows ... ok
+test striacolorlift_brightness_on_mid_grey ... ok
+test striacolorlift_color_word_is_one_commit ... ok
+test striacolorlift_contrast_about_mid_grey ... ok
+test striacolorlift_saturation_off_is_the_trees_luma ... ok
+test striacolorlift_set_grade_refusals_and_lookup ... ok
+test striacommitresult_alignstart_locked_keeps_the_set ... ok
+test striacommitresult_attrspaste_locked_refuses ... ok
+test striacommitresult_clipname_locked_refuses ... ok
+test striaclipsyncedgesamereel_reverse_edges_fade_follow ... ok
+test striacommitresult_cropmarks_locked_keeps_the_selection ... ok
+test striacommitresult_duration_locked_refuses ... ok
+test striacommitresult_extend_locked_refuses ... ok
+test striacommitresult_fillgap_locked_refuses ... ok
+test striacommitresult_fillgaps_locked_refuses ... ok
+test striacommitresult_gapclose_locked_refuses ... ok
+test striacommitresult_gapcloseall_locked_refuses ... ok
+test striacommitresult_gapclosesync_locked_refuses ... ok
+test striacommitresult_gapclosetracks_locked_refuses ... ok
+test striacommitresult_heal_locked_keeps_the_set ... ok
+test striacommitresult_healall_locked_keeps_the_count ... ok
+test striacommitresult_liftmarks_locked_keeps_the_selection ... ok
+test striacommitresult_matchattrs_locked_refuses ... ok
+test striacommitresult_replace_locked_refuses ... ok
+test striacommitresult_replaceall_locked_refuses ... ok
+test striacommitresult_resetattrs_locked_refuses ... ok
+test striacommitresult_reverseorder_locked_keeps_the_primary ... ok
+test striacommitresult_snapshotrestore_locked_refuses ... ok
+test striacommitresult_splitevery_locked_keeps_the_set ... ok
+test striacommitresult_splitmarks_locked_keeps_the_selection ... ok
+test striacommitresult_trackclear_locked_keeps_the_selection ... ok
+test striacommitresult_trackcutmarks_locked_keeps_the_selection ... ok
+test striacommitresult_trackdup_locked_keeps_the_set ... ok
+test striacommitresult_transitionall_locked_keeps_the_pick ... ok
+test striacommitresult_transitionnone_locked_keeps_the_pick ... ok
+test striacommitresult_trimmarks_locked_refuses ... ok
+test striacopypaste_paste_lays_through_place_and_round_trips ... ok
+test striacopypaste_paste_refusals_by_name ... ok
+test striacopypastetrans_a_new_copy_drops_old_joins ... ok
+test striacopypastetrans_joins_are_the_copy_time_snapshot ... ok
+test striacopypastetrans_outer_edge_not_carried ... ok
+test striacopypastetrans_paste_carries_the_audio_xfade ... ok
+test striacopypastetrans_paste_carries_the_transition ... ok
+test striacopypastetrans_paste_insert_and_over_carry ... ok
+test striacrop::striacrop_crop_at_incoming_and_outgoing ... ok
+test striacrop::striacrop_crop_frame_by_policy ... ok
+test striacrop::striacrop_edl_refusals ... ok
+test striacrop::striacrop_edl_round_trip ... ok
+test striacrop::striacrop_rect_and_validity ... ok
+test striacrop::striacrop_set_crop_and_refusals ... ok
+test striacommitresult_durationstep_locked_refuses ... ok
+test striacrop::striacrop_verb_one_undo_step ... ok
+test striacropface::striacropface_badge_only_when_cropped ... ok
+test striacropface::striacropface_set_wide_one_commit ... ok
+test striacropface::striacropface_words_on_one_clip ... ok
+test striadeselecttrack_editor ... ok
+test striacropmarks_crops_to_the_marks ... ok
+test striacropmarks_word_is_one_undo_step ... ok
+test striadurationface_duration_note ... ok
+test striadeselecttrack_linked_mate_stays_dropped ... ok
+test striaexportpresetuser_lookup_in_table ... ok
+test striaexportpresetuser_refusals_by_name ... ok
+test striaexportpresetuser_words_round_trip ... ok
+test striaextendripple_refusals_change_nothing ... ok
+test striaextendripple_words_are_the_ripple_trims ... ok
+test striaextractkeys_inner_joins_drop_with_the_material ... ok
+test striaextractkeys_joins_on_or_across_a_mark_drop ... ok
+test striaextractmarkers_clash_refused ... ok
+test striaextractmarkers_inside_and_tail ... ok
+test striaextractmarkers_markers_ride ... ok
+test striaextractmarkers_no_marker_identical ... ok
+test striaextractmarkers_one_undo ... ok
+test striaextractmarks_editor_words ... ok
+test striaextractmarks_extract_range_closes_every_track ... ok
+test striaextractmarks_lift_range_cuts_and_leaves_gaps ... ok
+test striaextractmarks_refusals ... ok
+test striaextractmarkslocks_all_locked_lift_refused ... ok
+test striaextractmarkslocks_extract_refused_locked ... ok
+test striaextractmarkslocks_lift_skips_locked ... ok
+test striaextractxfadelocks_locked_joins_stay ... ok
+test striaextractxfadenote_counts ... ok
+test striaextractxfadetrim_edge_join_trims_to_the_kept_side ... ok
+test striaextractxfadetrim_from_black_on_the_out_mark ... ok
+test striaextractxfadetrim_joins_on_a_mark_drop ... ok
+test striafillgappartial_in_edge_and_no_room ... ok
+test striafillgappartial_out_edge_set ... ok
+test striafillgappartialrate_fast_clip ... ok
+test striafillgappartialrate_reversed_clip ... ok
+test striafillgappartialrate_slow_clip ... ok
+test striafillgappartialrate_walk_counts ... ok
+test striafillgaprate_fast_clip_fills_both_edges ... ok
+test striafillgaprate_reversed_clip_grows_the_gap_side ... ok
+test striafillgaprate_slow_clip_on_and_off_grid ... ok
+test striafillgaprate_walk_counts_the_rated_clip ... ok
+test striafillgapsall_fills_every_gap_one_commit ... ok
+test striadurationface_step_words_each_own_length ... ok
+test striaexportpresetsthree_table_lives_in_the_core ... ok
+test striafillgapsall_short_source_skipped_and_counted ... ok
+test striacolorlift_identity_is_byte_identical ... ok
+test striafillgapspartial_args ... ok
+test striafillgapspartial_in_edge_part_skip_and_refuse ... ok
+test striafillgapspartial_out_edge_part_fill ... ok
+test striafindnext_back_steps_and_ordinals ... ok
+test striagainenvrate_env_word_at_the_source_tick_played ... ok
+test striagapclose_close_gaps_closes_every_gap_on_one_track ... ok
+test striagapclose_editor_one_undo_step ... ok
+test striagapclose_edl_round_trip ... ok
+test striafillgapsall_refusals_change_nothing ... ok
+test striafillgapsbefore_fills_every_in_gap_one_commit ... ok
+test striagapclose_insert_gap_splits_and_pushes ... ok
+test striagapclose_transitions_and_crossfades_move_with_their_clips ... ok
+test striagapcloseall_close_gaps_all_last_first ... ok
+test striafillgapsbefore_skips_and_refuses ... ok
+test striagapcloseall_verb_one_undo_step ... ok
+test striagapclosesync_common_spans ... ok
+test striagapclosesync_verb_one_undo_step ... ok
+test striagapclosetracks_close_all_tracks ... ok
+test striagapclosetracks_verb_one_undo_step ... ok
+test striagapsalltracks_closes_every_track ... ok
+test striagapsalltracks_editor_one_undo_step ... ok
+test striagapsalltracks_refuses_a_lost_pairing ... ok
+test striagapsalltracks_refuses_the_whole_word_by_track ... ok
+test striagapsblack_close_gaps_removes_the_closed_gaps_black_fades ... ok
+test striagapsblack_editor_bare_gap_is_one_second ... ok
+test striagapsblack_gap_count ... ok
+test striagapskeepall_editor_one_undo_step ... ok
+test striagapskeepall_keep_all_keeps_a_faded_gap_open ... ok
+test striagapskeepall_keep_sync_closes_the_leading_gap ... ok
+test striagapskeepall_keep_sync_keeps_a_faded_sync_gap_open ... ok
+test striagapsmore_editor_one_undo_step ... ok
+test striagapsmore_every_track_moves_alike ... ok
+test striagapsmore_no_span_empty_everywhere_is_an_equal_value ... ok
+test striagapsmore_sync_close_on_one_covered_track_is_its_own_close ... ok
+test striagapsthree_all_order_final_value_validates_once ... ok
+test striagapsthree_all_order_keeps_naming ... ok
+test striagapsthree_editor_keep_one_undo_step ... ok
+test striagapsthree_keep_leaves_a_faded_gap_open ... ok
+test striagapsyncmarkers_clash_refused ... ok
+test striagapsyncmarkers_markers_ride ... ok
+test striagapsyncmarkers_no_marker_identical ... ok
+test striagapsyncmarkers_one_undo ... ok
+test striagapsyncmarkers_range_inside_is_point ... ok
+test striagaptrackslink_refused ... ok
+test striagaptrackslink_same_delta ... ok
+test striagaptrackslink_unlinked_unchanged ... ok
+test striagaptrackslink_verb ... ok
+test striagapwords_close_gap_refuses_a_black_edge ... ok
+test striagapclose_refusals_by_name ... ok
+test striagapwords_editor_words ... ok
+test striagapwords_track_gaps_and_gap_at ... ok
+test striagotoedit_first_difference_ticks ... ok
+test striagotoredo_goto_redo_seeks_and_refuses ... ok
+test striagotoselection_seeks_through_the_selection ... ok
+test striagradeface_step_words_one_commit_each ... ok
+test striagapwords_close_gap_rides_the_later_cut ... ok
+test striagradenext_color_grades_the_set ... ok
+test striagradenext_step_moves_each_by_the_delta ... ok
+test striagradeslider_set_moves_each_by_the_delta ... ok
+test striahistorynames_words_carry_amounts ... ok
+test striahistoryripple_set_words_carry_count ... ok
+test striakcrop::striakcrop_crop_frame_packed_equals_rgba ... ok
+test striakcrop::striakcrop_reel_fit_alone_and_in_mix ... ok
+test striakgaps_player_keys_route ... ok
+test striakpointnav_kernel_road ... ok
+test striaktc_tc_readout_reads_the_timeline ... ok
+test striaktitlestyle_reels_colour_skips_titles ... ok
+test striaktrackadd::striaktrackadd_player_words_through_verb ... ok
+test striaktrackadd::striaktrackadd_track_removed_note ... ok
+test striakundohist_jump_ignores_other_words ... ok
+test striakundohist_jump_lands_and_returns ... ok
+test striakundohist_jump_refuses_by_name ... ok
+test striakxform::striakxform_place_step_adopt_is_letterbox ... ok
+test striakxform::striakxform_place_step_is_xform_frame ... ok
+test striakxform::striakxform_place_step_none_unplaced ... ok
+test striakxformkeys::striakxformkeys_place_step_follows_keys ... ok
+test striakxformkeys::striakxformkeys_place_step_keyed_full_frame_is_none ... ok
+test strialabelelide_no_width_unchanged ... ok
+test strialabelelide_tokens_drop_last_first ... ok
+test strialabelelide_unnamed_reel_elides ... ok
+test strialinkauto_link_av_pairs_equal_clips ... ok
+test strialinkauto_unlink_all_keeps_selection ... ok
+test strialinkauto_unlink_all_word ... ok
+test strialinkautofuzz_ambiguous_left_unlinked ... ok
+test strialinkautofuzz_exact_wins_over_near ... ok
+test strialinkautofuzz_link_av_word ... ok
+test strialinkautofuzz_near_pairs_link ... ok
+test strialinkautomore_near_needs_src_in ... ok
+test strialinklonemate_cut_keeps_mate_and_paste_repairs ... ok
+test strialinklonemate_delete_alone_unlinks_mate ... ok
+test striagotoedit_goto_edit_seeks_and_refuses ... ok
+test strialinklonemate_lift_alone_unlinks_mate ... ok
+test strialinklonemate_locked_mate_keeps_group ... ok
+test strialinklonemate_two_survivors_stay_linked ... ok
+test strialinkmore_alone_narrows_the_set ... ok
+test strialinkmore_alone_on_an_unlinked_clip_keeps_it ... ok
+test strialinknote_linked_count ... ok
+test strialinkrate_double_speed_mate_trims_and_ripples ... ok
+test strialinkrate_half_speed_mate_keeps_the_edge ... ok
+test strialinkrate_reversed_mate_trims_its_timeline_edge ... ok
+test strialinkrate_step_the_mate_cannot_land_is_refused ... ok
+test strialinkrateslip_double_speed_mate_slips_the_same_span ... ok
+test strialinkrateslip_reversed_mate_slips_the_other_source_way ... ok
+test strialinkrateslip_span_the_mate_cannot_land_is_refused ... ok
+test strialinkselect_grows_the_set_by_the_mates ... ok
+test strialinkselect_unlinked_refuses ... ok
+test strialinkslide_drag_slide_carries_the_mates ... ok
+test strialinkslide_linked_drag_does_not_snap_to_its_mates ... ok
+test strialinkslide_refusal_is_all_or_nothing ... ok
+test strialinkslide_slide_carries_the_mates ... ok
+test strialinktrim_chain_mark_paints_only_when_linked ... ok
+test strialinktrim_drag_trim_carries_the_mates ... ok
+test strialinktrim_refusal_is_all_or_nothing ... ok
+test strialinktrim_ripple_trim_carries_the_mates ... ok
+test strialinktrim_slip_carries_the_mates ... ok
+test strialinktrim_trim_carries_the_mates ... ok
+test striamarkselection_marks_span_and_shown_clip ... ok
+test striamarktrack_marks_track_span ... ok
+test striamatchattrs_copies_the_look_onto_the_set ... ok
+test striamatchattrs_one_family ... ok
+test striamatchattrs_refusals ... ok
+test strialinknotecountunlink_unlink_commits_by_linked_count ... ok
+test striamovetoplayhead_set_lands_on_the_playhead ... ok
+test strianudge_verb_moves_the_set_by_a_count ... ok
+test strianudgemore_nudge_words_is_the_one_parser ... ok
+test striaopacity_opacity_word_is_one_undo_step ... ok
+test striaopacityease_leave_shapes_the_curve ... ok
+test striaopacityease_point_shape ... ok
+test striaopacityease_word_one_commit ... ok
+test striaopacityeaseface_bare_cycles ... ok
+test striaopacityeaseface_note_and_label ... ok
+test striaopacityface_body_paints_at_its_opacity ... ok
+test striaopacityface_step_words_clamp_and_commit_once ... ok
+test striaopacitykeys_words_are_one_undo_step ... ok
+test striaopacitykeysface_curve_paints_on_the_selected_clip ... ok
+test striaopacitykeysface_step_writes_the_point_at_the_playhead ... ok
+test striaopacitymore_label_names_the_percent ... ok
+test striaopacitymore_mixed_set_steps_each_from_its_own ... ok
+test striaopacityrate_key_at_inverts_key_tick ... ok
+test striaopacityratefold_key_pair_rated_and_reversed ... ok
+test striaopacityratefold_one_x_unchanged ... ok
+test striapanseekpt_key_nav_nearest_either_way ... ok
+test striapanseekpt_pan_prev_next_seek_view_only ... ok
+test striapasteinsert_paste_as_insert_and_overwrite_through_place ... ok
+test striapasteinsert_paste_as_refusals_by_name ... ok
+test striapasteinsertretarget_insert_into_the_cut_refuses ... ok
+test striapasteinsertretarget_original_keeps_its_audio_xfade ... ok
+test striapasteinsertretarget_original_keeps_its_dissolve ... ok
+test striamatchattrsnote_reset_refusals ... ok
+test striamatchattrsnote_reset_all_and_one_family ... ok
+test striamatchattrsnote_note_names_families_and_count ... ok
+test striapasteinsertretarget_to_black_stays_on_the_original ... ok
+test striapipnavone_pip_refuses_no_point_like_point ... ok
+test striapointnavall_one_refusal_every_word ... ok
+test striapointnavall_shown_ticks ... ok
+test striapointnavgainenv_point_words_walk_gain_env_points ... ok
+test striapointnavgainenvrate_rated_clip_stops_where_heard ... ok
+test striapointnavgainenvrate_reversed_clip_stops_where_heard ... ok
+test striapointnavopacity_point_words_walk_opacity_points ... ok
+test striapointnavopacity_ticks_are_key_at ... ok
+test striapointnavpanrate_point_words_on_a_rated_clip ... ok
+test striapointnavxkeys_point_words_walk_placement_points ... ok
+test striapointnavxkeys_ticks_are_point_ticks ... ok
+test striapositionscale::striapositionscale_edl_refusals ... ok
+test striapositionscale::striapositionscale_edl_round_trip ... ok
+test striapositionscale::striapositionscale_place_frame_into_a_rect ... ok
+test striapositionscale::striapositionscale_rect_and_validity ... ok
+test striapositionscale::striapositionscale_set_xform_and_refusals ... ok
+test striapositionscale::striapositionscale_words_one_undo_step_each ... ok
+test striapositionscale::striapositionscale_xform_frame_outside_is_the_lower_frame ... ok
+test striaratedspanone_fill_and_duration_one_span ... ok
+test striarateoffgridtext_fill_face_text ... ok
+test striarazorall_refusals_change_nothing ... ok
+test striarazorall_split_all_cuts_every_track ... ok
+test striarazorall_split_sel_cuts_the_selection ... ok
+test striarazoralllock_all_locked_refused ... ok
+test striarazoralllock_split_all_skips_locked ... ok
+test striarazoralllock_split_marks_skips_locked ... ok
+test striarazoralllock_split_sel_skips_locked ... ok
+test striarazorkeys_split_marks_cuts_and_selects ... ok
+test striarazorkeys_split_marks_refusals ... ok
+test striaresetattrsnote_note_names_families_and_count ... ok
+test striareverseorder_inner_transition_mirrors_or_refuses ... ok
+test striareverseorder_mirrors_run_keeps_span_and_gaps ... ok
+test striareverseorder_word_one_undo_step ... ok
+test striaripplemore_a_twin_less_track_shifts_its_later_clips ... ok
+test striapointnavgainenv_ticks_are_shown_ticks ... ok
+test striaripplemore_the_editor_word_is_one_undo_step ... ok
+test striaripplemore_a_straddler_is_refused_by_name ... ok
+test striaripplemore_the_twin_follows_and_the_derived_crossfade_stays_paired ... ok
+test striarolledit_dissolve_moves_with_the_cut_and_fits ... ok
+test striarolledit_refusals_by_name ... ok
+test striarolledit_the_editor_rolls_once_per_word ... ok
+test striarollrate_editor_word ... ok
+test striarollrate_half_speed_frame_grid ... ok
+test striarollrate_rated_in_side ... ok
+test striarollrate_rated_out_side ... ok
+test striarollrate_reversed_out_side ... ok
+test striaselectfwd_refusals_leave_the_selection ... ok
+test striaselectfwd_words_select_from_the_playhead_or_the_track ... ok
+test striaselectfwdlock_locked_or_muted_track_gives_no_pick ... ok
+test striaselectfwdlock_solo_elsewhere_is_not_muted ... ok
+test striaselecthere_selects_every_clip_under_the_playhead ... ok
+test striaselectherekind_filters_by_track_kind ... ok
+test striaselectherekindalone_drops_other_kind_mates ... ok
+test striaselectkind_editor_drops_mates_of_the_other_kind ... ok
+test striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection ... ok
+test striaselectkind_editor_selects_one_kind ... ok
+test striaselectmarks_inside_touch_and_one_side ... ok
+test striaselectmarks_refusals ... ok
+test striaselectmarksmore_refusals ... ok
+test striaselectmarksmore_track_scope_inside_touch_and_order ... ok
+test striaselectmore_refusals_and_note ... ok
+test striaselectmore_words_invert_under_same ... ok
+test striaselectmorelock_invert_under_marks_skip_a_locked_track ... ok
+test striaselectmorelock_same_skips_a_muted_track ... ok
+test striaselectsameattrs_selects_matches ... ok
+test striaselectsamefamily_matches_one_family ... ok
+test striaselectshort_select_short_and_gap_seek ... ok
+test striaseqface_set_seq_rate_one_commit ... ok
+test striaseqholes_set_seq_holes_one_commit ... ok
+test striaseqimport_add_reel_one_commit ... ok
+test striasnapshot_keep_restore_bound ... ok
+test striasnapshotedl_install_and_rekey ... ok
+test striasnapshotface_drop_and_name_rule ... ok
+test striasnapshothistory_put_back_names_the_version ... ok
+test striasnapshotpick_auto_name_and_newest ... ok
+test striasourcepurge_purge_unused ... ok
+test striarolledit_roll_moves_one_cut ... ok
+test striasourceunused_unused_sources ... ok
+test striasourceused_used_selects_and_keeps_primary ... ok
+test striasourceused_uses_of ... ok
+test striasourceusedrate_rated_and_reversed_ranges ... ok
+test striaspeedlinked_speed_carries_the_mate ... ok
+test striaspeedripplelinked_rspeed_carries_the_mate ... ok
+test striasplitalllink_split_all_pairs_halves ... ok
+test striasplitalllink_split_marks_and_sel_pair ... ok
+test striasourceusednext_used_step ... ok
+test striasplitcount_word_is_one_undo_step ... ok
+test striaspliterrorword_display_words ... ok
+test striasplitevery_word_is_one_undo_step ... ok
+test striasplitsellinkset_split_sel_alone_selects_the_mate ... ok
+test striastatsmore_info_json ... ok
+test striaswapsynckeys_alias_equal_runs_swap_in_sync ... ok
+test striaswapsynckeys_foreign_partner_still_pins ... ok
+test striatcentryfade_core_fade_reads_the_base ... ok
+test striatimelineinfo_counts_and_places ... ok
+test striatoptail_no_selection_takes_every_track ... ok
+test striatoptail_refusals_change_nothing ... ok
+test striatoptail_words_are_the_trim_ops ... ok
+test striatoptailkeys_extend_refusals_change_nothing ... ok
+test striatoptailkeys_extend_words_are_the_trim_ops ... ok
+test striatoptailrate_forward_extend ... ok
+test striatoptailrate_forward_top_tail ... ok
+test striatoptailrate_reversed_ripples_and_extend ... ok
+test striatoptailreverse_extend ... ok
+test striatoptailreverse_rated ... ok
+test striatoptailreverse_top_tail ... ok
+test striatrackaddremove::striatrackaddremove_edl_empty_trailing_track_round_trips ... ok
+test striatrackaddremove::striatrackaddremove_insert_slots_and_cap ... ok
+test striatrackaddremove::striatrackaddremove_remove_shifts_xfades_and_drops_its_own ... ok
+test striaspliterrorword_model_refusal_names_split_count ... ok
+test striatrackclear_clear_track_leaves_the_rest ... ok
+test striatrackaddremove::striatrackaddremove_verb_one_undo_step_and_selection_follows ... ok
+test striasplitevery_model_cuts_from_the_in_edge ... ok
+test striasplitcount_model_equal_pieces ... ok
+test striatrackclearlink_one_undo_step ... ok
+test striatrackclearlink_two_survivors_stay_linked ... ok
+test striatrackclearlink_unlinked_unchanged ... ok
+test striatrackclearmarks_word_one_commit ... ok
+test striatrackclearside_span_after_before ... ok
+test striatrackclearside_words_one_commit ... ok
+test striatrackcutmarks_op_closes_one_track ... ok
+test striatrackcutmarks_word_one_commit ... ok
+test striatrackcutsplit_op_cuts_at_the_marks ... ok
+test striatrackclearlink_locked_partner_keeps_group ... ok
+test striatrackclearlink_lone_partner_unlinked ... ok
+test striatrackcutsplit_word_one_commit ... ok
+test striatrackclear_word_is_one_commit ... ok
+test striatrackdup_copy_after_and_xfades ... ok
+test striatrackdupmeters_track_step ... ok
+test striatrackdupmetersdrag_track_steps ... ok
+test striatrackdupstate_copy_unlinked_state_carried ... ok
+test striatracklabel_track_label_names_kind_and_number ... ok
+test striatrackorderdrag_move_track_to_skips_other_kinds_one_commit ... ok
+test striatrackorderdrag_refusals_keep_the_picks ... ok
+test striatrackorderdragundomap_move_map_fwd_inv ... ok
+test striatrackorderdragundomap_undo_redo_remap_the_picks ... ok
+test striatrackorderkeys_audio_swap_is_allowed ... ok
+test striatrackorderkeys_swap_that_retimes_a_crossfade_is_refused ... ok
+test striatrackorderkeys_track_name ... ok
+test striatrackreorder_edl_round_trip_keeps_the_order ... ok
+test striatrackreorder_refusals ... ok
+test striatrackreorder_remaps_the_audio_crossfade_track ... ok
+test striatrackreorder_swaps_with_the_nearest_same_kind_track ... ok
+test striatracksmore::striatracksmore_track_map_fwd_inv ... ok
+test striatracksmore::striatracksmore_undo_redo_remap_selection ... ok
+test striatracksthree::striatracksthree_header_inset_geometry ... ok
+test striatracksthree::striatracksthree_header_labels ... ok
+test striatracksthree::striatracksthree_headers_off_is_identity ... ok
+test striatransitioninfo_kind_code ... ok
+test striatransitioninfomore_transition_clips ... ok
+test striatrimmarks_trims_to_the_marks ... ok
+test striatrimmarks_word_is_one_undo_step ... ok
+test striatrimmarksrate_rated_and_reversed_keep_the_marked_frames ... ok
+test striaundoall_walk_runs_the_arm_per_step ... ok
+test striaundohistfacesteps_step_words_name_amounts ... ok
+test striaundohistmovetrack_clips_words_name_their_row ... ok
+test striaundohistnamessiblings_step_words_name_amounts ... ok
+test striaundohistory_verbs_name_their_steps ... ok
+test striaundohistorydrag_drag_kind_words ... ok
+test striaundohistory_bounded ... ok
+test striaundohisttrackgainunity_unity_names_track ... ok
+test striaundohisttrackgainch_channel_step_names_track ... ok
+test striatracksmore::striatracksmore_maps_stay_in_lock_step_past_undo_max ... ok
+test striaundothree_redo_history ... ok
+test striaxfadecurve_curve_refusals_by_name ... ok
+test striaxfadecurve_curve_words_one_undo_step_each ... ok
+test striaxfadecurve_refusal_text ... ok
+test striaxfadecurvebutton_cycle_one_undo_step_each ... ok
+test striaxfadecurvebutton_cycle_refusals_and_text ... ok
+test striaxfadecurvebutton_reading ... ok
+test striaxfademore_bracket_names_its_curve ... ok
+test striaxfademore_curve_word ... ok
+test striaxfadepairtop_black_fades_take_the_top_video_track ... ok
+test striaxfadepairtop_crossfade_takes_the_top_video_track ... ok
+test striaxfadethree_xfade_edge_drag ... ok
+test striaxformkeys::striaxformkeys_edl_xkey_round_trip_and_refusals ... ok
+test striaxformkeys::striaxformkeys_key_words_one_undo_step_each ... ok
+test striaxformkeys::striaxformkeys_keys_interpolate_through_the_clamp ... ok
+test striaxformkeysease::striaxformkeysease_ease_curves_through_at ... ok
+test striaundosavedredo_redo_holds_reads_the_redo_stack ... ok
+test striaxformkeysease::striaxformkeysease_ease_word_one_undo_step ... ok
+test striaundosaved_walk_until_stops_at_target ... ok
+test striaxformkeysnav::striaxformkeysnav_nav_seeks_without_an_undo_step ... ok
+test striaxformkeysnav::striaxformkeysnav_point_ticks_shown_only ... ok
+test striaxformkeysease::striaxformkeysease_edl_xease_round_trip_and_refusals ... ok
+test striaxformmore::striaxformmore_clamp_step_and_nudge ... ok
+test striaxformmore::striaxformmore_nudge_words_one_undo_step_each ... ok
+test striaxformpresets::striaxformpresets_corners_and_steps ... ok
+test striaxkeysrate_one_x_unchanged ... ok
+test striaxkeysrate_rated_shows_and_marks ... ok
+test striaxkeysrate_reversed_shows_and_marks ... ok
+test striaxkeysrate_words ... ok
+test striazoomfitmore_anchor_rule ... ok
+test striazoomfitthree_fractional_fit ... ok
+test striazoomtofit_fit_rule ... ok
+test trims_hold_the_invariants ... ok
+test validate_refuses_a_hand_built_overlap ... ok
+test striaxformpresets::striaxformpresets_words_one_undo_step_each ... ok
+test striaxformkeysnav::striaxformkeysnav_paint_marks_only_keyed_clips ... ok
+
+test result: ok. 612 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/picks.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/6fbdc06748bde102/out/picks-6fbdc06748bde102)
+
+running 7 tests
+test picks_clip_pick_as_the_host ... ok
+test picks_find_as_the_host ... ok
+test picks_goto_as_the_host ... ok
+test picks_grade_slider_as_the_host ... ok
+test picks_rows_scroll ... ok
+test picks_tc_steps_the_readout ... ok
+test picks_no_host_road ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/says.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/4b41fb1d22e0dc7c/out/says-4b41fb1d22e0dc7c)
+
+running 5 tests
+test says_key_words_read_the_ring_table ... ok
+test says_key_for_key_of_words_as_the_host ... ok
+test says_through_dispatch_on_a_core_only_face ... ok
+test says_reel_and_list_words_as_the_host ... ok
+test says_write_order_per_word ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/schedule.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/ce7e7e1138daa848/out/schedule-ce7e7e1138daa848)
+
+running 45 tests
+test overlap_and_bad_ranges_are_refused ... ok
+test back_to_back_in_source_order_continues ... ok
+test a_split_needs_no_seek ... ok
+test nlexfadepower_xfade_weight_tracks_sine_and_cosine ... ok
+test striaclipsattop_top_skips_off_clips ... ok
+test striaclipdisable_off_schedules_as_absent ... ok
+test striakmute_top_follows_active_tracks ... ok
+test striakopacityrunline_mix_for_names_each_mix ... ok
+test ripple_delete_reschedules ... ok
+test striakopacity_step_opacity_names_the_layer ... ok
+test striakrated_handle_layers_play_at_the_outgoing_rate ... ok
+test striakrated_video_handle_owner_names_the_rated_outgoing ... ok
+test striakspeed_rated_hz_rounds_and_1x_is_identity ... ok
+test striakstackjob_black_after_stack_hands_on ... ok
+test striakstackjob_two_slot_hand_on ... ok
+test striakstackpaint_vmix_on_stack_and_video_step ... ok
+test striaopacity_half_top_mixes_the_track_below ... ok
+test striakspeed_layer_rate_rated_under_and_handle ... ok
+test striaopacity_opaque_top_schedules_as_today ... ok
+test striaopacity_zero_and_over_black ... ok
+test striaopacity_refusals_are_named ... ok
+test striaopacitykeys_ramp_mixes_per_tick ... ok
+test striaopacity_validate_refuses_by_name ... ok
+test striaopacitykeys_split_keeps_the_curve ... ok
+test striaopacitykeys_validate_refuses ... ok
+test striaopacitynext_lower_run_hands_back ... ok
+test striaopacityrate_dips_reads_shown_ticks ... ok
+test striaopacityrun_falls_back_without_a_lower_run ... ok
+test striaopacitynext_take_outgoing_hands_back ... ok
+test striaopacityrun_opaque_stretch_keeps_the_lower_run ... ok
+test striastack_take_stack_drops_unused ... ok
+test striapositionscale_placed_top_schedules_the_track_below ... ok
+test striapositionscale_refusals_are_named ... ok
+test striastack_three_layers_bottom_to_top ... ok
+test striastack_five_layers_refused ... ok
+test striastackindex_hand_on_moves_runs ... ok
+test striastackindex_stack_step_names_a_refusal ... ok
+test striastackkernel_same_reel_keeps_seeks ... ok
+test striastackindex_stack_runs_hand_on ... ok
+test striastackkernel_composite_one_order ... ok
+test striastacktool_stack_line_names_the_layers ... ok
+test three_clip_cut ... ok
+test striastackpaint_badges_and_vmix_line ... ok
+test upper_track_wins ... ok
+test striastackkernel_handoff_continues_runs ... ok
+
+test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/seq.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/99bd3f1680b615b1/out/seq-99bd3f1680b615b1)
+
+running 31 tests
+test striakseq_number_keeps_the_width_round_trip ... ok
+test striakseq_format_table_names_six_formats ... ok
+test striakseq_dir_shape_reads_the_reel_directory ... ok
+test striakseq_decode_turns_a_jpeg_upright ... ok
+test striakseqhold_bounded_to_first_last ... ok
+test striakseqhold_head_hole_is_next_above ... ok
+test striakseqhold_present_is_itself ... ok
+test striakseqhold_refuse_is_the_number_and_probes_nothing ... ok
+test striakseqhold_nearest_below ... ok
+test striakseqhold_none_present_is_the_number ... ok
+test striakseqholddecode_all_bad_gives_up ... ok
+test striakseqholddecode_first_try_is_hold_pick ... ok
+test striakseqholddecode_bound_is_hold_tries ... ok
+test striakseqholddecode_bad_none_is_missing_number ... ok
+test striakseqholddecode_refuse_gives_up_after_one_failure ... ok
+test striakseqholddecode_walks_past_bad ... ok
+test striakseqrate_source_rate_reads_seq_rate ... ok
+test striakseqrate_ticks_ceil_and_file_at_floor_at_12_on_25 ... ok
+test striakseqrate_unrated_is_one_file_a_tick ... ok
+test striakseqrate_rate_tick_overflow_is_err ... ok
+test striakseqrateface_rerate_same_rate_is_none ... ok
+test striakseqrateface_rerate_bare_steps_from_the_timeline_rate ... ok
+test striakseqrate_fractional_rate ... ok
+test striakseqrateface_next_rate_ladder_and_wrap ... ok
+test striakseqrateface_rerate_too_fine_is_err ... ok
+test striakseqsound_cap_zero_keeps_only_the_newest ... ok
+test striakseqsound_stale_or_stampless_is_not_served ... ok
+test striakseqsound_u32_pixels_count_four_bytes ... ok
+test striaseqfacedialogscan_no_run ... ok
+test striakseqsound_kept_evicts_least_recent_by_count ... ok
+test striaseqfacedialogscan_dir_runs ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/setclips.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/4ca7aa046193da5f/out/setclips-4ca7aa046193da5f)
+
+running 2 tests
+test rows_opener_and_escape_on_both_sides ... ok
+test setclips_is_the_host_list ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/transition.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/e0ba248602af7262/out/transition-e0ba248602af7262)
+
+running 71 tests
+test nle3c_the_edl_carries_bl_and_the_new_wipes_byte_exact ... ok
+test nle3c_the_schedule_mixes_from_black ... ok
+test nle3c_from_black_op_and_refusals ... ok
+test nle3cblack_a_to_black_follows_its_cut ... ok
+test nle3cblack_the_schedule_mixes_to_black ... ok
+test nle3cblack_to_black_op_and_refusals ... ok
+test nle3e_an_insert_before_a_cut_moves_its_transition ... ok
+test nle3e_ripple_delete_and_move_clip ... ok
+test nle3e_the_audio_crossfade_follows_the_same_op ... ok
+test nle3e_trims_keep_or_refuse_by_name ... ok
+test nle3cblack_the_edl_carries_bl_incoming_byte_exact ... ok
+test edl_refusals_are_named ... ok
+test nle3eslip_slide_retargets_and_fits_the_dissolve ... ok
+test nle3eslip_slip_keeps_the_transitions ... ok
+test nle3eslip_the_editor_slips_and_slides_once ... ok
+test nle3etrimgrow_a_freed_room_grows_the_dissolve_back_to_its_ask ... ok
+test nle3etrimgrow_the_derived_crossfade_and_the_slide_follow ... ok
+test nle3etrimgrow_a_length_set_is_a_fresh_ask ... ok
+test nle3etrimstretch_a_ripple_trim_in_shrinks_the_dissolve_and_its_crossfade ... ok
+test nle3etrimstretch_an_explicit_audio_crossfade_fits_the_trim ... ok
+test nle3etrimgrow_the_want_line_round_trips_byte_exact_and_refuses_by_name ... ok
+test nle3etrimstretch_move_pair_carries_the_transition ... ok
+test nle3etrimstretch_the_editor_moves_a_pair_and_ripple_trims ... ok
+test nle3etrimstretch_a_ripple_trim_out_moves_the_rest_and_refuses_past_the_handle ... ok
+test nlewipes_the_ease_curves_and_where_they_apply ... ok
+test nlewipes_the_rest_of_the_table_is_refused_by_name ... ok
+test nlewipes_each_new_mask_at_one_half ... ok
+test striakdur_tail_black_step ... ok
+test ops_add_and_remove ... ok
+test striacommitresult_locked_track_refuses_every_word ... ok
+test striakslip_slipslide_word_maps_the_words ... ok
+test striakslip_the_dispatch_takes_the_face_step_words ... ok
+test strialockguardreplace_restore_pairs_by_channel ... ok
+test strialockguardindex_removing_a_locked_track_refuses ... ok
+test strialockguardindex_track_words_pass_a_locked_track ... ok
+test nlewipes_every_new_code_is_none_at_zero_and_all_at_one_and_round_trips ... ok
+test strialockguardreplace_snapshot_restore_pairs_by_channel ... ok
+test striamovereselectone_nudge_keeps_every_pick ... ok
+test striamovereselectone_locked_track_refuses_by_name ... ok
+test striamovetracks_refusals_by_name ... ok
+test striamovesetcarry_a_set_carries_its_joins ... ok
+test striamovetracks_a_set_changes_tracks ... ok
+test striamovesetcarry_the_editor_moves_a_transitioned_set ... ok
+test striamovetracksdrag_a_set_drag_changes_tracks ... ok
+test striareselectmore_dup_primary_not_first_follows_its_copy ... ok
+test striamovetrackshop_hops_a_taken_row ... ok
+test striamovetrackshop_delta_frees_the_spot ... ok
+test striamovetracksdrag_refusals_and_own_row ... ok
+test striareselectmore_heal_primary_on_the_right_half ... ok
+test striareselectmore_move_set_track_adds_the_unmoved_mate ... ok
+test striaselecttransitions_steps_in_tick_track_order ... ok
+test striasplitcount_cut_inside_a_transition_refuses_the_word ... ok
+test striarestorelock_restore_result_refuses_a_locked_track ... ok
+test striareselectmore_paste_two_on_one_clip_stays_twice ... ok
+test striaselecttransitions_none_is_refused_by_name ... ok
+test striasplitevery_cut_inside_a_transition_refuses_the_word ... ok
+test striatrackoplockpicks_track_remove_refusal_keeps_the_picks ... ok
+test striatransitionall_adds_every_selected_cut_as_one_commit ... ok
+test striatransitionall_none_removes_the_selected_cuts ... ok
+test striatransitionall_refuses_whole_and_names_the_cut ... ok
+test striatransitionallmore_note_counts_what_changed ... ok
+test striatransitionlength_dur_refusals_by_name ... ok
+test striatransitionallmore_track_label_by_kind_and_number ... ok
+test striatransitionkernel_head_step ... ok
+test striatransitionlength_dur_word_sets_the_length ... ok
+test striatransitionstepmore_first_last_select_the_edges ... ok
+test striatransitionmore_dur_timecode ... ok
+test striatransitionnext_dur_short_timecode ... ok
+test the_edl_carries_d_and_w_events_byte_exact ... ok
+test the_invariant_refuses_by_name ... ok
+test the_schedule_names_two_sources_inside_a_transition ... ok
+
+test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+   Doc-tests timeline_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+rc=0 end 17:59:42

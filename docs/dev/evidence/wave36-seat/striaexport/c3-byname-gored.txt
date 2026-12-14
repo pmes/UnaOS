@@ -1,0 +1,27 @@
+# STRIAEXPORT C3 (SR1377): by name while building, and go-red (export_core/src/sink.rs mutated, restored from a copy, sha256 bcf368ffe2c6541a before and after)
+by name:
+cargo test -p export_core --test stop -> rc=0
+test striaexport_stop_after_a_failed_write_leaves_nothing ... ok
+test striaexport_stop_leaves_the_whole_files ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+cargo test -p export_core --test stream -> rc=0
+test striaexport_stream_holds_no_unit ... ok
+test striaexport_stream_parses ... ok
+test striaexport_stream_parses_as_the_one_shot ... ok
+test striaexport_stream_aac_is_the_one_shot_track ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.60s
+cargo test -p timeline_core --lib striaexport_to_i16 -> rc=0 (the edges and every i16)
+test render::to_i16_pins::striaexport_to_i16_edges ... ok
+test render::to_i16_pins::striaexport_to_i16_every_i16_round_trips ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 868 filtered out; finished in 0.00s
+cargo test -p stria --test nle -- nlefaceexport striachaptersmp4 nle5dexportstop -> rc=0
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 1387 filtered out; finished in 0.29s
+
+go-red 1: a cancel also removes a finished PNG frame (stop keeps no .png): cargo test -p export_core --test stop -> rc=101
+test striaexport_stop_leaves_the_whole_files ... FAILED
+test striaexport_stop_after_a_failed_write_leaves_nothing ... ok
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+go-red 2: a failed write leaves the first frame: cargo test -p export_core --test stop -> rc=101
+test striaexport_stop_after_a_failed_write_leaves_nothing ... FAILED
+test striaexport_stop_leaves_the_whole_files ... ok
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s

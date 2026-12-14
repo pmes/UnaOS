@@ -1,0 +1,15 @@
+[package]
+name = "export_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "Stria's export core: the ONE export sink both faces link (the host's nle_export and the UnaOS ring-3 Stria) over timeline_core's render sinks, h264enc_core, demux_core's muxers and audio_core's AAC encoder."
+
+# STRIAEXPORT (LEDGER SR1365): `#![no_std]` + `alloc`; in-tree cores only.
+[dependencies]
+demux_core = { path = "../demux_core" }
+h264enc_core = { path = "../h264enc_core" }
+audio_core = { path = "../audio_core" }
+pixel_core = { path = "../pixel_core" }
+yuv_core = { path = "../yuv_core" }
+timeline_core = { path = "../timeline_core", default-features = false, features = ["render"] }

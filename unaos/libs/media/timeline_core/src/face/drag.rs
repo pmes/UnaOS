@@ -725,6 +725,7 @@ mod facedrag_tests {
             xform_cursor: "default", // and its `xform_cursor: "default"`
             magnets_at: None, // STRIAUNITEDK (SR10259): no magnets filled yet
             fit: None, // STRIAWORDROAD (SR1345): the host's `zoom_fit: None` at 6c5b1b124
+            tc: None, // STRIAHOSTROADS P (SR1355): the host face's `tc: None` initialiser, moved into State
         };
         assert_eq!(State::default(), opening);
     }

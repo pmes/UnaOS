@@ -1,0 +1,7 @@
+# STRIAHOSTROADS commit T (SR1356): go-red, editor.rs restored by copy, sha256 -c OK
+1. THE TIE reversed (equal distance -> the later edit): cargo test -p timeline_core --test nosel -> rc=101, 13 passed 1 failed:
+   thread 'striahostroads_nosel_transition_tie_is_the_earlier' (15480) panicked at unaos/libs/media/timeline_core/tests/nosel.rs:633:5:
+2. NOSEL without its ("speed", Attr(Either)) row: cargo test -p timeline_core --test nosel -> rc=101, 11 passed 3 failed:
+   thread 'striahostroads_nosel_verbs_all_is_exact' (16670) panicked at unaos/libs/media/timeline_core/tests/nosel.rs:597:5:
+   thread 'strianosel_per_word_table' (16676) panicked at unaos/libs/media/timeline_core/tests/nosel.rs:305:5:
+   thread 'strianosel_table_covers_keys_rows' (16678) panicked at unaos/libs/media/timeline_core/tests/nosel.rs:342:9:

@@ -33,6 +33,7 @@ use crate::{Kind, SourceId, SourceIndex, Timeline};
 
 pub use budget::Budget;
 pub use sound::{played_src, samples, CHUNK};
+pub use sound::to_i16; // STRIAEXPORT (SR1376): the ONE f32 -> i16 rule, public (the ring-3 self-test and the host's `pcm16` read it)
 
 /// A decoded picture the source holds until the renderer converts it.
 pub trait Picture: Clone {
@@ -44,6 +45,10 @@ pub trait Picture: Clone {
     fn bytes(&self) -> usize;
     /// Straight RGBA at its own size into `out` (`w * h * 4`, a buffer the renderer counted), the track's colour applied.
     fn rgba_into(&self, out: &mut [u8]);
+    /// STRIAEXPORT (SR1365): the picture as 8-bit 4:2:0 planes with its colour, when it is one; `None` (default): RGBA only.
+    fn planes(&self) -> Option<Planes<'_>> {
+        None
+    }
 }
 
 /// One video decode run, opened at a keyframe: pictures in presentation order, forward only.
@@ -71,7 +76,10 @@ pub trait AudioRun {
     fn rate(&self) -> u32;
     /// The run's stream origin (source time 0 on its own clock).
     fn origin_ns(&self) -> i64;
-    /// The next decoded frames, interleaved at the decoder's rate and the project's channels, into `out` (at most its
+    /// STRIA-CHANNEL-MAP (LEDGER SR1393): the channel count this run delivers (the decoder's own, which may differ from the
+    /// project's and from the container's: an HE-AAC v2 reel the container calls mono decodes stereo). The mix maps it.
+    fn channels(&self) -> u16;
+    /// The next decoded frames, interleaved at the decoder's rate and the RUN's own channels, into `out` (at most its
     /// length): `(pts_ns of the first frame, frames)`; `pts` `None` continues the previous frames with no gap (a block cut
     /// to fit `out`); a pts past the buffered end is a hole (silence). `Ok(None)` at the stream's end.
     fn read(&mut self, out: &mut [f32]) -> Result<Option<(Option<i64>, usize)>, Error>;
@@ -173,6 +181,14 @@ pub trait FrameSink {
     fn stop(&self) -> bool {
         false
     }
+    /// STRIAEXPORT (SR1365): true: a step with no mix is offered as planes first ([`FrameSink::present_planes`]).
+    fn takes_planes(&self) -> bool {
+        false
+    }
+    /// STRIAEXPORT (SR1365): the step's own picture `p`, untouched at the raster; true: taken (no RGBA is made), false: its RGBA follows.
+    fn present_planes(&mut self, _out_t: i64, _p: &Planes) -> bool {
+        false
+    }
 }
 
 /// Where the one mixed PCM16 stream goes.
@@ -244,6 +260,10 @@ pub struct Options {
     /// (Adopt as Letterbox), and the mixes, stack, crop, titles and sequences happen at it; the runs hold their pictures
     /// fitted into it. `None`: the programme raster is the first scheduled reel's size (byte-identical to before C5).
     pub raster: Option<(u32, u32)>,
+    /// STRIA-CHANNEL-MAP (LEDGER SR1393): the person's project channel count (1 or 2; any other value is taken as 2);
+    /// `None`: the range's reels' own count when they all agree, else the widest capped at stereo. A reel of another count
+    /// is mapped into it (mono on both sides, stereo folded, 5.1 downmixed by ITU-R BS.775), else refused by name.
+    pub channels: Option<u16>,
 }
 
 /// What [`Renderer::video`] did.
@@ -282,7 +302,7 @@ impl<S: Source> Renderer<S> {
         let steps = schedule::schedule(&tl, range.clone(), idx).map_err(Error::Schedule)?;
         let audio_runs = schedule::audio_runs(&tl, range, idx).map_err(Error::Schedule)?;
         let mut report = Report::default();
-        let audio = format_walk(&tl, &steps, src, &mut report, opt.rate)?;
+        let audio = format_walk(&tl, &steps, &audio_runs, src, &mut report, opt.rate, opt.channels)?;
         if report.width == 0 {
             let size = crate::view::title_size(&tl, &steps, |id| {
                 let f = src.facts(&tl, id)?;
@@ -363,6 +383,7 @@ impl<S: Source> Renderer<S> {
         if !sink.wanted(s.out_t) {
             return Ok(Video::Skipped(s.out_t));
         }
+        if sink.takes_planes() && self.plain_step(src, &s, now.is_some(), sink)? { self.report.frames += 1; return Ok(Video::Shown(s.out_t)); } // STRIAEXPORT (SR1365): the planes road (file tail)
         let (fw, fh, rgba) = self.step(src, &s, true, now.is_some())?.expect("shown");
         sink.present(s.out_t, fw, fh, &rgba);
         self.report.frames += 1;
@@ -417,6 +438,7 @@ impl<S: Source> Renderer<S> {
             if !frames.wanted(s.out_t) {
                 continue;
             }
+            if frames.takes_planes() && self.plain_step(src, &s, false, frames)? { self.report.frames += 1; continue; } // STRIAEXPORT (SR1365): the planes road (file tail)
             let (fw, fh, rgba) = self.step(src, &s, true, false)?.expect("shown");
             frames.present(s.out_t, fw, fh, &rgba);
             self.report.frames += 1;
@@ -625,13 +647,14 @@ impl<A: AudioRun> SoundState<A> {
 
 /// The sound format a render of `steps` gives (the first scheduled audio reel's, its rate replaced by `rate`): the face's
 /// export check asks it before any job (Stria's `mix_format`).
-pub fn format_of<S: Source>(tl: &Timeline, steps: &[Step], src: &S, rate: Option<u32>) -> Result<Option<(u32, u16)>, Error> {
-    format_walk(tl, steps, src, &mut Report::default(), rate)
+pub fn format_of<S: Source>(tl: &Timeline, steps: &[Step], runs: &[schedule::AudioRun], src: &S, rate: Option<u32>, channels: Option<u16>) -> Result<Option<(u32, u16)>, Error> {
+    format_walk(tl, steps, runs, src, &mut Report::default(), rate, channels)
 }
 
 /// The programme's size (the first scheduled video reel's track, else a sequence's first file) and the sound format
 /// (the first scheduled audio reel's, its rate replaced by `rate`); a title sizes no frame.
-fn format_walk<S: Source>(tl: &Timeline, steps: &[Step], src: &S, r: &mut Report, rate: Option<u32>) -> Result<Option<(u32, u16)>, Error> {
+#[allow(clippy::too_many_arguments)]
+fn format_walk<S: Source>(tl: &Timeline, steps: &[Step], runs: &[schedule::AudioRun], src: &S, r: &mut Report, rate: Option<u32>, channels: Option<u16>) -> Result<Option<(u32, u16)>, Error> {
     let mut afmt: Option<(u32, u16)> = None;
     for s in steps {
         let Some(id) = s.src.or(s.vmix.and_then(|m| m.src)) else { continue };
@@ -662,5 +685,101 @@ fn format_walk<S: Source>(tl: &Timeline, steps: &[Step], src: &S, r: &mut Report
     if let Some(hz) = rate.filter(|&hz| hz > 0) {
         afmt = afmt.map(|(_, ch)| (hz, ch));
     }
-    Ok(afmt)
+    Ok(afmt.map(|(hz, first)| (hz, project_channels(tl, runs, src, first, channels))))
+}
+
+/// STRIA-CHANNEL-MAP (LEDGER SR1393): the project's channel count. The person's (`channels`, 1 or 2) when set; else every
+/// layer reel of the range's runs (top and under) of ONE count keeps that count (today's rule, any count, byte for byte);
+/// else the widest, capped at stereo (the sinks and the AAC encoder are mono or stereo). `first` is today's (the first
+/// audio reel's), used when no layer names a reel the source knows.
+fn project_channels<S: Source>(tl: &Timeline, runs: &[schedule::AudioRun], src: &S, first: u16, channels: Option<u16>) -> u16 {
+    if let Some(c) = channels {
+        return if c == 1 { 1 } else { 2 };
+    }
+    let counts = runs.iter().flat_map(|r| r.layers.iter()).filter_map(|l| src.facts(tl, l.src).and_then(|f| f.audio)).map(|a| a.channels.max(1));
+    let (mut lo, mut hi) = (u16::MAX, 0u16);
+    for c in counts {
+        (lo, hi) = (lo.min(c), hi.max(c));
+    }
+    match (lo, hi) {
+        (u16::MAX, _) => first,
+        (lo, hi) if lo == hi => hi,
+        (_, hi) => hi.min(2),
+    }
+}
+
+// ---- STRIAEXPORT (LEDGER SR1365): the planes road an export sink takes (named tail block) ----
+// A sink that `takes_planes` is offered a step with no mix through `plain_step`: the step's own picture goes to
+// `present_planes` when it is untouched at the raster (no grade, no crop, its size the programme's) and the picture has
+// planes; otherwise, or when the sink refuses, the same `reel_rgba` + `cropped` RGBA the ordinary road makes goes to
+// `present`. A sink that does not take planes never enters this block.
+
+/// One picture's 8-bit 4:2:0 planes and its colour (the source's), lent for one `present_planes` call.
+#[derive(Debug, Clone, Copy)]
+pub struct Planes<'a> {
+    pub w: u32,
+    pub h: u32,
+    pub y: &'a [u8],
+    pub u: &'a [u8],
+    pub v: &'a [u8],
+    pub y_stride: usize,
+    pub uv_stride: usize,
+    pub colour: Option<demux_core::colour::Colour>,
+}
+
+impl<S: Source> Renderer<S> {
+    /// Step `s` through the planes road when it has a source and no mix (false: not such a step, nothing touched).
+    fn plain_step(&mut self, src: &mut S, s: &Step, live: bool, sink: &mut dyn FrameSink) -> Result<bool, Error> {
+        let Some(id) = s.src.filter(|_| s.vmix.is_none()) else { return Ok(false) };
+        let (w, h) = self.size();
+        if w == 0 {
+            return Err(Error::NoSize);
+        }
+        let mut cx = video::Cx { tl: &self.tl, w, h, tol: self.tl.tb.to_ns(1) / 2, proxy: self.proxy, report: &mut self.report, budget: &mut self.budget, refusals: &mut self.refusals, live, out_t: s.out_t, fixed: self.fixed, fit_pull: self.fit_pull };
+        self.runs.hand(s);
+        video::own_planes(&mut cx, &mut self.runs, src, s, id, sink)?;
+        Ok(true)
+    }
+}
+
+/// STRIAEXPORT (SR1376): [`to_i16`]'s rule pinned at its edges (as it was before it was made public).
+#[cfg(test)]
+mod to_i16_pins {
+    use super::to_i16;
+
+    #[test]
+    fn striaexport_to_i16_edges() {
+        let lsb = 1.0f32 / 32768.0;
+        let pins: [(f32, i64); 16] = [
+            (0.0, 0),
+            (-0.0, 0),
+            (1.0, 32767),
+            (-1.0, -32768),
+            (1.0 + lsb, 32767),
+            (-1.0 - lsb, -32768),
+            (2.0, 32767),
+            (-2.0, -32768),
+            (0.5 * lsb, 1),
+            (-0.5 * lsb, -1),
+            (0.49 * lsb, 0),
+            (-0.49 * lsb, 0),
+            (1.5 * lsb, 2),
+            (32766.5 * lsb, 32767),
+            (f32::INFINITY, 32767),
+            (f32::NEG_INFINITY, -32768),
+        ];
+        for (x, want) in pins {
+            assert_eq!(to_i16(x), want, "{x:e}");
+        }
+        assert_eq!(to_i16(f32::NAN), 0, "NaN: the saturating cast");
+    }
+
+    /// STRIAEXPORT C3 (SR1377): a sample the decoders hand as `i / 32768` comes back as `i`, for every i16 (the export's
+    /// PCM no longer takes the f32 round trip; the host's used to).
+    #[test]
+    fn striaexport_to_i16_every_i16_round_trips() {
+        for i in i16::MIN..=i16::MAX {
+            assert_eq!(to_i16(i as f32 / 32768.0), i as i64, "{i}");
+        }
+    }
 }

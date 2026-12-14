@@ -1512,6 +1512,18 @@ name = "exfat_core"
 version = "0.1.0"
 
 [[package]]
+name = "export_core"
+version = "0.1.0"
+dependencies = [
+ "audio_core",
+ "demux_core",
+ "h264enc_core",
+ "pixel_core",
+ "timeline_core",
+ "yuv_core",
+]
+
+[[package]]
 name = "exr"
 version = "1.74.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4747,6 +4759,7 @@ dependencies = [
  "av1_core",
  "bandy",
  "demux_core",
+ "export_core",
  "gneiss_pal",
  "h264enc_core",
  "log",
