@@ -181,7 +181,7 @@ pub fn legacy_path() -> String {
 // ── VFS helpers (mount table, kernel principal) ─────────────────────────────────────────────────
 
 fn read_all(p: &str) -> Option<Vec<u8>> { read_all_strict(p).ok().flatten() } // BLKBUSY (SR10274): absent and refused told apart — `Ok(None)` = absent (`NoSuchPath`, B1156's machine-store refusal, oversize), `Err` = the volume refused the stat or the read
-fn read_all_strict(p: &str) -> Result<Option<Vec<u8>>, ()> {
+pub(crate) fn read_all_strict(p: &str) -> Result<Option<Vec<u8>>, ()> {
     let mt = store_mt();
     let st = match mt.stat(p) { Ok(st) => st, Err(crate::fs::vfs::VfsError::NoSuchPath) => return Ok(None), Err(_) => return Err(()) }; if machine_refused(&mt, p) { return Ok(None); } // MACHINESTOREPLANT (rmbp-ledger B1156): a machine-store file whose nearest owner row is not ROOTACL's `system` is read as absent (file tail). LINE-NEUTRAL append, code first
     if st.size as usize > READ_MAX {

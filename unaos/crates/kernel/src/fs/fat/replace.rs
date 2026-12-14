@@ -2485,3 +2485,349 @@ pub(crate) fn acl_rename(source: BlockSource, lba: u64, off: usize, new_name: &s
         let _ = crate::arch::syscall::fat_acl_rename(lba, off as u32, new_name);
     }
 }
+
+// ══════════ BLKBUSY (LEDGER SR10274) — `tests blkbusy`: a ring-3 path syscall's body against a busy storage device ══════════
+//
+// TAIL-APPENDED, witness-only. Registered beside `tests replace` in `fat::probe_once` (the pass with a live FAT volume and a
+// task stack; run there under tests-at-boot). The file `/BLKBUSY.TXT` holds 40 KiB of old bytes (over 64 clusters at spc=1,
+// so the raised old-chain bound is exercised) on a mount table of the fixture's own over the global block device. x86 legs
+// (6 CPUs on the lane): a HOLDER task takes the block loan and sheds it (`block::blkbusy_hold_loan`, the Z71 KAT shape) on
+// one CPU; a CONTENDER task on another runs masked with a `ParkScope` open — the shape of an x86 `SYS_PATH_*` body — and
+// calls the syscall's own body (`path_read_as` / `path_write_in`).
+//   R  holder 300 ms; contender reads           -> the old bytes, no errno, waited >= 250 ms, PARK_WAITS moved
+//   W  holder 300 ms; contender TRUNC 4 KiB     -> 4096, the new bytes, and the swap answered it (`trunc_swaps` +1)
+//   K  holder 300 ms, bound forced 50 ms        -> -EAGAIN, the old bytes
+//   P  no holder, bound forced 0, fx BUSY at the swap's publish write -> -EAGAIN, the old bytes
+//   X1 holder 2 s; a KILLABLE contender holding the FAT volume slot parks; the fixture arms its kill once PARK_WAITS moves
+//      -> reaped, then `vol_lock` at once, then no park slot names it
+//   X2 as X1 with the witness hook "skip the kill probe once": the scheduler reaps the parker where it sleeps, holding the
+//      slot, so only the reap backstop (`reap_killed`'s two calls) gives it back
+// Every arch, leg A: the caller holds the loan; a masked `FatBackend::read` -> -EAGAIN (never -EIO), and prefs' strict
+// read -> Err (held, never "absent"). Then `block::busy_census()`. RAII restores the forced bound and the fx state.
+#[cfg(feature = "witness")]
+pub mod blkbusy_fixture {
+    use crate::fs::fat::BlockSource;
+    use crate::fs::vfs::{FatBackend, MountTable, KERNEL_PRINCIPAL};
+    use alloc::boxed::Box;
+    use alloc::vec::Vec;
+    #[cfg(target_arch = "x86_64")]
+    use core::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering};
+
+    const PATH: &str = "/BLKBUSY.TXT";
+    const K: &str = KERNEL_PRINCIPAL;
+
+    fn old_bytes() -> Vec<u8> {
+        (0..40 * 1024u32).map(|i| b'a' + (i % 23) as u8).collect()
+    }
+    #[cfg(target_arch = "x86_64")]
+    fn new_bytes() -> Vec<u8> {
+        (0..4096u32).map(|i| b'A' + (i % 19) as u8).collect()
+    }
+
+    fn table() -> MountTable {
+        let mut t = MountTable::new();
+        t.mount("/", Box::new(FatBackend::new_source("blkb", K, true, BlockSource::Default)));
+        t
+    }
+
+    /// The file's bytes now, read unmasked with no scope (after the holder is done).
+    fn file_now() -> Option<Vec<u8>> {
+        table().read(PATH, 0, 1 << 20).ok()
+    }
+
+    fn reset_old(mt: &MountTable) -> bool {
+        let old = old_bytes();
+        mt.put_file(PATH, &old, K).is_ok() && file_now().as_deref() == Some(&old[..])
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    const LEG_R: usize = 0;
+    #[cfg(target_arch = "x86_64")]
+    const LEG_W: usize = 1;
+    #[cfg(target_arch = "x86_64")]
+    const LEG_K: usize = 2;
+    #[cfg(target_arch = "x86_64")]
+    const LEG_P: usize = 3;
+    #[cfg(target_arch = "x86_64")]
+    const LEG_X: usize = 4;
+
+    #[cfg(target_arch = "x86_64")]
+    static HELD: AtomicU8 = AtomicU8::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static HOLD_MS: AtomicU64 = AtomicU64::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static C_DONE: AtomicBool = AtomicBool::new(false);
+    #[cfg(target_arch = "x86_64")]
+    static C_RES: AtomicI64 = AtomicI64::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static C_WAITED: AtomicU64 = AtomicU64::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static C_BYTES_OK: AtomicBool = AtomicBool::new(false);
+    #[cfg(target_arch = "x86_64")]
+    static C_OWNED: AtomicBool = AtomicBool::new(false);
+    #[cfg(target_arch = "x86_64")]
+    static C_TID: AtomicU64 = AtomicU64::new(0);
+
+    #[cfg(target_arch = "x86_64")]
+    fn holder_task(_: usize) {
+        crate::drivers::block::blkbusy_hold_loan(HOLD_MS.load(Ordering::Acquire), &HELD);
+    }
+
+    /// The contender: masked, a `ParkScope` open (an x86 path syscall's shape), the syscall's own body on the fixture's table.
+    /// Leg X also holds the FAT volume slot across the call (the parker holds `VolGuard`), then sleeps until it is reaped.
+    #[cfg(target_arch = "x86_64")]
+    fn contender_task(leg: usize) {
+        C_TID.store(crate::arch::sched::current_id().unwrap_or(0), Ordering::SeqCst);
+        if leg != LEG_P {
+            let t0 = crate::arch::ms();
+            while HELD.load(Ordering::Acquire) == 0 && crate::arch::ms().saturating_sub(t0) < 5_000 {
+                crate::hlt();
+            }
+        }
+        let mt = table();
+        crate::arch::without_interrupts(|| {
+            let scope = crate::drivers::block::ParkScope::open();
+            let _g = if leg == LEG_X { super::vol_lock("blkbusy-xc", BlockSource::Default) } else { None };
+            let r = if leg == LEG_R {
+                match crate::arch::syscall::path_read_as(&mt, PATH, false, 0, 64 * 1024, K) {
+                    Ok(v) => {
+                        C_BYTES_OK.store(v == old_bytes(), Ordering::SeqCst);
+                        v.len() as i64
+                    }
+                    Err(e) => e,
+                }
+            } else {
+                crate::arch::syscall::path_write_in(&mt, PATH, una_abi::PATH_W_TRUNC, 0, &new_bytes(), K)
+            };
+            C_WAITED.store(scope.waited_ms(), Ordering::SeqCst);
+            C_OWNED.store(scope.owns(), Ordering::SeqCst);
+            C_RES.store(r, Ordering::SeqCst);
+        });
+        C_DONE.store(true, Ordering::SeqCst);
+        if leg == LEG_X {
+            loop {
+                crate::arch::sched::sleep_ms(20); // a kill boundary: the PARK_SLEEP arm reaps it here
+            }
+        }
+    }
+
+    /// Two CPUs other than this one (holder, contender); `None` on fewer than three online.
+    #[cfg(target_arch = "x86_64")]
+    fn two_cpus() -> Option<(usize, usize)> {
+        let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+        let v: Vec<usize> = crate::arch::smp::online_aps().into_iter().filter(|&c| c != me).collect();
+        if v.len() >= 2 { Some((v[0], v[1])) } else { None }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    fn wait_until(ms: u64, f: impl Fn() -> bool) -> bool {
+        let t0 = crate::arch::ms();
+        while !f() {
+            if crate::arch::ms().saturating_sub(t0) >= ms {
+                return false;
+            }
+            crate::hlt();
+        }
+        true
+    }
+
+    /// One holder + contender leg: `hold_ms` = 0 runs no holder. The contender's answer, waited span, scope owned.
+    #[cfg(target_arch = "x86_64")]
+    fn leg(cpus: (usize, usize), leg: usize, hold_ms: u64, kill: Option<alloc::sync::Arc<crate::arch::sched::KillSwitch>>) -> (i64, u64, bool, bool) {
+        HELD.store(0, Ordering::SeqCst);
+        C_DONE.store(false, Ordering::SeqCst);
+        C_RES.store(i64::MIN, Ordering::SeqCst);
+        C_WAITED.store(0, Ordering::SeqCst);
+        C_BYTES_OK.store(false, Ordering::SeqCst);
+        C_OWNED.store(false, Ordering::SeqCst);
+        C_TID.store(0, Ordering::SeqCst);
+        if hold_ms > 0 {
+            HOLD_MS.store(hold_ms, Ordering::SeqCst);
+            crate::arch::sched::spawn("blkb-hold", holder_task, 0, cpus.0, crate::arch::sched::PRIO_NORMAL);
+            if !wait_until(5_000, || HELD.load(Ordering::Acquire) != 0) || HELD.load(Ordering::Acquire) == 9 {
+                return (i64::MIN, 0, false, false); // the holder never took the loan
+            }
+        }
+        let k = kill.unwrap_or_else(|| alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new()));
+        crate::arch::sched::spawn_stack_killable("blkb-contend", contender_task, leg, cpus.1, crate::arch::sched::PRIO_NORMAL, 64 * 1024, k);
+        (0, 0, true, true)
+    }
+
+    /// The contender's answer once it is done (bounded), then the holder's return (bounded).
+    #[cfg(target_arch = "x86_64")]
+    fn finish(hold: bool) -> (i64, u64, bool, bool) {
+        let done = wait_until(15_000, || C_DONE.load(Ordering::Acquire));
+        if hold {
+            let _ = wait_until(15_000, || HELD.load(Ordering::Acquire) >= 2);
+        }
+        if !done {
+            return (i64::MIN, 0, false, false);
+        }
+        (C_RES.load(Ordering::SeqCst), C_WAITED.load(Ordering::SeqCst), C_BYTES_OK.load(Ordering::SeqCst), C_OWNED.load(Ordering::SeqCst))
+    }
+
+    /// Leg X (`skip` = X2: the probe skipped once). PASS = reaped, then `vol_lock` at once, then no park slot names the tid.
+    #[cfg(target_arch = "x86_64")]
+    fn leg_x(mt: &MountTable, cpus: (usize, usize), skip: bool) -> (bool, alloc::string::String) {
+        use crate::drivers::block::busy_counts;
+        if !reset_old(mt) {
+            return (false, alloc::string::String::from("reset"));
+        }
+        let kill = alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new());
+        let w0 = busy_counts().0;
+        let (r0, ..) = leg(cpus, LEG_X, 2_000, Some(kill.clone()));
+        if r0 == i64::MIN {
+            return (false, alloc::string::String::from("holder"));
+        }
+        let parked = wait_until(5_000, || busy_counts().0 > w0);
+        crate::drivers::block::park_skip_probe_once(skip);
+        kill.request();
+        let reaped = wait_until(10_000, || kill.is_reaped());
+        crate::drivers::block::park_skip_probe_once(false);
+        let tid = C_TID.load(Ordering::SeqCst);
+        let t0 = crate::arch::ms();
+        let g = super::vol_lock("blkbusy-x", BlockSource::Default);
+        let lock_ms = crate::arch::ms().saturating_sub(t0);
+        let got = g.is_some();
+        drop(g);
+        let slot_named = crate::drivers::block::park_slot_names(tid);
+        let _ = wait_until(15_000, || HELD.load(Ordering::Acquire) >= 2);
+        let unwound = C_DONE.load(Ordering::SeqCst);
+        let old_kept = file_now().as_deref() == Some(&old_bytes()[..]);
+        let ok = parked && reaped && got && lock_ms < 1_000 && !slot_named && old_kept;
+        (
+            ok,
+            alloc::format!(
+                "parked={} reaped={} vol_lock={}({}ms) slot_named={} unwound={} old_kept={}",
+                parked, reaped, got, lock_ms, slot_named, unwound, old_kept
+            ),
+        )
+    }
+
+    pub fn run() {
+        let src = BlockSource::Default;
+        if crate::fs::fat::mount_source(src).is_err() {
+            serial_println!(":: BLKBUSY-FX: no FAT volume on the global block device -> SKIP ::");
+            crate::drivers::block::busy_census();
+            return;
+        }
+        let mt = table();
+        let old = old_bytes();
+        let mut fail = false;
+
+        // Leg A (every arch): the caller holds the loan; a masked read and prefs' strict read are refused busy.
+        let a = if !reset_old(&mt) {
+            fail = true;
+            alloc::string::String::from("reset")
+        } else {
+            let (mut e, mut strict) = (0i64, "unrun");
+            let taken = crate::drivers::block::blkbusy_with_loan(|| {
+                crate::arch::without_interrupts(|| {
+                    e = match table().read(PATH, 0, 1 << 20) {
+                        Ok(_) => 0,
+                        Err(err) => crate::fs::attrsys::errno_of(&err),
+                    };
+                    strict = match crate::prefs::read_all_strict(&crate::prefs::domain_path("general")) {
+                        Err(()) => "err",
+                        Ok(None) => "absent",
+                        Ok(Some(_)) => "read",
+                    };
+                });
+            });
+            let ok = taken && e == una_abi::EAGAIN && strict == "err" && file_now().as_deref() == Some(&old[..]);
+            fail |= !ok;
+            alloc::format!("{}(errno={} prefs={} loan={})", if ok { "ok" } else { "FAIL" }, e, strict, taken)
+        };
+
+        #[cfg(target_arch = "x86_64")]
+        let x86 = {
+            use crate::drivers::block::{busy_counts, trunc_swaps, ParkForce};
+            let new = new_bytes();
+            match two_cpus() {
+                None => alloc::string::String::from("R=skip W=skip K=skip P=skip X1=skip X2=skip (fewer than 3 CPUs)"),
+                Some(cpus) => {
+                    // R: a read parks behind a 300 ms holder.
+                    let r = if !reset_old(&mt) {
+                        alloc::string::String::from("FAIL(reset)")
+                    } else {
+                        let w0 = busy_counts().0;
+                        let (s, ..) = leg(cpus, LEG_R, 300, None);
+                        let (res, waited, bytes_ok, owned) = if s == i64::MIN { (i64::MIN, 0, false, false) } else { finish(true) };
+                        let ok = res == old.len() as i64 && bytes_ok && owned && waited >= 250 && busy_counts().0 > w0;
+                        fail |= !ok;
+                        alloc::format!("{}(res={} waited_ms={} scope={})", if ok { "ok" } else { "FAIL" }, res, waited, owned)
+                    };
+                    // W: a TRUNC parks, then the swap answers it.
+                    let w = if !reset_old(&mt) {
+                        alloc::string::String::from("FAIL(reset)")
+                    } else {
+                        let s0 = trunc_swaps();
+                        let (s, ..) = leg(cpus, LEG_W, 300, None);
+                        let (res, waited, _, _) = if s == i64::MIN { (i64::MIN, 0, false, false) } else { finish(true) };
+                        let swaps = trunc_swaps().wrapping_sub(s0);
+                        let ok = res == 4096 && file_now().as_deref() == Some(&new[..]) && swaps == 1;
+                        fail |= !ok;
+                        alloc::format!("{}(res={} waited_ms={} swaps={})", if ok { "ok" } else { "FAIL" }, res, waited, swaps)
+                    };
+                    // K: the bound forced to 50 ms behind a 300 ms holder.
+                    let k = if !reset_old(&mt) {
+                        alloc::string::String::from("FAIL(reset)")
+                    } else {
+                        let res = {
+                            let _f = ParkForce::set(50);
+                            let (s, ..) = leg(cpus, LEG_K, 300, None);
+                            if s == i64::MIN { i64::MIN } else { finish(true).0 }
+                        };
+                        let kept = file_now().as_deref() == Some(&old[..]);
+                        let ok = res == una_abi::EAGAIN && kept;
+                        fail |= !ok;
+                        alloc::format!("{}(res={} old_kept={})", if ok { "ok" } else { "FAIL" }, res, kept)
+                    };
+                    // P: no holder; fx Busy at the swap's publish write, the bound forced to 0.
+                    let p = if !reset_old(&mt) {
+                        alloc::string::String::from("FAIL(reset)")
+                    } else {
+                        super::fx::arm(src, super::fx::NONE, u32::MAX, None);
+                        let _ = mt.replace(PATH, &new, K, crate::fs::vfs::ReplaceOpts::default());
+                        let _ = super::fx::disarm();
+                        let at = super::fx::publish_at();
+                        if !reset_old(&mt) {
+                            alloc::string::String::from("FAIL(reset2)")
+                        } else {
+                            struct FxOff;
+                            impl Drop for FxOff {
+                                fn drop(&mut self) {
+                                    let _ = super::fx::disarm();
+                                }
+                            }
+                            let res = {
+                                let _f = ParkForce::set(0);
+                                super::fx::arm(src, super::fx::BUSY, at, None);
+                                let _x = FxOff;
+                                let _ = leg(cpus, LEG_P, 0, None);
+                                finish(false).0
+                            };
+                            let kept = file_now().as_deref() == Some(&old[..]);
+                            let ok = res == una_abi::EAGAIN && kept;
+                            fail |= !ok;
+                            alloc::format!("{}(res={} publish_at={} old_kept={})", if ok { "ok" } else { "FAIL" }, res, at, kept)
+                        }
+                    };
+                    let (x1ok, x1) = leg_x(&mt, cpus, false);
+                    let (x2ok, x2) = leg_x(&mt, cpus, true);
+                    fail |= !x1ok || !x2ok;
+                    alloc::format!(
+                        "R={} W={} K={} P={} X1={}({}) X2={}({})",
+                        r, w, k, p, if x1ok { "ok" } else { "FAIL" }, x1, if x2ok { "ok" } else { "FAIL" }, x2
+                    )
+                }
+            }
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let x86 = alloc::string::String::from("R..X2=skip (aarch64 never parks: PARK-ARM)");
+
+        let _ = mt.unlink(PATH, K);
+        serial_println!(":: BLKBUSY-FX: A={} {} -> {} ::", a, x86, if fail { "FAIL" } else { "PASS" });
+        crate::drivers::block::busy_census();
+    }
+}

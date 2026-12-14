@@ -5989,3 +5989,12 @@ pub fn blkbusy_hold_loan(hold_ms: u64, held: &core::sync::atomic::AtomicU8) {
     drop(l);
     held.store(2, Ordering::Release);
 }
+
+/// BLKBUSY fixture leg A (every arch): run `f` while the caller holds the block loan (taken through the ONE claim path), so a
+/// masked read inside `f` meets a held loan on its own CPU and is refused Busy. `false` = the loan was not taken.
+pub fn blkbusy_with_loan(f: impl FnOnce()) -> bool {
+    let Ok(l) = claim_xhci_for_io() else { return false };
+    f();
+    drop(l);
+    true
+}
