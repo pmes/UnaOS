@@ -5831,8 +5831,9 @@ fn nleplan_fixture() {
 
     // (9) the row (STRIAUNITEDK part 3, SR1320's NoteState): `v` (gain-) writes the core's `audio_line` and clears the error
     // line, and the next acting key (`l`, which writes no note) clears it through the core's `clear_on` (face_walk's
-    // Road::Rest arm; a go-red: run C in mutations.md); a not-a-word line stands on the error line, `h` puts the history
-    // note beside it, and the next key (`l`) clears that note (the history road's `Picked::Clear`) and keeps the error;
+    // Road::Rest arm; a go-red: run C in mutations.md); a not-a-word line stands on the error line through a key (`l`);
+    // part 5: `h` is the core's `word_road` History arm, which clears the error and sets the note (the host's writer), and
+    // the next key (`l`) clears that note (the history road's `Picked::Clear`);
     // a band drag's commit writes the note
     // `perform::commit` writes on a clone of the same state. STRIAUNITEDK part 4 (R136): nothing selected first, so `v` acts
     // on the clip under the playhead by the core's rule and the note carries `acted_tail`; the want is the core's answer on a
@@ -5856,7 +5857,10 @@ fn nleplan_fixture() {
             let _ = door(b, ms20).flatten();
         }
         let _ = door(0x0A, ms20).flatten();
-        let _ = door(b'h', ms20).flatten();
+        let _ = door(b'l', ms20).flatten(); // STRIAUNITEDK part 5: the error stands through a key's clear_on
+        shuttle_close();
+        let err_l = BAND_NOTE.lock().error.clone();
+        let _ = door(b'h', ms20).flatten(); // part 5: `history` is the core's `word_road` arm, which clears the error line then sets the note (the host's writer)
         let both = { let n = BAND_NOTE.lock(); (n.error.clone(), n.note.is_some()) };
         let _ = door(b'l', ms20).flatten();
         shuttle_close();
@@ -5883,8 +5887,8 @@ fn nleplan_fixture() {
         let _ = edit_drag_end(&path);
         let drag_note = BAND_NOTE.lock().note.clone();
         let nw = timeline_core::face::not_a_word_note("qz");
-        serial_println!("[nleplan] notes gain: error={} note={} want={} key=l: note={} qz+h: error={} note={} key=l: error={} note={} drag: pressed={} note={} want={}", gain.0.as_deref().unwrap_or("-"), gain.1.as_deref().unwrap_or("-"), want_gain.as_deref().unwrap_or("-"), gain_l.as_deref().unwrap_or("-"), both.0.as_deref().unwrap_or("-"), both.1 as u8, kept.0.as_deref().unwrap_or("-"), kept.1.as_deref().unwrap_or("-"), pressed as u8, drag_note.as_deref().unwrap_or("-"), want_drag.as_deref().unwrap_or("-"));
-        gain.0.is_none() && want_gain.is_some() && gain.1 == want_gain && gain_l.is_none() && both == (Some(nw.clone()), true) && kept == (Some(nw), None) && pressed && want_drag.is_some() && drag_note == want_drag
+        serial_println!("[nleplan] notes gain: error={} note={} want={} key=l: note={} qz+l: error={} h: error={} note={} key=l: error={} note={} drag: pressed={} note={} want={}", gain.0.as_deref().unwrap_or("-"), gain.1.as_deref().unwrap_or("-"), want_gain.as_deref().unwrap_or("-"), gain_l.as_deref().unwrap_or("-"), err_l.as_deref().unwrap_or("-"), both.0.as_deref().unwrap_or("-"), both.1 as u8, kept.0.as_deref().unwrap_or("-"), kept.1.as_deref().unwrap_or("-"), pressed as u8, drag_note.as_deref().unwrap_or("-"), want_drag.as_deref().unwrap_or("-"));
+        gain.0.is_none() && want_gain.is_some() && gain.1 == want_gain && gain_l.is_none() && err_l == Some(nw) && both == (None, true) && kept == (None, None) && pressed && want_drag.is_some() && drag_note == want_drag
     };
 
     // (10) STRIAUNITEDK part 4 (STRIANOSEL SR1338, R136): one word of each kind with nothing selected, through the door; every
