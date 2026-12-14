@@ -3489,7 +3489,10 @@ fn edit_track_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64,
         return;
     }
     match gone {
-        Some(g) => serial_println!("[nle] edit {} at={} tracks={} {}", verb, at, st.timeline.tracks.len(), g),
+        Some(g) => {
+            serial_println!("[nle] edit {} at={} tracks={} {}", verb, at, st.timeline.tracks.len(), g);
+            band_note_set(g); // STRIAUNITEDK part 3: the removal's note on the row, the host's `track_remove_verb` (nle_face.rs:3898)
+        }
         None => serial_println!("[nle] edit {} at={} tracks={}", verb, at, st.timeline.tracks.len()),
     }
 }
@@ -3597,6 +3600,12 @@ fn edit_audio_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64)
     let Some(c) = st.timeline.tracks.get(ti).and_then(|t| t.clips.get(ci)) else { return };
     let tg = st.timeline.tracks[ti].gain_cdb;
     serial_println!("[nle] edit audio {} track={} clip={} gain={} track_gain={} heard={} at={}", verb, ti, ci, c.gain_cdb, tg, st.timeline.heard_cdb(ti, c.gain_cdb), at);
+    // STRIAUNITEDK part 3 (SR10259): the row's line is the core's `audio_line` over the selection set's clips, written as the
+    // host's `clip_audio_verb` -> `track_gain_note` writes it (nle_face.rs:3216, 21402: the error line cleared, the note set)
+    let set: Vec<timeline_core::Clip> = st.set.iter().filter_map(|&(t, i)| st.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).copied()).collect(); // the host's `set_clips` read (nle_face.rs:3233); no core fn answers it (QUEUE, the cloud seat's)
+    let word = verb.split_ascii_whitespace().next().unwrap_or(verb);
+    BAND_NOTE.lock().error = None;
+    band_note_set(timeline_core::face::notes::audio_line(word, c, &set));
 }
 // ---- STRIAKMULTISEL (LEDGER SR9020): the Player's shift-press and still-release toggle (named tail block) ----
 // handlers.md §5 NLE5b's NLE-MULTISELECT-KERNEL. The press passes the kernel's ONE modifier state (`keymap::shift_held`,
@@ -4172,6 +4181,11 @@ fn edit_dur_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) {
     if let Some(x) = st.selected_transition() {
         serial_println!("[nle] edit {} at={} transition at={} dur={}", verb, at, x.at, x.dur);
     }
+    let note = timeline_core::face::notes::transition_note(st); // STRIAUNITEDK part 3: the host's (nle_face.rs:10240), set even when none
+    if let Some(n) = note.as_ref() {
+        serial_println!("[nle] note {}", n);
+    }
+    BAND_NOTE.lock().set(note);
 }
 // ---- STRIAKSHUTTLE (LEDGER SR9061): J / K / L on the Player's EDL, through timeline_core's ONE ladder (named tail block) ----
 // handlers.md §5 NLE5b's NLE-SHUTTLE-KERNEL. `j` / `k` / `l` in the ONE table (`timeline_core::keys` ROWS) name the host KEYS words `shuttle-` / `stop` /
@@ -5601,7 +5615,7 @@ fn edit_pan_target(tl: &timeline_core::Timeline, verb: &str, at: i64) -> Option<
 /// After an Ok pan word: the pan reading of the selected clip at the playhead. Any other verb: nothing.
 fn edit_pan_note(st: &timeline_core::editor::EditorState, verb: &str) {
     if timeline_core::editor::pan_note_word(verb) {
-        serial_println!("[nle] note {}", st.pan_note());
+        band_note_set(st.pan_note()); // STRIAUNITEDK part 3: the row's note, the host's pan word (nle_face.rs:5111; the error line untouched); the wire line as before
     }
 }
 // ---- STRIAKSTACKJOB (LEDGER SR9207): the job's schedule verdict and the two-slot hand-on (named tail block) ----
@@ -5662,6 +5676,8 @@ fn edit_lock_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) 
         return;
     }
     serial_println!("[nle] edit {} at={}", st.timeline.locked_line(), at);
+    BAND_NOTE.lock().error = None; // STRIAUNITEDK part 3: the host's track-lock writes (nle_face.rs:14263)
+    BAND_NOTE.lock().set(Some(st.timeline.locked_line()));
 }
 
 // ---- STRIACLIPLABELKERNEL (LEDGER SR9247): the label key's note (named tail block) ----
@@ -5673,6 +5689,8 @@ fn edit_lock_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) 
 fn edit_label_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) {
     let Some(note) = st.label_note(verb) else { return };
     serial_println!("[nle] edit {} at={}", note, at);
+    BAND_NOTE.lock().error = None; // STRIAUNITEDK part 3: the host's label writes (nle_face.rs:14319)
+    BAND_NOTE.lock().set(Some(note));
 }
 // ---- STRIACLIPONKERNEL (LEDGER SR9264): the off clip E switches back on (named tail block) ----
 // `edit_key` selects through `shown_clip` (THE shown rule, which skips off clips) before every word; for `clip-off` alone,
@@ -5713,7 +5731,8 @@ fn cell_label(s: &str) -> alloc::borrow::Cow<'_, str> {
 // opens it on UnaOS, QUEUE NLE-KERNEL-ENTRY-OPENER), types, completes, accepts through the word road, refuses a non-word,
 // closes on Escape, and `help sp` shows the help filtered; (7) the history note (SR1318) shows on `h`, clears on the next key
 // (which still runs), refuses a bad count; (8) a snap-off badge press and release turn snap on. Wire: `[nleplan] <leg> ...`,
-// `:: NLEPLAN: help= seek= shuttle= scrub= point= entry= history= badge= -> PASS|FAIL ::`. The editor state is cleared at the end.
+// (9) the row: the core's notes, error line and clear rule (part 3). `:: NLEPLAN: help= seek= shuttle= scrub= point=
+// entry= history= notes= badge= -> PASS|FAIL ::`. The editor state is cleared at the end.
 
 /// STRIAUNITEDK (SR10259): register `tests nleplan` (once; the desktop pass calls this).
 pub fn register() {
@@ -5949,6 +5968,60 @@ fn nleplan_fixture() {
         shown.as_deref().is_some_and(timeline_core::face::is_history_note) && want.as_ref().is_some_and(|w| w.1 > 0 && shown.as_deref() == Some(w.0.as_str())) && after.as_deref().is_none_or(|n| !timeline_core::face::is_history_note(n)) && rate == 2 && want_refused.is_some() && refused == want_refused && stack == Some(None)
     };
 
+    // (9) the row (STRIAUNITEDK part 3, SR1320's NoteState): `v` (gain-) writes the core's `audio_line` and clears the error
+    // line; a not-a-word line stands on the error line, `h` puts the history note beside it, and the next acting key (`l`)
+    // clears the note through the core's `clear_on` and keeps the error; a band drag's commit writes the note
+    // `perform::commit` writes on a clone of the same state
+    let notes = {
+        let ms20 = seek_ms(tb, 20);
+        let _ = door(b'v', ms20).flatten();
+        let (gain, want_gain) = {
+            let g = EDIT.lock();
+            let want = g.as_ref().and_then(|e| {
+                let c = e.st.selected()?;
+                let set: Vec<timeline_core::Clip> = e.st.set.iter().filter_map(|&(t, i)| e.st.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).copied()).collect();
+                Some(timeline_core::face::notes::audio_line("gain-", &c, &set))
+            });
+            drop(g);
+            let n = BAND_NOTE.lock();
+            ((n.error.clone(), n.note.clone()), want)
+        };
+        let _ = edit_entry_open(&path, "enter");
+        for b in *b"qz" {
+            let _ = door(b, ms20).flatten();
+        }
+        let _ = door(0x0A, ms20).flatten();
+        let _ = door(b'h', ms20).flatten();
+        let both = { let n = BAND_NOTE.lock(); (n.error.clone(), n.note.is_some()) };
+        let _ = door(b'l', ms20).flatten();
+        shuttle_close();
+        let kept = { let n = BAND_NOTE.lock(); (n.error.clone(), n.note.clone()) };
+        let _ = band_note_paint(alloc::vec![0u8; (l.w * l.h * 4) as usize], l, None, None);
+        // a drag on the video clip after the split (ticks 20..), 6 ticks right
+        let (px, py) = l.point(0, 40);
+        let (qx, _) = l.point(0, 46);
+        let pressed = edit_press(&path, px as usize, py as usize);
+        edit_drag_move(qx as usize, py as usize);
+        let want_drag = {
+            let g = EDIT.lock();
+            g.as_ref().and_then(|e| {
+                let (mut f, mut st) = (e.face, e.st.clone());
+                let (x, y) = f.pointer.unwrap_or((0.0, 0.0));
+                let at = timeline_core::face::At { layout: l, peaks: &NoPeaks, split: true, meter: None };
+                let r = timeline_core::face::release(&timeline_core::face::Input::Release { x, y, mods: press_mods() }, &mut f, &mut st, &at)?;
+                let timeline_core::face::ReleaseArm::Commit(d) = r.arm else { return None };
+                let mut ns = timeline_core::face::notes::NoteState::default();
+                let _ = timeline_core::face::perform::commit(&mut f, &mut st, &mut ns, d, None);
+                ns.note
+            })
+        };
+        let _ = edit_drag_end(&path);
+        let drag_note = BAND_NOTE.lock().note.clone();
+        let nw = timeline_core::face::not_a_word_note("qz");
+        serial_println!("[nleplan] notes gain: error={} note={} want={} qz+h: error={} note={} key=l: error={} note={} drag: pressed={} note={} want={}", gain.0.as_deref().unwrap_or("-"), gain.1.as_deref().unwrap_or("-"), want_gain.as_deref().unwrap_or("-"), both.0.as_deref().unwrap_or("-"), both.1 as u8, kept.0.as_deref().unwrap_or("-"), kept.1.as_deref().unwrap_or("-"), pressed as u8, drag_note.as_deref().unwrap_or("-"), want_drag.as_deref().unwrap_or("-"));
+        gain.0.is_none() && want_gain.is_some() && gain.1 == want_gain && both == (Some(nw.clone()), true) && kept == (Some(nw), None) && pressed && want_drag.is_some() && drag_note == want_drag
+    };
+
     // (8) the snap-off badge (STRIAUNITEDK review round): a press on it answers `Pressed::Verb("snap")`, posted for the pass;
     // its release runs the word through the word road: snap turns on
     let badge = {
@@ -5966,8 +6039,8 @@ fn nleplan_fixture() {
         took && posted && off && on
     };
     edit_close();
-    let ok = help && seek && shuttle && scrub && point && entry && history && badge;
-    serial_println!(":: NLEPLAN: help={} seek={} shuttle={} scrub={} point={} entry={} history={} badge={} -> {} ::", help as u8, seek as u8, shuttle as u8, scrub as u8, point as u8, entry as u8, history as u8, badge as u8, if ok { "PASS" } else { "FAIL" });
+    let ok = help && seek && shuttle && scrub && point && entry && history && notes && badge;
+    serial_println!(":: NLEPLAN: help={} seek={} shuttle={} scrub={} point={} entry={} history={} notes={} badge={} -> {} ::", help as u8, seek as u8, shuttle as u8, scrub as u8, point as u8, entry as u8, history as u8, notes as u8, badge as u8, if ok { "PASS" } else { "FAIL" });
 }
 
 /// STRIAUNITEDK review round (SR10259): player.rs's editing-key door, its half after `key_route` (player.rs `edit_post`
