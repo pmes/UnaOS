@@ -2721,8 +2721,25 @@ pub mod blkbusy_fixture {
             alloc::string::String::from("reset")
         } else {
             let (mut e, mut strict) = (0i64, "unrun");
+            // The run funnels (`read_sectors` / `write_sectors`) on the file's first two data sectors: unheld they read; held,
+            // the run is refused at its FIRST chunk and must answer Busy (the fold `read_sector` alone never exercises).
+            let run_at = crate::fs::fat::mount_source(src).ok().and_then(|fs| fs.locate_in_dir(0, "BLKBUSY.TXT").ok().map(|(de, _, _)| fs.cluster_lba(de.first_cluster())));
+            let mut run_buf = alloc::vec![0u8; 2 * super::SECTOR_SIZE];
+            let run_ok = run_at.is_some_and(|lba| crate::fs::fat::read_sectors(src, lba, &mut run_buf).is_ok() && run_buf[..] == old[..run_buf.len()]);
+            let (mut run_r, mut run_w) = ("unrun", "unrun");
+            let name = |r: Result<(), crate::fs::fat::FatError>| match r {
+                Ok(()) => "ok",
+                Err(crate::fs::fat::FatError::Busy) => "busy",
+                Err(crate::fs::fat::FatError::Io) => "io",
+                Err(_) => "other",
+            };
             let taken = crate::drivers::block::blkbusy_with_loan(|| {
                 crate::arch::without_interrupts(|| {
+                    if let (true, Some(lba)) = (run_ok, run_at) {
+                        let mut scratch = alloc::vec![0u8; 2 * super::SECTOR_SIZE];
+                        run_r = name(crate::fs::fat::read_sectors(src, lba, &mut scratch));
+                        run_w = name(crate::fs::fat::write_sectors(src, lba, &run_buf)); // the sectors' own bytes: a write that lands changes nothing
+                    }
                     e = match table().read(PATH, 0, 1 << 20) {
                         Ok(_) => 0,
                         Err(err) => crate::fs::attrsys::errno_of(&err),
@@ -2734,9 +2751,9 @@ pub mod blkbusy_fixture {
                     };
                 });
             });
-            let ok = taken && e == una_abi::EAGAIN && strict == "err" && file_now().as_deref() == Some(&old[..]);
+            let ok = taken && e == una_abi::EAGAIN && strict == "err" && run_r == "busy" && run_w == "busy" && file_now().as_deref() == Some(&old[..]);
             fail |= !ok;
-            alloc::format!("{}(errno={} prefs={} loan={})", if ok { "ok" } else { "FAIL" }, e, strict, taken)
+            alloc::format!("{}(errno={} prefs={} run_read={} run_write={} loan={})", if ok { "ok" } else { "FAIL" }, e, strict, run_r, run_w, taken)
         };
 
         #[cfg(target_arch = "x86_64")]
