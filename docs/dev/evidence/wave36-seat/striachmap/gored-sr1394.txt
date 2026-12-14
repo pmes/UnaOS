@@ -1,0 +1,16 @@
+# SR1394 — go-reds (one mutant each, by name, restored and cmp-checked; load < 6 before each)
+```
+  load=2.66 avail=13999
+S1 the host refuses again: rc=101 ['test a_mono_and_a_stereo_reel_play_stereo ... FAILED'] ['handlers/stria/tests/nle.rs:284:41:']
+  restored True
+  load=2.92 avail=13764
+S2 the run at the project count: rc=101 ['test striaimportwav_mono_and_stereo_play_stereo ... FAILED'] ['handlers/stria/tests/nle.rs:6800:9:']
+  restored True
+  load=3.02 avail=13872
+S3 the old refusal sentence: rc=101 ['test a_mono_and_a_stereo_reel_play_stereo ... FAILED'] ['handlers/stria/tests/nle.rs:297:5:']
+  restored True
+  load=3.02 avail=13681
+S4 the export sentence unchanged: rc=101 ['test striaexport_estimate_is_closed_form ... ok'] ['unaos/libs/media/export_core/tests/kat.rs:56:5:']
+  restored True
+```
+S4 prints a neighbouring test's ok line first; its panic is kat.rs:56, the re-pinned sentence.

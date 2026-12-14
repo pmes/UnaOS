@@ -18,6 +18,9 @@
 //! [`Error::Room`]: an export never quietly becomes a different film. [`Budget::UNBOUNDED`] (the host) never refuses.
 
 mod budget;
+mod guard;
+#[cfg(test)]
+mod lies;
 mod seq;
 mod sound;
 #[cfg(test)]
@@ -32,6 +35,7 @@ use crate::schedule::{self, ScheduleError, Step};
 use crate::{Kind, SourceId, SourceIndex, Timeline};
 
 pub use budget::Budget;
+pub use guard::{MAX_RASTER_SIDE, MAX_SOURCE_SIDE};
 pub use sound::{played_src, samples, CHUNK};
 pub use sound::to_i16; // STRIAEXPORT (SR1376): the ONE f32 -> i16 rule, public (the ring-3 self-test and the host's `pcm16` read it)
 
@@ -76,7 +80,10 @@ pub trait AudioRun {
     fn rate(&self) -> u32;
     /// The run's stream origin (source time 0 on its own clock).
     fn origin_ns(&self) -> i64;
-    /// The next decoded frames, interleaved at the decoder's rate and the project's channels, into `out` (at most its
+    /// STRIA-CHANNEL-MAP (LEDGER SR1393): the channel count this run delivers (the decoder's own, which may differ from the
+    /// project's and from the container's: an HE-AAC v2 reel the container calls mono decodes stereo). The mix maps it.
+    fn channels(&self) -> u16;
+    /// The next decoded frames, interleaved at the decoder's rate and the RUN's own channels, into `out` (at most its
     /// length): `(pts_ns of the first frame, frames)`; `pts` `None` continues the previous frames with no gap (a block cut
     /// to fit `out`); a pts past the buffered end is a hole (silence). `Ok(None)` at the stream's end.
     fn read(&mut self, out: &mut [f32]) -> Result<Option<(Option<i64>, usize)>, Error>;
@@ -211,8 +218,15 @@ pub enum Error {
     Format { src: SourceId, rate: u32, channels: u16 },
     Short(SourceId),
     NoSize,
-    /// The caller's budget cannot hold `what` (`need` bytes, `free` left).
+    /// The caller's budget cannot hold `what` (`need` bytes, `free` left; `free` 0 with a budget that held it: the
+    /// allocator refused).
     Room { what: &'static str, need: usize, free: usize },
+    /// RENDERGUARD (LEDGER SR1400): `src`'s picture (`None`: the caller's raster) is `w x h`, a side 0 or above `max`
+    /// ([`MAX_SOURCE_SIDE`] for what a source states, [`MAX_RASTER_SIDE`] for what the renderer makes).
+    Size { src: Option<SourceId>, w: u32, h: u32, max: u32 },
+    /// RENDERGUARD (SR1400): `src` handed `what` (`audio read`, `title card`, `sequence file`, `planes`) claiming `said`
+    /// where its buffer holds `room`: refused, never indexed.
+    Count { src: SourceId, what: &'static str, said: usize, room: usize },
 }
 
 /// A layer a live face showed without (the budget), named for the person.
@@ -257,6 +271,10 @@ pub struct Options {
     /// (Adopt as Letterbox), and the mixes, stack, crop, titles and sequences happen at it; the runs hold their pictures
     /// fitted into it. `None`: the programme raster is the first scheduled reel's size (byte-identical to before C5).
     pub raster: Option<(u32, u32)>,
+    /// STRIA-CHANNEL-MAP (LEDGER SR1393): the person's project channel count (1 or 2; any other value is taken as 2);
+    /// `None`: the range's reels' own count when they all agree, else the widest capped at stereo. A reel of another count
+    /// is mapped into it (mono on both sides, stereo folded, 5.1 downmixed by ITU-R BS.775), else refused by name.
+    pub channels: Option<u16>,
 }
 
 /// What [`Renderer::video`] did.
@@ -295,7 +313,8 @@ impl<S: Source> Renderer<S> {
         let steps = schedule::schedule(&tl, range.clone(), idx).map_err(Error::Schedule)?;
         let audio_runs = schedule::audio_runs(&tl, range, idx).map_err(Error::Schedule)?;
         let mut report = Report::default();
-        let audio = format_walk(&tl, &steps, src, &mut report, opt.rate)?;
+        let audio = format_walk(&tl, &steps, &audio_runs, src, &mut report, opt.rate, opt.channels)?;
+        admit(&tl, &steps, src)?; // RENDERGUARD (SR1400): every scheduled reel's stated size, before any buffer
         if report.width == 0 {
             let size = crate::view::title_size(&tl, &steps, |id| {
                 let f = src.facts(&tl, id)?;
@@ -311,10 +330,18 @@ impl<S: Source> Renderer<S> {
         if let Some((rate, ch)) = audio {
             (report.rate, report.channels) = (rate, ch);
         }
-        let fixed = opt.raster.is_some_and(|(w, h)| w > 0 && h > 0); // STRIARENDER C5 (SR1385): the caller's raster
-        if let Some((w, h)) = opt.raster.filter(|_| fixed) {
-            (report.width, report.height) = (w, h);
+        let fixed = opt.raster.is_some(); // STRIARENDER C5 (SR1385): the caller's raster; RENDERGUARD (SR1400): `None` is the only "none"
+        if let Some((w, h)) = opt.raster {
+            let d = guard::Dims::raster(None, w, h)?; // a zero side or above MAX_RASTER_SIDE: refused by name
+            (report.width, report.height) = (d.w, d.h);
+        } else if report.width > 0 || report.height > 0 {
+            // RENDERGUARD (SR1400): a reel's own size as the raster, fitted into MAX_RASTER_SIDE (a panorama opens); one
+            // zero side is refused
+            let (w, h) = guard::raster_of_reel(report.width, report.height);
+            let d = guard::Dims::raster(None, w, h)?;
+            (report.width, report.height) = (d.w, d.h);
         }
+        // the raster is checked: w * h <= 2^28 (guard.rs's bound)
         let black = [0u8, 0, 0, 255].repeat(report.width as usize * report.height as usize);
         let sound = SoundState::new(audio_runs, tl.tracks.len());
         Ok(Renderer { tl, steps, next: 0, runs: video::Runs::default(), sound, budget, report, refusals: Vec::new(), audio, proxy: opt.proxy, black, fixed, fit_pull: true })
@@ -640,13 +667,14 @@ impl<A: AudioRun> SoundState<A> {
 
 /// The sound format a render of `steps` gives (the first scheduled audio reel's, its rate replaced by `rate`): the face's
 /// export check asks it before any job (Stria's `mix_format`).
-pub fn format_of<S: Source>(tl: &Timeline, steps: &[Step], src: &S, rate: Option<u32>) -> Result<Option<(u32, u16)>, Error> {
-    format_walk(tl, steps, src, &mut Report::default(), rate)
+pub fn format_of<S: Source>(tl: &Timeline, steps: &[Step], runs: &[schedule::AudioRun], src: &S, rate: Option<u32>, channels: Option<u16>) -> Result<Option<(u32, u16)>, Error> {
+    format_walk(tl, steps, runs, src, &mut Report::default(), rate, channels)
 }
 
 /// The programme's size (the first scheduled video reel's track, else a sequence's first file) and the sound format
 /// (the first scheduled audio reel's, its rate replaced by `rate`); a title sizes no frame.
-fn format_walk<S: Source>(tl: &Timeline, steps: &[Step], src: &S, r: &mut Report, rate: Option<u32>) -> Result<Option<(u32, u16)>, Error> {
+#[allow(clippy::too_many_arguments)]
+fn format_walk<S: Source>(tl: &Timeline, steps: &[Step], runs: &[schedule::AudioRun], src: &S, r: &mut Report, rate: Option<u32>, channels: Option<u16>) -> Result<Option<(u32, u16)>, Error> {
     let mut afmt: Option<(u32, u16)> = None;
     for s in steps {
         let Some(id) = s.src.or(s.vmix.and_then(|m| m.src)) else { continue };
@@ -677,7 +705,47 @@ fn format_walk<S: Source>(tl: &Timeline, steps: &[Step], src: &S, r: &mut Report
     if let Some(hz) = rate.filter(|&hz| hz > 0) {
         afmt = afmt.map(|(_, ch)| (hz, ch));
     }
-    Ok(afmt)
+    Ok(afmt.map(|(hz, first)| (hz, project_channels(tl, runs, src, first, channels))))
+}
+
+/// STRIA-CHANNEL-MAP (LEDGER SR1393): the project's channel count. The person's (`channels`, 1 or 2) when set; else every
+/// layer reel of the range's runs (top and under) of ONE count keeps that count (today's rule, any count, byte for byte);
+/// else the widest, capped at stereo (the sinks and the AAC encoder are mono or stereo). `first` is today's (the first
+/// audio reel's), used when no layer names a reel the source knows.
+fn project_channels<S: Source>(tl: &Timeline, runs: &[schedule::AudioRun], src: &S, first: u16, channels: Option<u16>) -> u16 {
+    if let Some(c) = channels {
+        return if c == 1 { 1 } else { 2 };
+    }
+    let counts = runs.iter().flat_map(|r| r.layers.iter()).filter_map(|l| src.facts(tl, l.src).and_then(|f| f.audio)).map(|a| a.channels.max(1));
+    let (mut lo, mut hi) = (u16::MAX, 0u16);
+    for c in counts {
+        (lo, hi) = (lo.min(c), hi.max(c));
+    }
+    match (lo, hi) {
+        (u16::MAX, _) => first,
+        (lo, hi) if lo == hi => hi,
+        (_, hi) => hi.min(2),
+    }
+}
+
+/// RENDERGUARD (LEDGER SR1400): every reel a scheduled VIDEO step shows (its own, its mix's, its stack layers') states a
+/// size each side of which is in `1..=MAX_SOURCE_SIDE`, else `Error::Size` naming it; `(0, 0)` is "the container states
+/// none" (the facts' own words) and stays admitted. A title states no size (its card is checked when drawn).
+fn admit<S: Source>(tl: &Timeline, steps: &[Step], src: &S) -> Result<(), Error> {
+    for s in steps.iter().filter(|s| s.kind == Kind::Video) {
+        let layers = s.stack.iter().flatten().filter_map(|m| m.src);
+        for id in s.src.into_iter().chain(s.vmix.and_then(|m| m.src)).chain(layers) {
+            if tl.source(id).is_some_and(|x| x.title.is_some()) {
+                continue;
+            }
+            let Some(f) = src.facts(tl, id) else { continue };
+            let sizes = f.video.map(|v| (v.w, v.h)).into_iter().chain(f.seq.map(|q| (q.w, q.h)));
+            for (w, h) in sizes.filter(|&wh| wh != (0, 0)) {
+                guard::Dims::source(Some(id), w, h)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 // ---- STRIAEXPORT (LEDGER SR1365): the planes road an export sink takes (named tail block) ----

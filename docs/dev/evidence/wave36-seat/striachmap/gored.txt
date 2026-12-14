@@ -1,0 +1,12 @@
+STRIA-CHANNEL-MAP SR1393 go-reds (by name; each mutation restored and cmp-checked):
+1. 1->2 at 0.5 (>> 33) -> chmap_mono_into rc=101
+2. (L+R)/2 before the product -> chmap_stereo_into rc=101 (negative odd sums)
+3. the project count from the first reel, not the widest -> chmap_mixed rc=101 (after the mono reel was put on the top track: with the stereo reel on top the first mutant passed, rc=0, the first and the widest agreeing)
+4. pan at the reel's count -> chmap_pan rc=101
+5. the mono on one side only -> chmap_crossfade rc=101
+6. Aud.ch the project's count (Sinc / reverse / read at the wrong count) -> chmap_rated rc=101
+7. LFE summed into the sides -> chmap_five_one rc=101
+8. (4, 2) let through -> chmap_four rc=101
+9. the chunk's frame offset dropped -> chmap_chunks rc=101
+10. the map from the project count, not the run's -> chmap_he_aac rc=101
+11. the 5.1 term in i64 (overflow at the extremes) -> chmap_terms rc=101

@@ -36,10 +36,14 @@ impl<E: fmt::Display> fmt::Display for DriveFail<E> {
             DriveFail::Render(R::NoStream(s, k)) => write!(f, "source {} has no {} stream", s.0, if *k == Kind::Video { "video" } else { "audio" }),
             DriveFail::Render(R::Demux(m)) => write!(f, "a reel could not be read: {m}"),
             DriveFail::Render(R::Decode(m)) => write!(f, "a picture could not be decoded: {m}"),
-            DriveFail::Render(R::Format { src, rate, channels }) => write!(f, "source {} has {channels} channels at {rate} Hz, another channel count than the project's", src.0),
+            DriveFail::Render(R::Format { src, rate, channels }) => write!(f, "source {} has {channels} channels at {rate} Hz: no downmix for that many channels (mono, stereo and 5.1 play in any project)", src.0),
             DriveFail::Render(R::Short(s)) => write!(f, "source {} ended before the timeline did", s.0),
             DriveFail::Render(R::NoSize) => f.write_str("the timeline has no picture size to export"),
             DriveFail::Render(R::Schedule(e)) => write!(f, "the timeline could not be scheduled: {e:?}"),
+            // RENDERGUARD (LEDGER SR1400): the core's refusals of a crafted file's numbers
+            DriveFail::Render(R::Size { src: Some(s), w, h, max }) => write!(f, "source {} states a {w}x{h} picture; a side is 1 to {max} pixels", s.0),
+            DriveFail::Render(R::Size { src: None, w, h, max }) => write!(f, "the export size {w}x{h} is refused; a side is 1 to {max} pixels"),
+            DriveFail::Render(R::Count { src, what, said, room }) => write!(f, "source {}'s {what} claims {said} where {room} fit", src.0),
         }
     }
 }
@@ -118,5 +122,22 @@ pub fn drive<S: Source, F: Files>(r: &mut Renderer<S>, src: &mut S, x: &mut Expo
     match x.take_fail() {
         Some(e) => Err(DriveFail::Export(e)),
         None => Ok(()),
+    }
+}
+
+/// RENDERGUARD (SR1400): the export's sentences for the core's two new refusals, pinned.
+#[cfg(test)]
+mod renderguard_words {
+    use super::DriveFail;
+    use alloc::string::ToString;
+    use timeline_core::render::Error as R;
+    use timeline_core::SourceId;
+
+    #[test]
+    fn renderguard_drive_words_name_the_reel() {
+        let w = |e| DriveFail::<&str>::Render(e).to_string();
+        assert_eq!(w(R::Size { src: Some(SourceId(2)), w: 70000, h: 2, max: 65536 }), "source 2 states a 70000x2 picture; a side is 1 to 65536 pixels");
+        assert_eq!(w(R::Size { src: None, w: 16385, h: 2, max: 16384 }), "the export size 16385x2 is refused; a side is 1 to 16384 pixels");
+        assert_eq!(w(R::Count { src: SourceId(1), what: "planes", said: 7, room: 8 }), "source 1's planes claims 7 where 8 fit");
     }
 }

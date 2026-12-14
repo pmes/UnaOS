@@ -1,0 +1,70 @@
+# RENDERGUARD SR1400 — the lying source on c14639468 (measured FIRST), then the go-reds
+
+## Before the guard: cargo test -p timeline_core --lib renderguard_lie -- --test-threads=1 (debug: overflow checks on), rc=101
+```
+test render::lies::renderguard_lie_audio_read_claims_more_than_out ... FAILED
+test render::lies::renderguard_lie_facts_16384_is_admitted ... ok
+test render::lies::renderguard_lie_facts_16385_wide ... FAILED
+test render::lies::renderguard_lie_facts_pic_bytes_usize_max ... FAILED
+test render::lies::renderguard_lie_facts_u32_max_square ... FAILED
+test render::lies::renderguard_lie_facts_zero_height ... FAILED
+test render::lies::renderguard_lie_picture_bytes_usize_max ... FAILED
+test render::lies::renderguard_lie_picture_bytes_usize_max_reversed ... FAILED
+test render::lies::renderguard_lie_picture_larger_than_its_limit ... FAILED
+test render::lies::renderguard_lie_picture_u32_max_square ... FAILED
+test render::lies::renderguard_lie_picture_zero_side ... FAILED
+test render::lies::renderguard_lie_raster_option_16385 ... FAILED
+test render::lies::renderguard_lie_raster_option_u32_max ... FAILED
+test render::lies::renderguard_lie_rgba_into_writes_short ... FAILED
+test render::lies::renderguard_lie_sequence_file_short ... FAILED
+test render::lies::renderguard_lie_sequence_file_u32_max ... FAILED
+test render::lies::renderguard_lie_title_card_short ... FAILED
+test render::lies::renderguard_lie_title_card_u32_max ... FAILED
+thread 'render::lies::renderguard_lie_audio_read_claims_more_than_out' panicked at unaos/libs/media/timeline_core/src/render/sound.rs:115:46:
+thread 'render::lies::renderguard_lie_facts_16385_wide' panicked at unaos/libs/media/timeline_core/src/render/lies.rs:226:5:
+thread 'render::lies::renderguard_lie_facts_pic_bytes_usize_max' panicked at unaos/libs/media/timeline_core/src/render/video.rs:200:53:
+thread 'render::lies::renderguard_lie_facts_u32_max_square' panicked at std:alloc/src/slice.rs:526:50:
+thread 'render::lies::renderguard_lie_facts_zero_height' panicked at unaos/libs/media/timeline_core/src/render/lies.rs:214:5:
+thread 'render::lies::renderguard_lie_picture_bytes_usize_max' panicked at unaos/libs/media/timeline_core/src/render/lies.rs:262:5:
+thread 'render::lies::renderguard_lie_picture_bytes_usize_max_reversed' panicked at std:core/src/iter/traits/accum.rs:206:1:
+thread 'render::lies::renderguard_lie_picture_larger_than_its_limit' panicked at unaos/libs/media/timeline_core/src/render/lies.rs:244:5:
+thread 'render::lies::renderguard_lie_picture_u32_max_square' panicked at unaos/libs/media/timeline_core/src/render/video.rs:140:48:
+thread 'render::lies::renderguard_lie_picture_zero_side' panicked at unaos/libs/media/timeline_core/src/render/lies.rs:256:5:
+thread 'render::lies::renderguard_lie_raster_option_16385' panicked at unaos/libs/media/timeline_core/src/render/lies.rs:286:5:
+thread 'render::lies::renderguard_lie_raster_option_u32_max' panicked at std:alloc/src/slice.rs:526:50:
+thread 'render::lies::renderguard_lie_rgba_into_writes_short' panicked at unaos/libs/media/timeline_core/src/render/lies.rs:274:5:
+thread 'render::lies::renderguard_lie_sequence_file_short' panicked at unaos/libs/media/timeline_core/src/render/lies.rs:310:5:
+thread 'render::lies::renderguard_lie_sequence_file_u32_max' panicked at unaos/libs/media/timeline_core/src/view.rs:255:71:
+thread 'render::lies::renderguard_lie_title_card_short' panicked at unaos/libs/media/timeline_core/src/render/lies.rs:298:5:
+thread 'render::lies::renderguard_lie_title_card_u32_max' panicked at unaos/libs/media/timeline_core/src/view.rs:255:71:
+test result: FAILED. 1 passed; 17 failed; 0 ignored; 0 measured; 881 filtered out; finished in 0.07s
+```
+
+Panics inside the core (8): sound.rs:115 (audio read over), video.rs:200 (pic_bytes add), render.rs:325 x2 (black repeat: facts and Options.raster u32::MAX^2), video.rs:140 (Shot::rgba mul), video.rs:39/117 (held sum, reversed), view.rs:255 x2 (blit_policy mul: sequence file and title card u32::MAX^2). Admitted silently (9): the rest but 16384 (correct). The test file then was the first version of render/lies.rs (each test asserted is_err only); the committed version pins each named outcome under the PASS's two limits.
+
+## Go-reds (one mutant each, its test by name, restored and cmp-checked)
+Note: this batch started at load 6.26 (above the seat's 6); later batches wait for load < 6 before every cargo call.
+```
+M1 admit dropped: rc=101 ['test render::lies::renderguard_facts_past_the_source_limit_are_refused_by_name ... FAILED'] ['unaos/libs/media/timeline_core/src/render/lies.rs:250:18:']
+  restored True
+M2 pull unchecked: rc=101 ['test render::lies::renderguard_a_picture_past_the_source_limit_is_refused_by_name ... FAILED'] ['unaos/libs/media/timeline_core/src/render/lies.rs:250:18:']
+  restored True
+M3 held plain sum: rc=101 ['test render::lies::renderguard_picture_bytes_lie_saturates ... FAILED'] ['/root/.rustup/toolchains/nightly-2026-10-26-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/iter/traits/accum.rs:206:1:']
+  restored True
+M4 audio count unchecked: rc=101 ['test render::lies::renderguard_an_audio_read_past_its_buffer_is_refused_by_name ... FAILED'] ['unaos/libs/media/timeline_core/src/render/sound.rs:120:46:']
+  restored True
+M5 card bytes unchecked: rc=101 ['test render::lies::renderguard_a_title_card_is_checked ... FAILED'] ['unaos/libs/media/timeline_core/src/render/lies.rs:250:18:']
+  restored True
+M6 reel raster unfitted: rc=101 ['test render::lies::renderguard_a_source_past_the_raster_opens_fitted ... FAILED'] ['unaos/libs/media/timeline_core/src/render/lies.rs:293:98:']
+  restored True
+M7 caller raster unchecked: rc=101 ['test render::lies::renderguard_the_callers_raster_is_checked ... FAILED'] ['unaos/libs/media/timeline_core/src/render/lies.rs:250:18:']
+  restored True
+M8 adopt over raster: rc=101 ['test render::lies::renderguard_adopt_never_hands_on_past_the_raster ... FAILED'] ['unaos/libs/media/timeline_core/src/render/lies.rs:302:5:']
+  restored True
+M9 conversion not asked of the budget: rc=101 ['test render::lies::renderguard_a_huge_picture_is_a_named_room_not_an_abort ... FAILED'] ['unaos/libs/media/timeline_core/src/render/lies.rs:365:5:']
+  restored True
+M10 planes unchecked: rc=101 ['test render::lies::renderguard_planes_are_checked_before_the_sink ... FAILED'] ['unaos/libs/media/timeline_core/src/render/lies.rs:250:18:']
+  restored True
+M11 own need plain add: rc=101 ['test render::lies::renderguard_facts_pic_bytes_lie_saturates ... FAILED'] ['unaos/libs/media/timeline_core/src/render/video.rs:219:53:']
+  restored True
+```

@@ -1,0 +1,3 @@
+GATE-LEDGER: strict=off reason=HEAD c1463946 on `exec-rmbp-striarender` is NOT contained in main / origin/main — track content, cross-branch refs deferred (UNAOS_LEDGER_STRICT=1 to require them now)
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3778 rows:
+the log names nothing of SR1400 (grep -ci 'renderguard|SR1400' = 0); 2960 findings, as at SR1393

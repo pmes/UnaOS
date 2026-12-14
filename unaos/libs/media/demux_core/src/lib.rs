@@ -57,6 +57,7 @@ use alloc::vec::Vec;
 pub mod build;
 /// AETHERMEDIA2 (SR134): the MSE byte-stream segment parser, coded frame processing and journal.
 pub mod fragment;
+pub mod key; // SOURCEINDEX-ONE (LEDGER SR1401): the one SourceIndex answer over a Demuxer (length, keyframe at or before)
 pub mod mkv;
 pub mod mime;
 pub mod facts;

@@ -87,6 +87,12 @@ struct ARun {
     s: u32,
     next: i64,
     garbage: i64,
+    /// STRIA-CHANNEL-MAP (SR1393): the channels it delivers; `dup`: every channel is channel 0's sample; `sign` -1 negates;
+    /// `silent`: zeros.
+    ch: usize,
+    dup: bool,
+    sign: f32,
+    silent: bool,
 }
 
 impl AudioRun for ARun {
@@ -96,14 +102,19 @@ impl AudioRun for ARun {
     fn origin_ns(&self) -> i64 {
         0
     }
+    fn channels(&self) -> u16 {
+        self.ch as u16
+    }
     fn read(&mut self, out: &mut [f32]) -> Result<Option<(Option<i64>, usize)>, Error> {
         if self.next >= 4000 {
             return Ok(None);
         }
-        let k = (out.len() / 2).min(64).min((4000 - self.next) as usize);
+        let ch = self.ch;
+        let k = (out.len() / ch).min(64).min((4000 - self.next) as usize);
         for f in 0..k {
-            for c in 0..2 {
-                out[f * 2 + c] = if self.garbage > 0 { 0.5 } else { smp(self.s, self.next + f as i64, c) };
+            for c in 0..ch {
+                let v = self.sign * smp(self.s, self.next + f as i64, if self.dup { 0 } else { c });
+                out[f * ch + c] = if self.garbage > 0 { 0.5 } else if self.silent { 0.0 } else { v };
             }
             self.garbage -= 1;
         }
@@ -120,6 +131,12 @@ struct Synth {
     split: bool,
     titles: Vec<(u32, u32)>,
     pre: u32,
+    /// STRIA-CHANNEL-MAP (SR1393): per source index `(delivered, facts)` channel counts (absent: 2, 2); the dup / silent
+    /// sources; negated samples.
+    chans: Vec<(u32, u16, u16)>,
+    dup: Vec<u32>,
+    silent: Vec<u32>,
+    neg: bool,
     opens: Vec<(u32, i64)>,
     pulls: alloc::rc::Rc<core::cell::RefCell<Vec<(u32, i64)>>>,
 }
@@ -139,18 +156,19 @@ impl SourceIndex for Synth {
 impl Source for Synth {
     type V = Run;
     type A = ARun;
-    fn facts(&self, _: &Timeline, _: SourceId) -> Option<Facts> {
+    fn facts(&self, _: &Timeline, id: SourceId) -> Option<Facts> {
         Some(Facts {
             video: Some({
                 let (w, h) = self.size.unwrap_or((W, H));
                 VideoFacts { w, h, origin_ns: 0, pic_bytes: (w * h * 4) as usize }
             }),
-            audio: Some(AudioFacts { rate: RATE, channels: 2, origin_ns: 0, preroll: self.pre }),
+            audio: Some(AudioFacts { rate: RATE, channels: self.ch_of(id.0).1, origin_ns: 0, preroll: self.pre }),
             seq: None,
         })
     }
     fn open_audio(&mut self, src: SourceId, key_ns: i64, _: u16) -> Result<ARun, Error> {
-        Ok(ARun { s: src.0, next: key_ns / 1_000_000, garbage: self.pre as i64 })
+        let s = src.0;
+        Ok(ARun { s, next: key_ns / 1_000_000, garbage: self.pre as i64, ch: self.ch_of(s).0 as usize, dup: self.dup.contains(&s), sign: if self.neg { -1.0 } else { 1.0 }, silent: self.silent.contains(&s) })
     }
     fn open_video(&mut self, src: SourceId, key_ns: i64, _: bool) -> Result<Run, Error> {
         self.opens.push((src.0, key_ns / TICK_NS));
@@ -177,6 +195,13 @@ impl Source for Synth {
     }
     fn seq_read(&mut self, id: SourceId, _: u64, _: usize) -> Result<(u32, u32, Vec<u8>), Error> {
         Err(Error::Short(id))
+    }
+}
+
+impl Synth {
+    /// STRIA-CHANNEL-MAP: source `s`'s (delivered, facts) channel counts.
+    fn ch_of(&self, s: u32) -> (u16, u16) {
+        self.chans.iter().find(|c| c.0 == s).map_or((2, 2), |c| (c.1, c.2))
     }
 }
 
@@ -340,6 +365,8 @@ fn striarender_budget_refuses_by_name_live_and_room_offline() {
 
 /// The stream a sink took, frame-addressed: `took` cycles through `sizes` (0 = full).
 struct Pcm {
+    /// STRIA-CHANNEL-MAP: the stream's channel count (the frame address).
+    ch: usize,
     got: Vec<i16>,
     sizes: Vec<usize>,
     i: usize,
@@ -347,10 +374,11 @@ struct Pcm {
 
 impl PcmSink for Pcm {
     fn write(&mut self, at: u64, pcm: &[i16]) -> usize {
-        assert_eq!(at as usize, self.got.len() / 2, "the stream continues at the next unsent frame");
-        let n = if self.sizes.is_empty() { pcm.len() / 2 } else { self.sizes[self.i % self.sizes.len()].min(pcm.len() / 2) };
+        let ch = self.ch;
+        assert_eq!(at as usize, self.got.len() / ch, "the stream continues at the next unsent frame");
+        let n = if self.sizes.is_empty() { pcm.len() / ch } else { self.sizes[self.i % self.sizes.len()].min(pcm.len() / ch) };
         self.i += 1;
-        self.got.extend_from_slice(&pcm[..n * 2]);
+        self.got.extend_from_slice(&pcm[..n * ch]);
         n
     }
 }
@@ -366,7 +394,7 @@ fn atl(clips: &[(u32, i64, i64, i64)]) -> (Timeline, Vec<SourceId>) {
 fn stream(tl: &Timeline, pre: u32, budget: Budget) -> Result<Vec<i16>, Error> {
     let mut src = Synth { pre, ..Default::default() };
     let mut r = Renderer::new(tl, 0..tl.end_playing(), &src, &Synth::default(), budget, Options::default())?;
-    let mut p = Pcm { got: Vec::new(), sizes: Vec::new(), i: 0 };
+    let mut p = Pcm { ch: 2, got: Vec::new(), sizes: Vec::new(), i: 0 };
     r.render_all(&mut src, &mut Frames::default(), Some(&mut p))?;
     Ok(p.got)
 }
@@ -403,7 +431,7 @@ fn striarender_sound_reverse_and_r2_underrun_and_chunks() {
         let whole = stream(t, 0, Budget::UNBOUNDED).unwrap();
         let mut src = Synth::default();
         let mut r = Renderer::new(t, 0..t.end_playing(), &src, &Synth::default(), Budget::UNBOUNDED, Options::default()).unwrap();
-        let mut p = Pcm { got: Vec::new(), sizes: alloc::vec![0, 0, 7, 1024, 0, 1], i: 0 };
+        let mut p = Pcm { ch: 2, got: Vec::new(), sizes: alloc::vec![0, 0, 7, 1024, 0, 1], i: 0 };
         let mut fulls = 0;
         loop {
             match r.sound(&mut src, &mut p).unwrap() {
@@ -447,7 +475,7 @@ fn striapan_mix_into_stereo_and_mono() {
     let pcm = [0.5f32, -0.25, 0.125, 0.75];
     let mix = |p: i8, ch: usize| {
         let mut acc = alloc::vec![0i64; pcm.len()];
-        mix_into(&mut acc, &pcm, &pan_layer(p), (pcm.len() / ch) as i64, 0, ch);
+        mix_into(&mut acc, &pcm, &pan_layer(p), (pcm.len() / ch) as i64, 0, ch, ch);
         acc
     };
     let plain: Vec<i64> = pcm.iter().map(|&x| to_i16(x)).collect();
@@ -471,7 +499,7 @@ fn striapanautomation_mix_into_ramps_between_edges() {
     let pcm = [0.5f32; 8];
     let l = crate::schedule::Layer { pan_cq8: -127, pan_to: 127, ..pan_layer(0) };
     let mut acc = alloc::vec![0i64; pcm.len()];
-    mix_into(&mut acc, &pcm, &l, 4, 0, 2);
+    mix_into(&mut acc, &pcm, &l, 4, 0, 2, 2);
     let (hi, x) = (92681i64, to_i16(0.5));
     let f = |a: i64, b: i64, j: i64| (x * (65536 * (a + (b - a) * j / 4) >> 16) * 65536) >> 32;
     let want: Vec<i64> = (0..4).flat_map(|j| [f(hi, 0, j), f(0, hi, j)]).collect();
@@ -479,7 +507,7 @@ fn striapanautomation_mix_into_ramps_between_edges() {
     assert_eq!((acc[0], acc[1]), (f(hi, 0, 0), 0), "the first frame is the hard-left edge");
     let flat = crate::schedule::Layer { pan_cq8: 64, pan_to: 64, ..l };
     let (mut a, mut b) = (alloc::vec![0i64; 8], alloc::vec![0i64; 8]);
-    mix_into(&mut a, &pcm, &flat, 4, 0, 2);
+    mix_into(&mut a, &pcm, &flat, 4, 0, 2, 2);
     let w = pan_mix(64, 2);
     for (j, fr) in pcm.chunks(2).enumerate() {
         for (c, &s) in fr.iter().enumerate() {
@@ -612,4 +640,213 @@ fn striarender_raster_adopt_fits() {
         assert!(f.1.iter().all(|&s| s == (16, 24)), "Adopt under a raster is fitted (late={late}): {:?}", f.1);
     }
     let _ = ids;
+}
+
+// ---- STRIA-CHANNEL-MAP (LEDGER SR1393): a reel of another channel count is mapped into the project's ----
+
+/// The offline stream of `tl` from `src` under `opt`, and its format.
+fn mapped(tl: &Timeline, mut src: Synth, opt: Options) -> Result<(Vec<i16>, (u32, u16)), Error> {
+    let mut r = Renderer::new(tl, 0..tl.end_playing(), &src, &Synth::default(), Budget::UNBOUNDED, opt)?;
+    let fmt = r.format().expect("a sound format");
+    let mut p = Pcm { ch: fmt.1 as usize, got: Vec::new(), sizes: Vec::new(), i: 0 };
+    r.render_all(&mut src, &mut Frames::default(), Some(&mut p))?;
+    Ok((p.got, fmt))
+}
+
+fn chans(v: &[(u32, u16)]) -> Synth {
+    Synth { chans: v.iter().map(|&(s, c)| (s, c, c)).collect(), ..Default::default() }
+}
+
+fn stereo() -> Options {
+    Options { channels: Some(2), ..Options::default() }
+}
+
+fn i16_of(x: f32) -> i64 {
+    libm::round(x as f64 * 32768.0) as i64
+}
+
+#[test]
+fn chmap_mono_into_stereo_plays_both_sides_at_unity() {
+    let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+    let tl = tl.set_gain(1, 0, -600).unwrap();
+    let (got, fmt) = mapped(&tl, chans(&[(ids[0].0, 1)]), stereo()).unwrap();
+    assert_eq!(fmt.1, 2);
+    for j in 0..400 {
+        let want = term(smp(ids[0].0, 800 + j as i64, 0), -600);
+        assert_eq!((got[j * 2], got[j * 2 + 1]), (want, want), "frame {j}");
+    }
+    // the same as a stereo reel of two equal channels (the map is the duplicate, at unity)
+    let (dup, _) = mapped(&tl, Synth { dup: alloc::vec![ids[0].0], ..Default::default() }, stereo()).unwrap();
+    assert_eq!(got, dup);
+}
+
+#[test]
+fn chmap_stereo_into_mono_is_the_floored_half_sum() {
+    let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+    for neg in [false, true] {
+        let (got, fmt) = mapped(&tl, Synth { neg, ..Default::default() }, Options { channels: Some(1), ..Options::default() }).unwrap();
+        assert_eq!(fmt.1, 1);
+        let sg = if neg { -1.0 } else { 1.0 };
+        for j in 0..400 {
+            let (l, r) = (i16_of(sg * smp(ids[0].0, 800 + j as i64, 0)), i16_of(sg * smp(ids[0].0, 800 + j as i64, 1)));
+            assert_eq!((l + r) % 2 != 0, true, "the edge case: an odd sum");
+            assert_eq!(got[j] as i64, (l + r).div_euclid(2), "frame {j} neg={neg}: floor((L+R)/2)");
+        }
+    }
+}
+
+#[test]
+fn chmap_mixed_project_is_stereo_with_one_clamp() {
+    // the stereo reel on the lower track, the mono reel on top (the run's top layer, the reel today's rule took first)
+    let (mut tl, ids) = atl(&[(1, 40, 50, 0)]);
+    tl.add_track(Kind::Audio);
+    tl.tracks[2].clips = alloc::vec![Clip::new(ids[0], 20, 30, 0)];
+    let (got, fmt) = mapped(&tl, chans(&[(ids[0].0, 1)]), Options::default()).unwrap();
+    assert_eq!(fmt.1, 2, "the widest reel wins, not the first");
+    for j in 0..400 {
+        let m = i16_of(smp(ids[0].0, 800 + j as i64, 0));
+        for c in 0..2 {
+            let st = i16_of(smp(ids[1].0, 1600 + j as i64, c));
+            assert_eq!(got[j * 2 + c] as i64, (m + st).clamp(-32768, 32767), "frame {j} ch {c}");
+        }
+    }
+    // a project whose reels all agree keeps their count (mono)
+    let (one, _) = atl(&[(0, 20, 30, 0)]);
+    assert_eq!(mapped(&one, chans(&[(ids[0].0, 1)]), Options::default()).unwrap().1 .1, 1);
+}
+
+#[test]
+fn chmap_pan_pans_a_mono_reel() {
+    let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+    let tl = tl.set_pan(1, 0, -127).unwrap();
+    let (got, _) = mapped(&tl, chans(&[(ids[0].0, 1)]), stereo()).unwrap();
+    for j in 0..400 {
+        let m = i16_of(smp(ids[0].0, 800 + j as i64, 0));
+        assert_eq!((got[j * 2] as i64, got[j * 2 + 1]), ((m * (65536 * 92681 >> 16) * 65536) >> 32, 0), "frame {j}: hard left");
+    }
+}
+
+#[test]
+fn chmap_crossfade_mono_to_stereo_adds_the_mono_on_both_sides() {
+    // video A -> B with a dissolve implies the audio crossfade on the audio cut at the same tick (NLE3b)
+    let mk = || {
+        let (mut tl, ids) = tl_of(&[(0, 5, 15, 0), (1, 20, 30, 10)], 1);
+        tl.add_track(Kind::Audio);
+        tl.tracks[1].clips = alloc::vec![Clip::new(ids[0], 5, 15, 0), Clip::new(ids[1], 20, 30, 10)];
+        (tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap(), ids)
+    };
+    let (tl, ids) = mk();
+    let (full, _) = mapped(&tl, chans(&[(ids[0].0, 1)]), Options::default()).unwrap();
+    let (st, _) = mapped(&tl, Synth { chans: alloc::vec![(ids[0].0, 1, 1)], silent: alloc::vec![ids[0].0], ..Default::default() }, Options::default()).unwrap();
+    assert_eq!(full.len(), st.len());
+    let mut moved = 0;
+    for j in 0..full.len() / 2 {
+        let (dl, dr) = (full[j * 2] as i64 - st[j * 2] as i64, full[j * 2 + 1] as i64 - st[j * 2 + 1] as i64);
+        assert_eq!(dl, dr, "frame {j}: the mono reel adds the same to both sides");
+        moved += (dl != 0) as usize;
+    }
+    assert!(moved > 0);
+}
+
+#[test]
+fn chmap_rated_and_reversed_mono_equal_a_dup_stereo_reel() {
+    let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+    for t in [tl.set_rate(1, 0, 0x2_0000).unwrap(), tl.set_reverse(1, 0, true).unwrap()] {
+        let (mono, _) = mapped(&t, chans(&[(ids[0].0, 1)]), stereo()).unwrap();
+        let (dup, _) = mapped(&t, Synth { dup: alloc::vec![ids[0].0], ..Default::default() }, stereo()).unwrap();
+        assert_eq!(mono, dup, "the reel's own count through Sinc / reverse, then the duplicate");
+    }
+}
+
+#[test]
+fn chmap_five_one_downmixes_by_bs775() {
+    let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+    let (got, fmt) = mapped(&tl, chans(&[(ids[0].0, 6)]), stereo()).unwrap();
+    assert_eq!(fmt.1, 2);
+    let x = |j: usize, c: usize| i16_of(smp(ids[0].0, 800 + j as i64, c)) as i128;
+    for j in 0..400 {
+        let l = ((x(j, 0) << 16) + 46341 * (x(j, 2) + x(j, 4))) * 65536 * 65536 >> 48;
+        let r = ((x(j, 1) << 16) + 46341 * (x(j, 2) + x(j, 5))) * 65536 * 65536 >> 48;
+        assert_eq!((got[j * 2] as i128, got[j * 2 + 1] as i128), (l.clamp(-32768, 32767), r.clamp(-32768, 32767)), "frame {j} (LFE ch 3 dropped)");
+    }
+    let (mono, _) = mapped(&tl, chans(&[(ids[0].0, 6)]), Options { channels: Some(1), ..Options::default() }).unwrap();
+    for j in 0..400 {
+        let s = ((x(j, 0) << 16) + 46341 * (x(j, 2) + x(j, 4))) + ((x(j, 1) << 16) + 46341 * (x(j, 2) + x(j, 5)));
+        assert_eq!(mono[j] as i128, (s * 65536 * 65536 >> 49).clamp(-32768, 32767), "frame {j} mono");
+    }
+}
+
+#[test]
+fn chmap_four_channels_are_refused_by_name() {
+    let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+    match mapped(&tl, chans(&[(ids[0].0, 4)]), stereo()) {
+        Err(Error::Format { src, channels: 4, .. }) => assert_eq!(src, ids[0]),
+        other => panic!("a 4-channel reel in a stereo project must be refused by name: {:?}", other.map(|x| x.1)),
+    }
+    // a project of only 4-channel reels keeps them (today's rule, no map)
+    let (got, fmt) = mapped(&tl, chans(&[(ids[0].0, 4)]), Options::default()).unwrap();
+    assert_eq!((fmt.1, got.len()), (4, 400 * 4));
+}
+
+#[test]
+fn chmap_chunks_and_underruns_are_byte_equal() {
+    // a 40-tick 5.1 clip (1600 frames: two mix chunks) under a fade: every frame's closed form across the chunk seam, and the
+    // live stream through irregular takes byte-equal to it
+    let (mut tl, ids) = tl_of(&[(2, 0, 40, 0)], 1);
+    tl.add_track(Kind::Audio);
+    tl.tracks[1].clips = alloc::vec![Clip::new(ids[0], 20, 60, 0)];
+    let tl = tl.set_fades(1, 0, 40, 0).unwrap();
+    let src = || chans(&[(ids[0].0, 6)]);
+    let (whole, _) = mapped(&tl, src(), stereo()).unwrap();
+    let runs = crate::schedule::audio_runs(&tl.playing(), 0..tl.end_playing(), &Synth::default()).unwrap();
+    let mut at = 0usize;
+    for r in &runs {
+        let l = r.layers[0];
+        let n = (r.len * 40) as i64;
+        for j in 0..n {
+            let e = audio_core::ramp::at(l.env[0] as i64, l.env[1] as i64, j, n) as i128;
+            let x = |c: usize| i16_of(smp(ids[0].0, 800 + (at as i64) + j, c)) as i128;
+            let side = |s: usize, b: usize| (x(s) << 16) + 46341 * (x(2) + x(b));
+            let f = at + j as usize;
+            assert_eq!(whole[f * 2] as i128, (side(0, 4) * 65536 * e >> 48).clamp(-32768, 32767), "frame {f} L");
+            assert_eq!(whole[f * 2 + 1] as i128, (side(1, 5) * 65536 * e >> 48).clamp(-32768, 32767), "frame {f} R");
+        }
+        at += n as usize;
+    }
+    assert_eq!(at, 1600);
+    let mut s = src();
+    let mut r = Renderer::new(&tl, 0..tl.end_playing(), &s, &Synth::default(), Budget::UNBOUNDED, stereo()).unwrap();
+    let mut p = Pcm { ch: 2, got: Vec::new(), sizes: alloc::vec![0, 1, 7, 1024, 0, 3], i: 0 };
+    while r.sound(&mut s, &mut p).unwrap() != Sound::End {}
+    assert_eq!(p.got, whole);
+}
+
+#[test]
+fn chmap_he_aac_facts_mono_run_stereo_folds_to_mono() {
+    // the container says 1, the decoder delivers 2 (HE-AAC v2's parametric stereo): the project is the facts' (mono) and
+    // the run folds 2 -> 1 (owed STRIA-PS-FACTS: a source that knows the delivered count at facts time reports it)
+    let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+    let (got, fmt) = mapped(&tl, Synth { chans: alloc::vec![(ids[0].0, 2, 1)], ..Default::default() }, Options::default()).unwrap();
+    assert_eq!(fmt.1, 1);
+    for j in 0..400 {
+        let (l, r) = (i16_of(smp(ids[0].0, 800 + j as i64, 0)), i16_of(smp(ids[0].0, 800 + j as i64, 1)));
+        assert_eq!(got[j] as i64, (l + r).div_euclid(2), "frame {j}");
+    }
+}
+
+#[test]
+fn chmap_terms_do_not_overflow_at_the_extremes() {
+    // full-scale -32768 on every channel, the heard gain's maximum (clip + track, 2 x GAIN_MAX_CDB), the full envelope,
+    // a hard pan: every map arm in debug (overflow panics); 1 -> 2 and 2 -> 1 stay i64 (their arms take no i128)
+    let l = crate::schedule::Layer { track: 0, src: SourceId(0), src_t: 0, seek: None, gain_cdb: 2 * crate::GAIN_MAX_CDB, pan_cq8: -127, pan_to: -127, env: [crate::schedule::ENV_ONE, crate::schedule::ENV_ONE] };
+    for (from, to) in [(1usize, 2usize), (2, 1), (6, 2), (6, 1), (2, 2)] {
+        let pcm = alloc::vec![-1.0f32; from * 4];
+        let mut acc = alloc::vec![0i64; to * 4];
+        super::sound::mix_into(&mut acc, &pcm, &l, 4, 0, from, to);
+        assert!(acc.iter().all(|&a| a <= 0), "{from}->{to}: {acc:?}");
+    }
+    let k = (audio_core::ramp::gain_q16(2 * crate::GAIN_MAX_CDB) * 92681 >> 16) as i128;
+    let worst = (((32768i128 << 16) + 46341 * 2 * 32768) * 2) * k * 65536;
+    assert!(worst < i128::MAX >> 8, "the 6 -> 1 product has room: {worst}");
+    assert!((65536i128 * k * 65536) < i64::MAX as i128, "the 2 -> 1 product fits i64");
 }

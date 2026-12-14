@@ -261,21 +261,40 @@ fn a_48k_source_on_a_44k1_project_is_resampled() {
     assert_eq!(r.pcm_frames, s.pcm.len() as u64);
 }
 
+/// STRIA-CHANNEL-MAP (LEDGER SR1394; was `only_a_channel_mismatch_is_refused`): a mono reel and a stereo reel play
+/// together in stereo: the mono on both sides at unity, each side summed and clamped once. A 4-channel reel (no map) is
+/// still refused by name.
 #[test]
-fn only_a_channel_mismatch_is_refused() {
+fn a_mono_and_a_stereo_reel_play_stereo() {
+    let pcm_reel = |ch: u16| {
+        let v: Vec<i16> = (0..ch as usize * 2 * SYNTH_RATE as usize).map(|i| i as i16).collect();
+        let track = gneiss_pal::dsp::demux::build::pcm16_track(2, SYNTH_RATE, ch, &v, 960);
+        gneiss_pal::dsp::demux::build::mp4(&[track], &gneiss_pal::dsp::demux::build::Mp4Options::default())
+    };
     let mut tl = Timeline::new(25);
     let a = tl.add_source("A", 50);
     let st = tl.add_source("ST", 50);
     let (t1, t2) = (tl.add_track(Kind::Audio), tl.add_track(Kind::Audio));
     tl.tracks[t1].clips = vec![Clip::new(a, 0, 10, 0)];
     tl.tracks[t2].clips = vec![Clip::new(st, 0, 10, 0)];
-    let stereo: Vec<i16> = (0..2 * 2 * SYNTH_RATE as usize).map(|i| i as i16).collect();
-    let track = gneiss_pal::dsp::demux::build::pcm16_track(2, SYNTH_RATE, 2, &stereo, 960);
     let mut src = Sources::new(&tl);
     src.add(a, synth_source(0, 50, 25)).unwrap();
-    src.add(st, gneiss_pal::dsp::demux::build::mp4(&[track], &gneiss_pal::dsp::demux::build::Mp4Options::default())).unwrap();
-    let mut sink = Collect::default();
-    assert!(matches!(render(&tl, 0..10, &src, &mut sink), Err(stria::nle::RenderError::Format { .. })));
+    src.add(st, pcm_reel(2)).unwrap();
+    let mut sink = StriaImportWavSink::default();
+    render(&tl, 0..10, &src, &mut sink).unwrap();
+    assert_eq!((sink.rate, sink.ch), (SYNTH_RATE, 2));
+    assert_eq!(sink.pcm.len(), 10 * PER * 2);
+    for (f, lr) in sink.pcm.chunks_exact(2).enumerate() {
+        let m = synth_sample(0, f as u64) as i32;
+        let want = |c: usize| q((m + (2 * f + c) as i16 as i32).clamp(-32768, 32767));
+        assert_eq!((lr[0], lr[1]), (want(0), want(1)), "frame {f}");
+    }
+    let mut src = Sources::new(&tl);
+    src.add(a, synth_source(0, 50, 25)).unwrap();
+    src.add(st, pcm_reel(4)).unwrap();
+    let e = render(&tl, 0..10, &src, &mut StriaImportWavSink::default()).unwrap_err();
+    assert!(matches!(e, stria::nle::RenderError::Format { src: s, channels: 4, .. } if s == st), "{e:?}");
+    assert_eq!(e.to_string(), format!("source {} audio {SYNTH_RATE} Hz x4: no downmix for that many channels (mono, stereo and 5.1 play in any project)", st.0));
 }
 
 // ---- NLE3b / NLE3c (SR209): the audio crossfade under a dissolve; the W041 / W101 / W201 wipes; a fade from black.
@@ -6762,8 +6781,10 @@ fn striaimportwav_refusals_by_name() {
     assert_eq!(d.tracks()[0].codec, gneiss_pal::dsp::demux::Codec::Pcm { bits: 16, float: false, big_endian: false });
 }
 
+/// STRIA-CHANNEL-MAP (LEDGER SR1394; was `striaimportwav_channel_mismatch_is_refused`): a mono reel and a stereo WAV
+/// play together in stereo, the mono on both sides at unity, each side clamped once.
 #[test]
-fn striaimportwav_channel_mismatch_is_refused() {
+fn striaimportwav_mono_and_stereo_play_stereo() {
     let mut tl = Timeline::new(25);
     let a = tl.add_source("A", 50);
     let w = tl.add_source("W", 50);
@@ -6774,7 +6795,14 @@ fn striaimportwav_channel_mismatch_is_refused() {
     src.add(a, synth_source(0, 50, 25)).unwrap();
     src.add(w, striaimportwav_pcm16(SYNTH_RATE, 2, 2 * SYNTH_RATE as usize)).unwrap();
     let mut sink = StriaImportWavSink::default();
-    assert!(matches!(render(&tl, 0..10, &src, &mut sink), Err(stria::nle::RenderError::Format { .. })));
+    render(&tl, 0..10, &src, &mut sink).unwrap();
+    assert_eq!((sink.rate, sink.ch), (SYNTH_RATE, 2));
+    assert_eq!(sink.pcm.len(), 10 * PER * 2);
+    for (f, lr) in sink.pcm.chunks_exact(2).enumerate() {
+        let m = synth_sample(0, f as u64) as i32;
+        let want = |c: usize| q((m + striaimportwav_sample(2 * f + c) as i32).clamp(-32768, 32767));
+        assert_eq!((lr[0], lr[1]), (want(0), want(1)), "frame {f}");
+    }
 }
 
 #[test]
