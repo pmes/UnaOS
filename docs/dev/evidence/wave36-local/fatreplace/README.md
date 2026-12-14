@@ -374,3 +374,60 @@ the legs). Type-checks once at f54755190: x86 (witness) and aarch64 (witness, vi
 
 Not run: the whole `./arroyo check`, any aarch64 run, mutations, a leg for 2(a) and for 3, legs for R15 items 1, 3,
 4, 5, 6, a rename fold leg.
+
+## R17 (the R16 review's conditions): the witness at fde95351f
+
+Lane `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300`, clean tree at fde95351f, run once (rc=1, run to its end, not
+truncated: 2739 lines). No other QEMU of this seat ran; three other seats' `qemu-system` were running at its start.
+Full capture: `r17-testfat-sf-serial.log`; the FATREPLACE PASS is its line 1974. Excerpt (awk):
+`r17-testfat-sf-excerpt.log`. Red on this run: the six base reds only (VERDICTS, HELPVERB, TSTE vfsroute.refuse,
+X86BIND, zeolite, TESTF).
+
+```
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=90 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn,dst barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+```
+
+Code commit: fde95351f. Type-checks once at fde95351f: x86 (witness) and aarch64 (witness, virt_el0), 0 errors.
+
+1. **The reopened window on the aarch64 EL0 volume** (`FatBackend` write locates F, EL0 `sys_unlink` frees F's chain,
+   an EL0 create claims it, `write_grow` writes into it before its compare answers Stale).
+   - (a) Done. `FatBackend` unlink and truncate(0) ask `fat_swap_defer_old` (via `replace::defer_old`) inside the
+     NAMESPACE block of the compared `0xE5` write. When an EL0 descriptor still has the file open, the chain is left
+     to its last close and not freed here (the same defer the replace's old-chain free uses).
+   - (b) Done for the reaper only. The orphan reaper takes the FAT volume lock (slot of `BlockSource::Default`)
+     before its chain free. It runs at EL1 with IRQs enabled and holds no NAMESPACE, so the lock is never held
+     masked. A busy lock requeues the head and yields.
+   - (b) NOT done for `sys_unlink`'s inline free, nor for the other inline EL0 frees (close, teardown). The SVC
+     handler runs IRQ-masked from exception entry to its epilogue: `__vec_svc` calls `aarch64_svc_handler` with
+     DAIF masked and nothing on the path unmasks (syscall.rs header; the `sys_spawn` race note). `drop(ns)` restores
+     the masked state it found, so the free after it is still masked. Taking the volume lock there would hold it
+     masked, which its rule forbids, and its waiter would spin masked for up to 4 x `hw_wait_budget`. Per the round's
+     order this was not forced. Shape for measurement: route those frees through the reaper queue
+     (`deferred_free_push`), which already takes the lock.
+   - Lock order: `FatBackend` takes the volume slot, then NAMESPACE. The reaper takes the volume slot with no
+     NAMESPACE held, then FAT_MUTATION (inside `free_chain`). NAMESPACE is never held while the volume lock is
+     taken. The order is stated at the reaper.
+2. **truncate(0)'s create** re-locates under NAMESPACE and creates only on NotFound. An entry that appeared in the
+   window answers `Backend("exists")`. A failure between the free and the create leaves the file absent (comment
+   at the site).
+3. **The movewin fixture.**
+   - samefail checks the leg was same-sector. The withdrawn stub leaves no name, so an unfaulted move after the leg
+     takes the same first free slot and its sector is compared; a different sector reports `nosector`.
+   - A new leg, `sameafter`: the same-sector commit write lands but reports an error (ERR_AFTER at write 1). The
+     stub's compared withdraw (first == 0) refuses, so the destination alone holds the chain, answered Io: `dst`.
+   - retirefail requires `Err(Io)`, not any error.
+   - The spec requires `movewin=one,withdrawn,dup,withdrawn,withdrawn,dst`.
+4. **Both-names residuals of `move_entry`.** No mount-time duplicate resolve exists in fat.rs today. These cases are
+   covered only by the Io answer and the QUEUE row:
+   - the source retire fails AND its re-read fails;
+   - the re-read passes (the source is still live), then the destination withdraw fails.
+
+**aarch64 lane.** `./arroyo kernel8-test 300` (QEMU raspi4b; the `baremetal` build implies `aarch64_el0`, and its
+U9/U10/U11 EL0 demos write, grow, create and unlink on the FAT32 card) was run once at fde95351f, clean tree, two
+other seats' QEMUs at start. It did NOT boot. It stopped at the pre-boot banner-cert:
+`feature=tests-at-boot witness=:: TESTS: deferred= hits=0 -> MISSING`, "the banner and the artifact DISAGREE", rc=1
+(`r17-kernel8-test-excerpt.txt`). The banner-cert does not read this branch's files. No QEMU ran, so no EL0 unlink or
+write executed. The `virt_el0` lane (`UNAOS_GICV3=1 UNAOS_VIRT_EL0=1 ./arroyo test-arm`) spawns only `el0-hello`
+(and `el0-spin`) with no FAT volume, so it does not qualify.
+
+Not run: the whole `./arroyo check`, mutations, a spec replay, any aarch64 boot.
