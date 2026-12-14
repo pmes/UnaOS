@@ -49,7 +49,7 @@ fn kat4() -> String {
         serial_println!(":: LINUXABI-KAT4: -> SKIP (fixture not staged) ::");
         return String::from("skip");
     }
-    let scratch = alloc::format!("{}kat4.tmp", super::sys::home_prefix());
+    let scratch = alloc::format!("{}kat4.tmp", super::selfbuild::fx_prefix());
     let (r, cap) = run_cap(KAT4, &[KAT4, scratch.as_str()], 30_000);
     let rep = match r {
         Ok(rep) => rep,
@@ -176,8 +176,7 @@ fn tcc_run() -> String {
     if exists(super::selfbuild3::LIBC_A).is_none() || exists(tcc).is_none() || exists(super::selfbuild3::PRINTF_C).is_none() || exists(super::selfbuild::PROBE).is_none() {
         return String::from("skip");
     }
-    let out = alloc::format!("{}hello4.lnx", super::sys::home_prefix());
-    let _ = crate::shell::vfs_mount_table().unlink(&crate::shell::vfs_path(&out), crate::fs::vfs::KERNEL_PRINCIPAL);
+    let out = alloc::format!("{}hello4.lnx", super::selfbuild::fx_prefix());
     let line = alloc::format!("{} -static -o {} -x c {} && {}", tcc, out, super::selfbuild3::PRINTF_C, out);
     serial_println!("[selfbuild4] linux {} sh -c \"{}\"", super::selfbuild::PROBE, line);
     let (r, cap) = run_cap(super::selfbuild::PROBE, &["sh", "-c", line.as_str()], 90_000);
@@ -202,6 +201,10 @@ fn tcc_run() -> String {
 
 /// `tests selfbuild4`.
 pub fn selftest() {
+    if let Err(why) = super::selfbuild::fx_begin("SELFBLD4") {
+        serial_println!(":: SELFBUILD4: rust=skip threads=0 counter=0 hashmap=skip fs=skip panic_caught=0 fork=skip pipe=skip exec_lazy=0 cow_pages=0 -> SKIP reason={} ::", why);
+        return;
+    }
     let kat = kat4();
     let r = rust();
     for c in [&cow::COW_FORKS, &cow::COW_SHARED, &cow::COW_COPIES, &cow::COW_REUSES] {
@@ -231,6 +234,7 @@ pub fn selftest() {
     } else {
         "SKIP"
     };
+    super::selfbuild::fx_end();
     serial_println!(
         ":: SELFBUILD4: rust={} threads={} counter={} hashmap={} fs={} panic_caught={} fork={} pipe={} exec_lazy={} cow_pages={} -> {} ::",
         r.rust, r.threads, r.counter, r.hashmap, r.fs, r.panic, fork, pipe, if r.lazy { 1 } else { 0 }, cow_pages, verdict

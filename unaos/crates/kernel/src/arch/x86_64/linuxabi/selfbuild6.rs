@@ -104,8 +104,7 @@ fn compile_and_run(tag: &str, rustc_args: &str, out: &str, want: &str) -> Probe 
         serial_println!("[selfbuild6] {}: {} or {} not staged -> skip", tag, SH, LLD);
         return skip();
     }
-    let home = super::sys::home_prefix();
-    let _ = crate::shell::vfs_mount_table().unlink(&crate::shell::vfs_path(out), crate::fs::vfs::KERNEL_PRINCIPAL);
+    let home = super::selfbuild::fx_prefix();
     let cmd = alloc::format!(
         "TMPDIR={} {} {} --target x86_64-unknown-linux-musl -C linker={} -C linker-flavor=ld.lld -C link-self-contained=yes \
          -C relocation-model=static -C target-feature=+crt-static -o {}",
@@ -126,6 +125,10 @@ fn compile_and_run(tag: &str, rustc_args: &str, out: &str, want: &str) -> Probe 
 
 /// `tests selfbuild6`.
 pub fn selftest() {
+    if let Err(why) = super::selfbuild::fx_begin("SELFBLD6") {
+        serial_println!(":: SELFBUILD6: dyn=skip lld_dyn=skip rustc_version=skip rustc_hello=skip proc_macro=skip relocs=0 ms=0 -> SKIP reason={} ::", why);
+        return;
+    }
     let t0 = crate::arch::ms();
     let dynp = if exists(DYN).is_some() {
         probe("dyn", DYN, &[DYN], 30_000, "dyn=ok objects=3 after_dlopen=4")
@@ -150,7 +153,7 @@ pub fn selftest() {
             super::ldso::LAST_LOAD_MS.load(Ordering::Relaxed),
             super::ldso::LAST_READ.load(Ordering::Relaxed)
         );
-        let home = super::sys::home_prefix();
+        let home = super::selfbuild::fx_prefix();
         let h = if v.verdict == "ok" && exists(HELLO_RS).is_some() {
             let out = alloc::format!("{}hello6.lnx", home);
             let args = alloc::format!("-C codegen-units=1 -O {}", HELLO_RS);
@@ -192,6 +195,7 @@ pub fn selftest() {
     } else {
         "SKIP"
     };
+    super::selfbuild::fx_end();
     serial_println!(
         ":: SELFBUILD6: dyn={} lld_dyn={} rustc_version={} rustc_hello={} proc_macro={} relocs={} ms={} -> {} ::",
         dynp.verdict, lld.verdict, ver.verdict, hello.verdict, pm.verdict, relocs, ms, verdict

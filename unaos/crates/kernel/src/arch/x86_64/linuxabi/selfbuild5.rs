@@ -91,8 +91,7 @@ fn link() -> Link {
         serial_println!("[selfbuild5] {} or {} not staged -> lld=skip", LLD, RSP);
         return l;
     }
-    let out = alloc::format!("{}rust2.lnx", super::sys::home_prefix());
-    let _ = crate::shell::vfs_mount_table().unlink(&crate::shell::vfs_path(&out), crate::fs::vfs::KERNEL_PRINCIPAL);
+    let out = alloc::format!("{}rust2.lnx", super::selfbuild::fx_prefix());
     let rsp = alloc::format!("@{}", RSP);
     serial_println!("[selfbuild5] linux {} -flavor gnu {} -o {}", LLD, rsp, out);
     vm::PEAK_RESIDENT.store(0, Ordering::Relaxed);
@@ -139,6 +138,10 @@ fn link() -> Link {
 
 /// `tests selfbuild5`.
 pub fn selftest() {
+    if let Err(why) = super::selfbuild::fx_begin("SELFBLD5") {
+        serial_println!(":: SELFBUILD5: mremap=skip altstack=skip lld=skip link_ms=0 link_peak_mib=0 relink_runs=0 -> SKIP reason={} ::", why);
+        return;
+    }
     remap::reset();
     let (mremap, alt) = kat5();
     let l = link();
@@ -161,6 +164,7 @@ pub fn selftest() {
     } else {
         "SKIP"
     };
+    super::selfbuild::fx_end();
     serial_println!(
         ":: SELFBUILD5: mremap={} altstack={} lld={} link_ms={} link_peak_mib={} relink_runs={} -> {} ::",
         mremap, alt, l.lld, l.ms, l.peak_mib, l.runs, verdict
