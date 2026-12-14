@@ -123,8 +123,13 @@ fn preroll(d: &Demuxer, t: &Track) -> u32 {
 impl Reels {
     /// The reels of `tl`, beside the EDL at `dir`; `given` is a reel file already read and demuxed by the caller
     /// (`(path, demuxer)`: the self-test's one read of its reel), shared rather than read twice.
-    pub fn load(tl: &Timeline, dir: &str, given: Option<(&str, &Demuxer)>) -> Result<Reels, OpenErr> {
+    /// `room`: the open's room (budget.rs). STRIAHOME review condition 4: each reel's `class(stat size)` is admitted
+    /// against it, summed, BEFORE the reel is read, so a multi-reel EDL is refused by name (`over-room`) rather than met
+    /// by x86's APPFAULT kill or an oom. Review B1: a video track larger than `budget::DIM_MAX` either side is refused
+    /// by name (`size-unsupported`) before any arithmetic on its size.
+    pub fn load(tl: &Timeline, dir: &str, given: Option<(&str, &Demuxer)>, room: usize) -> Result<Reels, OpenErr> {
         let mut reels = Reels { tb: tl.tb, reels: Vec::new(), titles: None };
+        let mut files = 0usize; // the reels read so far, by class
         for s in &tl.sources {
             if s.title.is_some() {
                 continue; // a title is no file: `title` draws it
@@ -133,8 +138,9 @@ impl Reels {
                 return Err(err(alloc::format!("sequence-unsupported reel={}", s.reel), alloc::format!("Reel {} is an image sequence: not read in this version.", s.reel)));
             }
             let mut codes = alloc::string::String::new(); // each probe's refusal, for the reason line
+            let mut size = 0u64;
             let found = [".MP4", ".WEBM", ".MKV", ".WAV"].iter().map(|x| alloc::format!("{}/{}{}", dir, s.reel, x)).find(|p| match crate::sys::stat_size(p.as_bytes()) {
-                Ok(_) => true,
+                Ok(n) => { size = n; true }
                 Err(e) => { codes.push_str(&alloc::format!("{}{}", if codes.is_empty() { "" } else { "," }, e)); false }
             });
             let Some(path) = found else {
@@ -147,12 +153,30 @@ impl Reels {
             let (demux, bytes) = match given.filter(|g| g.0 == path) {
                 Some((_, d)) => (d.share(), d.bytes().len()),
                 None => {
+                    // condition 4: this reel's class against the room, with the reels already read, before reading it
+                    let total = usize::try_from(size).ok().and_then(crate::budget::class_checked).and_then(|c| c.checked_add(files));
+                    match total {
+                        Some(t) if t <= room => files = t,
+                        _ => {
+                            let need = total.unwrap_or(usize::MAX);
+                            return Err(err(
+                                alloc::format!("over-room reel={} need_kib={} room_kib={}", s.reel, need / 1024, room / 1024),
+                                alloc::format!("The edit's reels need {} KiB before playing; the room is {} KiB.", need / 1024, room / 1024),
+                            ));
+                        }
+                    }
                     let b = crate::sys::read_file(path.as_bytes(), crate::FILE_CAP).map_err(|e| err(alloc::format!("reel-read reel={} code={}", s.reel, e), alloc::format!("Could not read {} (code {}).", path, e)))?;
                     let n = b.len();
                     let d = if demux_core::wav::is_wav(&b) { Demuxer::open_wav(b) } else { Demuxer::open(b) };
                     (d.map_err(|e| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e)))?, n)
                 }
             };
+            if let Some(t) = demux.video_track().filter(|t| t.width > crate::budget::DIM_MAX || t.height > crate::budget::DIM_MAX) {
+                return Err(err(
+                    alloc::format!("size-unsupported reel={} size={}x{} max={}", s.reel, t.width, t.height, crate::budget::DIM_MAX),
+                    alloc::format!("Reel {} is {}x{}: larger than {} a side is not played.", s.reel, t.width, t.height, crate::budget::DIM_MAX),
+                ));
+            }
             let video = demux.video_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))).map(|(i, t)| {
                 let o = origin(&demux, i);
                 VInfo { pic_bytes: media::pic_cost(&t.codec, &t.config, t.width, t.height), i, track: t, origin: o }
@@ -188,6 +212,10 @@ impl Reels {
     }
 }
 
+// STRIAHOME-SRCINDEX (review condition 6(b); QUEUE STRIASRCINDEX): the FOURTH copy of this index arithmetic, beside
+// handlers/stria/src/nle.rs (`Sources`, :278-299, :1213) and the kernel's video/vplay.rs (:940-953). It has already
+// drifted: the host copy handles `demux.indexed()` (`load_at`), this one does not. Delete when timeline_core (or
+// demux_core) carries the one index over a `Demuxer`.
 impl SourceIndex for Reels {
     fn duration(&self, src: SourceId) -> Option<i64> {
         let r = self.get(src)?;
@@ -297,13 +325,18 @@ impl AudioRun for ARun {
                 Err(e) => return Err(Error::Decode(alloc::format!("{:?}", e))),
             }
             let n = self.pcm.frames;
-            // audio_core's own f32 view of a block (`Pcm::get_f32`: float as is, integer over 2^(bits-1)); its fields are public
+            // STRIAHOME-PCMF32 (review condition 6(a); QUEUE STRIAPCMF32): a copy of audio_core's `Pcm::get_f32` (audio_core
+            // lib.rs:181, private: float as is, integer over 2^(bits-1)) — it already differs (`bits.max(1)`); delete
+            // when audio_core makes its own public. Its fields are public.
             let p = &self.pcm;
-            let scale = if p.float { 1.0 } else { (1u64 << (p.bits.max(1) - 1)) as f32 };
+            let scale = if p.float { 1.0 } else { (1u64 << (p.bits.clamp(1, 32) - 1)) as f32 };
             let mut all = Vec::with_capacity(n * ch);
             for i in 0..n {
                 for c in 0..ch {
-                    all.push(if p.float { p.flt[c][i] } else { p.int[c][i] as f32 / scale });
+                    // review condition 5: a block with fewer channels (or frames) than the run was opened with is a
+                    // decode refusal, never an index panic
+                    let x = if p.float { p.flt.get(c).and_then(|v| v.get(i)).copied() } else { p.int.get(c).and_then(|v| v.get(i)).map(|&x| x as f32 / scale) };
+                    all.push(x.ok_or_else(|| Error::Decode(alloc::format!("block channels/frames short: want {}x{}", ch, n)))?);
                 }
             }
             let k = (out.len() / ch).min(n);

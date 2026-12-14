@@ -287,6 +287,9 @@ fn testf_generated(name: &str) -> Option<Vec<u8>> {
         // (the WEBM row of its own, TEST.WEBM's bytes), two cuts with a 4-frame dissolve at the second, two audio cuts
         // cut at the dissolve's END (out 14): timeline_core `crossfade_of` pairs an audio cut AT a same-source dissolve
         // into an audio crossfade, which R4.3's cut at out 10 was (STRIAHOME, measured in runs-cut1.txt x86 run 12).
+        // HAND-KEPT PAIR (review condition 7): these rows and crates/user-stria/src/selftest.rs `CUT_SRC` / `IN_SRC` /
+        // `OUT_SRC` / `DISSOLVE` / `RUN_TICKS` / `A_CUT` / `A_RUNS` say the same edit; change both. The builder test
+        // `testf_generated_rows_stage` asserts rows 003/004.
         "STRIA.SELFTEST" => text("# STRIAHOME: STRIA.ELF's self-test, read only when argv[1] is this directory's `film` row\nfilm TEST.WEBM\nedl STRIAEDL.EDL\nreel STRIAREL.WEBM\n"),
         "STRIAEDL.EDL" => text("TITLE: STRIAEDL\nFCM: NON-DROP FRAME\n* UNA FPS 25\n* UNA SOURCE STRIAREL 00:00:02:17\n\n\
 001  STRIAREL V     C        00:00:00:12 00:00:00:22 00:00:00:00 00:00:00:10\n\
@@ -2950,6 +2953,9 @@ mod kernelfont_tests {
         let edl = std::fs::read_to_string(out.join("vol/system/test-f/STRIAEDL.EDL")).unwrap();
         assert_eq!(edl.lines().filter(|l| l.starts_with("00") && l.contains(" STRIAREL ")).count(), 5); // the five event lines (the SOURCE line names the reel too)
         assert!(edl.lines().all(|l| !l.starts_with("00") || l.len() == 76), "{edl}");
+        // review condition 7: the sound rows selftest.rs `A_RUNS` mirrors — src 12..26 at out 0..14, src 34..40 at 14..20
+        assert!(edl.lines().any(|l| l.starts_with("003  STRIAREL A") && l.ends_with("00:00:00:12 00:00:01:01 00:00:00:00 00:00:00:14")), "{edl}");
+        assert!(edl.lines().any(|l| l.starts_with("004  STRIAREL A") && l.ends_with("00:00:01:09 00:00:01:15 00:00:00:14 00:00:00:20")), "{edl}");
         let qoi = std::fs::read(out.join("vol/system/test-f/TEST.QOI")).unwrap();
         assert_eq!(&qoi[..4], b"qoif");
         assert_eq!(&qoi[qoi.len() - 8..], &[0, 0, 0, 0, 0, 0, 0, 1]);

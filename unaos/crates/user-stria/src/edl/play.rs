@@ -32,13 +32,15 @@ const RUNS_MAX: usize = 4;
 /// the fit, the frames the sound sink took and an FNV-1a 64 over the bytes it took.
 pub struct Tap {
     pub frames: Vec<(i64, u64)>,
+    /// Review condition 9: the wall time (ms) each picture in `frames` was presented.
+    pub at_ms: Vec<u64>,
     pub pcm_taken: u64,
     pub pcm_hash: u64,
 }
 
 impl Tap {
     pub fn new() -> Tap {
-        Tap { frames: Vec::new(), pcm_taken: 0, pcm_hash: 0xcbf2_9ce4_8422_2325 }
+        Tap { frames: Vec::new(), at_ms: Vec::new(), pcm_taken: 0, pcm_hash: 0xcbf2_9ce4_8422_2325 }
     }
     fn fold(&mut self, bytes: &[u8]) {
         for &b in bytes {
@@ -73,6 +75,76 @@ pub struct Admission {
     pub budget_b: usize,
     pub runs: usize,
     pub raster: Option<(u32, u32)>,
+}
+
+/// Why an admission sum was refused before any comparison with the room (review B1).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unfit {
+    /// A track (or the programme) larger than `budget::DIM_MAX` either side.
+    Size(u32, u32),
+    /// A sum that would not fit a `usize`: over any room.
+    Wrap,
+}
+
+/// The parts the admission counts (R2.5, R4.3, R5.1, condition 4): `need`, the `slack` the core's raw counting leaves
+/// out of the class figures, and the bytes outside the core's budget (`files + runs * dec_state + SIDE`).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Sums {
+    pub need: usize,
+    pub slack: usize,
+    pub outside: usize,
+}
+
+/// STRIAHOME review B1: THE edit's admission arithmetic, checked throughout (release builds wrap: overflow-checks
+/// off). `vids`: each reel's video `(w, h, bytes_per_px, pic_bytes)`; `files`: the reels' bytes by class; `prog`: the
+/// programme size; `raster`: the caller's fitted raster. A dimension over `budget::DIM_MAX` is `Unfit::Size`, an
+/// overflow `Unfit::Wrap`: both are refused by name, never admitted with a wrapped figure.
+pub fn sums(files: usize, vids: &[(u32, u32, usize, usize)], runs: usize, prog: (u32, u32), raster: Option<(u32, u32)>) -> Result<Sums, Unfit> {
+    let big = |(w, h): (u32, u32)| w > budget::DIM_MAX || h > budget::DIM_MAX;
+    for &(w, h, _, _) in vids {
+        if big((w, h)) {
+            return Err(Unfit::Size(w, h));
+        }
+    }
+    if big(prog) {
+        return Err(Unfit::Size(prog.0, prog.1));
+    }
+    if let Some(r) = raster.filter(|&r| big(r)) {
+        return Err(Unfit::Size(r.0, r.1));
+    }
+    sums_raw(files, vids, runs, prog, raster).ok_or(Unfit::Wrap)
+}
+
+/// The sums with no dimension cap: `None` on any overflow (the self-test's `edl_dims` leg calls it with wrapping inputs).
+pub fn sums_raw(files: usize, vids: &[(u32, u32, usize, usize)], runs: usize, prog: (u32, u32), raster: Option<(u32, u32)>) -> Option<Sums> {
+    use budget::{add, class_checked as class, mul};
+    let mut dec_state = 0usize;
+    let mut pic = 0usize;
+    for &(w, h, bpp, pb) in vids {
+        dec_state = dec_state.max(mul(mul(w as usize, h as usize)?, bpp)?);
+        pic = pic.max(pb);
+    }
+    let (pw, ph) = (prog.0 as usize, prog.1 as usize);
+    let prog4 = mul(mul(4, pw)?, ph)?;
+    let (core, slack) = match raster {
+        // the programme raster: 2 pictures a run, three working rasters and the black one (the core counts its rasters
+        // raw, so the class slack of the three is taken off what it is handed)
+        None => {
+            let c = class(prog4)?;
+            (add(mul(mul(2, runs)?, pic)?, mul(4, c)?)?, add(c, mul(3, c - prog4)?)?)
+        }
+        // condition 4 (the measurer's): the core holds FITTED pictures, 2 a run at class(4wh), plus per pull one
+        // transient at the source size and one Canvas at the raster, and its rasters at the raster size
+        Some((w, h)) => {
+            let r4 = mul(mul(4, w as usize)?, h as usize)?;
+            let c = class(r4)?;
+            let core = add(add(add(mul(mul(2, runs)?, c)?, class(prog4)?)?, c)?, mul(4, c)?)?;
+            (core, add(c, mul(3, c - r4)?)?)
+        }
+    };
+    let outside = add(add(files, mul(runs, dec_state)?)?, budget::SIDE)?;
+    let need = add(outside, core)?;
+    Some(Sums { need, slack, outside })
 }
 
 pub struct Player {
@@ -127,8 +199,8 @@ impl Player {
         let st = EditorState::open(text, 25).map_err(|e| refuse(alloc::format!("edl-refused ({:?})", e), alloc::format!("edl: {:?}", e)))?;
         let tl: &Timeline = &st.timeline;
         let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
-        let reels = Reels::load(tl, dir, given).map_err(|e| refuse(e.reason, e.say))?;
-        let files: usize = reels.reels.iter().filter(|r| !given.is_some_and(|g| g.0 == r.path)).map(|r| budget::class(r.bytes)).sum();
+        let reels = Reels::load(tl, dir, given, room).map_err(|e| refuse(e.reason, e.say))?;
+        let files = reels.reels.iter().filter(|r| !given.is_some_and(|g| g.0 == r.path)).try_fold(0usize, |t, r| budget::class_checked(r.bytes).and_then(|c| t.checked_add(c)));
         let end = tl.end_playing();
         let steps = timeline_core::schedule::schedule(&tl.playing(), 0..end, &reels).map_err(|e| refuse(alloc::format!("schedule-refused ({:?})", e), alloc::format!("schedule: {:?}", e)))?;
         // R4.3: R = 4 whenever a mix or a stack is scheduled, else the video tracks (at most 4)
@@ -144,33 +216,32 @@ impl Player {
             .filter(|&(w, h)| w > 0 && h > 0)
             .unwrap_or((VID_W as u32, VID_H as u32));
         let raster = raster_for(prog);
-        let (dec_state, pic) = reels.reels.iter().filter_map(|r| r.video.as_ref()).fold((0usize, 0usize), |(d, p), v| {
-            (d.max(v.track.width as usize * v.track.height as usize * media::bytes_per_px(&v.track.codec)), p.max(v.pic_bytes))
-        });
-        let (pw, ph) = (prog.0 as usize, prog.1 as usize);
-        let (core, slack) = match raster {
-            // the programme raster: 2 pictures a run, three working rasters and the black one (the core counts its rasters
-            // raw, so the class slack of the three is taken off what it is handed)
-            None => {
-                let c = budget::class(4 * pw * ph);
-                (2 * runs * pic + 4 * c, c + 3 * (c - 4 * pw * ph))
+        let vids: Vec<(u32, u32, usize, usize)> = reels.reels.iter().filter_map(|r| r.video.as_ref()).map(|v| (v.track.width, v.track.height, media::bytes_per_px(&v.track.codec), v.pic_bytes)).collect();
+        // review B1: checked sums; a size over the cap or a sum that would wrap is refused by name
+        let sm = match files.ok_or(Unfit::Wrap).and_then(|f| sums(f, &vids, runs, prog, raster)) {
+            Ok(sm) => sm,
+            Err(Unfit::Size(w, h)) => {
+                return Err(refuse(
+                    alloc::format!("size-unsupported size={}x{} max={}", w, h, budget::DIM_MAX),
+                    alloc::format!("The edit is {}x{}: larger than {} a side is not played.", w, h, budget::DIM_MAX),
+                ));
             }
-            // condition 4: the core holds FITTED pictures, 2 a run at class(4wh), plus per pull one transient at the
-            // source size and one Canvas at the raster, and its rasters at the raster size
-            Some((w, h)) => {
-                let (w, h) = (w as usize, h as usize);
-                let c = budget::class(4 * w * h);
-                (2 * runs * c + budget::class(4 * pw * ph) + c + 4 * c, c + 3 * (c - 4 * w * h))
+            Err(Unfit::Wrap) => {
+                return Err(refuse(
+                    alloc::format!("over-room need_kib=overflow room_kib={}", room / 1024),
+                    alloc::format!("The edit needs more memory than can be counted; the room is {} KiB.", room / 1024),
+                ));
             }
         };
-        let need = files + runs * dec_state + budget::SIDE + core;
+        let need = sm.need;
         if let Err((need, room)) = budget::admit(need, room) {
             return Err(refuse(
                 alloc::format!("over-room need_kib={} room_kib={}", need / 1024, room / 1024),
                 alloc::format!("The edit needs {} KiB; the room is {} KiB.", need / 1024, room / 1024),
             ));
         }
-        let budget_b = room - (files + runs * dec_state + budget::SIDE) - slack;
+        // need <= room, and need = outside + core with core >= slack (slack is c + 3(c - raw) <= 4c <= core): no underflow
+        let budget_b = room.saturating_sub(sm.outside).saturating_sub(sm.slack);
         let mut opt = Options { rate: None, proxy: false, raster, channels: None };
         let mut r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(|e| refuse(alloc::format!("render-refused ({:?})", e), alloc::format!("render: {:?}", e)))?;
         if let Some((rate, _)) = r.format() {
@@ -456,6 +527,7 @@ impl FrameSink for WinOut<'_> {
     fn present(&mut self, out_t: i64, w: u32, h: u32, rgba: &[u8]) {
         if let Some(t) = self.tap.as_mut() {
             t.frames.push((out_t, fnv1a(rgba)));
+            t.at_ms.push(crate::sys::now_ms());
         }
         for px in self.canvas.px.chunks_exact_mut(4) {
             px.copy_from_slice(&[0, 0, 0, 255]);

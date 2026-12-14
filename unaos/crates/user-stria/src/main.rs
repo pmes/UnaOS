@@ -413,9 +413,17 @@ impl Session {
             by_audio: 0,
             errs: 0,
             note: None,
-            need: budget::class(len) + budget::SIDE,
+            need: budget::class(len).saturating_add(budget::SIDE),
             room,
         };
+        // STRIAHOME review condition 3: THE one budget rule for EVERY open — a bare sound file and an audio-only
+        // container are admitted at the file's class and SIDE too, before any decoder exists
+        if let Err((need, room)) = budget::admit(s.need, room) {
+            return Err(refuse(
+                alloc::format!("over-room need_kib={} room_kib={}", need / 1024, room / 1024),
+                alloc::format!("It needs {} KiB; the room is {} KiB.", need / 1024, room / 1024),
+            ));
+        }
         if demux_core::probe(&bytes).is_none() {
             // A bare sound file: audio_core sniffs it (WAV, AIFF, FLAC, Ogg, MP3, ADTS).
             let dec = audio_core::Decoder::open_bytes(bytes).map_err(|e| refuse(alloc::format!("not-media ({:?})", e), String::from("Not a format Stria plays.")))?;
@@ -431,7 +439,16 @@ impl Session {
             s.v_codec = media::tok(&v.codec);
             s.size = (v.width, v.height);
             // STRIAHOME C3: THE one budget rule (budget.rs): the file's class, the decoder state (raw), SIDE.
-            let need = budget::class(len) + v.width as usize * v.height as usize * media::bytes_per_px(&v.codec) + budget::SIDE;
+            // Review B1: a side over `budget::DIM_MAX` is refused by name; the sum is checked (an overflow saturates,
+            // over any room).
+            if v.width > budget::DIM_MAX || v.height > budget::DIM_MAX {
+                return Err(refuse(
+                    alloc::format!("size-unsupported size={}x{} max={}", v.width, v.height, budget::DIM_MAX),
+                    alloc::format!("{}x{} is larger than {} a side: not played.", v.width, v.height, budget::DIM_MAX),
+                ));
+            }
+            let dec = budget::mul(v.width as usize, v.height as usize).and_then(|n| budget::mul(n, media::bytes_per_px(&v.codec)));
+            let need = dec.and_then(|d| budget::add(budget::class(len), d)).and_then(|n| budget::add(n, budget::SIDE)).unwrap_or(usize::MAX);
             s.need = need;
             if let Err((need, room)) = budget::admit(need, room) {
                 return Err(refuse(
@@ -1171,6 +1188,10 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
         exit(4)
     }
     write(b":: STRIA: panic ::\n");
+    // STRIAHOME review condition 1: under the self-test a panic still ends the line, so the kernel does not wait 45 s
+    if selftest::ARMED.load(core::sync::atomic::Ordering::Relaxed) {
+        write(b":: STRIA: end -> FAIL edl=FAIL edl_reason=panic ::\n");
+    }
     exit(3)
 }
 

@@ -56,6 +56,9 @@ const REEL: &str = "STRIAREL.WEBM";
 /// audio CROSSFADE of the dissolve's length, so R4.3's sound was three runs, the middle one two layers (measured:
 /// `:: STRIA: unfit-layer run=1 out_t=10 len=4 layers=2 …`, runs-cut1.txt x86 run 12). The code wins: the sound cut
 /// moves to the dissolve's end, where no transition pairs it, and both runs stay unity.
+/// HAND-KEPT PAIR (review condition 7): these constants and the builder's generated `STRIAEDL.EDL` rows
+/// (unaos/builder/src/main.rs, the `"STRIAEDL.EDL"` arm; its test `testf_generated_rows_stage` asserts rows 003/004)
+/// say the same edit; change both.
 const STEPS: usize = 20;
 const CUT_SRC: i64 = 12;
 const IN_SRC: i64 = 30;
@@ -156,6 +159,32 @@ fn pick(rel: &[i64], key: usize, t: i64, tol: i64) -> usize {
     last.unwrap_or(key)
 }
 
+/// STRIAHOME review B1's go-red, a pure leg (no file): a track 2^31 x 3*2^30 of a codec Stria has no decoder for
+/// (bytes_per_px 8, so it stands in grey) in an edit with a dissolve (runs = 4), files at 1 MiB. The arithmetic the
+/// cut shipped at 01e6ca631 (plain `*` / `+` / `next_power_of_two`, release wraps) is redone here with wrapping ops
+/// and its `need` reported (`old_need_kib`: it wraps to a figure an 8 MiB room admits); the checked `sums` must refuse
+/// it by size, and `sums_raw` (no cap) must refuse it as a wrap. `(both refused, old need in KiB)`.
+fn dims_leg() -> (bool, usize) {
+    use crate::edl::play::{sums, sums_raw, Unfit};
+    let (w, h, bpp, runs, files) = (1u32 << 31, 3u32 << 30, 8usize, 4usize, 1usize << 20);
+    let codec = demux_core::Codec::Other(String::from("crafted"));
+    // the shipped arithmetic, wrapping as a release build does
+    let wclass = |n: usize| n.max(16).checked_next_power_of_two().unwrap_or(0);
+    let (wu, hu) = (w as usize, h as usize);
+    let (cw, chh) = ((wu + 1) >> 1, (hu + 1) >> 1);
+    let old_pic = wclass(wu.wrapping_mul(hu)).wrapping_add(2usize.wrapping_mul(wclass(cw.wrapping_mul(chh)))).wrapping_add(wclass(core::mem::size_of::<crate::media::Planes>() + 2 * core::mem::size_of::<usize>()));
+    let dec_state = wu.wrapping_mul(hu).wrapping_mul(bpp);
+    let c = wclass(4usize.wrapping_mul(wu).wrapping_mul(hu));
+    let core = 2usize.wrapping_mul(runs).wrapping_mul(old_pic).wrapping_add(4usize.wrapping_mul(c));
+    let old_need = files.wrapping_add(runs.wrapping_mul(dec_state)).wrapping_add(budget::SIDE).wrapping_add(core);
+    // the checked arithmetic
+    let pic = crate::media::pic_cost(&codec, &[], w, h);
+    let vids = [(w, h, bpp, pic)];
+    let capped = sums(files, &vids, runs, (w, h), None) == Err(Unfit::Size(w, h));
+    let raw = sums_raw(files, &vids, runs, (w, h), None).is_none();
+    (capped && raw, old_need / 1024)
+}
+
 /// What the legs found (each `None` until its leg runs: the end line prints `-`).
 #[derive(Default)]
 struct Res {
@@ -166,6 +195,10 @@ struct Res {
     live: Option<(usize, usize)>,
     live_pcm: Option<u64>,
     live_hash: Option<bool>,
+    /// Review condition 9 (REPORTED, not judged): each shown picture's lateness against the first one's, ms —
+    /// `(at_i - at_0) - (t_i - t_0) * 40` — as (min, max). A clock running fast or slow shows here.
+    live_late: Option<(i64, i64)>,
+    dims: Option<bool>,
     surface: Option<bool>,
     room: Option<bool>,
     clock: Option<&'static str>,
@@ -350,7 +383,7 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         }
     };
     let rf = reference(&reel, tb);
-    let c = (now_ms() - t_ref) / 97;
+    let c = now_ms().saturating_sub(t_ref) / 97;
     let rf = match rf {
         Ok(r) => r,
         Err(why) => {
@@ -455,7 +488,7 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
     let t_live = now_ms();
     let mut timeout = false;
     while !p.ended && p.stopped.is_none() {
-        if now_ms() - t_live > bound {
+        if now_ms().saturating_sub(t_live) > bound {
             timeout = true;
             break;
         }
@@ -470,6 +503,11 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
     res.live = Some((eq, shown));
     res.live_pcm = Some(tap.pcm_taken);
     res.live_hash = Some(tap.pcm_hash == off_hash);
+    if let (Some(&(t0, _)), Some(&a0)) = (tap.frames.first(), tap.at_ms.first()) {
+        let tick_ms = 1000 * tb.num as i64 / tb.den.max(1) as i64;
+        let lates = tap.frames.iter().zip(tap.at_ms.iter()).map(|(&(t, _), &a)| (a as i64 - a0 as i64) - (t - t0) * tick_ms);
+        res.live_late = lates.fold(None, |m: Option<(i64, i64)>, x| Some(m.map_or((x, x), |(lo, hi)| (lo.min(x), hi.max(x)))));
+    }
     res.clock = Some(p.clock_word());
     if p.stopped.is_some() || eq != shown || (shown == 0 && !timeout) {
         res.fail("live");
@@ -501,6 +539,13 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
     drop(p);
     drop(reel);
     res.sample(3);
+    // ---- dims (review B1's go-red): the reviewer's worked case through the admission arithmetic
+    let (dims_ok, old_kib) = dims_leg();
+    res.dims = Some(dims_ok);
+    if !dims_ok {
+        res.fail("dims");
+    }
+    Line::new(b":: STRIA: edl dims size=2147483648x3221225472 runs=4 old_need_kib=").dec((old_kib) as i64).put(b" -> ").put(if dims_ok { b"refused" as &[u8] } else { b"ADMITTED" }).put(b" ::").wire();
     // ---- room (R2.7 leg 3)
     for v in win.fb.iter_mut() {
         *v = SENTINEL;
@@ -573,8 +618,14 @@ fn end(film: &FilmFields, res: &Res, c: Option<u64>) {
         });
     };
     word(&mut l, b" live_hash=", res.live_hash, b"same", b"differs");
+    l.put(b" live_late_ms=");
+    match res.live_late {
+        Some((lo, hi)) => l.dec(lo).put(b"/").dec(hi),
+        None => l.put(b"-"),
+    };
     word(&mut l, b" edl_surface=", res.surface, b"ok", b"stale");
     word(&mut l, b" edl_room=", res.room, b"shown", b"missing");
+    word(&mut l, b" edl_dims=", res.dims, b"refused", b"ADMITTED");
     l.put(b" edl_clock=").put(res.clock.unwrap_or("-").as_bytes());
     l.put(b" edl_heap_peak_kib=").dec((crate::HEAP.usage().1 / 1024) as i64);
     let list = |l: &mut Line, k: &[u8], v: &[Option<usize>; 5]| {

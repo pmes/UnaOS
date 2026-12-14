@@ -61,8 +61,25 @@ pub fn clear_oom() {
 }
 
 /// The heap's class rounding (heap.rs `class_of`): a single allocation of `n` bytes costs this.
+/// Saturates at `usize::MAX` (review B1: an admission sum never wraps; a saturated figure is over any room).
 pub fn class(n: usize) -> usize {
-    n.max(16).next_power_of_two()
+    n.max(16).checked_next_power_of_two().unwrap_or(usize::MAX)
+}
+
+/// STRIAHOME review B1: the largest track dimension an open admits (either side); a larger one is refused by name
+/// (`size-unsupported`) before any arithmetic on it.
+pub const DIM_MAX: u32 = 16384;
+
+/// Admission arithmetic that never wraps: `None` on overflow (the caller refuses by name).
+pub fn mul(a: usize, b: usize) -> Option<usize> {
+    a.checked_mul(b)
+}
+pub fn add(a: usize, b: usize) -> Option<usize> {
+    a.checked_add(b)
+}
+/// `class` as an admission figure: `None` when the class itself overflows.
+pub fn class_checked(n: usize) -> Option<usize> {
+    n.max(16).checked_next_power_of_two()
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -97,7 +114,17 @@ fn capacity() -> usize {
 /// What a new open may still take: the capacity less the bytes handed out NOW (freed blocks are reusable).
 pub fn room() -> usize {
     let live = crate::HEAP.usage().0;
-    capacity().saturating_sub(live)
+    let room = capacity().saturating_sub(live);
+    // STRIAHOME review condition 2: aarch64's cap is enforced on the BREAK's growth (`heap::Sbrk::grow`), and freed
+    // blocks of other classes and abandoned region tails count against the break but not against `live`: the room
+    // there is the lesser of the two figures.
+    #[cfg(target_arch = "aarch64")]
+    let room = {
+        let brk = crate::sys::sys(una_abi::SYS_SBRK, 0, 0, 0, 0);
+        let grown = if brk < 0 { usize::MAX } else { (brk as usize).saturating_sub(brk0()) };
+        room.min(AARCH64_INTERIM_ROOM.saturating_sub(grown))
+    };
+    room
 }
 
 /// THE rule: `cost` against `room` (the program's `room()`, or a caller's override). `Err((need, room))` refuses.

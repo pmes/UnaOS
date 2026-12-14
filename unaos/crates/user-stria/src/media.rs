@@ -119,10 +119,8 @@ pub struct Planes {
     data: PlaneData,
 }
 
-/// The heap's size-class rounding (heap.rs `class_of`): what a block of `n` bytes really costs.
-fn class(n: usize) -> usize {
-    n.max(16).next_power_of_two()
-}
+// STRIAHOME review condition 6(c): the heap's class rounding is budget.rs's ONE `class` (this file kept a copy).
+use crate::budget::class;
 
 /// `p`'s visible samples, `w x h` (luma) and `cw x ch` (chroma), copied tight.
 fn tight<T: Copy>(p: &yuv_core::Picture<'_, T>, cw: usize, ch: usize) -> [Vec<T>; 3] {
@@ -150,10 +148,16 @@ pub fn pic_cost(codec: &Codec, config: &[u8], w: u32, h: u32) -> usize {
         Codec::Avc => config.get(1).is_some_and(|&p| p >= 110),
         _ => false,
     };
+    // STRIAHOME review B1: checked throughout; an overflow is `usize::MAX`, which no admission sum admits
     let (w, h) = (w as usize, h as usize);
     let (cw, ch) = ((w + 1) >> 1, (h + 1) >> 1);
     let sz = if wide { 2 } else { 1 };
-    class(w * h * sz) + 2 * class(cw * ch * sz) + class(core::mem::size_of::<Planes>() + 2 * core::mem::size_of::<usize>())
+    let luma = w.checked_mul(h).and_then(|n| n.checked_mul(sz)).and_then(crate::budget::class_checked);
+    let chroma = cw.checked_mul(ch).and_then(|n| n.checked_mul(sz)).and_then(crate::budget::class_checked).and_then(|c| c.checked_mul(2));
+    luma.zip(chroma)
+        .and_then(|(l, c)| l.checked_add(c))
+        .and_then(|n| n.checked_add(class(core::mem::size_of::<Planes>() + 2 * core::mem::size_of::<usize>())))
+        .unwrap_or(usize::MAX)
 }
 
 impl Planes {

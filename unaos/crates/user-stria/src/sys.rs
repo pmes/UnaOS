@@ -108,10 +108,11 @@ const READ_RETRIES: u64 = 8;
 
 /// Read a whole file of at most `max` bytes. `Err(code)`: the first refusal (-E2BIG when it is over `max`).
 pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
-    let size = match stat_size(path) {
+    // `exact`: the size is the file's, from stat; else (no SYS_STAT) `size` is only a bound and EOF ends the file
+    let (size, exact) = match stat_size(path) {
         Ok(s) if s > max as u64 => return Err(una_abi::E2BIG),
-        Ok(s) => s as usize,
-        Err(e) if e == ENOSYS => max.min(PATH_IO_MAX * 64),
+        Ok(s) => (s as usize, true),
+        Err(e) if e == ENOSYS => (max.min(PATH_IO_MAX * 64), false),
         Err(e) => return Err(e),
     };
     let mut v: Vec<u8> = Vec::new();
@@ -125,9 +126,10 @@ pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
         let step = PATH_IO_MAX.min(size - n);
         let mut r = path_read(path, n as u64, &mut v[n..n + step]);
         // STRIAHOME: a transient refusal (x86 QEMU's usb stick answered -EIO mid-file while the xHCI loan was
-        // held, runs-cut1.txt run 8) is asked again at the same offset, a bounded number of times.
+        // held, runs-cut1.txt run 8) is asked again at the same offset, a bounded number of times. Review condition
+        // 10: only -EIO / -EBUSY / -EAGAIN are asked again (stat_size's rule); -ENOENT, -EINVAL … are answers.
         let mut again = 0u64;
-        while r < 0 && r != ENOSYS && again < READ_RETRIES {
+        while (r == una_abi::EIO || r == una_abi::EBUSY || r == una_abi::EAGAIN) && again < READ_RETRIES {
             again += 1;
             sleep_ms(20 * again);
             r = path_read(path, n as u64, &mut v[n..n + step]);
@@ -136,15 +138,17 @@ pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
             if n == 0 && r == ENOSYS {
                 return read_open(path, max);
             }
-            if n == 0 {
-                return Err(r);
-            }
-            break;
+            // review B2: a refusal mid-file is the refusal, never a shorter file
+            return Err(r);
         }
-        n += r as usize;
-        if r == 0 || (r as usize) < step {
-            break;
+        if r == 0 {
+            break; // EOF
         }
+        n += r as usize; // a short chunk is asked on from where it stopped, not taken as the end
+    }
+    if exact && n < size {
+        // review B2: stat said `size`; fewer bytes is a refusal the person reads, never a shorter film
+        return Err(una_abi::EIO);
     }
     v.truncate(n);
     Ok(v)

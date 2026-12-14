@@ -163,7 +163,12 @@ impl<G: Grow> SizeClassHeap<G> {
 
 unsafe impl<G: Grow> GlobalAlloc for SizeClassHeap<G> {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        let Some(c) = class_of(&l) else { return null_mut() };
+        let Some(c) = class_of(&l) else {
+            // STRIAHOME review condition 1: an allocation over the top class (32 MiB) is an out-of-memory end too, named
+            // by the panic handler (`:: STRIA: oom need= used= ::`), never a bare panic
+            crate::budget::note_oom(l.size(), self.usage().0);
+            return null_mut();
+        };
         self.with(|i, g| {
             let p = Self::take(i, g, c);
             if !p.is_null() {
@@ -190,7 +195,10 @@ unsafe impl<G: Grow> GlobalAlloc for SizeClassHeap<G> {
     unsafe fn realloc(&self, p: *mut u8, l: Layout, new_size: usize) -> *mut u8 {
         let Some(old) = class_of(&l) else { return null_mut() };
         let Ok(nl) = Layout::from_size_align(new_size, l.align()) else { return null_mut() };
-        let Some(new) = class_of(&nl) else { return null_mut() };
+        let Some(new) = class_of(&nl) else {
+            crate::budget::note_oom(new_size, self.usage().0); // condition 1, as `alloc`
+            return null_mut();
+        };
         if new == old {
             return p;
         }
