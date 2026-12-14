@@ -186,6 +186,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyname_core"
+version = "0.1.0"
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -424,6 +428,7 @@ name = "timeline_core"
 version = "0.1.0"
 dependencies = [
  "demux_core",
+ "keyname_core",
  "libm",
  "pixel_core",
  "yuv_core",
