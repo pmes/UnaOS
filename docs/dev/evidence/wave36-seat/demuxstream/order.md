@@ -30,3 +30,5 @@ Executor striaexport, branch `exec-rmbp-striaexport`, base c14639468. Ledger SR1
      samples and the 2-hour finish peak is 15.65 MB, red; the 2-hour write pin red too
      (`logs/sr1397-gored-moov-in-vec.txt`);
    - no_std: `cargo build -p demux_core` green (`logs/sr1397-nostd.txt`).
+5. **SR1398:** the fMP4 measure as its own file (`fmp4.md`; probe `probe-fmp4.rs`, output `logs/fmp4-probe.txt`), owed
+   STREAM-FMP4, and the ONE final run of the suites at 72e3c5735 + this commit's documents (`logs/final-suites.txt`).
