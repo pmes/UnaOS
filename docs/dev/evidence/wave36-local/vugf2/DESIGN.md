@@ -1,5 +1,11 @@
 # VUGF2 — DESIGN: user-vug links vugface_core and becomes the UnaOS-native CAD app (task F2)
 
+**ROUND 2 (after MEASURE: FAIL on round 1).** Round 1 is kept below. Wrong facts are corrected in place and marked
+`[R2]`. The section `ROUND 2` at the end SUPERSEDES round 1 on: the save road, the arroyo recipes, the memory model and
+budget, aarch64 (compile-only, staged on no image), C2's effect, what moves into the core (C1), the idle wake, Save /
+close, the build-std and profile lines, the selftest, the file type and the seat's behaviour decisions. Where round 1
+and round 2 disagree, round 2 holds.
+
 Read at `4a64b98b8` (branch `exec-vugf2`, the CAD line). Every `path:line` below is at that sha unless it says otherwise.
 A design only: no code, no build, no QEMU was run for it. Figures marked "estimate" are derived from struct sizes and
 recorded measurements, not measured for this design.
@@ -15,7 +21,7 @@ extended (by name)
   vugface_core::raster::render / Frame        unaos/libs/cad/vugface_core/src/raster.rs:111 / :33 (THE software raster)
   vugface_core::raster::text                  unaos/libs/cad/vugface_core/src/raster.rs:427 (THE bitmap font; refusal strip)
   vugface_core::journal::Journal::{load, save_text, mark_saved, dirty}  journal.rs:868 / :1716 / :861 / :853
-  vessels/vug-view Viewer::open_doc + GROUND_MM  vessels/vug-view/src/lib.rs:223-236 / :205  -> MOVED into vugface_core (C1)
+  vessels/vug-view Viewer::open_doc + GROUND_MM  vessels/vug-view/src/lib.rs:223-236 / :204 [R2: was :205]  -> MOVED into vugface_core (C1)
   vessels/vug-view Viewer::key save predicate    vessels/vug-view/src/lib.rs:144-145        -> MOVED into vugface_core (C1)
   vein_ring3::heap::Heap (#[global_allocator]) unaos/libs/sys/vein_ring3/src/heap.rs:63; MAX_SHIFT heap.rs:23 extended (C2)
   vein_ring3::files::{probe, read, append}    unaos/libs/sys/vein_ring3/src/files.rs:66 / :122 / :183
@@ -30,6 +36,8 @@ not duplicated
   no rasteriser, no font, no key table (help::SHORTCUTS help.rs:14), no allocator, no file module, no syscall
   stub copy (vein_ring3::sys), no bus keep, no document writer (Journal::save_text), no open sequence and no save
   predicate in user-vug (both moved into the core first, C1). The crystal demo's code (main.rs) is not touched.
+aarch64   [R2] COMPILE-ONLY. VUGCAD is staged on NO aarch64 image until the kernel's per-program memory rule lands;
+          every aarch64 runtime sentence below is what the kernel code would answer, not something that runs.
 kernel    ZERO kernel lines. Every ring-3 service F2 uses is served at 4a64b98b8 (section 2); the services with no
           server are NAMED (section 2.9) and F2 lives inside them, never around them.
 BP-ids    keeps  BP-vug-1, -2, -4, -6; BP-ring3-1, -6, -9, -10, -11, -13, -15, -18, -19; BP-handlers-4; BP-shape-2;
@@ -45,7 +53,7 @@ SYS_WIN_CREATE main.rs:3207), 14 vertices rotated and projected in Q16.16 intege
 faceted shards with an adaptive detail ladder, rasterised in three bands by the parent and two SYS_THREAD_SPAWN
 workers under a FUTEX barrier, presented per frame; an fps / click / LOD HUD in its own 7-row digit font
 (`GLYPHS` main.rs:2680). Allocator: none. Heap: none (the fixed 16 KiB window model; no SYS_SBRK). Cargo features
-`pinlo`, `pinhi`, `kvug` (Cargo.toml:58-74) make four images per arch: VUG / VUGC / VUGX / VUGK. Profile
+`pinlo`, `pinhi`, `kvug` (Cargo.toml:59-74 [R2: was 58-74]) make four images per arch: VUG / VUGC / VUGX / VUGK. Profile
 `opt-level = "z"` is a REQUIREMENT there (Cargo.toml:27-41: the aarch64 `.text` cliff at 0x2000). Lock file:
 `una-abi` and `user-vug` only (Cargo.lock, 14 lines, version 4). `.cargo/config.toml` builds `core` and
 `compiler_builtins` only. Recorded image sizes: VUG-X86.ELF 12,640 B, VUG.ELF 12,568 B (the main checkout's
@@ -62,9 +70,9 @@ What changes (C3, C4): the crate gains a SECOND bin, the CAD face, built only wi
 
 | item | change |
 |---|---|
-| `Cargo.toml` | `[[bin]] name = "vugcad" path = "src/cad/main.rs" required-features = ["cad"]`; `cad = ["dep:vugface_core", "dep:doc_core", "dep:vein_ring3"]`; the three as optional path deps with `default-features = false` (vein_ring3 without `tls`); `[profile.release.package."*"] opt-level = "s"` for the cores (the root package keeps `"z"`, so the crystal's cliff is untouched; una-abi is const-only and is the crystal's only dependency) |
+| `Cargo.toml` | `[[bin]] name = "vugcad" path = "src/cad/main.rs" required-features = ["cad"]`; `cad = ["dep:vugface_core", "dep:doc_core", "dep:vein_ring3"]`; the three as optional path deps with `default-features = false` (vein_ring3 without `tls`); `[profile.release.package."*"] opt-level = "s"` for the cores (the root package keeps `"z"`, so the crystal's cliff is untouched; una-abi is const-only and is the crystal's only dependency) [R2: WRONG: `"*"` also matches the build-std packages `core` and `compiler_builtins` that the crystal links, so its bytes could change; ROUND 2 §R2.8 names each package instead] |
 | `Cargo.lock` | gains the closure of section 5 (20 path packages + `libm 0.2.16`, the root workspace's version) |
-| `.cargo/config.toml` | `build-std = ["core", "compiler_builtins", "alloc"]` (user-una's line). The crystal links no `alloc`; the guard is a byte compare of the four crystal images before and after (section 6) |
+| `.cargo/config.toml` | `build-std = ["core", "compiler_builtins", "alloc"]` [R2: kept; the crystal links no `alloc`] (user-una's line). The crystal links no `alloc`; the guard is a byte compare of the four crystal images before and after (section 6) |
 | `src/cad/main.rs` + modules | NEW: `_start`, window, ring decode -> `Input`, the loop, the ARGB blit, open / save over vein_ring3::files, the selftest, the panic-path refusal. Estimate 600-900 lines |
 | `user-vugcad-x86.ld`, `user-vugcad.ld` | NEW: the ELF-window shape of `user-una-x86.ld` / `user-una.ld` (linked at `USER_XWIN_VA_X86`, no PHDRS, `.note.unaos.app` kept) |
 | `res/app.res`, `res/icon.svg` | NEW: name, signature `org.unaos.vug`, kind windowed, doctypes (section 2.8); stamped only by the vugcad builds (`build_one_vug_*` never call `una_res_stamp`) |
@@ -98,7 +106,7 @@ The staged name of the CAD image is open (section 7, item 1); this document writ
 | `doc_core::read` | `pub fn read(text: &str) -> Result<Doc, Refusal>` | unaos/libs/cad/doc_core/src/lex.rs:271 | .vug text -> Doc (NoLib: a `lib=` part refuses by name) |
 
 After C1 the app calls, instead of the host-shaped sequences above: `View::open_doc(&mut self, doc: Doc) ->
-Result<Model, String>` (the body of vug-view lib.rs:223-236: the ground quad of `GROUND_MM`, `journal.load`, face and
+Result<Model, String>` [R2: a constructor instead, returning `(View, Model)`; and C1 moves far more: ROUND 2 §R2.6] (the body of vug-view lib.rs:223-236: the ground quad of `GROUND_MM`, `journal.load`, face and
 body set, home on `shown()` else the ground; returns the ground model) and `journal::save_key(view: &View<X>, k: &str)
 -> bool` (lib.rs:144-145: `"Meta+s"`, or `"s"` with `!busy(&design)` and no edge tool). vug-view calls both, so the
 two faces read one definition. `WHEEL_DETENT_DY: f64` joins view.rs beside `Input::Wheel` (section 2.3).
@@ -111,12 +119,12 @@ two faces read one definition. `WHEEL_DETENT_DY: f64` joins view.rs beside `Inpu
 | surface VA | window base + 0x5000; flags word at base + 0x4000 + 0x20 (user-vug main.rs:3197-3226; the ELF-window apps' `landmark_base`, user-una main.rs:948 / :952) | the RO info page |
 | present | `SYS_WIN_PRESENT(win)` (30) / `SYS_WIN_PRESENT_ROWS(win, y0, y1)` (33) | syscall.rs:2593 / :2597 ; syscall.rs:6889 / :6894 |
 | resize | `INPUT_EV_WIN_RESIZE` (9, una-abi lib.rs:757): content w x h, stride unchanged | `wm::resize_notify` unaos/crates/kernel/src/video/wm.rs:29862 (both arches) |
-| close request | `INPUT_EV_CLOSE_REQ` (10, lib.rs:762); WM kills `CLOSE_REQ_BOUND_MS` = 3000 ms later (lib.rs:764) | x86 syscall.rs:30278 |
+| close request | `INPUT_EV_CLOSE_REQ` (10, lib.rs:762); WM kills `CLOSE_REQ_BOUND_MS` = 3000 ms later (lib.rs:764) | x86 syscall.rs:30278, inside `app_quit_request`, `#[cfg(feature = "wc")]` (syscall.rs:30267-30268) [R2: x86 + wc ONLY; aarch64 and x86 without wc send none] |
 
 Size limit: 288 x 288 on both arches: x86 `FB_WIN_MAX_W/H` unaos/crates/kernel/src/arch/x86_64/memory.rs:538-539
 (checked at syscall.rs:3573), aarch64 `boot.rs:101-102` and `mmu_tegra_el0.rs:200-201`. A larger request is -EINVAL.
-The cap is not published in una-abi; five apps mirror it as a literal (user-una main.rs:11 comment, user-midden :115,
-user-aether :112, user-lumen :183, user-stria :81). F2 asks for the cap and takes the info page's geometry; the
+The cap is not published in una-abi; [R2: SIX apps, not five] mirror it as a literal: user-una main.rs:102-103,
+user-midden :115-116, user-aether :112-113, user-lumen :183-184, user-stria :81-82, user-vug :1118-1119. F2 asks for the cap and takes the info page's geometry; the
 mirror is open point 4. Pixel format: ARGB8888 little-endian (bytes B, G, R, A); `Frame::rgba` is straight RGBA,
 so the blit swaps R and B per pixel into rows of stride `created_w * 4`. No shared RGBA->surface writer exists
 (Aether and Stria each blit their own); the blit is the face's "surface out" and stays in the app.
@@ -133,7 +141,7 @@ aarch64 :13165.
 | `INPUT_EV_MOUSE_REL` (3) | dx/dy | ignored (an ABS follows each REL: lib.rs:407-424) |
 | `INPUT_EV_BUTTON` (5) | the CURRENT mask (bit 0 primary) | XOR against the last mask: a set bit `i` -> `Press { button: Button::from_wire(i), mods: 0, x, y }` (bit index = wire number: 0 left, 1 right, 2 middle); a cleared bit -> `Release { x, y }` |
 | `INPUT_EV_WHEEL` (6) | i8 detent, + = away (`as u8 as i8`) | `Wheel { dy: -(d as f64) * WHEEL_DETENT_DY }` (the core zooms in on negative dy, view.rs:439-446) |
-| `INPUT_EV_KEY_DOWN` (1) | byte | the f2-ring-keys.txt map (docs/dev/evidence/wave36-seat/vugfacecore/f2-ring-keys.txt): 0x20..=0x7E the one char (`h 0 1 3 7 p l c a e o d f F t u U ?` and typed values), 0x1B "Escape", 0x0A/0x0D "Return", 0x08 "BackSpace", 0x7F "Delete", 0x1D/0x1C "Left"/"Right", 0x1F/0x1E "Up"/"Down"; 0x01..=0x1A dropped (no Vug Ctrl road) |
+| `INPUT_EV_KEY_DOWN` (1) | byte | the f2-ring-keys.txt map (docs/dev/evidence/wave36-seat/vugfacecore/f2-ring-keys.txt): 0x20..=0x7E the one char (`h 0 1 3 7 p l c a e o d f F t u U ?` and typed values), 0x1B "Escape", 0x0A/0x0D "Return", 0x08 "BackSpace", 0x7F "Delete", 0x1D/0x1C "Left"/"Right", 0x1F/0x1E "Up"/"Down", [R2: and 0x8F/0x90 "Page_Up"/"Page_Down" (una-abi `KEY_PGUP`/`KEY_PGDN`; no Vug row reads them on `()`)]; 0x01..=0x1A dropped (no Vug Ctrl road) |
 | `INPUT_EV_KEY_UP` (2) | byte | ignored (the face reads presses) |
 | `INPUT_EV_CHAR` (13) | scalar | `Key(<the char>)` |
 | `INPUT_EV_ACTION` (7) | discriminant (clipboard.rs:382) | 51 Undo -> "u", 52 Redo -> "U", 53 Help -> "?", 15 / 16 (Home / End on PC, TERMSEL2) -> "Home" / "End"; every other action dropped |
@@ -176,7 +184,9 @@ steps into a Vec until a short read), `doc_core::read`. Save: `Journal::save_tex
 The whole-file replace rule: `wholefile_core` is NOT on this line (it is on `exec-readside`, tip 0105c929a, last touched at 9a82921f7:
 `unaos/libs/fs/wholefile_core/src/lib.rs`), and its own header there says replacing a whole file is not in it ("the
 save rule ... failed review and was left out (the SAFE-SAVE plan, steps S2..S7)"). `SYS_RENAME` takes a root leaf only
-(ring3.md §7). So a ring-3 save today is truncate-then-write: a failure mid-write leaves a short file. F2 does not
+(ring3.md §7). [R2: WRONG. `SYS_PATH_WRITE` + `PATH_W_RENAME` (una-abi lib.rs:2582-2606, `vfs::ring3_rename` vfs.rs:3775-3815)
+renames any path on native UnaFS, both arches; and on a `selfdiag` kernel `PATH_W_TRUNC` is `put_file` = unlink, create,
+write (selfdiag.rs:146-150, vfs.rs:4003-4011), not a truncate. ROUND 2 §R2.1 is the save.] So a ring-3 save today is truncate-then-write: a failure mid-write leaves a short file. F2 does not
 write its own replace rule (it belongs in wholefile_core, owed SAFE-SAVE); the read-back compare names a short write
 on the corner line. Open point 5.
 
@@ -206,7 +216,7 @@ holds them separate (open point 6).
 4. A window surface larger than 288 x 288 (memory.rs:538-539, boot.rs:101-102): a fixed cap, not derived from the panel or memory (R90).
 5. A ring-3-readable heap ceiling: x86 arms `XWIN_CEIL[s]` = min(free kernel heap / 2, window) at launch (memory.rs:4730-4736) and a `SYS_SBRK` past it TERMINATES the asker (memory.rs:4375 -> `xwin_oom` :4747), with no way for ring 3 to read it.
 6. A ring-3-readable free-memory figure on aarch64: heap frames come from the 48 MiB kernel heap (allocator.rs:42; xwin.rs:28-30) with no per-slot ceiling; `SYS_SBRK` answers -ENOMEM at exhaustion (xwin.rs:399-405, -ENOMEM at :405).
-7. Atomic whole-file replace (section 2.6).
+7. [R2: WRONG, there IS a server: `PATH_W_RENAME`, una-abi lib.rs:2582-2606; ROUND 2 §R2.1] Atomic whole-file replace (section 2.6).
 8. The `.vug` file type (section 2.8).
 9. A `lib=` machine library beside a part: the host's `doc_host::DirLib` is std; ring 3 has no `doc_core::Lib`, so `read` (NoLib, lex.rs:1334) refuses such a part by name.
 10. Single allocations over 8 MiB: the ring-3 heap's largest class is 2^23 (heap.rs:23); a larger layout returns null. This one is a shared ring-3 core, not the kernel; C2 serves it.
@@ -219,7 +229,7 @@ buffer, flat shading from palette_core colours, the ground grid, the axis triad)
 sketch, edge tool, journal panel, corner line and help in the bitmap font (view.rs:279-285). No new rasteriser: this
 is the one both faces run (LEDGER SR1326-SR1327). The app's per-redraw path is:
 
-1. drain the ring (bounded per pass, as user-vug's `MAX_DRAIN_PER_FRAME`), each event through `View::input`, OR the
+1. drain the ring (bounded per pass, as user-vug's `MAX_DRAIN_PER_FRAME` [R2: superseded: no fixed 64, ROUND 2 §R2.7]), each event through `View::input`, OR the
    returned booleans; pointer moves coalesce for free (each is cheap; the render happens once);
 2. if any returned true: `render` -> swap R/B into the surface rows `0..h` -> `SYS_WIN_PRESENT_ROWS(win, 0, h)` (or
    `SYS_WIN_PRESENT`); drop the Frame (its three blocks return to the size-class free lists and are reused next frame);
@@ -306,12 +316,15 @@ that per block, so the budget is half of what is left after the face, minus a re
     budget_x86 = floor((C - face - R) / 2)
                = floor((62,648,320 - 1,761,194 - 131,072) / 2) = floor(60,756,054 / 2) = 30,378,027 B
 
+[R2: this number is an EXAMPLE only, not the budget. The budget is the caller's argument computed from room at run
+time, never a constant (ROUND 2 §R2.3); footprint is the program break, not `usage()`.]
+
 with C = H_win (holds while the kernel heap in use is under 143,138,816 B), the image at its 4 MiB estimate, the
 pocket at 288 x 288 as the face. The app computes the same formula at run time from H_win and `HEAP.usage()`.
-Study::budget (aarch64) = floor((min(H_win, A) - face - R) / 2) with A the free kernel heap at launch: UNMEASURED,
+Study::budget (aarch64) [R2: moot while compile-only] = floor((min(H_win, A) - face - R) / 2) with A the free kernel heap at launch: UNMEASURED,
 and strictly below 50,331,648 - 2 x image; it must also leave the kernel its own heap (no ceiling protects it).
 
-A refused allocation, per arch:
+A refused allocation, per arch [R2: the aarch64 column is the kernel's answer read from code; VUGCAD does not run there]:
 
 | where | aarch64 | x86 |
 |---|---|---|
@@ -322,11 +335,12 @@ A refused allocation, per arch:
 
 The app's two layers:
 
-1. Pre-flight (keeps the session): before an allocation whose size the app knows, it compares against
+1. [R2: superseded by §R2.3, against the BREAK, not `usage()`] Pre-flight (keeps the session): before an allocation whose size the app knows, it compares against
    `H_win - HEAP.usage().0` and refuses by name on the corner line (`Journal::disk = Some(Err(..))`), the document
    untouched: a resize (12 x w x h), a file read (its size), a save (the text's size).
 2. The panic path (ends the session, named, no fault): no_std's default alloc error handler panics with
-   "memory allocation of N bytes failed"; the app's `#[panic_handler]` (panic = abort) frees a 64 KiB block it took
+   "memory allocation of N bytes failed" [R2: 42 characters do not fit 288 / 8 = 36 glyphs, and the font has no
+   lowercase but o, d, f; the strip text is ROUND 2 §R2.3's]; the app's `#[panic_handler]` (panic = abort) frees a 64 KiB block it took
    at start, builds a rgba-only `Frame` strip (288 x 12 x 4 = 13,824 B, the 16 KiB class), `raster::text`s the
    upper-cased message into it, blits it over the bottom rows, presents, writes
    `[vugcad] refused cause=oom bytes=<N> live=<B> peak=<B>` to serial, then parks on the ring until Esc or a close
@@ -385,14 +399,14 @@ on x86_64 and aarch64) and the named host suites green.
 | # | commit | files | gate |
 |---|---|---|---|
 | C1 | vugface_core: `View::open_doc` + `GROUND_MM`, `journal::save_key`, `WHEEL_DETENT_DY`, moved from vug-view; vug-view calls them | vugface_core/src/{view,journal}.rs, tests/face.rs (+3 cases), vessels/vug-view/src/lib.rs | `cargo test -p vugface_core -p vug-view` (23 + 144 at the cut, + the new cases); `cargo check -p vugface_core --no-default-features`; the cube PNG sha unchanged |
-| C2 | vein_ring3 heap: `MAX_SHIFT` from `una_abi::USER_WINDOW_BYTES` (26) instead of 23 | vein_ring3/src/heap.rs (+1 test: a 16 MiB layout served from an arena) | `cargo test -p vein_ring3`; `./arroyo check` (Lumen, Una, Midden, Stria, Aether link this heap: announced by file) |
+| C2 | vein_ring3 heap: `MAX_SHIFT` from `una_abi::USER_WINDOW_BYTES` (26) instead of 23 [R2: 25, and the users are diag, holocron, net, una, midden, lumen; Stria and Aether carry their OWN heap copy: ROUND 2 §R2.5] | vein_ring3/src/heap.rs (+1 test: a 16 MiB layout served from an arena) | `cargo test -p vein_ring3`; `./arroyo check` |
 | C3 | user-vug: the `vugcad` bin behind feature `cad`, deps, lock, build-std alloc, the two ELF-window link scripts, `res/` | unaos/crates/user-vug/** (main.rs untouched), arroyo USER_CHECK_MATRIX (two rows; the row format gains a feature field, e.g. `user-vug+cad`, parsed into `--features cad`) | `./arroyo check`; the four crystal images byte-equal to their pre-C3 builds on both arches (the `"z"` cliff guard) |
 | C4 | arroyo: build and stage VUGCAD.ELF (x86: the build_user_una_x86 shape + `user_elf_window_check` + `una_res_stamp`; aarch64: `build_user_xwin_aarch64 user-vug VUGCAD "Vug CAD" --features cad --bin vugcad`) | unaos/arroyo | the builders print the window fit line; aarch64 build only |
-| C5 | the `.vug` type: MIME, `sniff_magic` row (`vug-doc version=`), EXT_TABLE row, TYPE_FACTS row; `res/app.res` doctypes | unaos/libs/sys/type_core/src/lib.rs, unaos/libs/sys/type_registry_core/src/lib.rs, user-vug/res/app.res | `cargo test -p type_core -p type_registry_core`; held until open point 5 is answered |
+| C5 [R2: DROPPED, type_core is not grown: ROUND 2 §R2.10] | the `.vug` type: MIME, `sniff_magic` row (`vug-doc version=`), EXT_TABLE row, TYPE_FACTS row; `res/app.res` doctypes | unaos/libs/sys/type_core/src/lib.rs, unaos/libs/sys/type_registry_core/src/lib.rs, user-vug/res/app.res | `cargo test -p type_core -p type_registry_core`; held until open point 5 is answered |
 | C6 | the typist leg, its spec pin, docs: vug.md VUG-FACE-1 F2 clause, ring3.md §4 row, cad README line, LEDGER row | unaos/arroyo, the x86 spec, docs | the named test below |
 
 THE NAMED TEST: `vugcad --selftest`, run by the shell's generic `run` verb (unaos/crates/kernel/src/shell.rs:5490 ->
-`run_program` :6604, argv `[path, "--selftest"]` -> x86 `run_user_image_argv` syscall.rs:16884, 5 s bound), typed by
+`run_program` :6604, argv `[path, "--selftest"]` -> x86 `run_user_image_argv` syscall.rs:16884, 5 s bound) [R2: superseded by `bg` + a marker wait, ROUND 2 §R2.9], typed by
 the existing `scripts/qmp_type.py` typist on an x86 QEMU leg with `UNAOS_WC=1` (the window path is the video stack),
 in the `x86_install_typist` shape (arroyo:5857: wait for the desktop's marker, type `run /apps/VUGCAD.ELF --selftest`,
 Enter). Zero kernel lines. The app's legs, all in one process:
@@ -420,30 +434,619 @@ opening a .vug (C5 held); the file leg on a QEMU leg with no writable home (SKIP
 
 ## 7. Open points
 
-1. The CAD image's name. VUG.ELF stays the crystal (section 1). `VUGCAD.ELF` makes the typed name `vugcad`; a
+1. [R2: DECIDED by the seat, ROUND 2 §R2.11] The CAD image's name. VUG.ELF stays the crystal (section 1). `VUGCAD.ELF` makes the typed name `vugcad`; a
    person's typed name is the glass (R82), so the seat routes it.
 2. Tab: the HID table types 0x09 (unaos/crates/kernel/src/drivers/xhci/mod.rs:101), but f2-ring-keys.txt (read at
    ebd115433) records no ring byte for it and mod.rs:236 names Tab as WC focus; whether a WC window receives a bare
    Tab was not settled from the code. Vug's Tab roads (fix card, proposal choice) are host photo roads with no UnaOS row.
 3. The aarch64 free kernel heap at the desktop (no record found), hence the aarch64 heap and Study::budget figures;
    and a real-model case in vugface_core tests/heap.rs (an STL of known T) to replace the per-triangle estimate.
-4. The 288 x 288 cap is mirrored, not published (user-midden main.rs:115, user-aether :112, user-lumen :183, user-stria :81, user-una's header :11): a `FB_WIN_MAX_W/H` const in una-abi (BP-ring3-1's kind) would
+4. The 288 x 288 cap is mirrored, not published (user-una main.rs:102, user-midden :115, user-aether :112, user-lumen :183, user-stria :81, user-vug :1118 [R2]): a `FB_WIN_MAX_W/H` const in una-abi (BP-ring3-1's kind) would
    let the six apps read one number; making the kernel read it too is a kernel line, not in F2.
-5. Save is truncate-then-write until wholefile_core's replace rule (SAFE-SAVE S2..S7) exists and folds onto this
+5. [R2: SETTLED, ROUND 2 §R2.1] Save is truncate-then-write until wholefile_core's replace rule (SAFE-SAVE S2..S7) exists and folds onto this
    line; READSIDE's `files::read_whole` also lives only on exec-readside.
-6. Whether C5's type_core / type_registry_core rows count against the kernel-growth gate (both crates link into the
+6. [R2: SETTLED, type_core not grown] Whether C5's type_core / type_registry_core rows count against the kernel-growth gate (both crates link into the
    kernel image; no kernel source line changes). Held separate for that answer.
-7. A missing argv[1] path as a new document targeted at it, and a dirty document when OPEN_ARG arrives (no host
+7. [R2: DECIDED, §R2.11] A missing argv[1] path as a new document targeted at it, and a dirty document when OPEN_ARG arrives (no host
    face rule exists for either; if wanted, they belong in the core beside `open_doc`).
 8. Whether the typist leg's QEMU image has a session home with a writable volume (SYS_WHOAMI / PATH_WRITE); without
    one the selftest is SKIP, and the leg needs a login or a staged home to reach PASS. Also whether the knob-parity
    gate (`./arroyo gates` row image-line) accepts an arroyo-only typist knob.
-9. CLOSE_REQ with a dirty document: the WM kills at 3000 ms (una-abi lib.rs:764); a save on close, or a DIALOG2
+9. [R2: DECIDED, §R2.11] CLOSE_REQ with a dirty document: the WM kills at 3000 ms (una-abi lib.rs:764); a save on close, or a DIALOG2
    alert (verb 20) asking, is a face decision not in the core.
-10. Whether `SYS_INPUT_WAIT` returns for a mailbox frame (OPEN_ARG) or only for input; if only input, the idle park
+10. [R2: SETTLED by design, §R2.7] Whether `SYS_INPUT_WAIT` returns for a mailbox frame (OPEN_ARG) or only for input; if only input, the idle park
    needs a bounded wait to see OPEN_ARG.
 11. `WHEEL_DETENT_DY`'s value (the host's dy is a pixel scroll; one HID detent has no host equivalent); and the
    default preset on UnaOS while no modifier reaches ring 3 (Una cannot pan; Onshape can).
 12. The dirty mark: the host shows `*` in the title (vug-view lib.rs:263-266); a ring-3 program-set title was not
    found in this read.
-13. The 5 s `run` bound on QEMU x86 for open + render + save: host time for these is milliseconds; QEMU time unmeasured.
+13. [R2: SETTLED, `bg` launch] The 5 s `run` bound on QEMU x86 for open + render + save: host time for these is milliseconds; QEMU time unmeasured.
+
+---
+
+# ROUND 2
+
+This section is read at `4a64b98b8`, like round 1. Every `[R2]` mark above points here. The coordinator's twelve seat
+decisions are taken as given; each subsection below says how the design meets one of them, from the code.
+
+## R2.0 Commit order (supersedes section 6's table)
+
+Each commit leaves `./arroyo check` green on both arches and the named host suites green. D1 is a dependency owned
+elsewhere, not an F2 commit.
+
+| # | commit | files | gate |
+|---|---|---|---|
+| S1 | **SAFESAVE-R3**: the ONE ring-3 whole-file save and read, in `vein_ring3::files` (R2.1). Lands BEFORE the face | `unaos/libs/sys/vein_ring3/src/files.rs` (+ `files/whole.rs` if the file passes 400 lines), its tests | `cargo test -p vein_ring3`: one test per failure-table row (R2.1), each cutting a fake path store at that step; `./arroyo check` |
+| S2 | the ring-3 heap's larger class (R2.5) | `unaos/libs/sys/vein_ring3/src/heap.rs` | `cargo test -p vein_ring3` (+1: a 16 MiB layout served from a fake grow); `./arroyo check` |
+| S3 | `vein_ring3::win`: the ONE window landmark, create, info-page geometry and RGBA / XRGB present (R2.6) | `unaos/libs/sys/vein_ring3/src/{lib,win}.rs` | `cargo test -p vein_ring3` (the swizzle and the 15/16 size walk on host); `./arroyo check` |
+| D1 | **KEYNAMECORE** (owed by the Stria line, not F2): `Named`, `NAMED`, `ring_byte`, `ring_key` and the CTRL bytes move out of `timeline_core::keys` into `unaos/libs/sys/keyname_core` (R2.6) | Stria line | its own suites |
+| C1 | vugface_core takes every face decision both faces hold (R2.6); vug-view calls it | `unaos/libs/cad/vugface_core/src/{session,file,view,journal,raster}.rs`, `tests/{face,heap}.rs`, `vessels/vug-view/src/{lib,journal}.rs` | `cargo test -p vugface_core -p vug-view`; `cargo check -p vugface_core --no-default-features`; the cube PNG sha unchanged |
+| C3 | user-vug: the `vugcad` bin (feature `cad`), its deps, lock, build-std `alloc`, named profile rows (R2.8), the two link scripts, `res/` | `unaos/crates/user-vug/**` (main.rs untouched), arroyo `USER_CHECK_MATRIX` + `check_user_arch` (R2.2) | `./arroyo check`; the four crystal images byte-equal before and after, on both arches |
+| C4 | arroyo + builder: the explicit-parameter recipes (R2.2); `VUGCAD.ELF` built and staged on x86 only | `unaos/arroyo`, `unaos/builder/src/main.rs` | the x86 build prints its window-fit line; no aarch64 caller |
+| C6 | the selftest leg (R2.9), its spec, docs (vug.md VUG-FACE-1 F2 clause, ring3.md §4 row, cad README, LEDGER row) | `unaos/arroyo`, `unaos/scripts/specs/x86-vugcad.spec`, docs | the named test |
+
+C3 needs D1 on this line. If D1 has not reached the CAD line when C3 starts, C3 stops. It does not write the ring-key
+table a second time.
+
+## R2.1 The ONE save: swap + adopt, in `vein_ring3::files`
+
+**Where it lives.** It goes in `vein_ring3::files`, not `wholefile_core`. The reasons are in the code:
+- `wholefile_core` is on neither this line nor main; it lives on `exec-readside` (tip 0105c929a).
+- Its header there (lib.rs:11-12) names the replace as owed (SAFE-SAVE S2..S7).
+- The swap is syscall-bound: `PATH_W_RENAME`, `PATH_W_UNLINK`, `SYS_ATTR_*`. That is `vein_ring3`'s layer, and every
+  ring-3 file reader already links `vein_ring3::files`.
+
+When READSIDE folds, the pure half (the step order and the adopt decision, with I/O injected) can move into
+`wholefile_core`, beside its read rule; the kernel's `put_file_atomic` (vfs.rs:4038-4060) can join it then. That is its
+own row, and it changes kernel lines.
+
+**What the kernel gives ring 3 today** (both arches, wherever `SYS_PATH_WRITE` is served):
+
+| verb | effect | where |
+|---|---|---|
+| `PATH_W_TRUNC` on a `selfdiag` kernel | `put_file`: an existing file is UNLINKED, created, then written | selfdiag.rs:146-150; vfs.rs:4003-4011 |
+| `PATH_W_TRUNC` on x86 without `selfdiag` | truncate in place (same inode) or create | x86 syscall.rs:30934-30941 |
+| `PATH_W_RENAME` | rename `from` to `to` as the caller; native UnaFS only | una-abi lib.rs:2582-2606; vfs.rs:3775-3815 |
+| `PATH_W_UNLINK` | unlink `path` as the caller | selfdiag.rs:136-141; x86 syscall.rs:30904 |
+
+`PATH_W_RENAME`'s answers:
+- `-ENOTSUP` when either end is not native UnaFS. This check runs BEFORE the source is looked up (vfs.rs:3785-3787).
+- `-EEXIST` when `to` exists (vfs.rs:3793).
+- 0 on success. The object id is kept, so its owner, grants and attribute rows travel (vfs.rs:3766).
+
+`selfdiag` is on every aarch64 image and on the x86 / tegra / pi image lines (arroyo:8472-8474).
+
+**The save: `files::replace(f, path, bytes, mime) -> Result<Saved, Refusal>`**, where `Saved { swapped: bool }`:
+
+1. Write `<path>.new`: `PATH_W_TRUNC | PATH_W_MKDIRS` on the first chunk, then appends of at most `PATH_IO_MAX`
+   (32 KiB) per call (files.rs:183-212's loop). Constraint: `path.len() + 4 <= PATH_IO_PATH_MAX` (255).
+2. `SYS_ATTR_SET(<path>.new, una:type = mime)`. Then copy the old file's attribute rows onto `.new`: `SYS_ATTR_LIST(path)`
+   gives the rows, and `SYS_ATTR_SET` writes each one except `una:type`. A row the kernel refuses is named, not fatal.
+3. `SYS_STAT(<path>.new)`: the size must equal `bytes.len()`. Then read it back in 32 KiB steps and compare byte by byte.
+4. **Probe and first commit in one call**: `PATH_W_RENAME(<path>.new -> path)`.
+   - `0` means there was no `path` (a first save): done, `swapped = true`.
+   - `-EEXIST` means native UnaFS with `path` present: go on to step 5.
+   - `-ENOTSUP` means FAT or a foreign volume: take the FAT road.
+   - Any other errno: unlink `.new` and refuse by name.
+5. `PATH_W_UNLINK(path)`. If it is refused and `SYS_STAT(path)` still answers, unlink `.new` and refuse by name.
+6. `PATH_W_RENAME(<path>.new -> path)`. Done, `swapped = true`.
+
+**FAT road** (only after step 4 answered `-ENOTSUP`):
+1. `PATH_W_TRUNC` write of `path`. On FAT this goes through `put_file`: unlink, create, write.
+2. Read `path` back.
+3. Unlink `<path>.new`.
+
+The result is `swapped = false`. The corner line says `SAVED <NAME> (NO SWAP ON THIS VOLUME: A CUT CAN LOSE IT)`.
+
+A `Files::Open` surface (SYS_OPEN, no PATH verbs) has no whole-file write: `O_CREAT` does not truncate (files.rs:214-232).
+So `replace` refuses by name, `save: this kernel offers no whole-file write`. No truncating fallback is invented.
+
+**The read: `files::read_whole(f, path, ceiling) -> Result<(Vec<u8>, Found), Refusal>`**
+- `SYS_STAT(path)` first (55, served on both arches: x86 syscall.rs:2625 -> `sys_attrsurf`, aarch64 :6873). Allocate ONCE
+  with `try_reserve_exact(size)`; a refusal is `Refusal::NoMemory(size)`. Then read to the size and one probe byte past it.
+- `files::size` (files.rs:167) reads the whole file through scratch. It stays for `Files::Open` only.
+- **Adopt on open**:
+  - If `path` answers `-ENOENT` and `<path>.new` exists: native UnaFS renames `.new` to `path` and reads it
+    (`Found::Recovered`); on FAT `.new` is read as is (`Found::RecoveredFat`, and the next save writes `path`).
+  - If both exist, `path` is read and `Found::NewBeside` is returned. The face names it ("<NAME>.NEW IS BESIDE IT") and
+    never adopts it over an existing file.
+  - If neither exists: `Err(Refusal::Absent)`. The CAD face then opens a new document at that path (R2.11).
+- **Also new**: `files::unlink(f, path)` over `PATH_W_UNLINK`, and `files::stat(f, path)`. The `next::` mirror
+  (files.rs:21-33) is replaced by `una_abi::` names (lib.rs:1299-1307, :2605), because the numbers are on this line.
+
+**Failure table** (native UnaFS, `selfdiag` or not):
+
+| cut or failure at | on disk after | next open (`read_whole`) | on screen at save |
+|---|---|---|---|
+| step 1 (writing `.new`) | `path` old and whole; `.new` partial | reads `path`; names `.new` beside | refusal named, document stays dirty |
+| step 2 (an attribute row refused) | as step 3 | | the row named; the save goes on |
+| step 3 (read-back differs or short) | `path` old and whole; `.new` unlinked | reads `path` | `SAVE: READ-BACK DIFFERS` |
+| between 3 and 5 (crash) | `path` old and whole; `.new` new and whole | reads `path` (old); names `.new` beside | |
+| step 5 (unlink refused) | `path` old and whole; `.new` unlinked | reads `path` | `SAVE: <NAME> CANNOT BE REPLACED` |
+| **between 5 and 6** (the cut window) | NO `path`; `.new` new and whole | ADOPTS `.new` (rename, then read) | |
+| step 6 refused (`-EEXIST`: another writer made `path` in the window) | the other writer's `path`; `.new` new and whole (the only copy of this save) | reads `path`; names `.new` beside | `SAVE: <NAME>.NEW KEPT` |
+| FAT road, during the `path` write | `path` absent or partial; `.new` whole | absent: reads `.new`; partial: reads the partial `path` (cannot be told apart) | the save was already named as not swapped |
+
+**What crosses the swap** (native):
+
+| what | effect | source |
+|---|---|---|
+| object | the saved file is the `.new` object; the old object is unlinked at step 5 | |
+| owner | the saver (the creator of `.new`). In the saver's own home this is the same principal | |
+| `grants:<p>` rows | carried only if `SYS_ATTR_SET` accepts them from the caller (not read here: open point R2-3); a refused row is named | |
+| attribute rows | `una:type` set; others carried as above | |
+| FILEVERSIONS ring | the OLD object's versions are RELEASED with its inode at the unlink, so a swap save keeps NO version of the previous contents | unafs fs.rs:2850-2854; versions.rs header: "`unlink` releases every version with the inode" |
+| NSGEN | bumped by the rename | vfs.rs:3758-3759 |
+
+Contrast: a truncate in place (x86 without `selfdiag`) keeps the inode and makes a version (versions.rs: "truncate_data
+shrinking"). The swap trades the version history for safety against a cut. Open point R2-1.
+
+## R2.2 Build recipes: exact arroyo and builder lines (C3, C4)
+
+**aarch64 recipe** (arroyo:4655-4664 before, after; the rest of the function is unchanged):
+
+```
+before 4655  build_user_xwin_aarch64() {
+before 4656      local crate="$1" name="$2" what="$3"; shift 3
+after        build_user_xwin_aarch64() {   # $1 crate dir, $2 NAME, $3 what, $4 link script (in the crate dir), $5 bin, $6.. cargo args
+after            local crate="$1" name="$2" what="$3" ld="$4" exe="$5"; shift 5
+after            local tdir="${WORKSPACE_DIR}/crates/${crate}/target"; [ "$exe" = "$crate" ] || tdir="${tdir}/${exe}"   # a second bin of a crate builds apart
+
+before 4661      RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/${crate}/${crate}.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000" \
+before 4662        cargo build --release -Z json-target-spec "$@"
+after            RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/${crate}/${ld} -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000" \
+after              cargo build --release -Z json-target-spec --target-dir "$tdir" --bin "$exe" "$@"
+
+before 4664      local bin="${WORKSPACE_DIR}/crates/${crate}/target/aarch64-base/release/${crate}" f="${WORKSPACE_DIR}/target/${name}.ELF" out
+after            local bin="${tdir}/aarch64-base/release/${exe}" f="${WORKSPACE_DIR}/target/${name}.ELF" out
+```
+
+The five callers (arroyo:4695-4699) each gain their own two words, so their paths and bytes do not change
+(`tdir` equals the old directory when `exe` = `crate`):
+
+```
+build_user_lumen_aarch64()  { build_user_xwin_aarch64 user-lumen  LUMEN  "Lumen app"  user-lumen.ld  user-lumen  --features cryptocore; }
+build_user_midden_aarch64() { build_user_xwin_aarch64 user-midden MIDDEN "Midden app" user-midden.ld user-midden; }
+build_user_una_aarch64()    { build_user_xwin_aarch64 user-una    UNA    "Una IDE"    user-una.ld    user-una; }
+build_user_aether_aarch64() { build_user_xwin_aarch64 user-aether AETHER "Aether app" user-aether.ld user-aether --target "${WORKSPACE_DIR}/aarch64-base.json"; }
+build_user_stria_aarch64()  { build_user_xwin_aarch64 user-stria  STRIA  "Stria app"  user-stria.ld  user-stria  --target "${WORKSPACE_DIR}/aarch64-base.json"; }
+```
+
+There is NO `build_user_vugcad_aarch64` and no aarch64 caller (R2.4).
+
+**x86 recipe**: there is no generic one today; each app has its own function (e.g. `build_user_stria_x86`,
+arroyo:4556-4575). C4 adds the generic twin right after `build_user_stria_x86` and uses it for VUGCAD only. Moving the
+other x86 apps onto it is owed in their own rows.
+
+```
+build_user_xwin_x86() {   # $1 crate dir, $2 NAME (target/<NAME>-X86.ELF), $3 what, $4 link script, $5 bin, $6.. cargo args
+    local crate="$1" name="$2" what="$3" ld="$4" exe="$5"; shift 5
+    local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
+    local tdir="${WORKSPACE_DIR}/crates/${crate}/target"; [ "$exe" = "$crate" ] || tdir="${tdir}/${exe}"
+    local f="${WORKSPACE_DIR}/target/${name}-X86.ELF"
+    echo -e "${COLOR_YELLOW}⚡ Building x86 ring-3 ${what} (crates/${crate} --bin ${exe} → target/${name}-X86.ELF, ELF window)...${COLOR_RESET}"
+    mkdir -p "${WORKSPACE_DIR}/target"
+    cd "$WORKSPACE_DIR/crates/${crate}"
+    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/${crate}/${ld} -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000" \
+      cargo build --release -Z json-target-spec --target "${WORKSPACE_DIR}/x86_64-unknown-none.json" --target-dir "$tdir" --bin "$exe" "$@"
+    cd "$WORKSPACE_DIR"
+    emit_user_syms "${tdir}/x86_64-unknown-none/release/${exe}" "${name}"
+    "$TOOLBIN/llvm-objcopy" --strip-all "${tdir}/x86_64-unknown-none/release/${exe}" "$f"
+    [ -s "$f" ] || { echo -e "${COLOR_RED}ERROR: ${name}-X86.ELF missing/empty — x86 ${name} build failed${COLOR_RESET}"; exit 1; }
+    local pmach; pmach="$(od -An -tx1 -j18 -N2 "$f" | tr -d ' \n')"
+    [ "$pmach" = "3e00" ] || { echo -e "${COLOR_RED}ERROR: ${name}-X86.ELF e_machine is ${pmach}, want 3e00 (EM_X86_64=62 LE)${COLOR_RESET}"; exit 1; }
+    user_elf_window_check "$f" "${name}-X86.ELF"
+    una_res_stamp "${WORKSPACE_DIR}/crates/${crate}" "$f"
+    echo -e "${COLOR_GREEN}✅ x86 ring-3 ${what}: ${name}-X86.ELF${COLOR_RESET}"
+}
+build_user_vugcad_x86() { build_user_xwin_x86 user-vug VUGCAD "Vug" user-vugcad-x86.ld vugcad --features cad; }   # VUGF2
+```
+
+`build_user_vugcad_x86` is called on the five x86 lines where `build_user_stria_x86` is called today: arroyo:4872
+(`launch_x86_64`), :5935 (`test_x86_64`), :10105 (`esp_x86`), :10170 (`vm_image`), :10219 (`fat_img`). Each gets the line
+`    build_user_vugcad_x86  # VUGF2: target/VUGCAD-X86.ELF — staged as APPS/VUGCAD.ELF`.
+
+**Check matrix** (C3). Two rows: one after arroyo:6397 (x86_64) and one after :6413 (aarch64). Each has its own feature
+and its own target directory:
+
+```
+  "user-vug+cad  x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vugcad-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
+  "user-vug+cad  aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vugcad.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
+```
+
+`check_user_arch` reads the `+feature` suffix (before, after):
+
+```
+before 6436          read -r _crate _arch _tgt _rustflags <<< "$_row"
+after                read -r _crate _arch _tgt _rustflags <<< "$_row"
+after                local _feat=""; case "$_crate" in *+*) _feat="${_crate#*+}"; _crate="${_crate%%+*}" ;; esac   # VUGF2: crate+feature, own target dir
+before 6444          if RUSTFLAGS="$_rustflags" cargo check --release -Z json-target-spec $_targ_arg; then
+after                if RUSTFLAGS="$_rustflags" cargo check --release -Z json-target-spec $_targ_arg ${_feat:+--features "$_feat" --target-dir "target/check-$_feat"}; then
+before 6445              echo -e "${COLOR_GREEN}  ✅ ${_crate} (${_arch})${COLOR_RESET}"
+after                    echo -e "${COLOR_GREEN}  ✅ ${_crate}${_feat:++$_feat} (${_arch})${COLOR_RESET}"
+before 6447              echo -e "${COLOR_RED}  ❌ ${_crate} (${_arch}) FAILED to compile${COLOR_RESET}"
+after                    echo -e "${COLOR_RED}  ❌ ${_crate}${_feat:++$_feat} (${_arch}) FAILED to compile${COLOR_RESET}"
+before 6448              _failed="${_failed} ${_crate}"
+after                    _failed="${_failed} ${_crate}${_feat:++$_feat}"
+```
+
+**Builder** (`unaos/builder/src/main.rs`, a host program, not the kernel):
+- After the STRIA block (main.rs:1533-1542), a VUGCAD block in its shape: copy `target/VUGCAD-X86.ELF` to the ESP's
+  `APPS/VUGCAD.ELF` when present, else print `VUGCAD: target/VUGCAD-X86.ELF absent`.
+- In the DATA volume's list (main.rs:1641+), after the `AETHER-X86.ELF` row (:1668), the row
+  `(target_dir.join("VUGCAD-X86.ELF"), "VUGCAD.ELF"),`.
+
+## R2.3 Memory (supersedes section 4.4's pre-flight and budget)
+
+**Footprint is the break.**
+- `SizeClassHeap` never splits or merges blocks and never returns memory (heap.rs:9-14). A freed block waits on its
+  class's free list (heap.rs:138-142).
+- `usage()` counts live blocks by class size (heap.rs:104). It is NOT what the kernel has granted.
+- The footprint is `SYS_SBRK(0) - base`. `base` is the `SYS_SBRK(0)` answer the app takes at `_start`, before its first
+  allocation.
+- `realloc` across classes allocates the new block, copies, then frees (heap.rs:166+), so it holds old + new while it
+  runs.
+
+**Room.**
+
+    room = top - stack - 4096 - SYS_SBRK(0)
+
+- `top` is the window's end: `USER_XWIN_VA_X86 + USER_WINDOW_BYTES` on x86, `args().window_base() + USER_WINDOW_BYTES`
+  on aarch64.
+- `stack` is the app's own `PT_GNU_STACK` `p_memsz`, read from its ELF headers at `__ehdr_start`. That is the
+  `-z stack-size` its build passed, so the app holds no literal for it.
+- When the kernel memory job publishes `SYS_MEM_ROOM` (79) in una-abi, `room` is its answer; until then, the break
+  arithmetic. user-vug writes no literal 79 (a hand-typed syscall number would be a second copy of the ABI).
+- On x86 a per-slot ceiling below `top` exists and cannot be read (section 2.9 item 5). On the recorded desktops the
+  window binds first (section 4.1). Below that, a crossing is the kernel's named oom kill until the memory job turns it
+  into a refusal.
+
+**What one allocation of `n` bytes can need.** The heap grows by `want = max(c + min(c, 4096), 65,536)`, where `c` is
+`n` rounded up to its class (heap.rs:108-131, the grow at :119; GROW_MIN heap.rs:27). Every allocation the app sizes itself is
+pre-flighted against `room >= need(n)`:
+- before `render`: `3 x need(4 w h) + need(16 V)`, with V = the shown model's vertex count;
+- a file read: `need(size)` from `SYS_STAT`;
+- a save: the text, its read-back and the request buffer.
+
+A failed pre-flight is named on the corner line (`NO ROOM: <N> B NEEDED, <R> B FREE`) and the document is untouched.
+
+**What is counted** (288 x 288 granted window, n = 82,944 px; POCKET; an ESTIMATE, not measured on target):
+
+| item | formula | exact B | in classes (upper) B |
+|---|---|---|---|
+| frame (rgba, inv_z, id) | 3 x 4n | 995,328 | 1,572,864 |
+| per-frame `proj` Vec | 16 B per shown vertex (`Option<Sv>`, raster.rs:131-151) | 16 V | 16,384 (V <= 1,024, estimate) |
+| model, document, one regenerate | measured non-frame part (section 4.2) | 94,165 | 188,330 |
+| undo + redo history | `UNDO_DEPTH` (64, journal.rs:40) undo + up to 64 redo + 1 current Doc; D = "a few hundred bytes a statement" (journal.rs:38-39) x 15 statements = 4,500 (estimate) | 580,500 | 1,161,000 |
+| save text + read-back | 2 x T, T = 547 (POCKET's text) | 1,094 | 2,048 |
+| path request buffer | 16 + 255 + 32,768 = 33,039 | 33,039 | 65,536 |
+| panic reserve | strip w x 28 x 4 (two text lines at 12 px pitch + 4) + 64 B message | 32,320 | 32,832 |
+| waiter thread stacks (R2.7) | two `.bss` arrays (not heap) | 0 | 0 |
+| **total** | | 1,736,446 + 16 V | 3,038,994 |
+
+The 64 KiB refusal reserve of round 1 becomes this derived strip: 288 x 28 x 4 = 32,256 B, class 32,768.
+
+**`UNDO_DEPTH` takes the caller's limit.** C1 adds `Journal::set_depth(n)`, defaulting to `UNDO_DEPTH`, so both faces
+keep 64. The UnaOS face sets `n = min(UNDO_DEPTH, floor(room_share / (2 x D_now)))`, where:
+- `room_share` is a quarter of the room left after the frame and the reserve;
+- `D_now` is the current document's text size times the measured 8x text-to-Doc factor (estimate: open point R2-4).
+
+**The study budget.** It is the caller's argument, computed when the call is made:
+
+    Study::budget = floor((room_now - reserve) / 2)
+
+- `room_now` is `SYS_MEM_ROOM`'s answer, or the break arithmetic.
+- The /2 covers power-of-two rounding.
+- It is never a constant and never a figure from a document. vugface_core does not link fea_core today, so no call site
+  exists yet. Round 1's 30,378,027 B is only an example of this formula on one recorded desktop.
+
+**Refusal strip.** It fits the granted width:
+- `cols = floor(w / 8)` (the glyph advance, raster.rs:405-425).
+- Text uses only the font's characters: the digits, the 26 capitals, `: _ / ( ) , [ ] > + ? . - !` and `o d f`
+  (raster.rs:338-401).
+- Line 1: `OUT OF MEMORY: <N> B`, 25 characters for a 10-digit N. Line 2: `ESC CLOSES`.
+- A line longer than `cols` is cut at `cols`.
+
+## R2.4 aarch64: COMPILE-ONLY, staged on no image
+
+- VUGCAD has a check-matrix row on aarch64 (C3). Nothing builds an aarch64 image of it and no aarch64 image stages it
+  (R2.2: no caller) until the kernel's per-program memory rule lands.
+- Every aarch64 sentence in rounds 1 and 2 describes what the kernel code would answer: `SYS_SBRK`'s -ENOMEM
+  (xwin.rs:390-405), the 48 MiB kernel heap (allocator.rs:42), `IMAGE_CAP` (xwin.rs:54). None of it is a run.
+- The aarch64 ELF size is unmeasured. The 12,582,912 B cap remains the bar for the day it is staged.
+
+## R2.5 C2: the heap's larger class, and who it touches
+
+**The change.** `MAX_SHIFT` becomes the largest class that can fit the window at all:
+
+    MAX_SHIFT = una_abi::USER_WINDOW_BYTES.ilog2() - 1 = 25   (32 MiB)
+
+A 2^26 block would need the whole 64 MiB window, which also holds the image and the stack. Whether a given request
+fits at run time is answered by the grow: `take` returns null when `SYS_SBRK` refuses (heap.rs:122). So the effective
+limit is min(what is wanted, what fits the window). `CLASSES` goes from 20 to 22, and the free-list array grows by
+16 B.
+
+**The six programs that link this heap** (`#[global_allocator] static HEAP: vein_ring3::heap::Heap`):
+user-diag main.rs:8, user-holocron :7, user-net :34, user-una :99, user-midden :112, user-lumen :98.
+user-aether and user-stria carry their OWN copy of the heap (user-aether/src/heap.rs:58-59, user-stria/src/heap.rs:59-60).
+That is a duplicate, and C2 does not touch it. user-big uses a bare `Sbrk` allocator (user-big main.rs:89-90).
+
+**Effect.** A single request between 8 MiB and 32 MiB used to get null at once (heap.rs:78, :147). Now it reaches
+`SYS_SBRK`:
+
+| program | its own 8 MiB+ requests found | before | after |
+|---|---|---|---|
+| diag, holocron, net | none in their crates; plain allocations abort on null (`handle_alloc_error`) | abort | x86: granted, or the ceiling kill (a named toast) if past `XWIN_CEIL`; aarch64: granted or -ENOMEM -> abort as before |
+| una, midden, lumen | `txt.rs` readers cap at `FACE_MAX` 4 MiB (una txt.rs:19, midden :22, lumen :27) and `try_reserve` in 32 KiB steps; a doubling Vec reaches the 8 MiB class at most, so unchanged | | unchanged |
+| una (through git_core -> pixel_core) | pixel_core's decoders `try_reserve` (pixel_core lib.rs, png/decode.rs, jpeg.rs, gif.rs, webp.rs, svg.rs) | a decode over 8 MiB got a handled `Err` | x86: granted, or the ceiling KILL where it used to be a handled refusal, until the kernel memory job makes the ceiling a refusal; aarch64: granted, or -ENOMEM -> the handled `Err` as before |
+
+## R2.6 ONE COPY: what C1 moves into vugface_core, and the two shared pieces
+
+**C1 moves these from vessels/vug-view into vugface_core.** vug-view then holds only its std I/O behind a trait.
+
+| decision | from | to |
+|---|---|---|
+| dispatch by extension: `vug` document; `stl`/`ply`/`obj` mesh; `png`/`jpg`/`jpeg` or `pixel_core::sniff` photo | lib.rs:75-87 | `file::kind_of(name, head) -> Kind` (pixel_core is already in the closure through zip_core). On `()` a photo is refused by name ("PHOTO: NOT ON THIS FACE", until F1-PHOTO) |
+| the save target beside an opened mesh or photo (`with_extension("vug")`) | lib.rs:92 | `file::save_target(opened) -> String` (a str rule over `/`) |
+| the typed-path rule (absolute as typed; relative beside the opened file) | vug-view journal.rs:18-26 | `file::beside(opened, typed) -> String` |
+| the claimed rule (no target -> "no file"; an existing file not opened or written by the face -> refused by name) | lib.rs:249-253 | `Session::save` |
+| the save sequence and its corner text (`save_text`, write, `mark_saved`, `claimed = true`, `disk = "saved <name>"`) | lib.rs:240-260 | `Session::save(&mut self, io: &mut impl DiskIo)`; the write is `io.replace` (host: `write_atomic`, lib.rs:271-288; UnaOS: `vein_ring3::files::replace`) |
+| Save As: the field keys, the armed overwrite, `.vug` added, the old target restored on failure | lib.rs:295-366 | `Session::save_as_key` / `save_as_enter` |
+| the key order: help -> `X::line_key` (a Face row: deviation's `:` line, host only) -> save-as field -> save predicate -> `View::key` -> `X::follow` | lib.rs:142-153 | `Session::key` |
+| `take_photo` BEFORE `journal.load`: the photo statement and its line removed, kept off the journal | lib.rs:447-456, called at :211 | `file::take_photo(doc) -> (Doc, Option<(String, f64)>, Option<H>)`; the path is resolved through `file::beside`. `photo_text` (lib.rs:481+) becomes a Face row `X::save_bytes` (identity on `()`) until F1-PHOTO |
+| open over the ground quad, `GROUND_MM` (lib.rs:204), home on what is shown | lib.rs:204, :219-235 | the constructor `Session::open_doc(doc, size, preset) -> Result<(View<X>, Model), String>` |
+| the title and its dirty mark | lib.rs:263-266 | `Session::title()` |
+| the opening size (800, 600) | vug-view main.rs:48 | `OPEN_SIZE`; the UnaOS face walks down from it (below) |
+| the wheel detent | (new) | `WHEEL_DETENT_DY` beside `Input::Wheel` |
+| **the click picks what is drawn** | view.rs:431 picks against the model passed in; a document passes the GROUND quad (lib.rs:157-160 with `Viewer::new(ground)`, :222), while `render` draws `design.shown()` (raster.rs:113-114) | the click resolves against `design.shown()` when present, the render's rule. A behaviour change on the host too; tests/face.rs gains a document-pick case |
+| Save / close of a dirty document asks; the three answers | (new, seat R2.11) | `Session::must_ask()`, `Session::answer(Ask, Button)`; the text and the button labels live in the core |
+
+`trait DiskIo { fn exists(&self, p: &str) -> bool; fn read(&mut self, p: &str) -> Result<Vec<u8>, String>; fn replace(&mut self, p: &str, b: &[u8], mime: &str) -> Result<bool, String>; }`
+(`Ok(true)` = the swap road). vug-view's `Viewer` keeps `model`, a `Session`, its photo and deviation roads behind
+`impl Face for Ext`, and its std I/O.
+
+**Ring-byte to key name: no new table.** The map exists once: `timeline_core::keys::{NAMED, ring_byte, ring_key}`
+(keys.rs:440-575 at ebd115433). It is on the Stria line, not on main or this line, and it lives in a media crate.
+- D1 (KEYNAMECORE) moves `Named`, `NAMED`, the CTRL byte constants, `ring_byte` and `ring_key` into a neutral new crate,
+  `unaos/libs/sys/keyname_core` (no_std, no deps). timeline_core re-exports them. The Stria line's owner (the rmbp seat,
+  the `exec-rmbp-striafacehelp` lane) moves it.
+- The CAD face then maps:
+  - `ring_key(b)` -> `(Key, mods)`;
+  - a `Key::Char(c)` with mods 0 -> `Input::Key` of that one character;
+  - a `Key::Named(n)` -> `Input::Key(NAMED[n].1)` (its GTK spelling, the spelling vugface_core reads);
+  - anything with mods != 0 -> dropped (Vug binds no Ctrl chord).
+
+**One surface writer: `vein_ring3::win`** (S3), for Vug, Aether and Stria. It holds:
+- `landmark_base()`: ONE copy of the window base: `USER_BASE_X86` on x86, the args page's `window_base` elsewhere. Today
+  each app has its own copy (user-stria main.rs:156-169, user-una main.rs:948-958, and others).
+- `Win::create_largest(wish: (u32, u32)) -> Result<Win, i64>`.
+- `Win::geometry() -> (w, h, stride)` from the RO info page entry at `0x40 + r * 0x20`: magic `UWIN`, id, w, h, stride,
+  size, offset (x86 syscall.rs:3306-3330; the aarch64 layout is the same by its doc).
+- `present_xrgb(&[u32])`: Stria's `0xFF00_0000 | c` (user-stria main.rs:180-186).
+- `present_rgba(&[u8], w, h)`: `0xFF << 24 | r << 16 | g << 8 | b` per pixel, rows at the granted stride.
+
+Aether's and Stria's move onto it is owed in their own lanes' rows. F2 adds only the module and its first caller.
+
+**No new literal 288.** `create_largest` asks for `OPEN_SIZE` and steps both sides down by 15/16 while
+`SYS_WIN_CREATE` answers `-EINVAL`. A refused size costs nothing: the geometry test comes before any allocation
+(x86 syscall.rs:3573-3575). From 800 x 600 the walk takes 17 refusals and keeps 284 x 213 at the 288 cap. The granted
+geometry is then read from the info page, never assumed. A published cap constant would remove the walk (open
+point R2-2).
+
+## R2.7 Idle wake, the Save road, and close
+
+**Idle wake.** One futex word, `wake: AtomicU32` with bits INPUT and MAIL. The main loop waits on it with
+`SYS_FUTEX(FUTEX_WAIT, &wake, 0)` (una-abi lib.rs:222).
+
+| thread | loop |
+|---|---|
+| input waiter | `SYS_INPUT_WAIT` (it dequeues nothing, lib.rs:226-228). Set INPUT and `FUTEX_WAKE`. Then wait on `drained` until the main loop has drained the ring, so it does not spin while the ring is non-empty |
+| mailbox waiter | the only caller of `una_abi::mbox_recv(.., 0, keep)` (blocking; lib.rs:3518) after start-up, into a one-frame slot. Set MAIL and `FUTEX_WAKE`. Wait on `slot_free` until the main loop has taken the frame |
+| main | swap `wake` to 0. If it was 0, `FUTEX_WAIT`. If INPUT: drain `SYS_INPUT_POLL` to `-EAGAIN`, then post `drained`. If MAIL: take the frame (`BUS_VERB_OPEN_ARG`, lib.rs:3181), then post `slot_free`. Render once if anything asked for a redraw |
+
+Notes:
+- Both waiters run on `SYS_THREAD_SPAWN` (lib.rs:205-208) with `.bss` stacks (the crystal's pattern).
+- The menu publish (`bus_ask`, lib.rs:3492) happens BEFORE the mailbox waiter starts, so no `MRECV` reply is taken by the
+  wrong thread.
+- The drain has no fixed 64-event bound. It runs to `-EAGAIN`, but stops early once the time since the pass began
+  exceeds the last render's measured time, so input and drawing share the time and a pointer flood cannot freeze the
+  frame (the UVUG-9 signature, user-vug main.rs:2410).
+
+**Save / Save As road: the app menu** (APPMENU, una-abi lib.rs:733-752).
+- At start the app publishes `BUS_VERB_MENU_PUBLISH` (7) with `File > Save (id 1)`, `Save As (id 2)`, `Close (id 3)`.
+- A pick arrives as `INPUT_EV_MENU_PICK` (8) with the item id. It is delivered on both arches (video/appmenu.rs:192,
+  :195).
+- Save runs `Session::save`. Save As opens the core's Save As field (typed path, R2.6); there is no file picker
+  (section 2.9 item 2).
+- Plain `s` still saves through the core's predicate. Menu items carry no shortcut field (`MenuWireItem`,
+  lib.rs:789-796), so Cmd+S still has no server.
+
+**Close and a dirty document.**
+
+| case | x86 + wc | x86 without wc | aarch64 |
+|---|---|---|---|
+| a close request arrives | `INPUT_EV_CLOSE_REQ` (`app_quit_request`, `#[cfg(feature = "wc")]`, x86 syscall.rs:30267-30278). Clean: exit 0. Dirty: the Save / Don't Save / Cancel sheet (R2.11) within the 3000 ms bound (lib.rs:764) | no close request exists | not staged (R2.4); the kernel sends no close request there |
+| the bound passes with the sheet still up | the WM kills the app; the edits since the last save are lost, and the file on disk is whole (R2.1) | | |
+
+Seat decision R2.11 asks for a dialog on close. The 3000 ms kill bound means an unanswered sheet ends the app; the file
+on disk stays whole, but the edits are lost. That conflict is open point R2-5.
+
+## R2.8 Profile and build-std (supersedes section 1's profile row)
+
+- `.cargo/config.toml`: `build-std = ["core", "compiler_builtins", "alloc"]`, keeping
+  `build-std-features = ["compiler-builtins-mem"]`. These are the three standard-library packages built from source.
+  The crystal links `core` and `compiler_builtins` and no `alloc`.
+- The root profile stays `opt-level = "z"`, `panic = "abort"`, `lto = true` (Cargo.toml:42-45).
+- One override row per CAD package, by name, so no row can match `core`, `compiler_builtins`, `alloc` or `una-abi`:
+
+```
+[profile.release.package.vugface_core]  opt-level = "s"
+[profile.release.package.doc_core]      opt-level = "s"
+[profile.release.package.brep_core]     opt-level = "s"
+[profile.release.package.sketch_core]   opt-level = "s"
+[profile.release.package.mesh_core]     opt-level = "s"
+[profile.release.package.geom_core]     opt-level = "s"
+[profile.release.package.make_core]     opt-level = "s"
+[profile.release.package.scan_core]     opt-level = "s"
+[profile.release.package.palette_core]  opt-level = "s"
+[profile.release.package.zip_core]      opt-level = "s"
+[profile.release.package.git_core]      opt-level = "s"
+[profile.release.package.crypto_core]   opt-level = "s"
+[profile.release.package.pixel_core]    opt-level = "s"
+[profile.release.package.vp8_core]      opt-level = "s"
+[profile.release.package.raw_core]      opt-level = "s"
+[profile.release.package.yuv_core]      opt-level = "s"
+[profile.release.package.svg_core]      opt-level = "s"
+[profile.release.package.font_core]     opt-level = "s"
+[profile.release.package.probe_core]    opt-level = "s"
+[profile.release.package.vein_ring3]    opt-level = "s"
+[profile.release.package.keyname_core]  opt-level = "s"
+[profile.release.package.libm]          opt-level = "s"
+```
+
+(TOML spells each row as a table header with its key on the next line.) The vugcad bin's own code is the root package,
+so it shares the crystal's `"z"`. The guard is C3's byte compare of VUG / VUGC / VUGX / VUGK on both arches.
+
+## R2.9 The test (supersedes section 6's named test)
+
+**Staging and launch.**
+- Knob: `UNAOS_VUGCADTYPIST=1` on `./arroyo test <secs>` (x86 QEMU, `test_x86_64`, arroyo:5925). It is arroyo-only, like
+  `UNAOS_INSTTYPIST` (arroyo:6147-6158).
+- It selects `scripts/specs/x86-vugcad.spec`, the `UNAOS_SPLASHLANE` pattern (arroyo:5494).
+- It arms `x86_vugcad_typist` beside the install typist. The sidecar `target/vugcad-typist.log` is removed first and
+  unconditionally (the PTRPRESS rule, arroyo:6131).
+- `test_x86_64` builds VUGCAD (R2.2) and the builder stages `APPS/VUGCAD.ELF` (R2.2).
+- No `UNAOS_WC`: `SYS_WIN_CREATE` is always compiled on x86 (syscall.rs:2590-2592), and the test reads the app's own
+  surface, not the panel.
+- The typist holds on `[crispy] theme=` and `:: zeolite: resolver bound :53` (the markers of arroyo:5867), then types
+  `bg /apps/VUGCAD.ELF --selftest` and Enter.
+- `bg` (shell.rs:6172 -> `bg_program` :6936) passes argv and detaches, so there is no 5 s bound. The leg's wall is
+  `<secs>`, and the spec waits for the app's own line.
+
+**The legs, one process.**
+
+1. **geometry**: `Win::create_largest(OPEN_SIZE)`. Read the info page entry; print `geom=<w>x<h> stride=<s>`.
+2. **open**: `fixtures::POCKET`, moved from tests/heap.rs:107 into vugface_core so the test and the app read ONE copy ->
+   `doc_core::read` -> `Session::open_doc` at the granted size. The body's volume must be 12000 - 100 pi to 1e-9
+   relative.
+3. **blit**: `render`, `present_rgba`, then read the surface back. For EVERY pixel, the surface word must equal
+   `0xFF << 24 | r << 16 | g << 8 | b` of the Frame's RGBA (alpha fixed at 0xFF), with mismatches = 0. Count the pixels
+   that differ from `BACKGROUND`: `drawn > 0`.
+4. **wheel**: a `MOUSE_ABS` word to the centre. `eye_dist = |camera.eye - centre(shown)|` (view.rs:148-149, :293-296).
+   - Pack `INPUT_EV_WHEEL` with payload `+1` (away), through the app's own decode -> `Input::Wheel`: `eye_dist` must fall.
+   - Pack payload `0xFF` (`-1` as `i8`): `eye_dist` must rise.
+   - Print both distances.
+5. **pick**, with the tree panel out of the way:
+   - KEY_DOWN `t` -> `journal.panel == true`; `t` again -> `false` (the `panel` field, journal.rs:331).
+   - BUTTON words bit 0 down / up at the centre pixel, where the home view looks at the plate's centre (20, 15, 5) along
+     (+1, -1, +1).
+   - That ray meets z = 10 at (25, 10, 10). This lies inside the 40 x 30 plate and 7.07 mm from the pocket's axis,
+     outside its r = 5, so it hits the top face.
+   - Assert `view.picked == Some(t)`, and that `view.hit(shown, cx, cy)` gives triangle t at z = 10 within 1e-6, NOT the
+     ground (z = 0). This needs C1's pick-what-is-drawn.
+6. **save**: `files::probe`.
+   - `Path`: the target is `<home>/vugcad-selftest.vug`.
+     - First `Session::save` (step 4's first-commit road), `read_whole`, byte-equal, `doc_core::read`, volume equal.
+     - An edit (`u` then `U`, so the text is equal), then a second `Session::save`. This one is the swap road, since the
+       target exists.
+     - Read again. Then `files::unlink` the target and any `.new`, and check both are absent.
+   - `Open` -> `save=skip(open-surface)`. `None(e)` -> `save=skip(no-surface:<e>)`.
+   - A home that refuses the write (`-EACCES` / `-EROFS` / `-ENOTSUP` on the first chunk) -> `save=skip(home-read-only)`.
+7. **heap**: `foot=<SYS_SBRK(0) - base>` and `peak=<usage().1>`.
+
+Line: `:: VUGCAD: selftest geom=<w>x<h> open=ok vol=<v> blit=ok drawn=<n> wheel=ok(<d0>,<d1>,<d2>) pick=ok(z=<z>)
+save=<ok|skip(..)> foot=<B> peak=<B> -> PASS|SKIP|FAIL ::`. Exit 0 / 2 / 1. A skipped leg makes the line SKIP, never
+PASS. The spec pins `:: VUGCAD: selftest ` and `-> PASS ::`.
+
+**Mutations that turn it red:**
+- The blit writes RGBA unswapped -> leg 3 mismatches > 0 -> `blit=differs(<n>) ... -> FAIL`.
+- The decode reads the wheel payload `as u8` without `as i8` -> `-1` arrives as 255 -> leg 4 `wheel=wrong-way -> FAIL`.
+
+**NOT covered:**
+- aarch64 at run time (compile-only, R2.4).
+- Metal HID: real buttons, the wheel byte, the trackpad.
+- The x86 ceiling kill and the panic-path strip: no fixture drives an OOM.
+- The FAT save road; the cut windows of R2.1 (the host tests in S1 cover them, the target does not).
+- Large models; frame time.
+- OPEN_ARG to a running instance; the menu pick; CLOSE_REQ and the dirty-close sheet.
+- Resize; the APPRES stamp and a Quarry double-click.
+
+## R2.10 The file type (C5 dropped)
+
+**`type_core` is not grown** (the kernel links it). Files Vug writes carry `una:type` = the Vug MIME through
+`SYS_ATTR_SET` (51, ATTRSURF, una-abi lib.rs:938-1000; served on both arches, x86 syscall.rs:2625, aarch64 :6873). It is
+step 2 of R2.1, and the key is `una_abi::attr_keys::TYPE` (kernel filetype.rs:30-31). The attribute leads the kernel's
+type order (filetype.rs:8), so such a file reports the Vug MIME. On FAT the set answers `-ENOTSUP` (lib.rs:1000) and the
+file stays by extension and content: `text/plain`.
+
+**Does APPRES accept a doctype absent from TYPE_FACTS? Partly.** `res/app.res` `doctypes=<mime>` is read into the app
+record (appres.rs:117, :214) and cached on its signature object (:234-235). But `publish_doctypes` writes the program
+into a type's `una:apps` only when `/system/filetypes/<leaf>` ALREADY exists (appres.rs:283-296: `if mt.stat(&obj).is_err()
+{ continue; }`). The type objects are built from `known_types_in` (assoc.rs:139-160), which is:
+- `TYPE_FACTS`,
+- the BUILT-IN apps' doctypes (`builtin_doctypes`, type_registry_core lib.rs:95-103),
+- and the objects already in the directory (a type a user added, assoc.rs:9).
+
+A ring-3 program's declared type is not in that list. So a Vug MIME absent from TYPE_FACTS gets no opener: `registrants`
+(appres.rs:713-728) finds no `una:apps` line, and a double-click does not reach Vug. The no-server item stands, and the
+remedy is a seat ruling (open point R2-6). The MIME spelling is also open; this design writes `model/x-vug`, whose leaf
+`model-x-vug` maps back through `type_core::mime_leaf`.
+
+## R2.11 The seat's behaviour decisions, as the design carries them
+
+- **Name.** A person sees "Vug": `res/app.res` `name=Vug`, the window title `Vug — <NAME>` (`Session::title`). The image
+  is `VUGCAD.ELF`.
+- **Typing `vug`.** It should reach the CAD app once the crystal is renamed as a fixture. That rename is kernel-side and
+  is NOT done here. The row to queue (docs/dev/QUEUE.md):
+
+  > VUGRENAME — the crystal demo becomes a fixture image (e.g. `VUGDEMO.ELF`) and the typed name `vug` resolves to
+  > `VUGCAD.ELF`. Kernel sites at 4a64b98b8: shell.rs:2965 (`vug` -> VUG.ELF), WINX-8 (x86 syscall.rs:19327-19450),
+  > aarch64 `uvug_witness` (:10898) and BGRUN-ST (:10555, :10704), and the wm title tests (wm.rs:26836 and siblings);
+  > arroyo `build_user_vug_*` and the builder's VUG rows (main.rs:1316-1325, :1643). Owner: the kernel lane; after F2's C4.
+- **A missing path.** argv[1] naming no file (after `read_whole`'s adopt, R2.1) opens a NEW empty document targeted at
+  that path, claimed. The first save writes it (step 4's first-commit road).
+- **OPEN_ARG on a dirty document**, and close on a dirty document (x86 + wc): DIALOG2 `BUS_VERB_SHEET` (21) on the
+  window. Message `SAVE CHANGES TO <NAME>?`; buttons left to right `Don't Save`, `Cancel`, `Save` (the default is the
+  last, una-abi lib.rs:1846-1851; at most 3, :1851). The answer arrives as `INPUT_EV_DIALOG_ANSWER` (11), served by
+  video/dialog.rs:745-760.
+  - Save: `Session::save`, then proceed.
+  - Don't Save: proceed.
+  - Cancel: stay.
+  - A failed save is Cancel with the refusal named.
+- **Opening camera.** The three-quarter view: `View::home`, the isometric view from (+1, -1, +1) (view.rs:310-311),
+  which `open_doc` already calls. The navigation preset stays `Preset::Una`.
+
+## R2.12 Small mismatches fixed in place (marked [R2] above)
+
+- GROUND_MM is lib.rs:204.
+- The Cargo feature lines are 59-74.
+- SIX apps hold a literal 288, with their lines.
+- PGUP/PGDN are in the key table.
+- The refusal strip fits the width and the font.
+- `open_doc` is a constructor returning `(View, Model)`.
+- The fixed 64-event drain and the 64 KiB reserve are derived (R2.7, R2.3).
+- C2's user list is six programs.
+- The profile `"*"` row is replaced by named rows.
+- CLOSE_REQ is x86 + wc only.
+- Atomic replace has a server.
+- The budget figure is an example only.
+
+## R2.13 Open points remaining
+
+- **R2-1.** The swap save releases the old file's FILEVERSIONS ring (R2.1). Either accept it, or have the seat rule on
+  a version-keeping replace: a native in-place truncating write keeps the inode, but on a `selfdiag` kernel
+  `PATH_W_TRUNC` unlinks.
+- **R2-2.** A published window cap (`FB_WIN_MAX_W/H` in una-abi) would replace the 15/16 size walk. The kernel's own
+  copy reading it is a kernel line.
+- **R2-3.** Whether `SYS_ATTR_SET` lets a file's owner write `grants:<p>` rows, so the swap can carry them. Not read.
+- **R2-4.** The text-to-Doc memory factor behind `Journal::set_depth`. There is no measurement; a vugface_core heap case
+  (undo history of N edits) would give it.
+- **R2-5.** CLOSE_REQ's 3000 ms bound against a person answering the save sheet: the kill can come first. This is the
+  WM's rule, not the app's.
+- **R2-6.** A Vug MIME's type object: a TYPE_FACTS row (type_registry_core, which the kernel links), or a type object
+  that ring 3 or the installer creates under `/system/filetypes`. The spelling (`model/x-vug` here) is also open.
+- **R2-7.** D1 (KEYNAMECORE) must reach the CAD line before C3.
+- **R2-8.** The aarch64 free kernel heap and the aarch64 ELF size: unmeasured, and moot until R2.4's rule lands.
+- **R2-9.** Whether the knob-parity gate accepts the arroyo-only `UNAOS_VUGCADTYPIST`, and whether the QEMU leg has a
+  session home (without one, the save leg is SKIP).
+- **R2-10.** `WHEEL_DETENT_DY`'s value.
