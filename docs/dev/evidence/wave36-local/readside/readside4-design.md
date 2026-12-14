@@ -385,3 +385,32 @@ THREE controls, in this order: **Retry**, **Restart**, **Shut Down**. No continu
 - measure 5: FAIL -> ADDENDUM 5
 - measure 6: MEASURE: PASS — "None of the findings below blocks. Each one is a stated-but-imprecise point or a residual
   worth writing down." (non-blocking findings taken in ADDENDUM 6)
+
+## ROUND 5 — review5 (REVIEW: FAIL, scratch/readside-review5.md) answered with THE SEAT'S DECISIONS (final; no fresh design measure, the same reviewer re-reads)
+
+1. TWOBOOT, fix (a): boots 1-2 boot the installed machine — the GPT system disk `esp_x86_unafs_card` lays (p1 ESP + p2 UnaFS),
+   attached whole at ide.0 bootindex=0 (builder knob `UNAOS_BOOT_DISK`, a file under target/ only, in place so boot 2 reads
+   boot 1's writes) after `./arroyo twoboot --stage` (esp-x86 under the line). The first-user form opens on a real system
+   volume (R99). The twoboot header says so. Not option (b).
+2. First-ask root flip: when the key fold saw a decided candidate (`KeyState::Passed`) and a native-capable build's FIRST
+   settle says not-native, the seat waits ONE paced re-ask (`flip_asked`; `Wait(SystemDisk)`) and publishes the FAT copy only
+   if that re-ask agrees. Checker: RootFlip is generated before any Read/Keyed root answer (once per path while no root answer
+   has been seen); world F2 (unkeyed native root, a stale FAT copy beside it); mutation M15 (no re-ask); red-first test
+   `first_ask_root_flip_red_first`. Two consecutive transients still flip (QUEUE SEAT-KEYROOT keeps the handle mapping).
+3. Named-world claim: `enumerate_named_worlds` once, release, at the final tip, log committed; if it cannot finish in memory
+   the b67f428a1 claim is struck and said NOT SHOWN.
+4. `root_pass_fixture` (and its `usb_pump` call) gated on `witness` AND `tests-at-boot` (R80, R86): every flight image line
+   (image-line.env, -zenbook, -pi, -orin: WITNESS=1, no TESTS_AT_BOOT) loses the 1.2 s spin; the QEMU `test*` lanes keep it.
+5. LOGINWINDOW: under tests-at-boot the fixture is registered from `users::seat_published`, after the publish.
+6. Pointer: the accounts screen's painted line carries each control's PANEL centre (`acct_panel_center`, local_of's inverse);
+   the ACCT lane's typist clicks each of the three once through QMP's absolute pointer (scripts/typist.sh `click:N`).
+7. Restart lane: the Restart phase is done only on `[pwrreboot] FADT RESET_REG` AND a second `accounts screen open`; the
+   third click (Shut Down) is on the boot after the reset.
+8. Pin::Native: `seat_adopt` sets SEAT from `out.pin` (Native -> UnaFS, else FAT); SEAT_NATIVE is gone.
+9. Doubt latch: Retry clears `doubted` and the pace and re-asks from the start; without a press the screen still fails
+   closed. Oracle updated; mutation M16 (the old Retry); red-first test `retry_recovers_from_one_bad_read_red_first`; QUEUE
+   SEAT3-PI's expected trace says so.
+10. Wording: "three controls" in seat.rs and video/login.rs (847, 959, the fixture tail); LEDGER SR10256 says round 3's
+    928-world enumeration ran on 70437e585, a model that no longer exists.
+11. QUEUE SEAT-STOREFP-CLONE (cloned-volume fingerprint). SEAT_ASKS: `seat_service` writes it under the SEAT_M lock it
+    stepped under, and `seat_press` writes it under the same lock, so a Retry's asks cannot be overwritten by a stale pass.
