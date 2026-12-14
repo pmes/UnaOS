@@ -953,8 +953,9 @@ impl EntryVolume for FatSwapVol<'_> {
         }
         // PUBLISH USES THE STAGE'S CHOICE (fatswap_core, 077a0197c): the slot choice is never re-run here. The
         // stage's own spacer changed the directory the choice was made on; "free" means the recorded slots, read
-        // back under the directory lock below. R15 (review item 4): the 8.3 duplicate scan runs INSIDE that hold, so
-        // a create landing between this check and the write cannot give the directory two entries of one name.
+        // back under the directory lock below. R15 (review item 4): the 8.3 duplicate scan runs INSIDE that hold, so no
+        // second live entry with this 8.3 field can be written between the scan and the write. It compares the 11 short
+        // bytes only: a long-name create of a case variant under another alias is not seen here (QUEUE, R16).
         let start = self.dir_start(dir);
         let (lba, off) = staged.short;
         let in_sector_spacer = staged.spacer.filter(|&(sl, _)| sl == lba).map(|(_, so)| so);
