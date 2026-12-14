@@ -116,6 +116,36 @@ file lists JOBS, ranked, and a ledger row that is a record rather than a job sta
   - NOT YET (the other seat's per-word table first): the kernel's re-selection before every editing key (vplay.rs `edit_key`'s reselect
     block, `edit_target`, `flag_target`, `edit_pan_target`, `off_clip`, `edit_undo_word`) is deleted; 39 of 66 ring words that edit today
     are refused with nothing selected (docs/dev/evidence/wave36-local/striaunitedk/targeting.md).
+  - STRIAFACENOTES on UnaOS (STRIAUNITEDK part 3, 2026-12-14): the band row is the core's `face::notes::NoteState` (error, then note,
+    `clear_on` at Road::Rest, a quiet release clears the note) and the Commit arm is `face::perform::commit`. What still differs:
+    - NLE-KERNEL-OPACITY-STEP-NOTE (timeline_core, no core fn): the host writes the opacity-step line inline (nle_face.rs:4771) and its
+      Ok clears the error line; the kernel says the step on serial only, so the row keeps the last error. The change: a `notes` fn
+      both faces call.
+    - NLE-KERNEL-REFUSAL-WORDING (vplay.rs + nle_face.rs): an audio or lock refusal reads `{word}: {e}` on the host and the core's
+      `refusal_note` on the kernel. One wording, in the core.
+    - NLE-KERNEL-NOTE-SLOTS (vplay.rs paint): the kernel stores no info, xform or preset line (the host's message_text order is entry,
+      error, info, xform, preset, note); none of their writers exist on UnaOS.
+    - ABSENT on the kernel (no writer yet, so no line): the info words, the word road's notes, the drag-live / track-drop / grade-live
+      lines, the export lines.
+    - NLE-KERNEL-ERROR-UNPAINTED (vplay.rs paint): the host serve loop drops the error after any bus message, painted or not
+      (nle_face.rs:399); the kernel's error stands until its next paint takes it.
+    - NLE-KERNEL-HELP-LEFTRIGHT (vplay.rs + player.rs): with `PLAYER_SEEK` gone the help lists Left prev / Right next from the ring
+      table, but with no line or help up player.rs `key_route` still seeks 5 s on Left / Right (the Player's own keys).
+    - THE CLOUD SEAT'S: no word-road dispatcher both faces call (extends NLE-KERNEL-LINE-WORDS: the word notes are the core's now, the
+      road that picks them is still two copies).
+    - THE CLOUD SEAT'S: no core fn for the selection set's clips (the kernel's re-targeting reads the set itself; KEEP until it lands).
+  - NLE-KERNEL-LIVE-AFTER-STOP (vplay.rs `stop` / `job_exit`): `stop` bumps GEN, so the stopped job's `job_exit` never releases LIVE
+    and JOB stays held: `finished()` reads false until the next job starts. Seen once `tests nle` ran on the root (part 3 run p3a):
+    `shuttle_hold` then held every `l` ("restart in flight"). `tests nleplan` clears it in its fixture (a71820aa2); the road is not
+    changed. The change: `stop` releases LIVE for the jid it stops.
+  - NLE-FIXTURE-EXPORT / NLE-FIXTURE-DRAG3 (player.rs `tests nle`, guarded; exposed 2026-12-14 when the fixture first ran on the
+    root): `export=FAIL` (`schedule: source 2 has no stream to seek`: the NLEFXC vp8 reel, frames=4) and `drag=FAIL` (drags=2/3: the
+    third, snapping drag's motion is lost and the release is a click, `[nle] drag click at=5`, while the second drag's restart job
+    starts; in the next run, p3b, drags=3/3: it comes and goes). No base run exists with the fixture on the root, so whether
+    either predates part 3 is not measured.
+  - NLE-FIXTURE-EDIT-AFTER-CLOSE (vplay.rs / player.rs `tests nle`): in one run (mutation run B, serial-mutB2.log) `tests nleplan`
+    found the editor state still held after `tests nle` closed its last Player (`:: NLEPLAN: reason=busy (an EDL is open in the
+    Player) -> SKIP ::`); the wire names no seed after the close. Not traced.
 
 ## 2. INPUT AND USB — shared xHCI/EHCI
 · ✓ RESCUED  LUN2  (hw-rmbp 2026-09-22, STORGPU fold 3bbeb754: `exec-orin-lun2` bf45f7cb cherry-picked — a declining LUN answers, and a FAT32 label is not read at the wrong sector; registry line FOLDED-BY-HAND) — its ledger row is orin's to write; until then the citation is a registered grandfather entry, not an id this row names.
