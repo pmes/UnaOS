@@ -162,9 +162,6 @@ fn parent_words(u: &Usage, path: &str) -> String {
     }
 }
 
-fn pct(a: u64, of: u64) -> u64 {
-    if of == 0 { 0 } else { ((a as u128 * 100 + of as u128 / 2) / of as u128) as u64 }
-}
 
 /// What removing the node at `i` frees, as one short sentence.
 fn removal(u: &Usage, i: usize) -> String {
@@ -269,9 +266,9 @@ pub fn content(u: &Usage, item: &Item, view_total: u64) -> Content {
             let mut facts = alloc::vec![parent_words(u, &n.path)];
             // A file's own sub-cell (its versions drawn beside it) speaks for the whole file.
             let weight = if matches!(item.target, Target::Own(_)) { n.blocks } else { item.weight };
-            let mut share = format!("{} \u{00b7} {}% of this view", sz(n.blocks), pct(weight, view_total));
+            let mut share = format!("{} \u{00b7} {} of this view", sz(n.blocks), words::share(weight, view_total));
             if let Some(p) = u.parts {
-                share.push_str(&format!(" \u{00b7} {}% of the disk", pct(n.blocks, p.block_count)));
+                share.push_str(&format!(" \u{00b7} {} of the disk", words::share(n.blocks, p.block_count)));
             }
             facts.push(share);
             if n.kind == NodeKind::Dir {
@@ -282,7 +279,7 @@ pub fn content(u: &Usage, item: &Item, view_total: u64) -> Content {
                     .map(|&c| &u.nodes[c])
                     .filter(|c| !matches!(c.kind, NodeKind::Rest { .. }))
                     .take(3)
-                    .map(|c| format!("{} {} ({}%)", if c.is_trash { "Trash" } else { c.name.as_str() }, sz(c.blocks), pct(c.blocks, n.blocks)))
+                    .map(|c| format!("{} {} ({})", if c.is_trash { "Trash" } else { c.name.as_str() }, sz(c.blocks), words::share(c.blocks, n.blocks)))
                     .collect();
                 if !big.is_empty() {
                     facts.push(format!("Largest: {}", big.join(", ")));

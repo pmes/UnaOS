@@ -765,9 +765,8 @@ impl Face {
             };
         }
         if let Some(h) = &self.hover {
-            let total = self.level_total().max(1);
-            let pct = (h.weight as u128 * 100 + total as u128 / 2) / total as u128;
-            let mut v = alloc::vec![s(h.label.clone(), false), s(words::blocks(h.weight, unit), true), s(format!("{pct}% of this view"), true)];
+            let total = self.level_total();
+            let mut v = alloc::vec![s(h.label.clone(), false), s(words::blocks(h.weight, unit), true), s(format!("{} of this view", words::share(h.weight, total)), true)];
             if let Target::Node(i) = h.target {
                 let n = &self.usage.nodes[i];
                 if n.kind == NodeKind::File && n.mtime > 0 {
@@ -850,6 +849,24 @@ impl Face {
         words::fit_parts(&p, sep, max, measure)
     }
 }
+
+/// The label a cell `max` pixels wide can show: the whole label, or the label shortened in the MIDDLE through
+/// [`words::fit_parts`] (the rows' rule), or nothing when fewer than [`LABEL_MIN`] of its characters would remain
+/// (AMBERTRUE SR1381: "The file syste" cut at the cell's edge said something the label does not).
+pub fn cell_label(label: &str, max: i32, measure: &mut dyn FnMut(&str) -> i32) -> Option<String> {
+    if max <= 0 {
+        return None;
+    }
+    let fitted = words::fit_parts(&[(String::from(label), false)], "", max, measure);
+    if fitted == label {
+        return Some(fitted);
+    }
+    let kept = fitted.chars().filter(|&c| c != '\u{2026}').count();
+    (kept >= LABEL_MIN && measure(&fitted) <= max).then_some(fitted)
+}
+
+/// The fewest characters of its own a shortened cell label keeps (fewer: no label).
+pub const LABEL_MIN: usize = 3;
 
 /// One row of the outdated-first list, whole.
 pub fn candidate_line(u: &Usage, c: &Candidate) -> String {
@@ -1057,7 +1074,14 @@ pub fn paint(f: &Face, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
             let folder_band = c.cell.depth + 1 < NEST && r.h >= 40 && !f.inner_of(&c.item).is_empty();
             if big && (folder_band || f.inner_of(&c.item).is_empty() || c.cell.depth + 1 >= NEST || r.h < 24) {
                 let ink = if matches!(c.item.class, Class::Folder | Class::Free | Class::Overhead | Class::Reserve | Class::Smaller) { ink } else { on };
-                t.text(&mut px, w as u32, h as u32, &c.item.label, r.x + 4, r.y + 11, ink, (r.x + 2, r.x + r.w - 2));
+                // Fitted, never cut at the cell's edge (AMBERTRUE SR1381): shortened in the middle, or not drawn at all.
+                let label = {
+                    let mut m = |s: &str| t.width(s).unwrap_or(s.chars().count() as i32 * words::CHAR_PX);
+                    cell_label(&c.item.label, r.w - 6, &mut m)
+                };
+                if let Some(label) = label {
+                    t.text(&mut px, w as u32, h as u32, &label, r.x + 4, r.y + 11, ink, (r.x + 2, r.x + r.w - 2));
+                }
             }
         }
         if pr.w > 0 {

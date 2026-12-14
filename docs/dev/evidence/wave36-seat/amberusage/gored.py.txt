@@ -3,8 +3,9 @@ R='/home/user/exec/amberusage/'
 C=R+'unaos/libs/fs/usage_core/'
 S='/root/unaos-bench/scratch/cloud/wave36/amberusage/'
 M=[
- ('bus-unscaled','../../../../handlers/matrix/src/usage.rs','    if w <= bw as usize && h <= bh as usize {','    if true {','matrix:usage_view','a_film_and_a_sound_through_stria'),
- ('bus-resend','../../../../handlers/matrix/src/usage.rs','            if f.path == ask.path && f.kind == ask.kind {','            if false {','matrix:usage_view','an_answer_that_never_comes_never_blocks'),
+ ('label-fit','src/face.rs','                    cell_label(&c.item.label, r.w - 6, &mut m)','                    { let _ = (&mut m, cell_label); Some(c.item.label.clone()) }','labels','a_cell_label_is_shortened_never_cut'),
+ ('under-1pct','src/words.rs','    if p == 0 { String::from("under 1%") } else { format!("{p}%") }','    format!("{p}%")','labels','a_share_that_is_not_nothing_never_reads_zero'),
+ ('under-1pct-card','src/words.rs','    if p == 0 { String::from("under 1%") } else { format!("{p}%") }','    format!("{p}%")','card','c1_'),
 ]
 M_ALL=[
  ('identity','src/model.rs','            self.vers_b += vers;','            self.vers_b += 2 * vers;','volume','parts_sum_to_the_volume'),

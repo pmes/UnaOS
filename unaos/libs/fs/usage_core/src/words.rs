@@ -180,3 +180,13 @@ pub fn shorten_end(s: &str, chars: usize) -> String {
     out.push('\u{2026}');
     out
 }
+
+/// A share as a person reads it: "37%"; a share that rounds to nothing but is not nothing is "under 1%"; exactly
+/// nothing is "0%" (AMBERTRUE SR1381: "0% of the disk" for a file that holds space was not true).
+pub fn share(part: u64, of: u64) -> String {
+    if part == 0 || of == 0 {
+        return String::from("0%");
+    }
+    let p = (part as u128 * 100 + of as u128 / 2) / of as u128;
+    if p == 0 { String::from("under 1%") } else { format!("{p}%") }
+}

@@ -146,7 +146,7 @@ fn c1_the_words_per_kind() {
 
 const PINNED_NOTES: [&str; 5] = [
     "In /home/una/Documents",
-    "29 KB \u{b7} 44% of this view \u{b7} 0% of the disk",
+    "29 KB \u{b7} 44% of this view \u{b7} under 1% of the disk",
     "Changed today",
     "+2 kept versions holding 8 KB",
     "Frees 29 KB once the Trash is emptied.",
@@ -161,7 +161,7 @@ const PINNED_FOLDER: [&str; 6] = [
 ];
 const PINNED_TRASHED: [&str; 5] = [
     "In /home/una/.Trash",
-    "25 KB \u{b7} 43% of this view \u{b7} 0% of the disk",
+    "25 KB \u{b7} 43% of this view \u{b7} under 1% of the disk",
     "Changed 3 months ago",
     "Moved to the Trash 10 days ago",
     "Removing it frees 25 KB. This cannot be undone.",
