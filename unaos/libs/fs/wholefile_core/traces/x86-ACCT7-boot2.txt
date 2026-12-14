@@ -1,0 +1,22 @@
+# READSIDE5: the [seat] lines of run ACCT7 (boot 2) at a6dc4d31, cut from its serial log with awk 'index($0,"[seat] ")'; boot 1: click Retry, click Restart (FADT reset); boot 2: click Shut Down (ACPI S5)
+[17:41:19Z] [seat] t=3050 d1 u0 k=- s=- o=Sd/-/00/10
+[seat] t=3165 d1 u0 k=U....... s=- o=Sd/-/00/01
+[17:41:19Z] [seat] t=3218 d1 u0 k=- s=w0rBRnp1g3c1aDRfDa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=Sa/-/00/01
+[17:41:19Z] [seat] t=3563 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=Sa/-/00/01
+[17:41:19Z] [seat] t=3695 d1 u0 k=- s=w0rBFnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=Sa/-/00/01
+[17:41:19Z] [seat] t=3701 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=Sa/-/00/01
+[17:41:21Z] [seat] t=5233 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=ESB/-/00/00
+[17:41:21Z] [seat] t=5395 d1 u0 k=- s=- o=ESB/-/00/00
+[17:41:22Z] [seat] t=6233 d1 u0 k=- s=- o=ESB/-/00/01
+[17:41:22Z] [seat] t=6234 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=ESB/-/00/00
+[17:41:22Z] [seat] t=6238 d1 u0 k=- s=- o=ESB/-/00/00
+[17:41:23Z] [seat] t=7234 d1 u0 k=- s=- o=ESB/-/00/01
+[17:41:23Z] [seat] t=7235 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=ESB/-/00/00
+[17:41:23Z] [seat] t=7238 d1 u0 k=- s=- o=ESB/-/00/00
+[17:41:24Z] [seat] t=8235 d1 u0 k=- s=- o=ESB/-/00/01
+[17:41:24Z] [seat] t=8239 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=ESB/-/00/00
+[17:41:24Z] [seat] t=8244 d1 u0 k=- s=- o=ESB/-/00/00
+[17:41:25Z] [seat] t=9239 d1 u0 k=- s=- o=ESB/-/00/01
+[17:41:25Z] [seat] t=9240 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=ESB/-/00/00
+[17:41:25Z] [seat] t=9243 d1 u0 k=- s=- o=ESB/-/00/00
+[17:41:26Z] [seat] t=10497 d1 u0 k=- s=- o=ESB/-/00/01

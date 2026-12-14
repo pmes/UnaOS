@@ -1,0 +1,32 @@
+# READSIDE5: the [seat] lines of run ACCT7 (boot 1) at a6dc4d31, cut from its serial log with awk 'index($0,"[seat] ")'; boot 1: click Retry, click Restart (FADT reset); boot 2: click Shut Down (ACPI S5)
+[17:40:56Z] [seat] t=3659 d1 u0 k=- s=- o=Sd/-/00/10
+[seat] t=3870 d1 u0 k=U....... s=- o=Sd/-/00/01
+[17:40:56Z] [seat] t=3931 d1 u0 k=- s=w0rBRnp1g3c1aDRfDa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=Sa/-/00/01
+[17:40:57Z] [seat] t=4238 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=Sa/-/00/01
+[17:40:59Z] [seat] t=6290 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=ESB/-/00/00
+[17:40:59Z] [seat] t=6675 d1 u0 k=- s=- o=ESB/-/00/00
+[17:41:00Z] [seat] t=7290 d1 u0 k=- s=- o=ESB/-/00/01
+[17:41:00Z] [seat] t=7291 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=ESB/-/00/00
+[17:41:00Z] [seat] t=7298 d1 u0 k=- s=- o=ESB/-/00/00
+[17:41:01Z] [seat] t=8291 d1 u0 k=- s=- o=ESB/-/00/01
+[17:41:01Z] [seat] t=8292 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=ESB/-/00/00
+[17:41:01Z] [seat] t=8302 d1 u0 k=- s=- o=ESB/-/00/00
+[17:41:02Z] [seat] t=9292 d1 u0 k=- s=- o=ESB/-/00/01
+[17:41:02Z] [seat] t=9293 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=ESB/-/00/00
+[17:41:02Z] [seat] t=9300 d1 u0 k=- s=- o=ESB/-/00/00
+[17:41:03Z] [seat] t=10293 d1 u0 k=- s=- o=ESB/-/00/01
+[17:41:03Z] [seat] t=10294 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=ESB/-/00/00
+[17:41:03Z] [seat] t=10300 d1 u0 k=- s=- o=ESB/-/00/00
+[17:41:04Z] [seat] t=11640 d1 u0 k=- s=- o=ESB/-/00/01
+[17:41:04Z] [seat] retry
+[17:41:04Z] [seat] t=11644 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=Sa/-/00/01
+[17:41:05Z] [seat] t=12646 d1 u0 k=- s=w0rBFnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=Sa/-/00/01
+[17:41:05Z] [seat] t=12654 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=Sa/-/00/01
+[17:41:06Z] [seat] t=13645 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=ESB/-/00/00
+[17:41:06Z] [seat] t=13668 d1 u0 k=- s=- o=ESB/-/00/00
+[17:41:07Z] [seat] t=14645 d1 u0 k=- s=- o=ESB/-/00/01
+[  14652ms] [seat] t=14646 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=ESB/-/00/00
+[17:41:07Z] [seat] t=14654 d1 u0 k=- s=- o=ESB/-/00/00
+[17:41:08Z] [seat] t=15646 d1 u0 k=- s=- o=ESB/-/00/01
+[17:41:08Z] [seat] t=15647 d1 u0 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0iv9fd9d44f0003f01en1bB1 o=ESB/-/00/00
+[17:41:08Z] [seat] t=15658 d1 u0 k=- s=- o=ESB/-/00/00
