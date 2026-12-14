@@ -14985,7 +14985,7 @@ pub fn clear_handle_row(slot: usize) {
     // deposit stamped for the dying tenant is dead-on-arrival for the slot's next tenant even if it lands
     // after the sweep passed its slot (RECV verifies the stamp; the sender's post-check re-reads this word).
     // This closes the U7x-documented sys_xfer TOCTOU (exit + recycle + consume inside the deposit window).
-    SLOT_GEN[slot].fetch_add(1, Ordering::AcqRel); #[cfg(feature = "login")] slot_user_clear(slot); crate::video::wm::app_records_teardown(crate::video::wm::owner_of_launch(slot as u64)); // ARMFORGET-X86 (B1171): wm forgets the dying tenant's name + path (+ the early record under busreg) here, at the generation bump and before the slot is claimable (wm tail). LOGIN M1 — the dying tenant's user stamp goes with its generation (file tail). ⚠ LINE-NEUTRAL append.
+    let dying_gen = SLOT_GEN[slot].fetch_add(1, Ordering::AcqRel); #[cfg(feature = "login")] slot_user_clear(slot); crate::video::wm::app_records_teardown(crate::video::wm::owner_of_launch(slot as u64)); // ARMFORGET-X86 (B1171): wm forgets the dying tenant's name + path (+ the early record under busreg) here, at the generation bump and before the slot is claimable (wm tail). LOGIN M1 — the dying tenant's user stamp goes with its generation (file tail). ⚠ LINE-NEUTRAL append.
     // WINX-7: revoke input focus if this dying slot held it, and reset its input ring — BEFORE the
     // rest of the teardown, and for the same reason the generation bump comes first: from this point
     // on nothing addressed to the old tenant may reach the slot's next one. Without the revoke, focus
@@ -14995,7 +14995,9 @@ pub fn clear_handle_row(slot: usize) {
     // `sys_thread_spawn` — a killed threaded program leaks no rows permanently.
     user_input_revoke_slot(slot);
     #[cfg(feature = "wc")]
-    crate::video::dialog::owner_gone(crate::video::wm::owner_of_launch(slot as u64), SLOT_GEN[slot].load(Ordering::Acquire).wrapping_sub(1)); // VUGF2 B3: the DYING tenant's generation (the bump above already ran, so bumped - 1). VUGF2 condition 1: the dying tenant's dialogs are dropped at the next dialog::service pass
+    crate::video::dialog::owner_gone(crate::video::wm::owner_of_launch(slot as u64), dying_gen); // VUGF2 B3: the DYING tenant's generation, the value the bump above returned. VUGF2 condition 1: the dying tenant's dialogs are dropped at the next dialog::service pass
+    #[cfg(not(feature = "wc"))]
+    let _ = dying_gen; // no dialog in this build
     // VUGPAUSE-2/x86: and the park flag — THE ONLY PLACE IT MAY BE CLEARED other than by the parker
     // itself on its normal return. `user_input_revoke_slot` above resets the ring but must not touch
     // this, because `clear_input_row` is shared with the focus-ARRIVAL path; see `USER_INPUT_PARKED`.
