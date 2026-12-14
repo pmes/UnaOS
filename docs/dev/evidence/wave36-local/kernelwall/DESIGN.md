@@ -771,3 +771,38 @@ lowered or raised, is the exact limit and carries a ledger row (not frozen, nami
 review block. The rest of the section stands as written. The frozen ledger set is every ledger id at base 99a98dab6
 (3,552) plus SR10264, the gate's own row written on this branch. Items: 254 rows, 242 kernel and 12 app
 (`seedtool/kitems.py`).
+
+## Round 7 (2026-12-14) — closing the conditions of the review of 158d7f122 (REVIEW: PASS WITH CONDITIONS)
+
+The seat's decisions, built as written; the last round.
+
+1. **`{self as v}`.** A use tree's trailing `self` is its parent: `use crate::video::{self as v}` is the alias
+   `crate::video as v`, so it is a wide use (RED, no row form), and `v::wm::w1()` cannot reach an app item unseen. A
+   plant carries the reviewer's repro on the KERNEL driver.
+2. **Leaf tokens by position only.** A pure-app leaf counts where it can name a module: in path position (`leaf ::` or
+   `:: leaf`, `r#leaf` included), inside a `use` tree, or as an argument of a macro defined in the same file that takes
+   an `$x:ident` or `$x:path` fragment. A local binding, a field, a format argument or any other bare word never counts.
+   Plants keep T (alias), T2 (glob), T4 (macro argument), T6 (`r#vplay`), V (a mixed file names vplay) and D (an
+   alias re-exported through vplay) red. The reviewer's 30-commit replay runs once on a copy pointed at this gate.
+3. **Size.** KERNEL: lowering `size=` needs no row; the lowered value is the exact limit (no headroom), so a shrink
+   then a refill is red. A `size=` above min(seed, the merge-base registry's size=) needs a ledger row. The silent
+   headroom, headroom(seed), exists only while `size=` is the seed size. MIXED files take the same rule on `ceiling=`:
+   growth up to headroom(seed) with no row while the ceiling is the seed ceiling (STRIA files stay hard); the call wall
+   on them is unchanged.
+4. **Fresh ledger ids; review against the merge base.** A ledger id may be cited by one registry row only; a second
+   citation is red (`ledger.reused`). The MERGE REVIEW block prints only the growth rows that differ from the registry
+   at the merge base: `git merge-base HEAD <ref>` with `<ref>` = `$UNAOS_KERNELWALL_BASE`, else `main`; when there is
+   no merge base, or the registry did not exist there, the base is the seed (every off-seed row prints) and the block
+   says so. The same base registry supplies the "registered" size of item 3.
+5. **Two items reclassified app.** `console.rs::Console` (the shell session, history, line editor and window chrome)
+   and aarch64 `syscall.rs::user_input_enqueue` (key routing to strip, quarry and focus policy) are app, owner DESKTOP;
+   the other aarch64 `syscall.rs` items carry a reason each. The README's run-time line is corrected (the gate took
+   2 min 28 s with its self-test; 0.1 s is the `cargo tree` call alone), and it says the gate has no mode that skips the
+   self-test.
+6. **Repair rows (seat decision).** A bug fix to app code already in a MIXED file must be able to land. One row form:
+   `repair <file> mentions=+N tokens=+N ledger=<id> -- <what was repaired>`. It raises that file's mention and token
+   allowance over the seed by N, only for names the file already mentioned at the seed (the seed lists each MIXED
+   file's names: `mname <file> <name>`); it cites a fresh ledger id (not frozen, naming the file, cited by no other row)
+   and always prints in MERGE REVIEW. A repair row on a KERNEL file, or a repair that admits a name the file did not
+   mention at the seed, is red. Plants: a repair on a KERNEL file, a repair introducing a new app module, a repair
+   whose id another row cites.
