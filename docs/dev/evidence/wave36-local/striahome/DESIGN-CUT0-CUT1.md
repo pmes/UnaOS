@@ -317,7 +317,7 @@ Nothing in the kernel. Every item 0-A..0-J below is NOT needed by Cut 1; each sa
 - 0-B2 (needed by 0-B): publish the room. A program whose heap crosses the x86 ceiling is terminated, so a window larger
   than the ceiling is only usable with the ceiling known. Additive, una-abi tail: `SYS_MEM_ROOM() -> bytes` = min(ceiling,
   window) minus the heap, x86 from `XWIN_CEIL` (`memory.rs:4724`), aarch64 from `heap_census` free / 2 (the x86 rule) until
-  aarch64 arms a ceiling of its own. Number: the next free at the executor's base (77 at `7fd88b63d`). STRIA's budget
+  aarch64 arms a ceiling of its own. Number: the next free at the executor's base (77 at `7fd88b63d`) [R3: 79, the number the seat's kernel memory job reserves]. STRIA's budget
   (1.4) then reads `room = min(window room, SYS_MEM_ROOM())`.
 - Also LATER, user-stria only: the heap's power-of-two classes double a raster's cost (8,294,400 B takes 16 MiB [R2:
   WRONG — 8,294,400 B rounds up to the 8 MiB class (2^23 = 8,388,608), less than 2 %; a 1280x720 raster, 3,686,400 B,
@@ -447,7 +447,7 @@ The later items, every changed line:
    above it; `:1224` before `assert_eq!(USER_WINDOW_BYTES, 67_108_864); // WINDOW2 (B361): 64 MiB` after
    `assert_eq!(USER_WINDOW_BYTES + USER_XWIN_OFF + USER_BAND_BYTES, 1 << 30); // STRIAHOME 0-B: the slot's PD, less the band`.
 4. una-abi (0-B2), appended at the tail: `/// STRIAHOME 0-B2: SYS_MEM_ROOM() -> bytes the caller's heap may still grow
-   (its ceiling or its window, the lower) / -errno.` and `pub const SYS_MEM_ROOM: u64 = 77;` (the next free number at the
+   (its ceiling or its window, the lower) / -errno.` and `pub const SYS_MEM_ROOM: u64 = 77;` [R3: 79] (the next free number at the
    executor's base), with the number added to the syscall list the uniqueness assert reads if one exists at that base.
 
 keymap.rs, xhci/mod.rs, player.rs, quartzite, bandy, text.rs, audio_core: no line in any item. 0-C reads keymap's three
@@ -842,7 +842,8 @@ The rows reach the shared surface whether or not the window is visible, which th
   program may declare, and the guard page).
   - x86: `window_base = una_abi::USER_XWIN_VA_X86` (`una-abi:1200`).
   - aarch64: `window_base` is the link base `0x7840200000` (`user-stria.ld`).
-- **aarch64 only**, further capped: `min(that, RING_KDF_M_KIB * 1024 - (SYS_SBRK(0) - brk0))`.
+- **aarch64 only**, further capped: `min(that, RING_KDF_M_KIB * 1024 - (SYS_SBRK(0) - brk0))`. [R3: SUPERSEDED — the cap is
+  Stria's own named constant, not the KDF constant; ROUND 3 §R3.5.]
   - `brk0` is the break `budget::init()` reads as `_start`'s first statement, before any allocation.
   - `una_abi::RING_KDF_M_KIB` on aarch64 is 19 MiB (`una-abi:2460`). It is the one figure the ABI publishes for how
     much of the 48 MiB kernel heap one ring-3 program is lent (HOLOCRONARM, `una-abi:2446-2451`).
@@ -910,6 +911,8 @@ VP9 nine 16-bit frames plus the 8-bit view, AV1 nine 16-bit frames, H.264 a 16-f
 live H.264 1080p run the cloud seat counts about 5 x 3.1 MB of references, and for VP8 4 x 3.1 MB. `bytes_per_px` is
 the larger figure for H.264; it is kept, because a smaller one is not read from h264_core.
 
+[R3: the 1080p rows and this list are restated in ROUND 3 §R3.4.]
+
 **Refused by name today on x86** (`reason=over-room need_kib= room_kib=`, before any decoder exists):
 - VP8 at 1920x1080 with 3 tracks;
 - VP9, AV1 and 8-bit H.264 at 1280x720 with 3 tracks, and at 1920x1080 with 1 or 3 tracks.
@@ -937,6 +940,8 @@ Four runs of 1080p I420 are about 24.9 MiB. Cut 1 refuses three-track 1080p by n
   are found by `find`, so the FIRST occurrence counts; `audio=ok` is found by `contains` (`:121`).
 - Its argv is fixed at two entries, so **a `--selftest` flag cannot arrive with zero kernel change**. The program
   gets no environment, and at spawn its mailbox holds nothing.
+
+[R3: SUPERSEDED — tightened in ROUND 3 §R3.3.]
 
 **The condition chosen (the least-bad one).** STRIA.ELF runs its self-test only when all of these hold:
 1. `argv[1]` is present. A Quarry mailbox open never qualifies, and neither does `first_path`'s `TESTF` fallback
@@ -971,7 +976,8 @@ self-test writes no file and changes no state, so that costs one line and a few 
 - The builder test `testf_generated_rows_stage` (`:2918-2932`) lists both names.
 - `tests testf` counts only `TESTF_CLAIMED` (`fs/volumes.rs:221-239`), so the two extra files change no kernel
   verdict.
-- The REELS are not new media. The fixture EDL plays the already-pinned `TEST.WEBM` (`testf.list`, sha256
+- [R3: WRONG — reel `TEST` resolves by vplay's rule, `.MP4` first (`kernel/src/video/vplay.rs:1054`), to `TEST.MP4`, the AV1
+  film `testf.list` also stages; ROUND 3 §R3.1 names a reel of its own.] The REELS are not new media. The fixture EDL plays the already-pinned `TEST.WEBM` (`testf.list`, sha256
   `834dbada…ed59`; Chromium's `bear-320x240.webm`, BSD-3-Clause): VP8 320x240, 82 frames, and Vorbis 44.1 kHz stereo.
 
 **Not reusing the kernel's 64x48 VP8 keyframe (decision 1).** `NLEFXC_KEY` (`kernel/src/video/player.rs:1286-1296`)
@@ -1000,6 +1006,8 @@ test's.** The gate reads `edl=` from the app's own `:: STRIA: end` line in the s
 **Name.** `tests stria` (unchanged registration, `striaapp.rs:44-50`), run at boot by `UNAOS_STRIA=1 ./arroyo test`
 (x86) and by the Pi lane's `UNAOS_STRIA=1 ./arroyo test-arm` / `kernel8-test`. Read it with
 `awk 'index($0,":: STRIA: end")' target/serial*.log` and `awk 'index($0,":: STRIAAPP:")' target/serial*.log`.
+
+[R3: the reel name `TEST` below is SUPERSEDED by `STRIAREL` (ROUND 3 §R3.1); the times and the expected table are unchanged.]
 
 **The fixture EDL** (`STRIAEDL.EDL`, generated by the builder; 25 fps, so one tick is 40 ms and `tol` is 20 ms):
 
@@ -1088,7 +1096,7 @@ same rule, and the table is what that rule gives on the pinned file.
    - Counts: `edl_pics=<equal>/<20>` and `edl_pcm=<runs equal>/<2> pcm_n=<Σ pcm.len()/2>/<35280>`. `pcm_n` counts the
      frames in the returned buffers, not `Report::pcm_frames`.
    - Nothing here waits on a wall-limited sink.
-2. **Live.**
+2. **Live.** [R3: the bound and its failure word are in ROUND 3 §R3.6.]
    - Before the leg, fill the surface's video rect with a sentinel (`0xFF00FF00`, through `win.fb` and
      `present_rows`).
    - Play the EDL from 0 through the SAME `edl::Player::tick` the main loop calls, with the real `WinOut` and
@@ -1236,3 +1244,226 @@ its public API only: `container::open_demuxed`, `container::plays`, `container::
 7. **The una-abi text for `SYS_WIN_PRESENT_ROWS`** (x86 only) is stale against aarch64's dispatcher. The seat decides
    whether the guarded doc line moves.
 8. Round 1's open points 2, 3, 5, 6, 7, 8, 9 and 10 stand. Point 1 is updated in place.
+
+---
+
+# ROUND 3 (after the re-measure of `6a105b0ef`)
+
+The measure closed most of round 2. This section supersedes only the parts named below; anything not named stands.
+Wrong facts in round 2 are marked `[R3]` in place. Read at the same commits as round 2, plus `unaos/arroyo`,
+`kernel/src/shell.rs`, `kernel/src/video/dock.rs` and `timeline_core/src/edl.rs` at `ae22e8e9d`. Nothing was built
+or run.
+
+## R3.1 A reel that resolves to the WEBM only (decision 1)
+
+**The fault.** vplay's reel rule tries `.MP4` first (`kernel/src/video/vplay.rs:1054`). `builder/testf.list` stages
+`TEST.MP4` (the AV1 bear film) beside `TEST.WEBM`, so reel `TEST` resolves to the AV1 film, not the VP8 one.
+
+**The fix.** The fixture gets a reel of its own:
+- **testf.list.** Add one fetched row with `TEST.WEBM`'s pin and URL:
+  `STRIAREL.WEBM 834dbadab368d6dbdeaf973d8f2398a36d6fe584965781877ee46ffcc570ed59 BSD-3-Clause(Chromium) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-320x240.webm`
+- **The name is `STRIAREL`, not `STRIAREEL`.** CMX reel names are 1-8 characters (`timeline_core/src/edl.rs:18`;
+  `EdlError::Reel` refuses a longer one on write, `:95`, `:112`), and `STRIAREEL` has nine. No `STRIAREL.MP4`, `.MKV`
+  or `.WAV` is staged anywhere, so the rule's first hit is the WEBM.
+- **The EDL.** It is round 2's fixture EDL with `TEST` replaced by `STRIAREL` in the `* UNA SOURCE` line and in events
+  001-004. The times, the expected picture table and the sound spans are unchanged, because the file is the same
+  bytes.
+- **The check.** After `edl::Player::open`, the self-test reads the path the source resolved for the EDL's one reel.
+  If it is not exactly `<dir of argv[1]>/STRIAREL.WEBM`, the result is `edl=FAIL edl_reason=reel-path`. The reference
+  decodes read that same fixed path.
+
+## R3.2 Staging on the aarch64 lanes (decision 2)
+
+**The builder.** It writes the two generated rows also to its cache, the known path `target/testf-cache/`, where the
+fetched rows (`TEST.WEBM`, `STRIAREL.WEBM`) already land. In `stage_testf` (`unaos/builder/src/main.rs:293-330`), the
+`pin == "-"` arm gains `std::fs::create_dir_all(cache).unwrap(); std::fs::write(cache.join(name), &b).unwrap();` for
+the generated bytes `b`. So all four fixture files sit in `target/testf-cache/` after any builder run, and x86's
+ESP/DATA staging is unchanged (it stages every row).
+
+**arroyo** (not a kernel file); three places, exact text:
+
+1. `stage_jetson_el0_images`, `unaos/arroyo:10984-10985`. Before:
+   ```
+               if [ -s "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ]; then
+                   mkdir -p "${ESP_DIR_ARM}/system/test-f" && cp "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" "${ESP_DIR_ARM}/system/test-f/TEST.WEBM"
+   ```
+   After (two lines kept, three added after them):
+   ```
+               if [ -s "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ]; then
+                   mkdir -p "${ESP_DIR_ARM}/system/test-f" && cp "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" "${ESP_DIR_ARM}/system/test-f/TEST.WEBM"
+                   for _f in STRIAREL.WEBM STRIA.SELFTEST STRIAEDL.EDL; do  # STRIAHOME C5: the EDL legs' reel, manifest and EDL (the builder's testf-cache)
+                       if [ -s "${WORKSPACE_DIR}/target/testf-cache/${_f}" ]; then cp "${WORKSPACE_DIR}/target/testf-cache/${_f}" "${ESP_DIR_ARM}/system/test-f/${_f}"; else echo -e "${COLOR_YELLOW}  ⚠ STRIAHOME: target/testf-cache/${_f} absent — tests stria plays the film alone (no edl=) on this card${COLOR_RESET}"; fi
+                   done
+   ```
+2. kernel8, `unaos/arroyo:13067-13068`. The same three lines after `:13068`, with `"$KERNEL8_DIR/system/test-f/${_f}"`
+   as the destination.
+3. The virt app stick, `unaos/arroyo:5356`. In that line's `then` branch, after
+   `mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ::/system/test-f/ || return 2;`, insert:
+   `for _f in STRIAREL.WEBM STRIA.SELFTEST STRIAEDL.EDL; do if [ -s "${WORKSPACE_DIR}/target/testf-cache/${_f}" ]; then mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/testf-cache/${_f}" ::/system/test-f/ || return 2; fi; done;`
+
+The `_f` loop variable follows the stick line's own `_p` / `_apps` style. A missing file warns as the clip's line does,
+and never turns a SKIP into a PASS: without the manifest, the app plays the film alone and prints no `edl=` (round 2
+§R2.6's reading rule).
+
+## R3.3 The self-test trigger, tightened (decision 3; zero kernel lines)
+
+STRIA.ELF runs the EDL legs only when ALL of these hold:
+1. **`argv[0]` is exactly `STRIA.ELF`.** The kernel fixture passes that (`striaapp.rs:76`). The shell passes the
+   typed path (`kernel/src/shell.rs:6940`), and the dock passes the app's path (`kernel/src/video/dock.rs:5258`), so
+   neither satisfies it.
+2. **`argv[1]` equals one of the app's own sample paths,** `TESTF` (`user-stria/src/main.rs:102`:
+   `/system/test-f/TEST.WEBM`, `/boot/system/test-f/TEST.WEBM`). No user folder can satisfy this.
+3. **`<dir of argv[1]>/STRIA.SELFTEST` reads, and its `film` row is `TEST.WEBM`.**
+
+The manifest is round 2's plus a `reel STRIAREL.WEBM` row. The EDL path is FIXED at `<dir>/STRIAEDL.EDL`. The
+manifest's `edl` and `reel` rows are read only to be compared with the fixed names; a mismatch is
+`edl=FAIL edl_reason=manifest`. The check runs in `_start` before the first `open` (`main.rs:781`).
+
+## R3.4 The envelope's 1080p rows (decision 4): the arithmetic, and one disagreement
+
+The rule is `class(n) = n.next_power_of_two().max(16)` (`heap.rs:68-79`, `class_of`).
+
+**A 1080p RGBA raster.** `4 × 1920 × 1080 = 8,294,400 B`. `2^23 = 8,388,608 ≥ 8,294,400`, so the class is
+**8 MiB**, not 16 MiB. Four rasters cost 32 MiB.
+
+The decision's figure (16 MiB a raster, 64 MiB for four) is what the class rule gives for a raster OVER 8,388,608 B,
+e.g. 1920x1093 and up. The 1080p raster is under that line by 94,208 B. The design does not adopt the 16 MiB figure,
+because the rule the decision asks for does not give it.
+
+**A 1080p VP8 picture.**
+- `Planes` is copied TIGHT (`decode_pic` writes planes at `width × height`, strides = width; R2.2 now says so
+  explicitly). That is `class(2,073,600) + 2 × class(518,400) = 2,097,152 + 2 × 524,288 =` **3 MiB**.
+- If it were copied at the decoder's bordered stride (MB-aligned 1920x1088 plus a 32-pixel border:
+  `1984 × 1152 = 2,285,568` luma → 4 MiB; chroma `992 × 576` → 1 MiB each), it would be 6 MiB.
+- Neither is 5 MiB. The tight copy is the design.
+
+**The 1080p rows, restated** (x86 room ≈ 60.5 MiB, unmeasured image 2 MiB; reel files not included):
+
+| codec, video tracks | pictures | decoder refs (app) | rasters | WORK | need | x86 left for files |
+|---|---|---|---|---|---|---|
+| VP8, 1 | 2 × 3 = 6 MiB | 11.9 | 32 | 4 | 53.9 | 6.6 |
+| VP8, 1, bordered-stride copy (not the design) | 12 | 11.9 | 32 | 4 | 59.9 | 0.6 |
+| VP8, 3 | 18 | 35.6 | 32 | 4 | 89.6 | refused |
+| VP9 / AV1, 1 | 12 | 59.3 / 55.4 | 32 | 4 | 107.3 / 103.4 | refused |
+| H.264 8-bit, 1 | 6 | 51.4 | 32 | 4 | 93.4 | refused |
+
+**Refused by name on x86** (corrected list):
+- **VP8 at 1920x1080 with one track:** admitted ONLY when the EDL's reel files fit in about 6.6 MiB of classes. A
+  single file over 4 MiB takes the 8 MiB class and is refused. So any realistic 1080p clip is refused; a 1080p EDL
+  of very short reels is not.
+- VP8 at 1080p with 3 tracks.
+- VP9, AV1 and 8-bit H.264 at 1280x720 with 3 tracks, and at 1920x1080 with 1 or 3 tracks.
+
+**The aarch64 column** under R3.5's 16 MiB cap (room ≈ 15.5 MiB; left for files):
+
+| codec | 320x240, 1 track | 320x240, 3 | 640x360, 1 | 640x360, 3 |
+|---|---|---|---|---|
+| VP8 | 8.7 | 7.1 | 5.4 | 1.3 |
+| VP9 | 6.6 | 0.7 | refused | refused |
+| AV1 | 6.7 | 1.1 | refused | refused |
+| H.264 8-bit | 7.2 | 2.7 | 1.0 | refused |
+
+Everything at 1280x720 and above is refused on aarch64. The stated aarch64 envelope is still the fixture alone.
+
+## R3.5 The aarch64 interim cap is Stria's own constant (decision 5)
+
+`user-stria/src/budget.rs`:
+
+```rust
+/// STRIAHOME: the most heap Stria lets itself take on aarch64, INTERIM. aarch64 has no per-program ceiling:
+/// SYS_SBRK maps every page at once from the 48 MiB kernel heap (allocator.rs:42; arch/aarch64/xwin.rs:377-418),
+/// which also holds the image's frames and every other program's, and a kernel heap run dry panics the kernel
+/// (handle_alloc_error, main.rs:2330), not this program. 16 MiB is a third of that heap: the fixture's estimate
+/// (~8 MiB, DESIGN-CUT0-CUT1.md R3.4) with room for the self-test's reference data. It goes when the kernel answers
+/// the room itself: the seat's KERNEL finding AARCH64-SBRK-CEILING and SYS_MEM_ROOM (79, the kernel memory job).
+#[cfg(target_arch = "aarch64")]
+const AARCH64_INTERIM_ROOM: usize = 16 << 20;
+```
+
+On aarch64, `room()` = `min(window room, AARCH64_INTERIM_ROOM - (SYS_SBRK(0) - brk0))`. Stria does not read
+`RING_KDF_M_KIB`. This replaces R2.5's cap; the rest of R2.5's rule stands.
+
+## R3.6 The live leg's bound and its failure word (decision 6)
+
+**The bound.** The leg's wall work is:
+- the EDL's own length, 0.8 s;
+- the decodes the two runs need (k12..k25 is 14 frames, k24..k47 is 24 frames: 38 VP8 decodes);
+- 20 full-size conversions and 20 fits.
+
+With `c` as the cost of one such operation under QEMU TCG (not measured; 250 ms is taken as the upper figure), the
+leg needs at most `0.8 s + 78 × c = 20.3 s`. **The bound is 21 s.** Late steps under a slow clock are DROPPED by the
+renderer, not failed, so a slow lane loses shown frames, not correctness.
+
+**The words.**
+- A correctness failure is `edl=FAIL edl_reason=live` (a shown frame differs), `live-pcm` (the count or the hash
+  differs), or `surface`. These reasons outrank a timeout.
+- If the bound passes before the player ends, and nothing shown so far differs, the result is
+  `edl=FAIL edl_reason=live-timeout`. `edl_live=<equal>/<shown>` is still printed, so the reader sees a wall-only
+  failure as one.
+- The offline leg and the room leg have no wall of their own.
+- **A leg that exceeds its bound is FAIL with a `-timeout` reason, never SKIP and never PASS.**
+
+**The whole run against the kernel's 45 s** (`striaapp.rs:41`) is NOT measured. At the same `c`:
+- film leg ≈ 82 × c ≈ 20.5 s;
+- reference decode ≈ 48 decodes + 36 conversions ≈ 21 s;
+- offline ≈ 58 × c ≈ 14.5 s;
+- live ≤ 21 s.
+
+That is over 45 s. On such a lane the kernel prints `reason=no-end-line` and FAIL (`striaapp.rs:111-113`), which is
+the kernel's wall word, distinct from the app's. On metal, `c` is a few ms. The `[striaapp]` line's `report_ms=`
+(`striaapp.rs:107-110`) is the figure to record.
+
+## R3.7 Pre-roll is contract-only (decision 7)
+
+No leg tests the pre-roll VALUE, on either arch. audio_core's seeks prime themselves: Vorbis decodes packet k − 1 as
+the overlap (`audio_core/src/container.rs:301-312`), MP3 backs two frames, AAC one unit, and Opus 80 ms. So no sample
+the renderer asks for depends on `AudioFacts::preroll`. The per-codec table in R2.2 is CONTRACT-ONLY: it tells the
+renderer the truth about the codecs; the self-test does not exercise it.
+
+The C5 LEDGER row's text says so in these words: "The per-codec pre-roll table is contract-only; no leg tests the
+value on either arch (audio_core's seeks prime themselves, audio_core/src/container.rs:301-312)."
+
+## R3.8 The executor's remaining gaps (decision 8)
+
+**Who drives the film leg.**
+- The main loop, unchanged: `cur = Some(Cur::Film(session))` from `open(&mut win, argv[1])`.
+- In self-test mode, the end branch (`main.rs:848-854`) calls `end_fields()` (today's `end_line` body, `:584-605`,
+  returning the fields) instead of printing them.
+- It then calls `selftest::after_film(&mut win, film_fields)`. That runs legs 1-3 synchronously; the live leg's
+  mini-loop calls `edl::Player::tick` and drains input so Esc and close still quit.
+- `after_film` prints the ONE end line, and sets `cur = None`.
+- The program then sits in the loop's idle arm (`main.rs:840-843`, `sleep_ms(50)`), its window showing the room leg's
+  refusal, until the kernel's `bg_kill` (`striaapp.rs:106`).
+- A film that fails to open gives `film=FAIL` (no `:: STRIA: end` line from `open`'s failure path in self-test mode,
+  R2.7); `after_film` runs the EDL legs all the same.
+
+**The i16 rounding rule.** `timeline_core` `render/sound.rs:44` `to_i16` is `pub(crate)`. **The ask to the cloud
+seat, `STRIAHOME-TOI16`** (the seat files it in `docs/dev/QUEUE.md`):
+- make it `pub`;
+- re-export it beside `samples` (`render.rs:35`: `pub use sound::{played_src, samples, to_i16, CHUNK};`).
+
+Until that line lands, `user-stria/src/selftest.rs` holds a copy:
+`// STRIAHOME-TOI16: copy of timeline_core render/sound.rs:44-46 until the cloud makes it pub; delete then.`
+The body is `libm::round(x as f64 * 32768.0).clamp(-32768.0, 32767.0) as i64`, and libm is already in the lock.
+
+**The manifest's `edl` row.** Not used as a path. The path is fixed (R3.3), and the row is compared only.
+
+**The fall-back verdict word when a leg exceeds its bound.** `edl=FAIL edl_reason=<leg>-timeout` (R3.6). The overall
+first word is then FAIL; it is never SKIP.
+
+## R3.9 Supersessions in short
+
+- **R2.6:** its condition → R3.3; its "plays `TEST.WEBM`" → R3.1.
+- **R2.7:** the reel → `STRIAREL`; the live leg's bound → R3.6. Its pre-roll sentence stands and is restated as
+  contract-only (R3.7).
+- **R2.5:** its aarch64 cap → R3.5. Its 1080p rows and refused list → R3.4.
+- **R2.8:**
+  - C5 also touches `unaos/arroyo` at three places (R3.2), plus the builder's cache write.
+  - The LEDGER text carries R3.7's sentence.
+  - The design still has zero lines in any kernel file.
+- **R2.11:** open point 1 (the KDF borrow) is CLOSED by R3.5.
+
+**Open after round 3:**
+- The 16 MiB raster class in decision 4 does not follow from the class rule (R3.4). The seat decides whether VP8
+  1080p single-track is refused outright (a policy choice) or by the rule as above.
+- `c` under TCG is unmeasured, and with it whether a QEMU lane can finish inside 45 s.
