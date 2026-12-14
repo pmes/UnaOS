@@ -201,6 +201,7 @@ pub mod nameindex;
 /// BOOTFATSEAM (B453, R99): the kernel's own stores (USERS.DAT, the holocron store) as kernel-owned leaves of UnaFS `/system`.
 pub mod sysleaf;
 /// PATHAUTH (LEDGER SR10251): `tests pathauth`, the ring-3 path door asked for the machine's private files as a program.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // PATHAUTH3 (SR10257): test code, compiled into test images only
 pub mod pathwit;
 /// PATHAUTH (LEDGER SR10251): the ONE body of the ring-3 path door on both arches, always as the caller.
 pub mod pathauth;

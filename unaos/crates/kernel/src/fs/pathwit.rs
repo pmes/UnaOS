@@ -310,8 +310,8 @@ pub fn selftest() {
         serial_println!("[pathauth] desc probe={} path={} as={} -> {}", n, path, who, if served { "served" } else { "refused" });
         if want_served { control(&mut t, n, served, "op=desc") } else if served { t.hole(n) } else { t.refused += 1 }
     }
-    unmake_stores(&stores);
-    let pass = t.holes == 0 && t.public_bad == 0 && t.public_ok > 0;
+    let unmade = unmake_stores(&stores);
+    let pass = unmade && t.holes == 0 && t.public_bad == 0 && t.public_ok > 0;
     serial_println!(
         ":: PATHAUTH: root={} holes={} refused={} public_ok={} public_bad={} absent={} served=[{}] -> {} ::",
         root, t.holes, t.refused, t.public_ok, t.public_bad, t.absent, t.names, if pass { "PASS" } else { "FAIL" }
@@ -347,8 +347,21 @@ fn make_stores() -> Made {
     #[cfg(feature = "login")]
     {
         let _ = crate::fs::users::load_once();
-        if crate::fs::users::id_of(WIT_USER).is_none() {
-            match crate::fs::users::create_user(WIT_USER, b"pawit-pass-0001") {
+        if crate::fs::users::user_count() == 0 {
+            // PATHAUTH3 (SR10257): an empty store's first user is the machine's first person, never a test account.
+            serial_println!("[pathauth] store=users not-made reason=empty-store (the witness account is never the first user)");
+        } else if crate::fs::users::id_of(WIT_USER).is_none() {
+            // PATHAUTH3 (SR10257): a password nobody knows — 16 bytes of the kernel's DRBG, hex, never printed.
+            let mut raw = [0u8; 16];
+            let got = crate::rand::getrandom(&mut raw);
+            let mut pw = [0u8; 32];
+            for (i, b) in raw.iter().enumerate() {
+                pw[2 * i] = b"0123456789abcdef"[(b >> 4) as usize];
+                pw[2 * i + 1] = b"0123456789abcdef"[(b & 15) as usize];
+            }
+            if got != raw.len() {
+                serial_println!("[pathauth] store=users not-made reason=no-entropy");
+            } else { match crate::fs::users::create_user(WIT_USER, &pw) {
                 Ok(uid) => {
                     m.user = true;
                     if crate::fs::users::role_of(WIT_USER) == Some(crate::fs::users::Role::Admin) {
@@ -357,7 +370,7 @@ fn make_stores() -> Made {
                     serial_println!("[pathauth] store=users made-by=kernel (users::create_user uid={} admin={})", uid, m.admin.is_some());
                 }
                 Err(e) => serial_println!("[pathauth] store=users not-made reason={}", crate::fs::users::users_reason(e)),
-            }
+            } }
         }
     }
     #[cfg(feature = "holocron")]
@@ -375,17 +388,30 @@ fn make_stores() -> Made {
     m
 }
 
-fn unmake_stores(m: &Made) {
+/// Unmake what [`make_stores`] made. `false` (and a printed FAIL line) when the witness account or record outlives the
+/// run — a test account left in the machine's store is a failure, never a skip.
+fn unmake_stores(m: &Made) -> bool {
+    #[allow(unused_mut)]
+    let mut ok = true;
     #[cfg(feature = "login")]
     if m.user {
-        let _ = crate::fs::users::delete_user(WIT_USER);
+        let r = crate::fs::users::delete_user(WIT_USER);
+        if r.is_err() || crate::fs::users::id_of(WIT_USER).is_some() {
+            ok = false;
+            serial_println!(":: PATHAUTH: witness account {} NOT removed ({}) -> FAIL ::", core::str::from_utf8(WIT_USER).unwrap_or("?"), match r { Err(e) => crate::fs::users::users_reason(e), Ok(_) => "still-listed" });
+        }
     }
     #[cfg(feature = "holocron")]
     if m.bond {
-        let _ = crate::fs::holocron::remove(crate::fs::holocron::HCRON_CLASS_BTBOND, &WIT_BOND_KEY);
+        let gone = crate::fs::holocron::remove(crate::fs::holocron::HCRON_CLASS_BTBOND, &WIT_BOND_KEY);
         crate::fs::holocron::flush_if_dirty();
+        if !gone {
+            ok = false;
+            serial_println!(":: PATHAUTH: witness bond record NOT removed -> FAIL ::");
+        }
     }
     let _ = m;
+    ok
 }
 
 /// A probe whose answers must be ONE refusal whatever the path holds: `present` exists, `absent` does not; both are

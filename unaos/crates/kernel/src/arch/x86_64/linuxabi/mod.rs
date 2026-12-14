@@ -787,6 +787,9 @@ fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) ->
 }
 
 fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
+    if crate::fs::pathauth::unstamped_refuses(&crate::shell::vfs_mount_table(), "linux-exec") {
+        return Err(String::from("refused: the kernel's trees are not stamped (PATHAUTH3)")); // fail closed: no Linux process, no door
+    }
     let dynfull = crate::shell::vfs_path(path); // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
     let mut asp = AddrSpace::new();
     let (full, plan) = if ldso::wants(&dynfull) {

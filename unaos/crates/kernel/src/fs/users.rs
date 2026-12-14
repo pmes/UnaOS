@@ -3284,7 +3284,7 @@ fn ensure_home_native(name: &[u8]) -> Option<Result<&'static str, UsersError>> {
     // THE KERNEL and then given its user's row; an existing home whose rows are not the kernel's or this user's
     // (a program's squat, a deleted uid's home) is never adopted — it is held aside under its own rows and a fresh
     // home is made (`pathauth_core::home_verdict`).
-    crate::fs::pathauth::stamp_trees_once(&mt);
+    let _ = crate::fs::pathauth::stamp_trees_once(&mt); // PATHAUTH3: a failure is said by the stamp; the kernel's own write goes on (a row-less marker is never trusted)
     let mut verdict = "exists";
     match mt.stat(HOME_ROOT) {
         Ok(st) if st.kind == NodeKind::Dir => {}
@@ -4184,19 +4184,23 @@ fn home_inside_rows(mt: &crate::fs::vfs::MountTable, home: &str) -> (alloc::vec:
     let mut rows = alloc::vec::Vec::new();
     let mut stack: alloc::vec::Vec<(alloc::string::String, u32)> = alloc::vec![(alloc::string::String::from(home), 0)];
     let mut seen = 0usize;
+    // PATHAUTH3 (SR10257): every depth, under the one entry cap — a row below a depth bound was a squat the walk
+    // never saw. An unreadable directory or row is doubt, and doubt is overflow (the caller holds the home).
     while let Some((dir, depth)) = stack.pop() {
-        let Ok(ents) = mt.read_dir_kinds(&dir) else { continue };
+        let Ok(ents) = mt.read_dir_kinds(&dir) else { return (rows, true) };
         for (n, kind) in ents {
             seen += 1;
             if seen > HOME_WALK_MAX {
                 return (rows, true);
             }
             let p = alloc::format!("{}/{}", dir, n);
-            if let Ok(Some(r)) = home_owner_of(mt, &p) {
-                rows.push(r);
+            match home_owner_of(mt, &p) {
+                Ok(Some(r)) => rows.push(r),
+                Ok(None) => {}
+                Err(_) => return (rows, true),
             }
-            if kind == NodeKind::Dir && depth + 1 < HOME_WALK_DEPTH {
-                stack.push((p, depth + 1)); // deeper rows are not asked: stated in SECURITY.md PATHAUTH2
+            if kind == NodeKind::Dir {
+                stack.push((p, depth + 1));
             }
         }
     }

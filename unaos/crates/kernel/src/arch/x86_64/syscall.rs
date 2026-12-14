@@ -13280,6 +13280,28 @@ fn open_dynamic_ondisk(row: usize, name: &str, mode: u64) -> i64 {
     if rw && row == SHARED_ROW {
         return EACCES;
     }
+    // PATHAUTH3 (SR10257): the boot FAT's posture (`pathauth_core`), as the CALLER, BEFORE any `submit_*` can say
+    // whether the name exists or create it. A dynamic on-disk file has no U10 name-id, so it carries no owner row;
+    // the verdict is a function of the path and the principal alone (read / write / create-or-write), so the errno
+    // never depends on what the volume holds where the caller may not look.
+    {
+        use pathauth_core::Row;
+        let who = attrsurf_principal(row);
+        let vp = alloc::format!("/{}", name.trim_start_matches('/'));
+        let fx = crate::fs::pathauth::FAT_FIXTURES;
+        let v = if mode & O_CREAT != 0 {
+            let c = pathauth_core::boot_fat_create(&vp, &who, fx);
+            if c.permitted() { c } else { pathauth_core::boot_fat_write(&vp, &who, Row::None, fx) }
+        } else if rw {
+            pathauth_core::boot_fat_write(&vp, &who, Row::None, fx)
+        } else {
+            pathauth_core::boot_fat_read(&vp, false, &who, Row::None)
+        };
+        if !v.permitted() {
+            crate::fs::pathauth::say_refused_op(&vp, &who, "open", v.reason());
+            return EACCES;
+        }
+    }
     // Resolve on the LIVE volume via the service task (blocks — the caller is a scheduled AP task, exactly as
     // `sys_read`/`sys_write_file` already block). Returns the on-disk size (`>= 0`) or a negative errno.
     // DIRNS: `name` is now a PATH, and the service task walks it through the SHARED resolver — this one
@@ -30761,7 +30783,11 @@ fn sys_spawn_path(path_ptr: u64, path_len: u64, argv_ptr: u64, argc: u64) -> i64
 fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, row: usize, pipe: bool) -> Result<u64, (i64, &'static str)> {
     use crate::fs::vfs::{NodeKind, VfsError};
     let mt = crate::shell::vfs_mount_table();
-    let st = mt.open_read(path, who).map_err(|e| (crate::fs::attrsys::errno_of(&e), if matches!(e, VfsError::Denied) { "acl-read" } else { "open" }))?;
+    // PATHAUTH3 (SR10257): ONE resolution — the stat, the ACL verdict and the bytes are the same object's, so a rename
+    // between the check and the read cannot hand the loader another file. APPTRUST's gate asks the PATH's volume (a
+    // lexical fact of `path`, which a rename on that volume cannot change), so it judges the volume the bytes came from.
+    let cap = user_image_cap() as u64;
+    let (st, bytes) = mt.read_as(path, who, 0, cap as usize, cap).map_err(|e| (crate::fs::pathauth::hide_absent(&mt, path, who, crate::fs::attrsys::errno_of(&e)), if matches!(e, VfsError::Denied) { "acl-read" } else { "open" }))?; // PATHAUTH3 11a: absent where the caller may not look is EACCES too
     if st.kind == NodeKind::Dir {
         return Err((una_abi::EISDIR, "is-a-directory"));
     }
@@ -30774,7 +30800,6 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ro
     if !crate::fs::apptrust::launch_gate(&mt, path) {
         return Err((una_abi::EACCES, "apptrust"));
     }
-    let bytes = mt.read(path, 0, st.size as usize).map_err(|e| (crate::fs::attrsys::errno_of(&e), "read"))?;
     if bytes.len() as u64 != st.size {
         return Err((EIO, "short-read"));
     }
@@ -32445,6 +32470,7 @@ pub fn slot_gen(row: usize) -> u64 {
 // row for slot 0 at a generation no live slot has (`u64::MAX`), so no caller is its owner; `set = false` drops the row.
 // `false` = the name is not in the created-name table.
 // =================================================================================================
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // PATHAUTH3 (SR10257): test code, compiled into test images only
 pub fn pathwit_owner_row(leaf: &str, set: bool) -> bool {
     let Some(id) = U10_NAMES.iter().position(|n| n.eq_ignore_ascii_case(leaf)) else {
         return false;

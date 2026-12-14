@@ -106,8 +106,11 @@ const W_SAVE2: &str = ":: UNA: save path=/var/tmp/una/fix2.txt ";
 const MOVED_PATH: &str = "/var/tmp/una/moved.txt";
 const W_RENAME: &str = ":: UNA: tree op=rename path=/var/tmp/una/fix2.txt to=/var/tmp/una/moved.txt via=rename rc=0 ";
 /// RING3RENAME (B608): the trash drive's folder under the home, its file, and its text.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 const TRASH_FIX_DIR: &str = ".una-trashfix";
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 const TRASH_LEAF: &str = "unatrash.txt";
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 const TRASH_SRC: &[u8] = b"trash me\n";
 /// RING3PIPE (B609): the Run drive — the line typed into the console, the child it launches, the watched EOF prefix.
 const RUN_LINE: &[u8] = b"run /apps/MIDDEN.ELF -c help";
@@ -214,6 +217,7 @@ fn acl_leg(mt: &crate::fs::vfs::MountTable) -> &'static str {
 
 /// RING3RENAME (B608): the home UNA.ELF's Trash uses — SYS_WHOAMI's home for the session a new slot is stamped with
 /// (trailing `/` trimmed), else `/home` (trash_core's `Ctx`: "`/home` with no session"); tree.rs `Tree::trash`'s rule.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // PATHAUTH3 (SR10257): test images only
 fn trash_home() -> alloc::string::String {
     if let Ok(rec) = crate::ring3abi::whoami_record(crate::ring3abi::session_uid()) {
         if let Some(w) = una_abi::whoami_parse(&rec) {
@@ -238,22 +242,32 @@ fn rename_drive(pid: u64, slot: u64) -> Result<u64, &'static str> {
 }
 
 /// RING3RENAME (B608): the trash drive (module doc) — lay, spawn the second window, Ctrl+1 + Delete, Ctrl+Q, read
-/// back. The word for the witness (`ok`, `bad`, or the step that failed) and the id check's word.
+/// back. The word for the witness (`ok`, `bad`, `skip-real-trash`, or the step that failed) and the id check's word.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // PATHAUTH3 (SR10257): test images only
 fn trash_leg(mt: &crate::fs::vfs::MountTable, img: &[u8]) -> (&'static str, &'static str) {
-    // PATHAUTH2 (SR10257): with no session the drive runs in `/home`, which is the kernel's (`machine`); the leg makes
-    // its two folders public for the drive (below) and gives them back their `machine` row on EVERY exit, here.
+    // PATHAUTH3 (SR10257): with no session the drive runs in `/home`, which is the kernel's (`machine`). The leg never
+    // takes a row from a real directory: it runs only when `/home/.Trash` is absent, so the Trash it lays (and its own
+    // fixture folder) are ITS OWN, made public for the drive and removed on every exit. A real Trash there = skip.
     let home = trash_home();
+    let tdir = alloc::format!("/home/{}", una_abi::TRASH_DIR_NAME);
+    if home == "/home" && mt.stat(&tdir).is_ok() {
+        serial_println!("[unaapp] trash skip reason=real-trash path={} (the no-session drive never takes a real directory's row)", tdir);
+        return ("skip-real-trash", "n/a");
+    }
     let r = trash_leg_inner(mt, img);
     if home == "/home" {
-        let m = crate::fs::vfs::AttrValue::Str(alloc::string::String::from(pathauth_core::MACHINE_OWNER));
-        for d in [alloc::format!("/home/{}", TRASH_FIX_DIR), alloc::format!("/home/{}", una_abi::TRASH_DIR_NAME)] {
-            let _ = mt.set_attr(&d, "owner", m.clone(), crate::fs::vfs::KERNEL_PRINCIPAL);
-        }
-        serial_println!("[unaapp] trash home=/home rows=restored (the leg's public window closed)");
+        use crate::fs::vfs::KERNEL_PRINCIPAL as K;
+        let fix = alloc::format!("/home/{}", TRASH_FIX_DIR);
+        let _ = mt.unlink(&alloc::format!("{}/{}", tdir, TRASH_LEAF), K);
+        let _ = mt.unlink(&alloc::format!("{}/{}", fix, TRASH_LEAF), K);
+        let gone_t = mt.remove_dir(&tdir, K).is_ok() || mt.stat(&tdir).is_err();
+        let gone_f = mt.remove_dir(&fix, K).is_ok() || mt.stat(&fix).is_err();
+        serial_println!("[unaapp] trash home=/home fixture-dirs-removed={} (its own Trash and folder; no real row touched)", gone_t && gone_f);
     }
     r
 }
 
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // PATHAUTH3 (SR10257): test images only
 fn trash_leg_inner(mt: &crate::fs::vfs::MountTable, img: &[u8]) -> (&'static str, &'static str) {
     use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as K};
     use una_abi::{INPUT_EV_KEY_DOWN as D, INPUT_EV_KEY_UP as U, KEY_CTRL_DIGIT};
@@ -272,7 +286,7 @@ fn trash_leg_inner(mt: &crate::fs::vfs::MountTable, img: &[u8]) -> (&'static str
             return ("lay-dir", "n/a");
         }
         if home == "/home" && d != "/home" {
-            let _ = mt.remove_attr(d, "owner", K); // PATHAUTH2 (SR10257): public for the no-session drive; `trash_leg` restores the row
+            let _ = mt.remove_attr(d, "owner", K); // PATHAUTH3 (SR10257): the leg's OWN folders (laid above, `trash_leg` removes them)
         }
     }
     for p in [victim.as_str(), trashed.as_str()] {
@@ -603,7 +617,10 @@ pub fn selftest() {
         _ => "n/a",
     };
     // RING3RENAME (B608): the trash drive, a second window, once the first has gone (UnaFS root, every earlier leg green).
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
     let (trash_word, trash_id) = if laid.is_ok() && status.is_some() && ide == "ok" { trash_leg(&mt, &img) } else { ("skip", "n/a") };
+    #[cfg(not(all(feature = "witness", feature = "tests-at-boot")))]
+    let (trash_word, trash_id) = ("skip-untested", "n/a"); // PATHAUTH3 (SR10257): the trash drive is test-image code
     serial_println!(
         "[unaapp] rename={} id={} ms(rename)={:?} trash={} trash_id={}",
         if laid.is_err() { "n/a" } else if rename_ok { "ok" } else { "bad" },
@@ -629,7 +646,7 @@ pub fn selftest() {
     let base = fail.is_none() && status.is_some() && win_ok && panes == PANES && cmds == want_cmds && kind == 1 && verb == "help" && rows > help_rows;
     let run_ok = !child || run == "ok";
     let save_ok = laid.is_err() || (saved && bytes_ok && spans > 0);
-    let ide_ok = laid.is_err() || (ide == "ok" && bytes2_ok && rename_ok && id_word == "same" && trash_word == "ok");
+    let ide_ok = laid.is_err() || (ide == "ok" && bytes2_ok && rename_ok && id_word == "same" && matches!(trash_word, "ok" | "skip-real-trash" | "skip-untested"));
     let ok = base && save_ok && ide_ok && run_ok;
     if let Some(r) = fail {
         why(r);

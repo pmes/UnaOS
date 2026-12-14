@@ -236,6 +236,19 @@ pub trait VfsBackend {
         self.stat(rel)
     }
 
+    /// PATHAUTH3 (SR10257): open-for-read AND read, on ONE resolved object — authorize, stat, then up to `len` bytes
+    /// from `off` (none when the object is a directory or larger than `max_size`). A backend that can resolve once
+    /// (native: one inode id under one hold) overrides this so no rename between the check and the read can hand the
+    /// caller another object. The default composes the path verbs (a backend whose objects a ring-3 rename cannot swap).
+    fn read_as(&self, rel: &str, principal: &str, off: u64, len: usize, max_size: u64) -> Result<(Stat, Vec<u8>), VfsError> {
+        let st = self.open_read(rel, principal)?;
+        if st.kind == NodeKind::Dir || st.size > max_size || off >= st.size || len == 0 {
+            return Ok((st, Vec::new()));
+        }
+        let b = self.read(rel, off, ((st.size - off) as usize).min(len))?;
+        Ok((st, b))
+    }
+
     // --- Write surface (VFS-2) -------------------------------------------------
     //
     // The mutating half of the open contract the design doc (§2) shaped and
@@ -616,6 +629,12 @@ impl MountTable {
     pub fn open_read(&self, path: &str, principal: &str) -> Result<Stat, VfsError> {
         let (b, rel) = self.resolve(path)?;
         b.open_read(rel, principal)
+    }
+
+    /// PATHAUTH3 (SR10257): [`VfsBackend::read_as`] — the authorized object's stat and bytes, from one resolution.
+    pub fn read_as(&self, path: &str, principal: &str, off: u64, len: usize, max_size: u64) -> Result<(Stat, Vec<u8>), VfsError> {
+        let (b, rel) = self.resolve(path)?;
+        b.read_as(rel, principal, off, len, max_size)
     }
 
     // --- write-side resolve-then-dispatch conveniences (VFS-2) ---
@@ -1874,6 +1893,25 @@ impl VfsBackend for NativeBackend {
                 .map_err(|_| VfsError::Backend("unafs-read"))
         })
         .map_err(unafs_err).and_then(|r| { tx.report("read", &path); r }) // VFSTXCOST (B522): `[vfs] tx` over 20 ms, after the hold
+    }
+
+    fn read_as(&self, rel: &str, principal: &str, off: u64, len: usize, max_size: u64) -> Result<(Stat, Vec<u8>), VfsError> {
+        // PATHAUTH3 (SR10257): one hold, one inode id — the id the ACL was asked about is the id whose bytes are read.
+        let path = native_abs(rel);
+        crate::fs::unafs::with_unafs_read(|fs| {
+            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            if !matches!(crate::fs::unafs::read_authz(fs, id, principal), crate::fs::unafs::ReadAuthz::Permit) {
+                return Err(VfsError::Denied);
+            }
+            let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+            let st = Stat { kind: native_kind(ino.kind), size: ino.size, id: Some(id), mtime: if ino.mtime == 0 { None } else { Some(ino.mtime) } };
+            if st.kind == NodeKind::Dir || st.size > max_size || off >= st.size || len == 0 {
+                return Ok((st, Vec::new()));
+            }
+            let b = fs.read_data(id, off, ((st.size - off) as usize).min(len) as u64).map_err(|_| VfsError::Backend("unafs-read"))?;
+            Ok((st, b))
+        })
+        .map_err(unafs_err)?
     }
 
     fn authorize_read(&self, rel: &str, principal: &str) -> Result<(), VfsError> {

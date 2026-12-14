@@ -26563,20 +26563,22 @@ fn sys_spawn_path(path_ptr: u64, path_len: u64, argv_ptr: u64, argc: u64) -> i64
 fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, caller: u64, pipe: bool) -> Result<u64, (i64, &'static str)> {
     use crate::fs::vfs::{NodeKind, VfsError};
     let mt = crate::shell::vfs_mount_table();
-    let st = mt.open_read(path, who).map_err(|e| (crate::fs::attrsys::errno_of(&e), if matches!(e, VfsError::Denied) { "acl-read" } else { "open" }))?;
+    // PATHAUTH3 (SR10257): ONE resolution — stat, ACL verdict and bytes are one object's (no swap between check and
+    // read); an absent path where the caller may not look answers EACCES, as a forbidden one does (11a).
+    let cap = super::xwin::IMAGE_CAP as u64;
+    let (st, bytes) = mt.read_as(path, who, 0, cap as usize, cap).map_err(|e| (crate::fs::pathauth::hide_absent(&mt, path, who, crate::fs::attrsys::errno_of(&e)), if matches!(e, VfsError::Denied) { "acl-read" } else { "open" }))?;
     if st.kind == NodeKind::Dir {
         return Err((una_abi::EISDIR, "is-a-directory"));
     }
     if st.size == 0 {
         return Err((una_abi::ENOEXEC, "empty-file"));
     }
-    if st.size > super::xwin::IMAGE_CAP as u64 {
+    if st.size > cap {
         return Err((una_abi::E2BIG, "over-image-cap"));
     }
     if !crate::fs::apptrust::launch_gate(&mt, path) {
         return Err((una_abi::EACCES, "apptrust"));
     }
-    let bytes = mt.read(path, 0, st.size as usize).map_err(|e| (crate::fs::attrsys::errno_of(&e), "read"))?;
     if bytes.len() as u64 != st.size {
         return Err((EIO, "short-read"));
     }
@@ -27868,6 +27870,7 @@ pub fn slot_gen(row: usize) -> u64 {
 // PATHAUTH (LEDGER SR10251) — the witness's hook (`fs::pathwit`): this arch keys its descriptor owner rows by directory
 // slot, not by a created-name table, so the witness has no name to own here and its `fat-private` probe says skip.
 // =================================================================================================
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // PATHAUTH3 (SR10257): test code, compiled into test images only
 pub fn pathwit_owner_row(leaf: &str, set: bool) -> bool {
     let _ = (leaf, set);
     false
@@ -27972,8 +27975,8 @@ fn desc_verdict(vol_path: &str, want: DescWant, at: Option<(u64, u32)>, asid: u6
 fn desc_core(vol_path: &str, want: DescWant, row: pathauth_core::Row, who: &str, door: &str) -> bool {
     let v = match want {
         DescWant::Read => pathauth_core::boot_fat_read(vol_path, false, who, row),
-        DescWant::Write | DescWant::Replace => pathauth_core::boot_fat_write(vol_path, who, row),
-        DescWant::Create => pathauth_core::boot_fat_create(vol_path, who),
+        DescWant::Write | DescWant::Replace => pathauth_core::boot_fat_write(vol_path, who, row, crate::fs::pathauth::FAT_FIXTURES),
+        DescWant::Create => pathauth_core::boot_fat_create(vol_path, who, crate::fs::pathauth::FAT_FIXTURES),
     };
     if !v.permitted() {
         serial_println!("[pathauth] desc refused door={} path={} principal={} reason={}", door, vol_path, who, v.reason());
@@ -27999,14 +28002,54 @@ fn desc_open_ok(fs: &crate::fs::fat::FatFs, vol: &str, mode: u64, asid: u64, ppi
             let want = if mode & (1 | O_CREAT) != 0 { DescWant::Write } else { DescWant::Read };
             desc_verdict(&vp, want, Some((l, o as u32)), asid, agen, ppid, "open")
         }
-        Err(crate::fs::vfs::El0LocateError::NotFound) if mode & O_CREAT != 0 => desc_verdict(&vp, DescWant::Create, None, asid, agen, ppid, "open"),
+        // PATHAUTH3 (SR10257): every other case (a directory, an absent name, a walk that fails) is first asked at the
+        // NEAREST EXISTING component — may the caller read there? — so `-ENOENT` / `-EISDIR` reach only a caller who
+        // may look; in another person's home every case is `-EACCES`. A create is then asked the create posture.
+        Err(crate::fs::vfs::El0LocateError::NotFound) if mode & O_CREAT != 0 => {
+            desc_nearest_ok(fs, &vp, !vol.starts_with('/'), asid, agen, ppid) && desc_verdict(&vp, DescWant::Create, None, asid, agen, ppid, "open")
+        }
+        Ok(_) | Err(crate::fs::vfs::El0LocateError::NotFound) | Err(crate::fs::vfs::El0LocateError::NotADirectory) => {
+            desc_nearest_ok(fs, &vp, !vol.starts_with('/'), asid, agen, ppid)
+        }
+        // the name's shape or its volume (`-EINVAL`, `-ENODEV`, `-ENOTSUP`, `-ENOSPC`): nothing about what a path
+        // holds; `open_locate` reports it.
         _ => true,
+    }
+}
+
+/// PATHAUTH3 (SR10257): may the caller READ the nearest existing component of `vp` (itself included)? Its kind and row
+/// come from the volume; a walk error other than "not found" is doubt, and doubt refuses.
+fn desc_nearest_ok(fs: &crate::fs::fat::FatFs, vp: &str, relative: bool, asid: u64, agen: u64, ppid: PrincipalRecord) -> bool {
+    let mut cur = alloc::string::String::from(vp);
+    loop {
+        if cur.is_empty() || cur == "/" {
+            return true; // the volume root: its listing is public (`boot_fat_read`'s root-listing)
+        }
+        let mut c0 = false;
+        let name: &str = if relative { cur.trim_start_matches('/') } else { cur.as_str() }; // the caller's own form
+        match crate::fs::vfs::el0_locate(fs, name, false, &mut c0) {
+            Ok((de, l, o)) => {
+                let who = attrsurf_principal_of(&ppid);
+                let row = if de.is_dir { pathauth_core::Row::None } else { desc_row(l, o as u32, asid, agen, ppid, DescWant::Read) };
+                let v = pathauth_core::boot_fat_read(&cur, de.is_dir, &who, row);
+                if !v.permitted() {
+                    serial_println!("[pathauth] desc refused door=open-nearest path={} principal={} reason={}", cur, who, v.reason());
+                }
+                return v.permitted();
+            }
+            Err(crate::fs::vfs::El0LocateError::NotFound) | Err(crate::fs::vfs::El0LocateError::NotADirectory) => {
+                let cut = cur.rfind('/').unwrap_or(0);
+                cur.truncate(cut);
+            }
+            Err(_) => return false,
+        }
     }
 }
 
 /// PATHAUTH2 (SR10257): the witness's aarch64 leg (`tests pathauth`) — the descriptor surface's decision for the pi
 /// lane's probes: `(probe, path, principal, served)`. Driven through [`desc_core`], the function `sys_open` and the bus
 /// verbs call.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // PATHAUTH3 (SR10257): test code, compiled into test images only
 pub fn pathwit_desc() -> alloc::vec::Vec<(&'static str, &'static str, &'static str, bool)> {
     use pathauth_core::Row;
     let p: [(&'static str, &'static str, DescWant, Row, &'static str); 6] = [

@@ -92,9 +92,7 @@ pub fn home_prefix() -> String {
 /// same authorization a native app of that user gets (the lexical `may_write` fence, which wrote as the KERNEL under
 /// the session home, or under all of `/home/` with no session, is gone).
 pub fn who() -> String {
-    if !crate::fs::pathauth::trees_stamped() {
-        crate::fs::pathauth::stamp_trees_once(&crate::shell::vfs_mount_table()); // no ring-3 door acts on an unstamped root
-    }
+    // PATHAUTH3 (SR10257): the stamp is asked at the Linux process's creation (`run_inner`), fail-closed.
     crate::fs::pathauth::session_principal().unwrap_or_else(|| String::from("anon"))
 }
 

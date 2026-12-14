@@ -365,19 +365,11 @@ pub const FIXTURE_LEAVES: [&str; 24] = [
     "S2MVA.BIN", "S2MVB.BIN", "S2MVC.BIN", "S2MVD.BIN", "LongNameViaSysRename.txt", "K2PRIV.BIN", "MIDTXT.TXT",
     "MIDCPY.TXT", "WRT.TXT", "MVA.TXT", "MVB.TXT", "BUSPRIV.BIN", "STOLEN.BIN", "ABIPROBE.CFG", "GRNT.BIN",
 ];
-/// Root names the EL0 fixtures only read or execute (program images).
-pub const READ_ONLY_LEAVES: [&str; 4] = ["HELLO.BIN", "MIDDEN.BIN", "K2OWN.BIN", "K2IMP.BIN"];
-/// Names the aarch64 fixtures handle AS THE KERNEL (`create_in_root` / `create_in_dir` / `open_locate` called
-/// directly), where no ring-3 rule applies; listed so the test can still go red on an unclassified new name.
-pub const KERNEL_SIDE_LEAVES: [&str; 16] = [
-    "UNAFS.ATR", "PERSF.BIN", "PERSPUB.BIN", "CORRF.BIN", "K3REV.BIN", "K9PA.BIN", "K9PB.BIN", "K5LCK.BIN", "FDF.BIN",
-    "FDFT.BIN", "FMA.BIN", "FMB.BIN", "FMC.BIN", "FMD.BIN", "FME.BIN", "CLK3.BIN",
-];
 
-fn root_fixture(vol_path: &str) -> bool {
+fn root_fixture(vol_path: &str, fixtures: &[&str]) -> bool {
     let mut it = comps(vol_path);
     match (it.next(), it.next()) {
-        (Some(leaf), None) => FIXTURE_LEAVES.iter().any(|f| f.eq_ignore_ascii_case(leaf)),
+        (Some(leaf), None) => fixtures.iter().any(|f| f.eq_ignore_ascii_case(leaf)),
         _ => false,
     }
 }
@@ -395,7 +387,10 @@ fn own_fat_home(vol_path: &str, principal: &str) -> bool {
 /// FAT for ring 3): written, replaced, unlinked or renamed by a non-kernel principal only when the descriptor owner
 /// row admits it for that right — or, row-less, inside the caller's own home (the home rule: a FAT keeps no owner
 /// attribute, so a home file is its user's by name) or a root fixture leaf. "No owner row" never means "anyone".
-pub fn boot_fat_write(vol_path: &str, principal: &str, row: Row) -> Verdict {
+///
+/// `fixtures` is the root fixture list the CALLER passes: [`FIXTURE_LEAVES`] in a test image, `&[]` in every shipped
+/// image (PATHAUTH3: no test name decides posture in a shipped kernel).
+pub fn boot_fat_write(vol_path: &str, principal: &str, row: Row, fixtures: &[&str]) -> Verdict {
     if !vol_path.starts_with('/') || vol_path[1..].split('/').any(|c| c.is_empty() || c == "." || c == "..") {
         return Verdict::Deny("doubt");
     }
@@ -407,7 +402,7 @@ pub fn boot_fat_write(vol_path: &str, principal: &str, row: Row) -> Verdict {
         Row::Refuses => Verdict::Deny("owner-row"),
         Row::Unknown => Verdict::Deny("owner-row-unknown"),
         Row::None if own_fat_home(vol_path, principal) => Verdict::Permit("own-home"),
-        Row::None if root_fixture(vol_path) => Verdict::Permit("root-fixture"),
+        Row::None if root_fixture(vol_path, fixtures) => Verdict::Permit("root-fixture"),
         Row::None => Verdict::Deny("rowless"),
     }
 }
@@ -415,7 +410,8 @@ pub fn boot_fat_write(vol_path: &str, principal: &str, row: Row) -> Verdict {
 /// Where a non-kernel principal may CREATE on the boot FAT: inside its own home, or a root fixture leaf. Nothing else
 /// (no directory of the boot chain or the system, no other root name: an absent `recovery.bin`, `kernel8.img`,
 /// `*.dtb`, `KERNEL.NEW` or `/APPS/X.ELF` is never planted).
-pub fn boot_fat_create(vol_path: &str, principal: &str) -> Verdict {
+/// `fixtures` as for [`boot_fat_write`].
+pub fn boot_fat_create(vol_path: &str, principal: &str, fixtures: &[&str]) -> Verdict {
     if !vol_path.starts_with('/') || vol_path[1..].split('/').any(|c| c.is_empty() || c == "." || c == "..") {
         return Verdict::Deny("doubt");
     }
@@ -425,7 +421,7 @@ pub fn boot_fat_create(vol_path: &str, principal: &str) -> Verdict {
     if own_fat_home(vol_path, principal) {
         return Verdict::Permit("own-home");
     }
-    if root_fixture(vol_path) {
+    if root_fixture(vol_path, fixtures) {
         return Verdict::Permit("root-fixture");
     }
     Verdict::Deny("not-a-create-place")
@@ -624,6 +620,14 @@ mod tests {
 mod tests2 {
     //! PATHAUTH2 (SR10257): one test per rule; `core-mutations2.log` (evidence) records each going red.
     use super::*;
+    /// Root names the EL0 fixtures only read or execute (program images). Host-test data only (PATHAUTH3).
+    const READ_ONLY_LEAVES: [&str; 4] = ["HELLO.BIN", "MIDDEN.BIN", "K2OWN.BIN", "K2IMP.BIN"];
+    /// Names the aarch64 fixtures handle AS THE KERNEL (`create_in_root` / `create_in_dir` / `open_locate` called
+    /// directly), where no ring-3 rule applies; listed so the test still goes red on an unclassified new name.
+    const KERNEL_SIDE_LEAVES: [&str; 16] = [
+        "UNAFS.ATR", "PERSF.BIN", "PERSPUB.BIN", "CORRF.BIN", "K3REV.BIN", "K9PA.BIN", "K9PB.BIN", "K5LCK.BIN", "FDF.BIN",
+        "FDFT.BIN", "FMA.BIN", "FMB.BIN", "FMC.BIN", "FMD.BIN", "FME.BIN", "CLK3.BIN",
+    ];
     extern crate std;
     use std::string::String;
     use std::vec::Vec;
@@ -680,33 +684,36 @@ mod tests2 {
 
     #[test]
     fn boot_fat_writes_need_a_row_or_the_callers_home() {
-        assert!(boot_fat_write("/K2PRIV.BIN", "anon", Row::Admits).permitted());
-        assert!(!boot_fat_write("/CONFIG.TXT", "anon", Row::None).permitted(), "no row never means anyone");
-        assert!(!boot_fat_write("/KERNEL8.IMG", UNA, Row::None).permitted());
-        assert!(!boot_fat_write("/APPS/MIDDEN.ELF", UNA, Row::None).permitted());
-        assert!(!boot_fat_write("/SYSTEM/TRUST/ROOTS.PEM", UNA, Row::None).permitted());
-        assert!(!boot_fat_write("/X.BIN", UNA, Row::Refuses).permitted());
-        assert!(!boot_fat_write("/X.BIN", UNA, Row::Unknown).permitted());
-        assert!(!boot_fat_write("/USERS.DAT", UNA, Row::Admits).permitted(), "kernel-only beats a row");
-        assert!(boot_fat_write("/HOME/UNA/NOTE.TXT", UNA, Row::None).permitted(), "own home by name");
-        assert!(!boot_fat_write("/HOME/BOB/NOTE.TXT", UNA, Row::None).permitted());
-        assert!(!boot_fat_write("/HOME/UNA/NOTE.TXT", "anon", Row::None).permitted());
-        assert!(boot_fat_write("/scratch.bin", "anon", Row::None).permitted(), "the host-planted U9 scratch");
-        assert!(!boot_fat_write("/HOME/UNA/../BOB/X", UNA, Row::None).permitted());
+        assert!(boot_fat_write("/K2PRIV.BIN", "anon", Row::Admits, &FIXTURE_LEAVES).permitted());
+        assert!(!boot_fat_write("/CONFIG.TXT", "anon", Row::None, &FIXTURE_LEAVES).permitted(), "no row never means anyone");
+        assert!(!boot_fat_write("/KERNEL8.IMG", UNA, Row::None, &FIXTURE_LEAVES).permitted());
+        assert!(!boot_fat_write("/APPS/MIDDEN.ELF", UNA, Row::None, &FIXTURE_LEAVES).permitted());
+        assert!(!boot_fat_write("/SYSTEM/TRUST/ROOTS.PEM", UNA, Row::None, &FIXTURE_LEAVES).permitted());
+        assert!(!boot_fat_write("/X.BIN", UNA, Row::Refuses, &FIXTURE_LEAVES).permitted());
+        assert!(!boot_fat_write("/X.BIN", UNA, Row::Unknown, &FIXTURE_LEAVES).permitted());
+        assert!(!boot_fat_write("/USERS.DAT", UNA, Row::Admits, &FIXTURE_LEAVES).permitted(), "kernel-only beats a row");
+        assert!(boot_fat_write("/HOME/UNA/NOTE.TXT", UNA, Row::None, &FIXTURE_LEAVES).permitted(), "own home by name");
+        assert!(!boot_fat_write("/HOME/BOB/NOTE.TXT", UNA, Row::None, &FIXTURE_LEAVES).permitted());
+        assert!(!boot_fat_write("/HOME/UNA/NOTE.TXT", "anon", Row::None, &FIXTURE_LEAVES).permitted());
+        assert!(boot_fat_write("/scratch.bin", "anon", Row::None, &FIXTURE_LEAVES).permitted(), "the host-planted U9 scratch");
+        assert!(!boot_fat_write("/HOME/UNA/../BOB/X", UNA, Row::None, &FIXTURE_LEAVES).permitted());
     }
 
     #[test]
     fn boot_fat_creates_only_in_the_home_or_a_fixture_name() {
         for p in ["/RECOVERY.BIN", "/DT-BLOB.BIN", "/VL805.BIN", "/AUTOBOOT.TXT", "/TRYBOOT.TXT", "/KERNEL8.IMG", "/KERNEL.NEW",
             "/X.DTB", "/APPS/X.ELF", "/SYSTEM/X", "/CONFIG.TXT", "/HCRON/X", "/HOME/BOB/X", "/OVERLAYS/X.DTBO", "/NOTES.TXT"] {
-            assert!(!boot_fat_create(p, UNA).permitted(), "{p}");
+            assert!(!boot_fat_create(p, UNA, &FIXTURE_LEAVES).permitted(), "{p}");
         }
-        assert!(boot_fat_create("/HOME/UNA/NOTES.TXT", UNA).permitted());
-        assert!(boot_fat_create("/home/una/sub/x.txt", UNA).permitted());
-        assert!(!boot_fat_create("/HOME/UNA", UNA).permitted(), "the home itself is the kernel's to make");
-        assert!(boot_fat_create("/FRESH.BIN", "anon").permitted());
-        assert!(boot_fat_create("/longnameviasysrename.txt", "anon").permitted());
-        assert!(!boot_fat_create("/SUB/FRESH.BIN", "anon").permitted());
+        assert!(boot_fat_create("/HOME/UNA/NOTES.TXT", UNA, &FIXTURE_LEAVES).permitted());
+        assert!(boot_fat_create("/home/una/sub/x.txt", UNA, &FIXTURE_LEAVES).permitted());
+        assert!(!boot_fat_create("/HOME/UNA", UNA, &FIXTURE_LEAVES).permitted(), "the home itself is the kernel's to make");
+        assert!(boot_fat_create("/FRESH.BIN", "anon", &FIXTURE_LEAVES).permitted());
+        assert!(boot_fat_create("/longnameviasysrename.txt", "anon", &FIXTURE_LEAVES).permitted());
+        assert!(!boot_fat_create("/SUB/FRESH.BIN", "anon", &FIXTURE_LEAVES).permitted());
+        // PATHAUTH3: a shipped image passes no fixture list — every fixture name is then an ordinary root name.
+        assert!(!boot_fat_create("/FRESH.BIN", "anon", &[]).permitted(), "no fixture arm in a shipped image");
+        assert!(!boot_fat_write("/scratch.bin", "anon", Row::None, &[]).permitted(), "no fixture arm in a shipped image");
     }
 
     /// Every EL0 fixture file name in the tree is classified (FIXTURE / READ_ONLY / KERNEL_SIDE). Sources: `.ascii`
