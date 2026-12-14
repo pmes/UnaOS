@@ -8805,6 +8805,11 @@ core::arch::global_asm!(
     "mov x0, #1", "mov x8, #2", "svc #0",
     "3: b 3b",
     ".global __mr_ex1_end", "__mr_ex1_end:",
+    ".global __mr_flt_start", "__mr_flt_start:",
+    "1: movz x0, #0x10, lsl #16", "mov x8, #58", "svc #0", "tbz x0, #63, 1b",
+    "mov x0, #0", "str x0, [x0]",
+    "3: b 3b",
+    ".global __mr_flt_end", "__mr_flt_end:",
     ".global __mr_idle_start", "__mr_idle_start:",
     "2: mov x8, #4", "svc #0", "b 2b",
     ".global __mr_idle_end", "__mr_idle_end:",
@@ -8818,6 +8823,8 @@ unsafe extern "C" {
     static __mr_oom_end: u8;
     static __mr_ex1_start: u8;
     static __mr_ex1_end: u8;
+    static __mr_flt_start: u8;
+    static __mr_flt_end: u8;
     static __mr_idle_start: u8;
     static __mr_idle_end: u8;
 }
@@ -8849,6 +8856,18 @@ fn memroom_elf(code: &[u8], va: u64, machine: u16) -> MrVec<u8> {
     img[p + 48..p + 56].copy_from_slice(&0x1000u64.to_le_bytes());
     img[OFF..].copy_from_slice(code);
     img
+}
+
+/// Leg (f2)'s fixture: SYS_SBRK 1 MiB until refused, then a store to address 0 (a fault inside the refused return).
+fn memroom_flt() -> MrVec<u8> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut v = alloc::vec![0xB8, 0x3A, 0x00, 0x00, 0x00, 0xBF, 0x00, 0x00, 0x10, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x79, 0xEF];
+        v.extend_from_slice(&[0xC6, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, 0x01, 0xEB, 0xFE]); // mov byte [0], 1; jmp $
+        v
+    }
+    #[cfg(target_arch = "aarch64")]
+    { memroom_elf(unsafe { core::slice::from_raw_parts(&raw const __mr_flt_start, &raw const __mr_flt_end as usize - &raw const __mr_flt_start as usize) }, una_abi::USER_XWIN_VA_ARM, 183) }
 }
 
 /// Leg (e2)'s fixture: an ELF-window image that only yields (x86 `map_elf_model`; aarch64 `place`).
@@ -9132,7 +9151,13 @@ pub fn memroom_selftest() {
         um::cap_next(0);
         let e2 = um::oom_ends();
         serial_println!("[memroom] leg=oom launched={}/{} oom_exit_oom={} oom_exit_1={}", one as u8, two as u8, e1 - e0, e2 - e1);
-        one && two && e1 - e0 == 1 && e2 - e1 == 0
+        // (f2) REVIEW-4b8110515 condition 11: a FAULT inside the refused return is closed by memory too.
+        um::cap_next(2 * MIB);
+        let three = memroom_launch(&memroom_flt(), "memroom-fault").map(|(pid, h, _)| memroom_end(pid, h)).is_some();
+        um::cap_next(0);
+        let e3 = um::oom_ends();
+        serial_println!("[memroom] leg=fault launched={} oom_fault={}", three as u8, e3 - e2);
+        one && two && three && e1 - e0 == 1 && e2 - e1 == 0 && e3 - e2 == 1
     };
     // (e2) REVIEW-0f144c0c4 N1/7: an ELF-window program's image, stack and tables are held by its slot while it runs,
     // and its end releases them with no drift.
@@ -9168,6 +9193,30 @@ pub fn memroom_selftest() {
     serial_println!("[memroom] leg=query cap={} hits={} more={} rise_kb={}", qcap, q.as_ref().map_or(0, |v| v.0.len()), q.as_ref().map_or(false, |v| v.1), rise_h >> 10);
     drop(q);
     drop(mt);
+    // (g2) REVIEW-4b8110515 condition 11: the boot volume's own `list_window` (x86: FAT's `visit_dir`; raspi4b: UnaFS's
+    // `ls_visit`) equals the whole-listing window over the same root, at offset 0 and past the first entry.
+    let vol = {
+        let mt = crate::shell::vfs_mount_table();
+        let k = crate::fs::vfs::KERNEL_PRINCIPAL;
+        match mt.list_as("/", k) {
+            Ok(ents) => {
+                let mut ok = true;
+                let mut n0 = 0;
+                for off in [0u64, 5] {
+                    let want = crate::fs::vfs::listing_window(&ents, off, una_abi::PATH_IO_MAX);
+                    let got = mt.list_window_as("/", k, off, una_abi::PATH_IO_MAX);
+                    if off == 0 { n0 = want.len(); }
+                    ok &= matches!(&got, Ok(b) if *b == want);
+                }
+                serial_println!("[memroom] leg=vol path=/ entries={} bytes={} equal={}", ents.len(), n0, ok);
+                if ok { "ok" } else { "FAIL" }
+            }
+            Err(_) => {
+                serial_println!("[memroom] leg=vol path=/ -> SKIP reason=no-root-listing");
+                "-"
+            }
+        }
+    };
     // (k) REVIEW B1/B2: a task killed while it holds a pending grant on each pool (and, on lumen builds, the KDF run):
     // after its slot ends, held_total, the pending totals and K are back at their values before the leg, and the run
     // is free again.
@@ -9194,10 +9243,10 @@ pub fn memroom_selftest() {
     };
     let leaked_kb = (um::leaked() - leak0) >> 10;
     let drift = um::drift() - drift0;
-    let ok = cap && global && second && kdf != "FAIL" && oom_ok && elf_ok && list && query && kill && leaked_kb == 0 && drift == 0;
+    let ok = cap && global && second && kdf != "FAIL" && oom_ok && elf_ok && list && vol != "FAIL" && query && kill && leaked_kb == 0 && drift == 0;
     serial_println!(
-        ":: MEMROOM: cap={} global={} second={} kdf={} read=- oom={} elf={} list={} query={} kill={} leaked_kb={} drift={} cards={} pool={} -> {} ::",
-        word(cap), word(global), word(second), kdf, word(oom_ok), word(elf_ok), word(list), word(query), word(kill), leaked_kb, drift, um::cards() - cards0, p.word(), if ok { "PASS" } else { "FAIL" }
+        ":: MEMROOM: cap={} global={} second={} kdf={} read=- oom={} elf={} list={} vol={} query={} kill={} leaked_kb={} drift={} cards={} pool={} -> {} ::",
+        word(cap), word(global), word(second), kdf, word(oom_ok), word(elf_ok), word(list), vol, word(query), word(kill), leaked_kb, drift, um::cards() - cards0, p.word(), if ok { "PASS" } else { "FAIL" }
     );
 }
 } // mod memroom_t
