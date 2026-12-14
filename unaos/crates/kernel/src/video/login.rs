@@ -4413,6 +4413,9 @@ pub fn asking_again() {
 /// the keyboard. A re-open of a screen already up (back from "Asking again…", a new cause) changes neither: a press the
 /// person made on the visible screen is kept, and so is the focus they moved. Returns the presses dropped.
 fn acct_enter() -> usize {
+    if FORM.lock().state == State::Unreadable {
+        return 0;
+    }
     let dropped = crate::pal::neuter_queued_presses();
     AFOCUS.store(0, Ordering::Relaxed);
     dropped
