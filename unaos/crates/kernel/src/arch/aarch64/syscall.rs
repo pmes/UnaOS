@@ -28142,3 +28142,82 @@ pub(crate) fn fat_swap_admit(_ns: &FatSwapNs, dir_lba: u64, dir_off: u32) -> Res
     }
     FreeAdmit::take().map(|a| Some(FatSwapAdmit(a))).ok_or(())
 }
+
+// ── MOVEWIN R2 (SR10271) — TAIL-APPENDED: the owner row follows a relocated FAT entry on the EL0 volume ─────────
+// `fs::fat::replace::{acl_move, acl_rows, slot_open}` call these for `BlockSource::Default` only. The order a caller
+// keeps is the move's own: the row is written at the new slot BEFORE the new name is published, and the old slot's
+// row is cleared (`fat_acl_clear`) only after the old name is retired. A cut in between leaves rows on both slots,
+// which is stricter, never looser.
+
+/// The whole RAM row at a slot, `None` for a public file.
+fn owned_row_at(dir_lba: u64, dir_off: u32) -> Option<OwnedFile> {
+    let _irq = IrqGuard::mask_save();
+    let t = OWNED_FILES.lock();
+    t.iter().find(|r| r.dir_lba != 0 && r.dir_lba == dir_lba && r.dir_off == dir_off).copied()
+}
+
+/// Copy the owner row at `(old_lba, old_off)` to `(new_lba, new_off)`. A public file has no row: `true`, no I/O. A
+/// named owner's durable row is written at the new slot first (owner and grants in one `native_acl_write`, keyed by
+/// `durable_name`, the rebuild's root-name key; `None` = a destination the rebuild cannot resolve by name, so the
+/// row lives for this boot only, LEDGER SO35's class), then the RAM row (owner, then grants). The old row is NOT
+/// cleared here. `false` = nothing changed (a durable row written before a full RAM table is cleared again).
+pub(crate) fn fat_acl_move(old_lba: u64, old_off: u32, new_lba: u64, new_off: u32, durable_name: Option<&str>, first: u32) -> bool {
+    let Some(row) = owned_row_at(old_lba, old_off) else {
+        return true;
+    };
+    let mut wrote = false;
+    if row.owner_ppid.kind != PRIN_NONE {
+        if let Some(name) = durable_name {
+            let mut g = [(PrincipalRecord::NONE, 0u32); NFGRANT];
+            for (j, x) in row.grants.iter().enumerate() {
+                if x.rights != 0 {
+                    g[j] = (x.ppid, x.rights);
+                }
+            }
+            let Some((owner_bytes, gv)) = native_project_owner_grants(&row.owner_ppid, &g) else {
+                return false;
+            };
+            let grefs: alloc::vec::Vec<(&[u8], &[u8])> = gv.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+            if !crate::fs::unafs::native_acl_write(new_lba, new_off, name, first, &owner_bytes, &grefs) {
+                return false;
+            }
+            wrote = true;
+        }
+    }
+    if !owned_set_owner(new_lba, new_off, row.owner_asid, row.owner_gen, row.owner_ppid) {
+        if wrote {
+            let _ = crate::fs::unafs::native_acl_clear(new_lba, new_off);
+        }
+        return false;
+    }
+    owned_restore_grants(new_lba, new_off, &row.grants);
+    #[cfg(feature = "witness")]
+    serial_println!("[fat] move: owner row moved {}:{} -> {}:{}", old_lba, old_off, new_lba, new_off);
+    true
+}
+
+/// MOVEWIN R2 (M4): how the owner rows of two slots compare: 0 neither has a row, 1 only `a`, 2 only `b`, 3 both and
+/// equal (owner, its incarnation, its principal, every grant), 4 both and different.
+pub(crate) fn fat_acl_rows(a_lba: u64, a_off: u32, b_lba: u64, b_off: u32) -> u8 {
+    let ra = owned_row_at(a_lba, a_off);
+    let rb = owned_row_at(b_lba, b_off);
+    match (ra, rb) {
+        (None, None) => 0,
+        (Some(_), None) => 1,
+        (None, Some(_)) => 2,
+        (Some(x), Some(y)) => {
+            let same = x.owner_asid == y.owner_asid
+                && x.owner_gen == y.owner_gen
+                && x.owner_ppid == y.owner_ppid
+                && x.grants.iter().zip(y.grants.iter()).all(|(p, q)| p.asid == q.asid && p.asid_gen == q.asid_gen && p.rights == q.rights && p.ppid == q.ppid);
+            if same { 3 } else { 4 }
+        }
+    }
+}
+
+/// MOVEWIN R2: does any live descriptor hold the slot? The resolve leaves such a pair alone (a retire would lose that
+/// descriptor's later size publish). Asked under the caller's NAMESPACE hold, which every open takes.
+pub(crate) fn fat_slot_open(dir_lba: u64, dir_off: u32) -> bool {
+    OPEN_FILES.lock().iter().any(|r| r.refcount > 0 && r.dir_lba == dir_lba && r.dir_off == dir_off)
+}
+

@@ -2454,3 +2454,65 @@ pub(crate) fn acl_rename(source: BlockSource, lba: u64, off: usize, new_name: &s
         let _ = crate::arch::syscall::fat_acl_rename(lba, off as u32, new_name);
     }
 }
+
+// ───────────────────────────── MOVEWIN R2 (SR10271): the owner row follows a relocated entry ─────────────────────────────
+
+/// Copy the owner row from the old slot to the new one (aarch64 EL0 volume only; everywhere else `true`, no I/O).
+/// `durable_name` = the rebuild's key for the new slot (`None` = this boot only). The old row is the caller's to clear.
+#[allow(unused_variables)]
+pub(crate) fn acl_move(source: BlockSource, old_lba: u64, old_off: usize, new_lba: u64, new_off: usize, durable_name: Option<&str>, first: u32) -> bool {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        return crate::arch::syscall::fat_acl_move(old_lba, old_off as u32, new_lba, new_off as u32, durable_name, first);
+    }
+    true
+}
+
+/// MOVEWIN R2 (M4): the two slots' owner rows: 0 none, 1 only `a`, 2 only `b`, 3 equal, 4 different. Witness builds:
+/// a pair armed by `fx_rows_differ` answers 4 (the x86 `rowmismatch` leg, which has no owner table).
+#[allow(unused_variables)]
+pub(crate) fn acl_rows(source: BlockSource, a: (u64, usize), b: (u64, usize)) -> u8 {
+    #[cfg(feature = "witness")]
+    {
+        let k = ROWS_DIFFER.lock();
+        if let Some(s) = *k {
+            if s == a || s == b {
+                return 4;
+            }
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        return crate::arch::syscall::fat_acl_rows(a.0, a.1 as u32, b.0, b.1 as u32);
+    }
+    0
+}
+
+/// Witness builds: make `acl_rows` answer "different" for any pair holding `slot` (`None` disarms).
+#[cfg(feature = "witness")]
+static ROWS_DIFFER: crate::sync::Mutex<Option<(u64, usize)>> = crate::sync::Mutex::new(None);
+#[cfg(feature = "witness")]
+pub(crate) fn fx_rows_differ(slot: Option<(u64, usize)>) {
+    *ROWS_DIFFER.lock() = slot;
+}
+
+/// MOVEWIN R2: a live EL0 descriptor holds the slot (aarch64 EL0 volume only; asked under NAMESPACE).
+#[allow(unused_variables)]
+pub(crate) fn slot_open(source: BlockSource, lba: u64, off: usize) -> bool {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        return crate::arch::syscall::fat_slot_open(lba, off as u32);
+    }
+    false
+}
+
+/// MOVEWIN R2: is the slot a live entry (file or directory) naming `first`? `None` when the sector does not read.
+pub(crate) fn slot_names(fs: &FatFs, lba: u64, off: usize, first: u32) -> Option<bool> {
+    if off + 32 > SECTOR_SIZE {
+        return None;
+    }
+    let mut buf = [0u8; SECTOR_SIZE];
+    fs.rd_sector(lba, &mut buf).ok()?;
+    Some(slot_entry_is(&buf, off, None, Some(first)))
+}
+
