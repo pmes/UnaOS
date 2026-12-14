@@ -6529,6 +6529,49 @@ fn read_el0_image(console: &mut Console, verb: &str, path: &str) -> Option<alloc
         ));
         return None;
     }
+    // MEMROOM (SBRKCEIL A3, the shell's launch read): the head first — an ELF image for another class, byte order
+    // or machine is refused for 64 bytes, never its size — then the whole-file read is charged (held across it).
+    let elf_bad = |b: &[u8]| -> Option<alloc::string::String> {
+        if !(b.len() >= 20 && b[0..4] == [0x7F, b'E', b'L', b'F']) {
+            return None;
+        }
+        if b[4] != 2 {
+            return Some(alloc::format!("{}: {}: not an ELF64 image (EI_CLASS != 2)", verb, path));
+        }
+        if b[5] != 1 {
+            return Some(alloc::format!("{}: {}: not little-endian (EI_DATA != 1)", verb, path));
+        }
+        #[cfg(target_arch = "aarch64")]
+        const WANT_MACHINE: u16 = 183; // EM_AARCH64
+        #[cfg(not(target_arch = "aarch64"))]
+        const WANT_MACHINE: u16 = 62; // EM_X86_64
+        #[cfg(target_arch = "aarch64")]
+        const WANT_NAME: &str = "aarch64";
+        #[cfg(not(target_arch = "aarch64"))]
+        const WANT_NAME: &str = "x86-64";
+        let machine = u16::from_le_bytes([b[18], b[19]]);
+        // An image staged for the other architecture lands here with a reason an operator can act on, instead of
+        // the loader's bare "wrong e_machine".
+        (machine != WANT_MACHINE).then(|| alloc::format!("{}: {}: not an {} image (e_machine {} != {})", verb, path, WANT_NAME, machine, WANT_MACHINE))
+    };
+    let head = match mt.read(path, 0, 64) {
+        Ok(b) => b,
+        Err(e) => {
+            console.println(&alloc::format!("{}: {}: {}", verb, path, vfs_err(e)));
+            return None;
+        }
+    };
+    if let Some(m) = elf_bad(&head) {
+        console.println(&m);
+        return None;
+    }
+    let _copy = match crate::usermem::image_copy_charge(path, st.size) {
+        Ok(h) => h,
+        Err(_) => {
+            console.println(&alloc::format!("{}: {}: not enough memory to read its {} bytes now (-ENOMEM)", verb, path, st.size));
+            return None;
+        }
+    };
     let bytes = match mt.read(path, 0, st.size as usize) {
         Ok(b) => b,
         Err(e) => {
@@ -6547,33 +6590,9 @@ fn read_el0_image(console: &mut Console, verb: &str, path: &str) -> Option<alloc
         ));
         return None;
     }
-    if bytes.len() >= 20 && bytes[0..4] == [0x7F, b'E', b'L', b'F'] {
-        if bytes[4] != 2 {
-            console.println(&alloc::format!("{}: {}: not an ELF64 image (EI_CLASS != 2)", verb, path));
-            return None;
-        }
-        if bytes[5] != 1 {
-            console.println(&alloc::format!("{}: {}: not little-endian (EI_DATA != 1)", verb, path));
-            return None;
-        }
-        #[cfg(target_arch = "aarch64")]
-        const WANT_MACHINE: u16 = 183; // EM_AARCH64
-        #[cfg(not(target_arch = "aarch64"))]
-        const WANT_MACHINE: u16 = 62; // EM_X86_64
-        #[cfg(target_arch = "aarch64")]
-        const WANT_NAME: &str = "aarch64";
-        #[cfg(not(target_arch = "aarch64"))]
-        const WANT_NAME: &str = "x86-64";
-        let machine = u16::from_le_bytes([bytes[18], bytes[19]]);
-        if machine != WANT_MACHINE {
-            // An image staged for the other architecture lands here with a reason an operator can
-            // act on, instead of the loader's bare "wrong e_machine".
-            console.println(&alloc::format!(
-                "{}: {}: not an {} image (e_machine {} != {})",
-                verb, path, WANT_NAME, machine, WANT_MACHINE
-            ));
-            return None;
-        }
+    if let Some(m) = elf_bad(&bytes) {
+        console.println(&m); // the full copy is checked again (the file may have changed since the head)
+        return None;
     }
     #[cfg(target_arch = "x86_64")]
     serial_println!(
