@@ -325,6 +325,27 @@ pub fn varlog_act(listed: Option<usize>, max: usize) -> TreeAct {
     }
 }
 
+/// PATHAUTH3 rev3 (SR10257): why a tree stamp failed, by class. `NoAnswer` = the disk gave no answer (a stat, a row
+/// read, a listing or a rename that returned an error, or any step that met a mount error): retried before the boot
+/// latches, and said on the glass as "could not be checked". `OnDisk` = what is on the disk refused the stamp (a
+/// create, a row write, no free held name): latched at once, said as "could not be secured".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StampFail {
+    NoAnswer,
+    OnDisk,
+}
+
+/// The class of a stamp failure `reason`; `mount_error` = a step of that attempt met the volume's mount error.
+pub fn stamp_fail_class(reason: &str, mount_error: bool) -> StampFail {
+    if mount_error {
+        return StampFail::NoAnswer;
+    }
+    match reason {
+        "tree-stat" | "tree-row-read" | "varlog-list" | "varlog-hold" => StampFail::NoAnswer,
+        _ => StampFail::OnDisk,
+    }
+}
+
 /// The row an object the KERNEL creates at `path` takes, given its parent directory's own row: the parent's, except
 /// under a `system` tree (the parent walk already covers it) and for [`PUBLIC_SCRATCH`] itself (no row).
 pub fn create_row<'a>(path: &str, parent_row: Option<&'a str>) -> Option<&'a str> {
@@ -689,6 +710,17 @@ mod tests2 {
         assert_eq!(varlog_act(None, 512), TreeAct::Latch, "an unlisted /var/log is no evidence");
         assert_eq!(varlog_act(Some(513), 512), TreeAct::Hold);
         assert_eq!(varlog_act(Some(512), 512), TreeAct::Keep);
+    }
+
+    #[test]
+    fn a_stamp_with_no_answer_is_retried_and_said_apart() {
+        for r in ["tree-stat", "tree-row-read", "varlog-list", "varlog-hold"] {
+            assert_eq!(stamp_fail_class(r, false), StampFail::NoAnswer, "{r}");
+        }
+        for r in ["tree-create", "tree-row-write", "scratch-create", "scratch-row", "varlog-create", "varlog-row-write", "hold-full", "forced"] {
+            assert_eq!(stamp_fail_class(r, false), StampFail::OnDisk, "{r}");
+            assert_eq!(stamp_fail_class(r, true), StampFail::NoAnswer, "a mount error under {r} is no answer");
+        }
     }
 
     #[test]

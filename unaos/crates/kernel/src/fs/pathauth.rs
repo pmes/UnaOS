@@ -248,7 +248,29 @@ pub fn stamp_trees_once(mt: &crate::fs::vfs::MountTable) -> Result<(), &'static 
         }
     }
     STAMP_RUNS.fetch_add(1, Ordering::AcqRel);
-    match stamp_trees(mt) {
+    // PATHAUTH3 rev3: a failure the disk gave no answer for is retried twice (a short wait between), inside the waiters'
+    // 5000 ms bound; a failure that comes from what is on the disk latches at once (`pathauth_core::stamp_fail_class`).
+    let t0 = crate::arch::ms();
+    let mut tries = 0u32;
+    let res = loop {
+        STAMP_MOUNT_ERR.store(false, Ordering::Release);
+        let r = stamp_trees(mt);
+        let Err(why) = r else { break r };
+        let class = pathauth_core::stamp_fail_class(why, STAMP_MOUNT_ERR.load(Ordering::Acquire));
+        STAMP_NOANSWER.store(class == pathauth_core::StampFail::NoAnswer, Ordering::Release);
+        if class == pathauth_core::StampFail::OnDisk || tries >= 2 || crate::arch::ms().saturating_sub(t0) > 3_000 {
+            break r;
+        }
+        tries += 1;
+        serial_println!("[pathauth] trees stamp no-answer reason={} retry={} (the disk gave no answer; asked again)", why, tries);
+        let until = crate::arch::ms() + 150;
+        let mut spins = 0u32;
+        while crate::arch::ms() < until && spins < 1_000_000 {
+            crate::arch::sched::yield_now();
+            spins += 1;
+        }
+    };
+    match res {
         Ok((wrote, logs, held, healed)) => {
             STATE.store(2, Ordering::Release);
             serial_println!("[pathauth] trees owner=machine dirs={} stamped={} scratch={} varlog_rows={} varlog_held={} healed={}", pathauth_core::KERNEL_TREES.len(), wrote, pathauth_core::PUBLIC_SCRATCH, logs, held, healed);
@@ -268,9 +290,9 @@ pub fn stamp_trees_once(mt: &crate::fs::vfs::MountTable) -> Result<(), &'static 
 fn hold_tree(mt: &crate::fs::vfs::MountTable, d: &str, tag: &str) -> Result<(), &'static str> {
     use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as K};
     let to = (0..100).map(|k| alloc::format!("/.held-{}-{}", tag, k)).find(|t| mt.stat(t).is_err()).ok_or("hold-full")?;
-    mt.rename(d, &to, K).map_err(|_| "hold-full")?;
+    mt.rename(d, &to, K).map_err(|e| { stamp_seen(&e); "hold-full" })?;
     serial_println!("[pathauth] tree held={} to={} (what was on disk could not be stamped; a fresh one is made)", d, to);
-    mt.create(d, NodeKind::Dir, K).map_err(|_| "tree-create")?;
+    mt.create(d, NodeKind::Dir, K).map_err(|e| { stamp_seen(&e); "tree-create" })?;
     note_held(d, &to);
     Ok(())
 }
@@ -306,16 +328,28 @@ fn ensure_tree_dir(mt: &crate::fs::vfs::MountTable, d: &str, tag: &str, healed: 
         Ok(st) if st.kind == NodeKind::Dir => TreeFound::Dir,
         Ok(_) => TreeFound::NotDir,
         Err(VfsError::NoSuchPath) => TreeFound::Absent,
-        Err(_) => TreeFound::Unreadable,
+        Err(e) => { stamp_seen(&e); TreeFound::Unreadable }
     };
     match pathauth_core::tree_act(found) {
         TreeAct::Keep => Ok(()),
-        TreeAct::Create => mt.create(d, NodeKind::Dir, K).map(|_| ()).map_err(|_| "tree-create"),
+        TreeAct::Create => mt.create(d, NodeKind::Dir, K).map(|_| ()).map_err(|e| { stamp_seen(&e); "tree-create" }),
         TreeAct::Hold => {
             *healed += 1;
             hold_tree(mt, d, tag)
         }
         TreeAct::Latch => Err("tree-stat"),
+    }
+}
+
+/// PATHAUTH3 rev3: a step of the current stamp attempt met the volume's mount error (`Backend("unafs-mount")`).
+static STAMP_MOUNT_ERR: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// PATHAUTH3 rev3: the latched failure is of the "no answer" class (the glass says "could not be checked").
+static STAMP_NOANSWER: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Note a mount error seen by a stamp step (then the attempt's failure is "no answer", whatever step it was).
+fn stamp_seen(e: &crate::fs::vfs::VfsError) {
+    if *e == crate::fs::vfs::VfsError::Backend("unafs-mount") {
+        STAMP_MOUNT_ERR.store(true, core::sync::atomic::Ordering::Release);
     }
 }
 
@@ -337,10 +371,10 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, 
             Ok(AttrValue::Str(s)) => Some(s),
             Ok(_) => None,
             Err(VfsError::Backend("no-attr")) => None,
-            Err(_) => return Err("tree-row-read"),
+            Err(e) => { stamp_seen(&e); return Err("tree-row-read") }
         };
         if row.as_deref() != Some(pathauth_core::MACHINE_OWNER) {
-            mt.set_attr(d, "owner", machine(), K).map_err(|_| "tree-row-write")?;
+            mt.set_attr(d, "owner", machine(), K).map_err(|e| { stamp_seen(&e); "tree-row-write" })?;
             wrote += 1;
         }
     }
@@ -350,8 +384,8 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, 
     // code asked it unconditionally and failed every native boot with `scratch-row`).
     match mt.get_attr(scratch, "owner", K) {
         Err(VfsError::Backend("no-attr")) => {}
-        Ok(_) => mt.remove_attr(scratch, "owner", K).map_err(|_| "scratch-row")?,
-        Err(_) => return Err("scratch-row"),
+        Ok(_) => mt.remove_attr(scratch, "owner", K).map_err(|e| { stamp_seen(&e); "scratch-row" })?,
+        Err(e) => { stamp_seen(&e); return Err("scratch-row") }
     }
     // `/var/log`: a listing that fails or overflows is healed by holding the whole directory aside (a fresh one is
     // `machine`); then each direct entry: row-less → `machine`; another row → held as `.held-<k>`; no free held name →
@@ -362,7 +396,7 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, 
         pathauth_core::TreeAct::Hold => {
             healed += 1;
             hold_tree(mt, "/var/log", "varlog").map_err(|_| "varlog-create")?;
-            mt.set_attr("/var/log", "owner", machine(), K).map_err(|_| "varlog-row-write")?;
+            mt.set_attr("/var/log", "owner", machine(), K).map_err(|e| { stamp_seen(&e); "varlog-row-write" })?;
             alloc::vec::Vec::new()
         }
         _ => return Err("varlog-list"), // not listed: no evidence, so no rename — latch
@@ -391,7 +425,7 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, 
                 None => {
                     healed += 1;
                     hold_tree(mt, "/var/log", "varlog").map_err(|_| "varlog-create")?;
-                    mt.set_attr("/var/log", "owner", machine(), K).map_err(|_| "varlog-row-write")?;
+                    mt.set_attr("/var/log", "owner", machine(), K).map_err(|e| { stamp_seen(&e); "varlog-row-write" })?;
                     break;
                 }
             }
@@ -424,6 +458,9 @@ pub fn unstamped_refuses(mt: &crate::fs::vfs::MountTable) -> bool {
 fn show_unstamped() -> bool {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     {
+        if STAMP_NOANSWER.load(core::sync::atomic::Ordering::Acquire) {
+            return crate::video::dialog::notice(b"Storage read-only", b"Files cannot be saved. The system's folders could not be checked at startup. Restart.");
+        }
         return crate::video::dialog::notice(b"Storage read-only", b"Files cannot be saved. The system's folders could not be secured at startup.\nRestart; if this repeats, the disk needs repair.");
     }
     #[allow(unreachable_code)]
