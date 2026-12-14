@@ -1,0 +1,96 @@
+READSIDE6 (LEDGER SR10256 round 6) — the runs, once each. Excerpts cut with awk index() from scratch/readside3/r6 and runs6.
+
+== go-red: the checker reverted (323792e94), the machine not yet fixed — by name, release, defects_are_green_on_the_fixed_machine, rc=101
+HEAD 323792e94 (pal.rs dirty, not in wholefile_core)
+DEFECT D1 noises=Some(["PinBusy"]) -> green states=342
+DEFECT D1 noises=None -> green states=406890
+DEFECT D2 noises=Some(["RungFailed", "RungNotFat"]) -> RED states=111
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 61 filtered out; finished in 36.85s
+D2 still red: Some(("SAFETY", "published (Desktop, None, write None), the world holds (Login, Rung(1), write Fat(1, 2))", [Choice { dt: 1000, noise: None, arrive: None, unlock: false, verdict: false, retry: false }, Choice { dt: 999, noise: None, arrive: None, unlock: false, verdict: false, retry: false }, Choice { dt: 29000, noise: RungFailed(1), arrive: None, unlock: false, verdict: true, retry: false }, Choice { dt: 1, noise: RungNotFat(1), arrive: None, unlock: false, verdict: false, retry: true }]))
+
+== kernel check at 8c220080c (the last code commit): x86 (witness,login,wc,unafs,nvme,ahci,ahciroot,sdhcblk,loginst,tests-at-boot,ehcihid,kbdwit) rc=0 errors=0; aarch64 (login,desktop_firmware,witness,tests-at-boot) rc=0 errors=0
+
+== release seat:: at 8c220080c, rc=0
+HEAD 8c220080c code-status=0 2026-12-14T21:48:14Z
+test seat::check::enumerate_every_world ... ignored
+test seat::check::enumerate_named_worlds ... ignored
+DEFECT D1 noises=Some(["PinBusy"]) -> green states=342
+DEFECT D1 noises=None -> green states=477034
+DEFECT D2 noises=Some(["RungFailed", "RungNotFat"]) -> green states=5758
+DEFECT D2 noises=None -> green states=32693
+DEFECT D3 noises=Some(["KeyFailed", "RootFlip"]) -> green states=3836
+DEFECT D3 noises=None -> green states=40900
+DEFECT D3b noises=Some(["RootFlip"]) -> green states=10658
+DEFECT D3b noises=None -> green states=40900
+DEFECT D4 noises=Some([]) -> green states=489
+DEFECT D4 noises=None -> green states=353751
+test seat::check::defects_are_green_on_the_fixed_machine ... ok
+FLIP M15 -> RED states=43 Some(("SAFETY", "published (Login, Rung(1), write Fat(1, 2)), the world holds (Login, Native, write Native)", [Choice { dt: 1, noise: None, arrive: None, unlock: false, verdict: false, retry: false }, Choice { dt: 999, noise: None, arrive: None, unlock: false, verdict: fals
+FLIP fixed noises=Some(["RootFlip"]) -> green states=1293
+FLIP fixed noises=None -> green states=80072
+test seat::check::first_ask_root_flip_red_first ... ok
+RETRY M16 -> RED states=110 Some(("SAFETY", "published (Desktop, None, write None), the world holds (Login, Rung(1), write Fat(1, 2))", [Choice { dt: 29000, noise: None, arrive: None, unlock: false, verdict: false, retry: false }, Choice { dt: 1000, noise: None, arrive: None, unlock: false, verdict:
+RETRY fixed -> green states=5758
+test seat::check::retry_keeps_the_read_errors_red_first ... ok
+test seat::tests::every_screen_text_has_an_action_or_keeps_trying ... ok
+test seat::tests::the_key_fold ... ok
+test seat::tests::the_pass_after_the_writes ... ok
+test seat::tests::the_retry ... ok
+test seat::tests::the_save_target ... ok
+test seat::trace::tests::a_trace_replays_and_a_wrong_output_is_caught ... ok
+REPLAY x86-L1.txt passes=4 -> same outputs
+REPLAY x86-L2.txt passes=94 -> same outputs
+REPLAY x86-D.txt passes=5 -> same outputs
+REPLAY x86-LW.txt passes=5 -> same outputs
+REPLAY x86-Z1.txt passes=3 -> same outputs
+REPLAY x86-Z2.txt passes=5 -> same outputs
+REPLAY x86-ACCTS.txt passes=17 -> same outputs
+REPLAY x86-TB1.txt passes=55 -> same outputs
+REPLAY x86-ACCTR-boot2.txt passes=525 -> same outputs
+REPLAY x86-ACCT7-boot1.txt passes=30 -> same outputs
+REPLAY x86-ACCT7-boot2.txt passes=21 -> same outputs
+test seat::trace::tests::every_captured_qemu_trace_replays ... ok
+test seat::trace::tests::every_checker_pass_roundtrips ... ok
+test seat::check::every_mutation_is_caught ... ok
+test result: ok. 12 passed; 0 failed; 2 ignored; 0 measured; 48 filtered out; finished in 109.29s
+
+== ACCT lane (UNAOS_ZENBOOK_ACCT=1 ./arroyo test-zenbook 200): ACCT8 at 8c220080c (3 docs files dirty, no code)
+tree: HEAD 8c220080c6d3afe310b758d59bd9fcf89d414a01; git status --short lines: 3
+ZENBOOKLANE:   [typist] connected :4470; waiting up to 200s for '[login] accounts screen open state=unreadable'
+ZENBOOKLANE:   [typist] form open at +9.8s; settling 4s
+ZENBOOKLANE:   [typist] click control 0 at panel (516,440) of 1280x800 (abs 13222,18042)
+ZENBOOKLANE:   [typist] typed Retry by click (control 0) (1 keys) at +14.2s
+ZENBOOKLANE:   [typist] Retry by click (control 0): saw '[login] accounts screen retry via=click' at +15.0s
+ZENBOOKLANE:   [typist] waiting up to 200s for '[login] accounts screen retry via=click'
+ZENBOOKLANE:   [typist] form open at +15.0s; settling 4s
+ZENBOOKLANE:   [typist] click control 1 at panel (640,440) of 1280x800 (abs 16396,18042)
+ZENBOOKLANE:   [typist] typed Restart by click (control 1): done only on the FADT reset and the screen open again on the next boot (1 keys) at +19.4s
+ZENBOOKLANE:   [typist] Restart by click (control 1): done only on the FADT reset and the screen open again on the next boot: saw '[login] accounts screen restart via=click && [pwrreboot] FADT RESET_REG && +1*[login] accounts screen open state=unreadable' at +33.7s
+ZENBOOKLANE:   [typist] waiting up to 200s for '[pwrreboot] FADT RESET_REG'
+ZENBOOKLANE:   [typist] form open at +33.7s; settling 4s
+ZENBOOKLANE:   [typist] click control 2 at panel (764,440) of 1280x800 (abs 19571,18042)
+ZENBOOKLANE:   [typist] typed Shut Down by click (control 2), on the boot after Restart (1 keys) at +38.2s
+ZENBOOKLANE:   [typist] Shut Down by click (control 2), on the boot after Restart: saw '[login] accounts screen shutdown via=click' at +38.2s
+arroyo: rc=1
+completion=truncated
+marker '[login] accounts screen shutdown via=click' lines: 1
+[21:59:45Z] [users] accounts UNREADABLE store=unafs at=store (no desktop, no first-user form, no account change; asked again every 1000 ms)
+[21:59:45Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[21:59:45Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers=((516, 440), (640, 440), (764, 440)) queued_presses_dropped=0
+[21:59:51Z] [login] accounts screen retry via=click -> asked again (key=0 store=1)
+[21:59:51Z] [login] accounts screen asking again (the screen stays up; action line "Asking again…")
+[21:59:53Z] [users] accounts UNREADABLE cause now at=store
+[21:59:53Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers=((516, 440), (640, 440), (764, 440)) queued_presses_dropped=0
+[21:59:53Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[21:59:55Z] [login] accounts screen restart via=click (the ordinary reboot road: power::reboot)
+[pwrreboot] FADT RESET_REG space=SystemIO addr=0xcf9 value=0xf — writing
+[22:00:08Z] [users] accounts UNREADABLE store=unafs at=store (no desktop, no first-user form, no account change; asked again every 1000 ms)
+[22:00:08Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[22:00:08Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers=((516, 440), (640, 440), (764, 440)) queued_presses_dropped=0
+[22:00:12Z] [login] accounts screen shutdown via=click (the ordinary clean power-off: power::shutdown)
+[22:00:13Z] :: ACPI: S5 poweroff slp_typa=0x0 slp_typb=0x0 pm1a=0x604 pm1b=0x0 sci_en=1 ::
+(truncated: the zenbook lane's COMPLETE never prints; QEMU ended by ACPI S5.)
+
+== NOT RUN this round: twoboot (no typed key changed: FIRSTUSER_PHASE's expansion is byte-identical), the LOGINWINDOW lane,
+enumerate_named_worlds / enumerate_every_world, any aarch64 run, a QEMU run with a press queued before the screen opened
+(queued_presses_dropped stayed 0 in ACCT8: the drain's dropping path is not exercised by any run).

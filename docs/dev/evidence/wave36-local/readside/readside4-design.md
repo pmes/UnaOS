@@ -414,3 +414,19 @@ THREE controls, in this order: **Retry**, **Restart**, **Shut Down**. No continu
     928-world enumeration ran on 70437e585, a model that no longer exists.
 11. QUEUE SEAT-STOREFP-CLONE (cloned-volume fingerprint). SEAT_ASKS: `seat_service` writes it under the SEAT_M lock it
     stepped under, and `seat_press` writes it under the same lock, so a Retry's asks cannot be overwritten by a stale pass.
+
+## ROUND 6 — review6 (REVIEW: FAIL on finding 1, scratch/readside-review6.md) answered with THE SEAT'S DECISIONS (binding)
+
+1. Retry resets the store's PACE only; `doubted` stays (round 5's forgetting is M16). 9a82921f7 is reverted and the
+   oracle keeps every read error after a Retry (`readok` gone), so the checker generates NotFat/Gone straight after a
+   press again; the machine must be green on that full world. SECURITY residual (d) stands as written. No "forgive one
+   bad read" rule. Go-red: D2 at 323792e94 (checker reverted, machine not yet fixed).
+2. Unreadable -> Splash (a Retry, or a busy answer inside the budget) keeps the accounts screen up; its action line says
+   "Asking again…"; it closes only on Login, FirstUser, Desktop or Unlock, and the close line names why.
+3. The first-ask flip's agreeing re-ask is one paced interval later (`flip_hold` = 1 s; `acct.until` alone holds nothing
+   because `Pace::due` reads it only once unreadable). SECURITY residual (c) updated.
+4. The Damaged action: "Start from the UnaOS stick to" / "reinstall.".
+5. SECURITY residual (i): the full cause and action quoted; boot 2 meets the unlock form before the login screen.
+6. The test password has one spelling (typist.sh TYPIST_TEST_PW). Presses queued in the event ring before each open of
+   the accounts screen become Event::None in place (`pal::neuter_queued_presses`); the serial inbox is QUEUE
+   SERIALPRESSESSEAT, unchanged.
