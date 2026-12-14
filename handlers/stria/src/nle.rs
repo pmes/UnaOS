@@ -464,7 +464,7 @@ pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sin
     use timeline_core::render::{Budget, Next, Options, Renderer};
     let on = tl.playing(); let tl: &Timeline = &on; // STRIACLIPOFFMORE (SR9219): ONE playing view per render
     let mut host = Host { s: sources, tl };
-    let opt = Options { rate: (sources.audio_rate > 0).then_some(sources.audio_rate), proxy: sink.proxy() }; // STRIAPROXYMEDIA (SR882): the sink says whether an attached proxy decodes
+    let opt = Options { rate: (sources.audio_rate > 0).then_some(sources.audio_rate), proxy: sink.proxy(), raster: None }; // STRIARENDER C5 (SR1385): the host renders at the programme raster // STRIAPROXYMEDIA (SR882): the sink says whether an attached proxy decodes
     let mut rr = Renderer::new(tl, range, &host, &SeqRated(sources, tl), Budget::UNBOUNDED, opt).map_err(from_core)?; // STRIASEQFACE (SR9088): the schedule reads each sequence reel's effective rate
     let mut r = RenderReport::default();
     (r.width, r.height) = rr.size();
