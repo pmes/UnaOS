@@ -306,6 +306,11 @@ pub(crate) fn stale_note(lba: u64) {
 pub(crate) type NsHold = Option<crate::arch::syscall::FatSwapNs>;
 #[cfg(not(all(target_arch = "aarch64", feature = "aarch64_el0")))]
 pub(crate) type NsHold = Option<()>;
+/// R17b: a reserved place on the aarch64 reaper's queue for one deferred chain (see `admit_old`).
+#[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+pub(crate) type AdmHold = Option<crate::arch::syscall::FatSwapAdmit>;
+#[cfg(not(all(target_arch = "aarch64", feature = "aarch64_el0")))]
+pub(crate) type AdmHold = Option<()>;
 
 /// R15 (review item 1), narrowed in R16: a `FatBackend` mutator's NAMESPACE hold on the aarch64 EL0 FAT volume, taken
 /// AFTER the volume lock and after `mount_source` (THE ORDER: volume slot, then NAMESPACE, then DIR / FAT), held only
@@ -336,6 +341,7 @@ pub(crate) struct FatSwapVol<'a> {
     /// The old chain went to a descriptor's last close instead of being freed here.
     deferred: bool,
     ns: NsHold,
+    adm: AdmHold, // R17b: the room reserved at the publish for a defer of the old chain to an EL0 opener
     /// R14: why the old chain was NOT freed after the publish (`publish-lost` = the read-back under DIR found the
     /// slot naming the old chain again; `readback-failed` = that read failed).
     lost: Option<&'static str>,
@@ -343,7 +349,7 @@ pub(crate) struct FatSwapVol<'a> {
 
 impl<'a> FatSwapVol<'a> {
     pub(crate) fn new(fs: &'a FatFs) -> Self {
-        FatSwapVol { fs, at: None, old: None, published: false, new_first: 0, new_chain: Vec::new(), leaked: false, deferred: false, ns: None, lost: None }
+        FatSwapVol { fs, at: None, old: None, published: false, new_first: 0, new_chain: Vec::new(), leaked: false, deferred: false, ns: None, adm: None, lost: None }
     }
 
     /// `(leaked, deferred)`; consumes the volume, which releases the NAMESPACE hold if one is still held.
@@ -512,6 +518,12 @@ impl ChainVolume for FatSwapVol<'_> {
 
     fn publish_if(&mut self, at: SlotAt, old: EntryFacts, first: u32, size: u32) -> Result<Publish, Fault<FatError>> {
         self.ns_enter();
+        // R17b: an EL0 opener of this slot would get the old chain deferred to it; with no room on the reaper's queue
+        // the replace answers Busy here, before its publish writes anything.
+        match admit_old(&self.ns, at.lba, at.off) {
+            Ok(a) => self.adm = a,
+            Err(()) => return Err(Fault::Busy),
+        }
         fx::pre_publish(); // R14 witness: dirrace's trigger, before DIR, on both paths
         #[cfg(all(target_arch = "x86_64", feature = "sdhcblk", feature = "sdw"))]
         if self.fs.source == BlockSource::Sdhc {
@@ -558,7 +570,7 @@ impl ChainVolume for FatSwapVol<'_> {
                 serial_println!("[fatreplace] old chain kept: {} lba={} off={} first={}", why, at.lba, at.off, first);
                 return Err(dev(FatError::Stale));
             }
-            let held = defer_old(&self.ns, self.fs.source, at.lba, at.off, first);
+            let held = defer_old(&self.ns, &mut self.adm, self.fs.source, at.lba, at.off, first);
             self.ns = None; // the NAMESPACE hold ends here, before any free I/O
             if held {
                 self.deferred = true;
@@ -606,15 +618,27 @@ fn barrier_of(source: BlockSource) -> Result<(), Fault<FatError>> {
 /// open-file table, under the NAMESPACE hold the swap took at its publish — a live row for this slot is
 /// marked pending with the old head and its last close frees it. Witness builds: also the fixture's hold.
 #[allow(unused_variables)]
-pub(crate) fn defer_old(ns: &NsHold, source: BlockSource, lba: u64, off: usize, first: u32) -> bool {
+pub(crate) fn defer_old(ns: &NsHold, adm: &mut AdmHold, source: BlockSource, lba: u64, off: usize, first: u32) -> bool {
     if fx::hold_take(lba, off, first) {
         return true;
     }
     #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
     if let Some(h) = ns.as_ref() {
-        return crate::arch::syscall::fat_swap_defer_old(h, lba, off as u32, first);
+        return crate::arch::syscall::fat_swap_defer_old(h, adm.take(), lba, off as u32, first);
     }
     false
+}
+
+/// R17b: the reaper queue's room for a defer, reserved under the same NAMESPACE hold BEFORE the mutation (aarch64 EL0
+/// volume). `Ok(None)`: no live EL0 opener, nothing to reserve. `Err(())`: an opener holds the slot and the queue is
+/// full: the caller refuses Busy before writing. Elsewhere always `Ok(None)`.
+#[allow(unused_variables)]
+pub(crate) fn admit_old(ns: &NsHold, lba: u64, off: usize) -> Result<AdmHold, ()> {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if let Some(h) = ns.as_ref() {
+        return crate::arch::syscall::fat_swap_admit(h, lba, off as u32);
+    }
+    Ok(None)
 }
 
 // ───────────────────────────── the write-fault hook (witness builds) ─────────────────────────────
