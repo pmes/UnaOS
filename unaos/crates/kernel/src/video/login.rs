@@ -1927,7 +1927,12 @@ fn apply_unlock(n: &[u8], verified: bool) {
 fn ring_refused_words() {
     #[cfg(feature = "lumen")]
     if let Some(m) = crate::keyring::door_refused_take() {
-        FORM.lock().message = "Your keyring did not open: not enough memory in one piece. You are signed in; it stays locked.";
+        // REVIEW-0f144c0c4 condition 2: a busy run (the press waited up to a minute for it) has its own words.
+        FORM.lock().message = if m & crate::keyring::DOOR_BUSY != 0 {
+            "Your keyring is busy; it stays locked. Lock and unlock to try again."
+        } else {
+            "Your keyring did not open: not enough memory in one piece. You are signed in; it stays locked."
+        };
         // REVIEW 3: the row comes down in this same press, so the words go where the person will look next — a notice
         // posted once the desktop is built (`post_keyring_words`, from `desktopbuild`), or now when it already is (unlock).
         KEYRING_WORDS.store(m, Ordering::Release);
@@ -1947,9 +1952,15 @@ pub fn post_keyring_words() {
         return;
     }
     let mut l = [0u8; 128];
-    let n = crate::usermem::fill(&mut l, format_args!("It needs {} MB in one piece and this computer could not set that aside. You are signed in; your keyring stays locked.", m.div_ceil(1024)));
-    let posted = crate::video::notify(b"system", b"Your keyring did not open", &l[..n], b"", 0, b"");
-    serial_println!("[login] keyring words posted={} m_kib={}", posted, m);
+    let busy = m & crate::keyring::DOOR_BUSY != 0;
+    let m = m & !crate::keyring::DOOR_BUSY;
+    let (title, n): (&[u8], usize) = if busy {
+        (b"Your keyring is busy", crate::usermem::fill(&mut l, format_args!("It waited a minute and the keyring was still busy. You are signed in; it stays locked. Lock and unlock to try again.")))
+    } else {
+        (b"Your keyring did not open", crate::usermem::fill(&mut l, format_args!("It needs {} MB in one piece and this computer could not set that aside. You are signed in; your keyring stays locked.", m.div_ceil(1024))))
+    };
+    let posted = crate::video::notify(b"system", title, &l[..n], b"", 0, b"");
+    serial_println!("[login] keyring words posted={} m_kib={} busy={}", posted, m, busy);
 }
 
 /// SCREENLOCK: is the locked screen up?
