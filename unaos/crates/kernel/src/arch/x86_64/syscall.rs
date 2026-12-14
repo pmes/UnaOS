@@ -32633,12 +32633,12 @@ pub fn slot_gen(row: usize) -> u64 {
 /// moves ready and sleeping tasks, pinned ones included, off a dead core, so a launcher can still end up
 /// beside its fixture. That case is survivable because no fixture waits for another task with a `pause`
 /// spin: every GO / RECV wait in the ladder's blobs sleeps (SYS_SLEEP_MS), so a co-located launcher still
-/// gets the core (go-red g1).
+/// gets the core (run g1: a fixture forced onto the launcher's core with the sleeping poll; truncated run, its leg verdicts PASS).
 fn place_pick(n: usize) -> (alloc::vec::Vec<usize>, alloc::vec::Vec<usize>, usize) {
     let me = crate::arch::percpu::this_cpu().cpu_index as usize;
     let pool = crate::arch::smp::worker_pool_snapshot();
     let cpus: alloc::vec::Vec<usize> = pool.iter().copied().filter(|&c| c != me).take(n).collect();
-    let mask = pool.iter().fold(0u64, |m, &c| if c < 64 { m | (1u64 << c) } else { m });
+    let mask = pool.iter().fold(0u64, |m, &c| if c < 64 { m | (1u64 << c) } else { m }); // a 64-bit mask: pool cores 64 and above are NOT shown on the skip lines (placement itself uses `cpus`, unaffected)
     PLACE_LAST_POOL.store(mask, Ordering::Relaxed);
     PLACE_LAST_ME.store(me as u64, Ordering::Relaxed);
     (cpus, pool, me)
