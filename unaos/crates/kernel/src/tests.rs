@@ -9287,12 +9287,21 @@ pub fn memroom_selftest() {
     // UnaFS: 300 names of 200..216 bytes, so the directory blob passes ls_visit's 64 KiB piece.
     let (vol_fat, vol_una) = {
         let k = crate::fs::vfs::KERNEL_PRINCIPAL;
+        // x86: the lane's FAT is the USB stick, published after xHCI enumerates, which can be after this battery
+        // starts (the first run at 48d8da637 skipped for that). Wait for it, bounded at 20 s; aarch64 does not wait.
+        let t0 = crate::arch::ms();
+        #[cfg(target_arch = "x86_64")]
+        while crate::fs::fat::mount().is_err() && crate::arch::ms() < t0 + 20_000 {
+            crate::arch::sched::sleep_ms(100);
+        }
+        let waited = crate::arch::ms() - t0;
         let fat = if crate::fs::fat::mount().is_err() {
-            serial_println!("[memroom] leg=vol fs=fat -> SKIP reason=no-fat-volume");
+            serial_println!("[memroom] leg=vol fs=fat -> SKIP reason=no-fat-volume waited_ms={}", waited);
             "-"
         } else {
             let mut mt = crate::fs::vfs::MountTable::new();
             mt.mount("/", alloc::boxed::Box::new(crate::fs::vfs::FatBackend::new("fat", k, true)));
+            serial_println!("[memroom] leg=vol fs=fat waited_ms={}", waited);
             memroom_vol_leg("fat", &mt, "/MRG2DIR", 40, 11, 40)
         };
         #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
