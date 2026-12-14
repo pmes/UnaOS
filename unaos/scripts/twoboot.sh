@@ -39,8 +39,8 @@
 #          card (`[boot] step=users-load end … via=sdhc users=0`, at 2.4 s, before the USB stick enumerates) and the
 #          first user's FLUSH landed on the stick (`USERS   DAT` on the stick copy, none on the card) — the ladder's
 #          rung moved between load and write. The QMP typist (scripts/qmp_type.py's own client, imported — never a second
-#          QMP path) waits for `[login] installer: first-user form open`, then types `una`, Tab, `correct-horse`, Tab,
-#          `correct-horse`, Enter: the first-user form, the path flight 29's boot 1 took at the keyboard.
+#          QMP path) waits for `[login] installer: first-user form open`, then types `una`, Tab, the test password (typist.sh `TYPIST_TEST_PW`), Tab,
+#          the same, Enter: the first-user form, the path flight 29's boot 1 took at the keyboard.
 #          Spec scripts/specs/x86-twoboot-1.spec: COMPLETE `[boot] services up first=`, `[desktop] built` required.
 #   keep   QEMU is dead and waited by then. The card stays in place (the builder leaves a staged sdcard.img alone: "a
 #          previous boot's record survives"); the stick is copied to target/twoboot-vol.img, since the builder rebuilds
@@ -64,7 +64,7 @@
 #          target/twoboot-card.img rides the second SATA disk (UNAOS_AHCI_DISK; the line's INSTALLDEMO owns the stick, and
 #          AHCI_WRITE makes the builder attach a fresh copy, target/ahcifixture.img, copied back after boot 3). Boot 3:
 #          the first-user form typed -> `[keyboot] root keyed` (x86-twoboot-3.spec). Boot 4: the keyed card -> the unlock
-#          form typed (`correct-horse` Enter), then the login screen (`una` Tab `correct-horse` Enter) -> the desktop
+#          form typed (the test password, Enter), then the login screen (`una` Tab, the test password, Enter) -> the desktop
 #          (x86-twoboot-4.spec). The plain leg is exactly two boots and its wire line is unchanged (the seat's ruling).
 # env:   UNAOS_TWOBOOT_CAP1 / _CAP2 (s, default 120 each since READSIDE5: the native root; a hang pays its spec's wall, bounded), _CAP3 / _CAP4 (s, default
 #        120 each, `--card` only: the native root's mounts and one Argon2id under TCG), UNAOS_TWOBOOT_GRACE (s,
@@ -277,7 +277,7 @@ elif ! cp "$U/builder/usb-boot.img" "$VOL"; then
     b2="not-run(volume-copy-failed)"
 else
     echo "TWOBOOT: boot 2 — the same image on the same volume (target/twoboot-vol.img), cap ${CAP2}s (output: target/twoboot-2.out)"
-    typist_start "$T/twoboot-typist-2.log" "$CAP2" "[keyboot] unlock form up kdf_pending=1|the root's password + Enter|t:correct-horse ret"   # READSIDE5: the keyed system disk
+    typist_start "$T/twoboot-typist-2.log" "$CAP2" "[keyboot] unlock form up kdf_pending=1|the root's password + Enter|t:${TYPIST_TEST_PW} ret"   # READSIDE5: the keyed system disk; READSIDE6: typist.sh's one spelling
     ( cd "$U" && UNAOS_FATIMG="$VOL" ./arroyo twoboot --boot 2 "$CAP2" ) > "$T/twoboot-2.out" 2>&1
     rc2run=$?
     wait "$typist" 2>/dev/null
@@ -330,8 +330,8 @@ if [ "$CARD" = 1 ]; then
         else
             echo "TWOBOOT: boot 4 — the same card, keyed, cap ${CAP4}s (output: target/twoboot-4.out)"
             typist_start "$T/twoboot-typist-4.log" "$CAP4" \
-                "[keyboot] unlock form up kdf_pending=1|the root's password + Enter|t:correct-horse ret" \
-                "modal=true power_row=1|name + Tab + password + Enter|t:una tab t:correct-horse ret"
+                "[keyboot] unlock form up kdf_pending=1|the root's password + Enter|t:${TYPIST_TEST_PW} ret" \
+                "modal=true power_row=1|name + Tab + password + Enter|t:una tab t:${TYPIST_TEST_PW} ret"
             ( cd "$U" && UNAOS_AHCI_DISK="$CARDIMG" ./arroyo twoboot --boot 4 "$CAP4" ) > "$T/twoboot-4.out" 2>&1
             rc4run=$?
             wait "$typist" 2>/dev/null

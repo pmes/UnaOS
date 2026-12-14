@@ -102,4 +102,8 @@ for n, (mark, label, spec, done) in enumerate(phases):
 PY
     typist=$!
 }
-FIRSTUSER_PHASE="[login] installer: first-user form open|name + Tab + password + Tab + retype + Enter|t:una tab t:correct-horse tab t:correct-horse ret"
+# READSIDE6 (SR10256 round 6, decision 6): THE test user's password — the fixture's one spelling (KEYBOOT4 / x86-login use the
+# same literal); every typist phase that types it derives it from here. Typed as keys only: the transcripts print labels and
+# key counts, never the text.
+TYPIST_TEST_PW="correct-horse"
+FIRSTUSER_PHASE="[login] installer: first-user form open|name + Tab + password + Tab + retype + Enter|t:una tab t:${TYPIST_TEST_PW} tab t:${TYPIST_TEST_PW} ret"
