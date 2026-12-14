@@ -845,6 +845,33 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
     } else {
         serial_println!("[pathauth] probe=lnx-unlink-open skip (no orphan directory this boot)");
     }
+    // PATHAUTH3 R2.12 (SR10269) lnx-logout: logout ends the closing session's Linux programs. A shell that prints a
+    // line and sleeps 5 s is ended from the run's own output callback by the end-of-session step (`end_for` for the
+    // run's captured principal); the run comes back early and the step counted one program.
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    {
+        let bb = "/apps/BUSYBOX.LNX";
+        if mt.stat(bb).is_err() {
+            serial_println!("[pawit] lnx-logout skip reason=no-busybox");
+        } else {
+            let who = crate::arch::linuxabi::sys::who();
+            let mut ended = usize::MAX;
+            let mut out = |l: &str| {
+                if ended == usize::MAX && l.contains("ready") {
+                    ended = crate::arch::linuxabi::end_for(&who);
+                }
+            };
+            match crate::arch::linuxabi::run_path(bb, &["sh", "-c", "echo ready; sleep 5"], 20_000, false, &mut out) {
+                Ok(rep) => {
+                    let early = rep.ms < 4_500;
+                    let ok = ended >= 1 && ended != usize::MAX && early;
+                    serial_println!("[pathauth] probe=lnx-logout ended={} ms={} exit={} -> {}", if ended == usize::MAX { 0 } else { ended }, rep.ms, rep.exit, if ok { "refused (the program ended with its session)" } else { "SERVED (hole: a Linux program outlived its session)" });
+                    if ok { t.refused += 1 } else { t.hole("lnx-logout") }
+                }
+                Err(e) => serial_println!("[pawit] lnx-logout skip reason=run ({})", e),
+            }
+        }
+    }
     // PATHAUTH3 R2.7 (SR10269) search-filter: a name search answers the session only names it may read. A file in
     // another person's private directory is in the index and not in the answer.
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]

@@ -1002,7 +1002,7 @@ fn epoch_proof(name: &[u8]) -> &'static str {
 pub fn logout() -> (usize, usize) {
     // SECLOGIN M3: the session's programs are ENDED first (windows closed, then killed through the close
     // box's own path), THEN the stamps — a program cannot outlive the session that started it.
-    #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (ended, windows) = arch_session_logout(root); if let Some(c) = closing.as_deref() { crate::fs::volbind::on_logout(c); } // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
+    #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (mut ended, windows) = arch_session_logout(root); if let Some(c) = closing.as_deref() { crate::fs::volbind::on_logout(c); ended += linux_end_for(c); } // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
     {
         let mut s = SESSION_LOCAL.lock();
         s.1 = 0;
@@ -4436,4 +4436,19 @@ pub fn pathwit_unpark(uid: u32) -> usize {
     let Ok(fs) = store_mount() else { return 0 };
     let Ok(Some(home)) = fat_dir_fc(&fs, 0, "HOME", false) else { return 0 };
     (0..1000u32).filter(|n| fs.remove_dir(home, &alloc::format!("{:08X}.{:03}", uid, n)).is_ok()).take(4).count()
+}
+
+/// PATHAUTH3 R2.12 (SR10269): end the closing session's Linux programs (x86 with `linuxabi`); say how many on the wire
+/// (`[users] session-end linux=<n>`) and, when any, on the screen.
+fn linux_end_for(closing: &str) -> usize {
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    let n = crate::arch::linuxabi::end_for(closing);
+    #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
+    let n = { let _ = closing; 0usize };
+    serial_println!("[users] session-end linux={}", n);
+    if n > 0 {
+        let text = alloc::format!("{} Linux program(s) were closed when you logged out. Anything they had not saved is lost.", n);
+        screen_notice(b"Linux programs ended", text.as_bytes());
+    }
+    n
 }

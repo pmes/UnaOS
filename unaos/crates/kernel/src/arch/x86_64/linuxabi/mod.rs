@@ -1207,3 +1207,18 @@ fn fault_line(i: &proc::ProcInfo, vec: u8, err: u64, cr2: u64) {
         NSYS.load(Ordering::Acquire)
     );
 }
+
+/// PATHAUTH3 R2.12 (SR10269): logout ends the closing session's Linux programs. Every live process whose captured
+/// principal is `closing` is asked to end (the run's own loop frees it, and its MAP_SHARED pages are written back as
+/// that principal through their pins). The count asked.
+pub fn end_for(closing: &str) -> usize {
+    let mut n = 0usize;
+    for i in proc::snapshot().iter().filter(|i| i.is_live()) {
+        let mine = i.lp.lock().principal == closing;
+        if mine {
+            i.kill.request();
+            n += 1;
+        }
+    }
+    n
+}
