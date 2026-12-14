@@ -31,7 +31,7 @@ go red if anything even remotely similar happens with the kernel". This design i
    kernel dependency.
 4. **The workspace.** `unaos/Cargo.toml:1-21` — members builder, boot-info, bootloader, kernel, una-abi, net,
    rast, xusb-fw; `exclude = ["libs"]`; no `[patch]` or `[replace]`. `unaos/.cargo/config.toml` is one empty
-   line. The shared cores live in `unaos/libs/**` as path dependencies.
+   line (corrected in Round 2 item 11: the repo root and the kernel crate carry their own `.cargo/config.toml`). The shared cores live in `unaos/libs/**` as path dependencies.
 5. **The closure is readable offline in 0.1 s.** `cargo metadata --format-version 1 --offline --all-features`
    from `unaos/` ran rc=0 in 0.103 s wall here. The kernel's non-dev closure, all features, both target tables:
    71 packages (68 distinct name+source: `spin` 0.12.3 and 0.9.9, `volatile` 0.6.1 and 0.4.6, `bitflags` 2.x and
@@ -252,7 +252,7 @@ Transitive (24 more packages, `via` rows): bit_field, bitflags (both), const_fn,
 
 Census of the seat's reading: 47 direct, 22 KERNEL, 25 APP-DEBT.
 
-### APP-DEBT files (184 files, 206,432 of 626,543 lines; ceilings = today's counts)
+### APP-DEBT files (188 files, 209,480 of 626,543 lines; ceilings = today's counts; round 2 numbers)
 
 | file (kernel/src/) | lines (ceiling) | owner | why |
 |---|---|---|---|
@@ -273,6 +273,7 @@ Census of the seat's reading: 47 direct, 22 KERNEL, 25 APP-DEBT.
 | `drivers/bt/sdp.rs` | 522 | COMSCAN | unsure: Bluetooth A2DP, AVRCP and SDP profiles (user space elsewhere) |
 | `drivers/xhci/mtp.rs` | 1316 | COMSCAN | unsure: MTP and PTP camera protocols (user space elsewhere) |
 | `drivers/xhci/ptp.rs` | 2155 | COMSCAN | unsure: MTP and PTP camera protocols (user space elsewhere) |
+| `drivers/ehci/tpgest.rs` | 173 | DESKTOP | unsure: the trackpad gesture stage (input policy, Principia prefs) |
 | `input/gestures.rs` | 331 | DESKTOP | unsure: the trackpad gesture recogniser (input policy) |
 | `loginfurn.rs` | 214 | DESKTOP | the bare login |
 | `splash.rs` | 1169 | DESKTOP | unsure: the boot splash |
@@ -349,6 +350,7 @@ Census of the seat's reading: 47 direct, 22 KERNEL, 25 APP-DEBT.
 | `fs/holocron.rs` | 1836 | HOLOCRON | the keyring and its classed-record store |
 | `fs/users.rs` | 4140 | HOLOCRON | unsure: the user records and the login session (a login service) |
 | `keyring.rs` | 932 | HOLOCRON | the keyring and its classed-record store |
+| `arch/aarch64/selfup_tegra.rs` | 599 | INSTALLER | unsure: the OS writing its own boot files (a self-updater) |
 | `install/clone.rs` | 236 | INSTALLER | the installer engine and its windows |
 | `install/fat32.rs` | 426 | INSTALLER | the installer engine and its windows |
 | `install/gpt.rs` | 385 | INSTALLER | the installer engine and its windows |
@@ -363,6 +365,7 @@ Census of the seat's reading: 47 direct, 22 KERNEL, 25 APP-DEBT.
 | `video/instgui.rs` | 1313 | INSTALLER | the installer engine and its windows |
 | `lumen.rs` | 634 | LUMEN | Lumen's ring-3 witness fixture |
 | `fs/appres.rs` | 874 | MATRIX | the program-resources registrar (icons and names for the dock and Quarry) |
+| `fs/apptrust.rs` | 1104 | MATRIX | unsure: program trust for the registrar (which programs may open documents) |
 | `fs/assoc.rs` | 1357 | MATRIX | the file-type registry and associations (which program opens what) |
 | `fs/attrfacts.rs` | 478 | MATRIX | media facts sniffed into attributes (an indexer) |
 | `fs/filetype.rs` | 532 | MATRIX | unsure: file typing by content sniffing with the media cores |
@@ -419,6 +422,7 @@ Census of the seat's reading: 47 direct, 22 KERNEL, 25 APP-DEBT.
 | `sonde.rs` | 847 | SONDE | unsure: Sonde's probe witness (`tests sonde`) |
 | `audio/mixer.rs` | 1205 | STRIA | unsure: the sound mixer and resampler (a sound server) |
 | `drivers/hda_play.rs` | 1907 | STRIA | a WAV player on the HDA stream |
+| `drivers/xhci/uvc.rs` | 1172 | STRIA | unsure: the camera picture decoded (pixel_core JPEG) and shown in a window: a camera viewer |
 | `soundopeners.rs` | 105 | STRIA | the sound opener routing (which program plays a file) |
 | `striaapp.rs` | 177 | STRIA | Stria's ring-3 witness fixture |
 | `video/export.rs` | 872 | STRIA | the editor's export (encode and mux) |
@@ -440,23 +444,23 @@ Census of the seat's reading: 47 direct, 22 KERNEL, 25 APP-DEBT.
 | `rast_demo.rs` | 1244 | VUG | a spinning-cube 3D demo |
 | `net_sntp.rs` | 126 | ZIRCON | unsure: the SNTP time client |
 | `net_sntp_client.rs` | 472 | ZIRCON | unsure: the SNTP time client |
-| **total** | **206432** | | |
+| **total** | **209480** | | |
 
 
-By owner (files, lines): DESKTOP 68 / 97,021 · MATRIX 24 / 20,044 · PRINCIPIA 13 / 14,159 · MIDDEN 12 / 13,629 · STRIA 7 / 12,108 · TESTS 8 / 10,826 · INSTALLER 12 / 8,473 · HOLOCRON 4 / 7,085 · COMSCAN 5 / 6,028 · FACET 3 / 3,248 · AULE 11 / 3,158 · TABULA 4 / 2,358 · PULSE 3 / 2,295 · VUG 1 / 1,244 · MICA 1 / 972 · SONDE 1 / 847 · LUMEN 1 / 634 · GEODE 1 / 611 · ZIRCON 2 / 598 · AETHER 1 / 461 · VEIN 1 / 372 · NET 1 / 261.
+By owner (files, lines): DESKTOP 69 / 97,194 · MATRIX 25 / 21,148 · PRINCIPIA 13 / 14,159 · MIDDEN 12 / 13,629 · STRIA 8 / 13,280 · TESTS 8 / 10,826 · INSTALLER 13 / 9,072 · HOLOCRON 4 / 7,085 · COMSCAN 5 / 6,028 · FACET 3 / 3,248 · AULE 11 / 3,158 · TABULA 4 / 2,358 · PULSE 3 / 2,295 · VUG 1 / 1,244 · MICA 1 / 972 · SONDE 1 / 847 · LUMEN 1 / 634 · GEODE 1 / 611 · ZIRCON 2 / 598 · AETHER 1 / 461 · VEIN 1 / 372 · NET 1 / 261.
 
-### KERNEL files (259), by rule (each registry row carries its rule's clause or its own)
+### KERNEL files (255), by rule (each registry row carries its own clause, from the file's header)
 
 | rule | files | lines |
 |---|---|---|
 | explicit | 39 files | 51116 lines |
-| arch/ | 60 files | 171250 lines |
+| arch/ | 59 files | 170651 lines |
 | arch/x86_64/linuxabi/ | 14 files | 6683 lines |
 | audio/ | 1 files | 837 lines |
 | (root) | 38 files | 21264 lines |
 | bus/ | 1 files | 125 lines |
-| drivers/ | 61 files | 127261 lines |
-| fs/ | 21 files | 26857 lines |
+| drivers/ | 59 files | 125916 lines |
+| fs/ | 20 files | 25753 lines |
 | input/ | 1 files | 486 lines |
 | install/ | 1 files | 241 lines |
 | wifi/ | 22 files | 13992 lines |
@@ -473,10 +477,8 @@ Explicit KERNEL rows (the compositor's device side, the console, IPC, the networ
 | `arch/x86_64/syscall.rs` | `holocron_core` | 1 |
 | `bootwit.rs` | `diag_core` | 6 |
 | `drivers/dwi2c.rs` | `prefs_core` | 4 |
-| `drivers/ehci/tpgest.rs` | `prefs_core` | 1 |
 | `drivers/realsense_imu.rs` | `probe_core` | 2 |
 | `drivers/uvc.rs` | `probe_core` | 1 |
-| `drivers/xhci/uvc.rs` | `pixel_core` | 3 |
 | `fs/rootacl.rs` | `prefs_core` | 2 |
 | `fs/unafs.rs` | `type_core` | 3 |
 | `video/backlight.rs` | `prefs_core` | 4 |
@@ -488,3 +490,74 @@ tests.rs: `../../../arroyo`, `../../../scripts/k8-reach.registry`, `../../../bui
 ## Consequence the seat names for Peter
 
 With the burden on KERNEL, a third of the kernel's lines (shell.rs, tests.rs, wm.rs, the whole desktop furniture, Quarry, Settings, the installer) is APP-DEBT with a ceiling that may only go down: from this gate on, an arc that adds a shell verb, a test fixture or desktop furniture inside the kernel is RED until it lands in ring 3 or Peter rules the file kernel business (a `ruled:R<n>` reclassification). The `unsure` rows are where that ruling is cheapest.
+
+## Round 2 — the measurer's FAIL (round 1) answered
+
+Round 1: `MEASURE: FAIL — the transitive wall registers packages, not edges, and the symbol wall reads only
+kernel/src`. Each point, and what the design now does (this section overrides the text above where they differ).
+
+1. **Edges, not only packages (the FAIL).** Every package of the closure has a class: a `dep` row's class, or a
+   `via` row's inherited class (the class of its `parent=`; `libm` is registered `parent=unafs` and is KERNEL,
+   `svg_core`/`raw_core` are `parent=pixel_core` and are APP-DEBT). The gate walks every resolve-graph EDGE
+   (non-dev) of the closure: an edge from a KERNEL package (the kernel crate itself excluded, its edges are the
+   `dep` rows) to an APP-DEBT package is RED `KERNEL crate <p> depends on APP-DEBT <c>` unless an `edge <p> <c>
+   ruled:R<n> -- reason` row exists; a new edge row needs a ruling other than R142. Today: zero such edges
+   (measured: every KERNEL package's children are KERNEL).
+2. **The scans run over every KERNEL path crate, not only kernel/src.** For each path package of class KERNEL
+   (una-abi, boot-info, net, xusb-fw, exfat_core, wifi_core, usbnet_core, amber_core, elf_core, crypto_core,
+   unafs): the include / `#[path]` scan (targets must stay inside that crate's directory, else the same rules
+   as kernel/src), the symbol wall (an APP-DEBT crate name in its code is RED: no row form; the edge rule
+   already forbids the dependency), and `build.rs`: a KERNEL path crate's `build.rs` is RED unless its `dep` row
+   carries `build=yes` (today only `unaos-xusb-fw`, whose build script writes the optional bench firmware
+   `include_bytes!` into OUT_DIR). The `lines=` tripwire counts every `.rs` under the crate dir.
+3. **Non-literal includes.** `include!` whose argument is not a single string literal is RED with no row form,
+   except `include!(concat!(env!("OUT_DIR"), …))` inside a crate whose `dep` row says `build=yes` (xusb-fw).
+   `include_bytes!`/`include_str!` with a non-literal argument need an `include` row keyed by the argument's text
+   (today one: the aarch64 user blob). `#[path]` is matched in both forms, `#[path = "…"]` and
+   `#[cfg_attr(<pred>, path = "…")]`; a non-literal path is not Rust syntax.
+4. **New direct dependency of EITHER class needs a ruling.** The seed freezes the direct dependency list of
+   2026-12-14 (47 names). A `dep` row for a direct dependency not in the seed needs `ruled:R<n>` (not R142),
+   KERNEL or APP-DEBT alike. `timeline_core` arrived as a new direct dependency; that is now Peter's word or RED.
+5. **Per-file ceilings capped at the seed.** An APP-DEBT file row's `ceiling=` may never exceed its seed
+   ceiling (and a crossing's `count=` its seed count). Shrinking shell.rs no longer buys vplay.rs room.
+6. **KERNEL tripwire with an absolute cap.** A KERNEL file or KERNEL path crate is RED once it grows past
+   `lines + max(200, min(lines/4, 300))` over its registered count: at most 300 lines of unregistered growth for
+   any file (syscall.rs gets 300, not 6,600), and every re-registration is a visible `lines=` edit.
+7. **Macros and aliases.** The symbol wall counts `#[macro_use]` on an `extern crate <c>` (a macro import),
+   `extern crate <c> as <a>`, `use <c> as <a>` and `use <c>::{…} as …`; mentions of each alias count as the crate.
+8. **Build-line flags.** The gate reads `unaos/crates/kernel/.cargo/config.toml` (today `[build] target`,
+   `[unstable] build-std`, `rustflags = ["-C", "panic=abort"]`), `unaos/.cargo/config.toml` (one empty line),
+   `<repo>/.cargo/config.toml` (`[build]` and a `runner`), and every line of `unaos/arroyo` and
+   `unaos/builder/src/main.rs` that sets `RUSTFLAGS` (today `arroyo:127` `KERNEL_FP_RUSTFLAGS="-C panic=abort -C
+   force-frame-pointers=yes"` and `builder/src/main.rs:354`). RED on `--extern`, `-L`, `-l`, `link-arg`,
+   `[patch`, `[source`, `[replace`, `paths =` in any of them, and on `--config` carrying `patch` or `source` in a
+   kernel cargo line.
+9. **Named, not closed:** (a) content swapped inside an APP-DEBT file at an equal line count (dead code deleted,
+   a new feature written in its place): line counts cannot see it; the ceiling still bounds the size. (b)
+   `crates/bootloader` (UEFI, pre-kernel), `builder` (host), dev-dependencies (never linked): out of scope, the
+   wall is ring 0's; the bootloader is a candidate for its own wall. (c) `~/.cargo/config.toml` source
+   replacement (outside the repo). (d) a new KERNEL file holding app code that names no APP-DEBT crate, under
+   the file wall's reason line. (e) calls from KERNEL files into APP-DEBT kernel modules (`crate::video::vplay::…`)
+   and re-exports through them: the crate-name wall does not trace module paths; a call walk (nonet-check.py's
+   walker) is the closing tool, owed.
+10. **Classification re-read row by row.** Every KERNEL file row now carries its own clause built from the file's
+   own header line, read for each of the 255 files; the re-read moved four files to APP-DEBT:
+   `drivers/xhci/uvc.rs` (the camera picture decoded with pixel_core and shown in a window: a viewer; owner STRIA),
+   `fs/apptrust.rs` (registrar policy; MATRIX), `drivers/ehci/tpgest.rs` (gesture stage, Principia prefs;
+   DESKTOP), `arch/aarch64/selfup_tegra.rs` (the OS writing its own boot files: an updater; INSTALLER), all
+   `unsure`. Now 188 APP-DEBT files, 209,480 lines; 255 KERNEL files; 11 crossings (the uvc and tpgest ones
+   left with their files). `drivers/uvc.rs` (UVC descriptor census and PROBE: a class driver) and
+   `drivers/usb/uac.rs` (USB audio class transport) stay KERNEL; `drivers/uvc.rs`'s `probe_core` use is a crossing.
+11. **ALIGN corrections.** ALIGN 4 was wrong about `.cargo`: `unaos/.cargo/config.toml` is one empty line, the
+   repo root's `.cargo/config.toml` has `[build]` and a `runner`, and the kernel's own
+   `unaos/crates/kernel/.cargo/config.toml` sets the target, `build-std` and `rustflags` (item 8 reads all three).
+   `unaos/crates/kernel/Cargo.lock` exists beside the manifest; the workspace build uses `unaos/Cargo.lock`
+   (the kernel is a member), so the gate reads the closure from `cargo metadata` at `unaos/`, never from either
+   lock file. `arroyo:15302` (not :15301) is the `check_both` call.
+12. **Real-parser fixtures.** The self-test adds an on-disk fixture tree under the gate's TMPDIR: a fixture
+   kernel manifest with a `[patch.crates-io]` table and a `build = "b.rs"` key, a fixture config with `--extern`
+   in rustflags, and a metadata JSON fixture with a git source and a KERNEL->APP-DEBT edge, each read by the
+   SAME parsing functions the real run uses; each must be RED naming its token.
+
+Updated census of the seat's reading: 47 direct (22 KERNEL, 25 APP-DEBT), 24 via, 0 KERNEL->APP-DEBT edges,
+443 files (255 KERNEL, 188 APP-DEBT, 209,480 APP-DEBT lines), 11 crossings, 8 outside includes.
