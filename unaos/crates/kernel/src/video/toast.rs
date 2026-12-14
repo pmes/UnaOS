@@ -36,10 +36,12 @@ pub struct T {
     owner: u64,
     token: u8,
     ix: u8,
+    /// VUGF2 third read: the poster tenant's generation at post (`dialog::gen_of`); the answer is fenced by it.
+    tenant_gen: u64,
 }
 
 impl T {
-    const EMPTY: T = T { title: [0; TL], tl: 0, line: [0; LL], ll: 0, label: [0; AL], bl: 0, owner: 0, token: 0, ix: 0 };
+    const EMPTY: T = T { title: [0; TL], tl: 0, line: [0; LL], ll: 0, label: [0; AL], bl: 0, owner: 0, token: 0, ix: 0, tenant_gen: 0 };
     fn make(title: &[u8], body: &[u8]) -> T {
         let mut t = T::EMPTY;
         for &b in title.iter().take(TL) {
@@ -183,7 +185,7 @@ pub fn fixture_hold_restore(s: Held) {
 
 /// Queue a toast that carries the bus poster's default button: pressing it answers `owner` with
 /// `INPUT_EV_DIALOG_ANSWER` (`token`, button `ix`) — the same queue, so [`queued`] counts it (DIALOG2's fixture).
-pub fn post_answer(title: &[u8], body: &[u8], label: &[u8], owner: u64, token: u8, ix: u8) -> bool {
+pub fn post_answer(title: &[u8], body: &[u8], label: &[u8], owner: u64, token: u8, ix: u8, tenant_gen: u64) -> bool {
     let mut t = T::make(title, body);
     for &b in label.iter().take(AL) {
         t.label[t.bl as usize] = if (0x20..0x7f).contains(&b) { b } else { b'?' };
@@ -192,6 +194,7 @@ pub fn post_answer(title: &[u8], body: &[u8], label: &[u8], owner: u64, token: u
     t.owner = owner;
     t.token = token;
     t.ix = ix;
+    t.tenant_gen = tenant_gen;
     let Some(mut g) = TQ.try_lock() else {
         DROPPED.fetch_add(1, Ordering::Relaxed);
         return false;
@@ -206,8 +209,8 @@ pub fn post_answer(title: &[u8], body: &[u8], label: &[u8], owner: u64, token: u
     true
 }
 
-/// A queued toast's answer: `(label, owner, token, button)`; `None` for a plain toast.
-pub type Answer = Option<(alloc::vec::Vec<u8>, u64, u8, u8)>;
+/// A queued toast's answer: `(label, owner, token, button, the poster's generation)`; `None` for a plain toast.
+pub type Answer = Option<(alloc::vec::Vec<u8>, u64, u8, u8, u64)>;
 
 /// [`take`] with the poster's answer (NOTIFY's inbound pass): `(title, line, answer)`.
 pub fn take_full() -> Option<(alloc::vec::Vec<u8>, alloc::vec::Vec<u8>, Answer)> {
@@ -221,6 +224,6 @@ pub fn take_full() -> Option<(alloc::vec::Vec<u8>, alloc::vec::Vec<u8>, Answer)>
         g.q[i - 1] = g.q[i];
     }
     g.n -= 1;
-    let ans = if first.bl > 0 { Some((first.label[..first.bl as usize].to_vec(), first.owner, first.token, first.ix)) } else { None };
+    let ans = if first.bl > 0 { Some((first.label[..first.bl as usize].to_vec(), first.owner, first.token, first.ix, first.tenant_gen)) } else { None };
     Some((first.title().to_vec(), first.line[..first.ll as usize].to_vec(), ans))
 }

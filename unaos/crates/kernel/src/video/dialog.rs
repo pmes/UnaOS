@@ -892,7 +892,7 @@ pub fn bus_fulfil(verb: u8, owner: u64, body: &[u8]) -> i64 {
     let ix = match verb { una_abi::BUS_VERB_DIALOG => 0, una_abi::BUS_VERB_SHEET => 1, _ => 2 };
     BUS_POSTED[ix].fetch_add(1, Ordering::Relaxed);
     if verb == una_abi::BUS_VERB_TOAST {
-        let posted = if r.nb > 0 { let ix = r.nb - 1; super::toast::post_answer(title, r.message, r.buttons[ix as usize], owner, r.token, ix) } else { super::toast::post(title, r.message) }; return if posted { 0 } else { -16 }; // REFUSALUI (B468): the default button rides the toast; its press answers the poster
+        let posted = if r.nb > 0 { let ix = r.nb - 1; super::toast::post_answer(title, r.message, r.buttons[ix as usize], owner, r.token, ix, gen_of(owner)) } else { super::toast::post(title, r.message) }; return if posted { 0 } else { -16 }; // REFUSALUI (B468): the default button rides the toast; its press answers the poster
     }
     let mut d = Dlg::new(Icon::Caution, title, r.message, r.info, &r.buttons[..(r.nb.max(1) as usize)]);
     d.owner = owner;
@@ -1189,8 +1189,15 @@ pub fn reask_forget() {
 
 /// NOTIFY's `ACT_ANSWER`: the TOAST verb's button was pressed — the poster gets `INPUT_EV_DIALOG_ANSWER` on its own
 /// ring (by identity, never the focused slot), exactly as an alert's answer.
-pub fn toast_answer(owner: u64, token: u8, ix: u8) {
-    reply(owner, gen_of(owner), token, ix, "ok"); // VUGF2 B3: a toast row carries no generation (toast.rs is outside this fix), so its answer is fenced by nothing new
+/// VUGF2 third read: `tg` is the poster's generation stamped at post (`toast::post_answer`, carried in the NOTIFY entry);
+/// [`reply`] delivers only while the owner's current generation is still `tg` (kernel owners are never delivered to).
+pub fn toast_answer(owner: u64, token: u8, ix: u8, tg: u64) {
+    reply(owner, tg, token, ix, "ok");
+}
+
+/// VUGF2 third read: a user poster's tenant is gone (its slot's generation moved on): the entry's button is stale.
+pub fn toast_stale(owner: u64, tg: u64) -> bool {
+    owner != 0 && owner < wm::KERNEL_OWNER_BASE && gen_of(owner) != tg
 }
 
 /// `tests refusalui` (R80: run only when asked; model-only, headless):
