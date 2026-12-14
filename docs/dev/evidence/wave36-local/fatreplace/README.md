@@ -233,3 +233,62 @@ the kernel as its mounting principal, so a move "as the calling principal" (`Fat
 exec scratch `fatreplace/design.md` §30). The move-entry crash window found in review: `move-window.md`.
 
 aarch64: compile-only (x86 and aarch64 witness builds type-check), unshown.
+
+## R15 (move window items 1-4; R14 review items 1-9): the witness at 1bdb6fe2d
+
+Lane `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300`, clean tree at 1bdb6fe2d, run once. It started with no other
+`qemu-system` running. Excerpts (awk): `r15-testfat-sf-excerpt.log`; the FATREPLACE line is line 1969 of the full capture (kept in exec scratch `fatreplace/r15-lane-serial.log`, not committed).
+
+```
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=90 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+```
+
+Red on this run, none from this code: the same six base reds as R14 (VERDICTS, HELPVERB, TSTE vfsroute.refuse,
+X86BIND, zeolite, TESTF) plus `PWRDRAIN`, a registered flake. Spec replay (`r15-x86-fat-spec-replay-excerpt.txt`):
+- the FATREPLACE REQUIRE is green, and its three FORBIDs (FAIL, SKIP, `:: FATRACE:`) have 0 hits;
+- the other rows are as in R14 (26/41 required, the same shortfalls).
+
+The move window, items 1-4 of the seat's ruling:
+- **Same sector, one write** (c77dfff2f). When both short entries are in one directory sector, `move_entry` names
+  the chain at the destination and retires the source in ONE sector write. `rename_lfn_in_dir` folds the old
+  entry's retire into its new run's last write when that write is the old short entry's sector.
+  Leg: `movewin` same = `one`.
+- **A step-2 error withdraws the stub** (c77dfff2f). Leg: `movewin` stub = `withdrawn`.
+- **The comment at fat.rs:3667** no longer calls two entries on one chain a benign duplicate.
+- **The cross-sector cut, red-first** (b18d6d605): the `movewin` cross leg cuts between the two writes. The lane
+  asserts today's state plainly (`dup`: two names on one chain). The design that closes it is `move-window.md`, ONE
+  design to the seat's requirements (a)-(e), not built.
+
+The R14 review (PASS WITH CONDITIONS), item by item:
+1. **aarch64, two exclusions on one volume** (1bdb6fe2d).
+   - The ten EL0 callers use `mark_dir_deleted_if` with the chain the slot names under their NAMESPACE hold.
+   - The six `FatBackend` mutators take NAMESPACE after the volume lock (`replace::ns_hold`, EL0 FAT volume only).
+   - Order: volume slot, NAMESPACE, DIR/FAT. No NAMESPACE holder calls a `MountTable` composite or a mutator.
+   - replace.rs's header says so. aarch64 compile-only, no leg.
+2. **`move_entry` after a write answers Io** (1bdb6fe2d). After a write was tried, it never answers Busy or Stale.
+   A failed withdraw on the source-changed path answers Io. The "idempotent" comment is corrected.
+3. **Every FAT copy is read before any is written** (1bdb6fe2d), in `set_fat_entry_inner` and `removable::fat1_set`.
+   No leg separates it (`claimfault=ok` still holds).
+4. **The first-save 8.3 duplicate scan runs inside the DIR hold** (1bdb6fe2d, `publish_staged`). No leg of its own;
+   `stagechoice` and `spacer` still hold.
+5. **The empty-old read-back runs in `FatSwapVol::lost`**, before the volume and its aarch64 NAMESPACE hold are
+   dropped (1bdb6fe2d).
+6. **FSInfo, ONE place.**
+   - `FatFs::fsinfo_unknown` (fat.rs tail): before a FAT32 volume's first FAT-table write of the boot, it sets the
+     primary FSInfo's `FSI_Free_Count` to `0xFFFFFFFF` ("unknown").
+   - It is called from `set_fat_entry`, `alloc_cluster` and `claim_run`.
+   - Once per (source, partition, volume id) per boot. A failed write is retried at the next FAT write and never
+     fails that write.
+   - The backup FSInfo and `FSI_Nxt_Free` are not written.
+   - Residual: a volume pulled, written by another OS and re-inserted in the same boot is not re-marked.
+   - No leg reads FSInfo.
+7. **M4**: one run at the code tip 1bdb6fe2d (`mutations.md` R15).
+8. **Comments.** "by construction" (twice, the `DIR_MUTATION` docs) and the "seat-…" tag the review named (replace.rs, vfs.rs) are
+   removed.
+9. **QUEUE rows** for what stays: QUEUE §5, the R15 line.
+
+C (the trash door): the seat ruled that a removable FAT volume admits the active session's user. The design is
+`trash-door-security.md`, with the proposed `docs/SECURITY.md` text. No code was written for it.
+
+aarch64: compile-only. The x86 (witness) and aarch64 (witness, virt_el0) builds type-check with 0 errors at
+1bdb6fe2d. Unshown.

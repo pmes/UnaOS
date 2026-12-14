@@ -1,7 +1,9 @@
 # FATREPLACE mutations (each run: `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300`, the same lane as the witness)
 
-Each mutation is applied to `unaos/crates/kernel/src/fs/fat/replace.rs` alone. The script
-`exec/scratch/fatreplace/mut/apply.py` applies it, and the good file is restored afterwards, checked by `cmp`.
+The first four (M1-M4, below) were applied to `unaos/crates/kernel/src/fs/fat/replace.rs`. From R12 on, some
+mutations are in `unaos/crates/kernel/src/fs/fat.rs` (R12 P1; R14 P1, D1a, B1, B2, S1, S2, S3); each table names the
+function it mutates. The scripts (`exec/scratch/fatreplace/mut/apply.py`, `apply14.py`) apply one mutation, and the
+good files are restored afterwards, checked by `cmp`.
 Each must turn the witness red. The excerpt files hold each run's KELF line and its FATREPLACE lines.
 
 | id | mutation | witness | what went red |
@@ -78,3 +80,23 @@ lines and the witness). Every field listed is the one that differs from the PASS
 
 `stalewriters=…,setup,…` under M1/M3/D1a/D1b: leg (b)'s setup failed on the state the earlier mutated legs left; it is
 red, but it is not leg (b)'s own compare that shows it.
+
+Reading the R14 table (R14 review item 7): L1 (`contended=nowait`) is one run, and one run cannot separate the
+mutation from a contender that simply never reached the slot in time; it shows the leg's field, not the cause. K1
+(`alias=same` -> `split`) shows the slot keying function only, not a write that landed unordered.
+
+## R15: M4 once at the code tip 1bdb6fe2d, the same lane
+
+M4 had no red at 44529177a (that run truncated). It was run once at 1bdb6fe2d (`exec/scratch/fatreplace/run15b.sh`:
+apply by `apply14.py M4`, one lane run, restore by copy; the tree read clean after). No other `qemu-system` was
+running at its start. Excerpt: `r15-mutation-M4-excerpt.log`.
+
+| id | mutation | red on |
+|---|---|---|
+| M4 | `write_grow`'s publish without its compare | `mixed=1 desc_mixed=1 desc_reverts=2 stale_refused=0 reader_leg_lost=4 claimfault=tail`, first bad `reader leg: replace` -> FAIL |
+
+M4 went red, as a mutation should. `claimfault=tail` also went red under M4; its cause was not examined. The M4 build
+log carries two `rustc --explain E0133` notes; the kernel built and booted, and the notes were not examined.
+
+Not re-run this round: the other sixteen R14 mutations. C1's pattern no longer applies at 1bdb6fe2d (the duplicate
+scan moved inside the DIR hold, review item 4); it was not re-targeted.
