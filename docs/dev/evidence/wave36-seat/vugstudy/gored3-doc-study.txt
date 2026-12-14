@@ -1,0 +1,11 @@
+GO-RED 3 (SR1370): doc_core src/replay.rs name_fault: a face word naming several faces mapped to NoSuchFace (the AmbiguousFace mapping dropped)
+sha256 before: 84d4d0936695fbde7219f18ceabc422789ad6e7855b230d47849ba387eb48552  -
+test the_worked_document_round_trips_and_replays_to_a_typed_study ... ok
+test read_refusals_name_the_statement ... ok
+test every_support_and_load_kind_reads_writes_and_replays ... ok
+test what_an_edit_does_to_a_study_face_is_a_fix_card ... FAILED
+thread 'what_an_edit_does_to_a_study_face_is_a_fix_card' (11849) panicked at unaos/libs/cad/doc_core/tests/study.rs:210:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+rc=101
+sha256 after restore: 84d4d0936695fbde7219f18ceabc422789ad6e7855b230d47849ba387eb48552  -
+RESTORED-IDENTICAL

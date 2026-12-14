@@ -65,6 +65,23 @@
 //!   every integer slot takes `(<expr>)` evaluating within the document's `lin` of a whole number, else `NotAnInteger`);
 //!   a step angle whose instances would reach a full turn fails at replay `FullTurn { max }`, the largest count that
 //!   fits. An older build refuses both verbs `UnknownVerb` at their line and column 1; the format stays version 1.
+//! * VUGSTUDY (SR1370, plan arc D4): the study is part of the document, so a model and its test are ONE document and
+//!   a changed dimension re-runs the study (`replay_with`). A body's material, a study of it, and each support and load
+//!   naming one face by brep_core's durable word (the index form `[extrude cap_end 0 0]`, or a source word
+//!   `[operand 1 [swept extrude c1]]`, stored as the document's text and read by the edge words' one reader):
+//!
+//!   | statement | keys (writer order) |
+//!   |---|---|
+//!   | `material <id>` | `of=<body> lib=<material_core library id>` (one per body; a boolean's or a new mirror's body has its own) |
+//!   | `study <id>` | `of=<body> h=<mm> [elements=<n>] [budget=<bytes>] [quarter=<n>]`: the caps are the document's and optional, the machine's limits the caller's (`solve_study`, the smaller applies) |
+//!   | `support <id>` | `study=<id> kind=fixed\|roller face=<word>`; `kind=cylinder face= radial=yes\|no axial= tangential=`; `kind=moved face= by=[x y z]`; `kind=cylinder-moved face= radial= tangential= by=`; `kind=point at=[x y z] axes=[x y z]`; `kind=point-moved at= axes= by=` |
+//!   | `load <id>` | `study=<id> face=<word>` and exactly one of `force=[x y z]`, `pressure=<MPa>`, `bearing=[x y z]`, `remote=[x y z] at=[x y z]`, `moment=[x y z]`; or `study=<id> gravity=[x y z]` |
+//!
+//!   [`replay`] resolves each face word on the body's FINAL solid by `Brep::resolve_face` and keeps each study whose
+//!   statements all replayed as a typed [`StudyOut`] in `Replay::studies`; a word that names no face, several, or a
+//!   source an edit removed is a `Failure` at its line (`Fault::NoSuchFace`, `AmbiguousFace`, `SourceGone`), the fix
+//!   card's road, never a drop. Read refusals `SecondMaterial`, `NoMaterial` (naming the operand bodies' materials),
+//!   `LoadKind`; an older build refuses the four verbs `UnknownVerb`, the format stays version 1.
 //! * VUGMAKEMACHINELIB (SR544): a machine from a library — `machine <id> lib=<name>` resolved at [`read_with`] through
 //!   a caller's [`Lib`] (doc_core opens no file), held in the statement as [`MachineLib`], written back as `lib=`;
 //!   [`machine_of`] the ONE road from a document to make_core's `Machine`, the library's axes / tools folded in.
@@ -114,6 +131,7 @@ pub use lex::HeldLib; // VUGMAKEMACHINELIBHELD (SR556)
 pub use replay::machine_of; // VUGMAKEMACHINELIB (SR544)
 pub use replay::{Failure, Fault, RefKind, Replay, SketchOut, SolidOut, brep_profile, replay};
 pub use replay::BodyOut; // VUGDOCBOOL (SR1332) // VUGFACEJOURNALFAULTFIXREF (SR590): RefKind
+pub use replay::{StudyItem, StudyOut, StudySweep, face_word}; // VUGSTUDY (SR1370)
 pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
 pub use replay::{Overridden, ParamOut, replay_with}; // VUGDOCPARAM (SR1334)
 pub use replay::{edge_word, upgrade}; // VUGDOCNAMES (SR1339)
@@ -300,7 +318,94 @@ pub enum Stmt {
     /// `mirror <id> of=<body> plane_o= plane_n= [as=join]`: the body's reflection in the plane through `plane_o` normal
     /// to `plane_n`, a new body named `id`, or (`join`) united with the body, standing in it.
     Mirror { id: String, of: String, plane_o: [f64; 3], plane_n: [f64; 3], join: bool },
+    // VUGSTUDY (SR1370, plan arc D4): the study is part of the document (the module doc's study table).
+    /// `material <id> of=<body> lib=<library id>`: the body's material, an entry of material_core's library (one per
+    /// body; a boolean's or a new mirror's body has its own, never an operand's).
+    Material { id: String, of: String, lib: String },
+    /// `study <id> of=<body> h=<mm> [elements=<n>] [budget=<bytes>] [quarter=<n>]`: a linear static study of the body's
+    /// final solid, meshed at far field `h` (with `quarter` element edges per quarter turn of every arc when given);
+    /// `elements` / `budget` are OPTIONAL caps the document asks for, the machine's limits are the caller's
+    /// ([`Limits`], the smaller applies).
+    Study { id: String, of: String, h: f64, elements: Option<u64>, budget: Option<u64>, quarter: Option<u32> },
+    /// `support <id> study=<id> kind=<word> ...`: `face` the brep_core face word as stored (canonical, bracketed; None
+    /// for the point kinds).
+    Support { id: String, study: String, kind: SupportKind, face: Option<String> },
+    /// `load <id> study=<id> [face=<word>] <force= | pressure= | bearing= | remote= at= | moment= | gravity=>`: `face`
+    /// None for gravity.
+    Load { id: String, study: String, kind: LoadKind, face: Option<String> },
 }
+
+/// VUGSTUDY (SR1370): a support's kind and its values (fea_core's `Support` without the face).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SupportKind {
+    /// `kind=fixed`: all three displacements of the face zero.
+    Fixed,
+    /// `kind=roller`: the face's normal held (a plane's normal, a cylinder's radial direction).
+    Roller,
+    /// `kind=cylinder radial=yes|no axial=yes|no tangential=yes|no`: a pin or bearing on a cylindrical face.
+    Cylinder { radial: bool, axial: bool, tangential: bool },
+    /// `kind=moved by=[x y z]`: the face translated rigidly by `by` mm.
+    Moved { by: [f64; 3] },
+    /// `kind=cylinder-moved radial= tangential= by=[x y z]`: a cylinder face slid along its axis by `by`.
+    CylinderMoved { radial: bool, tangential: bool, by: [f64; 3] },
+    /// `kind=point at=[x y z] axes=[x y z]`: the listed axes of the node at `at` held (no face).
+    Point { at: [f64; 3], axes: [bool; 3] },
+    /// `kind=point-moved at= axes= by=`: the listed axes of the node at `at` held at `by`'s components (no face).
+    PointMoved { at: [f64; 3], axes: [bool; 3], by: [f64; 3] },
+}
+
+impl SupportKind {
+    /// The `kind=` word.
+    pub fn word(&self) -> &'static str {
+        match self {
+            SupportKind::Fixed => "fixed",
+            SupportKind::Roller => "roller",
+            SupportKind::Cylinder { .. } => "cylinder",
+            SupportKind::Moved { .. } => "moved",
+            SupportKind::CylinderMoved { .. } => "cylinder-moved",
+            SupportKind::Point { .. } => "point",
+            SupportKind::PointMoved { .. } => "point-moved",
+        }
+    }
+    /// Whether the kind names a face (every kind but the point ones).
+    pub fn on_face(&self) -> bool {
+        !matches!(self, SupportKind::Point { .. } | SupportKind::PointMoved { .. })
+    }
+}
+
+/// VUGSTUDY (SR1370): a load's kind and its values (fea_core's `Load` without the face): N, MPa, mm, mm/s², N mm.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LoadKind {
+    /// `force=[x y z]`: a total force spread as a uniform traction over the face.
+    Force([f64; 3]),
+    /// `pressure=<MPa>`: positive into the body.
+    Pressure(f64),
+    /// `bearing=[x y z]`: a force through a pin on a cylindrical face (the cosine bearing pressure).
+    Bearing([f64; 3]),
+    /// `remote=[x y z] at=[x y z]`: a force acting at a point off the face.
+    Remote { force: [f64; 3], at: [f64; 3] },
+    /// `moment=[x y z]`: a couple carried by the face.
+    Moment([f64; 3]),
+    /// `gravity=[x y z]`: an acceleration (no face).
+    Gravity([f64; 3]),
+}
+
+impl LoadKind {
+    /// The value key that names the kind.
+    pub fn key(&self) -> &'static str {
+        match self {
+            LoadKind::Force(_) => "force",
+            LoadKind::Pressure(_) => "pressure",
+            LoadKind::Bearing(_) => "bearing",
+            LoadKind::Remote { .. } => "remote",
+            LoadKind::Moment(_) => "moment",
+            LoadKind::Gravity(_) => "gravity",
+        }
+    }
+}
+
+/// VUGSTUDY (SR1370): the value keys of a load, exactly one of which a load statement carries.
+pub const LOAD_KEYS: [&str; 6] = ["force", "pressure", "bearing", "remote", "moment", "gravity"];
 
 /// VUGPATTERN (SR1351): where a pattern's instances go.
 #[derive(Clone, Debug, PartialEq)]
@@ -355,6 +460,7 @@ impl Stmt {
             Stmt::Driven { stmt, .. } => stmt.id(),
             Stmt::Referenced { edit, .. } => edit.id(), // VUGDOCNAMES (SR1339)
             Stmt::Pattern { id, .. } | Stmt::Mirror { id, .. } => Some(id), // VUGPATTERN (SR1351)
+            Stmt::Material { id, .. } | Stmt::Study { id, .. } | Stmt::Support { id, .. } | Stmt::Load { id, .. } => Some(id), // VUGSTUDY (SR1370)
             Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
     }
@@ -420,6 +526,10 @@ impl Stmt {
             Stmt::Referenced { edit, .. } => edit.refs(),
             // VUGPATTERN (SR1351): a pattern's feature, a mirror's body.
             Stmt::Pattern { of, .. } | Stmt::Mirror { of, .. } => alloc::vec![of.as_str()],
+            // VUGSTUDY (SR1370): a material's and a study's body, a support's / load's study (a face word's entities are
+            // sources, not dependencies: the VUGDOCNAMES rule).
+            Stmt::Material { of, .. } | Stmt::Study { of, .. } => alloc::vec![of.as_str()],
+            Stmt::Support { study, .. } | Stmt::Load { study, .. } => alloc::vec![study.as_str()],
             Stmt::Sketch { .. }
             | Stmt::Machine(_)
             | Stmt::Axis(_)
@@ -540,6 +650,14 @@ pub enum What {
     NotAnInteger { key: String, value: f64 },
     /// A pattern count above [`MAX_PATTERN_COUNT`].
     TooManyInstances { count: u64, max: u32 },
+    // VUGSTUDY (SR1370)
+    /// A second `material` for `body`: `first` is the material statement that already gives it one.
+    SecondMaterial { body: String, first: String },
+    /// Study `study` is of `body`, which no earlier `material` statement gives a material; `near` the materials its
+    /// operand bodies have (a boolean's or a new mirror's body never takes an operand's), each (body, library id).
+    NoMaterial { study: String, body: String, near: Vec<(String, String)> },
+    /// Load `load` carries `found` of the six load keys (force, pressure, bearing, remote, moment, gravity): exactly one.
+    LoadKind { load: String, found: Vec<String> },
 }
 
 // The word tables: one per enum, read by word and written by value (the ONE spelling of each).
@@ -599,4 +717,35 @@ pub(crate) fn word_of<T: Copy + PartialEq>(table: &[(&'static str, T)], v: T) ->
 /// The value `w` names in `table`.
 pub(crate) fn of_word<T: Copy>(table: &[(&'static str, T)], w: &str) -> Option<T> {
     table.iter().find(|(n, _)| *n == w).map(|(_, t)| *t)
+}
+
+/// VUGSTUDY (SR1370): a read refusal as one line a person reads: the line and column, then the study refusals as
+/// sentences naming the statement and the bodies as written; every other refusal by its name (`Debug`).
+impl core::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "line {}, column {}: ", self.line, self.col)?;
+        match &self.what {
+            What::SecondMaterial { body, first } => write!(
+                f,
+                "SecondMaterial: body {body} already has its material from {first}; a body has one material (edit {first} instead)"
+            ),
+            What::NoMaterial { study, body, near } => {
+                write!(f, "NoMaterial: study {study} is of body {body}, which has no material")?;
+                if near.is_empty() {
+                    write!(f, ", and no body it was made from has one")?;
+                } else {
+                    let had: Vec<String> = near.iter().map(|(b, l)| alloc::format!("{b} has {l}")).collect();
+                    write!(f, " ({}; a joined, cut or mirrored body takes none of theirs)", had.join(", "))?;
+                }
+                write!(f, "; write `material <id> of={body} lib=<library id>` before the study")
+            }
+            What::LoadKind { load, found } => write!(
+                f,
+                "LoadKind: load {load} carries {} of the load keys{}; a load carries exactly one of force, pressure, bearing, remote, moment, gravity",
+                found.len(),
+                if found.is_empty() { String::new() } else { alloc::format!(" ({})", found.join(", ")) }
+            ),
+            w => write!(f, "{:?}", w),
+        }
+    }
 }

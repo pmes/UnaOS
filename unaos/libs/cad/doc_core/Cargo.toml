@@ -15,6 +15,11 @@ brep_core = { path = "../brep_core", default-features = false }
 make_core = { path = "../make_core", default-features = false }
 # VUGINTENTSCAN (SR508, as ruled): the shape residual's angles (atan2 / atan) and suggest's rounding; already in the graph.
 libm = { version = "0.2", default-features = false }
+# VUGSTUDY (SR1370 / SR1371): the study is part of the document: the materials, the mesher and the solver it replays and
+# solves through (the cad cores by path, no copy of any of them).
+material_core = { path = "../material_core", default-features = false }
+volmesh_core = { path = "../volmesh_core", default-features = false }
+fea_core = { path = "../fea_core", default-features = false }
 
 [features]
 default = ["std"]

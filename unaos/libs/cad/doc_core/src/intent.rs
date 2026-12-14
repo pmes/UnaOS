@@ -212,6 +212,11 @@ fn fault_name(f: &Fault) -> String {
         Fault::Instance { k, fault } => format!("instance({} {})", k, fault_name(fault)),
         Fault::Missed => String::from("missed"),
         Fault::FullTurn { max } => format!("full-turn(max {})", max),
+        // VUGSTUDY (SR1370): a study's material and face words.
+        Fault::Material(e) => format!("material {:?}", e),
+        Fault::NoSuchFace { name: n, .. } => format!("no-such-face({})", n),
+        Fault::AmbiguousFace { name: n, .. } => format!("ambiguous-face({})", n),
+        Fault::BadFaceWord { name: n, what } => format!("bad-face-word({}: {})", n, what),
     }
 }
 
