@@ -1,5 +1,9 @@
 # VUGF2 — DESIGN: user-vug links vugface_core and becomes the UnaOS-native CAD app (task F2)
 
+**ROUND 3 CONDITIONS.** Round 3 measured PASS with eight conditions. The section `ROUND 3 CONDITIONS (measurer +
+seat)` at the end rewrites K1, K2, the una-abi block and the kernel line count; text it replaces is marked `[R3c]`. It
+ends with `BUILD SPLIT`.
+
 **ROUND 3 (after MEASURE: FAIL on round 2).** Round 2 is kept; its superseded text is marked `[R3]` and the section
 `ROUND 3` at the end holds. In particular the ring-3 save protocol of §R2.1 is WITHDRAWN: the save is one kernel
 operation (§R3.1).
@@ -1118,7 +1122,7 @@ inode id still changes under `replace_fresh` (its doc: "a NEW inode — the old 
 choice. When the S3 arc lands, `PATH_W_REPLACE`'s body changes and nothing in ring 3 does. FAT stays weaker by nature:
 no transaction, no rows to keep.
 
-### The flag: `PATH_W_REPLACE` (K1)
+### The flag: `PATH_W_REPLACE` (K1) [R3c: the native body, the lock, the charge and the answer are rewritten in §C-K1 and §C-ABI]
 
 Chunking: the SMALLEST correct shape is no chunking and no kernel-held object. The request carries only the path
 (SELFDIAG layout, no data); the body is `SYS_PATH_WRITE`'s third and fourth arguments, a pointer and a length into the
@@ -1130,7 +1134,7 @@ chunk */, limit: u64::MAX, what: What::Write })`, SBRKCEIL §R4), committed, and
 staging object outlives the call, so nothing needs freeing at exit and no begin/append/commit state exists. A body the
 budget refuses is `-ENOMEM` with usermem's one refusal line; there is no fixed size cap (R90).
 
-**una-abi (GUARDED): every added line, exact text.** Nothing existing changes. Appended at the file's tail. At
+**una-abi (GUARDED): every added line, exact text.** [R3c: SUPERSEDED by the final block in §C-ABI] Nothing existing changes. Appended at the file's tail. At
 `4a64b98b8` the line before is the file's last line, :3659:
 
 ```
@@ -1171,7 +1175,7 @@ pub const WIN_LEGACY_MAX_EDGE: u32 = 288;
 20 added lines (one blank line first, which separates them from the line before). `1 << 5` is free among the path flags
 (`TRUNC` 1<<0 :1299, `MKDIRS` 1<<1 :1300, `UNLINK` 1<<2 :1301, `R_LIST` 1<<3 :1730, `RENAME` 1<<4 :2605).
 
-**Kernel shapes (K1), per file:**
+**Kernel shapes (K1), per file:** [R3c: SUPERSEDED by §C-K1]
 
 - `fs/vfs.rs`, tail (beside RING3RENAME's body, :3770-3815): `static REPLACE_LOCK: crate::sync::Mutex<()>` (the prefs
   `SAVE_LOCK` type, prefs.rs:218) and `pub fn ring3_replace(mt, path, off, body, who) -> i64`: `off == 0`,
@@ -1190,7 +1194,7 @@ pub const WIN_LEGACY_MAX_EDGE: u32 = 288;
 - `arch/aarch64/syscall.rs`: in `sys_pathio` (:26091) after the copy-in (:26096-26098): **+4 lines**; a tail
   `replace_body` (aarch64's `copy_from_user(dst, src, n)` shape, :26097): **+12 lines**.
 
-**K1 total: 72 added kernel lines (vfs.rs 20, selfdiag.rs 16, x86 syscall.rs 20, aarch64 syscall.rs 16) and 2
+[R3c: re-estimated in §C-LINES] **K1 total: 72 added kernel lines (vfs.rs 20, selfdiag.rs 16, x86 syscall.rs 20, aarch64 syscall.rs 16) and 2
 same-line changes (x86 syscall.rs), plus 20 una-abi lines.** An estimate of the executor's text, not a count of it.
 
 **Ring 3 (S1): `vein_ring3::files::replace(f, path, body) -> Result<Replaced, i64>`** is ONE `SYS_PATH_WRITE` with
@@ -1199,7 +1203,7 @@ and `Files::None` answer `Err(ENOSYS)`. No `.new`, no read-back, no adopt-on-ope
 kernel will carry rows when the S3 arc lands; today they are lost, above). `read_whole` keeps §R2.1's sizing (SYS_STAT,
 one `try_reserve_exact`) and drops the adopt rule; `unlink` and `stat` stay.
 
-**What the person is told** (the core's corner text, `Session::save`):
+**What the person is told** (the core's corner text, `Session::save`): [R3c: SUPERSEDED by §C-ABI's table]
 
 | answer | corner |
 |---|---|
@@ -1211,7 +1215,7 @@ one `try_reserve_exact`) and drops the adopt rule; `unlink` and `stat` stay.
 | `-EIO` | `save: the written copy read back different; <name> is unchanged` |
 | `-EINVAL` from a kernel without K1 | `save: this system cannot replace a file yet` |
 
-## R3.2 The close bound pauses while the app's own sheet is up (K2)
+## R3.2 The close bound pauses while the app's own sheet is up (K2) [R3c: WRONG as written (after Cancel the bound restarts and kills with edits unsaved); SUPERSEDED by §C-K2]
 
 `appquit_bound_task` (x86 syscall.rs:30290-30310, `#[cfg(feature = "wc")]`) counts `waited` in 50 ms steps to
 `CLOSE_REQ_BOUND_MS`. ONE same-line change, :30303:
@@ -1224,7 +1228,7 @@ after    waited = if crate::video::dialog::blocks_owner(owner) { 0 } else { wait
 `dialog::blocks_owner(owner)` (video/dialog.rs:214-216) is true while the current dialog's owner is `owner`; the
 dialog's owner is the wm key (dialog.rs:745: "x86 slot+1, aarch64 asid"), the key `app_quit_request(win, owner)`
 spawns the task with. Force Quit does not pass through this task (`Action::ForceQuit` -> `force_quit(route)`,
-video/sysmenu.rs:272-276), so it still ends the app at once. Kernel lines: **1 same-line change**. F2 depends on K2
+video/sysmenu.rs:272-276), so it still ends the app at once [R3c: wrong: Force Quit posts the Activity window, it does not end the app at once; §C-K2]. Kernel lines: **1 same-line change**. F2 depends on K2
 for §R2.11's dirty-close sheet; without it the sheet still shows, and the bound may kill first (§R2.7's row).
 
 ## R3.3 The test leg: login + unafs (supersedes §R2.9's staging)
@@ -1285,7 +1289,7 @@ una-abi. A finding for the kernel lane (open point R3-5); ring 3 keys on the id 
 
 ## R3.6 VUGCAD is built only where it is staged (supersedes §R2.2's five call sites)
 
-The builder stages `APPS/VUGCAD.ELF` from `target/VUGCAD-X86.ELF` when present (§R2.2's builder rows). Two recipes
+The builder stages `APPS/VUGCAD.ELF` from `target/VUGCAD-X86.ELF` when present (§R2.2's builder rows). [R3c: plus the stale-file removal, §C8] Two recipes
 build it: **`test_x86_64`** (arroyo:5925; the QEMU image the selftest leg boots) and **`esp_x86`** (:10095; the x86
 metal media). `launch_x86_64` (:4863), `vm_image` (:10156) and `fat_img` (:10207) do not; because the builder stages
 whatever file is in `target/`, a VUGCAD-X86.ELF left by an earlier build would still ride into those images (open
@@ -1301,7 +1305,7 @@ point R3-6).
   > aarch64 `uvug_witness` (:10898) and BGRUN-ST (:10555, :10704), and the wm title tests (wm.rs:26836 and siblings);
   > arroyo `build_user_vug_*` and the builder's VUG rows (main.rs:1316-1325, :1643). Owner: the kernel lane; after F2's C4.
 
-## R3.8 Kernel lines, all of them
+## R3.8 Kernel lines, all of them [R3c: SUPERSEDED by §C-LINES]
 
 | commit | file | added | same-line |
 |---|---|---|---|
@@ -1333,3 +1337,280 @@ Plus una-abi: 20 lines (§R3.1), all appended. F2's own commits (S1-S3, C1-C6) a
   of §R3.3 answers it before C6.
 - Still open from round 2: R2-4 (undo memory factor), R2-6 (the Vug MIME's type object), R2-7 (D1 before C3), R2-8
   (aarch64 measures, moot), R2-9 (knob parity for `UNAOS_VUGCADTYPIST`), R2-10 (the wheel detent's value).
+
+---
+
+# ROUND 3 CONDITIONS (measurer + seat)
+
+Round 3 (`992ca391e`) measured PASS with eight conditions. This section is the text to build from; where §R3.1, §R3.2,
+§R3.3 or §R3.8 disagree they are marked `[R3c]` and this section wins. Seat decisions are marked **SEAT**. Line refs are
+at `4a64b98b8` unless a ref names `exec-unafsreplace`.
+
+## §C-K2 (C1) The close bound ends when the app asks
+
+**Why R3.2 was wrong.** CLOSE_REQ has no decline (una-abi lib.rs:758-764). R3.2 reset `waited` to 0 while the sheet was
+up; after Cancel the sheet goes down, the bound counts 3000 ms again and `wc_close_click` kills the app with its edits
+unsaved. R3.2 also said Force Quit "ends the app at once"; it does not: Force Quit posts the Activity window
+(sysmenu.rs:211-214, :272-276; activity.rs:421, :426-438).
+
+**SEAT: once `dialog::blocks_owner(owner)` has been true during the bound, the bound is over for that close.** The task
+clears the owner's APPQUIT_PENDING bit, prints `answer=asked` and returns without a kill. An app that never raises a
+sheet is still killed at `CLOSE_REQ_BOUND_MS` (3000 ms), as today.
+
+Exact change, x86 `syscall.rs`, `appquit_bound_task` (:30290-30310, cfg `wc`). Before (:30296-30304):
+
+```rust
+    while waited < una_abi::CLOSE_REQ_BOUND_MS {
+        if appquit_pid(owner) != Some(pid) {
+            APPQUIT_PENDING.fetch_and(!(1u64 << owner), Ordering::AcqRel);
+            serial_println!("[sysmenu] quit owner={:#x} answer=closed after_ms={}", owner, waited);
+            return;
+        }
+        crate::arch::sched::sleep_ms(step);
+        waited += step;
+    }
+```
+
+After (five lines added between the pid check and the sleep; nothing else moves):
+
+```rust
+    while waited < una_abi::CLOSE_REQ_BOUND_MS {
+        if appquit_pid(owner) != Some(pid) {
+            APPQUIT_PENDING.fetch_and(!(1u64 << owner), Ordering::AcqRel);
+            serial_println!("[sysmenu] quit owner={:#x} answer=closed after_ms={}", owner, waited);
+            return;
+        }
+        if crate::video::dialog::blocks_owner(owner) {
+            APPQUIT_PENDING.fetch_and(!(1u64 << owner), Ordering::AcqRel);
+            serial_println!("[sysmenu] quit owner={:#x} answer=asked after_ms={}", owner, waited);
+            return;
+        }
+        crate::arch::sched::sleep_ms(step);
+        waited += step;
+    }
+```
+
+The sheet only has to be seen up once (one 50 ms poll); returning at once is the same as "has been true during the
+bound" with no flag to carry. After the return the app owns its close: Save then exit, Don't Save then exit, or Cancel
+and stay. A second click on the close box starts a new bound (APPQUIT_PENDING is clear).
+
+**What the commit text says (the hazard, stated).** An app can now hold its close for as long as it keeps a sheet up,
+or re-raises one on every close request. The system has one dialog at a time (dialog.rs:169, :197-209), so while that
+app's sheet is up every other app's dialog is refused with `-16` (EBUSY). The way out is the Activity window: Force
+Quit posts it (sysmenu.rs:211-214, :272-276; activity.rs:421, :426-438), and it stays reachable because a sheet blocks
+only its owner's input (dialog.rs:214-216, :449-452); from there the person ends the app.
+
+**K2 gate, legs.** (1) an app that ignores CLOSE_REQ: `answer=killed-after-ms=3000` (unchanged). (2) an app that exits:
+`answer=closed`. (3) NEW: VUGCAD with unsaved edits, close click, its sheet rises, `answer=asked` is on serial, the
+typist presses Cancel, and 4 s later the pid is still in the process table (`ps` line read with awk) and no
+`answer=killed` line for that owner exists. All on x86 with `UNAOS_WC=1` (the run shows `wc` in the features banner).
+
+## §C-K1 (C2, C4, C5, C6) The replace, as amended
+
+**(a) Order.** K1 lands after `exec-unafsreplace` merges (replace_fresh fs.rs:3553, replace_data fs.rs:3431,
+`Replaced` fs.rs:1132, `standing` fs.rs:1705, `resolve_doubt` fs.rs:1745, `CommitStats::versions_dropped` fs.rs:373,
+kernel `with_unafs` unafs.rs:895, `request_mount_discard` unafs.rs:996, all on `exec-unafsreplace`) and after SBRKCEIL's
+usermem step (ask/commit/release, `Pool::Heap`, `What::Write`).
+
+**vfs: one new fn `put_file_replace(path, body, who) -> i64`** (beside `put_file_atomic`, vfs.rs:4038-4060).
+
+Native volume:
+
+```text
+with_unafs(|fs| {                                   // autocommit hold, NOT with_unafs_write
+    before = fs.commit_stats().versions_dropped
+    r = match fs.resolve_path(abs) {
+        Ok(id) => { native_write_authz(fs, id, who)?            // on the FILE, as NativeBackend::write (vfs.rs:1895-1898)
+                    if is_dir(id) -> -EISDIR
+                    fs.replace_data(id, body, true) }           // keep_version = true
+        Err(NotFound) => { parent = resolve(dir); authz on parent as create does (vfs.rs:1873-1881)
+                    fs.replace_fresh(parent, leaf, Owner{who}, body) }   // owner row by create's rule
+    }
+    if let Replaced::Unknown { doubt, .. } = &r { r' = fs.resolve_doubt(doubt) }   // once, inside this hold
+    if fs.standing() != Standing::Settled { request_mount_discard() }               // never force_remount
+    n = fs.commit_stats().versions_dropped - before
+    answer:
+      Landed, or Unknown resolved Landed      -> (n << 1)                  bit 0 clear
+      NotLanded{cause}, or resolved NotLanded -> -errno(cause), wire `dropped=<n>` when n > 0
+      Unknown that survives the resolve       -> PATH_REPLACE_IN_DOUBT
+      Staged / RunAgain                       -> not answers of an autocommit, non-split call: -EIO with
+                                                 wire `unexpected=<arm>` (open point 2)
+})
+```
+
+`errno(cause)`: no room -> `-ENOSPC`; denied -> `-EACCES`; a device cause -> `-EIO`; MustRemount (standing was not
+Settled when the hold began) -> `-EBUSY`. FOR-S3 §4 and §5 on `exec-unafsreplace` govern the standing handling; the hold
+never calls `force_remount`.
+
+**(e) FAT and every non-native backend:** `put_file_atomic` as today, answering `PATH_REPLACE_PLAIN` (1) when it
+returns Ok; its read-back mismatch answers `-EIO`.
+
+**(C5) REPLACE_LOCK.** Dropped on native: the MOUNT lock and the one transaction already serialize two saves. Kept for
+FAT only, as `REPLACE_LOCK.try_lock()`; a held lock answers `-EBUSY` ("another save is in progress"), it never waits.
+
+**(f) selfdiag shape.** `path_fulfil` (selfdiag.rs:80-135) gains the PATH_W_REPLACE arm beside RENAME's (:133) and
+passes the CALLER as RING3RENAME does (selfdiag.rs:140): `put_file_replace(path, body, caller)`. Not `principal_for`.
+[R3c: R3.1's selfdiag shape said principal_for.]
+
+**(C6) The body's memory.** The kernel copy is fallible: `Vec::try_reserve_exact(len)`, failure `-ENOMEM`, before any
+usermem charge is committed. The usermem charge is not a constant [R3c: R3.1's 65,536 is gone] but a formula over the
+working set of `replace_data`:
+
+```text
+kernel_extra(len, old_len, bs) = len                          // the body copy
+                               + 8 * ceil(old_len / bs)       // file_block_map, 8 B per old block (fs.rs:3519)
+                               + 8 * ceil(len / bs)           // the new block list
+                               + E(old_len, bs)               // extents + the version hold, from the K1 gate
+```
+
+`bs` is the volume's block size from its superblock. `E` starts as the per-extent size times the number of extents of
+the old file plus one version record; the K1 gate measures the heap high-water across a save (C6 save and a body at the
+room's limit) and FAILS if the measured rise exceeds `kernel_extra` for that save. The formula is checked, not tuned to
+pass: a FAIL changes the formula's term, with the measurement cited.
+
+**(C4) The IRQ-masked hold — the hazard, stated.** The whole body is written inside one MOUNT hold with interrupts
+masked (fs/unafs.rs:5357-5365 on `exec-unafsreplace`), of any size up to the caller's room. A ring-3 path write today
+moves 32 KiB per call, so its masked spans are short; K1's span grows with the file. **SEAT:** no size bound is invented
+now. The K1 gate records the `[hidstall]` masked span for (i) the C6 save and (ii) a body at the room's limit, read
+with `awk 'index($0,"[hidstall]")'`, and the numbers go in the evidence with the sha. A row is queued on the UnaFS line:
+"write a replace's data blocks outside the masked hold; keep only the tree commit inside it" (§C-QUEUE).
+
+**(C7) Test leg 6 and K1.** Without K1, leg 6 (save) gets `-EINVAL` and is a named SKIP `no-K1`. With K1 in, `-EINVAL`
+and `PATH_REPLACE_IN_DOUBT` are FAIL; only `PATH_REPLACE_PLAIN` (the volume is FAT) is a SKIP. The typist transcript
+lives under `target/` and is never copied into `docs/dev/evidence`; the evidence holds the awk-read serial lines only.
+
+## §C-ABI (C3) The return encoding and the final una-abi block
+
+**The final GUARDED block** — appended after una-abi lib.rs:3659 (the `BUS_VERB_R3PREF_UNSET` assert; file 3659 lines
+at `4a64b98b8`). Nothing existing changes. [R3c: replaces R3.1's block.]
+
+```rust
+// PATHREPLACE (VUGF2) — replace one file's contents in one step: a flag of SYS_PATH_WRITE.
+//   request  [path_len u16][flags u16 = PATH_W_REPLACE][rsv u32 = 0][offset u64 = 0][path]   (no data in the request)
+//   body     SYS_PATH_WRITE's 3rd and 4th arguments (pointer, length): the whole new contents
+//   return   >= 0  saved. bit 0 = PATH_REPLACE_PLAIN: the volume keeps no versions (a plain atomic replace).
+//                  bits 1.. = N, the oldest kept versions removed to make room (CommitStats::versions_dropped
+//                  across the call); the app says "the oldest N kept versions were removed to make room".
+//            PATH_REPLACE_IN_DOUBT  the save's commit could not be settled: the file may hold the old contents or the
+//                  new; the app says "<name> may or may not be on the disk", never "unchanged".
+//            any other negative errno: NOT saved and the file is unchanged (-ENOMEM, -ENOSPC, -EACCES, -EISDIR,
+//                  -EBUSY, -EIO, -EINVAL; -EINVAL for a valid path means the kernel has no PATH_W_REPLACE).
+pub const PATH_W_REPLACE: u16 = 1 << 5;
+const _: () = assert!(PATH_W_REPLACE & (PATH_W_TRUNC | PATH_W_MKDIRS | PATH_W_UNLINK | PATH_R_LIST | PATH_W_RENAME) == 0);
+pub const PATH_REPLACE_PLAIN: i64 = 1;
+pub const PATH_REPLACE_IN_DOUBT: i64 = EINPROGRESS;
+const _: () = assert!(PATH_REPLACE_IN_DOUBT < 0 && PATH_REPLACE_PLAIN == 1);
+pub const WIN_LEGACY_MAX_EDGE: u32 = 288;
+```
+
+Added: 13 comment lines, 6 item lines. `EINPROGRESS` is una-abi's existing `-115` (lib.rs:703 on `exec-unafsreplace`;
+at `4a64b98b8` the builder confirms its line when K1 lands — open point 1).
+
+**S1's table (the core's corner text, `Session::save`), every answer, the sentence on screen.** Before calling, S1
+checks the path by `path_ok`'s rule; a path that fails it is never sent (the app says "Not saved: <name> is not a valid
+file name."). So a `-EINVAL` that comes back means "no K1". [R3c: replaces R3.1's table.]
+
+| answer | sentence on screen |
+|---|---|
+| `r >= 0`, bit 0 clear, N = 0 | "Saved <name>." |
+| `r >= 0`, bit 0 clear, N > 0 | "Saved <name>. The oldest N kept versions were removed to make room." |
+| `r >= 0`, bit 0 set | "Saved <name>. This disk keeps no earlier versions." |
+| `PATH_REPLACE_IN_DOUBT` | "<name> may or may not be on the disk. Save again when the disk is back." |
+| `-ENOMEM` | "Not saved: not enough memory for this save. <name> is unchanged." |
+| `-ENOSPC` | "Not saved: the disk is full. <name> is unchanged." |
+| `-EACCES` | "Not saved: you may not change <name>. It is unchanged." |
+| `-EISDIR` | "Not saved: <name> is a folder." |
+| `-EBUSY` | "Not saved: another save is in progress. <name> is unchanged." |
+| `-EIO` | "Not saved: the disk did not take the write. <name> is unchanged." |
+| `-EINVAL` | "This system cannot save yet. <name> is unchanged." |
+| `-ENOSYS` | "This system cannot save files from apps. <name> is unchanged." (aarch64 without selfdiag, syscall.rs:26837-26840) |
+| any other `< 0` | "Not saved (error <n>). <name> is unchanged." |
+
+The bits-1.. decode is `(r >> 1)` as a count; bit 0 and N are independent (a FAT save always has N = 0).
+
+**Wire line (kernel serial, one per call):** `[pathreplace] who=<id> plain=<0|1> dropped=<n> answer=<r>`; a NotLanded
+with drops prints `dropped=<n>` with the negative answer; Staged/RunAgain print `unexpected=<arm>`.
+
+## §C8 Stale VUGCAD-X86.ELF
+
+**SEAT: remove, not build in all five recipes.** `launch_x86_64` (builder main.rs:4863), `vm_image` (:10156) and
+`fat_img` (:10207) each gain one line at their head: remove `target/VUGCAD-X86.ELF` if present (ignore NotFound). The
+exists-gated staging (main.rs:1533-1542) then stages VUGCAD only from `test_x86_64` (:5925) and `esp_x86` (:10095),
+which build it in the same run. 3 builder lines. [R3c: R3.3's two-recipes text gains this.]
+
+## §C-QUEUE Rows to add (text for `docs/dev/QUEUE.md`, written by the seat)
+
+1. **INFOROWMAGIC** (shared). The window info row has two magics: x86 `FB_MAGIC = 0x4E49_5755` (syscall.rs:3337,
+   its comment says it matches aarch64; it does not), aarch64 `FB_MAGIC = 0xFB01_0000` (syscall.rs:11809, written at
+   :12373). Word 5 differs too: x86 writes the mapping size (`pages * 4096`, syscall.rs:3306-3330), aarch64 its own
+   meaning. Publish ONE magic and ONE word-5 meaning in una-abi; both arches write that; any reader checks the una-abi
+   const. Enforcer: a const assert in una-abi plus one reader in a shared core.
+2. **UNAFSHOLDSPAN** (UnaFS line). A replace writes its data blocks inside the IRQ-masked MOUNT hold
+   (fs/unafs.rs:5357-5365 on `exec-unafsreplace`), so the masked span grows with the file (K1, §C-K1 C4). Write the data
+   blocks outside the hold; keep only the tree commit inside. Evidence: K1's `[hidstall]` spans at the C6 save and at
+   the room's limit.
+
+## §C-LINES Kernel lines, re-estimated (C2g) [R3c: replaces R3.8]
+
+| item | file | added | same-line |
+|---|---|---|---|
+| K1 `put_file_replace` native arm (hold, authz both cases, replace_data / replace_fresh, in-hold resolve, standing, delta, answer map) | fs/vfs.rs | 38 | 0 |
+| K1 FAT arm (try_lock, put_file_atomic, PLAIN) | fs/vfs.rs | 7 | 0 |
+| K1 errno map + wire line | fs/vfs.rs | 10 | 0 |
+| K1 selfdiag arm (caller) | selfdiag.rs | 12 | 1 |
+| K1 x86 `sys_pathwrite` (flag, fallible Vec, usermem ask/commit/release, kernel_extra) | x86 syscall.rs | 24 | 2 |
+| K1 aarch64 `sys_pathio` (same) | aarch64 syscall.rs | 20 | 1 |
+| K2 asked-return | x86 syscall.rs | 5 | 0 |
+| K3 legacy edge | 3 files | 0 | 6 |
+| **kernel total** | | **116 added** | **10 same-line** |
+
+K1 alone is 111 added, 4 same-line (was 72 + 9 in R3.8; the rise is C2's two authz paths, C2d's in-hold settle, C6's
+fallible copy and formula, and the answer map). Builder (not kernel): 3 lines for C8. R142: K1, K2 and K3 are kernel
+lines; each needs the seat's yes before it is built.
+
+## BUILD SPLIT
+
+**(1) Buildable now, on `4a64b98b8`, with no prerequisite:**
+
+- **K2** (§C-K2) — 5 kernel lines; its gate's legs 1-3.
+- **K3** — `WIN_LEGACY_MAX_EDGE` in una-abi and the six same-line kernel consts.
+- **una-abi** — the §C-ABI block as written (the K1 consts are inert until K1 answers them; publishing them first lets
+  S1 compile against the final encoding).
+- **S2** (memory from the break) and **S3** (window/idle wake) as in R3.
+- **C1** face decisions (vugface_core `View<()>`, UnaOS face) and **C3** the `vugcad` bin in user-vug (see D1 below).
+- **C4** builder: VUGCAD-X86.ELF built in `test_x86_64` and `esp_x86`, removed at the head of `launch_x86_64`,
+  `vm_image`, `fat_img` (§C8).
+- **S1** written against the FINAL return encoding (§C-ABI). Until K1 lands every save answers `-EINVAL` and the corner
+  says "This system cannot save yet. <name> is unchanged."; the day K1 lands it saves with no S1 change.
+- **Test:** the C6 leg (`UNAOS_LOGIN=1 UNAOS_LOGINST=1 UNAOS_UNAFS=1 UNAOS_VUGCADTYPIST=1 ./arroyo test <secs>`)
+  with leg 6 a named SKIP `no-K1` (it must see `-EINVAL` and the "cannot save yet" line, else FAIL), plus K2's
+  gate (leg 3: sheet, Cancel, alive 4 s later).
+
+**(2) K1, with its prerequisites:**
+
+- `exec-unafsreplace` merged (replace_fresh, replace_data, `Replaced`, `standing`, `resolve_doubt`,
+  `versions_dropped`, `request_mount_discard`).
+- SBRKCEIL usermem step (ask/commit/release) merged.
+- Then K1 (§C-K1, 111 added kernel lines, seat's yes under R142), and its gate: leg 6 live (PLAIN is the only SKIP),
+  heap high-water vs `kernel_extra`, `[hidstall]` spans at the C6 save and at the room's limit, the wire line for each
+  answer the gate can raise.
+
+**D1 (KEYNAMECORE) and C3.** D1 blocks C3's key path only: without a published key-name core the CAD app would decode
+key codes itself, a second copy of behaviour that belongs in one core (R108). **Decision in this design:** C3 lands
+WITHOUT D1 with pointer, ACTION, RESIZE, the menu and the close sheet; text entry and key shortcuts stay off and the
+`vugcad` window answers a key with nothing (no local decode table). When D1 lands, C3 gains keys by calling it. The
+C6 test's typist legs that type are SKIP `no-D1` until then; the pointer and menu legs run.
+
+## Open points
+
+1. `EINPROGRESS` at `4a64b98b8`: found at lib.rs:703 on `exec-unafsreplace`; the builder checks it exists on the base
+   it builds from (if absent, the block adds it, and the count above grows by one line).
+2. `Staged` / `RunAgain` from an autocommit, non-split call: mapped to `-EIO` with `unexpected=<arm>`. C3 listed
+   `-EIO` as "FAT read-back only"; native NotLanded with a device cause also answers `-EIO` here. Seat: keep `-EIO`
+   for both, or give native device failures their own errno.
+3. `E(old_len, bs)` in `kernel_extra` has a starting shape, not a number; the K1 gate's heap measurement sets it.
+4. MustRemount at the hold's start answers `-EBUSY` ("another save is in progress") — the sentence is not quite true
+   for a volume awaiting remount. Seat: keep, or a separate errno and sentence ("the disk is being checked").
+5. K2's `answer=asked` lets an app hold its close indefinitely (stated in §C-K2); the only way out is Force Quit's
+   Activity window. No timer is added.
+6. D1 decision above (C3 without keys) is this design's; the seat may instead hold C3 until D1.
