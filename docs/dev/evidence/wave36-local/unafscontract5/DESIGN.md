@@ -238,8 +238,28 @@ R-4. Every match on `FileSystemError` across the workspace was read (A10): all h
 
 Round 1 FAIL (look must classify, not settle; at-risk cause must keep VolumeAtRisk). Round 2 FAIL (put-back before
 DAMAGED; WHOLE by what the look read; wording). Round 3 FAIL (count taken at the add; identity needs `released`;
-drop-in-doubt NotLanded and unmountable images counted apart; WHOLE row wording). All round-3 points are written in
-above; per the brief's cap of three rounds this design is handed back unmeasured in its round-4 form.
+drop-in-doubt NotLanded and unmountable images counted apart; WHOLE row wording). Round 4 (fresh read-only opus,
+authorised by the seat): MEASURE: PASS, seven [MINOR] points, written in below as M4-1..M4-7.
+
+## Round 4 minor points, written in
+
+M4-1. A classifying look with any outcome other than WHOLE, a put-back case, or a damage `why` (e.g. `OtherVolume` from
+   block 0) leaves the doubt UNCHECKED with its `why` unchanged.
+M4-2. `released` is taken AT the release (the replaced inode's ring length when `replace_fresh` releases it, after any
+   landed drop), not from the scene's start; the harness reads it as: versions of the old doc on the image just before
+   the answer's own commit — in practice the identity is checked as `before + pushed - released - after == reported`
+   with `released` = (doc's ring length before the call) - (versions of doc dropped by the call's landed drops), which
+   the harness computes as max(0, ring_before - reported) for replace_fresh only.
+M4-3. v6 drop commit = the migration: when its first commit landed (counted) and block 0 then goes AtRisk, the answer is
+   DropVolumeAtRisk for a drop that did land and is counted; the count is true; such runs are in the drop-in-doubt
+   population the enumeration counts apart.
+M4-4. DAMAGED with `Behind`: the volume mounts, showing an older tree; the wording is "the volume needs repair before it
+   mounts, or (Behind) mounts an older tree".
+M4-5. A10 also: handlers/geode/src/lib.rs, kernel shell.rs:7768, fs/unafs.rs:1467/:1488, video/filesearch.rs:291,
+   video/login.rs:3383-3386 are `match` on a `Result` with other arms; the check compiles them.
+M4-6. WHOLE is after an Ok flush; the gate's RESULT_API pins `CommitStats.versions_dropped`; enum variants are not
+   pinned by the gate.
+M4-7. Line references spot-checked by the measurer.
 
 ## Order of commits
 
