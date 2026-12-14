@@ -48,7 +48,7 @@ una-abi = { path = "../../../crates/una-abi" }
 unafs = { path = ".", features = ["test-device"] }
 
 # UNAFSCONTRACT5 (SR10261): review 5's file, UNEDITED. Its enumerations are heavy, so it runs in the heavy (release)
-# stage only:
+# stage only, through tests/review5_heavy.sh, which PRINTS the exclusion and its reason on every run:
 #   cargo test --release -p unafs --features review5-heavy --test zz_review5_faults -- --skip r5_notlanded_after_a_version_drop_landed
 # The ONE skip, by name: `r5_notlanded_after_a_version_drop_landed` asserts the kept version count is unchanged after a
 # NotLanded save, and that cannot hold: the scene leaves 4 free blocks for a save that needs 6, so the room drop must

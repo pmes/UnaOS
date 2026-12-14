@@ -367,7 +367,9 @@ pub struct CommitStats {
     /// flush after it returned Ok, or the settle's read-back Landed). Read before and after a call: the difference is
     /// how many kept versions that call removed ("the oldest N kept versions were removed to make room"). A drop whose
     /// commit is in doubt is not counted: its doubt rides in [`FileSystemError::DropInDoubt`] /
-    /// [`FileSystemError::DropVolumeAtRisk`].
+    /// [`FileSystemError::DropVolumeAtRisk`]. The silent room drop is NOT settled policy: under ruling R141 a removal of a
+    /// kept version will need an explicit permission the caller carries (default none) in the next round, and a caller
+    /// without it (an unattended writer, `keep_version = false`, a system store) will stop with "volume full".
     pub versions_dropped: u64,
 }
 
@@ -1149,6 +1151,7 @@ pub enum Replaced<T> {
     /// landed (they change versions, never the file): the file's contents are the old ones, but its kept versions (and
     /// other files' oldest versions) may be gone — UNAFSCONTRACT5 (SR10261): [`CommitStats::versions_dropped`] read
     /// before and after the call says how many ("the oldest N kept versions were removed to make room").
+    /// (Not settled policy: under ruling R141 the drop will need a caller permission, default none, in the next round.)
     /// A version-drop commit in doubt: `cause` = [`FileSystemError::DropInDoubt`] (or, its doubt at risk,
     /// [`FileSystemError::DropVolumeAtRisk`]) carrying the DROP's doubt (resolve it to learn whether the oldest kept
     /// version is gone); it is never this replace's own doubt and changes nothing about "not saved". UNAFSCONTRACT4
