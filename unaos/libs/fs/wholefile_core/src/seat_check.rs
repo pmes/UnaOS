@@ -129,8 +129,6 @@ pub struct Prog {
     pub answered: u8,
     /// The root probe answered Read or Keyed on this path (or the root was unlocked).
     pub root_ans: bool,
-    /// READSIDE5: rungs that answered Read on this path (a Retry keeps these and forgets the read errors).
-    pub readok: u8,
     /// READSIDE5: the one RootFlip before any Read/Keyed root answer has been used on this path.
     pub flipped: bool,
 }
@@ -368,7 +366,7 @@ pub fn expected(w: &World, unlocked: bool, answered: u8) -> Want {
 }
 
 fn expected_raw(w: &World, unlocked: bool, answered: u8) -> Want {
-    let all = Prog { arrived: 0xff, unlocked, now: 0, verdict: true, answered, root_ans: false, readok: 0, flipped: false };
+    let all = Prog { arrived: 0xff, unlocked, now: 0, verdict: true, answered, root_ans: false, flipped: false };
     // row 1: a keyed native root not yet unlocked (a reader's unkeyed volume ahead of it passes the key)
     if w.keyed && !unlocked && w.root.is_some() && w.native_capable && !w.readers.contains(&Answer::Read) {
         return Want { screen: Screen::Unlock(3), copy: Copy::None, write: Write::None };
@@ -593,9 +591,6 @@ fn record(prog: &mut Prog, pass: &Pass) {
             if matches!(st.rungs[i].mount, Answer::Read | Answer::Failed | Answer::Damaged) {
                 prog.answered |= 1 << i;
             }
-            if st.rungs[i].mount == Answer::Read {
-                prog.readok |= 1 << i;
-            }
         }
         if matches!(st.root, RootSeen::Bound { probe: Answer::Read | Answer::Keyed, .. }) {
             prog.root_ans = true;
@@ -710,7 +705,7 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
     if w.root_late {
         lates.push(4);
     }
-    let p0 = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false, readok: 0, flipped: false };
+    let p0 = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false, flipped: false };
     let canon = |s: &Seat, p: &Prog, a: Asks, st: Option<Seen>, k: Option<[KeyCand; KEY_CANDS]>| -> Key { (s.canon(), Prog { now: p.now.min(ROOT_WALL_MS), ..*p }, a, st, k) };
     let mut parent: HashMap<Key, (Option<Key>, Option<Choice>)> = HashMap::new();
     let k0 = canon(&Seat::new(), &p0, Seat::FIRST_ASKS, None, None);
@@ -753,9 +748,6 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
                 found = Some(Violation { world: w.name.clone(), property: "SAFETY", detail: format!("the controls on {:?} are {:?} or a press changed the machine", seat.screen(), seat.controls()), sequence: seq_of(&parent, kparent) });
             }
             let retries: &[bool] = if shown { &[false, true] } else { &[false] };
-            // READSIDE5 (decision 9): a Retry forgets the read errors, so the pass after it draws its noise from the
-            // forgotten record (`answered = readok`): a NotFat/Gone on a rung needs a fresh Failed after the press.
-            let noises_r = if shown { let mut q = *prog; q.answered = q.readok; noises_for(w, &q, cfg, mu) } else { Vec::new() };
             for dt in DTS {
                 let verdicts: &[bool] = if !w.a64 && !prog.verdict && prog.now + dt >= ROOT_WALL_MS { &[false, true] } else { &[false] };
                 for n in &noises {
@@ -763,9 +755,6 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
                         for u in unlocks {
                             for vd in verdicts {
                               for rt in retries {
-                                if *rt && !noises_r.contains(n) {
-                                    continue;
-                                }
                                 let c = Choice { dt, noise: *n, arrive: *ar, unlock: *u, verdict: *vd, retry: *rt };
                                 stats.transitions += 1;
                                 let mut s = *seat;
@@ -788,14 +777,11 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
                                     continue;
                                 }
                                 let was_done = s.done;
-                                // the person's Retry: the machine's paced asks are due now (the kernel's `seat_press`); READSIDE5:
-                                // the store's asks start again, so the path's read errors are forgotten (the rungs that READ stay)
+                                // the person's Retry: the machine's paced asks are due now (the kernel's `seat_press`); READSIDE6:
+                                // the pace only — the path's read errors stay (the machine's `doubted`, the oracle's `answered`)
                                 let asks_now = if c.retry {
                                     match s.press_mu(Control::Retry, mu) {
-                                        Act::Ask(a) => {
-                                            p.answered = p.readok;
-                                            a
-                                        }
+                                        Act::Ask(a) => a,
                                         _ => *asks, // a published screen: unchanged
                                     }
                                 } else {
@@ -1262,7 +1248,7 @@ pub fn run_some(mu: u8, stop_first: bool, named_only: bool, depth: usize, cfg: &
 /// A violation's sequence replayed pass by pass, each pass as its trace line (SEATCHECK_EXPLAIN=1 prints it).
 pub fn explain(w: &World, seq: &[Choice], mu: u8) -> Vec<String> {
     let mut s = Seat::new();
-    let mut p = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false, readok: 0, flipped: false };
+    let mut p = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false, flipped: false };
     let mut asks = Seat::FIRST_ASKS;
     let mut v = Vec::new();
     for c in seq {
@@ -1275,7 +1261,6 @@ pub fn explain(w: &World, seq: &[Choice], mu: u8) -> Vec<String> {
         if c.retry {
             if let Act::Ask(a) = s.press_mu(Control::Retry, mu) {
                 asks = a;
-                p.answered = p.readok;
             }
             v.push(String::from("  [seat] retry"));
         }

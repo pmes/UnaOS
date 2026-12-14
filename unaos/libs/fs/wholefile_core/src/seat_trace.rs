@@ -436,7 +436,7 @@ mod tests {
             let mut asks = Seat::FIRST_ASKS;
             for k in 0..50u64 {
                 for noise in [super::super::check::Noise::None, super::super::check::Noise::WalkBusy, super::super::check::Noise::ReaderNotAsked(1), super::super::check::Noise::RungBusy(0), super::super::check::Noise::RungFailed(1), super::super::check::Noise::RootFlip, super::super::check::Noise::KeyFailed] {
-                    let prog = super::super::check::Prog { arrived: 0xff, unlocked: k > 30, now: k * 1000, verdict: k > 30, answered: 0xf, root_ans: true, readok: 0xf, flipped: true };
+                    let prog = super::super::check::Prog { arrived: 0xff, unlocked: k > 30, now: k * 1000, verdict: k > 30, answered: 0xf, root_ans: true, flipped: true };
                     let p = super::super::check::pass_of(w, &prog, noise, Asks { key: true, store: true });
                     let mut s2 = seat;
                     let out = s2.step(&p);
@@ -444,7 +444,7 @@ mod tests {
                     assert_eq!(decode(&line), Some((p, out)), "{}", line);
                     n += 1;
                 }
-                let prog = super::super::check::Prog { arrived: 0xff, unlocked: k > 30, now: k * 1000, verdict: k > 30, answered: 0xf, root_ans: true, readok: 0xf, flipped: true };
+                let prog = super::super::check::Prog { arrived: 0xff, unlocked: k > 30, now: k * 1000, verdict: k > 30, answered: 0xf, root_ans: true, flipped: true };
                 let p = super::super::check::pass_of(w, &prog, super::super::check::Noise::None, asks);
                 asks = seat.step(&p).asks;
             }
@@ -459,7 +459,7 @@ mod tests {
         let mut asks = Seat::FIRST_ASKS;
         let mut text = String::new();
         for k in 0..20u64 {
-            let prog = super::super::check::Prog { arrived: 0xff, unlocked: false, now: k * 1000, verdict: k > 30, answered: 0, root_ans: false, readok: 0, flipped: false };
+            let prog = super::super::check::Prog { arrived: 0xff, unlocked: false, now: k * 1000, verdict: k > 30, answered: 0, root_ans: false, flipped: false };
             let p = super::super::check::pass_of(w, &prog, super::super::check::Noise::None, asks);
             let out = seat.step(&p);
             asks = out.asks;
