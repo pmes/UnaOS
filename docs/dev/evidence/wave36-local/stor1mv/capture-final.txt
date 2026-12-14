@@ -1,0 +1,32 @@
+# final run at 385ecfa76 (clean tree): wt: /home/pmes/src/github.com/pmes/exec/stor1mv env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL=1 CARGO_BUILD_JOBS=4 ./arroyo test 1200
+# host load at start: 3.26, 8.77, 10.26; no other qemu-system at start
+# sidecar:
+#   mode=full
+#   completion_at=-
+#   grace=20
+#   wall=1238.7
+#   cap=1200
+#   spec=/home/pmes/src/github.com/pmes/exec/stor1mv/unaos/scripts/specs/x86-test.spec
+#   sha=385ecfa7
+#   label=test
+#   completion=complete
+#   complete_line=5342
+#   artifact=/home/pmes/src/github.com/pmes/exec/stor1mv/unaos/target/x86_64_esp
+#   log_bytes=1058139
+# rc=1 (the harness's fault-text scan: 37 FAIL-line names, 30-37 in each earlier complete tip capture; the one name not in bx1-3/bt1-3/r3a is DONGLEBOOT, ahci hold_ms=1001 against its 1000 ms bound)
+# zeolite-resolver 100%* lines: 0; any 100%* line: 0
+# lines:
+1884: :: U6gx: UnaFS owner/grants — non-owner open -EACCES, owner grant admits R|W (content crossed), non-owner grant -EACCES, grantee unlink -EACCES (delete owner-only), revoke re-denies, owner unlink defers while grantee holds + re-create -EBUSY, ownership dies at last close -> PASS ::
+1887: [place] stor1-name cpus=[4] apart launcher=c3 pool=[3, 4, 5]
+1891: [place] stor1-mv cpus=[4] apart launcher=c3 pool=[3, 4, 5]
+1893: :: STOR1-MV: rename (stor1-mv) — a created file MOVES: rename OK, old name -ENOENT, new name byte-exact; -EEXIST on a live target leaves the source untouched; an OPEN source is renamed and its vacated name is then -ENOENT (STOR-2); owner-only (a foreign row renaming an owned file is -EACCES, its owner is 0) :: PASS [w=0x7f/0x7f] ::
+1895: [place] stor2-mv cpus=[4] apart launcher=c3 pool=[3, 4, 5]
+1897: :: STOR2-MV: rename-while-open (stor2-mv) — SYS_RENAME of an OPEN file returns 0, the old name is -ENOENT while the descriptor lives, writes through the old handle land in the renamed file, the vacated name re-creates as a different file, the renamed file reads back A||B after close; a release in flight answers -EBUSY and changes nothing (knob-off) :: PASS [w=0x7f/0x7f] ::
+1900: [place] stor1-wr cpus=[4] apart launcher=c3 pool=[3, 4, 5]
+1907: :: BUSX86-EQ: ring-3 midden (busx86-midden) — denied via the bus == denied via the DIRECT syscall, byte-same errno; permitted via one == permitted via the other: legs=9 same=9 diff=0 [ls-own:ok/ok ls-other:ok/ok ls-none:-ENOENT/-ENOENT cat-own:ok/ok cat-other:-EACCES/-EACCES cat-none:-ENOENT/-ENOENT cp-own:-ENOENT/-ENOENT cp-other:-EACCES/-EACCES cp-none:-ENOENT/-ENOENT] payload cat=same cp-own-content=n/a-source-removed-by-this-fixture's-own-rm refused-frame-queued-nothing=true write/rm/mv=-EBUSY/ok/-ENOENT (BANDY-2 write side FULFILLED by STOR-1 M3 — it answered -ENOSYS x3 here until t
+2377: [dock] vacate settle leg=before folds=5 wait_ms=3 reconciles=0 budget_ms=250 -> SETTLED
+2404: [dock] vacate settle leg=after folds=0 wait_ms=0 reconciles=0 budget_ms=250 -> SETTLED
+2407: :: DOCK: strip tiles=9 at x=148 w=984 glyphs=8, probe=(964,762) model=true geom=true restore=true specific=true miss=true vacate=true furniture park=parked/true :: PASS ::
+3881: :: DONGLEBOOT: prefs_stat=skip(fat-root walked=6) ahci_bound=fail(port=5 timed_out=1 cmd_ms=1000 hold_ms=1001 marked=1 refused_after=1 refused_us=3599 revived=1) render_spin=0 starter=released -> FAIL :: device=ahci5 wedge_ms=1500 timeouts=1 render_refused=1 busy_refused=0 max_hold_ms=1001
+5342: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+# completion marker: line 5342 (:: zeolite: metrics), completion=complete

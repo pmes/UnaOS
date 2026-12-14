@@ -236,3 +236,12 @@ launcher's core; tier wording in the helper doc; budget comments say ~30 s calib
 the settle parks one tick between folds; the census banner is said on the tegra path too (aarch64 type-checked with
 `tegra,census` and `tegra`; NOT run on aarch64); `place_pick`'s 64-bit mask comment; LEDGER and QUEUE rows. The final
 run at the tip: capture-final.txt.
+
+**The final run (capture-final.txt).** `UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL=1 ./arroyo test 1200`
+at 385ecfa76, clean tree, no other QEMU at start, full wall, completion=complete at line 5342. `[dock] vacate settle
+leg=before folds=5 wait_ms=3 reconciles=0 -> SETTLED`, `leg=after folds=0 -> SETTLED`, `:: DOCK: strip ... vacate=true
+:: PASS ::`; STOR1-MV, STOR2-MV PASS [w=0x7f/0x7f]; U6gx, BUSX86-EQ PASS; every ladder fixture `apart launcher=c3`;
+0 `100%*(zeolite-resolver)` lines and 0 `100%*` lines of any name. rc=1 from the fault-text scan: 37 FAIL-line names
+(30-37 in each earlier complete tip capture); the one not seen in bx1-3, bt1-3 or r3a is DONGLEBOOT (`hold_ms=1001`
+against its 1000 ms AHCI bound; ahci is not touched by this arc). Not run: the whole `./arroyo check` (the seat runs it
+on the merge), aarch64 at runtime, Lumen's lane, the `part` FAT layout (no sfdisk).
