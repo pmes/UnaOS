@@ -27,7 +27,7 @@ path = "src/main.rs"
 # VUGF2 C3: the CAD face (VUGCAD.ELF, "Vug"): a SECOND bin, built only with feature `cad`, so the crystal above
 # (VUG / VUGC / VUGX / VUGK) links exactly what it linked before. It is the UnaOS face of vugface_core (`View<()>`):
 # the window, the input ring mapped onto the core's `Input`, the blit, the menu, the close sheet, open and save over
-# vein_ring3. Keys do nothing until KEYNAMECORE (D1) publishes the one ring-byte -> key-name map.
+# vein_ring3. Keys: the ring byte is named by keyname_core (KEYNAMECORE, SR1399), the one ring-byte -> key-name table.
 [[bin]]
 name = "vugcad"
 path = "src/cad/main.rs"
@@ -69,6 +69,8 @@ opt-level = "s"
 [profile.release.package.geom_core]
 opt-level = "s"
 [profile.release.package.git_core]
+opt-level = "s"
+[profile.release.package.keyname_core]
 opt-level = "s"
 [profile.release.package.libm]
 opt-level = "s"
@@ -115,6 +117,7 @@ una-abi = { path = "../una-abi" }
 vugface_core = { path = "../../libs/cad/vugface_core", default-features = false, optional = true }
 doc_core = { path = "../../libs/cad/doc_core", default-features = false, optional = true }
 vein_ring3 = { path = "../../libs/sys/vein_ring3", default-features = false, optional = true }
+keyname_core = { path = "../../libs/sys/keyname_core", optional = true }
 
 # VUGSCENE: the MANUAL PIN for the adaptive detail ladder. `bg`/`run` carry a path and no argv (shell.rs:
 # `match args.first()`), so there is no runtime channel into an EL0 program — the pin is a build feature and
@@ -138,4 +141,4 @@ pinhi = []
 # `pinlo`/`pinhi`, which pin the mode-0 ladder and leave the kernel modes alone.
 kvug = []
 # VUGF2 C3: the `vugcad` bin and its cores.
-cad = ["dep:vugface_core", "dep:doc_core", "dep:vein_ring3"]
+cad = ["dep:vugface_core", "dep:doc_core", "dep:vein_ring3", "dep:keyname_core"]

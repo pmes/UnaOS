@@ -10,9 +10,10 @@
 //! `Input`, the app menu and the DIALOG2 sheet over the bus, open and save over `vein_ring3::files` (the save is ONE
 //! `PATH_W_REPLACE` call), the room arithmetic, and the selftest.
 //!
-//! Keys: NOTHING. Until KEYNAMECORE (D1) publishes the one ring-byte -> key-name map, a key press does nothing here
-//! (no local decode table, R108). Pointer, wheel, the resolved desktop actions Undo / Redo / Help, resize, the menu
-//! (File > Save, Close) and the close sheet work.
+//! Keys: a key press's ring byte is named by keyname_core (KEYNAMECORE, SR1399; no local decode table, R108) through
+//! [`key_name`]: a character with no modifier is that one character, a named key is its GTK name (`NAMED[n].1`: 0x7F is
+//! `Delete`, keyname_core's meaning), and a chord (any modifier bit: the fold's Ctrl bytes) is dropped. Pointer, wheel,
+//! the resolved desktop actions Undo / Redo / Help, resize, the menu (File > Save, Close) and the close sheet work.
 #![no_std]
 #![no_main]
 
@@ -23,7 +24,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use una_abi::{
     input_ev_pack, input_ev_payload, input_ev_type, input_ev_xy, input_ev_xy_payload, BUS_HDR_LEN, BUS_KIND_REPLY, BUS_MAGIC, EAGAIN, INPUT_EV_ACTION,
-    INPUT_EV_BUTTON, INPUT_EV_CLOSE_REQ, INPUT_EV_DIALOG_ANSWER, INPUT_EV_MENU_PICK, INPUT_EV_MOUSE_ABS, INPUT_EV_WHEEL, INPUT_EV_WIN_RESIZE,
+    INPUT_EV_BUTTON, INPUT_EV_CLOSE_REQ, INPUT_EV_DIALOG_ANSWER, INPUT_EV_KEY_DOWN, INPUT_EV_MENU_PICK, INPUT_EV_MOUSE_ABS, INPUT_EV_WHEEL, INPUT_EV_WIN_RESIZE,
     MRECV_NOWAIT,
 };
 use vein_ring3::files::{self, Files, Home};
@@ -51,6 +52,17 @@ const MENU_CLOSE: u32 = 3;
 const ACTION_UNDO: u8 = 51;
 const ACTION_REDO: u8 = 52;
 const ACTION_HELP: u8 = 53;
+
+/// The name the core reads for ring byte `b` (`Input::Key`), from keyname_core alone: `Key::Char(c)` with modifiers 0 is
+/// the one character, `Key::Named(n)` is its `NAMED` row's GTK name; a byte with any modifier, or one no key delivers, is
+/// `None` (dropped). `buf` holds the character's UTF-8.
+fn key_name(b: u8, buf: &mut [u8; 4]) -> Option<&str> {
+    match keyname_core::ring_key(b)? {
+        (keyname_core::Key::Char(c), 0) => Some(c.encode_utf8(buf)),
+        (keyname_core::Key::Named(n), 0) => keyname_core::NAMED.iter().find(|r| r.0 == n).map(|r| r.1),
+        _ => None,
+    }
+}
 
 fn exit(code: u64) -> ! {
     sys(una_abi::SYS_EXIT, code, 0, 0, 0);
@@ -215,6 +227,13 @@ impl App {
                 let d = p as u8 as i8; // the HID wheel byte, sign-extended: + is away from the person
                 Step::Redraw(self.view.input(m, Input::Wheel { dy: -(d as f64) * WHEEL_DETENT_DY }))
             }
+            INPUT_EV_KEY_DOWN => {
+                let mut buf = [0u8; 4];
+                match key_name(p as u8, &mut buf) {
+                    Some(k) => Step::Redraw(self.view.input(m, Input::Key(k))),
+                    None => Step::Redraw(false), // a chord (modifiers != 0) or a byte no key delivers
+                }
+            }
             INPUT_EV_ACTION => {
                 let k = match p as u8 {
                     ACTION_UNDO => "u",
@@ -240,7 +259,7 @@ impl App {
             },
             INPUT_EV_CLOSE_REQ => self.close(Ask::Close),
             INPUT_EV_DIALOG_ANSWER => self.answer(((p >> 8) & 0xFF) as u8, (p & 0xFF) as usize),
-            _ => Step::Redraw(false), // keys (no D1), REL motion (an ABS follows), CHAR, and every other kind
+            _ => Step::Redraw(false), // key releases, REL motion (an ABS follows), CHAR (>= U+0080: not keyname_core's table), and every other kind
         }
     }
 
@@ -472,7 +491,8 @@ fn selftest(app: &mut App, t0: u64, base_brk: u64) -> u64 {
     let wheel_ok = d1 < d0 && d2 > d1;
     fails += !wheel_ok as u32;
     out += &format!(" wheel={}({d0:.3},{d1:.3},{d2:.3})", if wheel_ok { "ok" } else { "wrong-way" });
-    // 5. pick: the tree panel's `t` is a typed key (no D1: SKIP); a bit-0 click at the centre picks the body's top face.
+    // 5. pick: a bit-0 click at the centre picks the body's top face. Then the typed keys through the loop's own decode:
+    //    `t` (0x74) shows the tree panel and a second `t` hides it; Ctrl+t (0x14, a chord) is dropped and changes nothing.
     if let Some(m) = app.view.design.shown() {
         app.view.home(&m);
     }
@@ -484,10 +504,19 @@ fn selftest(app: &mut App, t0: u64, base_brk: u64) -> u64 {
     let pick_ok = matches!(hit, Some((p, t)) if libm_abs(p.z as f64 - 10.0) < 1e-3 && app.view.picked == Some(t));
     fails += !pick_ok as u32;
     out += &match hit {
-        Some((p, _)) => format!(" pick={}(z={:.4}) keys=skip(no-D1)", if pick_ok { "ok" } else { "wrong" }, p.z),
-        None => String::from(" pick=wrong(no-hit) keys=skip(no-D1)"),
+        Some((p, _)) => format!(" pick={}(z={:.4})", if pick_ok { "ok" } else { "wrong" }, p.z),
+        None => String::from(" pick=wrong(no-hit)"),
     };
-    skips += 1; // the typed-key legs: no D1
+    let p0 = app.view.design.journal.panel;
+    app.on_event(input_ev_pack(INPUT_EV_KEY_DOWN, b't' as u64));
+    let p1 = app.view.design.journal.panel;
+    app.on_event(input_ev_pack(INPUT_EV_KEY_DOWN, 0x14));
+    let p2 = app.view.design.journal.panel;
+    app.on_event(input_ev_pack(INPUT_EV_KEY_DOWN, b't' as u64));
+    let p3 = app.view.design.journal.panel;
+    let keys_ok = p1 != p0 && p2 == p1 && p3 == p0;
+    fails += !keys_ok as u32;
+    out += &format!(" keys={}(t={}{}{}{})", if keys_ok { "ok" } else { "wrong" }, p0 as u8, p1 as u8, p2 as u8, p3 as u8);
     // 6. save: ONE replace through the core's save. Without K1 the kernel answers -EINVAL: a named SKIP that must
     //    have seen -EINVAL and the "cannot save yet" sentence; any other answer without a landed save is FAIL.
     let mut home = Home { b: [0; 256], n: 0 };
