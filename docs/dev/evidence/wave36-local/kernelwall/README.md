@@ -4,15 +4,16 @@ Branch `exec-kernelwall`, cut from `origin/exec-keeper-trunk` at 99a98dab6. The 
 99a98dab6 on this branch (`git diff --stat 99a98dab6 HEAD -- unaos/crates unaos/libs` printed nothing), so the seed is
 the base's.
 
-- `DESIGN.md` — the design, its four measured rounds, and Rounds 5 and 6: the seat's decisions on the two independent
-  reviews.
+- `DESIGN.md` — the design, its four measured rounds, and Rounds 5, 6 and 7: the seat's decisions on the three
+  independent reviews.
 - `APP-DEBT.md` — the debt by owner, in plain words.
 - `seedtool/` — the seat's classification (`classes.py`, `kreasons.py`: one reason per KERNEL file; `kitems.py`: the
-  254 items of MIXED files that KERNEL files name, 242 kernel and 12 app), the mention-rule re-judge (`rejudge.py`,
+  254 items of MIXED files that KERNEL files name, 240 kernel and 14 app), the mention-rule re-judge (`rejudge.py`,
   `mentions.py`), the first-use cites, and `seedgen.py`, which wrote
   `unaos/scripts/kernelwall.registry` and `kernelwall.seed` through the gate's own `measure` and `generate`.
-- `runs/` — each run once (R107, R113): the gate on the tree with its self-test, and the second review's bypass cases
-  (`bypass2.txt`). The Round 5 logs of `./arroyo gates` stay as they ran at 648fadaa9.
+- `runs/` — each run once (R107, R113): the gate on the tree with its self-test (`gate.txt`), the third review's
+  30-commit replay on a copy pointed at this gate (`replay30.txt`, script `seedtool/replay.py`), and `./arroyo gates`
+  (`gates.txt`). `bypass2.txt` is Round 6's run of the second review's cases, kept as it ran at aa0d8dc11.
 
 ## The unit
 
@@ -29,7 +30,10 @@ rows and their text), the kernel tree, the manifests, the cargo configs, the tar
 
 Features come from `cargo tree -p unaos-kernel --all-features --target all -e normal,build --offline`: the resolution
 rooted at the kernel package alone, not the workspace-unified set (syn, for one, resolves without `full` for the
-kernel). It runs offline in about 0.1 s; when it cannot run, the gate prints NO VERDICT (rc 2), never green.
+kernel). That call takes about 0.1 s offline; when it cannot run, the gate prints NO VERDICT (rc 2), never green. The
+whole gate on the tree, with its self-test, took 2 min 28 s in Round 6 and 2 min 39 s in Round 7. It has no mode that
+skips the self-test: `python3 unaos/scripts/kernelwall-check.py --selftest` runs the self-test alone, and the plain call
+runs the self-test and then the tree.
 
 ## How to merge a branch through the wall
 
@@ -42,12 +46,15 @@ Each answer is a line of `unaos/scripts/kernelwall.registry`, made in the merge 
 | `RED [appfile.shrank] APP-DEBT file video/vplay.rs shrank: size N, ceiling M — write ceiling=N` | lower that row's `ceiling=` to N, and lower its `group` row and the `total` row by M−N (the gate prints both sums if they disagree) |
 | `RED [appfile.grew] APP-DEBT file video/wm.rs grew: … (owner DESKTOP; a raise row …)` | add `raise video/wm.rs ceiling=N ledger=<id> -- <what was fixed>`, where the ledger row `<id>` names `video/wm.rs`; it then prints under `DEBT GREW` on every run |
 | `RED [appfile.grew] … (owner STRIA; hard, no raise row possible)` | none: the Player and editor only shrink. Move the change to Stria in ring 3. |
-| `RED [kfile.trip] KERNEL file X grew past its silent ceiling …` | write `size=N` on that row with `ledger=<id>`: a ledger row written for this change (not one that existed at the seed) that names X as a whole path. It prints under MERGE REVIEW on every run. |
-| `RED [kfile.shrank] KERNEL file X shrank … write size=N` | the same: `size=N` with such a `ledger=<id>` (a size= off the seed is always on a ledger row) |
+| `RED [kfile.trip] KERNEL file X grew past its silent ceiling …` | write `size=N` on that row with `ledger=<id>`: a ledger row written for this change (not one that existed at the seed, and cited by no other registry row) that names X as a whole path. It prints under MERGE REVIEW in the merge that adds it. |
+| `RED [kfile.shrank] KERNEL file X shrank … write size=N` | write `size=N`, no row needed. The lowered size= is the exact limit: refilling the deleted bytes is `kfile.trip`, and raising size= back above min(seed, the merge-base size=) needs a ledger row |
+| `RED [ledger.reused] ledger=X is cited by N registry rows` | one fresh ledger id per growth row: write a ledger row for this change and cite it |
 | `RED [kfile.mods] KERNEL file X declares N modules …` | the same: `mods=N` with `ledger=<id>` naming X |
 | `RED [ledger.frozen]` / `RED [ledger.subject]` | the cited ledger id existed at the seed, or its row does not name the file as a whole path (`main.rs` inside `builder/src/main.rs` does not count): cite a row written for the change that names it |
-| `RED [mention.grew]` / `RED [token.grew] KERNEL or MIXED file X …` | none: a KERNEL file or a MIXED file may not name more app code (pure-app modules, APP-DEBT crates, re-exported aliases), nor hold more tokens that are the leaf name of a pure-app module (`vplay`, `dock`, … — a local variable named `status` or `text` counts too; rename it). A raise row does not pay for it. Move the use to ring 3. |
-| `RED [wide] … use glob/alias …` | none: a `use` glob or alias of an APP-DEBT module or a module holding one, beyond the 50 seeded, has no row form. Name the kernel item by its path. |
+| `RED [mention.grew]` / `RED [token.grew] KERNEL or MIXED file X …` | none: a KERNEL file or a MIXED file may not name more app code (pure-app modules, APP-DEBT crates, re-exported aliases), nor hold more tokens that are the leaf name of a pure-app module (`vplay`, `dock`, …) in path position (`vplay::`, `::vplay`, `r#vplay`), in a `use` tree, or as an argument of a macro defined in the same file with an `$x:ident` or `$x:path` fragment (a local variable or format argument named `status` does not count). A raise row does not pay for it. A fix to app code a MIXED file already holds: a `repair` row (below). Otherwise move the use to ring 3. |
+| `RED [mention.new]` / `RED [repair.new] … names app code it did not name at the seed` | none: a KERNEL or MIXED file never names a new app module, crate or leaf, even at an equal count, and a repair row does not admit one |
+| (a repair of app code already in a MIXED file) | `repair M mentions=+N tokens=+N ledger=<id> -- <what was repaired>`: the ledger id is fresh (not frozen, cited by no other row, its row names M); prints under MERGE REVIEW. On a KERNEL file it is `RED [repair.kernel]` |
+| `RED [wide] … use glob/alias …` | none: a `use` glob or alias (`{self as v}` included) of an APP-DEBT module or a module holding one, beyond the 54 seeded, has no row form. Name the kernel item by its path. |
 | `RED [item.unclassified] … names M::I, an item of MIXED file M with no mitem row` | classify it: `mitem M::I kernel -- <why it is kernel business>` (prints under MERGE REVIEW), or it is app code and the call moves to ring 3 |
 | `RED [item.app] … names M::I, an app item …` | none: an app item of a MIXED file is named only from the files that named it at the seed |
 | `RED [stria.mention] X names a Stria crate N times` | none: a non-Stria file never names more of the eight Stria crates |
@@ -64,23 +71,28 @@ it. `UNAOS_KERNELWALL_STRICT=1` turns every APP-DEBT row and every raise row red
 sha256 is in the script. It also holds the 3,553 ledger ids that existed at base 99a98dab6 (plus SR10264) and their
 sha256; a growth cites none of them.
 
-**MERGE REVIEW.** Every run prints a `MERGE REVIEW` block listing each raise row, each KERNEL registration off the seed
-(file, size, ledger id) and each new `kernel` item row, green or red. The gate admits these on a ledger row; it cannot
-judge what the bytes are. The independent merge review reads each.
+**MERGE REVIEW.** Every run prints a `MERGE REVIEW` block listing each raise row, each repair row, each KERNEL
+registration above the seed (file, size, ledger id) and each new `kernel` item row that differs from the registry at the
+merge base, green or red. The base is `git merge-base HEAD <ref>` with `<ref>` = `$UNAOS_KERNELWALL_BASE`, else `main`;
+when there is no merge base, the registry did not exist there, or the tree is not a git work tree's top, the base is
+the seed and every such row prints. The block's header names the base. The gate admits these on a ledger row; it
+cannot judge what the bytes are. The independent merge review reads each.
 
 **Silent headroom.** A KERNEL file whose `size=` is still its seed size may grow without a row up to seed +
 max(1024, min(seed/4, 8192)) bytes, so a driver stays writable. That is the whole silent allowance over the file's life:
-a shrink is red until `size=` is lowered (on a ledger row), a lowered or raised `size=` is the exact limit, and a file
-not in the seed has none. Deleted bytes are not refilled without a row. Over the 157 KERNEL files the allowance sums to
-507,605 bytes (`kernel-headroom=` on the controls line). KERNEL path crates follow the same rule.
+a shrink is red until `size=` is lowered (no row needed), a lowered or raised `size=` is the exact limit, and a file
+not in the seed has none. Deleted bytes are not refilled without a ledger row. Over the 157 KERNEL files the allowance
+sums to 507,605 bytes (`kernel-headroom=` on the controls line). KERNEL path crates follow the same rule. A MIXED file
+(not STRIA) takes the same rule on `ceiling=`: it grows with no row up to headroom(seed ceiling) while the ceiling is
+the seed ceiling; its call wall is unchanged.
 
 **What the gate cannot see.** Self-contained app logic in a KERNEL file that names no app code: inside the silent
 headroom it is seen by nothing; under a ledger row it is printed in MERGE REVIEW and nothing else judges it.
 
 **False red this design accepts.** The mention rule made the kernel lock (`sync.rs`), the block layer and
 `video/mod.rs` MIXED. A KERNEL file naming one of their items that has no `mitem` row is red until the row classifies
-it; the 242 kernel items seeded (`Mutex`, `BlockError`, `XhciController`, …) are open to every file. A KERNEL file
-cannot newly name a pure-app module, an APP-DEBT crate or a pure-app leaf token at all.
+it; the 240 kernel items seeded (`Mutex`, `BlockError`, `XhciController`, …) are open to every file. A KERNEL file
+cannot newly name a pure-app module, an APP-DEBT crate or a pure-app leaf in path position at all.
 
 ## The holes (named in the gate's header)
 
@@ -92,6 +104,9 @@ cannot newly name a pure-app module, an APP-DEBT crate or a pure-app leaf token 
 - A second crates.io version of a registered crate (rows key on name and source).
 - crates/bootloader, the builder and dev-dependencies (ring 0 is the kernel crate); `~/.cargo` and the shell
   environment.
+- The merge base is taken against `main` unless `UNAOS_KERNELWALL_BASE` names another ref; a branch whose merge base
+  has no registry is reviewed against the seed (every off-seed row prints), and a row equal to the base's prints no
+  more, so a reviewer of an earlier merge is trusted for it.
 - Items of crate roots (lib.rs, main.rs) are not item rows; items named only from MIXED files are held by their seeded
   (file, item) pairs (1,290 of them), not classified.
 
