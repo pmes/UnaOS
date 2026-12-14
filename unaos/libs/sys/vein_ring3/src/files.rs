@@ -238,3 +238,180 @@ pub fn exists(f: Files, path: &[u8]) -> bool {
     let r = read(f, path, 0, &mut one);
     r >= 0
 }
+
+// ---- VUGF2 S1: the whole-file save as ONE kernel call (PATH_W_REPLACE), its answer, and the whole-file read ----
+// The save is one `SYS_PATH_WRITE` with `una_abi::PATH_W_REPLACE`: the request carries the path only, the body is the
+// call's 3rd and 4th arguments. No `.new`, no read-back, no adopt, no probing in ring 3 (VUGF2 DESIGN §R3.1, §C-ABI).
+// The answer is decoded against the final encoding in una-abi; until the kernel serves the flag (K1) every save
+// answers -EINVAL, which [`save_sentence`] names as "cannot save yet".
+
+/// The kernel's path rule (`selfdiag::path_ok`, kernel selfdiag.rs:55): absolute, at most `PATH_IO_PATH_MAX` bytes,
+/// not `/` alone, no empty, `.` or `..` component. A path that fails it is never sent, so an `-EINVAL` that comes back
+/// from [`replace`] means the kernel has no `PATH_W_REPLACE`.
+pub fn path_ok(p: &[u8]) -> bool {
+    if p.first() != Some(&b'/') || p.len() > una_abi::PATH_IO_PATH_MAX || p.len() < 2 {
+        return false;
+    }
+    core::str::from_utf8(p).is_ok() && p[1..].split(|&b| b == b'/').all(|c| !c.is_empty() && c != b"." && c != b"..")
+}
+
+/// What one [`replace`] answered, decoded against una-abi's PATHREPLACE encoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Save {
+    /// Saved. `plain`: bit 0, the volume keeps no versions (FAT); `dropped`: bits 1.., the oldest kept versions
+    /// removed to make room.
+    Saved { plain: bool, dropped: u64 },
+    /// `PATH_REPLACE_IN_DOUBT`: the file may hold the old contents or the new.
+    InDoubt,
+    /// The path fails [`path_ok`]: nothing was sent.
+    BadName,
+    /// Any other negative answer: not saved, the file unchanged.
+    Errno(i64),
+}
+
+impl Save {
+    /// The kernel's answer `r` read by the una-abi encoding.
+    pub fn decode(r: i64) -> Save {
+        if r >= 0 {
+            Save::Saved { plain: r & una_abi::PATH_REPLACE_PLAIN != 0, dropped: (r >> 1) as u64 }
+        } else if r == una_abi::PATH_REPLACE_IN_DOUBT {
+            Save::InDoubt
+        } else {
+            Save::Errno(r)
+        }
+    }
+}
+
+/// Replace the whole contents of the absolute `path` with `body` in ONE `SYS_PATH_WRITE` + `PATH_W_REPLACE`.
+/// `Files::Open` and `Files::None` have no whole-file replace: `Errno(-ENOSYS)`.
+pub fn replace(f: Files, path: &[u8], body: &[u8]) -> Save {
+    if f != Files::Path {
+        return Save::Errno(ENOSYS);
+    }
+    if !path_ok(path) {
+        return Save::BadName;
+    }
+    let mut req = [0u8; una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX];
+    let Some(n) = path_req(path, una_abi::PATH_W_REPLACE, 0, &[], &mut req) else { return Save::BadName };
+    Save::decode(sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, body.as_ptr() as u64, body.len() as u64))
+}
+
+/// The one sentence the person reads for a save's answer: `Ok` when saved, `Err` when not (or in doubt). `name` is
+/// the file's name as the face shows it. One row per answer (VUGF2 DESIGN §C-ABI's table; `-EIO` by the seat's word).
+pub fn save_sentence(s: Save, name: &str) -> Result<alloc::string::String, alloc::string::String> {
+    use alloc::format;
+    match s {
+        Save::Saved { plain: true, .. } => Ok(format!("Saved {name}. This disk keeps no earlier versions.")),
+        Save::Saved { plain: false, dropped: 0 } => Ok(format!("Saved {name}.")),
+        Save::Saved { plain: false, dropped: n } => Ok(format!("Saved {name}. The oldest {n} kept versions were removed to make room.")),
+        Save::InDoubt => Err(format!("{name} may or may not be on the disk. Save again when the disk is back.")),
+        Save::BadName => Err(format!("Not saved: {name} is not a valid file name.")),
+        Save::Errno(e) => Err(match e {
+            una_abi::ENOMEM => format!("Not saved: not enough memory for this save. {name} is unchanged."),
+            una_abi::ENOSPC => format!("Not saved: the disk is full. {name} is unchanged."),
+            una_abi::EACCES => format!("Not saved: you may not change {name}. It is unchanged."),
+            una_abi::EISDIR => format!("Not saved: {name} is a folder."),
+            una_abi::EBUSY => format!("Not saved: another save is in progress. {name} is unchanged."),
+            una_abi::EIO => format!("{name} could not be written. It is unchanged."),
+            una_abi::EINVAL => format!("This system cannot save yet. {name} is unchanged."),
+            una_abi::ENOSYS => format!("This system cannot save files from apps. {name} is unchanged."),
+            e => format!("Not saved (error {e}). {name} is unchanged."),
+        }),
+    }
+}
+
+/// `SYS_STAT` of an absolute path: (kind, size) — kind 0 a file, 1 a directory — or -errno.
+pub fn stat(path: &[u8]) -> Result<(u32, u64), i64> {
+    let mut out = [0u8; una_abi::USER_STAT_LEN];
+    let r = sys(una_abi::SYS_STAT, path.as_ptr() as u64, path.len() as u64, out.as_mut_ptr() as u64, 0);
+    if r < 0 {
+        return Err(r);
+    }
+    let kind = u32::from_le_bytes([out[0], out[1], out[2], out[3]]);
+    let mut s8 = [0u8; 8];
+    s8.copy_from_slice(&out[8..16]);
+    Ok((kind, u64::from_le_bytes(s8)))
+}
+
+/// Unlink an absolute path (`PATH_W_UNLINK`, as the caller): 0 or -errno.
+pub fn unlink(path: &[u8]) -> i64 {
+    let mut req = [0u8; una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX];
+    let Some(n) = path_req(path, una_abi::PATH_W_UNLINK, 0, &[], &mut req) else { return una_abi::EINVAL };
+    sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, 0, 0)
+}
+
+/// A whole file on the PATH surface, sized once: `SYS_STAT`, ONE `try_reserve_exact(size)` (a refusal is `-ENOMEM`,
+/// nothing allocated), then reads to the size. A directory is `-EISDIR`; a file that grew while read is cut at the
+/// size the stat gave.
+pub fn read_whole(f: Files, path: &[u8]) -> Result<alloc::vec::Vec<u8>, i64> {
+    if f != Files::Path {
+        return Err(ENOSYS);
+    }
+    let (kind, size) = stat(path)?;
+    if kind == 1 {
+        return Err(una_abi::EISDIR);
+    }
+    let size = usize::try_from(size).map_err(|_| una_abi::ENOMEM)?;
+    let mut v = alloc::vec::Vec::new();
+    v.try_reserve_exact(size).map_err(|_| una_abi::ENOMEM)?;
+    v.resize(size, 0);
+    let r = read(f, path, 0, &mut v);
+    if r < 0 {
+        return Err(r);
+    }
+    v.truncate(r as usize);
+    Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_rule_is_the_kernels() {
+        for ok in [&b"/a"[..], b"/home/u/x.vug", b"/a/b.c/d"] {
+            assert!(path_ok(ok), "{:?}", core::str::from_utf8(ok));
+        }
+        for bad in [&b""[..], b"/", b"a/b", b"/a//b", b"/a/./b", b"/a/../b", b"/a/", &[b'/', 0xFF][..]] {
+            assert!(!path_ok(bad), "{:?}", bad);
+        }
+        let long = [b'/'].iter().chain([b'a'; 255].iter()).copied().collect::<alloc::vec::Vec<u8>>();
+        assert_eq!(long.len(), 256);
+        assert!(!path_ok(&long));
+        assert!(path_ok(&long[..255]));
+    }
+
+    #[test]
+    fn answers_decode_by_the_encoding() {
+        assert_eq!(Save::decode(0), Save::Saved { plain: false, dropped: 0 });
+        assert_eq!(Save::decode(una_abi::PATH_REPLACE_PLAIN), Save::Saved { plain: true, dropped: 0 });
+        assert_eq!(Save::decode(3 << 1), Save::Saved { plain: false, dropped: 3 });
+        assert_eq!(Save::decode(una_abi::PATH_REPLACE_IN_DOUBT), Save::InDoubt);
+        assert_eq!(Save::decode(una_abi::EINVAL), Save::Errno(una_abi::EINVAL));
+    }
+
+    #[test]
+    fn one_sentence_per_answer() {
+        let n = "part.vug";
+        assert_eq!(save_sentence(Save::decode(0), n), Ok("Saved part.vug.".into()));
+        assert_eq!(save_sentence(Save::decode(1), n), Ok("Saved part.vug. This disk keeps no earlier versions.".into()));
+        assert_eq!(save_sentence(Save::decode(4), n), Ok("Saved part.vug. The oldest 2 kept versions were removed to make room.".into()));
+        assert_eq!(save_sentence(Save::InDoubt, n), Err("part.vug may or may not be on the disk. Save again when the disk is back.".into()));
+        assert_eq!(save_sentence(Save::BadName, n), Err("Not saved: part.vug is not a valid file name.".into()));
+        assert_eq!(save_sentence(Save::Errno(una_abi::EINVAL), n), Err("This system cannot save yet. part.vug is unchanged.".into()));
+        assert_eq!(save_sentence(Save::Errno(una_abi::ENOSYS), n), Err("This system cannot save files from apps. part.vug is unchanged.".into()));
+        assert_eq!(save_sentence(Save::Errno(una_abi::EIO), n), Err("part.vug could not be written. It is unchanged.".into()));
+        assert_eq!(save_sentence(Save::Errno(-7), n), Err("Not saved (error -7). part.vug is unchanged.".into()));
+        // every named errno has its own sentence, none falls to the catch-all
+        for e in [una_abi::ENOMEM, una_abi::ENOSPC, una_abi::EACCES, una_abi::EISDIR, una_abi::EBUSY, una_abi::EIO, una_abi::EINVAL, una_abi::ENOSYS] {
+            assert!(!save_sentence(Save::Errno(e), n).unwrap_err().contains("(error"), "{e}");
+        }
+    }
+
+    #[test]
+    fn no_surface_is_enosys_and_a_bad_name_is_never_sent() {
+        assert_eq!(replace(Files::Open, b"/a", b"x"), Save::Errno(ENOSYS));
+        assert_eq!(replace(Files::None(-2), b"/a", b"x"), Save::Errno(ENOSYS));
+        assert_eq!(replace(Files::Path, b"rel/a", b"x"), Save::BadName);
+    }
+}
