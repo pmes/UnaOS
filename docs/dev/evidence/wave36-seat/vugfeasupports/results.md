@@ -168,3 +168,91 @@ LoadOnSupport (Bearing, Remote, Moment on a pinned face), NonFinite (a bearing's
 | remote | the moment arm reversed ((c − at) × F) | 101 | byte-identical |
 | bearing | the bearing traction without its asymmetry term p1 | 101 | byte-identical |
 | loads_refuse | the singular 2 x 2 accepted | 101 | byte-identical |
+
+## 3. Part 3: FEA-RESULT-BYTES (the figure a face shows bounds the heap)
+
+### 3.1 What is counted, and how
+
+`Cost.bytes` is the largest stage figure; each stage is checked against the budget before what it counts is allocated.
+- EXACT: the resolution vectors (the active connectivity and faces, pre-checked from the mesh's counts; the node frames,
+  the prescribed values, the fits and the load lists by their capacities) and the load vector (the BASE); in every solve
+  stage the base, the frames' Q list, the held flags, the right-hand side, the prescribed values and K; walk's per-node
+  blocks (now one sorted scratch of the most blocks a node holds: Kc bit-identical, stream_identity.rs unchanged); the
+  lifting transient (two n-vectors) of a prescribed study; IC(0)'s permuted right-hand side (SR1342 left it out); the
+  geom_core road stages as before; in the result stage K, u, K u, the displacement, the Gauss points at their exact count
+  (4 or 11 per element), the averaging sums, the nodal stress and its von Mises, the suspect flags, the reactions, the
+  coarse flags, and the estimate (offsets, the exactly sized adjacency, the per-node fits SR1335 left out, the recovered
+  field, η_e², η_e).
+- BY BOUND: one element's transients in the result stage; one patch's scratch (its elements, vertices and their elements,
+  each at most the mesh's; its points at most every Gauss point; its normal matrices); the two factor-of-safety note lines
+  (256 bytes each); the residual stage after the road (four n-vectors and, on IC(0), the ordering and its right-hand side).
+- NOT COUNTED, below every counted stage by construction: the resolution's transients (the roller-edge map, the cylinder
+  fits' point lists: O(boundary), alive with the base only), one element's or face's load vector during load assembly,
+  the coarse-mesh check's maps (O(boundary), beside K and u only: it now runs before the result vectors exist).
+
+### 3.2 Measured (tests/result_bytes.rs, a counting allocator, this thread's allocations inside `run` only)
+
+| study | road | DOF | heap peak | Cost.bytes | gap |
+|---|---|---|---|---|---|
+| cantilever h 10 T10 | envelope | 819 | 1,308,387 | 1,328,043 | +1.48 % |
+| cantilever h 10 T10 | PCG IC(0) | 819 | 1,144,315 | 1,144,315 | 0.00 % |
+| cantilever h 10 T10 | PCG block-Jacobi | 819 | 954,043 | 954,043 | 0.00 % |
+| cantilever h 10 T4 | envelope | 165 | 130,805 | 142,334 | +8.10 % |
+| cantilever h 5 | envelope | 5,043 | 12,025,331 | 12,106,019 | +0.67 % |
+| cantilever h 5 | PCG IC(0) | 5,043 | 8,202,027 | 8,202,027 | 0.00 % |
+| transversely isotropic cantilever h 10 | envelope | 819 | 1,308,387 | 1,328,043 | +1.48 % |
+| hanging bar h 10 (gravity) | envelope | 819 | 1,308,355 | 1,328,011 | +1.48 % |
+| Lamé h 5 | envelope | 1,470 | 2,832,638 | 2,856,158 | +0.82 % |
+| Lamé h 5 | PCG IC(0) | 1,470 | 1,997,886 | 1,997,886 | 0.00 % |
+| Kirsch h 7.86 | PCG IC(0) | 12,366 | 16,678,902 | 16,678,902 | 0.00 % |
+| bore-held Lamé h 5 | envelope | 5,850 | 16,243,746 | 16,337,346 | +0.57 % |
+| bore-held Lamé h 5 | PCG IC(0) | 5,850 | 8,384,226 | 8,384,226 | 0.00 % |
+| quarter, roller on the bore h 5 | envelope | 1,470 | 2,718,598 | 2,742,118 | +0.86 % |
+| torsion h 5 | PCG IC(0) | 8,568 | 14,334,896 | 14,334,896 | 0.00 % |
+| bar moved 0.1 | envelope | 5,043 | 11,888,643 | 11,969,331 | +0.67 % |
+| bar moved 0.1 | PCG IC(0) | 5,043 | 8,152,171 | 8,152,171 | 0.00 % |
+| guided cantilever h 5 | PCG IC(0) | 5,043 | 8,152,171 | 8,152,171 | 0.00 % |
+| two pins h 5 | PCG IC(0) | 12,609 | 18,541,057 | 18,541,057 | 0.00 % |
+| hole slid 0.01, no load | PCG IC(0) | 12,609 | 18,518,673 | 18,518,673 | 0.00 % |
+| lug h 10 | envelope | 2,115 | 4,076,195 | 4,110,035 | +0.82 % |
+| lug h 10 | PCG block-Jacobi | 2,115 | 2,441,715 | 2,441,715 | 0.00 % |
+| lug h 5 | PCG block-Jacobi | 6,246 | 7,573,734 | 7,573,734 | 0.00 % |
+| remote h 5 | PCG IC(0) | 5,043 | 8,202,027 | 8,202,027 | 0.00 % |
+| moment h 5 | PCG IC(0) | 5,043 | 8,202,027 | 8,202,027 | 0.00 % |
+
+25 studies: the heap never above Cost.bytes; largest gap 8.10 % (the 165-DOF T4 study, where the fixed bounds weigh
+most), pinned 9 %; every PCG road EXACT; every envelope road 0.57 to 1.48 % over the heap. BEFORE (SR1342 §5): the heap
+3.4 / 4.3 / 8.3 % ABOVE Cost.bytes on the cantilever h 5 / Lamé h 5 / Kirsch h 7.86; AFTER: 0.67 % / 0.82 % / 0.00 % at
+or below it, the heap peaks themselves unchanged byte for byte (stream_peak.rs, unedited).
+
+The exact boundary (four studies): at budget = Cost.bytes each runs to the same figure; at Cost.bytes − 1 each refuses
+`TooLarge` naming Cost.bytes (cantilever h 5 envelope 12,106,019; Lamé h 5 PCG 1,997,886; bar moved PCG 8,152,171; lug
+h 10 block-Jacobi 2,441,715), each refusal's heap below its budget.
+
+A measurement note: the first run counted the whole process and one study read 758 bytes over (the test harness's own
+thread builds its "running for over 60 seconds" notice while a long test runs); the same study alone in a probe
+(probe2) equals its Cost.bytes exactly, and the test now counts the measuring thread inside `run` only.
+
+PIN EDIT 2 (approved): estimate_cost.rs `ACCOUNTED_NOW` 11,624,952 / 2,716,200 / 15,394,864 -> 12,106,019 / 2,856,158 /
+16,678,902; its other asserts unchanged.
+
+### 3.3 Go-red (gored/)
+
+| table | mutation | rc | restored |
+|---|---|---|---|
+| result_bytes | the solve stages without the base | 101 | byte-identical |
+| no_std | `use std::vec::Vec` in cylinder.rs under `cargo check --no-default-features` | 101 | byte-identical |
+
+## 4. The final tree
+
+`cargo test --offline --locked --no-fail-fast -p fea_core -p geom_core -p material_core -p volmesh_core -p brep_core
+-p sketch_core -p mesh_core`, default thread count, three runs (after-cargo-test-A/B/C.txt): each rc 0, 95 binaries,
+284 passed / 0 failed / 0 ignored (brep 55, fea 79, geom 44, material 19, mesh 30, sketch 20, volmesh 37); against the
+baseline's 271 names none missing and 13 added, all fea_core. Every existing fea_core test passes unedited apart from the
+two approved pin edits (refuse.rs `a_roller_on_a_curved_face_refuses`, estimate_cost.rs `ACCOUNTED_NOW`).
+`cargo check -p fea_core --no-default-features` rc 0 (go-red gored/12).
+
+Owed (named, not built): FEA-PUSH (a frictionless push: a planar face moved along its normal with the lateral freedom
+kept; the free-tip 3 E I δ / L³ case and a ν > 0 bar with free ends need it), FEA-CONTACT (a real pin with clearance),
+FEA-LUG-REFERENCE (a published lug factor checked against its document), FEA-IC0-LUG (IC(0) breaks down on the 2 mm lug
+at h 5; block-Jacobi carries it), DOC-STUDY (D4) and FACE-STUDY (F4) to name the new supports and loads.

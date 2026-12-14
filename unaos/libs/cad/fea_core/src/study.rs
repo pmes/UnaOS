@@ -261,6 +261,11 @@ impl<'a> Active<'a> {
     pub fn face_coords(&self, f: &[usize; 6]) -> Vec<Vec3> {
         f[..self.face_nodes].iter().map(|&i| self.nodes[i]).collect()
     }
+    /// The bytes this view holds (FEA-RESULT-BYTES): its two vectors' capacities, exact.
+    pub fn bytes(&self) -> usize {
+        self.cells.capacity().saturating_mul(core::mem::size_of::<usize>())
+            .saturating_add(self.faces.capacity().saturating_mul(core::mem::size_of::<(Name, [usize; 6])>()))
+    }
 }
 
 /// The active view of the study's mesh; every index checked (`NodeOutOfRange` names element and slot).
@@ -416,6 +421,29 @@ fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, boo
 /// Run the study: resolve, connectivity, rigid-mode check, D, loads, assembly, the constrained solve, the results and
 /// the balance, in that order; the first refusal returns.
 pub fn run(s: &Study) -> Result<StudyResult, FeaError> {
+    // FEA-RESULT-BYTES (VUGFEASUPPORTS): the resolution stage's vectors (the active connectivity and faces, the node
+    // frames) are checked against the budget BEFORE they are allocated, from the mesh's counts; once built, their exact
+    // capacities (with the load lists, the fits, the prescribed values and the load vector) are the BASE every later
+    // stage counts beside what it adds (crate::solve, crate::result).
+    let k = match s.order {
+        Order::T10 => 10,
+        Order::T4 => 4,
+    };
+    let nn = match s.order {
+        Order::T10 => s.mesh.nodes.len(),
+        Order::T4 => (s.mesh.corners as usize).min(s.mesh.nodes.len()),
+    };
+    let pre = s
+        .mesh
+        .tets
+        .len()
+        .saturating_mul(k)
+        .saturating_mul(core::mem::size_of::<usize>())
+        .saturating_add(s.mesh.boundary.len().saturating_mul(core::mem::size_of::<(Name, [usize; 6])>()))
+        .saturating_add(nn.saturating_mul(support::NODE_FRAME_BYTES));
+    if pre > s.budget {
+        return Err(FeaError::TooLarge { elements: s.mesh.tets.len(), dofs: 3 * nn, bytes: pre, budget: s.budget });
+    }
     let a = active(s)?;
     let frames = support::frames(s, &a)?;
     support::connected(&a)?;
@@ -430,10 +458,14 @@ pub fn run(s: &Study) -> Result<StudyResult, FeaError> {
     if s.loads.is_empty() && !moving {
         return Err(FeaError::NoLoad);
     }
+    let base = a.bytes().saturating_add(frames.bytes()).saturating_add(a.dofs().saturating_mul(core::mem::size_of::<f64>()));
+    if base > s.budget {
+        return Err(FeaError::TooLarge { elements: a.elements(), dofs: a.dofs(), bytes: base, budget: s.budget });
+    }
     let (f, rho_recalled) = loads(s, &a, &frames.faces)?;
     if f.iter().all(|&v| v == 0.0) && !moving {
         return Err(FeaError::NoLoad);
     }
-    let solved = solve::solve(s, &a, &frames, &d, &f)?;
-    result::results(s, &a, &frames, &d, &f, solved, d.recalled || rho_recalled)
+    let solved = solve::solve(s, &a, &frames, &d, &f, base)?;
+    result::results(s, &a, &frames, &d, &f, solved, d.recalled || rho_recalled, base)
 }

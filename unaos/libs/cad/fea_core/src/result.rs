@@ -274,6 +274,34 @@ fn v3(u: &[f64], i: usize) -> Vec3 {
     Vec3::new(u[3 * i], u[3 * i + 1], u[3 * i + 2])
 }
 
+/// THE RESULT STAGE'S BYTES (FEA-RESULT-BYTES, VUGFEASUPPORTS): everything `results` holds at once, counted before it is
+/// allocated: `base` (the study's resolution vectors and the load vector), K and u (from the solve), K u, the result's
+/// own vectors (displacement, the Gauss points at their exact count, the averaging sums, the nodal stress and its von
+/// Mises, the singular-suspect flags, the reactions), the coarse-mesh flags, the estimate's exact bytes
+/// (`estimate::bytes`), and, BY BOUND, one element's transients (its coordinates, displacements, Gauss list) and the two
+/// factor-of-safety note lines.
+fn result_bytes(s: &Study, a: &Active, held: usize, gauss: usize, coarse: usize) -> usize {
+    const F: usize = core::mem::size_of::<f64>();
+    let nn = a.nodes.len();
+    let m = a.order.nodes();
+    let n = 3 * nn;
+    let element = m.saturating_mul(core::mem::size_of::<Vec3>()).saturating_mul(2).saturating_add(3 * m * F * 2).saturating_add(11 * core::mem::size_of::<GaussStress>());
+    held.saturating_add(n.saturating_mul(F)) // K u
+        .saturating_add(nn.saturating_mul(core::mem::size_of::<Vec3>())) // displacement
+        .saturating_add(gauss.saturating_mul(core::mem::size_of::<(u32, GaussStress)>()))
+        .saturating_add(nn.saturating_mul(6 * F + F)) // the averaging sums
+        .saturating_add(nn.saturating_mul(6 * F + F)) // nodal stress and its von Mises
+        .saturating_add(nn) // suspect
+        .saturating_add(s.supports.len().saturating_mul(core::mem::size_of::<Reaction>()))
+        .saturating_add(coarse)
+        .saturating_add(estimate::bytes(a, gauss))
+        .saturating_add(element)
+        .saturating_add(2 * NOTE_BOUND)
+}
+
+/// The bound counted for one factor-of-safety note line (material_core `StrengthNote::line`, at most about 70 bytes).
+const NOTE_BOUND: usize = 256;
+
 pub(crate) fn results(
     s: &Study,
     a: &Active,
@@ -282,12 +310,27 @@ pub(crate) fn results(
     f: &[f64],
     sv: Solved,
     recalled_in: bool,
+    base: usize,
 ) -> Result<StudyResult, FeaError> {
     let nn = a.nodes.len();
     let m = a.order.nodes();
     let u = &sv.u;
+    // The coarse-mesh flags first (they read the mesh alone; their transients sit beside K and u only).
+    let coarse = coarse(s)?;
+    // The result stage, counted and checked before its vectors exist.
+    let mut gauss_count = 0usize;
+    for e in 0..a.elements() {
+        gauss_count += crate::element::stiffness_rule(a.order, &a.coords(e), s.tol).points.len();
+    }
+    let held = base
+        .saturating_add(SymCsr::csr_bytes(u.len(), sv.k.nnz()))
+        .saturating_add(sv.u.capacity().saturating_mul(core::mem::size_of::<f64>()));
+    let need = result_bytes(s, a, held, gauss_count, coarse.capacity().saturating_mul(core::mem::size_of::<MeshTooCoarse>()));
+    if need > s.budget {
+        return Err(FeaError::TooLarge { elements: a.elements(), dofs: 3 * nn, bytes: need, budget: s.budget });
+    }
     // Gauss points and the recovered nodal field.
-    let mut gauss = Vec::new();
+    let mut gauss = Vec::with_capacity(gauss_count);
     let mut sum = vec![[0.0f64; 6]; nn];
     let mut wsum = vec![0.0f64; nn];
     let mut total_volume = 0.0f64;
@@ -316,6 +359,8 @@ pub(crate) fn results(
     }
     let nodal_stress: Vec<[f64; 6]> =
         (0..nn).map(|i| if wsum[i] > 0.0 { core::array::from_fn(|r| sum[i][r] / wsum[i]) } else { [0.0; 6] }).collect();
+    drop(sum);
+    drop(wsum);
     let nodal_von_mises: Vec<f64> = nodal_stress.iter().map(von_mises).collect();
     // Singular-suspect: on a Fixed face, a Point support or a singular roller edge, or in an element touching one.
     let mut suspect = vec![false; nn];
@@ -426,17 +471,7 @@ pub(crate) fn results(
             re.pin = Some(PinReaction { axis: c.axis, point: c.point, axial, radial, shear, direction });
         }
     }
-    // The estimate's bytes, beside the full K still held, counted before they are allocated.
-    let held_k = SymCsr::csr_bytes(u.len(), sv.k.nnz());
-    let vertices = match a.order {
-        Order::T10 => s.mesh.corners as usize,
-        Order::T4 => nn,
-    };
-    let est_bytes = estimate::bytes(nn, vertices, a.elements(), 4);
-    let need = held_k.saturating_add(est_bytes);
-    if need > s.budget {
-        return Err(FeaError::TooLarge { elements: a.elements(), dofs: 3 * nn, bytes: need, budget: s.budget });
-    }
+    // The estimate's bytes were counted in the result stage above.
     let (recovered, patches) = estimate::recover(a, &gauss, s.tol)?;
     let sc = estimate::compliance(s.material, s.build.as_ref())?;
     let eta2 = estimate::eta_squared(a, &displacement, &d.value, &sc.value, &recovered)?;
@@ -457,7 +492,6 @@ pub(crate) fn results(
         relative: eta / libm::sqrt(un2 + eta * eta),
         patches,
     };
-    let coarse = coarse(s)?;
     let cost = Cost {
         nodes: nn,
         elements: sv.elements,

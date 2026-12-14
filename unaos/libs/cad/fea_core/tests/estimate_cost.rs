@@ -92,5 +92,9 @@ fn the_estimate_keeps_the_peak_and_the_accounted_bytes() {
     }
 }
 
-/// VUGFEASTREAM (SR1342): `Cost.bytes` of the three studies with the streamed assembly and IC(0) (measured, exact).
-const ACCOUNTED_NOW: [usize; 3] = [11_624_952, 2_716_200, 15_394_864];
+/// VUGFEASTREAM (SR1342): `Cost.bytes` of the three studies with the streamed assembly and IC(0) (measured, exact);
+/// VUGFEASUPPORTS (SR1349, PIN EDIT 2 approved by the seat's MEASURE): FEA-RESULT-BYTES counts what SR1342's figure left
+/// out (the active view, the frames, the load vector, the result's vectors, the estimate's fits, IC(0)'s permuted
+/// right-hand side), so the figures grow from 11,624,952 / 2,716,200 / 15,394,864 to these, measured; the heap peaks
+/// beside them (stream_peak.rs) are unchanged and now at or below them.
+const ACCOUNTED_NOW: [usize; 3] = [12_106_019, 2_856_158, 16_678_902];

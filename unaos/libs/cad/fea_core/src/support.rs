@@ -229,7 +229,25 @@ pub(crate) struct Frames {
     pub fits: Vec<Option<Cylinder>>,
 }
 
+/// One node frame's bytes (the resolution stage's pre-check).
+pub(crate) const NODE_FRAME_BYTES: usize = core::mem::size_of::<NodeFrame>();
+
 impl Frames {
+    /// The bytes the frames hold (FEA-RESULT-BYTES): every vector's capacity, exact.
+    pub fn bytes(&self) -> usize {
+        const W: usize = core::mem::size_of::<usize>();
+        let lists = self.faces.loads.iter().fold(self.faces.loads.capacity().saturating_mul(core::mem::size_of::<Vec<usize>>()), |s, v| {
+            s.saturating_add(v.capacity().saturating_mul(W))
+        });
+        self.nodes
+            .capacity()
+            .saturating_mul(NODE_FRAME_BYTES)
+            .saturating_add(self.moved.as_ref().map_or(0, |m| m.capacity().saturating_mul(core::mem::size_of::<[f64; 3]>())))
+            .saturating_add(self.fits.capacity().saturating_mul(core::mem::size_of::<Option<Cylinder>>()))
+            .saturating_add(self.faces.fits.capacity().saturating_mul(core::mem::size_of::<Option<Cylinder>>()))
+            .saturating_add(lists)
+    }
+
     /// The prescribed displacement of node `i` in the global frame: Σ w_k d_k (zero when nothing is prescribed).
     pub fn moved_at(&self, i: usize) -> Vec3 {
         match &self.moved {
