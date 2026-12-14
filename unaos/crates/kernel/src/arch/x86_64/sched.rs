@@ -6629,6 +6629,9 @@ fn reap_killed(task: Box<Task>) {
     // Placed after the address-space release above, which routes through `clear_handle_row` ->
     // `wm::close_owner` and raises a barrier of its own under this same id.
     crate::video::wm::drain_release_dead(task.id);
+    // BLKBUSY (SR10274): a reaped parker's FAT volume slot and park-scope slot go back, silently (counted, never printed).
+    let vol_freed = crate::fs::fat::replace::release_dead_quiet(task.id);
+    crate::drivers::block::park_release_dead(task.id, vol_freed);
     drop(task); // frees the kstack; the interrupt frame on it is abandoned
     // TEARDOWN-1: reach the siblings the doom above just named. A worker parked on the frame barrier its
     // now-dead parent will never release is the whole point: it is woken here, through the futex's own
@@ -6650,6 +6653,12 @@ fn current_kill_requested() -> bool {
     // SAFETY: `current` is owned by `run()` on this CPU and we are on that CPU with IF=0 (every caller
     // is a syscall/interrupt-masked context), so the Box cannot be reclaimed under us. We only read.
     unsafe { task_kill_armed(&*raw) }
+}
+
+/// BLKBUSY (SR10274): the kill probe a park site runs before every sleep — [`current_kill_requested`], public. IF=0 at every
+/// park site (a ring-3 syscall body, or the fixture's masked contender).
+pub fn current_kill_armed() -> bool {
+    crate::arch::without_interrupts(current_kill_requested)
 }
 
 /// TEARDOWN-1: the SYSCALL kill boundary. If the task running on this core has been killed, retire it

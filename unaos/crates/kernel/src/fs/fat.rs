@@ -1319,17 +1319,17 @@ fn with_fat_lock_src<R>(
     note_sdhc_mutation(source, site);
     let start = crate::arch::now_cycles();
     let budget = crate::arch::hw_wait_budget();
-    for _ in 0..RMW_BUSY_ATTEMPTS {
+    let mut tries = 0u32; while tries < RMW_BUSY_ATTEMPTS { // BLKBUSY (SR10274): an eligible parker's step (`busy_park`, outside the lock) does not count toward the cap; its time cap is its scope's
         match with_fat_lock(&mut f) {
             Err(FatError::Busy) => {}
             other => return other,
-        }
+        } match crate::drivers::block::busy_park(crate::drivers::block::PARK_SITE_RMW) { crate::drivers::block::ParkStep::Slept => continue, crate::drivers::block::ParkStep::Stop => return Err(FatError::Busy), crate::drivers::block::ParkStep::NotMine => tries += 1 }
         if crate::arch::now_cycles().wrapping_sub(start) >= budget {
             break;
         }
         crate::hlt(); // unmasked here — the mask ended with the closure; let the holder run
     }
-    Err(FatError::Busy)
+    crate::drivers::block::park_note_inelig(crate::drivers::block::PARK_SITE_RMW); Err(FatError::Busy) // BLKBUSY (SR10274): an in-scope caller that could not park gave up: said
 }
 
 /// USBFALL F2: the [`with_dir_lock`] twin of [`with_fat_lock_src`] — same reasoning, directory
@@ -1344,17 +1344,17 @@ fn with_dir_lock_src<R>(
     note_sdhc_mutation(source, site);
     let start = crate::arch::now_cycles();
     let budget = crate::arch::hw_wait_budget();
-    for _ in 0..RMW_BUSY_ATTEMPTS {
+    let mut tries = 0u32; while tries < RMW_BUSY_ATTEMPTS { // BLKBUSY (SR10274): an eligible parker's step (`busy_park`, outside the lock) does not count toward the cap; its time cap is its scope's
         match with_dir_lock(&mut f) {
             Err(FatError::Busy) => {}
             other => return other,
-        }
+        } match crate::drivers::block::busy_park(crate::drivers::block::PARK_SITE_RMW) { crate::drivers::block::ParkStep::Slept => continue, crate::drivers::block::ParkStep::Stop => return Err(FatError::Busy), crate::drivers::block::ParkStep::NotMine => tries += 1 }
         if crate::arch::now_cycles().wrapping_sub(start) >= budget {
             break;
         }
         crate::hlt();
     }
-    Err(FatError::Busy)
+    crate::drivers::block::park_note_inelig(crate::drivers::block::PARK_SITE_RMW); Err(FatError::Busy) // BLKBUSY (SR10274): an in-scope caller that could not park gave up: said
 }
 
 // ---------------------------------------------------------------------------------------------------------

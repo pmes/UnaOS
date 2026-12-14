@@ -30047,7 +30047,7 @@ pub fn busreg_ops() -> &'static crate::bus_route::Ops {
 // (the installer's path-scoped grant, decided in `selfdiag::principal_for`).
 // =================================================================================================
 #[cfg(feature = "selfdiag")]
-fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
+fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 { let _park = crate::drivers::block::ParkScope::open(); // BLKBUSY (SR10274): a busy device is waited for in this body (drivers/block.rs tail). LINE-NEUTRAL
     let n = a1 as usize;
     if n < una_abi::PATH_IO_HDR_LEN || n > una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX + una_abi::PATH_IO_MAX {
         return EINVAL;
@@ -30703,7 +30703,7 @@ fn slot_user_inherit(slot: usize, from: Option<usize>) {
 /// RING3EXEC: `SYS_PATH_READ(req_ptr, req_len, out_ptr, out_cap)` on a kernel without `selfdiag` — the same
 /// request layout (una-abi's SELFDIAG block), READ and `PATH_R_LIST` only, the caller's principal only.
 #[cfg(not(feature = "selfdiag"))]
-fn sys_pathread(a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
+fn sys_pathread(a0: u64, a1: u64, a2: u64, a3: u64) -> i64 { let _park = crate::drivers::block::ParkScope::open(); // BLKBUSY (SR10274): a busy device is waited for in this body (drivers/block.rs tail). LINE-NEUTRAL
     let h = una_abi::PATH_IO_HDR_LEN;
     let n = a1 as usize;
     if n <= h || n > h + una_abi::PATH_IO_PATH_MAX {
@@ -30765,7 +30765,7 @@ fn sys_pathread(a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
 /// RING3EXEC: `SYS_SPAWN_PATH(path_ptr, path_len, argv_ptr, argc)` — copy the path and the argv in through the
 /// read seam (`copy_from_user`, `SYS_OPEN`'s name discipline: the whole range validated, then copied), then
 /// [`spawn_path_checked`]. The pid, or a negative errno.
-fn sys_spawn_path(path_ptr: u64, path_len: u64, argv_ptr: u64, argc: u64) -> i64 {
+fn sys_spawn_path(path_ptr: u64, path_len: u64, argv_ptr: u64, argc: u64) -> i64 { let _park = crate::drivers::block::ParkScope::open(); // BLKBUSY (SR10274): a busy device is waited for in this body (drivers/block.rs tail). LINE-NEUTRAL
     let row = caller_row();
     let n = path_len as usize;
     if n < 2 || n > una_abi::PATH_IO_PATH_MAX {
@@ -30965,7 +30965,7 @@ pub fn path_write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -
 /// UNAMETAL2: `SYS_PATH_WRITE(req_ptr, req_len)` on a kernel without `selfdiag` — una-abi's SELFDIAG request layout
 /// copied in whole (`sys_pathread`'s discipline), then [`path_write_as`] under the CALLER's principal.
 #[cfg(not(feature = "selfdiag"))]
-fn sys_pathwrite(a0: u64, a1: u64) -> i64 {
+fn sys_pathwrite(a0: u64, a1: u64) -> i64 { let _park = crate::drivers::block::ParkScope::open(); // BLKBUSY (SR10274): a busy device is waited for in this body (drivers/block.rs tail). LINE-NEUTRAL
     let h = una_abi::PATH_IO_HDR_LEN;
     let n = a1 as usize;
     if n <= h || n > h + una_abi::PATH_IO_PATH_MAX + una_abi::PATH_IO_MAX {

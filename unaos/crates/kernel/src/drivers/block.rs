@@ -72,10 +72,10 @@ fn claim_xhci_for_io() -> Result<BlockLoan, BlockError> {
         Err(XhciClaimError::Busy) => {}
     }
     if crate::arch::irqs_masked() || (cfg!(target_arch = "aarch64") && crate::arch::sched::preemptoff::witness().0) { // PREEMPTOFFARM (zenbook-ledger Z67): an aarch64 preempt-off holder (the FAT/DIR spans) must not hlt-wait on a preemptible holder either (WEDGE-8 F3); x86 unchanged. LINE-NEUTRAL fold
-        return masked_loan_wait(); // PREEMPTOFFXHCILOAN (Z62): a bounded spin on a RUNNING holder only (was: Busy at once)
+        return masked_park_claim(); // PREEMPTOFFXHCILOAN (Z62): a bounded spin on a RUNNING holder only (was: Busy at once). BLKBUSY (SR10274): re-run per park step, x86 scope owners only (file tail). LINE-NEUTRAL
     }
     let start = crate::arch::now_cycles();
-    let budget = crate::arch::hw_wait_budget();
+    let budget = unmasked_claim_budget(); // BLKBUSY (SR10274): 3x hw_wait_budget at preempt-off count 0, 1x when held (file tail). LINE-NEUTRAL
     loop {
         crate::hlt();
         match take_block_loan() {
@@ -4874,7 +4874,7 @@ fn loan_shed_contender(_: usize) {
 #[cfg(target_arch = "x86_64")]
 fn loan_shed_contend(cpu: usize) -> (bool, u8, u8, u64) {
     use core::sync::atomic::Ordering;
-    let prior_said = LOAN_REFUSAL_SAID.swap(true, Ordering::AcqRel);
+    let prior_said = LOAN_REFUSAL_SAID.swap(true, Ordering::AcqRel); let prior_say = park_say_save(); // BLKBUSY (SR10274): the `[blkbusy] refuse` line's rate-cap stamp is saved with the latch. LINE-NEUTRAL
     let prior_why = LOAN_LAST_WHY.load(Ordering::Relaxed);
     LOAN_SHEDKAT_STATE.store(0, Ordering::Release);
     crate::arch::sched::spawn("loanshed-kat", loan_shed_contender, 0, cpu, crate::arch::sched::PRIO_HIGH);
@@ -4888,7 +4888,7 @@ fn loan_shed_contend(cpu: usize) -> (bool, u8, u8, u64) {
     LOAN_LAST_WHY.store(prior_why, Ordering::Relaxed);
     if !prior_said {
         LOAN_REFUSAL_SAID.store(false, Ordering::Release);
-    }
+    } park_say_restore(prior_say); // BLKBUSY (SR10274): and restored with it. LINE-NEUTRAL
     let why = LOAN_SHEDKAT_WHY.load(Ordering::Relaxed);
     let us = LOAN_SHEDKAT_US.load(Ordering::Relaxed);
     (came, code, why, us)
@@ -5516,4 +5516,476 @@ pub fn xhci_loan_yield_kat_ptp_refused() -> core::cmp::Ordering {
     {
         core::cmp::Ordering::Less
     }
+}
+
+// ══════════ BLKBUSY (LEDGER SR10274) — a ring-3 path syscall waits for a busy storage device; Busy is never -EIO ══════════
+//
+// TAIL-APPENDED (`claim_xhci_for_io`'s masked return and its unmasked budget, and `loan_shed_contend`'s latch save, changed
+// in place, line-neutral). A ring-3 `SYS_PATH_*` / `SYS_SPAWN_PATH` body runs with IF=0 (SFMASK), so every block claim it
+// makes is a MASKED claimant and was refused at once by a shed or preemptible holder: -EIO on a merely busy stick
+// (FINDING USBREADEIO). x86 path syscalls now open a `ParkScope`; inside it a refused claim, a refused FAT/DIR RMW and a
+// held FAT volume slot each take one `busy_park` step: sleep one tick (`sched::sleep_ticks`, legal in a syscall: it
+// resumes IF=0) and try again. THE PARK TEST: a scope open for the current task, this CPU's preempt-off count NOT held
+// (FAT/DIR RMW spans hold it and retry outside), no `NoPark` held (`with_unafs`). THE BOUND: a wall-clock deadline
+// (`arch::ms`, TSC-backed) stored at the scope's FIRST refusal, `LOAN_PARK_BOUND` = 3 x `hw_wait_budget()` (~6 s);
+// past it every park site in the scope answers Busy at once, which reaches ring 3 as -EAGAIN. KILL: a kill probe
+// (`sched::current_kill_armed`) before every sleep; x86 `reap_killed` gives back a reaped parker's FAT volume slot
+// (`replace::release_dead_quiet`) and its park slot (`park_release_dead`), silently, counted. aarch64 never parks
+// (PARK-ARM queued): every function below answers "not mine" there. Kernel tasks never open a scope.
+
+/// BLKBUSY: one park step's answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParkStep {
+    /// Slept one tick: the caller re-tries.
+    Slept,
+    /// An eligible caller is told to stop with Busy (its scope's deadline passed, or its kill is armed).
+    Stop,
+    /// Not an eligible parker (no scope, preempt-off held, `NoPark`, aarch64): the caller keeps its old wait.
+    NotMine,
+}
+
+/// BLKBUSY: the park sites, as the refuse line names them.
+pub const PARK_SITE_CLAIM: u8 = 0;
+pub const PARK_SITE_RMW: u8 = 1;
+pub const PARK_SITE_VOL: u8 = 2;
+
+#[cfg(target_arch = "x86_64")]
+fn park_site_word(site: u8) -> &'static str {
+    match site {
+        PARK_SITE_CLAIM => "claim",
+        PARK_SITE_RMW => "rmw",
+        _ => "vol",
+    }
+}
+
+/// BLKBUSY: scope slots (the `LoanPtpMark` shape: task-id keyed, CAS 0 -> tid, tid -> 0).
+#[cfg(target_arch = "x86_64")]
+const PARK_SLOTS: usize = 16;
+#[cfg(target_arch = "x86_64")]
+static PARK_TID: [core::sync::atomic::AtomicU64; PARK_SLOTS] = [const { core::sync::atomic::AtomicU64::new(0) }; PARK_SLOTS];
+/// BLKBUSY: the scope's deadline in `arch::ms` (0 = no refusal yet in this scope).
+#[cfg(target_arch = "x86_64")]
+static PARK_DEADLINE: [core::sync::atomic::AtomicU64; PARK_SLOTS] = [const { core::sync::atomic::AtomicU64::new(0) }; PARK_SLOTS];
+/// BLKBUSY: `arch::ms` at the scope's first refusal, and at its last park step.
+#[cfg(target_arch = "x86_64")]
+static PARK_FIRST: [core::sync::atomic::AtomicU64; PARK_SLOTS] = [const { core::sync::atomic::AtomicU64::new(0) }; PARK_SLOTS];
+#[cfg(target_arch = "x86_64")]
+static PARK_LAST: [core::sync::atomic::AtomicU64; PARK_SLOTS] = [const { core::sync::atomic::AtomicU64::new(0) }; PARK_SLOTS];
+/// BLKBUSY: `NoPark` depth held by the slot's task.
+#[cfg(target_arch = "x86_64")]
+static PARK_NOPARK: [core::sync::atomic::AtomicU32; PARK_SLOTS] = [const { core::sync::atomic::AtomicU32::new(0) }; PARK_SLOTS];
+
+/// BLKBUSY counters (`busy_census`): scopes that parked, the longest parked span, eligible callers past the bound outside a
+/// forced leg / inside one, kill probes that stopped a parker, slots the reap backstop gave back, 17th callers, leaked swaps,
+/// TRUNCs answered by the swap.
+static PARK_WAITS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static PARK_MAX_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static PARK_REFUSED_REAL: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static PARK_REFUSED_FORCED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static PARK_KILLED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static PARK_KILLED_RELEASED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static PARK_DECLINED_SCOPE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static PARK_LEAKED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static PARK_TRUNC_SWAPS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// BLKBUSY: a forced bound in ms (`u64::MAX` = none): the fixture's K and P legs; refusals under it count FORCED.
+static PARK_FORCE_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(u64::MAX);
+/// BLKBUSY: the refuse line's rate cap (the `arch::ms` of the last said line; one per 1000 ms) and what it suppressed.
+#[cfg(target_arch = "x86_64")]
+static PARK_SAY_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+#[cfg(target_arch = "x86_64")]
+static PARK_SUPPRESSED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(target_arch = "x86_64")]
+static PARK_FIRST_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static LEAK_SAY_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static LEAK_SUPPRESSED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// BLKBUSY witness hook (go-red 3, leg X2): the NEXT kill-armed park step skips its probe once and sleeps, so the scheduler
+/// reaps the parker where it stands (the probe-to-switch window). One shot; consumed only by an armed kill.
+#[cfg(all(target_arch = "x86_64", feature = "witness"))]
+static PARK_SKIP_PROBE_ONCE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// BLKBUSY: `LOAN_PARK_BOUND` in ms — 3 x `hw_wait_budget()` (one holder's legal first-attempt BOT hold), or the forced bound.
+#[cfg(target_arch = "x86_64")]
+fn park_bound_ms() -> u64 {
+    let f = PARK_FORCE_MS.load(core::sync::atomic::Ordering::Acquire);
+    if f != u64::MAX {
+        return f;
+    }
+    crate::arch::hw_wait_budget().saturating_mul(3) / wait::cycles_ms(1).max(1)
+}
+
+/// BLKBUSY: the current task's id, read masked (no migration between the CPU read and the id load); `None` outside a task.
+#[cfg(target_arch = "x86_64")]
+fn park_me() -> Option<u64> {
+    crate::arch::without_interrupts(crate::arch::sched::current_id)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn park_slot_of(tid: u64) -> Option<usize> {
+    PARK_TID.iter().position(|s| s.load(core::sync::atomic::Ordering::Acquire) == tid)
+}
+
+/// BLKBUSY: the unmasked `claim_xhci_for_io` hlt wait's budget: 3 x `hw_wait_budget()` at preempt-off count 0 (a schedulable
+/// waiter outlasts one holder's legal first-attempt BOT hold), 1x as before when the count is held.
+fn unmasked_claim_budget() -> u64 {
+    let b = crate::arch::hw_wait_budget();
+    if crate::arch::sched::preemptoff::witness().0 { b } else { b.saturating_mul(3) }
+}
+
+/// BLKBUSY: the masked claim. `masked_loan_wait` (its <= 10 ms spin on a running holder catches the gap between a holder's
+/// chunks), re-run after each park step while the caller is an eligible parker; anything else answers as before.
+fn masked_park_claim() -> Result<BlockLoan, BlockError> {
+    loop {
+        match masked_loan_wait() {
+            Err(BlockError::Busy) => {
+                if busy_park(PARK_SITE_CLAIM) != ParkStep::Slept {
+                    return Err(BlockError::Busy);
+                }
+            }
+            other => return other,
+        }
+    }
+}
+
+/// BLKBUSY: a park scope — while it lives, the current task (an x86 ring-3 path syscall) parks on a busy device instead of
+/// failing. Nested opens are no-ops (the outer scope owns the deadline). A full table (16) gives the 17th caller today's
+/// behaviour, counted and said once. Released by drop, or by `park_release_dead` when the task is reaped.
+pub struct ParkScope {
+    #[cfg(target_arch = "x86_64")]
+    slot: Option<usize>,
+}
+
+impl ParkScope {
+    pub fn open() -> ParkScope {
+        #[cfg(target_arch = "x86_64")]
+        {
+            use core::sync::atomic::Ordering;
+            let Some(tid) = park_me() else { return ParkScope { slot: None } };
+            if park_slot_of(tid).is_some() {
+                return ParkScope { slot: None };
+            }
+            for (i, s) in PARK_TID.iter().enumerate() {
+                if s.compare_exchange(0, tid, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+                    PARK_DEADLINE[i].store(0, Ordering::Release);
+                    PARK_FIRST[i].store(0, Ordering::Relaxed);
+                    PARK_LAST[i].store(0, Ordering::Relaxed);
+                    PARK_NOPARK[i].store(0, Ordering::Release);
+                    return ParkScope { slot: Some(i) };
+                }
+            }
+            if PARK_DECLINED_SCOPE.fetch_add(1, Ordering::Relaxed) == 0 {
+                serial_println!("[blkbusy] park scope table full ({}): today's refusal", PARK_SLOTS);
+            }
+            ParkScope { slot: None }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        ParkScope {}
+    }
+
+    /// The span this scope has parked so far, first refusal to last park step, in ms (0 = never refused).
+    pub fn waited_ms(&self) -> u64 {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(i) = self.slot {
+            use core::sync::atomic::Ordering;
+            let f = PARK_FIRST[i].load(Ordering::Relaxed);
+            if f != 0 {
+                return PARK_LAST[i].load(Ordering::Relaxed).saturating_sub(f);
+            }
+        }
+        0
+    }
+
+    /// Whether this scope owns a slot (a nested open, a full table or aarch64 own none).
+    pub fn owns(&self) -> bool {
+        #[cfg(target_arch = "x86_64")]
+        {
+            self.slot.is_some()
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            false
+        }
+    }
+}
+
+impl Drop for ParkScope {
+    fn drop(&mut self) {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(i) = self.slot {
+            use core::sync::atomic::Ordering;
+            let tid = PARK_TID[i].load(Ordering::Acquire);
+            let w = self.waited_ms();
+            if PARK_FIRST[i].load(Ordering::Relaxed) != 0 {
+                PARK_MAX_MS.fetch_max(w, Ordering::Relaxed);
+                if !PARK_FIRST_SAID.swap(true, Ordering::AcqRel) {
+                    serial_println!("[blkbusy] park first who={} waited_ms={}", tid, w);
+                }
+            }
+            PARK_DEADLINE[i].store(0, Ordering::Release);
+            PARK_FIRST[i].store(0, Ordering::Relaxed);
+            PARK_LAST[i].store(0, Ordering::Relaxed);
+            PARK_NOPARK[i].store(0, Ordering::Release);
+            let _ = PARK_TID[i].compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Relaxed);
+        }
+    }
+}
+
+/// BLKBUSY: while held, the current task never parks (`with_unafs`: interrupts masked and the UnaFS `MOUNT` lock held).
+pub struct NoPark {
+    #[cfg(target_arch = "x86_64")]
+    slot: Option<usize>,
+}
+
+impl NoPark {
+    #[inline]
+    pub fn hold() -> NoPark {
+        #[cfg(target_arch = "x86_64")]
+        {
+            let slot = park_me().and_then(park_slot_of);
+            if let Some(i) = slot {
+                PARK_NOPARK[i].fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+            }
+            NoPark { slot }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        NoPark {}
+    }
+}
+
+impl Drop for NoPark {
+    #[inline]
+    fn drop(&mut self) {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(i) = self.slot {
+            PARK_NOPARK[i].fetch_sub(1, core::sync::atomic::Ordering::AcqRel); // balanced: the hold incremented this slot, and the scope outlives it
+        }
+    }
+}
+
+/// BLKBUSY: ONE park step for a refused claim / RMW / volume-lock wait at `site`. `NotMine` unless the current task owns a
+/// scope, holds no preempt-off count and no `NoPark`. The scope's first refusal stores its deadline. Then: the kill probe
+/// (armed -> `Stop`), the deadline (passed -> `Stop`), else `sleep_ticks(1)` -> `Slept`. No park site sleeps except here.
+pub fn busy_park(site: u8) -> ParkStep {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use core::sync::atomic::Ordering;
+        let Some(tid) = park_me() else { return ParkStep::NotMine };
+        let Some(i) = park_slot_of(tid) else { return ParkStep::NotMine };
+        if crate::arch::sched::preemptoff::witness().0 || PARK_NOPARK[i].load(Ordering::Acquire) != 0 {
+            return ParkStep::NotMine;
+        }
+        let now = crate::arch::ms();
+        let mut dl = PARK_DEADLINE[i].load(Ordering::Acquire);
+        if dl == 0 {
+            dl = now.saturating_add(park_bound_ms()).max(1);
+            PARK_DEADLINE[i].store(dl, Ordering::Release);
+            PARK_FIRST[i].store(now.max(1), Ordering::Relaxed);
+            PARK_WAITS.fetch_add(1, Ordering::Relaxed);
+        }
+        PARK_LAST[i].store(now.max(1), Ordering::Relaxed);
+        let waited = now.saturating_sub(PARK_FIRST[i].load(Ordering::Relaxed));
+        if crate::arch::sched::current_kill_armed() {
+            #[cfg(feature = "witness")]
+            let skip = PARK_SKIP_PROBE_ONCE.swap(false, Ordering::AcqRel);
+            #[cfg(not(feature = "witness"))]
+            let skip = false;
+            if !skip {
+                PARK_KILLED.fetch_add(1, Ordering::Relaxed);
+                park_say(tid, site, waited, "kill");
+                return ParkStep::Stop;
+            }
+        } else if now >= dl {
+            if PARK_FORCE_MS.load(Ordering::Acquire) != u64::MAX {
+                PARK_REFUSED_FORCED.fetch_add(1, Ordering::Relaxed);
+            } else {
+                PARK_REFUSED_REAL.fetch_add(1, Ordering::Relaxed);
+            }
+            park_say(tid, site, waited, "bound");
+            return ParkStep::Stop;
+        }
+        crate::arch::sched::sleep_ticks(1);
+        PARK_LAST[i].store(crate::arch::ms().max(1), Ordering::Relaxed);
+        ParkStep::Slept
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = site;
+        ParkStep::NotMine
+    }
+}
+
+/// BLKBUSY: a caller that keeps its old wait (`NotMine`) gave up at `site` — said (`why=inelig`) when it owns a scope, i.e.
+/// an x86 ring-3 path syscall refused while not eligible to park (preempt-off held, or `NoPark`).
+pub fn park_note_inelig(site: u8) {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(tid) = park_me() {
+        if park_slot_of(tid).is_some() {
+            park_say(tid, site, 0, "inelig");
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = site;
+}
+
+/// BLKBUSY: the refuse line, at most one per 1000 ms, with the count it suppressed; `released=` when the reap backstop has
+/// given slots back.
+#[cfg(target_arch = "x86_64")]
+fn park_say(tid: u64, site: u8, waited: u64, why: &str) {
+    use core::sync::atomic::Ordering;
+    let now = crate::arch::ms().max(1);
+    let last = PARK_SAY_AT.load(Ordering::Relaxed);
+    if last != 0 && now.saturating_sub(last) < 1000 {
+        PARK_SUPPRESSED.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    if PARK_SAY_AT.compare_exchange(last, now, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+        PARK_SUPPRESSED.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    let k = PARK_SUPPRESSED.swap(0, Ordering::Relaxed);
+    let r = PARK_KILLED_RELEASED.load(Ordering::Relaxed);
+    if r != 0 {
+        serial_println!("[blkbusy] refuse who={} site={} waited_ms={} why={} suppressed={} released={}", tid, park_site_word(site), waited, why, k, r);
+    } else {
+        serial_println!("[blkbusy] refuse who={} site={} waited_ms={} why={} suppressed={}", tid, park_site_word(site), waited, why, k);
+    }
+}
+
+/// BLKBUSY: `loan_shed_contend`'s save of the refuse line's rate-cap stamp (with its latch), and the restore.
+#[cfg(target_arch = "x86_64")]
+fn park_say_save() -> u64 {
+    PARK_SAY_AT.load(core::sync::atomic::Ordering::Relaxed)
+}
+#[cfg(target_arch = "x86_64")]
+fn park_say_restore(v: u64) {
+    PARK_SAY_AT.store(v, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// BLKBUSY: the reap backstop (x86 `reap_killed`, IF=0, scheduler stack): give back every park slot the dead task `tid`
+/// holds (CAS tid -> 0) and count them with `vol_freed`, the FAT volume slots `replace::release_dead_quiet` gave back.
+/// Atomics only; never prints (said by the next refuse line and the census). Ids are monotonic, so no live slot matches.
+pub fn park_release_dead(tid: u64, vol_freed: u32) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use core::sync::atomic::Ordering;
+        let mut n = vol_freed;
+        if tid != 0 {
+            for s in PARK_TID.iter() {
+                if s.compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+                    n += 1;
+                }
+            }
+        }
+        if n != 0 {
+            PARK_KILLED_RELEASED.fetch_add(n, Ordering::Relaxed);
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = (tid, vol_freed);
+}
+
+/// BLKBUSY (condition 3): a swap answered with `leaked` (old chain partly freed: lost clusters) — counted, said at most once
+/// per 1000 ms with the count it suppressed. Not a FAIL condition.
+pub fn note_swap_leaked(path: &str) {
+    use core::sync::atomic::Ordering;
+    PARK_LEAKED.fetch_add(1, Ordering::Relaxed);
+    let now = crate::arch::ms().max(1);
+    let last = LEAK_SAY_AT.load(Ordering::Relaxed);
+    if (last != 0 && now.saturating_sub(last) < 1000) || LEAK_SAY_AT.compare_exchange(last, now, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+        LEAK_SUPPRESSED.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    let k = LEAK_SUPPRESSED.swap(0, Ordering::Relaxed);
+    serial_println!("[blkbusy] swap leaked path={} (old chain partly freed; lost clusters) suppressed={}", path, k);
+}
+
+/// BLKBUSY: a ring-3 TRUNC (or kernel `put_file`) answered by the chain swap (the fixture's leg W reads it moved).
+pub fn note_trunc_swap() {
+    PARK_TRUNC_SWAPS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
+pub fn trunc_swaps() -> u32 {
+    PARK_TRUNC_SWAPS.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// BLKBUSY: the census counters `(waits, max_ms, refused_real, refused_forced, killed, released, declined, leaked)`.
+pub fn busy_counts() -> (u32, u64, u32, u32, u32, u32, u32, u32) {
+    use core::sync::atomic::Ordering;
+    (
+        PARK_WAITS.load(Ordering::Relaxed),
+        PARK_MAX_MS.load(Ordering::Relaxed),
+        PARK_REFUSED_REAL.load(Ordering::Relaxed),
+        PARK_REFUSED_FORCED.load(Ordering::Relaxed),
+        PARK_KILLED.load(Ordering::Relaxed),
+        PARK_KILLED_RELEASED.load(Ordering::Relaxed),
+        PARK_DECLINED_SCOPE.load(Ordering::Relaxed),
+        PARK_LEAKED.load(Ordering::Relaxed),
+    )
+}
+
+/// BLKBUSY: `:: BLKBUSY: waits= max_ms= refused= forced= killed= released= declined= leaked= -> PASS|FAIL ::` — FAIL iff an
+/// eligible caller outside a forced leg was refused past the bound. aarch64 never parks: `-> skip (no park)`.
+pub fn busy_census() {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let (w, m, r, f, k, rel, d, l) = busy_counts();
+        serial_println!(
+            ":: BLKBUSY: waits={} max_ms={} refused={} forced={} killed={} released={} declined={} leaked={} -> {} ::",
+            w, m, r, f, k, rel, d, l, if r > 0 { "FAIL" } else { "PASS" }
+        );
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    serial_println!(":: BLKBUSY: -> skip (no park) ::");
+}
+
+/// BLKBUSY fixture RAII: the bound forced to `ms` while it lives (refusals count FORCED); restored on every exit.
+pub struct ParkForce(u64);
+
+impl ParkForce {
+    pub fn set(ms: u64) -> ParkForce {
+        ParkForce(PARK_FORCE_MS.swap(ms, core::sync::atomic::Ordering::AcqRel))
+    }
+}
+
+impl Drop for ParkForce {
+    fn drop(&mut self) {
+        PARK_FORCE_MS.store(self.0, core::sync::atomic::Ordering::Release);
+    }
+}
+
+/// BLKBUSY fixture (witness): arm the one-shot "skip the kill probe once" hook (`false` disarms).
+#[cfg(all(target_arch = "x86_64", feature = "witness"))]
+pub fn park_skip_probe_once(on: bool) {
+    PARK_SKIP_PROBE_ONCE.store(on, core::sync::atomic::Ordering::Release);
+}
+
+/// BLKBUSY fixture: whether any park slot names `tid`.
+pub fn park_slot_names(tid: u64) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        park_slot_of(tid).is_some()
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = tid;
+        false
+    }
+}
+
+/// BLKBUSY fixture holder (x86): take the block loan through the ONE claim path, shed it (the Z71 KAT shape: the holder
+/// keeps the claim, unpublished and preemptible, so a masked claimant is refused at once), hold it `hold_ms` (sleeping),
+/// put it back. The shed's once-line and count are given back. `Err` = the loan was not taken.
+#[cfg(target_arch = "x86_64")]
+pub fn blkbusy_hold_loan(hold_ms: u64, held: &core::sync::atomic::AtomicU8) {
+    use core::sync::atomic::Ordering;
+    let Ok(l) = claim_xhci_for_io() else {
+        held.store(9, Ordering::Release);
+        return;
+    };
+    let n0 = LOAN_SHED_N.fetch_add(1, Ordering::Relaxed);
+    crate::arch::without_interrupts(|| xhci_loan_shed("blkbusy", 0));
+    let n1 = LOAN_SHED_N.load(Ordering::Relaxed);
+    LOAN_SHED_N.fetch_sub(n1.wrapping_sub(n0), Ordering::Relaxed);
+    held.store(1, Ordering::Release);
+    crate::arch::sched::sleep_ms(hold_ms);
+    drop(l);
+    held.store(2, Ordering::Release);
 }

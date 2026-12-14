@@ -221,14 +221,25 @@ pub(crate) fn vol_lock(by: &'static str, source: BlockSource) -> Option<VolGuard
         }
         #[cfg(feature = "witness")]
         VOL_WAITER[i].store(id, Ordering::SeqCst);
+        // BLKBUSY (SR10274): a masked waiter that is an eligible parker (an x86 ring-3 path syscall's scope) sleeps a tick per
+        // step until its scope's deadline, then answers busy; everyone else keeps the 4 x budget wait below.
+        let masked = crate::arch::irqs_masked();
+        if masked {
+            match crate::drivers::block::busy_park(crate::drivers::block::PARK_SITE_VOL) {
+                crate::drivers::block::ParkStep::Slept => continue,
+                crate::drivers::block::ParkStep::Stop => return None,
+                crate::drivers::block::ParkStep::NotMine => {}
+            }
+        }
         if crate::arch::now_cycles().wrapping_sub(start) >= budget {
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Ordering::Relaxed) {
                 serial_println!("[fatreplace] FAT volume lock busy by={} slot={} holder={:#x} (bounded wait over; nothing written)", by, i, VOL_OWNER[i].load(Ordering::SeqCst));
             }
+            crate::drivers::block::park_note_inelig(crate::drivers::block::PARK_SITE_VOL);
             return None;
         }
-        if crate::arch::irqs_masked() {
+        if masked {
             core::hint::spin_loop();
         } else {
             crate::hlt();
@@ -236,8 +247,28 @@ pub(crate) fn vol_lock(by: &'static str, source: BlockSource) -> Option<VolGuard
     }
 }
 
-/// `lockowner::release_dead`: every FAT volume slot the dead task `tid` holds goes back, said once.
+/// `lockowner::release_dead`: every FAT volume slot the dead task `tid` holds goes back, said once per slot.
 pub(crate) fn release_dead(tid: u64) {
+    let mut mask = 0u32;
+    release_dead_inner(tid, &mut mask);
+    for i in 0..SLOTS {
+        if mask & (1 << i) != 0 {
+            serial_println!("[fatreplace] FAT volume lock released on death slot={} tid={}", i, tid);
+        }
+    }
+}
+
+/// BLKBUSY (SR10274): [`release_dead`] without its print, for x86 `reap_killed` (the scheduler stack, IF=0: atomics only).
+/// The number of slots given back. Ids are monotonic (`NEXT_TID`), so a live task's slot never matches.
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn release_dead_quiet(tid: u64) -> u32 {
+    let mut mask = 0u32;
+    release_dead_inner(tid, &mut mask);
+    mask.count_ones()
+}
+
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+fn release_dead_inner(tid: u64, mask: &mut u32) {
     if tid == 0 {
         return;
     }
@@ -246,7 +277,7 @@ pub(crate) fn release_dead(tid: u64) {
             VOL_DEPTH[i].store(0, Ordering::SeqCst);
             VOL_OWNER[i].store(0, Ordering::SeqCst);
             VOL_LOCK[i].store(false, Ordering::SeqCst);
-            serial_println!("[fatreplace] FAT volume lock released on death slot={} tid={}", i, tid);
+            *mask |= 1 << i;
         }
     }
 }
