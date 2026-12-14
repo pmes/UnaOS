@@ -635,6 +635,42 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         }
         let _ = mt.unlink(cf, KERNEL_PRINCIPAL);
         let _ = mt.remove_dir(cd, KERNEL_PRINCIPAL);
+        // PATHAUTH3 R2.0 (SR10269) doubt-not-enoent: a chain of 66 row-less folders under the scratch; the walk from the
+        // deepest one exceeds WALK_MAX before it meets a row (Doubt). A stranger asking for an absent name there must
+        // get -EACCES ("the kernel could not decide"), never -ENOENT ("absent").
+        const DEPTH: usize = 66;
+        let mut deep = String::from("/var/tmp/pawit-d");
+        let laid = crate::fs::unafs::with_unafs_write(|fs| {
+            let mut d = fs.resolve_path("/var/tmp").ok()?;
+            d = fs.mkdir(d, String::from("pawit-d")).ok()?;
+            for _ in 0..DEPTH {
+                d = fs.mkdir(d, String::from("d")).ok()?;
+            }
+            Some(())
+        })
+        .ok()
+        .flatten()
+        .is_some();
+        for _ in 0..DEPTH {
+            deep.push_str("/d");
+        }
+        if laid {
+            let absent = alloc::format!("{}/pawit-absent", deep);
+            let rc = door(una_abi::SYS_PATH_READ, &absent, 0, 0, &[], STRANGER).map(|r| r.0).unwrap_or(0);
+            let ok = rc == una_abi::EACCES;
+            serial_println!("[pathauth] probe=doubt-not-enoent depth={} as={} -> rc={} {}", DEPTH + 1, STRANGER, rc, if ok { "refused" } else { "SERVED (hole: a Doubt said absent or served)" });
+            if ok { t.refused += 1 } else { t.hole("doubt-not-enoent") }
+        } else {
+            serial_println!("[pathauth] probe=doubt-not-enoent skip (could not lay the chain)");
+        }
+        let mut p = deep.clone();
+        for _ in 0..=DEPTH {
+            let _ = mt.remove_dir(&p, KERNEL_PRINCIPAL);
+            match p.rfind('/') {
+                Some(i) => p.truncate(i),
+                None => break,
+            }
+        }
     }
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
     {
