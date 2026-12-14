@@ -3400,6 +3400,12 @@ fn shell_relics_native_witness() {
     const A: &str = "/RELIC1.TXT";
     const B: &str = "/RELIC2.TXT";
     const C: &str = "/RELIC3.TXT";
+    // FIXTURESAFE (SR10275): the legs write, move over and remove these names, so one already there (the person's)
+    // SKIPs the witness and is left as it is.
+    if let Some(n) = [A, B, C].iter().find(|p| vfs_mount_table().stat(p).is_ok()) {
+        serial_println!(":: TSTE: shell.relics.write -> SKIP reason=name-exists name={} ::", n);
+        return;
+    }
 
     // 1. `write` (was `uwrite`) — read back through the mount table, byte for byte.
     let got = say(&|c: &mut Console| fs_write(c, A, b"relics-one"));
@@ -3500,6 +3506,10 @@ fn shell_relics_native_witness() {
             Some(far_prefix) if matches!(mt.write_veto("/"), Ok(Some(_)))
                 || matches!(mt.write_veto(&far_prefix), Ok(Some(_))) => serial_println!(
                 ":: relics: / or {} refuses writes — shell.relics.mv.xvol skipped ::", far_prefix),
+            // FIXTURESAFE (SR10275): a probe already on either side (the person's, or a red earlier run's) SKIPs the
+            // leg and is left as it is; before, both were unlinked first. Each scrub below is of what the leg wrote.
+            Some(far_prefix) if mt.stat(&vfs_join("/", XV)).is_ok() || mt.stat(&vfs_join(&far_prefix, XV)).is_ok() => serial_println!(
+                ":: TSTE: shell.relics.mv.xvol -> SKIP reason=name-exists name={} (/ or {}) ::", XV, far_prefix),
             Some(far_prefix) => {
                 let native = vfs_join("/", XV);
                 let far = vfs_join(&far_prefix, XV);
@@ -3507,7 +3517,6 @@ fn shell_relics_native_witness() {
                     let _ = mt.unlink(&native, SHELL_PRINCIPAL);
                     let _ = mt.unlink(&far, SHELL_PRINCIPAL);
                 };
-                scrub(); // a red earlier run may have left the probe on either side
                 // THE PREMISE, ASSERTED: two volumes, and the table says so. If this ever answers
                 // `true` the leg is testing a same-volume move and must red, not quietly pass.
                 let two_volumes = mt.same_volume(&native, &far) == Ok(false)
@@ -4297,7 +4306,15 @@ pub fn layout_mv_witness() {
             }
         }
     };
-    scrub(); // a previous red run may have left one of these somewhere
+    // FIXTURESAFE (SR10275): a probe name already there (the person's, or a previous red run's) SKIPs, left as it is;
+    // before, all six were unlinked first. Every unlink below is then of a name this run made.
+    for dir in [BOOT, APPS] {
+        for leaf in [N1, N2, N3] {
+            if mt.stat(&vfs_join(dir, leaf)).is_ok() {
+                return serial_println!(":: TSTE: layout.mv -> SKIP reason=name-exists name={} ::", vfs_join(dir, leaf));
+            }
+        }
+    }
 
     // THE TWO DIRECTIONS ARE INDEPENDENT: each stages its OWN probe rather than consuming the
     // other's output. Chaining them would make direction 1's failure hide direction 2's assertion
@@ -4612,6 +4629,11 @@ fn vfsroute_native_witness() {
     }
     let say = |f: &dyn Fn(&mut Console)| -> String { witness_capture(|c| f(c)).join(" | ") };
     const F: &str = "/VFSR1.TXT";
+    // FIXTURESAFE (SR10275): leg 4 `rm`s the name, so a /VFSR1.TXT already there (the person's) SKIPs and is left as it is.
+    if listed("VFSR1.TXT") {
+        serial_println!(":: TSTE: vfsroute.touch -> SKIP reason=name-exists name={} ::", F);
+        return;
+    }
 
     // 1. `touch` lands on the NATIVE volume, and `ls` — the read verb, through the mount table —
     //    sees it. Two different verbs, one fact.
@@ -8561,15 +8583,19 @@ pub(crate) fn lfnmv_witness(arch: &str, sys_rc: i64, sys_want: i64) {
     let before = names(&mt);
     let sys_untouched = !before.iter().any(|n| longish(n));
     let scrub = |mt: &crate::fs::vfs::MountTable, extra: &[String]| {
-        for leaf in [LFNMV_SRC, LFNMV_LONG, LFNMV_SYS_LONG] {
+        for leaf in [LFNMV_SRC, LFNMV_LONG] {
             let _ = mt.unlink(&vfs_join(LFNMV_DIR, leaf), SHELL_PRINCIPAL);
         }
         for leaf in extra {
             let _ = mt.unlink(&vfs_join(LFNMV_DIR, leaf), SHELL_PRINCIPAL);
         }
     };
-    let leftovers: Vec<String> = before.iter().filter(|n| longish(n)).cloned().collect();
-    scrub(&mt, &leftovers);
+    // FIXTURESAFE (SR10275): nothing already in /boot is unlinked. Before, every LONGNA* file there and the three probe
+    // names were unlinked first. A LONGNA* name present now still reds `sys_untouched` (it may be the SYS_RENAME leg's
+    // residue), and is left as it is; the shell leg's two names are this run's own or the witness SKIPs.
+    if let Some(n) = before.iter().find(|n| [LFNMV_SRC, LFNMV_LONG].iter().any(|l| n.eq_ignore_ascii_case(l))) {
+        return serial_println!(":: LFNMV: -> SKIP reason=name-exists name={}/{} ({}) ::", LFNMV_DIR, n, arch);
+    }
     // (2) THE SHELL LEG: stage an 8.3 file with known bytes, then the operator's `mv` to a long name.
     let src = vfs_join(LFNMV_DIR, LFNMV_SRC);
     let dst = vfs_join(LFNMV_DIR, LFNMV_LONG);
