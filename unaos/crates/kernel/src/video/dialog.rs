@@ -215,6 +215,78 @@ pub fn blocks_owner(owner: u64) -> bool {
     ST.lock().cur.map(|d| d.owner != 0 && d.owner == owner).unwrap_or(false)
 }
 
+/// VUGF2 B1 (CLOSEHOLD): does `owner` have a dialog of its own up OR queued? `bus_fulfil` answers 0 for a sheet that
+/// [`post`] queued behind another owner's, so the app holds "my sheet is up" while it waits in `pend`; the close bound
+/// (x86 `appquit_bound_task`) asks this, not [`blocks_owner`], so a queued sheet holds the close as a shown one does.
+pub fn asks_owner(owner: u64) -> bool {
+    if owner == 0 {
+        return false;
+    }
+    let g = ST.lock();
+    g.cur.map_or(false, |d| d.owner == owner) || g.pend.map_or(false, |d| d.owner == owner)
+}
+
+// VUGF2 condition 1: an owner's dialogs die with its process. Each arch's slot teardown (`clear_handle_row`, the path
+// `exit`, the KillSwitch reap, the close box's kill and Activity's kill all funnel through) calls [`owner_gone`],
+// which only records the owner: it takes no lock and touches no `wm` row, because teardown runs under callers that may
+// hold either. [`service`] then drops the owner's `cur` and `pend` through [`drop_owner`] on its next pass. Eight
+// slots: more than eight teardowns between two passes are counted in `GONE_LOST`, never blocked on.
+const GONE_N: usize = 8;
+static GONE: [AtomicU64; GONE_N] = [const { AtomicU64::new(0) }; GONE_N];
+static GONE_LOST: AtomicU32 = AtomicU32::new(0);
+
+/// Record that `owner`'s process is gone (lock-free; teardown-safe). See the note above.
+pub fn owner_gone(owner: u64) {
+    if owner == 0 {
+        return;
+    }
+    for s in &GONE {
+        if s.compare_exchange(0, owner, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            return;
+        }
+    }
+    GONE_LOST.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Drop `owner`'s dialog on the glass (closing its row, as [`answer`] does, but with NO reply: the poster is gone) and its
+/// queued one. A dropped `cur` lets the pending dialog (another owner's) rise at once. Returns (cur dropped, pend dropped).
+pub fn drop_owner(owner: u64) -> (bool, bool) {
+    if owner == 0 {
+        return (false, false);
+    }
+    let (cur, pend, win) = {
+        let mut g = ST.lock();
+        let pend = g.pend.map_or(false, |d| d.owner == owner);
+        if pend {
+            g.pend = None;
+        }
+        let cur = g.cur.filter(|d| d.owner == owner);
+        let win = if cur.is_some() {
+            g.cur = None;
+            g.deadline = 0;
+            core::mem::replace(&mut g.win, wm::WIN_NONE)
+        } else {
+            wm::WIN_NONE
+        };
+        (cur, pend, win)
+    };
+    if win != wm::WIN_NONE {
+        wm::clear_modal_top(win);
+        wm::close(win);
+    }
+    #[cfg(feature = "login")]
+    if cur.is_some_and(|d| d.screen) {
+        crate::video::crystal::login::screen_regain();
+    }
+    if cur.is_some() || pend {
+        serial_println!("[dialog] owner-gone owner={} cur={} pend={} lost={}", owner, cur.is_some() as u8, pend as u8, GONE_LOST.load(Ordering::Relaxed));
+    }
+    if cur.is_some() {
+        open_pending();
+    }
+    (cur.is_some(), pend)
+}
+
 /// Button `i` of `nb` in logical px: right-aligned, the default (last) rightmost.
 fn btn_rect(i: u8, nb: u8) -> (usize, usize, usize, usize) {
     let from_right = (nb - 1 - i) as usize;
@@ -402,6 +474,12 @@ pub fn answer(a: Answer) {
 
 /// The service (the storage pass): open a pending dialog, slide a sheet, count down, expire.
 pub fn service() {
+    for g in &GONE {
+        let o = g.swap(0, Ordering::AcqRel);
+        if o != 0 {
+            drop_owner(o); // VUGF2 condition 1: the teardown's record, acted on here (window-safe)
+        }
+    }
     open_pending();
     let (cur, win, deadline, shown, slide, at) = {
         let Some(g) = ST.try_lock() else { return };

@@ -14994,6 +14994,8 @@ pub fn clear_handle_row(slot: usize) {
     // generation bump above also retires this slot's thread-table rows for the lazy scavenge in
     // `sys_thread_spawn` — a killed threaded program leaks no rows permanently.
     user_input_revoke_slot(slot);
+    #[cfg(feature = "wc")]
+    crate::video::dialog::owner_gone(crate::video::wm::owner_of_launch(slot as u64)); // VUGF2 condition 1: the dying tenant's dialogs are dropped at the next dialog::service pass
     // VUGPAUSE-2/x86: and the park flag — THE ONLY PLACE IT MAY BE CLEARED other than by the parker
     // itself on its normal return. `user_input_revoke_slot` above resets the ring but must not touch
     // this, because `clear_input_row` is shared with the focus-ARRIVAL path; see `USER_INPUT_PARKED`.
@@ -30299,7 +30301,7 @@ fn appquit_bound_task(arg: usize) {
             serial_println!("[sysmenu] quit owner={:#x} answer=closed after_ms={}", owner, waited);
             return;
         }
-        if crate::video::dialog::blocks_owner(owner) {
+        if crate::video::dialog::asks_owner(owner) {
             APPQUIT_PENDING.fetch_and(!(1u64 << owner), Ordering::AcqRel);
             serial_println!("[sysmenu] quit owner={:#x} answer=asked after_ms={}", owner, waited);
             return;
