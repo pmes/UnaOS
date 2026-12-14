@@ -72,16 +72,16 @@ impl Viewer {
     pub fn open_with(path: &str, size: (u32, u32), preset: Preset, prefs: photo::PhotoPrefs) -> Result<Viewer, String> {
         let p = std::path::Path::new(path);
         let title = p.file_name().and_then(|s| s.to_str()).unwrap_or("vug").to_string();
-        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let kind = vugface_core::session::kind_of(path); // VUGF2 C1: what a file is by its name, the core's rule
         // VUGFACESAVE (SR534): a .vug document opens as itself (and saves back over itself).
-        if ext == "vug" {
+        if kind == vugface_core::session::Kind::Doc {
             return Viewer::open_vug(path, &title, size, preset).map(|v| v.under_photo(prefs)); // VUGDOCPHOTOREF (SR652): a document naming a photo lays it under itself
         }
-        let mesh = matches!(ext.as_str(), "stl" | "ply" | "obj");
+        let mesh = kind == vugface_core::session::Kind::Mesh;
         let mut v = None;
         if !mesh {
             let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-            if matches!(ext.as_str(), "png" | "jpg" | "jpeg") || pixel_core::sniff(&bytes).is_some() {
+            if kind == vugface_core::session::Kind::Photo || pixel_core::sniff(&bytes).is_some() {
                 v = Some(Viewer::open_photo_with(&bytes, &title, size, preset, photo::PITCH_MM, prefs).map_err(|e| format!("{path}: {e}"))?); // VUGFACEPHOTOCAMERAPREF (SR576)
             }
         }
@@ -89,7 +89,7 @@ impl Viewer {
             Some(v) => v,
             None => Viewer::new(model::open(path)?, &title, size, preset),
         };
-        v.save_to = Some(p.with_extension("vug")); if let Some(ph) = v.view.ext.photo.as_mut() { ph.crop.source = Some(p.to_path_buf()); } v.photo_doc = v.view.ext.photo.is_some().then(|| (p.to_path_buf(), photo::PITCH_MM)); // VUGDOCPHOTOREF (SR652): the photo the document is drawn over; VUGFACESAVE (SR534): `<stem>.vug` beside a mesh / photo; VUGFACEPHOTOCROPSAVE (SR640): the photo's own file, where its crop is saved beside
+        v.save_to = Some(std::path::PathBuf::from(vugface_core::session::save_target(path))); // VUGF2 C1: the core's save-target rule if let Some(ph) = v.view.ext.photo.as_mut() { ph.crop.source = Some(p.to_path_buf()); } v.photo_doc = v.view.ext.photo.is_some().then(|| (p.to_path_buf(), photo::PITCH_MM)); // VUGDOCPHOTOREF (SR652): the photo the document is drawn over; VUGFACESAVE (SR534): `<stem>.vug` beside a mesh / photo; VUGFACEPHOTOCROPSAVE (SR640): the photo's own file, where its crop is saved beside
         Ok(v)
     }
 
@@ -141,7 +141,7 @@ impl Viewer {
     /// plain `s` when no edit, pull or gesture holds the keys; the title follows the document.
     pub fn key(&mut self, k: &str) -> bool {
         if let Some(r) = self.view.help_key(k) { return r; } if let Some(r) = self.line_key(k) { self.retitle(); return r; } if let Some(r) = self.save_as_key(k) { self.retitle(); return r; } // VUGFACEGDTREPORTOPEN (SR581): the `:` line and the report sheet first (none while Save As is open); VUGFACESAVEAS (SR539): the open Save As field takes every key first
-        let save = k == "Meta+s" || (k == "s" && !journal::busy(&self.view.design) && self.view.fillet.is_none());
+        let save = vugface_core::session::save_key(&self.view, k); // VUGF2 C1: the save predicate, the core's
         let r = if save {
             let _ = self.save();
             true
@@ -200,8 +200,8 @@ impl Viewer {
 
 // ---- VUGFACESAVE (SR534): the save road ----
 
-/// Half the side of the ground quad a document opens over (mm): the photo paper's shape, a base model for the view.
-pub const GROUND_MM: f64 = 50.0;
+/// Half the side of the ground quad a document opens over (mm): the core's since VUGF2 C1 (`vugface_core::session`).
+pub use vugface_core::session::GROUND_MM;
 
 impl Viewer {
     /// A .vug document: doc_core's reader (a refusal named by line), then [`Viewer::open_doc`]; `s` writes it back.
@@ -221,47 +221,48 @@ impl Viewer {
     /// A document as the face: regenerated through the journal (a replay failure named by line), over a ground quad
     /// at z = 0; the open sketch is the face, the solids the body, the camera homed on what is shown. Clean.
     pub fn open_doc(doc: doc_core::Doc, title: &str, size: (u32, u32), preset: Preset) -> Result<Viewer, String> {
-        let g = GROUND_MM;
-        let ground = Model::from_triangles(&[[-g, -g, 0.0], [g, -g, 0.0], [g, g, 0.0], [-g, g, 0.0]], &[[0, 1, 2], [0, 2, 3]])?;
+        let (view, ground) = vugface_core::session::open_doc::<view::Ext>(doc, size, preset)?; // VUGF2 C1: the core's open
         let mut v = Viewer::new(ground, title, size, preset);
-        let r = v.view.design.journal.load(doc)?;
-        v.view.design.face = r.face;
-        v.view.design.body = r.body;
-        match v.view.design.shown() {
-            Some(m) => v.view.home(&m),
-            None => v.view.home(&v.model),
-        }
+        v.view = view;
         v.retitle();
         Ok(v)
     }
 
     /// Write the document (doc_core's writer) to `save_to` atomically: no target names "no file"; an existing file the
     /// face neither opened nor wrote is refused by name (Save As chooses another: VUGFACESAVEAS). The outcome is the corner line.
+    /// VUGF2 C1: the sequence is the core's (`vugface_core::session::save_doc`); this face's [`HostDisk`] is the write.
     pub fn save(&mut self) -> Result<std::path::PathBuf, String> {
-        let out = self.save_inner();
-        self.view.design.journal.disk = Some(match &out {
-            Ok(p) => Ok(format!("saved {}", p.file_name().and_then(|s| s.to_str()).unwrap_or(""))),
-            Err(e) => Err(e.clone()),
-        });
+        let target = self.save_to.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let mut io = HostDisk { photo_doc: self.photo_doc.clone(), photo_frame: self.photo_frame };
+        let out = vugface_core::session::save_doc(&mut self.view.design.journal, target.as_deref(), &mut self.claimed, &mut io);
         self.retitle();
-        out
+        out.map(|()| self.save_to.clone().unwrap_or_default())
     }
 
-    fn save_inner(&mut self) -> Result<std::path::PathBuf, String> {
-        let path = self.save_to.clone().ok_or("no file: Cmd+Shift+S saves as")?;
-        if !self.claimed && path.exists() {
-            return Err(format!("{} exists: open it to change it", path.display()));
-        }
-        let text = self.view.design.journal.save_text(); // VUGFACECUT (SR1343): the core's save text (doc_core upgrade + write)
-        write_atomic(&path, self.photo_text(&path, &text))?; // VUGDOCPHOTOREF (SR652): the photo line after the header; the journal keeps the document's own text
-        self.view.design.journal.mark_saved(text);
-        self.claimed = true;
-        Ok(path)
-    }
-
-    /// The title: the bare name, with `*` while the document differs from the last saved text.
+    /// The title: the bare name, with `*` while the document differs from the last saved text (the core's rule).
     fn retitle(&mut self) {
-        self.title = if self.view.design.journal.dirty() { format!("{}*", self.name) } else { self.name.clone() };
+        self.title = vugface_core::session::title(&self.name, &self.view.design.journal);
+    }
+}
+
+/// VUGF2 C1: this face's platform write for the core's save — the photo line after the header (VUGDOCPHOTOREF SR652;
+/// the journal keeps the document's own text), then [`write_atomic`]; the corner says `saved <file name>`.
+struct HostDisk {
+    photo_doc: Option<(std::path::PathBuf, f64)>,
+    photo_frame: Option<[[f64; 3]; 3]>,
+}
+
+impl vugface_core::session::DiskIo for HostDisk {
+    fn exists(&self, path: &str) -> bool {
+        std::path::Path::new(path).exists()
+    }
+    fn file_text(&self, path: &str, j: &journal::Journal, text: &str) -> String {
+        photo_text(&j.doc, self.photo_doc.as_ref(), self.photo_frame, std::path::Path::new(path), text)
+    }
+    fn replace(&mut self, path: &str, bytes: &[u8]) -> Result<String, String> {
+        let p = std::path::Path::new(path);
+        write_atomic(p, bytes)?;
+        Ok(format!("saved {}", p.file_name().and_then(|s| s.to_str()).unwrap_or("")))
     }
 }
 
@@ -475,23 +476,22 @@ fn relative(to: &std::path::Path, dir: &std::path::Path) -> std::path::PathBuf {
     out
 }
 
-impl Viewer {
-    /// The file text `s` writes to `path`: the journal's document with the `photo` statement first (doc_core's ONE
-    /// writer), else `text` (no photo, or the document already names one).
-    fn photo_text(&self, path: &std::path::Path, text: &str) -> String {
-        let doc = &self.view.design.journal.doc;
-        let Some((photo, pitch_mm)) = &self.photo_doc else { return text.to_string() };
-        if doc.stmts.iter().any(|s| matches!(s, doc_core::Stmt::Photo { .. })) {
-            return text.to_string();
-        }
-        let rel = relative(photo, path.parent().unwrap_or(std::path::Path::new(""))).to_string_lossy().into_owned();
-        let mut stmts = Vec::with_capacity(doc.stmts.len() + 1);
-        let h = self.photo_frame.map(|h| [h[0][0], h[0][1], h[0][2], h[1][0], h[1][1], h[1][2], h[2][0], h[2][1], h[2][2]]); // VUGDOCPHOTOREFCROP (SR660): the frame, row-major, when the document is drawn in one
-        stmts.push(doc_core::Stmt::Photo { path: rel, pitch_mm: *pitch_mm, h });
-        stmts.extend(doc.stmts.iter().cloned());
-        doc_core::write(&doc_core::Doc { tol: doc.tol, stmts, lines: Vec::new() })
+/// The file text `s` writes to `path`: the journal's document with the `photo` statement first (doc_core's ONE
+/// writer), else `text` (no photo, or the document already names one). VUGF2 C1: a free fn, read by [`HostDisk`].
+fn photo_text(doc: &doc_core::Doc, photo_doc: Option<&(std::path::PathBuf, f64)>, photo_frame: Option<[[f64; 3]; 3]>, path: &std::path::Path, text: &str) -> String {
+    let Some((photo, pitch_mm)) = photo_doc else { return text.to_string() };
+    if doc.stmts.iter().any(|s| matches!(s, doc_core::Stmt::Photo { .. })) {
+        return text.to_string();
     }
+    let rel = relative(photo, path.parent().unwrap_or(std::path::Path::new(""))).to_string_lossy().into_owned();
+    let mut stmts = Vec::with_capacity(doc.stmts.len() + 1);
+    let h = photo_frame.map(|h| [h[0][0], h[0][1], h[0][2], h[1][0], h[1][1], h[1][2], h[2][0], h[2][1], h[2][2]]); // VUGDOCPHOTOREFCROP (SR660): the frame, row-major, when the document is drawn in one
+    stmts.push(doc_core::Stmt::Photo { path: rel, pitch_mm: *pitch_mm, h });
+    stmts.extend(doc.stmts.iter().cloned());
+    doc_core::write(&doc_core::Doc { tol: doc.tol, stmts, lines: Vec::new() })
+}
 
+impl Viewer {
     /// The opened document over its photo: none named, itself; the photo unreadable, itself with the corner `photo:
     /// missing <path>`; unmeasured, itself with `photo: refused <path>: <why>`; else THE photo road on its bytes and pitch
     /// under the camera's `prefs`, the document's design (journal, face, body) swapped in, `save_to` / `claimed` / the
