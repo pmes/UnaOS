@@ -598,6 +598,30 @@ pub const FRESH_HOLD_MAX: usize = 2048;
 /// chunk never spills.
 pub const CHUNK_BLOCKS: u64 = FRESH_HOLD_MAX as u64 / 2;
 
+/// UNAFSPERMIT (SR10262, R2-7): the room charge of each verb past its data blocks — ONE source of truth, read by the
+/// verbs' room checks and exported for the cloud's fit (`usage_core`). `write_data`: the inode block.
+pub const ROOM_MARGIN_WRITE_DATA: u64 = 1;
+/// UNAFSPERMIT (SR10262): `truncate_data` growth: the inode block and the CoW'd tail block.
+pub const ROOM_MARGIN_TRUNCATE: u64 = 2;
+/// UNAFSPERMIT (SR10262): `replace_data`: the inode block and the version's ledger rewrite.
+pub const ROOM_MARGIN_REPLACE_DATA: u64 = 2;
+/// UNAFSPERMIT (SR10262): `replace_fresh`: the new inode block, the old one's release and the ledger; its full charge
+/// also counts the spilled attributes, the inode's own extent spill, the carried ring's store and the directory's
+/// rewrite ([`UnaFS::replace_fresh`]).
+pub const ROOM_MARGIN_REPLACE_FRESH: u64 = 3;
+
+/// UNAFSPERMIT (SR10262, R3-B1(a)): whether an attribute spills to its own extents instead of riding inline in the
+/// inode — the ONE test both [`create_file_with_attrs_inner`](UnaFS::create_file_with_attrs_inner) and the
+/// `replace_fresh` room charge read, so the charge and the spill cannot disagree.
+fn attr_spills(value: &AttributeValue) -> bool {
+    match value {
+        AttributeValue::Vector(v) => v.len() > 64, // > 256 bytes
+        AttributeValue::Blob(b) => b.len() > 256,
+        AttributeValue::String(s) => s.len() > 256,
+        _ => false,
+    }
+}
+
 /// UNAFSWRITE3 (B872): a chunked write's cursor — the write `(inode, offset, len)` and the bytes of it already landed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ChunkAt {
@@ -3153,8 +3177,8 @@ impl<D: BlockDevice> UnaFS<D> {
 
     fn write_data_staged(&mut self, inode_id: u64, offset: u64, data: &[u8]) -> Result<(), FileSystemError> {
         let (at, part) = self.chunk_span(inode_id, offset, data)?; // UNAFSWRITE3 HELDCAP (B872): this run's part
-        let need = (part.len() as u64).div_ceil(BLOCK_SIZE).saturating_add(1);
-        self.nospace_room(need, |fs| {
+        let need = (part.len() as u64).div_ceil(BLOCK_SIZE).saturating_add(ROOM_MARGIN_WRITE_DATA);
+        self.nospace_room(|_| Ok(need), |fs| {
             fs.write_data_inner(inode_id, offset + at, part)?;
             fs.maybe_commit()
         })?;
@@ -3221,9 +3245,11 @@ impl<D: BlockDevice> UnaFS<D> {
     /// must LAND before the retry can spend its room, and why no second free list exists.
     fn nospace_room(
         &mut self,
-        need: u64,
+        need: impl FnOnce(&mut Self) -> Result<u64, FileSystemError>,
         mut op: impl FnMut(&mut Self) -> Result<(), FileSystemError>,
     ) -> Result<(), FileSystemError> {
+        let mut need = Some(need);
+        let mut need_n = 0u64;
         let own = self.autocommit || (self.fresh_hold && !self.has_staged()); // UNAFSWRITE2 (B861)
         self.again = None; // UNAFSWRITE3 (B872)
         let r0 = op(self);
@@ -3237,8 +3263,18 @@ impl<D: BlockDevice> UnaFS<D> {
                 r = Err(FileSystemError::MustRemount);
                 break;
             }
+            if let Some(f) = need.take() {
+                // UNAFSPERMIT (SR10262): the charge is read off the committed tree, once, only when room is short.
+                need_n = match f(self) {
+                    Ok(n) => n,
+                    Err(e) => {
+                        r = Err(e);
+                        break;
+                    }
+                };
+            }
             let room = self.version_ledger().map(|l| l.kept()).unwrap_or(0);
-            if room == 0 || self.free_blocks().saturating_add(room) < need {
+            if room == 0 || self.free_blocks().saturating_add(room) < need_n {
                 break;
             }
             match self.version_drop_oldest() {
@@ -3326,8 +3362,8 @@ impl<D: BlockDevice> UnaFS<D> {
 
     fn truncate_data_staged(&mut self, inode_id: u64, new_size: u64) -> Result<(), FileSystemError> {
         let size = self.read_inode(inode_id)?.size;
-        let need = new_size.saturating_sub(size).div_ceil(BLOCK_SIZE).saturating_add(2);
-        self.nospace_room(need, |fs| fs.truncate_data_once(inode_id, new_size))
+        let need = new_size.saturating_sub(size).div_ceil(BLOCK_SIZE).saturating_add(ROOM_MARGIN_TRUNCATE);
+        self.nospace_room(|_| Ok(need), |fs| fs.truncate_data_once(inode_id, new_size))
     }
 
     fn truncate_data_once(&mut self, inode_id: u64, new_size: u64) -> Result<(), FileSystemError> {
@@ -3478,8 +3514,8 @@ impl<D: BlockDevice> UnaFS<D> {
 
     fn replace_data_staged(&mut self, inode_id: u64, data: &[u8], keep_version: bool, own: &mut Own<()>) -> Result<(), FileSystemError> {
         self.chunk = None; // a driver's chunk cursor never outlives into a replace
-        let need = (data.len() as u64).div_ceil(BLOCK_SIZE).saturating_add(2);
-        self.nospace_room(need, |fs| {
+        let need = (data.len() as u64).div_ceil(BLOCK_SIZE).saturating_add(ROOM_MARGIN_REPLACE_DATA);
+        self.nospace_room(|_| Ok(need), |fs| {
             own.made = None;
             own.commit = None;
             fs.replace_data_once(inode_id, data, keep_version)?;
@@ -3581,13 +3617,73 @@ impl<D: BlockDevice> UnaFS<D> {
         own: &mut Own<(u64, Option<u64>)>,
     ) -> Result<(), FileSystemError> {
         self.chunk = None; // a driver's chunk cursor never outlives into a replace
-        let need = (data.len() as u64).div_ceil(BLOCK_SIZE).saturating_add(3);
-        self.nospace_room(need, |fs| {
+        self.nospace_room(|fs| fs.replace_fresh_need(parent_id, name, attributes, data), |fs| {
             own.made = None;
             own.commit = None;
             own.made = Some(fs.replace_fresh_once(parent_id, name, attributes, data)?);
             fs.own_commit(&mut own.commit)
         })
+    }
+
+    /// UNAFSPERMIT (SR10262, R3-B1(a), condition 1): `replace_fresh`'s room charge, an upper bound of the blocks the op
+    /// takes, read off the committed tree: the data blocks, [`ROOM_MARGIN_REPLACE_FRESH`], every spilled attribute
+    /// ([`attr_spills`], its `codec` bytes), the new inode's own extent spill (its inline room after its inline
+    /// attributes, at worst one extent per data block), the carried ring's store (the old inode's ring plus the
+    /// replaced contents, R3-C-1) and the parent directory's rewrite (its record plus the new entry; metadata that the
+    /// op allocates after its data).
+    fn replace_fresh_need(
+        &mut self,
+        parent_id: u64,
+        name: &str,
+        attributes: &BTreeMap<String, AttributeValue>,
+        data: &[u8],
+    ) -> Result<u64, FileSystemError> {
+        let blocks = |n: usize| (n as u64).div_ceil(BLOCK_SIZE);
+        let data_blocks = blocks(data.len());
+        let mut need = data_blocks.saturating_add(ROOM_MARGIN_REPLACE_FRESH);
+        let mut stub = Inode::new(0, FileKind::File);
+        stub.parent = parent_id;
+        stub.name = Some(String::from(name));
+        stamp_all(&mut stub);
+        let any = Extent { logical_offset: u64::MAX, physical_block: u64::MAX, length: u64::MAX };
+        for (key, value) in attributes {
+            if attr_spills(value) {
+                let n = blocks(crate::codec::serialize(value)?.len());
+                need = need.saturating_add(n);
+                stub.large_attributes.insert(key.clone(), alloc::vec![any.clone(); n.max(1) as usize]);
+            } else {
+                stub.attributes.insert(key.clone(), value.clone());
+            }
+        }
+        let parent = self.read_inode(parent_id)?;
+        if parent.kind != FileKind::Directory {
+            return Ok(need);
+        }
+        let entry = DirEntry { name: String::from(name), inode_id: u64::MAX, kind: FileKind::File };
+        let entry_len = crate::codec::serialize(&alloc::vec![entry])?.len();
+        need = need.saturating_add(blocks((parent.size as usize).saturating_add(entry_len)).saturating_add(1));
+        let entries = if parent.size > 0 { self.ls(parent_id)? } else { Vec::new() };
+        let mut vt_extra = 0usize;
+        if let Some(e) = entries.iter().find(|e| e.name == name && e.kind == FileKind::File) {
+            let old = self.read_inode(e.inode_id)?;
+            let mut ring = versions::decode_ring(&old.versions)?;
+            if self.versioning && (old.size > 0 || !old.chunks.is_empty()) {
+                ring.push(versions::VersionEntry { seq: u64::MAX, mtime: 0, size: old.size, kept: 0, extents: old.chunks.clone() });
+            }
+            if !ring.is_empty() {
+                let rb = blocks(versions::encode_ring(&ring).len());
+                need = need.saturating_add(rb);
+                vt_extra = 36usize.saturating_add(crate::inode::EXTENT_ENC_LEN.saturating_mul(rb as usize));
+            }
+        }
+        let meta = if self.superblock.indexed() { stub.meta_bytes().len() } else { 0 };
+        let inline = stub.inline_extent_count_with(meta.saturating_add(vt_extra))?;
+        let worst = data_blocks as usize;
+        if worst > inline {
+            let overflow = crate::codec::serialize(&alloc::vec![any; worst - inline])?.len();
+            need = need.saturating_add(blocks(overflow));
+        }
+        Ok(need)
     }
 
     fn replace_fresh_once(
@@ -3998,13 +4094,7 @@ impl<D: BlockDevice> UnaFS<D> {
         inode.name = Some(String::from(name));
         stamp_all(&mut inode);
         for (key, value) in attributes {
-            let is_large = match value {
-                AttributeValue::Vector(v) => v.len() > 64, // > 256 bytes
-                AttributeValue::Blob(b) => b.len() > 256,
-                AttributeValue::String(s) => s.len() > 256,
-                _ => false,
-            };
-            if is_large {
+            if attr_spills(value) { // UNAFSPERMIT (SR10262): the one spill test the room charge reads too
                 let data = crate::codec::serialize(value)?;
                 let extents = self.allocate_and_write_extents(&data)?;
                 inode.large_attributes.insert(key.clone(), extents);

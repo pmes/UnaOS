@@ -422,9 +422,11 @@ impl<D: BlockDevice> UnaFS<D> {
     /// [`versions_bound`](Self::versions_bound).
     pub(crate) fn version_keep(&mut self, inode: &mut Inode, held: Held, released: u64) -> Result<(), FileSystemError> {
         let mut ledger = self.version_ledger()?;
-        let seq = ledger.next_seq;
-        ledger.next_seq = seq.saturating_add(1);
         let mut ring = decode_ring(&inode.versions)?;
+        // UNAFSPERMIT (SR10262, R2-12): never a seq this ring already holds (a ledger rebuilt or put back behind a ring
+        // would hand one out again, and an (inode, seq) pair would name two versions).
+        let seq = ring.iter().map(|e| e.seq.saturating_add(1)).fold(ledger.next_seq, u64::max);
+        ledger.next_seq = seq.saturating_add(1);
         ring.push(VersionEntry { seq, mtime: held.mtime, size: held.size, kept: released, extents: held.chunks });
         while ring.len() > RING_MAX {
             let gone = ring.remove(0);
