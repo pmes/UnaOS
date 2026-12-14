@@ -506,3 +506,81 @@ pub(crate) fn write_whole(mt: &MountTable, path: &str, bytes: &[u8]) -> Result<&
         ReplaceOutcome::Unsure(w) => Err(alloc::format!("unsure:{}", w)),
     }
 }
+
+// ── REMFAT (LEDGER SR10272, REMFAT-R2) — `tests remtrash` — TAIL-APPENDED ────────────────────────────────────────────
+// Needs a removable FAT card in MOUNTED: on the x86 lane `UNAOS_USB2=sf` attaches a second stick that `fs::removable`
+// mounts under `/volumes/<leaf>`. On aarch64 MOUNTED is always empty (`removable::bind` returns early, nothing calls
+// `service`), so this fixture always SKIPs there (F8). A SKIP is not a pass.
+//
+// `:: REMTRASH: card=<leaf> trash=refused,kept norm=refused notcard=passthrough label=immediate quarry=armed,deleted
+// soon=kept repeat=ignored,deleted rearm=kept perm=armed dock=refused mixed=[trashed=1 refused=1 deleted=0]|skip
+// home=trashed|skip -> PASS ::`
+
+/// `tests remtrash` (registered beside `tests trash`; `defer`red on every build for the shell verb).
+pub fn remtrash_selftest() {
+    let t = mt();
+    // the card: the main loop mounts it (x86 `removable::service`); wait for it a bounded while, and only when the USB
+    // registry holds a second disk (one disk is the boot stick on the QEMU lanes: no wait there, the fixture SKIPs)
+    let disks = (0..crate::drivers::block::MAX_USB_DISKS).filter(|&ix| crate::drivers::block::usb_info_ix(ix).is_some()).count();
+    let until = crate::arch::ms() + if disks >= 2 { 10_000 } else { 0 };
+    let card = loop {
+        #[cfg(target_arch = "x86_64")]
+        crate::fs::removable::service();
+        if let Some((name, _)) = crate::fs::removable::unplug_target() {
+            break Some(name);
+        }
+        if crate::arch::ms() >= until || !cfg!(target_arch = "x86_64") {
+            break None;
+        }
+        crate::arch::sched::yield_now();
+    };
+    let Some(leaf_name) = card else {
+        serial_println!(":: REMTRASH: card=- -> SKIP :: reason=no-card (x86: UNAOS_USB2=sf; aarch64: no removable mounts, always) ::");
+        return;
+    };
+    let dir = alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, leaf_name);
+    let r1 = join(&dir, "RT1.TXT");
+    let _ = t.unlink(&r1, P);
+    let made = t.put_file(&r1, b"card", P).is_ok();
+    // trash: refused with THE reason, the file kept
+    let tr = trash(&r1);
+    let trash_w = match &tr {
+        Err(e) if e == NO_TRASH_REASON && t.stat(&r1).is_ok() => "refused,kept",
+        Err(_) if t.stat(&r1).is_ok() => "refused-other,kept",
+        Err(_) => "refused,gone",
+        Ok(_) => "moved",
+    };
+    // norm: an unnormalised spelling of a card path is never on the card (F5)
+    let norm = [alloc::format!("/volumes//{}/RT1.TXT", leaf_name), alloc::format!("{}/../{}/RT1.TXT", dir, leaf_name), alloc::format!("{}/./RT1.TXT", dir), alloc::format!("{}/", dir)]
+        .iter()
+        .all(|p| !crate::fs::removable::on_removable(p));
+    // notcard: a /volumes leaf that is no removable mount passes through to trash_core (decided by MOUNTED, not a prefix)
+    let nc = "/volumes/NOTCARD/RT1.TXT";
+    let notcard = !crate::fs::removable::on_removable(nc) && !matches!(trash(nc), Err(e) if e == NO_TRASH_REASON);
+    // home: a home file still goes to the Trash and back
+    let base = home_base();
+    let has_home = t.stat(&base).is_ok() || t.create(&base, NodeKind::Dir, P).is_ok();
+    let home = if has_home {
+        let hp = join(&base, "RTHOME.TXT");
+        let _ = t.unlink(&hp, P);
+        let _ = t.put_file(&hp, b"home", P);
+        let ok = match trash(&hp) {
+            Ok(n) => restore(&n).is_ok() && t.stat(&hp).is_ok(),
+            Err(_) => false,
+        };
+        let _ = t.unlink(&hp, P);
+        if ok { "trashed" } else { "BAD" }
+    } else {
+        "skip"
+    };
+    #[cfg(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    let (q, q_ok) = crate::video::quarry::live::ops::remtrash_legs(&dir, if has_home { Some(base.as_str()) } else { None });
+    #[cfg(not(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
+    let (q, q_ok) = (String::from("quarry=unbuilt"), false);
+    let _ = t.unlink(&r1, P);
+    let pass = made && trash_w == "refused,kept" && norm && notcard && home != "BAD" && q_ok;
+    serial_println!(
+        ":: REMTRASH: card={} trash={} norm={} notcard={} {} home={} -> {} ::",
+        leaf_name, trash_w, if norm { "refused" } else { "accepted" }, if notcard { "passthrough" } else { "refused" }, q, home, if pass { "PASS" } else { "FAIL" }
+    );
+}

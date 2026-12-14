@@ -2061,3 +2061,82 @@ pub(crate) fn delete_label_for(paths: &[String]) -> String {
 pub(crate) fn note_key_up_for_test() {
     note_key_up();
 }
+
+/// REMFAT F9: `tests remtrash`'s Quarry legs, here where `Item::label` and the two-press body live. `dir` is the card's
+/// mount point; `home` a folder trash_core accepts (`None`: the `mixed` leg SKIPs). Each leg makes its own file
+/// (`RT2`..`RT7`), arms/presses through the same bodies the menu runs, and reads the result by `stat`. Returns the
+/// legs' fields and whether every leg that ran read its expected word.
+pub(crate) fn remtrash_legs(dir: &str, home: Option<&str>) -> (String, bool) {
+    let t = mt();
+    let mk = |n: &str| -> String {
+        let p = join(dir, n);
+        let _ = t.unlink(&p, P);
+        let _ = t.put_file(&p, n.as_bytes(), P);
+        p
+    };
+    let here = |p: &str| t.stat(p).is_ok();
+    let wait_past_min = || {
+        let until = crate::arch::ms() + ARM_MIN_MS + 100;
+        while crate::arch::ms() < until {
+            crate::arch::sched::yield_now();
+        }
+    };
+    let one = |p: &String| alloc::vec![p.clone()];
+    // label: the menu's own Delete row over a card file
+    let (r2, r3, r4, r5, r6, r7) = (mk("RT2.TXT"), mk("RT3.TXT"), mk("RT4.TXT"), mk("RT5.TXT"), mk("RT6.TXT"), mk("RT7.TXT"));
+    let label = if delete_label_for(&one(&r2)) == "Delete Immediately" { "immediate" } else { "other" };
+    // quarry: the first press arms and deletes nothing; an at-once second press is too soon; a click past 500 ms deletes
+    card_disarm();
+    let p1 = card_press(&one(&r2), true);
+    let armed = matches!(p1, CardPress::Armed(1)) && here(&r2);
+    let soon = matches!(card_press(&one(&r2), true), CardPress::Ignored("too-soon")) && here(&r2);
+    wait_past_min();
+    let deleted = matches!(card_press(&one(&r2), true), CardPress::Deleted { ok: 1, n: 1, first_err: None }) && !here(&r2);
+    let quarry = alloc::format!("{},{}", if armed { "armed" } else { "unarmed" }, if deleted { "deleted" } else { "kept" });
+    // repeat: a key press with no key release since the arming press does not confirm; after a release it does
+    card_disarm();
+    let k1 = matches!(card_press(&one(&r3), false), CardPress::Armed(1));
+    wait_past_min();
+    let ign = k1 && matches!(card_press(&one(&r3), false), CardPress::Ignored("repeat")) && here(&r3);
+    note_key_up_for_test();
+    let kdel = matches!(card_press(&one(&r3), false), CardPress::Deleted { ok: 1, .. }) && !here(&r3);
+    // rearm: the selection changed between the presses — nothing deleted, the new selection armed
+    card_disarm();
+    let a4 = matches!(card_press(&one(&r4), true), CardPress::Armed(1));
+    wait_past_min();
+    let rearm = a4 && matches!(card_press(&[r4.clone(), r5.clone()], true), CardPress::Armed(2)) && here(&r4) && here(&r5);
+    card_disarm();
+    // perm: Delete Permanently on a card path takes the two-press road (F1): one press arms, nothing deleted
+    let perm = matches!(delete_perm_press(&one(&r5), true), Some(CardPress::Armed(1))) && here(&r5);
+    card_disarm();
+    // dock: a drop on the Trash tile is refused with the reason and the file kept
+    let dock = matches!(crate::video::dock::dnd_drop(&r6), Err(e) if e == crate::fs::trash::NO_TRASH_REASON) && here(&r6);
+    // mixed: a card item and a home item in ONE Trash verb — the home item trashed, the card item refused and kept
+    let mixed = match home {
+        Some(h) => {
+            let hp = join(h, "RTMIX.TXT");
+            let _ = t.unlink(&hp, P);
+            let _ = t.put_file(&hp, b"mixed", P);
+            let o = trash_paths(&[r7.clone(), hp.clone()]);
+            let deleted = !here(&r7) as usize;
+            let line = alloc::format!("[trashed={} refused={} deleted={}]", o.moved.len(), o.card, deleted);
+            let ok = o.moved.len() == 1 && o.card == 1 && deleted == 0 && o.other.is_none();
+            for n in o.moved.iter() {
+                let _ = crate::fs::trash::restore(n);
+            }
+            let _ = t.unlink(&hp, P);
+            (line, ok)
+        }
+        None => (String::from("skip"), true),
+    };
+    for p in [&r2, &r3, &r4, &r5, &r6, &r7] {
+        let _ = t.unlink(p, P);
+    }
+    let ok = label == "immediate" && armed && soon && deleted && ign && kdel && rearm && perm && dock && mixed.1;
+    let s = alloc::format!(
+        "label={} quarry={} soon={} repeat={},{} rearm={} perm={} dock={} mixed={}",
+        label, quarry, if soon { "kept" } else { "BAD" }, if ign { "ignored" } else { "BAD" }, if kdel { "deleted" } else { "kept" },
+        if rearm { "kept" } else { "BAD" }, if perm { "armed" } else { "BAD" }, if dock { "refused" } else { "BAD" }, mixed.0
+    );
+    (s, ok)
+}

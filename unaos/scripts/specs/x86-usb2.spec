@@ -72,3 +72,12 @@ FORBID :: \[fatverb\] storage settle: .* settled=ceiling
 # therefore tell a short capture from a regression on its own — check the capture settled first
 # (`python3 scripts/qemu_await.py --settled --log target/serial.log --spec scripts/specs/x86-test.spec
 # --label test`), which is exactly the order `./arroyo test` enforces for the gated specs.
+
+# ── REMFAT (LEDGER SR10272, REMFAT-R2): `tests remtrash` on the second stick — TAIL-APPENDED ──────────────────────────
+# RUN-BY (this block): UNAOS_USB2=sf UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300 — the Quarry
+# legs need `quarry`. The second stick is mounted by `fs::removable` under `/volumes/<leaf>` and is the card. The
+# fields are words, not numbers; `mixed=` and `home=` SKIP only where no home folder can be made (a SKIP of the whole
+# fixture is FORBIDden: on this leg a card is attached by construction).
+REQUIRE :: REMTRASH: card=.+ trash=refused,kept norm=refused notcard=passthrough label=immediate quarry=armed,deleted soon=kept repeat=ignored,deleted rearm=kept perm=armed dock=refused mixed=(\[trashed=1 refused=1 deleted=0\]|skip) home=(trashed|skip) -> PASS ::
+FORBID :: REMTRASH: .* -> FAIL
+FORBID :: REMTRASH: card=- -> SKIP
