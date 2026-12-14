@@ -431,3 +431,62 @@ write executed. The `virt_el0` lane (`UNAOS_GICV3=1 UNAOS_VIRT_EL0=1 ./arroyo te
 (and `el0-spin`) with no FAT volume, so it does not qualify.
 
 Not run: the whole `./arroyo check`, mutations, a spec replay, any aarch64 boot.
+
+## R17b (seat decision: every EL0 chain free through the reaper): the witness at 83aac1e34
+
+Lane `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300`, clean tree at 83aac1e34, run once (rc=1, run to its end, not
+truncated: 2723 lines; two other seats' QEMUs at its start). FATREPLACE PASS at line 1972 of
+`r17b-testfat-sf-serial.log`, unchanged from R17 (`movewin=one,withdrawn,dup,withdrawn,withdrawn,dst`); excerpt
+`r17b-testfat-sf-excerpt.log`. Red: the six base reds only. Type-checks once at 83aac1e34: x86 (witness) and
+aarch64 (witness, virt_el0), 0 errors. The aarch64 one adds two `fetch_update` deprecation warnings.
+
+**The aarch64 change has run on NO lane.** x86 does not compile it, so the x86 lane above does not reach it. The one
+aarch64 lane that mounts the EL0 FAT volume and runs unlink/close (`./arroyo kernel8-test`) stopped at its pre-boot
+banner-cert at fde95351f (R17: `tests-at-boot` MISSING, a base red not from this branch). It was not run again this
+round. Everything below is by reading the code.
+
+1. **Routing** (all `arch/aarch64/syscall.rs`). These no longer free a chain inline; they call `queue_chain_free`
+   (`deferred_free_push`), and the orphan reaper frees the chain under the volume lock (5293ff):
+   - `sys_revoke`, `sys_close`;
+   - the two `sys_open` unwinds;
+   - `sys_unlink`;
+   - `bus_write`'s truncate and `bus_rm`.
+   Teardown (`clear_files_row`) already pushed. Left inline, by design: the EL1 fixture `u11defer_check_double_orphan`
+   (it frees what it marked itself and checks it at once).
+2. **Capacity, and a full queue.**
+   - `NDEFERFREE` is 32 (5164).
+   - `FREE_WORK` (27999) counts chain units: rows marked `unlink_pending` with a head, queued heads, and the reaper's
+     head in hand. A unit is admitted by compare-and-swap below 32 (`FreeAdmit::take`) by the operation that creates
+     it, BEFORE that operation's first mutation:
+     - `sys_unlink` 9331 (before the ACL clear);
+     - `bus_write` 22848;
+     - `bus_rm` 22964;
+     - `FatBackend` unlink/truncate(0): vfs.rs 1549, 1519;
+     - the replace's publish: replace.rs 523.
+     The last two reserve only when an EL0 opener holds the slot (`fat_swap_admit` 28050).
+   - With no room: EL0 answers EAGAIN, and the kernel FAT backend and the replace answer Busy, with nothing written.
+     Why refuse rather than block: the SVC handler is IRQ-masked, so a wait there either spins masked or must yield,
+     and yielding unmasks mid-syscall. EAGAIN is the retryable "nothing mutated" answer these paths already give for a
+     busy driver loan (WEDGE-8).
+   - A row becoming a queued head is the same unit, so queued <= FREE_WORK <= 32, and a push of an admitted unit cannot
+     find the queue full. If it ever did (the bound broken), `queue_chain_free` (28035) logs a `U11-defer ... leak`
+     line and leaves the chain allocated. It is never freed inline and never dropped silently.
+   - The reaper returns the unit when its head is freed or orphaned (5326), not when a Busy arm requeues it.
+3. **Cadence.**
+   - Each push `post()`s `REAPER_SEM` (5244), so the reaper is made ready at once, with no timer.
+   - It frees one dispatch later, unless the volume lock is held. Then it waits up to 4 x `hw_wait_budget`, requeues
+     and yields, and the next pass retries.
+   - Until then the clusters stay allocated: they are not lost, but not yet free. A nearly full volume can answer
+     ENOSPC for a create in that window.
+   - U10-delete (21237) and U11-defer (21677) wait for `FREE_WORK` to drain (2 s) before their freed-chain checks.
+4. **Create right after an unlink of the same name.**
+   - The unlink's `0xE5` lands under NAMESPACE before the syscall returns, so the create's locate answers NotFound.
+   - The create takes a slot and new clusters from the free set, which does not yet include the old chain. The old
+     chain is named by no entry, so nothing can reach it.
+   - The only difference from before is the ENOSPC window in 3.
+5. **Teardown with many open-unlinked files.**
+   - Teardown pushes only rows already marked pending, and each was admitted when marked. So its pushes are inside
+     FREE_WORK and cannot overflow the queue, whatever their number.
+   - The structural bounds also hold: 4 descriptors per process (`NFILE`) and 16 open-file rows (`NOPENFILE`).
+
+Not run: kernel8-test (base red, as above), the whole `./arroyo check`, mutations, a spec replay.
