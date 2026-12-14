@@ -1,0 +1,883 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! THE INTERACTIVE VIEW (R140: "it should integrate with the file browser and be fully interactive").
+//! CHARTER: Matrix — shared-core (the Finder's by-size view mode) over Amber Bytes' usage model (R139).
+//!
+//! A state machine driven by input events, the timeline_core::view / vug-view shape: [`Face::input`] takes a pointer
+//! move / press / release, a key or a resize and answers the [`Effect`]s a platform performs; [`paint`] draws the
+//! state into RGBA bytes. Every behaviour lives here and is tested through events on a core-only face:
+//!
+//! * point at a part: the status line says what it is, how much it holds and its share;
+//! * click selects (Cmd/Ctrl toggles; Shift extends a range in the list); a double click or Enter goes into a
+//!   folder, Back / Esc / a click on the top bar comes back out;
+//! * the FILE LIST beside the map lists the same level by size; the map and the list share ONE selection, so
+//!   selecting in one selects in the other (the pairing of the by-size tools Peter named in R140 — WinDirStat, Disk
+//!   Inventory X, GrandPerspective, DaisyDisk, Baobab, SpaceSniffer — recalled, no network);
+//! * `c` opens the outdated-first list (the candidates), where clicks pick what to remove and Delete hands the PLAN
+//!   to the platform; `v` shows a file's kept versions; `m` colours by kind or by age; `h` cycles how the hidden
+//!   parts show;
+//! * Delete on a selection asks the platform to move it to the Trash ([`Effect::Trash`]): the face removes NOTHING;
+//!   the Finder's own interlocked road (`confirmed`) and trash_core do, after the person confirms.
+//!
+//! Pixels: two private fill / frame functions over an RGBA buffer (no shared fill-rect exists in unaos/libs at
+//! 99a98dab6: RASTER-ONE owed), colours only by palette_core token, words only through the caller's [`Text`] hook,
+//! so a picture without labels does not depend on any font.
+
+use alloc::collections::BTreeSet;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::candidates::{Candidate, CandidateKind, Plan, candidates, plan};
+use crate::class::{Age, Class};
+use crate::model::{NodeKind, Usage};
+use crate::treemap::{Cell, Rect, Show, hit, merge_small, squarify};
+use crate::words;
+
+/// Colour by what an item is, or by how long ago it changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Kind,
+    Age,
+}
+
+/// What the side pane shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    /// The file list of the current level.
+    List,
+    /// The outdated-first list.
+    Candidates,
+    /// The kept versions of the node.
+    Versions(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Mods {
+    pub shift: bool,
+    /// Cmd on a Mac keyboard, Ctrl elsewhere: toggles one item in the selection.
+    pub cmd: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Enter,
+    Back,
+    Esc,
+    Up,
+    Down,
+    Delete,
+    Char(char),
+}
+
+/// An input event in face pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    Move { x: i32, y: i32 },
+    /// `clicks` = 2 for a double click.
+    Press { x: i32, y: i32, clicks: u8, mods: Mods },
+    Release { x: i32, y: i32 },
+    Key(Key, Mods),
+    Resize { w: i32, h: i32 },
+}
+
+/// What the platform is asked to do. Nothing here has happened yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Move these to the Trash (the Finder's interlocked Delete: the person confirms first).
+    Trash(Vec<String>),
+    /// Show this in the file list.
+    Reveal(String),
+    /// The person opened this file's kept versions.
+    Versions(String),
+    /// The person asked to remove these candidates, in this order: the plan, for a platform performer.
+    Plan(Plan),
+}
+
+/// The label hook (the host's text shaper, the kernel's text): draw `s` at `x`, `baseline` in `rgba`, clipped to
+/// columns `clip`.
+pub trait Text {
+    fn text(&mut self, px: &mut [u8], w: u32, h: u32, s: &str, x: i32, baseline: i32, rgba: [u8; 4], clip: (i32, i32));
+}
+
+/// A level the view shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Node(usize),
+    /// The kept versions of the whole volume, by file.
+    Versions,
+}
+
+/// What a cell or a list row stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Node(usize),
+    /// A file's own contents (its cell when its versions are drawn beside it).
+    Own(usize),
+    /// A file's kept versions (`Some(node)`), or every kept version of the volume (`None`).
+    Versions(Option<usize>),
+    /// One file's kept versions in the versions level (`Usage::vfiles[i]`).
+    VersionFile(usize),
+    /// A part of the volume.
+    Part(Class),
+    /// Small items merged: how many.
+    Smaller(u64),
+}
+
+/// One item of a level.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub target: Target,
+    pub weight: u64,
+    pub class: Class,
+    pub label: String,
+    pub mtime: u64,
+}
+
+/// One drawn cell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VCell {
+    pub cell: Cell,
+    pub item: Item,
+}
+
+const TOP: i32 = 22;
+const STATUS: i32 = 20;
+const ROW: i32 = 18;
+const MIN_PX: i32 = 6;
+/// Levels drawn inside a cell (each needs 24 px to nest; a folder shows its contents down to here).
+const NEST: u8 = 5;
+
+/// The view.
+pub struct Face {
+    pub usage: Usage,
+    pub w: i32,
+    pub h: i32,
+    pub mode: Mode,
+    pub show: Show,
+    pub panel: Panel,
+    pub dark: bool,
+    pub stack: Vec<Level>,
+    /// The ONE selection (paths), shared by the map and the list.
+    pub selected: BTreeSet<String>,
+    anchor: Option<usize>,
+    pub hover: Option<Item>,
+    cells: Vec<VCell>,
+    rows: Vec<Item>,
+    pub cands: Vec<Candidate>,
+    /// Candidates picked for removal, in the order picked.
+    pub picked: Vec<usize>,
+}
+
+impl Face {
+    pub fn new(usage: Usage, w: i32, h: i32) -> Face {
+        let cands = candidates(&usage);
+        let root = usage.root;
+        let mut f = Face {
+            usage,
+            w,
+            h,
+            mode: Mode::Kind,
+            show: Show::Inline,
+            panel: Panel::List,
+            dark: false,
+            stack: alloc::vec![Level::Node(root)],
+            selected: BTreeSet::new(),
+            anchor: None,
+            hover: None,
+            cells: Vec::new(),
+            rows: Vec::new(),
+            cands,
+            picked: Vec::new(),
+        };
+        f.relayout();
+        f
+    }
+
+    pub fn cells(&self) -> &[VCell] {
+        &self.cells
+    }
+
+    /// The list pane's rows (the current level, largest first).
+    pub fn rows(&self) -> &[Item] {
+        &self.rows
+    }
+
+    pub fn level(&self) -> Level {
+        *self.stack.last().unwrap_or(&Level::Node(self.usage.root))
+    }
+
+    /// The map's rectangle.
+    pub fn map_rect(&self) -> Rect {
+        Rect::new(0, TOP, self.w - self.pane_w(), (self.h - TOP - STATUS).max(0))
+    }
+
+    fn pane_w(&self) -> i32 {
+        if self.w >= 480 { self.w * 32 / 100 } else { 0 }
+    }
+
+    /// The side pane's rectangle.
+    pub fn pane_rect(&self) -> Rect {
+        let pw = self.pane_w();
+        Rect::new(self.w - pw, TOP, pw, (self.h - TOP - STATUS).max(0))
+    }
+
+    /// The path of a target, when it has one a person can select.
+    pub fn path_of(&self, t: Target) -> Option<&str> {
+        match t {
+            Target::Node(i) | Target::Own(i) | Target::Versions(Some(i)) => {
+                let n = &self.usage.nodes[i];
+                if matches!(n.kind, NodeKind::Rest { .. }) { None } else { Some(n.path.as_str()) }
+            }
+            _ => None,
+        }
+    }
+
+    fn top_level(&self) -> bool {
+        self.stack.len() == 1 && self.usage.parts.is_some()
+    }
+
+    fn weight(&self, i: usize) -> u64 {
+        let n = &self.usage.nodes[i];
+        match self.show {
+            Show::Inline => n.blocks,
+            Show::Separate | Show::Off => n.blocks.saturating_sub(n.vers).saturating_sub(n.trash_b),
+        }
+    }
+
+    fn node_label(&self, i: usize) -> String {
+        let n = &self.usage.nodes[i];
+        match n.kind {
+            NodeKind::Rest { count } => words::rest(count),
+            _ if n.is_trash => String::from("Trash"),
+            _ if n.name.is_empty() => String::from("This disk"),
+            _ => n.name.clone(),
+        }
+    }
+
+    /// The items of `level`: its children (and, at the volume's own level, the parts the variant shows).
+    pub fn items_of(&self, level: Level, top: bool) -> Vec<Item> {
+        let u = &self.usage;
+        let mut out = Vec::new();
+        match level {
+            Level::Node(p) => {
+                for &c in &u.nodes[p].children {
+                    let n = &u.nodes[c];
+                    if n.is_trash && self.show != Show::Inline {
+                        continue;
+                    }
+                    let w = self.weight(c);
+                    if w == 0 {
+                        continue;
+                    }
+                    out.push(Item { target: Target::Node(c), weight: w, class: n.class, label: self.node_label(c), mtime: n.mtime });
+                }
+                if top {
+                    // The volume's root folder's own record belongs to no child: the view shows it with the file
+                    // system's own share, so the cells of the volume's level cover the whole disk.
+                    let root_own = u.nodes[p].own;
+                    if let Some(pt) = u.parts {
+                        let mut add = |c: Class, w: u64| {
+                            if w > 0 {
+                                out.push(Item { target: Target::Part(c), weight: w, class: c, label: String::from(words::part(c)), mtime: 0 });
+                            }
+                        };
+                        match self.show {
+                            Show::Separate => {
+                                add(Class::Versions, pt.versions);
+                                add(Class::Trash, pt.trash);
+                                add(Class::Snapshot, pt.snapshots);
+                                add(Class::Overhead, pt.overhead + root_own);
+                                add(Class::Reserve, pt.reserve);
+                                add(Class::Free, pt.free);
+                            }
+                            Show::Inline => {
+                                add(Class::Snapshot, pt.snapshots);
+                                add(Class::Overhead, pt.overhead + root_own);
+                                add(Class::Reserve, pt.reserve);
+                                add(Class::Free, pt.free);
+                            }
+                            Show::Off => {}
+                        }
+                    }
+                }
+            }
+            Level::Versions => {
+                for (i, f) in u.vfiles.iter().enumerate() {
+                    let all: BTreeSet<u64> = f.versions.iter().map(|v| v.seq).collect();
+                    let w = crate::candidates::versions_free_pub(f, &all);
+                    if w > 0 {
+                        out.push(Item { target: Target::VersionFile(i), weight: w, class: Class::Versions, label: String::from(words::name_of(&f.path)), mtime: f.mtime });
+                    }
+                }
+            }
+        }
+        out.sort_by(|a, b| b.weight.cmp(&a.weight).then_with(|| a.label.cmp(&b.label)));
+        out
+    }
+
+    /// The sub-items drawn inside a cell (a folder's children; a file's own share and its versions).
+    fn inner_of(&self, item: &Item) -> Vec<Item> {
+        match item.target {
+            Target::Node(i) => {
+                let n = &self.usage.nodes[i];
+                if n.kind == NodeKind::Dir && !n.children.is_empty() {
+                    self.items_of(Level::Node(i), false)
+                } else if n.kind == NodeKind::File && n.vers > 0 && self.show == Show::Inline {
+                    alloc::vec![
+                        Item { target: Target::Own(i), weight: n.own, class: n.class, label: n.name.clone(), mtime: n.mtime },
+                        Item { target: Target::Versions(Some(i)), weight: n.vers, class: Class::Versions, label: String::from(words::part(Class::Versions)), mtime: 0 },
+                    ]
+                } else {
+                    Vec::new()
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn lay(&self, items: Vec<Item>, r: Rect, depth: u8, out: &mut Vec<VCell>) {
+        let weights: Vec<u64> = items.iter().map(|i| i.weight).collect();
+        let (kept, sw, sc) = merge_small(&weights, r.area(), MIN_PX);
+        let mut laid: Vec<Item> = kept.iter().map(|&k| items[k].clone()).collect();
+        if sc > 0 {
+            laid.push(Item { target: Target::Smaller(sc), weight: sw, class: Class::Smaller, label: words::smaller(sc), mtime: 0 });
+        }
+        let rects = squarify(&laid.iter().map(|i| i.weight).collect::<Vec<_>>(), r);
+        for (k, it) in laid.into_iter().enumerate() {
+            let rect = rects[k];
+            let at = out.len();
+            out.push(VCell { cell: Cell { rect, key: at, depth }, item: it });
+            if depth + 1 < NEST && rect.w >= 24 && rect.h >= 24 {
+                let inner = self.inner_of(&out[at].item);
+                if !inner.is_empty() {
+                    let band = if rect.h >= 40 { 12 } else { 0 };
+                    let ir = Rect::new(rect.x + 2, rect.y + 2 + band, rect.w - 4, rect.h - 4 - band);
+                    if ir.w > 0 && ir.h > 0 {
+                        self.lay(inner, ir, depth + 1, out);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Recompute the cells and the rows from the state.
+    pub fn relayout(&mut self) {
+        let top = self.top_level();
+        let items = self.items_of(self.level(), top);
+        let mut cells = Vec::new();
+        self.lay(items.clone(), self.map_rect(), 0, &mut cells);
+        self.cells = cells;
+        self.rows = items;
+        if let Some(h) = &self.hover {
+            let t = h.target;
+            if !self.cells.iter().any(|c| c.item.target == t) {
+                self.hover = None;
+            }
+        }
+    }
+
+    fn cell_at(&self, x: i32, y: i32) -> Option<usize> {
+        let cells: Vec<Cell> = self.cells.iter().map(|c| c.cell).collect();
+        hit(&cells, x, y)
+    }
+
+    /// The level-0 cell containing a point (what a double click goes into).
+    fn top_cell_at(&self, x: i32, y: i32) -> Option<usize> {
+        self.cells.iter().position(|c| c.cell.depth == 0 && c.cell.rect.contains(x, y))
+    }
+
+    fn row_at(&self, y: i32) -> Option<usize> {
+        let pr = self.pane_rect();
+        if y < pr.y {
+            return None;
+        }
+        let i = ((y - pr.y) / ROW) as usize;
+        let n = match self.panel {
+            Panel::List => self.rows.len(),
+            Panel::Candidates => self.cands.len(),
+            Panel::Versions(i) => self.usage.nodes[i].versions.len(),
+        };
+        if i < n { Some(i) } else { None }
+    }
+
+    fn select(&mut self, path: Option<String>, mods: Mods) {
+        let Some(p) = path else {
+            if !mods.cmd && !mods.shift {
+                self.selected.clear();
+            }
+            return;
+        };
+        if mods.cmd {
+            if !self.selected.remove(&p) {
+                self.selected.insert(p);
+            }
+        } else if mods.shift {
+            self.selected.insert(p);
+        } else {
+            self.selected.clear();
+            self.selected.insert(p);
+        }
+    }
+
+    fn drill(&mut self, t: Target) -> bool {
+        let next = match t {
+            Target::Node(i) if self.usage.nodes[i].kind == NodeKind::Dir && !self.usage.nodes[i].children.is_empty() => Some(Level::Node(i)),
+            Target::Part(Class::Versions) | Target::Versions(None) => Some(Level::Versions),
+            Target::Part(Class::Trash) => {
+                let t: Vec<usize> = self.usage.trash_dirs.iter().filter_map(|d| self.usage.find(&d.path)).collect();
+                if t.len() == 1 { Some(Level::Node(t[0])) } else { None }
+            }
+            _ => None,
+        };
+        match next {
+            Some(l) => {
+                self.stack.push(l);
+                self.panel = Panel::List;
+                self.anchor = None;
+                self.relayout();
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn up(&mut self) -> bool {
+        if self.stack.len() > 1 {
+            self.stack.pop();
+            self.anchor = None;
+            self.relayout();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// One event in; what the platform should do out.
+    pub fn input(&mut self, ev: Input) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        match ev {
+            Input::Resize { w, h } => {
+                self.w = w.max(0);
+                self.h = h.max(0);
+                self.relayout();
+            }
+            Input::Move { x, y } => {
+                self.hover = if self.map_rect().contains(x, y) {
+                    self.cell_at(x, y).map(|i| self.cells[i].item.clone())
+                } else if self.pane_rect().contains(x, y) && self.panel == Panel::List {
+                    self.row_at(y).map(|i| self.rows[i].clone())
+                } else {
+                    None
+                };
+            }
+            Input::Release { .. } => {}
+            Input::Press { x, y, clicks, mods } => {
+                if y < TOP {
+                    self.up();
+                } else if self.map_rect().contains(x, y) {
+                    if clicks >= 2 {
+                        if let Some(i) = self.top_cell_at(x, y) {
+                            let t = self.cells[i].item.target;
+                            self.drill(t);
+                        }
+                    } else {
+                        let p = self.cell_at(x, y).and_then(|i| self.path_of(self.cells[i].item.target).map(String::from));
+                        self.select(p, mods);
+                        self.anchor = None;
+                    }
+                } else if self.pane_rect().contains(x, y) {
+                    match self.panel {
+                        Panel::List => {
+                            if let Some(r) = self.row_at(y) {
+                                if clicks >= 2 {
+                                    let t = self.rows[r].target;
+                                    self.drill(t);
+                                } else if mods.shift {
+                                    let a = self.anchor.unwrap_or(r);
+                                    let (lo, hi) = if a <= r { (a, r) } else { (r, a) };
+                                    if !mods.cmd {
+                                        self.selected.clear();
+                                    }
+                                    for k in lo..=hi {
+                                        if let Some(p) = self.path_of(self.rows[k].target) {
+                                            self.selected.insert(String::from(p));
+                                        }
+                                    }
+                                } else {
+                                    let p = self.path_of(self.rows[r].target).map(String::from);
+                                    self.select(p, mods);
+                                    self.anchor = Some(r);
+                                }
+                            }
+                        }
+                        Panel::Candidates => {
+                            if let Some(r) = self.row_at(y) {
+                                match self.picked.iter().position(|&p| p == r) {
+                                    Some(k) => {
+                                        self.picked.remove(k);
+                                    }
+                                    None => self.picked.push(r),
+                                }
+                            }
+                        }
+                        Panel::Versions(_) => {}
+                    }
+                }
+            }
+            Input::Key(k, mods) => match k {
+                Key::Enter => {
+                    let t = self.single_selected_target();
+                    if let Some(t) = t {
+                        self.drill(t);
+                    }
+                }
+                Key::Back | Key::Esc => {
+                    if self.panel != Panel::List {
+                        self.panel = Panel::List;
+                    } else {
+                        self.up();
+                    }
+                }
+                Key::Up | Key::Down => {
+                    if !self.rows.is_empty() {
+                        let cur = self.rows.iter().position(|r| self.path_of(r.target).is_some_and(|p| self.selected.contains(p)));
+                        let n = self.rows.len();
+                        let next = match (k, cur) {
+                            (Key::Down, Some(c)) => (c + 1).min(n - 1),
+                            (Key::Up, Some(c)) => c.saturating_sub(1),
+                            _ => 0,
+                        };
+                        let p = self.path_of(self.rows[next].target).map(String::from);
+                        self.select(p, Mods { shift: mods.shift, cmd: false });
+                        self.anchor = Some(next);
+                    }
+                }
+                Key::Delete => match self.panel {
+                    Panel::Candidates => {
+                        if !self.picked.is_empty() {
+                            fx.push(Effect::Plan(plan(&self.usage, &self.cands, &self.picked)));
+                        }
+                    }
+                    _ => {
+                        let v: Vec<String> = self.selected.iter().cloned().collect();
+                        if !v.is_empty() {
+                            fx.push(Effect::Trash(v));
+                        }
+                    }
+                },
+                Key::Char('c') => {
+                    self.panel = if self.panel == Panel::Candidates { Panel::List } else { Panel::Candidates };
+                }
+                Key::Char('m') => {
+                    self.mode = if self.mode == Mode::Kind { Mode::Age } else { Mode::Kind };
+                }
+                Key::Char('h') => {
+                    self.show = match self.show {
+                        Show::Inline => Show::Separate,
+                        Show::Separate => Show::Off,
+                        Show::Off => Show::Inline,
+                    };
+                    self.relayout();
+                }
+                Key::Char('r') => {
+                    if let Some(p) = self.selected.iter().next() {
+                        fx.push(Effect::Reveal(p.clone()));
+                    }
+                }
+                Key::Char('v') => {
+                    if let Some(Target::Node(i)) = self.single_selected_target() {
+                        if !self.usage.nodes[i].versions.is_empty() {
+                            self.panel = Panel::Versions(i);
+                            fx.push(Effect::Versions(self.usage.nodes[i].path.clone()));
+                        }
+                    }
+                }
+                Key::Char(_) => {}
+            },
+        }
+        fx
+    }
+
+    fn single_selected_target(&self) -> Option<Target> {
+        if self.selected.len() != 1 {
+            return None;
+        }
+        let p = self.selected.iter().next()?;
+        self.usage.find(p).map(Target::Node)
+    }
+
+    /// The level's total (the share denominator).
+    fn level_total(&self) -> u64 {
+        self.rows.iter().map(|r| r.weight).sum()
+    }
+
+    /// The status line: what the pointer is on, or what is selected.
+    pub fn status(&self) -> String {
+        let unit = self.usage.unit();
+        if self.panel == Panel::Candidates {
+            let p = plan(&self.usage, &self.cands, &self.picked);
+            return if self.picked.is_empty() {
+                String::from("Pick what to remove; nothing is removed until you confirm.")
+            } else {
+                format!("{} picked: frees {}. Nothing is removed until you confirm.", self.picked.len(), words::blocks(p.total, unit))
+            };
+        }
+        if let Some(h) = &self.hover {
+            let total = self.level_total().max(1);
+            let pct = (h.weight as u128 * 100 + total as u128 / 2) / total as u128;
+            let mut s = format!("{} \u{00b7} {} \u{00b7} {}% of this view", h.label, words::blocks(h.weight, unit), pct);
+            if let Target::Node(i) = h.target {
+                let n = &self.usage.nodes[i];
+                if n.kind == NodeKind::File && n.mtime > 0 {
+                    s.push_str(&format!(" \u{00b7} changed {}", words::ago(n.mtime, self.usage.config.now)));
+                }
+                if n.vers > 0 {
+                    s.push_str(&format!(" \u{00b7} plus {} kept versions holding {}", n.versions.len(), words::blocks(n.vers, unit)));
+                }
+            }
+            return s;
+        }
+        if !self.selected.is_empty() {
+            let sum: u64 = self.selected.iter().filter_map(|p| self.usage.find(p)).map(|i| self.usage.nodes[i].blocks).sum();
+            return format!("{} selected \u{00b7} {}", self.selected.len(), words::blocks(sum, unit));
+        }
+        match self.usage.parts {
+            Some(p) if self.top_level() => format!("{} used of {} \u{00b7} {} free", words::blocks(p.used, unit), words::blocks(p.block_count, unit), words::blocks(p.free, unit)),
+            _ => match self.usage.totals {
+                None => format!("{} in this folder. {}", words::blocks(self.level_total(), unit), words::FREE_NOT_READ),
+                Some(_) => format!("{} in this folder", words::blocks(self.level_total(), unit)),
+            },
+        }
+    }
+
+    /// The top bar: where the view is.
+    pub fn crumbs(&self) -> String {
+        let mut s = String::new();
+        for (k, l) in self.stack.iter().enumerate() {
+            if k > 0 {
+                s.push_str(" \u{203a} ");
+            }
+            match l {
+                Level::Node(i) => s.push_str(&self.node_label(*i)),
+                Level::Versions => s.push_str(words::part(Class::Versions)),
+            }
+        }
+        s
+    }
+
+    /// The side pane's lines (the list, the candidates or the versions).
+    pub fn pane_lines(&self) -> Vec<String> {
+        let unit = self.usage.unit();
+        match self.panel {
+            Panel::List => self.rows.iter().map(|r| format!("{}  {}", r.label, words::blocks(r.weight, unit))).collect(),
+            Panel::Candidates => self.cands.iter().map(|c| candidate_line(&self.usage, c)).collect(),
+            Panel::Versions(i) => self.usage.nodes[i]
+                .versions
+                .iter()
+                .rev()
+                .map(|v| format!("Replaced {} \u{00b7} {} \u{00b7} frees {}", words::ago(v.mtime, self.usage.config.now), words::size(v.size), words::blocks(v.only, unit)))
+                .collect(),
+        }
+    }
+}
+
+/// One line of the outdated-first list.
+pub fn candidate_line(u: &Usage, c: &Candidate) -> String {
+    use crate::candidates::Returns;
+    let unit = u.unit();
+    let amount = match c.returns {
+        Returns::Exact(n) => format!("frees {}", words::blocks(n, unit)),
+        Returns::AtMost(n) => format!("frees at most {}", words::blocks(n, unit)),
+        Returns::AtLeast(n) => format!("frees at least {}", words::blocks(n, unit)),
+        Returns::Pinned { .. } => String::from("frees nothing while a snapshot keeps it"),
+    };
+    let now = u.config.now;
+    match c.kind {
+        CandidateKind::EmptyTrash(_) => format!("Empty the Trash \u{00b7} {amount} \u{00b7} cannot be undone"),
+        CandidateKind::TrashItem(_) => format!("\u{201c}{}\u{201d}, moved to the Trash {} \u{00b7} {amount}", words::name_of(&c.path), words::ago(c.when, now)),
+        CandidateKind::Version { .. } => format!("A kept version of \u{201c}{}\u{201d}, replaced {} \u{00b7} {amount} \u{00b7} cannot be undone", words::name_of(&c.path), words::ago(c.when, now)),
+        CandidateKind::Snapshot(_) => format!("Snapshot \u{201c}{}\u{201d} \u{00b7} {amount} \u{00b7} cannot be undone", c.path),
+        CandidateKind::OldFile(_) => format!("\u{201c}{}\u{201d}, not changed for {} \u{00b7} {amount} once the Trash is emptied", words::name_of(&c.path), words::age(c.when, now)),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Pixels (RASTER-ONE owed: the one shared fill-rect)
+
+fn rgba(c: u32) -> [u8; 4] {
+    [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]
+}
+
+fn tok(pair: (u32, u32), dark: bool) -> [u8; 4] {
+    rgba(if dark { pair.1 } else { pair.0 })
+}
+
+/// The colour of a class (by kind), every one a palette_core token.
+pub fn class_colour(c: Class, dark: bool) -> [u8; 4] {
+    use palette_core as p;
+    match c {
+        Class::Folder => tok(p::SURFACE_SIDEBAR, dark),
+        Class::Media => rgba(p::ACCENTS[0]),
+        Class::Documents => rgba(p::ACCENTS[1]),
+        Class::System => rgba(p::ACCENTS[7]),
+        Class::Other => rgba(p::ACCENTS[6]),
+        Class::Versions => rgba(p::ACCENTS[3]),
+        Class::Trash => rgba(p::ACCENTS[4]),
+        Class::Snapshot => rgba(p::ACCENTS[5]),
+        Class::Overhead => tok(p::LINE_STRONG, dark),
+        Class::Reserve => tok(p::LINE_CONTROL, dark),
+        Class::Free => tok(p::SURFACE_CONTENT, dark),
+        Class::Smaller => tok(p::TEXT_DISABLED, dark),
+    }
+}
+
+/// The colour of an age band (the by-age mode), palette_core tokens.
+pub fn age_colour(a: Age, dark: bool) -> [u8; 4] {
+    use palette_core as p;
+    match a {
+        Age::Week => rgba(p::ACCENTS[2]),
+        Age::Month => rgba(p::ACCENTS[1]),
+        Age::Year => rgba(p::ACCENTS[3]),
+        Age::Older => rgba(p::ACCENTS[4]),
+        Age::Unknown => tok(p::TEXT_DISABLED, dark),
+    }
+}
+
+fn fill(px: &mut [u8], w: i32, h: i32, r: Rect, c: [u8; 4]) {
+    let (x0, y0) = (r.x.max(0), r.y.max(0));
+    let (x1, y1) = ((r.x + r.w).min(w), (r.y + r.h).min(h));
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let o = ((y * w + x) * 4) as usize;
+            px[o..o + 4].copy_from_slice(&c);
+        }
+    }
+}
+
+fn frame(px: &mut [u8], w: i32, h: i32, r: Rect, t: i32, c: [u8; 4]) {
+    fill(px, w, h, Rect::new(r.x, r.y, r.w, t), c);
+    fill(px, w, h, Rect::new(r.x, r.y + r.h - t, r.w, t), c);
+    fill(px, w, h, Rect::new(r.x, r.y, t, r.h), c);
+    fill(px, w, h, Rect::new(r.x + r.w - t, r.y, t, r.h), c);
+}
+
+fn item_colour(f: &Face, it: &Item) -> [u8; 4] {
+    let age_mode = f.mode == Mode::Age;
+    match it.target {
+        Target::Node(_) | Target::Own(_) | Target::VersionFile(_) if age_mode && it.class != Class::Folder && it.class != Class::Trash => {
+            age_colour(Age::of(it.mtime, f.usage.config.now), f.dark)
+        }
+        _ => class_colour(it.class, f.dark),
+    }
+}
+
+/// Paint the face: `w * h * 4` RGBA bytes, top row first. `labels` draws the words; without it the picture has no
+/// text (and does not depend on a font).
+pub fn paint(f: &Face, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
+    use palette_core as p;
+    let (w, h) = (f.w.max(0), f.h.max(0));
+    let mut px = alloc::vec![0u8; (w as usize) * (h as usize) * 4];
+    let d = f.dark;
+    fill(&mut px, w, h, Rect::new(0, 0, w, h), tok(p::SURFACE_WINDOW, d));
+    fill(&mut px, w, h, Rect::new(0, 0, w, TOP), tok(p::SURFACE_SIDEBAR, d));
+    fill(&mut px, w, h, Rect::new(0, TOP - 1, w, 1), tok(p::LINE_SUBTLE, d));
+    fill(&mut px, w, h, Rect::new(0, h - STATUS, w, STATUS), tok(p::SURFACE_SIDEBAR, d));
+    fill(&mut px, w, h, Rect::new(0, h - STATUS, w, 1), tok(p::LINE_SUBTLE, d));
+    let accent = rgba(p::ACCENTS[0]);
+    // The map.
+    for c in &f.cells {
+        let r = c.cell.rect;
+        if r.w <= 0 || r.h <= 0 {
+            continue;
+        }
+        let col = item_colour(f, &c.item);
+        fill(&mut px, w, h, r, col);
+        frame(&mut px, w, h, r, 1, tok(if c.cell.depth == 0 { p::LINE_STRONG } else { p::LINE_SUBTLE }, d));
+    }
+    for c in &f.cells {
+        let r = c.cell.rect;
+        let sel = f.path_of(c.item.target).is_some_and(|q| f.selected.contains(q)) && matches!(c.item.target, Target::Node(_));
+        if sel && r.w > 6 && r.h > 6 {
+            // A dark 2 px frame with a light 1 px line inside: visible on every class colour (the accent is a fill).
+            frame(&mut px, w, h, r, 2, tok(p::TEXT_PRIMARY, d));
+            frame(&mut px, w, h, r.inset(2), 1, rgba(p::ON_FILL));
+        }
+    }
+    if let Some(hv) = &f.hover {
+        if let Some(c) = f.cells.iter().find(|c| c.item.target == hv.target) {
+            frame(&mut px, w, h, c.cell.rect, 1, tok(p::TEXT_PRIMARY, d));
+        }
+    }
+    // The side pane.
+    let pr = f.pane_rect();
+    if pr.w > 0 {
+        fill(&mut px, w, h, pr, tok(p::SURFACE_CONTENT, d));
+        fill(&mut px, w, h, Rect::new(pr.x, pr.y, 1, pr.h), tok(p::LINE_SUBTLE, d));
+        let max = f.rows.iter().map(|r| r.weight).max().unwrap_or(1).max(1);
+        match f.panel {
+            Panel::List => {
+                for (k, r) in f.rows.iter().enumerate() {
+                    let y = pr.y + k as i32 * ROW;
+                    if y + ROW > pr.y + pr.h {
+                        break;
+                    }
+                    let sel = f.path_of(r.target).is_some_and(|q| f.selected.contains(q));
+                    if sel {
+                        fill(&mut px, w, h, Rect::new(pr.x + 1, y, pr.w - 1, ROW), tok(p::SURFACE_SUNKEN, d));
+                        fill(&mut px, w, h, Rect::new(pr.x + 1, y, 3, ROW), accent);
+                    }
+                    let bw = ((pr.w - 12) as u128 * r.weight as u128 / max as u128) as i32;
+                    fill(&mut px, w, h, Rect::new(pr.x + 6, y + ROW - 5, bw.max(1), 3), item_colour(f, r));
+                }
+            }
+            Panel::Candidates => {
+                for k in 0..f.cands.len() {
+                    let y = pr.y + k as i32 * ROW;
+                    if y + ROW > pr.y + pr.h {
+                        break;
+                    }
+                    if f.picked.contains(&k) {
+                        fill(&mut px, w, h, Rect::new(pr.x + 1, y, pr.w - 1, ROW), tok(p::SURFACE_SUNKEN, d));
+                        fill(&mut px, w, h, Rect::new(pr.x + 1, y, 3, ROW), rgba(p::STATUS_CRITICAL));
+                    }
+                    fill(&mut px, w, h, Rect::new(pr.x + 6, y + ROW - 1, pr.w - 12, 1), tok(p::LINE_SUBTLE, d));
+                }
+            }
+            Panel::Versions(i) => {
+                for k in 0..f.usage.nodes[i].versions.len() {
+                    let y = pr.y + k as i32 * ROW;
+                    fill(&mut px, w, h, Rect::new(pr.x + 1, y, 3, ROW - 2), rgba(p::ACCENTS[3]));
+                }
+            }
+        }
+    }
+    // The words.
+    if let Some(t) = labels.as_deref_mut() {
+        let ink = tok(p::TEXT_PRIMARY, d);
+        let ink2 = tok(p::TEXT_SECONDARY, d);
+        let on = rgba(p::ON_FILL);
+        t.text(&mut px, w as u32, h as u32, &f.crumbs(), 8, 15, ink, (0, w));
+        t.text(&mut px, w as u32, h as u32, &f.status(), 8, h - 6, ink2, (0, w));
+        for c in &f.cells {
+            let r = c.cell.rect;
+            let big = r.w >= 40 && r.h >= 14;
+            let folder_band = c.cell.depth + 1 < NEST && r.h >= 40 && !f.inner_of(&c.item).is_empty();
+            if big && (folder_band || f.inner_of(&c.item).is_empty() || c.cell.depth + 1 >= NEST || r.h < 24) {
+                let ink = if matches!(c.item.class, Class::Folder | Class::Free | Class::Overhead | Class::Reserve | Class::Smaller) { ink } else { on };
+                t.text(&mut px, w as u32, h as u32, &c.item.label, r.x + 4, r.y + 11, ink, (r.x + 2, r.x + r.w - 2));
+            }
+        }
+        if pr.w > 0 {
+            for (k, line) in f.pane_lines().iter().enumerate() {
+                let y = pr.y + k as i32 * ROW;
+                if y + ROW > pr.y + pr.h {
+                    break;
+                }
+                t.text(&mut px, w as u32, h as u32, line, pr.x + 8, y + 11, ink, (pr.x + 6, pr.x + pr.w - 4));
+            }
+        }
+    }
+    px
+}

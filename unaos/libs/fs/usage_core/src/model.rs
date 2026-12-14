@@ -1,0 +1,791 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! THE USAGE MODEL. CHARTER: Amber Bytes — shared-core (R139).
+//!
+//! **Attribution, exact and stated.** Every physical block is attributed ONCE, to the first holder in this order:
+//! an entry's own live blocks (the walk visits a directory before its children, children in the volume's order), then
+//! that file's kept versions newest first, then the snapshots, lowest generation first. UnaFS shares a block only
+//! between one file, its own versions and snapshots (no reflink: measured at 99a98dab6), so "first holder" is "the
+//! live file when it still holds the block, else its newest version that does, else the oldest snapshot".
+//!
+//! **The parts sum to the volume.** With the volume's totals: files + kept versions + the Trash + snapshots + the
+//! file system's own share + held back for safety + free = every block, where the file system's own share is
+//! `used - attributed` and `used = block_count - free - reserve`. [`Parts::exact`] says whether that holds as an
+//! equality: it does not when the volume is inside its safety reserve (UnaFS's `free_blocks()` then reads 0, so the
+//! true free count is not readable), and the model says so rather than claiming it.
+//!
+//! **Budget.** The walk counts every entry (every sum is exact) but RETAINS at most `top_n` children per folder and
+//! `max_depth` levels; the rest of a folder is one "everything else" node whose size is the exact sum. A limit is
+//! refused BEFORE the model allocates past it ([`Refusal::Budget`]).
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use matrix_core::Kind;
+
+use crate::class::{Class, class_of};
+use crate::held::{Blocks, Costs, Held, Totals, Version, child};
+
+/// Who is asking (R141): only a PERSON is ever offered the removal of kept versions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who {
+    /// A person's own direct action (a save, a copy they started).
+    Person,
+    /// A job running without a person at the controls.
+    Unattended,
+    /// A system store (settings, the users table).
+    System,
+}
+
+/// The walk's limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Budget {
+    /// Entries the walk may visit.
+    pub max_entries: u64,
+    /// Nodes the model may retain.
+    pub max_nodes: usize,
+    /// Children retained per folder (the rest is one "everything else" node).
+    pub top_n: usize,
+    /// Levels retained below the walk's root.
+    pub max_depth: usize,
+    /// Levels the walk may descend at all (a deeper tree is refused, never silently cut).
+    pub max_walk_depth: usize,
+    /// Bytes of block bitmap (attribution + snapshot reach) the walk may allocate.
+    pub max_bitmap_bytes: u64,
+    /// Files with kept versions, and Trash items, remembered for the candidates.
+    pub max_listed: usize,
+}
+
+impl Default for Budget {
+    fn default() -> Budget {
+        Budget {
+            max_entries: 2_000_000,
+            max_nodes: 20_000,
+            top_n: 64,
+            max_depth: 8,
+            max_walk_depth: 256,
+            max_bitmap_bytes: 64 << 20,
+            max_listed: 4096,
+        }
+    }
+}
+
+/// What the caller decides (never a constant of the core): the clock, and what "large and old" means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Config {
+    /// Now, in unix seconds.
+    pub now: u64,
+    /// A file not changed for this many days is "old" (None: no large-old candidates).
+    pub old_days: Option<u64>,
+    /// ... and holds at least this many blocks.
+    pub old_min_blocks: u64,
+    /// The walk's root is the whole volume (the parts are computed only then).
+    pub whole_volume: bool,
+}
+
+/// Why a walk was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// A limit of the [`Budget`] would be passed: what, how far the walk got, the limit.
+    Budget { what: &'static str, seen: u64, limit: u64 },
+    /// The walk's root cannot be read.
+    Walk(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeKind {
+    Dir,
+    File,
+    Link,
+    Other,
+    /// Everything past the folder's retained children: `count` entries.
+    Rest { count: u64 },
+}
+
+/// A kept version as the model shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VersionView {
+    pub seq: u64,
+    pub mtime: u64,
+    pub size: u64,
+    pub kept: u64,
+    /// Blocks attributed to this version (held by no newer holder of the file).
+    pub only: u64,
+}
+
+/// One retained node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    pub name: String,
+    pub path: String,
+    pub kind: NodeKind,
+    pub class: Class,
+    pub id: u64,
+    pub mtime: u64,
+    pub size: u64,
+    /// Blocks attributed to the entry itself (live contents, its own record).
+    pub own: u64,
+    /// Blocks attributed to its versions (a file) or to every version below it (a folder), the Trash excluded.
+    pub vers: u64,
+    /// Blocks of the Trash at or below it.
+    pub trash_b: u64,
+    /// Everything at or below it: own + its versions + its children.
+    pub blocks: u64,
+    /// Entries at or below it (itself included).
+    pub items: u64,
+    /// Inside a Trash folder (or the Trash folder itself).
+    pub in_trash: bool,
+    /// The Trash folder of a home.
+    pub is_trash: bool,
+    pub trashed_at: Option<u64>,
+    pub versions: Vec<VersionView>,
+    pub children: Vec<usize>,
+    pub parent: Option<usize>,
+}
+
+/// A file with kept versions (the plan simulates removals on these).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VFile {
+    pub path: String,
+    pub id: u64,
+    pub mtime: u64,
+    pub size: u64,
+    pub live: Vec<(u64, u64)>,
+    pub versions: Vec<Version>,
+}
+
+/// One item in a Trash.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrashItem {
+    pub path: String,
+    pub home: String,
+    pub blocks: u64,
+    pub trashed_at: Option<u64>,
+    pub mtime: u64,
+}
+
+/// A home's Trash folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrashDir {
+    pub home: String,
+    pub path: String,
+    /// Everything in it, the folder's own record included.
+    pub blocks: u64,
+    /// The folder's own record (kept when the Trash is emptied).
+    pub own: u64,
+}
+
+/// A large file not changed for a long time (the caller's thresholds).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OldFile {
+    pub path: String,
+    pub id: u64,
+    /// What removing it returns: its own blocks and its versions'.
+    pub blocks: u64,
+    pub mtime: u64,
+    pub size: u64,
+    pub runs: Vec<(u64, u64)>,
+    pub versions: usize,
+}
+
+/// A snapshot as the model shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnapView {
+    pub generation: u64,
+    pub name: String,
+    pub timestamp: u64,
+    /// Data blocks only this snapshot (and no live file, version or earlier snapshot) reaches.
+    pub only: u64,
+}
+
+/// The volume's parts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parts {
+    pub block_count: u64,
+    pub files: u64,
+    pub versions: u64,
+    pub trash: u64,
+    pub snapshots: u64,
+    /// The file system's own share (`used - attributed`), snapshot-pinned metadata included.
+    pub overhead: u64,
+    pub reserve: u64,
+    pub free: u64,
+    pub used: u64,
+    pub attributed: u64,
+    /// The file system's own structures hold at least this (the adapter's lower bound).
+    pub meta_min: u64,
+    /// The volume is inside its safety reserve: its free count is not readable exactly.
+    pub at_reserve: bool,
+    /// The identity holds as an equality and the own share is at least `meta_min`.
+    pub exact: bool,
+}
+
+impl Parts {
+    /// Files + versions + Trash + snapshots + own share + reserve + free.
+    pub fn sum(&self) -> u64 {
+        self.files + self.versions + self.trash + self.snapshots + self.overhead + self.reserve + self.free
+    }
+}
+
+/// The model.
+#[derive(Clone, Debug)]
+pub struct Usage {
+    pub nodes: Vec<Node>,
+    pub root: usize,
+    pub costs: Costs,
+    pub totals: Option<Totals>,
+    pub parts: Option<Parts>,
+    pub vfiles: Vec<VFile>,
+    pub trash_items: Vec<TrashItem>,
+    /// The Trash folders found.
+    pub trash_dirs: Vec<TrashDir>,
+    pub old: Vec<OldFile>,
+    pub snaps: Vec<SnapView>,
+    /// Snapshot data reach (sorted, merged runs): a candidate touching it frees nothing while the snapshot stays.
+    pub pinned: Vec<(u64, u64)>,
+    /// Entries visited.
+    pub entries: u64,
+    /// Entries whose facts could not be read (skipped, counted).
+    pub unreadable: u64,
+    /// Remembered lists that hit `max_listed` (the candidates then say they are not the whole list).
+    pub listed_truncated: bool,
+    pub config: Config,
+}
+
+/// A growable block bitmap with a byte limit.
+struct Bits {
+    words: Vec<u64>,
+    limit: u64,
+}
+
+impl Bits {
+    fn new(limit: u64) -> Bits {
+        Bits { words: Vec::new(), limit }
+    }
+    fn reserve_for(&mut self, block: u64) -> Result<(), Refusal> {
+        let need = (block / 64 + 1) as usize;
+        if need > self.words.len() {
+            let bytes = (need as u64).saturating_mul(8);
+            if bytes > self.limit {
+                return Err(Refusal::Budget { what: "block bitmap bytes", seen: bytes, limit: self.limit });
+            }
+            self.words.resize(need, 0);
+        }
+        Ok(())
+    }
+    /// Set `b`; true when it was clear.
+    fn set(&mut self, b: u64) -> Result<bool, Refusal> {
+        self.reserve_for(b)?;
+        let (w, m) = ((b / 64) as usize, 1u64 << (b % 64));
+        let was = self.words[w] & m == 0;
+        self.words[w] |= m;
+        Ok(was)
+    }
+}
+
+/// What a walked entry returns to its parent.
+struct Sum {
+    blocks: u64,
+    vers: u64,
+    trash_b: u64,
+    items: u64,
+    node: Option<usize>,
+}
+
+struct Walker<'b> {
+    budget: &'b Budget,
+    config: Config,
+    nodes: Vec<Node>,
+    free_slots: Vec<usize>,
+    live: usize,
+    bits: Bits,
+    links: BTreeSet<u64>,
+    trash_dirs: BTreeMap<String, String>,
+    found_trash: Vec<TrashDir>,
+    vfiles: Vec<VFile>,
+    trash_items: Vec<TrashItem>,
+    old: Vec<OldFile>,
+    entries: u64,
+    unreadable: u64,
+    truncated: bool,
+    files_b: u64,
+    vers_b: u64,
+    trash_total: u64,
+}
+
+impl Walker<'_> {
+    fn alloc(&mut self, n: Node) -> Option<usize> {
+        if self.live >= self.budget.max_nodes {
+            return None;
+        }
+        self.live += 1;
+        Some(match self.free_slots.pop() {
+            Some(i) => {
+                self.nodes[i] = n;
+                i
+            }
+            None => {
+                self.nodes.push(n);
+                self.nodes.len() - 1
+            }
+        })
+    }
+
+    fn release(&mut self, i: usize) {
+        let kids = core::mem::take(&mut self.nodes[i].children);
+        for k in kids {
+            self.release(k);
+        }
+        self.nodes[i].name = String::new();
+        self.nodes[i].path = String::new();
+        self.nodes[i].versions = Vec::new();
+        self.live -= 1;
+        self.free_slots.push(i);
+    }
+
+    /// Attribute `blocks`: how many were not attributed before.
+    fn attribute(&mut self, blocks: &Blocks, link: Option<u64>) -> Result<u64, Refusal> {
+        match blocks {
+            Blocks::Runs(runs) => {
+                let mut n = 0u64;
+                for &(s, l) in runs {
+                    for b in s..s.saturating_add(l) {
+                        if self.bits.set(b)? {
+                            n += 1;
+                        }
+                    }
+                }
+                Ok(n)
+            }
+            Blocks::Count(c) => match link {
+                Some(id) if !self.links.insert(id) => Ok(0),
+                _ => Ok(*c),
+            },
+        }
+    }
+
+    fn walk<H: Held>(&mut self, vol: &mut H, path: &str, name: &str, depth: usize, in_trash: bool) -> Result<Option<Sum>, Refusal> {
+        if depth > self.budget.max_walk_depth {
+            return Err(Refusal::Budget { what: "folder depth", seen: depth as u64, limit: self.budget.max_walk_depth as u64 });
+        }
+        self.entries += 1;
+        let Some(f) = vol.facts(path) else {
+            if depth == 0 {
+                return Err(Refusal::Walk(String::from(path)));
+            }
+            self.unreadable += 1;
+            return Ok(None);
+        };
+        let is_trash = self.trash_dirs.contains_key(path);
+        let in_trash = in_trash || is_trash;
+        let own = self.attribute(&f.own, f.link_id)?;
+        // Versions, newest first.
+        let mut views: Vec<VersionView> = Vec::with_capacity(f.versions.len());
+        let mut vers = 0u64;
+        for v in f.versions.iter().rev() {
+            let only = self.attribute(&Blocks::Runs(v.runs.clone()), None)?;
+            vers += only;
+            views.push(VersionView { seq: v.seq, mtime: v.mtime, size: v.size, kept: v.kept, only });
+        }
+        views.reverse();
+        let kind = match f.kind {
+            Kind::Dir => NodeKind::Dir,
+            Kind::File => NodeKind::File,
+            Kind::Symlink => NodeKind::Link,
+            Kind::Other => NodeKind::Other,
+        };
+        let mut sum = Sum { blocks: own + vers, vers: if in_trash { 0 } else { vers }, trash_b: 0, items: 1, node: None };
+        let retained_here = depth <= self.budget.max_depth;
+        let node = if retained_here {
+            self.alloc(Node {
+                name: String::from(name),
+                path: String::from(path),
+                kind,
+                class: if is_trash { Class::Trash } else { class_of(path, name, f.kind) },
+                id: f.id,
+                mtime: f.mtime,
+                size: f.size,
+                own,
+                vers: sum.vers,
+                trash_b: 0,
+                blocks: 0,
+                items: 1,
+                in_trash,
+                is_trash,
+                trashed_at: f.trashed_at,
+                versions: views,
+                children: Vec::new(),
+                parent: None,
+            })
+        } else {
+            None
+        };
+        if in_trash {
+            self.trash_total += own + vers;
+        } else {
+            self.files_b += own;
+            self.vers_b += vers;
+        }
+        if f.kind == Kind::File && !in_trash {
+            if !f.versions.is_empty() {
+                if self.vfiles.len() < self.budget.max_listed {
+                    let live = match &f.own {
+                        Blocks::Runs(r) => r.clone(),
+                        Blocks::Count(_) => Vec::new(),
+                    };
+                    self.vfiles.push(VFile { path: String::from(path), id: f.id, mtime: f.mtime, size: f.size, live, versions: f.versions.clone() });
+                } else {
+                    self.truncated = true;
+                }
+            }
+            self.consider_old(path, &f, own + vers);
+        }
+        if f.kind == Kind::Dir {
+            let list = vol.list(path).map_err(|_| ()).unwrap_or_default();
+            let n = list.iter().filter(|e| !e.name.is_empty() && e.name != "." && e.name != "..").count() as u64;
+            if self.entries.saturating_add(n) > self.budget.max_entries {
+                return Err(Refusal::Budget { what: "entries", seen: self.entries.saturating_add(n), limit: self.budget.max_entries });
+            }
+            let mut kept: Vec<(u64, String, usize)> = Vec::new();
+            let mut rest_blocks = 0u64;
+            let mut rest_items = 0u64;
+            let mut rest_vers = 0u64;
+            let mut rest_trash = 0u64;
+            for e in list {
+                if e.name.is_empty() || e.name == "." || e.name == ".." {
+                    continue;
+                }
+                let cp = child(path, &e.name);
+                let Some(s) = self.walk(vol, &cp, &e.name, depth + 1, in_trash)? else { continue };
+                if is_trash {
+                    if self.trash_items.len() < self.budget.max_listed {
+                        let (ta, mt) = match s.node {
+                            Some(i) => (self.nodes[i].trashed_at, self.nodes[i].mtime),
+                            None => (None, 0),
+                        };
+                        let home = self.trash_dirs.get(path).cloned().unwrap_or_default();
+                        let (ta, mt) = if s.node.is_none() {
+                            match vol.facts(&cp) {
+                                Some(cf) => (cf.trashed_at, cf.mtime),
+                                None => (ta, mt),
+                            }
+                        } else {
+                            (ta, mt)
+                        };
+                        self.trash_items.push(TrashItem { path: cp.clone(), home, blocks: s.blocks, trashed_at: ta, mtime: mt });
+                    } else {
+                        self.truncated = true;
+                    }
+                }
+                sum.blocks += s.blocks;
+                sum.vers += s.vers;
+                sum.trash_b += s.trash_b;
+                sum.items += s.items;
+                match s.node {
+                    Some(i) => kept.push((s.blocks, e.name, i)),
+                    None => {
+                        rest_blocks += s.blocks;
+                        rest_items += s.items;
+                        rest_vers += s.vers;
+                        rest_trash += s.trash_b;
+                    }
+                }
+            }
+            if is_trash {
+                sum.trash_b = sum.blocks;
+                let home = self.trash_dirs.get(path).cloned().unwrap_or_default();
+                self.found_trash.push(TrashDir { home, path: String::from(path), blocks: sum.blocks, own: own + vers });
+            }
+            if let Some(me) = node {
+                kept.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                let mut children = Vec::new();
+                for (k, (_, _, i)) in kept.into_iter().enumerate() {
+                    if k < self.budget.top_n {
+                        self.nodes[i].parent = Some(me);
+                        children.push(i);
+                    } else {
+                        let nd = &self.nodes[i];
+                        rest_blocks += nd.blocks;
+                        rest_items += nd.items;
+                        rest_vers += nd.vers;
+                        rest_trash += nd.trash_b;
+                        self.release(i);
+                    }
+                }
+                if rest_items > 0 {
+                    let r = Node {
+                        name: String::new(),
+                        path: child(path, "\u{2026}"),
+                        kind: NodeKind::Rest { count: rest_items },
+                        class: if in_trash { Class::Trash } else { Class::Smaller },
+                        id: 0,
+                        mtime: 0,
+                        size: 0,
+                        own: 0,
+                        vers: rest_vers,
+                        trash_b: rest_trash,
+                        blocks: rest_blocks,
+                        items: rest_items,
+                        in_trash,
+                        is_trash: false,
+                        trashed_at: None,
+                        versions: Vec::new(),
+                        children: Vec::new(),
+                        parent: Some(me),
+                    };
+                    // A Rest node is always allowed (it replaces nodes, never adds detail).
+                    self.live += 1;
+                    let ri = match self.free_slots.pop() {
+                        Some(i) => {
+                            self.nodes[i] = r;
+                            i
+                        }
+                        None => {
+                            self.nodes.push(r);
+                            self.nodes.len() - 1
+                        }
+                    };
+                    children.push(ri);
+                }
+                self.nodes[me].children = children;
+            }
+        } else if in_trash {
+            sum.trash_b = 0;
+        }
+        if let Some(me) = node {
+            let nd = &mut self.nodes[me];
+            nd.blocks = sum.blocks;
+            nd.vers = sum.vers;
+            nd.trash_b = sum.trash_b;
+            nd.items = sum.items;
+        }
+        sum.node = node;
+        Ok(Some(sum))
+    }
+
+    fn consider_old(&mut self, path: &str, f: &crate::held::Facts, blocks: u64) {
+        let Some(days) = self.config.old_days else { return };
+        if f.mtime == 0 || blocks < self.config.old_min_blocks {
+            return;
+        }
+        if self.config.now.saturating_sub(f.mtime) < days.saturating_mul(86_400) {
+            return;
+        }
+        let mut runs = match &f.own {
+            Blocks::Runs(r) => r.clone(),
+            Blocks::Count(_) => Vec::new(),
+        };
+        for v in &f.versions {
+            runs.extend_from_slice(&v.runs);
+        }
+        let o = OldFile { path: String::from(path), id: f.id, blocks, mtime: f.mtime, size: f.size, runs, versions: f.versions.len() };
+        let cap = self.budget.top_n.max(1);
+        self.old.push(o);
+        self.old.sort_by(|a, b| b.blocks.cmp(&a.blocks).then_with(|| a.path.cmp(&b.path)));
+        if self.old.len() > cap {
+            self.old.truncate(cap);
+        }
+    }
+}
+
+/// Merge runs into sorted, non-overlapping runs.
+pub fn merge_runs(mut r: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    r.retain(|&(_, l)| l > 0);
+    r.sort();
+    let mut out: Vec<(u64, u64)> = Vec::with_capacity(r.len());
+    for (s, l) in r {
+        match out.last_mut() {
+            Some((ps, pl)) if s <= *ps + *pl => {
+                let end = (*ps + *pl).max(s + l);
+                *pl = end - *ps;
+            }
+            _ => out.push((s, l)),
+        }
+    }
+    out
+}
+
+/// Do `a` (any runs) and the merged runs `pinned` share a block?
+pub fn touches(a: &[(u64, u64)], pinned: &[(u64, u64)]) -> bool {
+    a.iter().any(|&(s, l)| {
+        let i = pinned.partition_point(|&(ps, pl)| ps + pl <= s);
+        pinned.get(i).is_some_and(|&(ps, _)| ps < s + l)
+    })
+}
+
+/// Walk `root` on `vol` and build the model.
+pub fn build<H: Held>(vol: &mut H, root: &str, budget: &Budget, config: Config) -> Result<Usage, Refusal> {
+    let costs = vol.costs();
+    let totals = vol.totals();
+    if let Some(t) = totals {
+        let bytes = t.block_count.div_ceil(64).saturating_mul(8);
+        if bytes > budget.max_bitmap_bytes {
+            return Err(Refusal::Budget { what: "block bitmap bytes", seen: bytes, limit: budget.max_bitmap_bytes });
+        }
+    }
+    let homes = vol.homes();
+    let mut trash_dirs = BTreeMap::new();
+    for h in homes {
+        trash_dirs.insert(trash_core::trash_dir(&h), h);
+    }
+    let mut w = Walker {
+        budget,
+        config,
+        nodes: Vec::new(),
+        free_slots: Vec::new(),
+        live: 0,
+        bits: Bits::new(budget.max_bitmap_bytes),
+        links: BTreeSet::new(),
+        trash_dirs,
+        found_trash: Vec::new(),
+        vfiles: Vec::new(),
+        trash_items: Vec::new(),
+        old: Vec::new(),
+        entries: 0,
+        unreadable: 0,
+        truncated: false,
+        files_b: 0,
+        vers_b: 0,
+        trash_total: 0,
+    };
+    let name = root.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let top = w.walk(vol, root, name, 0, false)?;
+    let root_i = match top.and_then(|s| s.node) {
+        Some(i) => i,
+        None => return Err(Refusal::Budget { what: "nodes", seen: 0, limit: budget.max_nodes as u64 }),
+    };
+    // Snapshots: their data reach, attributed after every live holder, lowest generation first.
+    let mut snaps_in = vol.snapshots();
+    snaps_in.sort_by_key(|s| s.generation);
+    let mut snaps = Vec::new();
+    let mut pin_runs = Vec::new();
+    let mut snap_b = 0u64;
+    for s in snaps_in {
+        let only = w.attribute(&Blocks::Runs(s.runs.clone()), None)?;
+        snap_b += only;
+        pin_runs.extend_from_slice(&s.runs);
+        snaps.push(SnapView { generation: s.generation, name: s.name, timestamp: s.timestamp, only });
+    }
+    let pinned = merge_runs(pin_runs);
+    let parts = match totals {
+        Some(t) if config.whole_volume => {
+            let attributed = w.files_b + w.vers_b + w.trash_total + snap_b;
+            let used = t.block_count.saturating_sub(t.free).saturating_sub(t.reserve);
+            let meta_min = vol.meta_min();
+            let at_reserve = t.free == 0;
+            let overhead = used.saturating_sub(attributed);
+            let exact = !at_reserve && used >= attributed && overhead >= meta_min;
+            Some(Parts {
+                block_count: t.block_count,
+                files: w.files_b,
+                versions: w.vers_b,
+                trash: w.trash_total,
+                snapshots: snap_b,
+                overhead,
+                reserve: t.reserve,
+                free: t.free,
+                used,
+                attributed,
+                meta_min,
+                at_reserve,
+                exact,
+            })
+        }
+        _ => None,
+    };
+    // Compact the arena: drop released slots, remap indices.
+    let mut map = alloc::vec![usize::MAX; w.nodes.len()];
+    let mut order = Vec::with_capacity(w.live);
+    let mut stack = alloc::vec![root_i];
+    while let Some(i) = stack.pop() {
+        map[i] = order.len();
+        order.push(i);
+        for &c in w.nodes[i].children.iter().rev() {
+            stack.push(c);
+        }
+    }
+    let mut old_nodes: Vec<Option<Node>> = w.nodes.into_iter().map(Some).collect();
+    let mut nodes = Vec::with_capacity(order.len());
+    for &i in &order {
+        let mut n = old_nodes[i].take().unwrap_or_else(|| unreachable_node());
+        n.children = n.children.iter().map(|&c| map[c]).collect();
+        n.parent = n.parent.map(|p| map[p]);
+        nodes.push(n);
+    }
+    if let Some(r) = nodes.first_mut() {
+        r.parent = None;
+    }
+    w.trash_items.sort_by(|a, b| a.trashed_at.unwrap_or(0).cmp(&b.trashed_at.unwrap_or(0)).then_with(|| a.path.cmp(&b.path)));
+    Ok(Usage {
+        nodes,
+        root: 0,
+        costs,
+        totals,
+        parts,
+        vfiles: w.vfiles,
+        trash_items: w.trash_items,
+        trash_dirs: w.found_trash,
+        old: w.old,
+        snaps,
+        pinned,
+        entries: w.entries,
+        unreadable: w.unreadable,
+        listed_truncated: w.truncated,
+        config,
+    })
+}
+
+fn unreachable_node() -> Node {
+    Node {
+        name: String::new(),
+        path: String::new(),
+        kind: NodeKind::Other,
+        class: Class::Other,
+        id: 0,
+        mtime: 0,
+        size: 0,
+        own: 0,
+        vers: 0,
+        trash_b: 0,
+        blocks: 0,
+        items: 0,
+        in_trash: false,
+        is_trash: false,
+        trashed_at: None,
+        versions: Vec::new(),
+        children: Vec::new(),
+        parent: None,
+    }
+}
+
+impl Usage {
+    /// The retained node at `path`.
+    pub fn find(&self, path: &str) -> Option<usize> {
+        self.nodes.iter().position(|n| n.path == path && !matches!(n.kind, NodeKind::Rest { .. }))
+    }
+
+    /// The volume has snapshots (every exact figure is then at most, or pinned).
+    pub fn has_snapshots(&self) -> bool {
+        !self.snaps.is_empty()
+    }
+
+    /// Bytes of one block.
+    pub fn unit(&self) -> u64 {
+        self.costs.unit
+    }
+
+    /// Blocks held by the Trash folders together.
+    pub fn trash_blocks(&self) -> u64 {
+        self.trash_dirs.iter().map(|t| t.blocks).sum()
+    }
+
+    /// An estimate of the model's heap (the retained nodes, their strings and lists).
+    pub fn heap_estimate(&self) -> usize {
+        let n = self.nodes.capacity() * core::mem::size_of::<Node>()
+            + self.nodes.iter().map(|n| n.name.capacity() + n.path.capacity() + n.children.capacity() * 8 + n.versions.capacity() * core::mem::size_of::<VersionView>()).sum::<usize>();
+        let v = self.vfiles.iter().map(|f| f.path.capacity() + f.live.capacity() * 16 + f.versions.iter().map(|v| v.runs.capacity() * 16 + 48).sum::<usize>()).sum::<usize>();
+        n + v + self.trash_items.capacity() * core::mem::size_of::<TrashItem>() + self.old.capacity() * core::mem::size_of::<OldFile>()
+    }
+}

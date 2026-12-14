@@ -5328,6 +5328,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
+name = "usage_core"
+version = "0.1.0"
+dependencies = [
+ "crypto_core",
+ "font_core",
+ "matrix_core",
+ "palette_core",
+ "pixel_core",
+ "trash_core",
+ "type_core",
+ "una-abi",
+ "unafs",
+ "usage_core",
+]
+
+[[package]]
 name = "usbnet_core"
 version = "0.1.0"
 

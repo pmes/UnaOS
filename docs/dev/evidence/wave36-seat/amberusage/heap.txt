@@ -1,0 +1,2 @@
+refused after a peak of 826916 bytes
+1,001,001 entries in 2.70s; peak heap 11279 KiB; model 4226 nodes, ~980 KiB

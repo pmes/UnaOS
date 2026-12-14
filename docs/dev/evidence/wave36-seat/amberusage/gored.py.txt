@@ -1,0 +1,38 @@
+import subprocess, shutil, sys, os, time
+R='/home/user/exec/amberusage/'
+C=R+'unaos/libs/fs/usage_core/'
+S='/root/unaos-bench/scratch/cloud/wave36/amberusage/'
+M=[
+ ('plain-words-3','src/words.rs','        Class::Overhead => "The file system\'s own share",','        Class::Overhead => "Overhead",','fit','no_word_a_person_reads_names_the_machinery'),
+]
+M_ALL=[
+ ('identity','src/model.rs','            self.vers_b += vers;','            self.vers_b += 2 * vers;','volume','parts_sum_to_the_volume'),
+ ('returns','src/unafs_walk.rs','            own.push((pb, 1));','            let _ = pb;','volume','returns_are_the_free_block_change'),
+ ('fullsave-order','src/candidates.rs','    vers.sort();','    vers.sort(); vers.reverse();','volume','the_full_save_default_is_what_the_lib_drops'),
+ ('R5-who-guard','src/fit.rs','    if !vers.is_empty() && held > 0 && who == Who::Person {','    if !vers.is_empty() && held > 0 {','fit','an_unattended_job_is_never_offered_kept_versions'),
+ ('R4-costs','src/fit.rs','                .saturating_add(files.saturating_mul(costs.per_file_blocks))','                .saturating_add(files.saturating_mul(0))','fit','the_file_systems_charges_change_the_answer'),
+ ('tiling','src/treemap.rs','            let edge = if i + k + 1 == j { short as i32 } else { round_div(cum, short, row) as i32 };','            let edge = prev + (weights[idx] as u128 * short / row) as i32; let _ = cum;','treemap','the_cells_tile_the_rectangle_exactly'),
+ ('shared-selection','src/face.rs','                                    let p = self.path_of(self.rows[r].target).map(String::from);\n                                    self.select(p, mods);','                                    let p: Option<String> = None; let _ = r;\n                                    if p.is_some() { self.select(p, mods); }','face','a_person_explores_the_volume'),
+ ('budget-refusal','src/model.rs','            if self.entries.saturating_add(n) > self.budget.max_entries {','            if false && self.entries.saturating_add(n) > self.budget.max_entries {','budget','a_limit_is_refused_before_the_model_allocates_past_it'),
+ ('plain-words','src/words.rs','        Class::Reserve => "Held back for safety",','        Class::Reserve => "Reserve blocks",','fit','no_word_a_person_reads_names_the_machinery'),
+]
+env=dict(os.environ, CARGO_TARGET_DIR=S+'tgt-ws', CARGO_BUILD_JOBS='2', CARGO_INCREMENTAL='0', CARGO_PROFILE_DEV_DEBUG='0', CARGO_PROFILE_TEST_DEBUG='0', TMPDIR=S+'tmp', USAGE_FRAMES=S+'frames-gored')
+out=open(S+'gored.txt','a')
+for name,f,a,b,t,tn in M:
+    p=C+f; orig=open(p).read()
+    assert orig.count(a)==1, (name, orig.count(a))
+    while True:
+        l=float(open('/proc/loadavg').read().split()[0]); m=int(subprocess.check_output("free -m | awk '/Mem:/{print $7}'",shell=True))
+        if l<6 and m>=6000: break
+        time.sleep(10)
+    try:
+        open(p,'w').write(orig.replace(a,b))
+        r=subprocess.run(['timeout','3000','cargo','test','-p','usage_core','--test',t,tn],cwd=R,env=env,capture_output=True,text=True)
+        log=r.stdout+r.stderr
+        open(S+'gored-'+name+'.log','w').write(log)
+        first=[x for x in log.splitlines() if 'panicked' in x or x.startswith('error')][:1]
+        res=[x for x in log.splitlines() if x.startswith('test result')][:1]
+        line=f"{name}: mutation in {f} -> cargo test -p usage_core --test {t} {tn} rc={r.returncode} {res} {first}"
+    finally:
+        open(p,'w').write(orig)
+    print(line); out.write(line+'\n'); out.flush()

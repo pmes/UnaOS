@@ -1,0 +1,43 @@
+use unafs::{MemDevice, UnaFS, BLOCK_SIZE};
+fn main() {
+    let bs = BLOCK_SIZE as usize;
+    let mut fs = UnaFS::format(MemDevice::new(), 8).unwrap();
+    fs.set_versioning(true);
+    let r = fs.resolve_path("/").unwrap();
+    let d = fs.mkdir(r, "d".into()).unwrap();
+    let c = fs.create_file(d, "c".into()).unwrap();
+    fs.write_data(c, 0, &vec![5u8; 4 * bs]).unwrap();
+    fs.write_data(c, 0, &vec![6u8; 2 * bs]).unwrap();
+    fs.write_data(c, 2*BLOCK_SIZE, &vec![9u8; bs]).unwrap();
+    println!("c versions={:?}", fs.versions(c).unwrap());
+    fs.set_versioning(false);
+    let g = fs.create_file(d, "fill".into()).unwrap();
+    let mut off = 0u64;
+    while fs.write_data(g, off, &vec![7u8; bs]).is_ok() { off += BLOCK_SIZE; }
+    fs.set_versioning(true);
+    println!("filled free={} versions={:?}", fs.free_blocks(), fs.versions(c).unwrap());
+    let h = fs.create_file(d, "new".into());
+    println!("create new on full: {:?}", h.as_ref().map(|_|()));
+    let h = h.unwrap_or_else(|_| { fs.unlink(d,"fill").ok(); panic!() });
+    fs.set_autocommit(false); fs.hold_fresh(true);
+    let f0 = fs.free_blocks();
+    let r = fs.write_data(h, 0, &vec![8u8; bs]);
+    println!("write r={:?} again={:?} free_now={}", r, fs.take_again(), fs.free_blocks());
+    if let Some(st) = fs.stage().unwrap() { st.write_staged(&mut fs.device).unwrap(); println!("flip={:?}", fs.flip(&st).map(|_| ())); }
+    println!("after drop: delta={} versions={:?}", fs.free_blocks() as i64 - f0 as i64, fs.versions(c).unwrap());
+    fs.hold_fresh(false); fs.set_autocommit(true); fs.commit().unwrap();
+    // snapshot: freeing a file a snapshot pins
+    let mut fs = UnaFS::format(MemDevice::new(), 8).unwrap();
+    let r = fs.resolve_path("/").unwrap();
+    let a = fs.create_file(r, "a".into()).unwrap();
+    fs.write_data(a, 0, &vec![1u8; 3 * bs]).unwrap();
+    let f_pre = fs.free_blocks();
+    let g = fs.snapshot_create("s".into(), "k".into(), 1).unwrap();
+    println!("snapshot cost={}", f_pre as i64 - fs.free_blocks() as i64);
+    let f0 = fs.free_blocks();
+    fs.unlink(r, "a").unwrap();
+    println!("unlink pinned file delta={}", fs.free_blocks() as i64 - f0 as i64);
+    let f0 = fs.free_blocks();
+    fs.snapshot_drop(g).unwrap();
+    println!("snapshot drop delta={}", fs.free_blocks() as i64 - f0 as i64);
+}
