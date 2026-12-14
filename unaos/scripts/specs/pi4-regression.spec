@@ -2538,3 +2538,10 @@ FORBID :: OVERLAYS: .* -> FAIL ::
 # --- OPTIONAL reports an armed card's light summary; the FORBID reds a `tests bootlist` probe FAIL wherever it runs.
 OPTIONAL :: BOOTLIST: ran=[0-9]+ pass=[0-9]+ fail=[0-9]+ skip=[0-9]+ heavy=
 FORBID :: BOOTLIST: .* -> FAIL ::
+
+# --- BIGWIN F1 (frames), TAIL-APPENDED. The pool line names its RAM source: the DTB `/memory` banks or the firmware's
+# --- GET_ARM_MEMORY tag (QEMU raspi4b passes no DTB, so this lane reads the mailbox); `source=none` is an empty pool.
+REQUIRE \[frames\] pool source=(dtb|mailbox) ranges=
+FORBID \[frames\] pool source=none
+# --- `tests frames` on that pool (runs, pages, re-join, zeroing), at `frames::init`'s tail on this tests-at-boot lane.
+REQUIRE :: FRAMES: src=(dtb|mailbox) .* -> PASS ::

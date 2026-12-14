@@ -225,3 +225,7 @@ REQUIRE :: SDHCPOST: posture (sdw-ro=0 wp-pin=enabled write-path=live -> sdhc=rw
 REQUIRE :: SDHCBLK: FAT mounted READ-(WRITE|ONLY) on the internal SD card
 REQUIRE :: SDHC4C: tally fat-mutations-on-sdhc=[0-9]+ permits=[0-9]+ refusals=[0-9]+ (sectors=[0-9]+ armed=1 posture=rw|cmd24=[0-9]+ armed=1 ::)
 FORBID :: SDHCPOST: posture sdw-ro=0 wp-pin=enabled write-path=live -> sdhc=ro
+
+# BIGWIN F1 (frames, TAIL-APPENDED): `tests frames` runs at `frames::init`'s tail on this tests-at-boot lane — two runs from the
+# bottom, three pages from the top, the split granule re-joins, a zeroed page reads zero, the pool ends as it started.
+REQUIRE :: FRAMES: src=uefi .* -> PASS ::
