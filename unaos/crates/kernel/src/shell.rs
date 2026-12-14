@@ -6485,7 +6485,7 @@ fn parse_num(s: &str) -> Option<u64> {
 /// `mount_us` is now the namespace build (which still does the per-launch FAT re-mount inside
 /// `open_read_volume`), `dirwalk_us` the `stat` that resolves the entry, `read_us` the image read.
 #[cfg(any(all(feature = "aarch64_el0", target_arch = "aarch64"), target_arch = "x86_64"))]
-fn read_el0_image(console: &mut Console, verb: &str, path: &str) -> Option<alloc::vec::Vec<u8>> {
+fn read_el0_image(console: &mut Console, verb: &str, path: &str) -> Option<(alloc::vec::Vec<u8>, crate::usermem::Held)> {
     use crate::fs::vfs::NodeKind;
     // The hard read ceiling: a file at or under it may still be rejected by the loader, but we never
     // read past it. JETSON-EL0: the aarch64 side goes through the `uslots` facade.
@@ -6530,7 +6530,8 @@ fn read_el0_image(console: &mut Console, verb: &str, path: &str) -> Option<alloc
         return None;
     }
     // MEMROOM (SBRKCEIL A3, the shell's launch read): the head first — an ELF image for another class, byte order
-    // or machine is refused for 64 bytes, never its size — then the whole-file read is charged (held across it).
+    // or machine is refused for 64 bytes, never its size — then the whole-file read is charged. The charge is RETURNED
+    // with the bytes (third review 4), so the caller holds it across its spawn and map, until the copy is dropped.
     let elf_bad = |b: &[u8]| -> Option<alloc::string::String> {
         if !(b.len() >= 20 && b[0..4] == [0x7F, b'E', b'L', b'F']) {
             return None;
@@ -6565,7 +6566,7 @@ fn read_el0_image(console: &mut Console, verb: &str, path: &str) -> Option<alloc
         console.println(&m);
         return None;
     }
-    let _copy = match crate::usermem::image_copy_charge(path, st.size) {
+    let copy = match crate::usermem::image_copy_charge(path, st.size) {
         Ok(h) => h,
         Err(_) => {
             console.println(&alloc::format!("{}: {}: not enough memory to read its {} bytes now (-ENOMEM)", verb, path, st.size));
@@ -6604,7 +6605,7 @@ fn read_el0_image(console: &mut Console, verb: &str, path: &str) -> Option<alloc
         cyc_to_us(t_read.saturating_sub(t_resolve)),
         cyc_to_us(t_read.saturating_sub(t_entry)),
     );
-    Some(bytes)
+    Some((bytes, copy))
 }
 
 
@@ -6621,7 +6622,7 @@ fn cyc_to_us(dt: u64) -> u64 {
 
 #[cfg(any(all(feature = "aarch64_el0", target_arch = "aarch64"), target_arch = "x86_64"))]
 fn run_program(console: &mut Console, path: &str, rest: &[&str]) {
-    let Some(bytes) = read_el0_image(console, "run", path) else {
+    let Some((bytes, _copy)) = read_el0_image(console, "run", path) else {
         return;
     }; let canon = vfs_path(path); if !crate::fs::apptrust::launch_gate(&vfs_mount_table(), &canon) { serial_println!("[run] refused=apptrust path={}", canon); console.println_styled(crate::video::theme::TERM_RED, &alloc::format!("[run] refused=apptrust path={}", canon)); return; } let mut argv = alloc::vec![path]; argv.extend_from_slice(rest); run_image(console, path, bytes, &argv) } #[cfg(any(all(feature = "aarch64_el0", target_arch = "aarch64"), target_arch = "x86_64"))] fn run_image(console: &mut Console, path: &str, bytes: alloc::vec::Vec<u8>, argv: &[&str]) { // EXECNAME (B322) — ⚠ SAME-LINE fold, line-NEUTRAL: `run` is split at its read so the bare-name launch (bare_exec, a foreground program) runs the bytes it already read through this SAME body; `run <path>` is unchanged.
     // Hand the bytes to the kernel loader: map into a fresh user slot, run co-located, wait (bounded 5 s) for
@@ -6953,7 +6954,7 @@ fn storm_fat_writer(_: usize) {
 /// back the moment this returns; the program (and its window, if it creates one) keeps running.
 #[cfg(any(all(feature = "aarch64_el0", target_arch = "aarch64"), target_arch = "x86_64"))]
 fn bg_program(console: &mut Console, path: &str, rest: &[&str]) -> bool {
-    let Some(bytes) = read_el0_image(console, "bg", path) else {
+    let Some((bytes, _copy)) = read_el0_image(console, "bg", path) else {
         return false;
     };
     let canon = vfs_path(path); if !crate::fs::apptrust::launch_gate(&vfs_mount_table(), &canon) { serial_println!("[bg] refused=apptrust path={}", canon); console.println_styled(crate::video::theme::TERM_RED, &alloc::format!("[bg] refused=apptrust path={}", canon)); return false; } let mut argv = alloc::vec![path];
@@ -7367,7 +7368,7 @@ fn bare_exec(console: &mut Console, typed: &str, name: &str, args: &[String]) ->
     // Every refusal below is mirrored to serial as well as the panel. The panel line is what the
     // operator reads; the serial line is what a headless capture reads, and without it a bench log
     // could not tell "refused, and here is why" from "the keystroke never arrived".
-    let Some(bytes) = read_el0_image(console, typed, &load_path) else {
+    let Some((bytes, _copy)) = read_el0_image(console, typed, &load_path) else {
         // read_el0_image named the reason on the panel (size / arch / read error).
         serial_println!(":: BAREXEC: {} — REFUSED at the image read/pre-check (see the panel line) ::", canon);
         return true;
