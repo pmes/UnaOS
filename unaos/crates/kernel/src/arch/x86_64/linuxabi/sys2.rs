@@ -40,13 +40,7 @@ pub fn readlink(p: &mut LinuxProc, nr: u64, a: [u64; 6]) -> i64 {
         return if p.asp.copy_out(buf, &e.as_bytes()[..n], false) { n as i64 } else { -EFAULT };
     }
     match super::sys::resolve(p, dirfd, path) {
-        Ok(full) => {
-            if crate::shell::vfs_mount_table().stat(&full).is_ok() || full == "/" {
-                -EINVAL
-            } else {
-                -ENOENT
-            }
-        }
+        Ok(full) => readlink_rc(&full, &p.principal),
         Err(e) => e,
     }
 }
@@ -111,8 +105,7 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> 
             // chmod / fchmodat: the VFS keeps no mode bits — accepted when the path exists
             let (dirfd, path) = if nr == 90 { (super::sys::AT_FDCWD, a[0]) } else { (a[0] as i64, a[1]) };
             match super::sys::resolve(p, dirfd, path) {
-                Ok(full) if crate::shell::vfs_mount_table().stat(&full).is_ok() => 0,
-                Ok(_) => -ENOENT,
+                Ok(full) => super::sys::stat_full(&full, &p.principal).map_or_else(|e| e, |_| 0), // PATHAUTH3 R2.3 (SR10269): as the program's person
                 Err(e) => e,
             }
         }
@@ -158,4 +151,14 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> 
         }
         _ => return super::sys3::handle(p, info, nr, a), // SELFBUILD2 M2: statx, ftruncate, flock, eventfd/epoll, socketpair, sendfile
     })
+}
+
+/// PATHAUTH3 R2.3 (SR10269): readlink's answer for a resolved path that is not `/proc/self/exe`, asked as the program's
+/// person `who` (the stat every other door asks): no ENOENT oracle on another's tree. Also the witness's
+/// `lnx-enoent-oracle` leg.
+pub fn readlink_rc(full: &str, who: &str) -> i64 {
+    match super::sys::stat_full(full, who) {
+        Ok(_) => -EINVAL,
+        Err(e) => e,
+    }
 }

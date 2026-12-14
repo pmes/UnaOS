@@ -186,11 +186,10 @@ fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
             Ok(f) => f,
             Err(e) => return e,
         };
-        let (dir, size) = match sys::stat_full(&full, &p.principal) {
-            Ok(v) => v,
+        let (dir, size, mt) = match sys::stat_meta(&full, &p.principal) {
+            Ok(v) => v, // PATHAUTH3 R2.3 (SR10269): the mtime from the same ask as the program's person
             Err(e) => return e,
         };
-        let mt = crate::shell::vfs_mount_table().stat(&full).ok().and_then(|s| s.mtime).unwrap_or(0);
         (if dir { 0o040755 } else { 0o100644 }, size, sys::ino_of(&full), mt)
     };
     let mut s = [0u8; 256];

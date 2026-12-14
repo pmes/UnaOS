@@ -733,6 +733,28 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         let _ = mt.unlink(f1, KERNEL_PRINCIPAL);
         let _ = mt.unlink(f2, KERNEL_PRINCIPAL);
     }
+    // PATHAUTH3 R2.3 (SR10269) lnx-enoent-oracle: readlink by a stranger of a present and of an absent name inside
+    // another person's private directory answers the same (the stat every door asks, as the program's person).
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    {
+        const OTHER: &str = "user:pawito#4343";
+        let d = "/var/tmp/pawit-priv";
+        let f = "/var/tmp/pawit-priv/present";
+        let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
+        if mt.create(d, NodeKind::Dir, OTHER).is_ok() && mt.put_file(f, b"x", OTHER).is_ok() {
+            let present = crate::arch::linuxabi::sys2::readlink_rc(f, STRANGER);
+            let absent = crate::arch::linuxabi::sys2::readlink_rc("/var/tmp/pawit-priv/absent", STRANGER);
+            let own = crate::arch::linuxabi::sys2::readlink_rc(f, OTHER);
+            let ok = present == absent && present != -22 && own == -22;
+            serial_println!("[pathauth] probe=lnx-enoent-oracle present={} absent={} own={} -> {}", present, absent, own, if ok { "refused" } else { "SERVED (hole: readlink tells present from absent)" });
+            if ok { t.refused += 1 } else { t.hole("lnx-enoent-oracle") }
+        } else {
+            serial_println!("[pathauth] probe=lnx-enoent-oracle skip (could not make the private directory)");
+        }
+        let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
+    }
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
     {
         let rc = crate::arch::linuxabi::sys::mkdir_as(crate::fs::pathauth::SCRATCH_LINUX, ANON);

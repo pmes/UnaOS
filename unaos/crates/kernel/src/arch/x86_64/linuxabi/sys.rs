@@ -157,11 +157,16 @@ fn mount_ancestor(mt: &crate::fs::vfs::MountTable, path: &str) -> bool {
 
 /// `(is_dir, size)`.
 pub fn stat_full(path: &str, who: &str) -> Result<(bool, u64), i64> {
+    stat_meta(path, who).map(|(d, s, _)| (d, s))
+}
+
+/// PATHAUTH3 R2.3 (SR10269): `stat_full` with the mtime (0 = none) — one ask, as the program's person.
+pub fn stat_meta(path: &str, who: &str) -> Result<(bool, u64, u64), i64> {
     use crate::fs::vfs::NodeKind;
     let mt = crate::shell::vfs_mount_table();
     match mt.open_read(path, who) { // PATHAUTH2 (SR10257): as the program's person; no ENOENT oracle on another home
-        Ok(s) => Ok((matches!(s.kind, NodeKind::Dir), s.size)),
-        Err(_) if path == "/" || mount_ancestor(&mt, path) => Ok((true, 0)),
+        Ok(s) => Ok((matches!(s.kind, NodeKind::Dir), s.size, s.mtime.unwrap_or(0))),
+        Err(_) if path == "/" || mount_ancestor(&mt, path) => Ok((true, 0, 0)),
         Err(e) => Err(crate::fs::pathauth::hide_absent(&mt, path, who, acl_errno(e))),
     }
 }
