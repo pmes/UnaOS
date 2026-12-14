@@ -24,7 +24,65 @@ use core::fmt;
 use crate::Tol;
 use crate::replay::{StudyOut, StudySweep};
 use fea_core::{FeaError, SolveRefusal, Study, StudyResult};
-use volmesh_core::{BodyMesh, MeshParams, Refusal as MeshRefusal, SizeField, Sweep, VolMesh};
+use volmesh_core::{BodyMesh, GeneralOptions, MeshParams, Refusal as MeshRefusal, SizeField, Sweep, VolMesh};
+
+/// FEAROUNDHOLE (LEDGER SR1409): the grade a study meshes the GENERAL road at (volmesh_core's `DEFAULT_GRADE` 1.3 stays
+/// the swept road's and every direct caller's). Measured on the cantilever with one round hole r 2 (h 5, 4 per quarter
+/// turn, SR1408's octree): grade 1.3 20,851 tetrahedra, 1.6 11,823 (release: mesh 0.70 s + PCG IC(0) 5.9 s; dev 50 s),
+/// 2.0 WORSE (more quality insertions); against the finer mesh the strain energy moved −0.024 % and the peak von Mises
+/// +2.4 %, inside the study's own estimate (doc_core tests/study_round_fine.rs).
+pub const STUDY_GENERAL_GRADE: f64 = 1.6;
+
+/// FEAROUNDHOLE (LEDGER SR1409): the stage of a study being solved, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StudyStage {
+    Meshing,
+    Assembling,
+    Factoring,
+    Iterating,
+    Recovering,
+}
+
+impl StudyStage {
+    /// The stage in the words a face shows.
+    pub fn words(&self) -> &'static str {
+        match self {
+            StudyStage::Meshing => "meshing",
+            StudyStage::Assembling => "assembling the stiffness",
+            StudyStage::Factoring => "factoring the stiffness (the direct solve)",
+            StudyStage::Iterating => "solving (iterating)",
+            StudyStage::Recovering => "recovering the stresses and the error estimate",
+        }
+    }
+    fn of(s: fea_core::Stage) -> StudyStage {
+        match s {
+            fea_core::Stage::Assembling => StudyStage::Assembling,
+            fea_core::Stage::Factoring => StudyStage::Factoring,
+            fea_core::Stage::Iterating => StudyStage::Iterating,
+            fea_core::Stage::Recovering => StudyStage::Recovering,
+        }
+    }
+    /// The share of the whole study a stage spans (a face's one bar): meshing 0..0.1, assembling 0.1..0.2, the solve
+    /// 0.2..0.9, recovering 0.9..1.
+    fn span(&self) -> (f64, f64) {
+        match self {
+            StudyStage::Meshing => (0.0, 0.1),
+            StudyStage::Assembling => (0.1, 0.2),
+            StudyStage::Factoring | StudyStage::Iterating => (0.2, 0.9),
+            StudyStage::Recovering => (0.9, 1.0),
+        }
+    }
+}
+
+/// FEAROUNDHOLE (LEDGER SR1409): what [`solve_study_watched`] tells its caller: the stage, the whole study's fraction
+/// (never decreasing), and the stage in words with its own detail (the mesher's round and step; fea_core's percentage
+/// and, on the direct road, its predicted work stated before the factor starts).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Progress {
+    pub stage: StudyStage,
+    pub fraction: f64,
+    pub words: String,
+}
 
 /// The machine's limits, the caller's: the largest element count the mesher may make and the bytes the mesh and the
 /// study may hold together.
@@ -62,6 +120,9 @@ pub enum StudyFault {
     /// fea_core refused the study at the support or load `id` (the study's own id when the refusal names none):
     /// `error` its own name, `said` the sentence with the statement ids and the face words as written.
     Fea { id: String, line: u32, error: FeaError, said: String },
+    /// FEAROUNDHOLE (LEDGER SR1409): the caller's watch answered false while the study was in `stage`: no `Solved`, no
+    /// partial field, nothing held.
+    Stopped { study: String, line: u32, stage: StudyStage },
 }
 
 impl fmt::Display for StudyFault {
@@ -81,6 +142,9 @@ impl fmt::Display for StudyFault {
                 }
             }
             StudyFault::Mesh { said, .. } | StudyFault::Fea { said, .. } => f.write_str(said),
+            StudyFault::Stopped { study, line, stage } => {
+                write!(f, "Stopped: study {study} (line {line}) was stopped while {}; it holds no result", stage.words())
+            }
         }
     }
 }
@@ -109,6 +173,25 @@ fn cap(machine: u64, doc: Option<u64>) -> (u64, Whose) {
 /// general road) under the smaller element cap, take the mesh's heap off the smaller byte cap, run fea_core. Every
 /// refusal by name at its statement ([`StudyFault`]).
 pub fn solve_study(s: &StudyOut, limits: Limits, tol: Tol) -> Result<Solved, StudyFault> {
+    solve_study_watched(s, limits, tol, &mut |_| true)
+}
+
+/// FEAROUNDHOLE (LEDGER SR1409): [`solve_study`] with the caller's `watch`, asked with a [`Progress`] at the mesher's
+/// rounds, steps and every 1,024 insertions on the general road (the swept road reports its start and end only: it is
+/// not watched inside), and at every fea_core check ([`fea_core::run_watched`]); false stops the study:
+/// [`StudyFault::Stopped`], no result, nothing held. No thread: the closure is the only seam. A watch that always
+/// continues is [`solve_study`], bit for bit. The general road meshes at [`STUDY_GENERAL_GRADE`].
+pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMut(&Progress) -> bool) -> Result<Solved, StudyFault> {
+    let stopped = |stage: StudyStage| StudyFault::Stopped { study: s.id.clone(), line: s.line, stage };
+    let mut reached = 0.0f64;
+    let mut tell = |stage: StudyStage, inner: Option<f64>, words: String| -> bool {
+        let (a, b) = stage.span();
+        reached = reached.max(a + (b - a) * inner.unwrap_or(0.0).clamp(0.0, 1.0));
+        watch(&Progress { stage, fraction: reached, words })
+    };
+    if !tell(StudyStage::Meshing, Some(0.0), String::from("meshing")) {
+        return Err(stopped(StudyStage::Meshing));
+    }
     let (ecap, ewhose) = cap(limits.elements, s.elements);
     let (bcap, bwhose) = cap(limits.bytes as u64, s.budget);
     let too = |what: &'static str, needed: u64, cap: u64, whose: Whose| StudyFault::TooLarge { study: s.id.clone(), line: s.line, what, needed, cap, whose };
@@ -123,20 +206,33 @@ pub fn solve_study(s: &StudyOut, limits: Limits, tol: Tol) -> Result<Solved, Stu
             let sw = Sweep::Revolve { profile, frame: *frame, axis_o: *axis_o, axis_d: *axis_d, angle: *angle };
             volmesh_core::mesh_body_sized(&s.body, &sw, &params, &field, tol)
         }
-        None => volmesh_core::mesh_general(&s.body, &params, &field, tol).map(BodyMesh::General),
+        None => {
+            let general = SizeField { grade: STUDY_GENERAL_GRADE, ..field.clone() };
+            let mut mw = |m: volmesh_core::MeshProgress| tell(StudyStage::Meshing, None, alloc::format!("meshing (round {}: {})", m.round, m.step));
+            volmesh_core::mesh_general_watched(&s.body, &params, &general, GeneralOptions::default(), tol, &mut mw).map(BodyMesh::General)
+        }
     };
     let mesh = match meshed {
         Ok(m) => m,
         Err(MeshRefusal::TooLarge { elements, budget }) => return Err(too("elements", elements, budget, ewhose)),
+        Err(MeshRefusal::Stopped { .. }) => return Err(stopped(StudyStage::Meshing)),
         Err(refusal) => return Err(mesh_fault(s, refusal)),
     };
     let held = mesh.mesh().heap_bytes() as u64;
     if held > bcap {
         return Err(too("bytes", held, bcap, bwhose));
     }
+    if !tell(StudyStage::Meshing, Some(1.0), String::from("meshed")) {
+        return Err(stopped(StudyStage::Meshing));
+    }
     let study = s.study(mesh.mesh(), (bcap - held) as usize, tol);
-    match fea_core::run(&study) {
-        Ok(result) => Ok(Solved { mesh, result }),
+    let mut fw = |p: fea_core::Progress| tell(StudyStage::of(p.stage), p.fraction, p.words());
+    match fea_core::run_watched(&study, &mut fw) {
+        Ok(result) => {
+            let _ = tell(StudyStage::Recovering, Some(1.0), String::from("done"));
+            Ok(Solved { mesh, result })
+        }
+        Err(FeaError::Stopped { stage }) => Err(stopped(StudyStage::of(stage))),
         Err(FeaError::TooLarge { bytes, .. }) | Err(FeaError::Solve(SolveRefusal::TooLarge { bytes, .. })) => {
             Err(too("bytes", held.saturating_add(bytes as u64), bcap, bwhose))
         }

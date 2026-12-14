@@ -1,0 +1,9 @@
+     Running tests/study.rs 
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/study_bench.rs 
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 77.79s
+     Running tests/study_lift.rs 
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 42.81s
+     Running tests/study_stop.rs 
+test a_study_reports_its_stages_and_stops_inside_a_mesher_round_and_inside_the_factor_holding_nothing ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.34s
