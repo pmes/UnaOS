@@ -9088,7 +9088,7 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
         // and its ASID_GEN never bumps, so it cannot be a gen-fenced private owner — an ASID-0 create is always
         // PUBLIC (no owner row). Untrusted EL0 runs under ASID 1..8; ASID 0 is EL1/boot only.
         if asid != 0 && mode & O_PUBLIC == 0 && !owned_set_owner(dir_lba, dir_off as u32, asid, asid_gen, caller_ppid) {
-            let _ = fs.mark_dir_deleted(dir_lba, dir_off);
+            let _ = fs.mark_dir_deleted_if(dir_lba, dir_off, None, de.first_cluster());
             return ENOSPC;
         }
     } else if !owned_access_ok(dir_lba, dir_off as u32, asid, asid_gen, requested, caller_ppid) {
@@ -9345,7 +9345,7 @@ fn sys_unlink(handle: u64) -> i64 {
     let ns = ns_lock(); let cur = crate::fs::fat::replace::slot_read(&fs, dir_lba, dir_off).ok().flatten().map(|(_, f)| f).unwrap_or(cluster); let mut extra_orphan = 0u32; // FATREPLACE (SR10253): the chain the NAME names now (a replace may have swapped it under this handle)
     // (1) Make the NAME disappear FIRST — a re-open is `-ENOENT` immediately. A failure here leaves the row +
     // descriptors + refcount untouched (nothing to unwind) -> `-EIO`.
-    if fs.mark_dir_deleted(dir_lba, dir_off).is_err() {
+    if fs.mark_dir_deleted_if(dir_lba, dir_off, None, cur).is_err() {
         return EIO;
     }
     // U6: the name is gone — drop its owner/grants row. FAT may recycle this directory slot for a DIFFERENT
@@ -21738,7 +21738,7 @@ fn u11defer_check_double_orphan() -> bool {
         Ok((_, _, first)) => first,
         Err(_) => return false,
     };
-    if fs.mark_dir_deleted(lba_f, off_f).is_err() {
+    if fs.mark_dir_deleted_if(lba_f, off_f, None, c_f).is_err() {
         return false;
     }
     // 2. Create file G — `create_in_root` reuses the FIRST free slot, which is F's just-`0xE5`'d slot (nothing
@@ -21803,7 +21803,7 @@ fn u11defer_check_double_orphan() -> bool {
     // 6. Cleanup: the scratch descriptors are already freed by the sweep; clear the row defensively, and `0xE5`
     //    G's (== F's) slot so no live directory entry lingers pointing at the now-freed cG.
     clear_files_row(A);
-    let _ = fs2.mark_dir_deleted(lba_f, off_f);
+    let _ = fs2.mark_dir_deleted_if(lba_f, off_f, None, c_g);
     ok
 }
 
@@ -22734,14 +22734,14 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
             Err(_) => {
                 // Undo the fresh entry (leak-not-dangle: a failed grow may leave allocated
                 // clusters to the reaper, but never a live name over a torn copy).
-                let _ = fs.mark_dir_deleted(d_lba, d_off);
+                let _ = fs.mark_dir_deleted_if(d_lba, d_off, None, crate::fs::fat::replace::slot_read(&fs, d_lba, d_off).ok().flatten().map(|(_, f)| f).unwrap_or(0));
                 return EIO;
             }
         }
     }
     // Ownership: mirror sys_open's O_CREAT-private policy under the invoker's identity.
     if asid != 0 && !owned_set_owner(d_lba, d_off as u32, asid, agen, ppid) {
-        let _ = fs.mark_dir_deleted(d_lba, d_off);
+        let _ = fs.mark_dir_deleted_if(d_lba, d_off, None, new_fc);
         return ENOSPC; // fail CLOSED — never a silently-public "private" copy
     }
     drop(ns);
@@ -22840,7 +22840,7 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
             Err(crate::fs::fat::FatError::NotFound) => return EIO, // raced-deleted between clear and hold
             Err(_) => return EIO,
         }
-        if fs.mark_dir_deleted(dir_lba, dir_off).is_err() {
+        if fs.mark_dir_deleted_if(dir_lba, dir_off, None, cur).is_err() {
             return EIO;
         }
         owned_clear(dir_lba, dir_off as u32);
@@ -22869,13 +22869,13 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
         match fs.write_grow(dde.first_cluster(), 0, d_lba, d_off, 0, content) {
             Ok((_, _, fc)) => new_fc = fc,
             Err(_) => {
-                let _ = fs.mark_dir_deleted(d_lba, d_off); // leak-not-dangle
+                let _ = fs.mark_dir_deleted_if(d_lba, d_off, None, crate::fs::fat::replace::slot_read(&fs, d_lba, d_off).ok().flatten().map(|(_, f)| f).unwrap_or(0)); // leak-not-dangle
                 return EIO;
             }
         }
     }
     if asid != 0 && !owned_set_owner(d_lba, d_off as u32, asid, agen, ppid) {
-        let _ = fs.mark_dir_deleted(d_lba, d_off);
+        let _ = fs.mark_dir_deleted_if(d_lba, d_off, None, new_fc);
         return ENOSPC; // fail CLOSED — never a silently-public "private" file
     }
     // Lens-2 fix: re-install the truncated file's grant snapshot onto the recreated row (the new
@@ -22953,7 +22953,7 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
         Err(crate::fs::fat::FatError::NotFound) => return ENOENT,
         Err(_) => return EIO,
     }
-    if fs.mark_dir_deleted(dir_lba, dir_off).is_err() {
+    if fs.mark_dir_deleted_if(dir_lba, dir_off, None, cur).is_err() {
         return EIO;
     }
     owned_clear(dir_lba, dir_off as u32);

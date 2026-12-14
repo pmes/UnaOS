@@ -1116,7 +1116,7 @@ fn with_fat_lock<R>(f: impl FnOnce() -> R) -> R {
 /// so a direct writer's RMW could erase a swap's publish. Since R14 every directory write ALSO re-checks, under
 /// this lock, the bytes it overwrites (`Stale` when they moved): the lock orders RMWs, the compare stops located
 /// facts from landing late. One lock for the FAT and one for directories: a dir body never takes the FAT lock (the
-/// fixture's `nametie_cb`, inside claim_run's FAT hold, is the one FAT -> DIR edge, single-task by construction).
+/// fixture's `nametie_cb`, inside claim_run's FAT hold, is the one FAT -> DIR edge; the fixture runs it from one task).
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 static DIR_MUTATION: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
 
@@ -1138,7 +1138,7 @@ fn with_dir_lock<R>(f: impl FnOnce() -> R) -> R {
 /// x86 [`with_dir_lock`] (FATREPLACE R14): the same owner-keyed re-entrant lock under this CPU's preempt-off hold
 /// (`hold`/`put`, interrupts left as the caller had them — the old objection was to MASKING across the hlt-driven
 /// BOT pump, which this does not do); the witness build keeps the roster tripwire INSIDE it (its directory
-/// overlap count reads 0 by construction, as the FAT one has since R12).
+/// overlap count is expected to read 0 because it is counted inside the lock, as the FAT one has since R12).
 #[cfg(all(not(target_arch = "aarch64"), not(feature = "witness")))]
 #[inline]
 fn with_dir_lock<R>(f: impl FnOnce() -> R) -> R {
@@ -2354,7 +2354,7 @@ impl FatFs {
         // the claim is stated per-source on `with_fat_lock`'s LOCK SPAN paragraph (`Default` = bounded polled
         // sector transfers; `Usb` = the BOT deadline with `wfi` under masked IRQs). Read it there rather than
         // assuming "polled" here. On x86 `with_fat_lock` is real since FATREPLACE R12 (preempt-off, unmasked).
-        with_fat_lock_src(self.source, "set_fat_entry", || self.set_fat_entry_inner(cluster, next))
+        { self.fsinfo_unknown(); with_fat_lock_src(self.source, "set_fat_entry", || self.set_fat_entry_inner(cluster, next)) }
     }
 
     /// F3: the lock-FREE body of [`FatFs::set_fat_entry`] — the all-copies FAT-sector RMW with NO
@@ -2371,10 +2371,10 @@ impl FatFs {
             return Err(FatError::BadChain); // never index past the FAT region
         }
         let within = (offset % SECTOR_SIZE as u64) as usize;
-        let mut buf = [0u8; SECTOR_SIZE]; let mut olds: alloc::vec::Vec<u32> = alloc::vec::Vec::new(); // FATREPLACE R14 (B): each copy's word before, for the rollback
+        let mut secs: alloc::vec::Vec<[u8; SECTOR_SIZE]> = alloc::vec::Vec::new(); let mut olds: alloc::vec::Vec<u32> = alloc::vec::Vec::new(); for f in 0..self.num_fats as u64 { let mut b = [0u8; SECTOR_SIZE]; self.rd_sector(self.fat_start + f * self.fat_sz as u64 + sec, &mut b)?; olds.push(if self.kind == FatKind::Fat16 { u16le(&b, within) as u32 } else { u32le(&b, within) }); secs.push(b); } // R14 (B) each copy's word before, for the rollback; R15 (review 3): EVERY copy is read before ANY is written, so a read failure leaves all copies as they were
         for f in 0..self.num_fats as u64 {
             let lba = self.fat_start + f * self.fat_sz as u64 + sec;
-            self.rd_sector(lba, &mut buf)?; olds.push(if self.kind == FatKind::Fat16 { u16le(&buf, within) as u32 } else { u32le(&buf, within) });
+            let mut buf = secs[f as usize];
             match self.kind {
                 FatKind::Fat16 => {
                     let v = (next & 0xFFFF) as u16;
@@ -2386,7 +2386,7 @@ impl FatFs {
                     buf[within..within + 4].copy_from_slice(&v.to_le_bytes());
                 }
             }
-            if let Err(e) = self.wr_sector(lba, &buf) { return Err(self.fat_word_rollback(sec, within, &olds, e)); } // R14 (B): a failed copy (it may have landed) and every copy before it get their old word back
+            if let Err(e) = self.wr_sector(lba, &buf) { return Err(self.fat_word_rollback(sec, within, &olds[..=f as usize], e)); } // R14 (B): a failed copy (it may have landed) and every copy before it get their old word back
             FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // SDHCMULTI2
         }
         Ok(())
@@ -2495,7 +2495,7 @@ impl FatFs {
                 // but this re-check. The whole hold is one sector read + the bounded all-copies RMW (the
                 // `with_fat_lock` span rule). On x86 the lock is real since FATREPLACE R12; the roster on
                 // `with_fat_lock` still governs what a writer's located facts may assume.
-                let claimed = with_fat_lock_src(self.source, "alloc_cluster", || -> Result<bool, FatError> {
+                self.fsinfo_unknown(); let claimed = with_fat_lock_src(self.source, "alloc_cluster", || -> Result<bool, FatError> {
                     let mut cbuf = [0u8; SECTOR_SIZE];
                     self.rd_sector(self.fat_start + sec, &mut cbuf)?;
                     let cur = match self.kind {
@@ -3833,10 +3833,10 @@ impl FatFs {
         // 2+3 (R14) in ONE re-entrant DIR hold: re-read the SOURCE (live, its located name, `head`, its size — a swap that
         //    published in between is never copied into a second name), publish head+size into the destination (a transient
         //    duplicate), then mark the source `0xE5` WITHOUT freeing the chain. On a mismatch the fresh destination is marked
-        //    `0xE5` and the move answers Stale. No FAT write and no slot scan in the hold. A Busy re-runs it (idempotent). R15 (MOVEWIN): one sector -> ONE write; a failed head+size write withdraws the stub.
+        //    `0xE5` and the move answers Stale (Io if that withdraw fails). No FAT write and no slot scan in the hold. A Busy re-runs it only BEFORE its first write; once a write was tried every error answers Io (R15 review). R15 (MOVEWIN): one sector -> ONE write; a failed head+size write withdraws the stub.
         let dname = format_83(new_leaf).unwrap_or([0u8; 11]); let sz = src_de.size;
-        with_dir_lock_src(self.source, "move_entry", || { let mut b = [0u8; SECTOR_SIZE]; self.rd_sector(src_lba, &mut b)?; if !replace::slot_entry_is(&b, src_off, Some(&src_name), Some(head)) || u32le(&b, src_off + 28) != sz { let _ = self.mark_dir_deleted_if(dlba, doff, Some(&dname), 0); return Err(FatError::Stale); } if dlba == src_lba { if !replace::slot_entry_is(&b, doff, Some(&dname), Some(0)) { return Err(FatError::Stale); } b[doff + 20..doff + 22].copy_from_slice(&((head >> 16) as u16).to_le_bytes()); b[doff + 26..doff + 28].copy_from_slice(&((head & 0xFFFF) as u16).to_le_bytes()); b[doff + 28..doff + 32].copy_from_slice(&sz.to_le_bytes()); let t = lfn_retire_in_sector(&mut b, src_off, None); self.wr_sector(src_lba, &b)?; self.lfn_retire_prior(src_lba, t); return Ok(()); } // R15 (MOVEWIN): both entries in ONE sector: name the chain at the destination and retire the source in ONE write (the replace rule's one-sector commit)
-            if let Err(e) = self.write_dir_entry_fields_if(dlba, doff, Some(&dname), 0, head, sz) { let _ = self.mark_dir_deleted_if(dlba, doff, Some(&dname), 0).or_else(|_| self.mark_dir_deleted_if(dlba, doff, Some(&dname), head)); return Err(e); } self.mark_dir_deleted_if(src_lba, src_off, Some(&src_name), head) })?; // R15 (MOVEWIN): a failed head+size write withdraws the destination (still 0-length, or naming `head` if the write landed; the source holds the chain either way). The cut between this write and the source's retire is QUEUE MOVEWIN (cross-sector design)
+        with_dir_lock_src(self.source, "move_entry", || { let mut b = [0u8; SECTOR_SIZE]; self.rd_sector(src_lba, &mut b)?; if !replace::slot_entry_is(&b, src_off, Some(&src_name), Some(head)) || u32le(&b, src_off + 28) != sz { return match self.mark_dir_deleted_if(dlba, doff, Some(&dname), 0) { Ok(()) => Err(FatError::Stale), Err(_) => Err(FatError::Io) }; } if dlba == src_lba { if !replace::slot_entry_is(&b, doff, Some(&dname), Some(0)) { return Err(FatError::Stale); } b[doff + 20..doff + 22].copy_from_slice(&((head >> 16) as u16).to_le_bytes()); b[doff + 26..doff + 28].copy_from_slice(&((head & 0xFFFF) as u16).to_le_bytes()); b[doff + 28..doff + 32].copy_from_slice(&sz.to_le_bytes()); let t = lfn_retire_in_sector(&mut b, src_off, None); self.wr_sector(src_lba, &b).map_err(|_| FatError::Io)?; self.lfn_retire_prior(src_lba, t); return Ok(()); } // R15 (MOVEWIN): both entries in ONE sector: name the chain at the destination and retire the source in ONE write (the replace rule's one-sector commit)
+            if self.write_dir_entry_fields_if(dlba, doff, Some(&dname), 0, head, sz).is_err() { let _ = self.mark_dir_deleted_if(dlba, doff, Some(&dname), 0).or_else(|_| self.mark_dir_deleted_if(dlba, doff, Some(&dname), head)); return Err(FatError::Io); } self.mark_dir_deleted_if(src_lba, src_off, Some(&src_name), head).map_err(|_| FatError::Io) })?; // R15 (MOVEWIN): a failed head+size write withdraws the destination (still 0-length, or naming `head` if the write landed; the source holds the chain either way). The cut between this write and the source's retire is QUEUE MOVEWIN (cross-sector design)
         // Re-read the finished destination entry so the returned DirEntry is what a reader sees.
         match self.locate_in_dir(dst_parent, new_leaf) {
             Ok(t) => Ok(t),
@@ -7010,7 +7010,7 @@ impl FatFs {
             }
             if run.is_empty() { return Err(FatError::NoSpace); }
             let lk = if link_now { tail } else { None };
-            let ok = with_fat_lock_src(self.source, "claim_run", || -> Result<bool, FatError> {
+            self.fsinfo_unknown(); let ok = with_fat_lock_src(self.source, "claim_run", || -> Result<bool, FatError> {
                 let sec_of = |cl: u32| cl as u64 * eb / SECTOR_SIZE as u64;
                 let lo = sec_of(run[0]);
                 let hi = sec_of(*run.last().unwrap());
@@ -7302,3 +7302,47 @@ impl FatFs {
     }
 }
 
+
+impl FatFs {
+    /// FATREPLACE R15 (review item 6, the ONE place FSInfo is touched): this driver does not keep FAT32's
+    /// `FSI_Free_Count` exact, so before this volume's first FAT-table write of the boot (claim, free, or a write that
+    /// may leak) the primary FSInfo sector's free count is set to `0xFFFFFFFF`, which the FAT specification defines as
+    /// "unknown, compute it". `FSI_Nxt_Free` is a hint and is left alone; the backup FSInfo copy is not written. Called
+    /// from the three FAT-table write entries (`set_fat_entry`, `alloc_cluster`, `claim_run`). Once per (source,
+    /// partition, volume id) per boot; a failed write is retried at the next FAT write and never fails that write.
+    /// Residual: a volume removed, written exactly by another OS and re-inserted in the same boot is not re-marked.
+    fn fsinfo_unknown(&self) {
+        static DONE: crate::sync::Mutex<alloc::vec::Vec<(BlockSource, u64, u32)>> = crate::sync::Mutex::new(alloc::vec::Vec::new());
+        if self.kind != FatKind::Fat32 {
+            return;
+        }
+        let key = (self.source, self.part_lba, self.vol_id);
+        if DONE.lock().iter().any(|k| *k == key) {
+            return;
+        }
+        let mut boot = [0u8; SECTOR_SIZE];
+        if self.rd_sector(self.part_lba, &mut boot).is_err() {
+            return;
+        }
+        let fsi = u16le(&boot, 48) as u64;
+        if fsi == 0 || fsi == 0xFFFF || fsi >= self.reserved as u64 {
+            DONE.lock().push(key); // no FSInfo sector on this volume: nothing to mark
+            return;
+        }
+        let mut s = [0u8; SECTOR_SIZE];
+        if self.rd_sector(self.part_lba + fsi, &mut s).is_err() {
+            return;
+        }
+        if u32le(&s, 0) != 0x4161_5252 || u32le(&s, 484) != 0x6141_7272 || u32le(&s, 508) != 0xAA55_0000 {
+            DONE.lock().push(key); // not a valid FSInfo sector: readers ignore it
+            return;
+        }
+        if u32le(&s, 488) != 0xFFFF_FFFF {
+            s[488..492].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+            if self.wr_sector(self.part_lba + fsi, &s).is_err() {
+                return;
+            }
+        }
+        DONE.lock().push(key);
+    }
+}

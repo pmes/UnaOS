@@ -481,13 +481,18 @@ fn fat1_set(ix: usize, f: &Fat1, clean: bool) -> Result<u32, ()> {
     // FATREPLACE R14: the per-copy RMW of FAT sector 0 runs under the FAT-table lock (it shares that sector with
     // cluster claims of clusters 2.., which take the same lock), and a failed copy puts every copy written so far,
     // and the failed one (it may have landed), back to its sector as read. A driver Busy is Err(()) here, no retry.
+    // R15 (review item 3): EVERY copy is read before ANY is written, so a read failure leaves all copies as they were.
     fat::with_fat_table_lock(|| {
         let mut n = 0u32;
         let mut done: alloc::vec::Vec<(u64, [u8; 512])> = alloc::vec::Vec::new();
+        let mut read: alloc::vec::Vec<(u64, [u8; 512])> = alloc::vec::Vec::new();
         for c in 0..f.copies as u64 {
             let lba = f.lba0 + c * f.stride;
             let mut sec = [0u8; 512];
             crate::drivers::block::read_block_usb_ix(ix, lba, &mut sec).map_err(|_| ())?;
+            read.push((lba, sec));
+        }
+        for (lba, mut sec) in read.into_iter() {
             let w = fat1_word(&sec, f);
             let nw = if clean { w | f.mask } else { w & !f.mask };
             if nw == w {

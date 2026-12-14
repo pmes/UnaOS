@@ -23,7 +23,10 @@
 //! `FatFs` writers of the roster are not behind it, but since R12 every FAT-table write on x86 passes the REAL
 //! `with_fat_lock` (preempt-off + `FAT_MUTATION`), so no two writers can claim one cluster, and since R14 every
 //! directory write on both arches passes the REAL `with_dir_lock` and re-checks the bytes it overwrites (`Stale`
-//! when they moved); the swap reads its slot back under that lock before it frees the old chain.
+//! when they moved; the one exception is this file's own fixture cleanups); the swap reads its slot back under that
+//! lock before it frees the old chain. AARCH64 (R15): on the EL0 FAT volume the `FatBackend` mutators take NAMESPACE
+//! after the volume lock ([`ns_hold`]), so they and the EL0 syscalls (which hold NAMESPACE only) exclude one another,
+//! and every EL0 delete compares the chain it located (`mark_dir_deleted_if`).
 
 use super::{with_dir_lock_src, BlockSource, FatError, FatFs, FatKind, SECTOR_SIZE};
 use alloc::vec::Vec;
@@ -296,9 +299,23 @@ pub(crate) fn stale_note(lba: u64) {
 
 /// The aarch64 NAMESPACE hold, when the volume is the EL0 FAT (`BlockSource::Default`).
 #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
-type NsHold = Option<crate::arch::syscall::FatSwapNs>;
+pub(crate) type NsHold = Option<crate::arch::syscall::FatSwapNs>;
 #[cfg(not(all(target_arch = "aarch64", feature = "aarch64_el0")))]
-type NsHold = Option<()>;
+pub(crate) type NsHold = Option<()>;
+
+/// R15 (review item 1): a `FatBackend` mutator's NAMESPACE hold on the aarch64 EL0 FAT volume, taken AFTER the volume
+/// lock (THE ORDER: volume slot, then NAMESPACE, then DIR / FAT). The EL0 syscalls on that volume (`sys_open`,
+/// `sys_unlink`, the bus verbs) hold NAMESPACE only and never take the volume lock or call a `MountTable` composite
+/// while holding it, so the order has no inversion; with both sides behind NAMESPACE, a slot an EL0 path located under
+/// its hold cannot be freed and reused by a mount-table mutator before that path writes it. `None` elsewhere.
+#[allow(unused_variables)]
+pub(crate) fn ns_hold(source: BlockSource) -> NsHold {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        return Some(crate::arch::syscall::fat_swap_ns());
+    }
+    None
+}
 
 /// `fatswap_core`'s device, over one mounted FAT volume.
 pub(crate) struct FatSwapVol<'a> {
@@ -329,7 +346,16 @@ impl<'a> FatSwapVol<'a> {
     }
 
     /// R14: why the old chain was kept after a publish (`None` = it was not), and the facts the publish compared.
-    pub(crate) fn lost(&self) -> (Option<&'static str>, Option<EntryFacts>) {
+    /// R15 (review item 5): a swap from an EMPTY file has no free, so the core runs no read-back; it runs here,
+    /// before the volume (and its aarch64 NAMESPACE hold) is dropped: the slot naming 0 again = `publish-lost`.
+    pub(crate) fn lost(&mut self) -> (Option<&'static str>, Option<EntryFacts>) {
+        if self.lost.is_none() && self.published && self.new_first != 0 && self.old.is_some_and(|o| o.first == 0) {
+            if let Some(at) = self.at {
+                if let Err(why) = self.readback(at, 0) {
+                    self.lost = Some(why);
+                }
+            }
+        }
         (self.lost, self.old)
     }
 
@@ -521,7 +547,7 @@ impl ChainVolume for FatSwapVol<'_> {
             let at = self.at.unwrap_or(SlotAt { lba: 0, off: 0, name: [0; 11] });
             if let Err(why) = self.readback(at, first) {
                 self.ns = None;
-                self.lost = Some(why); // R14 (seat-confirmed): never free a chain the slot may still name
+                self.lost = Some(why); // R14: never free a chain the slot may still name
                 self.leaked = true;
                 serial_println!("[fatreplace] old chain kept: {} lba={} off={} first={}", why, at.lba, at.off, first);
                 return Err(dev(FatError::Stale));
@@ -921,19 +947,31 @@ impl EntryVolume for FatSwapVol<'_> {
         }
         // PUBLISH USES THE STAGE'S CHOICE (fatswap_core, 077a0197c): the slot choice is never re-run here. The
         // stage's own spacer changed the directory the choice was made on; "free" means the recorded slots, read
-        // back under the directory lock below.
-        let slots = self.dir_slots(dir).map_err(devf)?;
-        if slots.iter().any(|s| s.b0 != 0x00 && s.b0 != 0xE5 && s.attr != 0x0F && s.attr & 0x08 == 0 && {
-            let mut b = [0u8; SECTOR_SIZE];
-            self.fs.rd_sector(s.lba, &mut b).is_ok() && b[s.off..s.off + 11] == n11[..]
-        }) {
-            return Ok(PublishNew::NoRoom); // a live entry already carries these 11 bytes
-        }
+        // back under the directory lock below. R15 (review item 4): the 8.3 duplicate scan runs INSIDE that hold, so
+        // a create landing between this check and the write cannot give the directory two entries of one name.
+        let start = self.dir_start(dir);
         let (lba, off) = staged.short;
         let in_sector_spacer = staged.spacer.filter(|&(sl, _)| sl == lba).map(|(_, so)| so);
         let sep_spacer = staged.spacer.filter(|&(sl, _)| sl != lba);
         let fs = self.fs;
         let r = with_dir_lock_src(fs.source, "fat_create_publish", || -> Result<PublishNew<SlotAt>, FatError> {
+            let mut dup = false;
+            fs.walk_dir_sectors(start, |_, sec| {
+                for i in 0..(SECTOR_SIZE / 32) {
+                    let e = &sec[i * 32..i * 32 + 32];
+                    if e[0] == 0x00 {
+                        return true; // the end-of-directory mark: nothing live after it
+                    }
+                    if e[0] != 0xE5 && e[11] != 0x0F && e[11] & 0x08 == 0 && e[..11] == n11[..] {
+                        dup = true;
+                        return true;
+                    }
+                }
+                false
+            })?;
+            if dup {
+                return Ok(PublishNew::NoRoom); // a live entry already carries these 11 bytes
+            }
             if let Some((sl, so)) = sep_spacer {
                 let mut b = [0u8; SECTOR_SIZE];
                 fs.rd_sector(sl, &mut b)?;
@@ -2262,14 +2300,6 @@ pub(crate) fn acl_rekey(source: BlockSource, lba: u64, off: usize, first: u32) -
         return crate::arch::syscall::fat_replace_rekey(lba, off as u32, first, true); // R14 (E): the result goes to the caller, which says a refusal
     }
     true
-}
-
-/// R17.2: the first cluster the slot names, read under the directory lock (the empty-file swap's read-back).
-pub(crate) fn readback_first(fs: &FatFs, lba: u64, off: usize) -> Result<u32, FatError> {
-    super::with_dir_lock(|| {
-        let mut buf = [0u8; SECTOR_SIZE];
-        fs.rd_sector(lba, &mut buf).map(|_| slot_first(&buf, off))
-    })
 }
 
 /// A mount-table delete of the file at the slot: its durable row cleared first (an owned file only). `false` = refuse.
