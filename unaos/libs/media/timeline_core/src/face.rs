@@ -499,6 +499,7 @@ pub use help::{help_field_word, help_filter, help_input, help_search, no_match_n
 pub mod source;
 pub mod perform; // STRIAUNITEDK (SR10259): what a face performs after an answer (both faces read it)
 pub mod info; // STRIAFACENOTES (SR1319): the info lines (4c-iv)
+pub mod vocab; // STRIAWORDROAD B (SR1346): the entry line's argument vocabulary and usage lines (both faces)
 pub mod words; // STRIAWORDROAD (SR1345): THE word table and THE face word road (both faces)
 pub use words::{class_of, not_here_note, word_road, Class, Faced, Own, Plat, Worded, WORDS};
 pub mod notes; // STRIAFACENOTES (SR1319 .. SR1322): the message row's text and storage (4c-iv .. 4c-vi)

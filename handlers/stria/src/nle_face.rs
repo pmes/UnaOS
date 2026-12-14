@@ -5035,10 +5035,10 @@ use timeline_core::face::Said;
 pub use timeline_core::face::notes::db_words; // STRIAFACENOTES (LEDGER SR1320): the gain words' text lives in timeline_core::face::notes (re-exported under the same name)
 use timeline_core::face::notes::{audio_line, move_note};
 pub use timeline_core::face::notes::{export_line, export_line_passes, pass_of, GOTO_USAGE}; // STRIAFACENOTES (LEDGER SR1322): the export lines and usage helpers live in timeline_core::face::notes (re-exported under the same names)
-use timeline_core::face::notes::{find_marker_refusal, goto_usage, marker_move_refusal, preset_name_refusal, recover_refusal, straddle_refusal, FIND_CLIP_USAGE};
+use timeline_core::face::notes::{find_marker_refusal, marker_move_refusal, preset_name_refusal, recover_refusal, straddle_refusal, FIND_CLIP_USAGE};
 pub use timeline_core::face::notes::{retitle_line, title_ink_line, title_size_line, title_text, RIPPLE_ALL_NOTE, ROLL_TOOL_NOTE}; // STRIAFACENOTES (LEDGER SR1321): the edit notes live in timeline_core::face::notes (re-exported under the same names)
 pub use timeline_core::editor::pan_line; // STRIAPANKEYNOTE (SR9177): the one reading, timeline_core's
-use timeline_core::face::notes::{changed_label, gaps_note_label, goto_mark_note, marker_line, marks_note, placement_note, selection_label, seq_offer_text, straddle_note, sync_markers_note, tick_words, track_labels, track_list_line, transition_list_line, transition_list_track};
+use timeline_core::face::notes::{changed_label, gaps_note_label, goto_mark_note, marker_line, marks_note, placement_note, selection_label, seq_offer_text, straddle_note, sync_markers_note, tick_words, track_list_line, transition_list_line, transition_list_track};
 #[cfg(test)]
 use timeline_core::face::notes::{transition_len_phrase, SEQ_OFFER_AGAIN}; // the inline KATs read them
 #[cfg(test)]
@@ -11005,27 +11005,54 @@ impl Face {
     }
 }
 
-/// STRIAFACEENTRY (LEDGER SR1317): the host face's entry vocabulary (timeline_core::face's `EntryFacts`): its ONE argument
-/// table (`arg_matches` over `ENTRY_ARGS`), its usage table (`entry_usage`), the AAC rate hint and the Seq File offer's note.
+/// STRIAFACEENTRY (LEDGER SR1317): the host face's platform facts for the entry line (timeline_core::face's `EntryFacts`;
+/// STRIAWORDROAD B SR1346: the vocabulary and usage text are timeline_core::face::vocab's): its exporter's words, AAC rates,
+/// default rate and usage, and the Seq File offer's note.
 struct EntryVocab<'a> {
     offer: &'a Option<(String, usize, usize, u64)>,
 }
 
 impl timeline_core::face::EntryFacts for EntryVocab<'_> {
-    fn args(&self, tl: &Timeline, verb: &str, k: usize, prefix: &str) -> Vec<String> {
-        arg_matches(tl, verb, k, prefix)
+    fn export_words(&self, _tl: &Timeline) -> Vec<String> {
+        VIDEO_NAMES.iter().chain(crate::nle_export::AUDIO_NAMES.iter()).copied().chain([EXPORT_ALL]).map(String::from).collect() // STRIAENTRYWORDS (SR9169): the lists `export_verb` / `audio_named` read
     }
-    fn usage(&self, verb: &str) -> Option<String> {
-        entry_usage(verb)
+    fn aac_rates(&self, tl: &Timeline) -> Vec<String> {
+        aac_rate_words(tl) // STRIAENTRYARGAACRATE (SR9907): the rates this exporter names
     }
-    fn arg_hint(&self, verb: &str, k: usize, prefix: &str) -> Option<String> {
-        aac_rate_hint(verb, k, prefix)
+    fn default_aac_kbps(&self) -> Option<u32> {
+        Some(crate::nle_export::DEFAULT_AAC_KBPS)
+    }
+    fn export_usage(&self) -> Option<String> {
+        Some(export_usage())
     }
     fn offer(&self, line: &str) -> Option<String> {
         let (l, i, n, f) = self.offer.as_ref()?;
         (l == line).then(|| seq_offer_text(*i, *n, *f))
     }
 }
+
+/// STRIAWORDROAD B (LEDGER SR1346): THE usage line of `verb` on this face (timeline_core::face::vocab's table over this face's
+/// exporter): the usage refusal, the argument tail and `notes::refusal_usage` read it.
+fn face_usage(verb: &str) -> Option<String> {
+    timeline_core::face::vocab::entry_usage(&EntryVocab { offer: &None }, verb)
+}
+
+/// STRIAWORDROAD B (SR1346): the host tests' doors onto the core vocabulary over this face's facts (their expectations are
+/// the pre-move ones, byte for byte).
+#[cfg(test)]
+fn values_at(tl: &Timeline, verb: &str, k: usize) -> Vec<String> {
+    timeline_core::face::vocab::arg_values(tl, &EntryVocab { offer: &None }, verb, k)
+}
+#[cfg(test)]
+fn matches_at(tl: &Timeline, verb: &str, k: usize, prefix: &str) -> Vec<String> {
+    timeline_core::face::vocab::arg_matches(tl, &EntryVocab { offer: &None }, verb, k, prefix)
+}
+#[cfg(test)]
+fn rate_hint_at(verb: &str, k: usize, prefix: &str) -> Option<String> {
+    timeline_core::face::vocab::aac_rate_hint(&EntryVocab { offer: &None }, verb, k, prefix)
+}
+
+pub use timeline_core::face::vocab::{tc_units, AAC_RATE_RULE, ENTRY_USAGE, IN_USAGE, OUT_USAGE, TC_OFF}; // STRIAWORDROAD B (SR1346): the vocabulary's consts and the tc unit words are timeline_core::face::vocab's
 
 #[cfg(test)]
 mod striagotomore_tests {
@@ -12376,33 +12403,8 @@ impl LufsRun {
 // `entry_edit`). Nothing here runs while the entry is closed.
 // Owed: NLE-ENTRY-ARG-MARKER (no named marker on this cut), NLE-ENTRY-ARG-TRACK (built by STRIAENTRYARGTRACK, SR9906, file tail), NLE-ENTRY-ARG-WORDS.
 
-/// STRIAENTRYARGS (SR9141): what an argument of a face word names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ArgKind {
-    /// A source's reel name (`Timeline.sources`, in order).
-    Reel,
-    /// A size policy word (`SizePolicy::ALL`).
-    Policy,
-    /// An ease word (`Ease::ALL`).
-    Ease,
-    Word(WordList), // STRIAENTRYWORDS (SR9169): one of a fixed argument word list (file tail)
-    Track, // STRIAENTRYARGTRACK (SR9906): a track label, `Timeline::track_label` in track order (file tail)
-}
 
-/// STRIAENTRYARGS (SR9141): THE table of which verb takes what, one kind per argument position.
-const ENTRY_ARGS: [(&str, &[ArgKind]); 15] = [("size", &[ArgKind::Reel, ArgKind::Policy]), ("ease", &[ArgKind::Ease]), ("kind", &[ArgKind::Word(WordList::Kind)]), ("tc", &[ArgKind::Word(WordList::Tc)]), ("export", &[ArgKind::Word(WordList::Export); 4]), ("mark", &[ArgKind::Word(WordList::Mark)]), ("rtrim", &[ArgKind::Word(WordList::Edge)]), ("mute", &[ArgKind::Track]), ("solo", &[ArgKind::Track]), ("track-", &[ArgKind::Track]), ("track-gain", &[ArgKind::Track]), ("track-gain-", &[ArgKind::Track]), ("track-gain+", &[ArgKind::Track]), ("track-lock", &[ArgKind::Track]), ("clips-to", &[ArgKind::Track])]; // STRIAENTRYWORDS (SR9169): the fixed-word rows (file tail); STRIAENTRYARGTRACK (SR9906): the track rows (file tail)
 
-/// The values argument `k` (0: the first after the verb) of `verb` takes, in the model's order; empty when the table names none.
-fn arg_values(tl: &Timeline, verb: &str, k: usize) -> Vec<String> {
-    let Some(kind) = arg_kind(verb, k) else { return Vec::new() }; // STRIAENTRYARGAACRATE (SR9907): the one row lookup (file tail)
-    match kind {
-        ArgKind::Reel => tl.sources.iter().map(|s| s.reel.clone()).collect(),
-        ArgKind::Policy => timeline_core::SizePolicy::ALL.iter().map(|p| p.name().to_string()).collect(),
-        ArgKind::Ease => timeline_core::Ease::ALL.iter().map(|e| e.name().to_string()).collect(),
-        ArgKind::Word(w) => w.words(), // STRIAENTRYWORDS (SR9169): a fixed argument word list (file tail)
-        ArgKind::Track => track_labels(tl), // STRIAENTRYARGTRACK (SR9906): the document's tracks (file tail)
-    }
-}
 
 #[cfg(test)]
 use timeline_core::face::entry::word_at; // the args tests read it; STRIAENTRYARGS (SR9141): the word under the caret; STRIAFACEENTRY (LEDGER SR1317): it and `entry_arg_complete` moved to timeline_core::face::entry (the argument values stay this file's `arg_matches`, behind `EntryVocab`)
@@ -12416,13 +12418,13 @@ mod striaentryargs_tests {
     #[test]
     fn striaentryargs_table_and_word() {
         let (tl, _) = synth_fixture();
-        assert_eq!(arg_values(&tl, "size", 0), vec!["A".to_string(), "B".to_string()]);
+        assert_eq!(values_at(&tl, "size", 0), vec!["A".to_string(), "B".to_string()]);
         let pol: Vec<String> = timeline_core::SizePolicy::ALL.iter().map(|p| p.name().to_string()).collect();
-        assert_eq!(arg_values(&tl, "size", 1), pol);
+        assert_eq!(values_at(&tl, "size", 1), pol);
         let ease: Vec<String> = timeline_core::Ease::ALL.iter().map(|e| e.name().to_string()).collect();
-        assert_eq!(arg_values(&tl, "ease", 0), ease);
-        assert!(arg_values(&tl, "size", 2).is_empty());
-        assert!(arg_values(&tl, "goto", 0).is_empty());
+        assert_eq!(values_at(&tl, "ease", 0), ease);
+        assert!(values_at(&tl, "size", 2).is_empty());
+        assert!(values_at(&tl, "goto", 0).is_empty());
         assert_eq!(word_at("size B fill", 6), (5, 6, vec!["size"]));
         assert_eq!(word_at("size  fill", 5), (5, 5, vec!["size"]));
         assert_eq!(word_at("size A f", 8), (7, 8, vec!["size", "A"]));
@@ -12779,38 +12781,10 @@ impl Face {
 
 // fold: `TcUnit::ALL` lives with TcUnit in timeline_core view.rs (the type moved there)
 
-/// STRIAENTRYWORDS (SR9169): `tc off`'s word (`tc_unit_of` reads it).
-pub const TC_OFF: &str = "off";
 /// STRIAENTRYWORDS (SR9169): the export word that ignores the marks (`export_verb` reads it).
 pub const EXPORT_ALL: &str = "--all";
 
-/// STRIAENTRYWORDS (SR9169): which fixed word list an argument takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WordList {
-    /// `tc`'s units and `off`.
-    Tc,
-    /// `export`'s formats, audio words and `--all`.
-    Export,
-    /// `kind`'s transition codes.
-    Kind,
-    /// `mark`'s words.
-    Mark,
-    /// `rtrim`'s edges.
-    Edge,
-}
 
-impl WordList {
-    /// The list's words, in its parser's order.
-    fn words(self) -> Vec<String> {
-        match self {
-            WordList::Tc => TcUnit::ALL.iter().map(|u| u.word()).chain([TC_OFF]).map(String::from).collect(),
-            WordList::Export => VIDEO_NAMES.iter().chain(crate::nle_export::AUDIO_NAMES.iter()).copied().chain([EXPORT_ALL]).map(String::from).collect(),
-            WordList::Kind => timeline_core::edl::kind_codes(),
-            WordList::Mark => timeline_core::editor::MARK_WORDS.iter().map(|w| w.to_string()).collect(),
-            WordList::Edge => timeline_core::editor::EDGE_WORDS.iter().map(|w| w.to_string()).collect(),
-        }
-    }
-}
 
 #[cfg(test)]
 mod striaentrywords_tests {
@@ -12821,19 +12795,19 @@ mod striaentrywords_tests {
     #[test]
     fn striaentrywords_rows_read_the_parsers_lists() {
         let (tl, _) = synth_fixture();
-        let tc = arg_values(&tl, "tc", 0);
+        let tc = values_at(&tl, "tc", 0);
         assert_eq!(tc, ["timecode", "frames", "seconds", "off"]);
         assert!(tc.iter().all(|w| tc_unit_of(w).is_some()));
-        let ex = arg_values(&tl, "export", 0);
+        let ex = values_at(&tl, "export", 0);
         assert_eq!(ex.len(), VIDEO_NAMES.len() + crate::nle_export::AUDIO_NAMES.len() + 1);
         assert!(ex.iter().all(|w| VIDEO_NAMES.contains(&w.as_str()) || crate::nle_export::audio_named(w).is_some() || w == EXPORT_ALL));
-        assert_eq!(arg_values(&tl, "export", 3), ex);
-        assert!(arg_values(&tl, "export", 4).is_empty());
-        assert_eq!(arg_values(&tl, "kind", 0), timeline_core::edl::kind_codes());
-        assert_eq!(arg_values(&tl, "kind", 0).first().map(String::as_str), Some("D"));
-        assert_eq!(arg_values(&tl, "mark", 0), ["in", "out", "clear"]);
-        assert_eq!(arg_values(&tl, "rtrim", 0), ["in", "out"]);
-        assert!(arg_values(&tl, "rtrim", 1).is_empty());
+        assert_eq!(values_at(&tl, "export", 3), ex);
+        assert!(values_at(&tl, "export", 4).is_empty());
+        assert_eq!(values_at(&tl, "kind", 0), timeline_core::edl::kind_codes());
+        assert_eq!(values_at(&tl, "kind", 0).first().map(String::as_str), Some("D"));
+        assert_eq!(values_at(&tl, "mark", 0), ["in", "out", "clear"]);
+        assert_eq!(values_at(&tl, "rtrim", 0), ["in", "out"]);
+        assert!(values_at(&tl, "rtrim", 1).is_empty());
     }
 }
 // ---- STRIASEQSKIPFACE (LEDGER SR9178): the `seq-retry` word and the strip's hole marks (named tail block) ----
@@ -13581,19 +13555,9 @@ impl Face {
 // text, every key, the undo stack and the document are unchanged, and nothing paints with the entry closed or empty.
 // Owed: NLE-ENTRY-HINT-USAGE-MORE, NLE-ENTRY-HINT-ELIDE, NLE-ENTRY-HINT-WITNESS.
 
-/// STRIAENTRYHINT (SR9193): `tc`'s unit words then its off word, as `tc_set`'s refusal and `tc`'s usage spell them.
-fn tc_units() -> String {
-    TcUnit::ALL.iter().map(|u| u.word()).chain([TC_OFF]).collect::<Vec<&str>>().join(" / ")
-}
 
 
-/// STRIAENTRYHINT (SR9193): `tc`'s usage (bare `tc` cycles the readout).
-fn tc_usage() -> String {
-    timeline_core::face::notes::tc_usage(&tc_units()) // STRIAFACENOTES (SR1322): timeline_core::face's text over this face's unit words
-}
 
-/// STRIAENTRYHINT (SR9193): THE table of usage lines, one row per verb that prints one.
-const ENTRY_USAGE: [(&str, fn() -> String); 5] = [("goto", goto_usage), ("export", export_usage), ("tc", tc_usage), ("in", || String::from(IN_USAGE)), ("out", || String::from(OUT_USAGE))]; // STRIAENTRYUSAGE (SR9210): a row per argument word, each reading its one usage const (file tail); STRIAENTRYUSAGEKERNEL (SR9238): the core words' rows are timeline_core's usage_of (file tail)
 
 /// STRIAENTRYHINT (SR9193): how many candidates the hint names after their count.
 pub use timeline_core::face::ENTRY_HINT_SHOWN; // STRIAFACEENTRY (SR1317): timeline_core::face's
@@ -13601,10 +13565,6 @@ pub use timeline_core::face::ENTRY_HINT_SHOWN; // STRIAFACEENTRY (SR1317): timel
 /// STRIAENTRYHINT (SR9193): the gap (px) between the typed text and the hint.
 const ENTRY_HINT_GAP: f32 = 8.0;
 
-/// The usage line of `verb` from [`ENTRY_USAGE`]; `None` for a verb without a row.
-fn entry_usage(verb: &str) -> Option<String> {
-    ENTRY_USAGE.iter().find(|(v, _)| *v == verb).map(|(_, f)| f()).or_else(|| timeline_core::editor::usage_of(verb).map(String::from)) // STRIAENTRYUSAGEKERNEL (SR9238): the core words' rows are timeline_core's usage_of (file tail)
-}
 
 impl Face {
     /// STRIAENTRYHINT (SR9193): what the word under the entry's caret can be (see the block comment); `None` while the
@@ -13947,17 +13907,13 @@ impl Face {
 // hint paints at most to the row's right edge: a wider one ends in "…" (`elide_hint`). No undo step, no dirty, the kernel and the
 // editor's dispatch unchanged. Owed: NLE-ENTRY-USAGE-KERNEL.
 
-/// STRIAENTRYUSAGE (SR9210): `in`'s usage (bare `in` marks at the playhead, again clears).
-pub const IN_USAGE: &str = "in [<timecode|frames>]";
-/// STRIAENTRYUSAGE (SR9210): `out`'s usage (bare `out` marks at the playhead, again clears).
-pub const OUT_USAGE: &str = "out [<timecode|frames>]";
 /// STRIAENTRYUSAGE (SR9210): the end of a hint that does not fit the row. NLE-CLIP-NAME-ELIDE-FOLD (SR10169): the core's
 /// one char, [`view::ELLIPSIS`].
 const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
 
 /// STRIAENTRYUSAGE (SR9210): `; usage: <row>` for a word with an [`ENTRY_USAGE`] row, else empty.
 fn usage_tail(word: &str) -> String {
-    timeline_core::face::notes::usage_tail(entry_usage(word).as_deref()) // STRIAFACENOTES (SR1322): timeline_core::face's text over this face's usage table (ENTRY_USAGE, WORDROADS)
+    timeline_core::face::notes::usage_tail(face_usage(word).as_deref()) // STRIAFACENOTES (SR1322): timeline_core::face's text over this face's usage table (ENTRY_USAGE, WORDROADS)
 }
 
 /// STRIAENTRYUSAGE (SR9210): `s` when it is at most `w` px wide in `style`, else its longest head that fits with
@@ -13972,14 +13928,14 @@ impl Face {
     /// (`<word>: usage: <row>`, true); any other word is no face word (false, nothing set).
     fn usage_refusal(&mut self, v: &str) -> bool {
         let word = v.split_whitespace().next().unwrap_or("");
-        let Some(u) = entry_usage(word) else { return false };
+        let Some(u) = face_usage(word) else { return false };
         self.notes.error = Some(timeline_core::face::notes::usage_line(word, &u)); // STRIAFACENOTES (SR1322): timeline_core::face's text
         true
     }
     /// STRIAENTRYUSAGE (SR9210): the usage tail for the refusal `e` of `v`, only when `v` carries an argument and `e` is that
     /// argument's: `size` (no such policy / source), `kind` / `ease` (a transition is selected, so the code or word was refused).
     fn refusal_usage(&self, v: &str, e: &EditError) -> String {
-        timeline_core::face::notes::refusal_usage(&self.state, v, e, entry_usage) // STRIAFACENOTES (SR1322): the rule and the text are timeline_core::face's; the usage table is this face's
+        timeline_core::face::notes::refusal_usage(&self.state, v, e, face_usage) // STRIAFACENOTES (SR1322): the rule and the text are timeline_core::face's; the usage table is this face's
     }
 }
 
@@ -14014,7 +13970,7 @@ mod striaentryusage_tests {
         }
         assert_eq!((&f.state.timeline, f.state.undo_depth()), (&before, 0));
         for w in ["goto", "export", "tc", "size", "kind", "ease", "mark", "rtrim", "slip", "slide", "in", "out"] {
-            assert!(entry_usage(w).is_some_and(|u| u.starts_with(w)), "{w}");
+            assert!(face_usage(w).is_some_and(|u| u.starts_with(w)), "{w}");
         }
         f.entry.text = Some("mark".into());
         (f.entry.caret, f.entry.hist, f.entry.back, f.entry.tab) = Default::default();
@@ -14363,10 +14319,10 @@ mod striaentryusagekernel_tests {
         assert!(ENTRY_USAGE.iter().all(|(v, _)| usage_of(v).is_none()));
         for w in ["size", "kind", "ease", "mark", "rtrim", "slip", "slide"] {
             assert!(usage_of(w).is_some(), "{w}");
-            assert_eq!(entry_usage(w).as_deref(), usage_of(w), "{w}");
+            assert_eq!(face_usage(w).as_deref(), usage_of(w), "{w}");
         }
         for w in ["goto", "export", "tc", "in", "out"] {
-            assert!(entry_usage(w).is_some_and(|u| u.starts_with(w)), "{w}");
+            assert!(face_usage(w).is_some_and(|u| u.starts_with(w)), "{w}");
         }
         let (tl, src) = synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
@@ -20224,7 +20180,7 @@ impl Face {
 /// ` <args>` of `word`'s [`entry_usage`] row (the row after its leading word; a row that does not begin with the word
 /// whole); empty when the word has no row (a KEYS action such as `mark in` is looked up whole, so it has none).
 fn words_syntax(word: &str) -> String {
-    let Some(row) = entry_usage(word) else { return String::new() };
+    let Some(row) = face_usage(word) else { return String::new() };
     match row.strip_prefix(word) {
         Some(rest) if rest.starts_with(' ') => format!(" {}", rest.trim_start()),
         _ => format!(" {row}"),
@@ -20928,13 +20884,7 @@ impl Face {
 // them hints the rate rule (`aac_rate_hint`) from `AAC_RATE_RULE`, the one const SR887's refusal reads too. View-only:
 // no undo step, no dirty document, no paint change with the entry closed.
 
-/// STRIAENTRYARGAACRATE (SR9907): THE rule of an `aac:<k>` rate as the refusal and the entry hint spell it.
-pub const AAC_RATE_RULE: &str = "aac:KBPS takes a whole number of kb/s above 0";
 
-/// STRIAENTRYARGAACRATE (SR9907): what argument `k` (0: the first after the verb) of `verb` names in `ENTRY_ARGS`.
-fn arg_kind(verb: &str, k: usize) -> Option<ArgKind> {
-    ENTRY_ARGS.iter().find(|(v, _)| *v == verb).and_then(|(_, a)| a.get(k).copied())
-}
 
 /// STRIAENTRYARGAACRATE (SR9907): `aac:<k>` for the default rate, every built-in preset's AAC rate and every saved preset's
 /// AAC rate on `tl`, each read through `audio_named`; ascending k, one word per rate.
@@ -20951,21 +20901,7 @@ fn aac_rate_words(tl: &Timeline) -> Vec<String> {
     ks.into_iter().map(|k| format!("aac:{k}")).collect()
 }
 
-/// STRIAENTRYARGAACRATE (SR9907): the values argument `k` of `verb` takes that start with `prefix` ([`arg_values`]), then at
-/// an Export position with a prefix starting `aac` the matching [`aac_rate_words`]; every other prefix as before.
-fn arg_matches(tl: &Timeline, verb: &str, k: usize, prefix: &str) -> Vec<String> {
-    let mut m: Vec<String> = arg_values(tl, verb, k).into_iter().filter(|v| v.starts_with(prefix)).collect();
-    if arg_kind(verb, k) == Some(ArgKind::Word(WordList::Export)) && prefix.starts_with("aac") {
-        m.extend(aac_rate_words(tl).into_iter().filter(|v| v.starts_with(prefix)));
-    }
-    m
-}
 
-/// STRIAENTRYARGAACRATE (SR9907): at an Export position with a prefix starting `aac:` (reached only when no candidate
-/// matched), the rate rule and the bare word's rate: `aac:KBPS takes a whole number of kb/s above 0 (aac alone: 128)`.
-fn aac_rate_hint(verb: &str, k: usize, prefix: &str) -> Option<String> {
-    (arg_kind(verb, k) == Some(ArgKind::Word(WordList::Export)) && prefix.starts_with("aac:")).then(|| format!("{AAC_RATE_RULE} (aac alone: {})", crate::nle_export::DEFAULT_AAC_KBPS))
-}
 
 #[cfg(test)]
 mod striaentryargaacrate_tests {
@@ -20976,19 +20912,19 @@ mod striaentryargaacrate_tests {
     #[test]
     fn striaentryargaacrate_rates_and_rule() {
         let (mut tl, _) = synth_fixture();
-        assert_eq!(arg_matches(&tl, "export", 0, "aac"), ["aac", "aac:64", "aac:128"]);
-        assert_eq!(arg_matches(&tl, "export", 0, "aac:"), ["aac:64", "aac:128"]);
-        assert_eq!(arg_matches(&tl, "export", 2, "aac:1"), ["aac:128"]);
-        assert!(arg_matches(&tl, "export", 0, "aac:9").is_empty());
-        assert_eq!(arg_matches(&tl, "export", 0, "w"), ["wav"]);
-        assert_eq!(arg_matches(&tl, "export", 0, ""), arg_values(&tl, "export", 0));
-        assert!(arg_matches(&tl, "tc", 0, "aac").is_empty());
+        assert_eq!(matches_at(&tl, "export", 0, "aac"), ["aac", "aac:64", "aac:128"]);
+        assert_eq!(matches_at(&tl, "export", 0, "aac:"), ["aac:64", "aac:128"]);
+        assert_eq!(matches_at(&tl, "export", 2, "aac:1"), ["aac:128"]);
+        assert!(matches_at(&tl, "export", 0, "aac:9").is_empty());
+        assert_eq!(matches_at(&tl, "export", 0, "w"), ["wav"]);
+        assert_eq!(matches_at(&tl, "export", 0, ""), values_at(&tl, "export", 0));
+        assert!(matches_at(&tl, "tc", 0, "aac").is_empty());
         assert!(aac_rate_words(&tl).iter().all(|w| matches!(crate::nle_export::audio_named(w), Some(crate::nle_export::AudioOut::Aac(_)))));
         tl.export_presets.push(timeline_core::ExportPreset { name: "mine".into(), dir: "out".into(), fmt: "h264".into(), audio: "aac:96".into(), range: timeline_core::PresetRange::Whole, knob: None }); // fold3 round three: SR9917 added the knob field
-        assert_eq!(arg_matches(&tl, "export", 1, "aac:"), ["aac:64", "aac:96", "aac:128"]);
-        assert_eq!(aac_rate_hint("export", 0, "aac:9").as_deref(), Some("aac:KBPS takes a whole number of kb/s above 0 (aac alone: 128)"));
-        assert_eq!(aac_rate_hint("export", 0, "aac"), None);
-        assert_eq!(aac_rate_hint("tc", 0, "aac:9"), None);
+        assert_eq!(matches_at(&tl, "export", 1, "aac:"), ["aac:64", "aac:96", "aac:128"]);
+        assert_eq!(rate_hint_at("export", 0, "aac:9").as_deref(), Some("aac:KBPS takes a whole number of kb/s above 0 (aac alone: 128)"));
+        assert_eq!(rate_hint_at("export", 0, "aac"), None);
+        assert_eq!(rate_hint_at("tc", 0, "aac:9"), None);
         let mut args = vec!["out", "aac:0"];
         assert!(striaexportaacbitrate_refusal(&mut args).is_some_and(|e| e.starts_with("aac rate \"0\": aac:KBPS takes a whole number of kb/s above 0; the words are export ")));
     }
@@ -21006,6 +20942,7 @@ mod striaentryargaacrate_tests {
 #[cfg(test)]
 mod striaentryargtrack_tests {
     use super::*;
+    use timeline_core::face::notes::track_labels; // STRIAWORDROAD B (SR1346): the vocabulary that read it moved to timeline_core::face::vocab
 
     /// Each track row reads `track_label` in track order; each label names its own track back; no second position, and a
     /// word with no row offers nothing.
@@ -21013,13 +20950,13 @@ mod striaentryargtrack_tests {
     fn striaentryargtrack_rows_read_track_label() {
         let (tl, _) = synth_fixture();
         for w in ["mute", "solo", "track-", "track-gain", "track-gain-", "track-gain+", "track-lock", "clips-to"] {
-            assert_eq!(arg_values(&tl, w, 0), ["V1", "A1"], "{w}");
-            assert!(arg_values(&tl, w, 1).is_empty(), "{w}");
+            assert_eq!(values_at(&tl, w, 0), ["V1", "A1"], "{w}");
+            assert!(values_at(&tl, w, 1).is_empty(), "{w}");
         }
         for (t, l) in track_labels(&tl).iter().enumerate() {
             assert_eq!(tl.track_named(l), Some(t), "{l}");
         }
-        assert!(arg_values(&tl, "copy-here", 0).is_empty());
+        assert!(values_at(&tl, "copy-here", 0).is_empty());
     }
 }
 
