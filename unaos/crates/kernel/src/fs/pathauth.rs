@@ -435,6 +435,13 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, 
         mt.set_attr(d, "owner", AttrValue::Str(alloc::string::String::from(pathauth_core::SCRATCH_OWNER)), K).map_err(|e| { stamp_seen(&e); "scratch-row" })?;
         wrote += 1;
     }
+    // PATHAUTH3 R2.5 (SR10269): the native orphan directory — kernel-owned, emptied whole at every boot (an orphan's
+    // last holder died with the previous boot). Not a stamp failure when it cannot be made: a pinned unlink then
+    // answers busy (`[openobj] unlink busy`), nothing else changes.
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    if mt.volume_id("/var").ok().flatten() == Some(crate::fs::vfs::NATIVE_VOL) {
+        orphans_ready(mt);
+    }
     // `/var/log`: a listing that fails or overflows is healed by holding the whole directory aside (a fresh one is
     // `machine`); then each direct entry: row-less → `machine`; another row → held as `.held-<k>`; no free held name →
     // the whole directory is held aside.
@@ -598,5 +605,34 @@ pub fn say_refused(vol_path: &str, principal: &str, reason: &'static str) {
     };
     if SAID.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
         serial_println!("[pathauth] boot-fat read refused path={} principal={} reason={}", vol_path, principal, reason);
+    }
+}
+
+/// PATHAUTH3 R2.5 (SR10269): make `/var/orphans` (owner `kernel`) and empty it; arm the pinned unlink on success.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn orphans_ready(mt: &crate::fs::vfs::MountTable) {
+    use crate::fs::openobj::{ORPHANS, ORPHANS_READY};
+    use crate::fs::vfs::{AttrValue, NodeKind, KERNEL_PRINCIPAL as K};
+    let made = match mt.stat(ORPHANS) {
+        Ok(s) if s.kind == NodeKind::Dir => Ok(()),
+        Ok(_) => Err("not-a-directory"),
+        Err(_) => mt.create(ORPHANS, NodeKind::Dir, K).map(|_| ()).map_err(|_| "create"),
+    };
+    let rowed = made.and_then(|_| match mt.get_attr(ORPHANS, "owner", K) {
+        Ok(AttrValue::Str(s)) if s == K => Ok(()),
+        _ => mt.set_attr(ORPHANS, "owner", AttrValue::Str(alloc::string::String::from(K)), K).map_err(|_| "row"),
+    });
+    let emptied = rowed.and_then(|_| {
+        let ents = mt.read_dir(ORPHANS).map_err(|_| "list")?;
+        let n = ents.len();
+        let gone = ents.iter().filter(|e| mt.unlink(&alloc::format!("{}/{}", ORPHANS, e.name), K).is_ok()).count();
+        if gone == n { Ok(n) } else { Err("empty") }
+    });
+    match emptied {
+        Ok(n) => {
+            ORPHANS_READY.store(true, core::sync::atomic::Ordering::Release);
+            serial_println!("[openobj] orphans ready emptied={}", n);
+        }
+        Err(why) => serial_println!("[openobj] orphans unavailable reason={} (an unlink of an open file answers busy)", why),
     }
 }

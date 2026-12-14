@@ -2040,7 +2040,7 @@ impl VfsBackend for NativeBackend {
                 return Err(VfsError::IsADirectory); // directory removal is a separate verb
             }
             let (parent_id, leaf) = native_parent(fs, rel)?; let eo = native_own_row(fs, id); native_write_authz(fs, parent_id, principal, pathauth_core::Want::Leave(eo.as_deref()))?; // PATHAUTH2 (SR10257): the leaving directory too — an entry of the kernel's (or another's) directory is removed by nobody else
-            fs.unlink(parent_id, &leaf)
+            if crate::fs::openobj::native_begin_unlink(id) { return native_unlink_pinned(fs, id, parent_id, &leaf); } fs.unlink(parent_id, &leaf) // PATHAUTH3 R2.5 (SR10269): a pinned file is orphaned, not freed
                 .map_err(|_| VfsError::Backend("unafs-unlink"))?;
             Ok(())
         })
@@ -4409,4 +4409,44 @@ pub fn native_obj_truncate(id: u64, size: u64, principal: &str, named: bool) -> 
 pub fn native_volume_abs(mt: &MountTable, path: &str) -> Result<String, VfsError> {
     let (_, rel) = mt.resolve(path)?;
     Ok(native_abs(rel))
+}
+
+/// PATHAUTH3 R2.5 (SR10269) step 3 of a native unlink of a PINNED file, in the caller's one `with_unafs_write` hold (no
+/// new pin can bind meanwhile: binding takes the same hold): move it to `/var/orphans/<id 16 hex>`, make it the
+/// kernel's (owner row `kernel`, every grant gone), then mark it `Orphan` — or free it now if its last pin went.
+/// Failure → `Live` again and `Backend("busy")` (`[openobj] unlink busy id= reason=`).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_unlink_pinned(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, parent_id: u64, leaf: &str) -> Result<(), VfsError> {
+    use crate::fs::openobj;
+    let busy = |why: &str| {
+        openobj::native_set_state(id, openobj::State::Live);
+        serial_println!("[openobj] unlink busy id={} reason={}", id, why);
+        VfsError::Backend("busy")
+    };
+    if !openobj::ORPHANS_READY.load(core::sync::atomic::Ordering::Acquire) {
+        return Err(busy("no-orphan-dir"));
+    }
+    let od = fs.resolve_path(openobj::ORPHANS).map_err(|_| busy("no-orphan-dir"))?;
+    let ol = openobj::orphan_leaf(id);
+    fs.rename(parent_id, leaf, od, &ol).map_err(|_| busy("rename"))?;
+    let _ = fs.set_attribute(id, String::from("owner"), ::unafs::inode::AttributeValue::String(String::from(KERNEL_PRINCIPAL)));
+    let grants: Vec<String> = fs.read_inode(id).map(|i| i.attributes.keys().filter(|k| k.starts_with("grants:")).cloned().collect()).unwrap_or_default();
+    for g in grants.iter() {
+        let _ = fs.remove_attribute(id, g);
+    }
+    if !openobj::native_mark_orphan(id) {
+        let _ = fs.unlink(od, &ol); // the last pin went while it moved: nothing holds it
+    }
+    serial_println!("[openobj] orphan id={} grants-dropped={}", id, grants.len());
+    Ok(())
+}
+
+/// PATHAUTH3 R2.5 (SR10269): free the queued orphans `ids` (their last pins went). The count freed.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_orphans_free(ids: &[u64]) -> usize {
+    crate::fs::unafs::with_unafs_write(|fs| {
+        let Ok(od) = fs.resolve_path(crate::fs::openobj::ORPHANS) else { return 0 };
+        ids.iter().filter(|&&id| crate::fs::openobj::native_pins(id).0 == 0 && fs.unlink(od, &crate::fs::openobj::orphan_leaf(id)).is_ok()).count()
+    })
+    .unwrap_or(0)
 }

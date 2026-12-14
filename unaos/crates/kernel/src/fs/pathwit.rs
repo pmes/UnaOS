@@ -777,6 +777,35 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         let _ = mt.unlink(f, KERNEL_PRINCIPAL);
         let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
     }
+    // PATHAUTH3 R2.5 (SR10269) lnx-unlink-open: a file unlinked while open keeps serving its holder (moved to the
+    // kernel's orphan directory), nobody else reaches it there, and it is freed when its last holder lets go.
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    if crate::fs::openobj::ORPHANS_READY.load(core::sync::atomic::Ordering::Acquire) {
+        let f = "/var/tmp/pawit-u";
+        let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        let made = matches!(door(w, f, una_abi::PATH_W_TRUNC, 0, b"kept", ANON), Some((r, _)) if r >= 0);
+        match (made, crate::fs::openobj::open_obj(f, true, true, ANON).ok()) {
+            (true, Some(pin)) => {
+                let id = match pin.key { crate::fs::openobj::ObjKey::Native(i) => i, _ => u64::MAX };
+                let orphan = alloc::format!("{}/{}", crate::fs::openobj::ORPHANS, crate::fs::openobj::orphan_leaf(id));
+                let unlinked = matches!(door(w, f, una_abi::PATH_W_UNLINK, 0, &[], ANON), Some((r, _)) if r >= 0);
+                let name_gone = mt.stat(f).is_err();
+                let reads = crate::fs::openobj::read_obj(&pin, 0, 16).is_ok_and(|b| b == b"kept");
+                let writes = crate::fs::openobj::write_obj(&pin, 0, b"K").is_ok();
+                let hidden = crate::fs::openobj::open_obj(&orphan, true, false, ANON).is_err() && door(una_abi::SYS_PATH_READ, &orphan, 0, 0, &[], ANON).is_none_or(|(r, _)| r < 0);
+                drop(pin);
+                crate::fs::openobj::reap();
+                let freed = mt.stat(&orphan).is_err();
+                let ok = unlinked && name_gone && reads && writes && hidden && freed;
+                serial_println!("[pathauth] probe=lnx-unlink-open unlinked={} name-gone={} reads={} writes={} hidden={} freed={} -> {}", unlinked, name_gone, reads, writes, hidden, freed, if ok { "served (the holder keeps it)" } else { "REFUSED (control broken)" });
+                control(t, "lnx-unlink-open", ok, "op=unlink-while-open");
+            }
+            _ => serial_println!("[pathauth] probe=lnx-unlink-open skip (could not make the file)"),
+        }
+        let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+    } else {
+        serial_println!("[pathauth] probe=lnx-unlink-open skip (no orphan directory this boot)");
+    }
     // PATHAUTH3 R2.5 (SR10269) lnx-mmap-shared-after-logout: a MAP_SHARED writeback goes through the mapping's pin as
     // the principal that opened it, whoever holds the glass now. The owner's write pin lands its bytes in its private
     // file with the witness's session (or none) at the glass; a read-only pin writes nothing.

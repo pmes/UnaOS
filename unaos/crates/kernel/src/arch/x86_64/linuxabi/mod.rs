@@ -592,6 +592,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
             thread::sleep_out(&me, &mut p);
             r
         };
+        crate::fs::openobj::reap(); // PATHAUTH3 R2.5 (SR10269): an orphan whose last pin this call dropped (no-op when none)
         if rc != sys::RETRY {
             break rc;
         }
@@ -942,6 +943,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         }
     }
     proc::reset_session();
+    crate::fs::openobj::reap(); // PATHAUTH3 R2.5 (SR10269): the session's pins are gone; so are its orphans
     x86_64::instructions::interrupts::without_interrupts(|| FORK_REGS.lock().clear());
     x86_64::instructions::interrupts::without_interrupts(|| fd::STDIN.lock().clear());
     Ok(Report { pass: !timed_out && VIA_GROUP.load(Ordering::Acquire) && fault == 0, exit, nsys, enosys, ms, forks, child_ok, blocked })

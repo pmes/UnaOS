@@ -78,20 +78,79 @@ impl Drop for Pin {
     fn drop(&mut self) {
         if let ObjKey::Native(id) = self.key {
             let k = (self.mk, id);
-            open_table(|t| {
-                let gone = match t.get_mut(&k) {
+            let reap = open_table(|t| {
+                let last = match t.get_mut(&k) {
                     Some(e) => {
                         e.count = e.count.saturating_sub(1);
-                        e.count == 0
+                        (e.count == 0).then_some(e.state)
                     }
-                    None => false,
+                    None => None,
                 };
-                if gone {
+                if last.is_some() {
                     t.remove(&k);
                 }
+                last == Some(State::Orphan)
             });
+            if reap {
+                // No I/O here: the last holder of an orphan queues it; `reap` frees it at the next quiet point.
+                crate::arch::without_interrupts(|| REAP.lock().push(id));
+                REAP_PENDING.store(true, core::sync::atomic::Ordering::Release);
+            }
         }
     }
+}
+
+/// PATHAUTH3 R2.5 (SR10269): native orphans whose last pin went, waiting for `reap`.
+static REAP: crate::sync::Mutex<Vec<u64>> = crate::sync::Mutex::new(Vec::new());
+pub static REAP_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// The orphan directory was made (and emptied) by this boot's stamp step: a pinned unlink may move a file there.
+pub static ORPHANS_READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Where a native object unlinked while open waits for its last close. Kernel-owned; nobody else reads or lists it.
+pub const ORPHANS: &str = "/var/orphans";
+
+/// The orphan leaf of native id `id`: 16 hex digits (two orphans never collide).
+pub fn orphan_leaf(id: u64) -> alloc::string::String {
+    alloc::format!("{:016x}", id)
+}
+
+/// Step 2 of a native unlink: the object `id` is pinned → `Unlinking` (true); not pinned → false (a plain unlink).
+pub fn native_begin_unlink(id: u64) -> bool {
+    open_table(|t| match t.get_mut(&(native_mount(), id)) {
+        Some(e) if e.count > 0 => {
+            e.state = State::Unlinking;
+            true
+        }
+        _ => false,
+    })
+}
+
+/// Step 4: the object now lives in the orphan directory. `true` = still pinned (`Orphan`); `false` = its last pin went
+/// meanwhile and the caller frees it now.
+pub fn native_mark_orphan(id: u64) -> bool {
+    open_table(|t| match t.get_mut(&(native_mount(), id)) {
+        Some(e) if e.count > 0 => {
+            e.state = State::Orphan;
+            true
+        }
+        _ => false,
+    })
+}
+
+/// Free every queued orphan (the boot step empties the directory whole). Called at the end of a Linux syscall, the end
+/// of a `linux` session and logout. Never called with OPEN held.
+pub fn reap() {
+    if !REAP_PENDING.swap(false, core::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let ids: Vec<u64> = crate::arch::without_interrupts(|| core::mem::take(&mut *REAP.lock()));
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    {
+        let n = ids.len();
+        let freed = crate::fs::vfs::native_orphans_free(&ids);
+        serial_println!("[openobj] reap orphans={} freed={}", n, freed);
+    }
+    #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+    let _ = ids;
 }
 
 /// The native mount key.
@@ -120,7 +179,7 @@ pub fn open_obj(path: &str, read: bool, write: bool, who: &str) -> Result<ObjRef
     let mt = crate::shell::vfs_mount_table();
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     if mt.volume_id(path).ok().flatten() == Some(crate::fs::vfs::NATIVE_VOL) {
-        if who != crate::fs::vfs::KERNEL_PRINCIPAL && (path == "/var/orphans" || path.starts_with("/var/orphans/")) {
+        if who != crate::fs::vfs::KERNEL_PRINCIPAL && (path == ORPHANS || path.strip_prefix(ORPHANS).is_some_and(|r| r.starts_with('/'))) {
             return Err(VfsError::Denied); // a pin never binds to an orphan by name (R2.5)
         }
         let abs = crate::fs::vfs::native_volume_abs(&mt, path)?;

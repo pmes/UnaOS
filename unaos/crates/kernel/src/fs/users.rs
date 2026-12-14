@@ -1014,6 +1014,7 @@ pub fn logout() -> (usize, usize) {
     // adds to a shipping (`login`, no `loginst`) image; the enforcement itself is pure control flow and
     // deliberately prints nothing on the SYS_OPEN path, which is hot.
     if root { serial_println!("[users] root session closed ended={} windows={} (R63: root's programs are ended; the next session is a user's, from the login screen)", ended, windows); } serial_println!("[users] logout epoch={} ended={} windows={} (SO37: stamps from the closed session are refused; M3: its programs are ended first)", arch_session_epoch(), ended, windows);
+    crate::fs::openobj::reap(); // PATHAUTH3 R2.5 (SR10269): orphans the ended programs held
     (ended, windows)
 }
 
