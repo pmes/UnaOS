@@ -1,0 +1,4 @@
+# NOSEL-VERBS-ALL NV4 (SR1392): go-red, editor.rs restored by copy, sha256 -c OK
+The ("kind", Transition) row dropped: cargo test -p timeline_core --no-fail-fast --test nosel -> rc=101, 15 passed 4 failed:
+strianosel_every_editor_word_has_a_row (nosel.rs:679: `left: ["kind"]`, "every Editor word has its NOSEL row"),
+nosel_verbs_all_nv4_kind_and_ease (:828), strianosel_per_word_table (:389), strianosel_table_covers_keys_rows (:428).

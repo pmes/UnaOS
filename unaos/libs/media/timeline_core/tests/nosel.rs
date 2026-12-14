@@ -307,6 +307,8 @@ const TABLE: &[(&str, &str, bool, &str)] = &[
     ("close-gaps all", "Ok", true, ""), // NV3: the whole-timeline forms under the close-gaps head keep acting on every track, no clip lent
     ("close-gaps keep all", "Ok", true, ""),
     ("close-gaps keep sync", "Ok", true, ""),
+    ("kind", "Err(Transition)", false, ""), // NOSEL-VERBS-ALL NV4 (SR1392): the fixture has no transition in reach: as before
+    ("ease", "Err(Transition)", false, ""),
 ];
 
 fn fixture() -> EditorState {
@@ -383,7 +385,7 @@ fn kind(w: &str) -> NoSel {
 /// `NoClip` says what it needs; a kind-1 `NoClip` that nothing is there to cut.
 #[test]
 fn strianosel_per_word_table() {
-    assert_eq!(TABLE.len(), 290); // NOSEL-VERBS-ALL NV1 (SR1389): + 39; NV2 (SR1390): + 11; NV3 (SR1391): + 26 and the 3 whole-timeline forms (NOSEL_FORMS); STRIAHOSTROADS E (SR1354): 198 + nudge-10, nudge+10, roll-10, roll+10; T (SR1356): + the nine NOSEL-VERBS rows
+    assert_eq!(TABLE.len(), 292); // NOSEL-VERBS-ALL NV1 (SR1389): + 39; NV2 (SR1390): + 11; NV3 (SR1391): + 26 and the 3 whole-timeline forms (NOSEL_FORMS); NV4 (SR1392): + kind, ease; STRIAHOSTROADS E (SR1354): 198 + nudge-10, nudge+10, roll-10, roll+10; T (SR1356): + the nine NOSEL-VERBS rows
     assert_eq!(TABLE.len(), NOSEL.len());
     for &(w, want, changed, on) in TABLE {
         let mut st = fixture();
@@ -657,10 +659,6 @@ fn strianosel_through_the_face() {
 /// NOSEL-VERBS (ruling A): the edit words STRIAHOSTROADS moved into THE dispatch that are no keys ROWS word; NOSEL holds them.
 const NOSEL_VERBS: [&str; 9] = ["speed", "rspeed", "title", "swap-prev-sync", "swap-next-sync", "duration-ripple", "duration+ripple", "close-sync", "close-all"];
 
-/// NOSEL-VERBS-ALL (owed, the next arc's input under R136): every other `face::WORDS` Editor row, which has NO NOSEL kind yet
-/// and keeps what it does today with nothing selected (docs/dev/evidence/wave36-seat/striahostroads/nosel-verbs-all.md, measured).
-/// Held EXACTLY: an Editor word added without a NOSEL row and without a place here goes red, and the list only shrinks.
-const NOSEL_VERBS_ALL: [&str; 2] = ["kind", "ease"];
 
 /// NOSEL-VERBS-ALL NV3 (SR1391): argument forms with their own NOSEL row: the whole-timeline forms under the `close-gaps` head
 /// (a Track word since NV3), so the head's row never lends them a clip. Not `face::WORDS` rows; the drift gate reads them here.
@@ -668,15 +666,17 @@ const NOSEL_FORMS: [&str; 3] = ["close-gaps all", "close-gaps keep all", "close-
 
 /// NOSEL-VERBS-ALL (SR1389 onward): the owed words given their kind in this arc, in the order they were given it; the drift
 /// gate reads them beside keys ROWS and NOSEL_VERBS.
-const NOSEL_VERBS_ALL_KINDED: [&str; 76] = ["paste-over", "insert-all", "insert-marked-all", "gap-select", "in--", "in++", "out--", "out++", "marker colour", "marker range", "marker marks", "marker-at-marks", "marker-clear-marks", "marker-every", "marker-keep-marks", "marker-snap", "marker-renumber", "marker-trim-marks", "through", "select-here", "select-video", "select-audio", "select-short", "select-gaps-short", "track+ audio", "freeze-all", "snapshots", "snapshot-drop", "playhead-snap", "match-attrs", "track-clear", "track-clear-after", "track-clear-before", "track-clear-marks", "track-cut-marks", "rtrim", "slip", "slide", "nudge", "lift", "split-sel", "goto-sel", "move-here", "duration-", "duration+", "select-label", "transition-all", "transition-none", "clips-to", "select-same-attrs", "gain", "fade-in", "fade-out", "env-curve", "pip", "pip left", "pip right", "pip up", "pip down", "crop", "scale-", "scale+", "title-size-", "title-size+", "title-align", "title-ink", "title-style", "opacity-ease", "pitch", "reset-attrs", "attrs", "track-gain", "close-gaps", "close-gaps keep", "fill-gaps", "fill-gaps-before"];
+const NOSEL_VERBS_ALL_KINDED: [&str; 78] = ["paste-over", "insert-all", "insert-marked-all", "gap-select", "in--", "in++", "out--", "out++", "marker colour", "marker range", "marker marks", "marker-at-marks", "marker-clear-marks", "marker-every", "marker-keep-marks", "marker-snap", "marker-renumber", "marker-trim-marks", "through", "select-here", "select-video", "select-audio", "select-short", "select-gaps-short", "track+ audio", "freeze-all", "snapshots", "snapshot-drop", "playhead-snap", "match-attrs", "track-clear", "track-clear-after", "track-clear-before", "track-clear-marks", "track-cut-marks", "rtrim", "slip", "slide", "nudge", "lift", "split-sel", "goto-sel", "move-here", "duration-", "duration+", "select-label", "transition-all", "transition-none", "clips-to", "select-same-attrs", "gain", "fade-in", "fade-out", "env-curve", "pip", "pip left", "pip right", "pip up", "pip down", "crop", "scale-", "scale+", "title-size-", "title-size+", "title-align", "title-ink", "title-style", "opacity-ease", "pitch", "reset-attrs", "attrs", "track-gain", "close-gaps", "close-gaps keep", "fill-gaps", "fill-gaps-before", "kind", "ease"];
 
-/// Every Editor word of the face's word table has a NOSEL kind or is on the owed list, never both; the list is exactly the
-/// Editor words with no kind (so it can only shrink).
+/// NOSEL-VERBS-ALL (SR1389-SR1392): every Editor word of the face's word table has its NOSEL row (R136: each word has ONE
+/// nothing-selected kind); a new Editor word without one goes red here. (Was `striahostroads_nosel_verbs_all_is_exact`, which
+/// held the owed list NOSEL_VERBS_ALL exactly: 78 words at SR1356, empty at SR1392, so the list is gone.)
 #[test]
-fn striahostroads_nosel_verbs_all_is_exact() {
+fn strianosel_every_editor_word_has_a_row() {
     let editor: Vec<&str> = face::WORDS.iter().filter(|r| r.1 == face::Class::Editor).map(|r| r.0).collect();
+    assert_eq!(editor.len(), 289);
     let no_kind: Vec<&str> = editor.iter().copied().filter(|w| !NOSEL.iter().any(|r| r.0 == *w)).collect();
-    assert_eq!(no_kind, NOSEL_VERBS_ALL.to_vec(), "the owed list is exactly the Editor words with no NOSEL row, in table order");
+    assert_eq!(no_kind, Vec::<&str>::new(), "every Editor word has its NOSEL row");
     for w in NOSEL_VERBS {
         assert!(editor.contains(&w) && NOSEL.iter().any(|r| r.0 == w), "{w}: an Editor word with its kind");
     }
@@ -812,4 +812,29 @@ fn nosel_verbs_all_nv3_track_words() {
     assert_eq!(by_walk.fill_gaps_with(timeline_core::editor::Edge::Out, false), Ok((1, 0, 0)));
     assert_eq!(by_verb.timeline, by_walk.timeline, "one rule on both roads");
     assert_eq!((acted_tail(&by_verb), acted_tail(&by_walk)), (" on V1 clip 1".to_string(), " on V1 clip 1".to_string()));
+}
+
+// ---- NOSEL-VERBS-ALL NV4 (LEDGER SR1392): kind and ease on the transition at the nearest cut (named tail block) ----
+
+/// `kind` / `ease` with nothing selected change THE transition at the edit nearest the playhead (SR1356's rule: on `butted()`
+/// from 12 the V1 cut at 10 carries the dissolve), one undo step each, nothing selected after, the note naming the cut; with no
+/// transition in reach they refuse as before.
+#[test]
+fn nosel_verbs_all_nv4_kind_and_ease() {
+    let mut st = butted();
+    st.timeline = st.timeline.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    st.seek(12);
+    let x0 = st.timeline.tracks[0].transitions[0];
+    assert_eq!(st.verb("kind"), Some(Ok(())));
+    let x1 = st.timeline.tracks[0].transitions[0];
+    assert_ne!(x1.kind, x0.kind, "the type steps");
+    assert_eq!((st.selection, st.transition, st.undo_depth()), (None, None, 1), "nothing selected after, one step");
+    assert_eq!(acted_tail(&st), " on V1 cut at 00:00:00:10");
+    assert_eq!(st.verb("ease"), Some(Ok(())));
+    assert_ne!(st.timeline.tracks[0].transitions[0].ease, x1.ease, "the ease steps");
+    assert_eq!((st.selection, st.transition, st.undo_depth()), (None, None, 2));
+    assert_eq!(acted_tail(&st), " on V1 cut at 00:00:00:10");
+    let mut none = butted();
+    none.seek(12);
+    assert_eq!((none.verb("kind"), none.verb("ease")), (Some(Err(EditError::Transition)), Some(Err(EditError::Transition))), "no transition in reach: as before");
 }

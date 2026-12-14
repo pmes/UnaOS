@@ -16276,9 +16276,9 @@ pub enum Acted {
     Edit { track: usize, at: i64 },
 }
 
-/// STRIANOSEL: THE word -> kind table, one row per `Answer::Editor` word of `crate::keys` ROWS and per edit word STRIAHOSTROADS
-/// moved into THE dispatch (NOSEL-VERBS, SR1356); every other Editor word is on the owed list NOSEL-VERBS-ALL (tests/nosel.rs
-/// holds both exactly).
+/// STRIANOSEL: THE word -> kind table, one row per `face::words` Editor word (NOSEL-VERBS-ALL, SR1389-SR1392: every Editor word
+/// has its row, tests/nosel.rs `strianosel_every_editor_word_has_a_row`) and the whole-timeline argument forms under a track
+/// word's head.
 pub const NOSEL: &[(&str, NoSel)] = &[
     ("mark-in", NoSel::Cut(CutForm::Top)),
     ("mark-out", NoSel::Cut(CutForm::Tail)),
@@ -16579,6 +16579,10 @@ pub const NOSEL: &[(&str, NoSel)] = &[
     ("close-gaps all", NoSel::Same(Why::WholeTimeline)),
     ("close-gaps keep all", NoSel::Same(Why::WholeTimeline)),
     ("close-gaps keep sync", NoSel::Same(Why::WholeTimeline)),
+    // NOSEL-VERBS-ALL NV4 (LEDGER SR1392): the transition's type and ease with nothing selected: the transition at the edit at or
+    // nearest the playhead (SR1356's `acting_cut`, the earlier on a tie), its note naming the cut; none in reach: as before
+    ("kind", NoSel::Transition),
+    ("ease", NoSel::Transition),
 ];
 
 /// STRIANOSEL: a word's kind: the exact word, else its first token, else the row whose word less a trailing `-` / `+` it is

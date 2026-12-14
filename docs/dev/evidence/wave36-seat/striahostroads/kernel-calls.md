@@ -215,3 +215,15 @@ signatures). The kernel names neither fn (census at a764e87ca: `attrs_show_note`
 What the UnaOS face (STRIA.ELF; the kernel Player until STRIAHOME lands) shows: through `EditorState::verb` the 21 kind-3 and 5
 track words act with nothing selected on the clip under the playhead / its track, one undo step, and its band note names the
 clip (`face::notes::acted_tail`), as on the host.
+
+## NOSEL-VERBS-ALL NV4 — SR1392 (kernel sha a764e87ca56419c0d3cad89c1e49cb44f9a42d34, the local origin/exec-striaunited-kernel)
+
+### KERNEL LINES THAT STOP COMPILING
+
+NONE. Changed: `editor::NOSEL` (+ `kind`, `ease` as `NoSel::Transition`); no signature changed.
+
+What the UnaOS face (STRIA.ELF; the kernel Player until STRIAHOME lands) shows: through `EditorState::verb`, `kind` / `ease` with
+nothing selected step the transition at the edit nearest the playhead, and its band note names the cut. NOTE for the bench:
+vplay.rs@a764e87ca:2276-2278 pre-selects a gap (`gap_select`) when `nosel_kind(verb) == Some(NoSel::Transition)` and no clip
+is shown; since NV4 that test also holds for `kind` / `ease`. Those lines still compile; they go once the bench adopts SR1356
+(the core finds the edit itself), as kernel-calls.md's T section says.
