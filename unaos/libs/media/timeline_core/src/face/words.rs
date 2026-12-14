@@ -365,6 +365,36 @@ pub fn refit(st: &mut State, ed: &mut EditorState, notes: &mut NoteState, width:
     Some(fit(sel, st, ed, notes, width))
 }
 
+/// What Escape / `cancel` ended of the face core's live things ([`cancel_live`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cancelled {
+    /// Something core-live ended: a bin carry, the find text, the live drag or a held header.
+    pub ended: bool,
+    /// The drag or the held header ended: the face's platform jobs are NOT asked (the host's `||` order).
+    pub chain: bool,
+    /// The dropped header had a live note: the face clears its note line (the host's `drop_track_grab` adapter).
+    pub noted: bool,
+}
+
+/// STRIACANCELDECLINES (LEDGER SR1352): THE answer to "is there anything to cancel", from the face core's own states, ending
+/// each live thing in the host face's order (its `transport(Cancel)` at 672feab4d): the bin carry (back to the reel's kept
+/// marks) | the find text (`find`: the face's stored find-clip text, `None` on a face that keeps none) | (the live drag ||
+/// a held header). The help and the entry line are ended by their own roads before the cancel road; the face's PLATFORM jobs
+/// (the host's export, loudness, proxy and normalize) are the face's to stop, and only when `chain` is false. `l` is read
+/// only for a held header, which is reached only when no drag was live and no bin carry ended, so nothing before it has
+/// moved the layout. A face DECLINES the key when nothing ended (no core thing, no job): its key road answers false.
+pub fn cancel_live(st: &mut State, ed: &mut EditorState, l: &crate::view::Layout, find: Option<&mut Option<String>>) -> Cancelled {
+    let carry = super::bin_carry_cancel(st, ed); // STRIABINDRAGCANCELMARKS (SR10039): a live bin carry's monitor back first
+    let found = find.is_some_and(|f| f.take().is_some()); // STRIAFINDNEXT (SR9225): Escape always clears the stored find text
+    let mut noted = false;
+    let chain = st.drag.take().is_some() || { // NLEFACEEXPORT (SR694): a live drag first
+        let d = super::drop_track_grab(st, ed, l); // STRIATRACKORDERDRAGESC (SR10005): a held header next
+        noted = d.noted;
+        d.held
+    };
+    Cancelled { ended: carry | found | chain, chain, noted }
+}
+
 /// The note a face shows for a face word it has no road for (a [`Class::HostRoad`] word, or a [`Class::Platform`] word whose
 /// piece it lacks).
 pub fn not_here_note(w: &str) -> String {

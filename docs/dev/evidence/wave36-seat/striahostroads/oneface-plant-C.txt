@@ -1,0 +1,7 @@
+# STRIAHOSTROADS commit C (SR1352): GATE-ONEFACE plant (unaos/scripts/oneface-check.py from unaos/)
+clean rc=0 ONEFACE: apps=2 stria=8 aether=12 files=673 kernel_decls=36098 findings=20 baseline=20 new=0 stale=0 -> PASS
+plant `fn cancel_live() {}` + `fn nothing_to_cancel_note() {}` appended to nle_face.rs rc=1:
+ONEFACE: NEW   oneface|handlers/stria/src/nle_face.rs|cancel_live  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/nle_face.rs|nothing_to_cancel_note  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: apps=2 stria=10 aether=12 files=673 kernel_decls=36098 findings=22 baseline=20 new=2 stale=0 -> FAIL
+removed (restored by copy, sha256 -c OK) rc=0 ONEFACE: apps=2 stria=8 aether=12 files=673 kernel_decls=36098 findings=20 baseline=20 new=0 stale=0 -> PASS

@@ -501,7 +501,7 @@ pub mod perform; // STRIAUNITEDK (SR10259): what a face performs after an answer
 pub mod info; // STRIAFACENOTES (SR1319): the info lines (4c-iv)
 pub mod vocab; // STRIAWORDROAD B (SR1346): the entry line's argument vocabulary and usage lines (both faces)
 pub mod words; // STRIAWORDROAD (SR1345): THE word table and THE face word road (both faces)
-pub use words::{class_of, not_here_note, word_road, Class, Faced, Own, Plat, Worded, WORDS};
+pub use words::{cancel_live, class_of, not_here_note, word_road, Cancelled, Class, Faced, Own, Plat, Worded, WORDS};
 pub mod notes; // STRIAFACENOTES (SR1319 .. SR1322): the message row's text and storage (4c-iv .. 4c-vi)
 pub use notes::{NoFacts, NoteFacts, NoteState, Said};
 pub use source::{source_drag, source_ruler, source_scrub, src_ruler_band, SourceAt, SourceDragged, Sourced, SrcSnap, SRC_RULER_H};

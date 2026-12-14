@@ -45,7 +45,7 @@ fn wordroad_non_words_are_refused_on_both_sides() {
 }
 
 /// The words that were key-only before SR1345 act when typed, as the key does: `stop` stops at 1x, `shuttle+` plays at the
-/// next rate, `cancel` with nothing live does nothing and is still taken (true: no `not a face word`), `enter` opens the
+/// next rate, `cancel` with nothing live ends nothing, is still taken (true: no `not a face word`) and notes `cancel: nothing to cancel`, `enter` opens the
 /// entry line.
 #[test]
 fn wordroad_typed_transport_and_entry_words_act() {
@@ -56,9 +56,8 @@ fn wordroad_typed_transport_and_entry_words_act() {
     assert!(!f.playing, "a typed stop stops");
     assert!(f.verb("stop"), "stop with nothing playing is taken and changes nothing");
     assert!(!f.playing);
-    let before = f.message_text();
     assert!(f.verb("cancel"), "cancel with nothing live is taken");
-    assert_eq!(f.message_text(), before, "and says nothing new");
+    assert_eq!(f.notes.note.as_deref(), Some("cancel: nothing to cancel"), "and says so (STRIACANCELDECLINES SR1352; was: says nothing new)");
     assert!(f.verb("enter goto"));
     assert_eq!(f.entry(), Some("goto "));
     assert_eq!(class_of("enter goto").map(|r| r.1), Some(Class::Core(timeline_core::face::Own::Entry)));

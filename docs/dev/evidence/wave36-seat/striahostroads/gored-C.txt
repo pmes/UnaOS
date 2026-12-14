@@ -1,0 +1,9 @@
+# STRIAHOSTROADS commit C (SR1352): go-red, unaos/libs/media/timeline_core/src/face/words.rs restored by copy, sha256 -c OK
+mutation: cancel_live answers `Cancelled { ended: true, chain, noted }` (nothing live reads as something ended)
+cargo test -p timeline_core --test cancel -> rc=101, 0 passed 3 failed:
+thread 'striacanceldeclines_cancel_live_order' (25138) panicked at unaos/libs/media/timeline_core/tests/cancel.rs:126:5:
+thread 'striacanceldeclines_escape_four_states_both_sides' (25139) panicked at unaos/libs/media/timeline_core/tests/cancel.rs:105:13:
+thread 'striacanceldeclines_typed_cancel_says_so' (25140) panicked at unaos/libs/media/timeline_core/tests/cancel.rs:169:5:
+restored: unaos/libs/media/timeline_core/src/face/words.rs: OK
+unmutated: cargo test -p timeline_core --test cancel -> rc=0, 3 passed (striacanceldeclines_escape_four_states_both_sides, _cancel_live_order, _typed_cancel_says_so)
+no_std go-red: `fn _gored() -> std::vec::Vec<u8>` appended to face/words.rs -> cargo check -p timeline_core --no-default-features rc=101 (E0433 cannot find module or crate `std`); restored, sha256 -c OK

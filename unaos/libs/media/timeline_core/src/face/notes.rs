@@ -1313,6 +1313,12 @@ pub fn needs_selection_note(word: &str) -> String {
     format!("{word}: {}; {SELECT_THE_CLIP}", EditError::NoClip)
 }
 
+/// STRIACANCELDECLINES (LEDGER SR1352): a TYPED `cancel` that ended nothing (no help, no entry line, nothing core-live, no
+/// platform job running) says so; the key declines instead (`face::words::cancel_live`).
+pub fn nothing_to_cancel_note() -> String {
+    String::from("cancel: nothing to cancel")
+}
+
 /// STRIANOSEL: a kind-1 word's `NoClip` refusal: nothing strictly under the playhead to cut (on an edit, or in a gap).
 pub fn nothing_to_cut_note(word: &str) -> String {
     format!("{word}: {}; nothing to cut at the playhead (it is on an edit or in a gap)", EditError::NoClip)

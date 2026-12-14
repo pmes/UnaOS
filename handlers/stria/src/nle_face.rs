@@ -14156,11 +14156,6 @@ impl Face {
         }
         Some(true)
     }
-    /// STRIAFINDNEXT: Escape's share: drop the stored find text (the selection and the playhead stay); true when one was
-    /// stored.
-    fn find_cancel(&mut self) -> bool {
-        self.find_text.take().is_some()
-    }
 }
 // ---- STRIACLIPLABELMORE (LEDGER SR9227): the label words' note and the reel line's label tag (named tail block) ----
 // `label [<w>]` / `select-label [<w>]` go through timeline_core's ONE verb dispatch; a success is the face note
@@ -18535,13 +18530,6 @@ mod striabindragrangemarks_tests {
 // NLE-BIN-DRAG-CANCEL-CLICK: after Escape mid-carry the button-up still reaches the bin Surface, and over a bin row it is the
 // bin click (`bin_release` with no grab -> `bin_click`) and lays that row's whole reel; over the tracks it does nothing.
 
-impl Face {
-    /// Escape's share for a live bin carry: the monitor back to the reel's kept marks; true when a bin carry was live.
-    fn bin_carry_cancel(&mut self) -> bool {
-        timeline_core::face::bin_carry_cancel(&mut self.core, &mut self.state) // STRIAFACEBINB (LEDGER SR1310): the core's (face/bin.rs)
-    }
-}
-
 #[cfg(test)]
 mod striabindragcancelmarks_tests {
     use super::*;
@@ -22482,8 +22470,10 @@ impl Face {
         match timeline_core::face::word_road(v, faced) {
             Worded::Done(plan) => Some(plan.repaint),
             Worded::Platform(p @ (Plat::Shuttle(_) | Plat::Stop | Plat::Cancel)) => {
-                self.transport(p);
-                Some(true) // a typed transport word is taken even when it had nothing to do (nothing playing, nothing to cancel)
+                if !self.transport(p) && p == Plat::Cancel {
+                    self.notes.set(Some(timeline_core::face::notes::nothing_to_cancel_note())); // STRIACANCELDECLINES (SR1352): a typed cancel that ended nothing says so (the key declines instead)
+                }
+                Some(true) // a typed transport word is taken even when it had nothing to do (nothing playing; nothing to cancel, noted)
             }
             Worded::Editor | Worded::Platform(_) | Worded::HostRoad | Worded::NotAWord => None,
         }
@@ -22504,7 +22494,7 @@ impl Face {
                 self.sync_audio();
                 true
             }
-            timeline_core::face::Plat::Cancel => self.bin_carry_cancel() | self.find_cancel() | (self.core.drag.take().is_some() || self.drop_track_grab() || self.cancel_export() || self.cancel_loudness() || self.cancel_proxy() || self.cancel_normalize()), // STRIAPROXYOFF (SR915): then a running proxy job (file tail); NLEFACEEXPORT (SR694): a live drag first, else the running export; STRIANORMALIZELUFSMORE (SR9086): else the running clip measure (file tail); STRIAFINDNEXT (SR9225): Escape always clears the stored find text (file tail); STRIABINDRAGCANCELMARKS (SR10039): a live bin carry's monitor back to the reel's kept marks first (file tail); STRIATRACKORDERDRAGESC (SR10005): a held header next (file tail)
+            timeline_core::face::Plat::Cancel => { let l = self.layout(); let c = timeline_core::face::cancel_live(&mut self.core, &mut self.state, &l, Some(&mut self.find_text)); if c.noted { self.notes.set(None); } c.ended | (!c.chain && (self.cancel_export() || self.cancel_loudness() || self.cancel_proxy() || self.cancel_normalize())) } // STRIACANCELDECLINES (SR1352): the core ends its live things in this face's order (bin carry | find | (drag || header)) and says whether any ended; this face's platform jobs follow only when no drag or header did. STRIAPROXYOFF (SR915), NLEFACEEXPORT (SR694), STRIANORMALIZELUFSMORE (SR9086): the running jobs, in that order
             _ => false,
         }
     }
