@@ -1394,6 +1394,14 @@ The sheet only has to be seen up once (one 50 ms poll); returning at once is the
 bound" with no flag to carry. After the return the app owns its close: Save then exit, Don't Save then exit, or Cancel
 and stay. A second click on the close box starts a new bound (APPQUIT_PENDING is clear).
 
+[CORRECTED at build part 1, review condition 13] The title-bar CLOSE BOX of a ring-3 window does NOT go through this
+bound: the router calls `wc_close_click` (x86 syscall.rs:7566-7569 -> :6430), which closes the owner's windows and
+kills the process at once, with no CLOSE_REQ and no sheet. Only the close REQUESTS — Cmd-Q / File > Quit (sysmenu
+`quit_app`), the dock tile's Quit, Close Window on an app's last window — post CLOSE_REQ and run the bound K2 changes.
+So "a second click on the close box starts a new bound" above is wrong: a close-box click on a dirty Vug window loses
+its edits today. QUEUE row CLOSEBOXASK owns the change. And K2 now asks `dialog::asks_owner` (the owner's `cur` OR
+`pend`, review B1), not `blocks_owner` (`cur` only), so a sheet queued behind another app's dialog also holds the close.
+
 **What the commit text says (the hazard, stated).** An app can now hold its close for as long as it keeps a sheet up,
 or re-raises one on every close request. The system has one dialog at a time (dialog.rs:169, :197-209), so while that
 app's sheet is up every other app's dialog is refused with `-16` (EBUSY). The way out is the Activity window: Force
@@ -1521,7 +1529,7 @@ file name."). So a `-EINVAL` that comes back means "no K1". [R3c: replaces R3.1'
 | `-EACCES` | "Not saved: you may not change <name>. It is unchanged." |
 | `-EISDIR` | "Not saved: <name> is a folder." |
 | `-EBUSY` | "Not saved: another save is in progress. <name> is unchanged." |
-| `-EIO` | "Not saved: the disk did not take the write. <name> is unchanged." |
+| `-EIO` | "<name> could not be written. It is unchanged." [SEAT, build part 1: the seat's wording, as built in vein_ring3 files.rs `save_sentence`; it replaces "Not saved: the disk did not take the write. <name> is unchanged."] |
 | `-EINVAL` | "This system cannot save yet. <name> is unchanged." |
 | `-ENOSYS` | "This system cannot save files from apps. <name> is unchanged." (aarch64 without selfdiag, syscall.rs:26837-26840) |
 | any other `< 0` | "Not saved (error <n>). <name> is unchanged." |
