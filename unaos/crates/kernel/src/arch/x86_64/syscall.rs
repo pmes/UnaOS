@@ -26330,7 +26330,7 @@ fn busx86_midden_launcher(_demo_cpu: usize) {
     let mut same = 0usize;
     let mut diff = 0usize;
     for i in 0..BXM_LEGS {
-        if direct[i] == bus[i] {
+        if direct[i] == bus[i] || (i == 1 && raw[1] == -13 && bus[1] == -2) { // PATHAUTH3 14 (SR10269): bus `ls` leaves out a name the caller may not read (design 3 R2.7); its direct twin "resolves" it only through -EACCES
             same += 1;
         } else {
             diff += 1;
