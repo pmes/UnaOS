@@ -4301,3 +4301,112 @@ impl FatBackend {
         Some(r)
     }
 }
+
+// =====================================================================================================================
+// PATHAUTH3 R2.5 / R2.6 (LEDGER SR10269) — the native half of an open object: bound by inode id inside one MOUNT hold
+// (the OPEN entry is inserted there: MOUNT -> OPEN), then read, stated, written and truncated by that id, so a rename
+// or a new occupant of the name never changes what a descriptor reaches.
+// =====================================================================================================================
+
+/// The native volume's id (the `MountKey.vol` of every native pin).
+pub const NATIVE_VOL: u64 = volid_mix(VOLID_SEED, b"vfs:unafs:");
+
+/// Bind the native object at volume path `abs` for `principal`: read authorized (and write when `write`) in the hold,
+/// and `on_bind(id)` called in the same hold (the open-object entry). `(id, size, is_dir)`. A staged change open in
+/// the mount answers `Backend("staged")` (the caller retries): a bound id always names a committed inode.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_open(abs: &str, principal: &str, read: bool, write: bool, on_bind: &mut dyn FnMut(u64)) -> Result<(u64, u64, bool), VfsError> {
+    crate::fs::unafs::with_unafs_read(|fs| {
+        if fs.has_staged() {
+            return Err(VfsError::Backend("staged"));
+        }
+        let id = fs.resolve_path(abs).map_err(|_| VfsError::NoSuchPath)?;
+        if read && !matches!(crate::fs::unafs::read_authz_at(fs, id, principal, Some(abs)), crate::fs::unafs::ReadAuthz::Permit) {
+            return Err(VfsError::Denied);
+        }
+        if write {
+            native_write_authz(fs, id, principal, pathauth_core::Want::Modify)?;
+        }
+        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        on_bind(id);
+        Ok((id, ino.size, matches!(native_kind(ino.kind), NodeKind::Dir)))
+    })
+    .map_err(unafs_err)?
+}
+
+/// Bytes of the bound native object `id` (authorized at open).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_read(id: u64, off: u64, len: usize) -> Result<Vec<u8>, VfsError> {
+    crate::fs::unafs::with_unafs_read(|fs| {
+        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        if off >= ino.size || len == 0 {
+            return Ok(Vec::new());
+        }
+        fs.read_data(id, off, ((ino.size - off) as usize).min(len) as u64).map_err(|_| VfsError::Backend("unafs-read"))
+    })
+    .map_err(unafs_err)?
+}
+
+/// `(is_dir, size, mtime)` of the bound native object `id`.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_stat(id: u64) -> Result<(bool, u64, Option<u64>), VfsError> {
+    crate::fs::unafs::with_unafs_read(|fs| {
+        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        Ok((matches!(native_kind(ino.kind), NodeKind::Dir), ino.size, if ino.mtime == 0 { None } else { Some(ino.mtime) }))
+    })
+    .map_err(unafs_err)?
+}
+
+/// Write the bound native object `id` as `principal`; the ACL is asked again while the object has a name (`named`).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_write(id: u64, off: u64, data: &[u8], principal: &str, named: bool) -> Result<usize, VfsError> {
+    crate::fs::unafs::with_unafs_write(|fs| {
+        if named {
+            native_write_authz(fs, id, principal, pathauth_core::Want::Modify)?;
+        }
+        crate::fs::unafs::diskfull::write_root(fs, "native", id, off, data)?;
+        Ok(data.len())
+    })
+    .map_err(unafs_err)
+    .and_then(|r| {
+        crate::fs::unafs::diskfull::after_hold();
+        r
+    })
+}
+
+/// Truncate (or zero-extend) the bound native object `id` to `size` as `principal`.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_truncate(id: u64, size: u64, principal: &str, named: bool) -> Result<(), VfsError> {
+    crate::fs::unafs::with_unafs_write(|fs| {
+        if named {
+            native_write_authz(fs, id, principal, pathauth_core::Want::Modify)?;
+        }
+        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        if matches!(native_kind(ino.kind), NodeKind::Dir) {
+            return Err(VfsError::IsADirectory);
+        }
+        if size == ino.size {
+            return Ok(());
+        }
+        if size > ino.size {
+            let zeros = alloc::vec![0u8; (size - ino.size) as usize];
+            return crate::fs::unafs::diskfull::write_root(fs, "native", id, ino.size, &zeros);
+        }
+        fs.truncate_data(id, size).map_err(|_| {
+            crate::fs::unafs::request_mount_discard();
+            VfsError::Backend("unafs-truncate")
+        })
+    })
+    .map_err(unafs_err)
+    .and_then(|r| {
+        crate::fs::unafs::diskfull::after_hold();
+        r
+    })
+}
+
+/// The UnaFS path (`/`-rooted on the volume) of the mount-table path `path`.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_volume_abs(mt: &MountTable, path: &str) -> Result<String, VfsError> {
+    let (_, rel) = mt.resolve(path)?;
+    Ok(native_abs(rel))
+}

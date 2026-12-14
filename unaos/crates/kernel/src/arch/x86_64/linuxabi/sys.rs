@@ -194,19 +194,27 @@ fn list_dir(path: &str, who: &str) -> Result<Vec<(String, bool)>, i64> {
     Ok(v)
 }
 
-/// SELFBUILD3: a file's CURRENT size as the VFS reports it (every description sees the same file; 0 if it vanished).
-pub fn fsize(path: &str) -> u64 {
-    crate::shell::vfs_mount_table().stat(path).map(|s| s.size).unwrap_or(0)
+/// PATHAUTH3 R2.5 (SR10269): the OPEN object's current size (0 if it cannot be read) — by its pin, never its path.
+pub fn obj_size(pin: &crate::fs::openobj::Pin) -> u64 {
+    crate::fs::openobj::stat_obj(pin).map(|s| s.1).unwrap_or(0)
 }
 
-/// SELFBUILD3: `cnt` bytes of `path` at `off` straight from the VFS (short at EOF; `Err(-EIO)` on a backend failure).
-pub fn file_read(path: &str, off: u64, cnt: usize) -> Result<Vec<u8>, i64> {
-    let size = fsize(path);
-    if off >= size || cnt == 0 {
+/// PATHAUTH3 R2.5 (SR10269): `cnt` bytes of the OPEN object at `off` (short at EOF; `-EIO` on a backend failure,
+/// `-ENOENT` when the object is gone).
+pub fn obj_read(pin: &crate::fs::openobj::Pin, off: u64, cnt: usize) -> Result<Vec<u8>, i64> {
+    if cnt == 0 {
         return Ok(Vec::new());
     }
-    let n = (cnt as u64).min(size - off) as usize;
-    crate::shell::vfs_mount_table().read(path, off, n).map_err(|_| -EIO)
+    match crate::fs::openobj::read_obj(pin, off, cnt) {
+        Ok(v) => Ok(v),
+        Err(crate::fs::vfs::VfsError::NoSuchPath) => Err(-ENOENT),
+        Err(_) => Err(-EIO),
+    }
+}
+
+/// PATHAUTH3 R2.5 (SR10269): bind the object at `full` for the captured principal (read; write too when `write`).
+fn open_pin(full: &str, write: bool, who: &str) -> Result<crate::fs::openobj::ObjRef, i64> {
+    crate::fs::openobj::open_obj(full, true, write, who).map_err(acl_errno)
 }
 
 fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) -> i64 {
@@ -248,7 +256,11 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
                     return acl_errno(e);
                 }
             } // SELFBUILD3: no slurp — read/pread/mmap go to the VFS (and the block cache under it) per call
-            install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0 }, fl), 0, cloexec)
+            let pin = match crate::fs::openobj::open_obj(&full, acc != 1, acc != 0, &who).map_err(acl_errno) {
+                Ok(x) => x,
+                Err(e) => return e,
+            };
+            install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0, pin }, fl), 0, cloexec)
         }
         Err(e) => {
             if flags & O_CREAT == 0 {
@@ -257,7 +269,11 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
             if let Err(e) = crate::shell::vfs_mount_table().create(&full, NodeKind::File, &who) {
                 return acl_errno(e); // PATHAUTH2 (SR10257): created AS the person (it carries their row)
             }
-            install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0 }, fl), 0, cloexec)
+            let pin = match crate::fs::openobj::open_obj(&full, acc != 1, acc != 0, &who).map_err(acl_errno) {
+                Ok(x) => x,
+                Err(e) => return e,
+            };
+            install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0, pin }, fl), 0, cloexec)
         }
     }
 }
@@ -296,7 +312,7 @@ fn fstat(p: &LinuxProc, fd: u64, buf: u64) -> i64 {
     let Some(d) = get(p, fd) else { return -EBADF };
     let (mode, size, ino) = match &*fd::lk(&d.k) {
         Kind::Console => (0o020620u32, 0u64, 1),
-        Kind::File { path, .. } => (0o100644, fsize(path), ino_of(path)),
+        Kind::File { path, pin, .. } => (0o100644, obj_size(pin), ino_of(path)), // PATHAUTH3 R2.5: the open object's size
         Kind::Dir { path, .. } => (0o040755, 0, ino_of(path)),
         Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2),
         Kind::Ext(x) => (super::sys3::mode(x), 0, 3), // SELFBUILD2
@@ -332,11 +348,11 @@ pub fn do_read(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>)
                 }
                 v
             }
-            Kind::File { path, pos, read, .. } => {
+            Kind::File { pin, pos, read, .. } => {
                 if !*read {
                     return -EBADF;
                 }
-                let v = match file_read(path, off.unwrap_or(*pos), cnt) {
+                let v = match obj_read(pin, off.unwrap_or(*pos), cnt) {
                     Ok(v) => v,
                     Err(e) => return e,
                 };
@@ -392,16 +408,16 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
             console_out(&v);
             cnt as i64
         }
-        Kind::File { path, pos, write, .. } => {
+        Kind::File { pin, pos, write, .. } => {
             if !*write {
                 return -EBADF;
             }
-            let at = if append { fsize(path) as usize } else { off.unwrap_or(*pos) as usize };
-            let mt = crate::shell::vfs_mount_table();
+            let at = if append { obj_size(pin) as usize } else { off.unwrap_or(*pos) as usize };
+            let _ = who; // PATHAUTH3 R2.5: a file write goes as the pin's opener (the principal captured at its open)
             let mut done = 0usize;
             while done < v.len() {
                 let n = (v.len() - done).min(4096);
-                match mt.write(path, (at + done) as u64, &v[done..done + n], who) {
+                match crate::fs::openobj::write_obj(pin, (at + done) as u64, &v[done..done + n]) { // PATHAUTH3 R2.5: the open object, as its opener
                     Ok(w) if w > 0 => done += w,
                     _ => break,
                 }
@@ -509,11 +525,11 @@ fn do_lseek(p: &mut LinuxProc, fd: u64, off: i64, whence: u64) -> i64 {
                 -EINVAL
             }
         }
-        Kind::File { path, pos, .. } => {
+        Kind::File { pin, pos, .. } => {
             let base = match whence {
                 0 => 0i64,
                 1 => *pos as i64,
-                2 => fsize(path) as i64,
+                2 => obj_size(pin) as i64,
                 _ => return -EINVAL,
             };
             match base.checked_add(off) {
@@ -1035,6 +1051,10 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
 /// PATHAUTH3 R1a (SR10269): the witness's `linux-captured` leg — one `write` through the description body every Linux
 /// write takes, as the principal `who` a process captured at its start (the live session is not consulted).
 pub fn pathwit_captured_write(path: &str, who: &str) -> i64 {
-    let d = Desc::new(Kind::File { path: String::from(path), pos: 0, read: false, write: true }, 0);
+    let pin = match open_pin(path, true, who) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    let d = Desc::new(Kind::File { path: String::from(path), pos: 0, read: false, write: true, pin }, 0);
     write_desc(&d, b"c", Some(0), who)
 }

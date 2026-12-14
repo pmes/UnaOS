@@ -673,11 +673,11 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
         let Some(d) = super::sys::get(p, fd) else { return -EBADF };
         let k = super::fd::lk(&d.k);
         match &*k {
-            Kind::File { path, read, write, .. } => {
+            Kind::File { pin, read, write, .. } => {
                 if !*read || (shared && w && !*write) {
                     return -EACCES;
                 }
-                Some(Arc::new(path.clone()))
+                Some(Arc::new(pin.path.clone())) // PATHAUTH3: the mapping takes the pin in commit 10
             }
             Kind::Dir { .. } => return -ENODEV,
             _ => return -EACCES,

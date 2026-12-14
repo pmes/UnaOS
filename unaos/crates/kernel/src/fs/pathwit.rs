@@ -711,6 +711,28 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
             }
         }
     }
+    // PATHAUTH3 R2.5 (SR10269) lnx-fstat-after-rename: an open object is reached by its identity. anon opens its file,
+    // renames it away, and makes a new file under the old name; the open pin still states (and reads) the first.
+    {
+        let (f1, f2) = ("/var/tmp/pawit-f1", "/var/tmp/pawit-f2");
+        let _ = mt.unlink(f1, KERNEL_PRINCIPAL);
+        let _ = mt.unlink(f2, KERNEL_PRINCIPAL);
+        let made = matches!(door(w, f1, una_abi::PATH_W_TRUNC, 0, b"first", ANON), Some((r, _)) if r >= 0);
+        let pin = if made { crate::fs::openobj::open_obj(f1, true, false, ANON).ok() } else { None };
+        if let Some(pin) = pin {
+            let moved = matches!(door(w, f1, una_abi::PATH_W_RENAME, 0, f2.as_bytes(), ANON), Some((r, _)) if r >= 0);
+            let remade = matches!(door(w, f1, una_abi::PATH_W_TRUNC, 0, b"the-second", ANON), Some((r, _)) if r >= 0);
+            let size = crate::fs::openobj::stat_obj(&pin).map(|s| s.1).unwrap_or(u64::MAX);
+            let bytes = crate::fs::openobj::read_obj(&pin, 0, 64).unwrap_or_default();
+            let ok = moved && remade && size == 5 && bytes == b"first";
+            serial_println!("[pathauth] probe=lnx-fstat-after-rename moved={} remade={} size={} bytes={} -> {}", moved, remade, size, bytes.len(), if ok { "served (the open object)" } else { "REFUSED (control broken: the name decided)" });
+            control(t, "lnx-fstat-after-rename", ok, "op=fstat");
+        } else {
+            serial_println!("[pathauth] probe=lnx-fstat-after-rename skip (could not open the file)");
+        }
+        let _ = mt.unlink(f1, KERNEL_PRINCIPAL);
+        let _ = mt.unlink(f2, KERNEL_PRINCIPAL);
+    }
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
     {
         let rc = crate::arch::linuxabi::sys::mkdir_as(crate::fs::pathauth::SCRATCH_LINUX, ANON);

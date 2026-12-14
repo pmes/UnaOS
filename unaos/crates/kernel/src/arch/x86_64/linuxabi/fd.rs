@@ -25,7 +25,7 @@ pub enum Kind {
     /// The shell window: reads pop a line from [`STDIN`], writes go to serial + [`OUT`].
     Console,
     /// SELFBUILD3: no slurped copy — every read/write/mmap goes to the VFS by `path` (all descriptions see one file).
-    File { path: String, pos: u64, read: bool, write: bool },
+    File { path: String, pos: u64, read: bool, write: bool, pin: crate::fs::openobj::ObjRef }, // PATHAUTH3 R2.5: the object opened, by identity
     Dir { path: String, ents: Vec<(String, bool)>, pos: usize },
     PipeR(Arc<Pipe>),
     PipeW(Arc<Pipe>),
