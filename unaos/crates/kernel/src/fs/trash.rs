@@ -167,6 +167,7 @@ fn log(op: &str, path: &str, r: &Result<(), String>) {
     let s = store().name();
     match r {
         Ok(()) => serial_println!("[trash] store={} op={} path={} ok=1 reason=- core=trash_core", s, op, path),
+        Err(e) if e == NO_TRASH_REASON => serial_println!("[trash] store={} op={} path={} ok=0 reason=card-no-trash core=-", s, op, path), // REMFAT F10: refused before trash_core
         Err(e) => serial_println!("[trash] store={} op={} path={} ok=0 reason={} core=trash_core", s, op, path, e),
     }
 }
@@ -181,12 +182,17 @@ pub fn count() -> usize {
     entries().len()
 }
 
-/// Move `path` into the Trash. Returns the trashed name.
+/// REMFAT (SR10272): the reason every Trash door answers for a path on a removable card — the card has no Trash, and
+/// nothing was moved. Doors compare against this exact string (Quarry, the Dock, Facet; the shell's `rm` prints it).
+pub const NO_TRASH_REASON: &str = "the card has no Trash";
+
+/// Move `path` into the Trash. Returns the trashed name. A path on a removable card is refused with
+/// [`NO_TRASH_REASON`] and nothing moves (REMFAT).
 pub fn trash(path: &str) -> Result<String, String> {
     let home = home_base();
     let user = session_user().unwrap_or_else(|| String::from(KERNEL_PRINCIPAL));
     let cx = Ctx { home: &home, user: &user, now: crate::clock::unix_now().unwrap_or(0) };
-    let r = trash_core::trash(&mut Mt(mt()), &cx, path);
+    let r = if crate::fs::removable::on_removable(path) { Err(String::from(NO_TRASH_REASON)) } else { trash_core::trash(&mut Mt(mt()), &cx, path) }; // REMFAT (SR10272): a removable card has no Trash — refused by the mount record, nothing moved; logged and TRASH_GEN bumped below like every trash op
     log("trash", path, &r.clone().map(|_| ())); TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // HIDSTALL (B485): the Dock reads the Trash on this change, not on a clock
     r
 }
