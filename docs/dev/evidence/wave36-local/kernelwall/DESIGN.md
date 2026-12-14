@@ -718,3 +718,48 @@ are the seat's decisions, built as written; the review is the measure and its re
    no KERNEL path crate names one) print how much they looked at and give NO VERDICT under 10 edges / 10 files. The arroyo
    plant adds an editor call to a REGISTERED KERNEL file (allocator.rs).
 12. **Docs.** The run discipline cites R107 and R113. The LOCKTYPE comment is back on its own `_gates_one` row.
+
+## Round 6 (2026-12-14) — the seat's decisions on the re-review of 17d5c5475 (REVIEW: FAIL)
+
+The re-review (`kernelwall-review/kw2/bypass2.py`, a fixture with a 42 KB KERNEL driver and a large mixed file) found the
+owner's own case green: editor code in a non-Stria file. These are the seat's decisions, built as written.
+
+1. **Mixed files are under the call wall.** Each MIXED file's count of mentions of pure-app modules, APP-DEBT crates
+   and re-exported aliases is seeded (`mentions=` on its row) and only goes down, with no row form. A raise row pays
+   only for growth that names no new app code. (S3, V, U red; S2, a scheduler fix under a raise, green.)
+2. **Hand-offs are held by item, not by count.** `handoffs=` is gone. Every item a KERNEL file names in a MIXED file
+   has an `mitem <file>::<item>` row: `kernel` with a reason, or `app` with its owner. A KERNEL or MIXED file naming
+   an `app` item beyond the seeded (file, item) pairs is RED with no row form; naming an item that has no row is RED
+   until a row classifies it. Items named at the seed only by MIXED files carry no row; their seeded (file, item)
+   pairs stand, and a new pair needs a row. A new `kernel` item row prints in the merge review block. Child modules
+   and `self` are not items (they are module mentions). A seeded `app` item reclassified `kernel` cites a ruling
+   naming it.
+3. **Mentions by token.** In KERNEL and MIXED files the leaf name of every pure-app module (`vplay`, `dock`, …) is
+   counted as a code token wherever it stands (a path, a use, a macro argument), seeded on the row (`tokens=`) and
+   only going down. A token that cannot name a module is not counted: after `.`, before `(`, `!` or a single `:`, a
+   declared name (`let x`, `fn x`, …), or `P::leaf` where `P::leaf` is a module that is not app code. A `use` glob or
+   alias whose target is an APP-DEBT module or an ancestor of one (`use crate::video as vv`, `use crate::video::*`,
+   `use super::*` where the parent holds app code) is RED unless seeded as it stands (50 at the seed, among them the
+   `use super::*` lines). In every non-Stria file, mentions of a Stria crate only go down (seeded per file).
+4. **The ledger valve.** A cited ledger row must name the subject as a whole path token
+   (`(?<![\w/.])subject(?![\w])`, the kernel-relative path or the full repo path; a crate by its name), so `main.rs`
+   inside `builder/src/main.rs` does not match. A ledger id in the set frozen at the seed (its list and sha256 are seed
+   rows) is refused. Every raise row, every KERNEL registration above or outside the seed, and every new `kernel` item
+   row prints in a MERGE REVIEW block, green or red, for the independent reviewer to read each.
+5. **KERNEL file size.** A shrink is RED until `size=` is lowered. The silent headroom is headroom(SEED size) and
+   never re-arms: rowless growth is allowed only up to min(registered, seed) + headroom(seed); a registration above
+   the seed (by a ledger row) grants none; a file not in the seed has none. Deleted bytes are not refilled past that.
+   What the gate cannot see is said plainly: self-contained app logic naming no app code, inside the headroom or
+   under a ledger row; the second case prints in the review block, the first in nothing.
+6. **Plants** for alias, glob, macro argument, superstring ledger match, seed-era ledger id, shrink then refill,
+   headroom re-arm, a mixed file naming new app code under a raise, a KERNEL call to an app item, an unclassified item.
+   The control that certified silent growth is now a limit plant at headroom(seed)+1. The fixture's driver is ~40 KB
+   and its mixed scheduler file ~60 KB.
+7. **Docs** say only what the gate does. Holes named: an equal-size swap inside a pure-app file; method calls on an
+   already-named Stria type; the values of the seeded `$VAR`s; a second crates.io version of a registered crate;
+   crates/bootloader, builder and dev-dependencies; and self-contained app logic in a KERNEL file (item 5).
+8. **Reported, not fixed:** the MIXED files that are mixed for one mention (see the hand-back and README).
+
+Measured at the seed before building: 254 distinct items of MIXED files are named by KERNEL files (these get rows);
+1,544 by KERNEL and MIXED files together (the 1,290 named only from MIXED files are held by their seeded pairs, not by
+rows — classifying them by hand is the split's work); 50 wide uses; 3,910 leaf tokens in 169 files.
