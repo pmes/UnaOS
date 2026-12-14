@@ -171,6 +171,24 @@ impl Drop for VolGuard {
 
 /// Take `source`'s FAT volume slot for `by`; `None` = held by another owner past the budget (the caller answers busy,
 /// nothing written).
+/// R18: the volume lock with NO wait — one compare-and-swap (re-entrant by owner like [`vol_lock`]); `None` when
+/// another holder has it. The aarch64 orphan reaper uses it and requeues the head on `None`.
+#[allow(dead_code)]
+pub(crate) fn vol_try_lock(source: BlockSource) -> Option<VolGuard> {
+    let i = slot_of(source);
+    let id = me();
+    if VOL_LOCK[i].load(Ordering::SeqCst) && VOL_OWNER[i].load(Ordering::SeqCst) == id {
+        VOL_DEPTH[i].fetch_add(1, Ordering::SeqCst);
+        return Some(VolGuard(i));
+    }
+    if VOL_LOCK[i].compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        VOL_OWNER[i].store(id, Ordering::SeqCst);
+        VOL_DEPTH[i].store(1, Ordering::SeqCst);
+        return Some(VolGuard(i));
+    }
+    None
+}
+
 pub(crate) fn vol_lock(by: &'static str, source: BlockSource) -> Option<VolGuard> {
     let i = slot_of(source);
     let id = me();
@@ -570,7 +588,7 @@ impl ChainVolume for FatSwapVol<'_> {
                 serial_println!("[fatreplace] old chain kept: {} lba={} off={} first={}", why, at.lba, at.off, first);
                 return Err(dev(FatError::Stale));
             }
-            let held = defer_old(&self.ns, &mut self.adm, self.fs.source, at.lba, at.off, first);
+            let held = defer_old(&self.ns, &mut self.adm, self.fs.source, at.lba, at.off, first, false); // R18: the name stays (a replace)
             self.ns = None; // the NAMESPACE hold ends here, before any free I/O
             if held {
                 self.deferred = true;
@@ -618,13 +636,15 @@ fn barrier_of(source: BlockSource) -> Result<(), Fault<FatError>> {
 /// open-file table, under the NAMESPACE hold the swap took at its publish — a live row for this slot is
 /// marked pending with the old head and its last close frees it. Witness builds: also the fixture's hold.
 #[allow(unused_variables)]
-pub(crate) fn defer_old(ns: &NsHold, adm: &mut AdmHold, source: BlockSource, lba: u64, off: usize, first: u32) -> bool {
+/// R18: `gone` = the caller just retired the NAME (an unlink / truncate(0)), not only the chain (a replace): every live
+/// row of the slot is then marked name-gone, so a later `sys_unlink` through one of its descriptors answers ENOENT.
+pub(crate) fn defer_old(ns: &NsHold, adm: &mut AdmHold, source: BlockSource, lba: u64, off: usize, first: u32, gone: bool) -> bool {
     if fx::hold_take(lba, off, first) {
         return true;
     }
     #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
     if let Some(h) = ns.as_ref() {
-        return crate::arch::syscall::fat_swap_defer_old(h, adm.take(), lba, off as u32, first);
+        return crate::arch::syscall::fat_swap_defer_old(h, adm.take(), lba, off as u32, first, gone);
     }
     false
 }

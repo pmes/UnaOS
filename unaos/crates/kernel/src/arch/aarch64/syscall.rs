@@ -4920,6 +4920,7 @@ struct OpenFileRow {
     refcount: u32,        // live open descriptors across ALL processes; 0 == free row
     unlink_pending: bool, // the name has been 0xE5'd; free `first_cluster` at the last close
     first_cluster: u32,   // chain head to free at the last close — captured at UNLINK (authoritative there)
+    name_gone: bool,      // R18 (UNLINKRECYCLED): the NAME these descriptors opened was deleted (not only its chain replaced)
 }
 
 impl OpenFileRow {
@@ -4929,6 +4930,7 @@ impl OpenFileRow {
         refcount: 0,
         unlink_pending: false,
         first_cluster: 0,
+        name_gone: false,
     };
 }
 
@@ -4961,7 +4963,7 @@ fn openfile_incref(dir_lba: u64, dir_off: u32) -> Option<usize> {
     }
     for (i, row) in table.iter_mut().enumerate() {
         if row.refcount == 0 {
-            *row = OpenFileRow { dir_lba, dir_off, refcount: 1, unlink_pending: false, first_cluster: 0 };
+            *row = OpenFileRow { dir_lba, dir_off, refcount: 1, unlink_pending: false, first_cluster: 0, name_gone: false };
             return Some(i);
         }
     }
@@ -5029,8 +5031,17 @@ fn openfile_mark_unlink_pending_at(row: u32, first_cluster: u32) {
 /// NAMESPACE hold (the same serialization `sys_unlink` and `openfile_incref` take), so no open can
 /// race in between the caller's `0xE5` and this mark. A pending row sharing the key is a DIFFERENT
 /// file on a FAT-recycled slot (`openfile_incref`'s load-bearing exclusion) — skip it, free now.
-fn openfile_mark_pending_or_none_by_dir(dir_lba: u64, dir_off: u32, first_cluster: u32) -> bool {
+fn openfile_mark_pending_or_none_by_dir(dir_lba: u64, dir_off: u32, first_cluster: u32, gone: bool) -> bool {
     let mut table = OPEN_FILES.lock();
+    // R18 (UNLINKRECYCLED): a name delete marks EVERY live row of the slot name-gone (a row a replace left pending
+    // included), so a descriptor on it can never delete whatever file recycles the slot later.
+    if gone {
+        for row in table.iter_mut() {
+            if row.refcount > 0 && row.dir_lba == dir_lba && row.dir_off == dir_off {
+                row.name_gone = true;
+            }
+        }
+    }
     for row in table.iter_mut() {
         if row.refcount > 0 && !row.unlink_pending && row.dir_lba == dir_lba && row.dir_off == dir_off {
             row.unlink_pending = true;
@@ -5046,7 +5057,7 @@ fn openfile_mark_pending_or_none_by_dir(dir_lba: u64, dir_off: u32, first_cluste
 /// `sys_unlink`, the `sys_open` unwind), where block I/O is legal; NEVER from teardown (IRQ-masked — that path
 /// logs a leak instead). The name is already `0xE5`'d, so freeing here can never alias; a mount/free error only
 /// orphans clusters (lost clusters — benign, chkdsk-reclaimable), never aliases. Holds no lock across the I/O.
-fn free_orphan_chain(first_cluster: u32) -> bool {
+fn free_orphan_chain(first_cluster: u32) -> Reap { // R18: Freed / Requeued / Orphaned (the reaper acts on it)
     let fs = match crate::fs::fat::mount() {
         Ok(fs) => fs,
         // REAPFIX (2026-08-18, metal capture `pi4-pi1-b1`): `mount()` is the FIRST block read of the whole
@@ -5069,29 +5080,30 @@ fn free_orphan_chain(first_cluster: u32) -> bool {
         // Every OTHER mount error (`NoDisk`, `Unsupported`, a structural `BadFs`) describes a condition a retry
         // cannot fix, and keeps the historical orphan path.
         Err(crate::fs::fat::FatError::Busy) => {
-            if deferred_free_push(first_cluster) { REAP_REQUEUED.store(true, Ordering::Release);
+            if deferred_free_push_tail(first_cluster) { // R18: at the TAIL, so the next pop is another head
                 serial_println!(
                     "U11-defer: deferred free of chain @cluster {} — storage busy at mount, requeued for the next reaper pass",
                     first_cluster
                 );
+                return Reap::Requeued;
             } else {
                 serial_println!(
                     "U11-defer: deferred free of chain @cluster {} — storage busy at mount but queue full, orphaned (leak)",
                     first_cluster
                 );
             }
-            return false;
+            return Reap::Orphaned;
         }
         Err(_) => {
             serial_println!(
                 "U11-defer: deferred free of chain @cluster {} — mount failed, orphaned (leak)",
                 first_cluster
             );
-            return false;
+            return Reap::Orphaned;
         }
     };
     match fs.free_chain(first_cluster) {
-        Ok(_) => true,
+        Ok(_) => Reap::Freed,
         // WEDGE-10 (F2): `Busy` is the ONE retryable error here, and it must not orphan the chain.
         // It does not mean the free failed — it means the storage device was momentarily loaned to
         // another context, so the FAT RMW refused (masked) or exhausted (unmasked) its bounded wait
@@ -5102,11 +5114,12 @@ fn free_orphan_chain(first_cluster: u32) -> bool {
         // `REAPER_SEM`, so the retry is scheduled, not spun on). Before this arm a `Busy` here leaked
         // the chain outright — the regression that surfaced when the SD card became a claimed loan.
         Err(crate::fs::fat::FatError::Busy) => {
-            if deferred_free_push(first_cluster) { REAP_REQUEUED.store(true, Ordering::Release);
+            if deferred_free_push_tail(first_cluster) { // R18: at the TAIL, so the next pop is another head
                 serial_println!(
                     "U11-defer: deferred free of chain @cluster {} — storage busy, requeued for the next reaper pass",
                     first_cluster
                 );
+                return Reap::Requeued;
             } else {
                 // Queue full: nothing left to retry with, so fall back to the honest leak log.
                 serial_println!(
@@ -5114,14 +5127,14 @@ fn free_orphan_chain(first_cluster: u32) -> bool {
                     first_cluster
                 );
             }
-            false
+            Reap::Orphaned
         }
         Err(_) => {
             serial_println!(
                 "U11-defer: deferred free of chain @cluster {} — free_chain error, orphaned (leak)",
                 first_cluster
             );
-            false
+            Reap::Orphaned
         }
     }
 }
@@ -5296,6 +5309,7 @@ pub fn orphan_reaper(_: usize) {
     // once before its first `wait()`; a producer `post()` that races this init hits the count path (no push,
     // no realloc), so the enqueue is never lost.
     REAPER_SEM.init();
+    REAPER_LIVE.store(true, Ordering::Release); // R18
     loop {
         match deferred_free_pop() {
             Some(fc) => {
@@ -5311,21 +5325,22 @@ pub fn orphan_reaper(_: usize) {
                 // nested the other way (FatBackend: volume slot -> NAMESPACE; here: volume slot -> FAT_MUTATION only).
                 // The reaper runs at EL1 with IRQs enabled, so the lock is never held masked. A busy lock requeues the
                 // head for the next pass and cedes the core, the same backoff as a `Busy` mount.
-                let vol = crate::fs::fat::replace::vol_lock("el0-reap", crate::fs::fat::BlockSource::Default);
+                // R18: a ZERO-wait try-lock (no bounded spin); busy -> the head goes to the queue's TAIL and the core is ceded.
+                let vol = crate::fs::fat::replace::vol_try_lock(crate::fs::fat::BlockSource::Default);
                 if vol.is_none() {
-                    if !deferred_free_push(fc) {
+                    if !deferred_free_push_tail(fc) {
                         serial_println!("U11-defer: chain @cluster {} — volume lock busy and requeue refused, orphaned (leak)", fc);
+                        free_work_done();
                     }
                     super::sched::yield_now();
                     continue;
                 }
-                REAP_REQUEUED.store(false, Ordering::Release);
-                let freed = free_orphan_chain(fc);
+                let reap = free_orphan_chain(fc);
                 drop(vol);
-                if !REAP_REQUEUED.load(Ordering::Acquire) {
+                if reap != Reap::Requeued {
                     free_work_done(); // R17b: this head is finished (freed, or orphaned with its own log line)
                 }
-                if freed {
+                if reap == Reap::Freed {
                     serial_println!("U11-defer: reaper freed teardown-orphaned chain @cluster {}", fc);
                 } else {
                     // REAPFIX: a failed pass either requeued the head (a `Busy` mount / `Busy` free — the
@@ -9328,6 +9343,7 @@ fn sys_unlink(handle: u64) -> i64 {
     if !owned_unlink_permitted(dir_lba, dir_off as u32, asid, asid_gen, caller_ppid) {
         return EACCES;
     }
+    if openfile_row_name_gone(open_row) { return ENOENT; } // R18: before the ACL clear too (name_gone only ever turns true; re-checked under NAMESPACE)
     let Some(adm) = FreeAdmit::take() else { return EAGAIN }; // R17b: no room for one more chain free -> refused before any mutation
     let fs = match crate::fs::fat::mount() {
         Ok(fs) => fs,
@@ -9367,6 +9383,9 @@ fn sys_unlink(handle: u64) -> i64 {
     let ns = ns_lock(); let cur = crate::fs::fat::replace::slot_read(&fs, dir_lba, dir_off).ok().flatten().map(|(_, f)| f).unwrap_or(cluster); let mut extra_orphan = 0u32; // FATREPLACE (SR10253): the chain the NAME names now (a replace may have swapped it under this handle)
     // (1) Make the NAME disappear FIRST — a re-open is `-ENOENT` immediately. A failure here leaves the row +
     // descriptors + refcount untouched (nothing to unwind) -> `-EIO`.
+    if openfile_row_name_gone(open_row) {
+        return ENOENT; // R18 (UNLINKRECYCLED): this descriptor's name was already deleted; the slot may be another file's
+    }
     if fs.mark_dir_deleted_if(dir_lba, dir_off, None, cur).is_err() {
         return EIO;
     }
@@ -9378,7 +9397,7 @@ fn sys_unlink(handle: u64) -> i64 {
     // recyclable key) `unlink_pending` and stash the chain head. This process holds the file open (refcount >= 1),
     // so the row exists. MUST precede the drops below so the drop that reaches 0 (sole-opener case) sees the
     // pending flag and returns the chain head.
-    let unit = match fat_unlink_mark_own2(open_row, cur) { 1 => cur != 0, 2 if cur != 0 && cur != cluster => { if !openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur) { extra_orphan = cur; } true } _ => false }; if unit { adm.keep(); } // R17b: exactly one new chain unit (own row, another row, or an immediate free) or none; the admission is kept only for it. FATREPLACE (SR10253): own row already pending on a replace's old chain -> `cur` goes to another live row or is freed now
+    let unit = match fat_unlink_mark_own2(open_row, cur) { 1 => cur != 0, 2 if cur != 0 && cur != cluster => { if !openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur, true) { extra_orphan = cur; } true } _ => false }; if unit { adm.keep(); } // R17b: exactly one new chain unit (own row, another row, or an immediate free) or none; the admission is kept only for it. FATREPLACE (SR10253): own row already pending on a replace's old chain -> `cur` goes to another live row or is freed now
     // (3) Drop EVERY descriptor in this process's row that names the file (each decrements the refcount and bumps
     // its slot generation — U11 stale-sibling protection), COLLECTING each chain head that reaches its last close.
     // A sole-opener drops to 0 and frees immediately below (the U10 behaviour, deferred); a cross-process opener
@@ -21788,6 +21807,7 @@ fn u11defer_check_double_orphan() -> bool {
     let Some(row_f) = openfile_incref(lba_f, off_f as u32) else {
         return false;
     };
+    let Some(af) = FreeAdmit::take() else { return false }; af.keep(); // R18: each pending row is an admitted unit
     openfile_mark_unlink_pending_at(row_f as u32, c_f);
     let Some(fid_f) = files_alloc(A, c_f, 16, lba_f, off_f as u32) else {
         return false;
@@ -21796,6 +21816,7 @@ fn u11defer_check_double_orphan() -> bool {
     let Some(row_g) = openfile_incref(lba_f, off_f as u32) else {
         return false;
     };
+    let Some(ag) = FreeAdmit::take() else { return false }; ag.keep(); // R18
     openfile_mark_unlink_pending_at(row_g as u32, c_g);
     let Some(fid_g) = files_alloc(A, c_g, 16, lba_f, off_f as u32) else {
         return false;
@@ -21808,8 +21829,9 @@ fn u11defer_check_double_orphan() -> bool {
     //    heads (F3-M3: the sweep collects; the caller frees — here exactly as sys_unlink does after its guard).
     let (orphans, norphans) = files_free_by_dir(A, lba_f, off_f as u32);
     for &fc in &orphans[..norphans] {
-        free_orphan_chain(fc);
+        queue_chain_free(fc); // R18: through the reaper, as every EL0 free now is
     }
+    let _ = wait_while_secs(2, || !free_work_idle()); // R18: the reaper frees both before the check
     // 5. Fresh mount: BOTH cF and cG must be free in ALL FAT copies (re-allocatable). Before the fix the earlier
     //    head (cF) leaks -> its entry stays nonzero -> `false`.
     let fs2 = match crate::fs::fat::mount() {
@@ -22869,7 +22891,7 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
             return EIO;
         }
         owned_clear(dir_lba, dir_off as u32);
-        let _ = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur) || { if cur != 0 { queue_after = cur; } false }; if cur != 0 { adm.keep(); }
+        let _ = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur, true) || { if cur != 0 { queue_after = cur; } false }; if cur != 0 { adm.keep(); }
         drop(ns);
         if queue_after != 0 {
             queue_chain_free(queue_after); // R17b: the reaper frees it under the volume lock
@@ -22983,7 +23005,7 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
         return EIO;
     }
     owned_clear(dir_lba, dir_off as u32);
-    let mut queue_after = 0u32; let _ = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur) || { if cur != 0 { queue_after = cur; } false }; if cur != 0 { adm.keep(); }
+    let mut queue_after = 0u32; let _ = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur, true) || { if cur != 0 { queue_after = cur; } false }; if cur != 0 { adm.keep(); }
     drop(ns);
     if queue_after != 0 {
         queue_chain_free(queue_after); // R17b: the reaper frees it under the volume lock
@@ -27899,8 +27921,8 @@ pub(crate) fn fat_swap_ns() -> FatSwapNs {
 /// The old chain's free decision, under the hold: a live open row for the slot is marked pending with the old
 /// head (its last close frees it) and `true`; `false` = no live opener, the caller frees now.
 /// R17b: `adm` is the room `fat_swap_admit` reserved under the same hold; it is kept only when a row is marked.
-pub(crate) fn fat_swap_defer_old(_ns: &FatSwapNs, adm: Option<FatSwapAdmit>, dir_lba: u64, dir_off: u32, first: u32) -> bool {
-    let marked = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off, first);
+pub(crate) fn fat_swap_defer_old(_ns: &FatSwapNs, adm: Option<FatSwapAdmit>, dir_lba: u64, dir_off: u32, first: u32, gone: bool) -> bool {
+    let marked = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off, first, gone);
     if marked && first != 0 {
         match adm {
             Some(a) => a.0.keep(),
@@ -27931,12 +27953,23 @@ fn fat_unlink_mark_own2(row: u32, cur: u32) -> u8 {
     if r.refcount == 0 {
         return 0;
     }
+    r.name_gone = true; // R18: this unlink deletes the name the row's descriptors opened
     if r.unlink_pending {
         return 2;
     }
     r.unlink_pending = true;
     r.first_cluster = cur;
     1
+}
+
+/// R18 (UNLINKRECYCLED): has the name this descriptor's row opened already been deleted? Then the slot may name
+/// another file now, and `sys_unlink` through the descriptor must not delete it.
+fn openfile_row_name_gone(row: u32) -> bool {
+    let row = row as usize;
+    row < NOPENFILE && {
+        let table = OPEN_FILES.lock();
+        table[row].refcount > 0 && table[row].name_gone
+    }
 }
 
 /// The owner row's cluster corroboration to `first` — `native_persist_grow`'s body inside its one `with_unafs`
@@ -27997,13 +28030,49 @@ pub(crate) fn fat_acl_rename(dir_lba: u64, dir_off: u32, new_name: &str) -> bool
 // the queue full. A process teardown pushes only rows that were admitted when they were marked, so no number of
 // open-unlinked files at teardown can overflow it.
 static FREE_WORK: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
-/// Set by `free_orphan_chain`'s two Busy arms when they requeue the head (the unit is not finished).
-static REAP_REQUEUED: AtomicBool = AtomicBool::new(false);
+/// R18: what one reaper pass did with a head. `Requeued` = a Busy mount or free put it back at the queue's tail (the
+/// unit is not finished); `Orphaned` = a real error, logged, clusters left allocated.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reap {
+    Freed,
+    Requeued,
+    Orphaned,
+}
+
+/// R18: set once the reaper task runs; an admission with no reaper is said loudly (once).
+static REAPER_LIVE: AtomicBool = AtomicBool::new(false);
+
+/// R18: requeue at the TAIL (index 0; the pop takes the last), so a busy head does not come straight back.
+fn deferred_free_push_tail(first_cluster: u32) -> bool {
+    let _irq = IrqGuard::mask_save();
+    {
+        let mut q = DEFERRED_FREE.lock();
+        if q.len >= NDEFERFREE {
+            return false;
+        }
+        let n = q.len;
+        let mut k = n;
+        while k > 0 {
+            q.heads[k] = q.heads[k - 1];
+            k -= 1;
+        }
+        q.heads[0] = first_cluster;
+        q.len = n + 1;
+    }
+    REAPER_SEM.post();
+    true
+}
 
 /// One admitted chain unit. Dropped without `keep()`, the admission is returned.
 struct FreeAdmit(bool);
 impl FreeAdmit {
     fn take() -> Option<Self> {
+        if !REAPER_LIVE.load(Ordering::Acquire) {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Ordering::Relaxed) {
+                serial_println!("U11-defer: WARNING — an EL0 FAT chain free was admitted but no orphan-reaper task runs on this boot; queued chains stay allocated until one does (QUEUE REAPEREVERYWHERE)");
+            }
+        }
         FREE_WORK
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |w| if w < NDEFERFREE { Some(w + 1) } else { None })
             .ok()
