@@ -1,0 +1,2 @@
+GATE-LEDGER: NO VERDICT — control failed: SAMETIP CONTROL: a local head at its registered origin ref's tip was judged a second time (rc 1)
+GATE-LEDGER: NO VERDICT — a gate whose control did not fire is not a clean tree

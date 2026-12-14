@@ -347,10 +347,21 @@ def nvkind(msg):
         if pat in msg:
             return k
     return "other"
+twins = 0
 for ref in sorted(refs):
     tip, short, subject = refs[ref]
     ent = entries.get(ref)
     is_reached = ref in reached
+    # SAMETIP (2026-12-14, the seat's ruling on the bench's 288): a local head with NO line of its own, whose
+    # origin ref of the same name has the SAME tip and IS registered, is that one branch seen twice in a
+    # clone that fetched it. It is judged ONCE, through the origin ref's line (which this walk judges at its
+    # own turn). Same tip only: `PER REF, NEVER PER NAME` stands for a pair whose tips differ (MATRIXPAR),
+    # and a local head with its own line is judged by that line as before.
+    if ent is None and not is_reached and ref.startswith("refs/heads/"):
+        _twin = "refs/remotes/origin/" + ref[len("refs/heads/"):]
+        if _twin in refs and refs[_twin][0] == tip and _twin in entries:
+            twins += 1
+            continue
     if ent is not None:
         registered += 1
         if is_reached:
@@ -380,8 +391,8 @@ if STRICT:
 wall = time.time() - t0
 unreached = len(refs) - len(reached & set(refs))
 say("refs=%d reached=%d unreached=%d registered=%d (of them reached=%d) owed=%d debt=%d red=%d nv=%d skipped-lines=%d "
-    "shallow=%s strict=%s wall=%.1fs" % (len(refs), len(reached & set(refs)), unreached, registered,
-                              reached_registered, len(owed), len(debts), len(red), sum(nvs.values()), len(skipped_lines),
+    "same-as-origin=%d shallow=%s strict=%s wall=%.1fs" % (len(refs), len(reached & set(refs)), unreached, registered,
+                              reached_registered, len(owed), len(debts), len(red), sum(nvs.values()), len(skipped_lines), twins,
                               "yes" if SHALLOW else "no",
                               "on" if STRICT else "off (UNAOS_BRANCH_STRICT=1 arms LOST)", wall))
 for n in notes:
@@ -469,3 +480,7 @@ PY
 # LASTCLASSES (2026-12-03): the OFFTRACK_LINES refs are skipped (a line is not an executor branch). The skip removed on a
 # COPY fires ledger-check's "LINE SKIP CONTROL: the census judged a ref listed in OFFTRACK_LINES" (its fixture repo carries
 # exec-keeper-trunk on no track), and exec-x, an exec-* ref not on the list, is still judged in the same case.
+# SAMETIP (2026-12-14): a local head with no line whose origin ref of the same name has the same tip and a line is judged
+# once, through that line (`same-as-origin=N` in the census line). ledger-check's fixture: B2's local exec-x at k3 beside
+# a registered origin/exec-x at k3 -> red=0 same-as-origin=1; the local head moved to k4 -> RED UNREGISTERED naming
+# refs/heads/exec-x; the origin line removed -> both red. The skip removed on a COPY fires "SAMETIP CONTROL".

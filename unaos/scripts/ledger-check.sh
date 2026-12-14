@@ -1370,6 +1370,21 @@ try:
     _fx(_rc == 1 and "IS on a track now" in _o, "OFF-TRACK PLANT: a fold sha a track has reached was not red-stale")
     _rc, _o = _census(_B2, f"{_oz} {_k2[:9]} FOLDED-OFF-TRACK {_k3[:9]} {_d9}\n")
     _fx(_rc == 1 and "the tip IS on a track now" in _o, "OFF-TRACK PLANT: a tip a track has reached was not red-stale")
+    # SAMETIP (2026-12-14): a local head with no line, whose origin ref of the same name has the same tip and a
+    # line, is that branch seen twice: judged once, through the origin line. Different tips are still two refs.
+    _hx = "refs/heads/exec-x"
+    _g("update-ref", _hx, _k3, cwd=_B2)
+    _rc, _o = _census(_B2, f"{_ox} {_k3[:9]} WIP-SURVIVOR - {_d9}\n")
+    _fx(_rc == 0 and " red=0 " in _o and "same-as-origin=1 " in _o,
+        "SAMETIP CONTROL: a local head at its registered origin ref's tip was judged a second time (rc %d)" % _rc)
+    _rc, _o = _census(_B2, "")
+    _fx(_rc == 1 and " red=2 " in _o and "same-as-origin=0 " in _o,
+        "SAMETIP PLANT: with no origin line, the local head and the origin ref were not both red (rc %d)" % _rc)
+    _g("update-ref", _hx, _k4, cwd=_B2)
+    _rc, _o = _census(_B2, f"{_ox} {_k3[:9]} WIP-SURVIVOR - {_d9}\n")
+    _fx(_rc == 1 and " red=1 " in _o and "same-as-origin=0 " in _o and "refs/heads/exec-x " in _o,
+        "SAMETIP PLANT: a local head whose tip DIFFERS from its origin ref was excused (rc %d)" % _rc)
+    _g("update-ref", "-d", _hx, cwd=_B2)
 except Exception as _e:
     _CTL.append(f"FIXTURE: the self-test repo could not be built or judged ({_e})")
 finally:

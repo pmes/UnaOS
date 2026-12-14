@@ -1,0 +1,5 @@
+GATE-LEDGER: NO VERDICT — shallow-missing 124 · shallow-unreached 266 · track-head-missing 0: these were not judged, so this run cannot pass (exit 2 when nothing is red)
+GATE-BRANCH: refs=937 reached=33 unreached=904 registered=668 (of them reached=1) owed=7 debt=559 red=0 nv=255 skipped-lines=1 same-as-origin=17 shallow=yes strict=off (UNAOS_BRANCH_STRICT=1 arms LOST) wall=3.0s
+GATE-BRANCH: OWED — 7 ref(s) registered LOST; NOT findings, each names the queue that owes the rescue:
+GATE-BRANCH: DEBT — 559 fold(s) are on a non-track line and on no track (262 on claude/optimistic-ramanujan-r3qyu5 + origin/claude/optimistic-ramanujan-r3qyu5 + origin/exec-keeper-trunk · 297 on origin/exec-keeper-trunk); they clear when a track reaches them. NOT findings; the first 5 follow, the registry's FOLDED-OFF-TRACK lines are the full list:
+GATE-BRANCH: NO VERDICT — 255 finding(s) rest on "not an ancestor" in a shallow clone (IN-FLIGHT-age 12 · STALE 1 · UNREGISTERED 220 · fold-off-track 22): a cut history cannot prove it, so they were not judged and this run cannot pass (exit 2 when nothing is red)
