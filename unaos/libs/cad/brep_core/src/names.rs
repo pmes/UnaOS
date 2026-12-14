@@ -25,6 +25,23 @@
 //! reference, resolve by answering, so a reference minted on either part before the merge resolves to the merged
 //! face after it. A source two faces answer is `Ambiguous` with the count, never the first match. Minting still
 //! writes a face's `src`, so no word changes. Vertex rings are compared exactly (owed VUG-BREP-MERGE-VERTEX-LIFT).
+//!
+//! VUGSTUDYLIFT (LEDGER SR1386), THE OPERAND LIFT, faces only ([`Brep::face_matches`], the one place): a boolean wraps
+//! every kept face's source in its operand (`[operand 0 ..]` for the body it was combined into: doc_core's combine,
+//! `boolean a=`, a pattern's target and a mirror join all stand the body in at operand 0), so a word written before the
+//! boolean names a source no face carries any more. STRICT FIRST: a word resolves exactly as before wherever that
+//! finds a face. Then:
+//!
+//! | word | strict finds | answer |
+//! |---|---|---|
+//! | a source word (`Ref::Face`) | none | the faces whose source, or a merged part, equals the word once every OUTER `[operand 0 ..]` is peeled off both ([`strip0`]): one is the face, several `Ambiguous`, none `SourceGone` (the word's own source). Peeling both sides resolves a word written before the boolean (any depth of later booleans) and an `[operand 0 ..]` word after the boolean is removed. `[operand 1 ..]` is NEVER peeled: a tool's face (or a pattern instance) never stands in for the body's, and a tool's word refuses once its boolean is gone |
+//! | an index word (`Ref::Name`) | several | the body's own lineage: the faces whose source, peeled, is not `[operand k>=1 ..]` (a tool's cap or side that shares the generator Name). One is the face; several (a face a boolean split) `Ambiguous` with that count; none `Ambiguous` with every match |
+//! | a piece word (`Ref::Piece`) | (as a source word, on `of`) | of the faces `of` names, the one whose ring (the sorted sources of the faces it shares an edge with, peeled) equals the word's ring, peeled; else `NoSuch` (one face left: the split is gone), `Ambiguous` |
+//!
+//! A piece word is how a face a boolean SPLIT is named apart (`[piece <src> [touch <src> ..]]`, minted by
+//! [`Brep::piece_ref`] only when it resolves back to its own slot; `face_ref` is unchanged, so a split face still does
+//! not mint a source word). Two pieces with the same source and the same ring are not told apart: neither mints. Edges
+//! and vertices keep the strict rule (owed VUG-BREP-NAMES-EDGE-LIFT).
 
 use crate::topo::{Brep, Entity, Face, Id, Name, OpKind, Role};
 use alloc::boxed::Box;
@@ -101,6 +118,9 @@ pub enum Ref {
     Face(Source),
     Edge(EdgeRef),
     Vertex(VertexRef),
+    /// VUGSTUDYLIFT (SR1386): one piece of a face a boolean split: the faces `of` names, told apart by `ring`, the
+    /// sources of the faces it shares an edge with (sorted, no repeats). Word `[piece <src> [touch <src> ..]]`.
+    Piece { of: Source, ring: Vec<Source> },
 }
 
 /// The kind of entity a reference names.
@@ -433,7 +453,7 @@ impl R<'_> {
                 arity(2)?;
                 Ok(Source::Mirror { of: Box::new(self.src(&xs[1])?) })
             }
-            "edge" | "vertex" => Err(WordRefusal { at, what: "not a face source" }),
+            "edge" | "vertex" | "piece" => Err(WordRefusal { at, what: "not a face source" }),
             _ => Err(WordRefusal { at, what: "unknown tag" }),
         }
     }
@@ -473,6 +493,29 @@ impl R<'_> {
         least_rotation(&mut ring);
         Ok(VertexRef { ring })
     }
+    /// VUGSTUDYLIFT (SR1386): `[piece <src> [touch <src> ..]]`, the ring read sorted with no repeats.
+    fn piece(&self, n: &Node) -> Result<Ref, WordRefusal> {
+        let (la, xs) = list(n)?;
+        if xs.len() != 3 {
+            return Err(WordRefusal { at: la, what: "arity" });
+        }
+        let of = self.src(&xs[1])?;
+        let (ta, t) = tag(&xs[2])?;
+        if t != "touch" {
+            return Err(WordRefusal { at: ta, what: "expected touch" });
+        }
+        let (ra, ys) = list(&xs[2])?;
+        if ys.len() < 2 {
+            return Err(WordRefusal { at: ra, what: "empty ring" });
+        }
+        let mut ring = Vec::new();
+        for y in &ys[1..] {
+            ring.push(self.src(y)?);
+        }
+        ring.sort();
+        ring.dedup();
+        Ok(Ref::Piece { of, ring })
+    }
     fn reference(&self, n: &Node) -> Result<Ref, WordRefusal> {
         let (at, t) = tag(n)?;
         if of_word(&OP_WORDS, t).is_some() {
@@ -481,6 +524,7 @@ impl R<'_> {
         match t {
             "edge" => Ok(Ref::Edge(self.edge(n)?)),
             "vertex" => Ok(Ref::Vertex(self.vertex(n)?)),
+            "piece" => self.piece(n), // VUGSTUDYLIFT (SR1386)
             "swept" | "operand" | "blend" | "corner" | "instance" | "mirror" => Ok(Ref::Face(self.src(n)?)), // VUGPATTERN (SR1350)
             _ => Err(WordRefusal { at, what: "unknown tag" }),
         }
@@ -512,6 +556,16 @@ impl Ref {
             Ref::Face(s) => w.src(s),
             Ref::Edge(e) => w.edge(e),
             Ref::Vertex(v) => w.vertex(v),
+            Ref::Piece { of, ring } => {
+                w.out.push_str("[piece ");
+                w.src(of);
+                w.out.push_str(" [touch");
+                for s in ring {
+                    w.out.push(' ');
+                    w.src(s);
+                }
+                w.out.push_str("]]");
+            }
         }
         w.out
     }
@@ -530,7 +584,7 @@ impl Ref {
     fn kind(&self) -> Option<RefKind> {
         match self {
             Ref::Name(_) => None,
-            Ref::Face(_) => Some(RefKind::Face),
+            Ref::Face(_) | Ref::Piece { .. } => Some(RefKind::Face),
             Ref::Edge(_) => Some(RefKind::Edge),
             Ref::Vertex(_) => Some(RefKind::Vertex),
         }
@@ -575,6 +629,34 @@ fn face_of(b: &Brep, ce: u32) -> Option<u32> {
 /// VUGMERGEEDGE (SR1348), the lift rule: whether `face` answers to source `s` (its own `src`, or a part merged into it).
 pub fn answers(face: &Face, s: &Source) -> bool {
     face.src == *s || face.also.contains(s)
+}
+
+/// VUGSTUDYLIFT (SR1386): a source with every OUTER `[operand 0 ..]` peeled off (operand 0 is the body a boolean
+/// combined into; `[operand 1 ..]` and every inner wrapper stay).
+pub fn strip0(mut s: &Source) -> &Source {
+    while let Source::Operand { k: 0, of } = s {
+        s = of;
+    }
+    s
+}
+
+/// VUGSTUDYLIFT (SR1386): whether `face` answers `s` once both are peeled by [`strip0`] (its `src`, or a merged part).
+fn lifts(face: &Face, s: &Source) -> bool {
+    let t = strip0(s);
+    strip0(&face.src) == t || face.also.iter().any(|a| strip0(a) == t)
+}
+
+/// VUGSTUDYLIFT (SR1386): whether `face` is of the body's own lineage (its source, peeled, is no tool's `[operand k ..]`).
+fn lineage(face: &Face) -> bool {
+    !matches!(strip0(&face.src), Source::Operand { .. })
+}
+
+/// VUGSTUDYLIFT (SR1386): a ring peeled, sorted, with no repeats (the form two rings are compared in).
+fn peeled(ring: &[Source]) -> Vec<&Source> {
+    let mut v: Vec<&Source> = ring.iter().map(strip0).collect();
+    v.sort();
+    v.dedup();
+    v
 }
 
 fn src_of(b: &Brep, ce: u32) -> Option<&Source> {
@@ -716,6 +798,39 @@ impl Brep {
         Ok(r)
     }
 
+    /// VUGSTUDYLIFT (SR1386): the sources of the faces face slot `face` shares an edge with (itself excluded), sorted,
+    /// no repeats.
+    fn touching(&self, adj: &Adj, face: u32) -> Vec<Source> {
+        let mut ring: Vec<Source> = Vec::new();
+        let Some(f) = self.faces.get(face as usize) else { return ring };
+        for &lp in core::iter::once(&f.outer).chain(f.inner.iter()) {
+            let Some(l) = self.loops.get(lp as usize) else { continue };
+            for &ce in &l.coedges {
+                let Some(c) = self.coedges.get(ce as usize) else { continue };
+                for &u in adj.uses.get(c.edge as usize).map(|v| v.as_slice()).unwrap_or(&[]) {
+                    if let Some(g) = face_of(self, u) {
+                        if g != face {
+                            ring.push(self.faces[g as usize].src.clone());
+                        }
+                    }
+                }
+            }
+        }
+        ring.sort();
+        ring.dedup();
+        ring
+    }
+
+    /// VUGSTUDYLIFT (SR1386): the piece word of face slot `face`: its source and the sources of the faces it shares an
+    /// edge with. Minted only when it resolves back to the slot: two pieces of one source with the same ring (a
+    /// symmetric split) are `Ambiguous`, neither is named.
+    pub fn piece_ref(&self, face: u32) -> Result<Ref, NameRefusal> {
+        let f = self.faces.get(face as usize).ok_or(NameRefusal::NoSuch { kind: RefKind::Face })?;
+        let r = Ref::Piece { of: f.src.clone(), ring: self.touching(&Adj::of(self), face) };
+        self.minted(RefKind::Face, face, self.resolve_face(&r))?;
+        Ok(r)
+    }
+
     /// The persistent reference of edge slot `edge`: the sources of the two faces that bound it (plus its end rings
     /// when the pair alone is shared); `Ambiguous` when even that is carried by another edge.
     pub fn edge_ref(&self, edge: u32) -> Result<Ref, NameRefusal> {
@@ -763,13 +878,44 @@ impl Brep {
         }
     }
 
-    /// The face slot a reference names, or the refusal by name.
+    /// The face slot a reference names, or the refusal by name: exactly one of [`Brep::face_matches`].
     pub fn resolve_face(&self, r: &Ref) -> Result<u32, NameRefusal> {
+        Self::one(RefKind::Face, self.face_matches(r)?)
+    }
+
+    /// VUGSTUDYLIFT (SR1386): the face slots a source names, strict (they answer it), else lifted ([`lifts`]); none is
+    /// `SourceGone` naming the source as written.
+    fn source_matches(&self, s: &Source) -> Result<Vec<u32>, NameRefusal> {
+        let n = self.faces.len() as u32;
+        let strict: Vec<u32> = (0..n).filter(|&i| answers(&self.faces[i as usize], s)).collect();
+        if !strict.is_empty() {
+            return Ok(strict);
+        }
+        let lifted: Vec<u32> = (0..n).filter(|&i| lifts(&self.faces[i as usize], s)).collect();
+        if lifted.is_empty() { Err(NameRefusal::SourceGone { src: s.clone() }) } else { Ok(lifted) }
+    }
+
+    /// VUGSTUDYLIFT (SR1386): every face slot a face reference names under the rule in the module doc (the table): one
+    /// is the face [`Brep::resolve_face`] gives, several are the pieces a fix card offers; `SourceGone` when its source
+    /// is on no face, `WrongKind` for an edge or vertex reference.
+    pub fn face_matches(&self, r: &Ref) -> Result<Vec<u32>, NameRefusal> {
+        let n = self.faces.len() as u32;
         match r {
-            Ref::Name(n) => Self::one(RefKind::Face, (0..self.faces.len() as u32).filter(|&i| self.faces[i as usize].name == *n).collect()),
-            Ref::Face(s) => {
-                self.present(core::iter::once(s))?;
-                Self::one(RefKind::Face, (0..self.faces.len() as u32).filter(|&i| answers(&self.faces[i as usize], s)).collect())
+            Ref::Name(nm) => {
+                let all: Vec<u32> = (0..n).filter(|&i| self.faces[i as usize].name == *nm).collect();
+                if all.len() > 1 {
+                    let own: Vec<u32> = all.iter().copied().filter(|&i| lineage(&self.faces[i as usize])).collect();
+                    if !own.is_empty() {
+                        return Ok(own);
+                    }
+                }
+                Ok(all)
+            }
+            Ref::Face(s) => self.source_matches(s),
+            Ref::Piece { of, ring } => {
+                let want = peeled(ring);
+                let adj = Adj::of(self);
+                Ok(self.source_matches(of)?.into_iter().filter(|&i| peeled(&self.touching(&adj, i)) == want).collect())
             }
             _ => Err(Self::wrong(RefKind::Face, r)),
         }

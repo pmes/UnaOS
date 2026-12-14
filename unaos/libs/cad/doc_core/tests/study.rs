@@ -9,8 +9,8 @@
 //!
 //! | edit | the face word | asserted |
 //! |---|---|---|
-//! | a cut keeps the face | `[operand 0 ..]` / `[operand 1 ..]` resolve; the index word a cutter side shares with a plate side is `AmbiguousFace` 2 | both |
-//! | a boolean added after the word was written | brep_core wraps a kept face's source in its operand, so the plain body's word `[swept extrude s1l4]` is `SourceGone` and the card offers the body's words | `SourceGone`, the candidates |
+//! | a cut keeps the face | `[operand 0 ..]` / `[operand 1 ..]` resolve; the index word a cutter side shares with a plate side is the plate's side (VUGSTUDYLIFT SR1386: the body's own lineage; SR1370 refused it `AmbiguousFace` 2) | both |
+//! | a boolean added after the word was written | brep_core wraps a kept face's source in its operand; VUGSTUDYLIFT (SR1386) peels operand 0, so the plain body's word `[swept extrude s1l4]` resolves to the same face, as written (SR1370 refused it `SourceGone`) | it resolves |
 //! | a groove splits the face | both pieces keep one source: `AmbiguousFace` 2 (VUG-BREP-NAMES-SPLIT owed) | the count |
 //! | a cut removes the face | `SourceGone` naming the source and its entity | the fault |
 //! | the sketch entity is deleted | the word reads the id as gone: `SourceGone` naming the id as written | the fault |
@@ -62,6 +62,14 @@ fn study_of(d: &Doc) -> StudyOut {
 }
 
 /// The one failure of a document's replay (asserting there is exactly one).
+/// VUGSTUDYLIFT (SR1386): whether every vertex of the face the study's first support names satisfies `at`.
+fn lies(s: &StudyOut, at: impl Fn(brep_core::Vec3) -> bool) -> bool {
+    let b = &s.body;
+    let f = b.resolve_face(s.supports[0].1.face().unwrap()).unwrap();
+    let l = &b.loops[b.faces[f as usize].outer as usize];
+    l.coedges.iter().all(|&c| at(b.vertices[b.edges[b.coedges[c as usize].edge as usize].v[0] as usize].p))
+}
+
 fn the_failure(d: &Doc) -> doc_core::Failure {
     let r = replay(d, d.tol);
     assert_eq!(r.failures.len(), 1, "failures: {:?}", r.failures);
@@ -203,17 +211,18 @@ fn read_refusals_name_the_statement() {
 fn what_an_edit_does_to_a_study_face_is_a_fix_card() {
     let tail = |face: &str| format!("material m1 of=plate lib=steel-s235\nstudy t1 of=plate h=5\nsupport hold study=t1 kind=fixed face={face}\n");
     let mut shown = String::new();
-    // A cut keeps the faces: the operand words resolve; the index word a cutter side shares with a plate side is two faces.
+    // A cut keeps the faces: the operand words resolve; the index word a cutter side shares with a plate side is the
+    // plate's side (VUGSTUDYLIFT SR1386, the body's own lineage; SR1370 pinned `AmbiguousFace` 2 here).
     let ok = canonical(&format!("{}{}", holed(), tail("[operand 1 [swept extrude s2o]]")));
     study_of(&ok);
-    let f = the_failure(&canonical(&format!("{}{}", holed(), tail("[extrude side 0 0]"))));
-    assert!(matches!(&f.fault, Fault::AmbiguousFace { name, count: 2, .. } if name == "extrude side 0 0"), "{f:?}");
-    writeln!(shown, "{f}").unwrap();
-    // A word written for the plain plate, after the cut was added: brep_core wraps the kept face's source in its operand.
-    let f = the_failure(&canonical(&format!("{}{}", holed(), tail("[swept extrude s1l4]"))));
-    let Fault::SourceGone { source, entity, .. } = &f.fault else { panic!("{f:?}") };
-    assert_eq!((source.as_str(), entity.as_deref()), ("swept extrude s1l4", Some("s1l4")));
-    writeln!(shown, "{f}").unwrap();
+    let side = study_of(&canonical(&format!("{}{}", holed(), tail("[extrude side 0 0]"))));
+    assert!(lies(&side, |p| p.y == 0.0), "the plate's y = 0 side (s1l1), never the hole's wall");
+    // A word written for the plain plate, after the cut was added: brep_core wraps the kept face's source in its operand,
+    // and the resolver peels operand 0 (SR1386; SR1370 pinned `SourceGone` here): the x = 0 end, the word as written.
+    let text = format!("{}{}", holed(), tail("[swept extrude s1l4]"));
+    let end = study_of(&canonical(&text));
+    assert_eq!(write(&canonical(&text)), text);
+    assert!(lies(&end, |p| p.x == 0.0), "the plate's x = 0 end (s1l4)");
     // A groove across the top splits the top face: two pieces, one source.
     let groove = format!(
         "{}{}extrude groove sketch=s3 outer=s3l1 dir=[0 0 1] length=6 as=cut into=plate\n",
@@ -283,9 +292,7 @@ line 14, column 17: WrongTarget("m1")
 line 12, column 13: NoMaterial: study t1 is of body plate, which has no material, and no body it was made from has one; write `material <id> of=plate lib=<library id>` before the study
 line 25, column 13: NoMaterial: study t1 is of body u, which has no material (a has steel-s235, b has al-6061-t6; a joined, cut or mirrored body takes none of theirs); write `material <id> of=u lib=<library id>` before the study
 "#;
-const PIN_FIX: &str = r#"line 18, hold: AmbiguousFace: the face [extrude side 0 0] is 2 faces of the body; name one by its source word: [operand 0 [extrude cap_start 0 0]], [operand 0 [extrude cap_end 0 0]], [operand 0 [swept extrude s1l1]], [operand 0 [swept extrude s1l2]], [operand 0 [swept extrude s1l3]], [operand 0 [swept extrude s1l4]], [operand 1 [swept extrude s2o]]
-line 18, hold: SourceGone: the word [swept extrude s1l4] (entity s1l4) is on no face of the body (a later edit removed it, or its entity is gone)
-line 24, hold: AmbiguousFace: the face [operand 0 [extrude cap_end 0 0]] is 2 faces of the body; name one by its source word: [operand 0 [extrude cap_start 0 0]], [operand 0 [swept extrude s1l1]], [operand 0 [swept extrude s1l2]], [operand 0 [swept extrude s1l3]], [operand 0 [swept extrude s1l4]], [operand 1 [extrude cap_start 0 0]], [operand 1 [swept extrude s3l2]], [operand 1 [swept extrude s3l4]]
+const PIN_FIX: &str = r#"line 24, hold: AmbiguousFace: the face [operand 0 [extrude cap_end 0 0]] is 2 faces of the body; name one by its source word: [operand 0 [extrude cap_start 0 0]], [operand 0 [swept extrude s1l1]], [operand 0 [swept extrude s1l2]], [operand 0 [swept extrude s1l3]], [operand 0 [swept extrude s1l4]], [operand 1 [extrude cap_start 0 0]], [operand 1 [swept extrude s3l2]], [operand 1 [swept extrude s3l4]]
 line 24, hold: SourceGone: the word [operand 0 [swept extrude s1l2]] (entity s1l2) is on no face of the body (a later edit removed it, or its entity is gone)
 line 14, hold: SourceGone: the word [swept extrude s1l9] (entity s1l9) is on no face of the body (a later edit removed it, or its entity is gone)
 line 20, hold: SourceGone: the word [operand 1 [instance 2 [swept extrude s2o]]] (entity s2o) is on no face of the body (a later edit removed it, or its entity is gone)

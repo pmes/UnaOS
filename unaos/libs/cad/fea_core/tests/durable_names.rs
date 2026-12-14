@@ -6,9 +6,12 @@
 //! face, or more than one, refuses by name; nothing falls back to the old index name.
 //!
 //! * General road, the L bracket (a UNION of two boxes, SR1341's general_bracket body WITHOUT its former `tagged`
-//!   rename): the index word `[extrude side 0 1]` names two faces (A's x = 40 end and B's x = 10 side, the ambiguity the
-//!   general mesher's hand-back measured) and refuses `AmbiguousFace` with the count 2; the faces a person picks read
-//!   back as the source words `[operand 0 [swept extrude 1]]` and `[operand 1 [swept extrude 2]]`, and the study holds.
+//!   rename): the index word `[extrude side 0 1]` is carried by A's x = 40 end and B's x = 10 side; VUGSTUDYLIFT
+//!   (SR1386) resolves it to the body's own lineage, operand 0's (A's end), where SR1364 refused it `AmbiguousFace` 2
+//!   (B is the joined tool: its side is named `[operand 1 ..]`). With A's end split by a slot the word names two
+//!   faces of the lineage and refuses `AmbiguousFace` with the count 2 (the pinned sentence, unchanged); the faces a
+//!   person picks read back as the source words `[operand 0 [swept extrude 1]]` and `[operand 1 [swept extrude 2]]`,
+//!   and the study holds.
 //! * Two words of ONE face (a side's index word and its source word) are one face: a load on one and a support on the
 //!   other refuse `LoadOnSupport` (the old Name comparison saw two different values only when the words differed).
 //! * A source on no face (`SourceGone`), a word naming an edge (`WrongKind`), an index word naming nothing (`NoSuch`):
@@ -44,7 +47,16 @@ fn the_general_road_selects_by_durable_words_and_refuses_the_shared_index_word()
     let mut s = Study::new(m, &mat, T);
     s.supports = vec![Support::Fixed { face: shared.clone() }];
     s.loads = vec![Load::Force { face: swept(1, 2), total: Vec3::new(0.0, 0.0, -1000.0) }];
-    let e = free_modes(&s).unwrap_err();
+    // VUGSTUDYLIFT (SR1386): the shared index word is the body's own (operand 0's) face, A's x = 40 end.
+    assert_eq!(m.face(&shared), m.face(&swept(0, 1)), "the index word is A's end");
+    assert!(free_modes(&s).unwrap().is_empty(), "the index word holds the bracket");
+    // A slot splits A's end in two: the word names two faces of the body's own lineage and refuses by name.
+    let slotted = brep_core::difference(&body, &boxb(35.0, -1.0, 6.0, 45.0, 11.0, 14.0), T).unwrap();
+    let ms = mesh_general(&slotted, &MeshParams { h: 5.0, max_elements: 2_000_000 }, &SizeField::new(), T).unwrap();
+    let mut s2 = Study::new(&ms.mesh, &mat, T);
+    s2.supports = vec![Support::Fixed { face: shared.clone() }];
+    s2.loads = vec![Load::Force { face: swept(1, 2), total: Vec3::new(0.0, 0.0, -1000.0) }];
+    let e = free_modes(&s2).unwrap_err();
     assert_eq!(e, FeaError::AmbiguousFace { face: shared.clone(), item: "support", index: 0, count: 2 });
     let text = e.to_string();
     println!("{text}");
