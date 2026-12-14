@@ -564,13 +564,22 @@ pub fn remtrash_selftest() {
     let home = if has_home {
         let hp = join(&base, "RTHOME.TXT");
         let _ = t.unlink(&hp, P);
-        let _ = t.put_file(&hp, b"home", P);
-        let ok = match trash(&hp) {
+        // the root FAT is shared with the boot's other fixtures (FATREPLACE injects lost writes on it while it runs):
+        // make the file up to three times; a home file that never exists is `unmade`, a FAIL, not a Trash verdict
+        let made = (0..3).any(|_| {
+            let _ = t.put_file(&hp, b"home", P);
+            let ok = t.stat(&hp).is_ok();
+            if !ok {
+                crate::arch::sched::yield_now();
+            }
+            ok
+        });
+        let ok = made && match trash(&hp) {
             Ok(n) => restore(&n).is_ok() && t.stat(&hp).is_ok(),
             Err(_) => false,
         };
         let _ = t.unlink(&hp, P);
-        if ok { "trashed" } else { "BAD" }
+        if !made { "unmade" } else if ok { "trashed" } else { "BAD" }
     } else {
         "skip"
     };
@@ -579,7 +588,7 @@ pub fn remtrash_selftest() {
     #[cfg(not(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
     let (q, q_ok) = (String::from("quarry=unbuilt"), false);
     let _ = t.unlink(&r1, P);
-    let pass = made && trash_w == "refused,kept" && norm && notcard && home != "BAD" && q_ok;
+    let pass = made && trash_w == "refused,kept" && norm && notcard && home != "BAD" && home != "unmade" && q_ok;
     serial_println!(
         ":: REMTRASH: card={} trash={} norm={} notcard={} {} home={} -> {} ::",
         leaf_name, trash_w, if norm { "refused" } else { "accepted" }, if notcard { "passthrough" } else { "refused" }, q, home, if pass { "PASS" } else { "FAIL" }
