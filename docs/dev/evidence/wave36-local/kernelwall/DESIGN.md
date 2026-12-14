@@ -23,7 +23,7 @@ go red if anything even remotely similar happens with the kernel". This design i
    `| R<n> |` rows of `docs/dev/RULINGS.md` to resolve a cited ruling.
 3. **The kernel's dependency tables.** `unaos/crates/kernel/Cargo.toml` (4075 lines) has three dependency
    tables: `[dependencies]` at :3927, `[target.'cfg(target_arch = "aarch64")'.dependencies]` at :4040,
-   `[target.'cfg(target_arch = "x86_64")'.dependencies]` at :4061. 47 dependency lines, 46 distinct packages
+   `[target.'cfg(target_arch = "x86_64")'.dependencies]` at :4061. 50 dependency lines (cargo metadata), 47 distinct packages
    (`smoltcp` is in both target tables; `unafs` and `geode_core` too, optional on x86 only). 15 are
    `optional = true` and reached only through `[features]` (`dep:` or the implicit feature). No `build =`, no
    `[lib]`/`[[bin]]` path, no `build.rs` (`ls unaos/crates/kernel` = Cargo.lock Cargo.toml README.md
@@ -35,7 +35,7 @@ go red if anything even remotely similar happens with the kernel". This design i
 5. **The closure is readable offline in 0.1 s.** `cargo metadata --format-version 1 --offline --all-features`
    from `unaos/` ran rc=0 in 0.103 s wall here. The kernel's non-dev closure, all features, both target tables:
    71 packages (68 distinct name+source: `spin` 0.12.3 and 0.9.9, `volatile` 0.6.1 and 0.4.6, `bitflags` 2.x and
-   1.3.2). Beyond the 46 direct: bit_field, bitflags, const_fn, rustversion (via x86_64); byteorder, heapless,
+   1.3.2). Beyond the 47 direct (24 more): bit_field, bitflags, const_fn, rustversion (via x86_64); byteorder, heapless,
    hash32, stable_deref_trait, managed (via smoltcp); lock_api, scopeguard (via spin); spinning_top (via
    linked_list_allocator); libm, thiserror, thiserror-impl, proc-macro2, quote, syn, unicode-ident (via unafs;
    the last five are build-time proc-macro crates); raw_core, svg_core (via pixel_core). Of note:
@@ -195,7 +195,7 @@ closure, via, crossings and includes counts.)
 
 ## Classification (R142's reading: the burden is on KERNEL; unsure is APP-DEBT with the reason)
 
-### Direct dependencies (46)
+### Direct dependencies (47)
 
 | dependency | class | why (one clause) | cite (first code use) | proposed ring-3 owner |
 |---|---|---|---|---|
@@ -248,9 +248,9 @@ closure, via, crossings and includes counts.)
 | `uart_16550` | KERNEL | the x86 serial port driver | `kernel/src/arch/x86_64/serial.rs:19` | — |
 
 
-Transitive (25 more packages, `via` rows): bit_field, bitflags (both), const_fn, rustversion, volatile 0.4 (x86_64); byteorder, heapless, hash32, stable_deref_trait, managed (smoltcp); lock_api, scopeguard, spin 0.9 (spin / lazy_static); spinning_top (linked_list_allocator); libm, thiserror, thiserror-impl, proc-macro2, quote, syn, unicode-ident (unafs, build-time for the last five); raw_core, svg_core (pixel_core: inherited debt, owner FACET).
+Transitive (24 more packages, `via` rows): bit_field, bitflags (both), const_fn, rustversion, volatile 0.4 (x86_64); byteorder, heapless, hash32, stable_deref_trait, managed (smoltcp); lock_api, scopeguard, spin 0.9 (spin / lazy_static); spinning_top (linked_list_allocator); libm, thiserror, thiserror-impl, proc-macro2, quote, syn, unicode-ident (unafs, build-time for the last five); raw_core, svg_core (pixel_core: inherited debt, owner FACET).
 
-Census of the seat's reading: 46 direct, 22 KERNEL, 24 APP-DEBT.
+Census of the seat's reading: 47 direct, 22 KERNEL, 25 APP-DEBT.
 
 ### APP-DEBT files (184 files, 206,432 of 626,543 lines; ceilings = today's counts)
 
