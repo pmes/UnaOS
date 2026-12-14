@@ -9095,7 +9095,7 @@ pub fn memroom_selftest() {
     let kdf = {
         let m = una_abi::KDF_M_KIB_MIN;
         let mut req = alloc::vec![0u8; una_abi::KDF_HDR_LEN + 8 + 16];
-        let n = una_abi::kdf_request(m, 1, 1, b"memroom!", &[0x4Du8; 16], &mut req).unwrap_or(0);
+        let n = una_abi::kdf_request(m, una_abi::KDF_T_MIN, 1, b"memroom!", &[0x4Du8; 16], &mut req).unwrap_or(0);
         um::pool_limit_next(um::Pool::Heap, m as u64 * 1024);
         let r = crate::keyring::kdf_for(&req[..n], um::SLOT_NONE, false);
         um::pool_limit_next(um::Pool::Heap, 0);
