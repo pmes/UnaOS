@@ -180,16 +180,17 @@ pub fn legacy_path() -> String {
 
 // ── VFS helpers (mount table, kernel principal) ─────────────────────────────────────────────────
 
-fn read_all(p: &str) -> Option<Vec<u8>> {
+fn read_all(p: &str) -> Option<Vec<u8>> { read_all_strict(p).ok().flatten() } // BLKBUSY (SR10274): absent and refused told apart — `Ok(None)` = absent (`NoSuchPath`, B1156's machine-store refusal, oversize), `Err` = the volume refused the stat or the read
+fn read_all_strict(p: &str) -> Result<Option<Vec<u8>>, ()> {
     let mt = store_mt();
-    let st = mt.stat(p).ok()?; if machine_refused(&mt, p) { return None; } // MACHINESTOREPLANT (rmbp-ledger B1156): a machine-store file whose nearest owner row is not ROOTACL's `system` is read as absent (file tail). LINE-NEUTRAL append, code first
+    let st = match mt.stat(p) { Ok(st) => st, Err(crate::fs::vfs::VfsError::NoSuchPath) => return Ok(None), Err(_) => return Err(()) }; if machine_refused(&mt, p) { return Ok(None); } // MACHINESTOREPLANT (rmbp-ledger B1156): a machine-store file whose nearest owner row is not ROOTACL's `system` is read as absent (file tail). LINE-NEUTRAL append, code first
     if st.size as usize > READ_MAX {
-        return None;
+        return Ok(None);
     }
     if st.size == 0 {
-        return Some(Vec::new());
+        return Ok(Some(Vec::new()));
     }
-    mt.read(p, 0, st.size as usize).ok()
+    mt.read(p, 0, st.size as usize).map(Some).map_err(|_| ())
 }
 
 fn write_all(p: &str, b: &[u8]) -> Result<(), String> {
@@ -285,9 +286,17 @@ fn parse_said(p: &str, text: &[u8]) -> Result<PrefTree, prefs_core::ParseError> 
 
 /// The domains in `<home>/settings` (a `<d>.new` alone counts: its swap was interrupted).
 fn domains_on_volume() -> Vec<String> {
+    domains_listed().unwrap_or_default()
+}
+
+/// BLKBUSY (SR10274): the domains on the volume, or `Err` when the volume refused the listing (an absent folder is an
+/// empty list).
+fn domains_listed() -> Result<Vec<String>, ()> {
     let mut v: Vec<String> = Vec::new();
-    if let Ok(ents) = store_mt().read_dir(&path()) {
-        for e in ents {
+    match store_mt().read_dir(&path()) {
+        Err(crate::fs::vfs::VfsError::NoSuchPath) => {}
+        Err(_) => return Err(()),
+        Ok(ents) => for e in ents {
             if !matches!(e.kind, crate::fs::vfs::NodeKind::File) {
                 continue;
             }
@@ -295,18 +304,20 @@ fn domains_on_volume() -> Vec<String> {
             if prefs_core::files::valid_domain(d) && !v.iter().any(|x| x == d) {
                 v.push(String::from(d));
             }
-        }
+        },
     }
-    v
+    Ok(v)
 }
 
-/// Read one domain file (or its orphaned `.new`): `Ok(None)` = absent, `Err` = refused.
-fn read_domain(d: &str) -> Result<Option<PrefTree>, ()> {
+/// Read one domain file (or its orphaned `.new`): `Ok(None)` = absent, `Err` = refused. BLKBUSY (SR10274): the refusal's
+/// kind — `Err(true)` = the volume refused a READ of the domain or its `.new` (worth one re-read), `Err(false)` = the
+/// domain file did not parse; a refused read is never "absent".
+fn read_domain(d: &str) -> Result<Option<PrefTree>, bool> {
     let p = domain_path(d);
     let tmp = alloc::format!("{}.new", p);
-    match read_all(&p) {
-        Some(t) => parse_said(&p, &t).map(Some).map_err(|_| ()),
-        None => match read_all(&tmp).map(|t| parse_said(&tmp, &t)) {
+    match read_all_strict(&p).map_err(|_| true)? {
+        Some(t) => parse_said(&p, &t).map(Some).map_err(|_| false),
+        None => match read_all_strict(&tmp).map_err(|_| true)?.map(|t| parse_said(&tmp, &t)) {
             Some(Ok(tr)) => {
                 serial_println!("[prefs] adopted {} (the swap was interrupted)", tmp);
                 Ok(Some(tr))
@@ -316,23 +327,56 @@ fn read_domain(d: &str) -> Result<Option<PrefTree>, ()> {
     }
 }
 
+/// BLKBUSY (SR10274, condition 5): the wait before the one re-read of a refused domain, which never hangs: x86 sleeps 50 ms
+/// in a task at preempt-off count 0 (a no-op outside a task: the re-read is then immediate); aarch64, and x86 with the
+/// count held, spin 50 ms on `arch::ms` (aarch64 `sleep_ticks` never wakes where the timer is not live, QEMU raspi4b,
+/// and unmasks on return).
+fn reread_wait() {
+    #[cfg(target_arch = "x86_64")]
+    if !crate::arch::sched::preemptoff::witness().0 {
+        crate::arch::sched::sleep_ms(50);
+        return;
+    }
+    let t0 = crate::arch::ms();
+    while crate::arch::ms().saturating_sub(t0) < 50 {
+        core::hint::spin_loop();
+    }
+}
+
+/// BLKBUSY (SR10274): set when the load could not list `settings/`: every save is held until the next load.
+static LIST_HELD: AtomicBool = AtomicBool::new(false);
+
 /// Read every domain file into the tree (or migrate the old single file, once), then the private-store import.
 fn load() {
     let mut tree = PrefTree::new(); crate::fs::rootacl::stamp_store(&store_mt(), &path()); // MACHINESTOREPLANT (rmbp-ledger B1156): the no-session store's folder is stamped before its first read (a home's path is a no-I/O no-op). LINE-NEUTRAL append, code first
     let (mut held_v, mut disk) = (Vec::new(), Vec::new());
-    for d in domains_on_volume() {
-        match read_domain(&d) {
+    // BLKBUSY (SR10274): a refused listing holds every save and skips the legacy migration (and its save): defaults are never
+    // written over files this load could not read.
+    let listed = domains_listed();
+    let list_ok = listed.is_ok();
+    LIST_HELD.store(!list_ok, Ordering::Release);
+    if !list_ok {
+        serial_println!("[prefs] settings/ listing refused: saves held");
+    }
+    for d in listed.unwrap_or_default() {
+        // BLKBUSY: a domain refused for a READ (not a parse) is re-read once after a short wait before it is held.
+        let mut r = read_domain(&d);
+        if matches!(r, Err(true)) {
+            reread_wait();
+            r = read_domain(&d);
+        }
+        match r {
             Ok(Some(t)) => {
                 prefs_core::files::merge(&mut tree, &t);
                 disk.push(d);
             }
             Ok(None) => {}
-            Err(()) => held_v.push(d),
+            Err(_) => held_v.push(d),
         }
     }
     // R98: the old single file, migrated ONCE — only when no domain file exists yet.
     let mut migrate_legacy = false;
-    if disk.is_empty() && held_v.is_empty() {
+    if disk.is_empty() && held_v.is_empty() && list_ok {
         let lp = legacy_path();
         if let Some(t) = read_all(&lp) {
             match parse_said(&lp, &t) {
@@ -344,7 +388,7 @@ fn load() {
             }
         }
     }
-    let ok = held_v.is_empty();
+    let ok = held_v.is_empty() && list_ok;
     for d in &held_v {
         serial_println!("[prefs] settings/{} refused: its saves are held; fix or delete it", d);
     }
@@ -373,7 +417,7 @@ fn load() {
         } else {
             serial_println!("[prefs] migrate preferences.toml -> settings/ failed: {:?}; the old file stays (R98)", saved.err());
         }
-    } else if clamped > 0 {
+    } else if clamped > 0 && list_ok {
         let _ = save();
     }
 }
@@ -477,6 +521,10 @@ pub fn save() -> Result<usize, String> {
 /// R98: write ONE domain's file by the swap (`<d>.new`, read back, parse = the domain's tree, rename) —
 /// human-readable, the auto-saved line on top and the schema's description above each key. `Ok(keys)`.
 pub fn save_domain(d: &str) -> Result<usize, String> {
+    if LIST_HELD.load(Ordering::Acquire) {
+        serial_println!("[prefs] save held: settings/ could not be listed at load; settings/{} is not written", d); // BLKBUSY (SR10274)
+        return Err(alloc::format!("held: settings/ could not be listed at load"));
+    }
     if held(d) {
         serial_println!("[prefs] save held: settings/{} was refused at load; fix or delete it", d);
         return Err(alloc::format!("held: settings/{} was refused at load", d));
@@ -900,7 +948,7 @@ pub fn selftest() {
     *BY.lock() = Some("tests prefs");
     let tree0 = TREE.lock().clone();
     let load_clamped0 = LOAD_CLAMPED.load(Ordering::Relaxed);
-    let held0 = HELD.load(Ordering::Acquire);
+    let held0 = HELD.load(Ordering::Acquire); let list_held0 = LIST_HELD.swap(false, Ordering::AcqRel); // BLKBUSY (SR10274): the fixture's saves run unheld, as HELD's do. LINE-NEUTRAL
     let (loaded0, saved0) = (LOADED_N.load(Ordering::Relaxed), SAVED_N.load(Ordering::Relaxed));
     HELD.store(false, Ordering::Release);
     HELD_D.lock().clear();
@@ -973,7 +1021,7 @@ pub fn selftest() {
     *HELD_D.lock() = held_d0;
     *ON_DISK.lock() = on_disk0;
     *BY.lock() = None;
-    HELD.store(held0, Ordering::Release);
+    HELD.store(held0, Ordering::Release); LIST_HELD.store(list_held0, Ordering::Release); // BLKBUSY (SR10274). LINE-NEUTRAL
     LOADED_N.store(loaded0, Ordering::Relaxed);
     LOAD_CLAMPED.store(load_clamped0, Ordering::Relaxed);
     SAVED_N.store(saved0, Ordering::Relaxed);
