@@ -96,8 +96,9 @@ fn brk() -> u64 {
 
 /// Bytes the heap can still grow by inside the ELF window (0 when the window base is unknown).
 fn room() -> u64 {
-    let Some(base) = vein_ring3::win::landmark_base() else { return 0 };
-    let top = base + una_abi::USER_XWIN_OFF + una_abi::USER_WINDOW_BYTES;
+    // VUGF2 review condition 7: the ELF window's top is the arch's own constant (USER_XWIN_VA_X86 / _ARM through
+    // `una_abi::USER_XWIN_VA`), not the window landmark plus an offset (on aarch64 the landmark is not the window base).
+    let top = una_abi::USER_XWIN_VA + una_abi::USER_WINDOW_BYTES;
     top.saturating_sub(stack_bytes()).saturating_sub(4096).saturating_sub(brk())
 }
 
@@ -254,11 +255,8 @@ impl App {
             return Step::Redraw(false); // one sheet at a time; the one up answers
         }
         self.token = self.token.wrapping_add(1);
-        let msg = session::sheet_text(&self.s.name);
-        let btns: [&[u8]; 3] = [session::SHEET_BUTTONS[0].as_bytes(), session::SHEET_BUTTONS[1].as_bytes(), session::SHEET_BUTTONS[2].as_bytes()];
-        let mut body = [0u8; 256];
-        let r = match una_abi::dialog_body(self.token, msg.as_bytes(), b"", &btns, &mut body) {
-            Some(n) => vein_ring3::bus::ask(una_abi::BUS_VERB_SHEET, &body[..n], &mut []).map(|_| 0).unwrap_or_else(|e| e),
+        let r = match sheet_body(self.token, &self.s.name) {
+            Some(body) => vein_ring3::bus::ask(una_abi::BUS_VERB_SHEET, &body, &mut []).map(|_| 0).unwrap_or_else(|e| e),
             None => una_abi::EINVAL,
         };
         line(&format!("[vugcad] close dirty=1 -> sheet token={} r={r}", self.token));
@@ -372,6 +370,31 @@ impl App {
                     r |= self.close(Ask::Open(p)) != Step::Redraw(false);
                 }
             }
+        }
+    }
+}
+
+/// The close sheet's DIALOG2 body for `name` (VUGF2 review condition 9): sized from the bus frame (`BUS_FRAME_MAX` less
+/// the header) and what `bus::ask` sends (`vein_ring3::bus::BODY_MAX`); a name too long for it is cut at a character
+/// boundary and marked with an ellipsis, so a long file name still raises the sheet instead of a refusal. `None` only
+/// when even an empty name cannot fit.
+fn sheet_body(token: u8, name: &str) -> Option<Vec<u8>> {
+    let cap = (una_abi::BUS_FRAME_MAX - una_abi::BUS_HDR_LEN).min(vein_ring3::bus::BODY_MAX);
+    let btns: [&[u8]; 3] = [session::SHEET_BUTTONS[0].as_bytes(), session::SHEET_BUTTONS[1].as_bytes(), session::SHEET_BUTTONS[2].as_bytes()];
+    let mut out = alloc::vec![0u8; cap];
+    let mut cut = name.len();
+    loop {
+        let shown = if cut == name.len() { String::from(name) } else { format!("{}\u{2026}", &name[..cut]) };
+        if let Some(n) = una_abi::dialog_body(token, session::sheet_text(&shown).as_bytes(), b"", &btns, &mut out) {
+            out.truncate(n);
+            return Some(out);
+        }
+        if cut == 0 {
+            return None;
+        }
+        cut -= 1;
+        while !name.is_char_boundary(cut) {
+            cut -= 1;
         }
     }
 }
@@ -559,7 +582,7 @@ pub extern "C" fn _start() -> ! {
         ptr: (0.0, 0.0),
         buttons: 0,
         asking: None,
-        token: 0,
+        token: { let t = now_ms(); (t ^ (t >> 8) ^ (t >> 16)) as u8 }, // VUGF2 review condition 1: a first token salted by the clock (SYS_GETPID is aarch64-only), so a stale answer to a previous tenant's sheet does not match this one
         hold: false,
     };
     if arg1 == Some("--selftest") {
@@ -590,7 +613,9 @@ pub extern "C" fn _start() -> ! {
             redraw = false;
         }
         // Park until the ring MAY be non-empty (dequeues nothing), then drain it to -EAGAIN; the mailbox after.
-        sys(una_abi::SYS_INPUT_WAIT, 0, 0, 0, 0);
+        if sys(una_abi::SYS_INPUT_WAIT, 0, 0, 0, 0) < 0 {
+            sleep_ms(16); // VUGF2 review condition 8: a refused wait (-EINVAL off a private slot) must not spin the loop
+        }
         loop {
             let ev = sys(una_abi::SYS_INPUT_POLL, 0, 0, 0, 0);
             if ev == EAGAIN || ev < 0 {
