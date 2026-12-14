@@ -48,14 +48,23 @@ const EDL: &str = "STRIAEDL.EDL";
 const REEL: &str = "STRIAREL.WEBM";
 
 /// The fixture's shape (R2.7, R4.3): 25 fps; event 001 shows source ticks 12.. at out 0..10, event 002 source ticks
-/// 30.. at out 10..20 with a 4-step dissolve from 001's handle (source ticks 22..26); the sound is two runs of 10 ticks
-/// from source ticks 12 and 30.
+/// 30.. at out 10..20 with a 4-step dissolve from 001's handle (source ticks 22..26); the sound is two unity runs cut at
+/// out tick `A_CUT`: source ticks 12.. at out 0..14 and 34.. at out 14..20.
+///
+/// DESIGN vs CODE (R4.3 put the sound cut at out 10, under the dissolve): timeline_core `Timeline::crossfade_of`
+/// (lib.rs, NLE3b/STRIAXFADEPAIRTOP) makes an audio cut that sits at a video dissolve between the same sources an
+/// audio CROSSFADE of the dissolve's length, so R4.3's sound was three runs, the middle one two layers (measured:
+/// `:: STRIA: unfit-layer run=1 out_t=10 len=4 layers=2 …`, runs-cut1.txt x86 run 12). The code wins: the sound cut
+/// moves to the dissolve's end, where no transition pairs it, and both runs stay unity.
 const STEPS: usize = 20;
 const CUT_SRC: i64 = 12;
 const IN_SRC: i64 = 30;
 const OUT_SRC: i64 = 22;
 const DISSOLVE: i64 = 4;
 const RUN_TICKS: i64 = 10;
+/// The sound's cut (out tick) and each run's (source start tick, length in ticks).
+const A_CUT: i64 = RUN_TICKS + DISSOLVE;
+const A_RUNS: [(i64, i64); 2] = [(CUT_SRC, A_CUT), (IN_SRC + DISSOLVE, STEPS as i64 - A_CUT)];
 /// The sound mutation's shift (1 ms at 44.1 kHz): each reference span must differ from itself shifted by it (R2.7).
 const SHIFT: usize = 44;
 /// The sentinel the live and room legs paint before they run (R2.7).
@@ -188,6 +197,9 @@ impl Res {
 struct Ref {
     expect: [u64; STEPS],
     spans: [Vec<i16>; 2],
+    /// Each run's length in sample frames (`A_RUNS`).
+    ns: [usize; 2],
+    /// Both runs together.
     n: usize,
     ch: usize,
 }
@@ -285,13 +297,13 @@ fn reference(reel: &Demuxer, tb: Timebase) -> Result<Ref, &'static str> {
     let inf = src.info();
     let (rate, ch) = (inf.rate, inf.channels as usize);
     let _ = at;
-    let n = render::samples(tb.to_ns(RUN_TICKS), rate) as usize;
-    let starts = [render::samples(tb.to_ns(CUT_SRC), rate) as usize, render::samples(tb.to_ns(IN_SRC), rate) as usize];
-    let mut spans = [Vec::with_capacity((n + SHIFT) * ch), Vec::with_capacity((n + SHIFT) * ch)];
+    let ns = A_RUNS.map(|(_, len)| render::samples(tb.to_ns(len), rate) as usize);
+    let starts = A_RUNS.map(|(src, _)| render::samples(tb.to_ns(src), rate) as usize);
+    let mut spans = [Vec::with_capacity((ns[0] + SHIFT) * ch), Vec::with_capacity((ns[1] + SHIFT) * ch)];
     let mut dec = audio_core::Decoder::from_source(src);
     let mut buf = alloc::vec![0f32; 4096 * ch];
     let mut f0 = 0usize;
-    let end = starts[1] + n;
+    let end = starts[1] + ns[1];
     while f0 < end {
         let got = audio_core::AudioDecoder::next(&mut dec, &mut buf).map_err(|_| "unfit-sound")?;
         if got == 0 {
@@ -299,7 +311,7 @@ fn reference(reel: &Demuxer, tb: Timebase) -> Result<Ref, &'static str> {
         }
         for i in 0..got {
             let f = f0 + i;
-            for (s, &st) in spans.iter_mut().zip(starts.iter()) {
+            for ((s, &st), &n) in spans.iter_mut().zip(starts.iter()).zip(ns.iter()) {
                 if f + SHIFT >= st && f < st + n {
                     for c in 0..ch {
                         s.push(to_i16(buf[i * ch + c]) as i16);
@@ -309,12 +321,12 @@ fn reference(reel: &Demuxer, tb: Timebase) -> Result<Ref, &'static str> {
         }
         f0 += got;
     }
-    for s in &spans {
+    for (s, &n) in spans.iter().zip(ns.iter()) {
         if s.len() != (n + SHIFT) * ch || s[SHIFT * ch..] == s[..n * ch] {
             return Err("unfit-sound");
         }
     }
-    Ok(Ref { expect, spans, n, ch })
+    Ok(Ref { expect, spans, ns, n: ns[0] + ns[1], ch })
 }
 
 /// After the film leg (its session dropped): legs ref, offline, live, room, then the ONE end line.
@@ -394,12 +406,22 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
                             });
                             if !unity {
                                 res.fail("unfit-layer");
+                                // which layer property is off, said once per refused run (the measurer reads it)
+                                if let Some(a) = r.audio_run(ri) {
+                                    let mut l = crate::Line::new(b":: STRIA: unfit-layer run=");
+                                    l.put(alloc::format!("{} out_t={} len={} layers={}", ri, a.out_t, a.len, a.layers.len()).as_bytes());
+                                    for y in a.layers.iter() {
+                                        l.put(alloc::format!(" [trk={} src_t={} gain_cdb={} pan={}/{} env={}/{}]", y.track, y.src_t, y.gain_cdb, y.pan_cq8, y.pan_to, y.env[0], y.env[1]).as_bytes());
+                                    }
+                                    l.put(b" ::");
+                                    l.wire();
+                                }
                             }
                             match r.run_pcm(&mut p.reels, ri, false) {
                                 Ok(Some((n, pcm, None))) => {
                                     pcm_n += pcm.len() / rf.ch;
                                     fold(&mut off_hash, &pcm);
-                                    if n as usize == rf.n && pcm.len() == rf.n * rf.ch && rf.spans.get(ri).is_some_and(|sp| pcm[..] == sp[SHIFT * rf.ch..]) {
+                                    if rf.ns.get(ri).is_some_and(|&rn| n as usize == rn && pcm.len() == rn * rf.ch) && rf.spans.get(ri).is_some_and(|sp| pcm[..] == sp[SHIFT * rf.ch..]) {
                                         runs_eq += 1;
                                     }
                                 }
@@ -415,7 +437,7 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         if pics != STEPS || pics_n != STEPS {
             res.fail("pics");
         }
-        if runs_eq != 2 || runs_n != 2 || pcm_n != 2 * rf.n {
+        if runs_eq != 2 || runs_n != 2 || pcm_n != rf.n {
             res.fail("pcm");
         }
         res.pics = Some((pics, STEPS));
@@ -457,7 +479,7 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
     if p.stopped.is_some() || eq != shown || (shown == 0 && !timeout) {
         res.fail("live");
     }
-    if tap.pcm_taken != (2 * rf.n) as u64 || tap.pcm_hash != off_hash {
+    if tap.pcm_taken != rf.n as u64 || tap.pcm_hash != off_hash {
         if !timeout {
             res.fail("live-pcm");
         }

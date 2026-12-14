@@ -73,7 +73,13 @@ pub fn exit(code: u64) -> ! {
 /// `SYS_STAT(path)`: the file's size, or -errno (a directory is -EISDIR).
 pub fn stat_size(path: &[u8]) -> Result<u64, i64> {
     let mut st = [0u8; USER_STAT_LEN];
-    let r = sys(SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0);
+    let mut r = sys(SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0);
+    let mut again = 0u64; // STRIAHOME: an -EIO/-EBUSY/-EAGAIN is asked again (read_file's rule); -ENOENT is an answer
+    while (r == una_abi::EIO || r == una_abi::EBUSY || r == una_abi::EAGAIN) && again < READ_RETRIES {
+        again += 1;
+        sleep_ms(20 * again);
+        r = sys(SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0);
+    }
     if r < 0 {
         return Err(r);
     }
@@ -97,6 +103,9 @@ fn path_read(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
     sys(SYS_PATH_READ, req.as_ptr() as u64, n as u64, out.as_mut_ptr() as u64, cap as u64)
 }
 
+/// How many times one chunk is asked again after a refusal (20, 40, … ms apart: 720 ms at most per chunk).
+const READ_RETRIES: u64 = 8;
+
 /// Read a whole file of at most `max` bytes. `Err(code)`: the first refusal (-E2BIG when it is over `max`).
 pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
     let size = match stat_size(path) {
@@ -114,7 +123,15 @@ pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
     let mut n = 0usize;
     while n < size {
         let step = PATH_IO_MAX.min(size - n);
-        let r = path_read(path, n as u64, &mut v[n..n + step]);
+        let mut r = path_read(path, n as u64, &mut v[n..n + step]);
+        // STRIAHOME: a transient refusal (x86 QEMU's usb stick answered -EIO mid-file while the xHCI loan was
+        // held, runs-cut1.txt run 8) is asked again at the same offset, a bounded number of times.
+        let mut again = 0u64;
+        while r < 0 && r != ENOSYS && again < READ_RETRIES {
+            again += 1;
+            sleep_ms(20 * again);
+            r = path_read(path, n as u64, &mut v[n..n + step]);
+        }
         if r < 0 {
             if n == 0 && r == ENOSYS {
                 return read_open(path, max);

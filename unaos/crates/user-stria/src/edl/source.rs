@@ -132,13 +132,17 @@ impl Reels {
             if s.seq_path.is_some() {
                 return Err(err(alloc::format!("sequence-unsupported reel={}", s.reel), alloc::format!("Reel {} is an image sequence: not read in this version.", s.reel)));
             }
-            let found = [".MP4", ".WEBM", ".MKV", ".WAV"].iter().map(|x| alloc::format!("{}/{}{}", dir, s.reel, x)).find(|p| crate::sys::stat_size(p.as_bytes()).is_ok());
+            let mut codes = alloc::string::String::new(); // each probe's refusal, for the reason line
+            let found = [".MP4", ".WEBM", ".MKV", ".WAV"].iter().map(|x| alloc::format!("{}/{}{}", dir, s.reel, x)).find(|p| match crate::sys::stat_size(p.as_bytes()) {
+                Ok(_) => true,
+                Err(e) => { codes.push_str(&alloc::format!("{}{}", if codes.is_empty() { "" } else { "," }, e)); false }
+            });
             let Some(path) = found else {
                 let d = alloc::format!("{}/{}", dir, s.reel);
                 if crate::sys::stat_size(d.as_bytes()) == Err(una_abi::EISDIR) {
                     return Err(err(alloc::format!("sequence-unsupported reel={}", s.reel), alloc::format!("Reel {} is an image sequence: not read in this version.", s.reel)));
                 }
-                return Err(err(alloc::format!("reel-missing reel={}", s.reel), alloc::format!("No file for reel {} beside the EDL.", s.reel)));
+                return Err(err(alloc::format!("reel-missing reel={} codes={}", s.reel, codes), alloc::format!("No file for reel {} beside the EDL.", s.reel)));
             };
             let (demux, bytes) = match given.filter(|g| g.0 == path) {
                 Some((_, d)) => (d.share(), d.bytes().len()),

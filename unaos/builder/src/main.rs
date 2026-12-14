@@ -284,14 +284,16 @@ fn testf_generated(name: &str) -> Option<Vec<u8>> {
         "TEST.CSV" => text("format,kind,container\nwav,audio,riff\nflac,audio,flac\nopus,audio,ogg\npng,image,png\n\"quoted, field\",text,csv\n"),
         // STRIAHOME C5 (LEDGER SR1386; DESIGN-CUT0-CUT1.md R2.6, R3.1, R3.3, R4.3): STRIA.ELF's self-test manifest (read
         // only when the kernel's `tests stria` spawns it on TEST.WEBM) and the fixture EDL its legs play: reel STRIAREL
-        // (the WEBM row of its own, TEST.WEBM's bytes), two cuts with a 4-frame dissolve at the second, two audio cuts.
+        // (the WEBM row of its own, TEST.WEBM's bytes), two cuts with a 4-frame dissolve at the second, two audio cuts
+        // cut at the dissolve's END (out 14): timeline_core `crossfade_of` pairs an audio cut AT a same-source dissolve
+        // into an audio crossfade, which R4.3's cut at out 10 was (STRIAHOME, measured in runs-cut1.txt x86 run 12).
         "STRIA.SELFTEST" => text("# STRIAHOME: STRIA.ELF's self-test, read only when argv[1] is this directory's `film` row\nfilm TEST.WEBM\nedl STRIAEDL.EDL\nreel STRIAREL.WEBM\n"),
         "STRIAEDL.EDL" => text("TITLE: STRIAEDL\nFCM: NON-DROP FRAME\n* UNA FPS 25\n* UNA SOURCE STRIAREL 00:00:02:17\n\n\
 001  STRIAREL V     C        00:00:00:12 00:00:00:22 00:00:00:00 00:00:00:10\n\
 002  STRIAREL V     C        00:00:00:22 00:00:00:22 00:00:00:10 00:00:00:10\n\
 002  STRIAREL V     D    004 00:00:01:05 00:00:01:15 00:00:00:10 00:00:00:20\n\
-003  STRIAREL A     C        00:00:00:12 00:00:00:22 00:00:00:00 00:00:00:10\n\
-004  STRIAREL A     C        00:00:01:05 00:00:01:15 00:00:00:10 00:00:00:20\n"),
+003  STRIAREL A     C        00:00:00:12 00:00:01:01 00:00:00:00 00:00:00:14\n\
+004  STRIAREL A     C        00:00:01:09 00:00:01:15 00:00:00:14 00:00:00:20\n"),
         _ => None,
     }
 }
@@ -857,7 +859,7 @@ fn main() {
     if std::env::var("UNAOS_KEYBOOT_DEFER").is_ok() { feats.push("keyboot_defer"); }
     // AUTOLOCK3 (rmbp-ledger B875): `tests autolock` reads its credential from the card's staged fixture file. Kept in sync with arroyo's map.
     if std::env::var("UNAOS_AUTOLOCK_FIXTURE").is_ok() { feats.push("autolock_fixture"); }
-    if std::env::var("UNAOS_TESTS_AT_BOOT").is_ok() { feats.push("tests-at-boot"); }
+    if std::env::var("UNAOS_TESTS_AT_BOOT").is_ok_and(|v| !v.is_empty()) { feats.push("tests-at-boot"); } // STRIAHOME: arroyo reads `[ -n ]` (an empty knob is OFF, `${UNAOS_TESTS_AT_BOOT-1}` keeps it empty); this list must agree or the banner lies
     if std::env::var("UNAOS_CENSUS").is_ok() { feats.push("census"); } // QUIETBOOT (R80): every census sampler on at boot. Kept in sync with arroyo.
     // BT-BOND M1 / HOLOCRON SELFTESTS: UNAOS_HCRONST=1 arms the store's two BOOT-TIME-WRITE selftests
     // (`holocron::selftest_once`, `btbond::selftest_once`). Its own knob and NOT part of

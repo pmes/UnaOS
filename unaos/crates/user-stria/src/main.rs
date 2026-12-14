@@ -833,7 +833,11 @@ pub fn open_edl(win: &mut Win, path: &str, room: Option<usize>, given: Option<(&
             Ok(p)
         }
         Err(r) => {
-            Line::new(b":: STRIA: open path=").put(path.as_bytes()).put(b" -> FAIL reason=").put(r.reason.as_bytes()).put(b" ::").wire();
+            // a room override is the self-test's room leg only (selftest.rs), whose refusal is the leg's subject: it is said
+            // `REFUSED`, so the lane's fault scan (arroyo `scan_serial_faults`, `-> FAIL`) does not read the asked-for
+            // refusal as a fault; the leg's own verdict is in the end line (`edl_room=`)
+            let verdict: &[u8] = if room.is_some() { b" -> REFUSED reason=" } else { b" -> FAIL reason=" };
+            Line::new(b":: STRIA: open path=").put(path.as_bytes()).put(verdict).put(r.reason.as_bytes()).put(b" ::").wire();
             say(win, "Stria", &[&ui::fit(path, 99), &r.say]);
             Err(r)
         }
