@@ -4573,6 +4573,33 @@ build_user_stria_x86() {
     echo -e "${COLOR_GREEN}✅ x86 ring-3 Stria app: STRIA-X86.ELF${COLOR_RESET}"
 }
 
+# VUGF2 C4 (DESIGN §R2.2, §R3.4): the generic x86 ELF-window recipe — the build_user_stria_x86 shape with the link
+# script, the bin and the target dir as parameters (a second bin of a crate builds in its own target dir), and the
+# stack as ONE variable read twice: `-z stack-size=` (the loader's PT_GNU_STACK) and `--defsym=__una_stack_bytes=`
+# (the program's room arithmetic). Used by VUGCAD only; moving the other x86 apps onto it is owed in their own rows.
+build_user_xwin_x86() {   # $1 crate dir, $2 NAME (target/<NAME>-X86.ELF), $3 what, $4 link script, $5 bin, $6.. cargo args
+    local crate="$1" name="$2" what="$3" ld="$4" exe="$5"; shift 5
+    local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
+    local tdir="${WORKSPACE_DIR}/crates/${crate}/target"; [ "$exe" = "$crate" ] || tdir="${tdir}/${exe}"
+    local f="${WORKSPACE_DIR}/target/${name}-X86.ELF"
+    echo -e "${COLOR_YELLOW}⚡ Building x86 ring-3 ${what} (crates/${crate} --bin ${exe} → target/${name}-X86.ELF, ELF window)...${COLOR_RESET}"
+    mkdir -p "${WORKSPACE_DIR}/target"
+    cd "$WORKSPACE_DIR/crates/${crate}"
+    local stack=0x40000   # one number: the PT_GNU_STACK the loader reads and the symbol the program reads
+    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/${crate}/${ld} -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=${stack} -C link-arg=--defsym=__una_stack_bytes=${stack}" \
+      cargo build --release -Z json-target-spec --target "${WORKSPACE_DIR}/x86_64-unknown-none.json" --target-dir "$tdir" --bin "$exe" "$@"
+    cd "$WORKSPACE_DIR"
+    emit_user_syms "${tdir}/x86_64-unknown-none/release/${exe}" "${name}"
+    "$TOOLBIN/llvm-objcopy" --strip-all "${tdir}/x86_64-unknown-none/release/${exe}" "$f"
+    [ -s "$f" ] || { echo -e "${COLOR_RED}ERROR: ${name}-X86.ELF missing/empty — x86 ${name} build failed${COLOR_RESET}"; exit 1; }
+    local pmach; pmach="$(od -An -tx1 -j18 -N2 "$f" | tr -d ' \n')"
+    [ "$pmach" = "3e00" ] || { echo -e "${COLOR_RED}ERROR: ${name}-X86.ELF e_machine is ${pmach}, want 3e00 (EM_X86_64=62 LE)${COLOR_RESET}"; exit 1; }
+    user_elf_window_check "$f" "${name}-X86.ELF"
+    una_res_stamp "${WORKSPACE_DIR}/crates/${crate}" "$f"
+    echo -e "${COLOR_GREEN}✅ x86 ring-3 ${what}: ${name}-X86.ELF${COLOR_RESET}"
+}
+build_user_vugcad_x86() { build_user_xwin_x86 user-vug VUGCAD "Vug" user-vugcad-x86.ld vugcad --features cad; }   # VUGF2
+
 # HOLOCRON2 (rmbp-ledger B355, R82): build HOLOCRON.ELF — Holocron, the metal's secrets handler (crates/user-holocron
 # linking holocron_core: verbs 144..=151 over the BANDY3 mailbox, the store over SYS_PATH_* on the UnaFS root, the
 # ring KDF through SYS_KDF) → target/HOLOCRON-X86.ELF, staged by the builder as APPS/HOLOCRON.ELF. The
@@ -4652,16 +4679,18 @@ PY
 # the syscall stub is `svc #0` (vein_ring3 sys.rs; aether sys.rs:14), RING3EXEC's `exec` fact is x86's.
 # $1 crate dir name, $2 staged NAME (target/<NAME>.ELF, APPS-ARM/<NAME>.syms), $3 what it is (for the log), $4.. extra
 # cargo args (an explicit --target for a crate whose .cargo/config.toml defaults to x86, --features).
-build_user_xwin_aarch64() {
-    local crate="$1" name="$2" what="$3"; shift 3
+build_user_xwin_aarch64() {   # $1 crate dir, $2 NAME, $3 what, $4 link script (in the crate dir), $5 bin, $6.. cargo args
+    local crate="$1" name="$2" what="$3" ld="$4" exe="$5"; shift 5
+    local tdir="${WORKSPACE_DIR}/crates/${crate}/target"; [ "$exe" = "$crate" ] || tdir="${tdir}/${exe}"   # VUGF2 C4: a second bin of a crate builds apart
     local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
     echo -e "${COLOR_YELLOW}⚡ Building aarch64 ring-3 ${what} (crates/${crate} → target/${name}.ELF, ELF window)...${COLOR_RESET}"
     mkdir -p "${WORKSPACE_DIR}/target"
     cd "$WORKSPACE_DIR/crates/${crate}"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/${crate}/${crate}.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000" \
-      cargo build --release -Z json-target-spec "$@"
+    local stack=0x40000   # VUGF2 §R3.4: one number: the PT_GNU_STACK the loader reads and the symbol the program reads
+    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/${crate}/${ld} -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=${stack} -C link-arg=--defsym=__una_stack_bytes=${stack}" \
+      cargo build --release -Z json-target-spec --target-dir "$tdir" --bin "$exe" "$@"
     cd "$WORKSPACE_DIR"
-    local bin="${WORKSPACE_DIR}/crates/${crate}/target/aarch64-base/release/${crate}" f="${WORKSPACE_DIR}/target/${name}.ELF" out
+    local bin="${tdir}/aarch64-base/release/${exe}" f="${WORKSPACE_DIR}/target/${name}.ELF" out
     # PROFILE2 M3's symbol table, BEFORE the strip — emit_user_syms' llvm-nm line, written to target/APPS-ARM/ and not
     # target/APPS/: the x86 builds own target/APPS/<NAME>.syms under the SAME names, and one tree builds both arches
     # (`tools/flame <log> --apps target/APPS-ARM` for an aarch64 capture). Warns, never fails the build.
@@ -4692,11 +4721,11 @@ PY
     una_res_stamp "${WORKSPACE_DIR}/crates/${crate}" "$f"  # APPRES (B398): icon, name, signature, version — after the fit check, as the x86 fns order it
     echo -e "${COLOR_GREEN}✅ aarch64 ring-3 ${what}: ${name}.ELF${COLOR_RESET}"
 }
-build_user_lumen_aarch64()  { build_user_xwin_aarch64 user-lumen  LUMEN  "Lumen app" --features cryptocore; }   # VEINTLS (SR36): the product crypto provider, as build_user_lumen_x86
-build_user_midden_aarch64() { build_user_xwin_aarch64 user-midden MIDDEN "Midden app"; }
-build_user_una_aarch64()    { build_user_xwin_aarch64 user-una    UNA    "Una IDE"; }
-build_user_aether_aarch64() { build_user_xwin_aarch64 user-aether AETHER "Aether app" --target "${WORKSPACE_DIR}/aarch64-base.json"; }   # its .cargo/config.toml defaults to x86_64-unknown-none.json
-build_user_stria_aarch64()  { build_user_xwin_aarch64 user-stria  STRIA  "Stria app" --target "${WORKSPACE_DIR}/aarch64-base.json"; }   # STRIAMETAL (SR139): its .cargo/config.toml defaults to x86_64-unknown-none.json, as Aether's
+build_user_lumen_aarch64()  { build_user_xwin_aarch64 user-lumen  LUMEN  "Lumen app"  user-lumen.ld  user-lumen  --features cryptocore; }   # VEINTLS (SR36): the product crypto provider, as build_user_lumen_x86
+build_user_midden_aarch64() { build_user_xwin_aarch64 user-midden MIDDEN "Midden app" user-midden.ld user-midden; }
+build_user_una_aarch64()    { build_user_xwin_aarch64 user-una    UNA    "Una IDE"    user-una.ld    user-una; }
+build_user_aether_aarch64() { build_user_xwin_aarch64 user-aether AETHER "Aether app" user-aether.ld user-aether --target "${WORKSPACE_DIR}/aarch64-base.json"; }   # its .cargo/config.toml defaults to x86_64-unknown-none.json
+build_user_stria_aarch64()  { build_user_xwin_aarch64 user-stria  STRIA  "Stria app"  user-stria.ld  user-stria  --target "${WORKSPACE_DIR}/aarch64-base.json"; }   # STRIAMETAL (SR139): its .cargo/config.toml defaults to x86_64-unknown-none.json, as Aether's
 
 # VEINTLS (SR36): NET.ELF runs on vein_ring3 (the transport LUMEN uses: verified TLS 1.3 with tls_core), linked at
 # the ELF window (RING3ABI2's user-net-x86.ld, taken verbatim) and built `--features cryptocore`.
@@ -4861,6 +4890,7 @@ build_kernel_aarch64() {
 # --- Launch Functions ---
 
 launch_x86_64() {
+    rm -f "${WORKSPACE_DIR}/target/VUGCAD-X86.ELF"   # VUGF2 §C8: this recipe does not build VUGCAD; a stale one must not ride into its image
     build_user_hello_x86   # U2: target/hello.bin — the builder copies it onto the ESP
     build_user_stat_x86    # WINX-5: target/STAT-X86.ELF — staged as STAT.ELF for `run`/`bg`
     build_user_vug_x86     # WINX-7: target/VUG-X86.ELF — staged as VUG.ELF for `run`/`bg`
@@ -5933,6 +5963,7 @@ test_x86_64() {
     build_user_una_x86      # UNAMETAL (SR90): target/UNA-X86.ELF — staged as APPS/UNA.ELF
     build_user_aether_x86  # AETHERMETAL (SR66): target/AETHER-X86.ELF — staged as APPS/AETHER.ELF (+ system/doc/welcome.html)
     build_user_stria_x86   # STRIAMETAL (SR139): target/STRIA-X86.ELF — staged as APPS/STRIA.ELF
+    build_user_vugcad_x86  # VUGF2: target/VUGCAD-X86.ELF — staged as APPS/VUGCAD.ELF
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
@@ -10106,6 +10137,7 @@ esp_x86() {
     build_user_una_x86      # UNAMETAL (SR90): target/UNA-X86.ELF — staged as APPS/UNA.ELF
     build_user_aether_x86  # AETHERMETAL (SR66): target/AETHER-X86.ELF — staged as APPS/AETHER.ELF (+ system/doc/welcome.html)
     build_user_stria_x86   # STRIAMETAL (SR139): target/STRIA-X86.ELF — staged as APPS/STRIA.ELF
+    build_user_vugcad_x86  # VUGF2: target/VUGCAD-X86.ELF — staged as APPS/VUGCAD.ELF
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
@@ -10157,6 +10189,7 @@ esp_x86() {
 # builder/src/vm_image.rs); no host mkfs/hdiutil. Writes ONLY to target/vm/ (never disturbs the
 # target/ state the test harness uses) and prints the image path + sha256.
 vm_image() {
+    rm -f "${WORKSPACE_DIR}/target/VUGCAD-X86.ELF"   # VUGF2 §C8: this recipe does not build VUGCAD; a stale one must not ride into its image
     # SOURCE-ALONG: the VM image's ESP is a FIXED 64 MiB FAT (vm_image.rs ESP_BYTES) built by
     # copying whatever sits in target/x86_64_esp — so a SRC.TGZ left there by an earlier esp-x86
     # would silently ride along and eat the budget. Media packaging for the VM image is out of this
@@ -10208,6 +10241,7 @@ vm_image() {
 # ESP is packaged first (so EFI/ + kernel.elf populate the volume), then builds a partitioned image
 # (MBR@LBA0 -> BPB) and a superfloppy (BPB@LBA0). Test with `UNAOS_FATIMG=1 ./arroyo test`.
 fat_img() {
+    rm -f "${WORKSPACE_DIR}/target/VUGCAD-X86.ELF"   # VUGF2 §C8: this recipe does not build VUGCAD; a stale one must not ride into its image
     # SOURCE-ALONG stays OFF for the FAT test fixtures: these are size-budgeted images (96 MiB FAT32,
     # 32 MiB FAT16) whose contents the kernel's read-only FAT tests enumerate — a multi-MiB SRC.TGZ
     # is neither wanted nor budgeted there. Also strip one left by a previous esp-x86 run.
