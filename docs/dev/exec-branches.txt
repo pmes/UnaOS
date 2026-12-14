@@ -2447,7 +2447,7 @@ refs/remotes/origin/exec-rmbp-striawordroad 672feab4 IN-FLIGHT cloud            
 refs/remotes/origin/exec-rmbp-vugpattern   96c5a03c IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-vugvolgeneral bb7f0b5c IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-vugfeasupports b31ea4cf IN-FLIGHT cloud                     2026-12-14
-refs/remotes/origin/exec-rmbp-amberusage   075d3b7a IN-FLIGHT cloud                     2026-12-14
+refs/remotes/origin/exec-rmbp-amberusage   8b564663 IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-striarender  7ea61203 IN-FLIGHT cloud                     2026-12-14
 refs/remotes/origin/exec-rmbp-vugstudy     8b8eb03c IN-FLIGHT cloud                     2026-12-15
 refs/remotes/origin/exec-rmbp-striahostroads 7ea61203 IN-FLIGHT cloud                     2026-12-15
