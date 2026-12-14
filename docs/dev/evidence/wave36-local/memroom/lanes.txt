@@ -1,0 +1,25 @@
+x86 run2: [memroom] leg=cap slot=1 refused=true reason=cap held_kb=3080
+x86 run2: [mem] REFUSED name=bg-user slot=1 what=heap pool=frames ask_kb=1024 held_kb=3080 room_kb=1016 free_kb=693232 reason=cap n=1 (R90)
+x86 run2: [mem] REFUSED name=bg-user slot=0 what=heap pool=frames ask_kb=1024 held_kb=7184 room_kb=1008 free_kb=9200 reason=global n=1 (R90)
+x86 run2: [memroom] leg=global slot=0 refused=true reason=global held_kb=7184 want_kb=8192 others_kb=0 k_kb=0
+x86 run2: [mem] REFUSED name=bg-user slot=1 what=heap pool=frames ask_kb=1028 held_kb=0 room_kb=1008 free_kb=9200 reason=global n=1 (R90)
+x86 run2: [memroom] leg=second slot=1 refused=true reason=global held_kb=0
+x86 run2: [mem] REFUSED name=bg-user slot=0 what=heap pool=frames ask_kb=1024 held_kb=1028 room_kb=1020 free_kb=695288 reason=cap n=1 (R90)
+x86 run2: [mem] REFUSED name=bg-user slot=0 what=heap pool=frames ask_kb=1024 held_kb=1028 room_kb=1020 free_kb=695288 reason=cap n=1 (R90)
+x86 run2: [memroom] leg=oom launched=1/1 oom_exit_oom=1 oom_exit_1=0
+x86 run2: [memroom] leg=list off=524288 cap=32768 got=32768 rise_kb=32
+x86 run2: [memroom] leg=query cap=4096 hits=372 more=true rise_kb=41
+x86 run2: :: MEMROOM: cap=ok global=ok second=ok kdf=- read=- oom=ok list=ok query=ok leaked_kb=0 cards=0 pool=frames -> PASS ::
+pi raspi4b: [mem] REFUSED name=bg-user slot=0 what=heap pool=frames ask_kb=1028 held_kb=3152 room_kb=944 free_kb=881576 reason=cap n=1 (R90)
+pi raspi4b: [memroom] leg=cap slot=0 refused=true reason=cap held_kb=3152
+pi raspi4b: [mem] REFUSED name=bg-user slot=0 what=heap pool=frames ask_kb=1028 held_kb=7256 room_kb=936 free_kb=9128 reason=global n=1 (R90)
+pi raspi4b: [memroom] leg=global slot=0 refused=true reason=global held_kb=7256 want_kb=8192 others_kb=0 k_kb=0
+pi raspi4b: [mem] REFUSED name=bg-user slot=1 what=heap pool=frames ask_kb=1024 held_kb=76 room_kb=860 free_kb=9052 reason=global n=1 (R90)
+pi raspi4b: [memroom] leg=second slot=1 refused=true reason=global held_kb=76
+pi raspi4b: [mem] REFUSED name=bg-user slot=0 what=heap pool=frames ask_kb=1028 held_kb=1100 room_kb=948 free_kb=883632 reason=cap n=1 (R90)
+pi raspi4b: [task] end name=bg-user slot=0 cause=oom:1100
+pi raspi4b: [mem] REFUSED name=bg-user slot=0 what=heap pool=frames ask_kb=1028 held_kb=1100 room_kb=948 free_kb=883632 reason=cap n=1 (R90)
+pi raspi4b: [memroom] leg=oom launched=1/1 oom_exit_oom=1 oom_exit_1=0
+pi raspi4b: [memroom] leg=list off=524288 cap=32768 got=32768 rise_kb=32
+pi raspi4b: [memroom] leg=query cap=4096 hits=372 more=true rise_kb=41
+pi raspi4b: :: MEMROOM: cap=ok global=ok second=ok kdf=- read=- oom=ok list=ok query=ok leaked_kb=0 cards=0 pool=frames -> PASS ::

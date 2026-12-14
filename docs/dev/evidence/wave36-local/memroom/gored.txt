@@ -1,0 +1,7 @@
+x86 go-red (global term dropped): [memroom] leg=cap slot=1 refused=true reason=cap held_kb=3080
+x86 go-red (global term dropped): [memroom] leg=global slot=0 refused=false reason=- held_kb=65664 want_kb=8192 others_kb=0 k_kb=0
+x86 go-red (global term dropped): [memroom] leg=second slot=1 refused=false reason=cap held_kb=65664
+x86 go-red (global term dropped): [memroom] leg=oom launched=1/1 oom_exit_oom=1 oom_exit_1=0
+x86 go-red (global term dropped): [memroom] leg=list off=524288 cap=32768 got=32768 rise_kb=32
+x86 go-red (global term dropped): [memroom] leg=query cap=4096 hits=372 more=true rise_kb=41
+x86 go-red (global term dropped): :: MEMROOM: cap=ok global=FAIL second=FAIL kdf=- read=- oom=ok list=ok query=ok leaked_kb=0 cards=0 pool=frames -> FAIL ::
