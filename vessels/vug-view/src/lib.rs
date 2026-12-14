@@ -89,7 +89,7 @@ impl Viewer {
             Some(v) => v,
             None => Viewer::new(model::open(path)?, &title, size, preset),
         };
-        v.save_to = Some(std::path::PathBuf::from(vugface_core::session::save_target(path))); // VUGF2 C1: the core's save-target rule if let Some(ph) = v.view.ext.photo.as_mut() { ph.crop.source = Some(p.to_path_buf()); } v.photo_doc = v.view.ext.photo.is_some().then(|| (p.to_path_buf(), photo::PITCH_MM)); // VUGDOCPHOTOREF (SR652): the photo the document is drawn over; VUGFACESAVE (SR534): `<stem>.vug` beside a mesh / photo; VUGFACEPHOTOCROPSAVE (SR640): the photo's own file, where its crop is saved beside
+        v.save_to = Some(std::path::PathBuf::from(vugface_core::session::save_target(path))); /* VUGF2 C1: the core's save-target rule */ if let Some(ph) = v.view.ext.photo.as_mut() { ph.crop.source = Some(p.to_path_buf()); } v.photo_doc = v.view.ext.photo.is_some().then(|| (p.to_path_buf(), photo::PITCH_MM)); // VUGDOCPHOTOREF (SR652): the photo the document is drawn over; VUGFACESAVE (SR534): `<stem>.vug` beside a mesh / photo; VUGFACEPHOTOCROPSAVE (SR640): the photo's own file, where its crop is saved beside
         Ok(v)
     }
 
