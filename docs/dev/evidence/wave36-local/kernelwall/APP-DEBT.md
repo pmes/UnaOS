@@ -19,8 +19,9 @@ mixed, unless every such name is of a mixed file (the device side handing off to
 among them the kernel lock (sync.rs, which names video/lag.rs once), the block layer, the VFS and FAT, the xHCI and
 EHCI drivers, the boot console, the x86 and aarch64 schedulers, the Linux personality's system calls, and the video
 surface. Each owner below is the group such a file names most. A moved file's kernel half stays when it is split; until
-then its size only goes down like every other APP-DEBT file, and a new call into it from a kernel file is counted
-(`handoffs=`) and needs a ledger row naming that kernel file.
+then its size only goes down like every other APP-DEBT file, its mentions of app code only go down (Round 6), and a
+kernel file may name only those of its items that carry an `mitem ... kernel` row (242 of the 254 items kernel files
+named at the seed; the other 12 are app items, named only from the files that named them then).
 
 One row per owner: the program that should hold this code. "Owed program" means no such program exists yet.
 Bytes are each group's ceiling in the gate's registry (`unaos/scripts/kernelwall.registry`); a ceiling only goes down.
@@ -56,8 +57,8 @@ The 25 dependencies by owner: DESKTOP font_core palette_core · MIDDEN midden_co
 
 The 94 files the mention rule moved: arch/aarch64/ga10b_fw.rs (MIDDEN), arch/aarch64/ga10b_ignite.rs (MIDDEN), arch/aarch64/genet.rs (ZIRCON), arch/aarch64/sched.rs (DESKTOP), arch/aarch64/sdmmc_tegra.rs (INSTALLER), arch/x86_64/clockcore.rs (PRINCIPIA), arch/x86_64/elf.rs (MIDDEN), arch/x86_64/interrupts.rs (LUMEN), arch/x86_64/linuxabi/exec.rs (MIDDEN), arch/x86_64/linuxabi/mod.rs (AULE), arch/x86_64/linuxabi/proc.rs (AULE), arch/x86_64/linuxabi/sys.rs (MIDDEN), arch/x86_64/linuxabi/sys2.rs (MIDDEN), arch/x86_64/linuxabi/sys3.rs (MIDDEN), arch/x86_64/linuxabi/vm.rs (MIDDEN), arch/x86_64/sched.rs (DESKTOP), audio/mod.rs (PRINCIPIA), boot.rs (DESKTOP), bootpace.rs (DESKTOP), bootwit.rs (VEIN), bus_route.rs (PRINCIPIA), console.rs (DESKTOP), deadman.rs (DESKTOP), drivers/block.rs (COMSCAN), drivers/dwi2c.rs (PRINCIPIA), drivers/ehci/btbond.rs (HOLOCRON), drivers/ehci/bthid.rs (HOLOCRON), drivers/ehci/mod.rs (DESKTOP), drivers/gpu/gen7_r11.rs (DESKTOP), drivers/hda.rs (DESKTOP), drivers/hda_amp.rs (PRINCIPIA), drivers/hidboot.rs (DESKTOP), drivers/i8042.rs (DESKTOP), drivers/realsense_imu.rs (SONDE), drivers/usb/uac.rs (DESKTOP), drivers/uvc.rs (SONDE), drivers/xhci/ftdi.rs (DESKTOP), drivers/xhci/isoch.rs (SONDE), drivers/xhci/mod.rs (DESKTOP), drivers/xhci/usbnet.rs (DESKTOP), flightring.rs (DESKTOP), fs/attrsys.rs (MIDDEN), fs/bootdisk.rs (INSTALLER), fs/bootfat.rs (HOLOCRON), fs/bootlog.rs (MIDDEN), fs/bootstep.rs (DESKTOP), fs/fat.rs (MIDDEN), fs/nameindex.rs (MIDDEN), fs/removable.rs (DESKTOP), fs/rootacl.rs (PRINCIPIA), fs/rootdisk.rs (MIDDEN), fs/sysleaf.rs (MIDDEN), fs/unafs.rs (MATRIX), fs/unafstime.rs (MIDDEN), fs/vfs.rs (MIDDEN), fs/volumes.rs (MIDDEN), hidstall.rs (DESKTOP), hw.rs (COMSCAN), install/ahciroot.rs (INSTALLER), lib.rs (PRINCIPIA), net_phy.rs (NET), net_tick.rs (ZIRCON), netring3.rs (MATRIX), pal.rs (DESKTOP), pointerfeel.rs (DESKTOP), power.rs (INSTALLER), procslot.rs (DESKTOP), prof.rs (DESKTOP), queuesleep.rs (DESKTOP), ring3abi.rs (MIDDEN), serialdoor.rs (MIDDEN), sessionwedge.rs (DESKTOP), smolnet.rs (ZIRCON), sync.rs (DESKTOP), termcolor.rs (DESKTOP), video/backlight.rs (PRINCIPIA), video/blitter.rs (DESKTOP), video/brightkeys.rs (DESKTOP), video/cursor.rs (DESKTOP), video/desktop_uefi.rs (DESKTOP), video/dimidle.rs (DESKTOP), video/edidsrc.rs (DESKTOP), video/fbcon.rs (DESKTOP), video/fbdirect.rs (DESKTOP), video/font.rs (DESKTOP), video/framebuffer.rs (DESKTOP), video/mod.rs (DESKTOP), video/panicscreen.rs (DESKTOP), video/renderwedge.rs (PRINCIPIA), video/screen.rs (DESKTOP), video/wcf.rs (DESKTOP), video/wcg.rs (DESKTOP), video/witness.rs (DESKTOP), wifi/firmware.rs (MIDDEN).
 
-No kernel file names an application module or crate today (`mentions=` is 0 on all 157 rows); 91 kernel files call
-into mixed files (`handoffs=`), the kernel lock most of all.
+No kernel file names an application module or crate today (`mentions=` is 0 on all 157 rows). Kernel files name 254
+items of mixed files (the kernel lock's `Mutex` from 48 of them); each is an `mitem` row in the registry.
 
 A class changes by one edit of the registry row (with a ruling, other than R142, whose text names the file, when a
 seeded APP-DEBT row becomes KERNEL); the per-file reasons are the rows' ` -- ` text, and the seat's classification is

@@ -763,3 +763,11 @@ owner's own case green: editor code in a non-Stria file. These are the seat's de
 Measured at the seed before building: 254 distinct items of MIXED files are named by KERNEL files (these get rows);
 1,544 by KERNEL and MIXED files together (the 1,290 named only from MIXED files are held by their seeded pairs, not by
 rows — classifying them by hand is the split's work); 50 wide uses; 3,910 leaf tokens in 169 files.
+
+**Round 6, as built (one change from item 5 above).** Lowering `size=` with no row would let a file shrink, lower its
+size=, then raise size= back toward the seed with no ledger row, spending its deleted bytes in two commits. So the
+silent headroom exists only while `size=` is the seed size (limit seed + headroom(seed)); any `size=` off the seed,
+lowered or raised, is the exact limit and carries a ledger row (not frozen, naming the file), which prints in the merge
+review block. The rest of the section stands as written. The frozen ledger set is every ledger id at base 99a98dab6
+(3,552) plus SR10264, the gate's own row written on this branch. Items: 254 rows, 242 kernel and 12 app
+(`seedtool/kitems.py`).

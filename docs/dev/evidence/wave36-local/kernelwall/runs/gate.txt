@@ -1,12 +1,12 @@
-$ python3 unaos/scripts/kernelwall-check.py   (tip 648fadaa9)
+# python3 unaos/scripts/kernelwall-check.py   (run once on the tree whose gate inputs are commit aa0d8dc11; rc=0)
   selftest control unmutated fixture -> GREEN
-  selftest control DESKTOP growth under a raise row naming SR7, whose ledger row names video/wm.rs -> GREEN
-  selftest control KERNEL file re-registered with ledger=SR8, whose row names drv.rs -> GREEN
-  selftest control KERNEL file calls into a MIXED file, handoffs= raised with ledger=SR8 naming drv.rs -> GREEN
-  selftest control KERNEL file +50 lines inside its headroom -> GREEN
+  selftest control DESKTOP growth under a raise row naming SR61, whose ledger row names video/wm.rs -> GREEN
+  selftest control KERNEL file re-registered on ledger=SR60, whose row names drv.rs (printed for the merge reviewer) -> GREEN
+  selftest control KERNEL file names a kernel item of a MIXED file (sched.rs::sched1) -> GREEN
+  selftest control MIXED sched.rs fence fix under a raise naming sched.rs (case S2) -> GREEN
   selftest control Stria crate grown for ring-3 Stria (+20000 lines; the kernel names the same items) -> GREEN
   selftest control new APP-DEBT file citing R143, whose row names zzruled.rs (group and total lowered elsewhere) -> GREEN
-  selftest tampered seed                                                  -> CAUGHT RED [seed] kernelwall.seed sha256 dda680c61fd218e1 is not the pinned SEED_SHA256 (the debt inventory of 2026-12-14 is frozen; paying debt never edits it)
+  selftest tampered seed                                                  -> CAUGHT RED [seed] kernelwall.seed sha256 b7375813208c0431 is not the pinned SEED_SHA256 (the debt inventory of 2026-12-14 is frozen; paying debt never edits it)
   selftest a row with no reason                                           -> CAUGHT RED [reason] registry line 4 (dep spin crates.io KERNEL cite=main.rs features=once) has no ` -- reason`
   selftest renamed dependency                                             -> CAUGHT RED [rename] renamed dependency lk (package spin) (no row form: the walls key on the package name)
   selftest git source                                                     -> CAUGHT RED [source] lock_api from git+https://x.invalid/lock_api#abc: only crates.io and in-repo paths reach the kernel (no row form)
@@ -26,32 +26,33 @@ $ python3 unaos/scripts/kernelwall-check.py   (tip 648fadaa9)
   selftest a new Stria item named from the kernel                         -> CAUGHT RED [stria.item] the kernel names Stria crate item timeline_core::ripple, not named at the seed (hard: no row form)
   selftest build script in a path crate                                   -> CAUGHT RED [build] net has a build script: its row needs build=yes (code generated into ring 0)
   selftest build.rs of a build=yes path crate edited                      -> CAUGHT RED [buildrs] build script of net changed: build.rs sha256=472bfd3ef9b4bb315634112d65ed3a61ae253358e111052a09a2c606cfa585e0, registered 536e506bb90914c243a12b397b9a998f85
-  selftest KERNEL path crate past its headroom                            -> CAUGHT RED [crate.ktrip] KERNEL path crate net grew past its registration: size 1210, registered 10, headroom to 1034
-  selftest KERNEL path crate registered above its seed without a ledger id -> CAUGHT RED [crate.kreg] KERNEL path crate net registered size=5010 above its seed 10: needs ledger=<none>, which is no ledger row
+  selftest KERNEL path crate past its headroom                            -> CAUGHT RED [crate.ktrip] KERNEL path crate net grew past its registration: size 1210, registered 10, silent ceiling 1034 (headroom of the seed size only)
+  selftest KERNEL path crate registered above its seed without a ledger id -> CAUGHT RED [crate.kreg] KERNEL path crate net registered size=5010 off its seed 10: ledger=<none>, which is no ledger row
   selftest APP-DEBT path crate the kernel links grew (case M, non-Stria)  -> CAUGHT RED [crate.grew] APP-DEBT path crate prefs_core the kernel links grew: size 20000, ceiling 10 (a `raise crate:prefs_core ceiling=N ledger=<id whose row names prefs_core>`
   selftest APP-DEBT path crate shrank, size not lowered                   -> CAUGHT RED [crate.shrank] APP-DEBT path crate prefs_core shrank: size 7, registered 10 — write size=7 (the ratchet)
   selftest KERNEL path crate names an APP-DEBT crate                      -> CAUGHT RED [crate.names] KERNEL path crate net names APP-DEBT crate prefs_core in unaos/crates/net/src/lib.rs (no row form)
   selftest new file                                                       -> CAUGHT RED [file.new] unregistered file unaos/crates/kernel/src/zznew.rs: every kernel source file is a `file` row (KERNEL with its reason and a ledger id naming it, or APP-DEBT
   selftest a src/target directory is walked (case O)                      -> CAUGHT RED [file.new] unregistered file unaos/crates/kernel/src/target/mod.rs: every kernel source file is a `file` row (KERNEL with its reason and a ledger id naming it, or APP
   selftest file row with a bad class                                      -> CAUGHT RED [file.class] file row data.rs has class 'KERNAL'
-  selftest new KERNEL file registered with a reason, no ledger id (case B) -> CAUGHT RED [kfile.reg] KERNEL file video/colorgrade.rs is not in the seed: a registration above the seed needs ledger=<none>, which is no ledger row
-  selftest KERNEL size= re-registered above the seed, no ledger id (case J) -> CAUGHT RED [kfile.reg] KERNEL file drv.rs size=9073 mods=1 handoffs=0 is above its seed 73 1 0: a registration above the seed needs ledger=<none>, which is no ledger row
-  selftest KERNEL size= re-registered with a ledger row not naming the file -> CAUGHT RED [kfile.reg] KERNEL file drv.rs size=9073 mods=1 handoffs=0 is above its seed 73 1 0: a registration above the seed needs ledger=SR9, whose row does not name drv.rs
-  selftest KERNEL file +199 lines (case C)                                -> CAUGHT RED [kfile.trip] KERNEL file drv.rs grew past its registration: size 1864, registered 73, headroom to 1097 (register size=1864 with ledger=<id whose row names drv.rs>)
-  selftest inline mod in a KERNEL file (case N)                           -> CAUGHT RED [kfile.mods] KERNEL file main.rs declares 2 modules, registered 1 (a new module in a KERNEL file: register mods= with ledger=<id whose row names main.rs>)
+  selftest new KERNEL file registered with a reason, no ledger id (case B) -> CAUGHT RED [kfile.reg] KERNEL file video/colorgrade.rs is not in the seed: ledger=<none>, which is no ledger row
+  selftest KERNEL size= re-registered above the seed, no ledger id (case J) -> CAUGHT RED [kfile.reg] KERNEL file drv.rs size=51685 mods=1 is not its seed 42685 1: ledger=<none>, which is no ledger row
+  selftest KERNEL size= re-registered on a seed-era ledger id (SR8 names drv.rs) -> CAUGHT RED [ledger.frozen] KERNEL file drv.rs size=50977 mods=1 is not its seed 42685 1: ledger=SR8 was a ledger row at the seed (a growth cites a row written for it)
+  selftest KERNEL file grown by headroom(seed)+1 bytes, no row (the limit; case C) -> CAUGHT RED [kfile.trip] KERNEL file drv.rs grew past its silent ceiling: size 50878, registered 42685, ceiling 50877 (headroom of the seed size only, never re-armed; register si
+  selftest KERNEL file shrank, size= not lowered (case C3)                -> CAUGHT RED [kfile.shrank] KERNEL file drv.rs shrank: size 34085, registered 42685 — write size=34085 (deleted bytes are not refilled)
+  selftest shrink then refill: size= lowered on a ledger row, then +1 byte -> CAUGHT RED [kfile.trip] KERNEL file drv.rs grew past its silent ceiling: size 34149, registered 34148, ceiling 34148 (headroom of the seed size only, never re-armed; register si
+  selftest headroom re-arm: size= raised on a ledger row, then +1 byte (case C4) -> CAUGHT RED [kfile.trip] KERNEL file drv.rs grew past its silent ceiling: size 50978, registered 50977, ceiling 50977 (headroom of the seed size only, never re-armed; register si
+  selftest inline mod in a KERNEL file (case N)                           -> CAUGHT RED [kfile.mods] KERNEL file main.rs declares 3 modules, registered 2 (a new module in a KERNEL file: register mods= with ledger=<id whose row names main.rs>)
   selftest APP-DEBT crate used from a KERNEL file                         -> CAUGHT RED [mention.grew] KERNEL file main.rs names app code 1 times, seeded 0 (no row form: timeline_core 1)
   selftest an alias of an APP-DEBT crate in a KERNEL file                 -> CAUGHT RED [mention.grew] KERNEL file main.rs names app code 1 times, seeded 0 (no row form: timeline_core 1)
   selftest an APP-DEBT module re-export called from a KERNEL file (case D) -> CAUGHT RED [mention.grew] KERNEL file main.rs names app code 1 times, seeded 0 (no row form: video/vplay.rs 1)
   selftest crossing count +1                                              -> CAUGHT RED [mention.grew] KERNEL file drv.rs names app code 2 times, seeded 1 (no row form: prefs_core 2)
-  selftest a new call into a MIXED file from a KERNEL file                -> CAUGHT RED [handoff.grew] KERNEL file drv.rs calls into MIXED files 1 times, registered 0 (a hand-off to the kernel half of a mixed file: register handoffs=1 with ledger=<id who
-  selftest handoffs= raised above the seed without a ledger id            -> CAUGHT RED [kfile.reg] KERNEL file drv.rs size=73 mods=1 handoffs=1 is above its seed 73 1 0: a registration above the seed needs ledger=<none>, which is no ledger row
   selftest crossing removed, mentions= not lowered                        -> CAUGHT RED [mention.shrank] KERNEL file drv.rs names app code 0 times, registered 1 — write mentions=0 (the ratchet)
-  selftest mentions= raised above the seed                                -> CAUGHT RED [mention.reg] KERNEL file drv.rs mentions=9 is above its seed 1
+  selftest mentions= raised above the seed                                -> CAUGHT RED [mention.reg] KERNEL file drv.rs mentions=9 tokens=0 is above its seed 1 0
   selftest APP-DEBT file +1 line                                          -> CAUGHT RED [appfile.grew] APP-DEBT file video/vplay.rs grew: size 97, ceiling 90 (owner STRIA; hard, no raise row possible)
   selftest STRIA fold onto an existing line (case A)                      -> CAUGHT RED [appfile.grew] APP-DEBT file video/vplay.rs grew: size 135, ceiling 90 (owner STRIA; hard, no raise row possible)
-  selftest DESKTOP file grown with no raise row                           -> CAUGHT RED [appfile.grew] APP-DEBT file video/wm.rs grew: size 55, ceiling 48 (owner DESKTOP; a `raise` row names the new ceiling and a ledger row naming the file)
+  selftest DESKTOP file grown with no raise row                           -> CAUGHT RED [appfile.grew] APP-DEBT file video/wm.rs grew: size 88, ceiling 81 (owner DESKTOP; a `raise` row names the new ceiling and a ledger row naming the file)
   selftest APP-DEBT file shrank, ceiling not lowered                      -> CAUGHT RED [appfile.shrank] APP-DEBT file video/vplay.rs shrank: size 83, ceiling 90 — write ceiling=83 (the ratchet)
-  selftest APP-DEBT ceiling raised above the seed                         -> CAUGHT RED [appfile.ceiling] APP-DEBT file video/wm.rs ceiling=49 is above its seed ceiling 48 (a ceiling only goes down; growth is a raise row)
+  selftest APP-DEBT ceiling raised above the seed                         -> CAUGHT RED [appfile.ceiling] APP-DEBT file video/wm.rs ceiling=82 is above its seed ceiling 81 (a ceiling only goes down; growth is a raise row)
   selftest APP-DEBT file owner with no queue row                          -> CAUGHT RED [appfile.owner] APP-DEBT file video/wm.rs: owner ZZOWN has no KWOUT-ZZOWN row in docs/dev/QUEUE.md
   selftest APP-DEBT row with no ruling                                    -> CAUGHT RED [ruling] APP-DEBT dependency prefs_core carries no ruled:R<n>
   selftest APP-DEBT row with an unresolved ruling                         -> CAUGHT RED [ruling] APP-DEBT dependency prefs_core cites R999, which is no row of docs/dev/RULINGS.md
@@ -64,11 +65,26 @@ $ python3 unaos/scripts/kernelwall-check.py   (tip 648fadaa9)
   selftest raise row on a STRIA file                                      -> CAUGHT RED [raise.hard] raise row for video/vplay.rs: owner STRIA is hard (the media player and editor only shrink)
   selftest raise row that adds a file                                     -> CAUGHT RED [raise.target] raise row names zzraise.rs, which is no APP-DEBT file row (a raise never adds a file or a dependency)
   selftest raise row on a Stria crate                                     -> CAUGHT RED [raise.target] raise row names crate:timeline_core, which is no APP-DEBT path crate the kernel links (no raise for the Stria crates)
-  selftest raise row with an unresolved ledger id                         -> CAUGHT RED [raise.ledger] raise row for video/wm.rs cites ledger=SR99, which is no ledger row
-  selftest raise row whose ledger row does not name the file              -> CAUGHT RED [raise.ledger] raise row for video/wm.rs cites ledger=SR9, whose row does not name video/wm.rs
-  selftest raise row not above the ceiling                                -> CAUGHT RED [raise.low] raise row for video/wm.rs ceiling=48 is not above the registered 48
-  selftest group row not the sum                                          -> CAUGHT RED [group] group DESKTOP ceiling=1, but its files' ceilings sum to 48 (write `group DESKTOP ceiling=48`)
-  selftest total row not the sum                                          -> CAUGHT RED [total] total app-debt-size=[1], but the APP-DEBT ceilings sum to 138 (write `total app-debt-size=138`)
+  selftest raise row with an unresolved ledger id                         -> CAUGHT RED [raise.ledger] raise row for video/wm.rs: ledger=SR99, which is no ledger row
+  selftest raise row whose ledger row does not name the file              -> CAUGHT RED [ledger.subject] raise row for video/wm.rs: ledger=SR60, whose row does not name video/wm.rs as a whole path
+  selftest raise row citing a ledger id of the seed era (SR7 names video/wm.rs) -> CAUGHT RED [ledger.frozen] raise row for video/wm.rs: ledger=SR7 was a ledger row at the seed (a growth cites a row written for it)
+  selftest KERNEL size= raised on a ledger row naming builder/src/drv.rs (a superstring, not drv.rs) -> CAUGHT RED [ledger.subject] KERNEL file drv.rs size=50977 mods=1 is not its seed 42685 1: ledger=SR63, whose row does not name drv.rs as a whole path
+  selftest MIXED sched.rs names a pure-app module, under a raise row (case V) -> CAUGHT RED [mention.grew] MIXED file sched.rs names app code 1 times, seeded 0 (no row form: video/vplay.rs 1)
+  selftest MIXED wm.rs globs a Stria crate, under a raise row (case U)    -> CAUGHT RED [mention.grew] MIXED file video/wm.rs names app code 2 times, seeded 1 (no row form: video/vplay.rs 1, timeline_core 1)
+  selftest MIXED sched.rs names an unclassified item of MIXED wm.rs, under a raise row (case S3) -> CAUGHT RED [item.unclassified] MIXED file sched.rs names video/wm.rs::w2, an item of MIXED file video/wm.rs with no `mitem` row (classify it: `mitem video/wm.rs::w2 kernel -- wh
+  selftest KERNEL drv.rs names an item of MIXED wm.rs that has no mitem row -> CAUGHT RED [item.unclassified] KERNEL file drv.rs names video/wm.rs::w0, an item of MIXED file video/wm.rs with no `mitem` row (classify it: `mitem video/wm.rs::w0 kernel -- why
+  selftest KERNEL drv.rs calls an app item (wm::w1) not seeded for it     -> CAUGHT RED [item.app] KERNEL file drv.rs names video/wm.rs::w1, an app item of MIXED file video/wm.rs, not named from drv.rs at the seed (no row form)
+  selftest mitem row with a bad class                                     -> CAUGHT RED [item.class] mitem row video/wm.rs::w1 has class 'apps' (kernel or app)
+  selftest mitem row nothing names                                        -> CAUGHT RED [item.stale] stale mitem row sched.rs::sched9: nothing names it any more (delete the row)
+  selftest seeded app item reclassified kernel without a ruling           -> CAUGHT RED [ruling] seeded app item video/wm.rs::w1 reclassified kernel carries no ruled:R<n>
+  selftest alias of a module holding app code (case T)                    -> CAUGHT RED [wide] KERNEL file main.rs has `use` alias crate::video as vv (1, seeded 0): a glob or alias of app code or of a module holding it reaches it by a name no path wall s
+  selftest glob import of a module holding app code (case T2)             -> CAUGHT RED [wide] KERNEL file main.rs has `use` glob crate::video::* (1, seeded 0): a glob or alias of app code or of a module holding it reaches it by a name no path wall sees 
+  selftest a pure-app leaf passed as a macro argument (case T4)           -> CAUGHT RED [token.grew] KERNEL file main.rs holds 1 app-module tokens, seeded 0 (no row form: vplay 1)
+  selftest a token removed from a MIXED file, tokens= not lowered         -> CAUGHT RED [token.shrank] MIXED file video/wm.rs holds 0 app-module tokens, registered 1 — write tokens=0
+  selftest a non-Stria pure-app file names a Stria crate                  -> CAUGHT RED [stria.mention] video/dock.rs names a Stria crate 1 times, seeded 0 (no row form: a non-Stria file never names more of the editor and player crates)
+  selftest raise row not above the ceiling                                -> CAUGHT RED [raise.low] raise row for video/wm.rs ceiling=81 is not above the registered 81
+  selftest group row not the sum                                          -> CAUGHT RED [group] group DESKTOP ceiling=1, but its files' ceilings sum to 53561 (write `group DESKTOP ceiling=53561`)
+  selftest total row not the sum                                          -> CAUGHT RED [total] total app-debt-size=[1], but the APP-DEBT ceilings sum to 53651 (write `total app-debt-size=53651`)
   selftest strict with debt present                                       -> CAUGHT RED [strict] APP-DEBT dependency prefs_core (owner DESKTOP)
   selftest include! of code from outside                                  -> CAUGHT RED [include.code] include! of code from outside the crate: unaos/crates/kernel/src/data.rs -> unaos/libs/editor.rs (no row form past the seed: code that compiles into ri
   selftest #[path] to outside                                             -> CAUGHT RED [include.code] #[path] of code from outside the crate: unaos/crates/kernel/src/main.rs -> unaos/libs/tl.rs (no row form past the seed: code that compiles into ring 0 
@@ -96,12 +112,16 @@ $ python3 unaos/scripts/kernelwall-check.py   (tip 648fadaa9)
   selftest top-level export RUSTFLAGS                                     -> CAUGHT RED [buildenv] unregistered build environment in unaos/arroyo: export RUSTFLAGS="-C link-arg=/x/editor.o" (it reaches every kernel cargo line below it)
   selftest export CARGO_TARGET_..._LINKER                                 -> CAUGHT RED [buildenv] unregistered build environment in unaos/scripts/x.sh: export CARGO_TARGET_AARCH64_UNAOS_LINKER=/x/wrap.sh (it reaches every kernel cargo line below it)
   selftest stale buildenv row                                             -> CAUGHT RED [buildenv.stale] stale buildenv row unaos/arroyo :: export RUSTC_ZZ=1
-KERNELWALL selftest: plants=90 caught=90 tags=62 -> PASS
+KERNELWALL selftest: plants=106 caught=106 tags=72 -> PASS
 DEBT: 25 APP-DEBT dependencies (audio_core av1_core demux_core diag_core font_core geode_core h264_core h264enc_core holocron_core icc_core jobs_core ldso_core midden_core palette_core pixel_core prefs_core probe_core rast timeline_core trash_core type_core type_registry_core vein_core vp8_core yuv_core); through them: raw_core svg_core
 DEBT: 286 APP-DEBT files, size 8790465 (113 mixed, split owed), by owner (files/size): DESKTOP 117/4855175 · MIDDEN 32/641760 · MATRIX 26/575185 · PRINCIPIA 20/503931 · INSTALLER 18/341290 · TESTS 8/321354 · STRIA 6/267258 · COMSCAN 8/261540 · HOLOCRON 7/250586 · ZIRCON 5/173373 · SONDE 4/126790 · AULE 13/100970 · FACET 3/66479 · TABULA 4/52637 · NET 2/45573 · PULSE 3/39248 · LUMEN 2/38585 · CAMERA 1/28020 · SOUND 1/24249 · MICA 1/20727 · VUG 1/17424 · VEIN 2/14195 · GEODE 1/13056 · AETHER 1/11060
 DEBT GREW — 0 raised since the seed
-GATE-KERNELWALL controls: edges=60 kernel-crate-edges-checked=31 kernel-crate-files-scanned=148 dirs=24 manifest-tables=6 build-sites=9 kernel-files-naming-app-code=0 kernel-files-handing-off=91 kernel-size=3052502 kernel-headroom=507605
+MERGE REVIEW — 0 growth(s) the gate admits on a ledger row and cannot judge; the independent reviewer reads each (file, bytes, ledger id):
+GATE-KERNELWALL controls: edges=60 kernel-crate-edges-checked=31 kernel-crate-files-scanned=148 dirs=24 manifest-tables=6 build-sites=9 kernel-files-naming-app-code=0 mixed-items-named=1544 kernel-size=3052502 kernel-headroom=507605
 GATE-KERNELWALL closure: crates=68 via=21 includes=10 raised=0 strict=off (unit: bytes, comments and whitespace removed)
 KERNELWALL: PASS (debt printed above)
 GATE-KERNELWALL: deps=47 kernel=22 app-debt=25 files=443 app-debt-files=286 app-debt-bytes=8790465 red=0
-rc=0
+
+real	2m27.700s
+user	2m25.960s
+sys	0m0.598s
