@@ -4426,8 +4426,10 @@ fn striaclipspeed_face_speed_word_halves_the_drawn_width_and_undo_restores() {
     assert_eq!(VERBS.last(), Some(&"help"), "help stays last");
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS (SR1356): with nothing selected the word acts on the clip under the playhead; the refusal is measured past the end, where there is none
     assert!(face.verb("speed"));
     assert_eq!(face.notes.error.take(), Some(format!("speed: {}", EditError::NoClip)), "nothing selected");
+    face.state.playhead = 0;
     face.state.select(0, 0).unwrap();
     let width = |f: &Face| {
         let (l, c) = (f.layout(), f.state.selected().unwrap());
@@ -4847,8 +4849,10 @@ fn striaaudiocrossfade_face_word_is_one_undo_step() {
 fn striaaudiocrossfade_face_refusal_on_the_message_line() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.playhead = face.state.timeline.end() + 10; // NOSEL-TRANSITION (SR1356): with nothing selected the word acts on the audio cut in reach; the refusal is measured past the end, where there is none
     assert!(face.verb("xfade"));
     assert_eq!(face.notes.error.take().as_deref(), Some("xfade: no clip selected (select the incoming audio clip)")); // STRIAXFADECURVE (SR904): the audio wording
+    face.state.playhead = 0;
     face.state.select(0, 1).unwrap();
     assert!(face.verb("xfade"));
     assert_eq!(face.notes.error.take().as_deref(), Some("xfade: the selected clip is not on an audio track")); // STRIAXFADECURVE (SR904): the audio wording
@@ -13079,8 +13083,10 @@ fn striaclipspeedthree_face_rspeed_button_cycles_with_a_ripple() {
     { let w = ["rspeed", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS.iter().position(|v| *v == "rspeed"), Some(VERBS.len() - 2), "rspeed sits right before help");
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.playhead = face.state.timeline.end() + 10; // NOSEL-VERBS (SR1356): with nothing selected the word acts on the clip under the playhead; the refusal is measured past the end, where there is none
     assert!(face.verb("rspeed"));
     assert_eq!(face.notes.error.take(), Some(format!("rspeed: {}", EditError::NoClip)), "nothing selected");
+    face.state.playhead = 0;
     assert_eq!(face.state.undo_depth(), 0);
     face.state.select(0, 0).unwrap();
     let mut want = tl.clone();

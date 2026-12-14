@@ -445,7 +445,11 @@ fn striaaudiocrossfade_refusals_by_name() {
         assert_eq!(st.verb(v), Some(Err(want)), "{v} on {sel:?}");
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "{v} on {sel:?}");
     };
+    // NOSEL-TRANSITION (SR1356): with nothing selected `xfade` acts on the audio cut in reach (at 0 that is the cut at 20,
+    // tests/nosel.rs); the refusal is measured in the gap (45: the edits 40 and 50 bound it, neither is a cut).
+    st.playhead = 45;
     check(&mut st, None, "xfade", EditError::NoClip);
+    st.playhead = 0;
     check(&mut st, Some((0, 0)), "xfade", EditError::Transition);
     check(&mut st, Some((1, 0)), "xfade", EditError::Transition);
     check(&mut st, Some((1, 2)), "xfade", EditError::Transition);

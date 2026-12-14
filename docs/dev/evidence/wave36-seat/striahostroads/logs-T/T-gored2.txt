@@ -1,0 +1,146 @@
+start 17:09:17 load=1.92 mem=15249MB: cargo test -p timeline_core --test nosel
+   Compiling timeline_core v0.1.0 (/home/user/exec/striahostroads/unaos/libs/media/timeline_core)
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:569:106
+    |
+558 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+569 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6910:9
+     |
+6910 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6910 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6910:9
+     |
+6910 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6910 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6916:9
+     |
+6916 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6916 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6916:9
+     |
+6916 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6916 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 6.14s
+     Running tests/nosel.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/timeline_core/2bce252946b67553/out/nosel-2bce252946b67553)
+
+running 14 tests
+test striahostroads_nosel_transition_tie_is_the_earlier ... ok
+test striahostroads_nosel_transition_dur ... ok
+test striahostroads_nosel_transition_xfade_reach ... ok
+test striahostroads_nosel_verbs_all_is_exact ... FAILED
+test strianosel_kind1_skips_a_locked_track ... ok
+test strianosel_history_names_the_clip ... ok
+test strianosel_boundaries ... ok
+test strianosel_kind3_stacked_takes_the_shown_clip ... ok
+test strianosel_linked_pair_is_click_then_word ... ok
+test strianosel_per_word_table ... FAILED
+test strianosel_table_covers_keys_rows ... FAILED
+test strianosel_target_tracks ... ok
+test strianosel_through_the_face ... ok
+test strianosel_selection_stays_nothing_and_undo_is_one_step ... ok
+
+failures:
+
+---- striahostroads_nosel_verbs_all_is_exact stdout ----
+
+thread 'striahostroads_nosel_verbs_all_is_exact' (16670) panicked at unaos/libs/media/timeline_core/tests/nosel.rs:597:5:
+assertion `left == right` failed: the owed list is exactly the Editor words with no NOSEL row, in table order
+  left: ["lift", "kind", "ease", "pip", "crop", "track+ audio", "close-gaps", "paste-over", "speed", "gain", "fade-in", "fade-out", "track-gain", "freeze-all", "scale-", "scale+", "insert-all", "insert-marked-all", "marker colour", "marker range", "marker marks", "pip left", "pip right", "pip up", "pip down", "title-size-", "title-size+", "title-align", "title-ink", "env-curve", "split-sel", "opacity-ease", "transition-all", "transition-none", "snapshots", "through", "goto-sel", "move-here", "match-attrs", "duration-", "duration+", "gap-select", "reset-attrs", "in--", "in++", "out--", "out++", "track-clear", "track-clear-after", "track-clear-before", "track-clear-marks", "attrs", "track-cut-marks", "fill-gaps", "fill-gaps-before", "marker-at-marks", "marker-clear-marks", "select-here", "marker-every", "marker-keep-marks", "marker-snap", "select-same-attrs", "marker-renumber", "playhead-snap", "marker-trim-marks", "select-video", "select-audio", "pitch", "close-gaps keep", "rtrim", "slip", "slide", "nudge", "clips-to", "title-style", "snapshot-drop", "select-label", "select-short", "select-gaps-short"]
+ right: ["lift", "kind", "ease", "pip", "crop", "track+ audio", "close-gaps", "paste-over", "gain", "fade-in", "fade-out", "track-gain", "freeze-all", "scale-", "scale+", "insert-all", "insert-marked-all", "marker colour", "marker range", "marker marks", "pip left", "pip right", "pip up", "pip down", "title-size-", "title-size+", "title-align", "title-ink", "env-curve", "split-sel", "opacity-ease", "transition-all", "transition-none", "snapshots", "through", "goto-sel", "move-here", "match-attrs", "duration-", "duration+", "gap-select", "reset-attrs", "in--", "in++", "out--", "out++", "track-clear", "track-clear-after", "track-clear-before", "track-clear-marks", "attrs", "track-cut-marks", "fill-gaps", "fill-gaps-before", "marker-at-marks", "marker-clear-marks", "select-here", "marker-every", "marker-keep-marks", "marker-snap", "select-same-attrs", "marker-renumber", "playhead-snap", "marker-trim-marks", "select-video", "select-audio", "pitch", "close-gaps keep", "rtrim", "slip", "slide", "nudge", "clips-to", "title-style", "snapshot-drop", "select-label", "select-short", "select-gaps-short"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- strianosel_per_word_table stdout ----
+
+thread 'strianosel_per_word_table' (16676) panicked at unaos/libs/media/timeline_core/tests/nosel.rs:305:5:
+assertion `left == right` failed
+  left: 211
+ right: 210
+
+---- strianosel_table_covers_keys_rows stdout ----
+
+thread 'strianosel_table_covers_keys_rows' (16678) panicked at unaos/libs/media/timeline_core/tests/nosel.rs:342:9:
+assertion `left == right` failed: speed: one kind
+  left: 0
+ right: 1
+
+
+failures:
+    striahostroads_nosel_verbs_all_is_exact
+    strianosel_per_word_table
+    strianosel_table_covers_keys_rows
+
+test result: FAILED. 11 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p timeline_core --test nosel`
+rc=101 end 17:09:23

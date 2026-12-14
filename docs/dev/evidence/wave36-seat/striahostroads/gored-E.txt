@@ -1,0 +1,8 @@
+# STRIAHOSTROADS commit E (SR1354): go-red, editor.rs restored by copy, sha256 -c OK
+1. SPELLINGS without its close-all row (5 rows): cargo test -p timeline_core --test edits -> rc=101, 6 passed 1 failed:
+   thread 'edits_spellings_are_their_forms' (21960) panicked at unaos/libs/media/timeline_core/tests/edits.rs:121:5:
+   (first attempt, recorded: the KAT then iterated SPELLINGS itself and stayed GREEN with the row gone, a check that could not
+   fire; it was rewritten to hold SPELLINGS to the host's three rewrites transcribed, and the go-red re-run above)
+2. the step rule without its nudge prefix: cargo test -p timeline_core --test edits -> rc=101, 6 passed 1 failed:
+   thread 'edits_step_words_in_the_dispatch' (21263) panicked at unaos/libs/media/timeline_core/tests/edits.rs:160:5:
+3. no_std: as at N (a std path in a core file -> E0433); this commit's no_std check rc 0

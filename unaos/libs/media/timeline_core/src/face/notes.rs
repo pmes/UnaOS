@@ -51,6 +51,16 @@ pub trait NoteFacts {
     fn tc(&self) -> Option<TcUnit> {
         None
     }
+    /// STRIAHOSTROADS N (SR1353): `line` fitted to the face's message row (the host: its font's elide over the row's width,
+    /// STRIAWORDSSYNTAX's `words_fit`); a face with no font measure leaves the line whole.
+    fn fit(&self, line: String) -> String {
+        line
+    }
+    /// STRIAHOSTROADS P (SR1355): the face's canvas, `(role, width, height)`, its tracks are laid on (`face::picks::lay`),
+    /// so a word that moves the view reads the face's layout back exactly; `None`: the face's given layout re-anchored.
+    fn canvas(&self) -> Option<(crate::view::Role, u32, u32)> {
+        None
+    }
 }
 
 /// The face with no platform facts (the kernel Player's band today): every [`NoteFacts`] default.
@@ -1313,6 +1323,19 @@ pub fn needs_selection_note(word: &str) -> String {
     format!("{word}: {}; {SELECT_THE_CLIP}", EditError::NoClip)
 }
 
+/// STRIATITLEINKFIELD (SR9976; moved from stria nle_face.rs by STRIAHOSTROADS E, SR1354): `title-ink-edit` with no title selected.
+pub const TITLE_INK_EDIT_REFUSAL: &str = "title-ink-edit: select a title clip first (the selected clip, if any, is not a title)";
+/// STRIATITLESIZEFIELD (SR9940; moved by SR1354): `title-size-edit` with no title selected.
+pub const TITLE_SIZE_EDIT_REFUSAL: &str = "title-size-edit: select a title clip first (the selected clip, if any, is not a title)";
+/// STRIARETITLEEDIT (moved by SR1354): `retitle-edit` with no title selected.
+pub const RETITLE_EDIT_REFUSAL: &str = "retitle-edit: select a title clip first (the selected clip, if any, is not a title)";
+
+/// STRIACANCELDECLINES (LEDGER SR1352): a TYPED `cancel` that ended nothing (no help, no entry line, nothing core-live, no
+/// platform job running) says so; the key declines instead (`face::words::cancel_live`).
+pub fn nothing_to_cancel_note() -> String {
+    String::from("cancel: nothing to cancel")
+}
+
 /// STRIANOSEL: a kind-1 word's `NoClip` refusal: nothing strictly under the playhead to cut (on an edit, or in a gap).
 pub fn nothing_to_cut_note(word: &str) -> String {
     format!("{word}: {}; nothing to cut at the playhead (it is on an edit or in a gap)", EditError::NoClip)
@@ -1332,6 +1355,7 @@ pub fn acted_tail(st: &EditorState) -> String {
             s
         }
         Some(editor::Acted::Cut { skipped, .. }) => skipped.iter().map(|&k| format!("; {} locked: left as is", tl.track_label(k))).collect(),
+        Some(editor::Acted::Edit { track, at }) => format!(" on {}", editor::cut_words(tl, *track, *at)), // NOSEL-TRANSITION (SR1356): the cut a transition word acted on
         None => String::new(),
     }
 }

@@ -1002,10 +1002,12 @@ fn striakslip_the_dispatch_takes_the_face_step_words() {
 fn striakslip_slipslide_word_maps_the_words() {
     use timeline_core::editor::{SLIP_STEP, slipslide_word};
     assert_eq!(SLIP_STEP, 10);
-    for (w, want) in [("slip-", "slip -1"), ("slip+", "slip 1"), ("slide-", "slide -1"), ("slide+", "slide 1"), ("slip-10", "slip -10"), ("slide+10", "slide 10")] {
+    for (w, want) in [("slip-", "slip -1"), ("slip+", "slip 1"), ("slide-", "slide -1"), ("slide+", "slide 1"), ("slip-10", "slip -10"), ("slide+10", "slide 10"), ("nudge+", "nudge 1")] {
         assert_eq!(slipslide_word(w).as_deref(), Some(want), "{w}");
     }
-    for w in ["slip", "slip 1", "slip+7", "slide-010x", "slipx", "nudge+"] {
+    // STRIAHOSTROADS E (SR1354): the host face's `nudge±` / `roll±10` rewrite moved into slipslide_word, so `nudge+` maps
+    // (above; was in this refused list) and a non-word on the nudge prefix stays refused.
+    for w in ["slip", "slip 1", "slip+7", "slide-010x", "slipx", "nudgex"] {
         assert_eq!(slipslide_word(w), None, "{w}");
     }
 }

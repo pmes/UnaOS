@@ -1,0 +1,631 @@
+start 17:28:15 load=5.59 mem=15335MB: cargo test -p stria-view
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:569:106
+    |
+558 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+569 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6910:9
+     |
+6910 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6910 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6910:9
+     |
+6910 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6910 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6916:9
+     |
+6916 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6916 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6916:9
+     |
+6916 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6916 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+   Compiling stria v0.1.0 (/home/user/exec/striahostroads/handlers/stria)
+warning: unnecessary parentheses around `if` condition
+    --> handlers/stria/src/nle_face.rs:8349:124
+     |
+8349 | ..."{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+     |                                           ^                                               ^
+     |
+     = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+     |
+8349 -                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+8349 +                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if if word == "solo" { tr.solo } else { tr.muted } { "on" } else { "off" }))));
+     |
+
+warning: unused variable: `frac`
+    --> handlers/stria/src/nle_face.rs:1376:9
+     |
+1376 |     let frac = |db: f64| view::db_frac(db, METER_VIEW_DB); // STRIACLIPGAINFACE (SR838): the ONE dB map, lifted to timeline_core view
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_frac`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `pan_mix` is never used
+    --> handlers/stria/src/nle.rs:1278:4
+     |
+1278 | fn pan_mix(pan_cq8: i8, ch: usize) -> [i64; 2] {
+     |    ^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `laid` is never read
+   --> handlers/stria/src/nle_face.rs:202:5
+    |
+155 | pub struct Face {
+    |            ---- field in this struct
+...
+202 |     laid: Option<String>, keys: Vec<(String, &'static str)>, looping: bool, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's...
+    |     ^^^^
+
+warning: method `hover_moved` is never used
+    --> handlers/stria/src/nle_face.rs:2736:8
+     |
+2713 | impl Face {
+     | --------- method in this implementation
+...
+2736 |     fn hover_moved(&mut self, was: Option<(usize, usize)>) -> bool {
+     |        ^^^^^^^^^^^
+
+warning: method `laid_line` is never used
+    --> handlers/stria/src/nle_face.rs:6011:8
+     |
+5994 | impl Face {
+     | --------- method in this implementation
+...
+6011 |     fn laid_line(&self, w: &str) -> Option<String> {
+     |        ^^^^^^^^^
+
+warning: method `want` is never used
+    --> handlers/stria/src/nle_face.rs:9051:8
+     |
+9049 | impl Thumbs {
+     | ----------- method in this implementation
+9050 |     /// STRIATHUMBNAILSTHREE (SR9044): mark `(src, tick)` wanted by this paint; true when it is keyed already.
+9051 |     fn want(&mut self, src: timeline_core::SourceId, tick: i64) -> bool {
+     |        ^^^^
+
+warning: constant `ENTRY_ELLIPSIS` is never used
+     --> handlers/stria/src/nle_face.rs:13729:7
+      |
+13729 | const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
+      |       ^^^^^^^^^^^^^^
+
+warning: `stria` (lib) generated 8 warnings (run `cargo fix --lib -p stria` to apply 2 suggestions)
+   Compiling stria-view v0.1.0 (/home/user/exec/striahostroads/vessels/stria-view)
+warning: unused variable: `n`
+    --> vessels/stria-view/src/main.rs:2427:13
+     |
+2427 |         let n = row.len();
+     |             ^ help: if this is intentional, prefix it with an underscore: `_n`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `n`
+    --> vessels/stria-view/src/main.rs:5086:13
+     |
+5086 |         let n = row.len();
+     |             ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `n`
+    --> vessels/stria-view/src/main.rs:5297:13
+     |
+5297 |         let n = row.len();
+     |             ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `n`
+    --> vessels/stria-view/src/main.rs:6185:13
+     |
+6185 |         let n = row.len();
+     |             ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `n`
+    --> vessels/stria-view/src/main.rs:6728:13
+     |
+6728 |         let n = row.len();
+     |             ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `n`
+    --> vessels/stria-view/src/main.rs:6822:13
+     |
+6822 |         let n = row.len();
+     |             ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `n`
+    --> vessels/stria-view/src/main.rs:6974:13
+     |
+6974 |         let n = ids.len();
+     |             ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `n`
+    --> vessels/stria-view/src/main.rs:7010:13
+     |
+7010 |         let n = row.len();
+     |             ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `n`
+    --> vessels/stria-view/src/main.rs:7407:13
+     |
+7407 |         let n = row.len();
+     |             ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: `stria-view` (bin "stria-view" test) generated 9 warnings (run `cargo fix --bin "stria-view" -p stria-view --tests` to apply 9 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 9.32s
+     Running unittests src/main.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafacepress/debug/build/stria-view/3d0b4fdecaba3eff/out/stria_view-3d0b4fdecaba3eff)
+
+running 391 tests
+test exporteta_tests::striapan_do_token_pans_the_selected_clip ... ok
+test exporteta_tests::nle5dexportmessageeta_witness_eta_secs_field ... ok
+test exportjsonschema_tests::nlefaceexportjsonschema_keys_const ... ok
+test exportaudio_tests::nle5dexportmessageaudio_witness_export_audio_field ... ok
+test exportjsonschema_tests::nlefaceexportjsonschema_fresh_single_pass_keys ... ok
+test exportrange_tests::nle5dexportrange_witness_range_field ... ok
+test exportjsonzero_tests::nlefaceexportjsonzero_three_key_line_byte_exact ... ok
+test nle5dkeyshelp_tests::help_field_while_the_help_shows ... ok
+test nle5dkeyshelpbutton_tests::help_button_is_the_last_and_toggles_the_help ... ok
+test scriptwords_tests::nlefacewitnessscriptwordsonetable_optional_keys ... ok
+test exportpassjson_tests::nlefaceexportpassjson_witness_two_pass_fields ... ok
+test split_tests::split_witness_two_surfaces ... ok
+test striaalignclips_tests::striaalignclips_buttons_and_do ... ok
+test striaalignendhere_tests::striaalignendhere_button_and_do ... ok
+test striaalignmore_tests::striaalignmore_button_and_do ... ok
+test striaattrsclipkeys_tests::striaattrsclipkeys_do_paste_family ... ok
+test striaattrsshow_tests::striaattrsshow_do_attrs ... ok
+test striaautosavecap_tests::striaautosavecap_witness_autosaved_field ... ok
+test striaautosavekeepread_tests::striaautosavekeepread_witness_recover_1 ... ok
+test striabindrag_tests::striabindrag_bin_tokens_carry_onto_the_tracks ... ok
+test striabinheadertoken_tests::striabinheadertoken_header_token_clicks_the_header_slot ... ok
+test striabinheadertoken_tests::striabinheadertoken_no_header_no_token ... ok
+test striabinlostrangepaintwit_tests::striabinlostrangepaintwit_live_row_drag_paints_the_bar ... ok
+test striabinlostrangepaintwit_tests::striabinlostrangepaintwit_lost_row_drag_paints_nothing ... ok
+test striabinlostrangewit_tests::striabinlostrangewit_drag_tokens_on_lost_row_refused ... ok
+test striabinmonitorunusedlaywit_tests::striabinmonitorunusedlaywit_bin_token_lays_an_unused_sequence_reel ... ok
+test striabinmonitorwitness_tests::striabinmonitorwitness_binload_plays_a_sequence_row ... ok
+test striabinmonitorwitness_tests::striabinmonitorwitness_binload_refuses_a_lost_row ... ok
+test striabinmore_tests::striabinmore_binsize_binwheel_and_bintop ... ok
+test striabinsort_tests::striabinsort_bin_json_follows_the_view ... ok
+test striabinsortmore_tests::striabinsortmore_binview_names_direction_and_field ... ok
+test striabinthree_tests::striabinthree_bin_drag_tokens_lay_a_range ... ok
+test striachangednote_tests::striachangednote_do_and_button ... ok
+test striaclipboardnote_tests::striaclipboardnote_witness_copy_then_note ... ok
+test striaclipcenter_tests::striaclipcenter_do_and_button ... ok
+test striaclipcentermarks_tests::striaclipcentermarks_do_and_button ... ok
+test striaclipdisable_tests::striaclipdisable_button ... ok
+test striaclipdup_tests::striaclipdup_witness_dup_tokens ... ok
+test striaclipduration_tests::striaclipduration_do_duration ... ok
+test striaclipdurstepripple_tests::striaclipdurstepripple_do_step_ripple ... ok
+test striaclipdurstepripplebuttons_tests::striaclipdurstepripplebuttons_row_buttons ... ok
+test striaclipfillgap_tests::striaclipfillgap_do_and_button ... ok
+test striaclipfillgapmore_tests::striaclipfillgapmore_do_and_button ... ok
+test striaclipfind_tests::striaclipfind_do_find_clip ... ok
+test striaclipfindmarker_tests::striaclipfindmarker_do_find_clip_marker ... ok
+test striaclipgainmsg_tests::striaclipgainmsg_witness_note_json ... ok
+test striaclipgainset_tests::striaclipgainset_do_gain_db ... ok
+test striaclipgainset_tests::striaclipgainset_do_gain_out_of_range_refused ... ok
+test striaclipinfo_tests::striaclipinfo_button ... ok
+test striaclipinfohover_tests::striaclipinfohover_move_then_word ... ok
+test striaclipinfohoverleave_tests::striaclipinfohoverleave_aux_move_clears_the_pointer ... ok
+test striacliplabelmore_tests::striacliplabelmore_witness_label_field ... ok
+test striacliplink_tests::striacliplink_do_link_button ... ok
+test striacliplist_tests::striacliplist_button ... ok
+test striaclipnamequotefold_tests::striaclipnamequotefold_token_name_with_colon_round_trips ... ok
+test striaclippick_tests::striaclippick_button ... ok
+test striaclipsbutt_tests::striaclipsbutt_button_and_do ... ok
+test striaclipstotrack_tests::striaclipstotrack_do_token_moves_to_v3 ... ok
+test striaclipswapsync_tests::striaclipswapsync_do_swap_next_sync ... ok
+test striaclipswapsyncbutton_tests::striaclipswapsyncbutton_row_buttons ... ok
+test striacolorlift_tests::striacolorlift_witness_color_token ... ok
+test striacopyherekeys_tests::striacopyherekeys_witness_chord ... ok
+test striacopyheretrack_tests::striacopyheretrack_witness_tokens ... ok
+test striacopypaste_tests::striacopypaste_witness_copy_paste_tokens ... ok
+test striacrop_tests::striacrop_witness_crop_token ... ok
+test striacropface_tests::striacropface_witness_crop_words ... ok
+test striacropmore_tests::striacropmore_witness_crop_drag ... ok
+test striadeselecttrack_tests::striadeselecttrack_do_token ... ok
+test striadocinfo_tests::striadocinfo_button_and_token ... ok
+test striadocinfopath_tests::striadocinfopath_token ... ok
+test striadraglive_tests::striadraglive_move_token_shows_the_live_line ... ok
+test striadragnote_tests::striadragnote_release_token_keeps_the_note ... ok
+test striadropframeface_tests::striadropframeface_do_goto_token ... ok
+test striadurationface_tests::striadurationface_do_duration_ripple ... ok
+test striaexportdurationwit_tests::striaexportdurationwit_wait_export_line_names_its_time ... ok
+test striaexportframe_tests::striaexportframe_button_writes_and_the_witness_names_it ... ok
+test striaexportpresetdir_tests::striaexportpresetdir_run_token ... ok
+test striaexportpresetdir_tests::striaexportpresetdir_witness_presets_field ... ok
+test striaexportpresets_tests::striaexportpresets_lists_the_table ... ok
+test striaexportpresetsmore_tests::striaexportpresetsmore_button_picks_the_preset ... ok
+test striaexportpresetsnext_tests::striaexportpresetsnext_pick_stays_on_the_message_line ... ok
+test striaexportpresetwitness_tests::striaexportpresetwitness_json_escape ... ok
+test striaexportpresetwitness_tests::striaexportpresetwitness_save_drop_tokens ... ok
+test striaexportqueuemore_tests::striaexportqueuemore_witness_queued_field ... ok
+test striaexportqueuereorder_tests::striaexportqueuereorder_witness_queue_field_follows_tokens ... ok
+test striaextendripple_tests::striaextendripple_do_extend_out_ripple ... ok
+test striafacenoteautosave_tests::striafacenoteautosave_witness_note ... ok
+test striafacenotehistory_tests::striafacenotehistory_witness_note ... ok
+test scriptwords_tests::nlefacewitnessscriptwordsonetable_words_parse ... ok
+test striafacenoteundo_tests::striafacenoteundo_witness_note ... ok
+test striafacenoteusers_tests::striafacenoteusers_witness_note ... ok
+test striafadeboth_tests::striafadeboth_witness_token_sets_and_bare_clears ... ok
+test striafillgappartial_tests::striafillgappartial_do_partial ... ok
+test striafillgapsall_tests::striafillgapsall_do_and_button ... ok
+test striafillgapsbefore_tests::striafillgapsbefore_do_and_button ... ok
+test striafillgapspartial_tests::striafillgapspartial_do_partial ... ok
+test striafindnext_tests::striafindnext_buttons_and_do ... ok
+test striafreezemore_tests::striafreezemore_freeze_timecode_and_seconds_tokens ... ok
+test striafreezemore_tests::striafreezemore_title_and_retitle_tokens ... ok
+test striagainenvcurve_tests::striagainenvcurve_witness_button ... ok
+test striagainenvelope_tests::striagainenvelope_witness_env ... ok
+test striagapclose_tests::striagapclose_witness_tokens ... ok
+test striagapcloseall_tests::striagapcloseall_button ... ok
+test striagapclosesync_tests::striagapclosesync_button ... ok
+test striagapclosetracks_tests::striagapclosetracks_button ... ok
+test striagaplongest_tests::striagaplongest_button ... ok
+test striagapsalltracks_tests::striagapsalltracks_witness_token ... ok
+test striagapsblack_tests::striagapsblack_gap_button ... ok
+test striagapshortest_tests::striagapshortest_button ... ok
+test striagapskeepall_tests::striagapskeepall_keep_tokens ... ok
+test striagapskeepbutton_tests::striagapskeepbutton_close_keep_button ... ok
+test striagapsmore_tests::striagapsmore_witness_button_and_token ... ok
+test striagapsnote_tests::striagapsnote_button ... ok
+test striagapsnoteall_tests::striagapsnoteall_token ... ok
+test striagapsnotelen_tests::striagapsnotelen_token ... ok
+test striagapsnotewitness_tests::striagapsnotewitness_keep_notes_on_note_field ... ok
+test striafacenotejobs_tests::striafacenotejobs_witness_note ... ok
+test striagapsthree_tests::striagapsthree_close_sync_button ... ok
+test striagaptrackslink_tests::striagaptrackslink_button ... ok
+test striagapwords_tests::striagapwords_do_gap_words ... ok
+test striagapwordskeys_tests::striagapwordskeys_gap_buttons ... ok
+test striagotoedit_tests::striagotoedit_do_and_button ... ok
+test striagotoredo_tests::striagotoredo_do_and_button ... ok
+test striagotosaved_tests::striagotosaved_do_and_button ... ok
+test striagradeface_tests::striagradeface_witness_buttons ... ok
+test striagradeslider_tests::striagradeslider_do_token_and_button ... ok
+test striahelpsearch_tests::striahelpsearch_witness_query_field ... ok
+test striahelpmore_tests::striahelpmore_witness_help_field ... ok
+test striainforeel_tests::reel_field_only_while_a_clip_is_selected ... ok
+test striahelpsearchlive_tests::striahelpsearchlive_witness_typed_query ... ok
+test striainforeelhoverdelay_tests::tick_token_carries_the_dwelt_hover ... ok
+test striainsertmarkskeysnext_tests::striainsertmarkskeysnext_buttons_and_drive ... ok
+test striainsertmarks_tests::striainsertmarks_buttons_and_drive ... ok
+test striainsertoverwrite_tests::striainsertoverwrite_buttons_and_token ... ok
+test striakeyboardmap_tests::keys_overlay_through_the_script ... ok
+test striakeyof_tests::striakeyof_button_and_arg_arm ... ok
+test striakeyfor_tests::striakeyfor_button_and_arg_arm ... ok
+test striakeyslive_tests::striakeyslive_do_keys_save_token ... ok
+test striakeysunbind_tests::striakeysunbind_dump_args ... ok
+test striakeysconfig_tests::striakeysconfig_witness_missing_file_is_refused ... ok
+test strialinkauto_tests::strialinkauto_do_unlink_all_button ... ok
+test strialinkautofuzz_tests::strialinkautofuzz_do_link_av_button ... ok
+test strialinkmore_tests::strialinkmore_alone_button ... ok
+test strialinkselect_tests::strialinkselect_button ... ok
+test strialoopmarkspaint_tests::strialoopmarkspaint_witness_loop_key ... ok
+test striamarkbetweenwit_tests::striamarkbetweenwit_do_mark_markers_refused_without_markers ... ok
+test striamarkbetweenwit_tests::striamarkbetweenwit_do_mark_markers_sets_range_and_note ... ok
+test striamarkerevery_tests::striamarkerevery_button_and_token ... ok
+test striamarkereverytc_tests::striamarkereverytc_timecode_and_frames_tokens ... ok
+test striamarkerinfo_tests::striamarkerinfo_button_and_token ... ok
+test striamarkerjumpkeysnext_tests::striamarkerjumpkeysnext_buttons_and_marker_style_json ... ok
+test striamarkerlist_tests::striamarkerlist_button_and_token ... ok
+test striamarkermove_tests::striamarkermove_token_moves_the_marker ... ok
+test striamarkermovetc_tests::striamarkermovetc_token_spells_a_timecode ... ok
+test striamarkerpick_tests::striamarkerpick_button_and_token ... ok
+test striamarkerrenumber_tests::striamarkerrenumber_button_and_token ... ok
+test striamarkers_tests::striamarkers_witness_markers_field ... ok
+test striamarkersmore_tests::striamarkersmore_button_and_mark_token ... ok
+test striamarkersnotewit_tests::striamarkersnotewit_witness_note ... ok
+test striamarkerstokenquote_tests::striamarkerstokenquote_mark_name_with_colon_round_trips ... ok
+test striamarksall_tests::striamarksall_do_and_button ... ok
+test striamarkselection_tests::striamarkselection_do_words_and_buttons ... ok
+test striamarksgoto_tests::striamarksgoto_do_and_buttons ... ok
+test striamarksinfo_tests::striamarksinfo_do_and_button ... ok
+test striamarksinfomore_tests::striamarksinfomore_do_playhead ... ok
+test striamarksnudge_tests::striamarksnudge_do_and_buttons ... ok
+test striamarksnudgeten_tests::striamarksnudgeten_do_and_buttons ... ok
+test striamarktrack_tests::striamarktrack_do_word_and_button ... ok
+test striamatchframe_tests::striamatchframe_token_loads_the_matched_reel ... ok
+test striamatchreverse_tests::striamatchreverse_json_and_token ... ok
+test striameterclipverb_tests::clipped_field_only_while_latched ... ok
+test striameterclipverb_tests::reset_button_sits_before_help ... ok
+test striametersmore_tests::held_field_only_while_held ... ok
+test striamovetoplayhead_tests::striamovetoplayhead_button_and_do ... ok
+test striamovetracks_tests::striamovetracks_buttons_and_do ... ok
+test strianudgemore_tests::do_takes_the_nudge_words ... ok
+test striaopacityease_tests::striaopacityease_do_hold ... ok
+test striaopacityeaseface_tests::striaopacityeaseface_button ... ok
+test striaopacityface_tests::striaopacityface_do_opacity_and_buttons ... ok
+test striaopacitykeysface_tests::striaopacitykeysface_do_key_and_buttons ... ok
+test striapanautomation_tests::striapanautomation_do_tokens_set_and_clear_a_point ... ok
+test striapanface_tests::striapanface_buttons_pan_the_clip ... ok
+test striapannext_tests::striapannext_note_field_while_a_note_stands ... ok
+test striapastehere_tests::striapastehere_witness_copy_here_tokens ... ok
+test striapasteinsert_tests::striapasteinsert_witness_paste_insert_tokens ... ok
+test striapastekeys_tests::striapastekeys_witness_chord_tokens ... ok
+test striaperfpaintbudget_tests::striaperfpaintbudget_field_off_by_default ... ok
+test strialoudnessreadout_tests::strialoudnessreadout_button_before_help_measures ... ok
+test striaplayaround_tests::striaplayaround_do_word_and_button ... ok
+test striaplayaroundasym_tests::striaplayaroundasym_do_token_carries_the_pair ... ok
+test striaplayaroundfrac_tests::striaplayaroundfrac_do_token_carries_tenths ... ok
+test striaplayaroundframes_tests::striaplayaroundframes_do_token_carries_frames ... ok
+test striaplayaroundlen_tests::striaplayaroundlen_do_token_carries_the_seconds ... ok
+test exportjsonschema_tests::nlefaceexportjsonschema_two_pass_stalled_walk ... ok
+test striaplayaroundmore_tests::striaplayaroundmore_do_length_and_key ... ok
+test striaplayaroundtc_tests::striaplayaroundtc_do_token_carries_a_timecode ... ok
+test striaplayaroundtoken_tests::striaplayaroundtoken_bad_colon_pairs ... ok
+test striaplayheadinfo_tests::striaplayheadinfo_button ... ok
+test striaplayaroundtoken_tests::striaplayaroundtoken_colon_pair_plays_like_the_spaced_form ... ok
+test striaplaymarks_tests::striaplaymarks_do_word_and_button ... ok
+test striaplaymarksloop_tests::striaplaymarksloop_do_word_and_button ... ok
+test striapositionscale_tests::striapositionscale_witness_pip_tokens ... ok
+test striaprojectbin_tests::striaprojectbin_token_inserts_and_json_lists_the_sources ... ok
+test striaprojectbin_tests::striaprojectbin_tree_numbers_the_bin_two ... ok
+test striaproxybuttons_tests::striaproxybuttons_buttons_precede_help ... ok
+test striaproxybuttons_tests::striaproxybuttons_proxy_field_absent_without_proxy ... ok
+test striaproxyexportwitness_tests::striaproxyexportwitness_watch_field_only_while_watching ... ok
+test striarecentfiles_tests::striarecentfiles_default_line_unchanged ... ok
+test striarecentfiles_tests::striarecentfiles_json_shapes ... ok
+test striarecentfiles_tests::striarecentfiles_token_is_quiet ... ok
+test striarecentopen_tests::striarecentopen_button_and_token ... ok
+test exportstall_tests::nle5dexportmessageetastallwitness_witness_stalled_secs_field ... ok
+test striareplacelinked_tests::striareplacelinked_witness_replace_all ... ok
+test striaplayloop_tests::striaplayloop_witness_loop_field ... ok
+test striascrollfollowat_tests::striascrollfollowat_at_on_fitting_rows_is_unchanged ... ok
+test striascrollfollowat_tests::striascrollfollowat_at_reaches_scrolled_row ... ok
+test striascrollfollowattrans_tests::striascrollfollowattrans_transition_on_fitting_rows_is_unchanged ... ok
+test striascrollfollowattrans_tests::striascrollfollowattrans_bad_transition_moves_nothing ... ok
+test striaselecthere_tests::striaselecthere_button ... ok
+test striaselectherekind_tests::striaselectherekind_token ... ok
+test striascrollfollowattrans_tests::striascrollfollowattrans_transition_reaches_scrolled_row ... ok
+test striaselectherekindalone_tests::striaselectherekindalone_token ... ok
+test striaselectkind_tests::striaselectkind_do_token ... ok
+test striaselectionlist_tests::striaselectionlist_button ... ok
+test striaselectshort_tests::striaselectshort_witness_token ... ok
+test striaselectsamefamily_tests::striaselectsamefamily_do_family ... ok
+test striaselectmarkerclips_tests::striaselectmarkerclips_button_and_token ... ok
+test striaselecttransitions_tests::striaselecttransitions_buttons_and_do_next ... ok
+test striaselectview_tests::striaselectview_button ... ok
+test striaseqface_tests::striaseqface_token_carries_the_rate ... ok
+test striaseqbin_tests::striaseqbin_bin_json_carries_facts ... ok
+test striaseqfacedialog_tests::striaseqfacedialog_button_opens_entry ... ok
+test striaseqimport_tests::striaseqimport_token_carries_the_pattern ... ok
+test striaseqpath_tests::striaseqpath_load_needs_no_src ... ok
+test striaseqrelink_tests::striaseqrelink_load_resolves_relative ... ok
+test striaslipviewmore_tests::striaslipviewmore_witness_slip_field ... ok
+test striaseqholes_tests::striaseqholes_token_carries_the_policy ... ok
+test striaseqrelink_tests::striaseqrelink_token_and_button ... ok
+test striasnapmore_tests::striasnapmore_snap_field_only_while_off ... ok
+test striasnapnext_tests::striasnapnext_note_field_only_while_a_note_stands ... ok
+test striasnapshotface_tests::striasnapshotface_button_tokens_and_field ... ok
+test striasnapshotpick_tests::striasnapshotpick_buttons_and_chord ... ok
+test striasourceinfo_tests::striasourceinfo_button_and_field ... ok
+test striasourceinfokey_tests::striasourceinfokey_key_field ... ok
+test striasnaptoggle_tests::striasnaptoggle_button_before_help_drives_the_word ... ok
+test striasourcedrag_tests::striasourcedrag_witness_aux_drag_overwrites ... ok
+test striasourcelist_tests::striasourcelist_do_note ... ok
+test striasourcepurge_tests::striasourcepurge_do_purge ... ok
+test striasourceselect_tests::striasourceselect_do_select ... ok
+test striasourceunused_tests::striasourceunused_do_unused ... ok
+test striasourceused_tests::striasourceused_do_used_all ... ok
+test striasourcesinfo_tests::striasourcesinfo_do_note ... ok
+test striasourceusednext_tests::striasourceusednext_do_step ... ok
+test striasourceselectbin_tests::striasourceselectbin_binselect_token ... ok
+test striaspeedreverse_tests::striaspeedreverse_witness_key_only_when_reversed ... ok
+test striasourceviewer_tests::striasourceviewer_binload_marks_insert_and_json ... ok
+test striasplitevery_tests::striasplitevery_do_split_every_ticks ... ok
+test striasplitcount_tests::striasplitcount_do_split_count ... ok
+test striaspliterrorword_tests::striaspliterrorword_do_split_count_refusal ... ok
+test striaspliteverytcwitness_tests::striaspliteverytcwitness_bad_timecode_refused ... ok
+test striaspliteverytcwitness_tests::striaspliteverytcwitness_do_split_every_timecode ... ok
+test striastatsmore_tests::striastatsmore_witness_stats_field ... ok
+test striatcentrynudge_tests::striatcentrynudge_do_nudge_timecode ... ok
+test striatcset_tests::striatcset_do_tc_unit_token ... ok
+test striatimelineinfo_tests::striatimelineinfo_button_and_do ... ok
+test striatimecodedisplay_tests::striatimecodedisplay_button_and_json ... ok
+test striatitleinkfield_tests::striatitleinkfield_button_opens_entry ... ok
+test striatitleeditbutton_tests::striatitleeditbutton_button_opens_entry ... ok
+test striatitlesizefield_tests::striatitlesizefield_button_opens_entry ... ok
+test striatitleinkfieldnote_tests::striatitleinkfieldnote_typed_word_note ... ok
+test striatoptail_tests::striatoptail_do_top_and_ripple ... ok
+test striatoptailkeys_tests::striatoptailkeys_do_extend ... ok
+test striatrackclear_tests::striatrackclear_do_and_button ... ok
+test striatrackaddremove_tests::striatrackaddremove_witness_tokens_and_buttons ... ok
+test striatrackclearside_tests::striatrackclearside_do_and_buttons ... ok
+test striatrackcutmarks_tests::striatrackcutmarks_do_and_button ... ok
+test striatrackclearmarks_tests::striatrackclearmarks_do_and_button ... ok
+test striatrackcutsplit_tests::striatrackcutsplit_do_split ... ok
+test striatrackdup_tests::striatrackdup_do_and_button ... ok
+test striatrackcutsplitdo_tests::striatrackcutsplitdo_split_and_row ... ok
+test striatrackgainkeys_tests::striatrackgainkeys_witness_key_tokens ... ok
+test striatrackgainkeysnext_tests::striatrackgainkeysnext_witness_mute_channel ... ok
+test striatrackgainmsg_tests::striatrackgainmsg_witness_note_json ... ok
+test striatrackgainstep_tests::striatrackgainstep_witness_buttons_and_line ... ok
+test striatrackgainthree_tests::striatrackgainthree_witness_track_gain_channel ... ok
+test striatrackheight_tests::striatrackheight_buttons_and_witness ... ok
+test striatrackheightscroll_tests::striatrackheightscroll_buttons ... ok
+test striatrackgain_tests::striatrackgain_witness_token_and_button ... ok
+test striatrackinfohover_tests::striatrackinfohover_move_token ... ok
+test striatrackinfohoverbtn_tests::striatrackinfohoverbtn_button_reads_no_pointer ... ok
+test striatracklist_tests::striatracklist_do_token ... ok
+test striatransitionall_tests::striatransitionall_do_words ... ok
+test striatransitionallmore_tests::striatransitionallmore_buttons_and_notes ... ok
+test striatransitionedgekeys_tests::striatransitionedgekeys_buttons_and_do_edges ... ok
+test striatransitionlength_tests::striatransitionlength_witness_dur_token ... ok
+test striatransitionmore_tests::striatransitionmore_witness_dur_timecode_token ... ok
+test striatransitionnext_tests::striatransitionnext_witness_dur_short_token ... ok
+test striatransitionpick_tests::striatransitionpick_button ... ok
+test striatransitionstepmore_tests::striatransitionstepmore_button_and_do_transitions ... ok
+test striatranskindwordswap_tests::striatranskindwordswap_witness_words ... ok
+test striaundoall_tests::striaundoall_buttons_and_tokens ... ok
+test striaundocount_tests::striaundocount_witness_tokens ... ok
+test striaundohistory_tests::striaundohistory_button_and_line ... ok
+test striaundohistorydrag_tests::striaundohistorydrag_count_token ... ok
+test striaundoinfo_tests::striaundoinfo_button_and_token ... ok
+test striaundojump_tests::striaundojump_count_tokens ... ok
+test striaundosaved_tests::striaundosaved_button_and_token ... ok
+test striaundosavedredo_tests::striaundosavedredo_button_and_token ... ok
+test striaviewinfo_tests::striaviewinfo_button ... ok
+test striaviewselection_tests::striaviewselection_button ... ok
+test striawatchrelinkbutton_tests::striawatchrelinkbutton_button_before_help ... ok
+test striawatchrelink_tests::striawatchrelink_lost_field_only_when_lost ... ok
+test striawavecachepref_tests::striawavecachepref_pref_reads_bool ... ok
+test striawitnesscliptext_tests::striawitnesscliptext_witness_clip_state ... ok
+test striawitnessemptypaste_tests::striawitnessemptypaste_witness_empty_paste ... ok
+test striawitnessescape_tests::striawitnessescape_json_str ... ok
+test striawatchrelinksave_tests::striawatchrelinksave_load_reads_mediapath ... ok
+test striawitnessescape_tests::striawitnessescape_note ... ok
+test striawitnessescape_tests::striawitnessescape_reel_plain ... ok
+test striawitnessjoins_tests::striawitnessjoins_dissolve_marks ... ok
+test striawitnessgtkkeys_tests::striawitnessgtkkeys_witness_gtk_chords ... ok
+test striastalewitness_tests::striastalewitness_scan_field_only_after_a_joined_scan ... ok
+test striawitnessjoins_tests::striawitnessjoins_extras ... ok
+test striawitnessjoins_tests::striawitnessjoins_off ... ok
+test striawitnessjsonescapevocab_tests::striawitnessjsonescapevocab_words_plain ... ok
+test striawitnessjsonescrest_tests::striawitnessjsonescrest_no_swap_left ... ok
+test striawitnessjsonescrest_tests::striawitnessjsonescrest_recent ... ok
+test striawitnessjsonescapevocab_tests::striawitnessjsonescapevocab_join ... ok
+test striawitnessjsonescface_tests::striawitnessjsonescface_stats_control ... ok
+test striawitnesskind_tests::striawitnesskind_word ... ok
+test striawitnessjsonescrest_tests::striawitnessjsonescrest_snapshots_control ... ok
+test striawitnessnote_tests::striawitnessnote_absent ... ok
+test striawitnessnote_tests::striawitnessnote_quotes ... ok
+test striawitnesstimeline_tests::striawitnesstimeline_extras ... ok
+test striawitnessnote_tests::striawitnessnote_watch ... ok
+test striawitnesstimeline_tests::striawitnesstimeline_fixture ... ok
+test striawitnesstimeline_tests::striawitnesstimeline_off ... ok
+test striawitnesstimeline_tests::striawitnesstimeline_split_undo ... ok
+test striawitnesskind_tests::striawitnesskind_want ... ok
+test striawitnesstimelinekeysease_tests::striawitnesstimelinekeysease_default ... ok
+test striawitnesstimelinekeysease_tests::striawitnesstimelinekeysease_leaves ... ok
+test striawitnesstimelinesiblings_tests::striawitnesstimelinesiblings_default ... ok
+test striawitnesstimelinesiblings_tests::striawitnesstimelinesiblings_in_object ... ok
+test striawitnesstimelinesiblings_tests::striawitnesstimelinesiblings_scalars ... ok
+test striawitnesstimelinekeysease_tests::striawitnesstimelinekeysease_do_env_curve ... ok
+test striawitnesstimelinekeysease_tests::striawitnesstimelinekeysease_each ... ok
+test striawitnesstimelinesiblings_tests::striawitnesstimelinesiblings_structs ... ok
+test striawitnesstimelinesources_tests::striawitnesstimelinesources_default ... ok
+test striawitnesstimelinesources_tests::striawitnesstimelinesources_do_size ... ok
+test striawitnesstimelinesources_tests::striawitnesstimelinesources_each ... ok
+test striawitnesstimelinesourcesmore_tests::striawitnesstimelinesourcesmore_default ... ok
+test striawitnesstimelinesourcesmore_tests::striawitnesstimelinesourcesmore_each ... ok
+test striawitnesstimelinesources_tests::striawitnesstimelinesources_title ... ok
+test striawitnesstimelinesourcesmore_tests::striawitnesstimelinesourcesmore_title_style ... ok
+test striawitnesstimelinesourcesmore_tests::striawitnesstimelinesourcesmore_order ... ok
+test striawitnesstimelinetrackflags_tests::striawitnesstimelinetrackflags_default ... ok
+test striawitnesstimelinetrackflags_tests::striawitnesstimelinetrackflags_each ... ok
+test striawitnesstimelinetrackflags_tests::striawitnesstimelinetrackflags_in_object ... ok
+test striawitnesswait_tests::striawitnesswait_wait_idle_and_bad_kind ... ok
+test striawitnesstimelinetrackflags_tests::striawitnesstimelinetrackflags_do_mute ... ok
+test striawitnesswaitmore_tests::striawitnesswaitmore_bad_bounds ... ok
+test striawitnesswaitmore_tests::striawitnesswaitmore_served_normalize ... ok
+test striawitnesswaitmore_tests::striawitnesswaitmore_bound_names_its_ticks ... ok
+test striawitnesswait_tests::striawitnesswait_wait_joins_loudness ... ok
+test striaperfpaintbudget_tests::striaperfpaintbudget_sixty_clips_paint ... ok
+test striawitnesswatch_tests::striawitnesswatch_served_watch ... ok
+test striawitnesswatch_tests::striawitnesswatch_tokens ... ok
+test striawitnesswatch_tests::striawitnesswatch_watch_reloads ... ok
+test striawords_tests::striawords_button_and_arg_arm ... ok
+test striaxfademore_tests::striaxfademore_note_field ... ok
+test striaxformkeys_tests::striaxformkeys_witness_key_tokens ... ok
+test striaxformkeysease_tests::striaxformkeysease_witness_ease_tokens ... ok
+test striaxformkeysnav_tests::striaxformkeysnav_witness_nav_tokens ... ok
+test striaxformmore_tests::striaxformmore_witness_nudge_tokens ... ok
+test striaxformpresets_tests::striaxformpresets_witness_corner_and_step_tokens ... ok
+test striaxformthree_tests::striaxformthree_witness_nudge_buttons ... ok
+test tabledriven_tests::nlefacewitnesstabledrivenparser_gate ... ok
+test tabledriven_tests::nlefacewitnesstabledrivenparser_usage ... ok
+test tests::nle2_tree_buttons_are_face_verbs ... ok
+test tests::nle2b_witness_gestures ... ok
+test tests::nle2c_witness_set_tokens ... ok
+test striawitnesswaitwatch_tests::striawitnesswaitwatch_served_reloads ... ok
+test tests::nle3d_witness_transition_token ... ok
+test tests::nle4c_witness_meters ... ok
+test tests::surfaceid_witness_two_surfaces ... ok
+test striawitnesswaitwatch_tests::striawitnesswaitwatch_short_wait_quiet ... ok
+test verbsintable_tests::nlefacewitnessverbsintable_gate ... ok
+test tests::nlehostsave_witness_save_token ... ok
+test transitionface_tests::nletransitionface_witness_kind_and_ease ... ok
+test witnessdocs_tests::nlefaceexportjsondocos_witness_keys ... ok
+test striawitnesswaitwatch_tests::striawitnesswaitwatch_unserved_quiet ... ok
+
+test result: ok. 391 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.91s
+
+rc=0 end 17:28:33

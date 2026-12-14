@@ -1,0 +1,8 @@
+# STRIAHOSTROADS commit P (SR1355): GATE-ONEFACE plant
+clean: gate=oneface rc=0 ONEFACE: apps=2 stria=8 aether=12 files=673 kernel_decls=36098 findings=20 baseline=20 new=0 stale=0 -> PASS
+plant fn tc_unit_of, struct WordState, const GRADE_SLIDER_CH appended to nle_face.rs (rc=1):
+ONEFACE: NEW   oneface|handlers/stria/src/nle_face.rs|GRADE_SLIDER_CH  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: NEW   oneface|handlers/stria/src/nle_face.rs|tc_unit_of  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row)
+ONEFACE: apps=2 stria=10 aether=12 files=673 kernel_decls=36098 findings=22 baseline=20 new=2 stale=0 -> FAIL
+the planted struct WordState is NOT flagged: ONEFACE's scan reads fn / const / static declarations (measured here); the registry row names it for a future struct scan
+removed (restored by copy, sha256 -c OK) rc=0: ONEFACE: apps=2 stria=8 aether=12 files=673 kernel_decls=36098 findings=20 baseline=20 new=0 stale=0 -> PASS

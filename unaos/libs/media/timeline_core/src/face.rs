@@ -360,10 +360,7 @@ pub fn help_rows_with(map: &Keymap) -> Vec<(String, &'static str)> {
 /// `slip-` -> `slip -1`, `slip+` -> `slip 1`, `slide-` -> `slide -1`, `slide+` -> `slide 1` (one frame, in ticks);
 /// `slip-10` -> `slip -10` ... (the count exactly [`crate::editor::SLIP_STEP`]); None for any other word; roll-/roll+/roll-10/roll+10 -> roll <d> (STRIAROLLKEYS SR893).
 pub fn slipslide_word(v: &str) -> Option<String> {
-    crate::editor::slipslide_word(v).or_else(|| { // STRIAKSLIP (LEDGER SR9002): the rule lives in timeline_core, THE dispatch calls it too
-        let (word, rest) = match v.strip_prefix("nudge") { Some(r) => ("nudge", r), None => ("roll", v.strip_prefix("roll")?) }; // STRIANUDGE (SR855): and `nudge±[10]` -> `nudge <d>`; STRIAROLLKEYS (SR893): the roll words ride the same rewrite onto SR851's `roll <d>`
-        crate::editor::slipslide_word(&format!("slip{rest}")).map(|w| format!("{word}{}", &w["slip".len()..])) // SR9837: host-only prefixes over the one step rule (the editor takes nudge± / roll± in its own arms)
-    })
+    crate::editor::slipslide_word(v) // STRIAKSLIP (LEDGER SR9002): the rule lives in timeline_core; STRIAHOSTROADS E (SR1354): its nudge / roll prefixes too, so THE dispatch answers `nudge-10` / `roll+10` on both faces
 }
 
 /// STRIATOPTAILKEYS: a KEYS action that is one of the editor's trim-to-playhead or extend words.
@@ -424,6 +421,9 @@ pub struct State {
     pub row0: usize,
     /// STRIATRACKHEIGHT (SR9290): the face's step on `view::ROW_LADDER` (view state: not the document, no undo step).
     pub row_step: usize,
+    /// STRIATIMECODEDISPLAY (SR872; moved from the host face by STRIAHOSTROADS P, SR1355): the playhead readout's unit (`None`:
+    /// off, the default), set by the `tc` word (`face::picks`).
+    pub tc: Option<view::TcUnit>,
     /// STRIADRAGNOTE (SR9466): a drag note was just written; the click that trails its release spares it.
     pub drag_noted: bool,
     /// STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood ([`HOVER_DWELL`]).
@@ -480,6 +480,7 @@ impl Default for State {
             xform_cursor: "default",
             magnets_at: None,
             fit: None,
+            tc: None, // STRIAHOSTROADS P (SR1355): the readout off, the host face's default
         }
     }
 }
@@ -501,7 +502,12 @@ pub mod perform; // STRIAUNITEDK (SR10259): what a face performs after an answer
 pub mod info; // STRIAFACENOTES (SR1319): the info lines (4c-iv)
 pub mod vocab; // STRIAWORDROAD B (SR1346): the entry line's argument vocabulary and usage lines (both faces)
 pub mod words; // STRIAWORDROAD (SR1345): THE word table and THE face word road (both faces)
-pub use words::{class_of, not_here_note, word_road, Class, Faced, Own, Plat, Worded, WORDS};
+pub mod says; // STRIAHOSTROADS N (SR1353): the list and info words' lines (both faces)
+pub mod edits; // STRIAHOSTROADS E (SR1354): in / out and the title fields' entry-line words (both faces)
+pub mod picks; // STRIAHOSTROADS P (SR1355): the pick / select / find / goto words, tc, grade-slider and the ONE layout rule (both faces)
+pub use picks::WordState;
+pub use says::Line;
+pub use words::{cancel_live, class_of, not_here_note, word_road, Cancelled, Class, Faced, Own, Plat, Worded, WORDS};
 pub mod notes; // STRIAFACENOTES (SR1319 .. SR1322): the message row's text and storage (4c-iv .. 4c-vi)
 pub use notes::{NoFacts, NoteFacts, NoteState, Said};
 pub use source::{source_drag, source_ruler, source_scrub, src_ruler_band, SourceAt, SourceDragged, Sourced, SrcSnap, SRC_RULER_H};
@@ -1332,12 +1338,15 @@ pub fn ring_help_rows(arrives: &dyn Fn(u8) -> bool) -> Vec<(String, &'static str
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HelpTable {
     rows: Vec<(String, &'static str)>,
+    /// STRIAHOSTROADS N (SR1353): the `(key, word)` pairs the rows were built from (the host's spellings, the ring's labels),
+    /// so `key-for` / `key-of` / `words` read the face's ONE key table, the one the help reads ([`HelpTable::keys`]).
+    keys: Vec<(String, &'static str)>,
 }
 
 impl HelpTable {
     /// The host face's table over its key table (`KEYS`, or a keys file's): every spelling reaches the host.
     pub fn host<S: AsRef<str>>(keys: &[(S, &'static str)]) -> HelpTable {
-        HelpTable { rows: keys::help_rows(keys) }
+        HelpTable { rows: keys::help_rows(keys), keys: keys.iter().map(|(k, a)| (String::from(k.as_ref()), *a)).collect() }
     }
     /// A ring face's table: `(ring_label, word)` of every [`keys::ROWS`] row the ring door answers for its byte and whose
     /// byte `arrives` (the face's fact: what its keyboard sends and its own door does not take first), in ROWS order, one
@@ -1375,12 +1384,28 @@ impl HelpTable {
                 rows.push((format!("{c}"), n.reason()));
             }
         }
-        HelpTable { rows }
+        HelpTable { rows, keys: pairs }
     }
     /// The rows, read per paint.
     pub fn rows(&self) -> &[(String, &'static str)] {
         &self.rows
     }
+    /// STRIAHOSTROADS N (SR1353): the face's key table, `(key, word)`: the host's spellings (its `KEYS` or keys file), the
+    /// ring's labels (one per row the ring door answers and whose byte arrives).
+    pub fn keys(&self) -> &[(String, &'static str)] {
+        &self.keys
+    }
+}
+
+/// STRIAKEYFORHELP (SR9889; moved from stria nle_face.rs by STRIAHOSTROADS N, SR1353): the labels of every key of `keys`
+/// that fires `act`, in table order (a key with no label, an AppKit private character, is left out).
+pub fn keys_for_in<'a, S: AsRef<str>>(keys: &'a [(S, &'static str)], act: &str) -> Vec<&'a str> {
+    keys.iter().filter(|(_, a)| *a == act).filter_map(|(k, _)| keys::key_label(k.as_ref())).collect()
+}
+
+/// STRIAKEYFORHELP (SR9889; moved by SR1353): the word the key named `name` fires (its spelling or its label), if any.
+pub fn action_of_in<S: AsRef<str>>(keys: &[(S, &'static str)], name: &str) -> Option<&'static str> {
+    keys.iter().find(|(k, _)| k.as_ref() == name || keys::key_label(k.as_ref()) == Some(name)).map(|(_, a)| *a)
 }
 
 #[cfg(test)]
