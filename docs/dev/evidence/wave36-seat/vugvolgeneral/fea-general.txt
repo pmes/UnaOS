@@ -1,0 +1,59 @@
+START 2026-12-14T14:26:06Z load 4.34 cmd: cargo test --offline --no-fail-fast -p fea_core --test general_cantilever --test general_kirsch --test general_bracket -- --nocapture
+   Compiling fea_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.01s
+     Running tests/general_bracket.rs (/root/unaos-bench/scratch/cloud/wave36/vugvolgeneral/tgt/debug/build/fea_core/9fcf127b326dfdb9/out/general_bracket-9fcf127b326dfdb9)
+
+running 1 test
+bracket general mesh: mesh: 12172 nodes (1697 corners), 8076 T10, dihedral 10.05 .. 163.93 deg, min face angle 25.56 deg, volume 15600.000000 mm3 (body 15600.000000); 2 round(s), 63 quality insertions, 6 relocations, 0 peeled, 0 untangling moves, 3 bad left
+  cost bracket: nodes 12172 elements 8076 DOF 36516 held 435 bytes 583809056 road Pcg iterations 1227 residual 9.89e-10 balance force 5.56e-11 moment 2.08e-11 time 41909 ms
+bracket: 36516 DOF, 583809056 bytes, 41909 ms; worst von Mises 213.71 MPa at (10.00, 10.94, 2.00), 0.94 mm from the re-entrant edge, on_support false
+  ZZ: relative eta 0.0895; largest eta_e 2.0104e-1 at element 3954 centroid (8.58, 10.43, 17.37), 1.48 mm from the re-entrant edge
+  balance force 5.56e-11 moment 2.08e-11; coarse flags 0
+test bracket_study_runs_and_reports_its_re_entrant_corner ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 44.89s
+
+     Running tests/general_cantilever.rs (/root/unaos-bench/scratch/cloud/wave36/vugvolgeneral/tgt/debug/build/fea_core/e0de729f9e896f31/out/general_cantilever-e0de729f9e896f31)
+
+running 1 test
+cantilever: Timoshenko 0.20156 mm, mid-span sigma_zz 30.000 MPa
+| mesh | DOF | bytes | tip / Timoshenko - 1 | mid-span / 30 - 1 | ZZ relative eta | ms |
+  h 5.000: swept dihedral 26.57 .. 129.23; general dihedral 10.19 .. 163.42
+  cost swept h 5.000: nodes 1681 elements 960 DOF 5043 held 123 bytes 69442784 road Pcg iterations 1055 residual 7.35e-10 balance force 3.53e-10 moment 5.42e-11 time 5732 ms
+| swept h 5.000 | 5043 | 69442784 | -1.0813 % | +0.2248 % | 0.0505 | 5732 |
+  cost general h 5.000: nodes 4428 elements 2697 DOF 13284 held 123 bytes 195034208 road Pcg iterations 1487 residual 7.51e-10 balance force 3.21e-10 moment 8.82e-11 time 20199 ms
+| general h 5.000 | 13284 | 195034208 | -0.8560 % | +0.1297 % | 0.0319 | 20199 |
+  h 3.333: swept dihedral 23.47 .. 142.79; general dihedral 10.00 .. 165.62
+test cantilever_on_both_roads_meets_timoshenko has been running for over 60 seconds
+  cost swept h 3.333: nodes 5856 elements 3330 DOF 17568 held 288 bytes 240884384 road Pcg iterations 1747 residual 8.07e-10 balance force 2.98e-10 moment 9.73e-11 time 34097 ms
+| swept h 3.333 | 17568 | 240884384 | -0.8821 % | +0.1132 % | 0.0288 | 34097 |
+  cost general h 3.333: nodes 8200 elements 4842 DOF 24600 held 321 bytes 350198432 road Pcg iterations 1807 residual 7.88e-10 balance force 2.59e-10 moment 5.85e-11 time 46086 ms
+| general h 3.333 | 24600 | 350198432 | -0.7586 % | +0.1302 % | 0.0238 | 46086 |
+TARGET swept finest: tip within 1 % MET, mid-span within 2 % MET
+TARGET general finest: tip within 1 % MET, mid-span within 2 % MET
+test cantilever_on_both_roads_meets_timoshenko ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 110.79s
+
+     Running tests/general_kirsch.rs (/root/unaos-bench/scratch/cloud/wave36/vugvolgeneral/tgt/debug/build/fea_core/0b541bb63d7aee97/out/general_kirsch-0b541bb63d7aee97)
+
+running 1 test
+Kirsch 3, Heywood gross 3.0322; thickness 5 (mid-plane roller)
+| mesh | DOF | bytes | Kt | Kt / Heywood - 1 | ZZ relative eta | worst point, on_support | ms |
+  n 4: swept 1302 T10 dihedral 17.60 .. 143.74; general 2443 T10 dihedral 10.08 .. 164.79
+  cost swept n 4: nodes 2787 elements 1302 DOF 8361 held 1079 bytes 94279136 road Pcg iterations 477 residual 9.35e-10 balance force 3.99e-11 moment 5.86e-12 time 4154 ms
+| swept n 4 | 8361 | 94279136 | 2.9281 | -3.434 % | 0.0072 | (0.00, 10.00, 0.00) false | 4154 |
+  cost general n 4: nodes 4851 elements 2443 DOF 14553 held 1704 bytes 176827424 road Pcg iterations 634 residual 8.97e-10 balance force 9.04e-11 moment 4.14e-11 time 11226 ms
+| general n 4 | 14553 | 176827424 | 3.0741 | +1.381 % | 0.0073 | (0.00, 10.00, 2.50) false | 11226 |
+  n 8: swept 1590 T10 dihedral 9.96 .. 145.11; general 4218 T10 dihedral 10.01 .. 171.41
+  cost swept n 8: nodes 3399 elements 1590 DOF 10197 held 1319 bytes 115132640 road Pcg iterations 517 residual 9.55e-10 balance force 1.03e-10 moment 4.84e-11 time 5383 ms
+| swept n 8 | 10197 | 115132640 | 3.1009 | +2.264 % | 0.0035 | (0.00, 10.00, 0.00) false | 5383 |
+  cost general n 8: nodes 7490 elements 4218 DOF 22470 held 2007 bytes 305134112 road Pcg iterations 704 residual 9.57e-10 balance force 2.25e-10 moment 6.12e-11 time 17308 ms
+| general n 8 | 22470 | 305134112 | 3.0874 | +1.821 % | 0.0023 | (-0.00, 10.00, 0.00) false | 17308 |
+TARGET n 4: swept -3.434 % MISS, general +1.381 % MET (3 % of Heywood); DOF ratio general / swept 1.74, bytes ratio 1.88
+TARGET n 8: swept +2.264 % MET, general +1.821 % MET (3 % of Heywood); DOF ratio general / swept 2.20, bytes ratio 2.65
+test kirsch_on_both_roads_meets_heywood ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 50.03s
+
+EXIT 0 WALL 207 s

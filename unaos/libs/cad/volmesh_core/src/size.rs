@@ -98,32 +98,17 @@ impl Field {
     /// The cumulative size-field length of the segment at M + 1 equal parameter samples.
     fn cumulative(&self, s: &Seg) -> Vec<f64> {
         let (len, speed) = Self::length(s);
-        let m = (8.0 * libm::ceil(len / self.min)).clamp(MIN_SAMPLES, MAX_SAMPLES) as usize;
         let (t0, t1) = s.range();
-        let dt = libm::fabs(t1 - t0) / m as f64;
-        let mut c = Vec::with_capacity(m + 1);
-        c.push(0.0);
-        let mut prev = speed / self.at(s.at(t0));
-        for j in 1..=m {
-            let f = speed / self.at(s.at(t0 + (t1 - t0) * (j as f64) / (m as f64)));
-            let last = c[j - 1];
-            c.push(last + 0.5 * (prev + f) * dt);
-            prev = f;
-        }
-        c
+        cumulative(len, speed, self.min, t0, t1, &|t| self.at(s.at(t)))
     }
 
     /// The piece count of a segment from its size-field length `i`.
     fn count(&self, s: &Seg, i: f64, tol: Tol) -> u64 {
-        let mut n = libm::ceil(i * (1.0 - COUNT_ROUNDING)).max(1.0);
-        if let Curve::Arc { sweep, .. } = s.curve {
-            let phi = libm::fabs(sweep);
-            n = n.max(libm::ceil((phi - tol.ang) / MAX_ARC_STEP));
-            if let Some(q) = self.quarter {
-                n = n.max(libm::ceil(phi / FRAC_PI_2 * q as f64));
-            }
-        }
-        if n >= 1.8e19 { u64::MAX } else { n as u64 }
+        let arc = match s.curve {
+            Curve::Arc { sweep, .. } => Some(libm::fabs(sweep)),
+            Curve::Line { .. } => None,
+        };
+        count(i, arc, self.quarter, tol)
     }
 
     /// Every segment's piece count (nothing per piece allocated).
@@ -150,26 +135,8 @@ impl Field {
                 l.iter()
                     .enumerate()
                     .map(|(si, s)| {
-                        let n = counts[li][si];
-                        let c = self.cumulative(s);
-                        let m = c.len() - 1;
-                        let total = c[m];
                         let (t0, t1) = s.range();
-                        let at = |j: usize| t0 + (t1 - t0) * (j as f64) / (m as f64);
-                        let mut ts = Vec::new();
-                        ts.push(t0);
-                        let mut j = 1;
-                        for i in 1..n {
-                            let target = total * (i as f64) / (n as f64);
-                            while j < m && c[j] < target {
-                                j += 1;
-                            }
-                            let (ca, cb) = (c[j - 1], c[j]);
-                            let w = if cb > ca { ((target - ca) / (cb - ca)).clamp(0.0, 1.0) } else { 0.0 };
-                            ts.push(at(j - 1) + (at(j) - at(j - 1)) * w);
-                        }
-                        ts.push(t1);
-                        ts
+                        invert(&self.cumulative(s), counts[li][si], t0, t1)
                     })
                     .collect()
             })
@@ -258,6 +225,59 @@ pub(crate) fn resolve(loops: &Loops, map: &Map, body: &Brep, field: &SizeField, 
         }
     }
     Ok(Field { h_far, beta: field.grade - 1.0, src, quarter: field.per_quarter_turn, min })
+}
+
+/// VUGVOLGENERAL (SR1341): THE boundary rule's three steps, shared by a profile segment (`Field`) and a brep edge
+/// (general.rs): the cumulative size-field length I(t) = integral of speed / h at M + 1 equal parameter samples (a
+/// trapezoid, M = 8 ceil(len / min) clamped to [MIN_SAMPLES, MAX_SAMPLES]), `h(t)` the size at parameter t.
+pub(crate) fn cumulative(len: f64, speed: f64, min: f64, t0: f64, t1: f64, h: &dyn Fn(f64) -> f64) -> Vec<f64> {
+    let m = (8.0 * libm::ceil(len / min)).clamp(MIN_SAMPLES, MAX_SAMPLES) as usize;
+    let dt = libm::fabs(t1 - t0) / m as f64;
+    let mut c = Vec::with_capacity(m + 1);
+    c.push(0.0);
+    let mut prev = speed / h(t0);
+    for j in 1..=m {
+        let f = speed / h(t0 + (t1 - t0) * (j as f64) / (m as f64));
+        let last = c[j - 1];
+        c.push(last + 0.5 * (prev + f) * dt);
+        prev = f;
+    }
+    c
+}
+
+/// The piece count from the size-field length `i`: ceil(i (1 - COUNT_ROUNDING)), at least 1; an arc of angle `arc`
+/// also at least its 45 degree step count and, with the curvature rule's n, ceil(arc / (pi / 2) x n).
+pub(crate) fn count(i: f64, arc: Option<f64>, quarter: Option<u32>, tol: Tol) -> u64 {
+    let mut n = libm::ceil(i * (1.0 - COUNT_ROUNDING)).max(1.0);
+    if let Some(phi) = arc {
+        n = n.max(libm::ceil((phi - tol.ang) / MAX_ARC_STEP));
+        if let Some(q) = quarter {
+            n = n.max(libm::ceil(phi / FRAC_PI_2 * q as f64));
+        }
+    }
+    if n >= 1.8e19 { u64::MAX } else { n as u64 }
+}
+
+/// The n + 1 node parameters at equal increments of the cumulative length `c` (sampled at equal steps of [t0, t1]),
+/// inverted linearly; the ends exactly t0 and t1.
+pub(crate) fn invert(c: &[f64], n: u64, t0: f64, t1: f64) -> Vec<f64> {
+    let m = c.len() - 1;
+    let total = c[m];
+    let at = |j: usize| t0 + (t1 - t0) * (j as f64) / (m as f64);
+    let mut ts = Vec::new();
+    ts.push(t0);
+    let mut j = 1;
+    for i in 1..n {
+        let target = total * (i as f64) / (n as f64);
+        while j < m && c[j] < target {
+            j += 1;
+        }
+        let (ca, cb) = (c[j - 1], c[j]);
+        let w = if cb > ca { ((target - ca) / (cb - ca)).clamp(0.0, 1.0) } else { 0.0 };
+        ts.push(at(j - 1) + (at(j) - at(j - 1)) * w);
+    }
+    ts.push(t1);
+    ts
 }
 
 #[cfg(test)]

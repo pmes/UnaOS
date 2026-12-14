@@ -1,0 +1,24 @@
+START 2026-12-14T14:32:56Z load 4.47 cmd: cargo test --offline -p volmesh_core --test refuse not_swept
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 1.74s
+     Running tests/refuse.rs (/root/unaos-bench/scratch/cloud/wave36/vugvolgeneral/tgt/debug/build/volmesh_core/ba2a4d387cc253d5/out/refuse-ba2a4d387cc253d5)
+
+running 1 test
+test not_swept_names_the_fillet_face_and_the_boolean_edge ... FAILED
+
+failures:
+
+---- not_swept_names_the_fillet_face_and_the_boolean_edge stdout ----
+
+thread 'not_swept_names_the_fillet_face_and_the_boolean_edge' (21508) panicked at unaos/libs/cad/volmesh_core/tests/refuse.rs:158:5:
+assertion failed: matches!(mesh_body(&b, &s, &params(5.0), T), Ok(BodyMesh::Swept(_)))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    not_swept_names_the_fillet_face_and_the_boolean_edge
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.29s
+
+error: test failed, to rerun pass `-p volmesh_core --test refuse`
+EXIT 101 WALL 2 s

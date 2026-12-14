@@ -1,0 +1,13 @@
+START 2026-12-14T14:24:43Z load 4.22 cmd: cargo test --offline -p volmesh_core --test general a_curved -- --nocapture
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 0.80s
+     Running tests/general.rs (/root/unaos-bench/scratch/cloud/wave36/vugvolgeneral/tgt/debug/build/volmesh_core/bcf1ff0e6df050ae/out/general-bcf1ff0e6df050ae)
+
+running 1 test
+bar minus r 2: mesh: 133582 nodes (17012 corners), 97257 T10, dihedral 5.00 .. 171.41 deg, min face angle 22.72 deg, volume 2623.013654 mm3 (body 2623.008882); 1 round(s), 494 quality insertions, 150 relocations, 0 peeled, 7 untangling moves, 118 bad left; log []
+Report { jac_min: 0.004796424999171656, flat_area_worst: 8.597695939671863e-7, curved_area_worst: 6.3004849094712005e-6, volume_rel: 1.8193741869346372e-6, edges_checked: 15 }
+test a_curved_element_its_wall_inverts_is_untangled ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 22.39s
+
+EXIT 0 WALL 23 s

@@ -23,6 +23,12 @@
 //! 4. Every boundary triangle carries the brep face [`Name`] (and [`Id`]) it lies on, found by REPLAYING the same
 //!    extrude / revolve through brep_core and checking all six nodes onto that face's surface (`Surface::distance`).
 //! 5. [`Stats`]: node and element counts, smallest 2D angle, smallest and largest dihedral angle, volume.
+//! 7. VUGVOLGENERAL (LEDGER SR1341), [`mesh_general`]: ANY validated body whose faces are planes and cylinder
+//!    uv-rectangles (after cuts, joins and fillets), by conforming Delaunay on a fixed exact surface (general.rs's doc):
+//!    every brep vertex a mesh node and every brep edge a chain of mesh edges, the same [`VolMesh`] shape, every boundary
+//!    triangle named by the brep face it came from; [`mesh_body`] takes the swept road when the body is the caller's one
+//!    sweep (bit for bit) and this road otherwise. Cone, sphere and torus faces, ellipse and NURBS edges, edges whose
+//!    faces meet under [`MIN_EDGE_DIHEDRAL_DEG`] and face corners under [`MIN_CORNER_DEG`] refuse by name.
 //! 6. VUGVOLGRADED (LEDGER SR1336), [`mesh_sweep_sized`] / [`mesh_body_sized`]: a [`SizeField`] beside
 //!    [`MeshParams`] (whose `h` is then the far field): a curvature rule (`per_quarter_turn`), per-face sizes by brep
 //!    Name and a gradation (`grade`). Boundary first: each profile segment is divided at equal increments of its
@@ -48,11 +54,15 @@
 extern crate alloc;
 
 mod cdt;
+// VUGVOLGENERAL (SR1341): the 3D Delaunay tetrahedralization the general road builds on.
+mod del3;
+mod general;
 mod profile;
 pub mod quadratic;
 pub mod rule;
 mod size;
 mod stats;
+mod surface;
 mod sweep;
 mod tag;
 
@@ -61,10 +71,15 @@ use core::f64::consts::{FRAC_PI_4, TAU};
 use core::fmt;
 
 pub use brep_core::{Brep, Frame, Id, Name, OpKind};
+// VUGVOLGENERAL (SR1341): the crate itself, so a caller building the body it meshes (fea_core's tests) needs no second
+// dependency (brep_core re-exports geom_core and sketch_core the same way).
+pub use brep_core;
 pub use geom_core::{Tol, Vec2, Vec3};
 pub use quadratic::{t6_area, t10_check, t10_volume};
 pub use sketch_core::{EntityId, Profile};
+pub use general::mesh_general_rounds;
 pub use stats::Stats;
+pub use brep_core::SurfaceKind;
 
 /// The refinement's quality bound: every output triangle's smallest angle is at least this (Ruppert's algorithm
 /// terminates for bounds below 20.7 degrees when no input corner is sharper than [`MIN_CORNER_DEG`]).
@@ -97,6 +112,22 @@ pub const COUNT_ROUNDING: f64 = 1e-9;
 /// than the equilateral of edge h), measured to bound the real count on every graded fixture (tests/graded.rs prints
 /// the ratio): a refusal by estimate comes before anything per element is allocated.
 pub const ESTIMATE_SLACK: f64 = 2.0;
+/// VUGVOLGENERAL (SR1341), modelling bounds of the general road. The smallest angle between the two face half-planes
+/// at a brep edge: below it the protecting balls of one face hold the other face's nodes at every scale (the restart
+/// rounds would not converge), so the body refuses `SharpEdge` (owed VOLMESH-SHARP).
+pub const MIN_EDGE_DIHEDRAL_DEG: f64 = 90.0;
+/// The restart rounds [`mesh_general`] allows before `NotConforming`.
+pub const MAX_ROUNDS: u32 = 32;
+/// The chain reconciliations per round before `NotConforming`.
+pub const MAX_RECONCILE: u32 = 16;
+/// The quality pass refines an inside tetrahedron whose circumradius exceeds this many times its shortest edge
+/// (Shewchuk's radius-edge bound for Delaunay refinement, recalled) ...
+pub const RADIUS_EDGE: f64 = 2.0;
+/// ... or whose smallest dihedral angle is under this (degrees).
+pub const QUALITY_DIHEDRAL_DEG: f64 = 10.0;
+/// After the quality pass a general mesh whose smallest dihedral angle is under this refuses `Aspect` (SR1336's graded
+/// floor): a sliver is never returned silently.
+pub const MIN_GENERAL_DIHEDRAL_DEG: f64 = 5.0;
 
 /// One face's target size (mm), the face named by the replayed brep `Name` it carries: a side face sizes its profile
 /// segment's edges; a cap face (the profile triangulation itself) lowers the far field.
@@ -177,6 +208,8 @@ pub enum Entity {
     Segment { loop_: u32, segment: u32, src: EntityId },
     /// The circle the revolve's farthest profile point sweeps.
     Sweep,
+    /// VUGVOLGENERAL (SR1341): a brep edge of the body (the general road).
+    Edge { id: Id },
 }
 
 /// Every way volmesh_core says no.
@@ -239,6 +272,22 @@ pub enum Refusal {
     /// elements are flat (a thin layer under a coarse field), more layers (a smaller size on the sweep) when they are
     /// needles.
     Aspect { element: u32, degrees: f64, centroid: Vec3 },
+    /// VUGVOLGENERAL (SR1341): the body has no solid.
+    EmptyBody,
+    /// The body is more than one solid (a study is one connected body, fea_core's `Disconnected`; mesh each solid).
+    MultipleSolids { solids: u32 },
+    /// A face the general road does not mesh: a cone, sphere or torus (owed VOLMESH-GENERAL-QUADRIC), or a curved face
+    /// with no uv rectangle.
+    UnsupportedSurface { face: Id, kind: SurfaceKind },
+    /// An edge that is neither a line nor a circle (an ellipse or a NURBS curve).
+    UnsupportedCurve { edge: Id },
+    /// The two faces at this edge meet at `degrees` between their half-planes, under [`MIN_EDGE_DIHEDRAL_DEG`].
+    SharpEdge { edge: Id, degrees: f64 },
+    /// This face's corner at `vertex` is `degrees`, under [`MIN_CORNER_DEG`].
+    SharpFaceCorner { face: Id, vertex: Id, degrees: f64 },
+    /// The general road did not conform within `rounds` (restart rounds, or chain reconciliations); `at` is the last
+    /// place it failed.
+    NotConforming { rounds: u32, at: Vec3 },
 }
 
 impl fmt::Display for Refusal {
@@ -279,6 +328,31 @@ impl fmt::Display for Refusal {
                 f,
                 "Aspect: element {element} at ({:.3}, {:.3}, {:.3}) has a {degrees:.2} degree dihedral angle, outside [{MIN_DIHEDRAL_DEG}, {MAX_DIHEDRAL_DEG}]; use a finer far field (a smaller h) where a thin layer lies under coarse elements, or more layers (a smaller size at that column) where the elements are taller than wide",
                 centroid.x, centroid.y, centroid.z
+            ),
+            Refusal::EmptyBody => write!(f, "EmptyBody: the body holds no solid"),
+            Refusal::MultipleSolids { solids } => {
+                write!(f, "MultipleSolids: the body is {solids} separate solids; a mesh for analysis is one solid")
+            }
+            Refusal::UnsupportedSurface { face, kind } => {
+                write!(f, "UnsupportedSurface: face {:?} is a {:?}; the general mesher takes planes and cylinders", face, kind)
+            }
+            Refusal::UnsupportedCurve { edge } => {
+                write!(f, "UnsupportedCurve: edge {:?} is neither a line nor a circle", edge)
+            }
+            Refusal::SharpEdge { edge, degrees } => write!(
+                f,
+                "SharpEdge: the faces at edge {:?} meet at {degrees:.2} degrees, under {MIN_EDGE_DIHEDRAL_DEG}",
+                edge
+            ),
+            Refusal::SharpFaceCorner { face, vertex, degrees } => write!(
+                f,
+                "SharpFaceCorner: face {:?} has a {degrees:.2} degree corner at vertex {:?}, under {MIN_CORNER_DEG}",
+                face, vertex
+            ),
+            Refusal::NotConforming { rounds, at } => write!(
+                f,
+                "NotConforming: the mesh did not conform to the body within {rounds} rounds; last at ({:.3}, {:.3}, {:.3})",
+                at.x, at.y, at.z
             ),
         }
     }
@@ -525,20 +599,112 @@ fn aspect(built: &sweep::Built) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Mesh `body`, which the caller says is the single sweep `sweep`, at one size: [`mesh_body_sized`] with
-/// [`SizeField::new`] — ONE road.
-pub fn mesh_body(body: &Brep, sweep: &Sweep, params: &MeshParams, tol: Tol) -> Result<SweptMesh, Refusal> {
+/// Mesh `body` at one size: [`mesh_body_sized`] with [`SizeField::new`] — ONE road.
+pub fn mesh_body(body: &Brep, sweep: &Sweep, params: &MeshParams, tol: Tol) -> Result<BodyMesh, Refusal> {
     mesh_body_sized(body, sweep, params, &SizeField::new(), tol)
 }
 
-/// Mesh `body`, which the caller says is the single sweep `sweep`: every face, edge and vertex of the body must carry
-/// the sweep's operation and the body's faces (name and surface) must be the replay's, else [`Refusal::NotSwept`] (a filleted or
-/// boolean body waits for the general mesher, VOLMESH-GENERAL); then [`mesh_sweep_sized`] under `field`.
-pub fn mesh_body_sized(body: &Brep, sweep: &Sweep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<SweptMesh, Refusal> {
+/// Mesh `body`, whose last sweep was `sweep`: when every face, edge and vertex carries the sweep's operation and the
+/// body's faces (name and surface) are the replay's, the SWEPT road ([`mesh_sweep_sized`], bit for bit as before);
+/// otherwise (a filleted, cut or joined body; `NotSwept` names why) the GENERAL road ([`mesh_general`]).
+pub fn mesh_body_sized(body: &Brep, sweep: &Sweep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<BodyMesh, Refusal> {
     let op = sweep.op();
-    tag::check_ops(body, op)?;
-    tag::check_names(body, &replay(sweep, tol)?, op)?;
-    mesh_sweep_sized(sweep, params, field, tol)
+    let swept = tag::check_ops(body, op).is_ok() && tag::check_names(body, &replay(sweep, tol)?, op).is_ok();
+    if swept {
+        Ok(BodyMesh::Swept(mesh_sweep_sized(sweep, params, field, tol)?))
+    } else {
+        Ok(BodyMesh::General(mesh_general(body, params, field, tol)?))
+    }
+}
+
+/// VUGVOLGENERAL (SR1341): mesh ANY validated body whose faces are planes and cylinder uv-rectangles, `params.h` the
+/// far field of `field` (general.rs's doc: conforming Delaunay on a fixed exact surface; every refusal named).
+pub fn mesh_general(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<GeneralMesh, Refusal> {
+    general::mesh_general_rounds(body, params, field, MAX_ROUNDS, tol)
+}
+
+/// VUGVOLGENERAL (SR1341): the a-priori element estimate the general road refuses `TooLarge` by, before meshing.
+pub fn general_estimate(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<u64, Refusal> {
+    general::estimate_of(body, params, field, tol)
+}
+
+/// A mesh of a body by either road.
+#[derive(Clone, Debug)]
+pub enum BodyMesh {
+    Swept(SweptMesh),
+    General(GeneralMesh),
+}
+
+impl BodyMesh {
+    /// The volume mesh fea_core's `Study` takes.
+    pub fn mesh(&self) -> &VolMesh {
+        match self {
+            BodyMesh::Swept(m) => &m.mesh,
+            BodyMesh::General(m) => &m.mesh,
+        }
+    }
+}
+
+impl fmt::Display for BodyMesh {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BodyMesh::Swept(m) => write!(f, "swept {}", m.stats()),
+            BodyMesh::General(m) => write!(f, "general {}", m.stats),
+        }
+    }
+}
+
+/// A general-road mesh and its statistics.
+#[derive(Clone, Debug)]
+pub struct GeneralMesh {
+    pub mesh: VolMesh,
+    pub stats: GeneralStats,
+    /// Each restarted round: the check that failed ("protection vertex", "protection wall", "tiling", "inverted"), the
+    /// size sources it added and the smallest size among them.
+    pub log: Vec<(&'static str, u32, f64)>,
+}
+
+/// What a general mesh is: counts, quality, volumes, and what the road did (rounds, reconciliations, interior points,
+/// quality insertions, the inside tetrahedra the quality pass found bad before and left bad after).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GeneralStats {
+    pub nodes: u32,
+    pub corners: u32,
+    pub elements: u32,
+    pub boundary: u32,
+    /// The smallest angle of any face triangle (degrees).
+    pub min_angle_2d_deg: f64,
+    pub min_dihedral_deg: f64,
+    pub max_dihedral_deg: f64,
+    /// The curved T10 volume, the corner tetrahedra's, and brep_core's.
+    pub volume: f64,
+    pub volume_linear: f64,
+    pub body_volume: f64,
+    pub rounds: u32,
+    pub reconcile: u32,
+    pub surface_nodes: u32,
+    pub interior_points: u32,
+    pub quality_inserted: u32,
+    /// Interior vertices the sliver step moved.
+    pub relocated: u32,
+    /// Chord slivers the sliver step peeled off a cylinder face.
+    pub peeled: u32,
+    /// Interior vertex moves that untangled a curved element its surface mid nodes inverted.
+    pub untangled: u32,
+    pub bad_before: u32,
+    pub bad_after: u32,
+    pub estimate: u64,
+}
+
+impl fmt::Display for GeneralStats {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "mesh: {} nodes ({} corners), {} T10, dihedral {:.2} .. {:.2} deg, min face angle {:.2} deg, volume {:.6} mm3 (body {:.6}); {} round(s), {} quality insertions, {} relocations, {} peeled, {} untangling moves, {} bad left",
+            self.nodes, self.corners, self.elements, self.min_dihedral_deg, self.max_dihedral_deg, self.min_angle_2d_deg,
+            self.volume, self.body_volume, self.rounds, self.quality_inserted, self.relocated, self.peeled, self.untangled, self.bad_after
+        )
+    }
 }
 
 /// brep_core's body for the sweep, with the same arguments.

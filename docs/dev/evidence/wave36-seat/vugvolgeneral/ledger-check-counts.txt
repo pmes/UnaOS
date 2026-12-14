@@ -1,0 +1,17 @@
+bash unaos/scripts/ledger-check.sh, run from the worktree root.
+
+BEFORE (tree at commit 2 e8aac738d's content, no SR1341 row):
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3741 rows:
+GATE-BRANCH: RED — 2499 finding(s):
+RC 1
+
+AFTER (SR1341 row added, evidence in place):
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3742 rows:
+GATE-BRANCH: RED — 2502 finding(s):
+RC 1
+
+GATE-LEDGER: 2960 before, 2960 after; rows 3741 -> 3742 (the SR1341 row); no finding names SR1341:
+0 lines of the after output mention SR1341.
+GATE-BRANCH 2499 -> 2502: other executors' refs that appeared or moved between the runs (exec-rmbp-amberusage,
+exec-rmbp-striahostroads, and moved tips of exec-rmbp-branchreg / exec-rmbp-striawordroad); docs/dev/exec-branches.txt
+is not touched by this arc (rule 21).

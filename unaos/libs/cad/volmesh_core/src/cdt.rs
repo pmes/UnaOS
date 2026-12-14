@@ -97,6 +97,8 @@ struct Cdt<'a> {
 pub(crate) enum Size<'f> {
     Uniform(f64),
     Field(&'f Field),
+    /// VUGVOLGENERAL (SR1341): a brep face's own 2D domain, the 3D size field read at the lifted point.
+    Point(&'f dyn Fn(Vec2) -> f64),
 }
 
 /// Triangulate and refine. `budget` / `factor` is the number of inside triangles allowed (`factor` = 3 x layers for
@@ -594,6 +596,7 @@ impl<'a> Cdt<'a> {
         let h = match size {
             Size::Uniform(h) => h,
             Size::Field(f) => f.at((a + b + c) / 3.0),
+            Size::Point(f) => f((a + b + c) / 3.0),
         };
         lmin < 4.0 * r2 * s * s || r2 > h * h / 3.0
     }
