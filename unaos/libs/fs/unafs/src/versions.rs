@@ -428,6 +428,7 @@ impl<D: BlockDevice> UnaFS<D> {
         ring.push(VersionEntry { seq, mtime: held.mtime, size: held.size, kept: released, extents: held.chunks });
         while ring.len() > RING_MAX {
             let gone = ring.remove(0);
+            self.txn_versions_dropped += 1; // UNAFSCONTRACT5 (SR10261): counted where the transaction lands
             self.decref_extents(&gone.extents);
         }
         inode.versions = encode_ring(&ring);
@@ -471,6 +472,7 @@ impl<D: BlockDevice> UnaFS<D> {
         let mut ring = decode_ring(&inode.versions)?;
         if !ring.is_empty() {
             let gone = ring.remove(0);
+            self.txn_versions_dropped += 1; // UNAFSCONTRACT5 (SR10261): counted where the transaction lands
             self.decref_extents(&gone.extents);
             inode.versions = encode_ring(&ring);
             self.write_inode(&inode)?;

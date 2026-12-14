@@ -511,8 +511,14 @@ fn x8_a_doubt_the_answer_did_not_carry_never_answers_the_save() {
         let saved = data_of(&mut m, doc) == new;
         eprintln!("[x8{}] full volume, the drop's slot write in doubt, {path:?}: verb={r:?} standing={:?} medium has the save={saved}", if path == Path::Auto { "b" } else { "d" }, fs.standing());
         // UNAFSCONTRACT4 (SR10258): NotLanded, its cause MustRemount or (the drop's slot write failed and block 1 could not
-        // be read back) VolumeAtRisk.
-        assert!(matches!(&r, Ans::NotLanded { cause, .. } if cause == "MustRemount" || cause == "VolumeAtRisk"), "{path:?}: the save never ran: {r:?}");
+        // be read back) VolumeAtRisk. UNAFSCONTRACT5 (SR10261): on the autocommit path the drop's own doubt rides in the
+        // cause (`DropInDoubt` / `DropVolumeAtRisk`); the split path's flip answers for the drop alone (its doubt stays
+        // with the driver, and the cause is the flip's own: its I/O error when the look read the volume whole, WHOLE).
+        assert!(
+            matches!(&r, Ans::NotLanded { cause, .. } if cause == "MustRemount" || cause == "VolumeAtRisk" || cause.starts_with("DropInDoubt(") || cause.starts_with("DropVolumeAtRisk(")
+                || (path == Path::Split && cause.starts_with("Storage(Io("))),
+            "{path:?}: the save never ran: {r:?}"
+        );
         assert!(!saved && fs.standing() == Standing::Unknown);
     }
 

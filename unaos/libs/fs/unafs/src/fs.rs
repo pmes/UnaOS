@@ -157,9 +157,22 @@ pub enum FileSystemError {
     /// afterwards that the block holds the old or the new bytes (it read back other bytes and putting the old bytes back
     /// failed, or the read-back itself failed): the volume MAY NOT MOUNT until it is repaired. Never paired with Landed;
     /// on [`Replaced::NotLanded`] it means "not saved, and the volume may need repair before it opens". The instance is
-    /// [`Standing::Unknown`] and the doubt it holds answers [`Doubt::at_risk`] `true`.
+    /// [`Standing::Unknown`] and the doubt it holds answers [`Doubt::at_risk`] `true`. UNAFSCONTRACT5 (SR10261): only
+    /// when the medium itself cannot be trusted — the crate looked after its put-back and the device answered no look
+    /// (UNCHECKED: [`Doubt::damaged`] `false`, a resolve settles it once the device answers) or the look saw the block
+    /// not whole (DAMAGED: [`Doubt::damaged`] `true`). A failed write whose look read the volume whole is not at risk.
     #[error("A write of the superblock or root block failed and could not be checked: the volume may not mount until it is repaired")]
     VolumeAtRisk,
+    /// UNAFSCONTRACT5 (SR10261): this call's own change did NOT land (it issued no root-slot write of its own); a
+    /// version-drop commit it issued to make room is in doubt, and that doubt is not [`Doubt::at_risk`]. The doubt is the
+    /// DROP's, never the change's: its resolve answers Landed = the drop landed (the oldest kept version is gone),
+    /// NotLanded = it did not (versions kept), Unknown = not yet.
+    #[error("Not saved; a version drop made to free room is in doubt (resolve its doubt to learn whether the oldest kept version is gone)")]
+    DropInDoubt(alloc::boxed::Box<Doubt>),
+    /// UNAFSCONTRACT5 (SR10261): as [`DropInDoubt`](Self::DropInDoubt), and the drop's doubt IS [`Doubt::at_risk`]: the
+    /// volume may not mount. [`Doubt::damaged`] says whether a resolve can still settle it (UNCHECKED) or not (DAMAGED).
+    #[error("Not saved; a version drop made to free room failed its root write and could not be checked: the volume may not mount")]
+    DropVolumeAtRisk(alloc::boxed::Box<Doubt>),
 }
 
 /// A directory entry pointing to an inode (by stable LOGICAL id).
@@ -348,6 +361,14 @@ pub struct CommitStats {
     /// Moved while [`commits`](Self::commits) did not = a slot write whose fate is NotLanded or Unknown: a restart there
     /// is not sound (the caller's own answer and [`UnaFS::standing`] say which).
     pub slot_writes_issued: u64,
+    /// UNAFSCONTRACT5 (SR10261): kept versions removed by commits of this instance that LANDED — a full volume's room
+    /// drop, the volume bound, the ring cap (every removal from a version ring); never versions released with an
+    /// unlinked or replaced-fresh inode. Counted per transaction and added only where it lands (the slot write and the
+    /// flush after it returned Ok, or the settle's read-back Landed). Read before and after a call: the difference is
+    /// how many kept versions that call removed ("the oldest N kept versions were removed to make room"). A drop whose
+    /// commit is in doubt is not counted: its doubt rides in [`FileSystemError::DropInDoubt`] /
+    /// [`FileSystemError::DropVolumeAtRisk`].
+    pub versions_dropped: u64,
 }
 
 /// The committed in-RAM state [`UnaFS::load_committed`] reads off the device —
@@ -392,6 +413,9 @@ pub struct UnaFS<D: BlockDevice> {
     stats: CommitStats,
     /// Blocks written by the in-flight transaction.
     txn_blocks: u64,
+    /// UNAFSCONTRACT5 (SR10261): versions removed by the in-flight transaction (added to `stats.versions_dropped` where
+    /// it lands, taken and zeroed there; zeroed by every unwind).
+    pub(crate) txn_versions_dropped: u64,
     /// UNAFSGROW: the flags word the NEXT commit writes into the root record
     /// ([`crate::root::ROOT_FLAG_GROW`] only while a grow is mid-flight).
     root_flags: u64,
@@ -786,10 +810,12 @@ pub struct Doubt {
     b0: [u8; 32],
     b0_alt: Option<[u8; 32]>,
     /// UNAFSCONTRACT4 (SR10258): the write of the block in doubt (root slot, block 0) itself returned an error.
+    /// UNAFSCONTRACT5 (SR10261): ... AND no look since read that block whole (a classifying look clears it: WHOLE).
     write_failed: bool,
-    /// UNAFSCONTRACT4 (SR10258): R1 — the root and identity of a commit of the SAME call that already landed and carried
-    /// the call's change (the v6 -> v7 migration's MIGRATE commit). A doubt that carries one never answers NotLanded.
-    carried: Option<(RootRecord, Option<Vec<(u64, [u8; 32])>>)>,
+    /// UNAFSCONTRACT4 (SR10258): R1 — the identity of a commit of the SAME call that already landed and carried the
+    /// call's change (the v6 -> v7 migration's MIGRATE commit). Its root IS this doubt's `old` (UNAFSCONTRACT5, SR10261:
+    /// only the identity is kept, so no other root can be carried). A doubt that carries one never answers NotLanded.
+    carried: Option<Option<Vec<(u64, [u8; 32])>>>,
     /// UNAFSCONTRACT4 (SR10258): why the last look at the medium could not settle it (`None`: not looked at yet).
     why: Option<Unsettled>,
 }
@@ -823,6 +849,12 @@ impl Unsettled {
     fn about_the_medium(self) -> bool {
         matches!(self, Unsettled::Flush | Unsettled::Read | Unsettled::Superblock | Unsettled::NoRoot | Unsettled::Behind)
     }
+
+    /// UNAFSCONTRACT5 (SR10261): the look READ the block and saw it not whole (DAMAGED), as against `Flush` / `Read`, a
+    /// look that could not be made (UNCHECKED).
+    fn is_damage(self) -> bool {
+        matches!(self, Unsettled::Superblock | Unsettled::NoRoot | Unsettled::Behind)
+    }
 }
 
 /// UNAFSCONTRACT4 (SR10258): where [`UnaFS::rewrite_block0`] left block 0.
@@ -831,8 +863,9 @@ enum Block0 {
     New,
     /// The write failed and the old bytes are on the medium (as found, or put back): the write's error.
     Old(FileSystemError),
-    /// Neither could be shown: the SHA-256 of the bytes the write tried.
-    AtRisk([u8; 32]),
+    /// Neither could be shown: the SHA-256 of the bytes the write tried, and why (UNAFSCONTRACT5, SR10261: `Superblock`
+    /// = the read-back after the put-back saw other bytes, DAMAGED; `Flush` / `Read` = it could not look, UNCHECKED).
+    AtRisk([u8; 32], Unsettled),
 }
 
 /// UNAFSCONTRACT4 (SR10258): the armed root-slot write of `commit_flip`.
@@ -867,9 +900,21 @@ impl Doubt {
 
     /// UNAFSCONTRACT4 (SR10258): `true` = the write of the block in doubt itself returned an error AND the last look could
     /// not show that block 0 holds this volume's superblock and the root block the old or the new root (or a later one):
-    /// the volume may not mount until it is repaired. A person is told so ([`FileSystemError::VolumeAtRisk`]).
+    /// the volume may not mount. A person is told so ([`FileSystemError::VolumeAtRisk`]).
+    /// UNAFSCONTRACT5 (SR10261): the three states of a failed write's doubt — WHOLE (`at_risk()` false: a look after an Ok
+    /// flush read block 0 as this volume's and a valid root of generation >= `old`'s; the answer is still Unknown and
+    /// a resolve settles it), UNCHECKED (`at_risk()` and not [`damaged`](Self::damaged): no look could be made — resolve
+    /// again, it settles once the device answers, or finds the block damaged), DAMAGED (`damaged()`). On a doubt a
+    /// resolve returned, both describe that look through that device only.
     pub fn at_risk(&self) -> bool {
         self.write_failed && self.why.is_some_and(Unsettled::about_the_medium)
+    }
+
+    /// UNAFSCONTRACT5 (SR10261): `true` = at risk AND the last look READ the block and saw it not whole (no superblock in
+    /// block 0, no valid root record, or an older root active), after the crate's own put-back: no resolve can settle it
+    /// (a resolve writes nothing); the volume needs repair before it mounts (or, `Behind`, it mounts an older tree).
+    pub fn damaged(&self) -> bool {
+        self.write_failed && self.why.is_some_and(Unsettled::is_damage)
     }
 
     /// UNAFSCONTRACT4 (SR10258): `true` = the call that carried this doubt had already landed its change in an earlier
@@ -924,21 +969,36 @@ impl Doubt {
             Ok(None) => return Err(Unsettled::NoRoot),
             Ok(Some((rec, _))) => rec,
         };
-        if let Some((root, ident)) = &self.carried {
-            if active == *root {
-                return Self::ident_check(ident, device).map(|()| Landing::Landed).map_err(|e| if e == Unsettled::OtherVolume { Unsettled::Neither } else { e });
-            }
-        }
         if active == self.new {
             return Self::ident_check(&self.ident, device).map(|()| Landing::Landed).map_err(|e| if e == Unsettled::OtherVolume { Unsettled::Neither } else { e });
         }
         if active == self.old {
-            if self.carried.is_some() {
-                return Err(Unsettled::Neither);
-            }
-            return Self::ident_check(&self.ident, device).map(|()| Landing::NotLanded);
+            // R1: with a carried commit, `old` IS that landed commit's root: Landed by its identity, never NotLanded.
+            return match &self.carried {
+                Some(ident) => Self::ident_check(ident, device).map(|()| Landing::Landed).map_err(|e| if e == Unsettled::OtherVolume { Unsettled::Neither } else { e }),
+                None => Self::ident_check(&self.ident, device).map(|()| Landing::NotLanded),
+            };
         }
         Err(if active.generation < self.old.generation { Unsettled::Behind } else { Unsettled::Neither })
+    }
+
+    /// UNAFSCONTRACT5 (SR10261): a CLASSIFYING look (it never answers): `Ok` = after an Ok flush block 0 is this
+    /// volume's (`b0` / `b0_alt`) and the root block holds a valid record of generation >= `old`'s (WHOLE); else why not.
+    fn whole_look<B: BlockDevice>(&self, device: &mut B) -> Result<(), Unsettled> {
+        device.flush().map_err(|_| Unsettled::Flush)?;
+        let mut b0 = alloc::vec![0u8; BLOCK_SIZE as usize];
+        device.read_block(0, &mut b0).map_err(|_| Unsettled::Read)?;
+        match b0_view(&b0) {
+            None => return Err(Unsettled::Superblock),
+            Some(v) if v != self.b0 && Some(v) != self.b0_alt => return Err(Unsettled::OtherVolume),
+            Some(_) => {}
+        }
+        match crate::root::read_active(device) {
+            Err(_) => Err(Unsettled::Read),
+            Ok(None) => Err(Unsettled::NoRoot),
+            Ok(Some((rec, _))) if rec.generation < self.old.generation => Err(Unsettled::Behind),
+            Ok(Some(_)) => Ok(()),
+        }
     }
 
     /// Every identity block reads back with its digest: `Ok`; a mismatch `OtherVolume`; a read error `IdentityRead`; no
@@ -1087,17 +1147,20 @@ pub enum Replaced<T> {
     /// root — EVERYTHING staged before the call (a caller's open transaction included) is gone; `false` = the call staged
     /// nothing and left what was staged before it. Version-drop commits `nospace_room` landed before the failure stay
     /// landed (they change versions, never the file): the file's contents are the old ones, but its kept versions (and
-    /// other files' oldest versions) may be gone — [`CommitStats::commits`] moved across the call says a drop landed.
-    /// The instance may be Unknown because a version-drop commit is in doubt (`cause` is then `MustRemount`): that doubt
-    /// is not this answer's and changes nothing about it. UNAFSCONTRACT4 (SR10258): `cause` =
-    /// [`FileSystemError::VolumeAtRisk`] = not saved, AND a drop commit's root-slot write left a root block the crate could
-    /// not show whole: the volume may not mount until it is repaired.
+    /// other files' oldest versions) may be gone — UNAFSCONTRACT5 (SR10261): [`CommitStats::versions_dropped`] read
+    /// before and after the call says how many ("the oldest N kept versions were removed to make room").
+    /// A version-drop commit in doubt: `cause` = [`FileSystemError::DropInDoubt`] (or, its doubt at risk,
+    /// [`FileSystemError::DropVolumeAtRisk`]) carrying the DROP's doubt (resolve it to learn whether the oldest kept
+    /// version is gone); it is never this replace's own doubt and changes nothing about "not saved". UNAFSCONTRACT4
+    /// (SR10258): `cause` = [`FileSystemError::VolumeAtRisk`] = not saved, AND a write of block 0 left it unshown (the
+    /// v6 migration of a drop commit).
     NotLanded { cause: FileSystemError, unwound: bool },
     /// The replace's root-slot write was issued and failed (or its flush did) and the medium could not be settled: it holds
     /// the old tree or the new one. The instance answers [`FileSystemError::MustRemount`] to every change;
     /// [`Doubt::resolve`] of THIS doubt settles the replace when the medium allows (under the device contract it answers
     /// `Unknown` or the truth; a false `Landed` would need a SHA-256 collision). UNAFSCONTRACT4 (SR10258): `cause` =
-    /// [`FileSystemError::VolumeAtRisk`] (and [`Doubt::at_risk`]) = the volume may not mount until it is repaired.
+    /// [`FileSystemError::VolumeAtRisk`] (and [`Doubt::at_risk`]) = the volume may not mount; UNAFSCONTRACT5 (SR10261):
+    /// [`Doubt::damaged`] says whether it needs repair (DAMAGED) or a resolve can still settle it (UNCHECKED).
     Unknown { cause: FileSystemError, doubt: Doubt },
 }
 
@@ -1206,6 +1269,7 @@ impl<D: BlockDevice> UnaFS<D> {
             autocommit: true,
             stats: CommitStats::default(),
             txn_blocks: 0,
+            txn_versions_dropped: 0,
             root_flags: 0,
             migrate_pending: false,
             map_budget: crate::refmap::DEFAULT_CACHE_BYTES,
@@ -1348,6 +1412,7 @@ impl<D: BlockDevice> UnaFS<D> {
             autocommit: true,
             stats: CommitStats::default(),
             txn_blocks: 0,
+            txn_versions_dropped: 0,
             // A GROW root whose superblock did not land stays a GROW root
             // until a grow re-run finishes it (its map is sized for the new end).
             root_flags: if loaded.grow_lag { crate::root::ROOT_FLAG_GROW } else { 0 },
@@ -1922,9 +1987,10 @@ impl<D: BlockDevice> UnaFS<D> {
         match self.rewrite_block0(bytes) {
             Block0::New => {}
             Block0::Old(e) => return Err(e),
-            Block0::AtRisk(alt) => {
+            Block0::AtRisk(alt, why) => {
                 // The first commit landed and carried the call's change; block 0 may not hold a superblock. The doubt binds
-                // to that commit (its root and identity) and to either block 0.
+                // to that commit (its root and identity) and to either block 0. UNAFSCONTRACT5 (SR10261): `why` says
+                // DAMAGED (`Superblock`) or UNCHECKED (`Flush` / `Read`).
                 let d = Doubt {
                     old: before,
                     new: self.root,
@@ -1933,7 +1999,7 @@ impl<D: BlockDevice> UnaFS<D> {
                     b0_alt: Some(alt),
                     write_failed: true,
                     carried: None,
-                    why: Some(Unsettled::Superblock),
+                    why: Some(why),
                 };
                 self.hold_at_risk(d);
                 return Err(FileSystemError::VolumeAtRisk);
@@ -1959,34 +2025,47 @@ impl<D: BlockDevice> UnaFS<D> {
         };
         let (dn, dold) = (b0_bind(&new), b0_bind(&self.b0));
         match self.block0_now() {
-            Some(d) if d == dn => {
+            Ok(d) if d == dn => {
                 self.b0 = new;
                 return Block0::New;
             }
-            Some(d) if d == dold => return Block0::Old(e.into()),
+            Ok(d) if d == dold => return Block0::Old(e.into()),
             _ => {}
         }
+        // UNAFSCONTRACT5 (SR10261): put the old bytes back and look again whatever the put-back answered (an erred
+        // put-back may have landed; under F a look after an Ok flush is final).
         let old = self.b0.clone();
-        if self.device.write_block(0, &old).and_then(|_| self.device.flush()).is_ok() {
-            match self.block0_now() {
-                Some(d) if d == dold => return Block0::Old(e.into()),
-                Some(d) if d == dn => {
-                    self.b0 = new;
-                    return Block0::New;
-                }
-                _ => {}
+        let _ = self.device.write_block(0, &old).and_then(|_| self.device.flush());
+        let why = match self.block0_now() {
+            Ok(d) if d == dold => return Block0::Old(e.into()),
+            Ok(d) if d == dn => {
+                self.b0 = new;
+                return Block0::New;
             }
-        }
+            Ok(_) => Unsettled::Superblock,
+            Err(w) => w,
+        };
         crate::warnlog::warn("[UNAFS] :: block 0 rewrite failed and could not be put back — the volume may not mount");
-        Block0::AtRisk(dn)
+        Block0::AtRisk(dn, why)
     }
 
-    /// UNAFSCONTRACT4 (SR10258): flush, read block 0, its binding digest ([`b0_bind`]; `None` on any I/O error).
-    fn block0_now(&mut self) -> Option<[u8; 32]> {
-        self.device.flush().ok()?;
-        let mut buf = alloc::vec![0u8; BLOCK_SIZE as usize];
-        self.device.read_block(0, &mut buf).ok()?;
-        Some(b0_bind(&buf))
+    /// UNAFSCONTRACT4 (SR10258): flush, read block 0, its binding digest ([`b0_bind`]). UNAFSCONTRACT5 (SR10261): up to
+    /// three looks while one fails at its flush or read (under F a later look is final); the last failure's kind.
+    fn block0_now(&mut self) -> Result<[u8; 32], Unsettled> {
+        let mut why = Unsettled::Flush;
+        for _ in 0..3 {
+            if self.device.flush().is_err() {
+                why = Unsettled::Flush;
+                continue;
+            }
+            let mut buf = alloc::vec![0u8; BLOCK_SIZE as usize];
+            if self.device.read_block(0, &mut buf).is_err() {
+                why = Unsettled::Read;
+                continue;
+            }
+            return Ok(b0_bind(&buf));
+        }
+        Err(why)
     }
 
     /// UNAFSCONTRACT4 (SR10258): the medium may not mount (R0): keep `d`, refuse every change until a new mount.
@@ -1998,7 +2077,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// UNAFSCONTRACT4 (SR10258): a block-0 rewrite that is not a commit (grow, the key slots) left the medium at risk: the
     /// doubt binds to the committed root with no identity, so it never answers Landed or NotLanded.
-    fn block0_at_risk(&mut self, alt: [u8; 32], was: [u8; 32]) {
+    fn block0_at_risk(&mut self, alt: [u8; 32], was: [u8; 32], why: Unsettled) {
         let d = Doubt {
             old: self.root,
             new: self.root,
@@ -2007,7 +2086,7 @@ impl<D: BlockDevice> UnaFS<D> {
             b0_alt: Some(alt),
             write_failed: true,
             carried: None,
-            why: Some(Unsettled::Superblock),
+            why: Some(why),
         };
         self.hold_at_risk(d);
     }
@@ -2085,8 +2164,8 @@ impl<D: BlockDevice> UnaFS<D> {
         match self.rewrite_block0(new) {
             Block0::New => Ok(()),
             Block0::Old(e) => Err(e),
-            Block0::AtRisk(alt) => {
-                self.block0_at_risk(alt, was);
+            Block0::AtRisk(alt, why) => {
+                self.block0_at_risk(alt, was, why);
                 Err(FileSystemError::VolumeAtRisk)
             }
         }
@@ -2297,6 +2376,7 @@ impl<D: BlockDevice> UnaFS<D> {
         self.stats.commits += 1;
         self.stats.last_commit_blocks = self.txn_blocks;
         self.txn_blocks = 0;
+        self.stats.versions_dropped += core::mem::take(&mut self.txn_versions_dropped); // UNAFSCONTRACT5 (SR10261)
         self.in_flight = false;
         Ok(())
     }
@@ -3178,12 +3258,17 @@ impl<D: BlockDevice> UnaFS<D> {
                 self.again = Some(OpAgain { drop: true, chunk: None });
                 return Ok(());
             }
-            if let Err(e) = self.commit() {
+            if let Err(e) = self.commit_answer() {
                 self.txn_unwind();
                 // UNAFSCONTRACT2 (SR10246): the drop commit's own cause while the instance is still Settled (N1, or N2 with
-                // the reload working), never the earlier NoSpace; on a non-Settled instance MustRemount wins — a drop
-                // commit in doubt never carries the op's changes, so its doubt must not read as the op's.
-                r = Err(Self::drop_cause(self.standing, e));
+                // the reload working), never the earlier NoSpace; a drop commit in doubt never carries the op's changes,
+                // so its doubt must not read as the op's. UNAFSCONTRACT5 (SR10261): that doubt is handed back as the
+                // DROP's own (`DropInDoubt` / `DropVolumeAtRisk`), so the caller can settle whether the version went.
+                r = Err(match e.fate {
+                    CommitFate::Unknown(d) if d.at_risk() => FileSystemError::DropVolumeAtRisk(alloc::boxed::Box::new(d)),
+                    CommitFate::Unknown(d) => FileSystemError::DropInDoubt(alloc::boxed::Box::new(d)),
+                    CommitFate::NotLanded | CommitFate::Refused => Self::drop_cause(self.standing, e.cause),
+                });
                 break;
             }
             if self.standing != Standing::Settled {
@@ -4794,11 +4879,39 @@ impl<D: BlockDevice> UnaFS<D> {
                 if let Landing::Unknown(u) = &l {
                     if a.write_failed && matches!(u.why, Some(Unsettled::NoRoot) | Some(Unsettled::Behind)) {
                         let why = u.why;
-                        let put = crate::root::write_slot(&mut self.device, self.active_slot, &a.old).and_then(|_| self.device.flush());
-                        l = match put {
-                            Ok(()) => d.resolve(&mut self.device),
-                            Err(_) => d.unsettled(why.unwrap_or(Unsettled::NoRoot)),
-                        };
+                        // UNAFSCONTRACT5 (SR10261): look again whatever the put-back answered — a put-back that erred may have
+                        // landed; under F the look after an Ok flush reads what is final.
+                        let _ = why;
+                        let _ = crate::root::write_slot(&mut self.device, self.active_slot, &a.old).and_then(|_| self.device.flush());
+                        l = d.resolve(&mut self.device);
+                    }
+                }
+                // UNAFSCONTRACT5 (SR10261): CLASSIFY, never settle. The answering look failed at its flush or a read after the
+                // slot write itself failed: up to two more looks decide only how at risk the doubt is (the answer stays
+                // Unknown with this doubt; its own resolve settles it). WHOLE clears `write_failed`; NoRoot / Behind runs
+                // the R0 put-back once and looks again; damage seen after it is recorded; anything else leaves it UNCHECKED.
+                if let Landing::Unknown(u) = &mut l {
+                    if a.write_failed && matches!(u.why, Some(Unsettled::Flush) | Some(Unsettled::Read)) {
+                        let mut put_back = false;
+                        for _ in 0..3 {
+                            match u.whole_look(&mut self.device) {
+                                Ok(()) => {
+                                    u.write_failed = false;
+                                    break;
+                                }
+                                Err(w @ (Unsettled::NoRoot | Unsettled::Behind)) if !put_back => {
+                                    put_back = true;
+                                    let _ = w;
+                                    let _ = crate::root::write_slot(&mut self.device, self.active_slot, &a.old).and_then(|_| self.device.flush());
+                                }
+                                Err(w) if w.is_damage() => {
+                                    u.why = Some(w);
+                                    break;
+                                }
+                                Err(Unsettled::Flush | Unsettled::Read) => {}
+                                Err(_) => break, // M4-1: any other outcome leaves it UNCHECKED, `why` unchanged
+                            }
+                        }
                     }
                 }
                 match l {
@@ -4806,6 +4919,7 @@ impl<D: BlockDevice> UnaFS<D> {
                         landed = true;
                         self.root = a.new;
                         self.stats.commits += 1;
+                        self.stats.versions_dropped += core::mem::take(&mut self.txn_versions_dropped); // UNAFSCONTRACT5
                         self.readbacks += 1;
                         self.call_landed = true;
                     }
@@ -4813,7 +4927,7 @@ impl<D: BlockDevice> UnaFS<D> {
                     Landing::Unknown(mut u) => {
                         if self.call_landed {
                             // R1: a commit of this call already landed the call's change (its root is this commit's old).
-                            u.carried = Some((a.old, self.landed_written.ident()));
+                            u.carried = Some(self.landed_written.ident());
                         }
                         self.standing = Standing::Unknown;
                         reload = false;
@@ -4857,6 +4971,7 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         self.rocompat = self.root.rocompat(); // UNAFSCONTRACT D4 (SR10245): the word at transaction start
         self.txn_blocks = 0;
+        self.txn_versions_dropped = 0; // UNAFSCONTRACT5 (SR10261): what did not land removed nothing
         // UNAFSWRITE (B825): a staged commit's RAM is gone — its flip answers `Lost`.
         self.in_flight = false;
         self.fresh_held.clear(); // UNAFSWRITE2 (B844): unreferenced by the reloaded tree — never written
