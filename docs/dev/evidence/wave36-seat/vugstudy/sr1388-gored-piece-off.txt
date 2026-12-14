@@ -1,0 +1,8 @@
+load-gate: load 0.46 avail 15057 MB at 20:57:10
+test a_groove_splitting_the_supported_face_offers_two_distinct_words_and_either_solves ... FAILED
+test a_cut_that_removes_the_loaded_face_refuses_at_that_line_only ... ok
+test a_hole_through_the_web_keeps_every_word_and_raises_the_stress_past_the_net_section ... ok
+test an_operand_word_resolves_with_its_boolean_and_after_it_is_removed ... ok
+test a_patterned_hole_keeps_every_word_and_softens_more_than_one_hole ... ok
+test a_joined_boss_keeps_every_word_and_stiffens_the_bar ... ok
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 35.11s
