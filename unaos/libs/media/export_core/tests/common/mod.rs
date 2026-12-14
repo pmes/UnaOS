@@ -22,19 +22,30 @@ pub const RATE: u32 = 48_000;
 
 /// Files kept in memory: name -> bytes, shared with the test after the export consumed its `MemFiles`.
 #[derive(Clone, Default)]
-pub struct MemFiles(pub Rc<RefCell<BTreeMap<String, Vec<u8>>>>);
+pub struct MemFiles(pub Rc<RefCell<BTreeMap<String, Vec<u8>>>>, pub Rc<std::cell::Cell<Option<usize>>>);
 
 pub struct MemFile {
     name: String,
     map: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
+    /// A volume of this many bytes in all: a write past it fails (the full volume).
+    cap: Rc<std::cell::Cell<Option<usize>>>,
 }
 
 impl Sink for MemFile {
     type Error = String;
     fn write_at(&mut self, off: u64, bytes: &[u8]) -> Result<(), String> {
         let mut m = self.map.borrow_mut();
-        let v = m.get_mut(&self.name).ok_or_else(|| format!("{}: removed", self.name))?;
+        if !m.contains_key(&self.name) {
+            return Err(format!("{}: removed", self.name));
+        }
         let (o, e) = (off as usize, off as usize + bytes.len());
+        if let Some(cap) = self.cap.get() {
+            let others: usize = m.iter().filter(|(k, _)| **k != self.name).map(|(_, v)| v.len()).sum();
+            if others + e.max(m[&self.name].len()) > cap {
+                return Err(format!("{}: the volume is full", self.name));
+            }
+        }
+        let v = m.get_mut(&self.name).expect("checked above");
         if o > v.len() {
             return Err(format!("{}: write at {o} past its end {}", self.name, v.len()));
         }
@@ -51,7 +62,7 @@ impl Files for MemFiles {
     type File = MemFile;
     fn create(&mut self, name: &str) -> Result<MemFile, String> {
         self.0.borrow_mut().insert(name.to_string(), Vec::new());
-        Ok(MemFile { name: name.to_string(), map: self.0.clone() })
+        Ok(MemFile { name: name.to_string(), map: self.0.clone(), cap: self.1.clone() })
     }
     fn remove(&mut self, name: &str) -> Result<(), String> {
         self.0.borrow_mut().remove(name).map(|_| ()).ok_or_else(|| format!("{name}: not there"))
@@ -291,9 +302,37 @@ pub fn run(tl: &Timeline, src: &mut Synth, o: export_core::Options) -> (MemFiles
     (files, rep, planes)
 }
 
-/// Options for `video` / `audio` / `mux` / `container`, with `chapters`.
-pub fn opts(video: Box<dyn export_core::Encoder>, audio: export_core::AudioOut, mux: export_core::Mux, container: export_core::Container) -> export_core::Options {
-    export_core::Options { mux, container, ..export_core::Options::new(video, audio) }
+/// Options for `video` / `audio` / `container`.
+pub fn opts(video: Box<dyn export_core::Encoder>, audio: export_core::AudioOut, container: export_core::Container) -> export_core::Options {
+    export_core::Options { container, ..export_core::Options::new(video, audio) }
+}
+
+/// An encoder that refuses at frame `at` (a codec's failure, not a write's), every other call `inner`'s.
+pub struct FailAt(pub Box<dyn export_core::Encoder>, pub u64, pub u64);
+
+impl export_core::Encoder for FailAt {
+    fn encode(&mut self, w: u32, h: u32, rgba: &[u8]) -> Result<Vec<export_core::Access>, export_core::Codec> {
+        self.2 += 1;
+        if self.2 > self.1 {
+            return Err(export_core::Codec::H264(h264enc_core::Error::FrameSize));
+        }
+        self.0.encode(w, h, rgba)
+    }
+    fn flush(&mut self) -> Result<Vec<export_core::Access>, export_core::Codec> {
+        self.0.flush()
+    }
+    fn config(&self) -> export_core::VideoConfig {
+        self.0.config()
+    }
+    fn layout(&self) -> export_core::Layout {
+        self.0.layout()
+    }
+    fn colour(&mut self, reels: (u8, u8)) -> Option<Colour> {
+        self.0.colour(reels)
+    }
+    fn coded_size(&self, w: u32, h: u32) -> (u32, u32) {
+        self.0.coded_size(w, h)
+    }
 }
 
 /// Every sample of track `i` of `file`: (data, pts, dts, duration, keyframe, offset).

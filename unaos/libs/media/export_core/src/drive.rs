@@ -44,6 +44,17 @@ impl<E: fmt::Display> fmt::Display for DriveFail<E> {
     }
 }
 
+impl<E> DriveFail<E> {
+    /// The cause [`Export::stop`] takes: the person stopped it, a write failed, or a refusal.
+    pub fn why(&self) -> crate::Why {
+        match self {
+            DriveFail::Stopped => crate::Why::Cancelled,
+            DriveFail::Export(f) => crate::Why::of(f),
+            DriveFail::Render(_) => crate::Why::Failed,
+        }
+    }
+}
+
 /// The export as a `PcmSink` that takes frames only before `due` (stream frames).
 struct Due<'a, F: Files> {
     x: &'a mut Export<F>,
@@ -75,7 +86,7 @@ impl<F: Files> Export<F> {
 }
 
 /// Render `r` into `x` in time order; `progress(done, total)` after each frame (false: stop). Every refusal is named;
-/// a failed or stopped export is the face's to [`Export::abandon`].
+/// a failed or stopped export is the face's to [`Export::stop`] by [`DriveFail::why`].
 pub fn drive<S: Source, F: Files>(r: &mut Renderer<S>, src: &mut S, x: &mut Export<F>, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<(), DriveFail<F::Error>> {
     let fmt = r.format();
     x.set_audio_fmt(fmt);

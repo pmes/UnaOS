@@ -745,4 +745,13 @@ mod to_i16_pins {
         }
         assert_eq!(to_i16(f32::NAN), 0, "NaN: the saturating cast");
     }
+
+    /// STRIAEXPORT C3 (SR1377): a sample the decoders hand as `i / 32768` comes back as `i`, for every i16 (the export's
+    /// PCM no longer takes the f32 round trip; the host's used to).
+    #[test]
+    fn striaexport_to_i16_every_i16_round_trips() {
+        for i in i16::MIN..=i16::MAX {
+            assert_eq!(to_i16(i as f32 / 32768.0), i as i64, "{i}");
+        }
+    }
 }

@@ -9,9 +9,9 @@
 //!
 //! * The face supplies [`Files`]: a directory whose every file is a demux_core `build::Sink` (bytes at an offset).
 //!   The host's is `std::fs`; ring 3's `SYS_PATH_WRITE`; [`Discard`] writes nothing (a two-pass export's first pass).
-//! * [`Export`] implements `timeline_core::render::{FrameSink, PcmSink}`. Its [`Mux`] is the file road: `AtFinish` holds
-//!   the coded units and the PCM and makes ONE `build::mux` call at [`Export::finish`] (the host's bytes); `Stream`
-//!   writes each unit as it comes (the bounded road: no coded unit held), the moov / Cues at the end.
+//! * [`Export`] implements `timeline_core::render::{FrameSink, PcmSink}`. ONE file road on both faces (STRIAEXPORT C3,
+//!   SR1377): demux_core's `build::MuxStream`, each unit written as it comes (no coded unit held), the moov / Cues at the
+//!   end. An export that does not finish is [`Export::stop`]ped by [`Why`] it stopped: the one rule for what is left.
 //! * THE PLANES PATH: an unmixed 8-bit 4:2:0 picture the renderer offers (`FrameSink::present_planes`) enters the H.264
 //!   encoder as planes when its colour is the file's (fixed at the first frame, [`colour`]); anything else is RGBA.
 //! * Memory, two-pass and the ring-3 call table: `docs/dev/evidence/wave36-seat/striaexport/`.
@@ -37,7 +37,7 @@ pub use drive::{DriveFail, drive};
 pub use enc::{H264Encoder, HalfSize, I420Raw, PngSequence, RGBA_COLOUR, RawSequence, Scaled, Y4m, half_size, scaled, scaled_size};
 pub use h264enc_core::rc::{Pass2Opts, PicStat};
 pub use options::{H264Opts, aac_cap_check, aac_ceiling, aac_max_bitrate, h264_with, pass2_of, video_named, video_named_with};
-pub use sink::{Export, wav_header};
+pub use sink::{Export, Left, Why, wav_header};
 pub use timeline_core::render::Planes;
 
 /// One encoded unit: a whole PNG, a raw frame, or one H.264 access unit as an MP4 sample.
@@ -181,15 +181,6 @@ pub enum AudioOut {
     Aac(u32),
 }
 
-/// The file road ([`Export`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mux {
-    /// The units and the PCM held, ONE `build::mux` call at finish (the host's bytes; memory grows with the film).
-    AtFinish,
-    /// Each unit written as it comes through `build::MuxStream` (no coded unit held).
-    Stream,
-}
-
 /// What an export wrote.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Report {
@@ -209,7 +200,7 @@ pub trait Files {
     type File: demux_core::build::Sink<Error = Self::Error>;
     /// Create (or truncate) `name`.
     fn create(&mut self, name: &str) -> Result<Self::File, Self::Error>;
-    /// Remove `name` ([`Export::abandon`]).
+    /// Remove `name` ([`Export::stop`]).
     fn remove(&mut self, name: &str) -> Result<(), Self::Error>;
 }
 
@@ -240,7 +231,6 @@ pub struct Options {
     pub video: alloc::boxed::Box<dyn Encoder>,
     pub audio: AudioOut,
     pub container: Container,
-    pub mux: Mux,
     /// The range's markers as (start ns from the range start, title, end ns): MP4 `chpl`, Matroska Chapters.
     pub chapters: Vec<(i64, String, Option<i64>)>,
     /// The reels' one (primaries, transfer) pair (`Timeline::reels_colour`), (2, 2) otherwise.
@@ -251,9 +241,9 @@ pub struct Options {
 }
 
 impl Options {
-    /// `video` and `audio` into an MP4 at finish, no chapters, reels (2, 2).
+    /// `video` and `audio` into an MP4, no chapters, reels (2, 2).
     pub fn new(video: alloc::boxed::Box<dyn Encoder>, audio: AudioOut) -> Options {
-        Options { video, audio, container: Container::Mp4, mux: Mux::AtFinish, chapters: Vec::new(), reels: (2, 2), audio_fmt: None }
+        Options { video, audio, container: Container::Mp4, chapters: Vec::new(), reels: (2, 2), audio_fmt: None }
     }
 }
 

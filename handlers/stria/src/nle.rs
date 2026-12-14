@@ -461,11 +461,9 @@ impl Aud {
 /// in the schedule's order with the sink's stop and frame-wanted per step, one PCM call per audio run (STRIARENDER C4,
 /// LEDGER SR1362: the sound is the engine's too, one stream).
 pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sink: &mut dyn RenderSink) -> Result<RenderReport, RenderError> {
-    use timeline_core::render::{Budget, Next, Options, Renderer};
+    use timeline_core::render::Next;
     let on = tl.playing(); let tl: &Timeline = &on; // STRIACLIPOFFMORE (SR9219): ONE playing view per render
-    let mut host = Host { s: sources, tl };
-    let opt = Options { rate: (sources.audio_rate > 0).then_some(sources.audio_rate), proxy: sink.proxy(), raster: None }; // STRIARENDER C5 (SR1385): the host renders at the programme raster // STRIAPROXYMEDIA (SR882): the sink says whether an attached proxy decodes
-    let mut rr = Renderer::new(tl, range, &host, &SeqRated(sources, tl), Budget::UNBOUNDED, opt).map_err(from_core)?; // STRIASEQFACE (SR9088): the schedule reads each sequence reel's effective rate
+    let (mut host, mut rr) = core_render(tl, sources, range, sink.proxy())?; // STRIAEXPORT C3 (SR1377): the ONE opening, the export's door too (file tail)
     let mut r = RenderReport::default();
     (r.width, r.height) = rr.size();
     if r.width == 0 && rr.steps().iter().find(|s| s.kind == Kind::Video).is_some_and(|s| sink.frame_wanted(s.out_t)) { // STRIALOUDNESSNEXT (SR995): only a sink that wants the first video frame is refused
@@ -2858,7 +2856,7 @@ fn to_core(e: RenderError) -> timeline_core::render::Error {
 }
 
 /// STRIARENDER: the engine's refusal as the host's, one to one (the host's budget is unbounded: no `Room`).
-fn from_core(e: timeline_core::render::Error) -> RenderError {
+pub(crate) fn from_core(e: timeline_core::render::Error) -> RenderError { // STRIAEXPORT C3 (SR1377): crate-visible, the export's refusals map through it
     use timeline_core::render::Error as E;
     match e {
         E::Schedule(x) => RenderError::Schedule(x),
@@ -2871,4 +2869,16 @@ fn from_core(e: timeline_core::render::Error) -> RenderError {
         E::NoSize => RenderError::NoSize,
         E::Room { what, need, free } => RenderError::Decode(format!("room: {what} need={need} free={free}")),
     }
+}
+
+// ---- STRIAEXPORT C3 (LEDGER SR1377): the core render's ONE opening, `render`'s and the export's (named tail block) ----
+/// The host's source over `sources` and `tl` (the PLAYING view the caller made) and the core renderer over `range` at the
+/// project's audio rate (`proxy`: decode attached proxies; an export never does): `render`'s opening, moved here so the
+/// export (`nle_export::export_as_with`, through `export_core::drive`) opens the same render.
+pub(crate) fn core_render<'a>(tl: &'a Timeline, sources: &'a Sources, range: std::ops::Range<i64>, proxy: bool) -> Result<(Host<'a>, timeline_core::render::Renderer<Host<'a>>), RenderError> {
+    use timeline_core::render::{Budget, Options, Renderer};
+    let host = Host { s: sources, tl };
+    let opt = Options { rate: (sources.audio_rate > 0).then_some(sources.audio_rate), proxy, raster: None }; // STRIARENDER C5 (SR1385): the host renders at the programme raster // STRIAPROXYMEDIA (SR882): the sink says whether an attached proxy decodes
+    let rr = Renderer::new(tl, range, &host, &SeqRated(sources, tl), Budget::UNBOUNDED, opt).map_err(from_core)?; // STRIASEQFACE (SR9088): the schedule reads each sequence reel's effective rate
+    Ok((host, rr))
 }

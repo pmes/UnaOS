@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! STRIAEXPORT (SR1365): THE export sink. `Mux::AtFinish` is Stria's host `ExportSink` moved byte for byte (NLE5 SR204,
-//! NLE5B SR206, H264ENCCOLOURHOST SR377, H264ENCHRDMP4 SR720, STRIACHAPTERSMP4 SR9076, NLE6EXPORTMKV B966, NLE6EXPORTAAC
-//! B960): the coded units and the PCM held, ONE `build::mux` at finish. `Mux::Stream` is the kernel export's road moved
-//! (NLE6EXPORTONE B963, NLE6EXPORTSTREAMPCM B976): ONE `build::MuxStream`, each unit written as it comes, PCM16 in 1024-
-//! frame packets, AAC through the one encoder, the AAC entry restated and its priming edit at finish. The per-frame files
-//! (PNG), the one appended file (raw / I420 / Y4M) and its `video.json`, and the WAV are written as they come on both.
+//! STRIAEXPORT (SR1365, SR1377): THE export sink, one road on both faces. The muxed file is the kernel export's streamed
+//! road (NLE6EXPORTONE B963, NLE6EXPORTSTREAMPCM B976): ONE `build::MuxStream`, each coded unit written as it comes (none
+//! held), PCM16 in 1024-frame packets, AAC through the one encoder, the AAC entry restated and its priming edit at finish.
+//! The per-frame files (PNG), the one appended file (raw / I420 / Y4M) and its `video.json`, and the WAV are written as
+//! they come (Stria's host export's files, NLE5 SR204, byte for byte).
+//!
+//! WHAT A STOPPED EXPORT LEAVES ([`Export::stop`], the seat's one rule, the same on both faces): it depends on WHY it
+//! stopped. The person stopped it ([`Why::Cancelled`]) or a codec / the container refused ([`Why::Failed`]): every file
+//! that is whole and usable as it stands is left — a finished frame's PNG, the appended raw / I420 / Y4M file (whole
+//! frames only), the WAV (its `data` size 0 reads to the end of the file: demux_core `wav.rs`, STRIAIMPORTWAVWIDE SR920)
+//! — and every file that is not is removed (a muxed movie with no moov / no Tracks). A write failed ([`Why::WriteFailed`],
+//! the volume full): everything this export created is removed (R139: a failed job does not leave the volume full).
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -17,7 +23,7 @@ use demux_core::Timebase;
 use demux_core::build::{self, MuxStream, Sink};
 use timeline_core::render::{FrameSink, PcmSink, Planes};
 
-use crate::{Access, AudioOut, Codec, Colour, Encoder, Fail, Files, Layout, Mux, Options, Report};
+use crate::{Access, AudioOut, Codec, Colour, Encoder, Fail, Files, Layout, Options, Report};
 
 /// The 44-byte RIFF/WAVE header of `frames` sample frames of 16-bit PCM (format tag 1).
 pub fn wav_header(rate: u32, channels: u16, frames: u64) -> [u8; 44] {
@@ -38,6 +44,45 @@ pub fn wav_header(rate: u32, channels: u16, frames: u64) -> [u8; 44] {
     h[36..40].copy_from_slice(b"data");
     h[40..44].copy_from_slice(&data.to_le_bytes());
     h
+}
+
+/// Why an export stopped short of [`Export::finish`] ([`Export::stop`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// The person stopped it (the face's progress said stop).
+    Cancelled,
+    /// A write failed (the volume is full, the file refused).
+    WriteFailed,
+    /// A codec or the container refused (not a write).
+    Failed,
+}
+
+impl Why {
+    /// The cause of `f`: a write's failure, else a refusal.
+    pub fn of<E>(f: &Fail<E>) -> Why {
+        match f {
+            Fail::Write(_) => Why::WriteFailed,
+            _ => Why::Failed,
+        }
+    }
+}
+
+/// What a stopped export left behind and what it removed, by file name, in creation order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Left {
+    pub kept: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+impl Left {
+    /// The words a face adds to the refusal: `nothing was left` or `<n> partial file(s) left`.
+    pub fn words(&self) -> String {
+        match self.kept.len() {
+            0 => String::from("nothing was left"),
+            1 => String::from("1 partial file left"),
+            n => format!("{n} partial files left"),
+        }
+    }
 }
 
 /// A face's file as the muxer's sink, its error the export's.
@@ -72,7 +117,7 @@ struct Wav<T> {
     frames: u64,
 }
 
-/// `Mux::Stream`'s state.
+/// The muxed file's state.
 struct Streamed<T: Sink> {
     mux: MuxStream<Out<T>>,
     video: Option<usize>,
@@ -86,23 +131,21 @@ struct Streamed<T: Sink> {
     aac: Option<audio_core::aac::enc::Encoder>,
 }
 
-/// THE export sink over the face's [`Files`]. Errors are latched: the first one stops the render ([`FrameSink::stop`])
-/// and [`Export::finish`] returns it.
+/// THE export sink over the face's [`Files`]. Errors are latched: the first one stops the render ([`FrameSink::stop`]);
+/// [`Export::finish`] returns it, and [`Export::stop`] leaves or removes the files by its cause.
 pub struct Export<F: Files> {
     files: F,
     video: Box<dyn Encoder>,
     audio: AudioOut,
     container: build::Container,
-    mux: Mux,
     chapters: Vec<(i64, String, Option<i64>)>,
     reels: (u8, u8),
     audio_fmt: Option<(u32, u16)>,
     tb: Timebase,
     one: Option<Appended<F::File>>,
     wav: Option<Wav<F::File>>,
-    /// `Mux::AtFinish`: the PCM and every unit, muxed at finish. `Mux::Stream`: the PCM met before the file exists only.
+    /// The PCM met before the muxed file's video track exists (the encoder's reorder delay).
     pcm: Vec<i16>,
-    samples: Vec<(bool, Vec<u8>, Option<(i64, i64)>)>,
     stream: Option<Streamed<F::File>>,
     afmt: Option<(u32, u16)>,
     size: (u32, u32),
@@ -112,8 +155,8 @@ pub struct Export<F: Files> {
     colour: Option<Colour>,
     colour_fixed: bool,
     planes: u64,
-    /// Every file this export created (for [`Export::abandon`]).
-    created: Vec<String>,
+    /// Every file this export created and whether it is whole and usable as it stands ([`Export::stop`]).
+    created: Vec<(String, bool)>,
 }
 
 impl<F: Files> Export<F> {
@@ -124,7 +167,6 @@ impl<F: Files> Export<F> {
             video: o.video,
             audio: o.audio,
             container: o.container,
-            mux: o.mux,
             chapters: o.chapters,
             reels: o.reels,
             audio_fmt: o.audio_fmt,
@@ -132,7 +174,6 @@ impl<F: Files> Export<F> {
             one: None,
             wav: None,
             pcm: Vec::new(),
-            samples: Vec::new(),
             stream: None,
             afmt: None,
             size: (0, 0),
@@ -150,9 +191,9 @@ impl<F: Files> Export<F> {
     pub fn set_audio_fmt(&mut self, fmt: Option<(u32, u16)>) {
         self.audio_fmt = fmt;
     }
-    /// The time base (the host's door names it at its finish).
-    pub fn set_tb(&mut self, tb: Timebase) {
-        self.tb = tb;
+    /// The PCM format the `PcmSink` road writes.
+    pub(crate) fn held_fmt(&self) -> Option<(u32, u16)> {
+        self.audio_fmt
     }
     /// What has been written so far.
     pub fn report(&self) -> &Report {
@@ -162,54 +203,68 @@ impl<F: Files> Export<F> {
     pub fn planes(&self) -> u64 {
         self.planes
     }
-    /// Coded units and PCM frames the sink holds for a mux at finish (0 and less than a packet on `Mux::Stream`).
-    pub fn held(&self) -> (usize, usize) {
+    /// PCM frames the sink holds (before the video track exists, and short of a packet): never a coded unit.
+    pub fn held(&self) -> usize {
         let ch = self.afmt.map_or(1, |(_, c)| c.max(1) as usize);
         let carry = self.stream.as_ref().map_or(0, |s| s.carry.len());
-        (self.samples.len(), (self.pcm.len() + carry) / ch)
+        (self.pcm.len() + carry) / ch
     }
     /// True once an error is latched.
     pub fn failed(&self) -> bool {
         self.err.is_some()
     }
-    /// The PCM format the `PcmSink` road writes.
-    pub(crate) fn held_fmt(&self) -> Option<(u32, u16)> {
-        self.audio_fmt
-    }
     /// The latched error, taken.
     pub fn take_fail(&mut self) -> Option<Fail<F::Error>> {
         self.err.take()
     }
-    /// Latch `e` as the first error (a face's cancel).
+    /// Latch `e` as the first error.
     pub fn fail(&mut self, e: Fail<F::Error>) {
         self.err.get_or_insert(e);
     }
 
-    fn create(&mut self, name: String) -> Result<F::File, Fail<F::Error>> {
+    /// Create `name`; `whole`: usable as it stands from now on (a per-frame file is marked so after its write).
+    fn create(&mut self, name: String, whole: bool) -> Result<F::File, Fail<F::Error>> {
         let f = self.files.create(&name).map_err(Fail::Write)?;
-        self.created.push(name);
+        self.created.push((name, whole));
         Ok(f)
+    }
+
+    /// The last created file's state.
+    fn mark_whole(&mut self, whole: bool) {
+        if let Some(c) = self.created.last_mut() {
+            c.1 = whole;
+        }
+    }
+
+    /// File `name`'s state.
+    fn mark(&mut self, name: &str, whole: bool) {
+        if let Some(c) = self.created.iter_mut().find(|c| c.0 == name) {
+            c.1 = whole;
+        }
     }
 
     fn store(&mut self, units: Vec<Access>) -> Result<(), Fail<F::Error>> {
         for u in units {
             match self.video.layout() {
                 Layout::FilePerFrame(ext) => {
-                    let mut f = self.create(format!("{:06}.{ext}", self.units))?;
+                    let mut f = self.create(format!("{:06}.{ext}", self.units), false)?;
                     f.write_at(0, &u.data).map_err(Fail::Write)?;
+                    self.mark_whole(true);
                     self.report.files += 1;
                     self.report.bytes += u.data.len() as u64;
                 }
                 Layout::OneFile(ext) => {
                     if self.one.is_none() {
-                        let file = self.create(format!("video.{ext}"))?;
+                        let file = self.create(format!("video.{ext}"), true)?;
                         self.one = Some(Appended { file, end: 0 });
                         self.report.files += 1;
                     }
-                    self.one.as_mut().expect("opened above").push(&u.data).map_err(Fail::Write)?;
+                    if let Err(e) = self.one.as_mut().expect("opened above").push(&u.data) {
+                        self.mark(&format!("video.{ext}"), false); // a frame cut short: not whole
+                        return Err(Fail::Write(e));
+                    }
                     self.report.bytes += u.data.len() as u64;
                 }
-                Layout::Mp4 if self.mux == Mux::AtFinish => self.samples.push((u.keyframe, u.data, u.time)),
                 Layout::Mp4 => {
                     let i = self.units as i64;
                     let (dts, pts) = u.time.unwrap_or((i, i));
@@ -237,13 +292,14 @@ impl<F: Files> Export<F> {
         Ok(())
     }
 
-    /// `Mux::Stream`: the file and the muxer, at the first sample (the Matroska Chapters before any Cluster).
+    /// The muxed file and its muxer, at the first sample (the Matroska Chapters before any Cluster). Not whole until
+    /// [`Export::finish`] writes its moov / Tracks.
     fn stream_begin(&mut self) -> Result<(), Fail<F::Error>> {
         if self.stream.is_some() {
             return Ok(());
         }
         let name = format!("{}.{}", self.stem(), self.container.ext());
-        let file = self.create(name)?;
+        let file = self.create(name, false)?;
         let mut mux = MuxStream::begin(self.container, Out(file))?;
         if let MuxStream::Mkv(m) = &mut mux {
             m.chapters(&self.chapters)?;
@@ -265,7 +321,7 @@ impl<F: Files> Export<F> {
         if self.video.layout() == Layout::Mp4 { 2 } else { 1 }
     }
 
-    /// `Mux::Stream`: frames into the audio track as they come (`end`: the last partial packet / the AAC flush).
+    /// Frames into the audio track as they come (`end`: the last partial packet / the AAC flush).
     fn stream_pcm(&mut self, rate: u32, ch: u16, pcm: &[i16], end: bool) -> Result<(), Fail<F::Error>> {
         let id = self.audio_id();
         if self.video.layout() == Layout::Mp4 && self.stream.as_ref().is_none_or(|s| s.video.is_none()) && !end {
@@ -335,7 +391,7 @@ impl<F: Files> Export<F> {
         Ok(())
     }
 
-    /// Interleaved PCM16 at `rate` x `ch` (the host's door; the `PcmSink` road calls it with [`Export::set_audio_fmt`]'s).
+    /// Interleaved PCM16 at `rate` x `ch`.
     pub fn pcm(&mut self, rate: u32, ch: u16, s: &[i16]) {
         if self.err.is_none() {
             if let Err(e) = self.pcm_inner(rate, ch, s) {
@@ -351,26 +407,33 @@ impl<F: Files> Export<F> {
         self.report.pcm_frames += n;
         match self.audio {
             AudioOut::None => {}
-            AudioOut::Mp4 | AudioOut::Aac(_) if self.mux == Mux::AtFinish => self.pcm.extend_from_slice(s),
             AudioOut::Mp4 | AudioOut::Aac(_) => self.stream_pcm(rate, ch, s, false)?,
             AudioOut::Wav => {
                 if self.wav.is_none() {
-                    let file = self.create(String::from("audio.wav"))?;
+                    // whole as it stands: a `data` size 0 reads to the end of the file (demux_core wav.rs, SR920)
+                    let file = self.create(String::from("audio.wav"), true)?;
                     let mut out = Appended { file, end: 0 };
-                    out.push(&wav_header(rate, ch, 0)).map_err(Fail::Write)?;
+                    if let Err(e) = out.push(&wav_header(rate, ch, 0)) {
+                        self.mark("audio.wav", false);
+                        return Err(Fail::Write(e));
+                    }
                     self.wav = Some(Wav { out, rate, channels: ch, frames: 0 });
                 }
                 let wav = self.wav.as_mut().expect("opened above");
                 let bytes: Vec<u8> = s.iter().flat_map(|x| x.to_le_bytes()).collect();
-                wav.out.push(&bytes).map_err(Fail::Write)?;
+                if let Err(e) = wav.out.push(&bytes) {
+                    self.mark("audio.wav", false); // a frame cut short: not whole
+                    return Err(Fail::Write(e));
+                }
                 wav.frames += n;
             }
         }
         Ok(())
     }
 
-    /// Flush the encoder, close the files (the sidecar, the WAV header, the muxed file) and report.
-    pub fn finish(mut self) -> Result<Report, Fail<F::Error>> {
+    /// Flush the encoder, close the files (the sidecar, the WAV header, the muxed file's moov / Tracks) and report. On a
+    /// refusal the export stays, so the face can [`Export::stop`] it by the cause ([`Why::of`]).
+    pub fn finish(&mut self) -> Result<Report, Fail<F::Error>> {
         if let Some(e) = self.err.take() {
             return Err(e);
         }
@@ -389,8 +452,9 @@ impl<F: Files> Export<F> {
                     tb.num,
                     self.units
                 );
-                let mut f = self.create(String::from("video.json"))?;
+                let mut f = self.create(String::from("video.json"), false)?;
                 f.write_at(0, json.as_bytes()).map_err(Fail::Write)?;
+                self.mark_whole(true);
                 self.report.files += 1;
                 self.report.bytes += json.len() as u64;
             }
@@ -400,22 +464,40 @@ impl<F: Files> Export<F> {
             self.report.files += 1;
             self.report.bytes += 44 + wav.frames * wav.channels as u64 * 2;
         }
-        match self.mux {
-            Mux::AtFinish => self.finish_at_end(tb)?,
-            Mux::Stream => self.finish_stream(tb)?,
-        }
+        self.finish_stream()?;
         Ok(self.report)
     }
 
-    /// The extras every muxed file carries: the video's colour and btrt (track 1), the chapters.
-    fn extras(&mut self, video_bytes: u64, video_units: u64) -> build::Mp4Extras {
+    /// The muxed file's end: the held PCM and the last packet / the AAC flush, the AAC entry restated and its priming
+    /// edit, the colour, btrt and chapters, then the moov (MP4) or the Cues and Tracks (Matroska): whole from then on.
+    fn finish_stream(&mut self) -> Result<(), Fail<F::Error>> {
+        if let Some((rate, ch)) = self.afmt.filter(|_| matches!(self.audio, AudioOut::Mp4 | AudioOut::Aac(_))) {
+            let held = core::mem::take(&mut self.pcm);
+            self.stream_pcm(rate, ch, &held, true)?;
+        }
+        let Some(st) = self.stream.as_ref() else { return Ok(()) };
+        let (vb, vn) = (st.mux.video_bytes(), st.video_units);
         let mut x = build::Mp4Extras::default();
         if self.video.layout() == Layout::Mp4 {
             x.colour.extend(self.colour.map(|c| (1, c)));
-            x.btrt.extend(self.btrt(video_bytes, video_units));
+            x.btrt.extend(self.btrt(vb, vn));
         }
         x.chapters = core::mem::take(&mut self.chapters);
-        x
+        let id = self.audio_id();
+        let audio = self.audio;
+        let frames = self.report.pcm_frames;
+        let Streamed { mut mux, audio: atrack, biggest, aac, .. } = self.stream.take().expect("seen above");
+        if let (AudioOut::Aac(kbps), Some(i), Some(enc), Some((rate, ch))) = (audio, atrack, aac.as_ref(), self.afmt) {
+            let bps = kbps.saturating_mul(1000);
+            mux.respec(i, build::mp4a_spec(id, rate, ch, &enc.asc(), biggest, bps))?;
+            x.edit_lists.push(build::mp4a_edit_list(id, rate, audio_core::aac::enc::PRIMING, frames));
+        }
+        let (_, len) = mux.finish(&build::Mp4Options::default(), &x)?;
+        let name = format!("{}.{}", self.stem(), self.container.ext());
+        self.mark(&name, true);
+        self.report.files += 1;
+        self.report.bytes += len;
+        Ok(())
     }
 
     /// The video track's `btrt` from the encoder's hint: avg = floor(coded bits x `tb.den` / (frames x `tb.num`)).
@@ -430,88 +512,24 @@ impl<F: Files> Export<F> {
         Some((1, (buffer, max, avg)))
     }
 
-    fn finish_at_end(&mut self, tb: Timebase) -> Result<(), Fail<F::Error>> {
-        let movie = self.video.layout() == Layout::Mp4;
-        let bytes: u64 = self.samples.iter().map(|(_, d, _)| d.len() as u64).sum();
-        let mut extras = self.extras(bytes, self.samples.len() as u64);
-        let id = self.audio_id();
-        let audio = match (self.audio, self.afmt) {
-            (AudioOut::Mp4, Some((rate, ch))) => Some(build::pcm16_track(id, rate, ch, &self.pcm, 1024)),
-            (AudioOut::Aac(kbps), Some((rate, ch))) => {
-                let (t, edit) = aac_track(id, rate, ch, &self.pcm, kbps)?;
-                extras.edit_lists.push(edit);
-                Some(t)
-            }
-            _ => None,
-        };
-        let mut tracks: Vec<build::MediaTrack> = Vec::new();
-        if movie {
-            let c = self.video.config();
-            let spec = build::coded_video_spec(1, c.fourcc, c.config_box, c.config, self.size.0 as u16, self.size.1 as u16, tb);
-            let units = core::mem::take(&mut self.samples).into_iter().enumerate().map(|(i, (k, data, time))| {
-                let (dts, pts) = time.unwrap_or((i as i64, i as i64));
-                (k, data, dts, pts)
-            });
-            tracks.push(build::coded_video_track(spec, tb, units));
-        }
-        tracks.extend(audio);
-        if !tracks.is_empty() {
-            let name = format!("{}.{}", self.stem(), self.container.ext());
-            let file = build::mux(&tracks, self.container, &extras)?;
-            let mut f = self.create(name)?;
-            f.write_at(0, &file).map_err(Fail::Write)?;
-            self.report.files += 1;
-            self.report.bytes += file.len() as u64;
-        }
-        Ok(())
-    }
-
-    fn finish_stream(&mut self, _tb: Timebase) -> Result<(), Fail<F::Error>> {
-        if let Some((rate, ch)) = self.afmt.filter(|_| matches!(self.audio, AudioOut::Mp4 | AudioOut::Aac(_))) {
-            let held = core::mem::take(&mut self.pcm);
-            self.stream_pcm(rate, ch, &held, true)?;
-        }
-        let Some(st) = self.stream.as_ref() else { return Ok(()) };
-        let (vb, vn) = (st.mux.video_bytes(), st.video_units);
-        let mut extras = self.extras(vb, vn);
-        let id = self.audio_id();
-        let audio = self.audio;
-        let frames = self.report.pcm_frames;
-        let st = self.stream.take().expect("seen above");
-        let Streamed { mut mux, audio: atrack, biggest, aac, .. } = st;
-        if let (AudioOut::Aac(kbps), Some(i), Some(enc), Some((rate, ch))) = (audio, atrack, aac.as_ref(), self.afmt) {
-            let bps = kbps.saturating_mul(1000);
-            mux.respec(i, build::mp4a_spec(id, rate, ch, &enc.asc(), biggest, bps))?;
-            extras.edit_lists.push(build::mp4a_edit_list(id, rate, audio_core::aac::enc::PRIMING, frames));
-        }
-        let (_, len) = mux.finish(&build::Mp4Options::default(), &extras)?;
-        self.report.files += 1;
-        self.report.bytes += len;
-        Ok(())
-    }
-
-    /// A failed or stopped export: every file it created removed (none on [`crate::Discard`]); the first refusal returned.
-    pub fn abandon(mut self) -> Result<(), F::Error> {
+    /// An export that will not finish, by `why` (the one rule, the module doc): Cancelled / Failed leave every file
+    /// whole as it stands and remove the rest; WriteFailed removes everything this export created. The first removal
+    /// refused is returned.
+    pub fn stop(mut self, why: Why) -> Result<Left, F::Error> {
         self.stream = None;
         self.one = None;
         self.wav = None;
-        for name in core::mem::take(&mut self.created) {
-            self.files.remove(&name)?;
+        let mut left = Left::default();
+        for (name, whole) in core::mem::take(&mut self.created) {
+            if whole && why != Why::WriteFailed {
+                left.kept.push(name);
+            } else {
+                self.files.remove(&name)?;
+                left.removed.push(name);
+            }
         }
-        Ok(())
+        Ok(left)
     }
-}
-
-/// Interleaved PCM16 as an `mp4a` AAC-LC track `id` through audio_core's encoder, and the edit list that trims its
-/// priming to the PCM's own length.
-fn aac_track<E>(id: u32, rate: u32, ch: u16, pcm: &[i16], kbps: u32) -> Result<(build::MediaTrack, (u32, Vec<(u32, i64, i32)>)), Fail<E>> {
-    use audio_core::aac::enc::{Encoder, PRIMING};
-    let mut enc = Encoder::new(rate, ch, kbps.saturating_mul(1000)).map_err(|e| Fail::Codec(Codec::Aac(e)))?;
-    let mut units = enc.encode(pcm);
-    units.extend(enc.flush());
-    let frames = (pcm.len() / ch.max(1) as usize) as u64;
-    let track = build::mp4a_track(id, rate, ch, &enc.asc(), units.into_iter().map(|u| u.data).collect(), kbps.saturating_mul(1000));
-    Ok((track, build::mp4a_edit_list(id, rate, PRIMING, frames)))
 }
 
 impl<F: Files> FrameSink for Export<F> {

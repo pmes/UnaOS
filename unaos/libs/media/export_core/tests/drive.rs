@@ -7,7 +7,7 @@
 mod common;
 use common::*;
 
-use export_core::{AudioOut, Container, Discard, Export, H264Encoder, Mux, RawSequence};
+use export_core::{AudioOut, Container, Discard, Export, H264Encoder, RawSequence};
 
 /// D: at three project rates, `drive` hands the export the same RGBA frames and the byte-equal PCM stream `render_all`
 /// makes (the raw stream and the WAV's data are the collector's).
@@ -26,7 +26,7 @@ fn striaexport_drive_is_render_all() {
         let files = MemFiles::default();
         let mut src = Synth::default();
         let mut r = mk(&src);
-        let mut x = Export::new(files.clone(), opts(Box::new(RawSequence), AudioOut::Wav, Mux::Stream, Container::Mp4), tl.tb);
+        let mut x = Export::new(files.clone(), opts(Box::new(RawSequence), AudioOut::Wav, Container::Mp4), tl.tb);
         export_core::drive(&mut r, &mut src, &mut x, &mut |_, _| true).unwrap();
         x.finish().unwrap();
         let raw: Vec<u8> = c.frames.iter().flat_map(|f| f.1.clone()).collect();
@@ -43,7 +43,7 @@ fn striaexport_drive_is_render_all() {
 #[test]
 fn striaexport_drive_interleave_is_the_frame_end() {
     let tl = timeline();
-    let (f, _, _) = run(&tl, &mut Synth::default(), opts(Box::new(H264Encoder::new(26, 10)), AudioOut::Mp4, Mux::Stream, Container::Mp4));
+    let (f, _, _) = run(&tl, &mut Synth::default(), opts(Box::new(H264Encoder::new(26, 10)), AudioOut::Mp4, Container::Mp4));
     let file = f.get("movie.mp4");
     let (v, a) = (samples(&file, 0), samples(&file, 1));
     let full = (30 * 1920) / 1024;
@@ -63,7 +63,7 @@ fn striaexport_two_pass_holds_no_film() {
         let stats = enc.stats();
         let mut src = Synth::default();
         let mut r = renderer(&tl, &src);
-        let o = opts(Box::new(enc), AudioOut::None, if files { Mux::AtFinish } else { Mux::Stream }, Container::Mp4);
+        let o = opts(Box::new(enc), AudioOut::None, Container::Mp4);
         if files {
             let mut x = Export::new(MemFiles::default(), o, tl.tb);
             export_core::drive(&mut r, &mut src, &mut x, &mut |_, _| true).unwrap();
@@ -80,7 +80,7 @@ fn striaexport_two_pass_holds_no_film() {
     assert_eq!(s0.len(), 30, "a record a picture");
     assert_eq!(s0, s1, "the records do not depend on the files");
     let pass2 = |stats| {
-        let (f, _, _) = run(&tl, &mut Synth::default(), opts(Box::new(H264Encoder::new(26, 10).with_two_pass(300, 25, 1, stats)), AudioOut::None, Mux::Stream, Container::Mp4));
+        let (f, _, _) = run(&tl, &mut Synth::default(), opts(Box::new(H264Encoder::new(26, 10).with_two_pass(300, 25, 1, stats)), AudioOut::None, Container::Mp4));
         f.get("video.mp4")
     };
     assert_eq!(pass2(s0), pass2(s1));

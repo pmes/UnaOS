@@ -6,7 +6,7 @@
 mod common;
 use common::*;
 
-use export_core::{AudioOut, Container, H264Encoder, Mux, Options};
+use export_core::{AudioOut, Container, H264Encoder, Options};
 use timeline_core::render::{FrameSink, PcmSink, Planes};
 
 /// C: pictures whose planes are exactly their RGBA's conversion give the same file through the planes road as through
@@ -14,7 +14,7 @@ use timeline_core::render::{FrameSink, PcmSink, Planes};
 #[test]
 fn striaexport_planes_road_equals_rgba_road() {
     let tl = timeline();
-    let o = || opts(Box::new(H264Encoder::new(26, 10)), AudioOut::Mp4, Mux::Stream, Container::Mp4);
+    let o = || opts(Box::new(H264Encoder::new(26, 10)), AudioOut::Mp4, Container::Mp4);
     let (fp, _, np) = run(&tl, &mut Synth { planes: true, ..Synth::default() }, o());
     let (fr, _, nr) = run(&tl, &mut Synth::default(), o());
     assert_eq!((np, nr), (30, 0), "planes taken / none offered");
@@ -26,7 +26,7 @@ fn striaexport_planes_road_equals_rgba_road() {
 #[test]
 fn striaexport_file_colour_rule() {
     let tl = timeline();
-    let o = || Options { reels: (1, 1), ..opts(Box::new(H264Encoder::new(26, 10)), AudioOut::None, Mux::Stream, Container::Mp4) };
+    let o = || Options { reels: (1, 1), ..opts(Box::new(H264Encoder::new(26, 10)), AudioOut::None, Container::Mp4) };
     let (f, _, n) = run(&tl, &mut Synth { planes: true, b709: true, ..Synth::default() }, o());
     assert_eq!(n, 15, "A's 601 planes fix the file; B's 709 planes enter by RGBA");
     let d = demux_core::Demuxer::open(f.get("video.mp4")).unwrap();

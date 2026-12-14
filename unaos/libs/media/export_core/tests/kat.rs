@@ -7,13 +7,13 @@
 mod common;
 use common::*;
 
-use export_core::{AudioOut, Codec, Container, DriveFail, Fail, H264Encoder, Mux, Options, PngSequence, RawSequence, aac_max_bitrate, estimate};
+use export_core::{AudioOut, Codec, Container, DriveFail, Fail, H264Encoder, Options, PngSequence, RawSequence, aac_max_bitrate, estimate};
 
 /// G: a PNG per frame named `%06d.png`, the WAV header patched with the frames written, the raw stream's sidecar text.
 #[test]
 fn striaexport_wav_raw_png_files() {
     let tl = timeline();
-    let (f, rep, _) = run(&tl, &mut Synth::default(), opts(Box::new(PngSequence), AudioOut::Wav, Mux::AtFinish, Container::Mp4));
+    let (f, rep, _) = run(&tl, &mut Synth::default(), opts(Box::new(PngSequence), AudioOut::Wav, Container::Mp4));
     let names = f.names();
     assert_eq!(names.len(), 31, "30 PNGs and the WAV: {names:?}");
     assert_eq!(names[0], "000000.png");
@@ -22,7 +22,7 @@ fn striaexport_wav_raw_png_files() {
     assert_eq!(wav[..44], export_core::wav_header(RATE, 2, 30 * 1920));
     assert_eq!(wav.len(), 44 + 30 * 1920 * 4);
     assert_eq!((rep.frames, rep.files, rep.pcm_frames), (30, 31, 30 * 1920));
-    let (f, rep, _) = run(&tl, &mut Synth::default(), opts(Box::new(RawSequence), AudioOut::None, Mux::AtFinish, Container::Mp4));
+    let (f, rep, _) = run(&tl, &mut Synth::default(), opts(Box::new(RawSequence), AudioOut::None, Container::Mp4));
     let json = "{\"format\":\"rgba\",\"fourcc\":\"raw \",\"w\":64,\"h\":48,\"fps_num\":25,\"fps_den\":1,\"frames\":30}\n";
     assert_eq!(f.get("video.json"), json.as_bytes());
     assert_eq!(rep.bytes, 30 * 64 * 48 * 4 + json.len() as u64);
@@ -36,7 +36,7 @@ fn striaexport_aac_cap_is_refused() {
     let tl = timeline();
     let mut src = Synth::default();
     let mut r = renderer(&tl, &src);
-    let mut x = export_core::Export::new(MemFiles::default(), opts(Box::new(PngSequence), AudioOut::Aac(600), Mux::Stream, Container::Mp4), tl.tb);
+    let mut x = export_core::Export::new(MemFiles::default(), opts(Box::new(PngSequence), AudioOut::Aac(600), Container::Mp4), tl.tb);
     let e = export_core::drive(&mut r, &mut src, &mut x, &mut |_, _| true).unwrap_err();
     assert!(matches!(e, DriveFail::Export(Fail::Codec(Codec::AacCap { kbps: 600, cap_kbps: 569, rate: 48_000, channels: 2 }))), "{e}");
 }

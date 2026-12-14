@@ -10,16 +10,17 @@
 //! raw sidecar, the AAC track, the chapters, the btrt and the AAC-LC cap all live there, re-exported here under their
 //! names. This face holds what is the host's own:
 //!
-//! * [`ExportSink`]: the [`RenderSink`] adapter from `nle::render` (its f32 PCM quantised by [`pcm16`], the inverse of the
-//!   decoders' `s / 32768.0`) onto `export_core::Export` over [`HostFiles`] (`std::fs` under the export's directory).
-//!   The host's road is `export_core::Mux::AtFinish`: the coded units and the PCM held and ONE `build::mux` call at the
-//!   end, the bytes the host always wrote (the streamed road is STRIAEXPORT C3's, once the host drives the core's render).
+//! * [`HostFiles`] (`std::fs` under the export's directory) and the door [`export_as_with`]: the core's render opened by
+//!   nle's `core_render` and walked in time order by `export_core::drive` into `export_core::Export` (STRIAEXPORT C3,
+//!   SR1377: ONE road on both faces, the muxed file streamed). [`pcm16`] is THE f32 -> i16 rule
+//!   (`timeline_core::render::to_i16`), kept by name for the host's callers.
 //! * [`ExportError`] (the host's errors, `std::io::Error` among them) and the doors: [`export`], [`export_as`],
 //!   [`export_as_with`] (progress and stop), [`export_png`], [`pass1_stats`], [`export_total`].
 //! * The CLI and face words: [`audio_named`], [`audio_word`], [`qcomp_of`], [`qblur_of`], [`qpstep_of`], [`pass2_cli_of`],
 //!   [`knob_what`], [`rate_word_into`] (owed STRIAEXPORT-WORDS: into the core when the ring-3 face reads them).
-//! * Failure: a failed or cancelled host export leaves the files it wrote (today's behaviour); `export_core::Export::abandon`
-//!   is the ring-3 road's, and the host takes it with C3.
+//! * What a stopped export leaves is the core's ONE rule (`export_core::Export::stop`, by WHY it stopped), the same as on
+//!   UnaOS: a cancel or a refusal leaves the whole files (the finished frames, the WAV) and removes the unfinished movie;
+//!   a failed write removes everything and says `nothing was left`.
 
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
@@ -27,10 +28,9 @@ use std::path::{Path, PathBuf};
 
 use gneiss_pal::dsp::demux::build;
 use gneiss_pal::dsp::image::PngError;
-use timeline_core::render::FrameSink;
-use timeline_core::{Timebase, Timeline};
+use timeline_core::Timeline;
 
-use crate::nle::{RenderError, RenderSink, Sources, render};
+use crate::nle::{RenderError, Sources};
 
 /// NLE6EXPORTMKV (rmbp-ledger B966): the export's container, for the faces that name it (`nle export --mkv`).
 pub use gneiss_pal::dsp::demux::build::Container;
@@ -125,53 +125,6 @@ impl export_core::Files for HostFiles {
     }
 }
 
-/// The export's [`RenderSink`]: `nle::render`'s frames and f32 PCM into the one sink (`export_core::Export`, the host's
-/// road `Mux::AtFinish`); an error is latched and returned by [`ExportSink::finish`].
-pub struct ExportSink {
-    x: export_core::Export<HostFiles>,
-    /// A face's refusal (the progress seam's cancel), latched beside the sink's own.
-    err: Option<ExportError>,
-}
-
-impl ExportSink {
-    /// Export into the existing directory `dir` (an MP4 when muxed, no chapters, reels 2 / 2).
-    pub fn new(dir: &Path, video: Box<dyn VideoEncoder>, audio: AudioOut) -> ExportSink {
-        ExportSink::with(dir, export_core::Options::new(video, audio))
-    }
-
-    fn with(dir: &Path, o: export_core::Options) -> ExportSink {
-        ExportSink { x: export_core::Export::new(HostFiles(dir.to_path_buf()), o, Timebase { num: 1, den: 25 }), err: None }
-    }
-
-    /// Flush the encoder, close the files (the raw sidecar, the WAV header, the muxed file) and report. `tb` is the
-    /// timeline's time base (`1/fps`), written to the raw sidecar and the video track's timescale.
-    pub fn finish(mut self, tb: Timebase) -> Result<ExportReport, ExportError> {
-        if let Some(e) = self.err.take() {
-            return Err(e);
-        }
-        self.x.set_tb(tb);
-        self.x.finish().map_err(ExportError::from)
-    }
-
-    fn failed(&self) -> bool {
-        self.err.is_some() || self.x.failed()
-    }
-}
-
-impl RenderSink for ExportSink {
-    fn frame(&mut self, out_t: i64, width: u32, height: u32, rgba: &[u8]) {
-        if self.err.is_none() {
-            self.x.present(out_t, width, height, rgba);
-        }
-    }
-    fn pcm(&mut self, _out_t: i64, rate: u32, channels: u16, interleaved: &[f32]) {
-        if self.err.is_none() {
-            let s: Vec<i16> = interleaved.iter().map(|&x| pcm16(x)).collect();
-            self.x.pcm(rate, channels, &s);
-        }
-    }
-}
-
 /// Render output ticks `range` of `tl` into the existing directory `dir` through `video` and `audio`.
 pub fn export(
     tl: &Timeline,
@@ -233,11 +186,15 @@ pub fn export_png(
 
 // ---- NLEFACEEXPORT (LEDGER SR694): the export's progress seam and the one encoder table (named tail block) ----
 /// NLE5d (SR694): [`export_as`] with a progress reading: `progress(frames done, frames total)` after every encoded frame
-/// (the sink's own frame count; total = the range's ticks when the timeline has a video track, 0 without). An
-/// `Err` from `progress` is latched as the sink's first error (the encode stops, `finish` returns it): the editor face's
-/// cancel refuses with `ExportError::Io(ErrorKind::Interrupted, "cancelled")`. `export_as` is this with a no-op closure.
-/// STRIAEXPORT (SR1375): the sink is `export_core::Export` on `Mux::AtFinish`, the reels' colour pair and the range's
-/// chapters its options.
+/// (total = the range's ticks when the timeline has a video track, 0 without). An `Err` from `progress` stops the export
+/// there and is returned: the editor face's cancel refuses with `ExportError::Io(ErrorKind::Interrupted, "cancelled")`.
+/// `export_as` is this with a no-op closure.
+/// STRIAEXPORT C3 (SR1377): ONE road on both faces. The render is the core's, opened by nle's `core_render` (the door
+/// `render` opens with too), walked in time order by `export_core::drive` into `export_core::Export` over [`HostFiles`]:
+/// the muxed file streamed (no coded unit held), the reels' colour pair and the range's chapters its options. An export
+/// that does not finish is `Export::stop`ped by WHY (the one rule): the person's cancel and a codec's refusal leave every
+/// file whole as it stands (the finished frames, the WAV) and remove the movie that has no moov; a failed write removes
+/// everything the export created, and its refusal says `nothing was left`.
 #[allow(clippy::too_many_arguments)]
 pub fn export_as_with(
     tl: &Timeline,
@@ -249,43 +206,38 @@ pub fn export_as_with(
     container: Container,
     progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>,
 ) -> Result<ExportReport, ExportError> {
+    use export_core::DriveFail;
     let reels = tl.reels_colour(|id| sources.open_report(id).and_then(|r| r.colour)); // EXPORTCOLOURPRIM (rmbp-ledger B979): the reels' one primaries / transfer pair, the file's
     let chapters = tl.chapter_starts(range.clone()); // STRIACHAPTERSMP4 (SR9076): the range's markers, the one in-range rule (timeline_core)
-    let mut sink = ExportSink::with(dir, export_core::Options { container, chapters, reels, ..export_core::Options::new(video, audio) });
     let total = export_total(tl, &range); // NLE5DEXPORTMESSAGEETATOTAL (SR820): the one frame-count rule, the face's seed too (file tail)
-    let rr = render(tl, range, sources, &mut Ticked { sink: &mut sink, progress, total }).map_err(ExportError::Render)?; // NLESTANDINAUDIOEDITOR (SR713): the render report kept for its stand-in count
-    sink.finish(tl.tb).map(|e| ExportReport { stand_in_audio: rr.stand_in_audio, ..e }) // NLESTANDINAUDIOEDITOR (SR713)
-}
-
-/// The progress wrapper over [`ExportSink`]: every [`RenderSink`] call forwarded unchanged, then the reading.
-struct Ticked<'a> {
-    sink: &'a mut ExportSink,
-    progress: &'a mut dyn FnMut(u64, u64) -> Result<(), ExportError>,
-    total: u64,
-}
-
-impl RenderSink for Ticked<'_> {
-    fn frame(&mut self, out_t: i64, width: u32, height: u32, rgba: &[u8]) {
-        self.sink.frame(out_t, width, height, rgba);
-        if !self.sink.failed() {
-            if let Err(e) = (self.progress)(self.sink.x.report().frames, self.total) {
-                self.sink.err = Some(e);
-            }
+    let on = tl.playing(); // STRIACLIPOFFMORE (SR9219): ONE playing view per render, `render`'s rule
+    let playing: &Timeline = &on;
+    let (mut host, mut r) = crate::nle::core_render(playing, sources, range, false).map_err(ExportError::Render)?; // an export never decodes a proxy
+    let mut x = export_core::Export::new(HostFiles(dir.to_path_buf()), export_core::Options { container, chapters, reels, ..export_core::Options::new(video, audio) }, tl.tb);
+    let mut cancel: Option<ExportError> = None;
+    let run = export_core::drive(&mut r, &mut host, &mut x, &mut |done, _| match progress(done, total) {
+        Ok(()) => true,
+        Err(e) => {
+            cancel = Some(e);
+            false
         }
-    }
-    fn pcm(&mut self, out_t: i64, rate: u32, channels: u16, interleaved: &[f32]) {
-        self.sink.pcm(out_t, rate, channels, interleaved);
-    }
-    fn taps_tracks(&self) -> bool {
-        self.sink.taps_tracks()
-    }
-    fn track_pcm(&mut self, out_t: i64, track: usize, rate: u32, channels: u16, interleaved: &[f32]) {
-        self.sink.track_pcm(out_t, track, rate, channels, interleaved);
-    }
-    /// NLE5DEXPORTSTOP (SR705): a latched error (the face's cancel, or an encode failure) ends the render at its next step.
-    fn stop(&self) -> bool {
-        self.sink.failed()
-    }
+    });
+    let stand_in_audio = r.report().stand_in_audio; // NLESTANDINAUDIOEDITOR (SR713): the reels on the silent audio stand-in
+    let fail = match run {
+        Ok(()) => match x.finish() {
+            Ok(rep) => return Ok(ExportReport { stand_in_audio, ..rep }),
+            Err(f) => DriveFail::Export(f),
+        },
+        Err(e) => e,
+    };
+    let why = fail.why();
+    let left = x.stop(why).map_err(ExportError::Io)?;
+    Err(match fail {
+        DriveFail::Stopped => cancel.unwrap_or_else(|| ExportError::Io(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"))),
+        DriveFail::Render(e) => ExportError::Render(crate::nle::from_core(e)),
+        DriveFail::Export(export_core::Fail::Write(e)) => ExportError::Io(std::io::Error::new(e.kind(), format!("{e}; {}", left.words()))), // R139: a failed write leaves nothing, and says so
+        DriveFail::Export(f) => ExportError::from(f),
+    })
 }
 
 /// The video names [`video_named`] takes (`nle export --video`'s words).

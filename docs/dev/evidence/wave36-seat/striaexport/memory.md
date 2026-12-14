@@ -35,5 +35,6 @@ Two-pass without holding the film:
 - The cost is a second render. Exercised by `striaexport_two_pass_holds_no_film`: the records of a Discard pass equal
   those of a pass that wrote its whole film, and the second passes' files are byte-equal.
 
-`Mux::AtFinish` (the host's road until STRIAEXPORT C3) holds every coded unit and the whole PCM until finish: its
-memory grows with the film. The bench's window is sized from the table above, not from it.
+STRIAEXPORT C3 (SR1377): the host walks the same road (`export_core::drive` into `export_core::Export`, the muxed file
+streamed): `Mux::AtFinish`, which held every coded unit and the whole PCM until finish, is deleted. One road, the table
+above, on both faces.
