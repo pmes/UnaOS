@@ -1034,3 +1034,240 @@ impl crate::Demuxer {
         }
     }
 }
+
+// ---- DEMUX-READ-TABLE (LEDGER SR1477): the table's fallible accessors (named tail block) ----
+// A paged table cannot hand out `&Sample`: these answer every open WHOLLY, or refuse by name. On a whole-table open they
+// read `order`; on a paged open the track's table (memory, then its pages); an index open holds a loaded window, never
+// the whole table, and is refused ([`WINDOW`]).
+
+/// The refusal of a whole-table accessor on an index open ([`crate::Demuxer::open_indexed`]): it holds a window.
+pub const WINDOW: &str = "an index open holds a loaded window, not the whole table";
+
+/// [`crate::Demuxer::try_track_samples`]: one track's samples in decode order, each read whole or the refusal (then none).
+pub struct TrackSamples<'a> {
+    inner: Inner<'a>,
+}
+
+enum Inner<'a> {
+    Order(core::slice::Iter<'a, Sample>, usize),
+    Paged { t: &'a TableAt, ti: usize, src: &'a dyn ReadAt, c: Caches, w: Option<Walk>, k: u64 },
+    Refused(Option<Error>),
+}
+
+impl Iterator for TrackSamples<'_> {
+    type Item = Result<Sample, Error>;
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.inner {
+            Inner::Order(it, ti) => it.find(|s| s.track_index == *ti).map(|s| Ok(*s)),
+            Inner::Refused(e) => e.take().map(Err),
+            Inner::Paged { t, ti, src, c, w, k } => {
+                if *k >= t.n {
+                    return None;
+                }
+                let r = (|| {
+                    let mut x = match *w {
+                        Some(x) => x,
+                        None => t.walk_to(*src, c, *k)?,
+                    };
+                    let s = t.expand(*ti, *src, c, &mut x, &mut None)?;
+                    *w = Some(x);
+                    Ok(s)
+                })();
+                trim(c, 1);
+                match r {
+                    Ok(s) => {
+                        *k += 1;
+                        Some(Ok(s))
+                    }
+                    Err(e) => {
+                        *k = t.n;
+                        Some(Err(e))
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl crate::Demuxer {
+    fn whole_table(&self) -> Result<(), Error> {
+        if self.lazy.is_some() { Err(Error::Unsupported(WINDOW)) } else { Ok(()) }
+    }
+    fn table(&self, ti: usize) -> Option<&TableAt> {
+        self.paged.as_ref().and_then(|p| p.tables.get(ti))
+    }
+
+    /// DEMUX-READ-TABLE (SR1477): track `ti`'s samples in decode order, WHOLE on every open: from the table in memory, or
+    /// read through a paged table's pages (one page kept per list while iterating); a read fault or a lie ends the walk
+    /// with its refusal. An index open is refused ([`WINDOW`]). The twin of [`crate::Demuxer::track_samples`].
+    pub fn try_track_samples(&self, ti: usize) -> TrackSamples<'_> {
+        self.samples_at(ti, 0)
+    }
+
+    /// Track `ti`'s samples from its `k`-th (a paged table starts there; it expands nothing before it).
+    fn samples_at(&self, ti: usize, k: u64) -> TrackSamples<'_> {
+        let inner = match (self.whole_table(), self.table(ti)) {
+            (Err(e), _) => Inner::Refused(Some(e)),
+            (Ok(()), Some(t)) => Inner::Paged { t, ti, src: self.store.src(), c: Caches::default(), w: None, k },
+            (Ok(()), None) if self.paged.is_some() => Inner::Refused(None),
+            (Ok(()), None) => {
+                let at = self.order.iter().enumerate().filter(|(_, s)| s.track_index == ti).nth(k as usize).map_or(self.order.len(), |(i, _)| i);
+                Inner::Order(self.order[at..].iter(), ti)
+            }
+        };
+        TrackSamples { inner }
+    }
+
+    /// DEMUX-READ-TABLE (SR1477): sample `k` (decode order) of track `ti`; `None` past the track's end. A paged open reads
+    /// its pages (2-3 calls when none is cached); a whole table walks `order`. An index open is refused ([`WINDOW`]).
+    pub fn sample(&self, ti: usize, k: u64) -> Result<Option<Sample>, Error> {
+        self.whole_table()?;
+        let Some(t) = self.table(ti) else {
+            return Ok(self.order.iter().filter(|s| s.track_index == ti).nth(k as usize).copied());
+        };
+        if k >= t.n {
+            return Ok(None);
+        }
+        let mut c = Caches::default();
+        let mut w = t.walk_to(self.store.src(), &mut c, k)?;
+        t.expand(ti, self.store.src(), &mut c, &mut w, &mut None).map(Some)
+    }
+
+    /// DEMUX-READ-TABLE (SR1477): how many of track `ti`'s samples decode before `ns` (the decode time in ns). From memory on
+    /// a paged open (its `stts` runs and checkpoints). An index open is refused ([`WINDOW`]).
+    pub fn count_before(&self, ti: usize, ns: i64) -> Result<u64, Error> {
+        self.whole_table()?;
+        let Some(tr) = self.tracks.get(ti) else { return Ok(0) };
+        match self.table(ti) {
+            Some(t) => t.count_dts(tr.timebase, ns, false),
+            None => Ok(self.order.iter().filter(|s| s.track_index == ti && tr.timebase.to_ns(s.dts) < ns).count() as u64),
+        }
+    }
+
+    /// DEMUX-READ-TABLE (SR1477): THE keyframe search ([`crate::Demuxer::keyframe_before`]'s rule) answered as (the
+    /// keyframe's index in the TRACK's decode order, its pts in ns): from memory on a paged open with `stss` (the keyframes'
+    /// pts are found at open); without `stss` every sample is one, found by bisection over pts (reads of a paged `ctts`).
+    /// An index open is refused ([`WINDOW`]).
+    pub fn keyframe_at_or_before(&self, ti: usize, ns: i64) -> Result<Option<(u64, i64)>, Error> {
+        self.whole_table()?;
+        let Some(tr) = self.tracks.get(ti) else { return Ok(None) };
+        if let Some(t) = self.table(ti) {
+            return t.key_at(self.store.src(), tr.timebase, ns);
+        }
+        Ok(self.key_at_or_before(ti, ns).map(|(i, p)| (self.order[..i].iter().filter(|s| s.track_index == ti).count() as u64, p)))
+    }
+
+    /// DEMUX-READ-TABLE (SR1477): the bytes of every sample of track `ti`. A paged table reads its sizes once (every `stsz`
+    /// page: the named cost, about 4 B a sample) and keeps the answer; a constant size costs nothing. An index open is
+    /// refused ([`WINDOW`]).
+    pub fn track_bytes(&self, ti: usize) -> Result<u64, Error> {
+        self.whole_table()?;
+        let Some(t) = self.table(ti) else {
+            return Ok(self.order.iter().filter(|s| s.track_index == ti).map(|s| s.size as u64).sum());
+        };
+        let held = t.bytes.load(Ordering::Relaxed);
+        if held > 0 {
+            return Ok(held - 1);
+        }
+        let sum = match &t.sizes {
+            Sizes::Fixed(s) => t.n * *s as u64,
+            Sizes::Paged(l) => {
+                let mut c = Cache::default();
+                let mut sum = 0u64;
+                for k in 0..t.n {
+                    sum += entry(self.store.src(), l, &mut c, k)?;
+                    c.trim(1);
+                }
+                sum
+            }
+        };
+        t.bytes.store(sum + 1, Ordering::Relaxed);
+        Ok(sum)
+    }
+
+    /// DEMUX-READ-TABLE (SR1477): [`crate::Demuxer::samples_from`] WHOLE on every open: track `ti`'s samples from the
+    /// keyframe at or before `target_ns` ([`crate::Demuxer::keyframe_at_or_before`]) to the end, `preroll` and LEADSKIP's
+    /// `skip` as samples_from marks them; a read fault or a lie ends it with its refusal. An index open is refused.
+    pub fn try_samples_from(&self, ti: usize, target_ns: i64) -> impl Iterator<Item = Result<crate::SampleRead, Error>> + '_ {
+        let key = self.keyframe_at_or_before(ti, target_ns);
+        let tb = self.tracks.get(ti).map_or(Timebase::NANOS, |t| t.timebase);
+        let (start, fail) = match key {
+            Ok(Some((k, _))) => (Some(k), None),
+            Ok(None) => (None, None),
+            Err(e) => (None, Some(e)),
+        };
+        let mut it = self.samples_at(ti, start.unwrap_or(u64::MAX));
+        let mut first: Option<Sample> = None;
+        let mut past_gop = false;
+        let mut fail = fail;
+        core::iter::from_fn(move || {
+            if let Some(e) = fail.take() {
+                return Some(Err(e));
+            }
+            start?;
+            let s = match it.next()? {
+                Ok(s) => s,
+                Err(e) => return Some(Err(e)),
+            };
+            let skip = match first {
+                None => {
+                    first = Some(s);
+                    false
+                }
+                Some(key) => {
+                    if s.keyframe {
+                        past_gop = true;
+                    }
+                    !past_gop && self.leading_skip(&key, &s)
+                }
+            };
+            Some(Ok(crate::SampleRead { sample: s, preroll: tb.to_ns(s.pts) < target_ns, skip }))
+        })
+    }
+
+    /// DEMUX-READ-TABLE (SR1477): [`crate::Demuxer::survey`] that names a read fault: on a paged open every stream WHOLE
+    /// (the keyframes' pts from memory; the composition offsets read through the `ctts` pages when it is paged, else from
+    /// memory); on any other open exactly [`crate::Demuxer::survey`].
+    pub fn try_survey(&self) -> Result<crate::survey::Survey, Error> {
+        let Some(pg) = self.paged.as_ref() else { return Ok(self.survey()) };
+        let mut streams = Vec::with_capacity(self.tracks.len());
+        for (ti, (tr, t)) in self.tracks.iter().zip(pg.tables.iter()).enumerate() {
+            let mut offs = Vec::with_capacity(t.n as usize);
+            let mut keyframes = Vec::new();
+            for x in t.times(self.store.src(), 0) {
+                let (dts, pts, _) = x?;
+                offs.push(pts.saturating_sub(dts));
+                if t.keys.is_none() {
+                    keyframes.push(pts);
+                }
+            }
+            if t.keys.is_some() {
+                keyframes = t.key_pts.clone();
+            }
+            keyframes.sort_unstable();
+            streams.push(crate::survey::StreamSurvey {
+                track_index: ti,
+                id: tr.id,
+                kind: tr.kind,
+                codec: tr.codec.clone(),
+                codec_name: tr.codec_name.clone(),
+                timebase: tr.timebase,
+                width: tr.width,
+                height: tr.height,
+                sample_rate: tr.sample_rate,
+                channels: tr.channels,
+                first_pts: if t.n == 0 { 0 } else { t.min_pts },
+                duration_ns: tr.duration_ns,
+                frame_count: t.n,
+                keyframes,
+                composition_offsets: offs,
+                reordered: t.reordered,
+                decode_time: crate::DecodeTime::Stored,
+                indexed: false,
+                edits: self.edit_list(ti).to_vec(),
+                colour: tr.colour,
+            });
+        }
+        Ok(crate::survey::Survey { format: self.format, duration_ns: self.duration_ns(), streams })
+    }
+}

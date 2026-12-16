@@ -377,6 +377,13 @@ impl crate::Demuxer {
         if self.store.mem().is_some() {
             return Ok(self.first_sample(track_index).map(Cow::Borrowed));
         }
+        if self.paged() {
+            // DEMUX-READ-TABLE (SR1477): the track's first sample read through its pages
+            let Some(s) = self.sample(track_index, 0)? else { return Ok(None) };
+            let mut v = Vec::new();
+            self.read_sample(&s, &mut v)?;
+            return Ok(Some(Cow::<[u8]>::Owned(v)).filter(|b| !b.is_empty()));
+        }
         let s = match self.order.iter().find(|s| s.track_index == track_index) {
             Some(s) => *s,
             None if self.lazy.is_some() => match self.read_span(0) {

@@ -458,10 +458,12 @@ impl Demuxer {
     pub fn declared_duration_ns(&self) -> Option<u64> {
         self.declared_duration_ns
     }
+    /// EMPTY on a paged open ([`Demuxer::paged`]): read [`Demuxer::try_track_samples`] (DEMUX-READ-TABLE SR1477).
     /// Every sample, merged in decode order (metadata only).
     pub fn samples(&self) -> &[Sample] {
         &self.order
     }
+    /// EMPTY on a paged open ([`Demuxer::paged`]): read [`Demuxer::try_track_samples`] (DEMUX-READ-TABLE SR1477).
     /// One track's samples in decode order.
     pub fn track_samples(&self, track_index: usize) -> impl Iterator<Item = &Sample> {
         self.order.iter().filter(move |s| s.track_index == track_index)
@@ -611,6 +613,7 @@ impl Demuxer {
         best.or(first)
     }
 
+    /// EMPTY on a paged open ([`Demuxer::paged`]): read [`Demuxer::keyframe_at_or_before`] (DEMUX-READ-TABLE SR1477).
     /// NLEPROBE (SR195), the editor's first read: SEEK-TO-KEYFRAME-BEFORE(t). The index into [`Demuxer::samples`]
     /// of the last keyframe of track `track_index` presented at or before `target_ns` (the first keyframe when t
     /// precedes them all), and its pts in ns. Does not move the playback cursor.
@@ -618,6 +621,7 @@ impl Demuxer {
         self.key_at_or_before(track_index, target_ns)
     }
 
+    /// EMPTY on a paged open ([`Demuxer::paged`]): read [`Demuxer::try_samples_from`] (DEMUX-READ-TABLE SR1477).
     /// NLEPROBE (SR195), the editor's second read: READ-SAMPLES-FROM(t). Track `track_index`'s samples in decode
     /// order from [`Demuxer::keyframe_before`]'s keyframe to the end of the track; `preroll` marks a sample
     /// presented before `target_ns` (decode it, do not show it). Payloads through [`Demuxer::packet_at`] or
@@ -985,6 +989,7 @@ impl Demuxer {
 // AV1INBANDCOLOUR (LEDGER SR366): a track's first sample, read at open by `Demuxer::fill_colour` (an AV1 track whose av1C has
 // no configOBUs states its colour in the first temporal unit's sequence header).
 impl Demuxer {
+    /// EMPTY on a paged open ([`Demuxer::paged`]): read [`Demuxer::sample`] and [`Demuxer::read_sample`] (DEMUX-READ-TABLE SR1477).
     /// AV1INBANDCOLOUR (SR366): the track's first sample in decode order as a slice of the file (no copy, no `frame_prefix`,
     /// as [`Demuxer::sample_data`]): from the loaded table, else, on an indexed open whose window holds none of it, from the
     /// first span read through `read_span` — the window and the cursor do not move. `None` when the track has no sample there.

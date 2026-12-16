@@ -595,3 +595,330 @@ fn a_share_copies_no_table() {
     assert!(held <= 2048 && big <= 1024, "a share held {held} B, its biggest allocation {big} B");
     drop(s);
 }
+
+// ---- SR1477: the fallible accessors and demux_core's own readers answer wholly ----
+
+/// Every accessor of a paged open equals the whole table's answer (and the whole table's twins equal its infallible ones).
+fn accessors_equal(name: &str, f: &[u8]) {
+    let src = Src::new(f.to_vec(), 32 * 1024);
+    let (Ok(mut w), Ok(mut p)) = (Demuxer::open_at(src.clone(), OpenOptions::default()), Demuxer::open_at(src.clone(), paged())) else { return };
+    if !p.paged() {
+        return;
+    }
+    for ti in 0..w.tracks().len() {
+        let ws: Vec<_> = w.track_samples(ti).copied().collect();
+        assert_eq!(w.try_track_samples(ti).collect::<Result<Vec<_>, _>>().unwrap(), ws, "{name} {ti}: the twin over the whole table");
+        assert_eq!(p.try_track_samples(ti).collect::<Result<Vec<_>, _>>().unwrap(), ws, "{name} {ti}: try_track_samples");
+        let n = ws.len() as u64;
+        for k in [0, 1, n / 3, n / 2, n.saturating_sub(1), n, n + 5] {
+            assert_eq!(p.sample(ti, k).unwrap(), w.sample(ti, k).unwrap(), "{name} {ti} sample {k}");
+            assert_eq!(w.sample(ti, k).unwrap(), ws.get(k as usize).copied(), "{name} {ti} sample {k} of the whole");
+        }
+        assert_eq!(p.track_bytes(ti).unwrap(), ws.iter().map(|s| s.size as u64).sum::<u64>(), "{name} {ti}: bytes");
+        assert_eq!(p.track_bytes(ti).unwrap(), w.track_bytes(ti).unwrap(), "{name} {ti}: bytes, asked again");
+        for t in [i64::MIN, -1, 0, 1, 20_000_000, 40_000_000, 333_000_000, 1_000_000_000, 1_700_000_000, i64::MAX] {
+            assert_eq!(p.count_before(ti, t).unwrap(), w.count_before(ti, t).unwrap(), "{name} {ti} count_before {t}");
+            let key = w.keyframe_at_or_before(ti, t).unwrap();
+            assert_eq!(p.keyframe_at_or_before(ti, t).unwrap(), key, "{name} {ti} key {t}");
+            assert_eq!(key.map(|x| x.1), w.keyframe_before(ti, t).map(|x| x.1), "{name} {ti} key {t}: keyframe_before's pts");
+            let reads: Vec<_> = w.samples_from(ti, t).collect();
+            assert_eq!(w.try_samples_from(ti, t).collect::<Result<Vec<_>, _>>().unwrap(), reads, "{name} {ti} from {t}: the whole twin");
+            assert_eq!(p.try_samples_from(ti, t).collect::<Result<Vec<_>, _>>().unwrap(), reads, "{name} {ti} from {t}");
+            assert_eq!(demux_core::key::keyframe_ns(&p, ti, t), demux_core::key::keyframe_ns(&w, ti, t), "{name} {ti} key::keyframe_ns {t}");
+        }
+    }
+    let all: Vec<usize> = (0..w.tracks().len()).collect();
+    assert_eq!(demux_core::key::duration_ns(&p, &all), demux_core::key::duration_ns(&w, &all), "{name}: key::duration_ns");
+    assert_eq!(p.survey(), w.survey(), "{name}: survey");
+    assert_eq!(p.try_survey().unwrap(), w.try_survey().unwrap(), "{name}: try_survey");
+    let colour_of = |_: &demux_core::Track, b: &[u8]| Some(Colour { primaries: b.len() as u8, transfer: b.first().copied().unwrap_or(0), matrix: 1, full_range: None, mastering: None, light: None });
+    assert_eq!(p.try_fill_colour(colour_of).unwrap(), w.try_fill_colour(colour_of).unwrap(), "{name}: fill_colour");
+    assert_eq!(format!("{:?}", p.tracks()), format!("{:?}", w.tracks()), "{name}: the colour from the first sample");
+}
+
+#[test]
+fn every_accessor_answers_wholly_on_a_paged_open() {
+    let _one = one();
+    for (name, f) in fixtures() {
+        accessors_equal(&name, &f);
+    }
+    // an index open holds a window: refused by name, never a partial answer
+    let frag = build::mp4_with(&[video(), audio()], &Mp4Options { fragment: 12, ..Default::default() }, &Mp4Extras { mfra: true, ..Default::default() });
+    let d = Demuxer::open_indexed(frag).unwrap();
+    assert!(d.indexed());
+    let refused = Error::Unsupported(demux_core::table_at::WINDOW);
+    assert_eq!(d.try_track_samples(0).next(), Some(Err(refused.clone())));
+    assert_eq!(d.sample(0, 0), Err(refused.clone()));
+    assert_eq!(d.count_before(0, 0), Err(refused.clone()));
+    assert_eq!(d.keyframe_at_or_before(0, 0), Err(refused.clone()));
+    assert_eq!(d.track_bytes(0), Err(refused.clone()));
+    assert_eq!(d.try_samples_from(0, 0).next(), Some(Err(refused)));
+}
+
+/// The coordinator's condition (2): the infallible accessors that answer EMPTY on a paged open are a closed set. Each is
+/// empty here with `paged()` true; and the sources are read so that a new one cannot join unnoticed: every `pub fn` of the
+/// Demuxer whose doc's first line says EMPTY on a paged open is in the set, and every `pub fn` that hands out a sample
+/// without a `Result` is one of them.
+#[test]
+fn the_accessors_that_answer_empty_on_a_paged_open_are_a_closed_set() {
+    let _one = one();
+    let f = build::mp4(&[video(), audio()], &Mp4Options::default());
+    let d = Demuxer::open_at(Src::new(f, 32 * 1024), paged()).unwrap();
+    assert!(d.paged() && d.tracks().iter().all(|t| t.sample_count > 0));
+    assert!(d.samples().is_empty());
+    assert_eq!(d.track_samples(0).count(), 0);
+    assert_eq!(d.samples_from(0, 0).count(), 0);
+    assert_eq!(d.keyframe_before(0, 0), None);
+    assert_eq!(d.first_sample(0), None);
+    let set = ["samples", "track_samples", "keyframe_before", "samples_from", "first_sample"];
+    let mut marked = Vec::new();
+    let mut handing = Vec::new();
+    for file in ["src/lib.rs", "src/at.rs", "src/table_at.rs", "src/survey.rs", "src/colour.rs", "src/key.rs"] {
+        let text = std::fs::read_to_string(format!("{}/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, l) in lines.iter().enumerate() {
+            let Some(rest) = l.trim_start().strip_prefix("pub fn ") else { continue };
+            let name = rest.split(['(', '<']).next().unwrap().to_string();
+            let mut doc = i;
+            while doc > 0 && lines[doc - 1].trim_start().starts_with("///") {
+                doc -= 1;
+            }
+            if doc < i && lines[doc].contains("EMPTY on a paged open") {
+                marked.push(name.clone());
+            }
+            let sig: String = lines[i..].iter().take(4).copied().collect::<Vec<_>>().join(" ");
+            let ret = sig.split('{').next().unwrap().rsplit("->").next().unwrap_or("");
+            if sig.contains("&self") && ret.contains("Sample") && !ret.contains("Result") && !ret.contains("TrackSamples") {
+                handing.push(name);
+            }
+        }
+    }
+    marked.sort();
+    let mut want: Vec<String> = set.iter().map(|s| s.to_string()).collect();
+    want.sort();
+    assert_eq!(marked, want, "the accessors marked EMPTY on a paged open");
+    for h in &handing {
+        assert!(want.contains(h), "{h} hands out samples without a Result and is not in the closed set");
+    }
+}
+
+// ---- SR1477: the 2-hour progressive film, GENERATED (never materialised) ----
+
+/// A sink that keeps what `Mp4Stream` writes at the head (ftyp, the mdat header and its size patch) and the moov it writes
+/// at `finish`; every payload write is dropped (the source serves payload as a function of the offset).
+struct Keep {
+    head: Vec<u8>,
+    moov: Vec<u8>,
+    moov_at: u64,
+    finishing: std::rc::Rc<std::cell::Cell<bool>>,
+}
+impl build::Sink for Keep {
+    type Error = std::convert::Infallible;
+    fn write_at(&mut self, off: u64, b: &[u8]) -> Result<(), Self::Error> {
+        if off + b.len() as u64 <= 64 {
+            let e = off as usize + b.len();
+            if self.head.len() < e {
+                self.head.resize(e, 0);
+            }
+            self.head[off as usize..e].copy_from_slice(b);
+        } else if self.finishing.get() {
+            if self.moov.is_empty() {
+                self.moov_at = off;
+            }
+            let at = (off - self.moov_at) as usize;
+            if self.moov.len() < at + b.len() {
+                self.moov.resize(at + b.len(), 0);
+            }
+            self.moov[at..at + b.len()].copy_from_slice(b);
+        }
+        Ok(())
+    }
+}
+
+fn pay(off: u64) -> u8 {
+    (off.wrapping_mul(0x9E37_79B9) >> 13) as u8
+}
+
+/// The 2-hour film: ftyp + mdat (payload generated) + moov, counting calls and bytes.
+struct Film {
+    head: Vec<u8>,
+    moov: Vec<u8>,
+    moov_at: u64,
+    calls: AtomicU64,
+    read: AtomicU64,
+}
+impl ReadAt for Film {
+    fn len(&self) -> u64 {
+        self.moov_at + self.moov.len() as u64
+    }
+    fn read_at(&self, off: u64, b: &mut [u8]) -> Result<usize, ReadFault> {
+        self.calls.fetch_add(1, Relaxed);
+        let n = b.len().min(32 * 1024).min((self.len() - off.min(self.len())) as usize);
+        for (i, x) in b[..n].iter_mut().enumerate() {
+            let p = off + i as u64;
+            *x = if p < self.head.len() as u64 {
+                self.head[p as usize]
+            } else if p >= self.moov_at {
+                self.moov[(p - self.moov_at) as usize]
+            } else {
+                pay(p)
+            };
+        }
+        self.read.fetch_add(n as u64, Relaxed);
+        Ok(n)
+    }
+}
+impl Film {
+    fn at(&self) -> (u64, u64) {
+        (self.calls.load(Relaxed), self.read.load(Relaxed))
+    }
+}
+
+const SECONDS: i64 = 7_200;
+
+/// 180,000 avc1 frames at 25 fps (an IDR every 25; `b`: B pictures, a `ctts` of one entry a sample) and 337,500 AAC units
+/// (517,500 samples), each a few hundred bytes (the table is what is measured; the payload is a function of the offset).
+fn film(b: bool) -> Arc<Film> {
+    let flag = std::rc::Rc::new(std::cell::Cell::new(false));
+    let sink = Keep { head: Vec::new(), moov: Vec::new(), moov_at: 0, finishing: flag.clone() };
+    let mut s = build::Mp4Stream::begin(sink).unwrap();
+    let tb = Timebase { num: 1, den: 25 };
+    let v = s.track(build::coded_video_spec(1, *b"avc1", Some(*b"avcC"), vec![1, 0x64, 0, 0x28], 1920, 1080, tb));
+    let a = s.track(build::mp4a_spec(2, 48_000, 2, &[0x11, 0x90], 64, 128_000));
+    let (mut k, mut j) = (0i64, 0u64);
+    while k < 25 * SECONDS || (j as i64) < 48_000 * SECONDS / 1024 {
+        // decode order by time: the video frame k at k / 25 s, the audio unit j at j * 1024 / 48000 s
+        if k < 25 * SECONDS && (k * 48_000 <= j as i64 * 1024 * 25 || j as i64 >= 48_000 * SECONDS / 1024) {
+            let pts = if !b || k % 25 == 0 { k } else if k % 2 == 1 { k + 1 } else { k - 1 };
+            s.push(v, build::coded_video_sample(tb, k % 25 == 0, vec![0u8; 200 + (k % 97) as usize], k, if b { pts + 1 } else { pts })).unwrap();
+            k += 1;
+        } else {
+            s.push(a, build::mp4a_sample(j, vec![0u8; 40 + (j % 23) as usize])).unwrap();
+            j += 1;
+        }
+    }
+    flag.set(true);
+    let (sink, _) = s.finish(&Mp4Options::default(), &Mp4Extras::default()).unwrap();
+    Arc::new(Film { head: sink.head, moov: sink.moov, moov_at: sink.moov_at, calls: AtomicU64::new(0), read: AtomicU64::new(0) })
+}
+
+/// A rolling hash over packets (FNV-1a over every field and byte), the stream never collected.
+fn play_hash(d: &mut Demuxer) -> (u64, u64) {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mut n = 0;
+    let mut eat = |x: &[u8]| {
+        for &b in x {
+            h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+        }
+    };
+    while let Some(p) = d.try_next_packet().unwrap() {
+        eat(&p.track.to_le_bytes());
+        eat(&p.pts.to_le_bytes());
+        eat(&p.dts.to_le_bytes());
+        eat(&p.duration.to_le_bytes());
+        eat(&[p.keyframe as u8]);
+        eat(&p.data);
+        n += 1;
+    }
+    (h, n)
+}
+
+/// The measured table: held bytes, open calls and bytes, calls per seek, before (the whole table) and after (paged), with
+/// and without B pictures; the merged order of the paged cursor against the whole table's by a rolling hash.
+#[test]
+fn a_two_hour_progressive_film_holds_its_runs_not_its_table() {
+    let _one = one();
+    let mut rows = Vec::new();
+    for b in [false, true] {
+        let f = film(b);
+        let len = f.len();
+        // before: the whole table
+        let base = mark();
+        let c0 = f.at();
+        let mut w = Demuxer::open_at(f.clone(), OpenOptions::default()).unwrap();
+        let (wc, wb) = (f.at().0 - c0.0, f.at().1 - c0.1);
+        let (w_held, w_peak) = (NOW.load(Relaxed) - base, PEAK.load(Relaxed) - base);
+        assert_eq!(w.samples().len(), 517_500);
+        // after: paged
+        let base = mark();
+        let c0 = f.at();
+        let mut p = Demuxer::open_at(f.clone(), paged()).unwrap();
+        let (pc, pb) = (f.at().0 - c0.0, f.at().1 - c0.1);
+        let (p_held, p_peak) = (NOW.load(Relaxed) - base, PEAK.load(Relaxed) - base);
+        assert!(p.paged());
+        assert_eq!(format!("{:?}", p.tracks()), format!("{:?}", w.tracks()), "b={b}");
+        // seeks: the call and the first packet (the reference track's keyframe), cold pages each time
+        let mut seek_max = 0;
+        let mut seek_sum = 0;
+        for i in 0..20i64 {
+            let t = (i * 359 + 13) * 1_000_000_000 + 500_000_000;
+            let mut c = p.share();
+            let c0 = f.at();
+            let got = c.seek_track(0, t);
+            let first = c.try_next_packet().unwrap().unwrap();
+            let calls = f.at().0 - c0.0;
+            assert_eq!(got, w.seek_track(0, t), "b={b} seek {t}");
+            assert_eq!(Some(first), w.try_next_packet().unwrap(), "b={b} seek {t}: the first packet");
+            seek_max = seek_max.max(calls);
+            seek_sum += calls;
+        }
+        // the order: the whole stream, paged against the whole table, by a rolling hash
+        w.rewind();
+        p.rewind();
+        let (wh, wn) = play_hash(&mut w);
+        let held_play = NOW.load(Relaxed);
+        let (ph, pn) = play_hash(&mut p);
+        assert_eq!((ph, pn), (wh, wn), "b={b}: the merged order and every byte");
+        assert!(NOW.load(Relaxed) <= held_play + 512 * 1024, "b={b}: playing held more");
+        rows.push(format!(
+            "2 h progressive, B pictures {b:5} (file {len} B, 517,500 samples) | whole table: open {wc} calls {wb} B, held {w_held} B, peak {w_peak} B | paged: open {pc} calls {pb} B, held {p_held} B, peak {p_peak} B | seek + first packet: max {seek_max} calls, mean {:.1}",
+            seek_sum as f64 / 20.0
+        ));
+        assert!(p_held < 1 << 20, "b={b}: paged held {p_held} B");
+        assert!(seek_max <= 4, "b={b}: a seek took {seek_max} calls");
+        if !b {
+            assert!(pc < 30, "the open: {pc} calls");
+        }
+        drop((w, p));
+    }
+    for r in &rows {
+        println!("{r}");
+    }
+}
+
+/// C10: the page cache, measured. Seek-then-play (20 seeks, 75 packets after each) and reverse scrub (from 2 h back to
+/// 0, one second a step: a seek and its keyframe), at 0 / 1 / 2 / 4 pages per list; the calls and bytes.
+#[test]
+fn the_page_cache_is_a_measured_choice() {
+    let _one = one();
+    let f = film(true);
+    let mut rows = Vec::new();
+    let mut calls = Vec::new();
+    for cache in [0u32, 1, 2, 4] {
+        let mut d = Demuxer::open_at(f.clone(), OpenOptions { page_cache: cache, ..paged() }).unwrap();
+        let c0 = f.at();
+        for i in 0..20i64 {
+            d.seek_track(0, (i * 359 + 13) * 1_000_000_000);
+            for _ in 0..75 {
+                d.try_next_packet().unwrap().unwrap();
+            }
+        }
+        let play = (f.at().0 - c0.0, f.at().1 - c0.1);
+        let c0 = f.at();
+        let base = mark();
+        for s in (0..SECONDS).rev().step_by(36) {
+            d.seek_track(0, s * 1_000_000_000);
+            d.try_next_packet().unwrap().unwrap();
+        }
+        let scrub = (f.at().0 - c0.0, f.at().1 - c0.1);
+        let peak = PEAK.load(Relaxed) - base;
+        rows.push(format!("cache {cache} page(s) per list | seek-then-play: {} calls {} B | reverse scrub (200 steps): {} calls {} B, peak +{peak} B", play.0, play.1, scrub.0, scrub.1));
+        calls.push((cache, play.0 + scrub.0));
+    }
+    for r in &rows {
+        println!("{r}");
+    }
+    let best = calls.iter().map(|c| c.1).min().unwrap();
+    let chosen = calls.iter().find(|c| c.0 == demux_core::table_at::PAGE_CACHE).unwrap().1;
+    assert!(chosen <= best + best / 20, "the default cache ({}) costs {chosen} calls; the fewest {best}: {calls:?}", demux_core::table_at::PAGE_CACHE);
+}
