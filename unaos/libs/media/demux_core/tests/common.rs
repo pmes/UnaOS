@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! Shared by the sample tests: SHA-256 (FIPS 180-4, written here — the test harness takes no
-//! crate for it) and the fetch-at-test-time vector cache.
+//! crate for it) and the in-tree vectors (VIDEO-VECTORS-IN-TREE, SR1473; `load`).
 
 #![allow(dead_code)]
 
@@ -93,35 +93,15 @@ pub fn vectors() -> (Vec<Vector>, Vec<Remux>) {
     (v, r)
 }
 
-/// The vector's bytes: from `$UNAOS_MEDIA_VECTORS` or the cache under the target dir, else
-/// fetched with `curl`. `None` (test skipped, said loudly) when offline or the hash differs.
-pub fn fetch(v: &Vector) -> Option<Vec<u8>> {
-    let dir = std::env::var_os("UNAOS_MEDIA_VECTORS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../target/media-vectors"));
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join(&v.name);
-    if !path.exists() {
-        let ok = std::process::Command::new("curl")
-            .args(["-sSfL", "--max-time", "30", "-o"])
-            .arg(&path)
-            .arg(&v.url)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !ok {
-            let _ = std::fs::remove_file(&path);
-            eprintln!("SKIP {}: fetch failed (offline?)", v.name);
-            return None;
-        }
-    }
-    let bytes = std::fs::read(&path).ok()?;
+/// VIDEO-VECTORS-IN-TREE (LEDGER SR1473): the vector's bytes from the tree (`tests/data/wpt/<name>`, provenance in
+/// `wpt/NOTICE`), its sha256 checked against vectors.txt. Nothing is fetched: no test contacts a non-loopback host. An
+/// absent or changed file FAILS naming it, never a skip.
+pub fn load(v: &Vector) -> Vec<u8> {
+    let path = data_dir().join("wpt").join(&v.name);
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {} is not in the tree: {e}", v.name, path.display()));
     let got = hex(&sha256(&bytes));
-    if got != v.sha {
-        eprintln!("SKIP {}: sha256 {} != recorded {}", v.name, got, v.sha);
-        return None;
-    }
-    Some(bytes)
+    assert_eq!(got, v.sha, "{}: {} has the wrong sha256", v.name, path.display());
+    bytes
 }
 
 #[derive(Debug)]

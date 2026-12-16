@@ -1,5 +1,6 @@
-# PLAYBACK (SR26) public sample vectors — fetched at test time, never committed.
-# Fields: name sha256 url. Source: the W3C web-platform-tests media corpus (BSD-3-Clause).
+# PLAYBACK (SR26) public sample vectors, IN THE TREE under tests/data/wpt/ (VIDEO-VECTORS-IN-TREE, LEDGER SR1473: no
+# test contacts a non-loopback host; see wpt/NOTICE). Fields: name sha256 url; the url is provenance only, nothing
+# fetches it. Source: the W3C web-platform-tests media corpus (BSD-3-Clause). An absent or changed file FAILS, never skips.
 av1.mp4 43620efd37f3714f80992cdd5832ed2ad0fa285e5cea656ab58fce8f53710021 https://raw.githubusercontent.com/web-platform-tests/wpt/master/webcodecs/av1.mp4
 vp9.mp4 0abb054bf0dfd17ebe08a04c656f0ad19bc117c19f89e79b6b8a20d6091539d9 https://raw.githubusercontent.com/web-platform-tests/wpt/master/webcodecs/vp9.mp4
 test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm 032d3fd8d1a0301820f5531d58477f9d54c42e2c43d4738fef97035b43ca5df0 https://raw.githubusercontent.com/web-platform-tests/wpt/master/media/test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm
