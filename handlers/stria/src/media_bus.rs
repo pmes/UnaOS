@@ -149,6 +149,13 @@ impl MediaService {
                         let mut sink = BusSink::default();
                         let ticked = s.player.tick(&mut sink);
                         fire_tick(&synapse, url, audio_only, &mut s.levels, s.player.take_levels(), sink.frame); // SR1415: the tick's meters, then its frame
+                        if ticked == Tick::Stopped {
+                            // DEMUX-READ-SPANS-PLAYER (SR1436): the file failed under the session: the one MediaError with the
+                            // editor's sentence, nothing after it (no frame: the face keeps the last one up beside the words)
+                            s.ended = true;
+                            synapse.fire(SMessage::MediaError { url: url.clone(), error: s.player.stopped().unwrap_or("stopped").to_string() });
+                            continue;
+                        }
                         if ticked == Tick::Ended && s.playing {
                             s.ended = true;
                             let st = s.player.stats();
@@ -184,12 +191,17 @@ fn open(synapse: &Synapse, url: &str, display_hz: u32, with_audio: bool) -> Opti
         None
     };
     let Some(path) = local_path(url) else { return err("only local files (file://) are opened by Stria".into()) };
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
+    // DEMUX-READ-SPANS-PLAYER (LEDGER SR1436): the file through its source, never read whole, and opened ONCE: the
+    // rate the resonance stream opens with is asked of the open the Player then plays (no second parse).
+    let src = match crate::file_at::open(&path) {
+        Ok(f) => f,
         Err(e) => return err(format!("{}: {e}", path.display())),
     };
-    // Peek the audio rate to open a matching resonance stream.
-    let rate = Player::probe_audio_rate(&bytes);
+    let opened = match crate::media_open::Opened::from_source(src) {
+        Ok(o) => o,
+        Err(e) => return err(e.to_string()),
+    };
+    let rate = opened.audio_rate();
     let (engine, out): (Option<resonance::AudioEngine>, Option<Box<dyn AudioOut>>) = if with_audio && rate > 0 {
         match resonance_out(rate) {
             Some((e, f)) => (Some(e), Some(Box::new(f))),
@@ -198,7 +210,7 @@ fn open(synapse: &Synapse, url: &str, display_hz: u32, with_audio: bool) -> Opti
     } else {
         (None, None)
     };
-    match Player::open(bytes, Arc::new(SystemTime::new()), out, display_hz) {
+    match Player::open_opened(opened, Arc::new(SystemTime::new()), out, display_hz) {
         Ok(player) => {
             let i = player.info().clone(); let info = crate::media::summary_line(&i); // STRIAINFOBITRATEFACE (SR734): the one-line summary, taken before the literal moves i.video
             synapse.fire(SMessage::MediaOpened {

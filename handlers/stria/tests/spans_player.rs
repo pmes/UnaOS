@@ -251,3 +251,53 @@ fn a_busy_read_is_asked_again_and_the_stream_resumes_exactly() {
     assert_eq!(last, Tick::Ended, "{:?}", p.stopped());
     assert_eq!(shown.0, clean.0, "the same frames, none lost or repeated");
 }
+
+/// DEMUX-READ-SPANS-PLAYER (SR1436): the bus opens a file through its source (never `std::fs::read`): a file shrunk
+/// under a playing bus session answers ONE `MediaError` carrying the editor's sentence, then nothing for that url (no
+/// frame, no blank, no `MediaEnded`).
+#[test]
+fn the_bus_answers_a_file_failing_under_its_session_with_one_media_error_by_name() {
+    use bandy::{SMessage, Synapse};
+    use std::time::{Duration, Instant};
+    let dir = fresh_dir("spans-player", "bus");
+    let bytes = movie().mp4();
+    let n = bytes.len() as u64;
+    let path = write(&dir, "m.mp4", &bytes);
+    let url = format!("file://{}", path.display());
+    let synapse = Synapse::new();
+    let mut rx = synapse.subscribe();
+    let svc = stria::media_bus::MediaService::spawn(synapse.clone(), 120, false);
+    synapse.fire(SMessage::PlayMedia { url: url.clone(), title: String::new(), mime: "video/mp4".into() });
+    let mut got = Vec::new();
+    let mut shrunk = false;
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(20) {
+        match rx.try_recv() {
+            Ok(m) => {
+                let frame = matches!(&m, SMessage::MediaFrame { width, .. } if *width > 0);
+                let error = matches!(&m, SMessage::MediaError { .. });
+                got.push(m);
+                if frame && !shrunk && got.iter().filter(|m| matches!(m, SMessage::MediaFrame { .. })).count() >= 5 {
+                    std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(n / 2).unwrap();
+                    shrunk = true;
+                }
+                if error {
+                    break;
+                }
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    std::thread::sleep(Duration::from_millis(300)); // a stopped session sends nothing more: wait and look
+    while let Ok(m) = rx.try_recv() {
+        got.push(m);
+    }
+    drop(svc);
+    assert!(shrunk, "frames were shown before the change: {}", got.len());
+    let want = format!("demux: read failed: the file changed since it was opened (length {n} B, now {} B)", n / 2);
+    let at = got.iter().position(|m| matches!(m, SMessage::MediaError { .. })).expect("a MediaError");
+    assert!(matches!(&got[at], SMessage::MediaError { url: u, error } if *u == url && *error == want), "{:?}", got[at]);
+    let after: Vec<&SMessage> = got[at + 1..].iter().filter(|m| matches!(m, SMessage::MediaFrame { url: u, .. } | SMessage::MediaEnded { url: u, .. } | SMessage::MediaError { url: u, .. } if *u == url)).collect();
+    assert!(after.is_empty(), "nothing for the url after the stop: {after:?}");
+    assert!(!got.iter().any(|m| matches!(m, SMessage::MediaFrame { width: 0, .. })), "no blank frame for a video session");
+}
