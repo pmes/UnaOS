@@ -1,0 +1,14 @@
++ 2026-12-16T21:26:39Z load=2.03 2.45 tree=d7ba329a1 st cargo test --offline -p stria --test spans_player bare
+test a_late_bare_seek_reads_what_the_restart_needs_not_the_file_up_to_it ... FAILED
+test a_bare_audio_file_that_shrinks_under_the_session_stops_it_by_name ... ok
+test a_bare_seek_is_sample_exact_for_every_format_and_states_its_route ... FAILED
+test the_player_seeks_a_bare_file_from_its_path_to_the_same_sound_as_bytes ... ok
+SR1437 seek cost: wav pcm: file 1152044 B, seek to sample 240000 landed 0, read 32768 B
+SR1437 seek: wav pcm: codec Pcm, route top, exact
+SR1437 seek: aiff pcm: codec Pcm, route top, exact
+SR1437 seek: flac: codec Flac, route top, exact
+SR1437 seek: flac (chromium sfx): codec Flac, route top, exact
+SR1437 seek: ogg vorbis: codec Vorbis, route top, exact
+SR1437 seek: adts aac: codec Aac, route top, exact
+SR1437 seek: mp3 (chromium sfx): codec Mp3, route top, exact
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.82s

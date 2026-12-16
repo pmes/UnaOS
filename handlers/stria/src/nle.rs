@@ -3086,12 +3086,12 @@ fn open_decoder(bytes: &Arc<Vec<u8>>) -> Result<ac::Decoder, String> {
 /// overlap; not HE-AAC, whose SBR state the pre-roll is not proven to rebuild). MP3 (a bit reservoir up to 511 bytes
 /// back and seek points that are estimates without a VBRI table) and Opus (a pre-roll that converges, not exact) decode
 /// from the top. `sbr`: the output rate is twice the ADTS header's (implicit SBR).
-fn bare_seeks(codec: ac::Codec, sbr: bool) -> bool {
+pub(crate) fn bare_seeks(codec: ac::Codec, sbr: bool) -> bool { // DEMUX-READ-SPANS-PLAYER (SR1437): the Player's bare seek asks this ONE predicate too
     matches!(codec, ac::Codec::Pcm | ac::Codec::Flac | ac::Codec::Vorbis | ac::Codec::Mp3) || (codec == ac::Codec::Aac && !sbr) // MP3-FAST (SR1440): MP3 restarts exactly from its walk's table
 }
 
 /// The sampling rate an ADTS header states (`None`: not ADTS at the top).
-fn adts_rate(b: &[u8]) -> Option<u32> {
+pub(crate) fn adts_rate(b: &[u8]) -> Option<u32> {
     const RATES: [u32; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
     (b.len() >= 3 && b[0] == 0xFF && b[1] & 0xF6 == 0xF0).then(|| RATES.get(((b[2] >> 2) & 15) as usize).copied()).flatten()
 }

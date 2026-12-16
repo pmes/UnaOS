@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use gneiss_pal::dsp::avsync::ManualTime;
+use gneiss_pal::dsp::audio::AudioDecoder as _;
 use gneiss_pal::dsp::demux::{ReadAt, ReadFault};
 use gneiss_pal::dsp::video::TestPattern;
 use stria::media::{Player, Tick};
@@ -300,4 +301,142 @@ fn the_bus_answers_a_file_failing_under_its_session_with_one_media_error_by_name
     let after: Vec<&SMessage> = got[at + 1..].iter().filter(|m| matches!(m, SMessage::MediaFrame { url: u, .. } | SMessage::MediaEnded { url: u, .. } | SMessage::MediaError { url: u, .. } if *u == url)).collect();
     assert!(after.is_empty(), "nothing for the url after the stop: {after:?}");
     assert!(!got.iter().any(|m| matches!(m, SMessage::MediaFrame { width: 0, .. })), "no blank frame for a video session");
+}
+
+// ---- DEMUX-READ-SPANS-PLAYER (LEDGER SR1437): the bare seek keeps today's accuracy and reads only what it needs ----
+
+/// A bare AIFF of `frames` frames, 48 kHz stereo 16-bit big-endian.
+fn aiff(frames: u32) -> Vec<u8> {
+    let ssnd: Vec<u8> = (0..frames * 2).flat_map(|i| ((((i * 53) % 40_000) as i32 - 20_000) as i16).to_be_bytes()).collect();
+    let mut comm = Vec::new();
+    comm.extend_from_slice(&2u16.to_be_bytes());
+    comm.extend_from_slice(&frames.to_be_bytes());
+    comm.extend_from_slice(&16u16.to_be_bytes());
+    comm.extend_from_slice(&[0x40, 0x0E, 0xBB, 0x80, 0, 0, 0, 0, 0, 0]); // 48000 as an 80-bit extended
+    let mut body = b"AIFF".to_vec();
+    body.extend_from_slice(b"COMM");
+    body.extend_from_slice(&(comm.len() as u32).to_be_bytes());
+    body.extend_from_slice(&comm);
+    body.extend_from_slice(b"SSND");
+    body.extend_from_slice(&(8 + ssnd.len() as u32).to_be_bytes());
+    body.extend_from_slice(&[0; 8]);
+    body.extend_from_slice(&ssnd);
+    let mut f = b"FORM".to_vec();
+    f.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    f.extend_from_slice(&body);
+    f
+}
+
+fn in_tree(rel: &str) -> Vec<u8> {
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+}
+
+/// The bare vectors, one per format and codec route the Player's door takes.
+fn bare_vectors() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("wav pcm", wav(3)),
+        ("aiff pcm", aiff(48_000 * 2)),
+        ("flac", in_tree("unaos/libs/media/audio_core/tests/data/aac/a01.ref.flac")),
+        ("flac (chromium sfx)", in_tree("libs/gneiss_pal/tests/data/chromium/sfx.flac")),
+        ("ogg vorbis", in_tree("unaos/libs/media/audio_core/tests/data/vorbis/v01.ogg")),
+        ("adts aac", in_tree("unaos/libs/media/audio_core/tests/data/aac/a01.aac")),
+        ("mp3 (chromium sfx)", in_tree("libs/gneiss_pal/tests/data/chromium/sfx.mp3")),
+    ]
+}
+
+/// A source over bytes that counts the bytes it hands out.
+struct Counted {
+    bytes: Vec<u8>,
+    read: AtomicUsize,
+}
+impl ReadAt for Counted {
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+        let n = self.bytes.read_at(offset, buf)?;
+        self.read.fetch_add(n, Ordering::SeqCst);
+        Ok(n)
+    }
+}
+
+#[test]
+fn a_bare_seek_is_sample_exact_for_every_format_and_states_its_route() {
+    use gneiss_pal::dsp::audio as ac;
+    let mut table = Vec::new();
+    for (name, bytes) in bare_vectors() {
+        let (info, whole) = ac::decode_all(&bytes).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let ch = info.channels as usize;
+        let frames = (whole.len() / ch) as u64;
+        let src = stria::media_open::BareSrc::new(Arc::new(bytes.clone()));
+        let mut routes = Vec::new();
+        for target in [0, 7_919, frames / 3, frames * 2 / 3 - 1] {
+            let (mut dec, at) = src.open_at_sample(target).unwrap_or_else(|e| panic!("{name} @{target}: {e:?}"));
+            assert!(at == target || at == 0, "{name} @{target}: lands on the target or at the top, never between ({at})");
+            let mut got = Vec::new();
+            let mut buf = vec![0f32; 4096 * ch];
+            while got.len() < 4096 * ch {
+                let n = dec.next(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n * ch]);
+            }
+            let from = at as usize * ch;
+            let want = &whole[from..(from + got.len()).min(whole.len())];
+            assert_eq!(&got[..want.len()], want, "{name} @{target}: every sample from {at} is the whole decode's own");
+            assert!(!got.is_empty(), "{name} @{target}: something decodes there");
+            if target > 0 {
+                routes.push(if at == target { "seek" } else { "top" });
+            }
+        }
+        routes.dedup();
+        table.push(format!("{name}: codec {:?}, route {}, exact", info.codec, routes.join("/")));
+    }
+    for l in &table {
+        println!("SR1437 seek: {l}");
+    }
+    // the routes FILEFACTS's predicate promises, pinned where the vector settles it
+    for (name, route) in [("wav pcm", "seek"), ("aiff pcm", "seek"), ("flac", "seek"), ("ogg vorbis", "seek")] {
+        assert!(table.iter().any(|l| l.starts_with(&format!("{name}:")) && l.contains(&format!("route {route},"))), "{name}: {table:?}");
+    }
+}
+
+#[test]
+fn a_late_bare_seek_reads_what_the_restart_needs_not_the_file_up_to_it() {
+    // the bound is pinned on a long file (a 6 s WAV); the in-tree Ogg (26,793 B) is too short to show a bisection's saving
+    // (it re-reads pages), so its cost is printed as measured, not bounded
+    for (name, bytes, target, bounded) in [("wav pcm", wav(6), 48_000u64 * 5, true), ("ogg vorbis", in_tree("unaos/libs/media/audio_core/tests/data/vorbis/v01.ogg"), 44_100 * 2, false)] {
+        let n = bytes.len();
+        let src = Arc::new(Counted { bytes, read: AtomicUsize::new(0) });
+        let bare = stria::media_open::BareSrc::new(src.clone());
+        let (mut dec, at) = bare.open_at_sample(target).unwrap();
+        let mut buf = vec![0f32; 4096 * 2];
+        let _ = dec.next(&mut buf).unwrap();
+        let read = src.read.load(Ordering::SeqCst);
+        println!("SR1437 seek cost: {name}: file {n} B, seek to sample {target} landed {at}, read {read} B");
+        assert_eq!(at, target, "{name}: through the seek");
+        if bounded {
+            assert!(read < n / 8, "{name}: {read} B read of {n} B for a seek near the end");
+        }
+    }
+}
+
+#[test]
+fn the_player_seeks_a_bare_file_from_its_path_to_the_same_sound_as_bytes() {
+    let dir = fresh_dir("spans-player", "bareseek");
+    for (name, bytes) in bare_vectors() {
+        let path = write(&dir, "f.bin", &bytes);
+        let (tm, ta) = (ManualTime::new(), ManualTime::new());
+        let mut mem = Player::open(bytes.clone(), Arc::new(tm.clone()), None, 60).unwrap();
+        let mut at = from_path(&path, &ta);
+        let t = (mem.info().duration_ns / 2) as i64;
+        mem.seek(t);
+        at.seek(t);
+        let (_, pm, em) = play(&mut mem, &tm, 600, |_, _| {});
+        let (_, pa, ea) = play(&mut at, &ta, 600, |_, _| {});
+        assert_eq!((em, ea), (Tick::Ended, Tick::Ended), "{name}");
+        assert_eq!(pm, pa, "{name}: the same meters after the seek");
+        assert!(!pa.is_empty(), "{name}: sound after the seek");
+    }
 }

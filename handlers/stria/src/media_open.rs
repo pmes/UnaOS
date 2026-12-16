@@ -27,12 +27,34 @@ pub struct BareSrc {
 }
 
 impl BareSrc {
-    pub(crate) fn new(src: Arc<dyn ReadAt>) -> BareSrc {
+    pub fn new(src: Arc<dyn ReadAt>) -> BareSrc {
         BareSrc { src, fault: Default::default() }
     }
     /// A fresh decoder from the top of the file (each one its own [`Reader`], all sharing this source's fault slot).
     pub(crate) fn decoder(&self) -> ac::Result<ac::Decoder> {
         <ac::Decoder as AudioDecoder>::open(Box::new(Reader::new(self.src.clone(), self.fault.clone())))
+    }
+    /// DEMUX-READ-SPANS-PLAYER (LEDGER SR1437): a fresh decoder whose next block starts at output sample `at`, and `at`:
+    /// through audio_core's seek (`Decoder::seek_sample`) when the codec restarts there sample-exactly (FILEFACTS's ONE
+    /// predicate, `nle::bare_seeks`: PCM, FLAC, Vorbis, MP3 by MP3-FAST's walk table, AAC-LC; not HE-AAC, not Opus) and the
+    /// point it lands on is exact, so `at` = `target`; otherwise from the top (`at` = 0) and the caller decodes and drops
+    /// up to `target`, as the Player always did. Either way every sample from `at` on is the whole decode's own: the seek
+    /// keeps today's accuracy, and reads only what the restart needs.
+    pub fn open_at_sample(&self, target: u64) -> ac::Result<(ac::Decoder, u64)> {
+        let mut dec = self.decoder()?;
+        if target == 0 {
+            return Ok((dec, 0));
+        }
+        let info = dec.info();
+        let sbr = info.format == ac::Format::Adts && crate::nle::adts_rate(&self.head(3)).is_some_and(|r| info.rate == 2 * r);
+        if !crate::nle::bare_seeks(info.codec, sbr) {
+            return Ok((dec, 0));
+        }
+        match dec.seek_sample(target)? {
+            Some(p) if p.exact => Ok((dec, p.landed)),
+            Some(_) => Ok((self.decoder()?, 0)), // an estimate: from the top, exact as before
+            None => Ok((dec, 0)),                // no table: nothing moved
+        }
     }
     /// The read fault that ended the last failed decode, taken (`None`: the decoder's own refusal, not the file's).
     pub(crate) fn take_fault(&self) -> Option<ReadFault> {

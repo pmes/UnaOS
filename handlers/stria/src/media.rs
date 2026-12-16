@@ -610,6 +610,7 @@ impl Player {
         if self.stopped.is_some() {
             return; // SR1435: a stopped session stays stopped (the file it read is not the file on disk)
         }
+        let mut fault = None; // SR1437: a bare seek's read fault, the stop applied once the seek's state is reset
         if let Some(l) = self.live.as_mut() {
             l.delivered.clear();
             l.target_ns = ns;
@@ -623,11 +624,22 @@ impl Player {
         } self.reseed_video(ns); // SWAPBACKSEEK (SR353): the target's in-band parameter sets, the stand-in re-evaluated there
         match self.audio.as_mut() {
             Some(AudioSrc::Track { dec, .. }) => dec.reset(),
-            Some(AudioSrc::File { src, dec, frames, .. }) => {
-                if let Ok(d) = src.decoder() {
-                    **dec = d;
+            Some(AudioSrc::File { src, dec, frames, rate, .. }) => {
+                // SR1437: to the target sample through audio_core's exact seek where the codec restarts exactly, else
+                // from the top (decoded and dropped up to `ns` by `discard_before`, as before); a fault stops by name
+                let target = (ns.max(0) as i128 * *rate as i128 / 1_000_000_000) as u64;
+                match src.open_at_sample(target) {
+                    Ok((d, at)) => {
+                        **dec = d;
+                        *frames = at;
+                    }
+                    Err(_) => {
+                        if let Some(f) = src.take_fault() {
+                            fault = Some(format!("demux: {}", gneiss_pal::dsp::demux::Error::Read(f)));
+                        }
+                        *frames = 0;
+                    }
                 }
-                *frames = 0;
             }
             None => {}
         }
@@ -663,6 +675,9 @@ impl Player {
         };
         self.on_glass = None;
         self.clock.seek(ns);
+        if let Some(why) = fault {
+            self.stop(why); // SR1437: the file failed under the seek: stopped by name, as in play
+        }
     }
 
     fn insert_frame(&mut self, f: Frame) {
