@@ -1,0 +1,5 @@
+# ONEFACE-FRAMESINK step 1 (SR1415): the gate, then its go-red (media.rs restored by copy, sha256 -c OK)
+1. the trait gone, the row still there: `ONEFACE: STALE oneface|handlers/stria/src/media.rs|FrameSink ... -> FAIL` (23 rows, 22 findings)
+2. the row deleted: `ONEFACE: apps=2 stria=10 aether=12 files=673 kernel_decls=37985 findings=22 baseline=22 new=0 stale=0 -> PASS`
+3. go-red, `pub trait FrameSink {}` appended to handlers/stria/src/media.rs: `ONEFACE: NEW oneface|handlers/stria/src/media.rs|FrameSink` -> FAIL
+4. restored: findings=22 baseline=22 new=0 stale=0 -> PASS

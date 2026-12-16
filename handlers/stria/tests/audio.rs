@@ -23,9 +23,10 @@ use gneiss_pal::dsp::audio_track::{Timing, audio_decoder_for};
 use gneiss_pal::dsp::avsync::ManualTime;
 use gneiss_pal::dsp::demux::build::{self, MediaTrack, MkvOptions, SampleSpec, TrackSpec};
 use gneiss_pal::dsp::demux::{Demuxer, TrackKind};
-use gneiss_pal::dsp::video::Frame;
+// SR1415: the sink takes THE picture sink's RGBA; no `Frame` is read here any more
 use resonance::{AudioGraph, BLOCK_SIZE, stream_pair_channels};
-use stria::media::{AudioOut, FrameSink, LEVEL_WINDOW_NS, Player, Tick};
+use stria::media::{AudioOut, LEVEL_WINDOW_NS, Player, Tick};
+use timeline_core::render::FrameSink; // ONEFACE-FRAMESINK step 1 (SR1415): THE picture sink
 use stria::media_bus::MediaService;
 mod common; use common::*; // NLE6-UTP1 (LEDGER SR729): tests/common, the ONE fixture / log / feed helper set the four binaries share
 
@@ -35,9 +36,12 @@ struct Meters {
     frames: usize,
 }
 impl FrameSink for Meters {
-    fn present(&mut self, _f: &Frame, _ordinal: u64) {
+    fn present(&mut self, _pts_ns: i64, _w: u32, _h: u32, _rgba: &[u8]) {
         self.frames += 1;
     }
+}
+impl Meters {
+    /// SR1415: a tick's meters, pulled from the Player ([`Player::take_levels`]) in the order they came due.
     fn levels(&mut self, pts_ns: i64, peaks: &[[f32; 2]]) {
         for (i, p) in peaks.iter().enumerate() {
             self.windows.push((pts_ns + i as i64 * LEVEL_WINDOW_NS, *p));
@@ -64,8 +68,11 @@ impl Rig {
         Rig { p, time, graph, owed: 0, l: Vec::new(), r: Vec::new() }
     }
     /// One 60 Hz refresh: tick, advance time, let the device pull `rate/60` frames.
-    fn step(&mut self, sink: &mut dyn FrameSink, rate: usize) -> Tick {
+    fn step(&mut self, sink: &mut Meters, rate: usize) -> Tick {
         let t = self.p.tick(sink);
+        for (pts_ns, peaks, _) in self.p.take_levels() {
+            sink.levels(pts_ns, &peaks); // SR1415: pulled after the tick, as the sink callback had them
+        }
         self.time.advance(16_666_667);
         self.owed += rate / 60;
         while self.owed >= BLOCK_SIZE {

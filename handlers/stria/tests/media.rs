@@ -13,7 +13,8 @@ use gneiss_pal::dsp::avsync::ManualTime;
 use gneiss_pal::dsp::demux::build::{self, MkvOptions, Mp4Options};
 use gneiss_pal::dsp::video::{Frame, TestPattern};
 use resonance::{AudioGraph, BLOCK_SIZE, stream_pair_channels};
-use stria::media::{AudioOut, FrameSink, Player, Tick};
+use stria::media::{AudioOut, Player, Tick};
+use timeline_core::render::{FrameSink, Planes}; // ONEFACE-FRAMESINK step 1 (SR1415): THE picture sink
 use stria::media_bus::MediaService;
 mod common; use common::*; // NLE6-UTP1 (LEDGER SR729): tests/common, the ONE fixture / log / feed helper set the four binaries share
 
@@ -26,10 +27,20 @@ struct RecSink<'a> {
     clock: i64,
 }
 impl FrameSink for RecSink<'_> {
-    fn present(&mut self, f: &Frame, ordinal: u64) {
-        let n = TestPattern::read_counter(&f.to_rgba(), f.width, f.height).expect("counter legible");
-        self.rec.shown.push((ordinal, f.pts_ns, n, self.clock));
+    fn present(&mut self, pts_ns: i64, w: u32, h: u32, rgba: &[u8]) {
+        let n = TestPattern::read_counter(rgba, w, h).expect("counter legible");
+        self.rec.shown.push((u64::MAX, pts_ns, n, self.clock)); // the ordinal: `tick_rec` reads it from the Player (SR1415)
     }
+}
+
+/// SR1415: one tick into a [`RecSink`], the presented frame's ordinal read from the Player after it.
+fn tick_rec(p: &mut Player, rec: &mut Rec, clock: i64) -> Tick {
+    let n = rec.shown.len();
+    let t = p.tick(&mut RecSink { rec: &mut *rec, clock });
+    if rec.shown.len() > n {
+        rec.shown.last_mut().unwrap().0 = p.ordinal().expect("a frame was presented");
+    }
+    t
 }
 
 fn tone(n: usize) -> Vec<i16> {
@@ -58,8 +69,7 @@ fn utp1_with_pcm_audio_plays_through_resonance_on_the_audio_clock() {
         let mut ended = false;
         for _ in 0..200 {
             let clock = p.clock_ns();
-            let mut sink = RecSink { rec: &mut rec, clock };
-            if p.tick(&mut sink) == Tick::Ended {
+            if tick_rec(&mut p, &mut rec, clock) == Tick::Ended {
                 ended = true;
                 break;
             }
@@ -102,7 +112,7 @@ fn seek_lands_on_the_frame_and_ordinal() {
     let mut rec = Rec::default();
     for _ in 0..3 {
         let clock = p.clock_ns();
-        p.tick(&mut RecSink { rec: &mut rec, clock });
+        tick_rec(&mut p, &mut rec, clock);
         time.advance(16_666_667);
     }
     assert_eq!(rec.shown[0].0, 25);
@@ -124,7 +134,7 @@ fn seek_inside_a_frame_shows_the_covering_frame() {
         let mut rec = Rec::default();
         for _ in 0..3 {
             let clock = p.clock_ns();
-            p.tick(&mut RecSink { rec: &mut rec, clock });
+            tick_rec(&mut p, &mut rec, clock);
             time.advance(16_666_667);
         }
         assert_eq!(rec.shown.len(), 1, "paused: exactly one frame after the seek to {target}");
@@ -141,7 +151,7 @@ fn poster_is_frame_zero_while_paused() {
     let mut rec = Rec::default();
     for _ in 0..10 {
         let clock = p.clock_ns();
-        p.tick(&mut RecSink { rec: &mut rec, clock });
+        tick_rec(&mut p, &mut rec, clock);
         time.advance(16_666_667);
     }
     assert_eq!(rec.shown.len(), 1);
@@ -165,7 +175,7 @@ fn codec_without_decoder_plays_the_labelled_stand_in() {
     let mut rec = Rec::default();
     while rec.shown.len() < 10 {
         let clock = p.clock_ns();
-        if p.tick(&mut RecSink { rec: &mut rec, clock }) == Tick::Ended {
+        if tick_rec(&mut p, &mut rec, clock) == Tick::Ended {
             break;
         }
         time.advance(16_666_667);
@@ -273,7 +283,7 @@ fn record(op: Op) -> Vec<u8> {
 fn run(p: &mut Player, time: &ManualTime, rec: &mut Rec, n: usize) -> bool {
     for _ in 0..n {
         let clock = p.clock_ns();
-        if p.tick(&mut RecSink { rec: &mut *rec, clock }) == Tick::Ended {
+        if tick_rec(p, rec, clock) == Tick::Ended {
             return true;
         }
         time.advance(16_666_667);
@@ -538,8 +548,8 @@ struct CountSink {
     shown: Vec<(u64, i64)>,
 }
 impl FrameSink for CountSink {
-    fn present(&mut self, f: &Frame, ordinal: u64) {
-        self.shown.push((ordinal, f.pts_ns));
+    fn present(&mut self, pts_ns: i64, _w: u32, _h: u32, _rgba: &[u8]) {
+        self.shown.push((u64::MAX, pts_ns)); // the ordinal: read from the Player after the tick (SR1415)
     }
 }
 
@@ -567,7 +577,12 @@ fn hevcdepthcore_12bit_mid_stream_swaps_to_the_stand_in_once() {
     p.play();
     let mut sink = CountSink::default();
     for _ in 0..120 {
-        if p.tick(&mut sink) == Tick::Ended {
+        let n = sink.shown.len();
+        let t = p.tick(&mut sink);
+        if sink.shown.len() > n {
+            sink.shown.last_mut().unwrap().0 = p.ordinal().expect("presented"); // SR1415: the ordinal from the Player
+        }
+        if t == Tick::Ended {
             break;
         }
         time.advance(16_666_667);
@@ -589,7 +604,16 @@ struct RmsSink {
     rms: Vec<(i64, [f64; 2])>,
 }
 impl FrameSink for RmsSink {
-    fn present(&mut self, _f: &Frame, _ordinal: u64) {}
+    fn present(&mut self, _pts_ns: i64, _w: u32, _h: u32, _rgba: &[u8]) {}
+}
+impl RmsSink {
+    /// SR1415: the tick's meters, pulled from the Player ([`Player::take_levels`]) in the order they came due.
+    fn take(&mut self, p: &mut Player) {
+        for (t, peaks, rms) in p.take_levels() {
+            self.levels(t, &peaks);
+            self.levels_rms(t, &rms);
+        }
+    }
     fn levels(&mut self, pts_ns: i64, peaks: &[[f32; 2]]) {
         for (i, p) in peaks.iter().enumerate() {
             self.peaks.push((pts_ns + i as i64 * stria::media::LEVEL_WINDOW_NS, *p));
@@ -624,7 +648,9 @@ fn meterplayer_rms_of_a_stereo_sine_through_the_players_sink() {
     let mut sink = RmsSink::default();
     let (mut owed, mut ended) = (0usize, false);
     for _ in 0..200 {
-        if p.tick(&mut sink) == Tick::Ended {
+        let t = p.tick(&mut sink);
+        sink.take(&mut p); // SR1415: the tick's meters, pulled (the ending tick's too)
+        if t == Tick::Ended {
             ended = true;
             break;
         }
@@ -688,8 +714,8 @@ struct RgbaSink {
     shown: Vec<(i64, Vec<u8>)>,
 }
 impl FrameSink for RgbaSink {
-    fn present(&mut self, f: &Frame, _ordinal: u64) {
-        self.shown.push((f.pts_ns, f.to_rgba()));
+    fn present(&mut self, pts_ns: i64, _w: u32, _h: u32, rgba: &[u8]) {
+        self.shown.push((pts_ns, rgba.to_vec())); // SR1415: the RGBA the Player hands (the bus's conversion)
     }
 }
 
@@ -1103,14 +1129,14 @@ fn av1inbandswitch_reel() -> Option<(Vec<u8>, Vec<u8>)> {
     Some((file, data))
 }
 
-/// The bus sink's conversion (`media_bus`'s `BusSink`): every presented frame by the open's colour, AV1's bilinear chroma.
+/// The bus sink's conversion: every presented frame by the open's colour, AV1's bilinear chroma (SR1415: the Player makes it,
+/// `media::Player`'s rule, and hands it here).
 struct Av1InBandSwitchSink {
-    colour: Option<gneiss_pal::dsp::demux::colour::Colour>,
     shown: Vec<Vec<u8>>,
 }
 impl FrameSink for Av1InBandSwitchSink {
-    fn present(&mut self, f: &Frame, _ordinal: u64) {
-        self.shown.push(f.to_rgba_colour(self.colour.as_ref(), gneiss_pal::dsp::video::Chroma::Bilinear));
+    fn present(&mut self, _pts_ns: i64, _w: u32, _h: u32, rgba: &[u8]) {
+        self.shown.push(rgba.to_vec());
     }
 }
 
@@ -1124,7 +1150,7 @@ fn av1inbandswitch_player_repicks_bt601_after_the_header_switch() {
     let mut p = Player::open(file, Arc::new(time.clone()), None, 60).unwrap();
     assert_eq!(p.colour(), Some(&av1playercolour_c(2)), "the open's in-band header: 2/2/2 limited");
     p.play();
-    let mut sink = Av1InBandSwitchSink { colour: p.colour().copied(), shown: Vec::new() };
+    let mut sink = Av1InBandSwitchSink { shown: Vec::new() };
     for _ in 0..400 {
         if sink.shown.len() >= 4 || p.tick(&mut sink) == Tick::Ended {
             break;
@@ -1332,15 +1358,13 @@ fn av1inbandsize_reel() -> Option<Vec<u8>> {
     Some(build::mp4_with(&[build::MediaTrack { spec, samples }], &Mp4Options::default(), &build::Mp4Extras::default()))
 }
 
-/// Each presented frame's size and its RGBA length through the bus sink's conversion.
+/// Each presented frame's size and its RGBA length through the bus sink's conversion (SR1415: the Player makes it).
 struct Av1InBandSizeSink {
-    colour: Option<gneiss_pal::dsp::demux::colour::Colour>,
     shown: Vec<(u32, u32, usize)>,
 }
 impl FrameSink for Av1InBandSizeSink {
-    fn present(&mut self, f: &Frame, _ordinal: u64) {
-        let rgba = f.to_rgba_colour(self.colour.as_ref(), gneiss_pal::dsp::video::Chroma::Bilinear);
-        self.shown.push((f.width, f.height, rgba.len()));
+    fn present(&mut self, _pts_ns: i64, w: u32, h: u32, rgba: &[u8]) {
+        self.shown.push((w, h, rgba.len()));
     }
 }
 
@@ -1351,7 +1375,7 @@ fn av1inbandsize_player_presents_the_new_size_once() {
     let time = ManualTime::new();
     let mut p = Player::open(file, Arc::new(time.clone()), None, 60).unwrap();
     p.play();
-    let mut sink = Av1InBandSizeSink { colour: p.colour().copied(), shown: Vec::new() };
+    let mut sink = Av1InBandSizeSink { shown: Vec::new() };
     for _ in 0..400 {
         if sink.shown.len() >= 4 || p.tick(&mut sink) == Tick::Ended {
             break;
@@ -1632,13 +1656,22 @@ fn vp9inbandswitch_key(color_space: u64, w: u32, h: u32) -> Vec<u8> {
     f
 }
 
-/// Each presented frame's size and whether it left converted (a switched colour) or as planes.
+/// Each presented frame's size and whether it left converted (a switched colour) or as planes. SR1415: the sink takes
+/// planes, so a frame of 8-bit 4:2:0 planes arrives on the planes road (`false`) and any other as RGBA (`true`): the Player's
+/// rule, the renderer's own.
 struct Vp9InBandSwitchSink {
     shown: Vec<(u32, u32, bool)>,
 }
 impl FrameSink for Vp9InBandSwitchSink {
-    fn present(&mut self, f: &Frame, _ordinal: u64) {
-        self.shown.push((f.width, f.height, matches!(f.pixels, gneiss_pal::dsp::video::Pixels::Rgba(_))));
+    fn present(&mut self, _pts_ns: i64, w: u32, h: u32, _rgba: &[u8]) {
+        self.shown.push((w, h, true));
+    }
+    fn takes_planes(&self) -> bool {
+        true
+    }
+    fn present_planes(&mut self, _pts_ns: i64, p: &Planes) -> bool {
+        self.shown.push((p.w, p.h, false));
+        true
     }
 }
 
@@ -1706,7 +1739,7 @@ fn nlestandinaudio_play(p: &mut Player, time: &ManualTime, graph: &mut AudioGrap
     let mut ended = false;
     for _ in 0..400 {
         let clock = p.clock_ns();
-        if p.tick(&mut RecSink { rec: &mut rec, clock }) == Tick::Ended {
+        if tick_rec(p, &mut rec, clock) == Tick::Ended {
             ended = true;
             break;
         }
@@ -2083,4 +2116,69 @@ fn striainforeelaudio_aac_reel_line_is_the_players() {
     assert!(reel0.starts_with("aac-lc ~") && reel0.ends_with(" kb/s"), "{reel0}");
     assert_eq!(reel0, player(zero));
     println!("striainforeelaudio: av reel=\"{reel}\" avg0 reel=\"{reel0}\"");
+}
+
+// ---- ONEFACE-FRAMESINK step 1 (LEDGER SR1415): the Player presents through THE picture sink (named tail block) ----
+
+/// A sink that takes planes and declines them, so each frame arrives on both roads: its planes, then its RGBA.
+#[derive(Default)]
+struct OneSinkRule {
+    planes: Vec<Frame>,
+    rgba: Vec<(i64, u32, u32, Vec<u8>)>,
+}
+impl FrameSink for OneSinkRule {
+    fn present(&mut self, pts_ns: i64, w: u32, h: u32, rgba: &[u8]) {
+        self.rgba.push((pts_ns, w, h, rgba.to_vec()));
+    }
+    fn takes_planes(&self) -> bool {
+        true
+    }
+    fn present_planes(&mut self, pts_ns: i64, p: &Planes) -> bool {
+        let pixels = gneiss_pal::dsp::video::Pixels::I420 { y: p.y.to_vec(), u: p.u.to_vec(), v: p.v.to_vec(), y_stride: p.y_stride, uv_stride: p.uv_stride };
+        self.planes.push(Frame { width: p.w, height: p.h, pts_ns, pixels });
+        false
+    }
+}
+
+/// The Player hands its frames to `timeline_core::render::FrameSink` by ONE rule: an 8-bit 4:2:0 frame is offered as planes
+/// first (with the Player's colour), and when the sink declines them its RGBA follows, made by the call the bus sink always
+/// made (`Frame::to_rgba_colour` under `Player::colour` and the track's chroma): byte for byte. `Player::ordinal` counts
+/// the presented frames as the old sink argument did.
+#[test]
+fn oneface_framesink_player_presents_through_the_render_sink() {
+    let keys = [vp9inbandswitch_key(2, 8, 8), vp9inbandswitch_key(2, 8, 8), vp9inbandswitch_key(2, 8, 8)];
+    let mut spec = build::TrackSpec::test_pattern(1, 8, 8, 25);
+    spec.fourcc = *b"vp09";
+    spec.config_box = None;
+    spec.codec_id = "V_VP9";
+    spec.config = Vec::new();
+    spec.timescale = 1000;
+    let samples = keys.iter().enumerate().map(|(i, k)| build::SampleSpec { data: k.clone(), dts: i as i64 * 40, pts: i as i64 * 40, duration: 40, keyframe: true }).collect();
+    let file = build::mkv(&[build::MediaTrack { spec, samples }], &MkvOptions::default());
+    let time = ManualTime::new();
+    let mut p = Player::open(file, Arc::new(time.clone()), None, 60).unwrap();
+    p.play();
+    let mut sink = OneSinkRule::default();
+    let mut ordinals = Vec::new();
+    for _ in 0..60 {
+        let n = sink.rgba.len();
+        let t = p.tick(&mut sink);
+        if sink.rgba.len() > n {
+            ordinals.push(p.ordinal().expect("presented"));
+        }
+        if sink.rgba.len() >= 3 || t == Tick::Ended {
+            break;
+        }
+        time.advance(16_666_667);
+    }
+    assert_eq!(sink.planes.len(), 3, "every 8-bit 4:2:0 frame is offered as planes first");
+    assert_eq!(sink.rgba.len(), 3, "declined planes: its RGBA follows");
+    let chroma = gneiss_pal::dsp::video::chroma_of(p.video_track().expect("a video track"));
+    for (f, (t, w, h, rgba)) in sink.planes.iter().zip(&sink.rgba) {
+        assert_eq!((f.pts_ns, f.width, f.height), (*t, *w, *h));
+        assert_eq!(rgba, &f.to_rgba_colour(p.colour(), chroma), "the bus's conversion, byte for byte");
+    }
+    assert_eq!(ordinals, vec![0, 1, 2]);
+    assert!(p.take_levels().is_empty(), "no audio: no meters");
+    println!("oneface-framesink: 3 frames, planes then RGBA, ordinals {ordinals:?}");
 }
