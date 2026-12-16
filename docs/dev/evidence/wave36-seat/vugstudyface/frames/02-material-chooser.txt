@@ -1,0 +1,22 @@
+02-material-chooser: 960x600
+keys: x, Enter (the first study asks for the material: the library's list)
+
+[panel] NO STUDY OF THE BODY YET: ENTER MAKES
+[panel] ONE (IT ASKS FOR THE MATERIAL FIRST)
+[panel] CHOOSE THE MATERIAL (UP / DOWN, ENTER;
+[panel] ESC CANCELS):
+[panel] > STEEL-S235 (E 210000 MPA, POISSON
+[panel] 0.3, YIELD 235 MPA, ULTIMATE 360 MPA,
+[panel] RECALLED)
+[panel] STEEL-A36 (E 29000 KSI, YIELD 36 KSI,
+[panel] ULTIMATE 58 KSI, RECALLED)
+[panel] AL-6061-T6 (E 68.9 GPA, POISSON 0.33,
+[panel] YIELD 276 MPA, ULTIMATE 310 MPA,
+[panel] RECALLED)
+[panel] SS-304 (E 193 GPA, YIELD 205 MPA,
+[panel] ULTIMATE 515 MPA, RECALLED)
+[panel] BRASS-C360 (E 14000 KSI, RECALLED)
+[panel] PLA (E NONE)
+[panel] PETG (E NONE)
+[panel] ABS (E NONE)
+[panel] PA6 (E NONE)

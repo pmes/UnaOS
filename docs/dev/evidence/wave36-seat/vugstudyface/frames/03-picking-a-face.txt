@@ -1,0 +1,13 @@
+03-picking-a-face: 960x600
+keys: x, Enter, Enter (steel-s235), Down Down, Enter (+ support), Enter (fixed), the pointer over the end face (tinted, named)
+
+[panel] STUDY T1 OF LUG: ELEMENT SIZE H 1 MM, 4
+[panel] SEGMENTS PER QUARTER TURN OF A CURVE
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA,
+[panel] POISSON 0.3, YIELD 235 MPA, ULTIMATE
+[panel] 360 MPA, RECALLED)
+[panel] + SUPPORT
+[panel] + LOAD
+[panel] CLICK A FACE FOR THE FIXED SUPPORT; ESC
+[panel] CANCELS
+[panel] [SWEPT EXTRUDE S1L2]: PLANE, 40.00 MM²
