@@ -45,6 +45,7 @@ Do not edit them by hand.
 - `qpstep N`: two-pass: the largest quality step from one picture to the next (4)
 - `pass2 k=v,...`: two-pass: any of qcomp, cplxblur, qblur, qpstep in one word
 - `scale N`: make the picture N times smaller
+- `skip-space-check`: start even when the space check says it will not fit
 - `range IN..OUT`: export these frames or timecodes instead of the marked range
 - `--all`: export the whole timeline, not the marked range
 <!-- /help -->
@@ -77,4 +78,5 @@ Do not edit them by hand.
 - `--pass 1|2`: run one pass of a two-pass export, its records in the --stats file
 - `--stats <file>`: the two-pass records' file for --pass
 - `--scale N`: make the picture N times smaller
+- `--skip-space-check`: start even when the space check says it will not fit
 <!-- /help -->

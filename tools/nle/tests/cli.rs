@@ -167,6 +167,16 @@ fn cli_export_refuses_by_name() {
     assert_eq!((code, err.as_str()), (1, "nle: no --src for reel B\n"));
 }
 
+/// STRIAEXPORT-FIT (SR1460): `--skip-space-check` is a word of the table; with room to spare the pre-run line only names it
+/// (the check is silent when it fits, C4).
+#[test]
+fn striaexportfit_cli_skip_word_is_taken() {
+    let (dir, edl, srcs) = fixture("skipspace");
+    let (code, _, err) = export(&edl, &srcs, &dir.join("out"), &["--video", "raw", "--skip-space-check"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(err, "nle: export raw + wav skip-space-check\n");
+}
+
 #[test]
 fn cli_export_raw_writes_the_frames() {
     let (dir, edl, srcs) = fixture("raw");
@@ -1776,7 +1786,7 @@ fn cli_completions_verb_flags_text() {
 const USAGE_FROZEN: [&str; 9] = [ // fold3-trunk: the composed USAGE_LINES (FOLD3's eight lines, trunk's completions line); keeper fold SR10233: + the frame line (STRIAEXPORTFRAMEUSAGE SR10160)
     "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ... [--all] [--range IN..OUT]\n",
     "       nle render <edl|media> [--fps N] --src REEL=<media> ... --out <stem> [--all] [--range IN..OUT]\n",
-    "       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video {video}] [--png] [--audio wav|aac|mp4|none|aac:KBPS] [--aac] [--mkv] [--crash-safe] [--fragmented] [--preset {preset}] [--bitrate KBPS] [--crf N] [--qp N] [--gop N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--bframes N] [--hrd] [--two-pass] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--pass 1|2] [--stats <file>] [--scale N] [--all] [--range IN..OUT]\n", // STRIAEXPORTWORDS (SR1419): THE table's words, in table order (the line before: sr1419-moved-cli-usage.txt)
+    "       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video {video}] [--png] [--audio wav|aac|mp4|none|aac:KBPS] [--aac] [--mkv] [--crash-safe] [--fragmented] [--preset {preset}] [--bitrate KBPS] [--crf N] [--qp N] [--gop N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--bframes N] [--hrd] [--two-pass] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--pass 1|2] [--stats <file>] [--scale N] [--skip-space-check] [--all] [--range IN..OUT]\n", // STRIAEXPORT-FIT (SR1460): + [--skip-space-check]; STRIAEXPORTWORDS (SR1419): THE table's words, in table order (the line before: sr1419-moved-cli-usage.txt)
     "       nle --make-src <out.mp4> <base> [frames] [fps]\n",
     "       nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]\n",
     "       nle stats <edl> [--fps N]\n",

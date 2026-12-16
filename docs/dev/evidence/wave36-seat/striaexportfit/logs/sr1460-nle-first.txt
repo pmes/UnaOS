@@ -1,0 +1,397 @@
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+   Compiling gneiss_pal v0.1.0 (/home/user/exec/striaexport/libs/gneiss_pal)
+   Compiling resonance v0.1.0 (/home/user/exec/striaexport/libs/resonance)
+   Compiling stria v0.1.0 (/home/user/exec/striaexport/handlers/stria)
+warning: unnecessary parentheses around `if` condition
+    --> handlers/stria/src/nle_face.rs:8313:124
+     |
+8313 | ..."{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+     |                                           ^                                               ^
+     |
+     = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+     |
+8313 -                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+8313 +                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if if word == "solo" { tr.solo } else { tr.muted } { "on" } else { "off" }))));
+     |
+
+warning: unused variable: `frac`
+    --> handlers/stria/src/nle_face.rs:1377:9
+     |
+1377 |     let frac = |db: f64| view::db_frac(db, METER_VIEW_DB); // STRIACLIPGAINFACE (SR838): the ONE dB map, lifted to timeline_core view
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_frac`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `laid` is never read
+   --> handlers/stria/src/nle_face.rs:202:5
+    |
+155 | pub struct Face {
+    |            ---- field in this struct
+...
+202 |     laid: Option<String>, keys: Vec<(String, &'static str)>, looping: bool, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's...
+    |     ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `hover_moved` is never used
+    --> handlers/stria/src/nle_face.rs:2745:8
+     |
+2722 | impl Face {
+     | --------- method in this implementation
+...
+2745 |     fn hover_moved(&mut self, was: Option<(usize, usize)>) -> bool {
+     |        ^^^^^^^^^^^
+
+warning: method `laid_line` is never used
+    --> handlers/stria/src/nle_face.rs:5987:8
+     |
+5970 | impl Face {
+     | --------- method in this implementation
+...
+5987 |     fn laid_line(&self, w: &str) -> Option<String> {
+     |        ^^^^^^^^^
+
+warning: method `want` is never used
+    --> handlers/stria/src/nle_face.rs:9012:8
+     |
+9010 | impl Thumbs {
+     | ----------- method in this implementation
+9011 |     /// STRIATHUMBNAILSTHREE (SR9044): mark `(src, tick)` wanted by this paint; true when it is keyed already.
+9012 |     fn want(&mut self, src: timeline_core::SourceId, tick: i64) -> bool {
+     |        ^^^^
+
+warning: constant `ENTRY_ELLIPSIS` is never used
+     --> handlers/stria/src/nle_face.rs:13700:7
+      |
+13700 | const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
+      |       ^^^^^^^^^^^^^^
+
+warning: `stria` (lib) generated 7 warnings (run `cargo fix --lib -p stria` to apply 2 suggestions)
+   Compiling nle v0.1.0 (/home/user/exec/striaexport/tools/nle)
+warning: unused variable: `track`
+   --> tools/nle/src/main.rs:157:21
+    |
+157 | ...   let track = s.track.and_then(|t| tl.track_name(t)).unwrap_or_else(|| "-".into()); // STRIATRACKGAINTHREE (SR9024): timeline_c...
+    |           ^^^^^ help: if this is intentional, prefix it with an underscore: `_track`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nle` (bin "nle" test) generated 1 warning (1 duplicate)
+warning: `nle` (bin "nle") generated 1 warning (run `cargo fix --bin "nle" -p nle` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 7.47s
+     Running unittests src/main.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/nle/34780f2e299c1415/out/nle-34780f2e299c1415)
+
+running 4 tests
+test striaexportframetc_tests::striaexportframetc_tc_word_needs_fps ... ok
+test striaexportframetc_tests::striaexportframetc_tc_word_kats ... ok
+test striaexportframetc_tests::striaexportframetc_tc_word_round_trips ... ok
+test striaexportfit_tests::striaexportfit_cli_short_is_refused_and_skip_starts ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/cli.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/nle/ee09d314227a4237/out/cli-ee09d314227a4237)
+
+running 57 tests
+test cli_completions_flags_pin ... ok
+test cli_completions_files ... ok
+test cli_completions_install_dir ... ok
+test cli_completions_free ... ok
+test cli_completions_install_force ... ok
+test cli_completions_install_refusals ... ok
+test cli_completions_scripts ... ok
+test cli_completions_uninstall_words ... ok
+cli_completions_values: zsh -n skipped: zsh absent (No such file or directory (os error 2))
+cli_completions_values: fish -n skipped: fish absent (No such file or directory (os error 2))
+test cli_completions_values ... ok
+test cli_completions_pass_words ... ok
+test cli_completions_verb_flags_scan ... ok
+test cli_completions_install_paths ... ok
+test cli_completions_verb_flags_text ... ok
+test cli_completions_uninstall ... ok
+test cli_completions_verb_flags_bash ... ok
+test cli_export_explicit_crf_bitrate_still_exclusive ... ok
+test cli_export_preset_refused_by_name ... ok
+test cli_export_raw_writes_the_frames ... ok
+test cli_export_refuses_by_name ... ok
+
+thread 'cli_help_examples_end_sections' (20206) panicked at tools/nle/tests/cli.rs:1891:5:
+assertion `left == right` failed: nle help: the frozen usage
+  left: (0, "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ... [--all] [--range IN..OUT]\n       nle render <edl|media> [--fps N] --src REEL=<media> ... --out <stem> [--all] [--range IN..OUT]\n       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video h264|png|i420|y4m|raw] [--png] [--audio wav|aac|mp4|none|aac:KBPS] [--aac] [--mkv] [--crash-safe] [--fragmented] [--preset web|archive|proxy] [--bitrate KBPS] [--crf N] [--qp N] [--gop N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--bframes N] [--hrd] [--two-pass] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--pass 1|2] [--stats <file>] [--scale N] [--skip-space-check] [--all] [--range IN..OUT]\n       nle --make-src <out.mp4> <base> [frames] [fps]\n       nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]\n       nle stats <edl> [--fps N]\n       nle completions bash|zsh|fish [--install [<dir>] | --uninstall [<dir>]] [--force]\n       nle marks <edl> [--fps N]\n       nle frame <edl|media> <tick|HH:MM:SS:FF> [<out.png>] [--fps N] [--src REEL=<media> ...]\n")
+ right: (0, "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ... [--all] [--range IN..OUT]\n       nle render <edl|media> [--fps N] --src REEL=<media> ... --out <stem> [--all] [--range IN..OUT]\n       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video h264|png|i420|y4m|raw] [--png] [--audio wav|aac|mp4|none|aac:KBPS] [--aac] [--mkv] [--crash-safe] [--fragmented] [--preset web|archive|proxy] [--bitrate KBPS] [--crf N] [--qp N] [--gop N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--bframes N] [--hrd] [--two-pass] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--pass 1|2] [--stats <file>] [--scale N] [--all] [--range IN..OUT]\n       nle --make-src <out.mp4> <base> [frames] [fps]\n       nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]\n       nle stats <edl> [--fps N]\n       nle completions bash|zsh|fish [--install [<dir>] | --uninstall [<dir>]] [--force]\n       nle marks <edl> [--fps N]\n       nle frame <edl|media> <tick|HH:MM:SS:FF> [<out.png>] [--fps N] [--src REEL=<media> ...]\n")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test cli_help_examples_end_sections ... FAILED
+test cli_help_examples_run ... ok
+test cli_help_exits_zero_on_stdout ... ok
+
+thread 'cli_help_full_usage_frozen' (20250) panicked at tools/nle/tests/cli.rs:1799:9:
+assertion `left == right` failed: nle ["help"]
+  left: (0, "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ... [--all] [--range IN..OUT]\n       nle render <edl|media> [--fps N] --src REEL=<media> ... --out <stem> [--all] [--range IN..OUT]\n       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video h264|png|i420|y4m|raw] [--png] [--audio wav|aac|mp4|none|aac:KBPS] [--aac] [--mkv] [--crash-safe] [--fragmented] [--preset web|archive|proxy] [--bitrate KBPS] [--crf N] [--qp N] [--gop N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--bframes N] [--hrd] [--two-pass] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--pass 1|2] [--stats <file>] [--scale N] [--skip-space-check] [--all] [--range IN..OUT]\n       nle --make-src <out.mp4> <base> [frames] [fps]\n       nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]\n       nle stats <edl> [--fps N]\n       nle completions bash|zsh|fish [--install [<dir>] | --uninstall [<dir>]] [--force]\n       nle marks <edl> [--fps N]\n       nle frame <edl|media> <tick|HH:MM:SS:FF> [<out.png>] [--fps N] [--src REEL=<media> ...]\n", "")
+ right: (0, "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ... [--all] [--range IN..OUT]\n       nle render <edl|media> [--fps N] --src REEL=<media> ... --out <stem> [--all] [--range IN..OUT]\n       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video h264|png|i420|y4m|raw] [--png] [--audio wav|aac|mp4|none|aac:KBPS] [--aac] [--mkv] [--crash-safe] [--fragmented] [--preset web|archive|proxy] [--bitrate KBPS] [--crf N] [--qp N] [--gop N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--bframes N] [--hrd] [--two-pass] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--pass 1|2] [--stats <file>] [--scale N] [--all] [--range IN..OUT]\n       nle --make-src <out.mp4> <base> [frames] [fps]\n       nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]\n       nle stats <edl> [--fps N]\n       nle completions bash|zsh|fish [--install [<dir>] | --uninstall [<dir>]] [--force]\n       nle marks <edl> [--fps N]\n       nle frame <edl|media> <tick|HH:MM:SS:FF> [<out.png>] [--fps N] [--src REEL=<media> ...]\n", "")
+test cli_help_full_usage_frozen ... FAILED
+
+thread 'cli_help_unknown_verb_as_today' (20252) panicked at tools/nle/tests/cli.rs:1862:5:
+assertion `left == right` failed: nle bogus --help
+  left: (2, "", "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ... [--all] [--range IN..OUT]\n       nle render <edl|media> [--fps N] --src REEL=<media> ... --out <stem> [--all] [--range IN..OUT]\n       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video h264|png|i420|y4m|raw] [--png] [--audio wav|aac|mp4|none|aac:KBPS] [--aac] [--mkv] [--crash-safe] [--fragmented] [--preset web|archive|proxy] [--bitrate KBPS] [--crf N] [--qp N] [--gop N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--bframes N] [--hrd] [--two-pass] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--pass 1|2] [--stats <file>] [--scale N] [--skip-space-check] [--all] [--range IN..OUT]\n       nle --make-src <out.mp4> <base> [frames] [fps]\n       nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]\n       nle stats <edl> [--fps N]\n       nle completions bash|zsh|fish [--install [<dir>] | --uninstall [<dir>]] [--force]\n       nle marks <edl> [--fps N]\n       nle frame <edl|media> <tick|HH:MM:SS:FF> [<out.png>] [--fps N] [--src REEL=<media> ...]\n")
+ right: (2, "", "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ... [--all] [--range IN..OUT]\n       nle render <edl|media> [--fps N] --src REEL=<media> ... --out <stem> [--all] [--range IN..OUT]\n       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video h264|png|i420|y4m|raw] [--png] [--audio wav|aac|mp4|none|aac:KBPS] [--aac] [--mkv] [--crash-safe] [--fragmented] [--preset web|archive|proxy] [--bitrate KBPS] [--crf N] [--qp N] [--gop N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--bframes N] [--hrd] [--two-pass] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--pass 1|2] [--stats <file>] [--scale N] [--all] [--range IN..OUT]\n       nle --make-src <out.mp4> <base> [frames] [fps]\n       nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]\n       nle stats <edl> [--fps N]\n       nle completions bash|zsh|fish [--install [<dir>] | --uninstall [<dir>]] [--force]\n       nle marks <edl> [--fps N]\n       nle frame <edl|media> <tick|HH:MM:SS:FF> [<out.png>] [--fps N] [--src REEL=<media> ...]\n")
+test cli_help_unknown_verb_as_today ... FAILED
+
+thread 'cli_help_verb_sections' (20254) panicked at tools/nle/tests/cli.rs:1821:9:
+assertion `left == right` failed: nle export --help: the verb's own usage line
+  left: "usage: nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video h264|png|i420|y4m|raw] [--png] [--audio wav|aac|mp4|none|aac:KBPS] [--aac] [--mkv] [--crash-safe] [--fragmented] [--preset web|archive|proxy] [--bitrate KBPS] [--crf N] [--qp N] [--gop N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--bframes N] [--hrd] [--two-pass] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--pass 1|2] [--stats <file>] [--scale N] [--skip-space-check] [--all] [--range IN..OUT]"
+ right: "usage: nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video h264|png|i420|y4m|raw] [--png] [--audio wav|aac|mp4|none|aac:KBPS] [--aac] [--mkv] [--crash-safe] [--fragmented] [--preset web|archive|proxy] [--bitrate KBPS] [--crf N] [--qp N] [--gop N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--bframes N] [--hrd] [--two-pass] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--pass 1|2] [--stats <file>] [--scale N] [--all] [--range IN..OUT]"
+test cli_help_verb_sections ... FAILED
+test cli_no_verb_prints_usage ... ok
+test cli_positional_refusals ... ok
+striatimelineinfo: nle stats -> {"tracks":2,"video":1,"audio":1,"clips":6,"end":35,"timecode":"00:00:01:10","transitions":0,"xfades":0,"reels":[{"reel":"A","clips":4},{"reel":"B","clips":2}],"unused":[]}
+test cli_stats_prints_the_facts ... ok
+test cli_unknown_word_did_you_mean ... ok
+test cli_usage_lists_every_flag ... ok
+test cli_usage_names_the_tables ... ok
+test cli_verbs_pinned_to_dispatch ... ok
+test cli_export_two_pass_plan_words ... ok
+striachaptersclirange: marked 20 frames 1 chapter, --all 35 frames 2 chapters
+test striachaptersclirange_empty_marked_range_refused ... ok
+striachaptersclirange: marked 20 frames 1 chapter, --all 35 frames 2 chapters
+test striachaptersclirange_export_renders_the_marked_range ... ok
+test striaclirange_explicit_range_wins ... ok
+test striaclirange_range_refused_by_name ... ok
+striaclirange: marked schedule 20 steps, render 20 frames; --all 35
+test striaclirange_schedule_and_render_take_the_marked_range ... ok
+striaclirangetc: marks marked / unmarked / past printed
+test striaclirangetc_marks_prints_json ... ok
+test striaclirangetc_range_takes_timecodes ... ok
+test striaclirangetc_tc_refused_by_name ... ok
+striaexportchapterscli: 162 bytes, 2 chapters
+test striaexportchapterscli_export_writes_chapters ... ok
+striaexportframeformatclitest: jpg jpeg webp JPG refused exit 1, png PNG written 64x48
+test striaexportframeformatclitest_frame_refuses_non_png ... ok
+striaexportframetcclitest: 00:00:00:07 = tick 7 byte for byte; 00:00:01:05 = tick 30 -> cut-00-00-01-05.png
+test striaexportframetcclitest_timecode_is_its_tick ... ok
+striaexportframetcclitest: four timecode refusals and the no-integer-fps refusal, exit 1, nothing written
+test striaexportframetcclitest_timecode_refused_by_name ... ok
+striaexportframeusage: nine usage lines, the last "       nle frame <edl|media> <tick|HH:MM:SS:FF> [<out.png>] [--fps N] [--src REEL=<media> ...]"
+test striaexportframeusage_usage_names_frame ... ok
+test striaexportpresetsnext_cli_scale_one_is_the_bare_export ... ok
+striaframecliverb: nle frame --help -> the usage on stdout, exit 0
+test striaframecliverb_frame_help_is_the_usage ... ok
+striaframecliverb: frmae names frame; the three scripts carry it
+test striaframecliverb_frame_is_a_cli_word ... ok
+striaframerangeclitest: png marks 40..50 refused exit 1, no dir
+test striaframerangeclitest_png_empty_marks_refused ... ok
+cli_export_preset_bitrate: {"codec":"h264","frames":35,"files":1,"bytes":13686,"fnv":"06dd12d03507be3d","pcm_frames":67200}
+
+test cli_export_preset_bitrate_overrides_its_crf ... ok
+test striastacktool_schedule_prints_the_stack ... ok
+striatcntscnewcli: the --fps doc names 23.976 / 29.97 / 47.952 / 59.94 / 119.88 media
+test striatcntscnewcli_fps_doc_names_ntsc ... ok
+striawitnessjsonescface: {"fps":25,"end":35,"marks":{"in":null,"out":null,"in_tc":null,"out_tc":null},"range":{"in":0,"out":35,"in_tc":"00:00:00:00","out_tc":"00:00:01:10","whole":true},"markers":[{"t":5,"tc":"00:00:00:05","name":"a\\b\"c"},{"t":25,"tc":"00:00:01:00","name":"x\ny"}]}
+
+test striawitnessjsonescface_marks_names_escaped ... ok
+striaframerangeclitest: marked png 20 frames 21 files, fnv = raw's, --range 10..30 the same files, --all 35 frames
+test striaframerangeclitest_png_writes_the_marked_frames ... ok
+cli_export_preset: {"codec":"h264","frames":35,"files":1,"bytes":11409,"fnv":"06dd12d03507be3d","pcm_frames":67200}
+
+test cli_export_preset_proxy_is_its_knobs ... ok
+striaexportpresetsnext cli: {"codec":"h264","frames":35,"files":1,"bytes":11409,"fnv":"06dd12d03507be3d","pcm_frames":67200}
+
+test striaexportpresetsnext_cli_preset_scale_then_knob_wins ... ok
+
+failures:
+
+failures:
+    cli_help_examples_end_sections
+    cli_help_full_usage_frozen
+    cli_help_unknown_verb_as_today
+    cli_help_verb_sections
+
+test result: FAILED. 53 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.42s
+
+error: test failed, to rerun pass `-p nle --test cli`
+     Running tests/export_words_corpus.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/nle/4868c8910ade95ad/out/export_words_corpus-4868c8910ade95ad)
+
+running 1 test
+    ("", "code=0 err=\"nle: export h264 + wav\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":138057,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:9aa5e8b6463c2b96]"),
+    ("--video h264", "code=0 err=\"nle: export h264 + wav\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":138057,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:9aa5e8b6463c2b96]"),
+    ("--video png", "code=0 err=\"nle: export png + wav\\nnle: frame 0 64x48 <D>/000000.png\\nnle: frame 1 64x48 <D>/000001.png\\nnle: frame 2 64x48 <D>/000002.png\\nnle: frame 3 64x48 <D>/000003.png\\nnle: frame 4 64x48 <D>/000004.png\\nnle: frame 5 64x48 <D>/000005.png\\nnle: frame 6 64x48 <D>/000006.png\\nnle: frame 7 64x48 <D>/000007.png\\nnle: frame 8 64x48 <D>/000008.png\\nnle: frame 9 64x48 <D>/000009.png\\nnle: frame 10 64x48 <D>/000010.png\\nnle: frame 11 64x48 <D>/000011.png\\nnle: frame 12 64x48 <D>/000012.png\\nnle: frame 13 64x48 <D>/000013.png\\nnle: frame 14 64x48 <D>/000014.png\\nnle: frame 15 64x48 <D>/000015.png\\nnle: frame 16 64x48 <D>/000016.png\\nnle: frame 17 64x48 <D>/000017.png\\nnle: frame 18 64x48 <D>/000018.png\\nnle: frame 19 64x48 <D>/000019.png\\nnle: frame 20 64x48 <D>/000020.png\\nnle: frame 21 64x48 <D>/000021.png\\nnle: frame 22 64x48 <D>/000022.png\\nnle: frame 23 64x48 <D>/000023.png\\nnle: frame 24 64x48 <D>/000024.png\\nnle: frame 25 64x48 <D>/000025.png\\nnle: frame 26 64x48 <D>/000026.png\\nnle: frame 27 64x48 <D>/000027.png\\nnle: frame 28 64x48 <D>/000028.png\\nnle: frame 29 64x48 <D>/000029.png\\nnle: frame 30 64x48 <D>/000030.png\\nnle: frame 31 64x48 <D>/000031.png\\nnle: frame 32 64x48 <D>/000032.png\\nnle: frame 33 64x48 <D>/000033.png\\nnle: frame 34 64x48 <D>/000034.png\\nnle: export png frames=35 sizes=1\\n\" out=\"{\\\"codec\\\":\\\"png\\\",\\\"frames\\\":35,\\\"files\\\":36,\\\"bytes\\\":145891,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[000000.png:75706e064637efca,000001.png:d3b2026c8fa6f34c,000002.png:5738c5f383760d80,000003.png:4197fb1d43fe8aec,000004.png:1e2f21baad7c0089,000005.png:bdfbb5220079e9c6,000006.png:6df86189d7009156,000007.png:66b59dbdfc04420b,000008.png:69dee959379c4fce,000009.png:4063c097bae68021,000010.png:b29fc75f0e6100f3,000011.png:871e10fa17e5d245,000012.png:872749febde0ce2f,000013.png:483f6161e65cca57,000014.png:7f001e1c86c14859,000015.png:12a51440654227cf,000016.png:2048144677bdd0f6,000017.png:02d8e55d03157a8f,000018.png:650f5011efacb99d,000019.png:05d62a3c364f952b,000020.png:75ec43e81f769726,000021.png:75ec43e81f769726,000022.png:75ec43e81f769726,000023.png:75ec43e81f769726,000024.png:75ec43e81f769726,000025.png:2e111f28ac4ee11b,000026.png:f5c3b65081b43516,000027.png:3b6401dafcbab099,000028.png:cf842098326e9e90,000029.png:5e8cd1cb3a295522,000030.png:44cad7d1974f892f,000031.png:960f27cf962a5fd4,000032.png:dfd59bdd599787a0,000033.png:2b98bea554993f40,000034.png:ea46c9731fdfa1ee,audio.wav:4c9f9b95a1208827]"),
+    ("--video i420", "code=0 err=\"nle: export i420 + wav\\nnle: export i420 frames=35 64x48\\n\" out=\"{\\\"codec\\\":\\\"i420\\\",\\\"frames\\\":35,\\\"files\\\":3,\\\"bytes\\\":295809,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.i420:18c86d1a307ba907,video.json:63c99a8437c7b5d2]"),
+    ("--video y4m", "code=0 err=\"nle: export y4m + wav\\nnle: export y4m frames=35 64x48\\n\" out=\"{\\\"codec\\\":\\\"y4m\\\",\\\"frames\\\":35,\\\"files\\\":3,\\\"bytes\\\":296059,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.json:56587a4b9dce3627,video.y4m:4149206639c5f233]"),
+    ("--video raw", "code=0 err=\"nle: export raw + wav\\n\" out=\"{\\\"codec\\\":\\\"raw\\\",\\\"frames\\\":35,\\\"files\\\":3,\\\"bytes\\\":564609,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.json:f92969ff8188db1e,video.rgba:06dd12d03507be3d]"),
+    ("--video bogus", "code=1 err=\"nle: --video bogus: one of h264|png|i420|y4m|raw\\n\" out=\"\" files=[]"),
+    ("--png", "code=0 err=\"nle: export png + wav\\nnle: frame 0 64x48 <D>/000000.png\\nnle: frame 1 64x48 <D>/000001.png\\nnle: frame 2 64x48 <D>/000002.png\\nnle: frame 3 64x48 <D>/000003.png\\nnle: frame 4 64x48 <D>/000004.png\\nnle: frame 5 64x48 <D>/000005.png\\nnle: frame 6 64x48 <D>/000006.png\\nnle: frame 7 64x48 <D>/000007.png\\nnle: frame 8 64x48 <D>/000008.png\\nnle: frame 9 64x48 <D>/000009.png\\nnle: frame 10 64x48 <D>/000010.png\\nnle: frame 11 64x48 <D>/000011.png\\nnle: frame 12 64x48 <D>/000012.png\\nnle: frame 13 64x48 <D>/000013.png\\nnle: frame 14 64x48 <D>/000014.png\\nnle: frame 15 64x48 <D>/000015.png\\nnle: frame 16 64x48 <D>/000016.png\\nnle: frame 17 64x48 <D>/000017.png\\nnle: frame 18 64x48 <D>/000018.png\\nnle: frame 19 64x48 <D>/000019.png\\nnle: frame 20 64x48 <D>/000020.png\\nnle: frame 21 64x48 <D>/000021.png\\nnle: frame 22 64x48 <D>/000022.png\\nnle: frame 23 64x48 <D>/000023.png\\nnle: frame 24 64x48 <D>/000024.png\\nnle: frame 25 64x48 <D>/000025.png\\nnle: frame 26 64x48 <D>/000026.png\\nnle: frame 27 64x48 <D>/000027.png\\nnle: frame 28 64x48 <D>/000028.png\\nnle: frame 29 64x48 <D>/000029.png\\nnle: frame 30 64x48 <D>/000030.png\\nnle: frame 31 64x48 <D>/000031.png\\nnle: frame 32 64x48 <D>/000032.png\\nnle: frame 33 64x48 <D>/000033.png\\nnle: frame 34 64x48 <D>/000034.png\\nnle: export png frames=35 sizes=1\\n\" out=\"{\\\"codec\\\":\\\"png\\\",\\\"frames\\\":35,\\\"files\\\":36,\\\"bytes\\\":145891,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[000000.png:75706e064637efca,000001.png:d3b2026c8fa6f34c,000002.png:5738c5f383760d80,000003.png:4197fb1d43fe8aec,000004.png:1e2f21baad7c0089,000005.png:bdfbb5220079e9c6,000006.png:6df86189d7009156,000007.png:66b59dbdfc04420b,000008.png:69dee959379c4fce,000009.png:4063c097bae68021,000010.png:b29fc75f0e6100f3,000011.png:871e10fa17e5d245,000012.png:872749febde0ce2f,000013.png:483f6161e65cca57,000014.png:7f001e1c86c14859,000015.png:12a51440654227cf,000016.png:2048144677bdd0f6,000017.png:02d8e55d03157a8f,000018.png:650f5011efacb99d,000019.png:05d62a3c364f952b,000020.png:75ec43e81f769726,000021.png:75ec43e81f769726,000022.png:75ec43e81f769726,000023.png:75ec43e81f769726,000024.png:75ec43e81f769726,000025.png:2e111f28ac4ee11b,000026.png:f5c3b65081b43516,000027.png:3b6401dafcbab099,000028.png:cf842098326e9e90,000029.png:5e8cd1cb3a295522,000030.png:44cad7d1974f892f,000031.png:960f27cf962a5fd4,000032.png:dfd59bdd599787a0,000033.png:2b98bea554993f40,000034.png:ea46c9731fdfa1ee,audio.wav:4c9f9b95a1208827]"),
+    ("--audio wav", "code=0 err=\"nle: export h264 + wav\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":138057,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:9aa5e8b6463c2b96]"),
+    ("--audio aac", "code=0 err=\"nle: export h264 + aac\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":1,\\\"bytes\\\":12983,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[movie.mp4:81dbd228cfb15a03]"),
+    ("--audio aac:96", "code=0 err=\"nle: export h264 + aac:96\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":1,\\\"bytes\\\":12888,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[movie.mp4:4aef69d378f4c4e0]"),
+    ("--audio mp4", "code=0 err=\"nle: export h264 + mp4\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":1,\\\"bytes\\\":138935,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[movie.mp4:157687e32d1df072]"),
+    ("--audio none", "code=0 err=\"nle: export h264 + none\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":1,\\\"bytes\\\":3613,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[video.mp4:9aa5e8b6463c2b96]"),
+    ("--audio aac:0", "code=1 err=\"nle: --audio aac:0: one of wav|aac|mp4|none|aac:KBPS\\n\" out=\"\" files=[]"),
+    ("--audio aac:+96", "code=1 err=\"nle: --audio aac:+96: one of wav|aac|mp4|none|aac:KBPS\\n\" out=\"\" files=[]"),
+    ("--audio aac:", "code=1 err=\"nle: --audio aac:: one of wav|aac|mp4|none|aac:KBPS\\n\" out=\"\" files=[]"),
+    ("--audio bogus", "code=1 err=\"nle: --audio bogus: one of wav|aac|mp4|none|aac:KBPS\\n\" out=\"\" files=[]"),
+    ("--aac", "code=0 err=\"nle: export h264 + aac\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":1,\\\"bytes\\\":12983,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[movie.mp4:81dbd228cfb15a03]"),
+    ("--audio aac:2000", "code=1 err=\"nle: --audio aac:2000: above the AAC-LC ceiling of 1138 kb/s (2 channels at 96000 Hz)\\n\" out=\"\" files=[]"),
+    ("--mkv --video h264", "code=0 err=\"nle: export h264 + wav mkv\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":138532,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mkv:291604f1c5b515f4]"),
+    ("--mkv --video h264 --audio aac", "code=1 err=\"nle: --mkv with aac sound: a Matroska file cannot hold AAC's start delay yet (owed MKV-AAC-PRIMING); export mp4, or the sound as wav\\n\" out=\"\" files=[]"),
+    ("--mkv", "code=0 err=\"nle: export h264 + wav mkv\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":138532,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mkv:291604f1c5b515f4]"),
+    ("--video h264 --qp 30", "code=0 err=\"nle: export h264 + wav qp=30\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":137736,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:1a10e568a3ba2fc0]"),
+    ("--video h264 --qp x", "code=1 err=\"nle: --qp x: not a whole number within 0..=255\\n\" out=\"\" files=[]"),
+    ("--video h264 --qp 300", "code=1 err=\"nle: --qp 300: not a whole number within 0..=255\\n\" out=\"\" files=[]"),
+    ("--video h264 --gop 12", "code=0 err=\"nle: export h264 + wav gop=12\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":138479,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:c097a81a96f9d38e]"),
+    ("--video h264 --gop x", "code=1 err=\"nle: --gop x: not a whole number within 0..=4294967295\\n\" out=\"\" files=[]"),
+    ("--video h264 --bitrate 400", "code=0 err=\"nle: export h264 + wav bitrate=400\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":139115,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:da8f47da2a837cb6]"),
+    ("--video h264 --bitrate 0", "code=1 err=\"nle: --bitrate 0: not a positive integer\\n\" out=\"\" files=[]"),
+    ("--video h264 --bitrate x", "code=1 err=\"nle: --bitrate x: not a positive integer\\n\" out=\"\" files=[]"),
+    ("--video h264 --crf 23", "code=0 err=\"nle: export h264 + wav crf=23\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":138379,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:cd956c241e22b52b]"),
+    ("--video h264 --crf x", "code=1 err=\"nle: --crf x: not a whole number within 0..=255\\n\" out=\"\" files=[]"),
+    ("--video h264 --bitrate 400 --crf 23", "code=1 err=\"nle: --bitrate and --crf are exclusive\\n\" out=\"\" files=[]"),
+    ("--video h264 --scenecut", "code=0 err=\"nle: export h264 + wav scenecut=40\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":138056,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:0b94a9a6c289c66b]"),
+    ("--video h264 --scenecut 30", "code=0 err=\"nle: export h264 + wav scenecut=30\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":138056,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:0b94a9a6c289c66b]"),
+    ("--video h264 --aq", "code=0 err=\"nle: export h264 + wav aq=10\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":137897,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:daa306107d0027de]"),
+    ("--video h264 --aq 5", "code=0 err=\"nle: export h264 + wav aq=5\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":137974,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:ad9c7ee2d37fd256]"),
+    ("--video h264 --min-keyint 5", "code=1 err=\"nle: --min-keyint needs --scenecut\\n\" out=\"\" files=[]"),
+    ("--video h264 --scenecut --min-keyint 5", "code=0 err=\"nle: export h264 + wav min-keyint=5 scenecut=40\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":138056,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:0b94a9a6c289c66b]"),
+    ("--video h264 --hrd", "code=1 err=\"nle: --hrd needs --bitrate\\n\" out=\"\" files=[]"),
+    ("--video h264 --bitrate 400 --hrd", "code=0 err=\"nle: export h264 + wav bitrate=400 hrd\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":180740,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:b8d4ae6560f47a72]"),
+    ("--video h264 --two-pass", "code=1 err=\"nle: --two-pass needs --bitrate\\n\" out=\"\" files=[]"),
+    ("--video h264 --bitrate 400 --two-pass", "code=0 err=\"nle: export h264 + wav bitrate=400 two-pass\\nnle: two-pass pass1 pictures=35 bytes=3585\\nnle: two-pass plan qcomp=0.6 cplxblur=20 qblur=0.5 qpstep=4\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":139117,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:62290ffb37541ecb]"),
+    ("--video png --bitrate 400", "code=1 err=\"nle: --bitrate needs --video h264\\n\" out=\"\" files=[]"),
+    ("--video png --qp 30", "code=1 err=\"nle: --qp needs --video h264\\n\" out=\"\" files=[]"),
+    ("--video png --bitrate 400 --two-pass", "code=1 err=\"nle: --two-pass needs --video h264\\n\" out=\"\" files=[]"),
+    ("--video h264 --qcomp 0.5", "code=1 err=\"nle: --qcomp needs --two-pass\\n\" out=\"\" files=[]"),
+    ("--video h264 --bitrate 400 --two-pass --qcomp 0.5", "code=0 err=\"nle: export h264 + wav bitrate=400 two-pass\\nnle: two-pass pass1 pictures=35 bytes=3585\\nnle: two-pass plan qcomp=0.5 cplxblur=20 qblur=0.5 qpstep=4\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":139117,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:62290ffb37541ecb]"),
+    ("--video h264 --qcomp 2", "code=1 err=\"nle: --qcomp 2: not a fraction within 0..=1\\n\" out=\"\" files=[]"),
+    ("--video h264 --qblur 20", "code=1 err=\"nle: --qblur 20: not a number within 0..=16\\n\" out=\"\" files=[]"),
+    ("--video h264 --qpstep 60", "code=1 err=\"nle: --qpstep 60: not an integer within 0..=51\\n\" out=\"\" files=[]"),
+    ("--video h264 --cplxblur x", "code=1 err=\"nle: --cplxblur x: not a whole number within 0..=4294967295\\n\" out=\"\" files=[]"),
+    ("--video h264 --pass2 qcomp=0.5", "code=1 err=\"nle: --pass2 needs --two-pass\\n\" out=\"\" files=[]"),
+    ("--video h264 --bitrate 400 --two-pass --pass2 qcomp=0.5,qpstep=3", "code=0 err=\"nle: export h264 + wav bitrate=400 two-pass\\nnle: two-pass pass1 pictures=35 bytes=3585\\nnle: two-pass plan qcomp=0.5 cplxblur=20 qblur=0.5 qpstep=3\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":139117,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:62290ffb37541ecb]"),
+    ("--video h264 --pass2 bogus=1", "code=1 err=\"nle: --pass2 unknown pass2 key bogus (qcomp|cplxblur|qblur|qpstep)\\n\" out=\"\" files=[]"),
+    ("--video h264 --qp", "code=1 err=\"nle: --qp: a value is required\\n\" out=\"\" files=[]"),
+    ("--preset web", "code=0 err=\"nle: export preset web: h264 + aac crf=23 aq=10 scenecut=40\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":1,\\\"bytes\\\":13026,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[movie.mp4:65e27e84de4d752c]"),
+    ("--preset archive", "code=0 err=\"nle: export preset archive: png + wav\\nnle: frame 0 64x48 <D>/000000.png\\nnle: frame 1 64x48 <D>/000001.png\\nnle: frame 2 64x48 <D>/000002.png\\nnle: frame 3 64x48 <D>/000003.png\\nnle: frame 4 64x48 <D>/000004.png\\nnle: frame 5 64x48 <D>/000005.png\\nnle: frame 6 64x48 <D>/000006.png\\nnle: frame 7 64x48 <D>/000007.png\\nnle: frame 8 64x48 <D>/000008.png\\nnle: frame 9 64x48 <D>/000009.png\\nnle: frame 10 64x48 <D>/000010.png\\nnle: frame 11 64x48 <D>/000011.png\\nnle: frame 12 64x48 <D>/000012.png\\nnle: frame 13 64x48 <D>/000013.png\\nnle: frame 14 64x48 <D>/000014.png\\nnle: frame 15 64x48 <D>/000015.png\\nnle: frame 16 64x48 <D>/000016.png\\nnle: frame 17 64x48 <D>/000017.png\\nnle: frame 18 64x48 <D>/000018.png\\nnle: frame 19 64x48 <D>/000019.png\\nnle: frame 20 64x48 <D>/000020.png\\nnle: frame 21 64x48 <D>/000021.png\\nnle: frame 22 64x48 <D>/000022.png\\nnle: frame 23 64x48 <D>/000023.png\\nnle: frame 24 64x48 <D>/000024.png\\nnle: frame 25 64x48 <D>/000025.png\\nnle: frame 26 64x48 <D>/000026.png\\nnle: frame 27 64x48 <D>/000027.png\\nnle: frame 28 64x48 <D>/000028.png\\nnle: frame 29 64x48 <D>/000029.png\\nnle: frame 30 64x48 <D>/000030.png\\nnle: frame 31 64x48 <D>/000031.png\\nnle: frame 32 64x48 <D>/000032.png\\nnle: frame 33 64x48 <D>/000033.png\\nnle: frame 34 64x48 <D>/000034.png\\nnle: export png frames=35 sizes=1\\n\" out=\"{\\\"codec\\\":\\\"png\\\",\\\"frames\\\":35,\\\"files\\\":36,\\\"bytes\\\":145891,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[000000.png:75706e064637efca,000001.png:d3b2026c8fa6f34c,000002.png:5738c5f383760d80,000003.png:4197fb1d43fe8aec,000004.png:1e2f21baad7c0089,000005.png:bdfbb5220079e9c6,000006.png:6df86189d7009156,000007.png:66b59dbdfc04420b,000008.png:69dee959379c4fce,000009.png:4063c097bae68021,000010.png:b29fc75f0e6100f3,000011.png:871e10fa17e5d245,000012.png:872749febde0ce2f,000013.png:483f6161e65cca57,000014.png:7f001e1c86c14859,000015.png:12a51440654227cf,000016.png:2048144677bdd0f6,000017.png:02d8e55d03157a8f,000018.png:650f5011efacb99d,000019.png:05d62a3c364f952b,000020.png:75ec43e81f769726,000021.png:75ec43e81f769726,000022.png:75ec43e81f769726,000023.png:75ec43e81f769726,000024.png:75ec43e81f769726,000025.png:2e111f28ac4ee11b,000026.png:f5c3b65081b43516,000027.png:3b6401dafcbab099,000028.png:cf842098326e9e90,000029.png:5e8cd1cb3a295522,000030.png:44cad7d1974f892f,000031.png:960f27cf962a5fd4,000032.png:dfd59bdd599787a0,000033.png:2b98bea554993f40,000034.png:ea46c9731fdfa1ee,audio.wav:4c9f9b95a1208827]"),
+    ("--preset proxy", "code=0 err=\"nle: export preset proxy: h264 + aac:64 crf=32 scale=1/2\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":1,\\\"bytes\\\":11409,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[movie.mp4:2bcdc5d46d008d55]"),
+    ("--preset bogus", "code=1 err=\"nle: --preset bogus: one of web|archive|proxy\\n\" out=\"\" files=[]"),
+    ("--preset", "code=1 err=\"nle: --preset: a value is required\\n\" out=\"\" files=[]"),
+    ("--preset web --video png", "code=0 err=\"nle: export preset web, with png in place of its h264: png + aac\\nnle: frame 0 64x48 <D>/000000.png\\nnle: frame 1 64x48 <D>/000001.png\\nnle: frame 2 64x48 <D>/000002.png\\nnle: frame 3 64x48 <D>/000003.png\\nnle: frame 4 64x48 <D>/000004.png\\nnle: frame 5 64x48 <D>/000005.png\\nnle: frame 6 64x48 <D>/000006.png\\nnle: frame 7 64x48 <D>/000007.png\\nnle: frame 8 64x48 <D>/000008.png\\nnle: frame 9 64x48 <D>/000009.png\\nnle: frame 10 64x48 <D>/000010.png\\nnle: frame 11 64x48 <D>/000011.png\\nnle: frame 12 64x48 <D>/000012.png\\nnle: frame 13 64x48 <D>/000013.png\\nnle: frame 14 64x48 <D>/000014.png\\nnle: frame 15 64x48 <D>/000015.png\\nnle: frame 16 64x48 <D>/000016.png\\nnle: frame 17 64x48 <D>/000017.png\\nnle: frame 18 64x48 <D>/000018.png\\nnle: frame 19 64x48 <D>/000019.png\\nnle: frame 20 64x48 <D>/000020.png\\nnle: frame 21 64x48 <D>/000021.png\\nnle: frame 22 64x48 <D>/000022.png\\nnle: frame 23 64x48 <D>/000023.png\\nnle: frame 24 64x48 <D>/000024.png\\nnle: frame 25 64x48 <D>/000025.png\\nnle: frame 26 64x48 <D>/000026.png\\nnle: frame 27 64x48 <D>/000027.png\\nnle: frame 28 64x48 <D>/000028.png\\nnle: frame 29 64x48 <D>/000029.png\\nnle: frame 30 64x48 <D>/000030.png\\nnle: frame 31 64x48 <D>/000031.png\\nnle: frame 32 64x48 <D>/000032.png\\nnle: frame 33 64x48 <D>/000033.png\\nnle: frame 34 64x48 <D>/000034.png\\nnle: export png frames=35 sizes=1\\n\" out=\"{\\\"codec\\\":\\\"png\\\",\\\"frames\\\":35,\\\"files\\\":36,\\\"bytes\\\":20981,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[000000.png:75706e064637efca,000001.png:d3b2026c8fa6f34c,000002.png:5738c5f383760d80,000003.png:4197fb1d43fe8aec,000004.png:1e2f21baad7c0089,000005.png:bdfbb5220079e9c6,000006.png:6df86189d7009156,000007.png:66b59dbdfc04420b,000008.png:69dee959379c4fce,000009.png:4063c097bae68021,000010.png:b29fc75f0e6100f3,000011.png:871e10fa17e5d245,000012.png:872749febde0ce2f,000013.png:483f6161e65cca57,000014.png:7f001e1c86c14859,000015.png:12a51440654227cf,000016.png:2048144677bdd0f6,000017.png:02d8e55d03157a8f,000018.png:650f5011efacb99d,000019.png:05d62a3c364f952b,000020.png:75ec43e81f769726,000021.png:75ec43e81f769726,000022.png:75ec43e81f769726,000023.png:75ec43e81f769726,000024.png:75ec43e81f769726,000025.png:2e111f28ac4ee11b,000026.png:f5c3b65081b43516,000027.png:3b6401dafcbab099,000028.png:cf842098326e9e90,000029.png:5e8cd1cb3a295522,000030.png:44cad7d1974f892f,000031.png:960f27cf962a5fd4,000032.png:dfd59bdd599787a0,000033.png:2b98bea554993f40,000034.png:ea46c9731fdfa1ee,audio.mp4:7dc86aacdbf60926]"),
+    ("--video png --preset web", "code=0 err=\"nle: export preset web (it replaces png, written before it): h264 + aac crf=23 aq=10 scenecut=40\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":1,\\\"bytes\\\":13026,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[movie.mp4:65e27e84de4d752c]"),
+    ("--preset web --bitrate 400", "code=0 err=\"nle: export preset web, with bitrate 400 in place of its crf: h264 + aac bitrate=400 aq=10 scenecut=40\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":1,\\\"bytes\\\":13686,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[movie.mp4:d058a4487f09c5d3]"),
+    ("--preset web --crf 20 --bitrate 800", "code=1 err=\"nle: --bitrate and --crf are exclusive\\n\" out=\"\" files=[]"),
+    ("--preset proxy --scale 1", "code=0 err=\"nle: export preset proxy, with scale 1 in place of its scale: h264 + aac:64 crf=32\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":1,\\\"bytes\\\":12019,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[movie.mp4:1ee91f72849b32b3]"),
+    ("--video h264 --scale 2", "code=0 err=\"nle: export h264 + wav scale=1/2\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":137353,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:bdfb1c93dc15f362]"),
+    ("--video h264 --scale x", "code=1 err=\"nle: --scale x: not a whole number within 0..=4294967295\\n\" out=\"\" files=[]"),
+    ("--video raw --range 0..5", "code=0 err=\"nle: export ticks 0..5\\nnle: export raw + wav\\n\" out=\"{\\\"codec\\\":\\\"raw\\\",\\\"frames\\\":5,\\\"files\\\":3,\\\"bytes\\\":80768,\\\"fnv\\\":\\\"0875352b88ba310c\\\",\\\"pcm_frames\\\":9600}\\n\" files=[audio.wav:661822bcb8786bbf,video.json:72e063a5d681d35f,video.rgba:0875352b88ba310c]"),
+    ("--video raw --all", "code=0 err=\"nle: export raw + wav\\n\" out=\"{\\\"codec\\\":\\\"raw\\\",\\\"frames\\\":35,\\\"files\\\":3,\\\"bytes\\\":564609,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.json:f92969ff8188db1e,video.rgba:06dd12d03507be3d]"),
+    ("--video raw --range 9..2", "code=1 err=\"nle: --range 9..2: the in mark is not before the out mark\\n\" out=\"\" files=[]"),
+    ("--video h264 --bitrate 400 --pass 1 --stats <D>.stats", "code=0 err=\"nle: export h264 + wav bitrate=400 pass 1\\nnle: two-pass pass1 pictures=35 bytes=3585 stats=<D>.stats\\n\" out=\"{\\\"codec\\\":\\\"h264\\\",\\\"frames\\\":35,\\\"files\\\":2,\\\"bytes\\\":139115,\\\"fnv\\\":\\\"06dd12d03507be3d\\\",\\\"pcm_frames\\\":67200}\\n\" files=[audio.wav:4c9f9b95a1208827,video.mp4:da8f47da2a837cb6] stats:a5683f7e84a12e9a"),
+    ("--video h264 --pass 3 --stats x --bitrate 40", "code=1 err=\"nle: --pass takes 1 or 2\\n\" out=\"\" files=[]"),
+    ("--video h264 --stats x", "code=1 err=\"nle: --stats needs --pass 1|2\\n\" out=\"\" files=[]"),
+    ("--video h264 --two-pass --pass 1 --stats x --bitrate 40", "code=1 err=\"nle: --two-pass and --pass are exclusive\\n\" out=\"\" files=[]"),
+    ("--video png --pass 1 --stats x --bitrate 40", "code=1 err=\"nle: --pass needs --video h264\\n\" out=\"\" files=[]"),
+    ("--bogus", "code=1 err=\"nle: --bogus: unknown flag (nle export --help lists them)\\n\" out=\"\" files=[]"),
+    ("--qpp 3", "code=1 err=\"nle: --qpp: unknown flag; did you mean --qp?\\n\" out=\"\" files=[]"),
+    ("NOOUT", "code=1 err=\"nle: export: --out <dir> is required\\n\" out=\"\" files=[]"),
+test striaexportwords_cli_corpus ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.55s
+
+error: 1 target failed:
+    `-p nle --test cli`

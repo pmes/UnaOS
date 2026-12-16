@@ -80,6 +80,16 @@ fn striaexportfit_closed_form() {
     assert_eq!(fit::paste("/media/card"), "/media/card");
 }
 
+/// `skip-space-check` is a word of the table on both roads, and the choice's words say it.
+#[test]
+fn striaexportfit_skip_word() {
+    let face = words::parse(&["out", "skip-space-check"], &timeline_core::export_presets::PRESETS, Road::Face, None).unwrap();
+    assert!(face.skip_space && face.words().ends_with(" skip-space-check"));
+    let cli = words::parse(&["--skip-space-check"], &timeline_core::export_presets::PRESETS, Road::Cli, None).unwrap();
+    assert!(cli.skip_space);
+    assert!(words::cli_flags().contains(&"--skip-space-check"));
+}
+
 fn parse(line: &str) -> words::Choice {
     let w: Vec<&str> = line.split_whitespace().collect();
     words::parse(&w, &timeline_core::export_presets::PRESETS, Road::Face, None).unwrap()

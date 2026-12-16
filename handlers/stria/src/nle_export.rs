@@ -123,6 +123,84 @@ impl export_core::Files for HostFiles {
     fn remove(&mut self, name: &str) -> Result<(), std::io::Error> {
         std::fs::remove_file(self.0.join(name))
     }
+    fn len(&mut self, name: &str) -> Option<u64> {
+        std::fs::metadata(self.0.join(name)).ok().map(|m| m.len()) // STRIAEXPORT-FIT (SR1460): what a full volume's stop removed, said in its refusal
+    }
+}
+
+// ---- STRIAEXPORT-FIT (LEDGER SR1460): the host's volume facts for the one check before the first byte (named tail block) ----
+/// The destination volume as the host reads it ([`export_core::fit::Room`]): rustix's safe `statvfs` on the nearest
+/// EXISTING ancestor of the destination, found by `metadata` (which follows a symlink: a destination under a link to
+/// another volume is read on the volume the bytes land on) without creating anything. The free space is `f_bavail x
+/// f_frsize` (what an unprivileged person may still write); the place is that ancestor, a path a person can paste after
+/// `amber usage`. A destination that resolves to nothing (no ancestor, a permission refused on the way) is free space
+/// not read: never a refusal. A quota and a file system's per-file limit are not seen (owed EXPORT-FIT-QUOTA,
+/// EXPORT-FIT-FILE-LIMIT).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostRoom {
+    place: String,
+    free: Option<u64>,
+    unit: u64,
+}
+
+impl HostRoom {
+    /// The volume `dest` (a directory that may not exist yet) lands on.
+    pub fn of(dest: &Path) -> HostRoom {
+        let abs = std::path::absolute(dest).unwrap_or_else(|_| dest.to_path_buf());
+        let mut at = Some(abs.as_path());
+        while let Some(p) = at {
+            match std::fs::metadata(p) {
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => at = p.parent(),
+                Err(_) => return HostRoom { place: p.display().to_string(), free: None, unit: 1 },
+            }
+        }
+        let Some(p) = at else { return HostRoom { place: abs.display().to_string(), free: None, unit: 1 } };
+        match rustix::fs::statvfs(p) {
+            Ok(v) => HostRoom { place: p.display().to_string(), free: Some(v.f_bavail.saturating_mul(v.f_frsize)), unit: v.f_frsize.max(1) },
+            Err(_) => HostRoom { place: p.display().to_string(), free: None, unit: 1 },
+        }
+    }
+}
+
+impl export_core::fit::Room for HostRoom {
+    fn free(&self) -> Option<u64> {
+        self.free
+    }
+    fn costs(&self) -> fit_core::Costs {
+        // A file's last block is partly empty: one block a file, the file system's own blocks beyond that unread.
+        fit_core::Costs { unit: self.unit, per_file_blocks: 1, write_margin: 0 }
+    }
+    fn place(&self) -> String {
+        self.place.clone()
+    }
+}
+
+/// The host's [`export_core::fit::Room`] of `dest` (the faces' default; a test hands its own through the library).
+pub fn host_room(dest: &Path) -> Box<dyn export_core::fit::Room> {
+    Box::new(HostRoom::of(dest))
+}
+
+/// What an export of `range` of `tl` through `video` / `h264` / `audio` at `scale` will write
+/// ([`export_core::fit::Size::of`] over the render's own raster and mix, read before any frame). `None`: the render
+/// cannot be opened here (the job names that error itself, as before).
+#[allow(clippy::too_many_arguments)]
+pub fn export_size(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, video: &str, h264: &H264Opts, audio: AudioOut, scale: u8) -> Option<export_core::fit::Size> {
+    let frames = export_total(tl, &range);
+    let ticks = (range.end - range.start).max(0) as u64;
+    let on = tl.playing();
+    let (_, r) = crate::nle::core_render(&on, sources, range, false).ok()?;
+    Some(export_core::fit::Size::of(video, h264, audio, scale, frames, r.size(), ticks, tl.tb, r.format()))
+}
+
+/// THE check on the host: `size` against `room`, refused by its sentence (the face's `export: ` / the CLI's `nle: ` go
+/// before it), else the line to say (tight, may not fit, skipped) or nothing. `skip`: the person typed
+/// `skip-space-check` (`skip_word`: its road's spelling).
+pub fn room_check(size: Option<export_core::fit::Size>, room: &dyn export_core::fit::Room, skip: bool, skip_word: &str) -> Result<Option<String>, String> {
+    let Some(size) = size else { return Ok(None) };
+    let a = export_core::fit::check(&size, room);
+    let line = export_core::fit::words(a, &room.place(), size.likely.is_some(), skip, skip_word);
+    if export_core::fit::refuses(a, skip) { Err(line.unwrap_or_default()) } else { Ok(line) }
 }
 
 /// Render output ticks `range` of `tl` into the existing directory `dir` through `video` and `audio`.
@@ -275,6 +353,7 @@ pub fn export_as_with_layout(
 /// STRIAEXPORT-WORDS (SR1419): the export words are export_core's ONE table (`export_core::words`); these names are
 /// re-exported for the crates that import them from here.
 pub use export_core::words; // the table itself, for tools/nle
+pub use export_core::fit; // STRIAEXPORT-FIT (SR1460): the one check's Room / Size / Answer, for tools/nle
 pub use export_core::words::{AUDIO_NAMES, DEFAULT_AAC_KBPS, PASS2_KEYS, QBLUR_MAX, VIDEO_NAMES, audio_named, audio_word, knob_what, qblur_of, qcomp_of, qpstep_of};
 
 // ---- H264ENCTWOPASS (LEDGER SR698): the two-pass option of the H.264 export (named tail block) ----

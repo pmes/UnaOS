@@ -213,6 +213,7 @@ pub struct Face {
     through_marks: bool, // STRIATHROUGHMARK (SR9299): the painter marks every through edit (`through-marks`, off by default: file tail)
     recent: Vec<String>, // STRIARECENTOPEN (SR9816): the recent documents as Principia's `stria.recent` lists them, newest first (`Face::with_recent`; refolded by an open; file tail)
     seq_owed: Vec<timeline_core::SourceId>, // STRIASEQUNDOEXPORT (SR9936): the reels whose undo / redo follow a held clone refused, run by `seq_follow_owed` (file tail)
+    room_of: fn(&std::path::Path) -> Box<dyn export_core::fit::Room>, room_line: Option<String>, // STRIAEXPORT-FIT (SR1460): the destination volume's reader (the host's; a test hands its own through `with_room`) and the line its check said at the last start (file tail)
     presets: &'static [crate::nle_export::ExportPreset], // STRIAEXPORTPRESETUSER (SR9891): the face's preset table, the built-ins then the operator's rows (`with_export_presets`, file tail)
 }
 
@@ -220,7 +221,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), help_table: timeline_core::face::HelpTable::host(&keys_builtin()), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, notes: timeline_core::face::NoteState { error: lost, ..Default::default() }, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: timeline_core::face::HelpState::default(), frame_saved: None, peaks: WavePeaks::default(),  slip_view: None, loudness: None, meter_hold: MeterHold::default(), info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), export_preset: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: timeline_core::face::EntryState::default(), seq_offer: None, watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, words: timeline_core::face::WordState::default(), looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
+        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), help_table: timeline_core::face::HelpTable::host(&keys_builtin()), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, notes: timeline_core::face::NoteState { error: lost, ..Default::default() }, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: timeline_core::face::HelpState::default(), frame_saved: None, peaks: WavePeaks::default(),  slip_view: None, loudness: None, meter_hold: MeterHold::default(), info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), export_preset: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: timeline_core::face::EntryState::default(), seq_offer: None, watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, words: timeline_core::face::WordState::default(), looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS, room_of: crate::nle_export::host_room, room_line: None }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
             .through_marks_opened() // STRIACLIPTHROUGHMARKSAVE (SR9913): the document's saved through-marks flag (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
@@ -2201,7 +2202,7 @@ impl Face {
             self.export_or_queue(&dir, c.video, range, c.audio, (c.h264.clone(), c.scale), ExportPlan::of(&c)) // STRIAEXPORTQUEUE (SR881): a running job queues the request (file tail)
         });
         match started {
-            Ok(()) if idle => self.notes.set(Some(format!("export: {}", c.words()))), // STRIAEXPORTWORDS (SR1419): the pre-run line, the effective choice in words, until the job's first frame (export_tick); a queued request has its queued line
+            Ok(()) if idle => { let room = self.room_line.take().map(|l| format!("; {l}")).unwrap_or_default(); self.notes.set(Some(format!("export: {}{room}", c.words()))) } // STRIAEXPORT-FIT (SR1460): a tight / may-not-fit / skipped line after it (nothing when it fits with room) // STRIAEXPORTWORDS (SR1419): the pre-run line, the effective choice in words, until the job's first frame (export_tick); a queued request has its queued line
             Ok(()) => {}
             Err(e) => self.notes.error = Some(format!("export: {e}")),
         }
@@ -2218,7 +2219,10 @@ impl Face {
             return Err(format!("unknown format {fmt} ({})", VIDEO_NAMES.join("|")));
         }
         self.striaaacratecapface_check(&range, audio)?; // STRIAAACRATECAPFACE (SR9871): an aac word above the mix's own cap is refused before any dir or thread (file tail)
-        self.range_check(&range)?; std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        self.range_check(&range)?;
+        let size = crate::nle_export::export_size(&self.state.timeline, self.striaaacratecapface_span(&range), &self.sources, fmt, &opts, audio, scale); // STRIAEXPORT-FIT (SR1460): THE one question, before the directory exists (every start: the verb's, a queued one's, a marker's, a replay's)
+        self.room_line = crate::nle_export::room_check(size, &*(self.room_of)(dir), plan.skip_space, "skip-space-check")?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let passes = 1 + (plan.two_pass && fmt == "h264") as u64; let span = self.striaaacratecapface_span(&range); let (done, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(crate::nle_export::export_total(&self.state.timeline, &span) * passes)), Arc::new(AtomicBool::new(false))); let span_used = span.clone(); // STRIAPROXYWORKERSCAN (SR9132): the span the clause's reels are read over; NLE5DEXPORTMESSAGEETATOTAL (SR820): the range resolved once, the total seeded before the spawn; STRIACLIPOFFMORE (SR9219): the whole span ends at the programme's end
         let (d, t, c) = (Arc::clone(&done), Arc::clone(&total), Arc::clone(&cancel));
         let kept = (opts.clone(), scale); // STRIAEXPORTAGAINOPTS (SR9908): the settings kept on the job before the thread takes them (file tail)
@@ -2281,7 +2285,7 @@ impl Face {
         eta_sample(j, std::time::Instant::now()); let d = fnv1a(job_line(j).as_bytes());
         let ran = j.done.load(Relaxed) > 0;
         let moved = d != j.shown;
-        if ran && self.notes.note.as_deref().is_some_and(|n| n.strip_prefix("export: ") == Some(j.said.as_str())) {
+        if ran && self.notes.note.as_deref().is_some_and(|n| n.strip_prefix("export: ").is_some_and(|r| r == j.said || r.starts_with(&format!("{}; ", j.said)))) {
             self.notes.clear(); // STRIAEXPORTWORDS (SR1419): the pre-run line gives way to the running line at the first frame
         }
         let Some(j) = self.export.as_mut() else { return false };
@@ -4349,9 +4353,11 @@ impl Face {
     fn start_queued(&mut self) {
         while self.export.is_none() {
             let Some(mut r) = self.export_queue.pop_front() else { return }; // STRIAEXPORTQUEUESKIP (SR914): mutable for the timeline swap
-            if let Err(e) = self.start_request(&mut r) { // STRIAEXPORTQUEUESKIP (SR914): the request's own timeline (file tail)
+            if let Err(e) = self.start_request(&mut r) { // STRIAEXPORTQUEUESKIP (SR914): the request's own timeline (file tail); STRIAEXPORT-FIT (SR1460): a request that no longer fits is refused by the check's own sentence, and the next is tried
                 let prev = self.notes.error.take().map(|l| format!("{l}; ")).unwrap_or_else(|| "export: ".to_string());
                 self.notes.error = Some(format!("{prev}queued {}: {e}", r.dir.display()));
+            } else if let Some(l) = self.room_line.take() {
+                self.notes.set(Some(format!("export: queued {}: {l}", r.dir.display()))); // STRIAEXPORT-FIT (SR1460): a queued start's tight / may-not-fit line
             }
         }
     }
@@ -12906,7 +12912,7 @@ impl Face {
             },
         };
         let idle = self.export.is_none();
-        if let Err(e) = self.export_or_queue(&a.dir, &a.fmt, range, a.audio, a.opts.clone(), ExportPlan { opts: a.opts.0.clone(), two_pass: a.two_pass, container: a.layout.0, fragmented: a.layout.1, said: String::new() }) { // STRIAEXPORTAGAINOPTS (SR9908): the settings the replayed job ran with (file tail); keeper fold SR10233: and its plan, so a two-pass job replays both passes
+        if let Err(e) = self.export_or_queue(&a.dir, &a.fmt, range, a.audio, a.opts.clone(), ExportPlan { opts: a.opts.0.clone(), two_pass: a.two_pass, container: a.layout.0, fragmented: a.layout.1, said: String::new(), skip_space: false }) { // STRIAEXPORTAGAINOPTS (SR9908): the settings the replayed job ran with (file tail); keeper fold SR10233: and its plan, so a two-pass job replays both passes
             self.notes.error = Some(format!("{word}: {e}"));
             return true;
         }
@@ -19556,6 +19562,12 @@ const USER_PRESET_FORMAT: &str = "has an unknown format";
 const USER_PRESET_AUDIO: &str = "has an unknown audio";
 
 impl Face {
+    /// STRIAEXPORT-FIT (SR1460): the face with `room` as its destination volume's reader (the library's entry a test hands a
+    /// synthetic volume through; the product's is the host's, `nle_export::host_room`).
+    pub fn with_room(mut self, room: fn(&std::path::Path) -> Box<dyn export_core::fit::Room>) -> Face {
+        self.room_of = room;
+        self
+    }
     /// STRIAEXPORTPRESETUSER (SR9891): the face with the operator's preset rows after the built-in table. Empty text (or
     /// only blank rows): the built-in table, nothing said. A refused text keeps the built-in table and puts the one refusal
     /// line on the message row (`last_error`). View-only: no undo step, no dirty.
@@ -20907,18 +20919,20 @@ pub struct ExportPlan {
     pub fragmented: bool,
     /// STRIAEXPORTWORDS (SR1419): the choice in words (`Choice::words`) for the result line; empty: the video and audio pair.
     pub said: String,
+    /// STRIAEXPORT-FIT (SR1460): `skip-space-check`: start even when the space check refuses.
+    pub skip_space: bool,
 }
 
 impl Default for ExportPlan {
     fn default() -> Self {
-        ExportPlan { opts: H264Opts::default(), two_pass: false, container: Container::Mp4, fragmented: false, said: String::new() }
+        ExportPlan { opts: H264Opts::default(), two_pass: false, container: Container::Mp4, fragmented: false, said: String::new(), skip_space: false }
     }
 }
 
 impl ExportPlan {
     /// STRIAEXPORTWORDS (SR1419): a parsed choice's plan: its H.264 options, its in-process two-pass, its layout and its words.
     pub fn of(c: &export_core::words::Choice) -> Self {
-        ExportPlan { opts: c.h264.clone(), two_pass: c.two_pass == TwoPass::InProcess, container: c.container, fragmented: c.fragmented, said: c.words() }
+        ExportPlan { opts: c.h264.clone(), two_pass: c.two_pass == TwoPass::InProcess, container: c.container, fragmented: c.fragmented, said: c.words(), skip_space: c.skip_space }
     }
 }
 

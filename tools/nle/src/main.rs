@@ -180,7 +180,7 @@ fn main() {
         }
         "export" => {
             let dir = out.unwrap_or_else(|| die(format!("export: {}", what("export --out"))));
-            export_verb(&tl, range, &sources, &dir, choice.unwrap_or_default()) // STRIAEXPORTWORDS (SR1419): THE table's choice
+            export_verb(&tl, range, &sources, &dir, choice.unwrap_or_default(), &stria::nle_export::HostRoom::of(std::path::Path::new(&dir))) // STRIAEXPORTWORDS (SR1419): THE table's choice; STRIAEXPORT-FIT (SR1460): the destination volume as the host reads it
         }
         _ => usage(),
     }
@@ -189,11 +189,12 @@ fn main() {
 /// NLE5 (SR204): the `export` verb — plumbing only; the export is `stria::nle_export`'s. STRIAEXPORTWORDS (SR1419): `c` is THE
 /// table's choice; an `aac:K` above the mix's own cap is refused here before any file, then `nle: export <words>` (the
 /// effective choice) on stderr, then the run.
-fn export_verb(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, dir: &str, c: words::Choice) {
+fn export_verb(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, dir: &str, c: words::Choice, room: &dyn stria::nle_export::fit::Room) {
     if let (AudioOut::Aac(_), Ok(Some((rate, ch)))) = (c.audio, stria::nle::mix_format(tl, range.clone(), sources)) {
         stria::nle_export::striaaacratecap_check(c.audio, rate, ch).unwrap_or_else(|e| die(e.to_string())); // STRIAEXPORTWORDS (SR1419): nothing is written before the choice is whole and valid
     }
-    eprintln!("nle: export {}", c.words());
+    let room_line = export_room(tl, range.clone(), sources, &c, room).unwrap_or_else(|e| die(e)); // STRIAEXPORT-FIT (SR1460): THE one question, before the directory exists
+    eprintln!("nle: export {}{}", c.words(), room_line.map(|l| format!("; {l}")).unwrap_or_default());
     let (video, o) = (c.video, &c.h264);
     let gop = o.gop.unwrap_or((tl.tb.den / tl.tb.num.max(1)).max(1) as u32);
     let plans = matches!(c.two_pass, TwoPass::InProcess | TwoPass::Pass2(_));
@@ -220,6 +221,13 @@ fn export_verb(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, di
         "{{\"codec\":\"{video}\",\"frames\":{},\"files\":{},\"bytes\":{},\"fnv\":\"{:016x}\",\"pcm_frames\":{}}}",
         r.frames, r.files, r.bytes, r.fnv, r.pcm_frames
     );
+}
+
+/// STRIAEXPORT-FIT (SR1460): the export's space check on `room` (the library's one check, `nle_export::room_check`): its
+/// refusal sentence, else the line to add to the pre-run line (tight, may not fit, `--skip-space-check`) or nothing.
+fn export_room(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, c: &words::Choice, room: &dyn stria::nle_export::fit::Room) -> Result<Option<String>, String> {
+    let size = stria::nle_export::export_size(tl, range, sources, c.video, &c.h264, c.audio, c.scale);
+    stria::nle_export::room_check(size, room, c.skip_space, "--skip-space-check")
 }
 
 /// STRIAEXPORTWORDS (SR1419): one word of THE export table onto `ew` with what its row takes after it: nothing, an optional
@@ -662,6 +670,39 @@ fn tc_word(tl: &Timeline, s: &str) -> Result<i64, String> {
         Ok(n) => Ok(n),
         Err(edl::EdlError::DropFrame { .. }) => Err(format!("{s}: drop-frame timecode is not supported")),
         Err(_) => Err(format!("{s}: not HH:MM:SS:FF at {fps} fps")),
+    }
+}
+
+// ---- STRIAEXPORT-FIT (LEDGER SR1460): the CLI's space check through its own entry (named tail block) ----
+#[cfg(test)]
+mod striaexportfit_tests {
+    use super::*;
+
+    struct Short;
+    impl stria::nle_export::fit::Room for Short {
+        fn free(&self) -> Option<u64> {
+            Some(10_000)
+        }
+        fn costs(&self) -> fit_core::Costs {
+            fit_core::Costs { unit: 1, per_file_blocks: 0, write_margin: 0 }
+        }
+        fn place(&self) -> String {
+            String::from("/media/card")
+        }
+    }
+
+    /// A short volume refuses `nle export` by the library's one sentence (the CLI's spelling of the word), before
+    /// `export_verb` makes the directory; `--skip-space-check` turns it into the starting line.
+    #[test]
+    fn striaexportfit_cli_short_is_refused_and_skip_starts() {
+        let (tl, src) = stria::nle_face::synth_fixture();
+        let end = tl.end_playing();
+        let c = words::parse(&["--video", "h264"], &stria::nle_export::PRESETS, Road::Cli, None).unwrap();
+        let e = export_room(&tl, 0..end, &src, &c, &Short).unwrap_err();
+        assert!(e.starts_with("not enough space: this needs ") && e.ends_with("amber usage /media/card. To start anyway: add --skip-space-check"), "{e}");
+        let c = words::parse(&["--video", "h264", "--skip-space-check"], &stria::nle_export::PRESETS, Road::Cli, None).unwrap();
+        let line = export_room(&tl, 0..end, &src, &c, &Short).unwrap().expect("the skipped line");
+        assert!(line.starts_with("not enough space (--skip-space-check): this needs ") && line.ends_with(" is free in /media/card; starting"), "{line}");
     }
 }
 
