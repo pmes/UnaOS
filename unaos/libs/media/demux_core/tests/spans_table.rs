@@ -922,3 +922,36 @@ fn the_page_cache_is_a_measured_choice() {
     let chosen = calls.iter().find(|c| c.0 == demux_core::table_at::PAGE_CACHE).unwrap().1;
     assert!(chosen <= best + best / 20, "the default cache ({}) costs {chosen} calls; the fewest {best}: {calls:?}", demux_core::table_at::PAGE_CACHE);
 }
+
+// ---- SR1486: TABLE-FIRST-PTS ----
+
+/// `pts_range` / `first_pts` equal the min (and max pts + duration) over `track_samples` on every fixture, over bytes,
+/// over a source, and paged; a paged open answers them with no read; an index open is refused by name.
+#[test]
+fn the_first_pts_and_the_range_equal_the_walk_over_the_table() {
+    let _one = one();
+    let mut n = 0;
+    for (name, f) in fixtures() {
+        let Ok(vec) = Demuxer::open(f.clone()) else { continue };
+        let src = Src::new(f.clone(), 32 * 1024);
+        let w = Demuxer::open_at(src.clone(), OpenOptions::default()).unwrap();
+        let p = Demuxer::open_at(src.clone(), paged()).unwrap();
+        for ti in 0..vec.tracks().len() {
+            let lo = vec.track_samples(ti).map(|s| s.pts).min();
+            let hi = vec.track_samples(ti).map(|s| s.pts.saturating_add(s.duration as i64)).max();
+            let want = lo.zip(hi);
+            assert_eq!(vec.pts_range(ti).unwrap(), want, "{name} {ti}: Vec");
+            assert_eq!(vec.first_pts(ti).unwrap(), lo, "{name} {ti}: Vec");
+            assert_eq!(w.pts_range(ti).unwrap(), want, "{name} {ti}: whole over a source");
+            let c0 = src.calls();
+            assert_eq!(p.pts_range(ti).unwrap(), want, "{name} {ti}: paged");
+            assert_eq!(p.first_pts(ti).unwrap(), lo, "{name} {ti}: paged");
+            assert_eq!(src.calls(), c0, "{name} {ti}: no read");
+            n += 1;
+        }
+        assert_eq!(vec.first_pts(vec.tracks().len()).unwrap(), None, "{name}: no such track");
+    }
+    assert!(n >= 30, "{n} tracks compared");
+    let frag = build::mp4_with(&[video(), audio()], &Mp4Options { fragment: 12, ..Default::default() }, &Mp4Extras { mfra: true, ..Default::default() });
+    assert_eq!(Demuxer::open_indexed(frag).unwrap().first_pts(0), Err(Error::Unsupported(demux_core::table_at::WINDOW)));
+}

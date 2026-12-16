@@ -1,0 +1,7 @@
+GO-RED first-pts-is-the-first-key (a paged pts_range answers its first keyframe's pts; applied alone, run, reverted, sha256 checked)
+test the_first_pts_and_the_range_equal_the_walk_over_the_table ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.08s
+thread 'the_first_pts_and_the_range_equal_the_walk_over_the_table' (5853) panicked at unaos/libs/media/demux_core/tests/spans_table.rs:947:13:
+assertion `left == right` failed: prog-hevc-open-gop 0: paged
+  left: Some((2, 24))
+ right: Some((0, 24))
