@@ -55,13 +55,25 @@ impl<T: Copy, const N: usize> Blocks<T, N> {
     pub(crate) fn iter(&self) -> impl Iterator<Item = T> + '_ {
         self.blocks.iter().flat_map(|b| b.iter().copied())
     }
+
+    /// DEMUX-READ-TABLE (SR1476): entry `i` (the reader's random access into its runs and keys).
+    pub(crate) fn get(&self, i: usize) -> Option<T> {
+        self.blocks.get(i / N)?.get(i % N).copied()
+    }
 }
 
-/// Run-length push: `x` extends the last run when equal, else opens a run.
-fn run<T: Copy + PartialEq>(b: &mut Blocks<(u32, T), RUN_BLOCK>, x: T) {
-    match b.last_mut() {
-        Some((n, v)) if *v == x => *n += 1,
-        _ => b.push((1, x)),
+/// DEMUX-READ-TABLE (SR1476): THE run list, `(count, value)` entries in [`RUN_BLOCK`] blocks: the writer pushes one sample
+/// at a time ([`Runs::run`]); the reader (`crate::table_at`) pushes the file's own `stts` / `ctts` / `stsc` entries as they
+/// are on disk and reads them by index.
+pub(crate) type Runs<V> = Blocks<(u32, V), RUN_BLOCK>;
+
+impl<V: Copy + PartialEq> Blocks<(u32, V), RUN_BLOCK> {
+    /// Run-length push: `x` extends the last run when equal, else opens a run.
+    pub(crate) fn run(&mut self, x: V) {
+        match self.last_mut() {
+            Some((n, v)) if *v == x => *n += 1,
+            _ => self.push((1, x)),
+        }
     }
 }
 
@@ -71,8 +83,8 @@ pub(crate) struct Table {
     chunks: Blocks<u32>,
     far: Vec<(u32, u64)>,
     last: u64,
-    stts: Blocks<(u32, u32), RUN_BLOCK>,
-    ctts: Blocks<(u32, i32), RUN_BLOCK>,
+    stts: Runs<u32>,
+    ctts: Runs<i32>,
     any_ctts: bool,
     lead_keys: u32,
     mixed: bool,
@@ -101,8 +113,8 @@ impl Table {
     pub(crate) fn sample(&mut self, size: u32, duration: u32, dts: i64, pts: i64, keyframe: bool) {
         let index = self.sizes.len() as u32;
         self.sizes.push(size);
-        run(&mut self.stts, duration);
-        run(&mut self.ctts, (pts - dts) as i32);
+        self.stts.run(duration);
+        self.ctts.run((pts - dts) as i32);
         self.any_ctts |= pts != dts;
         if !self.mixed {
             if keyframe {

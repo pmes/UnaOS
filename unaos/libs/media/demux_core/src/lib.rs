@@ -72,6 +72,7 @@ pub mod survey;
 /// AETHERMEDIA2 (SR134): WebVTT for `<track>`.
 pub mod vtt;
 pub mod colour;
+pub mod table_at; // DEMUX-READ-TABLE (LEDGER SR1476): a progressive MP4's sample table read where it lies (OpenOptions::paged_table)
 pub mod wav; // STRIAIMPORTWAV (SR889): RIFF/WAVE as a one-track PCM table (Demuxer::open_wav only)
 
 /// Why a file could not be demuxed.
@@ -306,6 +307,8 @@ pub struct Demuxer {
     index: Vec<IndexPoint>,
     /// DEMUXSEEK (SR200): the spans not yet read, on an [`Demuxer::open_indexed`] open; `None` on a full open.
     lazy: Option<Lazy>,
+    /// DEMUX-READ-TABLE (SR1476): a paged open's tables (shared) and this cursor's merge state; `order` stays empty.
+    paged: Option<table_at::Paged>,
 }
 
 /// Which container the bytes are, by signature: ISOBMFF puts a box type at offset 4, EBML starts
@@ -343,14 +346,18 @@ impl Demuxer {
     pub(crate) fn open_store(store: at::Store, opts: OpenOptions, partial: bool, wav: bool) -> Result<Demuxer, Error> {
         let mut f = at::Fetch::source(store.src(), opts.head_max)?;
         let kind = probe(f.get(0, f.len().min(8))?);
-        let parsed = match kind {
-            Some(Format::Mp4) => mp4::parse(&mut f, partial)?,
-            Some(_) => mkv::parse(&mut f)?,
-            None if wav => wav::parse(&mut f, partial)?, // STRIAIMPORTWAV (SR889): open_wav's door; STRIAWAVPARTIAL (SR9951): a partial open clamps the data chunk
+        let paged = (opts.paged_table && !partial).then(|| store.src()); // DEMUX-READ-TABLE (SR1476): opt-in
+        let (parsed, tables) = match kind {
+            Some(Format::Mp4) => mp4::parse(&mut f, partial, paged)?,
+            Some(_) => (mkv::parse(&mut f)?, None),
+            None if wav => (wav::parse(&mut f, partial)?, None), // STRIAIMPORTWAV (SR889): open_wav's door; STRIAWAVPARTIAL (SR9951): a partial open clamps the data chunk
             None => return Err(Error::UnknownFormat),
         };
         let file_len = f.len() as u64;
         drop(f);
+        if let Some(tables) = tables {
+            return Ok(Demuxer::open_paged(store, opts, parsed, tables)); // DEMUX-READ-TABLE (SR1476)
+        }
         let Parsed { format, mut tracks, mut samples, declared_duration_ns, edits } = parsed;
         if partial {
             let len = file_len;
@@ -376,7 +383,7 @@ impl Demuxer {
             }
         }
         let decode_time = alloc::vec![if format == Format::Mp4 { DecodeTime::Stored } else { DecodeTime::Presentation }; tracks.len()];
-        Ok(Demuxer { store, opts, index_ok: true, win: Vec::new(), format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None })
+        Ok(Demuxer { store, opts, index_ok: true, win: Vec::new(), format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None, paged: None })
     }
 
     pub fn format(&self) -> Format {
@@ -418,6 +425,7 @@ impl Demuxer {
             edits: self.edits.clone(),
             index: self.index.clone(),
             lazy: self.lazy.clone(),
+            paged: self.paged.as_ref().map(|p| p.share()), // DEMUX-READ-TABLE (SR1476): the tables through an Arc, never a copy
         }
     }
     /// VPLAYAUDIO (rmbp B475): a sample's payload as a slice of the file (no copy; no `frame_prefix`).
@@ -473,16 +481,18 @@ impl Demuxer {
     }
     pub fn rewind(&mut self) {
         self.pos = 0;
+        self.paged_rewind(); // DEMUX-READ-TABLE (SR1476)
     }
 
     /// AETHERMEDIA2 (SR134): the cursor — the index into [`Demuxer::samples`] of the next packet.
     pub fn position(&self) -> usize {
-        self.pos
+        self.paged_position().unwrap_or(self.pos) // DEMUX-READ-TABLE (SR1476): a paged open's merged index
     }
 
     /// AETHERMEDIA2 (SR134): move the cursor (a player resuming in a rebuilt demuxer after an append).
     pub fn set_position(&mut self, pos: usize) {
         self.pos = pos.min(self.order.len());
+        self.paged_set_position(pos); // DEMUX-READ-TABLE (SR1476)
     }
 
     /// AETHERMEDIA2 (SR134): a demuxer over coded frames already in hand (an MSE track buffer):
@@ -534,7 +544,7 @@ impl Demuxer {
         let order = merge(&tracks, per);
         let decode_time = alloc::vec![if format == Format::Mp4 { DecodeTime::Stored } else { DecodeTime::Presentation }; tracks.len()];
         let edits = alloc::vec![Vec::new(); tracks.len()];
-        Demuxer { store: at::Store::Mem(Arc::new(data)), opts: OpenOptions::default(), index_ok: true, win: Vec::new(), format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None }
+        Demuxer { store: at::Store::Mem(Arc::new(data)), opts: OpenOptions::default(), index_ok: true, win: Vec::new(), format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None, paged: None }
     }
     /// Seek to the last keyframe of the reference track (first video track, else track 0) whose
     /// presentation time is ≤ `target_ns` (the first keyframe if none is). Packets of every track
@@ -554,6 +564,9 @@ impl Demuxer {
     pub fn seek_track(&mut self, ref_idx: usize, target_ns: i64) -> Option<i64> {
         if ref_idx >= self.tracks.len() {
             return None;
+        }
+        if self.paged.is_some() {
+            return self.paged_seek(ref_idx, target_ns); // DEMUX-READ-TABLE (SR1476): the keyframe from memory, the merge state set
         }
         if self.lazy.is_some() {
             self.load_at(ref_idx, target_ns).ok()?; // DEMUXSEEK (SR200): the index jumps to the span
@@ -815,6 +828,7 @@ impl Demuxer {
             edits,
             index,
             lazy: Some(Lazy { spans, loaded: 0..0, reader, visits }),
+            paged: None,
         })
     }
 
@@ -1035,7 +1049,7 @@ impl Demuxer {
         self.index_ok
     }
     fn note_span_error(&mut self, e: &Error) {
-        if matches!(e, Error::Invalid(m) if *m == mp4::NOT_A_MOOF || *m == mkv::NOT_A_CLUSTER || *m == mkv::CLUSTERS_OUT_OF_ORDER) {
+        if matches!(e, Error::Invalid(m) if *m == mp4::NOT_A_MOOF || *m == table_at::PAST || *m == mkv::NOT_A_CLUSTER || *m == mkv::CLUSTERS_OUT_OF_ORDER) {
             self.index_ok = false;
         }
     }
@@ -1183,3 +1197,21 @@ fn sp_scale(sp: &mkv::Spans) -> u64 {
     sp.scale().max(1)
 }
 
+
+// ---- DEMUX-READ-TABLE (LEDGER SR1476): the open over paged tables (named tail block) ----
+
+impl Demuxer {
+    /// A paged open: each track's count and span from its table (found at open, no sample held), the cursor at the start.
+    fn open_paged(store: at::Store, opts: OpenOptions, parsed: Parsed, tables: Vec<table_at::TableAt>) -> Demuxer {
+        let Parsed { format, mut tracks, declared_duration_ns, edits, .. } = parsed;
+        for (t, tab) in tracks.iter_mut().zip(&tables) {
+            t.sample_count = tab.n;
+            if tab.n > 0 {
+                t.duration_ns = t.timebase.to_ns(tab.max_end.saturating_sub(tab.min_pts)).max(0) as u64; // as open_store's
+            }
+        }
+        let decode_time = alloc::vec![DecodeTime::Stored; tracks.len()];
+        let paged = Some(table_at::Paged::new(tables, opts.page_cache));
+        Demuxer { store, opts, index_ok: true, win: Vec::new(), format, tracks, order: Vec::new(), pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None, paged }
+    }
+}

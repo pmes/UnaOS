@@ -15,7 +15,7 @@ use crate::TrackKind;
 mod fmp4;
 mod frag;
 mod moov;
-mod table;
+pub(crate) mod table; // DEMUX-READ-TABLE (SR1476): the run types the reader shares
 pub use fmp4::{Fmp4Stream, FragRule}; // STREAM-FMP4 (SR1404): the streamed fragmented MP4
 #[cfg(test)]
 use moov::udta_chpl;
