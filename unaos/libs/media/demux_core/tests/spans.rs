@@ -414,7 +414,7 @@ fn the_index_open_reads_a_constant_whatever_the_number_of_fragments() {
 #[test]
 fn an_element_above_the_cap_is_refused_naming_its_size_and_the_cap() {
     let f = build::mp4(&[video(), audio()], &Mp4Options::default());
-    let r = Demuxer::open_at(Src::new(f.clone(), 32 * 1024), demux_core::OpenOptions { head_max: 1024 });
+    let r = Demuxer::open_at(Src::new(f.clone(), 32 * 1024), demux_core::OpenOptions { head_max: 1024, ..Default::default() });
     match r {
         Err(Error::TooBig { what: "moov", asked, cap: 1024 }) => assert!(asked > 1024),
         other => panic!("{}", answer(&other)),

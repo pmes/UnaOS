@@ -714,6 +714,10 @@ pub(crate) struct IndexedOpen {
     /// `[start, end)` file ranges in file order, each a run of Clusters / moofs beginning at an index position.
     pub spans: Vec<(u64, u64)>,
     pub reader: SpanReader,
+    /// DEMUX-MKV-NOCUES (SR1474): a cue-less open's validated Clusters (by position; `spans` mirrors them); empty else.
+    pub visits: Vec<mkv::Visit>,
+    /// SR1474: the end of the last Cluster when Info states no Duration (a cue-less open's scan).
+    pub scanned_ns: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -728,6 +732,9 @@ struct Lazy {
     spans: Vec<(u64, u64)>,
     loaded: core::ops::Range<usize>,
     reader: SpanReader,
+    /// DEMUX-MKV-NOCUES (SR1474): a cue-less open's Clusters visited so far, by position (`spans[k]` is `visits[k]`'s
+    /// `(pos, end)`; an unknown end is `u64::MAX` until parsed); empty for an open by Cues / sidx / mfra.
+    visits: Vec<mkv::Visit>,
 }
 
 impl Demuxer {
@@ -778,7 +785,7 @@ impl Demuxer {
         let kind = probe(f.get(0, f.len().min(8))?);
         let io = match kind {
             Some(Format::Mp4) => mp4::parse_index(&mut f),
-            Some(_) => mkv::parse_index(&mut f),
+            Some(_) => mkv::parse_index(&mut f, &opts),
             None => return Err(Error::UnknownFormat),
         };
         drop(f);
@@ -786,13 +793,13 @@ impl Demuxer {
             Err(e @ Error::Read(_)) => return Err(e),
             r => r.ok().flatten(),
         };
-        let Some(IndexedOpen { parsed, index, spans, reader }) = io else {
+        let Some(IndexedOpen { parsed, index, spans, reader, visits, scanned_ns }) = io else {
             return Demuxer::open_store(store, opts, false, false);
         };
         let Parsed { format, mut tracks, declared_duration_ns, edits, .. } = parsed;
         for t in tracks.iter_mut() {
             t.sample_count = 0;
-            t.duration_ns = declared_duration_ns.unwrap_or(0);
+            t.duration_ns = declared_duration_ns.or(scanned_ns).unwrap_or(0); // SR1474: a cue-less open's scanned end
         }
         let decode_time = alloc::vec![if format == Format::Mp4 { DecodeTime::Stored } else { DecodeTime::Presentation }; tracks.len()];
         Ok(Demuxer {
@@ -807,7 +814,7 @@ impl Demuxer {
             decode_time,
             edits,
             index,
-            lazy: Some(Lazy { spans, loaded: 0..0, reader }),
+            lazy: Some(Lazy { spans, loaded: 0..0, reader, visits }),
         })
     }
 
@@ -831,6 +838,9 @@ impl Demuxer {
     /// sample table, replacing the loaded window, and put the cursor at its start. A full open is left as it is.
     pub fn load_at(&mut self, track_index: usize, target_ns: i64) -> Result<(), Error> {
         let Some(lz) = self.lazy.as_ref() else { return Ok(()) };
+        if !lz.visits.is_empty() {
+            return self.load_at_probed(track_index, target_ns).inspect_err(|e| self.note_span_error(e)); // SR1475
+        }
         let own = self.index.iter().any(|x| x.track_index == track_index);
         let best = self
             .index
@@ -854,6 +864,9 @@ impl Demuxer {
     /// DEMUX-READ-SPANS (SR1425): `Err` only for a read fault (the stream does not end: the next ask reads again).
     fn load_next(&mut self) -> Result<(), Error> {
         let Some(lz) = self.lazy.as_ref() else { return Ok(()) };
+        if !lz.visits.is_empty() {
+            return self.load_next_probed(); // SR1474
+        }
         let k = lz.loaded.end;
         if k >= lz.spans.len() {
             return Ok(());
@@ -891,6 +904,12 @@ impl Demuxer {
             SpanReader::Mkv(sp) => mkv::load_span(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, from as usize, to as usize, last)?,
             SpanReader::Mp4(sp) => mp4::load_span(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, from as usize, to as usize)?,
         };
+        self.finish_span(&mut per)?;
+        Ok(per)
+    }
+
+    /// A loaded span's decode times derived (Matroska) and every sample inside the file.
+    fn finish_span(&self, per: &mut [Vec<Sample>]) -> Result<(), Error> {
         for (ti, v) in per.iter_mut().enumerate() {
             if let Some(DecodeTime::Derived(d)) = self.decode_time.get(ti) {
                 mkv::derive_dts(v, *d);
@@ -902,7 +921,7 @@ impl Demuxer {
                 }
             }
         }
-        Ok(per)
+        Ok(())
     }
 
     /// DEMUXSEEK (SR200), the LEADSKIP rule for [`Demuxer::samples_from`]: `s` follows the start `key` in decode order inside
@@ -1016,8 +1035,151 @@ impl Demuxer {
         self.index_ok
     }
     fn note_span_error(&mut self, e: &Error) {
-        if matches!(e, Error::Invalid(m) if *m == mp4::NOT_A_MOOF || *m == mkv::NOT_A_CLUSTER) {
+        if matches!(e, Error::Invalid(m) if *m == mp4::NOT_A_MOOF || *m == mkv::NOT_A_CLUSTER || *m == mkv::CLUSTERS_OUT_OF_ORDER) {
             self.index_ok = false;
         }
     }
 }
+
+// ---- DEMUX-MKV-NOCUES (LEDGER SR1474 / SR1475): a cue-less open's window (named tail block) ----
+
+impl Demuxer {
+    /// SR1474: the visit list gains `v` (kept by position, `spans` mirrored, the loaded window's indices kept); its index.
+    fn add_visit(&mut self, v: mkv::Visit) -> usize {
+        let Some(lz) = self.lazy.as_mut() else { return 0 };
+        match lz.visits.binary_search_by_key(&v.pos, |x| x.pos) {
+            Ok(i) => {
+                if let (None, Some(e)) = (lz.visits[i].end, v.end) {
+                    lz.visits[i].end = Some(e);
+                    lz.spans[i].1 = e;
+                }
+                i
+            }
+            Err(i) => {
+                lz.visits.insert(i, v);
+                lz.spans.insert(i, (v.pos, v.end.unwrap_or(u64::MAX)));
+                if !lz.loaded.is_empty() && i <= lz.loaded.start {
+                    lz.loaded = lz.loaded.start + 1..lz.loaded.end + 1;
+                } else if i < lz.loaded.end {
+                    lz.loaded.end += 1;
+                }
+                i
+            }
+        }
+    }
+
+    /// SR1474: visited Cluster `k` read into samples (its end recorded), checked as any span is.
+    fn read_cluster(&mut self, k: usize) -> Result<Vec<Vec<Sample>>, Error> {
+        let lz = self.lazy.as_ref().ok_or(Error::Invalid("not an indexed open"))?;
+        let SpanReader::Mkv(sp) = &lz.reader else { return Err(Error::Invalid("not a cue-less open")) };
+        let pos = lz.spans.get(k).ok_or(Error::Invalid(mkv::NOT_A_CLUSTER))?.0;
+        let (mut per, end) = mkv::load_cluster(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, pos as usize)?;
+        self.finish_span(&mut per)?;
+        if let Some(lz) = self.lazy.as_mut() {
+            lz.spans[k].1 = end;
+            lz.visits[k].end = Some(end);
+        }
+        Ok(per)
+    }
+
+    /// SR1474: the Cluster after the loaded window (found by the Segment's sizes, one header read), appended.
+    fn load_next_probed(&mut self) -> Result<(), Error> {
+        let Some(lz) = self.lazy.as_ref() else { return Ok(()) };
+        let k = lz.loaded.end;
+        if k > 0 {
+            let prev_end = lz.spans[k - 1].1;
+            if lz.spans.get(k).is_none_or(|s| s.0 != prev_end) {
+                let SpanReader::Mkv(sp) = &lz.reader else { return Ok(()) };
+                let next = mkv::next_visit(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, prev_end as usize);
+                match next {
+                    Ok(Some(v)) => {
+                        self.add_visit(v);
+                    }
+                    Ok(None) => return Ok(()),
+                    Err(e @ Error::Read(_)) => return Err(e),
+                    Err(e) => {
+                        self.note_span_error(&e);
+                        return Ok(()); // a Cluster that will not validate ends the stream, as a span that will not read
+                    }
+                }
+            }
+        }
+        let k = self.lazy.as_ref().map_or(0, |lz| lz.loaded.end);
+        if k >= self.lazy.as_ref().map_or(0, |lz| lz.spans.len()) {
+            return Ok(());
+        }
+        let per = match self.read_cluster(k) {
+            Ok(per) => per,
+            Err(e @ Error::Read(_)) => return Err(e),
+            Err(e) => {
+                self.note_span_error(&e);
+                if let Some(lz) = self.lazy.as_mut() {
+                    lz.loaded.end = lz.spans.len();
+                }
+                return Ok(());
+            }
+        };
+        let more = merge(&self.tracks, per);
+        self.order.extend(more);
+        if let Some(lz) = self.lazy.as_mut() {
+            lz.loaded = if lz.loaded.is_empty() { k..k + 1 } else { lz.loaded.start..k + 1 };
+        }
+        Ok(())
+    }
+
+    /// SR1475: the window of a cue-less seek: the last Cluster at or before `target_ns` ([`mkv::probe_find`]), widened back
+    /// Cluster by Cluster until it holds the reference track's keyframe at or before the target (the one the full walk's
+    /// seek lands on).
+    fn load_at_probed(&mut self, track_index: usize, target_ns: i64) -> Result<(), Error> {
+        let (v, found) = {
+            let lz = self.lazy.as_ref().ok_or(Error::Invalid("not an indexed open"))?;
+            let SpanReader::Mkv(sp) = &lz.reader else { return Err(Error::Invalid("not a cue-less open")) };
+            let target = (target_ns.max(0) as u64) / sp_scale(sp);
+            let mut found = Vec::new();
+            let v = mkv::probe_find(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, &lz.visits, target, &mut found)?;
+            (v, found)
+        };
+        for x in found {
+            self.add_visit(x);
+        }
+        let mut k = self.add_visit(v);
+        let per = self.read_cluster(k)?;
+        self.order = merge(&self.tracks, per);
+        self.pos = 0;
+        if let Some(lz) = self.lazy.as_mut() {
+            lz.loaded = k..k + 1;
+        }
+        let tb = self.tracks.get(track_index).map(|t| t.timebase);
+        loop {
+            let has_key = tb.is_none_or(|tb| self.order.iter().any(|s| s.track_index == track_index && s.keyframe && tb.to_ns(s.pts) <= target_ns));
+            if has_key || k == 0 {
+                return Ok(());
+            }
+            let prev = {
+                let lz = self.lazy.as_ref().ok_or(Error::Invalid("not an indexed open"))?;
+                let SpanReader::Mkv(sp) = &lz.reader else { return Ok(()) };
+                let (pos, end) = lz.spans[k];
+                if lz.spans[k - 1].1 == pos {
+                    Some(lz.visits[k - 1])
+                } else {
+                    let hint = if end == u64::MAX { 0 } else { (end - pos) as usize };
+                    mkv::prev_visit(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, lz.visits[0].pos as usize, pos as usize, hint)?
+                }
+            };
+            let Some(pv) = prev else { return Ok(()) };
+            k = self.add_visit(pv);
+            let per = self.read_cluster(k)?;
+            let mut o = merge(&self.tracks, per);
+            o.extend(core::mem::take(&mut self.order));
+            self.order = o;
+            if let Some(lz) = self.lazy.as_mut() {
+                lz.loaded.start = k;
+            }
+        }
+    }
+}
+
+fn sp_scale(sp: &mkv::Spans) -> u64 {
+    sp.scale().max(1)
+}
+

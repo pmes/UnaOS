@@ -96,11 +96,28 @@ pub struct OpenOptions {
     /// smaller cap; a larger element is refused as [`Error::TooBig`] naming the size asked and the cap. A memory open
     /// borrows its elements and is never capped.
     pub head_max: u64,
+    /// DEMUX-MKV-NOCUES (LEDGER SR1474): a Matroska / WebM without Cues opens by its head through
+    /// [`crate::Demuxer::open_indexed_at`] (its Clusters found as they are visited) instead of the whole walk. OPT-IN
+    /// (false by default, today's whole walk) until the editor's switch (NOCUES-EDITOR) is proven.
+    pub cueless_lazy: bool,
+    /// SR1475: the bytes one resync read scans for a Cluster ID while a cue-less seek probes ([`RESYNC_WINDOW`]).
+    pub resync_window: u32,
+    /// SR1475: the most bytes one resync scans; past it the load is refused by name ([`RESYNC_MAX`]).
+    pub resync_max: u64,
+    /// SR1474: the backward scan for the last Cluster when Info states no Duration ([`LAST_SCAN`]).
+    pub last_scan: u64,
 }
+
+/// SR1475: the resync read's size (measured against 256 KiB and 1 MiB: tests/spans_heap.rs, the cue-less seek table).
+pub const RESYNC_WINDOW: u32 = 32 * 1024;
+/// SR1475: the most one resync scans (a Cluster of 16 MiB is 2 s at 64 Mb/s).
+pub const RESYNC_MAX: u64 = 16 << 20;
+/// SR1474: the backward scan for the last Cluster.
+pub const LAST_SCAN: u64 = 8 << 20;
 
 impl Default for OpenOptions {
     fn default() -> Self {
-        OpenOptions { head_max: HEAD_MAX }
+        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN }
     }
 }
 

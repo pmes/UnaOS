@@ -1118,7 +1118,7 @@ pub(crate) fn parse_index(f: &mut Fetch) -> Result<Option<IndexedOpen>, Error> {
         edits.push(t.edits);
     }
     let parsed = Parsed { format: Format::Mp4, tracks, samples: alloc::vec![Vec::new(); n], declared_duration_ns: declared, edits };
-    Ok(Some(IndexedOpen { parsed, index, spans, reader: SpanReader::Mp4(sp) }))
+    Ok(Some(IndexedOpen { parsed, index, spans, reader: SpanReader::Mp4(sp), visits: Vec::new(), scanned_ns: None }))
 }
 
 /// DEMUXSEEK (SR200): one span `[from, to)` of an indexed open — each `moof` through [`parse_moof`] (a `moof` without a
