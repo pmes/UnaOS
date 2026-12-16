@@ -24,7 +24,7 @@ use std::time::Instant;
 use doc_core::{Limits, Solved, StudyOut, StudyStage, read, replay, solve_study_watched};
 use fea_core::Road;
 
-const LIM: Limits = Limits { elements: 50_000_000, bytes: 1 << 34 };
+const LIM: Limits = Limits::new(50_000_000, 1 << 34);
 const HEAD: &str = "vug-doc version=1 lin=1e-6 ang=1e-9\n";
 
 fn rect(sk: &str, z: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> String {

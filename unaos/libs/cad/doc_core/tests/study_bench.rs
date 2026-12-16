@@ -25,7 +25,7 @@ use doc_core::{Limits, Solved, StudyFault, StudyOut, Whose, read, replay, replay
 use fea_core::{Load, Ref, StudyResult, Support, VolMesh};
 use brep_core::Vec3;
 
-const LIM: Limits = Limits { elements: 50_000_000, bytes: 1 << 34 };
+const LIM: Limits = Limits::new(50_000_000, 1 << 34);
 const HEAD: &str = "vug-doc version=1 lin=1e-6 ang=1e-9\n";
 const E: f64 = 210000.0;
 const NU: f64 = 0.3;
@@ -315,11 +315,11 @@ fn p8_the_machine_and_the_document_limits() {
     let mut shown = String::new();
     // The worked cantilever (no caps) solves on a machine with a 64 MiB window.
     let s = study(&bar("100", "5", tail));
-    let small = Limits { elements: 1_000_000, bytes: 64 << 20 };
+    let small = Limits::new(1_000_000, 64 << 20);
     let ok = solve_study(&s, small, t).unwrap();
     println!("64 MiB window: {} solved, {} bytes", ok.mesh, ok.result.cost.bytes + ok.mesh.mesh().heap_bytes());
     // Elements: the machine's limit, the document's cap, and the smaller of the two.
-    let few = Limits { elements: 100, bytes: 1 << 34 };
+    let few = Limits::new(100, 1 << 34);
     let e = solve_study(&s, few, t).unwrap_err();
     assert!(matches!(e, StudyFault::TooLarge { what: "elements", cap: 100, whose: Whose::Machine, .. }), "{e:?}");
     shown.push_str(&format!("{e}\n"));
@@ -333,7 +333,7 @@ fn p8_the_machine_and_the_document_limits() {
     let e = solve_study(&loose, few, t).unwrap_err();
     assert!(matches!(e, StudyFault::TooLarge { cap: 100, whose: Whose::Machine, .. }), "the machine's 100 under the document's 5000: {e:?}");
     // Bytes: the machine's, the document's, and the mesh counted in them.
-    let tight = Limits { elements: 1_000_000, bytes: 2_000_000 };
+    let tight = Limits::new(1_000_000, 2_000_000);
     let e = solve_study(&s, tight, t).unwrap_err();
     let StudyFault::TooLarge { what: "bytes", needed, cap: 2_000_000, whose: Whose::Machine, .. } = e else { panic!("{e:?}") };
     assert!(needed > 2_000_000 && needed as usize >= ok.mesh.mesh().heap_bytes());
@@ -342,7 +342,7 @@ fn p8_the_machine_and_the_document_limits() {
     let e = solve_study(&budget, small, t).unwrap_err();
     assert!(matches!(e, StudyFault::TooLarge { what: "bytes", cap: 2_000_000, whose: Whose::Document, .. }), "{e:?}");
     shown.push_str(&format!("{e}\n"));
-    let e = solve_study(&s, Limits { elements: 1_000_000, bytes: 1000 }, t).unwrap_err();
+    let e = solve_study(&s, Limits::new(1_000_000, 1000), t).unwrap_err();
     assert!(matches!(e, StudyFault::TooLarge { what: "bytes", cap: 1000, .. }), "the mesh alone is past 1000 bytes: {e:?}");
     // A fea refusal names its statement and its face as written: a load and a support on the two parts of ONE merged
     // face (a flush join), and a mesh refusal names the study.

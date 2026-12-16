@@ -309,7 +309,7 @@ fn a_mesh_refusal_names_the_bodys_entity_by_its_word() {
         tri("s5", (0.0, 0.0), (20.0, 0.0), (0.0, 10.0)),
         notch(-1.0, -1.0, -1.0, 3.0, 3.0, 12.0)
     );
-    let lim = doc_core::Limits { elements: 50_000_000, bytes: 1 << 34 };
+    let lim = doc_core::Limits::new(50_000_000, 1 << 34);
     let mut shown = String::new();
     // A 20 x 10 box extruded 25 degrees off the vertical: every face corner 65 degrees or more (at the 60 limit or
     // over), its cap-to-side edges 65 degrees (under 90).

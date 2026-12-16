@@ -23,7 +23,7 @@ use core::fmt;
 
 use crate::Tol;
 use crate::replay::{StudyOut, StudySweep};
-use fea_core::{FeaError, SolveRefusal, Study, StudyResult};
+use fea_core::{Companion, FeaError, Level, PeakTrust, SolveRefusal, Study, StudyResult, Unchecked, peak_trust};
 use volmesh_core::{BodyMesh, GeneralOptions, MeshParams, Refusal as MeshRefusal, SizeField, Sweep, VolMesh};
 
 /// FEAROUNDHOLE (LEDGER SR1409): the grade a study meshes the GENERAL road at (volmesh_core's `DEFAULT_GRADE` 1.3 stays
@@ -41,6 +41,8 @@ pub enum StudyStage {
     Factoring,
     Iterating,
     Recovering,
+    /// FEA-PEAK-ESTIMATE (LEDGER SR1428): the same study on a coarser mesh, after the study's own result is whole.
+    CheckingPeak,
 }
 
 impl StudyStage {
@@ -52,6 +54,7 @@ impl StudyStage {
             StudyStage::Factoring => "factoring the stiffness (the direct solve)",
             StudyStage::Iterating => "solving (iterating)",
             StudyStage::Recovering => "recovering the stresses and the error estimate",
+            StudyStage::CheckingPeak => "checking the peak on a coarser mesh",
         }
     }
     fn of(s: fea_core::Stage) -> StudyStage {
@@ -63,13 +66,15 @@ impl StudyStage {
         }
     }
     /// The share of the whole study a stage spans (a face's one bar): meshing 0..0.1, assembling 0.1..0.2, the solve
-    /// 0.2..0.9, recovering 0.9..1.
+    /// 0.2..0.9, recovering 0.9..1; the check of the peak comes after the study is whole and holds the bar at 1 (its own
+    /// stage in words).
     fn span(&self) -> (f64, f64) {
         match self {
             StudyStage::Meshing => (0.0, 0.1),
             StudyStage::Assembling => (0.1, 0.2),
             StudyStage::Factoring | StudyStage::Iterating => (0.2, 0.9),
             StudyStage::Recovering => (0.9, 1.0),
+            StudyStage::CheckingPeak => (1.0, 1.0),
         }
     }
 }
@@ -85,11 +90,26 @@ pub struct Progress {
 }
 
 /// The machine's limits, the caller's: the largest element count the mesher may make and the bytes the mesh and the
-/// study may hold together.
+/// study may hold together; FEA-PEAK-ESTIMATE (LEDGER SR1428): the largest coarser mesh, in degrees of freedom, whose
+/// check of the peak runs by itself after a study ([`CHECK_DOFS`] by [`Limits::new`]; 0: never by itself; a larger mesh
+/// is checked on request, [`check_peak`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     pub elements: u64,
     pub bytes: usize,
+    pub check_dofs: u64,
+}
+
+/// FEA-PEAK-ESTIMATE (LEDGER SR1428): the default of [`Limits::check_dofs`]. Measured in release: the coarser meshes of
+/// the Lamé, Kirsch, lug and round-hole studies at 1,530 to 11,028 degrees of freedom solved in 0.05 to 0.68 s, 5 to 33 %
+/// of their studies; 20,000 keeps the check near a second in release (about ten times that in the unoptimised profile).
+pub const CHECK_DOFS: u64 = 20_000;
+
+impl Limits {
+    /// The machine's element and byte limits with the default automatic check ([`CHECK_DOFS`]).
+    pub const fn new(elements: u64, bytes: usize) -> Limits {
+        Limits { elements, bytes, check_dofs: CHECK_DOFS }
+    }
 }
 
 /// Whose limit refused a study for size.
@@ -101,11 +121,14 @@ pub enum Whose {
     Document,
 }
 
-/// A solved study: the mesh (its road and statistics) and fea_core's result.
+/// A solved study: the mesh (its road and statistics) and fea_core's result; FEA-PEAK-ESTIMATE (LEDGER SR1428): how far
+/// its peak can be trusted (fea_core `peak_trust`, its sentences built there), a result property: nothing is written
+/// in the document.
 #[derive(Clone, Debug)]
 pub struct Solved {
     pub mesh: BodyMesh,
     pub result: StudyResult,
+    pub peak: PeakTrust,
 }
 
 /// Why a study did not solve, by name, at the statement it is about.
@@ -181,22 +204,86 @@ pub fn solve_study(s: &StudyOut, limits: Limits, tol: Tol) -> Result<Solved, Stu
 /// not watched inside), and at every fea_core check ([`fea_core::run_watched`]); false stops the study:
 /// [`StudyFault::Stopped`], no result, nothing held. No thread: the closure is the only seam. A watch that always
 /// continues is [`solve_study`], bit for bit. The general road meshes at [`STUDY_GENERAL_GRADE`].
+///
+/// FEA-PEAK-ESTIMATE (LEDGER SR1428): once the study's result is whole, the check of its peak ([`check_peak`] without a
+/// third level) runs BY ITSELF when the coarser mesh has at most `limits.check_dofs` degrees of freedom (counted when it
+/// is meshed, before it is solved; the mesher is capped at a third of that many elements, so a larger one stops at its
+/// estimate), through the same watch as stage `CheckingPeak`; otherwise `Solved::peak` says why it did not run. A stop,
+/// a refusal or a larger mesh in the check never changes the study's result and is never a fault of the study.
 pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMut(&Progress) -> bool) -> Result<Solved, StudyFault> {
     let stopped = |stage: StudyStage| StudyFault::Stopped { study: s.id.clone(), line: s.line, stage };
     let mut reached = 0.0f64;
-    let mut tell = |stage: StudyStage, inner: Option<f64>, words: String| -> bool {
-        let (a, b) = stage.span();
-        reached = reached.max(a + (b - a) * inner.unwrap_or(0.0).clamp(0.0, 1.0));
-        watch(&Progress { stage, fraction: reached, words })
+    let mut stopped_at: Option<StudyStage> = None;
+    let (mesh, result) = {
+        let mut tell = |stage: StudyStage, inner: Option<f64>, words: String| -> bool {
+            let (a, b) = stage.span();
+            reached = reached.max(a + (b - a) * inner.unwrap_or(0.0).clamp(0.0, 1.0));
+            let go = watch(&Progress { stage, fraction: reached, words });
+            if !go {
+                stopped_at = Some(stage);
+            }
+            go
+        };
+        if !tell(StudyStage::Meshing, Some(0.0), String::from("meshing")) {
+            return Err(stopped(StudyStage::Meshing));
+        }
+        let ecap = cap(limits.elements, s.elements);
+        let bcap = cap(limits.bytes as u64, s.budget);
+        match mesh_and_run(s, s.h, s.quarter, ecap, bcap, None, tol, &mut tell) {
+            Ok(x) => {
+                let _ = tell(StudyStage::Recovering, Some(1.0), String::from("done"));
+                x
+            }
+            Err(Level2::Fault(f)) => return Err(f),
+            Err(Level2::Stopped(stage)) => return Err(stopped(stage)),
+            Err(Level2::Dofs(_)) => unreachable!("the study's own mesh has no degree-of-freedom cap"),
+        }
     };
-    if !tell(StudyStage::Meshing, Some(0.0), String::from("meshing")) {
-        return Err(stopped(StudyStage::Meshing));
-    }
-    let (ecap, ewhose) = cap(limits.elements, s.elements);
-    let (bcap, bwhose) = cap(limits.bytes as u64, s.budget);
-    let too = |what: &'static str, needed: u64, cap: u64, whose: Whose| StudyFault::TooLarge { study: s.id.clone(), line: s.line, what, needed, cap, whose };
-    let params = MeshParams { h: s.h, max_elements: ecap };
-    let field = SizeField { per_quarter_turn: s.quarter, faces: Vec::new(), grade: volmesh_core::DEFAULT_GRADE };
+    let peak = if limits.check_dofs == 0 {
+        fine_only(s, &mesh, &result, tol, Unchecked::Off)
+    } else if stopped_at.is_some() {
+        fine_only(s, &mesh, &result, tol, Unchecked::Stopped)
+    } else {
+        check(s, &mesh, &result, limits, tol, Some(limits.check_dofs), false, watch)
+    };
+    Ok(Solved { mesh, result, peak })
+}
+
+/// FEA-PEAK-ESTIMATE (LEDGER SR1428): THE CHECK OF A SOLVED STUDY'S PEAK, on request: the same study on a mesh at twice
+/// the element size and half the segments per quarter turn (and, with `third`, at four times and a quarter), meshed
+/// and solved under the same `limits` (the element and byte caps, the document's caps, fea_core's road rule) with the
+/// study's own mesh and result held, then fea_core `peak_trust`. The watch is asked as stage `CheckingPeak`; false
+/// stops the check (`Unchecked::Stopped`), holding nothing of it. Never a fault: every refusal is a sentence of the
+/// returned statement. `solved` is not changed.
+pub fn check_peak(s: &StudyOut, solved: &Solved, limits: Limits, tol: Tol, third: bool, watch: &mut dyn FnMut(&Progress) -> bool) -> PeakTrust {
+    check(s, &solved.mesh, &solved.result, limits, tol, None, third, watch)
+}
+
+/// What one mesh-and-solve did not return.
+enum Level2 {
+    Fault(StudyFault),
+    Stopped(StudyStage),
+    /// The mesh has this many degrees of freedom, past the caller's cap: not solved.
+    Dofs(u64),
+}
+
+/// ONE mesh and solve of `s` at `h` / `quarter` under the element cap `ecap` and the byte cap `bcap` (each with whose),
+/// and, when given, a cap on the mesh's degrees of freedom checked before the solve; the progress through `tell`.
+#[allow(clippy::too_many_arguments)]
+fn mesh_and_run(
+    s: &StudyOut,
+    h: f64,
+    quarter: Option<u32>,
+    ecap: (u64, Whose),
+    bcap: (u64, Whose),
+    dof_cap: Option<u64>,
+    tol: Tol,
+    tell: &mut dyn FnMut(StudyStage, Option<f64>, String) -> bool,
+) -> Result<(BodyMesh, StudyResult), Level2> {
+    let ((ecap, ewhose), (bcap, bwhose)) = (ecap, bcap);
+    let too = |what: &'static str, needed: u64, cap: u64, whose: Whose| Level2::Fault(StudyFault::TooLarge { study: s.id.clone(), line: s.line, what, needed, cap, whose });
+    let params = MeshParams { h, max_elements: ecap };
+    let field = SizeField { per_quarter_turn: quarter, faces: Vec::new(), grade: volmesh_core::DEFAULT_GRADE };
     let meshed = match &s.sweep {
         Some(StudySweep::Extrude { profile, frame, dir, length }) => {
             let sw = Sweep::Extrude { profile, frame: *frame, dir: *dir, length: *length };
@@ -215,29 +302,131 @@ pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut d
     let mesh = match meshed {
         Ok(m) => m,
         Err(MeshRefusal::TooLarge { elements, budget }) => return Err(too("elements", elements, budget, ewhose)),
-        Err(MeshRefusal::Stopped { .. }) => return Err(stopped(StudyStage::Meshing)),
-        Err(refusal) => return Err(mesh_fault(s, refusal)),
+        Err(MeshRefusal::Stopped { .. }) => return Err(Level2::Stopped(StudyStage::Meshing)),
+        Err(refusal) => return Err(Level2::Fault(mesh_fault(s, refusal))),
     };
     let held = mesh.mesh().heap_bytes() as u64;
     if held > bcap {
         return Err(too("bytes", held, bcap, bwhose));
     }
     if !tell(StudyStage::Meshing, Some(1.0), String::from("meshed")) {
-        return Err(stopped(StudyStage::Meshing));
+        return Err(Level2::Stopped(StudyStage::Meshing));
     }
     let study = s.study(mesh.mesh(), (bcap - held) as usize, tol);
+    if let Some(c) = dof_cap {
+        let m = mesh.mesh();
+        let active = if study.order == fea_core::Order::T10 { m.nodes.len() } else { m.corners as usize };
+        let dofs = 3 * active as u64;
+        if dofs > c {
+            return Err(Level2::Dofs(dofs));
+        }
+    }
     let mut fw = |p: fea_core::Progress| tell(StudyStage::of(p.stage), p.fraction, p.words());
     match fea_core::run_watched(&study, &mut fw) {
-        Ok(result) => {
-            let _ = tell(StudyStage::Recovering, Some(1.0), String::from("done"));
-            Ok(Solved { mesh, result })
-        }
-        Err(FeaError::Stopped { stage }) => Err(stopped(StudyStage::of(stage))),
+        Ok(result) => Ok((mesh, result)),
+        Err(FeaError::Stopped { stage }) => Err(Level2::Stopped(StudyStage::of(stage))),
         Err(FeaError::TooLarge { bytes, .. }) | Err(FeaError::Solve(SolveRefusal::TooLarge { bytes, .. })) => {
             Err(too("bytes", held.saturating_add(bytes as u64), bcap, bwhose))
         }
-        Err(error) => Err(fea_fault(s, error)),
+        Err(error) => Err(Level2::Fault(fea_fault(s, error))),
     }
+}
+
+/// The study's own statement with no companion: the patch gap and the static rules, and why there is no check.
+fn fine_only(s: &StudyOut, mesh: &BodyMesh, result: &StudyResult, tol: Tol, why: Unchecked) -> PeakTrust {
+    let study = s.study(mesh.mesh(), 0, tol);
+    peak_trust(Level { study: &study, result }, Companion::Unchecked(why))
+}
+
+/// The study at `k` times its element size and 1 / `k` of its segments per quarter turn, or why there is none.
+fn coarser(s: &StudyOut, k: u32) -> Result<StudyOut, Unchecked> {
+    let mut c = s.clone();
+    c.h = s.h * k as f64;
+    if let Some(q) = s.quarter {
+        if q / k < 2 {
+            return Err(Unchecked::Refused {
+                said: alloc::format!("a mesh at {k} times the element size would have {} element edges per quarter turn of a curve, under 2 (quarter={q})", q / k),
+            });
+        }
+        c.quarter = Some(q / k);
+    }
+    Ok(c)
+}
+
+/// THE CHECK: the coarser level (and with `third` the coarser still), each under the caller's caps less what is held
+/// (the study's mesh, its result's byte bound, and the coarser level's mesh and result while the third is made), the
+/// first under `auto`'s degree-of-freedom cap when automatic; fea_core `peak_trust` on what came back.
+#[allow(clippy::too_many_arguments)]
+fn check(
+    s: &StudyOut,
+    mesh: &BodyMesh,
+    result: &StudyResult,
+    limits: Limits,
+    tol: Tol,
+    auto: Option<u64>,
+    third: bool,
+    watch: &mut dyn FnMut(&Progress) -> bool,
+) -> PeakTrust {
+    let mut tell = |_: StudyStage, _: Option<f64>, words: String| -> bool {
+        watch(&Progress { stage: StudyStage::CheckingPeak, fraction: 1.0, words: alloc::format!("checking the peak on a coarser mesh: {words}") })
+    };
+    let study = s.study(mesh.mesh(), 0, tol);
+    let fine = Level { study: &study, result };
+    if !tell(StudyStage::CheckingPeak, None, String::from("starting")) {
+        return peak_trust(fine, Companion::Unchecked(Unchecked::Stopped));
+    }
+    let ecap = cap(limits.elements, s.elements);
+    let bcap = cap(limits.bytes as u64, s.budget);
+    let mut held = (mesh.mesh().heap_bytes() as u64).saturating_add(result.cost.bytes as u64);
+    // Automatic: the mesher is capped at a third of the degree-of-freedom cap in elements (a T10 mesh has more nodes
+    // than elements), so a mesh far past it stops at the mesher's estimate; the count itself is checked once meshed.
+    let level = |c: &StudyOut, dof_cap: Option<u64>, held: u64, tell: &mut dyn FnMut(StudyStage, Option<f64>, String) -> bool| {
+        let auto_elements = dof_cap.map(|d| (d / 3).max(1)).filter(|&a| a < ecap.0);
+        let e = (auto_elements.unwrap_or(ecap.0), ecap.1);
+        match mesh_and_run(c, c.h, c.quarter, e, (bcap.0.saturating_sub(held), bcap.1), dof_cap, tol, tell) {
+            Ok(x) => Ok(x),
+            Err(Level2::Stopped(_)) => Err(Unchecked::Stopped),
+            Err(Level2::Dofs(d)) => Err(Unchecked::Larger { dofs: Some(d), limit: dof_cap.unwrap_or(0) }),
+            Err(Level2::Fault(StudyFault::TooLarge { what: "elements", cap: refused_at, .. })) if Some(refused_at) == auto_elements => {
+                Err(Unchecked::Larger { dofs: None, limit: dof_cap.unwrap_or(0) })
+            }
+            Err(Level2::Fault(StudyFault::TooLarge { what: "bytes", needed, cap: room, .. })) => Err(Unchecked::Refused {
+                said: alloc::format!("that mesh needs {needed} bytes, past the {room} left under the limits while the study's own mesh and result are held"),
+            }),
+            Err(Level2::Fault(StudyFault::TooLarge { what, needed, cap: room, .. })) => Err(Unchecked::Refused {
+                said: alloc::format!("that mesh needs {needed} {what}, past the limit of {room}"),
+            }),
+            Err(Level2::Fault(f)) => Err(Unchecked::Refused { said: alloc::format!("{f}") }),
+        }
+    };
+    let c = match coarser(s, 2) {
+        Ok(c) => c,
+        Err(u) => return peak_trust(fine, Companion::Unchecked(u)),
+    };
+    let (cmesh, cresult) = match level(&c, auto, held, &mut tell) {
+        Ok(x) => x,
+        Err(u) => return peak_trust(fine, Companion::Unchecked(u)),
+    };
+    let cstudy = c.study(cmesh.mesh(), 0, tol);
+    let coarse = Level { study: &cstudy, result: &cresult };
+    if !third {
+        return peak_trust(fine, Companion::Coarse { coarse, third: None });
+    }
+    held = held.saturating_add(cmesh.mesh().heap_bytes() as u64).saturating_add(cresult.cost.bytes as u64);
+    let third_refused = |u: Unchecked| match u {
+        Unchecked::Refused { said } => Unchecked::Refused { said: alloc::format!("the third, still coarser mesh: {said}") },
+        other => other,
+    };
+    let t = match coarser(s, 4) {
+        Ok(t) => t,
+        Err(u) => return peak_trust(fine, Companion::Unchecked(third_refused(u))),
+    };
+    let (tmesh, tresult) = match level(&t, None, held, &mut tell) {
+        Ok(x) => x,
+        Err(u) => return peak_trust(fine, Companion::Unchecked(third_refused(u))),
+    };
+    let tstudy = t.study(tmesh.mesh(), 0, tol);
+    peak_trust(fine, Companion::Coarse { coarse, third: Some(Level { study: &tstudy, result: &tresult }) })
 }
 
 /// volmesh_core's refusal at the study: `MeshTooCoarse` names its sketch entity (or the body edge, by its durable word)

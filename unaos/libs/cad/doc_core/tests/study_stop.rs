@@ -37,7 +37,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-const LIM: Limits = Limits { elements: 50_000_000, bytes: 1 << 34 };
+const LIM: Limits = Limits::new(50_000_000, 1 << 34);
 
 fn rect(sk: &str, z: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> String {
     format!(

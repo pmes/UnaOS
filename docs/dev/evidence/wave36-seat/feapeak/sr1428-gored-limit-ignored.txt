@@ -1,0 +1,38 @@
+load-gate: load 2.81 avail 14416 MB at 19:04:51
+   Compiling doc_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 2.29s
+
+running 1 test
+test the_automatic_check_is_the_callers_limit_default_zero_raised_and_lowered ... FAILED
+
+failures:
+
+---- the_automatic_check_is_the_callers_limit_default_zero_raised_and_lowered stdout ----
+  default: 1530 DOF, 0.43 s, peak 234.5489 MPa, Done { coarse_peak: 247.03800128532296, ratio: 1.8977485000524403, changed: 0.05324719318702857, richardson: 0.02046827964914796, p: 2.0, estimate: 0.020676386562018607, rate: None }
+    the recovered and reported peaks agree within 2.07 % on the elements around the peak
+    the peak changed by 5.32 % from a coarser mesh whose elements are on average 1.90 times as large
+    the peak is estimated to be within 2.07 % of the converged value
+  raised: 1530 DOF, 0.43 s, peak 234.5489 MPa, Done { coarse_peak: 247.03800128532296, ratio: 1.8977485000524403, changed: 0.05324719318702857, richardson: 0.02046827964914796, p: 2.0, estimate: 0.020676386562018607, rate: None }
+    the recovered and reported peaks agree within 2.07 % on the elements around the peak
+    the peak changed by 5.32 % from a coarser mesh whose elements are on average 1.90 times as large
+    the peak is estimated to be within 2.07 % of the converged value
+  0: 1530 DOF, 0.36 s, peak 234.5489 MPa, Unchecked(Off)
+    the recovered and reported peaks agree within 2.07 % on the elements around the peak
+    the peak was not checked on a coarser mesh: the automatic check is off; ask for the check
+  314: 1530 DOF, 0.43 s, peak 234.5489 MPa, Done { coarse_peak: 247.03800128532296, ratio: 1.8977485000524403, changed: 0.05324719318702857, richardson: 0.02046827964914796, p: 2.0, estimate: 0.020676386562018607, rate: None }
+    the recovered and reported peaks agree within 2.07 % on the elements around the peak
+    the peak changed by 5.32 % from a coarser mesh whose elements are on average 1.90 times as large
+    the peak is estimated to be within 2.07 % of the converged value
+
+thread 'the_automatic_check_is_the_callers_limit_default_zero_raised_and_lowered' (30908) panicked at unaos/libs/cad/doc_core/tests/study_peak.rs:112:5:
+Done { coarse_peak: 247.03800128532296, ratio: 1.8977485000524403, changed: 0.05324719318702857, richardson: 0.02046827964914796, p: 2.0, estimate: 0.020676386562018607, rate: None }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_automatic_check_is_the_callers_limit_default_zero_raised_and_lowered
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.65s
+
+error: test failed, to rerun pass `-p doc_core --test study_peak`
+RC 101

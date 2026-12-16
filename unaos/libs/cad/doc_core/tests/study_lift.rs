@@ -25,7 +25,7 @@
 use doc_core::{Doc, Fault, Limits, Solved, StudyOut, read, replay, solve_study, write};
 use brep_core::Vec3;
 
-const LIM: Limits = Limits { elements: 50_000_000, bytes: 1 << 34 };
+const LIM: Limits = Limits::new(50_000_000, 1 << 34);
 const HEAD: &str = "vug-doc version=1 lin=1e-6 ang=1e-9\n";
 
 /// A rectangle sketch in the plane z = `z`.

@@ -1,0 +1,38 @@
+load-gate: load 2.66 avail 14861 MB at 19:05:30
+   Compiling doc_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 2.44s
+
+running 1 test
+test the_check_never_changes_the_result_on_off_stopped_or_refused ... FAILED
+
+failures:
+
+---- the_check_never_changes_the_result_on_off_stopped_or_refused stdout ----
+  on: 1530 DOF, 0.44 s, peak 234.5489 MPa, Done { coarse_peak: 247.03800128532296, ratio: 1.8977485000524403, changed: 0.05324719318702857, richardson: 0.02046827964914796, p: 2.0, estimate: 0.020676386562018607, rate: None }
+    the recovered and reported peaks agree within 2.07 % on the elements around the peak
+    the peak changed by 5.32 % from a coarser mesh whose elements are on average 1.90 times as large
+    the peak is estimated to be within 2.07 % of the converged value
+  off: 1530 DOF, 0.36 s, peak 234.5489 MPa, Unchecked(Off)
+    the recovered and reported peaks agree within 2.07 % on the elements around the peak
+    the peak was not checked on a coarser mesh: the automatic check is off; ask for the check
+  stopped: 1530 DOF, 0.37 s, peak 234.5489 MPa, Unchecked(Stopped)
+    the recovered and reported peaks agree within 2.07 % on the elements around the peak
+    the check of the peak on a coarser mesh was stopped; the study's result stands
+  stopped inside: 1530 DOF, 0.40 s, peak 234.5489 MPa, Unchecked(Off)
+    the recovered and reported peaks agree within 2.07 % on the elements around the peak
+    the peak was not checked on a coarser mesh: the automatic check is off; ask for the check
+
+thread 'the_check_never_changes_the_result_on_off_stopped_or_refused' (31691) panicked at unaos/libs/cad/doc_core/tests/study_peak.rs:138:5:
+assertion `left == right` failed
+  left: Unchecked(Off)
+ right: Unchecked(Stopped)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_check_never_changes_the_result_on_off_stopped_or_refused
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.57s
+
+error: test failed, to rerun pass `-p doc_core --test study_peak`
+RC 101

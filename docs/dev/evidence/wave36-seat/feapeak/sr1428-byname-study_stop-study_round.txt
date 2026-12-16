@@ -1,0 +1,25 @@
+load-gate: load 0.47 avail 15517 MB at 19:03:09
+   Compiling doc_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 0.30s
+
+running 1 test
+test a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh ... round hole r 2 (h 5, quarter 4): 11823 tets, 53580 DOF, road Pcg Some(Ic0) (303 iterations, shift 0), energy 9.738658 N mm (+2.947 % over the plain bar), peak von Mises near the hole 87.688 MPa (the net-section floor 50 MPa; a recalled plate-bending bracket 90..150 MPa: recalled, does not match, not used)
+dev-profile wall time, the plain bar and the round hole together: 60.3 s (load at start: 0.68 2.61 2.97 1/162 29850)
+the peak: Done { coarse_peak: 82.26683896899206, ratio: 1.7413719244358274, changed: 0.06182409001478922, richardson: 0.030419609640730576, p: 2.0, estimate: 0.04665712033887765, rate: None }
+  the recovered and reported peaks agree within 4.67 % on the elements around the peak
+  the peak changed by 6.18 % from a coarser mesh whose elements are on average 1.74 times as large
+  the peak is estimated to be within 4.67 % of the converged value
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 60.31s
+
+
+running 1 test
+test a_study_reports_its_stages_and_stops_inside_a_mesher_round_and_inside_the_factor_holding_nothing ... 289 progress calls, e.g. ["meshing (round 1: starting a round)", "factoring the stiffness (the direct solve), 52 % (about 6.9e8 multiply-adds: seconds)", "checking the peak on a coarser mesh: recovering the stresses and the error estimate, 0 %"]
+stop inside a mesher round: "Stopped: study t1 (line 23) was stopped while meshing; it holds no result"; returned 0.0002 s after it, asked again 0 times, heap +2 bytes with the refusal held, +0 once dropped
+stop inside the envelope factor: "Stopped: study t1 (line 13) was stopped while factoring the stiffness (the direct solve); it holds no result"; returned 0.0000 s after it, asked again 0 times, heap +2 bytes with the refusal held, +0 once dropped
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.69s
+
+RC 0
