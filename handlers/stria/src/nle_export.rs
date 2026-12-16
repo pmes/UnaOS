@@ -407,17 +407,38 @@ pub fn striaaacratecap_check(audio: AudioOut, rate: u32, ch: u16) -> Result<(), 
 
 // ---- H264ENCTWOPASSQCOMPFACE (LEDGER SR1076): the first pass in the lib, the CLI's and the editor face's one (named tail block) ----
 /// H264ENCTWOPASS (SR698)'s first pass, moved from tools/nle by H264ENCTWOPASSQCOMPFACE (SR1076) so `nle export --two-pass` and the
-/// editor face's `export .. two-pass` run ONE first pass: the same timeline exported once more through [`export_as`] as a CBR H.264
-/// stream at `kbps` into `<dir>/pass1/` (no audio), its per-picture records read through [`H264Encoder::stats`], the directory
-/// removed. A refusal is the text tools/nle prints (`<dir>/pass1: <io>`, or the export's own). `progress` is [`export_as_with`]'s (H264ENCTWOPASSFACEPROGRESS SR1093).
+/// editor face's `export .. two-pass` run ONE first pass: the same timeline driven once more as a CBR H.264 stream at `kbps` (no
+/// audio), its per-picture records read through [`H264Encoder::stats`]. STRIAEXPORT-FIT (SR1461): the pass is driven into
+/// `export_core::Discard`, which writes nothing (SR1365's H: the records equal a pass that wrote its whole film): no `<dir>/pass1`
+/// folder is ever made, so a two-pass export needs no more room than its output (`_dir` is kept for the callers' shape). The
+/// render, the reels' colour pair and the chapters are [`export_as_with_layout`]'s, so the encoder sees the same pictures. A
+/// refusal is the export's own text; `progress` is the export's one progress road (H264ENCTWOPASSFACEPROGRESS SR1093): a closure's
+/// refusal (the face's cancel) is returned as its own text.
 #[allow(clippy::too_many_arguments)]
-pub fn pass1_stats(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, dir: &Path, qp: u8, gop: u32, kbps: u32, scenecut: Option<u8>, aq: Option<u8>, container: Container, progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>) -> Result<Vec<PicStat>, String> {
-    let pass1 = dir.join("pass1");
-    std::fs::create_dir_all(&pass1).map_err(|e| format!("{}: {e}", pass1.display()))?;
+pub fn pass1_stats(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, _dir: &Path, qp: u8, gop: u32, kbps: u32, scenecut: Option<u8>, aq: Option<u8>, container: Container, progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>) -> Result<Vec<PicStat>, String> {
     let enc = h264_with(tl.tb, H264Opts { qp, gop: Some(gop), bitrate: Some(kbps), scenecut, aq, ..H264Opts::default() }); // NLE5DCLITABLEPASS1 (SR10146): the ONE table's h264 arm, concrete for the stats() handle
     let stats = enc.stats();
-    export_as_with(tl, range, sources, &pass1, Box::new(enc), AudioOut::None, container, progress).map_err(|e| e.to_string())?; // H264ENCTWOPASSFACEPROGRESS (SR1093): the export's one progress road (`Ticked`), the face's band and cancel through pass 1
-    std::fs::remove_dir_all(&pass1).map_err(|e| format!("{}: {e}", pass1.display()))?;
+    let reels = tl.reels_colour(|id| sources.open_report(id).and_then(|r| r.colour)); // export_as_with_layout's own options, so the pictures are the second pass's
+    let chapters = tl.chapter_starts(range.clone());
+    let total = export_total(tl, &range);
+    let on = tl.playing();
+    let (mut host, mut r) = crate::nle::core_render(&on, sources, range, false).map_err(|e| ExportError::Render(e).to_string())?;
+    let mut x = export_core::Export::new(export_core::Discard, export_core::Options { container, chapters, reels, ..export_core::Options::new(Box::new(enc), AudioOut::None) }, tl.tb);
+    let mut held: Option<ExportError> = None;
+    let run = export_core::drive(&mut r, &mut host, &mut x, &mut |done, _| match progress(done, total) { // H264ENCTWOPASSFACEPROGRESS (SR1093): the face's band and cancel through pass 1
+        Ok(()) => true,
+        Err(e) => {
+            held = Some(e);
+            false
+        }
+    });
+    match run {
+        Ok(()) => {
+            x.finish().map_err(|e| e.to_string())?;
+        }
+        Err(export_core::DriveFail::Stopped) => return Err(held.map_or_else(|| String::from("stopped"), |e| e.to_string())),
+        Err(e) => return Err(e.to_string()),
+    }
     let v = stats.borrow().clone();
     Ok(v)
 }

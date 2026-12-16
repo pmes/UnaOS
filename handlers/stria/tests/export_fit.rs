@@ -178,3 +178,22 @@ fn striaexportfit_host_room_reads_the_landing_volume() {
     assert_eq!(under_file.free(), None, "under a file: not read, never a refusal");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// C6 (SR1461): pass 1 writes nothing: held mid first pass, the export's folder holds no `pass1`; the second pass's bytes are
+/// unchanged (the corpus pins every two-pass line's files and the `--pass 1` stats file, byte for byte).
+#[test]
+fn striaexportfit_pass1_makes_no_folder() {
+    let d = dir("pass1");
+    FREE.with(|f| f.set(Some(u64::MAX / 4)));
+    let mut f = face();
+    f.export_paused_plan(&d, "h264", 5, stria::nle_face::export_plan_of("bitrate 400 two-pass").unwrap()).unwrap();
+    let t0 = std::time::Instant::now();
+    while f.export_progress().is_none_or(|(n, _)| n < 5) {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(60), "pass 1 reaches its hold");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(d.exists() && !d.join("pass1").exists(), "held in pass 1: no pass1 folder ({:?})", std::fs::read_dir(&d).map(|r| r.flatten().map(|e| e.file_name()).collect::<Vec<_>>()));
+    assert!(f.cancel_export());
+    assert!(f.wait_export());
+    let _ = std::fs::remove_dir_all(&d);
+}
