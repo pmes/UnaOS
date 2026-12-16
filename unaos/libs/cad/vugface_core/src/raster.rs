@@ -79,16 +79,22 @@ pub fn shade<X: Face>(view: &View<X>, n: Vec3, dir: Vec3) -> [u8; 4] {
 
 /// VUGFACEDEVIATION (SR525): [`shade`] on any albedo (`0x00RRGGBB`): the deviation map's per-triangle colour.
 pub fn shade_on<X: Face>(view: &View<X>, n: Vec3, dir: Vec3, albedo: u32) -> [u8; 4] {
+    let k = light(view, n, dir);
+    let a = rgba(albedo);
+    let c = [0, 1, 2].map(|i| libm::roundf(a[i] as f32 * k).clamp(0.0, 255.0) as u8);
+    [c[0], c[1], c[2], 255]
+}
+
+/// VUGSTUDYFACE (SR1445): the light factor [`shade_on`] multiplies an albedo by — hemisphere ambient plus the key
+/// light, times the silhouette term — so the study's interpolated field is lit exactly as a flat albedo is.
+pub fn light<X: Face>(view: &View<X>, n: Vec3, dir: Vec3) -> f32 {
     let (r, u, f) = view.camera.basis();
     let light = (r * -0.45 + u * 0.75 - f * 0.5).normalize();
     let hemi = 0.22 + 0.16 * (n.z * 0.5 + 0.5);
     let key = 0.62 * n.dot(light).max(0.0);
     let g = 1.0 - n.dot(dir).abs();
     let sil = 1.0 - 0.45 * g * g;
-    let k = (hemi + key) * sil;
-    let a = rgba(albedo);
-    let c = [0, 1, 2].map(|i| libm::roundf(a[i] as f32 * k).clamp(0.0, 255.0) as u8);
-    [c[0], c[1], c[2], 255]
+    (hemi + key) * sil
 }
 
 /// The colour `render` paints triangle `tri` with (its flat shade, or the accent when picked); `None` when the
@@ -104,7 +110,8 @@ pub fn tri_colour<X: Face>(model: &Model, view: &View<X>, tri: u32) -> Option<[u
     }
     let centroid = (a + b + c) / 3.0;
     let dir = (centroid - view.camera.eye).normalize();
-    Some(shade_on(view, n, dir, X::albedo(view, tri).unwrap_or(ALBEDO))) // VUGFACEDEVIATION (SR525): the map's albedo (the Face row)
+    let albedo = crate::study::albedo(view, tri).or_else(|| X::albedo(view, tri)).unwrap_or(ALBEDO); // VUGSTUDYFACE (SR1443): the study's support / load / picked-face tints first
+    Some(shade_on(view, n, dir, albedo)) // VUGFACEDEVIATION (SR525): the map's albedo (the Face row)
 }
 
 /// Render the model under the view.
@@ -112,11 +119,17 @@ pub fn render<X: Face>(model: &Model, view: &View<X>) -> Frame {
     // VUGFACE2 (SR485): the design's body (or the pull's preview) replaces the opened mesh.
     let shown = view.design.shown();
     let model = shown.as_deref().unwrap_or(model);
+    // VUGSTUDYFACE (SR1445): a current study result replaces the drawn model with its surface, coloured per vertex.
+    let field = crate::study::field(view);
+    let model = field.as_ref().map(|(m, _)| &**m).unwrap_or(model);
     let (w, h) = view.size;
     let n = w as usize * h as usize;
     let bg = rgba(BACKGROUND);
     let mut fr = Frame { width: w, height: h, rgba: bg.repeat(n), inv_z: vec![0.0; n], id: vec![u32::MAX; n] };
-    fill(model, view, &mut fr);
+    match &field {
+        Some((m, cols)) => fill_field(m, cols, view, &mut fr),
+        None => fill(model, view, &mut fr),
+    }
     grid(model, view, &mut fr);
     // VUGFACEPHOTO (SR506): the rectified photo under the sketch, dimmed, and the outline's sigma band.
     X::underlay(view, &mut fr);
@@ -163,6 +176,95 @@ fn fill<X: Face>(model: &Model, view: &View<X>, fr: &mut Frame) {
         }
         let Some(col) = tri_colour(model, view, t as u32) else { continue };
         raster_tri(fr, [*a, *b, *c], col, t as u32);
+    }
+}
+
+/// VUGSTUDYFACE (SR1445): [`fill`] with a colour per VERTEX (`cols[v]`, straight RGB), interpolated across each
+/// triangle perspective-correctly (each corner's weight times its 1 / z) and lit by the triangle's [`light`] factor.
+pub fn fill_field<X: Face>(model: &Model, cols: &[[u8; 3]], view: &View<X>, fr: &mut Frame) {
+    let vm = view.camera.view();
+    let eye = view.camera.eye;
+    let fp = view.focal_px();
+    let (cx, cy) = (fr.width as f32 * 0.5, fr.height as f32 * 0.5);
+    let near = model.radius() * 1e-3;
+    let pos = model.positions();
+    let proj: Vec<Option<Sv>> = (0..pos.len() / 3)
+        .map(|i| {
+            let p = vm.transform_point3(v3(pos, i as u32));
+            let z = -p.z;
+            (z > near).then(|| Sv { x: cx + p.x / z * fp, y: cy - p.y / z * fp, iz: 1.0 / z })
+        })
+        .collect();
+    let idx = model.indices();
+    for t in 0..idx.len() / 3 {
+        let ix = [idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]];
+        let (Some(Some(a)), Some(Some(b)), Some(Some(c))) = (proj.get(ix[0] as usize), proj.get(ix[1] as usize), proj.get(ix[2] as usize)) else { continue };
+        let Some([wa, wb, wc]) = corners(model, t as u32) else { continue };
+        let nrm = (wb - wa).cross(wc - wa);
+        if nrm.dot(wa - eye) >= 0.0 {
+            continue;
+        }
+        let n = nrm.normalize();
+        if n == Vec3::zero() {
+            continue;
+        }
+        let dir = ((wa + wb + wc) / 3.0 - eye).normalize();
+        let k = light(view, n, dir);
+        let col = |v: u32| cols.get(v as usize).copied().unwrap_or([0, 0, 0]);
+        raster_tri_field(fr, [*a, *b, *c], [col(ix[0]), col(ix[1]), col(ix[2])], k, t as u32);
+    }
+}
+
+/// The colour a pixel with barycentric weights `w` (summing to 1, screen space) of a triangle with corner 1 / z `iz`
+/// and corner colours `c` is painted (before the light): the perspective-correct mix.
+pub fn mix(w: [f32; 3], iz: [f32; 3], c: [[u8; 3]; 3]) -> [f32; 3] {
+    let p = [w[0] * iz[0], w[1] * iz[1], w[2] * iz[2]];
+    let s = p[0] + p[1] + p[2];
+    core::array::from_fn(|k| if s > 0.0 { (p[0] * c[0][k] as f32 + p[1] * c[1][k] as f32 + p[2] * c[2][k] as f32) / s } else { 0.0 })
+}
+
+fn raster_tri_field(fr: &mut Frame, v: [Sv; 3], c: [[u8; 3]; 3], k: f32, id: u32) {
+    let [a, mut b, mut cc] = v;
+    let [ca, mut cb, mut ccc] = c;
+    let mut area = edge(a, b, cc.x, cc.y);
+    if area < 0.0 {
+        core::mem::swap(&mut b, &mut cc);
+        core::mem::swap(&mut cb, &mut ccc);
+        area = -area;
+    }
+    if area <= f32::EPSILON {
+        return;
+    }
+    let (w, h) = (fr.width as i32, fr.height as i32);
+    let x0 = (libm::floorf(a.x.min(b.x).min(cc.x)) as i32).max(0);
+    let x1 = (libm::ceilf(a.x.max(b.x).max(cc.x)) as i32).min(w - 1);
+    let y0 = (libm::floorf(a.y.min(b.y).min(cc.y)) as i32).max(0);
+    let y1 = (libm::ceilf(a.y.max(b.y).max(cc.y)) as i32).min(h - 1);
+    if x0 > x1 || y0 > y1 {
+        return;
+    }
+    let inv_area = 1.0 / area;
+    for y in y0..=y1 {
+        let py = y as f32 + 0.5;
+        let row = y as usize * fr.width as usize;
+        for x in x0..=x1 {
+            let px = x as f32 + 0.5;
+            let w0 = edge(b, cc, px, py);
+            let w1 = edge(cc, a, px, py);
+            let w2 = edge(a, b, px, py);
+            if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                continue;
+            }
+            let iz = (w0 * a.iz + w1 * b.iz + w2 * cc.iz) * inv_area;
+            let i = row + x as usize;
+            if iz > fr.inv_z[i] {
+                fr.inv_z[i] = iz;
+                fr.id[i] = id;
+                let m = mix([w0 * inv_area, w1 * inv_area, w2 * inv_area], [a.iz, b.iz, cc.iz], [ca, cb, ccc]);
+                let px4 = [0, 1, 2].map(|q| libm::roundf(m[q] * k).clamp(0.0, 255.0) as u8);
+                fr.rgba[i * 4..i * 4 + 4].copy_from_slice(&[px4[0], px4[1], px4[2], 255]);
+            }
+        }
     }
 }
 
@@ -398,7 +500,20 @@ const FONT: &[(char, [u8; 5])] = &[
     ('>', [4, 2, 1, 2, 4]),
     ('+', [0, 2, 7, 2, 0]),
     ('?', [6, 1, 2, 0, 2]), // VUGFACEHELPOVERLAY (SR650): the help's own key
+    // VUGSTUDYFACE (SR1445): the study's sentences (fea_core's `PeakTrust` words: a percent, a semicolon, an
+    // apostrophe) and an area's unit (mm²): in the ONE table, so every screen has them.
+    ('%', [5, 1, 2, 4, 5]),
+
+    (';', [0, 2, 0, 2, 4]),
+    ('\'', [2, 2, 0, 0, 0]),
+    ('²', [6, 1, 2, 7, 0]),
 ];
+
+/// VUGSTUDYFACE (SR1445): whether the bitmap font draws `ch` (the space draws nothing by design): what a sentence the
+/// core says may hold, upper-cased (tests/study_result.rs walks every sentence builder through it).
+pub fn has_glyph(ch: char) -> bool {
+    ch == ' ' || FONT.iter().any(|(c, _)| *c == ch)
+}
 
 /// One character of the bitmap font at (x, y) (its top-left), each bit a 2x2 block; an unknown character (and the
 /// space) draws nothing. Returns the advance (8 px).

@@ -24,6 +24,8 @@
 //! * [`fillet`]: the edge tool (fillet / chamfer an edge of the body).
 //! * [`cut`]: the pull's operation: which body a profile on a face belongs to, and cut / join / new (VUGFACECUT, SR1343).
 //! * [`help`]: THE key table and its in-face reader.
+//! * [`study`]: the study screen (VUGSTUDYFACE, SR1443-SR1447): set up, run and read a stress study of the body; the
+//!   face runs its job off the input path.
 //!
 //! No I/O, no clock, alloc only (BP-vug-4); geometry stays f64 in the cores it calls (BP-vug-1), the camera and raster
 //! read mesh_core's f32 buffers on the far side of that seam.
@@ -42,4 +44,5 @@ pub mod math;
 pub mod model;
 pub mod raster;
 pub mod sketch;
+pub mod study; // VUGSTUDYFACE (SR1443): the study screen
 pub mod view;

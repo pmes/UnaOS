@@ -42,6 +42,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("s / Cmd+S", "save the document: the opened .vug, else <file stem>.vug beside the opened file (a sibling .tmp renamed over it); the title shows * while unsaved; a write error is named in the corner"), // VUGFACESAVE (SR534)
     ("Cmd+Shift+S", "save as: type a path (relative: beside the opened file; no extension: .vug), Enter; an existing file is refused once, Enter again overwrites; Esc or Cmd+Shift+S cancels"), // VUGFACESAVEAS (SR539)
     ("d (outside a sketch)", "the deviation map on / off (a scan opened with --against <design.vugdoc>; the corner names the worst faces)"), // VUGFACEDEVIATION (SR525)
+    ("x", "the study screen: set up, run and read a stress study of the body (its own keys while open; ? lists them then)"), // VUGSTUDYFACE (SR1443)
     ("?", "these keys over the face (again: the next page; Esc closes)"), // VUGFACEHELPOVERLAY (SR650): SHORTCUTS' in-face reader
 ];
 
@@ -74,6 +75,35 @@ impl Help {
     /// The pages [`SHORTCUTS`] takes in the panel on a frame `height` tall (journal.rs `panel_fit` rows a page), at least one.
     pub fn pages(height: u32) -> usize {
         SHORTCUTS.len().div_ceil(crate::journal::panel_fit(height)).max(1)
+    }
+
+    /// VUGSTUDYFACE (SR1443): the rows of the table shown: the study screen's [`crate::study::KEYS`] while it is open,
+    /// else [`SHORTCUTS`], in [`Help::rows`]' form.
+    pub fn rows_for(cols: usize, study: bool) -> Vec<String> {
+        if !study {
+            return Help::rows(cols);
+        }
+        let t = crate::study::KEYS;
+        let kw = t.iter().map(|(k, _)| k.chars().count()).max().unwrap_or(0).min((cols / 2).max(1));
+        t.iter().map(|(k, what)| {
+            let key: String = k.chars().take(kw).collect();
+            format!("{key:<kw$} {what}").to_uppercase()
+        }).collect()
+    }
+
+    /// The pages the shown table takes.
+    pub fn pages_for(height: u32, study: bool) -> usize {
+        let n = if study { crate::study::KEYS.len() } else { SHORTCUTS.len() };
+        n.div_ceil(crate::journal::panel_fit(height)).max(1)
+    }
+
+    /// `?` over the shown table.
+    pub fn next_for(cur: Option<Help>, height: u32, study: bool) -> Option<Help> {
+        match cur {
+            None => Some(Help { page: 0 }),
+            Some(h) if h.page + 1 < Help::pages_for(height, study) => Some(Help { page: h.page + 1 }),
+            Some(_) => None,
+        }
     }
 
     /// `?`: closed opens the first page, a page turns to the next, the last page closes.

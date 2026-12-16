@@ -690,7 +690,7 @@ pub fn key(d: &mut Design, k: &str) -> Option<bool> {
 /// `<verb> <id> = <typed>`), the note at the bottom (a refusal in the refusal colour).
 pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
     disk_overlay(view, fr); save_as_overlay(view, fr); let j = &view.design.journal; // VUGFACESAVEAS (SR539): the Save As field; VUGFACESAVE (SR534): the save's corner line, panel or not
-    if !j.panel {
+    if !j.panel || view.study.open { // VUGSTUDYFACE (SR1443): the study panel takes the panel's place while its screen is open
         return;
     }
     let h = fr.height as f32;

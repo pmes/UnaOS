@@ -17,6 +17,11 @@ brep_core = { path = "../brep_core", default-features = false }
 palette_core = { path = "../../sys/palette_core" }
 # VUGFACECORE2 (SR1327): the journal holds the face's document (doc_core: record, replay, diff).
 doc_core = { path = "../doc_core", default-features = false }
+# VUGSTUDYFACE (SR1443): the study screen names the result's types (fea_core `PeakTrust`, volmesh_core's mesh through
+# doc_core's `Solved`, material_core's library): in-tree, no_std, already built through doc_core (no new crate).
+fea_core = { path = "../fea_core", default-features = false }
+volmesh_core = { path = "../volmesh_core", default-features = false }
+material_core = { path = "../material_core", default-features = false }
 libm = { version = "0.2", default-features = false }
 
 [features]

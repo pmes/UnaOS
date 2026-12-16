@@ -5531,11 +5531,14 @@ version = "0.1.0"
 dependencies = [
  "brep_core",
  "doc_core",
+ "fea_core",
  "geom_core",
  "libm",
+ "material_core",
  "mesh_core",
  "palette_core",
  "sketch_core",
+ "volmesh_core",
 ]
 
 [[package]]

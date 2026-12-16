@@ -201,13 +201,15 @@ pub struct View<X = ()> {
     pub ext: X,
     /// VUGFACEHELPOVERLAY (SR650): SHORTCUTS over the face while open (`?` opens / turns the page, Escape closes), its page.
     pub help: Option<crate::help::Help>,
+    /// VUGSTUDYFACE (SR1443): the study screen (`x`), its rows, its running job and its result (study.rs).
+    pub study: crate::study::Screen,
 }
 
 impl<X: Face> View<X> {
     /// A view at Home over `model`.
     pub fn new(model: &Model, size: (u32, u32), preset: Preset) -> View<X> {
         let camera = Camera { eye: Vec3::zero(), yaw: 0.0, pitch: 0.0, fov_y: 30f32.to_radians() };
-        let mut v = View { camera, preset, size: (size.0.max(1), size.1.max(1)), picked: None, cursor: (0.0, 0.0), drag: None, design: Default::default(), fillet: None, ext: X::default(), help: None }; // VUGFACEGDTREPORTOPEN (SR581): sheet, entry; VUGFACEFILLET (SR511): fillet; VUGFACEDEVIATION (SR525): deviation
+        let mut v = View { camera, preset, size: (size.0.max(1), size.1.max(1)), picked: None, cursor: (0.0, 0.0), drag: None, design: Default::default(), fillet: None, ext: X::default(), help: None, study: Default::default() }; // VUGFACEGDTREPORTOPEN (SR581): sheet, entry; VUGFACEFILLET (SR511): fillet; VUGFACEDEVIATION (SR525): deviation
         v.home(model);
         v
     }
@@ -281,7 +283,7 @@ impl<X: Face> View<X> {
         // VUGFACEPHOTO (SR506): the proposal glyphs and the corner note over the sketch.
         X::overlay_mid(self, fr); // VUGFACEDEVIATION (SR525): the map's corner, top-right
         // VUGFACETREE (SR513): the tree panel over everything.
-        crate::journal::overlay(self, fr); X::overlay_top(self, fr); self.help_overlay(fr); // VUGFACEGDTREPORTOPEN (SR581): the report sheet and the `:` line over the panel
+        crate::journal::overlay(self, fr); crate::study::overlay(self, fr); X::overlay_top(self, fr); self.help_overlay(fr); // VUGSTUDYFACE (SR1443): the study screen over the model (the tree panel is not drawn while it is open) // VUGFACEGDTREPORTOPEN (SR581): the report sheet and the `:` line over the panel
     }
 
     /// The model point under (px, py), if the ray hits it.
@@ -334,6 +336,7 @@ impl<X: Face> View<X> {
         let model = shown.as_deref().unwrap_or(model);
         if self.design.journal.edit.is_some() { if let Some(r) = crate::journal::key(&mut self.design, k) { return r; } } // VUGFACEBODIES (SR1340): an open row edit is a field: it takes every key first
         if let Some(r) = crate::fillet::key(self, model, k) { return r; } // VUGFACEFILLET (SR511): the edge tool's keys first
+        if let Some(r) = crate::study::key(self, k) { return r; } // VUGSTUDYFACE (SR1443): the open study screen's keys (it yields to a sketch, a pull, an open edit, the edge tool, Save As)
         // VUGFACEPHOTO (SR506): the proposal keys (i, Tab, Enter / Backspace on the focused one) before the sketch's.
         if let Some(r) = X::key_first(self, k) {
             return r;
@@ -351,7 +354,7 @@ impl<X: Face> View<X> {
             "3" => self.right(model),
             "7" => self.top(model),
             "p" | "P" => self.preset = self.preset.next(),
-            "?" => self.help = crate::help::Help::next(self.help, self.size.1), // VUGFACEHELPOVERLAY (SR650): the text `?` only (GTK also sends `Shift+question`)
+            "?" => self.help = crate::help::Help::next_for(self.help, self.size.1, self.study.open), // VUGFACEHELPOVERLAY (SR650): the text `?` only (GTK also sends `Shift+question`)
             _ => return false,
         }
         true
@@ -391,6 +394,7 @@ impl<X: Face> View<X> {
         // VUGFACEPHOTO (SR506): the proposal glyph under the cursor takes the focus (never consumes the motion).
         let focus = X::hover(self, was, x, y);
         // VUGFACE2 (SR485): with no navigation drag, the sketch face's gesture / hover / pull first.
+        let focus = focus | (self.drag.is_none() && crate::study::hover(self, x, y)); // VUGSTUDYFACE (SR1445): the pointer reads (one BVH hit per event, only while the screen is open)
         if self.drag.is_none() {
             if let Some(r) = crate::sketch::motion(self, x, y) {
                 return r || focus;
@@ -428,6 +432,7 @@ impl<X: Face> View<X> {
         let click = libm::hypot(x - d.start.0, y - d.start.1) < CLICK_PX;
         if click && d.action == Action::Pick {
             let was = self.picked;
+            if let Some(r) = crate::study::click(self, x, y) { return r; } // VUGSTUDYFACE (SR1443): a pick step takes the face / point; on a result the click pins the reading
             if X::click(self, x, y) { return true; } let h = self.hit(model, x, y); self.picked = h.map(|(_, t)| t); let dv = X::picked(self, model, h); // VUGFACEJOURNALSOLIDFAULT (SR572): a click on a corner `fault line N` selects N in the panel first; VUGFACEDEVIATIONPICK (SR543): the click's one hit also picks the map's vertex
             return self.picked != was || dv;
         }
@@ -517,10 +522,10 @@ impl<X: Face> View<X> {
     /// page's rows from the top; with more than one page the foot row says `<page>/<pages>`.
     fn help_overlay(&self, fr: &mut crate::raster::Frame) {
         let Some(h) = self.help else { return };
-        let rows = crate::help::Help::rows(crate::journal::panel_cols(fr.width));
+        let rows = crate::help::Help::rows_for(crate::journal::panel_cols(fr.width), self.study.open); // VUGSTUDYFACE (SR1443): the study's keys while its screen is open
         let ink = crate::raster::rgba(palette_core::TEXT_PRIMARY.1);
         crate::journal::paint_panel(fr, &rows, h.page * crate::journal::panel_fit(fr.height), &|_, r| (r.to_string(), ink, false));
-        let pages = crate::help::Help::pages(fr.height);
+        let pages = crate::help::Help::pages_for(fr.height, self.study.open);
         if pages > 1 {
             let x0 = crate::journal::panel_x0(fr.width);
             crate::raster::text(fr, &format!("{}/{}", h.page + 1, pages), x0 + 4.0, fr.height as f32 - crate::journal::ROW_PX, ink);
