@@ -550,7 +550,7 @@ impl Design {
             }
             "e" | "E" => return self.start_pull(view),
             // VUGSKETCHERASE (SR495): Delete / Backspace removes the entity under the cursor.
-            _ if matches!(FieldKey::of(k), Some(FieldKey::Backspace | FieldKey::Delete)) => return self.erase_at(view), // VUGFACEFIELDKEYSREST (SR605): the table's forms (the Cocoa and one-char too)
+            _ if matches!(FieldKey::of(k), Some(FieldKey::Backspace | FieldKey::Delete)) => return self.erase_at(view), // VUGFACEFIELDKEYSREST (SR605): the table's names (VUGFACE-KEYNAMES SR1467: the edge names the Cocoa and one-char forms)
             "l" | "L" => Tool::Line,
             "c" | "C" => Tool::Circle,
             "a" | "A" => Tool::Arc,
@@ -1111,8 +1111,8 @@ pub fn type_text_at(buf: &mut String, at: &mut usize, ch: Option<char>, back: bo
 // VUGFACEFIELDKEYSREST (SR605): every key-name reader of the face reads it (fillet.rs, journal.rs, photo.rs, the sketch's
 // Esc / erase arms and [`Design::typed_key`]); [`field_char`] beside it is the one typed char.
 
-/// A free text field's named keys: the GTK / browser names and their one-char forms (the Cocoa function-key codes,
-/// the ASCII controls), read in ONE place.
+/// A free text field's named keys, read in ONE place. VUGFACE-KEYNAMES (SR1467): from keyname_core's GTK names only
+/// ([`crate::keys::named`]); the Cocoa function-key codes, the ASCII controls and the aliases are the edge's to name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldKey {
     Left,
@@ -1130,17 +1130,18 @@ pub enum FieldKey {
 impl FieldKey {
     /// The field key a key name spells; None for a typed character or a key no field reads (`Shift_L`, `Tab`).
     pub fn of(k: &str) -> Option<FieldKey> {
-        Some(match k {
-            "Left" | "\u{f702}" => FieldKey::Left,
-            "Right" | "\u{f703}" => FieldKey::Right,
-            "Home" | "\u{f729}" => FieldKey::Home,
-            "End" | "\u{f72b}" => FieldKey::End,
-            "Up" | "\u{f700}" => FieldKey::Up,
-            "Down" | "\u{f701}" => FieldKey::Down,
-            "BackSpace" | "Backspace" | "\u{8}" | "\u{7f}" => FieldKey::Backspace,
-            "Delete" | "\u{f728}" => FieldKey::Delete,
-            "Return" | "KP_Enter" | "\r" | "\n" => FieldKey::Enter,
-            "Escape" | "\u{1b}" => FieldKey::Escape,
+        use crate::keys::Named;
+        Some(match crate::keys::named(k)? {
+            Named::Left => FieldKey::Left,
+            Named::Right => FieldKey::Right,
+            Named::Home => FieldKey::Home,
+            Named::End => FieldKey::End,
+            Named::Up => FieldKey::Up,
+            Named::Down => FieldKey::Down,
+            Named::BackSpace => FieldKey::Backspace,
+            Named::Delete => FieldKey::Delete,
+            Named::Return => FieldKey::Enter,
+            Named::Escape => FieldKey::Escape,
             _ => return None,
         })
     }
@@ -1165,14 +1166,15 @@ pub fn caret_key(buf: &str, at: &mut usize, k: FieldKey) -> Option<bool> {
 // [`Design::typed_key`], lib.rs `Viewer::save_as_key` and deviation.rs `Viewer::line_key` read it (five ch blocks before).
 
 /// A key's one typed char: None whenever [`FieldKey::of`] names the key (a named key is never typed), else the key's one
-/// char; None for a longer name (`Shift_L`, `Tab`).
+/// char; None for a longer name (`Shift_L`, `Tab`) and for a character no field types (VUGFACE-KEYNAMES SR1467:
+/// [`crate::keys::untypable`], a control or an AppKit function-key character that reached the core un-named).
 pub fn field_char(k: &str) -> Option<char> {
     if FieldKey::of(k).is_some() {
         return None;
     }
     let mut it = k.chars();
     match (it.next(), it.next()) {
-        (Some(c), None) => Some(c),
+        (Some(c), None) if !crate::keys::untypable(c) => Some(c),
         _ => None,
     }
 }
@@ -1455,7 +1457,7 @@ impl Design {
     /// The keys an open pull or dimension edit takes first: digits, `.`, a leading `-`, Backspace, Enter, Esc (and `d`
     /// toggling a round dimension). Any other key closes an edit uncommitted and falls through.
     fn typed_key(&mut self, k: &str) -> Option<bool> {
-        let fk = FieldKey::of(k); // VUGFACEFIELDKEYSREST (SR605): the one key-name table (its Backspace takes `Backspace` too)
+        let fk = FieldKey::of(k); // VUGFACEFIELDKEYSREST (SR605): the one key-name table (VUGFACE-KEYNAMES SR1467: names only)
         let enter = fk == Some(FieldKey::Enter);
         let back = fk == Some(FieldKey::Backspace);
         let ch = field_char(k);

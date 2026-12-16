@@ -659,7 +659,7 @@ pub fn key(d: &mut Design, k: &str) -> Option<bool> {
                 j.decline_fix(); // VUGFACEJOURNALFAULTFIX (SR578): Escape declines it
                 return Some(true);
             }
-            "Tab" | "\t" if j.choosing_fix() => return Some(j.next_fix()), // VUGFACEJOURNALFAULTFIXMANY (SR584): Tab walks the fix card's choices
+            "Tab" if j.choosing_fix() => return Some(j.next_fix()), // VUGFACEJOURNALFAULTFIXMANY (SR584): Tab walks the fix card's choices
             _ if enter => {
                 match j.doc.stmts.get(j.cursor).and_then(value) {
                     Some(_) => {

@@ -920,7 +920,7 @@ fn choose_key<X: Face>(view: &mut View<X>, what: Choice, at: usize, k: &str, fk:
                 enter_step(view);
             }
         },
-        _ if k == "Tab" || k == "\t" => view.study.mode = Mode::Choose { what, at: (at + 1) % n },
+        _ if k == "Tab" => view.study.mode = Mode::Choose { what, at: (at + 1) % n },
         _ => return false,
     }
     true
@@ -1043,11 +1043,11 @@ fn rows_key<X: Face>(view: &mut View<X>, k: &str, fk: Option<FieldKey>) -> Optio
         ("k", _) => Some(run(view, Some(false))),
         ("K", _) => Some(run(view, Some(true))),
         ("v", _) => Some(toggle_deformed(view)),
-        ("Page_Down" | "PageDown" | "Next", _) if is_current(view) => {
+        ("Page_Down", _) if is_current(view) => {
             view.study.page += 1;
             Some(true)
         }
-        ("Page_Up" | "PageUp" | "Prior", _) if is_current(view) => {
+        ("Page_Up", _) if is_current(view) => {
             view.study.page = view.study.page.saturating_sub(1);
             Some(true)
         }

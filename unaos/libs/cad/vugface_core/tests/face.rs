@@ -17,7 +17,8 @@ use vugface_core::fillet::Mode;
 use vugface_core::model::Model;
 use vugface_core::raster::{self, rgba, ACCENT, BACKGROUND};
 use vugface_core::sketch::{SketchFace, Tool};
-use vugface_core::view::{Button, Input, Preset, View, MOD_ALT, MOD_SHIFT};
+use vugface_core::keys::{ALT as MOD_ALT, SHIFT as MOD_SHIFT}; // VUGFACE-KEYNAMES (SR1467): the bits are keyname_core's
+use vugface_core::view::{Button, Input, Preset, View};
 
 /// The 20 mm cube the host tests open (centred on the origin, counter-clockwise outward triangles).
 fn cube() -> Model {

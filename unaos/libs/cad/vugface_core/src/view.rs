@@ -8,9 +8,10 @@
 //! euclase's); the picks are the model seam's (mesh_core's BVH).
 //!
 //! THE INPUT VOCABULARY. A face maps its platform's input onto these names: [`Input`] and [`View::input`], the modifier
-//! bits and the button numbers below (bandy's wire values, `libs/bandy/src/signals.rs:702-713`, so the host face's
-//! mapping is the identity: vessels/vug-view view.rs asserts each equal at compile time), the key names of
-//! [`View::key`] and `sketch::FieldKey::of` (the host's spellings). The UnaOS face maps its input ring onto the same.
+//! bits ([`crate::keys`]: keyname_core's, VUGFACE-KEYNAMES SR1467; the host face translates bandy's at its edge), the
+//! button numbers below (bandy's wire values, `libs/bandy/src/signals.rs:702-713`: vessels/vug-view view.rs asserts each
+//! equal at compile time), and the key names of [`View::key`] and `sketch::FieldKey::of` ([`crate::keys`]: keyname_core's
+//! GTK names and one printable character). The UnaOS face maps its input ring onto the same ([`crate::keys::ring`]).
 //!
 //! THE ORDER. [`View::key`] / [`View::press`] / [`View::motion`] / [`View::release`] / [`View::wheel`],
 //! `raster::render` and [`View::overlay`] hold the ONE order in which a face's roads see an input or paint a layer. The
@@ -22,12 +23,9 @@ use crate::model::Model;
 use alloc::format;
 use alloc::string::ToString;
 
-/// Shift held (the surface wire's bit 0).
-pub const MOD_SHIFT: u8 = 1 << 0;
-/// Control held (bit 1).
-pub const MOD_CONTROL: u8 = 1 << 1;
-/// Alt / Option held (bit 2).
-pub const MOD_ALT: u8 = 1 << 2;
+// VUGFACE-KEYNAMES (SR1467): the modifier bits are keyname_core's ([`crate::keys`]: CTRL 1, ALT 2, SHIFT 4, META 8),
+// not a host wire's; the host face translates bandy's bits at its edge (vessels/vug-view keys.rs).
+use crate::keys::{ALT, CTRL, SHIFT};
 /// The right button's number on the wire (the left is 0).
 pub const BUTTON_RIGHT: u8 = 1;
 /// The middle button's number on the wire.
@@ -90,11 +88,11 @@ impl Preset {
         use Action::*;
         use Button::*;
         match self {
-            Preset::Una | Preset::Blender => &[(Middle, 0, Orbit), (Middle, MOD_SHIFT, Pan), (Middle, MOD_CONTROL, Zoom), (Right, 0, Menu)],
-            Preset::SolidWorks => &[(Middle, 0, Orbit), (Middle, MOD_CONTROL, Pan), (Middle, MOD_SHIFT, Zoom), (Right, 0, Menu)],
-            Preset::Fusion => &[(Middle, MOD_SHIFT, Orbit), (Middle, 0, Pan), (Right, 0, Menu)],
+            Preset::Una | Preset::Blender => &[(Middle, 0, Orbit), (Middle, SHIFT, Pan), (Middle, CTRL, Zoom), (Right, 0, Menu)],
+            Preset::SolidWorks => &[(Middle, 0, Orbit), (Middle, CTRL, Pan), (Middle, SHIFT, Zoom), (Right, 0, Menu)],
+            Preset::Fusion => &[(Middle, SHIFT, Orbit), (Middle, 0, Pan), (Right, 0, Menu)],
             // Onshape shares the right button between orbit (a drag) and the menu (a click): `click_menu` names it.
-            Preset::Onshape => &[(Right, 0, Orbit), (Middle, 0, Pan), (Right, MOD_CONTROL, Pan), (Right, 0, Menu)],
+            Preset::Onshape => &[(Right, 0, Orbit), (Middle, 0, Pan), (Right, CTRL, Pan), (Right, 0, Menu)],
         }
     }
 
@@ -110,8 +108,8 @@ impl Preset {
     /// The action of a press: Alt+Left is read as Middle first (the one-button / trackpad rows, Blender's emulated
     /// three-button mouse); a bare Left is a pick.
     pub fn resolve(self, button: Button, mods: u8) -> Action {
-        let (button, mods) = if button == Button::Left && mods & MOD_ALT != 0 { (Button::Middle, mods & !MOD_ALT) } else { (button, mods) };
-        let m = mods & (MOD_SHIFT | MOD_CONTROL);
+        let (button, mods) = if button == Button::Left && mods & ALT != 0 { (Button::Middle, mods & !ALT) } else { (button, mods) };
+        let m = mods & (SHIFT | CTRL);
         if let Some(&(_, _, a)) = self.table().iter().find(|(b, bm, _)| *b == button && *bm == m) {
             return a;
         }
@@ -613,7 +611,7 @@ impl<X> core::ops::DerefMut for View<X> {
 
 /// One input in the face core's vocabulary: what a face's platform delivered, mapped (the host face maps bandy's surface
 /// messages, lib.rs `Viewer::input`; the UnaOS face its input ring). Positions are surface pixels, `mods` the
-/// [`MOD_SHIFT`] / [`MOD_CONTROL`] / [`MOD_ALT`] bits, a key its host spelling (`"e"`, `"Escape"`, `"Meta+s"`).
+/// [`SHIFT`] / [`CTRL`] / [`ALT`] bits (keyname_core's), a key its name ([`crate::keys`]: `"e"`, `"Escape"`, `"Meta+s"`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Input<'a> {
     /// A button went down (a face drops a button it cannot name: [`Button::from_wire`]'s `None`).

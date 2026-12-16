@@ -10,7 +10,8 @@ use vugface_core::extrude::Body;
 use vugface_core::math::{Mat4, Vec3};
 use vugface_core::model::{Model, mesh_from_bytes};
 use vugface_core::raster::{self, Frame, rgba};
-use vugface_core::view::{Action, Button, Camera, MOD_ALT, MOD_SHIFT, PRESETS, Preset};
+use vugface_core::keys::{ALT as MOD_ALT, SHIFT as MOD_SHIFT}; // VUGFACE-KEYNAMES (SR1467): the bits are keyname_core's
+use vugface_core::view::{Action, Button, Camera, PRESETS, Preset};
 
 /// A 20 mm cube centred on the origin, counter-clockwise outward triangles (the host view tests' fixture).
 fn cube() -> Model {

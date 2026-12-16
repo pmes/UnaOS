@@ -40,6 +40,7 @@ pub mod extrude;
 pub mod fillet;
 pub mod help;
 pub mod journal;
+pub mod keys; // VUGFACE-KEYNAMES (SR1467): the key names and bits are keyname_core's
 pub mod math;
 pub mod model;
 pub mod raster;

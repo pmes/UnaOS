@@ -5573,6 +5573,7 @@ dependencies = [
  "doc_core",
  "fea_core",
  "geom_core",
+ "keyname_core",
  "libm",
  "material_core",
  "mesh_core",
