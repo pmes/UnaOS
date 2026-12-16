@@ -180,6 +180,10 @@ fn streamfmp4_failed_write_leaves_nothing() {
     for cap in [3_000, 30_000, 60_000] {
         let (files, left) = stopped(Why::WriteFailed, 0, || Box::new(H264Encoder::new(26, 10)), AudioOut::Aac(128), cap);
         assert!(files.names().is_empty(), "cap {cap}: {:?}", files.names());
-        assert!(left.movie.is_none() && left.words() == "nothing was left", "cap {cap}: {left:?}");
+        let want = match left.written_removed.unwrap_or(0) {
+            0 => String::from("nothing was left"),
+            b => format!("{} had been written and was removed; nothing was left", fit_core::size(b)), // STRIAEXPORT-FIT (SR1459, ruling c): it says how much it removed
+        };
+        assert!(left.movie.is_none() && left.words() == want, "cap {cap}: {left:?}");
     }
 }

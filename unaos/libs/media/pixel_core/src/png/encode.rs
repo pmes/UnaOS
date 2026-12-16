@@ -263,6 +263,24 @@ impl PngEncoder {
         zlib.checked_add(57)
     }
 
+    /// STRIAEXPORT-FIT (LEDGER SR1459): an UPPER BOUND on the bytes this encoder emits for `width` x `height` at `bpp`
+    /// bytes a pixel (3: [`PngEncoder::new`], 4: [`encode_rgba`]), from its own structure, never from a measurement: the
+    /// Sub-filtered rows are `h * (1 + bpp * w)` bytes; ONE fixed-Huffman block spends at most 9 bits on a byte (a literal
+    /// 144..=255 is 9 bits; every match of length >= 3 costs at most 25 bits, under 9 a byte) plus its 3-bit header and
+    /// 7-bit end; the zlib header and Adler-32 are 6 bytes; every IDAT chunk of at most [`CHUNK`] payload bytes adds 12; the
+    /// signature, IHDR and IEND are 45. [`PngEncoder::encoded_len`] (the old stored size) is NOT a bound of this
+    /// encoder's output: a run of literals 144..=255 is 9/8 of its input. `None` on a zero side or an overflow.
+    pub fn encoded_bound(width: u32, height: u32, bpp: u8) -> Option<u64> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let raw = (width as u64).checked_mul(bpp as u64)?.checked_add(1)?.checked_mul(height as u64)?;
+        let deflate = raw.checked_mul(9)?.checked_add(3 + 7)?.div_ceil(8);
+        let zlib = deflate.checked_add(2 + 4)?;
+        let idat = zlib.div_ceil(CHUNK as u64).checked_mul(12)?;
+        zlib.checked_add(idat)?.checked_add(SIGNATURE.len() as u64 + 25 + 12)
+    }
+
     /// Start an encoder. All of its memory is taken here, so `Err(OutOfMemory)` means no pixel was
     /// ever read.
     pub fn new(width: u32, height: u32) -> Result<Self, PngError> {

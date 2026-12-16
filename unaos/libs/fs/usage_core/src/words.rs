@@ -13,35 +13,9 @@ use alloc::string::String;
 
 use crate::class::Class;
 
-/// A byte count as a person reads it: "512 bytes", "12 KB", "4.5 MB", "700 MB", "1 GB", "2.1 GB" (one decimal
-/// under ten, none when it is 0).
-pub fn size(bytes: u64) -> String {
-    const K: u64 = 1000;
-    if bytes < K {
-        return if bytes == 1 { String::from("1 byte") } else { format!("{bytes} bytes") };
-    }
-    let units = [("KB", K), ("MB", K * K), ("GB", K * K * K), ("TB", K * K * K * K)];
-    let mut pick = units[0];
-    for u in units {
-        if bytes >= u.1 {
-            pick = u;
-        }
-    }
-    let (name, div) = pick;
-    // tenths, rounded half up
-    let tenths = (bytes as u128 * 10 + div as u128 / 2) / div as u128;
-    if name == "KB" || tenths >= 100 || tenths % 10 == 0 {
-        let whole = (tenths + 5) / 10;
-        format!("{whole} {name}")
-    } else {
-        format!("{}.{} {name}", tenths / 10, tenths % 10)
-    }
-}
-
-/// `blocks` of `unit` bytes, as a size.
-pub fn blocks(n: u64, unit: u64) -> String {
-    size(n.saturating_mul(unit))
-}
+/// A byte count as a person reads it, and `blocks` of a unit as a size: the fit check's leaf owns them, so the export's
+/// check and this view read one vocabulary (STRIAEXPORT-FIT SR1459).
+pub use fit_core::{blocks, size};
 
 /// How long ago `then` was, at `now` (unix seconds): "today", "1 day", "12 days", "3 months", "2 years".
 pub fn age(then: u64, now: u64) -> String {
@@ -93,7 +67,7 @@ pub fn rest(count: u64) -> String {
 }
 
 /// The words when the platform could not read the volume's free space.
-pub const FREE_NOT_READ: &str = "This computer's free space was not read.";
+pub use fit_core::FREE_NOT_READ; // STRIAEXPORT-FIT (SR1459): the leaf's
 
 /// The note a job that is not a person's own action reads instead of an offer to remove kept versions (R141).
 pub fn versions_not_offered(held: &str) -> String {

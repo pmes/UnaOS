@@ -82,16 +82,8 @@ pub struct Totals {
     pub reserve: u64,
 }
 
-/// What the file system charges, in its own unit (R4: the adapter's facts, never this crate's constants).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Costs {
-    /// Bytes per block.
-    pub unit: u64,
-    /// Blocks one more file costs beyond its contents (UnaFS: its inode block).
-    pub per_file_blocks: u64,
-    /// The margin the file system's own room check adds to a write (UnaFS `write_data`: `need = blocks + 1`).
-    pub write_margin: u64,
-}
+/// What the file system charges, in its own unit: the fit check's leaf owns it (STRIAEXPORT-FIT SR1459).
+pub use fit_core::Costs;
 
 /// A snapshot's reach: the DATA blocks its files reference (its pinned metadata is not readable through the
 /// UnaFS pub API at this cut: the AMBERUSAGE design's S1).

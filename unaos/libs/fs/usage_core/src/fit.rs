@@ -31,14 +31,8 @@ use crate::words;
 /// Options above this count are combined greedily, not by every subset.
 pub const EXACT_OPTIONS: usize = 12;
 
-/// What a job needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Need {
-    /// `bytes` of contents in `files` new files.
-    Bytes { bytes: u64, files: u64 },
-    /// The job cannot estimate its size.
-    Unknown,
-}
+/// What a job needs and the verdict: the fit check's leaf owns them (STRIAEXPORT-FIT SR1459: ONE rule).
+pub use fit_core::{Need, Verdict};
 
 /// A job about to start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,16 +45,6 @@ pub struct Job {
     pub who: Who,
 }
 
-/// The verdict.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verdict {
-    Fits { need: u64, free: u64, free_after: u64 },
-    Short { need: u64, free: u64, short_by: u64 },
-    /// The job's size is not known.
-    Unknown { free: u64 },
-    /// The volume's free space was not read (a host folder: S2).
-    FreeNotRead,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OptionKind {
@@ -104,18 +88,9 @@ pub struct FitAnswer {
     pub versions_held: u64,
 }
 
-/// What `job` needs in blocks, with the file system's charges.
+/// What `job` needs in blocks, with the file system's charges (the leaf's rule).
 pub fn need_blocks(costs: Costs, job: &Job) -> Option<u64> {
-    match job.need {
-        Need::Bytes { bytes, files } => Some(
-            bytes
-                .div_ceil(costs.unit.max(1))
-                .saturating_add(files.saturating_mul(costs.per_file_blocks))
-                .saturating_add(costs.write_margin)
-                .saturating_add(job.margin_blocks),
-        ),
-        Need::Unknown => None,
-    }
+    fit_core::need_blocks(costs, job.need, job.margin_blocks)
 }
 
 /// The options a person has on `usage` for `who`, and (for anyone else) what kept versions hold.
@@ -173,21 +148,15 @@ pub fn fit(free: Option<u64>, costs: Costs, usage: Option<&Usage>, job: &Job) ->
         missing_after_all: None,
         versions_held,
     };
-    let Some(free) = free else {
-        a.options = opts;
-        return a;
+    a.verdict = fit_core::verdict(free, costs, job.need, job.margin_blocks); // STRIAEXPORT-FIT (SR1459): THE rule, the leaf's
+    let short_by = match a.verdict {
+        Verdict::Short { short_by, .. } => short_by,
+        Verdict::Fits { .. } => return a,
+        Verdict::Unknown { .. } | Verdict::FreeNotRead => {
+            a.options = opts;
+            return a;
+        }
     };
-    let Some(need) = need_blocks(costs, job) else {
-        a.verdict = Verdict::Unknown { free };
-        a.options = opts;
-        return a;
-    };
-    if need <= free {
-        a.verdict = Verdict::Fits { need, free, free_after: free - need };
-        return a;
-    }
-    let short_by = need - free;
-    a.verdict = Verdict::Short { need, free, short_by };
     let Some(u) = usage else {
         a.options = opts;
         return a;
@@ -304,21 +273,7 @@ fn capital(s: &str) -> String {
 /// The plain-language words for `a` (pinned by the tests).
 pub fn fit_words(a: &FitAnswer) -> Words {
     let sz = |n: u64| words::blocks(n, a.unit);
-    let (title, body) = match a.verdict {
-        Verdict::Fits { need, free, free_after } => (
-            String::from("There is room for this."),
-            format!("This needs {}. {} is free; {} will be left.", sz(need), sz(free), sz(free_after)),
-        ),
-        Verdict::Short { need, free, short_by } => (
-            String::from("There is not enough room for this."),
-            format!("This needs {}. {} is free: {} more is needed.", sz(need), sz(free), sz(short_by)),
-        ),
-        Verdict::Unknown { free } => (
-            String::from("The size of this is not known in advance."),
-            format!("{} is free. If it runs out, the job stops and says how far it got.", sz(free)),
-        ),
-        Verdict::FreeNotRead => (String::from("Free space unknown."), String::from(words::FREE_NOT_READ)),
-    };
+    let (title, body) = fit_core::verdict_words(a.verdict, a.unit); // STRIAEXPORT-FIT (SR1459): the leaf's words
     let mut options: Vec<String> = a.options.iter().map(|o| option_line(a, o)).collect();
     if a.who != Who::Person && a.versions_held > 0 {
         options.push(words::versions_not_offered(&sz(a.versions_held)));

@@ -757,6 +757,12 @@ impl Choice {
         Some(bytes(kbps) + audio)
     }
 
+    /// STRIAEXPORT-FIT (SR1459): what this choice will write: `frames` pictures at `raster` over `ticks` of `tb`, the mix
+    /// `audio_fmt` ([`crate::fit::Size::of`]).
+    pub fn size(&self, frames: u64, raster: (u32, u32), ticks: u64, tb: Timebase, audio_fmt: Option<(u32, u16)>) -> crate::fit::Size {
+        crate::fit::Size::of(self.video, &self.h264, self.audio, self.scale, frames, raster, ticks, tb, audio_fmt)
+    }
+
     /// The choice as the face's words (no preset: its values spelled out), which [`parse`] reads back to the same values.
     pub fn argv(&self) -> Vec<String> {
         let o = &self.h264;

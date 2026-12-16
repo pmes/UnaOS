@@ -13,6 +13,7 @@ description = "Where a volume's space went: the usage model (blocks held, the hi
 # Dependencies: in-tree no_std cores only. `unafs` (no_std, default-features off) is optional: the UnaFS adapter
 # lives here because both the host image path and the UnaOS face need it.
 [dependencies]
+fit_core = { path = "../fit_core" } # STRIAEXPORT-FIT (SR1459): the fit check's O(1) rule and its unit words, a leaf this crate re-exports
 matrix_core = { path = "../matrix_core" }
 type_core = { path = "../../sys/type_core" }
 trash_core = { path = "../trash_core" }

@@ -84,6 +84,9 @@ pub struct Left {
     pub removed: Vec<String>,
     /// STREAM-FMP4 (SR1406): a kept fragmented movie and the time it holds (ns): whole up to its last fragment.
     pub movie: Option<(String, u64)>,
+    /// STRIAEXPORT-FIT (SR1459, R139): a full volume's stop (WriteFailed): the bytes it had written and removed, when
+    /// the face's files say their sizes.
+    pub written_removed: Option<u64>,
 }
 
 impl Left {
@@ -91,6 +94,7 @@ impl Left {
     /// movie (STREAM-FMP4 SR1406), its name and the time it holds: `1 partial file left (movie.mp4: the first 1:23)`.
     pub fn words(&self) -> String {
         let n = match self.kept.len() {
+            0 if self.written_removed.is_some_and(|b| b > 0) => format!("{} had been written and was removed; nothing was left", fit_core::size(self.written_removed.unwrap_or(0))), // STRIAEXPORT-FIT (SR1459): a full volume's stop says how much it removed
             0 => String::from("nothing was left"),
             1 => String::from("1 partial file left"),
             n => format!("{n} partial files left"),
@@ -594,15 +598,18 @@ impl<F: Files> Export<F> {
         self.one = None;
         self.wav = None;
         let mut left = Left::default();
+        let mut removed_bytes = Some(0u64);
         for (name, whole) in core::mem::take(&mut self.created) {
             if whole && why != Why::WriteFailed {
                 left.kept.push(name);
             } else {
+                removed_bytes = removed_bytes.zip(self.files.len(&name)).map(|(a, b)| a + b);
                 self.files.remove(&name)?;
                 left.removed.push(name);
             }
         }
         left.movie = movie.filter(|(n, _)| left.kept.contains(n));
+        left.written_removed = removed_bytes.filter(|_| why == Why::WriteFailed && !left.removed.is_empty());
         Ok(left)
     }
 }
