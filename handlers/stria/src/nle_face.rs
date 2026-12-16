@@ -1624,7 +1624,7 @@ impl Face {
         }
         self.stack_paint = self.stack_cache(st, role); let shown_seq = self.seq_count_src(); seq_count_fill(&mut self.seq_count_cache, &self.sources, &self.state.timeline, shown_seq); let still = if role == Role::Tracks { None } else { self.slip_view().or(self.still.as_ref()) }; // STRIASLIPVIEW (SR858): the pair replaces the playhead frame while it shows; STRIASEQHOLESCOUNTALL (SR9842): the whole-range walk only while the reel line shows a hold reel (file tail), before the message row paints
         let crop_hover = self.crop_hover(st, l, role); // STRIACROPDRAGHANDLES (SR9984): the crop grab a press at the pointer would begin (file tail)
-        let px = self.paint_message(self.paint_source_snap(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_hover(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.core.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.core.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), crop_hover.as_ref()), l, role), l, vo(self.order), self.core.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, st), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).; STRIASOURCESCRUBSNAP (SR9184): the snap guide while a live source scrub holds a snap (file tail); STRIACROPDRAGHANDLES (SR9984): the crop grab under the pointer, its rect and handle (timeline_core view.rs tail)
+        let px = self.paint_message(self.paint_source_snap(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_hover(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.core.drag.is_some(), |s| { let fitted = s.and_then(|s| view::fit_area(s, l.w, l.preview_h)); paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), fitted.as_ref().or(s), Some(&self.peaks as &dyn view::PeakSource)) }), l, vo(self.order), self.core.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), crop_hover.as_ref()), l, role), l, vo(self.order), self.core.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, st), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).; STRIASOURCESCRUBSNAP (SR9184): the snap guide while a live source scrub holds a snap (file tail); STRIACROPDRAGHANDLES (SR9984): the crop grab under the pointer, its rect and handle (timeline_core view.rs tail)
         if role == Role::Preview {
             return paint_meter_clips(paint_meters(px, l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped());
         }
@@ -10552,22 +10552,12 @@ impl Face {
 // FOLD RULE: a full-size reader of `Face::still()` (SR830's frame export) re-renders through `preview` at the playhead when
 // `still_is_sampled()` is true. Owed: NLEPLAY-PACE-GAP (a gap tick's `NoSize` render clears the queue mid-run).
 
-/// STRIAPACETAIL (SR9087): `s` nearest-sampled to the size `view::Canvas::blit_fit` paints it at in a `bw` x `bh` box
-/// (`SizePolicy::Letterbox`'s placed rect, the same samples through `blit_policy`'s ONE `nearest_rows`); `None` when nothing
-/// is sized or the placed rect is not smaller than `s` (a sampled still is never sampled twice).
+/// STRIAPACETAIL (SR9087): `s` at the size `view::Canvas::blit_fit` paints it at in a `bw` x `bh` box (`SizePolicy::
+/// Letterbox`'s placed rect); `None` when nothing is sized or the placed rect is not smaller than `s` (a sampled still is
+/// never sampled twice). RESAMPLE-AREA (LEDGER SR1413): the preview's fit, `view::fit_area` (area up to its live bound,
+/// nearest above; was nearest always).
 fn pace_small(s: &Still, bw: u32, bh: u32) -> Option<Still> {
-    let (sw, sh) = (s.width as usize, s.height as usize);
-    if sw == 0 || sh == 0 || bw == 0 || bh == 0 || s.rgba.len() < sw * sh * 4 {
-        return None;
-    }
-    let d = timeline_core::SizePolicy::Letterbox.place(sw, sh, bw as usize, bh as usize).dst;
-    if d.w * d.h >= sw * sh {
-        return None;
-    }
-    let (dw, dh) = (d.w as u32, d.h as u32);
-    let mut c = Canvas::new(dw, dh, Order::Rgba);
-    c.blit_policy(s, 0, 0, dw, dh, timeline_core::SizePolicy::Stretch);
-    Some(Still { width: dw, height: dh, rgba: c.px })
+    view::fit_area(s, bw, bh)
 }
 
 impl Face {
@@ -10767,7 +10757,29 @@ mod striapacetail_tests {
         assert!(!g.still_is_sampled());
     }
 
-    /// STRIAPACETAIL M3: a still sampled to the preview box paints the same bytes as the full render; sampling it again is a no-op.
+    /// RESAMPLE-AREA (LEDGER SR1413): the face's preview band paints the playhead frame through `view::fit_area` (the area
+    /// average at the placed size), not the painter's nearest blit: the placed rect's pixels are the fitted still's.
+    #[test]
+    fn resamplearea_band_paints_the_area_fit() {
+        let (mut g, _) = played(0, (32, 160), 2);
+        let _ = g.frames();
+        assert!(!g.still_is_sampled());
+        let s = g.still().cloned().expect("a still");
+        let l = g.layout_for(Role::Whole).with_message(g.labels.is_some());
+        let f = view::fit_area(&s, l.w, l.preview_h).expect("the 64 x 48 frame shrinks into the band");
+        // the fixture has detail: nearest of the full frame and the area fit are other pictures inside the placed rect
+        let d = timeline_core::SizePolicy::Letterbox.place(s.width as usize, s.height as usize, l.w as usize, l.preview_h as usize).dst;
+        let (near, area) = (paint_in(&g.state, l, PixelOrder::Rgba, None, Some(&s), None), paint_in(&g.state, l, PixelOrder::Rgba, None, Some(&f), None));
+        assert!((0..d.h).any(|y| { let o = ((d.y + y) * l.w as usize + d.x) * 4; near[o..o + d.w * 4] != area[o..o + d.w * 4] }), "nearest is the aliased picture");
+        // the face painting the full frame == the face painting the fitted one (which fit_area leaves as is): the band fits
+        let full = g.paint();
+        g.still = Some(f);
+        assert_eq!(full, g.paint(), "the band paints the area fit of the playhead frame");
+    }
+
+    /// STRIAPACETAIL M3: a still sampled to the preview box paints the same bytes as the full render through the face's
+    /// band (RESAMPLE-AREA SR1413; was: the free `paint_in` of the full still, nearest, the aliased picture): the band fits
+    /// the full still by `view::fit_area`, which IS the queued small; sampling it again is a no-op.
     #[test]
     fn striapacetail_small_paints_same() {
         let (tl, src) = synth_fixture();
@@ -10776,7 +10788,9 @@ mod striapacetail_tests {
         let l = Layout::of(32, 160, &st);
         let small = pace_small(&full, l.w, l.preview_h).expect("smaller than the reel");
         assert_eq!((small.width, small.height), (32, 24));
-        assert_eq!(paint_in(&st, l, PixelOrder::Rgba, None, Some(&small), None), paint_in(&st, l, PixelOrder::Rgba, None, Some(&full), None));
+        let fitted = view::fit_area(&full, l.w, l.preview_h).expect("the band's fit");
+        assert_eq!((fitted.width, fitted.height, &fitted.rgba), (small.width, small.height, &small.rgba), "the queued still is the band's fit");
+        assert_eq!(paint_in(&st, l, PixelOrder::Rgba, None, Some(&small), None), paint_in(&st, l, PixelOrder::Rgba, None, Some(&fitted), None));
         assert!(pace_small(&small, l.w, l.preview_h).is_none());
     }
 }

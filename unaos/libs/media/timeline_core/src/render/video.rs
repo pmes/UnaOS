@@ -78,11 +78,8 @@ impl<P: Picture> Held<P> {
     }
 }
 
-/// RESAMPLE-AREA (LEDGER SR1412): the most source pixels a LIVE render (a clock drives it) fits by area average; a larger
-/// source is fitted nearest (4K's area fit costs ~22 ms in release: owed RESAMPLE-AREA-FAST), so a preview never stutters
-/// on the fit. Offline (an export, the host's render) every downscale is area. A fixed rule, never a timer: the same picture
-/// under the same road is the same bytes.
-pub const AREA_LIVE_MAX_PIXELS: u64 = 1 << 22;
+/// RESAMPLE-AREA (LEDGER SR1412): the live rule's bound, view's (SR1413: the host face's preview band reads it too).
+pub use crate::view::AREA_LIVE_MAX_PIXELS;
 
 /// RESAMPLE-AREA (SR1412): `s` into the `bw x bh` box by `fit`: an exact area average where it shrinks
 /// ([`Canvas::blit_policy_area`]) offline, or live up to [`AREA_LIVE_MAX_PIXELS`]; else nearest ([`Canvas::blit_policy`]).
