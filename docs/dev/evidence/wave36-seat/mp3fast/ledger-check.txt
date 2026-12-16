@@ -1,0 +1,4 @@
+bash unaos/scripts/ledger-check.sh at the SR1441 tree (rc=1, red at the cut)
+before (the SR1416 tree, filefacts/ledger-check.txt): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3788 rows:
+after (rows SR1439, SR1440, SR1441): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3791 rows:
+lines naming SR1439, SR1440 or SR1441 among the findings: 0

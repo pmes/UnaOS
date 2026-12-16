@@ -1,0 +1,9 @@
+# MP3-FAST go-reds (cargo test -p audio_core --test mp3_fast), each restored from a copy (no GORED left in mod.rs)
+
+1. GORED-A, the walk counts refused frames (`if f.main.is_none() { continue; }` removed) -> mp3fast_length_is_what_the_decode_delivers red:
+   "refused frames: length() is the decoded count  left: Some(69120)  right: Some(63360)"
+2. GORED-B, the restart one frame later (j+1) -> mp3fast_seek_is_sample_exact_from_any_point red:
+   "cbr from 0 (SeekPoint { byte: 417, sample: 1152, ... }): 274176 samples, want 276480"
+3. GORED-C, today's folklore pick (the frame 2 before the target, whatever the reservoir) -> the same test red at the first reservoir file:
+   "vbr (reservoir) from 4032 (SeekPoint { byte: 208, sample: 1152, ... landed: 4032 }): ... first difference at Some(0)"
+   (the two CBR files, no reservoir, pass under it: the rule matters exactly where main_data_begin reaches back)
