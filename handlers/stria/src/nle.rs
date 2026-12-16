@@ -2899,7 +2899,7 @@ mod renderguard_words {
 pub(crate) fn core_render<'a>(tl: &'a Timeline, sources: &'a Sources, range: std::ops::Range<i64>, proxy: bool) -> Result<(Host<'a>, timeline_core::render::Renderer<Host<'a>>), RenderError> {
     use timeline_core::render::{Budget, Options, Renderer};
     let host = Host { s: sources, tl };
-    let opt = Options { rate: (sources.audio_rate > 0).then_some(sources.audio_rate), proxy, raster: None, channels: None }; // STRIARENDER C5 (SR1385): the host renders at the programme raster // STRIAPROXYMEDIA (SR882): the sink says whether an attached proxy decodes
+    let opt = Options { rate: (sources.audio_rate > 0).then_some(sources.audio_rate), proxy, raster: None, channels: None, ..Default::default() }; // SOURCECADENCE (SR1417): the grid cadence, as before // STRIARENDER C5 (SR1385): the host renders at the programme raster // STRIAPROXYMEDIA (SR882): the sink says whether an attached proxy decodes
     let rr = Renderer::new(tl, range, &host, &SeqRated(sources, tl), Budget::UNBOUNDED, opt).map_err(from_core)?; // STRIASEQFACE (SR9088): the schedule reads each sequence reel's effective rate
     Ok((host, rr))
 }

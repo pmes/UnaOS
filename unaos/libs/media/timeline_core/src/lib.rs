@@ -640,6 +640,14 @@ pub trait SourceIndex {
     /// The presentation time (ns from the source's start) of the last keyframe of the source's `kind` stream at or
     /// before `t_ns` — where a decoder must seek to show `t_ns`. `None` if the source has no such stream.
     fn keyframe_ns(&self, src: SourceId, kind: Kind, t_ns: i64) -> Option<i64>;
+    /// SOURCECADENCE (LEDGER SR1417): the presentation times of the source's video pictures inside `from_ns..to_ns`, on the
+    /// SAME clock as [`SourceIndex::keyframe_ns`] (ns from the source's start: source tick 0 is 0), ascending. `None`: the
+    /// source states none (a still, a title, an index that cannot say), so the schedule steps it on the grid. Asked per clip
+    /// and per render range, so an indexed source answers for that stretch only (SOURCECADENCE-WINDOWED will ask by window
+    /// with the same signature). The schedule sorts, dedupes and drops what lies outside the range (RENDERGUARD's rule).
+    fn picture_times(&self, _src: SourceId, _from_ns: i64, _to_ns: i64) -> Option<alloc::vec::Vec<i64>> {
+        None
+    }
 }
 
 impl Timeline {
