@@ -357,6 +357,12 @@ pub struct Options {
     /// [`Renderer::next_step`] walks only what is built (a face that drives `next_step` keeps `None`: owed
     /// LONGPLAY-HOSTSTEP).
     pub window: Option<i64>,
+    /// LIVEGROW-TRIM (LEDGER SR1450): drop what was played more than `k` ticks behind what plays next (`Some(k)`): a played
+    /// video step ending that far behind the next step, a handed audio header, a run behind both of its consumers
+    /// (`sound`'s current run and the last one `next_step` / `render_all` handed) and ending that far behind the current one;
+    /// memory then stays flat over a long session. Indexes stay absolute: `audio_run` / `run_pcm` of a trimmed run answer
+    /// `None`, `steps()` is what is held. `None`: nothing is dropped (today).
+    pub keep_back: Option<i64>,
 }
 
 /// What [`Renderer::video`] did.
@@ -399,6 +405,8 @@ pub struct Renderer<S: Source> {
     /// at, a grow's seam (the first run there may continue the last), and the source-cadence total once counted.
     walk: schedule::Walk,
     window: Option<i64>,
+    /// LIVEGROW-TRIM (SR1450): the keep-back (`None`: no trim).
+    keep_back: Option<i64>,
     horizon: i64,
     seam: Option<i64>,
     total: Option<u64>,
@@ -483,8 +491,10 @@ impl<S: Source> Renderer<S> {
         let growth: Vec<(SourceId, Growth)> = tl.sources.iter().map(|x| (x.id, src.growth(x.id))).collect();
         let live = live_clips(&tl, src, idx, &growth);
         let growing = growth.iter().filter(|g| g.1 == Growth::Growing).map(|g| g.0).collect();
-        walk.set_made(steps.iter().filter(|s| s.kind == Kind::Video).count() as u64);
-        Ok(Renderer { tl, steps, next: 0, runs: video::Runs::default(), sound, budget, report, refusals: Vec::new(), audio, proxy: opt.proxy, black, fixed, fit_pull: true, growth, growing, range, live, walk, window: opt.window, horizon, seam: None, total: None })
+        let videos = steps.iter().filter(|s| s.kind == Kind::Video).count() as u64;
+        walk.set_made(videos);
+        let total = opt.window.is_none().then_some(videos); // LONGPLAY (SR1448): the whole build's count, today's
+        Ok(Renderer { tl, steps, next: 0, runs: video::Runs::default(), sound, budget, report, refusals: Vec::new(), audio, proxy: opt.proxy, black, fixed, fit_pull: true, growth, growing, range, live, walk, window: opt.window, keep_back: opt.keep_back, horizon, seam: None, total })
     }
 
     /// LIVEGROW (SR1431): read every source's growth ONCE for this call (C2): Growing after Ended or Fixed is refused by
@@ -515,10 +525,42 @@ impl<S: Source> Renderer<S> {
         self.live.iter().any(|l| self.growing.contains(&l.src))
     }
 
+    /// LIVEGROW-TRIM (LEDGER SR1450): drop what was played more than `keep_back` behind what plays next (see
+    /// `Options::keep_back`); the walk's cap then counts the steps held. Called by `video`, `sound` and each extension.
+    fn trim(&mut self) {
+        let Some(kb) = self.keep_back else { return };
+        let kb = kb.max(0);
+        let play = self.steps.get(self.next).map_or(self.range.end, |s| s.out_t);
+        let lim = play.saturating_sub(kb);
+        let k = self.steps[..self.next].iter().take_while(|s| s.kind == Kind::Audio || s.out_t.saturating_add(s.len) <= lim).count();
+        if k > 0 {
+            let videos = self.steps[..k].iter().filter(|s| s.kind == Kind::Video).count() as u64;
+            self.steps.drain(..k);
+            self.next -= k;
+            self.walk.forget(videos);
+        }
+        let (ri, handed) = (self.sound.ri, self.sound.steps);
+        // behind both consumers: `sound`'s run and the runs `render_all` handed (`next_step` / `frame` / `run_pcm` call no
+        // trim: a face that drives them is never trimmed under, C6)
+        let cut = match (ri, handed) {
+            (ri, 0) => ri,
+            (0, h) => h,
+            (ri, h) => ri.min(h),
+        };
+        let Some(splay) = self.sound.run(cut).map(|r| r.out_t) else { return };
+        let lim = splay.saturating_sub(kb);
+        let j = self.sound.runs.iter().take(cut - self.sound.base).take_while(|r| r.out_t.saturating_add(r.len) <= lim).count();
+        if j > 0 {
+            self.sound.runs.drain(..j);
+            self.sound.base += j;
+        }
+    }
+
     /// LONGPLAY (SR1448): build the next window of the schedule (the source is the index, LIVEGROW's lenient view while
     /// sources grow). False: nothing is left to build (or the range was built whole at `new`).
     fn extend(&mut self, src: &S) -> Result<bool, Error> {
         let Some(w) = self.window else { return Ok(false) };
+        self.trim(); // LIVEGROW-TRIM (SR1450): before building more
         if self.walk.done() {
             return Ok(false);
         }
@@ -550,7 +592,7 @@ impl<S: Source> Renderer<S> {
 
     /// LONGPLAY (SR1448): the sound needs the next run (none held at `ri`, or run `ri` played out).
     fn sound_needs(&self, ri: usize, rate: u32) -> bool {
-        ri >= self.sound.runs.len() || self.sound.j0 >= self.sound.span(&self.tl, ri, rate).1
+        ri >= self.sound.end() || self.sound.j0 >= self.sound.span(&self.tl, ri, rate).1
     }
 
     /// LONGPLAY (SR1448, C5): the old `video` scan (every remaining video step's index), the test oracle of the new one:
@@ -565,11 +607,11 @@ impl<S: Source> Renderer<S> {
         })
     }
 
-    /// LONGPLAY (SR1448): the range's video steps, for an export's progress: whole (`window` None), the held count, today's;
+    /// LONGPLAY (SR1448): the range's video steps, for an export's progress: whole (`window` None), counted at `new`, today's;
     /// on the grid, one a tick when a video track exists (the grid's own rule); under source cadence, counted once by a
     /// walk of its own window by window (nothing held past a window), then remembered.
     pub fn video_total(&mut self, src: &S) -> Result<u64, Error> {
-        let Some(w) = self.window else { return Ok(self.steps.iter().filter(|s| s.kind == Kind::Video).count() as u64) };
+        let Some(w) = self.window else { return Ok(self.total.unwrap_or(0)) }; // counted at new (the whole build; SR1450: before any trim)
         if self.walk.cadence() == Cadence::Grid {
             let video = self.tl.tracks.iter().any(|t| t.kind == Kind::Video);
             return Ok(if video { (self.range.end - self.range.start).max(0) as u64 } else { 0 });
@@ -623,6 +665,7 @@ impl<S: Source> Renderer<S> {
     /// nothing is converted, mixed or presented; counted in [`Report::dropped`]); no step due is [`Video::NotDue`].
     pub fn video(&mut self, src: &mut S, now: Option<i64>, sink: &mut dyn FrameSink) -> Result<Video, Error> {
         self.snapshot(src)?; // LIVEGROW (SR1431): growth read once for the call
+        self.trim(); // LIVEGROW-TRIM (SR1450)
         // LONGPLAY (SR1448): build until a video step past `now` is held (or the range is built)
         while self.window.is_some() {
             let last = self.steps[self.next..].iter().rev().find(|s| s.kind == Kind::Video).map(|s| s.out_t);
@@ -796,7 +839,7 @@ impl<S: Source> Renderer<S> {
 
     /// Audio run `ri` of the range (the schedule's `audio_runs`).
     pub fn audio_run(&self, ri: usize) -> Option<&schedule::AudioRun> {
-        self.sound.runs.get(ri)
+        self.sound.run(ri) // SR1450: None when dropped
     }
 
     /// Audio run `ri` mixed whole, for a face that drives the steps: `(frames, PCM16, each track's own sum when `taps`)`
@@ -804,6 +847,9 @@ impl<S: Source> Renderer<S> {
     pub fn run_pcm(&mut self, src: &mut S, ri: usize, taps: bool) -> Result<Option<(i64, Vec<i16>, Option<Vec<Vec<i16>>>)>, Error> {
         self.offline(src)?; // LIVEGROW (SR1431)
         let Some((rate, ch)) = self.audio else { return Ok(None) };
+        if self.sound.run(ri).is_none() {
+            return Ok(None); // LIVEGROW-TRIM (SR1450): run `ri` was dropped (or never built)
+        }
         let (s0, n) = self.sound.span(&self.tl, ri, rate);
         let mut pcm = Vec::with_capacity(n.max(0) as usize * ch.max(1) as usize);
         let mut sums: Option<Vec<Vec<i64>>> = None;
@@ -869,7 +915,7 @@ impl<S: Source> Renderer<S> {
         let chn = ch.max(1) as usize;
         let free = self.budget.free(self.runs.held());
         let rev_chunk = if free == usize::MAX { usize::MAX } else { free / (chn * 4) };
-        let run = self.sound.runs[ri].clone();
+        let Some(run) = self.sound.run(ri).cloned() else { return Ok((Vec::new(), None)) }; // SR1450: a dropped run is never mixed
         if rev_chunk == 0 && (0..run.layers.len()).any(|li| run.reverse_lo(&self.tl, li).is_some()) {
             let _ = live;
             return Err(Error::Room { what: "reverse sound", need: chn * 4, free });
@@ -891,18 +937,19 @@ impl<S: Source> Renderer<S> {
     pub fn sound(&mut self, src: &mut S, pcm: &mut dyn PcmSink) -> Result<Sound, Error> {
         let Some((rate, ch)) = self.audio else { return Ok(Sound::End) };
         self.snapshot(src)?; // LIVEGROW (SR1431): growth read once for the call
+        self.trim(); // LIVEGROW-TRIM (SR1450)
         let chn = ch.max(1) as usize;
         let mut wrote = 0usize;
         loop {
             if self.sound.pending.is_empty() {
                 let ri = self.sound.ri;
-                while ri + 1 >= self.sound.runs.len() && self.sound_needs(ri, rate) && self.extend(src)? {} // LONGPLAY (SR1448)
-                if ri >= self.sound.runs.len() {
+                while ri + 1 >= self.sound.end() && self.sound_needs(ri, rate) && self.extend(src)? {} // LONGPLAY (SR1448)
+                if ri >= self.sound.end() {
                     return Ok(if wrote > 0 { Sound::Wrote(wrote) } else if self.open_ended() { Sound::Waiting { at: self.sound.at } } else { Sound::End });
                 }
                 let (s0, n) = self.sound.span(&self.tl, ri, rate);
                 if self.sound.j0 >= n {
-                    if ri + 1 == self.sound.runs.len() && self.open_ended() {
+                    if ri + 1 == self.sound.end() && self.open_ended() {
                         // LIVEGROW (SR1432): the last run of a live render waits to be extended, not passed
                         let at = (s0 + n) as u64;
                         return Ok(if wrote > 0 { Sound::Wrote(wrote) } else { Sound::Waiting { at } });
@@ -964,6 +1011,8 @@ pub enum Sound {
 /// The sound road's state: the runs, their slots (two per track: the layer, a crossfade's under layer), the live cursor.
 struct SoundState<A: AudioRun> {
     runs: Vec<schedule::AudioRun>,
+    /// LIVEGROW-TRIM (SR1450): the absolute index of `runs[0]` (runs before it dropped).
+    base: usize,
     auds: Vec<Option<sound::Aud<A>>>,
     rev: Vec<sound::RevWin>,
     stand_in: Vec<SourceId>,
@@ -977,12 +1026,20 @@ struct SoundState<A: AudioRun> {
 }
 
 impl<A: AudioRun> SoundState<A> {
+    /// LIVEGROW-TRIM (SR1450): run `ri` (absolute), `None` when dropped or not yet built.
+    fn run(&self, ri: usize) -> Option<&schedule::AudioRun> {
+        ri.checked_sub(self.base).and_then(|k| self.runs.get(k))
+    }
+    /// LIVEGROW-TRIM (SR1450): one past the last run held (absolute).
+    fn end(&self) -> usize {
+        self.base + self.runs.len()
+    }
     fn new(runs: Vec<schedule::AudioRun>, tracks: usize) -> SoundState<A> {
-        SoundState { runs, auds: (0..2 * tracks).map(|_| None).collect(), rev: Vec::new(), stand_in: Vec::new(), steps: 0, ri: 0, j0: 0, pending: Vec::new(), at: 0 }
+        SoundState { runs, base: 0, auds: (0..2 * tracks).map(|_| None).collect(), rev: Vec::new(), stand_in: Vec::new(), steps: 0, ri: 0, j0: 0, pending: Vec::new(), at: 0 }
     }
     /// Run `ri`'s first stream frame and its frame count at `rate`.
     fn span(&self, tl: &Timeline, ri: usize, rate: u32) -> (i64, i64) {
-        let r = &self.runs[ri];
+        let Some(r) = self.run(ri) else { return (0, 0) }; // SR1450: a dropped run has no span
         let s0 = samples(tl.tb.to_ns(r.out_t), rate);
         (s0, samples(tl.tb.to_ns(r.out_t + r.len), rate) - s0)
     }

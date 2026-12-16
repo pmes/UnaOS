@@ -1951,6 +1951,11 @@ impl Walk {
         self.made = n;
     }
 
+    /// LIVEGROW-TRIM (SR1450): `n` video steps were dropped: the cap counts the held ones.
+    pub(crate) fn forget(&mut self, n: u64) {
+        self.made = self.made.saturating_sub(n);
+    }
+
     /// The next audio run, from the queue a whole build filled first, else from the walk.
     fn next_run(&mut self, tl: &Timeline, idx: &dyn SourceIndex) -> Result<Option<AudioRun>, ScheduleError> {
         match self.runq.pop_front() {

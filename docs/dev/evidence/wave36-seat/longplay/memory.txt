@@ -1,0 +1,10 @@
+# C7: memory over a long session (render::windowtests::longplay_memory_is_flat_over_a_long_session, --nocapture; a synthetic 1/25 video + audio clip, the renderer's clock driven a tick a call, a 1 s window, keep_back 1 s; 24 h: the picture's clock, its one flat run counted). Bound asserted: 2 x (window + keep_back) + 8 = 108 steps, 2 runs.
+[sr1450] 60 s, keep_back Some(25): at most 51 steps and 1 runs held, 12336 bytes
+[sr1450] 60 s, keep_back None: at most 1501 steps and 1 runs held, 360336 bytes
+[sr1450] 3600 s, keep_back Some(25): at most 51 steps and 1 runs held, 12336 bytes
+[sr1450] 3600 s, keep_back None: at most 90001 steps and 1 runs held, 21600336 bytes
+[sr1450] 86400 s, keep_back Some(25): at most 51 steps and 1 runs held, 12336 bytes
+test result: ok. 86 passed; 0 failed; 1 ignored; 0 measured; 855 filtered out; finished in 5.90s
+rc=0
+
+Untrimmed 24 h = 2,160,000 steps x 240 B = 518 MB (the measured 1-hour rate, 21.6 MB/h, x 24).

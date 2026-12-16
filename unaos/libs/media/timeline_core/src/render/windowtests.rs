@@ -287,6 +287,8 @@ enum Drive {
     Clock,
     /// render_all, frames and PCM.
     All,
+    /// video to its end first, then sound (the sound far behind the picture).
+    VideoFirst,
 }
 
 fn opts(cadence: Cadence, window: Option<i64>) -> Options {
@@ -307,6 +309,33 @@ fn run(tl: &Timeline, range: Range<i64>, src: &mut WSrc, o: Options, d: Drive) -
         Drive::All => {
             let e = r.render_all(src, &mut f, Some(&mut p));
             (video, sound) = (Some(e.clone()), Some(e));
+        }
+        Drive::VideoFirst => {
+            let mut v = Ok(());
+            loop {
+                match r.video(src, None, &mut f) {
+                    Ok(Video::End) => break,
+                    Ok(_) => {}
+                    Err(e) => {
+                        v = Err(e);
+                        break;
+                    }
+                }
+            }
+            let mut a = Ok(());
+            if sound.is_none() {
+                loop {
+                    match r.sound(src, &mut p) {
+                        Ok(Sound::End) => break,
+                        Ok(_) => {}
+                        Err(e) => {
+                            a = Err(e);
+                            break;
+                        }
+                    }
+                }
+            }
+            (video, sound) = (Some(v), Some(sound.unwrap_or(a)));
         }
         Drive::Alternate | Drive::Clock => {
             let mut now = range.start;
@@ -688,3 +717,116 @@ fn longplay_a_growing_source_keeps_its_cadence() {
     assert_eq!(growing, fixed);
     assert!(fixed.iter().filter(|s| s.kind == Kind::Video).count() < 200, "stated times, not the ns grid");
 }
+
+// ---- LIVEGROW-TRIM (LEDGER SR1450) ----
+
+fn trimmed(cadence: Cadence, window: Option<i64>, keep_back: Option<i64>) -> Options {
+    Options { cadence, window, keep_back, ..Options::default() }
+}
+
+/// Rule (SR1450): trimming changes nothing heard or seen: every window, keep-back (none, 0, 1 step, 1 s) and drive
+/// (including the picture run far ahead of the sound) gives the untrimmed whole build's output, on the grid and under
+/// source cadence.
+#[test]
+fn longplay_trim_equivalence() {
+    let mut cases: Vec<(&str, Timeline, WSrc, Cadence)> = grid_timelines().into_iter().map(|(n, t)| (n, t, grid_src(2), Cadence::Grid)).collect();
+    cases.extend(cadence_cases().into_iter().map(|(n, t, s)| (n, t, s, Cadence::Source)));
+    for (name, tl, mut src, cadence) in cases {
+        let end = tl.end_playing();
+        let frame = tl.tb.from_ns(40 * MS).max(1);
+        for d in [Drive::Alternate, Drive::Clock, Drive::All, Drive::VideoFirst] {
+            let want = run(&tl, 0..end, &mut src, trimmed(cadence, None, None), d);
+            assert!(want.video.is_ok() && want.sound.is_ok(), "{name} {d:?}: {want:?}");
+            for w in windows(tl.tb) {
+                for kb in [Some(0), Some(frame), Some(tl.tb.from_ns(1_000 * MS).max(1))] {
+                    assert_eq!(run(&tl, 0..end, &mut src, trimmed(cadence, w, kb), d), want, "{name} {d:?} window {w:?} keep_back {kb:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Rule (SR1450, C6): an index trim dropped answers None (`audio_run`, `run_pcm`), never a panic; `steps()` is what is
+/// held; without a keep-back nothing is dropped.
+#[test]
+fn longplay_a_trimmed_index_answers_none() {
+    let (_, tl) = grid_timelines().into_iter().find(|x| x.0 == "fades").unwrap();
+    let end = tl.end_playing();
+    let mut src = grid_src(2);
+    let mut r = Renderer::new(&tl, 0..end, &src, &src, Budget::UNBOUNDED, trimmed(Cadence::Grid, Some(1), Some(0))).unwrap();
+    let (mut f, mut p) = (Frames::default(), Pcm::default());
+    while r.video(&mut src, None, &mut f).unwrap() != Video::End {}
+    while r.sound(&mut src, &mut p).unwrap() != Sound::End {}
+    assert!(r.audio_run(0).is_none(), "run 0 dropped");
+    assert!(r.steps().len() < 6, "held: {}", r.steps().len());
+    let mut keep = Renderer::new(&tl, 0..end, &src, &src, Budget::UNBOUNDED, trimmed(Cadence::Grid, None, None)).unwrap();
+    while keep.video(&mut src, None, &mut f).unwrap() != Video::End {}
+    while keep.sound(&mut src, &mut p).unwrap() != Sound::End {}
+    assert!(keep.audio_run(0).is_some());
+    assert_eq!(keep.steps().len(), schedule::schedule(&tl, 0..end, &src).unwrap().len(), "no keep-back: nothing dropped");
+}
+
+/// A sink that wants no picture (the renderer's steps are walked, nothing is decoded): a long session's clock.
+struct Clock(u64);
+
+impl FrameSink for Clock {
+    fn present(&mut self, _: i64, _: u32, _: u32, _: &[u8]) {}
+    fn wanted(&mut self, _: i64) -> bool {
+        self.0 += 1;
+        false
+    }
+}
+
+/// A device: it takes the frames due by its clock (`due`, stream frames), no more (then the sound waits: `Full`).
+struct Due {
+    due: u64,
+}
+
+impl PcmSink for Due {
+    fn write(&mut self, at: u64, pcm: &[i16]) -> usize {
+        ((pcm.len() / 2) as u64).min(self.due.saturating_sub(at)) as usize
+    }
+}
+
+/// Rule (SR1450, C7): memory is FLAT under a window and a keep-back. A 1/25 video and audio clip of `secs`, its clock
+/// driven a tick a call (video at `now`, then the sound), a 1 s window and a 1 s keep-back: the steps and runs held never
+/// pass the bound, at 1 minute, 1 hour and 24 hours (24 hours: the picture's clock only; its one flat run is counted).
+/// Untrimmed, the same session holds every step (the 1-minute and 1-hour figures printed).
+#[test]
+fn longplay_memory_is_flat_over_a_long_session() {
+    const BOUND: usize = 2 * (25 + 25) + 8;
+    for (secs, sound) in [(60i64, true), (3600, true), (86_400, false)] {
+        let ticks = 25 * secs;
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", ticks);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, ticks, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, ticks, 0)];
+        let mut src = WSrc::new(1, (0..ticks).map(|i| i * 40 * MS).collect(), ticks * 40 * MS, Timebase { num: 1, den: 25 }, false);
+        for keep in [Some(25), None] {
+            if keep.is_none() && secs > 3600 {
+                continue; // untrimmed 24 h: 2,160,000 steps (518 MB); the 1-hour figure measures the rate
+            }
+            let mut r = Renderer::new(&tl, 0..ticks, &src, &src, Budget::UNBOUNDED, trimmed(Cadence::Grid, Some(25), keep)).unwrap();
+            let (mut clock, mut p) = (Clock(0), Due { due: 0 });
+            let (mut held, mut runs) = (0usize, 0usize);
+            for now in 0..ticks {
+                assert_eq!(r.video(&mut src, Some(now), &mut clock).unwrap(), Video::Skipped(now));
+                if sound {
+                    p.due = (now as u64 + 1) * 40; // 1000 Hz: 40 frames a tick
+                    while matches!(r.sound(&mut src, &mut p).unwrap(), Sound::Wrote(_)) {}
+                }
+                held = held.max(r.steps().len());
+                runs = runs.max(r.sound.runs.len());
+            }
+            let bytes = held * core::mem::size_of::<Step>() + runs * (core::mem::size_of::<schedule::AudioRun>() + core::mem::size_of::<schedule::Layer>());
+            std::println!("[sr1450] {secs} s, keep_back {keep:?}: at most {held} steps and {runs} runs held, {bytes} bytes");
+            match keep {
+                Some(_) => assert!(held <= BOUND && runs <= 2, "{secs} s: {held} steps, {runs} runs held"),
+                None => assert!(held as i64 > ticks, "untrimmed: every step held"),
+            }
+        }
+    }
+}
+
