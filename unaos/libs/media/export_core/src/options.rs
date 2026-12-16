@@ -41,11 +41,13 @@ pub struct H264Opts {
     pub qblur_q8: Option<u32>,
     /// x264's qpstep; None = 4.
     pub qpstep: Option<u8>,
+    /// STRIAEXPORT-WORDS (SR1418): B pictures between anchors (0..=4); None = none (the pinned stream).
+    pub bframes: Option<u8>,
 }
 
 impl Default for H264Opts {
     fn default() -> H264Opts {
-        H264Opts { qp: 26, gop: None, bitrate: None, crf: None, scenecut: None, aq: None, min_keyint: None, hrd: false, two_pass_stats: None, qcomp: None, cplxblur: None, qblur_q8: None, qpstep: None }
+        H264Opts { qp: 26, gop: None, bitrate: None, crf: None, scenecut: None, aq: None, min_keyint: None, hrd: false, two_pass_stats: None, qcomp: None, cplxblur: None, qblur_q8: None, qpstep: None, bframes: None }
     }
 }
 
@@ -78,6 +80,7 @@ pub fn video_named_with(name: &str, tb: Timebase, opts: H264Opts) -> Option<Box<
 pub fn h264_with(tb: Timebase, opts: H264Opts) -> H264Encoder {
     let (num, den) = (tb.num.max(1) as u32, tb.den.max(1) as u32);
     let e = H264Encoder::new(opts.qp, opts.gop.unwrap_or((den / num).max(1))).with_scenecut(opts.scenecut).with_aq(opts.aq).with_min_keyint(opts.min_keyint);
+    let e = match opts.bframes { Some(n) => e.with_bframes(n), None => e }; // STRIAEXPORT-WORDS (SR1418): the `bframes N` word
     match (opts.bitrate, opts.crf, opts.two_pass_stats) {
         (Some(k), _, Some(stats)) => e.with_pass2_opts(pass2_of(opts.qcomp, opts.cplxblur, opts.qblur_q8, opts.qpstep)).with_two_pass(k, den, num, stats),
         (Some(k), _, None) => e.with_hrd(opts.hrd).with_bitrate(k, den, num),

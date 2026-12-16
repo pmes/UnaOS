@@ -750,7 +750,7 @@ fn nle5dclitable_h264_table_is_the_cli_chain() {
         let (qp, gop, bitrate, crf, scenecut, aq, hrd, two_pass) = *s;
         let chain = nle5dclitable_fnv(Box::new(nle5dclitable_chain(*s, stats.clone())), &refr.frames);
         assert_eq!(chain, NLE5DCLITABLE_BEFORE[i], "set {i}: the old match's stream, pinned before SR718");
-        let opts = H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: two_pass.then(|| stats.clone()), qcomp: None, cplxblur: None, qblur_q8: None, qpstep: None };
+        let opts = H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: two_pass.then(|| stats.clone()), qcomp: None, cplxblur: None, qblur_q8: None, qpstep: None, bframes: None };
         let table = nle5dclitable_fnv(video_named_with("h264", tl.tb, opts).unwrap(), &refr.frames);
         assert_eq!(table, chain, "set {i}: the table is the CLI's chain");
     }
@@ -796,7 +796,7 @@ fn h264enctwopassqcompcli_table_plans_with_the_cli_options() {
     let refr = reference(&tl, &src);
     let stats = nle5dclitable_pass1(&refr.frames);
     let (qp, gop, bitrate, crf, scenecut, aq, hrd, _) = NLE5DCLITABLE_SETS[7];
-    let opts = |qcomp, cplxblur| H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: Some(stats.clone()), qcomp, cplxblur, qblur_q8: None, qpstep: None };
+    let opts = |qcomp, cplxblur| H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: Some(stats.clone()), qcomp, cplxblur, qblur_q8: None, qpstep: None, bframes: None };
     let chain = |p: Pass2Opts| H264Encoder::new(qp, gop).with_scenecut(scenecut).with_aq(aq).with_pass2_opts(p).with_two_pass(40, 25, 1, stats.clone());
     let ninth = nle5dclitable_fnv(video_named_with("h264", tl.tb, opts(Some((3, 5)), Some(20))).unwrap(), &refr.frames);
     assert_eq!(ninth, NLE5DCLITABLE_BEFORE[7], "set 9: qcomp 0.6 + cplxblur 20 are x264's defaults, set 8's bytes");
@@ -956,7 +956,7 @@ fn h264enctwopassqblurcli_streams(qblur_q8: u32) -> (u64, u64) {
     let refr = reference(&tl, &src);
     let stats = nle5dclitable_pass1(&refr.frames);
     let (qp, gop, bitrate, crf, scenecut, aq, hrd, _) = NLE5DCLITABLE_SETS[7];
-    let opts = H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: Some(stats.clone()), qcomp: None, cplxblur: None, qblur_q8: Some(qblur_q8), qpstep: None };
+    let opts = H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: Some(stats.clone()), qcomp: None, cplxblur: None, qblur_q8: Some(qblur_q8), qpstep: None, bframes: None };
     let table = nle5dclitable_fnv(video_named_with("h264", tl.tb, opts).unwrap(), &refr.frames);
     let knob = H264Encoder::new(qp, gop).with_scenecut(scenecut).with_aq(aq).with_pass2_opts(Pass2Opts { qblur_q8, ..Pass2Opts::default() }).with_two_pass(40, 25, 1, stats.clone());
     (table, nle5dclitable_fnv(Box::new(knob), &refr.frames))
@@ -1009,7 +1009,7 @@ fn h264enctwopassqpstepcli_streams(qpstep: u8) -> (u64, u64) {
     let refr = reference(&tl, &src);
     let stats = nle5dclitable_pass1(&refr.frames);
     let (qp, gop, bitrate, crf, scenecut, aq, hrd, _) = NLE5DCLITABLE_SETS[7];
-    let opts = H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: Some(stats.clone()), qcomp: None, cplxblur: None, qblur_q8: None, qpstep: Some(qpstep) };
+    let opts = H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: Some(stats.clone()), qcomp: None, cplxblur: None, qblur_q8: None, qpstep: Some(qpstep), bframes: None };
     let table = nle5dclitable_fnv(video_named_with("h264", tl.tb, opts).unwrap(), &refr.frames);
     let knob = H264Encoder::new(qp, gop).with_scenecut(scenecut).with_aq(aq).with_pass2_opts(Pass2Opts { qpstep, ..Pass2Opts::default() }).with_two_pass(40, 25, 1, stats.clone());
     (table, nle5dclitable_fnv(Box::new(knob), &refr.frames))
