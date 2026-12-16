@@ -2874,6 +2874,7 @@ pub(crate) fn from_core(e: timeline_core::render::Error) -> RenderError { // STR
         E::Size { src: Some(s), w, h, max } => RenderError::Demux(format!("source {} states a {w}x{h} picture; Stria opens a side of 1 to {max} pixels", s.0)),
         E::Size { src: None, w, h, max } => RenderError::Demux(format!("the render size {w}x{h} is refused; a side is 1 to {max} pixels")),
         E::Count { src, what, said, room } => RenderError::Decode(format!("source {}'s {what} claims {said} where {room} fit; refused", src.0)),
+        E::Growing { src, what } => RenderError::Demux(format!("source {} is still growing: {what}", src.0)), // LIVEGROW (SR1431)
     }
 }
 

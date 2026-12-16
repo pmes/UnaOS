@@ -438,6 +438,7 @@ fn striarender_sound_reverse_and_r2_underrun_and_chunks() {
                 Sound::End => break,
                 Sound::Full => fulls += 1,
                 Sound::Wrote(_) => {}
+                Sound::Waiting { .. } => unreachable!("a fixed source never waits"),
             }
             assert!(fulls < 100_000);
         }

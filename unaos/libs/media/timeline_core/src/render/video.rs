@@ -13,7 +13,7 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use super::guard::{self, Dims, MAX_RASTER_SIDE};
-use super::{Budget, Error, Event, Picture, Refusal, Report, Source, VideoRun};
+use super::{not_yet, Budget, Error, Event, Picture, Refusal, Report, Source, VideoRun};
 use crate::schedule::{self, back_keep, back_pick, back_step, BackStep, Step, BACK_CACHE, STACK_UNDER};
 use crate::view::{Canvas, Order, Still, FIELD};
 use crate::{vmix, Grade, Kind, SizePolicy, SourceId, Timeline};
@@ -33,6 +33,10 @@ pub(crate) struct Run<V: VideoRun> {
     size: Option<(u32, u32)>,
     /// RESAMPLE-AREA (SR1412): a clock drives the render that opened this run (the fit's live rule, [`AREA_LIVE_MAX_PIXELS`]).
     live: bool,
+    /// LIVEGROW (SR1431): its source grows this call (`Ok(None)` is "not yet"); the step that opened it (a retried step does
+    /// not reopen it; a retried step's picture is the one `show` holds, never another pull).
+    growing: bool,
+    opened_at: Option<i64>,
     track: (u32, u32),
     done: bool,
 }
@@ -195,6 +199,8 @@ pub(crate) struct Cx<'a> {
     pub fixed: bool,
     /// Under `fixed`, runs fit each picture at pull (the default; false only for the test's show-time reference road).
     pub fit_pull: bool,
+    /// LIVEGROW (SR1431): the sources growing this call.
+    pub growing: &'a [SourceId],
 }
 
 impl Cx<'_> {
@@ -328,21 +334,30 @@ fn frame<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: 
         *slot = None;
         return super::seq::frame(tl, src, id, q, src_t);
     }
+    let growing = cx.growing.contains(&id);
+    if let Some(r) = slot.as_mut().filter(|r| r.src == id) {
+        r.growing = growing; // LIVEGROW (SR1431): this call's answer
+    }
     if let Some(p) = back(cx, slot, src, id, src_t, seek)? {
         return Ok(Shot::Pic(p));
     }
     let target = tl.tb.to_ns(src_t);
-    if seek.is_some() || slot.as_ref().map(|r| r.src) != Some(id) {
-        let key = match seek {
+    let retried = slot.as_ref().is_some_and(|r| r.src == id && r.opened_at == Some(cx.out_t)); // LIVEGROW: opened for this step
+    if !retried && (seek.is_some() || slot.as_ref().map(|r| r.src) != Some(id)) {
+        let key = match seek.filter(|&k| k != super::PENDING_KEY) {
             Some(k) => k,
-            None => src.keyframe_ns(id, Kind::Video, target).ok_or(Error::NoStream(id, Kind::Video))?,
+            None => match src.keyframe_ns(id, Kind::Video, target) {
+                Some(k) => k,
+                None if growing => return Err(not_yet(id)), // LIVEGROW: the keyframe is not buffered yet
+                None => return Err(Error::NoStream(id, Kind::Video)),
+            },
         };
         *slot = None;
         let v = src.open_video(id, key, proxy)?;
         let track = v.track_size();
         let size = v.proxied().then_some(track);
         let fit = run_fit(cx, id);
-        *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size, track, done: false, live: cx.live });
+        *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size, track, done: false, live: cx.live, growing, opened_at: Some(cx.out_t) });
         cx.report.seeks += 1;
     }
     let r = slot.as_mut().expect("opened above");
@@ -367,6 +382,9 @@ fn pull<V: VideoRun>(r: &mut Run<V>, budget: &Budget) -> Result<Option<Held<V::P
         return Ok(None);
     }
     let p = r.v.pull()?;
+    if p.is_none() && r.growing {
+        return Err(not_yet(r.src)); // LIVEGROW (SR1431): not the end: nothing consumed, the next pull continues
+    }
     r.done = p.is_none();
     let Some(p) = p else { return Ok(None) };
     let (w, h) = p.size();
@@ -431,6 +449,10 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
         }
         BackStep::Refill => {}
     }
+    // LIVEGROW (SR1431): a backward refill reads from a keyframe up to the target: on a growing source refused by name
+    if cx.growing.contains(&id) {
+        return Err(Error::Growing { src: id, what: "reverse" });
+    }
     // The cache's depth is what the budget holds beside the other runs (never a pixel changed: a shallower cache refills
     // more often); not one picture is `Error::Room`.
     let per = pic_bytes(cx, src, id).max(1);
@@ -443,7 +465,7 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
     let v = src.open_video(id, key, false)?;
     let track = v.track_size();
     let fit = run_fit(cx, id);
-    *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size: None, track, done: false, live: cx.live });
+    *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size: None, track, done: false, live: cx.live, growing: false, opened_at: Some(cx.out_t) });
     cx.report.seeks += 1;
     let r = slot.as_mut().expect("opened above");
     loop {

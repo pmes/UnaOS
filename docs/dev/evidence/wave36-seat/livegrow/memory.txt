@@ -1,0 +1,7 @@
+# C6: what a long session costs (measured: render::growtests::livegrow_memory_of_a_long_session -- --nocapture)
+[livegrow] size_of::<Step>() = 240 bytes; an hour at 25 fps = 90000 steps = 21600000 bytes; audio runs: 1 (40 bytes + its layers)
+
+The schedule grows one Step a video tick: 240 bytes a tick, 21.6 MB an hour at 25 fps (up to twice that in Vec capacity while
+it doubles). Flat sound (one live clip, rate 1, no fades) merges every tail into ONE audio run with ONE audio header step:
+constant, whatever the length. The cap is the caller's: `Renderer::grow(.., max_steps)` refuses past it by name ("the steps
+cap"), the same caller-value rule as SOURCECADENCE's MAX_SOURCE_STEPS. Dropping played steps is owed: LIVEGROW-TRIM.

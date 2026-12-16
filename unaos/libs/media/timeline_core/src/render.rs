@@ -20,6 +20,8 @@
 mod budget;
 mod guard;
 #[cfg(test)]
+mod growtests;
+#[cfg(test)]
 mod lies;
 mod seq;
 mod sound;
@@ -173,6 +175,14 @@ pub trait Source: SourceIndex {
     fn seq_read(&mut self, src: SourceId, n: u64, i: usize) -> Result<(u32, u32, Vec<u8>), Error>;
     /// A picture event, the moment it happens.
     fn event(&mut self, _e: Event) {}
+    /// LIVEGROW (LEDGER SR1431): whether `src` is still growing ([`Growth`]); read ONCE per `video` / `sound` / `grow`
+    /// call and used for the whole call. Default `Fixed`: today's behaviour, byte for byte. Contract: Growing -> Ended
+    /// only (Ended or Fixed then Growing is refused by name); the face retries a `Waiting` render only after it called
+    /// [`Renderer::grow`] or the answer changed; giving up on a source that never grows is the face's decision (no clock,
+    /// no timeout in the core). A track that ends early waits while `Growing`, then resolves by today's rule once `Ended`.
+    fn growth(&self, _src: SourceId) -> Growth {
+        Growth::Fixed
+    }
 }
 
 /// Where pictures go.
@@ -228,6 +238,57 @@ pub enum Error {
     /// RENDERGUARD (SR1400): `src` handed `what` (`audio read`, `title card`, `sequence file`, `planes`) claiming `said`
     /// where its buffer holds `room`: refused, never indexed.
     Count { src: SourceId, what: &'static str, said: usize, room: usize },
+    /// LIVEGROW (LEDGER SR1431): `src` grows ([`Growth`]) and `what` cannot be done: `an export needs the source's end`
+    /// (an offline render), `growth went back` (Ended or Fixed then Growing), `kept pitch` (a kept-pitch layer cannot
+    /// pause), or a refused [`Renderer::grow`] (`not growing`, `no live clip`, `no duration`, `the duration shrank`,
+    /// `the format changed`, `the steps cap`). [`NOT_YET`] is internal: `video` / `sound` answer it as `Waiting`.
+    Growing { src: SourceId, what: &'static str },
+}
+
+/// LIVEGROW (LEDGER SR1431): how a source grows. A source that never says (the default `Fixed`) is today's, byte for byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Growth {
+    /// Complete: a run's `Ok(None)` is its end.
+    #[default]
+    Fixed,
+    /// More may arrive: a run's `Ok(None)` (a pull, a read) or a `keyframe_ns` of `None` means NOT YET. A run that said
+    /// it MUST continue in order on its next pull / read once the source has grown (the face re-positions its decoder).
+    Growing,
+    /// No more will come (end of stream): `Ok(None)` is the end, as `Fixed`. Growing -> Ended at any moment; never back.
+    Ended,
+}
+
+/// LIVEGROW (SR1431): the internal "not yet" (`Error::Growing { what: NOT_YET }`), answered as `Video::Waiting` /
+/// `Sound::Waiting` by the calls a face makes; it never leaves them.
+pub const NOT_YET: &str = "not yet";
+
+pub(crate) fn not_yet(src: SourceId) -> Error {
+    Error::Growing { src, what: NOT_YET }
+}
+
+fn is_not_yet(e: &Error) -> bool {
+    matches!(e, Error::Growing { what, .. } if *what == NOT_YET)
+}
+
+/// LIVEGROW (SR1431): a seek the schedule could not resolve because its keyframe was not buffered yet: resolved at play
+/// time (the run asks `keyframe_ns` then, and waits while it is still not buffered). No real key is `i64::MIN`.
+pub(crate) const PENDING_KEY: i64 = i64::MIN;
+
+/// LIVEGROW (SR1431): the index the schedule reads while sources grow: a growing source's unknown keyframe is
+/// [`PENDING_KEY`] (not the schedule's `NoKeyframe`); every other answer is `idx`'s own, so a fixed source's schedule is
+/// today's byte for byte.
+struct Lenient<'a> {
+    idx: &'a dyn SourceIndex,
+    growing: &'a [SourceId],
+}
+
+impl SourceIndex for Lenient<'_> {
+    fn duration(&self, src: SourceId) -> Option<i64> {
+        self.idx.duration(src)
+    }
+    fn keyframe_ns(&self, src: SourceId, kind: Kind, t_ns: i64) -> Option<i64> {
+        self.idx.keyframe_ns(src, kind, t_ns).or(self.growing.contains(&src).then_some(PENDING_KEY))
+    }
 }
 
 /// A layer a live face showed without (the budget), named for the person.
@@ -286,6 +347,9 @@ pub enum Video {
     Skipped(i64),
     NotDue,
     End,
+    /// LIVEGROW (LEDGER SR1431): step `at` waits for a growing source: nothing was presented; the same call continues
+    /// from it once the source has grown (the face's clock holds meanwhile).
+    Waiting { at: i64 },
 }
 
 /// One render of output ticks `range`: the schedule walked step by step, the runs it holds.
@@ -304,6 +368,25 @@ pub struct Renderer<S: Source> {
     /// STRIARENDER C5: a caller's raster is in force; runs fit each picture at pull (`fit_pull`).
     fixed: bool,
     fit_pull: bool,
+    /// LIVEGROW (SR1431): every source's last answer (C2: never back to Growing), this call's growing ones, the range, the
+    /// live clips ([`Renderer::grow`]). A step retried after a wait is handed again: the handoff converges (a run already
+    /// in its slot does not move), so nothing reopens.
+    growth: Vec<(SourceId, Growth)>,
+    growing: Vec<SourceId>,
+    range: Range<i64>,
+    live: Vec<Live>,
+}
+
+/// LIVEGROW (LEDGER SR1432): a LIVE clip, declared at `Renderer::new`: its source answered `Growing` there, it is the last
+/// on its track, at 1x, forward, with no fade out, and it runs to the source's duration (`dur`, whole ticks). Only these
+/// grow; an ordinary clip of the same geometry on a `Fixed` source is not live.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Live {
+    track: usize,
+    src: SourceId,
+    dur: i64,
+    video: Option<(u32, u32)>,
+    audio: Option<(u32, u16)>,
 }
 
 impl<S: Source> Renderer<S> {
@@ -311,8 +394,11 @@ impl<S: Source> Renderer<S> {
     /// (the first scheduled video reel, a sequence's first file, else the title rule) and its sound format found.
     pub fn new(tl: &Timeline, range: Range<i64>, src: &S, idx: &dyn SourceIndex, budget: Budget, opt: Options) -> Result<Renderer<S>, Error> {
         let tl = tl.playing().into_owned();
+        let grown: Vec<SourceId> = tl.sources.iter().filter(|x| src.growth(x.id) == Growth::Growing).map(|x| x.id).collect();
+        let lenient = Lenient { idx, growing: &grown }; // LIVEGROW (SR1431): a growing source's keyframe may be pending
+        let idx: &dyn SourceIndex = if grown.is_empty() { idx } else { &lenient };
         let steps = schedule::schedule(&tl, range.clone(), idx).map_err(Error::Schedule)?;
-        let audio_runs = schedule::audio_runs(&tl, range, idx).map_err(Error::Schedule)?;
+        let audio_runs = schedule::audio_runs(&tl, range.clone(), idx).map_err(Error::Schedule)?;
         let mut report = Report::default();
         let audio = format_walk(&tl, &steps, &audio_runs, src, &mut report, opt.rate, opt.channels)?;
         admit(&tl, &steps, src)?; // RENDERGUARD (SR1400): every scheduled reel's stated size, before any buffer
@@ -345,7 +431,38 @@ impl<S: Source> Renderer<S> {
         // the raster is checked: w * h <= 2^28 (guard.rs's bound)
         let black = [0u8, 0, 0, 255].repeat(report.width as usize * report.height as usize);
         let sound = SoundState::new(audio_runs, tl.tracks.len());
-        Ok(Renderer { tl, steps, next: 0, runs: video::Runs::default(), sound, budget, report, refusals: Vec::new(), audio, proxy: opt.proxy, black, fixed, fit_pull: true })
+        let growth: Vec<(SourceId, Growth)> = tl.sources.iter().map(|x| (x.id, src.growth(x.id))).collect();
+        let live = live_clips(&tl, src, idx, &growth);
+        let growing = growth.iter().filter(|g| g.1 == Growth::Growing).map(|g| g.0).collect();
+        Ok(Renderer { tl, steps, next: 0, runs: video::Runs::default(), sound, budget, report, refusals: Vec::new(), audio, proxy: opt.proxy, black, fixed, fit_pull: true, growth, growing, range, live })
+    }
+
+    /// LIVEGROW (SR1431): read every source's growth ONCE for this call (C2): Growing after Ended or Fixed is refused by
+    /// name; the growing set is this call's.
+    fn snapshot(&mut self, src: &S) -> Result<(), Error> {
+        for (id, prev) in self.growth.iter_mut() {
+            let g = src.growth(*id);
+            if g == Growth::Growing && *prev != Growth::Growing {
+                return Err(Error::Growing { src: *id, what: "growth went back" });
+            }
+            *prev = g;
+        }
+        self.growing = self.growth.iter().filter(|g| g.1 == Growth::Growing).map(|g| g.0).collect();
+        Ok(())
+    }
+
+    /// LIVEGROW (SR1431): an offline call (an export needs an end): refused while any source grows.
+    fn offline(&mut self, src: &S) -> Result<(), Error> {
+        self.snapshot(src)?;
+        match self.growing.first() {
+            Some(&id) => Err(Error::Growing { src: id, what: "an export needs the source's end" }),
+            None => Ok(()),
+        }
+    }
+
+    /// LIVEGROW (SR1431): a live clip's source still grows: the range's end is not the end.
+    fn open_ended(&self) -> bool {
+        self.live.iter().any(|l| self.growing.contains(&l.src))
     }
 
     /// STRIARENDER C5 (test only): under a caller's raster, hold source pictures and fit at show time (the reference
@@ -382,9 +499,13 @@ impl<S: Source> Renderer<S> {
     /// clock: the NEWEST step with `out_t <= now` is shown and every earlier unshown step is DROPPED (its runs advance,
     /// nothing is converted, mixed or presented; counted in [`Report::dropped`]); no step due is [`Video::NotDue`].
     pub fn video(&mut self, src: &mut S, now: Option<i64>, sink: &mut dyn FrameSink) -> Result<Video, Error> {
+        self.snapshot(src)?; // LIVEGROW (SR1431): growth read once for the call
         let idx: Vec<usize> = (self.next..self.steps.len()).filter(|&i| self.steps[i].kind == Kind::Video).collect();
         let Some(&first) = idx.first() else {
             self.next = self.steps.len();
+            if self.open_ended() {
+                return Ok(Video::Waiting { at: self.range.end }); // LIVEGROW: the range grows with the source
+            }
             return Ok(Video::End);
         };
         let pick = match now {
@@ -396,16 +517,37 @@ impl<S: Source> Renderer<S> {
         };
         for &i in idx.iter().take_while(|&&i| i < pick) {
             let s = self.steps[i];
-            self.step(src, &s, false, true)?;
+            // LIVEGROW (SR1431): a dropped step that reaches the buffered end waits there (the drops before it are done)
+            if let Err(e) = self.step(src, &s, false, true) {
+                self.next = i;
+                return if is_not_yet(&e) { Ok(Video::Waiting { at: s.out_t }) } else { Err(e) };
+            }
             self.report.dropped += 1;
+            self.next = i + 1;
         }
         self.next = pick + 1;
         let s = self.steps[pick];
         if !sink.wanted(s.out_t) {
             return Ok(Video::Skipped(s.out_t));
         }
-        if sink.takes_planes() && self.plain_step(src, &s, now.is_some(), sink)? { self.report.frames += 1; return Ok(Video::Shown(s.out_t)); } // STRIAEXPORT (SR1365): the planes road (file tail)
-        let (fw, fh, rgba) = self.step(src, &s, true, now.is_some())?.expect("shown");
+        let waits = |r: &mut Self, e: Error| -> Result<Video, Error> {
+            r.next = pick; // LIVEGROW (SR1431): nothing presented; the same step next call
+            if is_not_yet(&e) { Ok(Video::Waiting { at: s.out_t }) } else { Err(e) }
+        };
+        if sink.takes_planes() {
+            match self.plain_step(src, &s, now.is_some(), sink) {
+                Ok(true) => {
+                    self.report.frames += 1;
+                    return Ok(Video::Shown(s.out_t));
+                } // STRIAEXPORT (SR1365): the planes road (file tail)
+                Ok(false) => {}
+                Err(e) => return waits(self, e),
+            }
+        }
+        let (fw, fh, rgba) = match self.step(src, &s, true, now.is_some()) {
+            Ok(f) => f.expect("shown"),
+            Err(e) => return waits(self, e),
+        };
         sink.present(s.out_t, fw, fh, &rgba);
         self.report.frames += 1;
         Ok(Video::Shown(s.out_t))
@@ -418,7 +560,7 @@ impl<S: Source> Renderer<S> {
         if w == 0 {
             return Err(Error::NoSize);
         }
-        let mut cx = video::Cx { tl: &self.tl, w, h, tol: self.tl.tb.to_ns(1) / 2, proxy: self.proxy, report: &mut self.report, budget: &mut self.budget, refusals: &mut self.refusals, live, out_t: s.out_t, fixed: self.fixed, fit_pull: self.fit_pull };
+        let mut cx = video::Cx { tl: &self.tl, w, h, tol: self.tl.tb.to_ns(1) / 2, proxy: self.proxy, report: &mut self.report, budget: &mut self.budget, refusals: &mut self.refusals, live, out_t: s.out_t, fixed: self.fixed, fit_pull: self.fit_pull, growing: &self.growing };
         self.runs.hand(s);
         let own = match s.src {
             None => None,
@@ -441,6 +583,7 @@ impl<S: Source> Renderer<S> {
     /// a video step to `frames`, an audio step's run to `pcm` whole (`pcm` `None`: the sound is not rendered). The sink's
     /// stop ends it before the step (`Report::stopped`).
     pub fn render_all(&mut self, src: &mut S, frames: &mut dyn FrameSink, mut pcm: Option<&mut dyn PcmSink>) -> Result<(), Error> {
+        self.offline(src)?; // LIVEGROW (SR1431): an export needs the source's end
         while self.next < self.steps.len() {
             let s = self.steps[self.next];
             if frames.stop() {
@@ -483,6 +626,7 @@ impl<S: Source> Renderer<S> {
 
     /// Video step `s`'s picture `(w, h, RGBA)`, offline (no drop: a budget drop is `Error::Room`).
     pub fn frame(&mut self, src: &mut S, s: &Step) -> Result<(u32, u32, Vec<u8>), Error> {
+        self.offline(src)?; // LIVEGROW (SR1431)
         let f = self.step(src, s, true, false)?.expect("shown");
         self.report.frames += 1;
         Ok(f)
@@ -496,6 +640,7 @@ impl<S: Source> Renderer<S> {
     /// Audio run `ri` mixed whole, for a face that drives the steps: `(frames, PCM16, each track's own sum when `taps`)`
     /// (the track sums indexed by track; the face keeps the audio tracks'). `None` frames when the range has no sound.
     pub fn run_pcm(&mut self, src: &mut S, ri: usize, taps: bool) -> Result<Option<(i64, Vec<i16>, Option<Vec<Vec<i16>>>)>, Error> {
+        self.offline(src)?; // LIVEGROW (SR1431)
         let Some((rate, ch)) = self.audio else { return Ok(None) };
         let (s0, n) = self.sound.span(&self.tl, ri, rate);
         let mut pcm = Vec::with_capacity(n.max(0) as usize * ch.max(1) as usize);
@@ -568,7 +713,7 @@ impl<S: Source> Renderer<S> {
             return Err(Error::Room { what: "reverse sound", need: chn * 4, free });
         }
         let mut t = taps.then(Vec::new);
-        let mut m = sound::Mix { tl: &self.tl, rate, ch, seeks: &mut self.report.seeks, rev_chunk };
+        let mut m = sound::Mix { tl: &self.tl, rate, ch, seeks: &mut self.report.seeks, rev_chunk, growing: &self.growing, ri };
         let acc = sound::mix_chunk(&mut m, src, &run, &mut self.sound.auds, &mut self.sound.rev, s0, n, j0, k, t.as_mut())?;
         for a in self.sound.auds.iter().flatten() {
             if a.stood_in() && !self.sound.stand_in.contains(&a.src) {
@@ -583,23 +728,34 @@ impl<S: Source> Renderer<S> {
     /// takes 0 leaves the rest pending). [`Sound::Full`] when the sink stopped taking, [`Sound::End`] after the last run.
     pub fn sound(&mut self, src: &mut S, pcm: &mut dyn PcmSink) -> Result<Sound, Error> {
         let Some((rate, ch)) = self.audio else { return Ok(Sound::End) };
+        self.snapshot(src)?; // LIVEGROW (SR1431): growth read once for the call
         let chn = ch.max(1) as usize;
         let mut wrote = 0usize;
         loop {
             if self.sound.pending.is_empty() {
                 let ri = self.sound.ri;
                 if ri >= self.sound.runs.len() {
-                    return Ok(if wrote > 0 { Sound::Wrote(wrote) } else { Sound::End });
+                    return Ok(if wrote > 0 { Sound::Wrote(wrote) } else if self.open_ended() { Sound::Waiting { at: self.sound.at } } else { Sound::End });
                 }
                 let (s0, n) = self.sound.span(&self.tl, ri, rate);
                 if self.sound.j0 >= n {
+                    if ri + 1 == self.sound.runs.len() && self.open_ended() {
+                        // LIVEGROW (SR1432): the last run of a live render waits to be extended, not passed
+                        let at = (s0 + n) as u64;
+                        return Ok(if wrote > 0 { Sound::Wrote(wrote) } else { Sound::Waiting { at } });
+                    }
                     self.sound.ri += 1;
                     self.sound.j0 = 0;
                     self.report.pcm_frames += n.max(0) as u64;
                     continue;
                 }
                 let k = (n - self.sound.j0).min(CHUNK as i64);
-                let (out, taps) = self.sound_chunk(src, ri, s0, n, self.sound.j0, k, pcm.taps(), true)?;
+                let (out, taps) = match self.sound_chunk(src, ri, s0, n, self.sound.j0, k, pcm.taps(), true) {
+                    Ok(c) => c,
+                    // LIVEGROW (SR1431): nothing of the chunk was drained; the same chunk next call
+                    Err(e) if is_not_yet(&e) => return Ok(if wrote > 0 { Sound::Wrote(wrote) } else { Sound::Waiting { at: (s0 + self.sound.j0) as u64 } }),
+                    Err(e) => return Err(e),
+                };
                 let at = (s0 + self.sound.j0) as u64;
                 if let Some(t) = taps {
                     for (ti, acc) in t.iter().enumerate() {
@@ -637,6 +793,9 @@ pub enum Sound {
     Wrote(usize),
     Full,
     End,
+    /// LIVEGROW (LEDGER SR1431): the stream waits at frame `at` for a growing source: nothing was written and no silence
+    /// was invented; the face's clock stalls (R2's underrun rule) until it grows.
+    Waiting { at: u64 },
 }
 
 /// The sound road's state: the runs, their slots (two per track: the layer, a crossfade's under layer), the live cursor.
@@ -749,6 +908,127 @@ fn admit<S: Source>(tl: &Timeline, steps: &[Step], src: &S) -> Result<(), Error>
     Ok(())
 }
 
+// ---- LIVEGROW (LEDGER SR1432): a growing source's live clips and `grow` (named tail block) ----
+// A live render's clips that run to a growing source's end extend as it grows: the face says "more arrived" with
+// [`Renderer::grow`]; only the new tail is scheduled (schedule.rs untouched) and spliced on: what was played is never
+// rebuilt. Cost of a long session: one `Step` per video tick (its `size_of`, measured in the tests) and one audio run per
+// non-mergeable seam; the cap is the caller's (`max_steps`), past it `grow` refuses by name. Dropping played steps is owed
+// (LIVEGROW-TRIM).
+
+/// LIVEGROW (SR1432): the live clips of `tl` (see [`Live`]): declared, not inferred; a `Fixed` source's clip of the same
+/// geometry is not live.
+fn live_clips<S: Source>(tl: &Timeline, src: &S, idx: &dyn SourceIndex, growth: &[(SourceId, Growth)]) -> Vec<Live> {
+    let mut out = Vec::new();
+    for (ti, t) in tl.tracks.iter().enumerate() {
+        let Some(c) = t.clips.iter().max_by_key(|c| c.at) else { continue };
+        let growing = growth.iter().any(|g| g.0 == c.src && g.1 == Growth::Growing);
+        let plain = c.rate_q16 == 0x1_0000 && !c.reverse && c.fade_out == 0;
+        let Some(dur) = idx.duration(c.src) else { continue };
+        if growing && plain && c.src_out == dur {
+            let f = src.facts(tl, c.src).unwrap_or_default();
+            out.push(Live { track: ti, src: c.src, dur, video: f.video.map(|v| (v.w, v.h)), audio: f.audio.map(|a| (a.rate, a.channels)) });
+        }
+    }
+    out
+}
+
+impl<S: Source> Renderer<S> {
+    /// LIVEGROW (LEDGER SR1432): the face's "more arrived" for `id`: its live clips (and the range, when it ended with
+    /// them) extend to the source's new duration (`idx`, whole ticks); only the new tail is scheduled and spliced on (the
+    /// seam's seek cleared when it continues the last step; contiguous flat audio runs merged). `Ok(false)`: nothing grew
+    /// (a no-op). Refused by name, the renderer EXACTLY as it was (C3): a source not `Growing` (`not growing`), none of
+    /// its clips live (`no live clip`), no duration, a duration that shrank, changed facts (`the format changed`), a tail
+    /// RENDERGUARD refuses, or more than `max_steps` steps in all (`the steps cap`: the caller's bound on a long session).
+    pub fn grow(&mut self, src: &S, idx: &dyn SourceIndex, id: SourceId, max_steps: usize) -> Result<bool, Error> {
+        let Some(prev) = self.growth.iter().find(|x| x.0 == id).map(|x| x.1) else {
+            return Err(Error::Growing { src: id, what: "no live clip" }); // not a source of this render
+        };
+        let g = src.growth(id);
+        if g == Growth::Growing && prev != Growth::Growing {
+            return Err(Error::Growing { src: id, what: "growth went back" });
+        }
+        if g != Growth::Growing {
+            return Err(Error::Growing { src: id, what: "not growing" });
+        }
+        let lives: Vec<Live> = self.live.iter().copied().filter(|l| l.src == id).collect();
+        let Some(first) = lives.first().copied() else { return Err(Error::Growing { src: id, what: "no live clip" }) };
+        let Some(d) = idx.duration(id) else { return Err(Error::Growing { src: id, what: "no duration" }) };
+        if d < first.dur {
+            return Err(Error::Growing { src: id, what: "the duration shrank" });
+        }
+        let f = src.facts(&self.tl, id).unwrap_or_default();
+        if f.video.map(|v| (v.w, v.h)) != first.video || f.audio.map(|a| (a.rate, a.channels)) != first.audio {
+            return Err(Error::Growing { src: id, what: "the format changed" });
+        }
+        let delta = d - first.dur;
+        if delta == 0 {
+            return Ok(false);
+        }
+        // the extended timeline: each live clip of `id` runs `delta` ticks further; the range follows when it ended there
+        let mut tl = self.tl.clone();
+        if let Some(s) = tl.sources.iter_mut().find(|s| s.id == id) {
+            s.duration = s.duration.max(d); // the source's own length grew with it (SR1433: a session declared at its buffered length)
+        }
+        let mut end = self.range.end;
+        for l in &lives {
+            let Some(c) = tl.tracks[l.track].clips.iter_mut().max_by_key(|c| c.at) else { continue };
+            if c.end() == self.range.end {
+                end = end.max(self.range.end + delta);
+            }
+            c.src_out += delta;
+        }
+        let (mut tail, mut runs) = (Vec::new(), Vec::new());
+        if end > self.range.end {
+            let growing = [id];
+            let idx = Lenient { idx, growing: &growing };
+            tail = schedule::schedule(&tl, self.range.end..end, &idx).map_err(Error::Schedule)?;
+            runs = schedule::audio_runs(&tl, self.range.end..end, &idx).map_err(Error::Schedule)?;
+            admit(&tl, &tail, src)?; // RENDERGUARD (SR1400): the tail's reels pass the same checks as at new
+        }
+        if self.steps.len() + tail.len() > max_steps {
+            return Err(Error::Growing { src: id, what: "the steps cap" });
+        }
+        // the seam: a video step that continues the last one needs no seek; a run that continues the last one merges
+        if let (Some(p), Some(s)) = (self.steps.iter().rev().find(|x| x.kind == Kind::Video).copied(), tail.iter_mut().find(|x| x.kind == Kind::Video)) {
+            let cont = p.src.is_some() && p.src == s.src && p.track == s.track && s.src_t == p.src_t + 1;
+            if cont && p.vmix.is_none() && s.vmix.is_none() && p.stack == schedule::NO_STACK && s.stack == schedule::NO_STACK {
+                s.seek = None;
+            }
+        }
+        let merged = match (self.sound.runs.last(), runs.first()) {
+            (Some(a), Some(b)) => merges(a, b),
+            _ => false,
+        };
+        if merged {
+            let b = runs.remove(0);
+            self.sound.runs.last_mut().expect("a last run").len += b.len;
+            if let Some(i) = tail.iter().position(|x| x.kind == Kind::Audio && x.out_t == b.out_t) {
+                tail.remove(i); // the merged run's header: the k-th audio step stays the k-th run
+            }
+        }
+        // commit
+        self.tl = tl;
+        self.steps.extend(tail);
+        self.sound.runs.extend(runs);
+        self.range.end = end;
+        for l in self.live.iter_mut().filter(|l| l.src == id) {
+            l.dur = d;
+        }
+        Ok(true)
+    }
+}
+
+/// LIVEGROW (SR1432): run `b` continues run `a` sample for sample: contiguous, the same layers continuing their source
+/// ticks, flat (no fade, no pan movement).
+fn merges(a: &schedule::AudioRun, b: &schedule::AudioRun) -> bool {
+    a.out_t + a.len == b.out_t
+        && a.layers.len() == b.layers.len()
+        && a.layers.iter().zip(b.layers.iter()).all(|(x, y)| {
+            let flat = |l: &schedule::Layer| l.env == [schedule::ENV_ONE, schedule::ENV_ONE] && l.pan_cq8 == l.pan_to;
+            x.track == y.track && x.src == y.src && x.gain_cdb == y.gain_cdb && x.pan_cq8 == y.pan_cq8 && y.src_t == x.src_t + a.len && flat(x) && flat(y)
+        })
+}
+
 // ---- STRIAEXPORT (LEDGER SR1365): the planes road an export sink takes (named tail block) ----
 // A sink that `takes_planes` is offered a step with no mix through `plain_step`: the step's own picture goes to
 // `present_planes` when it is untouched at the raster (no grade, no crop, its size the programme's) and the picture has
@@ -776,7 +1056,7 @@ impl<S: Source> Renderer<S> {
         if w == 0 {
             return Err(Error::NoSize);
         }
-        let mut cx = video::Cx { tl: &self.tl, w, h, tol: self.tl.tb.to_ns(1) / 2, proxy: self.proxy, report: &mut self.report, budget: &mut self.budget, refusals: &mut self.refusals, live, out_t: s.out_t, fixed: self.fixed, fit_pull: self.fit_pull };
+        let mut cx = video::Cx { tl: &self.tl, w, h, tol: self.tl.tb.to_ns(1) / 2, proxy: self.proxy, report: &mut self.report, budget: &mut self.budget, refusals: &mut self.refusals, live, out_t: s.out_t, fixed: self.fixed, fit_pull: self.fit_pull, growing: &self.growing };
         self.runs.hand(s);
         video::own_planes(&mut cx, &mut self.runs, src, s, id, sink)?;
         Ok(true)

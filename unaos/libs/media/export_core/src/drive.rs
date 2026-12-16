@@ -44,6 +44,7 @@ impl<E: fmt::Display> fmt::Display for DriveFail<E> {
             DriveFail::Render(R::Size { src: Some(s), w, h, max }) => write!(f, "source {} states a {w}x{h} picture; a side is 1 to {max} pixels", s.0),
             DriveFail::Render(R::Size { src: None, w, h, max }) => write!(f, "the export size {w}x{h} is refused; a side is 1 to {max} pixels"),
             DriveFail::Render(R::Count { src, what, said, room }) => write!(f, "source {}'s {what} claims {said} where {room} fit", src.0),
+            DriveFail::Render(R::Growing { src, what }) => write!(f, "source {} is still growing: {what}", src.0), // LIVEGROW (SR1431)
         }
     }
 }
@@ -113,6 +114,7 @@ pub fn drive<S: Source, F: Files>(r: &mut Renderer<S>, src: &mut S, x: &mut Expo
                 }
             }
             Video::NotDue => unreachable!("offline: every step is due"),
+            Video::Waiting { .. } => unreachable!("offline: a growing source is refused before any step (LIVEGROW SR1431)"),
             Video::End => break,
         }
     }
