@@ -1,0 +1,8 @@
+GO-RED door-ignores-paged (applied alone, run, reverted; the tree's diff checked after)
+test a_fault_under_the_paged_door_is_io_and_the_same_block_continues ... FAILED
+test the_door_decodes_a_paged_table_as_the_whole_one ... FAILED
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+thread 'a_fault_under_the_paged_door_is_io_and_the_same_block_continues' (22884) panicked at unaos/libs/media/audio_core/tests/paged_door.rs:162:50:
+called `Result::unwrap()` on an `Err` value: Invalid("mp4: no samples")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+

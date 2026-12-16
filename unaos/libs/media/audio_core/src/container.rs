@@ -78,7 +78,7 @@ fn open_mp4(d: Demuxer) -> Result<Box<dyn Source>> {
             None => Error::Unsupported("mp4: no audio track"),
         })?;
     let t = d.tracks()[idx].clone();
-    let units: Vec<(usize, usize)> = d.track_samples(idx).map(|s| (s.offset as usize, s.size as usize)).collect();
+    let units: Vec<(usize, usize)> = units_of(&d, idx)?.iter().map(|s| (s.offset as usize, s.size as usize)).collect(); // TABLE-CALLERS (SR1487)
     if units.is_empty() {
         return Err(Error::Invalid("mp4: no samples"));
     }
@@ -176,7 +176,7 @@ struct MkvTrack {
 
 impl MkvTrack {
     fn new(d: Demuxer, idx: usize, rate: u32, len_of: impl Fn(&[u8], Option<&[u8]>) -> u64) -> Result<MkvTrack> {
-        let samples: Vec<Sample> = d.track_samples(idx).copied().collect();
+        let samples: Vec<Sample> = units_of(&d, idx)?; // TABLE-CALLERS (SR1487)
         let mut starts = Vec::with_capacity(samples.len() + 1);
         let mut acc = 0u64;
         if d.in_memory() {
@@ -401,7 +401,7 @@ impl PcmSource {
         if !pcm_ok(bits, float) || t.channels == 0 || t.sample_rate == 0 {
             return Err(Error::Unsupported("pcm: sample layout (8/16/24/32-bit integer or 32/64-bit float)"));
         }
-        let units: Vec<Sample> = d.track_samples(idx).copied().collect();
+        let units: Vec<Sample> = units_of(&d, idx)?; // TABLE-CALLERS (SR1487)
         if units.is_empty() {
             return Err(Error::Invalid("pcm: no samples"));
         }
@@ -474,4 +474,17 @@ impl Bytes {
             Bytes::At(d) => d.read_range(off, buf).map_err(err),
         }
     }
+}
+
+// ---- TABLE-CALLERS (LEDGER SR1487): the door's units on either kind of table (named tail block) ----
+
+/// Track `idx`'s samples in decode order for the door: on a paged open (demux_core's `OpenOptions::paged_table`, whose
+/// `track_samples` is EMPTY) read whole through `try_track_samples` (a read fault is [`Error::Io`], the face keeping its
+/// words, as SR1426 left it; a table that lies is its named refusal); on any other open the table in hand exactly as
+/// before (an index open: its loaded window). 16 B a unit are then held by the MP4 door, as over a whole table.
+fn units_of(d: &Demuxer, idx: usize) -> Result<Vec<Sample>> {
+    if d.paged() {
+        return d.try_track_samples(idx).collect::<core::result::Result<Vec<Sample>, demux_core::Error>>().map_err(err);
+    }
+    Ok(d.track_samples(idx).copied().collect())
 }
