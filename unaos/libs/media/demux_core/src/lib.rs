@@ -336,19 +336,13 @@ impl Demuxer {
     }
 
     /// DEMUX-READ-SPANS (SR1423): THE open, over either store, through one [`at::Fetch`].
-    fn open_store(store: at::Store, opts: OpenOptions, partial: bool, wav: bool) -> Result<Demuxer, Error> {
+    pub(crate) fn open_store(store: at::Store, opts: OpenOptions, partial: bool, wav: bool) -> Result<Demuxer, Error> {
         let mut f = at::Fetch::source(store.src(), opts.head_max)?;
         let kind = probe(f.get(0, f.len().min(8))?);
         let parsed = match kind {
             Some(Format::Mp4) => mp4::parse(&mut f, partial)?,
-            Some(_) => match store.mem() {
-                Some(data) => mkv::parse(data)?,
-                None => return Err(Error::Unsupported(NOT_YET)),
-            },
-            None if wav => match store.mem() {
-                Some(data) => wav::parse(data, partial)?, // STRIAIMPORTWAV (SR889): open_wav's door; STRIAWAVPARTIAL (SR9951): a partial open clamps the data chunk
-                None => return Err(Error::Unsupported(NOT_YET)),
-            },
+            Some(_) => mkv::parse(&mut f)?,
+            None if wav => wav::parse(&mut f, partial)?, // STRIAIMPORTWAV (SR889): open_wav's door; STRIAWAVPARTIAL (SR9951): a partial open clamps the data chunk
             None => return Err(Error::UnknownFormat),
         };
         let file_len = f.len() as u64;
@@ -782,10 +776,7 @@ impl Demuxer {
         let kind = probe(f.get(0, f.len().min(8))?);
         let io = match kind {
             Some(Format::Mp4) => mp4::parse_index(&mut f),
-            Some(_) => match store.mem() {
-                Some(data) => mkv::parse_index(data),
-                None => return Err(Error::Unsupported(NOT_YET)),
-            },
+            Some(_) => mkv::parse_index(&mut f),
             None => return Err(Error::UnknownFormat),
         };
         drop(f);
@@ -893,7 +884,7 @@ impl Demuxer {
         let (from, to) = lz.spans[k];
         let last = k + 1 == lz.spans.len();
         let mut per = match &lz.reader {
-            SpanReader::Mkv(sp) => mkv::load_span(self.store.mem().ok_or(Error::Unsupported(NOT_YET))?, sp, from as usize, to as usize, last)?,
+            SpanReader::Mkv(sp) => mkv::load_span(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, from as usize, to as usize, last)?,
             SpanReader::Mp4(sp) => mp4::load_span(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, from as usize, to as usize)?,
         };
         for (ti, v) in per.iter_mut().enumerate() {
@@ -980,9 +971,6 @@ pub(crate) fn table_room(have: usize, more: usize) -> Result<(), Error> {
 
 // ---- DEMUX-READ-SPANS (LEDGER SR1423): the opens over a face's source (named tail block) ----
 
-/// A container this commit's spans reader does not yet walk over a source (Matroska and WAV join at SR1424).
-const NOT_YET: &str = "Matroska and WAV over a ReadAt join at SR1424";
-
 impl Demuxer {
     /// DEMUX-READ-SPANS (SR1423): [`Demuxer::open`] over a face's source: the file is read through a bounded window and
     /// never held whole. `opts` bounds an element read whole ([`OpenOptions::head_max`]).
@@ -1015,7 +1003,7 @@ impl Demuxer {
         self.index_ok
     }
     fn note_span_error(&mut self, e: &Error) {
-        if matches!(e, Error::Invalid(m) if *m == mp4::NOT_A_MOOF) {
+        if matches!(e, Error::Invalid(m) if *m == mp4::NOT_A_MOOF || *m == mkv::NOT_A_CLUSTER) {
             self.index_ok = false;
         }
     }

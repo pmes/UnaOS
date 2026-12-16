@@ -6,7 +6,7 @@
 
 mod spans_src;
 
-use demux_core::build::{self, Mp4Extras, Mp4Options};
+use demux_core::build::{self, Lacing, MkvOptions, Mp4Extras, Mp4Options};
 use demux_core::colour::{Colour, Light, Mastering};
 use demux_core::{Demuxer, Error, ReadFault, Timebase};
 use spans_src::{KINDS, Kind, Src, answer, open_src, open_vec};
@@ -76,10 +76,177 @@ pub fn mp4_fixtures() -> Vec<(String, Vec<u8>)> {
     out
 }
 
-/// Every fixture this commit's reader walks over a source.
-fn fixtures() -> Vec<(String, Vec<u8>)> {
-    mp4_fixtures()
+/// Every Matroska / WebM fixture: the writer's shapes (lacing three ways, block groups, unknown sizes, Cues, Colour,
+/// DiscardPadding, no Duration, another TimestampScale, the streamed writer with Chapters) and the torn ones.
+pub fn mkv_fixtures() -> Vec<(String, Vec<u8>)> {
+    let t = || vec![video(), audio()];
+    let o = MkvOptions::default;
+    let colour = Colour { primaries: 1, transfer: 1, matrix: 1, full_range: Some(true), mastering: None, light: Some(Light { max_cll: 300, max_fall: 100 }) };
+    let mut out: Vec<(String, Vec<u8>)> = vec![
+        ("mkv".into(), build::mkv(&t(), &o())),
+        ("mkv-matroska-scale".into(), build::mkv(&t(), &MkvOptions { webm: false, timestamp_scale: 100_000, cluster_blocks: 7, ..o() })),
+        ("mkv-unknown-sizes".into(), build::mkv(&t(), &MkvOptions { unknown_size_segment: true, unknown_size_cluster: true, ..o() })),
+        ("mkv-block-groups".into(), build::mkv(&t(), &MkvOptions { block_groups: true, discard_last_ns: 2_000_000, ..o() })),
+        ("mkv-xiph".into(), build::mkv(&t(), &MkvOptions { lace: 4, lacing: Lacing::Xiph, ..o() })),
+        ("mkv-fixed".into(), build::mkv(&t(), &MkvOptions { lace: 4, lacing: Lacing::Fixed, ..o() })),
+        ("mkv-ebml".into(), build::mkv(&t(), &MkvOptions { lace: 5, lacing: Lacing::Ebml, duration: false, ..o() })),
+        ("mkv-cues".into(), build::mkv(&t(), &MkvOptions { cues: true, cluster_blocks: 10, colour: vec![(1, colour)], ..o() })),
+        ("mkv-streamed-chapters".into(), build::mux(&[reordered(), audio()], build::Container::Mkv, &Mp4Extras { chapters: vec![(0, "A".into(), Some(500_000_000)), (1_000_000_000, "B".into(), None)], ..Default::default() }).unwrap()),
+    ];
+    let cues = out.iter().find(|f| f.0 == "mkv-cues").unwrap().1.clone();
+    for c in [5usize, 200, 2000] {
+        out.push((format!("mkv-cues-cut-{c}"), cues[..cues.len() - c].to_vec()));
+    }
+    out
 }
+
+/// Every fixture the three container opens read (WAV has its own door: [`wav_fixtures`]).
+fn fixtures() -> Vec<(String, Vec<u8>)> {
+    let mut v = mp4_fixtures();
+    v.extend(mkv_fixtures());
+    v
+}
+
+fn le16(v: &mut Vec<u8>, x: u16) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+fn le32(v: &mut Vec<u8>, x: u32) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+
+/// A RIFF / RF64 WAVE by hand: `fmt ` (plain or EXTENSIBLE), an odd-sized `LIST` (its pad byte), then `data`.
+fn wav(tag: u16, bits: u16, ch: u16, rate: u32, frames: u32, ext: bool, rf64: bool, streamed: bool) -> Vec<u8> {
+    let align = ch * bits / 8;
+    let mut fmt = Vec::new();
+    le16(&mut fmt, if ext { 0xFFFE } else { tag });
+    le16(&mut fmt, ch);
+    le32(&mut fmt, rate);
+    le32(&mut fmt, rate * align as u32);
+    le16(&mut fmt, align);
+    le16(&mut fmt, bits);
+    if ext {
+        le16(&mut fmt, 22);
+        le16(&mut fmt, bits);
+        le32(&mut fmt, 0);
+        le16(&mut fmt, tag);
+        fmt.extend_from_slice(&[0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71]);
+    }
+    let payload: Vec<u8> = (0..frames as usize * align as usize).map(|i| (i * 7 % 251) as u8).collect();
+    let mut body = Vec::new();
+    if rf64 {
+        body.extend_from_slice(b"ds64");
+        le32(&mut body, 28);
+        body.extend_from_slice(&0u64.to_le_bytes());
+        body.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        body.extend_from_slice(&(frames as u64).to_le_bytes());
+        le32(&mut body, 0);
+    }
+    body.extend_from_slice(b"fmt ");
+    le32(&mut body, fmt.len() as u32);
+    body.extend_from_slice(&fmt);
+    body.extend_from_slice(b"LIST");
+    le32(&mut body, 5);
+    body.extend_from_slice(b"INFOx\0");
+    body.extend_from_slice(b"data");
+    le32(&mut body, if rf64 { 0xFFFF_FFFF } else if streamed { 0 } else { payload.len() as u32 });
+    body.extend_from_slice(&payload);
+    let mut out = Vec::new();
+    out.extend_from_slice(if rf64 { b"RF64" } else { b"RIFF" });
+    le32(&mut out, if rf64 { 0xFFFF_FFFF } else { body.len() as u32 + 4 });
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(&body);
+    out
+}
+
+pub fn wav_fixtures() -> Vec<(String, Vec<u8>)> {
+    let mut v: Vec<(String, Vec<u8>)> = vec![
+        ("wav-pcm16".into(), wav(1, 16, 2, 48_000, 5_000, false, false, false)),
+        ("wav-pcm24".into(), wav(1, 24, 1, 44_100, 3_000, false, false, false)),
+        ("wav-float32".into(), wav(3, 32, 2, 48_000, 2_500, false, false, false)),
+        ("wav-extensible".into(), wav(1, 16, 6, 48_000, 2_048, true, false, false)),
+        ("wav-rf64".into(), wav(3, 64, 1, 96_000, 3_000, false, true, false)),
+        ("wav-streamed".into(), wav(1, 8, 1, 8_000, 4_000, false, false, true)),
+    ];
+    let cut = v[0].1.clone();
+    v.push(("wav-pcm16-cut".into(), cut[..cut.len() - 333].to_vec()));
+    v
+}
+
+#[test]
+fn every_wav_answers_alike_over_bytes_and_over_a_source() {
+    let o = demux_core::OpenOptions::default;
+    for (name, bytes) in wav_fixtures() {
+        for partial in [false, true] {
+            let want = answer(&if partial { Demuxer::open_wav_partial(bytes.clone()) } else { Demuxer::open_wav(bytes.clone()) });
+            for max in [usize::MAX, 32 * 1024, 1] {
+                let src = Src::new(bytes.clone(), max);
+                let got = if partial { Demuxer::open_wav_partial_at(src, o()) } else { Demuxer::open_wav_at(src, o()) };
+                assert_eq!(answer(&got), want, "{name} partial={partial} max={max}");
+            }
+            let calls = {
+                let s = Src::new(bytes.clone(), 32 * 1024);
+                let _ = if partial { Demuxer::open_wav_partial_at(s.clone(), o()) } else { Demuxer::open_wav_at(s.clone(), o()) };
+                s.calls()
+            };
+            for at in 0..calls {
+                let s = Src::failing(bytes.clone(), 32 * 1024, at, false);
+                let r = if partial { Demuxer::open_wav_partial_at(s, o()) } else { Demuxer::open_wav_at(s, o()) };
+                assert!(matches!(r, Err(Error::Read(ReadFault::Gone(_)))), "{name} partial={partial}: fault at {at} gave {}", answer(&r));
+            }
+        }
+    }
+    assert_eq!(demux_core::wav::is_wav_at(&*Src::new(b"RIFF\0\0\0\0WAVE".to_vec(), 1)), Ok(true));
+    assert_eq!(demux_core::wav::is_wav_at(&*Src::new(b"RIFF".to_vec(), 1)), Ok(false));
+}
+
+#[test]
+fn the_lazy_cue_rule_refuses_the_bad_span_by_name_where_the_eager_one_opens_whole() {
+    let bytes = mkv_fixtures().into_iter().find(|f| f.0 == "mkv-cues").unwrap().1;
+    let whole = Demuxer::open_indexed(bytes.clone()).unwrap();
+    assert!(whole.indexed());
+    // a CueClusterPosition in the middle moved one byte: no Cluster begins there
+    let d = Demuxer::open_indexed(bytes.clone()).unwrap();
+    let positions: Vec<u64> = { let mut v: Vec<u64> = d.index().iter().map(|x| x.pos).collect(); v.sort(); v.dedup(); v };
+    assert!(positions.len() >= 4, "{positions:?}");
+    let seg_body = {
+        let k = bytes.windows(4).position(|w| w == [0x18, 0x53, 0x80, 0x67]).unwrap();
+        let len = (bytes[k + 4].leading_zeros() + 1) as usize;
+        k + 4 + len
+    };
+    let target = positions[positions.len() / 2] - seg_body as u64;
+    // CueClusterPosition 0xF1, a uint holding `target` in the writer's width
+    let mut bad = bytes.clone();
+    let mut hit = 0;
+    for k in 0..bad.len() - 3 {
+        if bad[k] == 0xF1 && bad[k + 1] & 0x80 != 0 {
+            let n = (bad[k + 1] & 0x7F) as usize;
+            if n == 0 || n > 8 || k + 2 + n > bad.len() {
+                continue;
+            }
+            let v = bad[k + 2..k + 2 + n].iter().fold(0u64, |a, &b| a << 8 | b as u64);
+            if v == target {
+                let w = (v + 1).to_be_bytes();
+                bad[k + 2..k + 2 + n].copy_from_slice(&w[8 - n..]);
+                hit += 1;
+            }
+        }
+    }
+    assert!(hit >= 1, "the cue position {target} written");
+    let eager = Demuxer::open_indexed(bad.clone()).unwrap();
+    assert!(!eager.indexed(), "over bytes the eager check opens the file whole, as before");
+    let src = Src::new(bad.clone(), 32 * 1024);
+    let mut lazy = Demuxer::open_indexed_at(src, demux_core::OpenOptions::default()).unwrap();
+    assert!(lazy.indexed());
+    let mut played = 0;
+    while lazy.next_packet().is_some() {
+        played += 1;
+    }
+    assert!(played > 0 && played < eager.samples().len(), "played {played} of {}", eager.samples().len());
+    assert!(!lazy.index_trusted());
+    let bad_t = lazy.index().iter().find(|x| x.pos == positions[positions.len() / 2] + 1).unwrap().pts_ns;
+    assert_eq!(lazy.load_at(0, bad_t), Err(Error::Invalid("the index names a position that holds no Cluster")));
+}
+
 
 /// An indexed open's windows: `load_at` on its first track at a sweep of times, each window's table.
 fn windows(r: &mut Result<Demuxer, Error>) -> String {

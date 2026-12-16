@@ -273,7 +273,7 @@ fn every_lying_file_is_answered_by_name_in_bounded_time_on_the_slice() {
 #[test]
 fn every_lying_file_is_answered_alike_over_a_source() {
     // DEMUX-READ-SPANS (SR1423): the same answers through the window, 32 KiB and 1-byte reads.
-    for (name, file, want) in cases().into_iter().filter(|c| c.0.contains("mp4")) {
+    for (name, file, want) in cases() {
         for (k, kind) in spans_src::KINDS.iter().enumerate() {
             for max in [32 * 1024, 1] {
                 let t0 = std::time::Instant::now();

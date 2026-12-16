@@ -13,6 +13,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::at::Fetch;
 use crate::{Codec, Demuxer, Error, Format, Parsed, Sample, Timebase, Track, TrackKind};
 
 /// Sample frames per packet (the last packet is shorter).
@@ -80,26 +81,30 @@ fn fmt_of(f: &[u8]) -> Result<(u16, bool, u16, u32), Error> {
 }
 
 /// The one-track table of a RIFF/WAVE file (the caller checked [`is_wav`]).
-pub(crate) fn parse(data: &[u8], partial: bool) -> Result<Parsed, Error> {
+pub(crate) fn parse(f: &mut Fetch, partial: bool) -> Result<Parsed, Error> {
+    // DEMUX-READ-SPANS (SR1424): the chunk walk through the window; `fmt ` and the ds64 head read as regions.
+    let flen = f.len();
+    let riff = f.get(0, 4)? == b"RIFF";
     let mut fmt: Option<(u16, bool, u16, u32)> = None;
     let mut p = 12usize;
     loop {
-        if p + 8 > data.len() {
+        if p + 8 > flen {
             return Err(Error::Invalid(if fmt.is_none() { "wav: no fmt chunk" } else { "wav: no samples" }));
         }
-        let id = &data[p..p + 4];
-        let len = match le32(data, p + 4) { 0xFFFF_FFFF if id != b"data" && &data[0..4] != b"RIFF" => rf64_table_len(data, id)?, l => l as usize }; // STRIAWAVVALIDBITSNEXT (SR982): an RF64 / BW64 non-data chunk sized 0xFFFFFFFF takes its size from the ds64 table
+        let h: [u8; 8] = f.get(p, 8)?.try_into().map_err(|_| Error::Truncated)?;
+        let id = &h[0..4];
+        let len = match le32(&h, 4) { 0xFFFF_FFFF if id != b"data" && !riff => rf64_table_len(&ds64_head(f)?, id)?, l => l as usize }; // STRIAWAVVALIDBITSNEXT (SR982): an RF64 / BW64 non-data chunk sized 0xFFFFFFFF takes its size from the ds64 table
         let body = p + 8;
         match id {
             b"fmt " => {
-                let end = body.checked_add(len).filter(|&e| e <= data.len()).ok_or(Error::Truncated)?;
-                fmt = Some(fmt_of(&data[body..end])?);
+                let end = body.checked_add(len).filter(|&e| e <= flen).ok_or(Error::Truncated)?;
+                fmt = Some(fmt_of(&f.region(body, end - body, "fmt chunk")?)?);
             }
             b"data" => {
                 let (bits, float, ch, rate) = fmt.ok_or(Error::Invalid("wav: no fmt chunk"))?;
-                let len = if len == 0xFFFF_FFFF && &data[0..4] != b"RIFF" { rf64_data_len(data)? } else if len == 0 || len == 0xFFFF_FFFF { data.len() - body } else { len }; // STRIAWAVVALIDBITS (SR937): an RF64 / BW64 data size comes from ds64. STRIAIMPORTWAVWIDE (SR920): a streamed data size runs to the end of the file
-                let len = if partial { len.min(data.len() - body) } else { len }; // STRIAWAVPARTIAL (SR9951): a WAV cut short opens to its cut (body <= data.len(): the walk checked p + 8)
-                if !body.checked_add(len).is_some_and(|e| e <= data.len()) {
+                let len = if len == 0xFFFF_FFFF && !riff { rf64_data_len(&ds64_head(f)?)? } else if len == 0 || len == 0xFFFF_FFFF { flen - body } else { len }; // STRIAWAVVALIDBITS (SR937): an RF64 / BW64 data size comes from ds64. STRIAIMPORTWAVWIDE (SR920): a streamed data size runs to the end of the file
+                let len = if partial { len.min(flen - body) } else { len }; // STRIAWAVPARTIAL (SR9951): a WAV cut short opens to its cut (body <= flen: the walk checked p + 8)
+                if !body.checked_add(len).is_some_and(|e| e <= flen) {
                     return Err(Error::Invalid("wav: data chunk runs past the end of the file"));
                 }
                 let fb = ch as u64 * (bits as u64 / 8);
@@ -205,5 +210,43 @@ impl Demuxer {
             return Err(Error::UnknownFormat);
         }
         Demuxer::open_with(data, true, true)
+    }
+}
+
+// ---- DEMUX-READ-SPANS (LEDGER SR1424): a WAV over a face's source (named tail block) ----
+
+/// The file's head the ds64 readers see: its first min(length, max(48, 20 + the ds64 chunk's size)) bytes, so their
+/// length checks read exactly what the whole file gave them (a region: capped by the open's `head_max` over a source).
+fn ds64_head<'a>(f: &mut Fetch<'a>) -> Result<alloc::borrow::Cow<'a, [u8]>, Error> {
+    let len = f.len();
+    let size = if len >= 20 { le32(f.get(16, 4)?, 0) as usize } else { 0 };
+    let n = len.min(48usize.max(20usize.saturating_add(size)));
+    f.region(0, n, "ds64 chunk")
+}
+
+/// DEMUX-READ-SPANS (SR1424): [`is_wav`] over a face's source (its first 12 bytes; a fault refuses).
+pub fn is_wav_at(src: &dyn crate::ReadAt) -> Result<bool, Error> {
+    if src.len() < 12 {
+        return Ok(false);
+    }
+    let mut b = [0u8; 12];
+    crate::at::read_exact(src, 0, &mut b)?;
+    Ok(is_wav(&b))
+}
+
+impl Demuxer {
+    /// DEMUX-READ-SPANS (SR1424): [`Demuxer::open_wav`] over a face's source.
+    pub fn open_wav_at(src: alloc::sync::Arc<dyn crate::ReadAt>, opts: crate::OpenOptions) -> Result<Demuxer, Error> {
+        if !is_wav_at(&*src)? {
+            return Err(Error::UnknownFormat);
+        }
+        Demuxer::open_store(crate::at::Store::At(src), opts, false, true)
+    }
+    /// DEMUX-READ-SPANS (SR1424): [`Demuxer::open_wav_partial`] over a face's source.
+    pub fn open_wav_partial_at(src: alloc::sync::Arc<dyn crate::ReadAt>, opts: crate::OpenOptions) -> Result<Demuxer, Error> {
+        if !is_wav_at(&*src)? {
+            return Err(Error::UnknownFormat);
+        }
+        Demuxer::open_store(crate::at::Store::At(src), opts, true, true)
     }
 }
