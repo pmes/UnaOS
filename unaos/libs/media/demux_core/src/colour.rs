@@ -129,10 +129,19 @@ impl Demuxer {
     /// so an av1C without configOBUs is read from the in-band sequence header. A track with no container colour takes it
     /// whole; one with a container colour keeps it and fills only its gaps ([`Colour::or`]). Returns how many tracks changed.
     pub fn fill_colour(&mut self, colour_of: impl Fn(&Track, &[u8]) -> Option<Colour>) -> usize {
-        let found: alloc::vec::Vec<(usize, Colour)> = (0..self.tracks.len())
-            .filter(|&i| self.tracks[i].kind == TrackKind::Video)
-            .filter_map(|i| colour_of(&self.tracks[i], self.first_sample(i).unwrap_or(&[])).map(|b| (i, b)))
-            .collect();
+        self.try_fill_colour(colour_of).unwrap_or(0)
+    }
+
+    /// DEMUX-READ-SPANS (SR1425): [`Demuxer::fill_colour`] that names a read fault of an `_at` open (nothing changed then);
+    /// over bytes in hand it never fails and answers exactly as `fill_colour`.
+    pub fn try_fill_colour(&mut self, colour_of: impl Fn(&Track, &[u8]) -> Option<Colour>) -> Result<usize, crate::Error> {
+        let mut found: alloc::vec::Vec<(usize, Colour)> = alloc::vec::Vec::new();
+        for i in (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == TrackKind::Video) {
+            let first = self.first_bytes(i)?;
+            if let Some(b) = colour_of(&self.tracks[i], first.as_deref().unwrap_or(&[])) {
+                found.push((i, b));
+            }
+        }
         let mut n = 0;
         for (i, b) in found {
             let t = &mut self.tracks[i];
@@ -145,6 +154,6 @@ impl Demuxer {
                 n += 1;
             }
         }
-        n
+        Ok(n)
     }
 }

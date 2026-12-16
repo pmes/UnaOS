@@ -1,0 +1,22 @@
++ 2026-12-16T18:53:24Z load=3.54 cargo test -p audio_core --test mp4one_kat --test vplayaudio_kat
+   Compiling audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 0.37s
+     Running tests/mp4one_kat.rs (<scratch>/tgt-demuxS/debug/build/audio_core/c46ffc622180f10d/out/mp4one_kat-c46ffc622180f10d)
+
+running 3 tests
+test mp3_beside_video ... ok
+test aac_beside_video ... ok
+test mp4_byte_identical ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+
+     Running tests/vplayaudio_kat.rs (<scratch>/tgt-demuxS/debug/build/audio_core/85c2f22951b2dc3f/out/vplayaudio_kat-85c2f22951b2dc3f)
+
+running 3 tests
+test mp4_aac_mp3_beside_video ... ok
+test webm_vorbis_index_seek ... ok
+test webm_opus_discard_padding_and_seek ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+rc=0

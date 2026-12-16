@@ -23,6 +23,30 @@ fn reordered() -> build::MediaTrack {
     let units = (0..40).map(|k| (k % 10 == 0, vec![k as u8; 30 + k % 7], k as i64, k as i64 + if k % 2 == 1 { 2 } else { 0 }));
     build::coded_video_track(build::coded_video_spec(1, *b"avc1", Some(*b"avcC"), vec![1, 0x64, 0, 0x28], 64, 48, tb), tb, units)
 }
+/// An HEVC open GOP: a CRA key presented after its RASL and RADL leading pictures (LEADSKIP reads each NAL type from
+/// the sample's own bytes: over a source, a read).
+fn hevc() -> build::MediaTrack {
+    let tb = Timebase { num: 1, den: 25 };
+    let mut cfg = vec![1u8; 23];
+    cfg[21] = 3; // lengthSizeMinusOne: 4-byte NAL lengths
+    let nal = |ty: u8, k: usize| {
+        let mut v = vec![0, 0, 0, 6, ty << 1, 1];
+        v.extend_from_slice(&[k as u8; 4]);
+        v
+    };
+    let mut units = Vec::new();
+    for g in 0..4i64 {
+        let b = g * 6;
+        units.push((true, nal(21, 0), b, b + 2)); // CRA
+        units.push((false, nal(8, 1), b + 1, b)); // RASL: skipped from this start
+        units.push((false, nal(6, 2), b + 2, b + 1)); // RADL: kept
+        units.push((false, nal(1, 3), b + 3, b + 3));
+        units.push((false, nal(1, 4), b + 4, b + 4));
+        units.push((false, nal(1, 5), b + 5, b + 5));
+    }
+    build::coded_video_track(build::coded_video_spec(1, *b"hvc1", Some(*b"hvcC"), cfg, 64, 48, tb), tb, units)
+}
+
 fn extras() -> Mp4Extras {
     let colour = Colour {
         primaries: 9,
@@ -56,6 +80,8 @@ pub fn mp4_fixtures() -> Vec<(String, Vec<u8>)> {
         ("frag-sidx".into(), build::mp4_with(&[video(), audio()], &frag(), &Mp4Extras { sidx: true, ..Default::default() })),
         ("frag-mfra".into(), build::mp4_with(&[video(), audio()], &frag(), &Mp4Extras { mfra: true, ..Default::default() })),
         ("frag-reordered-mfra".into(), build::mp4_with(&[reordered()], &frag(), &Mp4Extras { mfra: true, ..Default::default() })),
+        ("prog-hevc-open-gop".into(), build::mp4(&[hevc(), audio()], &o())),
+        ("frag-hevc-open-gop-mfra".into(), build::mp4_with(&[hevc()], &Mp4Options { fragment: 6, ..Default::default() }, &Mp4Extras { mfra: true, ..Default::default() })),
     ];
     // torn: the fragmented files cut inside their last fragment and their tail; the progressive one cut halfway
     for (name, cuts) in [("frag", [9usize, 100, 300]), ("frag-mfra", [8, 120, 700])] {
@@ -285,8 +311,9 @@ fn a_fault_at_any_call_refuses_the_whole_open_and_busy_reads_again() {
     for (name, bytes) in fixtures() {
         for k in KINDS {
             let clean = Src::new(bytes.clone(), 32 * 1024);
-            let want = answer(&open_src(k, clean.clone()));
-            let calls = clean.calls();
+            let opened = open_src(k, clean.clone());
+            let calls = clean.calls(); // the open's own reads (the dump's HEVC NAL peeks read later)
+            let want = answer(&opened);
             assert!(calls > 0, "{name} {k:?}: no read");
             for at in 0..calls {
                 let gone = Src::failing(bytes.clone(), 32 * 1024, at, false);
@@ -411,6 +438,101 @@ fn a_source_that_breaks_the_contract_is_refused_as_gone() {
                     other => panic!("{name}: a lie at call {at} (over={over}) gave {}", answer(&other)),
                 }
             }
+        }
+    }
+}
+
+/// Every packet of the cursor, the payload of every sample of the table, and the two injected opens' results: over bytes
+/// through the memory forms, over a source through the fallible ones.
+fn payload(d: &mut Demuxer, mem: bool) -> String {
+    let n = d.tracks().len();
+    let mut out = String::new();
+    let mut buf = Vec::new();
+    for s in d.samples().to_vec() {
+        d.read_sample(&s, &mut buf).unwrap();
+        if mem {
+            assert_eq!(buf, d.sample_data(&s), "read_sample == sample_data over bytes");
+        }
+        out += &format!("{} {:?}\n", s.offset, buf);
+    }
+    let depth = |t: &demux_core::Track| (t.kind == demux_core::TrackKind::Video).then_some(1);
+    out += &format!("derived {}\n", d.derive_dts(depth));
+    let colour = |_: &demux_core::Track, b: &[u8]| Some(Colour { primaries: (b.len() % 200) as u8, transfer: b.first().copied().unwrap_or(7), matrix: 1, full_range: None, mastering: None, light: None });
+    out += &format!("coloured {:?}\n{:?}\n", d.try_fill_colour(colour), d.tracks());
+    d.rewind();
+    for ti in 0..n {
+        out += &format!("reads {ti} {:?}\n", d.samples_from(ti, 100_000_000).collect::<Vec<_>>());
+    }
+    loop {
+        let p = if mem { d.next_packet() } else { d.try_next_packet().unwrap() };
+        let Some(p) = p else { break };
+        out += &format!("{p:?}\n");
+    }
+    out
+}
+
+#[test]
+fn every_packet_and_payload_answers_alike_over_bytes_and_over_a_source() {
+    for (name, bytes) in fixtures() {
+        for k in [Kind::Open, Kind::Indexed] {
+            let Ok(mut d) = open_vec(k, bytes.clone()) else { continue };
+            let want = payload(&mut d, true);
+            for max in [32 * 1024, 1] {
+                let mut got = open_src(k, Src::new(bytes.clone(), max)).unwrap();
+                assert_eq!(payload(&mut got, false), want, "{name} {k:?} max={max}");
+            }
+        }
+    }
+    for (name, bytes) in wav_fixtures() {
+        let Ok(mut d) = Demuxer::open_wav(bytes.clone()) else { continue };
+        let want = payload(&mut d, true);
+        let mut got = Demuxer::open_wav_at(Src::new(bytes, 32 * 1024), demux_core::OpenOptions::default()).unwrap();
+        assert_eq!(payload(&mut got, false), want, "{name}");
+    }
+}
+
+#[test]
+fn a_fault_during_playback_moves_nothing_and_reads_again() {
+    let all: Vec<(String, Vec<u8>)> = fixtures().into_iter().filter(|f| ["prog", "frag-mfra", "mkv-cues", "frag-hevc-open-gop-mfra", "m07.m4a"].contains(&f.0.as_str())).collect();
+    assert_eq!(all.len(), 5);
+    for (name, bytes) in all {
+        for k in [Kind::Open, Kind::Indexed] {
+            let clean = Src::new(bytes.clone(), 32 * 1024);
+            let mut d = open_src(k, clean.clone()).unwrap();
+            let opened = clean.calls();
+            let mut want = Vec::new();
+            while let Some(p) = d.try_next_packet().unwrap() {
+                want.push(p);
+            }
+            let total = clean.calls();
+            for at in opened..total {
+                for busy in [false, true] {
+                    let s = Src::failing(bytes.clone(), 32 * 1024, at, busy);
+                    let mut d = open_src(k, s).unwrap();
+                    let (mut got, mut faults) = (Vec::new(), 0);
+                    loop {
+                        let before = d.position();
+                        match d.try_next_packet() {
+                            Ok(Some(p)) => got.push(p),
+                            Ok(None) => break,
+                            Err(Error::Read(f)) => {
+                                assert_eq!(d.position(), before, "{name} {k:?}: a fault moved the cursor");
+                                assert_eq!(matches!(f, ReadFault::Busy(_)), busy);
+                                faults += 1;
+                            }
+                            Err(e) => panic!("{name} {k:?}: {e}"),
+                        }
+                    }
+                    assert_eq!(faults, 1, "{name} {k:?}: the fault at call {at} named once");
+                    assert_eq!(got, want, "{name} {k:?}: asked again after the fault at call {at}");
+                }
+            }
+            // the memory form over a source: a fault answers None without moving, and the next ask reads
+            let s = Src::failing(bytes.clone(), 32 * 1024, opened, true);
+            let mut d = open_src(k, s).unwrap();
+            assert_eq!(d.next_packet(), None);
+            assert_eq!(d.position(), 0);
+            assert_eq!(d.next_packet().as_ref(), want.first());
         }
     }
 }

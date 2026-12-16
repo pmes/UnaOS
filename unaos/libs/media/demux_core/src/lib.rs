@@ -288,6 +288,10 @@ pub struct Demuxer {
     /// DEMUX-READ-SPANS (SR1423): false once a span load found an index position that is not where the index says
     /// (the lazy index rule of an `_at` open); [`Demuxer::index_trusted`].
     index_ok: bool,
+    /// DEMUX-READ-SPANS (SR1425): this cursor's read-ahead over an `_at` open, ONE PER TRACK ([`at::READ_AHEAD`] each at
+    /// most; empty until the track's first packet read; every [`Demuxer::share`] starts its own): (file offset, bytes). A
+    /// fragment keeps each track's samples in one run, so one window per track reads each run once.
+    win: Vec<(u64, Vec<u8>)>,
     format: Format,
     tracks: Vec<Track>,
     /// All tracks' samples merged in decode-time order (ties: track order).
@@ -372,7 +376,7 @@ impl Demuxer {
             }
         }
         let decode_time = alloc::vec![if format == Format::Mp4 { DecodeTime::Stored } else { DecodeTime::Presentation }; tracks.len()];
-        Ok(Demuxer { store, opts, index_ok: true, format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None })
+        Ok(Demuxer { store, opts, index_ok: true, win: Vec::new(), format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None })
     }
 
     pub fn format(&self) -> Format {
@@ -404,6 +408,7 @@ impl Demuxer {
             store: self.store.clone(),
             opts: self.opts,
             index_ok: self.index_ok,
+            win: Vec::new(),
             format: self.format,
             tracks: self.tracks.clone(),
             order: self.order.clone(),
@@ -461,13 +466,10 @@ impl Demuxer {
         data.extend_from_slice(body);
         Packet { track: t.id, pts: s.pts, dts: s.dts, duration: s.duration, keyframe: s.keyframe, data, discard_ns: s.discard_ns }
     }
+    /// DEMUX-READ-SPANS (SR1425): over a face's source a fault answers `None` WITHOUT moving the cursor (ask again, or
+    /// read through [`Demuxer::try_next_packet`], which names the fault).
     pub fn next_packet(&mut self) -> Option<Packet> {
-        if self.pos >= self.order.len() && self.lazy.is_some() {
-            self.load_next(); // DEMUXSEEK (SR200): an indexed open reads the next span at the window's end
-        }
-        let s = *self.order.get(self.pos)?;
-        self.pos += 1;
-        Some(self.packet_at(&s))
+        self.try_next_packet().ok().flatten()
     }
     pub fn rewind(&mut self) {
         self.pos = 0;
@@ -532,7 +534,7 @@ impl Demuxer {
         let order = merge(&tracks, per);
         let decode_time = alloc::vec![if format == Format::Mp4 { DecodeTime::Stored } else { DecodeTime::Presentation }; tracks.len()];
         let edits = alloc::vec![Vec::new(); tracks.len()];
-        Demuxer { store: at::Store::Mem(Arc::new(data)), opts: OpenOptions::default(), index_ok: true, format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None }
+        Demuxer { store: at::Store::Mem(Arc::new(data)), opts: OpenOptions::default(), index_ok: true, win: Vec::new(), format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None }
     }
     /// Seek to the last keyframe of the reference track (first video track, else track 0) whose
     /// presentation time is ≤ `target_ns` (the first keyframe if none is). Packets of every track
@@ -796,7 +798,7 @@ impl Demuxer {
         Ok(Demuxer {
             store,
             opts,
-            index_ok: true,
+            index_ok: true, win: Vec::new(),
             format,
             tracks,
             order: Vec::new(),
@@ -849,21 +851,22 @@ impl Demuxer {
     }
 
     /// The next span after the loaded window, appended (an indexed open's `next_packet`).
-    fn load_next(&mut self) {
-        let Some(lz) = self.lazy.as_ref() else { return };
+    /// DEMUX-READ-SPANS (SR1425): `Err` only for a read fault (the stream does not end: the next ask reads again).
+    fn load_next(&mut self) -> Result<(), Error> {
+        let Some(lz) = self.lazy.as_ref() else { return Ok(()) };
         let k = lz.loaded.end;
         if k >= lz.spans.len() {
-            return;
+            return Ok(());
         }
         let per = match self.read_span(k) {
             Ok(per) => per,
-            Err(Error::Read(_)) => return, // DEMUX-READ-SPANS (SR1423): a fault never ends the stream; the next ask reads again
+            Err(e @ Error::Read(_)) => return Err(e), // DEMUX-READ-SPANS (SR1423): a fault never ends the stream
             Err(e) => {
                 self.note_span_error(&e);
                 if let Some(lz) = self.lazy.as_mut() {
                     lz.loaded.end = lz.spans.len(); // a span that will not read ends the stream
                 }
-                return;
+                return Ok(());
             }
         };
         let more = merge(&self.tracks, per);
@@ -875,6 +878,7 @@ impl Demuxer {
                 lz.loaded.end = k + 1;
             }
         }
+        Ok(())
     }
 
     /// One span's samples per track, through the format's own Cluster / moof reader; a `Derived` track's dts derived over
@@ -933,8 +937,15 @@ impl Demuxer {
     /// The first NAL's `nal_unit_type` of an HEVC sample (length size from `hvcC` byte 21, ISO/IEC 14496-15 §8.3.3.1).
     fn hevc_nal_type(&self, t: &Track, s: &Sample) -> Option<u8> {
         let len = (*t.config.get(21)? & 3) as usize + 1;
-        let b = *self.sample_data(s).get(len)?;
-        Some((b >> 1) & 0x3F)
+        if let Some(d) = self.store.mem() {
+            let b = *d.get(s.offset as usize..)?.get(..s.size as usize)?.get(len)?;
+            return Some((b >> 1) & 0x3F);
+        }
+        // DEMUX-READ-SPANS (SR1425): the NAL header byte read through the source; a fault answers None (LEADSKIP's rule 3)
+        let mut b = [0u8; 1];
+        (len < s.size as usize).then_some(())?;
+        at::read_exact(self.store.src(), s.offset.checked_add(len as u64)?, &mut b).ok()?;
+        Some((b[0] >> 1) & 0x3F)
     }
 }
 
@@ -944,6 +955,8 @@ impl Demuxer {
     /// AV1INBANDCOLOUR (SR366): the track's first sample in decode order as a slice of the file (no copy, no `frame_prefix`,
     /// as [`Demuxer::sample_data`]): from the loaded table, else, on an indexed open whose window holds none of it, from the
     /// first span read through `read_span` — the window and the cursor do not move. `None` when the track has no sample there.
+    /// DEMUX-READ-SPANS (SR1425): a memory open's only (a borrow of the file); an `_at` open answers `None`: read through
+    /// [`Demuxer::read_sample`] ([`Demuxer::try_fill_colour`] does).
     pub fn first_sample(&self, track_index: usize) -> Option<&[u8]> {
         let s = match self.order.iter().find(|s| s.track_index == track_index) {
             Some(s) => *s,

@@ -245,3 +245,108 @@ impl<'a> Fetch<'a> {
         Ok(true)
     }
 }
+
+// ---- DEMUX-READ-SPANS (LEDGER SR1425): a sample's bytes without the whole file (named tail block) ----
+
+impl crate::Demuxer {
+    /// DEMUX-READ-SPANS (SR1425): sample `s`'s payload into `out` (cleared first; no `frame_prefix`, as
+    /// [`crate::Demuxer::sample_data`]), from either store. It allocates at most `s.size`, which the open checked against
+    /// the file's length, so a read is bounded by the largest sample; reuse `out` across reads. A fault leaves `out` empty.
+    pub fn read_sample(&self, s: &crate::Sample, out: &mut Vec<u8>) -> Result<(), Error> {
+        out.clear();
+        if let Some(d) = self.store.mem() {
+            let o = usize::try_from(s.offset).map_err(|_| Error::Truncated)?;
+            out.extend_from_slice(d.get(o..).and_then(|b| b.get(..s.size as usize)).ok_or(Error::Truncated)?);
+            return Ok(());
+        }
+        out.resize(s.size as usize, 0);
+        read_exact(self.store.src(), s.offset, out).inspect_err(|_| out.clear())
+    }
+
+    /// DEMUX-READ-SPANS (SR1425): `buf.len()` bytes of the file at `offset` (audio_core's MP3 unit stream), from either store.
+    pub fn read_range(&self, offset: u64, buf: &mut [u8]) -> Result<(), Error> {
+        read_exact(self.store.src(), offset, buf)
+    }
+
+    /// DEMUX-READ-SPANS (SR1425): [`crate::Demuxer::packet_at`] that names a read fault (the `frame_prefix` prepended).
+    pub fn try_packet_at(&self, s: &crate::Sample) -> Result<crate::Packet, Error> {
+        if self.store.mem().is_some() {
+            return Ok(self.packet_at(s));
+        }
+        let t = &self.tracks[s.track_index];
+        let mut data = Vec::with_capacity(t.frame_prefix.len() + s.size as usize);
+        data.extend_from_slice(&t.frame_prefix);
+        let k = data.len();
+        data.resize(k + s.size as usize, 0);
+        read_exact(self.store.src(), s.offset, &mut data[k..])?;
+        Ok(crate::Packet { track: t.id, pts: s.pts, dts: s.dts, duration: s.duration, keyframe: s.keyframe, data, discard_ns: s.discard_ns })
+    }
+
+    /// DEMUX-READ-SPANS (SR1425): the next packet of the cursor, naming a read fault: `Ok(None)` at the end; `Err` leaves
+    /// the cursor where it was (a Busy is asked again by calling again). Over a face's source the cursor keeps one
+    /// read-ahead of [`READ_AHEAD`] PER TRACK: a sample inside its track's is copied out, a sample of at most 32 KiB outside
+    /// it refills it at the sample's offset, a larger sample is read straight into its packet.
+    pub fn try_next_packet(&mut self) -> Result<Option<crate::Packet>, Error> {
+        if self.pos >= self.order.len() && self.lazy.is_some() {
+            self.load_next()?; // DEMUXSEEK (SR200): an indexed open reads the next span at the window's end
+        }
+        let Some(&s) = self.order.get(self.pos) else { return Ok(None) };
+        let p = match &self.store {
+            Store::Mem(_) => self.packet_at(&s),
+            Store::At(src) => {
+                let src = alloc::sync::Arc::clone(src);
+                let n = s.size as usize;
+                if n > READ_AHEAD {
+                    self.try_packet_at(&s)?
+                } else {
+                    if self.win.len() < self.tracks.len() {
+                        self.win.resize_with(self.tracks.len(), || (0, Vec::new()));
+                    }
+                    let (at, buf) = &mut self.win[s.track_index];
+                    let end = s.offset.checked_add(n as u64).ok_or(Error::Truncated)?;
+                    if s.offset < *at || end > *at + buf.len() as u64 {
+                        let want = (READ_AHEAD as u64).min(src.len().saturating_sub(s.offset)).max(n as u64) as usize;
+                        buf.clear();
+                        buf.resize(want, 0);
+                        *at = s.offset;
+                        if let Err(e) = read_exact(&*src, s.offset, buf) {
+                            buf.clear();
+                            return Err(e);
+                        }
+                    }
+                    let from = (s.offset - *at) as usize;
+                    let t = &self.tracks[s.track_index];
+                    let mut data = Vec::with_capacity(t.frame_prefix.len() + n);
+                    data.extend_from_slice(&t.frame_prefix);
+                    data.extend_from_slice(&buf[from..from + n]);
+                    crate::Packet { track: t.id, pts: s.pts, dts: s.dts, duration: s.duration, keyframe: s.keyframe, data, discard_ns: s.discard_ns }
+                }
+            }
+        };
+        self.pos += 1;
+        Ok(Some(p))
+    }
+
+    /// The first sample of `track_index` in decode order, borrowed over bytes in hand ([`crate::Demuxer::first_sample`]
+    /// exactly), read over a source (from the loaded table, else the first span); `None` when the track has none there.
+    pub(crate) fn first_bytes(&self, track_index: usize) -> Result<Option<Cow<'_, [u8]>>, Error> {
+        if self.store.mem().is_some() {
+            return Ok(self.first_sample(track_index).map(Cow::Borrowed));
+        }
+        let s = match self.order.iter().find(|s| s.track_index == track_index) {
+            Some(s) => *s,
+            None if self.lazy.is_some() => match self.read_span(0) {
+                Ok(per) => match per.get(track_index).and_then(|v| v.first()) {
+                    Some(s) => *s,
+                    None => return Ok(None),
+                },
+                Err(e @ Error::Read(_)) => return Err(e),
+                Err(_) => return Ok(None),
+            },
+            None => return Ok(None),
+        };
+        let mut v = Vec::new();
+        self.read_sample(&s, &mut v)?;
+        Ok(Some(Cow::<[u8]>::Owned(v)).filter(|b| !b.is_empty()))
+    }
+}

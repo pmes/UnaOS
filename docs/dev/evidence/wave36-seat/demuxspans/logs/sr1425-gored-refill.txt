@@ -1,0 +1,25 @@
++ 2026-12-16T18:51:02Z load=2.35 cargo test -p demux_core --test spans every_packet
+   Compiling demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 3.95s
+     Running tests/spans.rs (<scratch>/tgt-demuxS/debug/build/demux_core/30e2663b2e1dc510/out/spans-30e2663b2e1dc510)
+
+running 1 test
+test every_packet_and_payload_answers_alike_over_bytes_and_over_a_source ... FAILED
+
+failures:
+
+---- every_packet_and_payload_answers_alike_over_bytes_and_over_a_source stdout ----
+
+thread 'every_packet_and_payload_answers_alike_over_bytes_and_over_a_source' (25841) panicked at unaos/libs/media/demux_core/src/at.rs:321:48:
+range end index 32832 out of range for slice of length 32768
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    every_packet_and_payload_answers_alike_over_bytes_and_over_a_source
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.12s
+
+error: test failed, to rerun pass `-p demux_core --test spans`
+rc=101

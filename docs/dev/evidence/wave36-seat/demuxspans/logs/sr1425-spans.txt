@@ -1,0 +1,20 @@
++ 2026-12-16T18:50:48Z load=2.47 cargo test -p demux_core --test spans
+   Compiling demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+    Finished `test` profile [unoptimized] target(s) in 0.47s
+     Running tests/spans.rs (<scratch>/tgt-demuxS/debug/build/demux_core/30e2663b2e1dc510/out/spans-30e2663b2e1dc510)
+
+running 10 tests
+test an_element_above_the_cap_is_refused_naming_its_size_and_the_cap ... ok
+test a_source_that_breaks_the_contract_is_refused_as_gone ... ok
+test a_fault_during_playback_moves_nothing_and_reads_again ... ok
+test every_wav_answers_alike_over_bytes_and_over_a_source ... ok
+test the_index_open_reads_a_constant_whatever_the_number_of_fragments ... ok
+test the_lazy_cue_rule_refuses_the_bad_span_by_name_where_the_eager_one_opens_whole ... ok
+test the_lazy_index_rule_refuses_the_bad_span_by_name_where_the_eager_one_opens_whole ... ok
+test a_fault_at_any_call_refuses_the_whole_open_and_busy_reads_again ... ok
+test every_fixture_answers_alike_over_bytes_and_over_a_source ... ok
+test every_packet_and_payload_answers_alike_over_bytes_and_over_a_source ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.23s
+
+rc=0

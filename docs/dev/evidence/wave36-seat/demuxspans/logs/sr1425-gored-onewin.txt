@@ -1,0 +1,25 @@
++ 2026-12-16T18:51:06Z load=2.32 cargo test -p demux_core --test spans_heap a_two_hour_fragmented
+   Compiling demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 5.43s
+     Running tests/spans_heap.rs (<scratch>/tgt-demuxS/debug/build/demux_core/7a9eacbd2d084a6a/out/spans_heap-7a9eacbd2d084a6a)
+
+running 1 test
+test a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate ... FAILED
+
+failures:
+
+---- a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate stdout ----
+
+thread 'a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate' (25948) panicked at unaos/libs/media/demux_core/tests/spans_heap.rs:365:9:
+1 Mb/s: 1 s of play read 1409024 B for 125000 B of packets
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.09s
+
+error: test failed, to rerun pass `-p demux_core --test spans_heap`
+rc=101
