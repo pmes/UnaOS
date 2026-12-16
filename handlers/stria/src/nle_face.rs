@@ -5088,8 +5088,7 @@ impl Face {
         }
         let (proxy, stamp, work) = proxy_paths(&file);
         if proxy_fresh(&file) {
-            let bytes = std::fs::read(&proxy).map_err(|e| format!("{}: {e}", proxy.display()))?;
-            self.sources.set_proxy(src, bytes).map_err(|e| e.to_string())?;
+            self.sources.set_proxy_file(src, &proxy).map_err(|e| match e { crate::nle::FileError::Io(e) => format!("{}: {e}", proxy.display()), e => e.to_string() })?; // DEMUX-READ-SPANS (SR1427): read through the file
             return Ok(format!("reused {}", proxy.display()));
         }
         let why = if proxy.exists() { "stale" } else { "new" };
@@ -5937,7 +5936,7 @@ impl Face {
                 continue;
             }
             let (proxy, _, _) = proxy_paths(&path);
-            match std::fs::read(&proxy).map_err(|e| format!("{}: {e}", proxy.display())).and_then(|b| self.sources.set_proxy(src, b).map_err(|e| e.to_string())) {
+            match self.sources.set_proxy_file(src, &proxy).map_err(|e| match e { crate::nle::FileError::Io(e) => format!("{}: {e}", proxy.display()), e => e.to_string() }) { // DEMUX-READ-SPANS (SR1427)
                 Ok(()) => attached.push(reel),
                 Err(e) => refused.push(format!("{reel}: {e}")),
             }
@@ -8419,10 +8418,7 @@ impl Face {
         let mut lengths = Vec::new(); // STRIAPROXYWATCHLENGTH (SR9958): (reel, ticks before, ticks after) per reloaded reel
         for (src, reel, path, now) in changed {
             let was = timeline_core::SourceIndex::duration(&*sources, src); // STRIAPROXYWATCHLENGTH (SR9958): the media's ticks before the reopen
-            let r = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display())).and_then(|b| {
-                let n = b.len();
-                sources.add(src, b).map(|()| n).map_err(|e| e.to_string())
-            });
+            let r = sources.add_file(src, &path).map(|n| n as usize).map_err(|e| match e { crate::nle::FileError::Io(e) => format!("{}: {e}", path.display()), e => e.to_string() }); // DEMUX-READ-SPANS (SR1427): the reel reopened through its file
             match r {
                 Ok(n) => { self.sources_gen += 1; self.reloaded.retain(|(s, _)| *s != src); self.reloaded.push((src, self.sources_gen)); self.watch_seen.lost.retain(|(r, _)| *r != reel); // STRIAWATCHRELINK (SR9181): a reloaded reel is found; STRIAPROXYWATCH (SR9079): the one generation moves (file tail)
                     lengths.push((reel.clone(), was, timeline_core::SourceIndex::duration(&*sources, src))); // STRIAPROXYWATCHLENGTH (SR9958)
@@ -13246,8 +13242,7 @@ impl Face {
     /// `watch_sources` (its note, or its wait-and-retry note while a job holds the sources).
     fn relink(&mut self, reel: &str, path: &std::path::Path) -> Result<(), String> {
         let src = self.state.timeline.source_by_reel(reel).map(|s| s.id).ok_or_else(|| "no such reel".to_string())?;
-        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        self.sources.relink_check(src, bytes).map_err(|e| e.to_string())?;
+        self.sources.relink_check_file(src, path).map_err(|e| match e { crate::nle::FileError::Io(e) => format!("{}: {e}", path.display()), e => e.to_string() })?; // DEMUX-READ-SPANS (SR1427)
         match self.reel_paths.iter_mut().find(|(r, _)| r == reel) {
             Some(e) => e.1 = path.to_path_buf(),
             None => self.reel_paths.push((reel.to_string(), path.to_path_buf())),
@@ -18643,8 +18638,7 @@ pub fn add_doc_reels(sources: &mut Sources, tl: &Timeline, doc: &std::path::Path
             sources.add_sequence(s.id, &p).map_err(|e| format!("{p}: {e}"))?;
             continue;
         }
-        let bytes = std::fs::read(path).map_err(|e| format!("{p}: {e}"))?;
-        sources.add(s.id, bytes).map_err(|e| format!("{p}: {e}"))?;
+        sources.add_file(s.id, path).map_err(|e| format!("{p}: {e}"))?; // DEMUX-READ-SPANS (SR1427): the reel read through its file
         if let Some(dir) = &peak {
             sources.note_path(s.id, path);
             sources.note_peak_dir(dir.clone());

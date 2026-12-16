@@ -12633,8 +12633,8 @@ fn striaproxythree_busy_waits_unreadable_and_pointer() {
     assert!(line.starts_with("watch: B: "), "{line}");
     assert_eq!(face.notes.note, None);
     face.state.seek(12);
-    let _ = face.paint();
-    assert!(face.still().is_some(), "the old media stays after a refused reload");
+    let _ = face.paint(); // DEMUX-READ-SPANS (SR1427): B was rewritten IN PLACE, so its old bytes exist nowhere: the reel refuses its reads by name
+    assert!(face.still().is_none() && face.notes.error.take().is_some_and(|e| e.contains("the file changed since it was opened")), "after a refused reload of a file rewritten in place the old reel refuses its reads by name");
     face.on(&striaproxythree_input("zoom-"));
     assert!(face.notes.error.is_none(), "a refused stamp is recorded: no repeat");
     assert!(!face.dirty());

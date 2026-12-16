@@ -154,14 +154,31 @@ impl Media {
     /// duration opens whole: the schedule bounds clips by it), then decode times from the codec's reorder depth; an
     /// indexed reel loads its first span so the origin (and the audio `Timing`) read real samples.
     fn open(bytes: Vec<u8>) -> Result<Media, RenderError> {
+        Media::open_reel(Reel::Mem(bytes)) // DEMUX-READ-SPANS (SR1427): bytes in hand (tests, synth) through the same open
+    }
+    /// DEMUX-READ-SPANS (SR1427): a reel read through a source (its open file), never held whole.
+    fn open_at(src: Arc<dyn gneiss_pal::dsp::demux::ReadAt>) -> Result<Media, RenderError> {
+        Media::open_reel(Reel::At(src))
+    }
+    fn open_reel(reel: Reel) -> Result<Media, RenderError> {
         let err = |e: gneiss_pal::dsp::demux::Error| RenderError::Demux(e.to_string());
-        let mut demux = if gneiss_pal::dsp::demux::wav::is_wav(&bytes) { Demuxer::open_wav(bytes) } else { Demuxer::open_indexed(bytes) }.map_err(err)?; // STRIAIMPORTWAV (SR889): a RIFF/WAVE reel is demux_core's one-track PCM table (its own door: Demuxer::open stays WAV-blind for the Player)
-        if demux.indexed() && demux.duration_ns() == 0 {
-            let data = demux.bytes();
-            drop(demux);
-            demux = Demuxer::open(Arc::try_unwrap(data).unwrap_or_else(|a| (*a).clone())).map_err(err)?;
+        let o = gneiss_pal::dsp::demux::OpenOptions::default;
+        let mut demux = match &reel {
+            Reel::Mem(bytes) if gneiss_pal::dsp::demux::wav::is_wav(bytes) => Demuxer::open_wav(bytes.clone()), // STRIAIMPORTWAV (SR889): a RIFF/WAVE reel is demux_core's one-track PCM table (its own door: Demuxer::open stays WAV-blind for the Player)
+            Reel::Mem(bytes) => Demuxer::open_indexed(bytes.clone()),
+            Reel::At(src) if gneiss_pal::dsp::demux::wav::is_wav_at(&**src).map_err(err)? => Demuxer::open_wav_at(src.clone(), o()),
+            Reel::At(src) => Demuxer::open_indexed_at(src.clone(), o()),
         }
-        demux.derive_dts(reorder_depth); demux.fill_colour(colour_of);
+        .map_err(err)?;
+        if demux.indexed() && demux.duration_ns() == 0 {
+            drop(demux);
+            demux = match reel {
+                Reel::Mem(bytes) => Demuxer::open(bytes),
+                Reel::At(src) => Demuxer::open_at(src, o()), // the index declares no duration: the whole walk, over the same source
+            }
+            .map_err(err)?;
+        }
+        demux.derive_dts(reorder_depth); demux.try_fill_colour(colour_of).map_err(err)?;
         let find = |k: TrackKind| demux.tracks().iter().position(|t| t.kind == k);
         let (video, audio) = (find(TrackKind::Video), find(TrackKind::Audio));
         if demux.indexed() {
@@ -213,10 +230,13 @@ impl Sources {
     }
     /// Open `bytes` (MP4 / Matroska / WebM / WAV) as source `id`.
     pub fn add(&mut self, id: SourceId, bytes: Vec<u8>) -> Result<(), RenderError> {
-        let m = Media::open(bytes)?; self.note_open(id, &m); // NLE-STANDIN-OPEN (SR353): a reel no decoder fits opens as a stand-in reel
+        self.add_media(id, Media::open(bytes)?); // DEMUX-READ-SPANS (SR1427): the one body `add_file` shares
+        Ok(())
+    }
+    fn add_media(&mut self, id: SourceId, m: Media) {
+        self.note_open(id, &m); // NLE-STANDIN-OPEN (SR353): a reel no decoder fits opens as a stand-in reel
         self.media.retain(|(s, _)| *s != id); self.seqs.retain(|q| q.0 != id); // STRIAIMPORTIMAGESEQUENCE (SR888): a re-added id forgets its sequence
         self.media.push((id, m));
-        Ok(())
     }
     fn get(&self, id: SourceId) -> Result<&Media, RenderError> {
         self.media.iter().find(|(s, _)| *s == id).map(|(_, m)| m).ok_or(RenderError::NoSource(id))
@@ -340,7 +360,7 @@ impl Vid {
             if self.done {
                 return Ok(None);
             }
-            match self.cursor.next_packet() {
+            match self.cursor.try_next_packet().map_err(|e| RenderError::Demux(e.to_string()))? { // DEMUX-READ-SPANS (SR1427): a read fault named, the cursor kept
                 Some(p) if p.track == self.track_id => {
                     let d = self.swap.decode(&mut self.dec, &self.track, &p).map_err(|e| RenderError::Decode(e.to_string()))?;
                     self.stood_in |= d.swap == Some(Swap::ToStandIn);
@@ -404,7 +424,7 @@ impl Aud {
             if self.done {
                 return if soft { Ok(()) } else { Err(RenderError::Short(self.src)) };
             }
-            match self.cursor.next_packet() {
+            match self.cursor.try_next_packet().map_err(|e| RenderError::Demux(e.to_string()))? { // DEMUX-READ-SPANS (SR1427)
                 Some(p) if p.track == self.track_id => {
                     let b = self.dec.decode(&p).map_err(|e| RenderError::Decode(e.to_string()))?;
                     if b.samples.is_empty() {
@@ -709,7 +729,7 @@ impl Sources {
         let v = m.video.map(|i| &m.demux.tracks()[i]);
         let (codec, w, h) = v.map_or(("", 0, 0), |t| (t.codec_name.as_str(), t.width, t.height));
         let profile = v.and_then(gneiss_pal::dsp::video::profile_level).unwrap_or_default();
-        let rate = crate::media::bitrate_of(v.and_then(|t| t.btrt), v.and_then(gneiss_pal::dsp::video::hrd_bit_rate), m.demux.bytes().len() as u64, m.demux.duration_ns());
+        let rate = crate::media::bitrate_of(v.and_then(|t| t.btrt), v.and_then(gneiss_pal::dsp::video::hrd_bit_rate), m.demux.file_len(), m.demux.duration_ns()); // DEMUX-READ-SPANS (SR1427): the file's length, never its bytes
         let a = m.audio.map(|i| &m.demux.tracks()[i]); // STRIAINFOREELAUDIO (SR761): the reel's audio track, as the Player's first audio track
         let (adec, arate) = a.map_or(("", String::new()), |t| (crate::media::track_audio_decoder(t, &m.demux), crate::media::track_audio_bitrate(t, Some(&m.demux))));
         Some(crate::media::summary_parts(codec, w, h, &profile, &rate, adec, &arate)).filter(|s| !s.is_empty())
@@ -1179,8 +1199,11 @@ impl Sources {
     /// open ([`ProxyError::Open`]), no video stream ([`ProxyError::NoVideo`]), a video length off the original's by more
     /// than one tick ([`ProxyError::Stale`]).
     pub fn set_proxy(&self, id: SourceId, bytes: Vec<u8>) -> Result<(), ProxyError> {
+        self.set_proxy_media(id, || Media::open(bytes)) // DEMUX-READ-SPANS (SR1427): the one body `set_proxy_file` shares
+    }
+    fn set_proxy_media(&self, id: SourceId, open: impl FnOnce() -> Result<Media, RenderError>) -> Result<(), ProxyError> {
         let source = self.video_ticks(id).ok_or(ProxyError::Open(RenderError::NoSource(id)))?;
-        let m = Media::open(bytes).map_err(ProxyError::Open)?;
+        let m = open().map_err(ProxyError::Open)?;
         let proxy = self.media_video_ticks(&m).ok_or(ProxyError::NoVideo)?;
         if (proxy - source).abs() > 1 {
             return Err(ProxyError::Stale { proxy, source });
@@ -1201,7 +1224,7 @@ impl Sources {
     }
     /// The byte length of source `id`'s file as it was opened.
     pub fn byte_len(&self, id: SourceId) -> Option<u64> {
-        Some(self.get(id).ok()?.demux.bytes().len() as u64)
+        Some(self.get(id).ok()?.demux.file_len()) // DEMUX-READ-SPANS (SR1427)
     }
     /// `m`'s video track duration in whole ticks ([`SourceIndex::duration`]'s rounding, the video stream alone).
     fn media_video_ticks(&self, m: &Media) -> Option<i64> {
@@ -2210,10 +2233,13 @@ impl Sources {
     /// STRIAWATCHRELINK (LEDGER SR9181): `bytes` may stand in for source `id`: they open, and their track layout, video
     /// picture size and duration (within one tick) match the reel's open media. Refused by name ([`RelinkError`]).
     pub fn relink_check(&self, id: SourceId, bytes: Vec<u8>) -> Result<(), RelinkError> {
+        self.relink_check_media(id, || Media::open(bytes)) // DEMUX-READ-SPANS (SR1427): the one body `relink_check_file` shares
+    }
+    fn relink_check_media(&self, id: SourceId, open: impl FnOnce() -> Result<Media, RenderError>) -> Result<(), RelinkError> {
         let old = self.get(id).map_err(RelinkError::Open)?;
         let mut probe = Sources::new(&Timeline::new(1));
         probe.tb = self.tb;
-        probe.media.push((id, Media::open(bytes).map_err(RelinkError::Open)?));
+        probe.media.push((id, open().map_err(RelinkError::Open)?));
         let new = probe.get(id).map_err(RelinkError::Open)?;
         let layout = |m: &Media| (m.video.is_some(), m.audio.is_some());
         if layout(new) != layout(old) {
@@ -2726,7 +2752,7 @@ impl timeline_core::render::AudioRun for HostAud {
             return Ok(Some((None, k)));
         }
         loop {
-            match self.cursor.next_packet() {
+            match self.cursor.try_next_packet().map_err(|e| timeline_core::render::Error::Demux(e.to_string()))? { // DEMUX-READ-SPANS (SR1427)
                 Some(p) if p.track == self.track_id => {
                     let b = self.dec.decode(&p).map_err(|e| timeline_core::render::Error::Decode(e.to_string()))?;
                     if b.samples.is_empty() {
@@ -2902,4 +2928,50 @@ pub(crate) fn core_render<'a>(tl: &'a Timeline, sources: &'a Sources, range: std
     let opt = Options { rate: (sources.audio_rate > 0).then_some(sources.audio_rate), proxy, raster: None, channels: None }; // STRIARENDER C5 (SR1385): the host renders at the programme raster // STRIAPROXYMEDIA (SR882): the sink says whether an attached proxy decodes
     let rr = Renderer::new(tl, range, &host, &SeqRated(sources, tl), Budget::UNBOUNDED, opt).map_err(from_core)?; // STRIASEQFACE (SR9088): the schedule reads each sequence reel's effective rate
     Ok((host, rr))
+}
+
+// ---- DEMUX-READ-SPANS (LEDGER SR1427): a reel read through its open file (named tail block) ----
+
+/// A reel's file: bytes in hand (tests, synth, `from_media`) or a source the demuxer reads through.
+enum Reel {
+    Mem(Vec<u8>),
+    At(Arc<dyn gneiss_pal::dsp::demux::ReadAt>),
+}
+
+/// DEMUX-READ-SPANS (SR1427): why a reel opened from a path did not: the file (the face prefixes its path) or the
+/// media's own refusal, its words exactly as the bytes form says them.
+#[derive(Debug)]
+pub enum FileError<E> {
+    Io(std::io::Error),
+    Media(E),
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for FileError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FileError::Io(e) => write!(f, "{e}"),
+            FileError::Media(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl Sources {
+    /// DEMUX-READ-SPANS (SR1427): [`Sources::add`] from `path`, read through its open file ([`crate::file_at`]), never
+    /// held whole. Answers the file's length as it was opened.
+    pub fn add_file(&mut self, id: SourceId, path: &std::path::Path) -> Result<u64, FileError<RenderError>> {
+        let f = crate::file_at::open(path).map_err(FileError::Io)?;
+        let n = gneiss_pal::dsp::demux::ReadAt::len(&*f);
+        self.add_media(id, Media::open_at(f).map_err(FileError::Media)?);
+        Ok(n)
+    }
+    /// DEMUX-READ-SPANS (SR1427): [`Sources::set_proxy`] from `path`, read through its open file.
+    pub fn set_proxy_file(&self, id: SourceId, path: &std::path::Path) -> Result<(), FileError<ProxyError>> {
+        let f = crate::file_at::open(path).map_err(FileError::Io)?;
+        self.set_proxy_media(id, || Media::open_at(f)).map_err(FileError::Media)
+    }
+    /// DEMUX-READ-SPANS (SR1427): [`Sources::relink_check`] of `path`, read through its open file.
+    pub fn relink_check_file(&self, id: SourceId, path: &std::path::Path) -> Result<(), FileError<RelinkError>> {
+        let f = crate::file_at::open(path).map_err(FileError::Io)?;
+        self.relink_check_media(id, || Media::open_at(f)).map_err(FileError::Media)
+    }
 }
