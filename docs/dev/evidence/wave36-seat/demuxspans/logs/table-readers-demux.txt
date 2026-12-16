@@ -1,0 +1,16 @@
+unaos/libs/media/demux_core/src/fragment.rs:152:    let order: Vec<crate::Sample> = d.samples().to_vec();
+unaos/libs/media/demux_core/src/survey.rs:87:                for s in self.track_samples(ti) {
+unaos/libs/media/demux_core/src/survey.rs:117:                    frame_count: if self.indexed() { self.track_samples(ti).count() as u64 } else { t.sample_count },
+unaos/libs/media/demux_core/src/build.rs:816:            .track_samples(i)
+unaos/libs/media/demux_core/src/build.rs:998:        let got: alloc::vec::Vec<_> = d.track_samples(0).map(|s| (s.dts, s.duration, d.packet_at(s).data)).collect();
+unaos/libs/media/demux_core/src/build.rs:1235:            let (a, b): (Vec<_>, Vec<_>) = (da.track_samples(i).collect(), db.track_samples(i).collect());
+unaos/libs/media/demux_core/src/build.rs:1298:            let (a, b): (Vec<_>, Vec<_>) = (da.track_samples(t).collect(), db.track_samples(t).collect());
+unaos/libs/media/demux_core/src/build.rs:1305:        let first_audio = db.track_samples(1).map(|s| s.offset).min().unwrap();
+unaos/libs/media/demux_core/src/build.rs:1306:        let last_video = db.track_samples(0).map(|s| s.offset).max().unwrap();
+unaos/libs/media/demux_core/src/build.rs:1762:        d.track_samples(i).map(|s| (s.size, s.keyframe, t.to_ns(s.pts), d.sample_data(s).to_vec())).collect()
+unaos/libs/media/demux_core/src/build.rs:1844:        assert_eq!(d.track_samples(0).count(), 4);
+unaos/libs/media/demux_core/src/build.rs:1970:        let vid: Vec<_> = d.track_samples(0).map(|s| (s.keyframe, d.packet_at(s).data)).collect();
+unaos/libs/media/demux_core/src/build.rs:1978:        let pcm: Vec<i16> = d.track_samples(1).flat_map(|s| d.packet_at(s).data).collect::<Vec<u8>>().chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+unaos/libs/media/demux_core/src/build.rs:2023:            let rows = |d: &crate::Demuxer| d.track_samples(i).map(|s| d.sample_data(s).to_vec()).collect::<Vec<_>>();
+unaos/libs/media/demux_core/src/build.rs:2106:        let rows = |d: &crate::Demuxer| d.track_samples(0).map(|s| d.sample_data(s).to_vec()).collect::<Vec<_>>();
+unaos/libs/media/demux_core/src/lib.rs:704:        let mut per: Vec<Vec<Sample>> = (0..self.tracks.len()).map(|ti| self.track_samples(ti).copied().collect()).collect();

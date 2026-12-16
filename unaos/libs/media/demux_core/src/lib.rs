@@ -336,7 +336,7 @@ impl Demuxer {
                 s.iter().map(|x| x.pts).min(),
                 s.iter().map(|x| x.pts.saturating_add(x.duration as i64)).max(),
             ) {
-                t.duration_ns = t.timebase.to_ns(hi - lo).max(0) as u64;
+                t.duration_ns = t.timebase.to_ns(hi.saturating_sub(lo)).max(0) as u64; // DEMUX-LYING (SR1422)
             }
         }
         let order = merge(&tracks, samples);
@@ -487,7 +487,7 @@ impl Demuxer {
             let lo = per[i].iter().map(|x| x.pts).min();
             let hi = per[i].iter().map(|x| x.pts.saturating_add(x.duration as i64)).max();
             t.duration_ns = match (lo, hi) {
-                (Some(lo), Some(hi)) => (hi - lo).max(0) as u64,
+                (Some(lo), Some(hi)) => hi.saturating_sub(lo).max(0) as u64, // DEMUX-LYING (SR1422)
                 _ => 0,
             };
         }
@@ -893,5 +893,20 @@ impl Demuxer {
             None => return None,
         };
         Some(self.sample_data(&s)).filter(|b| !b.is_empty())
+    }
+}
+
+// ---- DEMUX-LYING (LEDGER SR1422): the sample table's ceiling (named tail block) ----
+
+/// DEMUX-LYING (SR1422): the most samples one table may hold, so that a count the file states (an `stsz` with one size
+/// for every sample, a `trun` with no per-sample field, a fixed-laced block of empty frames) cannot ask for gigabytes
+/// that no byte of the file backs: 1 GiB of [`Sample`]s (19,173,961 at 56 B; a 2-hour film holds 517,500).
+pub const TABLE_MAX: usize = (1 << 30) / core::mem::size_of::<Sample>();
+
+/// DEMUX-LYING (SR1422): room for `more` samples in a table that holds `have`, else the refusal by name.
+pub(crate) fn table_room(have: usize, more: usize) -> Result<(), Error> {
+    match have.checked_add(more) {
+        Some(n) if n <= TABLE_MAX => Ok(()),
+        _ => Err(Error::Unsupported("a sample table larger than 1 GiB")),
     }
 }

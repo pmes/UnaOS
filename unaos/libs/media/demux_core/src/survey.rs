@@ -88,7 +88,7 @@ impl Demuxer {
                     if s.keyframe {
                         keyframes.push(s.pts);
                     }
-                    let off = s.pts - s.dts;
+                    let off = s.pts.saturating_sub(s.dts); // DEMUX-LYING (SR1422): a lying table cannot panic the probe
                     composition_offsets.push(off);
                     if off != 0 || prev_pts.is_some_and(|p| s.pts < p) {
                         reordered = true;

@@ -1,0 +1,12 @@
+unaos/crates/kernel/src/video/player.rs:1569:        let samples = vi.map(|i| d.track_samples(i).count() as u64).unwrap_or(0);
+unaos/crates/kernel/src/video/player.rs:1570:        let ctts = vi.is_some_and(|i| d.track_samples(i).any(|s| s.pts != s.dts));
+unaos/crates/kernel/src/video/player.rs:1754:        let units: Vec<Vec<u8>> = d.track_index(t.id).map(|i| d.track_samples(i).map(|s| d.packet_at(s).data).collect()).unwrap_or_default();
+unaos/crates/kernel/src/video/player.rs:1887:            d.track_samples(i).map(|s| (s.size, s.keyframe, t.to_ns(s.pts), d.sample_data(s).to_vec())).collect()
+unaos/crates/kernel/src/video/player.rs:2078:                let samples = vi.map(|i| d.track_samples(i).count() as u64).unwrap_or(0);
+unaos/crates/kernel/src/video/player.rs:2179:        for (n, s) in d.track_samples(i).take(3).enumerate() {
+unaos/crates/kernel/src/video/vplay.rs:618:    let vpts0 = d.track_index(vt.id).and_then(|i| d.track_samples(i).map(|s| s.pts).min());
+unaos/crates/kernel/src/video/vplay.rs:845:        for s in d.track_samples(d.track_index(vt.id).unwrap_or(0)).take(8) {
+unaos/crates/kernel/src/video/vplay.rs:922:    d.track_samples(i).map(|s| tb.to_ns(s.pts)).min().unwrap_or(0)
+unaos/crates/kernel/src/video/vplay.rs:1162:        let reads: Vec<demux_core::SampleRead> = r.d.samples_from(*ti, o + tb.to_ns(src_t)).collect();
+unaos/crates/kernel/src/video/vplay.rs:5173:    let reads: Vec<demux_core::SampleRead> = r.d.samples_from(*ti, o + target).collect();
+unaos/crates/user-stria/src/main.rs:329:                    s.vpts0 = d.track_index(v.id).and_then(|i| d.track_samples(i).map(|x| x.pts).min()).unwrap_or(0);

@@ -1,0 +1,145 @@
++ 2026-12-16T18:02:23Z load=5.08 cargo test -p demux_core --lib --test kats --test torn_moof --test seek_index --test nle_kats --test samples --test moov_bytes --test fmp4_stream
+   Compiling demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+    Finished `test` profile [unoptimized] target(s) in 10.10s
+     Running unittests src/lib.rs (<scratch>/tgt-demuxS/debug/build/demux_core/d08e974d3352d019/out/demux_core-d08e974d3352d019)
+
+running 29 tests
+test build::btrt_kats::btrt_is_written_only_when_given_and_reads_back ... ok
+test build::btrt_kats::btrt_is_the_last_child_in_both_writers ... ok
+test build::mkv_stream_kats::mkv_aac_track_and_its_edit_list ... ok
+test build::mkv_stream_kats::mkv_refuses_by_name_and_the_rule ... ok
+test build::chapters_mkv_kats::striachaptersmkv_mkv_chapters_bytes ... ok
+test build::stream_kats::coded_video_track_is_the_retired_literal ... ok
+test build::chapters_mkv_kats::striachaptersmkv_chapters_read_back ... ok
+test build::chpl_kats::striachaptersmp4_chpl_bytes ... ok
+test build::striachaptersqtmore_kats::striachaptersqtmore_encd_titles ... ok
+test build::striachaptersqtmore_kats::striachaptersqtmore_moof_samples ... ok
+test build::striachaptersqtmore_kats::striachaptersqtmore_utf16_bom_titles ... ok
+test build::mkv_stream_kats::mkv_round_trip ... ok
+test build::striachaptersqtprobe_kats::striachaptersqtprobe_chap_track_read_back ... ok
+test build::striachaptersqtprobe_kats::striachaptersqtprobe_chpl_first_and_misses ... ok
+test build::stream_kats::streamed_moov_is_the_one_shot_moov ... ok
+test build::striachaptersrange_kats::striachaptersrange_mkv_end_read_back ... ok
+test build::table::kats::demuxstreamtable_offset_escape_boundary ... ok
+test build::stream_kats::streamed_interleave_is_the_one_shot ... ok
+test build::table::kats::demuxstreamtable_runs_and_keys ... ok
+test build::tests::stand_in_kat ... ok
+test build::synth_reel_kats::synth_reel_pin ... ok
+test build::synth_reel_kats::synth_reel_decodes ... ok
+test heif::tests::clap_rect_rounds_and_bounds ... ok
+test heif::tests::heic_brands_are_told_from_avif_and_sequences ... ok
+test heif::tests::a_2x2_grid_names_its_tiles_in_order ... ok
+test heif::tests::one_hvc1_item_reads_back ... ok
+test build::tests::mp4a_track_round_trip ... ok
+test heif::tests::refusals_are_named ... ok
+test heif::tests::an_av01_item_reads_back_with_av1c_and_pixi ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/fmp4_stream.rs (<scratch>/tgt-demuxS/debug/build/demux_core/607cd7bb9c7ccdf8/out/fmp4_stream-607cd7bb9c7ccdf8)
+
+running 7 tests
+test streamfmp4_late_track_refused_by_name ... ok
+test streamfmp4_mfra_opens_indexed ... ok
+test streamfmp4_cap_cut_non_sync_reads_across ... ok
+test streamfmp4_parses_back_as_the_progressive_stream ... ok
+test streamfmp4_append_only ... ok
+test streamfmp4_cut_at_each_fragment_boundary_reads_the_fragments_before ... ok
+test streamfmp4_stream_bytes_pin ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+
+     Running tests/kats.rs (<scratch>/tgt-demuxS/debug/build/demux_core/07718572ab491adb/out/kats-07718572ab491adb)
+
+running 16 tests
+test kat_literal_webm_lacing_header_stripping ... ok
+test kat_mkv_fixed_lacing ... ok
+test kat_literal_progressive_mp4_stz2 ... ok
+test kat_mkv_xiph_lacing ... ok
+test kat_literal_fragmented_mp4 ... ok
+test kat_mkv_ebml_lacing ... ok
+test kat_mp4_av_interleave_and_merge_order ... ok
+test kat_mkv_unknown_sizes_blockgroups_no_default_duration ... ok
+test kat_mp4_empty_edit_delays_presentation ... ok
+test kat_mp4_fragmented_round_trip ... ok
+test kat_mp4_bframes_ctts_and_edit_list ... ok
+test kat_webm_simpleblocks_round_trip ... ok
+test kat_mp4_progressive_test_pattern ... ok
+test kat_seek_lands_on_keyframe ... ok
+test pcm_tracks_in_both_containers ... ok
+test refusals_are_errors_not_panics ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/moov_bytes.rs (<scratch>/tgt-demuxS/debug/build/demux_core/6b4d42ce1f16e1cf/out/moov_bytes-6b4d42ce1f16e1cf)
+
+running 5 tests
+test demuxstreamtable_past_4g_offsets_at_the_escape_boundary ... ok
+test streamfmp4_one_shot_fragmented_bytes_unchanged ... ok
+test demuxstreamtable_stream_bytes_unchanged ... ok
+test demuxstreamtable_one_shot_bytes_unchanged ... ok
+test demuxstreamtable_two_hour_finish_writes ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s
+
+     Running tests/nle_kats.rs (<scratch>/tgt-demuxS/debug/build/demux_core/624fe0966200f3ca/out/nle_kats-624fe0966200f3ca)
+
+running 6 tests
+test nle_survey_fragmented_mp4_matches_progressive ... ok
+test nle_survey_webm_simpleblocks_and_blockgroups ... ok
+test nle_reads_agree_with_seek_track ... ok
+test nle_mp4_keyframe_before_and_samples_from ... ok
+test nle_webm_keyframe_before_and_samples_from ... ok
+test nle_survey_mp4_stsd_stts_stss_ctts ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/samples.rs (<scratch>/tgt-demuxS/debug/build/demux_core/dbd84e983a87cc6b/out/samples-dbd84e983a87cc6b)
+
+running 3 tests
+test sha256_kat ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test fragmented_avc_structure ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test oracle_public_samples_and_remuxes ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/seek_index.rs (<scratch>/tgt-demuxS/debug/build/demux_core/f3ee5da12e47df15/out/seek_index-f3ee5da12e47df15)
+
+running 18 tests
+test av1inband_no_config_obus_fills_from_the_first_sample ... ok
+test cues_open_reads_the_index_only ... ok
+test hdr_av1_metadata_obus_fill_mastering_and_light ... ok
+test cues_seek_jumps_to_the_cluster ... ok
+test hdr_bt709_limited_reaches_the_track_and_the_survey ... ok
+test edits_every_elst_entry_is_a_segment ... ok
+test hdr_nclc_says_no_range ... ok
+test hdr_bt2020_pq_mdcv_clli_round_trip ... ok
+test hdr_no_colr_falls_back_to_the_sps_vui_and_the_container_wins ... ok
+test mkvdts_derived_from_the_sps ... ok
+test mkvdts_presentation_order_durations ... ok
+test mkvdts_refuses_a_depth_the_samples_contradict ... ok
+test mkvdts_reorder_depth_accessors ... ok
+test leadskip_marks_the_leading_pictures_of_an_open_gop ... ok
+test index_open_falls_back_to_the_whole_file ... ok
+test sdtp_and_trun_flags_reach_the_samples ... ok
+test sidx_and_mfra_open_reads_the_index_only ... ok
+test cues_open_time_on_ten_thousand_clusters ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests/torn_moof.rs (<scratch>/tgt-demuxS/debug/build/demux_core/8b6d2e6c59626851/out/torn_moof-8b6d2e6c59626851)
+
+running 3 tests
+test torn_moof_cut_inside_the_moov_refuses ... ok
+test torn_moof_zero_hole_refused_zero_tail_opens ... ok
+test torn_moof_every_cut_opens_the_whole_fragments ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.15s
+
+rc=0

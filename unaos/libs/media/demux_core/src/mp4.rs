@@ -365,12 +365,12 @@ fn parse_trak(data: &[u8], trak: &BoxHeader, movie_ts: u32) -> Result<TrakState,
                 if edit.is_some() {
                     // the first media edit set the shift; later entries are the segment list's only
                 } else if media_time == -1 {
-                    empty_movie += dur;
+                    empty_movie = empty_movie.checked_add(dur).ok_or(Error::Invalid(OVER_EDIT))?; // DEMUX-LYING (SR1422)
                 } else {
                     let empty_media = Timebase { num: 1, den: movie_ts as u64 }
                         .to_ns(empty_movie);
                     let empty_media = Timebase { num: 1, den: timescale as u64 }.from_ns(empty_media);
-                    shift = media_time - empty_media;
+                    shift = media_time.checked_sub(empty_media).ok_or(Error::Invalid(OVER_EDIT))?; // DEMUX-LYING (SR1422)
                     edit = Some(Edit { media_time, segment: dur as u64, movie_timescale: movie_ts });
                     if dur > 0 {
                         play_ns = Some(Timebase { num: 1, den: movie_ts as u64 }.to_ns(dur) as u64);
@@ -410,8 +410,11 @@ fn parse_trak(data: &[u8], trak: &BoxHeader, movie_ts: u32) -> Result<TrakState,
     }
 
     let samples = build_table(data, &stbl, shift)?;
-    let next_dts = samples.last().map(|s| s.dts + s.duration as i64).unwrap_or(0);
-    let edits = edit_segments(&raw_edits, movie_ts, shift);
+    let next_dts = match samples.last() {
+        Some(s) => s.dts.checked_add(s.duration as i64).ok_or(Error::Invalid(OVER_TIME))?, // DEMUX-LYING (SR1422)
+        None => 0,
+    };
+    let edits = edit_segments(&raw_edits, movie_ts, shift)?;
     Ok(TrakState { track, shift, samples, next_dts, edits })
 }
 
@@ -625,6 +628,7 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
         full(&mut r)?;
         let fixed = r.u32()?;
         let n = r.u32()? as usize;
+        crate::table_room(0, n)?; // DEMUX-LYING (SR1422): a fixed-size count is backed by no bytes: capped before `vec!`
         if fixed != 0 {
             sizes = alloc::vec![fixed; n];
         } else {
@@ -642,6 +646,7 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
         r.skip(3)?;
         let field = r.u8()?;
         let n = r.u32()? as usize;
+        crate::table_room(0, n)?; // DEMUX-LYING (SR1422)
         match field {
             4 => {
                 let mut i = 0;
@@ -736,7 +741,7 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
                 discard_ns: 0,
                 depends: 0,
             });
-            o += sizes[si] as u64;
+            o = o.checked_add(sizes[si] as u64).ok_or(Error::Invalid("chunk offset overflows"))?; // DEMUX-LYING (SR1422)
             si += 1;
         }
     }
@@ -760,7 +765,7 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
             }
             out[i].dts = dts;
             out[i].duration = delta as u64;
-            dts += delta as i64;
+            dts = dts.checked_add(delta as i64).ok_or(Error::Invalid(OVER_TIME))?; // DEMUX-LYING (SR1422)
             i += 1;
         }
     }
@@ -769,7 +774,7 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
         let d = if i > 0 { out[i - 1].duration } else { 0 };
         out[i].dts = dts;
         out[i].duration = d;
-        dts += d as i64;
+        dts = dts.checked_add(d as i64).ok_or(Error::Invalid(OVER_TIME))?; // DEMUX-LYING (SR1422)
         i += 1;
     }
 
@@ -785,15 +790,16 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
             let raw = r.u32()?;
             let off = if v == 1 { raw as i32 as i64 } else { raw as i64 };
             for _ in 0..count {
-                if i < n {
-                    cto[i] = off;
+                if i >= n {
+                    break; // DEMUX-LYING (SR1422): a count past the table does nothing, so it is not walked
                 }
+                cto[i] = off;
                 i += 1;
             }
         }
     }
     for (s, c) in out.iter_mut().zip(cto) {
-        s.pts = s.dts + c - shift;
+        s.pts = pts_of(s.dts, c, shift)?; // DEMUX-LYING (SR1422)
     }
 
     // DEMUXSEEK (SR200): sample dependency flags (§8.6.4), one byte per sample.
@@ -868,13 +874,14 @@ fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Tr
             let count = r.u32()?;
             if tf & 0x1 != 0 {
                 let off = r.i32()? as i64;
-                cursor = (base as i64 + off).max(0) as u64;
+                cursor = (base as i64).checked_add(off).ok_or(Error::Invalid("trun data offset overflows"))?.max(0) as u64; // DEMUX-LYING (SR1422)
             }
             let first_flags = if tf & 0x4 != 0 { Some(r.u32()?) } else { None };
             let per = [0x100, 0x200, 0x400, 0x800].iter().filter(|&&b| tf & b != 0).count();
             if (count as usize).saturating_mul(per * 4) > r.remaining() {
                 return Err(Error::Truncated);
             }
+            crate::table_room(traks[ti].samples.len(), count as usize)?; // DEMUX-LYING (SR1422): a trun with no per-sample field is backed by no bytes
             for k in 0..count {
                 let dur = if tf & 0x100 != 0 { r.u32()? } else { def_dur };
                 let size = if tf & 0x200 != 0 { r.u32()? } else { def_size };
@@ -895,15 +902,15 @@ fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Tr
                     track_index: 0,
                     offset: cursor,
                     size,
-                    pts: dts + cto - shift,
+                    pts: pts_of(dts, cto, shift)?, // DEMUX-LYING (SR1422)
                     dts,
                     duration: dur as u64,
                     keyframe: !is_video || flags & NON_SYNC == 0,
                     discard_ns: 0,
                     depends: (flags >> 20) as u8, // DEMUXSEEK (SR200): is_leading .. has_redundancy, bits 27..20
                 });
-                cursor += size as u64;
-                dts += dur as i64;
+                cursor = cursor.checked_add(size as u64).ok_or(Error::Invalid("chunk offset overflows"))?; // DEMUX-LYING (SR1422)
+                dts = dts.checked_add(dur as i64).ok_or(Error::Invalid(OVER_TIME))?;
             }
         }
         traks[ti].next_dts = dts;
@@ -918,16 +925,20 @@ fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Tr
 
 /// Every `elst` entry (segment_duration in movie ticks, media_time in media ticks, media_rate 16.16) as an
 /// [`EditSegment`] list: movie-timeline starts summed in ns, media times on the pts axis (less the first media edit's shift).
-fn edit_segments(raw: &[(i64, i64, i32)], movie_ts: u32, shift: i64) -> Vec<EditSegment> {
+fn edit_segments(raw: &[(i64, i64, i32)], movie_ts: u32, shift: i64) -> Result<Vec<EditSegment>, Error> {
     let mtb = Timebase { num: 1, den: movie_ts as u64 };
     let mut start = 0i64;
     let mut out = Vec::with_capacity(raw.len());
     for &(dur, media_time, rate) in raw {
         let duration_ns = mtb.to_ns(dur).max(0) as u64;
-        out.push(EditSegment { start_ns: mtb.to_ns(start), duration_ns, media_pts: (media_time != -1).then(|| media_time - shift), rate });
+        let media_pts = match media_time {
+            -1 => None,
+            t => Some(t.checked_sub(shift).ok_or(Error::Invalid(OVER_EDIT))?), // DEMUX-LYING (SR1422)
+        };
+        out.push(EditSegment { start_ns: mtb.to_ns(start), duration_ns, media_pts, rate });
         start = start.saturating_add(dur);
     }
-    out
+    Ok(out)
 }
 
 /// DEMUXSEEK (SR200): what a span load needs of `moov`.
@@ -1255,4 +1266,18 @@ fn utf16(b: &[u8], be: bool) -> String {
         s.push(core::char::REPLACEMENT_CHARACTER);
     }
     s
+}
+
+// ---- DEMUX-LYING (LEDGER SR1422): the times a lying file can overflow (named tail block) ----
+// Every time the tables add up is checked: a file whose numbers do not fit an i64 is refused by name, never wrapped
+// (release) or panicked on (debug). A file whose numbers fit reads exactly as before.
+
+/// An edit list whose durations or media times do not fit.
+const OVER_EDIT: &str = "edit list times overflow";
+/// Decode times (stts / tfdt + trun durations) that do not fit.
+const OVER_TIME: &str = "decode times overflow";
+
+/// `dts + cto - shift`, checked: the presentation time of a sample.
+fn pts_of(dts: i64, cto: i64, shift: i64) -> Result<i64, Error> {
+    dts.checked_add(cto).and_then(|t| t.checked_sub(shift)).ok_or(Error::Invalid("presentation times overflow"))
 }

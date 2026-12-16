@@ -1,0 +1,20 @@
++ 2026-12-16T18:01:23Z load=4.54 cargo test -p demux_core --test spans_lying
+   Compiling libm v0.2.16
+   Compiling yuv_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/yuv_core)
+   Compiling demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+   Compiling crypto_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/sys/crypto_core)
+   Compiling av1_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/av1_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+   Compiling vp8_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/vp8_core)
+   Compiling h264_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/h264_core)
+    Finished `test` profile [unoptimized] target(s) in 36.25s
+     Running tests/spans_lying.rs (<scratch>/tgt-demuxS/debug/build/demux_core/974b133e654ab300/out/spans_lying-974b133e654ab300)
+
+running 1 test
+memory allocation of 17179869180 bytes failed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+error: test failed, to rerun pass `-p demux_core --test spans_lying`
+
+Caused by:
+  process didn't exit successfully: `<scratch>/tgt-demuxS/debug/build/demux_core/974b133e654ab300/out/spans_lying-974b133e654ab300` (signal: 6, SIGABRT: process abort signal)
+rc=101

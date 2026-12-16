@@ -492,7 +492,7 @@ fn block(
         return Ok(()); // a block for an undeclared track is skipped
     };
     let keyframe = key.unwrap_or(flags & 0x80 != 0);
-    let pts_ticks = cluster_ts as i64 + rel;
+    let pts_ticks = (cluster_ts as i64).checked_add(rel).ok_or(Error::Invalid(OVER_BLOCK))?; // DEMUX-LYING (SR1422)
     let pts = pts_ticks.saturating_mul(scale as i64);
 
     // Frame sizes per lacing mode.
@@ -528,7 +528,7 @@ fn block(
                 for _ in 1..n - 1 {
                     let (raw, len) = read_vint(&mut r)?;
                     let bias = (1i64 << (7 * len - 1)) - 1;
-                    s += raw as i64 - bias;
+                    s = s.checked_add(raw as i64 - bias).ok_or(Error::Invalid(OVER_LACE))?; // DEMUX-LYING (SR1422)
                     if s < 0 {
                         return Err(Error::Invalid("negative EBML lace size"));
                     }
@@ -546,7 +546,7 @@ fn block(
                 }
             }
         }
-        let used: usize = sizes.iter().sum();
+        let used = sizes.iter().try_fold(0usize, |a, &b| a.checked_add(b)).ok_or(Error::Invalid(OVER_LACE))?; // DEMUX-LYING (SR1422)
         if used > r.remaining() {
             return Err(Error::Truncated);
         }
@@ -554,6 +554,7 @@ fn block(
     }
 
     let n = sizes.len() as u64;
+    crate::table_room(ts.samples.len(), sizes.len())?; // DEMUX-LYING (SR1422): empty laced frames are backed by no bytes
     let mut off = from + r.pos();
     let dd = ts.default_duration;
     // BlockDuration covers the whole block; split it across laced frames.
@@ -563,13 +564,13 @@ fn block(
         None => None,
     };
     for (k, &sz) in sizes.iter().enumerate() {
-        let step = explicit.unwrap_or(0) as i64 * k as i64;
+        let at = (explicit.unwrap_or(0) as i64).checked_mul(k as i64).and_then(|step| pts.checked_add(step)).ok_or(Error::Invalid(OVER_BLOCK))?; // DEMUX-LYING (SR1422)
         ts.samples.push(Sample {
             track_index: 0,
             offset: off as u64,
             size: sz as u32,
-            pts: pts + step,
-            dts: pts + step,
+            pts: at,
+            dts: at,
             duration: explicit.unwrap_or(0),
             keyframe: keyframe && k == 0 || (keyframe && ts.track.kind != TrackKind::Video),
             discard_ns: 0,
@@ -599,10 +600,10 @@ fn fill_durations(samples: &mut [Sample], has_duration: &[bool], declared: Optio
         }
         let pts = samples[k].pts;
         let d = if j + 1 < n {
-            (samples[idx[j + 1]].pts - pts).max(0) as u64
+            gap(pts, samples[idx[j + 1]].pts) // DEMUX-LYING (SR1422)
         } else {
             match declared {
-                Some(end) if end as i64 > pts => end - pts as u64,
+                Some(end) if end as i64 > pts => (end as i128 - pts as i128).clamp(0, u64::MAX as i128) as u64, // DEMUX-LYING (SR1422)
                 _ if j > 0 => samples[idx[j - 1]].duration,
                 _ => 0,
             }
@@ -626,7 +627,7 @@ pub(crate) fn derive_dts(samples: &mut [Sample], depth: u32) -> bool {
     sorted.sort_unstable();
     let step = sorted
         .windows(2)
-        .map(|w| w[1] - w[0])
+        .map(|w| w[1].saturating_sub(w[0])) // DEMUX-LYING (SR1422)
         .filter(|&g| g > 0)
         .min()
         .unwrap_or_else(|| (samples[0].duration as i64).max(1));
@@ -898,4 +899,17 @@ pub fn chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPTE
     }
     out.sort_by_key(|c| c.0);
     out
+}
+
+// ---- DEMUX-LYING (LEDGER SR1422): the times a lying file can overflow (named tail block) ----
+// A block's time (Cluster Timestamp + the block's offset, then each laced frame's step) and a lace's sizes are
+// checked: a file whose numbers do not fit is refused by name. A presentation gap is computed wide and clamped to u64
+// (`gap`), exactly the old value wherever the old arithmetic did not overflow.
+
+const OVER_BLOCK: &str = "block times overflow";
+const OVER_LACE: &str = "EBML lace sizes overflow";
+
+/// The non-negative gap from `a` to `b` in ns, computed in i128 and clamped to u64 (0 when `b` is earlier).
+fn gap(a: i64, b: i64) -> u64 {
+    (b as i128 - a as i128).clamp(0, u64::MAX as i128) as u64
 }

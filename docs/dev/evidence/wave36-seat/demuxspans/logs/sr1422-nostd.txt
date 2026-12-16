@@ -1,0 +1,4 @@
++ 2026-12-16T18:03:02Z load=4.98 cargo check -p demux_core
+    Checking demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+    Finished `dev` profile [unoptimized] target(s) in 1.92s
+rc=0
