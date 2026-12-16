@@ -167,15 +167,15 @@ impl Media {
     }
     /// DEMUX-READ-SPANS (SR1427): a reel read through a source (its open file), never held whole. A bare audio file
     /// (FILEFACTS SR1416) is known from a bounded head read ([`BARE_HEAD`]: every predicate `bare_of` asks reads at most
-    /// the first 64 B) and then read whole into the bytes door it has today (holding it whole is owed: BARE-DOOR-READER).
+    /// the first 64 B) and then decoded through the ONE `file_at::Reader` over the same source (BARE-DOOR-READER, SR1453).
     fn open_at(src: Arc<dyn gneiss_pal::dsp::demux::ReadAt>, bare_max_secs: u64) -> Result<Media, RenderError> {
         let err = |e: gneiss_pal::dsp::demux::ReadFault| RenderError::Demux(gneiss_pal::dsp::demux::Error::Read(e).to_string());
         let mut head = vec![0u8; src.len().min(BARE_HEAD) as usize];
         crate::file_at::read_exact(&*src, 0, &mut head).map_err(err)?;
         if let Some(f) = bare_of(&head) {
-            let mut all = vec![0u8; usize::try_from(src.len()).map_err(|_| RenderError::Demux(format!("bare audio ({}): {} B does not fit in memory", f.name(), src.len())))?];
-            crate::file_at::read_exact(&*src, 0, &mut all).map_err(err)?;
-            return Media::open_bare(all, f, bare_max_secs);
+            // BARE-DOOR-READER (PLAYERFACE SR1453): the bare door reads through the ONE Reader over this source, never whole
+            let len = src.len();
+            return Media::open_bare_src(crate::media_open::BareSrc::new(src), len, f, bare_max_secs, None, None);
         }
         Media::open_reel(Reel::At(src))
     }
@@ -198,6 +198,13 @@ impl Media {
             .map_err(err)?;
         }
         demux.derive_dts(reorder_depth); demux.try_fill_colour(colour_of).map_err(err)?;
+        Media::from_demux(demux)
+    }
+    /// PLAYERFACE (LEDGER SR1453): a Media over a demuxer already opened (its decode times derived and its colour filled by
+    /// the open): the tracks found, an indexed reel's first span loaded, the origins read. No parse, no read beyond an
+    /// indexed reel's first span: the Player's one open handed over ([`Sources::add_opened`]) and `open_reel`'s own tail.
+    fn from_demux(mut demux: Demuxer) -> Result<Media, RenderError> {
+        let err = |e: gneiss_pal::dsp::demux::Error| RenderError::Demux(e.to_string());
         let find = |k: TrackKind| demux.tracks().iter().position(|t| t.kind == k);
         let (video, audio) = (find(TrackKind::Video), find(TrackKind::Audio));
         if demux.indexed() {
@@ -593,8 +600,17 @@ impl Sources {
         let id = SourceId(0);
         sources.add(id, bytes.to_vec())?;
         sources.ntsc_adopt(id, &mut tl); // STRIATCNTSCNEW (SR9992): 23.976 / 29.97 / 47.952 / 59.94 / 119.88 video makes the new timeline NTSC (file tail)
-        let src = tl.add_source(reel, sources.duration(id).unwrap_or(0));
-        let m = sources.get(id)?;
+        let tl = sources.lay_whole(tl, reel, id)?; let tl = tl.with_chapters(&gneiss_pal::dsp::demux::facts::chapters_of(bytes)); // STRIACHAPTERSMKV (SR9096): the file's chapters (chpl / Matroska Chapters) as point markers (timeline_core tail)
+        Ok(Some((tl.link_av(), sources))) // STRIALINKAUTO (SR911): each V1 clip and its equal A1 clip linked, one group per pair (timeline_core lib.rs tail)
+    }
+}
+
+impl Sources {
+    /// EDITMAP (SR223): source `id`'s streams laid on `tl` from their whole edit list (video V1, audio A1), the source
+    /// added as `reel` at its duration; what `from_media` and [`Sources::from_opened`] share.
+    fn lay_whole(&mut self, mut tl: Timeline, reel: &str, id: SourceId) -> Result<Timeline, RenderError> {
+        let src = tl.add_source(reel, self.duration(id).unwrap_or(0));
+        let m = self.get(id)?;
         let mut applied = None;
         for kind in [Kind::Video, Kind::Audio] {
             let Some((i, origin)) = m.stream(kind) else { continue };
@@ -603,8 +619,33 @@ impl Sources {
             tl = tl.lay_edit_list(track, src, m.demux.edit_list(i), tb, origin).map_err(RenderError::Edit)?;
             applied.get_or_insert(tl.tracks[track].clips.len());
         }
-        sources.applied.push((src, applied.unwrap_or(0))); let tl = tl.with_chapters(&gneiss_pal::dsp::demux::facts::chapters_of(bytes)); // STRIACHAPTERSMKV (SR9096): the file's chapters (chpl / Matroska Chapters) as point markers (timeline_core tail)
-        Ok(Some((tl.link_av(), sources))) // STRIALINKAUTO (SR911): each V1 clip and its equal A1 clip linked, one group per pair (timeline_core lib.rs tail)
+        self.applied.push((src, applied.unwrap_or(0)));
+        Ok(tl)
+    }
+
+    /// PLAYERFACE (LEDGER SR1453): the Player's ONE open handed to the editor's Sources as source `id`: a container's demuxer
+    /// shared (`Demuxer::share`: the same store and tables, no parse, no read), a bare file's source and the decoder its open
+    /// made (the MP3 walk shared, BARE-DOOR-READER). Refused like `add` (the bare door's limits by name).
+    pub fn add_opened(&mut self, id: SourceId, o: &mut crate::media_open::Opened) -> Result<(), RenderError> {
+        let m = match o {
+            crate::media_open::Opened::Demux { demux, .. } => Media::from_demux(demux.share())?,
+            crate::media_open::Opened::Bare { src, dec, info, file_bytes } => Media::open_bare_src(src.clone(), *file_bytes, info.format, self.bare_max_secs, Some(dec), info.frames)?,
+        };
+        self.add_media(id, m);
+        Ok(())
+    }
+
+    /// PLAYERFACE (LEDGER SR1453): the Player's one-clip timeline over its one open: ns ticks (the source's own clock, no
+    /// grid), its whole edit list laid as `from_media` lays it (EDITLISTPLAY, D5). Chapters are not read here (they come
+    /// from the file's bytes: owed to the stage that shows them).
+    pub fn from_opened(reel: &str, o: &mut crate::media_open::Opened) -> Result<(Timeline, Sources), RenderError> {
+        let mut tl = Timeline::new(25);
+        tl.tb = Timebase::NANOS;
+        let mut sources = Sources::new(&tl);
+        let id = SourceId(0);
+        sources.add_opened(id, o)?;
+        let tl = sources.lay_whole(tl, reel, id)?;
+        Ok((tl.link_av(), sources))
     }
 }
 
@@ -755,7 +796,7 @@ impl Sources {
         let v = m.video.map(|i| &m.demux.tracks()[i]);
         let (codec, w, h) = v.map_or(("", 0, 0), |t| (t.codec_name.as_str(), t.width, t.height));
         let profile = v.and_then(gneiss_pal::dsp::video::profile_level).unwrap_or_default();
-        let (len, ns) = match &m.bare { Some(b) => (b.bytes.len() as u64, b.ns()), None => (m.demux.file_len(), m.demux.duration_ns()) }; // FILEFACTS (SR1416): a bare file's own bytes over its own length; DEMUX-READ-SPANS (SR1427): a container's file length, never its bytes
+        let (len, ns) = match &m.bare { Some(b) => (b.file_bytes, b.ns()), None => (m.demux.file_len(), m.demux.duration_ns()) }; // FILEFACTS (SR1416): a bare file's own bytes over its own length; DEMUX-READ-SPANS (SR1427): a container's file length, never its bytes
         let rate = crate::media::bitrate_of(v.and_then(|t| t.btrt), v.and_then(gneiss_pal::dsp::video::hrd_bit_rate), len, ns);
         let a = m.audio.map(|i| &m.demux.tracks()[i]); // STRIAINFOREELAUDIO (SR761): the reel's audio track, as the Player's first audio track
         let (adec, arate) = match &m.bare { Some(b) => (b.codec_name(), String::new()), None => a.map_or(("", String::new()), |t| (crate::media::track_audio_decoder(t, &m.demux), crate::media::track_audio_bitrate(t, Some(&m.demux)))) }; // FILEFACTS (SR1416): a bare file names its decoder's codec
@@ -1251,7 +1292,7 @@ impl Sources {
     }
     /// The byte length of source `id`'s file as it was opened.
     pub fn byte_len(&self, id: SourceId) -> Option<u64> {
-        let m = self.get(id).ok()?; if let Some(b) = &m.bare { return Some(b.bytes.len() as u64); } // FILEFACTS (SR1416): the bare file's own bytes
+        let m = self.get(id).ok()?; if let Some(b) = &m.bare { return Some(b.file_bytes); } // FILEFACTS (SR1416): the bare file's own bytes
         Some(m.demux.file_len()) // DEMUX-READ-SPANS (SR1427)
     }
     /// `m`'s video track duration in whole ticks ([`SourceIndex::duration`]'s rounding, the video stream alone).
@@ -3025,7 +3066,9 @@ fn bare_of(bytes: &[u8]) -> Option<ac::Format> {
 
 /// FILEFACTS (SR1416): a bare audio file's facts, read once at open from audio_core's decoder.
 pub(crate) struct Bare {
-    bytes: Arc<Vec<u8>>,
+    /// BARE-DOOR-READER (SR1453): the file's source, read through the ONE `file_at::Reader` (never held whole), and its length.
+    src: crate::media_open::BareSrc,
+    file_bytes: u64,
     codec: ac::Codec,
     rate: u32,
     ch: usize,
@@ -3038,26 +3081,9 @@ pub(crate) struct Bare {
     walk: Option<ac::mp3::Walk>,
 }
 
-/// An audio_core byte source over the shared file (no copy per run).
-struct ArcReader { b: Arc<Vec<u8>>, pos: usize }
-
-impl ac::Read for ArcReader {
-    fn read(&mut self, buf: &mut [u8]) -> ac::Result<usize> {
-        let n = buf.len().min(self.b.len().saturating_sub(self.pos));
-        buf[..n].copy_from_slice(&self.b[self.pos..self.pos + n]);
-        self.pos += n;
-        Ok(n)
-    }
-    fn seek(&mut self, off: u64) -> ac::Result<bool> {
-        self.pos = (off.min(self.b.len() as u64)) as usize;
-        Ok(true)
-    }
-    fn len(&self) -> Option<u64> { Some(self.b.len() as u64) }
-}
-
 impl Bare {
     fn decoder(&self) -> Result<ac::Decoder, String> {
-        open_decoder(&self.bytes)
+        self.src.decoder().map_err(|e| bare_fault(&self.src, e))
     }
     /// Its length in ns (floor).
     fn ns(&self) -> u64 {
@@ -3077,8 +3103,24 @@ impl Bare {
     }
 }
 
-fn open_decoder(bytes: &Arc<Vec<u8>>) -> Result<ac::Decoder, String> {
-    <ac::Decoder as AudioDecoder>::open(Box::new(ArcReader { b: bytes.clone(), pos: 0 })).map_err(|e| e.to_string())
+/// A decoder's refusal, or the file's read fault behind it, by name.
+fn bare_fault(src: &crate::media_open::BareSrc, e: ac::Error) -> String {
+    match src.take_fault() {
+        Some(f) => gneiss_pal::dsp::demux::Error::Read(f).to_string(),
+        None => e.to_string(),
+    }
+}
+
+/// FILEFACTS (SR1416): a length the decoder's own index walk learns (ADTS's header walk, Ogg's last granule) by a seek past
+/// the limit; the Player's decoder (`given`) is never moved: a fresh one walks instead.
+fn bare_learnt(src: &crate::media_open::BareSrc, dec: &mut ac::Decoder, given: bool, max_secs: u64) -> Option<u64> {
+    let ms = max_secs.saturating_add(1).saturating_mul(1000);
+    if given {
+        let mut p = src.decoder().ok()?;
+        p.seek(ms).ok().flatten().and_then(|_| p.info().frames)
+    } else {
+        dec.seek(ms).ok().flatten().and_then(|_| dec.info().frames)
+    }
 }
 
 /// FILEFACTS (SR1416): the codecs whose audio_core seek restarts sample-exactly (an independent frame, or a pre-roll that
@@ -3101,9 +3143,24 @@ impl Media {
     /// by name; the length is the container's statement, else what the decoder's index walk learns (ADTS, Ogg), else a
     /// counting decode into one block buffer (never the whole PCM held) that stops past `max_secs` (refused by name).
     fn open_bare(bytes: Vec<u8>, format: ac::Format, max_secs: u64) -> Result<Media, RenderError> {
+        let len = bytes.len() as u64;
+        Media::open_bare_src(crate::media_open::BareSrc::new(Arc::new(bytes)), len, format, max_secs, None, None)
+    }
+    /// BARE-DOOR-READER (PLAYERFACE SR1453): the third door over a bare file's source (`file_at::Reader`, never whole).
+    /// `opened`: the decoder the Player's one open made (its MP3 walk is then the one both share: a second `length` reads
+    /// nothing); `None`: the door opens its own. `known`: the length the Player's open already learnt (its walk or its
+    /// count), taken as stated (under the same limit): the file is not walked or counted twice.
+    fn open_bare_src(src: crate::media_open::BareSrc, file_bytes: u64, format: ac::Format, max_secs: u64, opened: Option<&mut ac::Decoder>, known: Option<u64>) -> Result<Media, RenderError> {
         let refuse = |what: String| RenderError::Demux(format!("bare audio ({}): {what}", format.name()));
-        let bytes = Arc::new(bytes);
-        let mut dec = open_decoder(&bytes).map_err(|e| refuse(e))?;
+        let mut own;
+        let given = opened.is_some();
+        let dec: &mut ac::Decoder = match opened {
+            Some(d) => d,
+            None => {
+                own = src.decoder().map_err(|e| refuse(bare_fault(&src, e)))?;
+                &mut own
+            }
+        };
         let info = dec.info();
         if !BARE_RATES.contains(&info.rate) {
             return Err(refuse(format!("{} Hz, outside {}..={} Hz", info.rate, BARE_RATES.start(), BARE_RATES.end())));
@@ -3114,7 +3171,10 @@ impl Media {
         let max_frames = max_secs.saturating_mul(info.rate as u64);
         let too_long = |frames: u64| refuse(format!("at least {frames} frames ({} s), more than the limit of {max_secs} s", frames / info.rate as u64));
         let mut walk = None;
-        let frames = if info.codec == ac::Codec::Mp3 {
+        let frames = if let Some(f) = known {
+            walk = dec.walked(); // MP3-FAST: the Player's walk, shared (None for other codecs)
+            f
+        } else if info.codec == ac::Codec::Mp3 {
             // MP3-FAST (LEDGER SR1439): what a full decode delivers, by audio_core's header walk under the caller's cap
             match dec.length(max_frames).map_err(|e| refuse(e.to_string()))? {
                 Some(f) => { walk = dec.walked(); f }
@@ -3122,10 +3182,10 @@ impl Media {
             }
         } else { match info.frames {
             Some(f) => f,
-            None => match dec.seek(max_secs.saturating_add(1).saturating_mul(1000)).ok().flatten().and_then(|_| dec.info().frames) { // past the limit: a walk that learns the length (ADTS, Ogg) says so
+            None => match bare_learnt(&src, dec, given, max_secs) { // past the limit: a walk that learns the length (ADTS, Ogg) says so
                 Some(f) => f,
                 None => {
-                    let mut dec = open_decoder(&bytes).map_err(|e| refuse(e))?;
+                    let mut dec = src.decoder().map_err(|e| refuse(bare_fault(&src, e)))?;
                     let mut buf = vec![0f32; BARE_BLOCK * info.channels as usize];
                     let mut n = 0u64;
                     loop {
@@ -3139,8 +3199,8 @@ impl Media {
             },
         } };
         if frames > max_frames { return Err(too_long(frames)); }
-        let sbr = format == ac::Format::Adts && adts_rate(&bytes).is_some_and(|r| info.rate == 2 * r);
-        let bare = Bare { bytes, codec: info.codec, rate: info.rate, ch: info.channels as usize, frames, seeks: bare_seeks(info.codec, sbr), walk };
+        let sbr = format == ac::Format::Adts && adts_rate(&src.head(3)).is_some_and(|r| info.rate == 2 * r);
+        let bare = Bare { src, file_bytes, codec: info.codec, rate: info.rate, ch: info.channels as usize, frames, seeks: bare_seeks(info.codec, sbr), walk };
         // the empty one-track table every track-fact reader (peaks, facts, the edit-list lay) reads the rate and channels from
         let demux = Demuxer::open_wav(bare_table(info.rate, info.channels)).map_err(|e| refuse(e.to_string()))?;
         let audio = demux.tracks().iter().position(|t| t.kind == TrackKind::Audio);

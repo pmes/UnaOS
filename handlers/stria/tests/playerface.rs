@@ -17,6 +17,7 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 use gneiss_pal::dsp::audio::md5::md5;
+use gneiss_pal::dsp::audio::AudioDecoder as _;
 use gneiss_pal::dsp::avsync::ManualTime;
 use gneiss_pal::dsp::demux::build::{self, Mp4Options};
 use stria::media::{open_line, AudioOut, Player, Tick};
@@ -230,14 +231,11 @@ fn stand_in_mp4() -> Vec<u8> {
     build::mp4(&[t], &Mp4Options::default())
 }
 
-/// Every scenario, in order: the golden's whole text.
-fn record() -> String {
-    let mut out = String::new();
-    writeln!(out, "# PLAYERFACE golden (LEDGER SR1453): the OLD Player, recorded at the commit named in the evidence (docs/dev/evidence/wave36-seat/playerface/). Never regenerated from the new path.").unwrap();
-    writeln!(out, "# Not recorded here (vectors absent from the tree, or a road of its own): Opus in WebM (audio.rs builds it from audio_core's opus .bit KATs), the HEVC KAT and AV1 reels (vectors not in the tree), MSE live (stage 5 records its own golden).").unwrap();
+/// The golden's fixtures: (name, file, the device rate when it has sound).
+fn cases() -> Vec<(&'static str, Vec<u8>, Option<u32>)> {
     let av = Fixture::pattern(320, 240, 25, 50, 25).pcm16(48_000, 1, &tone(96_000));
     let video = pattern_mp4(320, 240, 25, 50, 10);
-    let cases: Vec<(&str, Vec<u8>, Option<u32>)> = vec![
+    vec![
         ("pattern+pcm mp4", av.mp4(), Some(48_000)),
         ("pattern+pcm mkv", av.mkv(), Some(48_000)),
         ("pattern mp4 (video only)", video, None),
@@ -246,7 +244,19 @@ fn record() -> String {
         ("aiff mono 22.05k (bare)", aiff_mono(22_050, 33_075), Some(22_050)),
         ("ogg vorbis v01 (bare)", audio_core_fixture("vorbis/v01.ogg"), Some(44_100)),
         ("adts aac a01 (bare)", audio_core_fixture("aac/a01.aac"), Some(44_100)),
-    ];
+    ]
+}
+
+fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
+    cases().into_iter().map(|(n, f, _)| (n, f)).collect()
+}
+
+/// Every scenario, in order: the golden's whole text.
+fn record() -> String {
+    let mut out = String::new();
+    writeln!(out, "# PLAYERFACE golden (LEDGER SR1453): the OLD Player, recorded at the commit named in the evidence (docs/dev/evidence/wave36-seat/playerface/). Never regenerated from the new path.").unwrap();
+    writeln!(out, "# Not recorded here (vectors absent from the tree, or a road of its own): Opus in WebM (audio.rs builds it from audio_core's opus .bit KATs), the HEVC KAT and AV1 reels (vectors not in the tree), MSE live (stage 5 records its own golden).").unwrap();
+    let cases = cases();
     for (name, file, rate) in &cases {
         scenario(&mut out, name, file, *rate, None, false);
         scenario(&mut out, name, file, *rate, Some(700_007_000), false);
@@ -275,5 +285,82 @@ fn playerface_golden_old_player() {
     if got != want {
         let first = got.lines().zip(want.lines()).position(|(a, b)| a != b);
         panic!("the Player differs from its golden at line {:?}:\n got: {:?}\nwant: {:?}", first.map(|i| i + 1), first.and_then(|i| got.lines().nth(i)), first.and_then(|i| want.lines().nth(i)));
+    }
+}
+
+// ---- SR1453, the SOURCE half: the Player's ONE open handed to the editor's Sources ----
+
+/// Every golden fixture: the host Sources over the Player's open hold what the Player plays (a video stream when it has
+/// a picture, an audio stream when it has sound), its whole length laid on a one-clip ns timeline, and the file's size.
+#[test]
+fn playerface_host_sources_over_the_one_open() {
+    for (name, file) in fixtures() {
+        let p = Player::open(file.clone(), Arc::new(ManualTime::new()), None, DISPLAY_HZ).expect("opens");
+        let (tl, src) = p.host().unwrap_or_else(|e| panic!("{name}: the host Sources refused: {e}"));
+        let id = timeline_core::SourceId(0);
+        let i = p.info();
+        assert_eq!(src.holds(id, timeline_core::Kind::Video), i.has_video, "{name}: video");
+        assert_eq!(src.holds(id, timeline_core::Kind::Audio), i.sample_rate > 0, "{name}: audio");
+        assert_eq!(tl.tb, timeline_core::Timebase::NANOS, "{name}: ns ticks");
+        assert_eq!(src.byte_len(id), Some(file.len() as u64), "{name}: the file's size");
+        let kinds: Vec<timeline_core::Kind> = tl.tracks.iter().map(|t| t.kind).collect();
+        let d = timeline_core::SourceIndex::duration(src, id).unwrap_or(0);
+        println!("PLAYERFACE host {name}: tracks {kinds:?}, clips {:?}, host {} ns, Player {} ns", tl.tracks.iter().map(|t| t.clips.len()).collect::<Vec<_>>(), d, i.duration_ns);
+    }
+}
+
+/// A source that counts what is read from it.
+struct Counted {
+    b: Vec<u8>,
+    bytes: std::sync::atomic::AtomicU64,
+}
+impl gneiss_pal::dsp::demux::ReadAt for Counted {
+    fn len(&self) -> u64 {
+        self.b.len() as u64
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, gneiss_pal::dsp::demux::ReadFault> {
+        let o = (offset as usize).min(self.b.len());
+        let n = buf.len().min(self.b.len() - o);
+        buf[..n].copy_from_slice(&self.b[o..o + n]);
+        self.bytes.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+fn counted(file: &[u8]) -> Arc<Counted> {
+    Arc::new(Counted { b: file.to_vec(), bytes: Default::default() })
+}
+
+/// ONE open, one parse: the bytes `Player::open_opened` reads after `Opened::from_source` are exactly what the old Player's
+/// own open work reads (a bare file's length: MP3-FAST's walk or the count), so handing the open to the editor's Sources
+/// reads nothing more. Go-red: a second parse there (gored.txt).
+#[test]
+fn playerface_one_open_one_parse_by_the_reads() {
+    use stria::media_open::Opened;
+    for (name, file) in fixtures() {
+        // the old Player's open work alone, on one source
+        let a = counted(&file);
+        let mut o = Opened::from_source(a.clone()).expect("opens");
+        let at_open = a.bytes.load(std::sync::atomic::Ordering::Relaxed);
+        if let Opened::Bare { src, dec, .. } = &mut o {
+            if dec.length(u64::MAX).ok().flatten().is_none() {
+                let (mut d, _) = src.open_at_sample(0).unwrap();
+                let mut b = vec![0f32; 4096 * 8];
+                while d.next(&mut b).map(|k| k > 0).unwrap_or(false) {}
+            }
+        }
+        // + the door's own fact read: an ADTS file's first 3 bytes (its header's rate, the HE-AAC check `adts_rate` makes,
+        // as `BareSrc::open_at_sample` does): a head read, not a parse
+        let adts = matches!(&o, Opened::Bare { info, .. } if info.format == gneiss_pal::dsp::audio::Format::Adts);
+        let want = a.bytes.load(std::sync::atomic::Ordering::Relaxed) - at_open + if adts { 3 } else { 0 };
+        // the Player with the host Sources built over the same open
+        let b = counted(&file);
+        let o = Opened::from_source(b.clone()).expect("opens");
+        let before = b.bytes.load(std::sync::atomic::Ordering::Relaxed);
+        let p = Player::open_opened(o, Arc::new(ManualTime::new()), None, DISPLAY_HZ).expect("plays");
+        assert!(p.host().is_ok(), "{name}");
+        let got = b.bytes.load(std::sync::atomic::Ordering::Relaxed) - before;
+        assert_eq!(got, want, "{name}: the Player's open read {got} B after the open, its own work alone {want} B");
+        println!("PLAYERFACE reads {name}: open {at_open} B, then {got} B (the old Player's own work: {want} B)");
     }
 }

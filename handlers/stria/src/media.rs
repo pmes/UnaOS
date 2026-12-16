@@ -277,6 +277,9 @@ pub struct Player {
     due: Vec<Levels>,
     /// SR1435: why playback stopped (`demux: read failed: ...`, the editor's sentence); `None` while it plays.
     stopped: Option<String>,
+    /// PLAYERFACE (LEDGER SR1453): the editor's Sources and one-clip timeline over this Player's ONE open (the road the
+    /// cut-over stages move playback onto); its refusal kept by name. Not played from yet: the old pump plays.
+    host: Result<(timeline_core::Timeline, crate::nle::Sources), crate::nle::RenderError>,
 }
 
 /// AETHERMEDIA2 (SR134): a live session's resume state.
@@ -336,8 +339,37 @@ impl Player {
         Ok(p)
     }
 
-    fn open_from(opened: crate::media_open::Opened, time: Arc<dyn TimeSource>, aout: Option<Box<dyn AudioOut>>, display_hz: u32) -> Result<Player, OpenError> {
+    fn open_from(mut opened: crate::media_open::Opened, time: Arc<dyn TimeSource>, aout: Option<Box<dyn AudioOut>>, display_hz: u32) -> Result<Player, OpenError> {
         use crate::media_open::Opened;
+        // PLAYERFACE (LEDGER SR1453): a bare file's length learnt ONCE, here (MP3-FAST's walk, else the stated length,
+        // else counted as before), written into the open so the editor's Sources take it rather than walking again
+        if let Opened::Bare { src, dec, info, .. } = &mut opened {
+            // MP3-FAST (LEDGER SR1439): the length a full decode delivers, learnt by audio_core's header walk (MP3:
+            // the tag a cap, never a promise); other formats: the stated length. Unknown: counted as before.
+            let frames = match dec.length(u64::MAX).ok().flatten() {
+                Some(f) => f,
+                None => {
+                    // no stated length (an MP3 without a Xing header): count it once
+                    let mut d = src.decoder().map_err(|e| OpenError::NoMedia(e.to_string()))?; // SR1435: through the one Reader
+                    let mut b = vec![0f32; FILE_CHUNK * info.channels.max(1) as usize];
+                    let mut n = 0u64;
+                    while let Ok(k) = d.next(&mut b) {
+                        if k == 0 {
+                            break;
+                        }
+                        n += k as u64;
+                    }
+                    n
+                }
+            };
+            if let Some(f) = src.take_fault() {
+                return Err(OpenError::Container(gneiss_pal::dsp::demux::Error::Read(f))); // SR1435: a length cut short by the file is the file's fault, by name
+            }
+            info.frames = Some(frames);
+        }
+        // PLAYERFACE (SR1453): the ONE open handed to the editor's Sources (a container's demuxer shared, a bare file's
+        // source and walk): no second parse. The old pump below still plays; a refusal there is kept, never the Player's.
+        let host = crate::nle::Sources::from_opened("P", &mut opened);
         let mut audio_note = String::new(); let file_bytes = match &opened { Opened::Demux { file_bytes, .. } | Opened::Bare { file_bytes, .. } => *file_bytes }; // STRIAINFOBITRATE (SR728): the measured rate's size; SR1435: the file's length, never its bytes
         let mut audio_start_ns = 0i64;
         let (demux, vtrack, vdec, audio, duration_ns, start_ns) = match opened { // SR1435: opened once (DEMUXWIRE SR213 / NLEPROBEHDRWIRE SR305: decode times and colour filled there)
@@ -381,29 +413,9 @@ impl Player {
                 audio_start_ns = astart.map(|a| a - start).unwrap_or(0);
                 (Some(demux), vtrack, vdec, audio, dur, start)
             }
-            Opened::Bare { src, mut dec, info, .. } => {
+            Opened::Bare { src, dec, info, .. } => {
                 {
-                    // MP3-FAST (LEDGER SR1439): the length a full decode delivers, learnt by audio_core's header walk (MP3:
-                    // the tag a cap, never a promise); other formats: the stated length. Unknown: counted as before.
-                    let frames = match dec.length(u64::MAX).ok().flatten() {
-                        Some(f) => f,
-                        None => {
-                            // no stated length (an MP3 without a Xing header): count it once
-                            let mut d = src.decoder().map_err(|e| OpenError::NoMedia(e.to_string()))?; // SR1435: through the one Reader
-                            let mut b = vec![0f32; FILE_CHUNK * info.channels.max(1) as usize];
-                            let mut n = 0u64;
-                            while let Ok(k) = d.next(&mut b) {
-                                if k == 0 {
-                                    break;
-                                }
-                                n += k as u64;
-                            }
-                            n
-                        }
-                    };
-                    if let Some(f) = src.take_fault() {
-                        return Err(OpenError::Container(gneiss_pal::dsp::demux::Error::Read(f))); // SR1435: a length cut short by the file is the file's fault, by name
-                    }
+                    let frames = info.frames.unwrap_or(0); // PLAYERFACE (SR1453): learnt once above
                     let dur = (frames as u128 * 1_000_000_000 / info.rate.max(1) as u128) as u64;
                     let src = AudioSrc::File { src, dec, rate: info.rate, channels: info.channels, frames: 0, buf: Vec::new() };
                     (None, None, None, Some(src), dur, 0)
@@ -496,7 +508,13 @@ impl Player {
             ordinal: None,
             due: Vec::new(),
             stopped: None,
+            host,
         })
+    }
+
+    /// PLAYERFACE (LEDGER SR1453): the editor's Sources and one-clip timeline over this Player's one open, or why not.
+    pub fn host(&self) -> Result<&(timeline_core::Timeline, crate::nle::Sources), &crate::nle::RenderError> {
+        self.host.as_ref()
     }
 
     pub fn info(&self) -> &MediaInfo {

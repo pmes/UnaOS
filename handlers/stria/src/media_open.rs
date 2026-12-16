@@ -21,6 +21,8 @@ use crate::file_at::{FaultSlot, Reader};
 use crate::media::OpenError;
 
 /// SR1435: a bare audio file's bytes, read through the ONE [`Reader`]; the fault that ended a decode kept by name.
+/// PLAYERFACE (SR1453): cloned into the editor's Sources (the same source and fault slot: one file, one Reader kind).
+#[derive(Clone)]
 pub struct BareSrc {
     src: Arc<dyn ReadAt>,
     fault: FaultSlot,
