@@ -341,6 +341,17 @@ impl AudioDecoder for Decoder {
     }
 }
 
+/// FILEFACTS (LEDGER SR1416): THE answer to "is this a bare audio file", for every face that opens one (the editor's
+/// import; the ring-3 player takes the same door by calling this fn): the format [`sniff`] names when it is one of the five
+/// bare formats no container demuxer opens (AIFF, FLAC, Ogg, MP3, ADTS). `None` for WAV (its own one-track PCM door), MP4 (a
+/// demuxer's) and `Unknown`: unlike [`Decoder`]'s open, unknown bytes are never guessed as MP3 (a text EDL is not audio).
+pub fn bare_format(d: &[u8]) -> Option<Format> {
+    match sniff(d) {
+        f @ (Format::Aiff | Format::Flac | Format::Ogg | Format::Mp3 | Format::Adts) => Some(f),
+        Format::Wav | Format::Mp4 | Format::Unknown => None,
+    }
+}
+
 /// Name the format from the first bytes of a file (64 is plenty; fewer may return `Unknown`).
 pub fn sniff(d: &[u8]) -> Format {
     let at = |o: usize, m: &[u8]| d.len() >= o + m.len() && &d[o..o + m.len()] == m;

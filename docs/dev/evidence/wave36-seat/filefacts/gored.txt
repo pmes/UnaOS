@@ -1,0 +1,7 @@
+# FILEFACTS (SR1416) go-red: the door turned off, one run of `cargo test -p stria --test filefacts`, restored after
+mutation: nle.rs `bare_of` -> `let _ = ac::bare_format(bytes); None` (no bytes take the third door)
+result: 11 of 12 red, filefacts_seek_points_measured (audio_core alone) green:
+  filefacts_before_and_after_sentence: "after: a bare MP3 is media" (from_media gave None: the EDL reader's road)
+  every Sources::add of a bare file: Demux("not an MP4 or Matroska/WebM file")   <- the before sentence (sentences.md)
+  the hostile refusals: left "demux: not an MP4 or Matroska/WebM file" (not the door's named refusal)
+restored from a copy (no `GORED` left in nle.rs); the restored tree is the one suites.md runs and the commit holds.

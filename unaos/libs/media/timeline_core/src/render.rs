@@ -32,6 +32,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::schedule::{self, ScheduleError, Step};
+pub use crate::schedule::{Cadence, CadenceRefusal}; // SOURCECADENCE (SR1417): the caller names the cadence through `Options`
 use crate::{Kind, SourceId, SourceIndex, Timeline};
 
 pub use budget::Budget;
@@ -275,6 +276,12 @@ pub struct Options {
     /// `None`: the range's reels' own count when they all agree, else the widest capped at stereo. A reel of another count
     /// is mapped into it (mono on both sides, stereo folded, 5.1 downmixed by ITU-R BS.775), else refused by name.
     pub channels: Option<u16>,
+    /// SOURCECADENCE (LEDGER SR1417): where the video steps fall: the output grid (the default, byte-identical to before), or
+    /// the source's own picture times (a file player's one-clip timeline; `schedule::schedule_cadence`'s rule and scope).
+    pub cadence: Cadence,
+    /// SR1417: the most steps a source-cadence range may hold (`None`: [`schedule::MAX_SOURCE_STEPS`]); more is refused naming
+    /// both figures. A long INDEXED file is meant to be stepped by window (owed SOURCECADENCE-WINDOWED), not raised here.
+    pub max_source_steps: Option<usize>,
 }
 
 /// What [`Renderer::video`] did.
@@ -310,7 +317,7 @@ impl<S: Source> Renderer<S> {
     /// (the first scheduled video reel, a sequence's first file, else the title rule) and its sound format found.
     pub fn new(tl: &Timeline, range: Range<i64>, src: &S, idx: &dyn SourceIndex, budget: Budget, opt: Options) -> Result<Renderer<S>, Error> {
         let tl = tl.playing().into_owned();
-        let steps = schedule::schedule(&tl, range.clone(), idx).map_err(Error::Schedule)?;
+        let steps = schedule::schedule_cadence(&tl, range.clone(), idx, opt.cadence, opt.max_source_steps.unwrap_or(schedule::MAX_SOURCE_STEPS)).map_err(Error::Schedule)?; // SOURCECADENCE (SR1417): Grid is `schedule::schedule` unchanged
         let audio_runs = schedule::audio_runs(&tl, range, idx).map_err(Error::Schedule)?;
         let mut report = Report::default();
         let audio = format_walk(&tl, &steps, &audio_runs, src, &mut report, opt.rate, opt.channels)?;

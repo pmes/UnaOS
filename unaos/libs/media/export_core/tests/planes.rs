@@ -106,7 +106,7 @@ fn striaexport_raster_takes_no_planes() {
         let go = |sink: &mut dyn FnMut(&mut timeline_core::render::Renderer<Synth>, &mut Synth)| {
             let mut src = Synth { planes: true, ..Synth::default() };
             let end = tl.end_playing();
-            let o = timeline_core::render::Options { rate: Some(RATE), proxy: false, raster: Some(raster), channels: None };
+            let o = timeline_core::render::Options { rate: Some(RATE), proxy: false, raster: Some(raster), channels: None, ..Default::default() };
             let mut r = timeline_core::render::Renderer::new(&tl, 0..end, &src, &src, timeline_core::render::Budget::UNBOUNDED, o).unwrap();
             sink(&mut r, &mut src);
             r.report().clone()

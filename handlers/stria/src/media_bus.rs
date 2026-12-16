@@ -40,10 +40,10 @@ use std::time::{Duration, Instant};
 
 use bandy::{SMessage, Synapse};
 use gneiss_pal::dsp::avsync::SystemTime;
-use gneiss_pal::dsp::video::Frame;
 use tokio::sync::broadcast::error::TryRecvError;
 
-use crate::media::{AudioOut, FrameSink, Player, Tick, resonance_out};
+use crate::media::{AudioOut, Player, Tick, resonance_out};
+use timeline_core::render::FrameSink;
 use crate::media_source::{self, MediaSourceFeed};
 
 struct Session {
@@ -63,31 +63,38 @@ struct PendingFeed {
     play: bool,
 }
 
-struct BusSink<'a> {
-    synapse: &'a Synapse,
-    url: &'a str,
-    audio_only: bool,
-    /// Meters waiting for the next video frame.
-    levels: &'a mut Vec<[f32; 2]>,
-    /// COLOURONE (SR328): the Player's video colour (`Player::colour`), what the frame converts by.
-    colour: Option<gneiss_pal::dsp::demux::colour::Colour>, chroma: gneiss_pal::dsp::video::Chroma, // AV1PLAYERCOLOUR (SR347): and its upsampling, `chroma_of` the video track
+/// ONEFACE-FRAMESINK step 1 (LEDGER SR1415): the bus's picture sink is THE picture sink (`render::FrameSink`). The Player
+/// hands it the RGBA the bus has always sent (its rule, `media::Player`); the frame is held until the tick returns, then
+/// the meters that came due in that tick ([`Player::take_levels`]) are applied as before (an audio-only session fires them
+/// as 0x0 frames, a video's ride its next frame, at most the last second's worth) and the frame fires carrying them: the
+/// same messages in the same order as when the meters were sink callbacks.
+#[derive(Default)]
+struct BusSink {
+    frame: Option<(i64, u32, u32, Vec<u8>)>,
 }
-impl FrameSink for BusSink<'_> {
-    fn present(&mut self, f: &Frame, _ordinal: u64) {
-        let levels = std::mem::take(self.levels);
-        self.synapse.fire(SMessage::MediaFrame { url: self.url.to_string(), pts_ns: f.pts_ns, width: f.width, height: f.height, rgba: f.to_rgba_colour(self.colour.as_ref(), self.chroma), levels });
+impl FrameSink for BusSink {
+    fn present(&mut self, out_t: i64, w: u32, h: u32, rgba: &[u8]) {
+        self.frame = Some((out_t, w, h, rgba.to_vec()));
     }
-    fn levels(&mut self, pts_ns: i64, peaks: &[[f32; 2]]) {
-        if self.audio_only {
-            self.synapse.fire(SMessage::MediaFrame { url: self.url.to_string(), pts_ns, width: 0, height: 0, rgba: Vec::new(), levels: peaks.to_vec() });
+}
+
+/// SR1415: one tick's meters and frame on the bus (see [`BusSink`]).
+fn fire_tick(synapse: &Synapse, url: &str, audio_only: bool, levels: &mut Vec<[f32; 2]>, due: Vec<crate::media::Levels>, frame: Option<(i64, u32, u32, Vec<u8>)>) {
+    for (pts_ns, peaks, _) in due {
+        if audio_only {
+            synapse.fire(SMessage::MediaFrame { url: url.to_string(), pts_ns, width: 0, height: 0, rgba: Vec::new(), levels: peaks });
         } else {
-            self.levels.extend_from_slice(peaks);
+            levels.extend_from_slice(&peaks);
             // a video's meters ride its frames; keep at most the last second's worth
-            let n = self.levels.len();
+            let n = levels.len();
             if n > 20 {
-                self.levels.drain(..n - 20);
+                levels.drain(..n - 20);
             }
         }
+    }
+    if let Some((pts_ns, width, height, rgba)) = frame {
+        let levels = std::mem::take(levels);
+        synapse.fire(SMessage::MediaFrame { url: url.to_string(), pts_ns, width, height, rgba, levels });
     }
 }
 
@@ -139,8 +146,10 @@ impl MediaService {
                             continue;
                         }
                         let audio_only = !s.player.info().has_video;
-                        let mut sink = BusSink { synapse: &synapse, url, audio_only, levels: &mut s.levels, colour: s.player.colour().copied(), chroma: s.player.video_track().map_or(gneiss_pal::dsp::video::Chroma::Nearest, gneiss_pal::dsp::video::chroma_of) };
-                        if s.player.tick(&mut sink) == Tick::Ended && s.playing {
+                        let mut sink = BusSink::default();
+                        let ticked = s.player.tick(&mut sink);
+                        fire_tick(&synapse, url, audio_only, &mut s.levels, s.player.take_levels(), sink.frame); // SR1415: the tick's meters, then its frame
+                        if ticked == Tick::Ended && s.playing {
                             s.ended = true;
                             let st = s.player.stats();
                             synapse.fire(SMessage::MediaEnded { url: url.clone(), presented: st.presented, dropped: st.dropped });

@@ -28,6 +28,24 @@ pub fn open(path: &Path) -> std::io::Result<Arc<FileAt>> {
     Ok(Arc::new(FileAt { file, len: m.len(), modified: m.modified().ok() }))
 }
 
+/// Fill `buf` from `offset` of `src`, demux_core's own loop rule: `Ok(0)` inside the length, or more bytes than asked,
+/// is `Gone` by name; a read past the length is `Gone` too (the caller asked for bytes the source does not hold).
+pub fn read_exact(src: &dyn ReadAt, offset: u64, buf: &mut [u8]) -> Result<(), ReadFault> {
+    if offset.checked_add(buf.len() as u64).is_none_or(|end| end > src.len()) {
+        return Err(ReadFault::Gone(format!("a read of {} B at {offset} runs past the source's {} B", buf.len(), src.len())));
+    }
+    let mut done = 0;
+    while done < buf.len() {
+        let ask = buf.len() - done;
+        match src.read_at(offset + done as u64, &mut buf[done..])? {
+            0 => return Err(ReadFault::Gone(String::from("the source returned no bytes inside its length"))),
+            n if n > ask => return Err(ReadFault::Gone(String::from("the source claimed more bytes than asked"))),
+            n => done += n,
+        }
+    }
+    Ok(())
+}
+
 fn fault(e: std::io::Error) -> ReadFault {
     match e.kind() {
         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted => ReadFault::Busy(e.to_string()),
