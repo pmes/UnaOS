@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! PLAYERFACE stage 1 (LEDGER SR1453): THE GOLDEN. What the OLD Player does on every fixture this file can build, recorded
+//! once at a named commit into tests/golden/playerface.txt (small text: md5s, counts, the open line, the meters, the tick
+//! sequence), and compared on every later run. The cut-over stages (SR1454-SR1458) must reproduce it, or name and explain
+//! each difference in their own evidence; a golden is NEVER regenerated from the new path.
+//!
+//! Record (only from the old Player): `PLAYERFACE_RECORD=1 cargo test -p stria --test playerface`. Compare: the same
+//! without the variable.
+//!
+//! The harness is deterministic: a 50 Hz display (one `tick` per 20 ms of a `ManualTime`), and a capture device that
+//! accepts up to half a second, plays exactly rate/50 frames per tick (no frames while paused), drops what it holds on
+//! `flush`, and keeps what it played. "Heard" PCM is what the device played.
+
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex};
+
+use gneiss_pal::dsp::audio::md5::md5;
+use gneiss_pal::dsp::avsync::ManualTime;
+use gneiss_pal::dsp::demux::build::{self, Mp4Options};
+use stria::media::{open_line, AudioOut, Player, Tick};
+use timeline_core::render::{FrameSink, Planes};
+mod common;
+use common::*;
+
+const DISPLAY_HZ: u32 = 50;
+const PERIOD_NS: u64 = 1_000_000_000 / DISPLAY_HZ as u64;
+
+fn hex(d: [u8; 16]) -> String {
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// ---- the capture device ----
+
+#[derive(Default)]
+struct Dev {
+    held: Vec<f32>,
+    heard: Vec<f32>,
+    consumed: u64,
+    paused: bool,
+    cap_frames: usize,
+}
+#[derive(Clone)]
+struct Cap(Arc<Mutex<Dev>>);
+impl AudioOut for Cap {
+    fn push(&mut self, stereo: &[f32]) -> usize {
+        let mut d = self.0.lock().unwrap();
+        let room = (d.cap_frames * 2).saturating_sub(d.held.len());
+        let n = stereo.len().min(room) / 2 * 2;
+        d.held.extend_from_slice(&stereo[..n]);
+        n
+    }
+    fn consumed(&self) -> u64 {
+        self.0.lock().unwrap().consumed
+    }
+    fn flush(&mut self) {
+        self.0.lock().unwrap().held.clear();
+    }
+    fn set_paused(&mut self, paused: bool) {
+        self.0.lock().unwrap().paused = paused;
+    }
+}
+impl Cap {
+    fn new(rate: u32) -> Cap {
+        Cap(Arc::new(Mutex::new(Dev { cap_frames: rate as usize / 2, ..Default::default() })))
+    }
+    /// One display period of playing: rate / 50 frames, or what is held.
+    fn play(&self, rate: u32) {
+        let mut d = self.0.lock().unwrap();
+        if d.paused {
+            return;
+        }
+        let n = (rate / DISPLAY_HZ) as usize * 2;
+        let k = n.min(d.held.len());
+        let played: Vec<f32> = d.held.drain(..k).collect();
+        d.heard.extend(played);
+        d.consumed += (k / 2) as u64;
+    }
+}
+
+// ---- the sinks ----
+
+struct Rgba<'a>(&'a mut Vec<String>);
+impl FrameSink for Rgba<'_> {
+    fn present(&mut self, pts_ns: i64, w: u32, h: u32, rgba: &[u8]) {
+        self.0.push(format!("{pts_ns} {w}x{h} {}", hex(md5(rgba))));
+    }
+}
+struct Plane<'a>(&'a mut Vec<String>);
+impl FrameSink for Plane<'_> {
+    fn present(&mut self, pts_ns: i64, w: u32, h: u32, rgba: &[u8]) {
+        self.0.push(format!("{pts_ns} {w}x{h} rgba {}", hex(md5(rgba))));
+    }
+    fn takes_planes(&self) -> bool {
+        true
+    }
+    fn present_planes(&mut self, out_t: i64, p: &Planes) -> bool {
+        let (cw, ch) = (p.w.div_ceil(2) as usize, p.h.div_ceil(2) as usize);
+        let mut b = Vec::new();
+        for y in 0..p.h as usize {
+            b.extend_from_slice(&p.y[y * p.y_stride..y * p.y_stride + p.w as usize]);
+        }
+        for pl in [p.u, p.v] {
+            for y in 0..ch {
+                b.extend_from_slice(&pl[y * p.uv_stride..y * p.uv_stride + cw]);
+            }
+        }
+        self.0.push(format!("{out_t} {}x{} planes {}", p.w, p.h, hex(md5(&b))));
+        true
+    }
+}
+
+// ---- one scenario ----
+
+/// What the old Player did: the open line, the frames (ordinal, pts, size, md5), the heard PCM (md5 per second of
+/// stereo f32 LE, and its length), the meters, and the tick sequence (run-length).
+fn scenario(out: &mut String, name: &str, file: &[u8], rate: Option<u32>, seek_ns: Option<i64>, planes: bool) {
+    let time = ManualTime::new();
+    let cap = rate.map(Cap::new);
+    let aout: Option<Box<dyn AudioOut>> = cap.clone().map(|c| Box::new(c) as Box<dyn AudioOut>);
+    let mut p = Player::open(file.to_vec(), Arc::new(time.clone()), aout, DISPLAY_HZ).expect("the old Player opens it");
+    writeln!(out, "== {name}{}{}", seek_ns.map_or(String::new(), |s| format!(" seek {s}")), if planes { " planes" } else { "" }).unwrap();
+    writeln!(out, "info {}", open_line(p.info())).unwrap();
+    if let Some(s) = seek_ns {
+        p.seek(s);
+    }
+    p.play();
+    let limit = (p.info().duration_ns / PERIOD_NS) as usize * 3 + 400;
+    let mut ticks: Vec<(Tick, u32)> = Vec::new();
+    let mut frames: Vec<String> = Vec::new();
+    let mut levels = 0usize;
+    let mut level_lines = String::new();
+    for _ in 0..limit {
+        let mut shown = Vec::new();
+        let t = if planes { p.tick(&mut Plane(&mut shown)) } else { p.tick(&mut Rgba(&mut shown)) };
+        for s in shown {
+            frames.push(format!("f {} {s}", p.ordinal().map_or("-".into(), |o| o.to_string())));
+        }
+        for (t0, peaks, rms) in p.take_levels() {
+            for (i, (pk, r)) in peaks.iter().zip(&rms).enumerate() {
+                writeln!(level_lines, "l {} {:?} {:?} {:?} {:?}", t0 + i as i64 * 50_000_000, pk[0], pk[1], r[0], r[1]).unwrap();
+                levels += 1;
+            }
+        }
+        match ticks.last_mut() {
+            Some((k, n)) if *k == t => *n += 1,
+            _ => ticks.push((t, 1)),
+        }
+        if t == Tick::Ended {
+            break;
+        }
+        if let (Some(c), Some(r)) = (&cap, rate) {
+            c.play(r);
+        }
+        time.advance(PERIOD_NS);
+    }
+    writeln!(out, "frames {}", frames.len()).unwrap();
+    for f in &frames {
+        writeln!(out, "{f}").unwrap();
+    }
+    if let (Some(c), Some(r)) = (&cap, rate) {
+        let d = c.0.lock().unwrap();
+        let sec = r as usize * 2;
+        writeln!(out, "heard {} frames", d.heard.len() / 2).unwrap();
+        for (k, chunk) in d.heard.chunks(sec).enumerate() {
+            let b: Vec<u8> = chunk.iter().flat_map(|x| x.to_le_bytes()).collect();
+            writeln!(out, "p {k} {}", hex(md5(&b))).unwrap();
+        }
+    }
+    writeln!(out, "levels {levels}").unwrap();
+    out.push_str(&level_lines);
+    writeln!(out, "ticks {}", ticks.iter().map(|(t, n)| format!("{t:?}x{n}")).collect::<Vec<_>>().join(" ")).unwrap();
+}
+
+// ---- the fixtures ----
+
+fn tone(n: usize) -> Vec<i16> {
+    (0..n).map(|i| ((i as f64 * 0.05).sin() * 12000.0) as i16).collect()
+}
+
+fn wav_stereo(rate: u32, frames: usize) -> Vec<u8> {
+    let mut w = stria::nle_export::wav_header(rate, 2, frames as u64).to_vec();
+    for i in 0..frames {
+        for c in 0..2 {
+            let v = (((i * (3 + c)) as f64 * 0.01).sin() * 15000.0) as i16;
+            w.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    w
+}
+
+fn ext80(r: u32) -> [u8; 10] {
+    let mut o = [0u8; 10];
+    let e = 31 - r.leading_zeros();
+    o[..2].copy_from_slice(&((16383 + e) as u16).to_be_bytes());
+    o[2..].copy_from_slice(&((r as u64) << (63 - e)).to_be_bytes());
+    o
+}
+
+fn aiff_mono(rate: u32, frames: usize) -> Vec<u8> {
+    let data = frames * 2;
+    let mut f = b"FORM".to_vec();
+    f.extend_from_slice(&((4 + 26 + 16 + data) as u32).to_be_bytes());
+    f.extend_from_slice(b"AIFFCOMM");
+    f.extend_from_slice(&18u32.to_be_bytes());
+    f.extend_from_slice(&1u16.to_be_bytes());
+    f.extend_from_slice(&(frames as u32).to_be_bytes());
+    f.extend_from_slice(&16u16.to_be_bytes());
+    f.extend_from_slice(&ext80(rate));
+    f.extend_from_slice(b"SSND");
+    f.extend_from_slice(&((8 + data) as u32).to_be_bytes());
+    f.extend_from_slice(&[0; 8]);
+    for i in 0..frames {
+        f.extend_from_slice(&(((i as f64 * 0.02).sin() * 9000.0) as i16).to_be_bytes());
+    }
+    f
+}
+
+fn audio_core_fixture(rel: &str) -> Vec<u8> {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../unaos/libs/media/audio_core/tests/data").join(rel);
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+fn stand_in_mp4() -> Vec<u8> {
+    let mut t = build::test_pattern_track(1, 320, 240, 10, 10, 10);
+    t.spec.fourcc = *b"mp4v";
+    t.spec.config_box = None;
+    t.spec.config = Vec::new();
+    build::mp4(&[t], &Mp4Options::default())
+}
+
+/// Every scenario, in order: the golden's whole text.
+fn record() -> String {
+    let mut out = String::new();
+    writeln!(out, "# PLAYERFACE golden (LEDGER SR1453): the OLD Player, recorded at the commit named in the evidence (docs/dev/evidence/wave36-seat/playerface/). Never regenerated from the new path.").unwrap();
+    writeln!(out, "# Not recorded here (vectors absent from the tree, or a road of its own): Opus in WebM (audio.rs builds it from audio_core's opus .bit KATs), the HEVC KAT and AV1 reels (vectors not in the tree), MSE live (stage 5 records its own golden).").unwrap();
+    let av = Fixture::pattern(320, 240, 25, 50, 25).pcm16(48_000, 1, &tone(96_000));
+    let video = pattern_mp4(320, 240, 25, 50, 10);
+    let cases: Vec<(&str, Vec<u8>, Option<u32>)> = vec![
+        ("pattern+pcm mp4", av.mp4(), Some(48_000)),
+        ("pattern+pcm mkv", av.mkv(), Some(48_000)),
+        ("pattern mp4 (video only)", video, None),
+        ("mp4v stand-in", stand_in_mp4(), None),
+        ("wav stereo 44.1k", wav_stereo(44_100, 88_200), Some(44_100)),
+        ("aiff mono 22.05k (bare)", aiff_mono(22_050, 33_075), Some(22_050)),
+        ("ogg vorbis v01 (bare)", audio_core_fixture("vorbis/v01.ogg"), Some(44_100)),
+        ("adts aac a01 (bare)", audio_core_fixture("aac/a01.aac"), Some(44_100)),
+    ];
+    for (name, file, rate) in &cases {
+        scenario(&mut out, name, file, *rate, None, false);
+        scenario(&mut out, name, file, *rate, Some(700_007_000), false);
+    }
+    for (name, file, rate) in cases.iter().filter(|c| c.0.starts_with("pattern")) {
+        scenario(&mut out, name, file, *rate, None, true);
+    }
+    out
+}
+
+fn golden_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/playerface.txt")
+}
+
+#[test]
+fn playerface_golden_old_player() {
+    let got = record();
+    let path = golden_path();
+    if std::env::var("PLAYERFACE_RECORD").is_ok_and(|v| v == "1") {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &got).unwrap();
+        println!("PLAYERFACE golden recorded: {} lines, {} bytes", got.lines().count(), got.len());
+        return;
+    }
+    let want = std::fs::read_to_string(&path).expect("tests/golden/playerface.txt (record it from the OLD Player: PLAYERFACE_RECORD=1)");
+    if got != want {
+        let first = got.lines().zip(want.lines()).position(|(a, b)| a != b);
+        panic!("the Player differs from its golden at line {:?}:\n got: {:?}\nwant: {:?}", first.map(|i| i + 1), first.and_then(|i| got.lines().nth(i)), first.and_then(|i| want.lines().nth(i)));
+    }
+}
