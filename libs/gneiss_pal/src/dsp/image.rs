@@ -222,6 +222,8 @@ fn heic_demux_err(e: demux_core::Error) -> Error {
         demux_core::Error::UnknownFormat => Error::UnknownFormat,
         demux_core::Error::Invalid(s) => Error::Malformed(s),
         demux_core::Error::Unsupported(s) => Error::Unsupported(s),
+        demux_core::Error::Read(_) => Error::Truncated, // DEMUX-READ-SPANS (SR1423): a HEIC is opened from bytes in hand; a source fault reads as the input ending
+        demux_core::Error::TooBig { .. } => Error::TooLarge,
     }
 }
 

@@ -54,6 +54,8 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+pub mod at; // DEMUX-READ-SPANS (LEDGER SR1423): the source a face supplies (`ReadAt`), the bounded window, the store
+pub use at::{OpenOptions, ReadAt, ReadFault};
 pub mod build;
 /// AETHERMEDIA2 (SR134): the MSE byte-stream segment parser, coded frame processing and journal.
 pub mod fragment;
@@ -83,6 +85,12 @@ pub enum Error {
     Invalid(&'static str),
     /// Valid, but outside what this core implements (encryption, zlib-compressed tracks, ...).
     Unsupported(&'static str),
+    /// DEMUX-READ-SPANS (SR1423): the face's source did not read ([`ReadFault::Busy`]: ask again; [`ReadFault::Gone`]:
+    /// it will not). Nothing of the operation was kept.
+    Read(ReadFault),
+    /// DEMUX-READ-SPANS (SR1423): an element above the open's cap ([`OpenOptions::head_max`]): its kind, the size it
+    /// asked, the cap.
+    TooBig { what: &'static str, asked: u64, cap: u64 },
 }
 
 impl core::fmt::Display for Error {
@@ -92,6 +100,8 @@ impl core::fmt::Display for Error {
             Error::UnknownFormat => f.write_str("not an MP4 or Matroska/WebM file"),
             Error::Invalid(s) => write!(f, "invalid container: {s}"),
             Error::Unsupported(s) => write!(f, "unsupported container feature: {s}"),
+            Error::Read(r) => write!(f, "{r}"),
+            Error::TooBig { what, asked, cap } => write!(f, "a {what} of {asked} B is above the cap of {cap} B"),
         }
     }
 }
@@ -269,9 +279,15 @@ pub(crate) struct Parsed {
 }
 
 pub struct Demuxer {
-    /// VPLAYAUDIO (rmbp B475): the file's bytes, shared — [`Demuxer::share`] hands a second cursor over the same
-    /// bytes and tables (the picture job and the sound job of one video: one read, one parse, no byte copy).
-    data: Arc<Vec<u8>>,
+    /// VPLAYAUDIO (rmbp B475): the file, shared — [`Demuxer::share`] hands a second cursor over the same bytes and
+    /// tables (the picture job and the sound job of one video: one read, one parse, no byte copy). DEMUX-READ-SPANS
+    /// (SR1423): the bytes in memory (a `Vec` open) or the face's [`ReadAt`] (an `_at` open), never the file whole.
+    store: at::Store,
+    /// DEMUX-READ-SPANS (SR1423): the open's options (a span load reads its moofs under the same cap).
+    opts: OpenOptions,
+    /// DEMUX-READ-SPANS (SR1423): false once a span load found an index position that is not where the index says
+    /// (the lazy index rule of an `_at` open); [`Demuxer::index_trusted`].
+    index_ok: bool,
     format: Format,
     tracks: Vec<Track>,
     /// All tracks' samples merged in decode-time order (ties: track order).
@@ -316,15 +332,30 @@ impl Demuxer {
     }
 
     fn open_with(data: Vec<u8>, partial: bool, wav: bool) -> Result<Demuxer, Error> {
-        let parsed = match probe(&data) {
-            Some(Format::Mp4) => mp4::parse(&data, partial)?,
-            Some(_) => mkv::parse(&data)?,
-            None if wav => wav::parse(&data, partial)?, // STRIAIMPORTWAV (SR889): open_wav's door; STRIAWAVPARTIAL (SR9951): a partial open clamps the data chunk
+        Demuxer::open_store(at::Store::Mem(Arc::new(data)), OpenOptions::default(), partial, wav) // DEMUX-READ-SPANS (SR1423): the Vec opens are adapters
+    }
+
+    /// DEMUX-READ-SPANS (SR1423): THE open, over either store, through one [`at::Fetch`].
+    fn open_store(store: at::Store, opts: OpenOptions, partial: bool, wav: bool) -> Result<Demuxer, Error> {
+        let mut f = at::Fetch::source(store.src(), opts.head_max)?;
+        let kind = probe(f.get(0, f.len().min(8))?);
+        let parsed = match kind {
+            Some(Format::Mp4) => mp4::parse(&mut f, partial)?,
+            Some(_) => match store.mem() {
+                Some(data) => mkv::parse(data)?,
+                None => return Err(Error::Unsupported(NOT_YET)),
+            },
+            None if wav => match store.mem() {
+                Some(data) => wav::parse(data, partial)?, // STRIAIMPORTWAV (SR889): open_wav's door; STRIAWAVPARTIAL (SR9951): a partial open clamps the data chunk
+                None => return Err(Error::Unsupported(NOT_YET)),
+            },
             None => return Err(Error::UnknownFormat),
         };
+        let file_len = f.len() as u64;
+        drop(f);
         let Parsed { format, mut tracks, mut samples, declared_duration_ns, edits } = parsed;
         if partial {
-            let len = data.len() as u64;
+            let len = file_len;
             for s in samples.iter_mut() {
                 s.retain(|x| x.offset.checked_add(x.size as u64).is_some_and(|e| e <= len));
             }
@@ -342,12 +373,12 @@ impl Demuxer {
         let order = merge(&tracks, samples);
         for s in &order {
             let end = s.offset.checked_add(s.size as u64).ok_or(Error::Invalid("sample offset overflow"))?;
-            if end > data.len() as u64 {
+            if end > file_len {
                 return Err(Error::Truncated);
             }
         }
         let decode_time = alloc::vec![if format == Format::Mp4 { DecodeTime::Stored } else { DecodeTime::Presentation }; tracks.len()];
-        Ok(Demuxer { data: Arc::new(data), format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None })
+        Ok(Demuxer { store, opts, index_ok: true, format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None })
     }
 
     pub fn format(&self) -> Format {
@@ -356,18 +387,29 @@ impl Demuxer {
     /// MP4ONE (rmbp B464): the file's bytes back, for a caller that keeps the sample table's offsets and reads
     /// the payloads itself (`audio_core`'s MP4 path) — no second copy of the file.
     /// A shared file's bytes are copied once here (prefer [`Demuxer::bytes`]).
+    /// DEMUX-READ-SPANS (SR1423): a memory open's only; an `_at` open holds no file and answers an empty `Vec`.
     pub fn into_data(self) -> Vec<u8> {
-        Arc::try_unwrap(self.data).unwrap_or_else(|a| (*a).clone())
+        match self.store {
+            at::Store::Mem(d) => Arc::try_unwrap(d).unwrap_or_else(|a| (*a).clone()),
+            at::Store::At(_) => Vec::new(),
+        }
     }
     /// VPLAYAUDIO (rmbp B475): the file's bytes, shared (no copy) — the sample table's offsets index them.
+    /// DEMUX-READ-SPANS (SR1423): a memory open's only; an `_at` open holds no file and answers an empty `Vec` (its
+    /// callers read through [`Demuxer::read_sample`] / [`Demuxer::file_len`]).
     pub fn bytes(&self) -> Arc<Vec<u8>> {
-        self.data.clone()
+        match &self.store {
+            at::Store::Mem(d) => d.clone(),
+            at::Store::At(_) => Arc::new(Vec::new()),
+        }
     }
     /// VPLAYAUDIO (rmbp B475): a second cursor over the same bytes and tables (from the first packet). The picture
     /// job keeps the file; the sound job reads its own track through the share — one parse, no byte copy.
     pub fn share(&self) -> Demuxer {
         Demuxer {
-            data: self.data.clone(),
+            store: self.store.clone(),
+            opts: self.opts,
+            index_ok: self.index_ok,
             format: self.format,
             tracks: self.tracks.clone(),
             order: self.order.clone(),
@@ -380,9 +422,11 @@ impl Demuxer {
         }
     }
     /// VPLAYAUDIO (rmbp B475): a sample's payload as a slice of the file (no copy; no `frame_prefix`).
+    /// DEMUX-READ-SPANS (SR1423): a memory open's only; on an `_at` open it is empty: read through
+    /// [`Demuxer::read_sample`].
     pub fn sample_data(&self, s: &Sample) -> &[u8] {
         let (o, n) = (s.offset as usize, s.size as usize);
-        self.data.get(o..o.saturating_add(n)).unwrap_or(&[])
+        self.store.mem().and_then(|d| d.get(o..o.saturating_add(n))).unwrap_or(&[])
     }
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
@@ -417,7 +461,7 @@ impl Demuxer {
     }
     pub fn packet_at(&self, s: &Sample) -> Packet {
         let t = &self.tracks[s.track_index];
-        let body = &self.data[s.offset as usize..(s.offset + s.size as u64) as usize];
+        let body = self.sample_data(s);
         let mut data = Vec::with_capacity(t.frame_prefix.len() + body.len());
         data.extend_from_slice(&t.frame_prefix);
         data.extend_from_slice(body);
@@ -494,7 +538,7 @@ impl Demuxer {
         let order = merge(&tracks, per);
         let decode_time = alloc::vec![if format == Format::Mp4 { DecodeTime::Stored } else { DecodeTime::Presentation }; tracks.len()];
         let edits = alloc::vec![Vec::new(); tracks.len()];
-        Demuxer { data: Arc::new(data), format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None }
+        Demuxer { store: at::Store::Mem(Arc::new(data)), opts: OpenOptions::default(), index_ok: true, format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None }
     }
     /// Seek to the last keyframe of the reference track (first video track, else track 0) whose
     /// presentation time is ≤ `target_ns` (the first keyframe if none is). Packets of every track
@@ -728,13 +772,29 @@ impl Demuxer {
     /// loaded window; an editor holds its own [`Demuxer::share`]. A file with no usable index (none, a position that is not a
     /// Cluster / moof, a hierarchical `sidx`, a progressive MP4) opens exactly as [`Demuxer::open`].
     pub fn open_indexed(data: Vec<u8>) -> Result<Demuxer, Error> {
-        let io = match probe(&data) {
-            Some(Format::Mp4) => mp4::parse_index(&data).ok().flatten(),
-            Some(_) => mkv::parse_index(&data).ok().flatten(),
+        Demuxer::open_indexed_store(at::Store::Mem(Arc::new(data)), OpenOptions::default()) // DEMUX-READ-SPANS (SR1423)
+    }
+
+    /// DEMUX-READ-SPANS (SR1423): THE index open, over either store. A read fault refuses the open (it is never "no
+    /// index"); any other refusal of the index opens the file whole, as before.
+    fn open_indexed_store(store: at::Store, opts: OpenOptions) -> Result<Demuxer, Error> {
+        let mut f = at::Fetch::source(store.src(), opts.head_max)?;
+        let kind = probe(f.get(0, f.len().min(8))?);
+        let io = match kind {
+            Some(Format::Mp4) => mp4::parse_index(&mut f),
+            Some(_) => match store.mem() {
+                Some(data) => mkv::parse_index(data),
+                None => return Err(Error::Unsupported(NOT_YET)),
+            },
             None => return Err(Error::UnknownFormat),
         };
+        drop(f);
+        let io = match io {
+            Err(e @ Error::Read(_)) => return Err(e),
+            r => r.ok().flatten(),
+        };
         let Some(IndexedOpen { parsed, index, spans, reader }) = io else {
-            return Demuxer::open(data);
+            return Demuxer::open_store(store, opts, false, false);
         };
         let Parsed { format, mut tracks, declared_duration_ns, edits, .. } = parsed;
         for t in tracks.iter_mut() {
@@ -743,7 +803,9 @@ impl Demuxer {
         }
         let decode_time = alloc::vec![if format == Format::Mp4 { DecodeTime::Stored } else { DecodeTime::Presentation }; tracks.len()];
         Ok(Demuxer {
-            data: Arc::new(data),
+            store,
+            opts,
+            index_ok: true,
             format,
             tracks,
             order: Vec::new(),
@@ -786,7 +848,7 @@ impl Demuxer {
         if k >= lz.spans.len() {
             return Ok(());
         }
-        let per = self.read_span(k)?;
+        let per = self.read_span(k).inspect_err(|e| self.note_span_error(e))?;
         self.order = merge(&self.tracks, per);
         self.pos = 0;
         if let Some(lz) = self.lazy.as_mut() {
@@ -802,11 +864,16 @@ impl Demuxer {
         if k >= lz.spans.len() {
             return;
         }
-        let Ok(per) = self.read_span(k) else {
-            if let Some(lz) = self.lazy.as_mut() {
-                lz.loaded.end = lz.spans.len(); // a span that will not read ends the stream
+        let per = match self.read_span(k) {
+            Ok(per) => per,
+            Err(Error::Read(_)) => return, // DEMUX-READ-SPANS (SR1423): a fault never ends the stream; the next ask reads again
+            Err(e) => {
+                self.note_span_error(&e);
+                if let Some(lz) = self.lazy.as_mut() {
+                    lz.loaded.end = lz.spans.len(); // a span that will not read ends the stream
+                }
+                return;
             }
-            return;
         };
         let more = merge(&self.tracks, per);
         self.order.extend(more);
@@ -826,8 +893,8 @@ impl Demuxer {
         let (from, to) = lz.spans[k];
         let last = k + 1 == lz.spans.len();
         let mut per = match &lz.reader {
-            SpanReader::Mkv(sp) => mkv::load_span(&self.data, sp, from as usize, to as usize, last)?,
-            SpanReader::Mp4(sp) => mp4::load_span(&self.data, sp, from as usize, to as usize)?,
+            SpanReader::Mkv(sp) => mkv::load_span(self.store.mem().ok_or(Error::Unsupported(NOT_YET))?, sp, from as usize, to as usize, last)?,
+            SpanReader::Mp4(sp) => mp4::load_span(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, from as usize, to as usize)?,
         };
         for (ti, v) in per.iter_mut().enumerate() {
             if let Some(DecodeTime::Derived(d)) = self.decode_time.get(ti) {
@@ -835,7 +902,7 @@ impl Demuxer {
             }
             for s in v.iter() {
                 let end = s.offset.checked_add(s.size as u64).ok_or(Error::Invalid("sample offset overflow"))?;
-                if end > self.data.len() as u64 {
+                if end > self.store.src().len() {
                     return Err(Error::Truncated);
                 }
             }
@@ -908,5 +975,48 @@ pub(crate) fn table_room(have: usize, more: usize) -> Result<(), Error> {
     match have.checked_add(more) {
         Some(n) if n <= TABLE_MAX => Ok(()),
         _ => Err(Error::Unsupported("a sample table larger than 1 GiB")),
+    }
+}
+
+// ---- DEMUX-READ-SPANS (LEDGER SR1423): the opens over a face's source (named tail block) ----
+
+/// A container this commit's spans reader does not yet walk over a source (Matroska and WAV join at SR1424).
+const NOT_YET: &str = "Matroska and WAV over a ReadAt join at SR1424";
+
+impl Demuxer {
+    /// DEMUX-READ-SPANS (SR1423): [`Demuxer::open`] over a face's source: the file is read through a bounded window and
+    /// never held whole. `opts` bounds an element read whole ([`OpenOptions::head_max`]).
+    pub fn open_at(src: Arc<dyn ReadAt>, opts: OpenOptions) -> Result<Demuxer, Error> {
+        Demuxer::open_store(at::Store::At(src), opts, false, false)
+    }
+    /// DEMUX-READ-SPANS (SR1423): [`Demuxer::open_partial`] over a face's source.
+    pub fn open_partial_at(src: Arc<dyn ReadAt>, opts: OpenOptions) -> Result<Demuxer, Error> {
+        Demuxer::open_store(at::Store::At(src), opts, true, false)
+    }
+    /// DEMUX-READ-SPANS (SR1423): [`Demuxer::open_indexed`] over a face's source, by the LAZY index rule: the open reads
+    /// the headers, the index, and the first and last positions' moofs (Cues: Clusters), never one header per
+    /// fragment; every other position is checked when its span loads, and a position that is not where the index says
+    /// refuses that load by name (then [`Demuxer::index_trusted`] is false: the caller may reopen whole with
+    /// [`Demuxer::open_at`], which walks every top-level box of the file).
+    pub fn open_indexed_at(src: Arc<dyn ReadAt>, opts: OpenOptions) -> Result<Demuxer, Error> {
+        Demuxer::open_indexed_store(at::Store::At(src), opts)
+    }
+    /// DEMUX-READ-SPANS (SR1423): the file's length in bytes (the store's; an `_at` open's is fixed at open).
+    pub fn file_len(&self) -> u64 {
+        self.store.src().len()
+    }
+    /// DEMUX-READ-SPANS (SR1423): which open file this demuxer reads (every [`Demuxer::share`] answers the same).
+    pub fn source_key(&self) -> usize {
+        self.store.key()
+    }
+    /// DEMUX-READ-SPANS (SR1423): false once a span load found an index position that does not hold what the index says
+    /// (an `_at` open checks positions lazily). The index is then not to be trusted: reopen whole.
+    pub fn index_trusted(&self) -> bool {
+        self.index_ok
+    }
+    fn note_span_error(&mut self, e: &Error) {
+        if matches!(e, Error::Invalid(m) if *m == mp4::NOT_A_MOOF) {
+            self.index_ok = false;
+        }
     }
 }

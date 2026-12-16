@@ -37,6 +37,8 @@ fn err(e: demux_core::Error) -> Error {
         demux_core::Error::Unsupported(m) => Error::Unsupported(m),
         demux_core::Error::Truncated => Error::Invalid("mp4: truncated container"),
         demux_core::Error::UnknownFormat => Error::Invalid("mp4: not an ISOBMFF file"),
+        demux_core::Error::Read(_) => Error::Io, // DEMUX-READ-SPANS (SR1423): the byte source failed
+        demux_core::Error::TooBig { .. } => Error::Unsupported("container: an element above the open's cap"),
     }
 }
 

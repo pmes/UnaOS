@@ -8,6 +8,8 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 
+mod spans_src;
+
 use demux_core::build::{self, Mp4Extras, Mp4Options};
 use demux_core::{Demuxer, Timebase};
 
@@ -264,6 +266,21 @@ fn every_lying_file_is_answered_by_name_in_bounded_time_on_the_slice() {
             let ms = t0.elapsed().as_millis();
             assert!(ms < 2_000, "{name} open kind {k}: {ms} ms");
             assert_eq!(got, want[k].map_err(String::from), "{name} open kind {k}");
+        }
+    }
+}
+
+#[test]
+fn every_lying_file_is_answered_alike_over_a_source() {
+    // DEMUX-READ-SPANS (SR1423): the same answers through the window, 32 KiB and 1-byte reads.
+    for (name, file, want) in cases().into_iter().filter(|c| c.0.contains("mp4")) {
+        for (k, kind) in spans_src::KINDS.iter().enumerate() {
+            for max in [32 * 1024, 1] {
+                let t0 = std::time::Instant::now();
+                let got = answer(spans_src::open_src(*kind, spans_src::Src::new(file.clone(), max)));
+                assert!(t0.elapsed().as_millis() < 2_000, "{name} {kind:?} max={max}");
+                assert_eq!(got, want[k].map_err(String::from), "{name} {kind:?} max={max}");
+            }
         }
     }
 }
