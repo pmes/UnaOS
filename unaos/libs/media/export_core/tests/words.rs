@@ -254,3 +254,24 @@ fn striaexportwords_one_table() {
     assert!(words::help_lines(Road::Face).iter().any(|l| l == "crash-safe / fragmented: can be played while it is being written; safe if interrupted"));
     assert_eq!(words::WORDS.iter().find(|r| r.name == "crash-safe").unwrap().help, "can be played while it is being written; safe if interrupted");
 }
+
+/// STRIAEXPORT-WORDS (SR1420): for-peter.md's help lines are the table's own `help_lines`, generated, never retyped. With
+/// `STRIAEXPORTWORDS_WRITE=1` the test writes them between the file's markers; otherwise any drift is red.
+#[test]
+fn striaexportwords_for_peter_is_the_table() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../docs/dev/evidence/wave36-seat/striaexportwords/for-peter.md");
+    let text = std::fs::read_to_string(&path).expect("for-peter.md");
+    let mut want = text.clone();
+    for (tag, road) in [("face", Road::Face), ("cli", Road::Cli)] {
+        let open = format!("<!-- help:{tag} -->\n");
+        let a = want.find(&open).expect("the open marker") + open.len();
+        let b = a + want[a..].find("<!-- /help -->").expect("the close marker");
+        let block: String = words::help_lines(road).iter().map(|l| format!("- `{}\n", l.replacen(": ", "`: ", 1))).collect();
+        want.replace_range(a..b, &block);
+    }
+    if std::env::var("STRIAEXPORTWORDS_WRITE").is_ok_and(|v| v == "1") {
+        std::fs::write(&path, &want).expect("write for-peter.md");
+        return;
+    }
+    assert_eq!(text, want, "for-peter.md's help lines are the table's (run with STRIAEXPORTWORDS_WRITE=1 to write them)");
+}
