@@ -11,16 +11,18 @@
 //!   the check on, off, stopped (the watch says no at its first word, or at its second, inside the coarser mesh's own
 //!   work) and refused (quarter 2: a coarser mesh would have 1 element edge per quarter turn), and none of those is a
 //!   fault of the study.
+//! * A SHARP INSIDE CORNER through the document (the L-bracket, h 5) is said in one sentence with no number, with the
+//!   automatic check and with a third level on request.
 //! * THE THIRD LEVEL ON REQUEST (C7: on request only, under the same limits): Lamé h 5, quarter 8, against h 10 / 4 and
 //!   h 20 / 2, gives the observed rate and fires nothing; at quarter 4 the third mesh is refused in words.
 //!
-//! Every solve here is at most 3,375 DOF (Lamé h 5, quarter 8): the dev times are printed and in
+//! Every solve here is at most 6,900 DOF (the L-bracket at h 5): the dev times are printed and in
 //! docs/dev/evidence/wave36-seat/feapeak/.
 
 use std::time::Instant;
 
 use doc_core::{CHECK_DOFS, Limits, Progress, Solved, StudyOut, StudyStage, check_peak, read, replay, solve_study, solve_study_watched};
-use fea_core::{Check, Unchecked};
+use fea_core::{Check, Singular, Unchecked};
 
 const LIM: Limits = Limits::new(50_000_000, 1 << 34);
 const HEAD: &str = "vug-doc version=1 lin=1e-6 ang=1e-9\n";
@@ -46,6 +48,25 @@ fn lame(h: f64, quarter: u32) -> StudyOut {
          support x0 study=t1 kind=roller face=[swept extrude l2]\nsupport y0 study=t1 kind=roller face=[swept extrude l0]\n\
          support z0 study=t1 kind=roller face=[extrude cap_start 0 0]\nload bore study=t1 face=[swept extrude k2] pressure=100\n"
     ))
+}
+
+/// The L-bracket (arms 10 wide, 60 long, 10 thick; the sharp inside corner at (10, 10)): the end of the vertical arm
+/// fixed, 100 N down on the end of the horizontal arm, at `h`.
+fn bracket(h: f64) -> StudyOut {
+    let pts = [(0, 0), (60, 0), (60, 10), (10, 10), (10, 60), (0, 60)];
+    let mut t = String::from(HEAD);
+    t.push_str("sketch s o=[0 0 0] z=[0 0 1] x=[1 0 0]\n");
+    for (i, (x, y)) in pts.iter().enumerate() {
+        t.push_str(&format!("point p{i} sketch=s x={x} y={y}\n"));
+    }
+    for i in 0..6 {
+        t.push_str(&format!("line l{i} sketch=s a=p{i} b=p{}\n", (i + 1) % 6));
+    }
+    t.push_str(&format!(
+        "extrude br sketch=s outer=l0 dir=[0 0 1] length=10\nmaterial m1 of=br lib=steel-s235\nstudy t1 of=br h={h}\n\
+         support top study=t1 kind=fixed face=[swept extrude l4]\nload end study=t1 face=[swept extrude l1] force=[0 -100 0]\n"
+    ));
+    study(&t)
 }
 
 fn timed(label: &str, f: impl FnOnce() -> Solved) -> Solved {
@@ -131,6 +152,21 @@ fn the_check_never_changes_the_result_on_off_stopped_or_refused() {
     assert!(said.contains("1 element edges per quarter turn of a curve, under 2 (quarter=2)"), "{said}");
     assert!(refused.peak.sentences()[1].starts_with("the peak could not be checked on a coarser mesh: "));
     same(&refused, &off2, "refused / off");
+}
+
+#[test]
+fn a_sharp_inside_corner_through_the_document_is_said_in_words_with_no_number() {
+    let s = bracket(5.0);
+    let out = timed("bracket h 5", || solve_study(&s, LIM, TOL).unwrap());
+    assert!(matches!(out.peak.check, Check::Done { .. }), "its coarser mesh is small: checked by itself");
+    let third = check_peak(&s, &out, LIM, TOL, true, &mut |_| true);
+    println!("  on request with a third level: {:?} {:?}", third.singular, third.check);
+    for pt in [&out.peak, &third] {
+        assert!(matches!(pt.singular, Some(Singular::InsideCorner { degrees, .. }) if (degrees - 270.0).abs() <= 1e-6), "{:?}", pt.singular);
+        let words = pt.sentences();
+        assert_eq!(words.len(), 1);
+        assert!(words[0].starts_with("the highest stress is at a sharp inside corner") && !words[0].chars().any(|c| c.is_ascii_digit()), "{}", words[0]);
+    }
 }
 
 #[test]

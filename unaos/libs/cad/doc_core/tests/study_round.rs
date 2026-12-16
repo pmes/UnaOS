@@ -2,7 +2,8 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! FEAROUNDHOLE (LEDGER SR1410): the SR1371 cantilever with a ROUND hole, through the document, in a time a person waits
-//! for. ONE test in its own binary (about 50 s in the dev profile; the rest of doc_core's suite does not wait on it).
+//! for. ONE test in its own binary (about 50 s in the dev profile; 60.3 s once it checks its own peak, FEA-PEAK-ESTIMATE
+//! SR1429; the rest of doc_core's suite does not wait on it).
 //!
 //! The bar 10 x 10 x 100 steel-s235, the root fixed by `[extrude cap_start 0 0]`, a roller on its x = 0 side by the
 //! source word `[swept extrude s1l4]`, 100 N down at the tip `[extrude cap_end 0 0]`; a hole r 2 drilled through it along
@@ -98,5 +99,11 @@ fn a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh() {
     assert!(tets <= 15_000, "SR1408's octree and SR1409's grade: {tets}");
     assert!(out.result.energy > base.result.energy, "removing material cannot stiffen the bar");
     assert!(peak >= net, "at least the net-section stress: {peak}");
+    // FEA-PEAK-ESTIMATE (SR1429): its coarser mesh (h 10, quarter 2) is under the default automatic limit: checked by itself.
+    println!("the peak: {:?}", out.peak.check);
+    for w in out.peak.sentences() {
+        println!("  {w}");
+    }
+    assert!(matches!(out.peak.check, fea_core::Check::Done { .. }), "the round hole checks its own peak");
     assert!(secs < 120.0, "a guard twice the measured, not a benchmark: {secs} s");
 }
