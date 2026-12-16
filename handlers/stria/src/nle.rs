@@ -3025,7 +3025,13 @@ impl Media {
         }
         let max_frames = max_secs.saturating_mul(info.rate as u64);
         let too_long = |frames: u64| refuse(format!("at least {frames} frames ({} s), more than the limit of {max_secs} s", frames / info.rate as u64));
-        let frames = match info.frames {
+        let frames = if info.codec == ac::Codec::Mp3 {
+            // MP3-FAST (LEDGER SR1439): what a full decode delivers, by audio_core's header walk under the caller's cap
+            match dec.length(max_frames).map_err(|e| refuse(e.to_string()))? {
+                Some(f) => f,
+                None => return Err(too_long(max_frames.saturating_add(1))),
+            }
+        } else { match info.frames {
             Some(f) => f,
             None => match dec.seek(max_secs.saturating_add(1).saturating_mul(1000)).ok().flatten().and_then(|_| dec.info().frames) { // past the limit: a walk that learns the length (ADTS, Ogg) says so
                 Some(f) => f,
@@ -3042,7 +3048,7 @@ impl Media {
                     n
                 }
             },
-        };
+        } };
         if frames > max_frames { return Err(too_long(frames)); }
         let sbr = format == ac::Format::Adts && adts_rate(&bytes).is_some_and(|r| info.rate == 2 * r);
         let bare = Bare { bytes, codec: info.codec, rate: info.rate, ch: info.channels as usize, frames, seeks: bare_seeks(info.codec, sbr) };

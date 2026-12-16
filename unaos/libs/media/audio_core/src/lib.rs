@@ -204,6 +204,12 @@ pub trait Source: Send {
     /// container's own index; the next `block` starts at the returned point's `sample`. `Ok(None)` = this format
     /// has no table here (the caller decodes from the top instead) — the stream is then unchanged.
     fn seek(&mut self, _target: u64) -> Result<Option<SeekPoint>> { Ok(None) }
+    /// MP3-FAST (LEDGER SR1439): the length a full decode delivers, when the format can learn it without one; at most
+    /// `max_frames` frames (samples per channel, as [`Info::frames`]) are walked (`Ok(None)`: past the cap, or not known
+    /// without a decode). Default: the stated length.
+    fn length(&mut self, _max_frames: u64) -> Result<Option<u64>> { Ok(self.info().frames) }
+    /// MP3-FAST (SR1439): the cap (samples per channel) a walk a seek starts takes.
+    fn set_cap(&mut self, _max_frames: u64) {}
 }
 
 /// SEEKTABLE (rmbp B433): where a seek restarted the decode.
@@ -255,6 +261,12 @@ impl Decoder {
     pub fn open_bytes(bytes: Vec<u8>) -> Result<Decoder> { <Decoder as AudioDecoder>::open(Box::new(VecReader::new(bytes))) }
     /// Wrap an already-built codec source.
     pub fn from_source(src: Box<dyn Source>) -> Decoder { Decoder { src, pcm: Pcm::default(), pos: 0, done: false, drop: 0 } }
+    /// MP3-FAST (LEDGER SR1439): the length a full decode of this stream delivers, learnt without one where the format
+    /// can (MP3: a walk of the frame headers, lazily, once; at most `max_frames` frames, samples per channel as
+    /// [`Info::frames`], `Ok(None)` past them). Other formats: the stated length. The decode position is unchanged.
+    pub fn length(&mut self, max_frames: u64) -> Result<Option<u64>> { self.src.length(max_frames) }
+    /// MP3-FAST (SR1439): the cap (samples per channel) a walk started by a seek takes; past it the seek is today's estimate.
+    pub fn set_cap(&mut self, max_frames: u64) { self.src.set_cap(max_frames) }
 
     fn refill(&mut self) -> Result<bool> {
         while self.pos >= self.pcm.frames {

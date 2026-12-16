@@ -693,17 +693,10 @@ impl Mp3Decoder {
 
     /// Decode one frame (header + rest of frame); returns samples per channel written (planar into `pcm`).
     pub fn decode_frame(&mut self, h: &Header, frame: &[u8], pcm: &mut [Vec<f32>]) -> Result<usize> {
-        if h.layer != 3 { return Err(Error::Unsupported("MPEG audio layer I/II (owed)")); }
         let nch = h.channels();
-        let mut p = 4 + if h.crc { 2 } else { 0 };
-        let sl = h.side_len();
-        if frame.len() < p + sl { return Err(Error::Eof); }
-        let si = parse_side(h, &frame[p..p + sl], &self.t.band_long)?;
-        p += sl;
+        let (si, p) = side_of(h, frame, &self.t.band_long)?; // MP3-FAST (SR1439): the one refusal, the walk's too
         let main = &frame[p..];
         let ngr = if h.lsf() { 1 } else { 2 };
-        let p23: usize = (0..ngr).flat_map(|g| (0..nch).map(move |c| (g, c))).map(|(g, c)| si.gr[g][c].part2_3_length).sum();
-        if p23 > (main.len() + si.main_data_begin) * 8 { return Err(Error::Invalid("MP3 part2_3 lengths exceed the frame")); }
         let spf = 576 * ngr;
         for c in pcm.iter_mut().take(nch) { c.clear(); c.resize(spf, 0.0); }
         // bit reservoir. When the stream starts (or resumes) with main_data_begin pointing before the bytes
@@ -781,6 +774,24 @@ impl Mp3Decoder {
     }
 }
 
+/// MP3-FAST (LEDGER SR1439): THE frame refusal, factored out of [`Mp3Decoder::decode_frame`] verbatim so a decode and a
+/// header walk refuse the same frames by construction: a layer other than III, a frame shorter than its header and side
+/// information, side information that does not parse, part2_3 lengths past the frame's main data and its reservoir.
+/// `Ok`: the side information and where the frame's main data starts. Reads no main data (no Huffman decode).
+fn side_of(h: &Header, frame: &[u8], band_long: &[[u16; 23]; 9]) -> Result<(SideInfo, usize)> {
+    if h.layer != 3 { return Err(Error::Unsupported("MPEG audio layer I/II (owed)")); }
+    let nch = h.channels();
+    let p = 4 + if h.crc { 2 } else { 0 };
+    let sl = h.side_len();
+    if frame.len() < p + sl { return Err(Error::Eof); }
+    let si = parse_side(h, &frame[p..p + sl], band_long)?;
+    let main_len = frame.len() - p - sl;
+    let ngr = if h.lsf() { 1 } else { 2 };
+    let p23: usize = (0..ngr).flat_map(|g| (0..nch).map(move |c| (g, c))).map(|(g, c)| si.gr[g][c].part2_3_length).sum();
+    if p23 > (main_len + si.main_data_begin) * 8 { return Err(Error::Invalid("MP3 part2_3 lengths exceed the frame")); }
+    Ok((si, p + sl))
+}
+
 #[inline]
 fn exp2q(e: i32) -> f32 {
     const Q: [f32; 4] = [1.0, 1.189_207_1, 1.414_213_6, 1.681_792_8];
@@ -815,7 +826,38 @@ pub struct Mp3Stream {
     skip0: u64,
     xing: Option<([u8; 100], u64, Option<u64>)>,
     vbri: Option<(Vec<u64>, u64)>,
+    /// MP3-FAST (LEDGER SR1439): the length the Xing/Info or VBRI frame states: a cap the decode applies, never a promise.
+    stated: Option<u64>,
+    /// MP3-FAST: the cap (samples per channel, as `Info::frames`) a walk takes; the walk, once made; the cap a walk last
+    /// stopped past.
+    cap: u64,
+    walk: Option<Walk>,
+    over: Option<u64>,
 }
+
+/// MP3-FAST (SR1440): a table entry every this many accepted frames.
+pub const WALK_STRIDE: u64 = 64;
+
+/// MP3-FAST (LEDGER SR1439/SR1440): one walk of a stream's frame headers: what a full decode delivers, and where every
+/// [`WALK_STRIDE`]th accepted frame starts. Offsets only (no bytes are kept), so it serves any reader of the same file.
+#[derive(Clone, Debug)]
+pub struct Walk {
+    /// The output samples a full decode delivers (the stated length a cap, the LAME delay and padding applied).
+    pub length: u64,
+    /// The frames the decode accepts (a frame [`side_of`] refuses is no frame).
+    pub accepted: u64,
+    /// The samples (per channel) those frames decode to, before the skip and the stated cap: what a cap is checked on.
+    raw: u64,
+    table: alloc::sync::Arc<Vec<u64>>,
+}
+
+impl Walk {
+    /// The table's size in bytes.
+    pub fn table_bytes(&self) -> usize { self.table.len() * 8 }
+}
+
+/// One frame `block` would take: its offset, samples, and (accepted) its main data length and main_data_begin.
+struct Taken { at: u64, spf: u64, main: Option<(usize, usize)> }
 
 fn skip_id3v2(s: &mut ByteStream) -> Result<()> {
     loop {
@@ -832,7 +874,7 @@ fn skip_id3v2(s: &mut ByteStream) -> Result<()> {
 impl Mp3Stream {
     pub fn new(mut s: ByteStream) -> Result<Mp3Stream> {
         skip_id3v2(&mut s)?;
-        let mut st = Mp3Stream { s, dec: Mp3Decoder::new(), first: Header::parse(0xFFFB_9000).unwrap(), channels: 0, rate: 0, free_len: 0, skip: 0, total: None, emitted: 0, planes: vec![], done: false, in_sync: false, first_byte: 0, tag_byte: 0, skip0: 0, xing: None, vbri: None };
+        let mut st = Mp3Stream { s, dec: Mp3Decoder::new(), first: Header::parse(0xFFFB_9000).unwrap(), channels: 0, rate: 0, free_len: 0, skip: 0, total: None, emitted: 0, planes: vec![], done: false, in_sync: false, first_byte: 0, tag_byte: 0, skip0: 0, xing: None, vbri: None, stated: None, cap: u64::MAX, walk: None, over: None };
         let (h, len) = st.sync(None)?.ok_or(Error::Invalid("MP3: no frame found"))?;
         st.tag_byte = st.s.offset();
         st.first = h;
@@ -888,6 +930,7 @@ impl Mp3Stream {
         }
         st.first_byte = st.s.offset();
         st.skip0 = st.skip;
+        st.stated = st.total;
         Ok(st)
     }
 
@@ -1007,6 +1050,78 @@ impl Source for Mp3Stream {
     /// (frame counts: exact), the Xing TOC (a byte fraction per percent of the time: an estimate), or the first
     /// frame's bitrate (CBR: an estimate). The pre-roll frames' PCM is dropped.
     fn seek(&mut self, t: u64) -> Result<Option<SeekPoint>> {
+        self.seek_estimate(t)
+    }
+    fn length(&mut self, max_frames: u64) -> Result<Option<u64>> {
+        self.cap = max_frames;
+        Ok(if self.ensure_walk()? { self.walk.as_ref().map(|w| w.length) } else { None })
+    }
+    fn set_cap(&mut self, max_frames: u64) { self.cap = max_frames; }
+}
+
+impl Mp3Stream {
+    /// MP3-FAST (SR1439): the next frame [`Source::block`] would take, taken: the SAME `sync` (its trust, scan and tag
+    /// rules) and the SAME refusal ([`side_of`]), with no decode.
+    fn take_frame(&mut self) -> Result<Option<Taken>> {
+        let first = self.first;
+        let Some((h, len)) = self.sync(Some(&first))? else { return Ok(None) };
+        let at = self.s.offset();
+        let main = side_of(&h, self.s.need(len)?, &self.dec.t.band_long).ok().map(|(si, p)| (len - p, si.main_data_begin));
+        self.s.consume(len);
+        self.in_sync = true;
+        Ok(Some(Taken { at, spf: h.samples() as u64, main }))
+    }
+
+    /// The decode's own open state, at its first frame.
+    fn to_top(&mut self) -> Result<bool> {
+        if !self.s.seek(self.first_byte)? { return Ok(false); }
+        self.in_sync = false;
+        Ok(true)
+    }
+
+    /// MP3-FAST (SR1439): walk once (lazily: the first `length` or `seek`), at most `cap` accepted frames; the stream's
+    /// position is restored. `Ok(false)`: past the cap (the frames decode to more than `cap` samples), or the source cannot
+    /// seek.
+    fn ensure_walk(&mut self) -> Result<bool> {
+        if let Some(w) = &self.walk { return Ok(w.raw <= self.cap); }
+        if self.over.is_some_and(|c| c >= self.cap) { return Ok(false); }
+        let (save, sync0) = (self.s.offset(), self.in_sync);
+        if !self.to_top()? { return Ok(false); }
+        let r = self.walk_from_top();
+        let back = self.s.seek(save)?;
+        self.in_sync = sync0;
+        if !back { return Err(Error::Io); }
+        match r? {
+            Some(w) => {
+                self.total = Some(w.length);
+                self.walk = Some(w);
+                Ok(true)
+            }
+            None => {
+                self.over = Some(self.cap);
+                Ok(false)
+            }
+        }
+    }
+
+    fn walk_from_top(&mut self) -> Result<Option<Walk>> {
+        let (mut a, mut raw) = (0u64, 0u64);
+        let mut table = Vec::new();
+        while let Some(f) = self.take_frame()? {
+            if f.main.is_none() { continue; }
+            if a % WALK_STRIDE == 0 { table.push(f.at); }
+            a += 1;
+            raw += f.spf;
+            if raw > self.cap { return Ok(None); }
+        }
+        // what `block` delivers: the skip from the top, the stated length a cap
+        let got = raw.saturating_sub(self.skip0);
+        let length = self.stated.map_or(got, |t| t.min(got));
+        Ok(Some(Walk { length, accepted: a, raw, table: alloc::sync::Arc::new(table) }))
+    }
+
+    /// SEEKTABLE (rmbp B433): today's estimate, for a stream the walk cannot serve.
+    fn seek_estimate(&mut self, t: u64) -> Result<Option<SeekPoint>> {
         let spf = self.first.samples() as u64;
         let n = (t + self.skip0) / spf;
         let mut l = n.saturating_sub(2);

@@ -377,8 +377,10 @@ impl Player {
                 (Some(demux), vtrack, vdec, audio, dur, start)
             }
             Err(container_err) => match open_audio_file(&bytes) {
-                Ok((dec, info)) => {
-                    let frames = match info.frames {
+                Ok((mut dec, info)) => {
+                    // MP3-FAST (LEDGER SR1439): the length a full decode delivers, learnt by audio_core's header walk (MP3:
+                    // the tag a cap, never a promise); other formats: the stated length. Unknown: counted as before.
+                    let frames = match dec.length(u64::MAX).ok().flatten() {
                         Some(f) => f,
                         None => {
                             // no stated length (an MP3 without a Xing header): count it once
