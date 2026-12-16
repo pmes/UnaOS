@@ -15,11 +15,14 @@ use vugface_core::model::Model;
 /// This face's view: the core's View over this face's own state.
 pub type View = vugface_core::view::View<Ext>;
 
-// The face's input vocabulary carries bandy's wire values, so this face's mapping is the identity (a drift is a compile error).
+// The button numbers are bandy's wire values (the identity; a drift is a compile error). VUGFACE-KEYNAMES (SR1468): the
+// modifier bits are NOT: the core's are keyname_core's, and crate::keys::mods translates each bandy bit to its own.
+pub use vugface_core::keys::{ALT, CTRL, META, SHIFT};
 const _: () = assert!(
-    bandy::MOD_SHIFT == vugface_core::view::MOD_SHIFT
-        && bandy::MOD_CONTROL == vugface_core::view::MOD_CONTROL
-        && bandy::MOD_ALT == vugface_core::view::MOD_ALT
+    crate::keys::mods(bandy::MOD_SHIFT) == SHIFT
+        && crate::keys::mods(bandy::MOD_CONTROL) == CTRL
+        && crate::keys::mods(bandy::MOD_ALT) == ALT
+        && crate::keys::mods(bandy::MOD_SUPER) == META
         && bandy::BUTTON_RIGHT == vugface_core::view::BUTTON_RIGHT
         && bandy::BUTTON_MIDDLE == vugface_core::view::BUTTON_MIDDLE
 );

@@ -30,3 +30,6 @@ itself says.
 12. ![](frames/12-lug-deformed.png) **`v`**: the bent shape, with how much it is exaggerated said in the legend.
 13. ![](frames/13-lug-result-640x480.png) The same result in a small window: nothing runs off, and the words page.
 14. ![](frames/14-bracket-singular-640x480.png) The bracket in a small window.
+
+On the Mac, Escape does not arrive yet (nor Tab): the Mac window drops both keys before the app sees them. Until the
+fix (owed, QUARTZITE-MAC-ESC-TAB), stop a running study or leave the screen with `x`.

@@ -18,6 +18,7 @@ pub mod photo; // VUGFACEPHOTO (SR506): the photo underlay and the proposal glyp
 pub mod raster;
 pub mod sketch;
 pub mod view;
+pub mod keys; // VUGFACE-KEYNAMES (SR1468): the host edge, host spellings and bandy bits as the core's
 // VUGFACEFILLET (SR511): the edge tool — fillet / chamfer an edge of the body.
 pub mod fillet;
 pub mod deviation; // VUGFACEDEVIATION (SR525): a scan against its design document, in the band's colours
@@ -146,6 +147,7 @@ impl Viewer {
     /// A shortcut key; true when the frame changed. VUGFACESAVE (SR534): Cmd+S (`Meta+s` on the bus) saves, and a
     /// plain `s` when no edit, pull or gesture holds the keys; the title follows the document.
     pub fn key(&mut self, k: &str) -> bool {
+        let k = &*keys::name(k); // VUGFACE-KEYNAMES (SR1468): the host spelling named ONCE, at the edge
         if let Some(r) = self.view.help_key(k) { return r; } if let Some(r) = self.line_key(k) { self.retitle(); return r; } if let Some(r) = self.save_as_key(k) { self.retitle(); return r; } // VUGFACEGDTREPORTOPEN (SR581): the `:` line and the report sheet first (none while Save As is open); VUGFACESAVEAS (SR539): the open Save As field takes every key first
         let save = k == "Meta+s" || (k == "s" && !journal::busy(&self.view.design) && self.view.fillet.is_none());
         let r = if save {
@@ -164,11 +166,11 @@ impl Viewer {
             // The left button (Alt+Left is still the middle one, for a trackpad: `Preset::resolve`).
             // VUGFACECORE2 (SR1327): the surface wire mapped onto the face core's input vocabulary (`view::Input`); the core's
             // `View::input` holds the order.
-            SMessage::BrowserButton { down: true, x, y, mods, .. } => self.view.input(&self.model, Input::Press { button: Button::Left, mods: *mods, x: *x, y: *y }),
+            SMessage::BrowserButton { down: true, x, y, mods, .. } => self.view.input(&self.model, Input::Press { button: Button::Left, mods: keys::mods(*mods), x: *x, y: *y }),
             SMessage::BrowserButton { down: false, x, y, .. } => self.view.input(&self.model, Input::Release { x: *x, y: *y }),
             // VUG-FACE-BUTTONS (SR477): the right and middle buttons; an extra button (3 and up) does nothing.
             SMessage::BrowserAuxButton { button, down: true, x, y, mods, .. } => match Button::from_wire(*button) {
-                Some(b) => self.view.input(&self.model, Input::Press { button: b, mods: *mods, x: *x, y: *y }),
+                Some(b) => self.view.input(&self.model, Input::Press { button: b, mods: keys::mods(*mods), x: *x, y: *y }), // VUGFACE-KEYNAMES (SR1468): bandy bits as the core's
                 None => false,
             },
             SMessage::BrowserAuxButton { button, down: false, x, y, .. } => Button::from_wire(*button).is_some() && self.view.input(&self.model, Input::Release { x: *x, y: *y }),
