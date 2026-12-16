@@ -59,6 +59,7 @@ pub mod estimate;
 pub mod richardson;
 pub mod coarse;
 pub mod cylinder;
+pub mod peak;
 
 mod result;
 mod solve;
@@ -88,6 +89,10 @@ pub use richardson::{Extrapolated, Level, MIN_RATIO, Richardson, UNCONVERGED, ex
 pub use coarse::{Measure, MeshTooCoarse, coarse};
 pub use support::{FreeMode, RollerEdge};
 pub use cylinder::{Cylinder, cylinder};
+pub use peak::{
+    Check, Companion, GROWS_P, INSIDE_CORNER_DEG, InsideEdge, PeakTrust, Singular, Unchecked, grows, inside_edges, observed_rate, patch_gap, peak_trust,
+    singular_static,
+}; // FEA-PEAK-ESTIMATE (SR1421)
 pub use volmesh_core::{Id, Name, NameRefusal, Ref, RefKind, VolMesh}; // VUGSTUDYNAMES (SR1364): Ref, the one face name
 
 pub use geom_core::linalg::{Precond, SolveRefusal};
