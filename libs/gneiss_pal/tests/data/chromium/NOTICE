@@ -1,0 +1,5 @@
+sfx.mp3 and sfx.flac are Chromium's media test vectors, copied unchanged from
+https://chromium.googlesource.com/chromium/src/+/main/media/test/data/ (sfx.mp3, sfx.flac).
+Copyright The Chromium Authors. Use of these files is governed by a BSD-style license (BSD-3-Clause)
+that can be found in the LICENSE file of the Chromium source tree. Their sha256 is pinned in
+../audiotrack-vectors.txt and checked by tests/audio_track.rs before each use (GNEISS-AUDIOTRACK-VECTORS, LEDGER SR1434).
