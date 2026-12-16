@@ -329,6 +329,48 @@ impl SourceIndex for Sources {
         // SOURCEINDEX-ONE (SR1401): demux_core's one keyframe-at-or-before (an indexed reel's span holding t read first)
         gneiss_pal::dsp::demux::key::keyframe_ns(&m.demux, i, origin + t_ns).map(|p| p - origin)
     }
+    /// LONGPLAY (LEDGER SR1451): the video pictures presented in `from_ns..to_ns` (origin subtracted), read BY WINDOW: an
+    /// indexed reel loads only the spans the window touches (SOURCEINDEX-ONE's pattern: a share, `load_at`, the window
+    /// read, the caller's cursor untouched); a reel whose table is in memory filters it. A sequence or bare audio states
+    /// none (the grid).
+    fn picture_times(&self, src: SourceId, from_ns: i64, to_ns: i64) -> Option<Vec<i64>> {
+        if self.seq(src).is_some() {
+            return None;
+        }
+        let m = self.get(src).ok()?;
+        if m.bare.is_some() {
+            return None;
+        }
+        let (i, origin) = m.stream(Kind::Video)?;
+        let times = picture_times_in(&m.demux, i, origin.saturating_add(from_ns), origin.saturating_add(to_ns))?;
+        Some(times.into_iter().map(|p| p - origin).collect())
+    }
+}
+
+/// LONGPLAY (SR1451): track `track`'s pictures presented in `from..to` (ns, the stream's clock), sorted. Indexed: the span
+/// holding `from`, then the span of each index point inside the window (the track's own points, else every point, as
+/// `load_at` chooses), one at a time through a share; else the table in memory, filtered.
+fn picture_times_in(d: &Demuxer, track: usize, from: i64, to: i64) -> Option<Vec<i64>> {
+    let mut out = Vec::new();
+    let take = |c: &Demuxer, out: &mut Vec<i64>| {
+        let t = &c.tracks()[track];
+        out.extend(c.track_samples(track).map(|s| t.to_ns(s.pts)).filter(|&p| p >= from && p < to));
+    };
+    d.tracks().get(track)?;
+    if d.indexed() {
+        let own = d.index().iter().any(|p| p.track_index == track);
+        let inside: Vec<i64> = d.index().iter().filter(|p| !own || p.track_index == track).map(|p| p.pts_ns).filter(|&p| p > from && p < to).collect();
+        let mut c = d.share();
+        for at in core::iter::once(from).chain(inside) {
+            c.load_at(track, at).ok()?;
+            take(&c, &mut out);
+        }
+    } else {
+        take(d, &mut out);
+    }
+    out.sort_unstable();
+    out.dedup();
+    Some(out)
 }
 
 /// Nanoseconds to a sample index at `rate`, rounded.
@@ -1820,6 +1862,9 @@ impl SourceIndex for SeqRated<'_> {
     fn keyframe_ns(&self, src: SourceId, kind: Kind, t_ns: i64) -> Option<i64> {
         self.0.keyframe_ns(src, kind, t_ns)
     }
+    fn picture_times(&self, src: SourceId, from_ns: i64, to_ns: i64) -> Option<Vec<i64>> {
+        self.0.picture_times(src, from_ns, to_ns) // LONGPLAY (SR1451): a sequence states none (Sources' answer)
+    }
 }
 
 /// STRIASEQFACE: the summary's facts past the size and rate: ` orient <o>` for a first JPEG whose EXIF orientation is not 1,
@@ -2810,6 +2855,9 @@ impl SourceIndex for Host<'_> {
     fn keyframe_ns(&self, src: SourceId, kind: Kind, t_ns: i64) -> Option<i64> {
         SeqRated(self.s, self.tl).keyframe_ns(src, kind, t_ns)
     }
+    fn picture_times(&self, src: SourceId, from_ns: i64, to_ns: i64) -> Option<Vec<i64>> {
+        SeqRated(self.s, self.tl).picture_times(src, from_ns, to_ns) // LONGPLAY (SR1451): the same view as the schedule's
+    }
 }
 
 impl timeline_core::render::Source for Host<'_> {
@@ -2987,6 +3035,13 @@ impl Sources {
         let f = crate::file_at::open(path).map_err(FileError::Io)?;
         let n = gneiss_pal::dsp::demux::ReadAt::len(&*f);
         self.add_media(id, Media::open_at(f, self.bare_max_secs).map_err(FileError::Media)?); // FILEFACTS (SR1416): `add`'s bare limit
+        Ok(n)
+    }
+    /// LONGPLAY (LEDGER SR1451): [`Sources::add_file`] from a source the face already holds (its own reader: an open file,
+    /// a network span, a test's counting reader). Answers its length.
+    pub fn add_at(&mut self, id: SourceId, src: Arc<dyn gneiss_pal::dsp::demux::ReadAt>) -> Result<u64, RenderError> {
+        let n = src.len();
+        self.add_media(id, Media::open_at(src, self.bare_max_secs)?);
         Ok(n)
     }
     /// DEMUX-READ-SPANS (SR1427): [`Sources::set_proxy`] from `path`, read through its open file.

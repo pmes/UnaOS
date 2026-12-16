@@ -1,0 +1,18 @@
+# C8 and C1: the host's picture_times by window, over DEMUX-READ-SPANS' counting reader (demux_core/tests/spans_heap.rs's
+# Fmp4, copied verbatim into handlers/stria/tests/longplay.rs: a 2-hour fragmented MP4 + mfra at 1 Mbit/s, 906,329,933
+# bytes, generated on demand, counting read calls and bytes), opened through Sources::add_at.
+
+[sr1451] a 1 s window at minute 1: 3 read calls, 34132 bytes (one fragment: 125860 bytes)
+[sr1451] a 1 s window at minute 119: 3 read calls, 34132 bytes (one fragment: 125860 bytes)
+[sr1451] counting pre-walk over 2 h by 1 s windows: 180000 pictures, 21599 read calls, 245749548 bytes (27.1 % of the film's 906329933 bytes), 3.41 s
+
+C8: a 1 s window reads the same at minute 1 and minute 119 (3 calls, 34,132 bytes, under one fragment): proportional to the
+window, never to the film (go-red H1: every span loaded -> red).
+
+C1, the source-cadence progress total (a counting pre-walk, video_total): 3.41 s (debug build, generated source; 21,599
+read calls, 245.7 MB). The export of the same 2 hours: the in-tree H264Encoder alone takes 326.9 ms a frame at 1920x1080
+(release, a throwaway test, deleted), 180,000 frames = 58,851 s. The pre-walk is 0.006 % of that, under C1's 1 %, and it
+holds one span at a time (load_at replaces the loaded window of a share). So the total under source cadence stays a
+COUNT; no progress pin moves (grid: one a tick, the whole build's own count).
+[c1] H264Encoder 1920x1080, 50 frames: 326.9 ms a frame encode only; a 2-hour film (180,000 frames) encodes in 58851 s
+rc=0
