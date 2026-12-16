@@ -1,0 +1,22 @@
+load-gate: load 2.82 avail 15327 MB at 20:48:04
+    Finished `test` profile [unoptimized] target(s) in 2.03s
+
+running 1 test
+test a_run_says_its_progress_and_shows_its_result ... FAILED
+
+failures:
+
+---- a_run_says_its_progress_and_shows_its_result stdout ----
+
+thread 'a_run_says_its_progress_and_shows_its_result' (16960) panicked at unaos/libs/cad/vugface_core/tests/study_run.rs:30:5:
+["solving: starting (Esc stops)"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_run_says_its_progress_and_shows_its_result
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p vugface_core --test study_run`
+RC 101

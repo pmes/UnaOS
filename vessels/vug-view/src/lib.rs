@@ -21,6 +21,7 @@ pub mod view;
 // VUGFACEFILLET (SR511): the edge tool — fillet / chamfer an edge of the body.
 pub mod fillet;
 pub mod deviation; // VUGFACEDEVIATION (SR525): a scan against its design document, in the band's colours
+pub mod study; // VUGSTUDYFACE (SR1444): the study screen's worker thread
 
 use bandy::SMessage;
 use model::Model;
@@ -52,12 +53,17 @@ pub struct Viewer {
     /// (paper mm -> pixel of `photo_doc`'s file): set by SR649's carry (the crop named, its slid H) and from a .vug's
     /// `photo ... h=[..]`; `s` writes it as the statement's `h`, a re-open lays the photo on it ([`photo::framed`]).
     pub photo_frame: Option<[[f64; 3]; 3]>,
+    /// VUGSTUDYFACE (SR1444): the study screen's job running on its own thread (one at a time), and what wakes the
+    /// window's controller when it sends a message (None headless: `run_pending_here` runs a job on this thread).
+    pub worker: Option<study::Worker>,
+    pub wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Viewer {
     pub fn new(model: Model, title: &str, size: (u32, u32), preset: Preset) -> Viewer {
-        let view = View::new(&model, size, preset);
-        Viewer { model, view, title: title.to_string(), save_to: None, claimed: false, name: title.to_string(), photo_doc: None, photo_frame: None } // VUGDOCPHOTOREF (SR652): photo_doc; VUGDOCPHOTOREFCROP (SR660): photo_frame
+        let mut view = View::new(&model, size, preset);
+        view.study.limits = study::STUDY_LIMITS; // VUGSTUDYFACE (SR1444): the machine's limits, set once
+        Viewer { model, view, title: title.to_string(), save_to: None, claimed: false, name: title.to_string(), photo_doc: None, photo_frame: None, worker: None, wake: None } // VUGDOCPHOTOREF (SR652): photo_doc; VUGDOCPHOTOREFCROP (SR660): photo_frame
     }
 
     /// VUGFACEPHOTO (SR506): THE open road — a .png / .jpg / .jpeg (else any file pixel_core recognises that is not a
@@ -149,7 +155,7 @@ impl Viewer {
             self.view.key(&self.model, k)
         };
         deviation::follow(self); photo::follow(self); self.retitle(); // VUGFACEDEVIATIONJOURNAL (SR550): a journal map re-measures when the document moved; VUGFACEPHOTOCROPSAVE (SR640): a saved crop re-opens through the open road
-        r
+        self.pump() | r // VUGSTUDYFACE (SR1444)
     }
 
     /// One window message; true when the frame must be redrawn (or resent).
@@ -182,7 +188,45 @@ impl Viewer {
             _ => false,
         };
         deviation::follow(self); self.retitle(); // VUGFACEDEVIATIONJOURNAL (SR550): follow the journal; VUGFACESAVE (SR534): a release commits a stroke; the title's mark follows the document
-        r
+        self.pump() | r // VUGSTUDYFACE (SR1444): the study worker's messages, a stop asked, a job left
+    }
+
+    /// VUGSTUDYFACE (SR1444): THE WORKER'S PUMP, after every input: the stop the screen asked is passed to the thread;
+    /// each message is handed to the screen (a progress, then the outcome: the thread is joined); a job the screen left
+    /// starts a thread when none runs. True when the frame changed.
+    pub fn pump(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(w) = &mut self.worker {
+            if self.view.study.wants_stop() {
+                w.stop();
+            }
+            for m in w.poll() {
+                changed = true;
+                match m {
+                    study::Msg::Progress(p) => self.view.study.progress(&p),
+                    study::Msg::Done(out, secs) => {
+                        let job = w.job.clone();
+                        vugface_core::study::finish(&mut self.view, &job, out, secs);
+                        self.worker = None;
+                        break;
+                    }
+                }
+            }
+        }
+        if self.worker.is_none() {
+            if let Some(job) = self.view.study.take_job() {
+                self.worker = Some(study::Worker::start(job, self.wake.clone()));
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// VUGSTUDYFACE (SR1444): the headless road: a job the screen left runs on this thread to its end (the witness's
+    /// `--keys "xr"` shows the result in the PNG).
+    pub fn run_pending_here(&mut self) -> bool {
+        let t = std::time::Instant::now();
+        vugface_core::study::run_here(&mut self.view, &mut || t.elapsed().as_secs_f64(), &mut |_| true)
     }
 
     /// Render the current view as the surface's whole frame.
