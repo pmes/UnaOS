@@ -1,0 +1,180 @@
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+   Compiling export_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/export_core)
+    Finished `test` profile [unoptimized] target(s) in 9.51s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/948d2d5fb173cc2a/out/export_core-948d2d5fb173cc2a)
+
+running 1 test
+test drive::renderguard_words::renderguard_drive_words_name_the_reel ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/drive.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/41a53dbbb056766b/out/drive-41a53dbbb056766b)
+
+running 3 tests
+test striaexport_drive_interleave_is_the_frame_end ... ok
+test striaexport_drive_is_render_all ... ok
+test striaexport_two_pass_holds_no_film ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.96s
+
+     Running tests/fmp4.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/2365ae402df62940/out/fmp4-2365ae402df62940)
+
+running 4 tests
+test streamfmp4_failed_write_leaves_nothing ... ok
+test streamfmp4_export_takes_an_append_only_volume ... ok
+test streamfmp4_export_holds_the_progressive_samples ... ok
+test streamfmp4_stop_keeps_the_movie_whole_up_to_its_last_fragment has been running for over 60 seconds
+test streamfmp4_stop_keeps_the_movie_whole_up_to_its_last_fragment ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 971.02s
+
+     Running tests/kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/93b6e81de410a4aa/out/kat-93b6e81de410a4aa)
+
+running 5 tests
+test striaexport_refusals_read_as_sentences ... ok
+test striaexport_estimate_is_closed_form ... ok
+test striaexport_aac_cap_is_refused ... ok
+test striaexport_host_pcm16_is_to_i16 ... ok
+test striaexport_wav_raw_png_files ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+     Running tests/planes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/069dc8cfefd9e398/out/planes-069dc8cfefd9e398)
+
+running 4 tests
+test striaexport_plain_step_is_the_ordinary_road ... ok
+test striaexport_raster_takes_no_planes ... ok
+test striaexport_file_colour_rule ... ok
+test striaexport_planes_road_equals_rgba_road ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.54s
+
+     Running tests/stop.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/3e7a60aeabf04385/out/stop-3e7a60aeabf04385)
+
+running 2 tests
+test striaexport_stop_after_a_failed_write_leaves_nothing ... ok
+test striaexport_stop_leaves_the_whole_files ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.57s
+
+     Running tests/stream.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/e2156b8025092730/out/stream-e2156b8025092730)
+
+running 4 tests
+test striaexport_stream_holds_no_unit ... ok
+test striaexport_stream_parses ... ok
+test striaexport_stream_parses_as_the_one_shot ... ok
+test striaexport_stream_aac_is_the_one_shot_track ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.54s
+
+     Running tests/words.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/787c2effaf6944f0/out/words-787c2effaf6944f0)
+
+running 9 tests
+test striaexportwords_defaults ... ok
+test striaexportwords_estimate_is_the_exports ... ok
+test striaexportwords_argv_round_trips ... ok
+test striaexportwords_last_written_wins_and_says_so ... ok
+test striaexportwords_one_table ... ok
+test striaexportwords_face_positional_words ... ok
+test striaexportwords_rows_set_their_fields ... ok
+test striaexportwords_refusals_in_the_typed_spelling ... ok
+test striaexportwords_crash_safe ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+
+   Doc-tests export_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

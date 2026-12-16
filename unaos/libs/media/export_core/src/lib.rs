@@ -26,6 +26,7 @@ mod drive;
 mod enc;
 mod options;
 mod sink;
+pub mod words; // STRIAEXPORT-WORDS (SR1418): THE export word table and its one parse
 
 use alloc::string::String;
 use alloc::vec::Vec;
