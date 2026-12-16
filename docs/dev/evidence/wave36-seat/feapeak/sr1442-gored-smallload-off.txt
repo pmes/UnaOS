@@ -1,0 +1,25 @@
+load-gate: load 3.04 avail 14640 MB at 20:03:59
+    Finished `test` profile [unoptimized] target(s) in 1.68s
+
+running 1 test
+test a_load_on_a_face_smaller_than_one_element_is_said_in_words_with_no_number ... FAILED
+
+failures:
+
+---- a_load_on_a_face_smaller_than_one_element_is_said_in_words_with_no_number stdout ----
+  chamfered pad h 5: 594 DOF, size 1.386353 mm, peak 159.8839 MPa, 0.08 s
+  None size² 1.922
+    ["the recovered and reported peaks agree within 341.2 % on the elements around the peak", "the peak was not checked on a coarser mesh: the automatic check is off; ask for the check"]
+
+thread 'a_load_on_a_face_smaller_than_one_element_is_said_in_words_with_no_number' (9851) panicked at unaos/libs/cad/fea_core/tests/peak_trust.rs:360:69:
+the small-load rule fires: None
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_load_on_a_face_smaller_than_one_element_is_said_in_words_with_no_number
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.08s
+
+error: test failed, to rerun pass `-p fea_core --test peak_trust`
+RC 101

@@ -16,6 +16,8 @@
 //!   L-bracket fires at its corner and the same bracket with the corner rounded fires nothing; solved, the sharp one is
 //!   said in words with no number.
 //! * THE CLAMP: the cantilever's peak at its held face is said in words.
+//! * THE SMALL LOAD (SR1442): a chamfered plate's 1.13 mm² face under pressure, below one element's face, is said in
+//!   words with no number.
 //! * THE GROWTH RULE on the L-bracket's three measured peaks (pinned: its h 1.25 level ran the machine out of memory) and
 //!   on the three convergent fixtures' measured peaks.
 //! * THE WORDS: every figure rounded the way its sentence reads.
@@ -339,3 +341,27 @@ fn every_figure_is_rounded_the_way_its_sentence_reads() {
     }
 }
 
+
+/// FEA-PEAK-ESTIMATE (SR1442): THE SMALL-LOAD RULE. A plate 10 x 10 x 2 with its corner (10, 10) chamfered by a 0.4 mm
+/// leg (a face 0.566 x 2 = 1.13 mm²), fixed at x = 0, 200 MPa on the chamfer, at h 5: the face is below one element's
+/// face (size² 1.92 mm²) and the peak (159.88 MPa) sits on it: one sentence, no number. Measured in release on the same
+/// fixture, the peak does not settle: 159.88, 161.81, 161.88, 183.49 MPa at h 5, 2.5, 1.25, 0.625 (594 to 58,887 DOF),
+/// the patch gap above 250 % at every level; from h 2.5 the face spans an element and the rule no longer fires (the
+/// patch gap then says how far the peak is from resolved).
+#[test]
+fn a_load_on_a_face_smaller_than_one_element_is_said_in_words_with_no_number() {
+    let mat = iso_fixture();
+    let m = sized(&Profile { outer: lines(&[(0.0, 0.0), (10.0, 0.0), (10.0, 9.6), (9.6, 10.0), (0.0, 10.0)]), holes: vec![] }, 2.0, 5.0, None);
+    let mut s = Study::new(&m, &mat, T);
+    s.supports = vec![Support::Fixed { face: name_where(&m, |x| x.x == 0.0) }];
+    s.loads = vec![Load::Pressure { face: name_where(&m, |x| (x.x + x.y - 19.6).abs() <= 1e-9), p: 200.0 }];
+    let r = solved("chamfered pad h 5", &s);
+    let pt = peak_trust(Level { study: &s, result: &r }, Companion::Unchecked(Unchecked::Off));
+    let words = pt.sentences();
+    println!("  {:?} size² {:.3}\n    {words:?}", pt.singular, r.size * r.size);
+    let Some(Singular::SmallLoad { area, .. }) = pt.singular else { panic!("the small-load rule fires: {:?}", pt.singular) };
+    assert!((area - 0.4 * 2f64.sqrt() * 2.0).abs() <= 1e-9 && area < r.size * r.size, "the face {area} mm² is below one element's");
+    assert!(!r.worst.on_support, "not the held face's flag");
+    assert_eq!(words.len(), 1);
+    assert!(words[0].starts_with("the highest stress is under a load on a face smaller than one element") && !words[0].chars().any(|c| c.is_ascii_digit()), "{}", words[0]);
+}
