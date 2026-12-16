@@ -1,0 +1,7 @@
+load-gate: load 5.14 avail 15063 MB at 23:27:54
+test a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh has been running for over 60 seconds
+round hole r 2 (h 5, quarter 4): 20851 tets, 91005 DOF, road Pcg Some(Ic0) (346 iterations, shift 0), energy 9.740853 N mm (+2.971 % over the plain bar), peak von Mises near the hole 86.379 MPa (net section 50 MPa; the bracket 1.79..3 x 50 = 90..150 MPa, printed only)
+dev-profile wall time, the plain bar and the round hole together: 72.9 s (load at start: 5.14 5.27 5.10 5/175 19472)
+thread 'a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh' (19472) panicked at unaos/libs/cad/doc_core/tests/study_round.rs:98:5:
+test a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 72.91s

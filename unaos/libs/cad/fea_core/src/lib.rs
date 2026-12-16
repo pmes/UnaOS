@@ -25,7 +25,9 @@
 //!   checks before any solve ([`free_modes`]), the solve on both of geom_core's sparse roads chosen by the byte budget,
 //!   the recovered nodal stress, von Mises, principal stresses, the factor of safety against material_core's design
 //!   strength, the reactions and THE BALANCE CHECK ([`run`]).
-//! * [`estimate`] (VUGFEAESTIMATE, LEDGER SR1335; plan arc A6, §3.3): every result carries how wrong it may be — the
+//! * [`estimate`] (VUGFEAESTIMATE, LEDGER SR1335; plan arc A6, §3.3): every result carries an ESTIMATE of its error (an
+//!   estimate, not a bound; FEAROUNDHOLE SR1410: the recovered and reported peaks' gap is a consistency measure, not a
+//!   bound on the peak's mesh dependence) — the
 //!   superconvergent patch recovery (Zienkiewicz-Zhu 1992) BESIDE the reported averaged field, the energy-norm error
 //!   estimate per element and its relative global value; [`energy_error`] integrates a caller's field the same way (the
 //!   tests' true error from a closed form). [`coarse`]: `MeshTooCoarse` flags read from the mesh alone. [`roller_edges`]:

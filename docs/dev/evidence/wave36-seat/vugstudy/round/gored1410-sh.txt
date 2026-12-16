@@ -1,0 +1,14 @@
+#!/bin/bash
+cd /home/user/exec/vugstudy
+G=/root/unaos-bench/scratch/cloud/wave36/vugstudy/lift/gored.py; R=/root/unaos-bench/scratch/cloud/wave36/vugstudy/round; CG=/root/unaos-bench/scratch/cloud/wave36/vugstudy/lift/cg.sh
+one() { # file old new log
+  python3 $G "$1" apply "$2" "$3" || return
+  trap "python3 $G '$1' revert '$2' '$3'" EXIT
+  $CG test -p doc_core --test study_round -- --nocapture > "$R/$4" 2>&1
+  python3 $G "$1" revert "$2" "$3"; trap - EXIT
+  echo "== $4"; grep -a -E "^round hole|^test |test result|panicked at" -A2 "$R/$4" | cut -c1-260
+}
+one unaos/libs/cad/fea_core/src/solve.rs '            Some(b) if b <= left && flops <= ENVELOPE_FLOPS => Road::Envelope,' '            Some(b) if b <= left && flops == flops => Road::Envelope, // GO-RED' sr1410-gored-cost-off.txt
+one unaos/libs/cad/doc_core/src/study.rs 'pub const STUDY_GENERAL_GRADE: f64 = 1.6;' 'pub const STUDY_GENERAL_GRADE: f64 = 1.3; // GO-RED' sr1410-gored-grade-off.txt
+one unaos/libs/cad/volmesh_core/src/general.rs '            Octree::Centre => f.at(c).max(f.min),' '            Octree::Centre => (f.at(c) - f.beta * len * 0.8660254037844386).max(f.min), // GO-RED' sr1410-gored-octree-off.txt
+echo GORED-DONE

@@ -121,7 +121,10 @@ pub struct Peak {
     pub value: f64,
 }
 
-/// How wrong the study may be (VUGFEAESTIMATE, LEDGER SR1335; `crate::estimate` holds the method and its sources).
+/// The study's error ESTIMATE (VUGFEAESTIMATE, LEDGER SR1335; `crate::estimate` holds the method and its sources): the
+/// energy-norm estimate of how wrong the displacement field may be, and the recovered field beside the reported one with
+/// the gap between their peaks (how far the two peaks agree; FEAROUNDHOLE SR1410: not a bound on the peak's mesh
+/// dependence). An estimate, not a bound.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ErrorEstimate {
     /// The superconvergent patch recovery σ* per active node (Voigt, MPa): BESIDE the reported average.

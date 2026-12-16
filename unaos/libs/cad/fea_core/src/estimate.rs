@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! A study that knows how wrong it may be (VUGFEAESTIMATE, LEDGER SR1335; plan arc A6, §3.3): the recovered stress and
-//! the Zienkiewicz-Zhu energy-norm error estimate, per element and global.
+//! A study that ESTIMATES how wrong it may be (VUGFEAESTIMATE, LEDGER SR1335; plan arc A6, §3.3): the recovered stress and
+//! the Zienkiewicz-Zhu energy-norm error estimate, per element and global. An estimate, not a bound (FEAROUNDHOLE SR1410:
+//! the gap between the recovered and the reported peak says how far the two agree; on the SR1349 lug it read 0.94 % where
+//! two meshes' peaks differ by 1.09 %; a sound peak statement is owed, FEA-PEAK-ESTIMATE).
 //!
 //! RECOVERY is the superconvergent patch recovery (SPR) of Zienkiewicz & Zhu, "The superconvergent patch recovery and a
 //! posteriori error estimates. Part 1: The recovery technique", IJNME 33 (1992) 1331-1364. For every vertex node v the
