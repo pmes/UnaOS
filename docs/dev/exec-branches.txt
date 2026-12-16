@@ -2452,4 +2452,4 @@ refs/remotes/origin/exec-rmbp-striarender  8dba0283 IN-FLIGHT cloud             
 refs/remotes/origin/exec-rmbp-vugstudy     6bc1151f IN-FLIGHT cloud                     2026-12-15
 refs/remotes/origin/exec-rmbp-striahostroads 4b7f58ba IN-FLIGHT cloud                     2026-12-15
 refs/remotes/origin/exec-rmbp-striaexport  1cc9a34e IN-FLIGHT cloud                     2026-12-15
-refs/remotes/origin/exec-rmbp-demuxspans   8dba0283 IN-FLIGHT cloud                     2026-12-16
+refs/remotes/origin/exec-rmbp-demuxspans   536a8a79 IN-FLIGHT cloud                     2026-12-16
