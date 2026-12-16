@@ -1,0 +1,48 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 3.72s
+     Running tests/moov_bytes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/6b4d42ce1f16e1cf/out/moov_bytes-6b4d42ce1f16e1cf)
+
+running 4 tests
+test demuxstreamtable_one_shot_bytes_unchanged ... ok
+test demuxstreamtable_past_4g_offsets_at_the_escape_boundary ... ok
+test demuxstreamtable_stream_bytes_unchanged ... ok
+test demuxstreamtable_two_hour_finish_writes ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+     Running tests/stream_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/e362cafcc68482c6/out/stream_heap-e362cafcc68482c6)
+
+running 3 tests
+test demuxstreamtable_finish_writes_no_moov_in_memory ... ok
+test demuxstreamtable_held_is_the_closed_form ... FAILED
+test demuxstreamtable_two_hours ... FAILED
+
+failures:
+
+---- demuxstreamtable_held_is_the_closed_form stdout ----
+Heap { n: 997, video: 347, audio: 650, held: 246624, push_peak: 246627, finish_peak: 312736, len: 11095 } closed form 181088 (247.366 B/sample)
+
+thread 'demuxstreamtable_held_is_the_closed_form' (6703) panicked at unaos/libs/media/demux_core/tests/stream_heap.rs:157:9:
+assertion `left == right` failed: held at 997 samples
+  left: 246624
+ right: 181088
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- demuxstreamtable_two_hours stdout ----
+2 h: Heap { n: 517500, video: 180000, audio: 337500, held: 6345696, push_peak: 6345699, finish_peak: 6411808, len: 5204871 }
+2 h, B pictures: Heap { n: 517500, video: 180000, audio: 337500, held: 7795584, push_peak: 7795587, finish_peak: 7861696, len: 6644887 }
+
+thread 'demuxstreamtable_two_hours' (6742) panicked at unaos/libs/media/demux_core/tests/stream_heap.rs:188:5:
+assertion `left == right` failed
+  left: 6345696
+ right: 4248544
+
+
+failures:
+    demuxstreamtable_held_is_the_closed_form
+    demuxstreamtable_two_hours
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.30s
+
+error: test failed, to rerun pass `-p demux_core --test stream_heap`

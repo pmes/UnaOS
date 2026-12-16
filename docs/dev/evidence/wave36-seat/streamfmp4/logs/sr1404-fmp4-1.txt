@@ -1,0 +1,39 @@
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+    Finished `test` profile [unoptimized] target(s) in 3.53s
+     Running tests/fmp4_stream.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/607cd7bb9c7ccdf8/out/fmp4_stream-607cd7bb9c7ccdf8)
+
+running 7 tests
+cap: 5 fragments, opening on a keyframe: [true, false, true, false, true]
+test streamfmp4_late_track_refused_by_name ... ok
+test streamfmp4_cap_cut_non_sync_reads_across ... ok
+test streamfmp4_mfra_opens_indexed ... ok
+test streamfmp4_append_only ... ok
+("b_aac_extras", 0x1da6819cd36f125c),
+("no_b_pcm", 0x81a690bd91e32332),
+("video_only", 0xf3a5510c06bf227d),
+("aac_only", 0xfd354fd610cb2117),
+("pcm_only", 0x42a334f597eef864),
+
+thread 'streamfmp4_stream_bytes_pin' (31163) panicked at unaos/libs/media/demux_core/tests/fmp4_stream.rs:268:5:
+assertion `left == right` failed
+  left: [("b_aac_extras", 2136537583796032092), ("no_b_pcm", 9342313620897473330), ("video_only", 17556527834468393597), ("aac_only", 18245577246184775959), ("pcm_only", 4801739857127733348)]
+ right: [("b_aac_extras", 0), ("no_b_pcm", 0), ("video_only", 0), ("aac_only", 0), ("pcm_only", 0)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test streamfmp4_stream_bytes_pin ... FAILED
+b_aac_extras: progressive 57610 B, fragmented 56126 B, 8 fragments
+test streamfmp4_cut_at_each_fragment_boundary_reads_the_fragments_before ... ok
+no_b_pcm: progressive 1552550 B, fragmented 1551882 B, 8 fragments
+video_only: progressive 13164 B, fragmented 13408 B, 8 fragments
+aac_only: progressive 42866 B, fragmented 42426 B, 8 fragments
+pcm_only: progressive 1539550 B, fragmented 1539110 B, 8 fragments
+test streamfmp4_parses_back_as_the_progressive_stream ... ok
+
+failures:
+
+failures:
+    streamfmp4_stream_bytes_pin
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+error: test failed, to rerun pass `-p demux_core --test fmp4_stream`

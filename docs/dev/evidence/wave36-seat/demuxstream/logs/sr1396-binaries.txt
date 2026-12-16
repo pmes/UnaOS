@@ -1,0 +1,100 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+warning: field `push_peak` is never read
+  --> unaos/libs/media/demux_core/tests/stream_heap.rs:90:5
+   |
+82 | struct Heap {
+   |        ---- field in this struct
+...
+90 |     push_peak: usize,
+   |     ^^^^^^^^^
+   |
+   = note: `Heap` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `demux_core` (test "stream_heap") generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 4.48s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/d08e974d3352d019/out/demux_core-d08e974d3352d019)
+
+running 29 tests
+test build::btrt_kats::btrt_is_the_last_child_in_both_writers ... ok
+test build::btrt_kats::btrt_is_written_only_when_given_and_reads_back ... ok
+test build::chapters_mkv_kats::striachaptersmkv_mkv_chapters_bytes ... ok
+test build::mkv_stream_kats::mkv_refuses_by_name_and_the_rule ... ok
+test build::mkv_stream_kats::mkv_aac_track_and_its_edit_list ... ok
+test build::stream_kats::coded_video_track_is_the_retired_literal ... ok
+test build::chapters_mkv_kats::striachaptersmkv_chapters_read_back ... ok
+test build::stream_kats::streamed_moov_is_the_one_shot_moov ... ok
+test build::striachaptersqtmore_kats::striachaptersqtmore_encd_titles ... ok
+test build::striachaptersqtmore_kats::striachaptersqtmore_moof_samples ... ok
+test build::striachaptersqtmore_kats::striachaptersqtmore_utf16_bom_titles ... ok
+test build::striachaptersqtprobe_kats::striachaptersqtprobe_chap_track_read_back ... ok
+test build::striachaptersqtprobe_kats::striachaptersqtprobe_chpl_first_and_misses ... ok
+test build::chpl_kats::striachaptersmp4_chpl_bytes ... ok
+test build::stream_kats::streamed_interleave_is_the_one_shot ... ok
+test build::synth_reel_kats::synth_reel_pin ... ok
+test build::striachaptersrange_kats::striachaptersrange_mkv_end_read_back ... ok
+test build::table::kats::demuxstreamtable_offset_escape_boundary ... ok
+test build::mkv_stream_kats::mkv_round_trip ... ok
+test build::table::kats::demuxstreamtable_runs_and_keys ... ok
+test build::tests::mp4a_track_round_trip ... ok
+test heif::tests::a_2x2_grid_names_its_tiles_in_order ... ok
+test heif::tests::an_av01_item_reads_back_with_av1c_and_pixi ... ok
+test heif::tests::clap_rect_rounds_and_bounds ... ok
+test heif::tests::heic_brands_are_told_from_avif_and_sequences ... ok
+test heif::tests::one_hvc1_item_reads_back ... ok
+test heif::tests::refusals_are_named ... ok
+test build::tests::stand_in_kat ... ok
+test build::synth_reel_kats::synth_reel_decodes ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/moov_bytes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/6b4d42ce1f16e1cf/out/moov_bytes-6b4d42ce1f16e1cf)
+
+running 4 tests
+past_4g: (0xefbbd484f55bfc8b, 12884905263), finish writes [(12884901937, 3326), (40, 8)]
+test demuxstreamtable_past_4g_offsets_at_the_escape_boundary ... ok
+("stream_b_pcm", 0x24e810708bebe3c8),
+("stream_no_b_pcm", 0xf6c32b0f26451ab5),
+("stream_aac_respec", 0x5d20b147be223276),
+("stream_chapters_colour_btrt", 0xd97cf07014cec822),
+("stream_co64_movie_ts", 0x948205452821a6ef),
+("stream_video_only", 0x7e28bc91397ee50f),
+test demuxstreamtable_stream_bytes_unchanged ... ok
+("progressive", 0x14580b65201a7142),
+("no_b", 0x7453d59d7b7c853e),
+("chunk3", 0x7bf3ed0bb8897e02),
+("co64", 0xc4a0b38191580acb),
+("movie_ts", 0x36122ef05a758889),
+("edits", 0x207fef9ae153e046),
+("edit_lists", 0xea7f222f4e2f0d41),
+("sdtp", 0x961417ea53fea1e5),
+("colour_btrt", 0x5043c98343e788e5),
+("chapters", 0xdd7f6c1aa1bb9d8d),
+("empty", 0xc2b529055a7d0e0f),
+("fragmented", 0x9119794aa0238863),
+("fragmented_sidx_mfra", 0x00bbe9c7e9257b7d),
+test demuxstreamtable_one_shot_bytes_unchanged ... ok
+2 h finish: moov 4169821 B, 64 appends (largest 65536 B), 14 box sizes written back, the furthest 4128765 B back; the mdat size at 40
+test demuxstreamtable_two_hour_finish_writes ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests/stream_chpl.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/afe97ac1ea62bdbd/out/stream_chpl-afe97ac1ea62bdbd)
+
+running 2 tests
+test striaexport_stream_no_chapters_bytes_unchanged ... ok
+test striaexport_stream_and_one_shot_carry_the_same_chpl ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/stream_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/e362cafcc68482c6/out/stream_heap-e362cafcc68482c6)
+
+running 1 test
+Heap { n: 99998, video: 34782, audio: 65216, held: 7864320, push_peak: 9437184, finish_peak: 8234304, len: 1006618 }
+Heap { n: 999999, video: 347826, audio: 652173, held: 94371840, push_peak: 119537664, finish_peak: 97267552, len: 10056717 }
+Heap { n: 517500, video: 180000, audio: 337500, held: 47185920, push_peak: 59768832, finish_peak: 48671072, len: 5204871 }
+test demuxstreamtable_finish_writes_no_moov_in_memory ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+

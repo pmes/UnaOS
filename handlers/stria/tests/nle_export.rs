@@ -1156,3 +1156,29 @@ fn nlerawsizeone_adopt_places_as_reel_fit_mix() {
     assert_eq!((adopt.dst.w, adopt.dst.h, adopt.dst.x, adopt.dst.y), (4, 2, 0, 1), "hand-worked: 4x2 at y 1");
     assert_eq!((adopt.src.w, adopt.src.h, adopt.src.x, adopt.src.y), (8, 4, 0, 0), "the whole source");
 }
+
+/// STREAM-FMP4 (SR1406): the host's `export_as_with_layout` with export_core's one layout option: the fragmented movie holds
+/// the progressive movie's samples (data, times, keyframes on both tracks), in fragments (a `moof` each), and needs no
+/// write below its end; the progressive export (`export_as_with`) is unchanged.
+#[test]
+fn streamfmp4_host_export_fragmented_holds_the_progressive_samples() {
+    use stria::nle_export::{Container, export_as_with, export_as_with_layout};
+    let tl = timeline();
+    let src = sources(&tl);
+    let (pd, fd) = (fresh("fmp4-progressive"), fresh("fmp4-fragmented"));
+    std::fs::create_dir_all(&pd).unwrap();
+    std::fs::create_dir_all(&fd).unwrap();
+    let p = export_as_with(&tl, 0..TICKS, &src, &pd, Box::new(H264Encoder::new(26, 10)), AudioOut::Mp4, Container::Mp4, &mut |_, _| Ok(())).unwrap();
+    let f = export_as_with_layout(&tl, 0..TICKS, &src, &fd, Box::new(H264Encoder::new(26, 10)), AudioOut::Mp4, Container::Mp4, true, &mut |_, _| Ok(())).unwrap();
+    assert_eq!((p.frames, p.pcm_frames, p.fnv), (f.frames, f.pcm_frames, f.fnv));
+    let (pm, fm) = (std::fs::read(pd.join("movie.mp4")).unwrap(), std::fs::read(fd.join("movie.mp4")).unwrap());
+    assert_eq!(f.bytes, fm.len() as u64);
+    assert!(fm.windows(4).filter(|w| w == b"moof").count() >= 2 && pm.windows(4).all(|w| w != b"moof"), "fragmented, and the progressive file is not");
+    let (dp, df) = (Demuxer::open(pm).unwrap(), Demuxer::open(fm).unwrap());
+    assert_eq!(dp.tracks().len(), 2);
+    for t in 0..2 {
+        let a: Vec<_> = dp.track_samples(t).map(|s| (dp.packet_at(s).data, s.pts, s.dts, s.keyframe)).collect();
+        let b: Vec<_> = df.track_samples(t).map(|s| (df.packet_at(s).data, s.pts, s.dts, s.keyframe)).collect();
+        assert_eq!(a, b, "track {t}");
+    }
+}

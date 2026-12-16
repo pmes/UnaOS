@@ -1,0 +1,42 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+warning: fields `video`, `audio`, `push_peak`, and `len` are never read
+  --> unaos/libs/media/demux_core/tests/stream_heap.rs:85:5
+   |
+82 | struct Heap {
+   |        ---- fields in this struct
+...
+85 |     video: usize,
+   |     ^^^^^
+86 |     audio: usize,
+   |     ^^^^^
+...
+90 |     push_peak: usize,
+   |     ^^^^^^^^^
+...
+94 |     len: u64,
+   |     ^^^
+   |
+   = note: `Heap` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `demux_core` (test "stream_heap") generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 3.57s
+     Running tests/stream_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/e362cafcc68482c6/out/stream_heap-e362cafcc68482c6)
+
+running 1 test
+Heap { n: 99998, video: 34782, audio: 65216, held: 7864320, push_peak: 9437184, finish_peak: 10524192, len: 1006618 }
+
+thread 'demuxstreamtable_finish_writes_no_moov_in_memory' (20018) panicked at unaos/libs/media/demux_core/tests/stream_heap.rs:139:9:
+finish adds 2659872 B over 7864320 held for 99998 samples (26.6 B/sample)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test demuxstreamtable_finish_writes_no_moov_in_memory ... FAILED
+
+failures:
+
+failures:
+    demuxstreamtable_finish_writes_no_moov_in_memory
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p demux_core --test stream_heap`

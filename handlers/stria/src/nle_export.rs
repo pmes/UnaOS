@@ -206,6 +206,24 @@ pub fn export_as_with(
     container: Container,
     progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>,
 ) -> Result<ExportReport, ExportError> {
+    export_as_with_layout(tl, range, sources, dir, video, audio, container, false, progress)
+}
+
+/// STREAM-FMP4 (SR1406): [`export_as_with`] with export_core's one face-neutral layout option: `fragmented` writes the MP4
+/// fragmented (`export_core::Options::fragmented`: playable while written, whole up to its last fragment if stopped or
+/// interrupted). The face offers it later (STRIAEXPORT-WORDS); the host tests drive it here.
+#[allow(clippy::too_many_arguments)]
+pub fn export_as_with_layout(
+    tl: &Timeline,
+    range: std::ops::Range<i64>,
+    sources: &Sources,
+    dir: &Path,
+    video: Box<dyn VideoEncoder>,
+    audio: AudioOut,
+    container: Container,
+    fragmented: bool,
+    progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>,
+) -> Result<ExportReport, ExportError> {
     use export_core::DriveFail;
     let reels = tl.reels_colour(|id| sources.open_report(id).and_then(|r| r.colour)); // EXPORTCOLOURPRIM (rmbp-ledger B979): the reels' one primaries / transfer pair, the file's
     let chapters = tl.chapter_starts(range.clone()); // STRIACHAPTERSMP4 (SR9076): the range's markers, the one in-range rule (timeline_core)
@@ -213,7 +231,7 @@ pub fn export_as_with(
     let on = tl.playing(); // STRIACLIPOFFMORE (SR9219): ONE playing view per render, `render`'s rule
     let playing: &Timeline = &on;
     let (mut host, mut r) = crate::nle::core_render(playing, sources, range, false).map_err(ExportError::Render)?; // an export never decodes a proxy
-    let mut x = export_core::Export::new(HostFiles(dir.to_path_buf()), export_core::Options { container, chapters, reels, ..export_core::Options::new(video, audio) }, tl.tb);
+    let mut x = export_core::Export::new(HostFiles(dir.to_path_buf()), export_core::Options { container, chapters, reels, fragmented, ..export_core::Options::new(video, audio) }, tl.tb);
     let mut cancel: Option<ExportError> = None;
     let run = export_core::drive(&mut r, &mut host, &mut x, &mut |done, _| match progress(done, total) {
         Ok(()) => true,

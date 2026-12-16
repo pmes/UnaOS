@@ -1,0 +1,11 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/media/demux_core/src/build/table.rs:20:5
+   |
+20 | use std::collections::HashMap as _GoRed; // GO-RED
+   |     ^^^ use of unresolved module or unlinked crate `std`
+   |
+   = help: if you wanted to use a crate named `std`, use `cargo add std` to add it to your `Cargo.toml`
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `demux_core` (lib) due to 1 previous error

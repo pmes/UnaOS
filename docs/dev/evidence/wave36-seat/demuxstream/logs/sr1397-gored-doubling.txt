@@ -1,0 +1,36 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 4.17s
+     Running tests/stream_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/e362cafcc68482c6/out/stream_heap-e362cafcc68482c6)
+
+running 3 tests
+test demuxstreamtable_finish_writes_no_moov_in_memory ... ok
+test demuxstreamtable_held_is_the_closed_form ... FAILED
+test demuxstreamtable_two_hours ... FAILED
+
+failures:
+
+---- demuxstreamtable_held_is_the_closed_form stdout ----
+Heap { n: 999999, video: 347826, audio: 652173, held: 12649440, push_peak: 14746595, finish_peak: 12715552, len: 10056717 } closed form 8152544 (12.649 B/sample)
+
+thread 'demuxstreamtable_held_is_the_closed_form' (7730) panicked at unaos/libs/media/demux_core/tests/stream_heap.rs:159:9:
+push peak 14746595 over the final 12649440 at 999999 samples
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- demuxstreamtable_two_hours stdout ----
+2 h: Heap { n: 517500, video: 180000, audio: 337500, held: 6325216, push_peak: 7373794, finish_peak: 6391328, len: 5204871 }
+2 h, B pictures: Heap { n: 517500, video: 180000, audio: 337500, held: 8422336, push_peak: 9470914, finish_peak: 8488448, len: 6644887 }
+
+thread 'demuxstreamtable_two_hours' (7731) panicked at unaos/libs/media/demux_core/tests/stream_heap.rs:188:5:
+assertion `left == right` failed
+  left: 6325216
+ right: 4248544
+
+
+failures:
+    demuxstreamtable_held_is_the_closed_form
+    demuxstreamtable_two_hours
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s
+
+error: test failed, to rerun pass `-p demux_core --test stream_heap`

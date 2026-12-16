@@ -1,0 +1,9 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling demuxprobe v0.0.0 (/root/unaos-bench/scratch/cloud/wave36/striaexport/demuxprobe)
+    Finished `release` profile [optimized] target(s) in 4.45s
+     Running `/root/unaos-bench/scratch/cloud/wave36/tgt-demuxprobe/release/fmp4`
+shape: 180000 video + 337500 AAC = 517500 samples, payload 1035000 B
+progressive: file 5204861 B, boxes 4169861 B (8.06 B/sample), reader reads 517500 samples, reader heap held 28981358 B (56.0 B/sample), peak 57961414 B
+fragmented (25 per track per fragment): file 11072885 B, boxes 10037885 B (19.40 B/sample), reader reads 517500 samples, reader heap held 28981358 B (56.0 B/sample), peak 73021606 B
+fragmented + sidx + mfra: file 11628297 B, boxes 10593297 B (20.47 B/sample), reader reads 517500 samples, reader heap held 28981358 B (56.0 B/sample), peak 73021606 B
+fragments: 13500

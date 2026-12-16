@@ -1,0 +1,64 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 3.50s
+     Running tests/moov_bytes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/6b4d42ce1f16e1cf/out/moov_bytes-6b4d42ce1f16e1cf)
+
+running 4 tests
+test demuxstreamtable_past_4g_offsets_at_the_escape_boundary ... FAILED
+test demuxstreamtable_stream_bytes_unchanged ... FAILED
+test demuxstreamtable_one_shot_bytes_unchanged ... FAILED
+test demuxstreamtable_two_hour_finish_writes ... ok
+
+failures:
+
+---- demuxstreamtable_past_4g_offsets_at_the_escape_boundary stdout ----
+past_4g: (0xb4f1441bdb015933, 12884905263), finish writes [(12884901937, 3326), (40, 8)]
+
+thread 'demuxstreamtable_past_4g_offsets_at_the_escape_boundary' (20108) panicked at unaos/libs/media/demux_core/tests/moov_bytes.rs:259:5:
+assertion `left == right` failed: the file past 4 GiB moved
+  left: (13038277282643401011, 12884905263)
+ right: (17274634463226887307, 12884905263)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- demuxstreamtable_stream_bytes_unchanged stdout ----
+("stream_b_pcm", 0x4d16c9cb14863b78),
+("stream_no_b_pcm", 0x32f074cf458b0965),
+("stream_aac_respec", 0x076d8ce43bebdb98),
+("stream_chapters_colour_btrt", 0x0d4a6769383fa3e8),
+("stream_co64_movie_ts", 0x516ade1054c4d927),
+("stream_video_only", 0xd65245edbd7eee3a),
+
+thread 'demuxstreamtable_stream_bytes_unchanged' (20109) panicked at unaos/libs/media/demux_core/tests/moov_bytes.rs:177:5:
+assertion `left == right` failed: a streamed file moved
+  left: [("stream_b_pcm", 5554849064467970936), ("stream_no_b_pcm", 3670562129880746341), ("stream_aac_respec", 535238842612702104), ("stream_chapters_colour_btrt", 957691572382573544), ("stream_co64_movie_ts", 5866745626326522151), ("stream_video_only", 15443482959595630138)]
+ right: [("stream_b_pcm", 2659393655532151752), ("stream_no_b_pcm", 17781103097855417013), ("stream_aac_respec", 6710558366472745590), ("stream_chapters_colour_btrt", 15671665167518582818), ("stream_co64_movie_ts", 10701121459169896175), ("stream_video_only", 9090723179768243471)]
+
+---- demuxstreamtable_one_shot_bytes_unchanged stdout ----
+("progressive", 0xf73df6ba70bf4192),
+("no_b", 0xd8033bd8244da056),
+("chunk3", 0xbf25839f01cba8ca),
+("co64", 0x521ae8c54e30c08b),
+("movie_ts", 0xbb18b05bc157f75b),
+("edits", 0xab01c54c5ed4b7f2),
+("edit_lists", 0xaf6b4513e66df01f),
+("sdtp", 0xd34c79bbf83994f2),
+("colour_btrt", 0x55f75add96bcfd37),
+("chapters", 0xd3099a9268e5cec5),
+("empty", 0xc2b529055a7d0e0f),
+("fragmented", 0x9119794aa0238863),
+("fragmented_sidx_mfra", 0x00bbe9c7e9257b7d),
+
+thread 'demuxstreamtable_one_shot_bytes_unchanged' (20107) panicked at unaos/libs/media/demux_core/tests/moov_bytes.rs:96:5:
+assertion `left == right` failed: a one-shot file moved
+  left: [("progressive", 17815666981563482514), ("no_b", 15565350536630607958), ("chunk3", 13773559754335693002), ("co64", 5916296994622587019), ("movie_ts", 13481719392665859931), ("edits", 12322346987261573106), ("edit_lists", 12640272730918088735), ("sdtp", 15225678288463172850), ("colour_btrt", 6194519720234646839), ("chapters", 15206855570408984261), ("empty", 14030165317112368655), ("fragmented", 10455521371338541155), ("fragmented_sidx_mfra", 52892865464204157)]
+ right: [("progressive", 1465934207667302722), ("no_b", 8382278203824964926), ("chunk3", 8931743120602267138), ("co64", 14168521796778199755), ("movie_ts", 3896228237473581193), ("edits", 2341853779740319814), ("edit_lists", 16897261913487904065), ("sdtp", 10814294900422386149), ("colour_btrt", 5783687912090994917), ("chapters", 15960594466062704013), ("empty", 14030165317112368655), ("fragmented", 10455521371338541155), ("fragmented_sidx_mfra", 52892865464204157)]
+
+
+failures:
+    demuxstreamtable_one_shot_bytes_unchanged
+    demuxstreamtable_past_4g_offsets_at_the_escape_boundary
+    demuxstreamtable_stream_bytes_unchanged
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+error: test failed, to rerun pass `-p demux_core --test moov_bytes`

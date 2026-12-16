@@ -1,0 +1,55 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+    Finished `test` profile [unoptimized] target(s) in 0.27s
+     Running tests/moov_bytes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/6b4d42ce1f16e1cf/out/moov_bytes-6b4d42ce1f16e1cf)
+
+running 3 tests
+past_4g: (0xefbbd484f55bfc8b, 12884905263), finish writes [(12884901937, 3326), (40, 8)]
+
+thread 'demuxstreamtable_past_4g_offsets_at_the_escape_boundary' (9844) panicked at unaos/libs/media/demux_core/tests/moov_bytes.rs:259:5:
+assertion `left == right` failed: the file past 4 GiB moved
+  left: (17274634463226887307, 12884905263)
+ right: (0, 0)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test demuxstreamtable_past_4g_offsets_at_the_escape_boundary ... FAILED
+("stream_b_pcm", 0x24e810708bebe3c8),
+("stream_no_b_pcm", 0xf6c32b0f26451ab5),
+("stream_aac_respec", 0x5d20b147be223276),
+("stream_chapters_colour_btrt", 0xd97cf07014cec822),
+("stream_co64_movie_ts", 0x948205452821a6ef),
+("stream_video_only", 0x7e28bc91397ee50f),
+
+thread 'demuxstreamtable_stream_bytes_unchanged' (9845) panicked at unaos/libs/media/demux_core/tests/moov_bytes.rs:177:5:
+assertion `left == right` failed: a streamed file moved
+  left: [("stream_b_pcm", 2659393655532151752), ("stream_no_b_pcm", 17781103097855417013), ("stream_aac_respec", 6710558366472745590), ("stream_chapters_colour_btrt", 15671665167518582818), ("stream_co64_movie_ts", 10701121459169896175), ("stream_video_only", 9090723179768243471)]
+ right: [("stream_b_pcm", 0), ("stream_no_b_pcm", 0), ("stream_aac_respec", 0), ("stream_chapters_colour_btrt", 0), ("stream_co64_movie_ts", 0), ("stream_video_only", 0)]
+test demuxstreamtable_stream_bytes_unchanged ... FAILED
+("progressive", 0x14580b65201a7142),
+("no_b", 0x7453d59d7b7c853e),
+("chunk3", 0x7bf3ed0bb8897e02),
+("co64", 0xc4a0b38191580acb),
+("movie_ts", 0x36122ef05a758889),
+("edits", 0x207fef9ae153e046),
+("edit_lists", 0xea7f222f4e2f0d41),
+("sdtp", 0x961417ea53fea1e5),
+("colour_btrt", 0x5043c98343e788e5),
+("chapters", 0xdd7f6c1aa1bb9d8d),
+("empty", 0xc2b529055a7d0e0f),
+("fragmented", 0x9119794aa0238863),
+("fragmented_sidx_mfra", 0x00bbe9c7e9257b7d),
+
+thread 'demuxstreamtable_one_shot_bytes_unchanged' (9843) panicked at unaos/libs/media/demux_core/tests/moov_bytes.rs:96:5:
+assertion `left == right` failed: a one-shot file moved
+  left: [("progressive", 1465934207667302722), ("no_b", 8382278203824964926), ("chunk3", 8931743120602267138), ("co64", 14168521796778199755), ("movie_ts", 3896228237473581193), ("edits", 2341853779740319814), ("edit_lists", 16897261913487904065), ("sdtp", 10814294900422386149), ("colour_btrt", 5783687912090994917), ("chapters", 15960594466062704013), ("empty", 14030165317112368655), ("fragmented", 10455521371338541155), ("fragmented_sidx_mfra", 52892865464204157)]
+ right: [("progressive", 0), ("no_b", 0), ("chunk3", 0), ("co64", 0), ("movie_ts", 0), ("edits", 0), ("edit_lists", 0), ("sdtp", 0), ("colour_btrt", 0), ("chapters", 0), ("empty", 0), ("fragmented", 0), ("fragmented_sidx_mfra", 0)]
+test demuxstreamtable_one_shot_bytes_unchanged ... FAILED
+
+failures:
+
+failures:
+    demuxstreamtable_one_shot_bytes_unchanged
+    demuxstreamtable_past_4g_offsets_at_the_escape_boundary
+    demuxstreamtable_stream_bytes_unchanged
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+error: test failed, to rerun pass `-p demux_core --test moov_bytes`
