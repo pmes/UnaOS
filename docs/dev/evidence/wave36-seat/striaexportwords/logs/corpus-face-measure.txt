@@ -1,0 +1,264 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+   Compiling keyname_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/sys/keyname_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+   Compiling timeline_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/timeline_core)
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling gneiss_pal v0.1.0 (/home/user/exec/striaexport/libs/gneiss_pal)
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+   Compiling export_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/export_core)
+   Compiling stria v0.1.0 (/home/user/exec/striaexport/handlers/stria)
+warning: unnecessary parentheses around `if` condition
+    --> handlers/stria/src/nle_face.rs:8351:124
+     |
+8351 | ..."{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+     |                                           ^                                               ^
+     |
+     = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+     |
+8351 -                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+8351 +                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if if word == "solo" { tr.solo } else { tr.muted } { "on" } else { "off" }))));
+     |
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+warning: unused variable: `frac`
+    --> handlers/stria/src/nle_face.rs:1376:9
+     |
+1376 |     let frac = |db: f64| view::db_frac(db, METER_VIEW_DB); // STRIACLIPGAINFACE (SR838): the ONE dB map, lifted to timeline_core view
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_frac`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `laid` is never read
+   --> handlers/stria/src/nle_face.rs:202:5
+    |
+155 | pub struct Face {
+    |            ---- field in this struct
+...
+202 |     laid: Option<String>, keys: Vec<(String, &'static str)>, looping: bool, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's...
+    |     ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `hover_moved` is never used
+    --> handlers/stria/src/nle_face.rs:2738:8
+     |
+2715 | impl Face {
+     | --------- method in this implementation
+...
+2738 |     fn hover_moved(&mut self, was: Option<(usize, usize)>) -> bool {
+     |        ^^^^^^^^^^^
+
+warning: method `laid_line` is never used
+    --> handlers/stria/src/nle_face.rs:6013:8
+     |
+5996 | impl Face {
+     | --------- method in this implementation
+...
+6013 |     fn laid_line(&self, w: &str) -> Option<String> {
+     |        ^^^^^^^^^
+
+warning: method `want` is never used
+    --> handlers/stria/src/nle_face.rs:9053:8
+     |
+9051 | impl Thumbs {
+     | ----------- method in this implementation
+9052 |     /// STRIATHUMBNAILSTHREE (SR9044): mark `(src, tick)` wanted by this paint; true when it is keyed already.
+9053 |     fn want(&mut self, src: timeline_core::SourceId, tick: i64) -> bool {
+     |        ^^^^
+
+warning: constant `ENTRY_ELLIPSIS` is never used
+     --> handlers/stria/src/nle_face.rs:13731:7
+      |
+13731 | const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
+      |       ^^^^^^^^^^^^^^
+
+warning: `stria` (lib) generated 7 warnings (run `cargo fix --lib -p stria` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 33.51s
+     Running tests/export_words_corpus.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/stria/86112a84d8ac6ba0/out/export_words_corpus-86112a84d8ac6ba0)
+
+running 1 test
+    ("export <D>", "took=true err=None note=None result=Some(\"export: 35 frames, 138057 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:9aa5e8b6463c2b96]"),
+    ("export <D> h264", "took=true err=None note=None result=Some(\"export: 35 frames, 138057 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:9aa5e8b6463c2b96]"),
+    ("export <D> png", "took=true err=None note=None result=Some(\"export: 35 frames, 145891 bytes, png + wav\") files=[000000.png:75706e064637efca,000001.png:d3b2026c8fa6f34c,000002.png:5738c5f383760d80,000003.png:4197fb1d43fe8aec,000004.png:1e2f21baad7c0089,000005.png:bdfbb5220079e9c6,000006.png:6df86189d7009156,000007.png:66b59dbdfc04420b,000008.png:69dee959379c4fce,000009.png:4063c097bae68021,000010.png:b29fc75f0e6100f3,000011.png:871e10fa17e5d245,000012.png:872749febde0ce2f,000013.png:483f6161e65cca57,000014.png:7f001e1c86c14859,000015.png:12a51440654227cf,000016.png:2048144677bdd0f6,000017.png:02d8e55d03157a8f,000018.png:650f5011efacb99d,000019.png:05d62a3c364f952b,000020.png:75ec43e81f769726,000021.png:75ec43e81f769726,000022.png:75ec43e81f769726,000023.png:75ec43e81f769726,000024.png:75ec43e81f769726,000025.png:2e111f28ac4ee11b,000026.png:f5c3b65081b43516,000027.png:3b6401dafcbab099,000028.png:cf842098326e9e90,000029.png:5e8cd1cb3a295522,000030.png:44cad7d1974f892f,000031.png:960f27cf962a5fd4,000032.png:dfd59bdd599787a0,000033.png:2b98bea554993f40,000034.png:ea46c9731fdfa1ee,audio.wav:4c9f9b95a1208827]"),
+    ("export <D> i420", "took=true err=None note=None result=Some(\"export: 35 frames, 295809 bytes, i420 + wav\") files=[audio.wav:4c9f9b95a1208827,video.i420:18c86d1a307ba907,video.json:63c99a8437c7b5d2]"),
+    ("export <D> y4m", "took=true err=None note=None result=Some(\"export: 35 frames, 296059 bytes, y4m + wav\") files=[audio.wav:4c9f9b95a1208827,video.json:56587a4b9dce3627,video.y4m:4149206639c5f233]"),
+    ("export <D> raw", "took=true err=None note=None result=Some(\"export: 35 frames, 564609 bytes, raw + wav\") files=[audio.wav:4c9f9b95a1208827,video.json:f92969ff8188db1e,video.rgba:06dd12d03507be3d]"),
+    ("export <D> bogus", "took=true err=Some(\"export: unknown format bogus (h264|png|i420|y4m|raw)\") note=None result=None files=[]"),
+    ("export png", "took=true err=Some(\"export: no directory (no document path)\") note=None result=None files=[]"),
+    ("export aac", "took=true err=Some(\"export: no directory (no document path)\") note=None result=None files=[]"),
+    ("export", "took=true err=Some(\"export: no directory (no document path)\") note=None result=None files=[]"),
+    ("export <D> wav", "took=true err=None note=None result=Some(\"export: 35 frames, 138057 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:9aa5e8b6463c2b96]"),
+    ("export <D> aac", "took=true err=None note=None result=Some(\"export: 35 frames, 12983 bytes, h264 + aac\") files=[movie.mp4:81dbd228cfb15a03]"),
+    ("export <D> aac:96", "took=true err=None note=None result=Some(\"export: 35 frames, 12888 bytes, h264 + aac:96\") files=[movie.mp4:4aef69d378f4c4e0]"),
+    ("export <D> mp4", "took=true err=None note=None result=Some(\"export: 35 frames, 138935 bytes, h264 + mp4\") files=[movie.mp4:157687e32d1df072]"),
+    ("export <D> none", "took=true err=None note=None result=Some(\"export: 35 frames, 3613 bytes, h264, no audio\") files=[video.mp4:9aa5e8b6463c2b96]"),
+    ("export <D> aac:0", "took=true err=Some(\"export: aac rate \\\"0\\\": aac:KBPS takes a whole number of kb/s above 0; the words are export [--all] [<dir>] [h264|png|i420|y4m|raw] [wav|aac[:KBPS]|mp4|none] [--preset web|archive|proxy | [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]]\") note=None result=None files=[]"),
+    ("export <D> aac:+96", "took=true err=Some(\"export: aac rate \\\"+96\\\": aac:KBPS takes a whole number of kb/s above 0; the words are export [--all] [<dir>] [h264|png|i420|y4m|raw] [wav|aac[:KBPS]|mp4|none] [--preset web|archive|proxy | [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]]\") note=None result=None files=[]"),
+    ("export <D> aac:", "took=true err=Some(\"export: aac rate \\\"\\\": aac:KBPS takes a whole number of kb/s above 0; the words are export [--all] [<dir>] [h264|png|i420|y4m|raw] [wav|aac[:KBPS]|mp4|none] [--preset web|archive|proxy | [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]]\") note=None result=None files=[]"),
+    ("export <D> aac:2000", "took=true err=Some(\"export: aac rate \\\"2000\\\": above the AAC-LC ceiling of 1138 kb/s (2 channels at 96000 Hz); the words are export [--all] [<dir>] [h264|png|i420|y4m|raw] [wav|aac[:KBPS]|mp4|none] [--preset web|archive|proxy | [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]]\") note=None result=None files=[]"),
+    ("export <D> png bogus", "took=true err=Some(\"export: unknown audio bogus; the words are export [--all] [<dir>] [h264|png|i420|y4m|raw] [wav|aac[:KBPS]|mp4|none] [--preset web|archive|proxy | [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]]\") note=None result=None files=[]"),
+    ("export <D> png wav extra", "took=true err=Some(\"export: usage: export [--all] [<dir>] [h264|png|i420|y4m|raw] [wav|aac[:KBPS]|mp4|none] [--preset web|archive|proxy | [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]]\") note=None result=None files=[]"),
+    ("export <D> h264 aac", "took=true err=None note=None result=Some(\"export: 35 frames, 12983 bytes, h264 + aac\") files=[movie.mp4:81dbd228cfb15a03]"),
+    ("export <D> mkv", "took=true err=Some(\"export: unknown format mkv (h264|png|i420|y4m|raw)\") note=None result=None files=[]"),
+    ("export <D> crash-safe", "took=true err=Some(\"export: unknown format crash-safe (h264|png|i420|y4m|raw)\") note=None result=None files=[]"),
+    ("export --all <D>", "took=true err=None note=None result=Some(\"export: 35 frames, 138057 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:9aa5e8b6463c2b96]"),
+    ("export <D> qp 30", "took=true err=None note=None result=Some(\"export: 35 frames, 137736 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:1a10e568a3ba2fc0]"),
+    ("export <D> qp x", "took=true err=Some(\"export: qp x: not a whole number within 0..=255\") note=None result=None files=[]"),
+    ("export <D> qp 300", "took=true err=Some(\"export: qp 300: not a whole number within 0..=255\") note=None result=None files=[]"),
+    ("export <D> gop 12", "took=true err=None note=None result=Some(\"export: 35 frames, 138479 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:c097a81a96f9d38e]"),
+    ("export <D> gop x", "took=true err=Some(\"export: gop x: not a whole number within 0..=4294967295\") note=None result=None files=[]"),
+    ("export <D> bitrate 400", "took=true err=None note=None result=Some(\"export: 35 frames, 139115 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:da8f47da2a837cb6]"),
+    ("export <D> bitrate 0", "took=true err=Some(\"export: bitrate 0: not a positive integer\") note=None result=None files=[]"),
+    ("export <D> bitrate x", "took=true err=Some(\"export: bitrate x: not a positive integer\") note=None result=None files=[]"),
+    ("export <D> crf 23", "took=true err=None note=None result=Some(\"export: 35 frames, 138379 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:cd956c241e22b52b]"),
+    ("export <D> crf x", "took=true err=Some(\"export: crf x: not a whole number within 0..=255\") note=None result=None files=[]"),
+    ("export <D> bitrate 400 crf 23", "took=true err=Some(\"export: bitrate and crf are exclusive\") note=None result=None files=[]"),
+    ("export <D> scenecut", "took=true err=None note=None result=Some(\"export: 35 frames, 138056 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:0b94a9a6c289c66b]"),
+    ("export <D> scenecut 30", "took=true err=None note=None result=Some(\"export: 35 frames, 138056 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:0b94a9a6c289c66b]"),
+    ("export <D> aq", "took=true err=None note=None result=Some(\"export: 35 frames, 137897 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:daa306107d0027de]"),
+    ("export <D> aq 5", "took=true err=None note=None result=Some(\"export: 35 frames, 137974 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:ad9c7ee2d37fd256]"),
+    ("export <D> min-keyint 5", "took=true err=Some(\"export: min-keyint needs scenecut\") note=None result=None files=[]"),
+    ("export <D> scenecut min-keyint 5", "took=true err=None note=None result=Some(\"export: 35 frames, 138056 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:0b94a9a6c289c66b]"),
+    ("export <D> hrd", "took=true err=Some(\"export: hrd needs bitrate\") note=None result=None files=[]"),
+    ("export <D> bitrate 400 hrd", "took=true err=None note=None result=Some(\"export: 35 frames, 180740 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:b8d4ae6560f47a72]"),
+    ("export <D> two-pass", "took=true err=Some(\"export: two-pass needs bitrate\") note=None result=None files=[]"),
+    ("export <D> bitrate 400 two-pass", "took=true err=None note=None result=Some(\"export: 35 frames, 139117 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:62290ffb37541ecb]"),
+    ("export <D> png bitrate 400", "took=true err=Some(\"export: bitrate needs h264\") note=None result=None files=[]"),
+    ("export <D> png qp 30", "took=true err=Some(\"export: qp needs h264\") note=None result=None files=[]"),
+    ("export <D> png bitrate 400 two-pass", "took=true err=Some(\"export: two-pass needs h264\") note=None result=None files=[]"),
+    ("export <D> qcomp 0.5", "took=true err=Some(\"export: qcomp needs two-pass\") note=None result=None files=[]"),
+    ("export <D> bitrate 400 two-pass qcomp 0.5", "took=true err=None note=None result=Some(\"export: 35 frames, 139117 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:62290ffb37541ecb]"),
+    ("export <D> bitrate 400 two-pass qcomp 2", "took=true err=Some(\"export: qcomp 2: not a fraction within 0..=1\") note=None result=None files=[]"),
+    ("export <D> bitrate 400 two-pass qblur 20", "took=true err=Some(\"export: qblur 20: not a number within 0..=16\") note=None result=None files=[]"),
+    ("export <D> bitrate 400 two-pass qpstep 60", "took=true err=Some(\"export: qpstep 60: not an integer within 0..=51\") note=None result=None files=[]"),
+    ("export <D> bitrate 400 two-pass cplxblur x", "took=true err=Some(\"export: cplxblur x: not an integer\") note=None result=None files=[]"),
+    ("export <D> qp", "took=true err=Some(\"export: qp: a value is required\") note=None result=None files=[]"),
+    ("export <D> --preset web", "took=true err=None note=None result=Some(\"export: 35 frames, 13026 bytes, h264 + aac\") files=[movie.mp4:65e27e84de4d752c]"),
+    ("export <D> --preset archive", "took=true err=None note=None result=Some(\"export: 35 frames, 145891 bytes, png + wav\") files=[000000.png:75706e064637efca,000001.png:d3b2026c8fa6f34c,000002.png:5738c5f383760d80,000003.png:4197fb1d43fe8aec,000004.png:1e2f21baad7c0089,000005.png:bdfbb5220079e9c6,000006.png:6df86189d7009156,000007.png:66b59dbdfc04420b,000008.png:69dee959379c4fce,000009.png:4063c097bae68021,000010.png:b29fc75f0e6100f3,000011.png:871e10fa17e5d245,000012.png:872749febde0ce2f,000013.png:483f6161e65cca57,000014.png:7f001e1c86c14859,000015.png:12a51440654227cf,000016.png:2048144677bdd0f6,000017.png:02d8e55d03157a8f,000018.png:650f5011efacb99d,000019.png:05d62a3c364f952b,000020.png:75ec43e81f769726,000021.png:75ec43e81f769726,000022.png:75ec43e81f769726,000023.png:75ec43e81f769726,000024.png:75ec43e81f769726,000025.png:2e111f28ac4ee11b,000026.png:f5c3b65081b43516,000027.png:3b6401dafcbab099,000028.png:cf842098326e9e90,000029.png:5e8cd1cb3a295522,000030.png:44cad7d1974f892f,000031.png:960f27cf962a5fd4,000032.png:dfd59bdd599787a0,000033.png:2b98bea554993f40,000034.png:ea46c9731fdfa1ee,audio.wav:4c9f9b95a1208827]"),
+    ("export <D> --preset proxy", "took=true err=None note=None result=Some(\"export: 35 frames, 11409 bytes, h264 + aac:64\") files=[movie.mp4:2bcdc5d46d008d55]"),
+    ("export <D> --preset bogus", "took=true err=Some(\"export: unknown preset bogus (web|archive|proxy)\") note=None result=None files=[]"),
+    ("export <D> --preset", "took=true err=Some(\"export: --preset needs one of web|archive|proxy\") note=None result=None files=[]"),
+    ("export <D> png --preset web", "took=true err=Some(\"export: --preset web takes only [<dir>]\") note=None result=None files=[]"),
+    ("export <D> --preset web png", "took=true err=Some(\"export: --preset web takes only [<dir>]\") note=None result=None files=[]"),
+    ("export <D> --preset web bitrate 400", "took=true err=Some(\"export: bitrate cannot go with --preset web: the preset sets the H.264 options (drop bitrate or the preset)\") note=None result=None files=[]"),
+    ("export <D> --preset web scenecut", "took=true err=Some(\"export: scenecut cannot go with --preset web: the preset sets the H.264 options (drop scenecut or the preset)\") note=None result=None files=[]"),
+    ("pick web | export <D>", "took=true err=None note=None result=Some(\"export: 35 frames, 13026 bytes, h264 + aac\") files=[movie.mp4:65e27e84de4d752c]"),
+    ("pick web | export <D> aq", "took=true err=None note=None result=Some(\"export: 35 frames, 137897 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:daa306107d0027de]"),
+    ("pick web | export <D> png wav", "took=true err=None note=None result=Some(\"export: 35 frames, 145891 bytes, png + wav\") files=[000000.png:75706e064637efca,000001.png:d3b2026c8fa6f34c,000002.png:5738c5f383760d80,000003.png:4197fb1d43fe8aec,000004.png:1e2f21baad7c0089,000005.png:bdfbb5220079e9c6,000006.png:6df86189d7009156,000007.png:66b59dbdfc04420b,000008.png:69dee959379c4fce,000009.png:4063c097bae68021,000010.png:b29fc75f0e6100f3,000011.png:871e10fa17e5d245,000012.png:872749febde0ce2f,000013.png:483f6161e65cca57,000014.png:7f001e1c86c14859,000015.png:12a51440654227cf,000016.png:2048144677bdd0f6,000017.png:02d8e55d03157a8f,000018.png:650f5011efacb99d,000019.png:05d62a3c364f952b,000020.png:75ec43e81f769726,000021.png:75ec43e81f769726,000022.png:75ec43e81f769726,000023.png:75ec43e81f769726,000024.png:75ec43e81f769726,000025.png:2e111f28ac4ee11b,000026.png:f5c3b65081b43516,000027.png:3b6401dafcbab099,000028.png:cf842098326e9e90,000029.png:5e8cd1cb3a295522,000030.png:44cad7d1974f892f,000031.png:960f27cf962a5fd4,000032.png:dfd59bdd599787a0,000033.png:2b98bea554993f40,000034.png:ea46c9731fdfa1ee,audio.wav:4c9f9b95a1208827]"),
+    ("pick proxy | export <D> bitrate 400", "took=true err=None note=None result=Some(\"export: 35 frames, 139115 bytes, h264 + wav\") files=[audio.wav:4c9f9b95a1208827,video.mp4:da8f47da2a837cb6]"),
+    ("pick web | export aac", "took=true err=Some(\"export: no directory (no document path)\") note=None result=None files=[]"),
+    ("pick web | export <D> --preset archive", "took=true err=None note=None result=Some(\"export: 35 frames, 145891 bytes, png + wav\") files=[000000.png:75706e064637efca,000001.png:d3b2026c8fa6f34c,000002.png:5738c5f383760d80,000003.png:4197fb1d43fe8aec,000004.png:1e2f21baad7c0089,000005.png:bdfbb5220079e9c6,000006.png:6df86189d7009156,000007.png:66b59dbdfc04420b,000008.png:69dee959379c4fce,000009.png:4063c097bae68021,000010.png:b29fc75f0e6100f3,000011.png:871e10fa17e5d245,000012.png:872749febde0ce2f,000013.png:483f6161e65cca57,000014.png:7f001e1c86c14859,000015.png:12a51440654227cf,000016.png:2048144677bdd0f6,000017.png:02d8e55d03157a8f,000018.png:650f5011efacb99d,000019.png:05d62a3c364f952b,000020.png:75ec43e81f769726,000021.png:75ec43e81f769726,000022.png:75ec43e81f769726,000023.png:75ec43e81f769726,000024.png:75ec43e81f769726,000025.png:2e111f28ac4ee11b,000026.png:f5c3b65081b43516,000027.png:3b6401dafcbab099,000028.png:cf842098326e9e90,000029.png:5e8cd1cb3a295522,000030.png:44cad7d1974f892f,000031.png:960f27cf962a5fd4,000032.png:dfd59bdd599787a0,000033.png:2b98bea554993f40,000034.png:ea46c9731fdfa1ee,audio.wav:4c9f9b95a1208827]"),
+
+thread 'striaexportwords_face_corpus' (9249) panicked at handlers/stria/tests/export_words_corpus.rs:86:5:
+assertion `left == right` failed: every line pinned
+  left: 71
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test striaexportwords_face_corpus ... FAILED
+
+failures:
+
+failures:
+    striaexportwords_face_corpus
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.86s
+
+error: test failed, to rerun pass `-p stria --test export_words_corpus`
