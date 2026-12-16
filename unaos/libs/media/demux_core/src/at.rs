@@ -263,6 +263,13 @@ impl crate::Demuxer {
         read_exact(self.store.src(), s.offset, out).inspect_err(|_| out.clear())
     }
 
+    /// DEMUX-READ-SPANS (SR1426): true for a memory open (the `Vec` opens), whose [`crate::Demuxer::sample_data`],
+    /// [`crate::Demuxer::bytes`] and [`crate::Demuxer::first_sample`] borrow the file; false for an `_at` open, whose
+    /// callers read through [`crate::Demuxer::read_sample`] / [`crate::Demuxer::try_next_packet`].
+    pub fn in_memory(&self) -> bool {
+        self.store.mem().is_some()
+    }
+
     /// DEMUX-READ-SPANS (SR1425): `buf.len()` bytes of the file at `offset` (audio_core's MP3 unit stream), from either store.
     pub fn read_range(&self, offset: u64, buf: &mut [u8]) -> Result<(), Error> {
         read_exact(self.store.src(), offset, buf)

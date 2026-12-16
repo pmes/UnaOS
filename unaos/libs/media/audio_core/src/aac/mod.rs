@@ -330,8 +330,10 @@ impl AdtsStream {
 
 /// Access units with an AudioSpecificConfig (MP4 `esds`), plus trimming.
 pub struct AacSource {
-    /// VPLAYAUDIO (rmbp B475): the file's bytes, shared with the demuxer that indexed them (no copy).
-    data: alloc::sync::Arc<Vec<u8>>,
+    /// VPLAYAUDIO (rmbp B475): the file's bytes, shared with the demuxer that indexed them (no copy). DEMUX-READ-SPANS
+    /// (SR1426): or the demuxer over a face's source, each unit read into `buf` when it is decoded.
+    data: crate::container::Bytes,
+    buf: Vec<u8>,
     units: Vec<(usize, usize)>,
     next: usize,
     dec: AacDecoder,
@@ -349,11 +351,23 @@ pub struct AacSource {
 
 impl AacSource {
     pub fn new(data: impl Into<alloc::sync::Arc<Vec<u8>>>, units: Vec<(usize, usize)>, asc: &[u8], skip: u64, total: Option<u64>) -> Result<AacSource> {
-        let data = data.into();
+        AacSource::with_bytes(crate::container::Bytes::Mem(data.into()), units, asc, skip, total)
+    }
+    /// DEMUX-READ-SPANS (SR1426): [`AacSource::new`] over the container door's bytes (shared, or read from the source).
+    pub(crate) fn with_bytes(data: crate::container::Bytes, units: Vec<(usize, usize)>, asc: &[u8], skip: u64, total: Option<u64>) -> Result<AacSource> {
         let a = Asc::parse(asc)?;
         let layout = a.layout()?;
         // HEAACSBR: explicit SBR from the ASC, implicit from the first access unit
-        let first = units.first().and_then(|&(o, l)| data.get(o..(o + l).min(data.len())));
+        let mut buf = Vec::new();
+        let first = match units.first() {
+            Some(&(o, l)) if o as u64 <= data.len() => {
+                let end = (o + l).min(data.len() as usize);
+                buf.resize(end - o, 0);
+                data.read(o as u64, &mut buf)?;
+                Some(&buf[..])
+            }
+            _ => None,
+        };
         let dec = sbr_probe(AacDecoder::new(a.sf_index, layout)?, first, a.sbr)?;
         let ch = dec.out.len() as u16;
         let fl = dec.frame_len();
@@ -363,7 +377,7 @@ impl AacSource {
         let frames = total.or(Some((units.len() as u64 * fl as u64).saturating_sub(skip)));
         let info = Info { rate: RATES[a.sf_index] * mult as u32, channels: ch, bits: 0, frames, format: Format::Mp4, codec: Codec::Aac, float: true };
         let sbr = sbr_mode(&dec);
-        Ok(AacSource { data, units, next: 0, dec, info, skip, total, emitted: 0, skip0: skip, asc: asc.to_vec(), fl, sbr })
+        Ok(AacSource { data, buf, units, next: 0, dec, info, skip, total, emitted: 0, skip0: skip, asc: asc.to_vec(), fl, sbr })
     }
     pub fn boxed(self) -> Box<dyn Source> { Box::new(self) }
 }
@@ -376,9 +390,17 @@ impl Source for AacSource {
             if self.next >= self.units.len() { return Ok(false); }
             if let Some(t) = self.total { if self.emitted >= t { return Ok(false); } }
             let (off, len) = self.units[self.next];
+            let end = (off + len).min(self.data.len() as usize);
+            let start = off.min(end);
+            let au: &[u8] = match &self.data {
+                crate::container::Bytes::Mem(d) => &d[start..end],
+                at => {
+                    self.buf.resize(end - start, 0);
+                    at.read(start as u64, &mut self.buf)?; // DEMUX-READ-SPANS (SR1426): a fault keeps the cursor
+                    &self.buf
+                }
+            };
             self.next += 1;
-            let end = (off + len).min(self.data.len());
-            let au = &self.data[off.min(end)..end];
             let mut r = BitReader::new(au);
             if self.dec.decode_block(&mut r, 0).is_err() {
                 for o in self.dec.out.iter_mut() { o.iter_mut().for_each(|x| *x = 0.0); }
@@ -409,7 +431,7 @@ impl Source for AacSource {
         self.skip = d0 - l * fl;
         let sample = d0 - self.skip0;
         self.emitted = sample;
-        let byte = self.units.get(l as usize).map(|u| u.0 as u64).unwrap_or(self.data.len() as u64);
+        let byte = self.units.get(l as usize).map(|u| u.0 as u64).unwrap_or(self.data.len());
         Ok(Some(SeekPoint { byte, sample, exact: true, table: "mp4", landed: sample }))
     }
 }
