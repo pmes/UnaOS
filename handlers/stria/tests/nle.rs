@@ -883,7 +883,7 @@ impl RenderSink for NleSizeSwitchSink {
 fn nlesizeswitch_two_size_reel_runs_and_exports_at_the_first_size() {
     use gneiss_pal::dsp::demux::Demuxer;
     use gneiss_pal::dsp::video::{chroma_of, decoder_for};
-    use timeline_core::view::{Canvas, FIELD, Order, Still};
+    use timeline_core::view::FIELD;
     let _ = nlesizeswitch_lines("");
     let Some(file) = nlesizeswitch_reel() else { return };
     let (tl, src) = Sources::from_media("two", &file, 25).unwrap().expect("an MP4");
@@ -894,7 +894,7 @@ fn nlesizeswitch_two_size_reel_runs_and_exports_at_the_first_size() {
     assert_eq!((r.width, r.height, r.frames), (768, 512, 4));
     assert!(sink.frames.iter().all(|(w, h, px)| (*w, *h, px.len()) == (768, 512, 768 * 512 * 4)), "one size reaches the sink");
 
-    // The expected pictures: the decoder's own frames converted by the reel's colour, the switched ones fitted by Canvas::blit_fit.
+    // The expected pictures: the decoder's own frames converted by the reel's colour, the switched ones letterboxed by the hand area (RESAMPLE-AREA SR1412).
     let colour = src.open_report(SourceId(0)).and_then(|o| o.colour);
     let mut d = Demuxer::open(file.clone()).unwrap();
     let track = d.tracks()[0].clone();
@@ -910,10 +910,7 @@ fn nlesizeswitch_two_size_reel_runs_and_exports_at_the_first_size() {
         let want = if i < 2 {
             native
         } else {
-            let mut c = Canvas::new(768, 512, Order::Rgba);
-            c.rect(0, 0, 768, 512, FIELD);
-            c.blit_fit(&Still { width: 1280, height: 720, rgba: native }, 0, 0, 768, 512);
-            c.px
+            resamplearea_letterboxed(&native) // RESAMPLE-AREA (SR1412; was Canvas::blit_fit, nearest: the aliased picture)
         };
         assert!(sink.frames[i].2 == want, "frame {i}: the run's picture is the reel's conversion (fitted when switched)");
     }
@@ -965,16 +962,38 @@ fn nlesizepolicy_native(file: &[u8], src: &Sources) -> Vec<(u32, u32, Vec<u8>)> 
     out.iter().map(|f| (f.width, f.height, f.to_rgba_colour(colour.as_ref(), chroma_of(&track)))).collect()
 }
 
-/// A hand nearest sample: the 768x512 picture whose pixel (x, y) is the 1280x720 `native`'s
-/// (`sx0 + x * sw / 768`, `y * 720 / 512`) — the source rect `sw` wide from column `sx0`.
-fn nlesizepolicy_hand(native: &[u8], sx0: usize, sw: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(768 * 512 * 4);
-    for y in 0..512 {
-        for x in 0..768 {
-            let si = ((y * 720 / 512) * 1280 + sx0 + x * sw / 768) * 4;
-            out.extend_from_slice(&native[si..si + 4]);
+/// RESAMPLE-AREA (LEDGER SR1412; was the hand NEAREST sample, the aliased picture): THE HAND AREA REFERENCE by the closed
+/// form, never the code under test: output (c, r) of the `sw x sh` rect at (`sx0`, `sy0`) of the `nw`-wide RGBA `native`,
+/// box-averaged to `dw x dh` = the sum over the covered source pixels of ox * oy * v, where ox is the overlap of
+/// [x * dw, (x + 1) * dw) with [c * sw, (c + 1) * sw) (rows likewise), over sw * sh, rounded half up.
+#[allow(clippy::too_many_arguments)]
+fn resamplearea_hand(native: &[u8], nw: usize, sx0: usize, sy0: usize, sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<u8> {
+    let ov = |x: usize, c: usize, s: usize, d: usize| ((x + 1) * d).min((c + 1) * s).saturating_sub((x * d).max(c * s)) as u64;
+    let den = (sw * sh) as u64;
+    let mut out = Vec::with_capacity(dw * dh * 4);
+    for r in 0..dh {
+        let (y0, y1) = (r * sh / dh, ((r + 1) * sh).div_ceil(dh));
+        for c in 0..dw {
+            let (x0, x1) = (c * sw / dw, ((c + 1) * sw).div_ceil(dw));
+            for k in 0..4 {
+                let mut s = 0u64;
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        s += ov(y, r, sh, dh) * ov(x, c, sw, dw) * native[((sy0 + y) * nw + sx0 + x) * 4 + k] as u64;
+                    }
+                }
+                out.push(((s + den / 2) / den) as u8);
+            }
         }
     }
+    out
+}
+
+/// RESAMPLE-AREA (SR1412): a 1280x720 frame letterboxed into 768x512 by the hand area: the picture 768x432 at y 40, FIELD
+/// bars above and below (Letterbox's placed rect).
+fn resamplearea_letterboxed(native: &[u8]) -> Vec<u8> {
+    let mut out = timeline_core::view::FIELD.repeat(768 * 512);
+    out[40 * 768 * 4..472 * 768 * 4].copy_from_slice(&resamplearea_hand(native, 1280, 0, 0, 1280, 720, 768, 432));
     out
 }
 
@@ -1001,13 +1020,19 @@ fn nlesizepolicy_two_size_reel_under_each_policy() {
         assert!(sink.frames.iter().all(|(w, h, p)| (*w, *h, p.len()) == (768, 512, 768 * 512 * 4)), "{fit:?}: one size reaches the sink");
         assert!(sink.frames[0].2 == native[0].2 && sink.frames[1].2 == native[1].2, "{fit:?}: first-size frames pass as decoded");
         for i in 2..4 {
-            assert!(sink.frames[i].2 == nlesizepolicy_hand(&native[i].2, sx0, sw), "{fit:?} frame {i}: the hand nearest sample of the placed rect");
+            assert!(sink.frames[i].2 == resamplearea_hand(&native[i].2, 1280, sx0, 0, sw, 720, 768, 512), "{fit:?} frame {i}: the hand area average of the placed rect"); // RESAMPLE-AREA (SR1412)
         }
-        // Named pins: the corners map to the placed source rect's corners (no bars: every pixel is the picture's).
+        // Named pin (RESAMPLE-AREA SR1412; was: the corner IS the source corner, nearest's): the top-left output averages
+        // the placed rect's 2x2 corner by coverage: x weights (768, sw - 768) of sw, y weights (512, 208) of 720.
         let (f, n) = (&sink.frames[2].2, &native[2].2);
-        assert_eq!(px(f, 768, 0, 0), px(n, 1280, sx0, 0));
-        assert_eq!(px(f, 768, 767, 511), px(n, 1280, sx0 + 767 * sw / 768, 718));
-        assert_eq!(px(f, 768, 384, 256), px(n, 1280, sx0 + 384 * sw / 768, 360));
+        let (a, b, den) = ([768u64, sw as u64 - 768], [512u64, 208], sw as u64 * 720);
+        let corner: Vec<u8> = (0..4)
+            .map(|k| {
+                let s: u64 = (0..2).flat_map(|y| (0..2).map(move |x| (x, y))).map(|(x, y)| a[x] * b[y] * px(n, 1280, sx0 + x, y)[k] as u64).sum();
+                ((s + den / 2) / den) as u8
+            })
+            .collect();
+        assert_eq!(px(f, 768, 0, 0), corner);
         let lines = nlesizeswitch_lines(&format!("fit={}", fit.name()));
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].contains(&format!("nle size switch reel=0 1280x720->768x512 scaled fit={}", fit.name())), "{}", lines[0]);
@@ -10190,7 +10215,7 @@ fn striagrademore_note_without_a_summary() {
 fn striagrademore_size_switch_bars_stay_black() {
     use gneiss_pal::dsp::demux::Demuxer;
     use gneiss_pal::dsp::video::{chroma_of, decoder_for};
-    use timeline_core::view::{Canvas, FIELD, Order, Still};
+    use timeline_core::view::FIELD;
     let Some(file) = nlesizeswitch_reel() else { return };
     let (tl, src) = Sources::from_media("two", &file, 25).unwrap().expect("an MP4");
     let g = timeline_core::Grade { brightness: 300, ..timeline_core::Grade::IDENTITY };
@@ -10216,10 +10241,7 @@ fn striagrademore_size_switch_bars_stay_black() {
         let want = if i < 2 {
             native
         } else {
-            let mut c = Canvas::new(768, 512, Order::Rgba);
-            c.rect(0, 0, 768, 512, FIELD);
-            c.blit_fit(&Still { width: 1280, height: 720, rgba: native }, 0, 0, 768, 512);
-            c.px
+            resamplearea_letterboxed(&native) // RESAMPLE-AREA (SR1412; was Canvas::blit_fit, nearest: the aliased picture)
         };
         assert!(sink.frames[i].2 == want, "frame {i}: graded before the fit");
     }

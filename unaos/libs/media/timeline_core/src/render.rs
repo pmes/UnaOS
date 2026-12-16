@@ -36,6 +36,7 @@ use crate::{Kind, SourceId, SourceIndex, Timeline};
 
 pub use budget::Budget;
 pub use guard::{MAX_RASTER_SIDE, MAX_SOURCE_SIDE};
+pub use video::AREA_LIVE_MAX_PIXELS; // RESAMPLE-AREA (SR1412): the fit's live rule
 pub use sound::{played_src, samples, CHUNK};
 pub use sound::to_i16; // STRIAEXPORT (SR1376): the ONE f32 -> i16 rule, public (the ring-3 self-test and the host's `pcm16` read it)
 

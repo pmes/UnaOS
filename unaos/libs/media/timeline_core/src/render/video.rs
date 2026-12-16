@@ -31,6 +31,8 @@ pub(crate) struct Run<V: VideoRun> {
     fit: Option<(SizePolicy, u32, u32)>,
     /// The size of the last frame this run showed (the size event's one line per change).
     size: Option<(u32, u32)>,
+    /// RESAMPLE-AREA (SR1412): a clock drives the render that opened this run (the fit's live rule, [`AREA_LIVE_MAX_PIXELS`]).
+    live: bool,
     track: (u32, u32),
     done: bool,
 }
@@ -76,11 +78,27 @@ impl<P: Picture> Held<P> {
     }
 }
 
+/// RESAMPLE-AREA (LEDGER SR1412): the most source pixels a LIVE render (a clock drives it) fits by area average; a larger
+/// source is fitted nearest (4K's area fit costs ~22 ms in release: owed RESAMPLE-AREA-FAST), so a preview never stutters
+/// on the fit. Offline (an export, the host's render) every downscale is area. A fixed rule, never a timer: the same picture
+/// under the same road is the same bytes.
+pub const AREA_LIVE_MAX_PIXELS: u64 = 1 << 22;
+
+/// RESAMPLE-AREA (SR1412): `s` into the `bw x bh` box by `fit`: an exact area average where it shrinks
+/// ([`Canvas::blit_policy_area`]) offline, or live up to [`AREA_LIVE_MAX_PIXELS`]; else nearest ([`Canvas::blit_policy`]).
+fn fit_blit(c: &mut Canvas, s: &Still, bw: u32, bh: u32, fit: SizePolicy, live: bool) {
+    if !live || s.width as u64 * s.height as u64 <= AREA_LIVE_MAX_PIXELS {
+        c.blit_policy_area(s, 0, 0, bw, bh, fit);
+    } else {
+        c.blit_policy(s, 0, 0, bw, bh, fit);
+    }
+}
+
 /// STRIARENDER C5: source picture `p` fitted into a `w x h` box by `fit` NOW, through the same road `reel_rgba` fits a
 /// frame by at show time (`Canvas::blit_policy`: `SizePolicy::place` + yuv_core::scale's ONE `nearest_rows`, bars
 /// `FIELD`); one transient full-size conversion, dropped on return. A picture of the box's size is converted only.
 /// RENDERGUARD (SR1400): `d` is the picture's checked size; its conversion through `guard::rgba_buf` (`budget`).
-fn fit_pic<P: Picture>(p: &P, d: Dims, fit: SizePolicy, w: u32, h: u32, budget: &Budget) -> Result<Fitted, Error> {
+fn fit_pic<P: Picture>(p: &P, d: Dims, fit: SizePolicy, w: u32, h: u32, budget: &Budget, live: bool) -> Result<Fitted, Error> {
     let (sw, sh) = (d.w, d.h);
     let mut full = guard::rgba_buf(d, "picture", budget, 0)?;
     p.rgba_into(&mut full);
@@ -91,7 +109,7 @@ fn fit_pic<P: Picture>(p: &P, d: Dims, fit: SizePolicy, w: u32, h: u32, budget: 
     let dst = fit.place(sw as usize, sh as usize, w as usize, h as usize).dst;
     let mut c = Canvas::new(w, h, Order::Rgba);
     c.rect(0, 0, w as i64, h as i64, FIELD);
-    c.blit_policy(&Still { width: sw, height: sh, rgba: full }, 0, 0, w, h, fit);
+    fit_blit(&mut c, &Still { width: sw, height: sh, rgba: full }, w, h, fit, live); // RESAMPLE-AREA (SR1412)
     Ok(Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: c.px, dst })
 }
 
@@ -327,7 +345,7 @@ fn frame<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: 
         let track = v.track_size();
         let size = v.proxied().then_some(track);
         let fit = run_fit(cx, id);
-        *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size, track, done: false });
+        *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size, track, done: false, live: cx.live });
         cx.report.seeks += 1;
     }
     let r = slot.as_mut().expect("opened above");
@@ -357,7 +375,7 @@ fn pull<V: VideoRun>(r: &mut Run<V>, budget: &Budget) -> Result<Option<Held<V::P
     let (w, h) = p.size();
     let d = Dims::source(Some(r.src), w, h)?;
     Ok(Some(match r.fit {
-        Some((fit, w, h)) => Held::Fit(fit_pic(&p, d, fit, w, h, budget)?),
+        Some((fit, w, h)) => Held::Fit(fit_pic(&p, d, fit, w, h, budget, r.live)?),
         None => Held::Src(p, d),
     }))
 }
@@ -428,7 +446,7 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
     let v = src.open_video(id, key, false)?;
     let track = v.track_size();
     let fit = run_fit(cx, id);
-    *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size: None, track, done: false });
+    *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size: None, track, done: false, live: cx.live });
     cx.report.seeks += 1;
     let r = slot.as_mut().expect("opened above");
     loop {
@@ -511,7 +529,7 @@ fn reel_rgba<S: Source>(cx: &mut Cx, src: &mut S, id: SourceId, f: &Shot<<S::V a
     }
     let mut c = Canvas::new(bx.0, bx.1, Order::Rgba);
     c.rect(0, 0, bx.0 as i64, bx.1 as i64, FIELD);
-    c.blit_policy(&Still { width: now.0, height: now.1, rgba }, 0, 0, bx.0, bx.1, fit);
+    fit_blit(&mut c, &Still { width: now.0, height: now.1, rgba }, bx.0, bx.1, fit, cx.live); // RESAMPLE-AREA (SR1412)
     Ok((c.px, bx.0, bx.1))
 }
 
