@@ -1,0 +1,28 @@
+# SR1411 go-reds (one mutant each, by name, restored and cmp-checked; load < 6 before each)
+```
+  load=2.41 avail=15013
+A1 the reciprocal floored: rc=101 ['test scale::box_kats::resamplearea_recip_is_exact ... FAILED'] ['unaos/libs/media/yuv_core/src/scale.rs:541:17:']
+  restored True
+  load=2.41 avail=14953
+A2 the split weight wrong: rc=101 ['test scale::box_kats::resamplearea_constant_stays_constant ... FAILED'] ['unaos/libs/media/yuv_core/src/scale.rs:567:17:']
+  restored True
+  load=2.41 avail=15017
+A3 no half-up: rc=101 ['test scale::box_kats::resamplearea_checker_is_the_exact_mid ... FAILED'] ['unaos/libs/media/yuv_core/src/scale.rs:576:9:']
+  restored True
+  load=2.41 avail=15065
+A4 the integer path weighted by the ratio: rc=101 ['test scale::box_kats::resamplearea_streaming_equals_the_closed_form ... FAILED'] ['unaos/libs/media/yuv_core/src/scale.rs:607:13:']
+  restored True
+  load=2.41 avail=15049
+A5 an upscale admitted: rc=0 ['test scale::box_kats::resamplearea_outside_the_precondition_does_nothing ... ok'] []
+  restored True
+  load=2.41 avail=15022
+A6 a refusal not fallen through: rc=101 ['test view::resamplearea_tests::resamplearea_anything_but_a_shrink_is_blit_policy ... FAILED'] ['unaos/libs/media/timeline_core/src/view.rs:13967:9:']
+  restored True
+  load=2.39 avail=14953
+A0 (the strengthened test, no mutant): rc=0 ['test scale::box_kats::resamplearea_outside_the_precondition_does_nothing ... ok'] []
+  restored True
+  load=2.39 avail=14951
+A5 an upscale admitted: rc=101 ['test scale::box_kats::resamplearea_outside_the_precondition_does_nothing ... FAILED'] ['unaos/libs/media/yuv_core/src/scale.rs:634:13:']
+  restored True
+```
+A5's first run was not discriminating (its upscale case was ALSO refused for short scratch); the test got scratch for every shape so only the precondition refuses (A0: passes unmutated), then A5 went red.

@@ -11,7 +11,7 @@
 
 use alloc::vec::Vec;
 
-use super::{AudioRun, Error, Source};
+use super::{not_yet, AudioRun, Error, Source};
 use crate::schedule::{self, AudioRun as Run, Layer};
 use crate::{Kind, SourceId, Timeline};
 use audio_core::resample::{self, Sinc};
@@ -77,6 +77,10 @@ pub(crate) struct Aud<A: AudioRun> {
     /// RENDERGUARD-PTS (SR1402): a block read whose first frame (`at`, source sample) lies past the sample asked for,
     /// waiting in `block` (`frames` of it): the hole before it is laid only as far as asked.
     pend: Option<(i64, usize)>,
+    /// LIVEGROW (SR1431): its source grows this call (a read's `Ok(None)` is "not yet"); the run index that opened it (a
+    /// first chunk retried after a wait does not reopen it).
+    growing: bool,
+    tag: usize,
 }
 
 impl<A: AudioRun> Aud<A> {
@@ -132,6 +136,7 @@ impl<A: AudioRun> Aud<A> {
                 self.block.resize(CHUNK * ch, 0.0);
             }
             match self.a.read(&mut self.block)? {
+                None if self.growing => return Err(not_yet(self.src)), // LIVEGROW (SR1431): not the end, `soft` included
                 None => self.done = true,
                 Some((_, 0)) => {}
                 // RENDERGUARD (SR1400): a read claiming more frames than `block` holds is refused, never sliced
@@ -180,6 +185,23 @@ impl<A: AudioRun> Aud<A> {
         self.buf_at += n.max(0);
         Ok(out)
     }
+    /// LIVEGROW (SR1431): the fills [`Aud::take_at`] of the same arguments makes, and nothing drained: the two-phase
+    /// chunk's first phase (a wait here loses no sample; the take that follows cannot wait).
+    fn prepare(&mut self, out_start: i64, n: i64, out_rate: u32) -> Result<(), Error> {
+        if self.rate == out_rate {
+            return self.fill(out_start + n, false);
+        }
+        if n <= 0 {
+            return Ok(());
+        }
+        if self.rs.as_ref().map(|s| s.rates()) != Some((self.rate, out_rate)) {
+            self.rs = Some(Sinc::new(self.rate, out_rate, self.ch));
+        }
+        let h = self.rs.as_ref().expect("built above").delay() as i64;
+        let (i1, _, _) = resample::linear_pos(out_start + n - 1, self.rate, out_rate);
+        self.fill(i1 + 1, false)?;
+        self.fill(i1 + h + 1, true)
+    }
     /// Output samples `out_start..out_start + n` at `out_rate`: the source's own when the rates agree, else the sinc.
     fn take_at(&mut self, out_start: i64, n: i64, out_rate: u32) -> Result<Vec<f32>, Error> {
         if self.rate == out_rate {
@@ -209,21 +231,28 @@ pub(crate) struct Mix<'a> {
     pub seeks: &'a mut u64,
     /// Frames a reversed layer reads per window (`usize::MAX`: the whole run, one read).
     pub rev_chunk: usize,
+    /// LIVEGROW (SR1431): the sources growing this call; the run being mixed (its index).
+    pub growing: &'a [SourceId],
+    pub ri: usize,
 }
 
 /// Source `src`'s audio opened at the keyframe at or before `t_ns - pre-roll` (`seek` when there is no pre-roll).
 fn open<S: Source>(m: &mut Mix, src: &mut S, id: SourceId, t_ns: i64, seek: Option<i64>) -> Result<Aud<S::A>, Error> {
     let f = src.facts(m.tl, id).and_then(|f| f.audio).ok_or(Error::NoStream(id, Kind::Audio))?;
-    let key = match seek {
+    let key = match seek.filter(|&k| k != super::PENDING_KEY) {
         Some(k) if f.preroll == 0 => k,
         _ => {
             let pre = f.preroll as i64 * 1_000_000_000 / f.rate.max(1) as i64; // < 2^32 x 10^9 < 2^63
-            src.keyframe_ns(id, Kind::Audio, t_ns.saturating_sub(pre)).ok_or(Error::NoStream(id, Kind::Audio))?
+            match src.keyframe_ns(id, Kind::Audio, t_ns.saturating_sub(pre)) {
+                Some(k) => k,
+                None if m.growing.contains(&id) => return Err(not_yet(id)), // LIVEGROW (SR1431): not buffered yet
+                None => return Err(Error::NoStream(id, Kind::Audio)),
+            }
         }
     };
     let a = src.open_audio(id, key, m.ch)?;
     *m.seeks += 1;
-    Ok(Aud { src: id, origin: a.origin_ns(), rate: a.rate(), ch: a.channels().max(1) as usize, a, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None, kept: None, block: Vec::new(), pend: None })
+    Ok(Aud { src: id, origin: a.origin_ns(), rate: a.rate(), ch: a.channels().max(1) as usize, a, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None, kept: None, block: Vec::new(), pend: None, growing: m.growing.contains(&id), tag: m.ri })
 }
 
 /// The per-layer state a run carries across its chunks: a reversed layer's window.
@@ -265,10 +294,49 @@ pub(crate) fn mix_chunk<S: Source>(
         rev.clear();
         rev.resize_with(run.layers.len(), RevWin::default);
     }
+    // LIVEGROW (SR1431): this call's answer on every slot; a first chunk retried after a wait does not reopen a slot
+    // this run opened
+    for a in auds.iter_mut().flatten() {
+        a.growing = m.growing.contains(&a.src);
+    }
+    let opens = |j0: i64, l: &Layer, lo: Option<i64>, a: &Option<Aud<S::A>>, ri: usize| {
+        j0 == 0 && lo.is_none() && (l.seek.is_some() || a.as_ref().map(|a| a.src) != Some(l.src)) && !a.as_ref().is_some_and(|a| a.src == l.src && a.tag == ri)
+    };
+    // LIVEGROW (SR1431): THE TWO-PHASE CHUNK. When a layer's source grows, every layer is first opened and FILLED to
+    // what its take will read (`prepare`; nothing drained), so a wait loses no sample of any layer; the takes below
+    // then cannot wait. A reversed or kept-pitch layer on a growing source is refused by name (it cannot pause).
+    if run.layers.iter().any(|l| m.growing.contains(&l.src)) {
+        for (li, l) in run.layers.iter().enumerate() {
+            let si = if run.under(li) { tracks + l.track } else { l.track };
+            let lo = run.reverse_lo(m.tl, li);
+            let growing = m.growing.contains(&l.src);
+            let q = run.layer_rate(m.tl, li);
+            let kept_layer = run.layer_clip(m.tl, li).is_some_and(|c| c.keep_pitch && q != 0x1_0000 && q != 0);
+            if growing && lo.is_some() {
+                return Err(Error::Growing { src: l.src, what: "reverse" });
+            }
+            if growing && kept_layer {
+                return Err(Error::Growing { src: l.src, what: "kept pitch" });
+            }
+            if lo.is_some() || kept_layer {
+                continue; // a fixed source's reversed / kept layer: it cannot wait
+            }
+            if opens(j0, l, lo, &auds[si], m.ri) {
+                auds[si] = Some(open(m, src, l.src, m.tl.tb.to_ns(l.src_t), l.seek)?);
+            }
+            let a = auds[si].as_mut().expect("opened above");
+            if q == 0x1_0000 || q == 0 {
+                a.prepare(samples(m.tl.tb.to_ns(l.src_t), m.rate) + j0, k, m.rate)?;
+            } else {
+                let eff = schedule::rated_hz(m.rate, q);
+                a.prepare(samples(m.tl.tb.to_ns(l.src_t), eff) + j0, k, eff)?;
+            }
+        }
+    }
     for (li, l) in run.layers.iter().enumerate() {
         let si = if run.under(li) { tracks + l.track } else { l.track };
         let lo = run.reverse_lo(m.tl, li);
-        if j0 == 0 && lo.is_none() && (l.seek.is_some() || auds[si].as_ref().map(|a| a.src) != Some(l.src)) {
+        if opens(j0, l, lo, &auds[si], m.ri) {
             auds[si] = Some(open(m, src, l.src, m.tl.tb.to_ns(l.src_t), l.seek)?);
         }
         let pcm = match kept(m, src, run, li, &mut auds[si], s0 + j0, k)? {

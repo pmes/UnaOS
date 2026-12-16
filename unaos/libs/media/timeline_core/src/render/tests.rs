@@ -438,6 +438,7 @@ fn striarender_sound_reverse_and_r2_underrun_and_chunks() {
                 Sound::End => break,
                 Sound::Full => fulls += 1,
                 Sound::Wrote(_) => {}
+                Sound::Waiting { .. } => unreachable!("a fixed source never waits"),
             }
             assert!(fulls < 100_000);
         }
@@ -554,11 +555,15 @@ fn striarender_raster_split_at_half() {
     for (c, p) in row.iter().enumerate() {
         assert_eq!(*p, if c < 16 { &a[..] } else { &b[..] }, "32x24 column {c}");
     }
-    // 33x25: the fit is 33x24 at y 0; column c reads floor(c * 64 / 33): column 16 reads 31 (left), 17 reads 32 (right)
+    // 33x25: the fit is 33x24 at y 0. RESAMPLE-AREA (LEDGER SR1412; was: column 16 reads source column 31, all left, nearest's
+    // pick, the aliased picture): column c covers [c * 64, (c + 1) * 64) in units of 1 / (64 * 33); column 16's
+    // [1024, 1088) takes 32 units of source column 31 (left) and 32 of column 32 (right): the exact mid, half up; every
+    // other column lies wholly on one side.
     let (f, _) = at_raster(&tl, Synth { split: true, ..big() }, Some((33, 25)), false);
     let row: Vec<&[u8]> = f.0[0].1.chunks(4).take(33).collect();
+    let mid: Vec<u8> = a.iter().zip(b.iter()).map(|(&x, &y)| ((x as u32 * 32 + y as u32 * 32 + 32) / 64) as u8).collect();
     for (c, p) in row.iter().enumerate() {
-        assert_eq!(*p, if c <= 16 { &a[..] } else { &b[..] }, "33x25 column {c}");
+        assert_eq!(*p, if c < 16 { &a[..] } else if c == 16 { &mid[..] } else { &b[..] }, "33x25 column {c}");
     }
     // 33x24: the letterbox fit is 32x24 at x 0 (fit's floor and centring); column 32 is FIELD
     let (f, _) = at_raster(&tl, Synth { split: true, ..big() }, Some((33, 24)), false);
@@ -849,4 +854,32 @@ fn chmap_terms_do_not_overflow_at_the_extremes() {
     let worst = (((32768i128 << 16) + 46341 * 2 * 32768) * 2) * k * 65536;
     assert!(worst < i128::MAX >> 8, "the 6 -> 1 product has room: {worst}");
     assert!((65536i128 * k * 65536) < i64::MAX as i128, "the 2 -> 1 product fits i64");
+}
+
+/// RESAMPLE-AREA (LEDGER SR1412): THE LIVE RULE. A split picture (left half colour `a`, right half `b`) fitted to 1 x 1:
+/// offline always area (the mean by the closed form); live (a clock) area up to AREA_LIVE_MAX_PIXELS source pixels, nearest
+/// above (the top-left pixel, `a`): a fixed rule, so the same road gives the same bytes and a 4K preview never stalls.
+#[test]
+fn resamplearea_the_live_rule() {
+    assert_eq!(AREA_LIVE_MAX_PIXELS, 2048 * 2048);
+    let (tl, ids) = tl_of(&[(0, 0, 1, 0)], 1);
+    let (a, b) = (px(ids[0].0, 0), px(ids[0].0 + 3, 0));
+    let mean = |w: u64| -> Vec<u8> {
+        let (na, nb) = (w / 2, w - w / 2); // Pic's split: columns >= w / 2 are `b`
+        a.iter().zip(b.iter()).map(|(&x, &y)| ((x as u64 * na + y as u64 * nb + w / 2) / w) as u8).collect()
+    };
+    let one = |w: u32, live: bool| -> Vec<u8> {
+        let mut src = Synth { size: Some((w, 2048)), split: true, ..Default::default() };
+        let mut r = Renderer::new(&tl, 0..1, &src, &Synth::default(), Budget::UNBOUNDED, Options { raster: Some((1, 1)), ..Options::default() }).unwrap();
+        let mut f = Frames::default();
+        if live {
+            assert_eq!(r.video(&mut src, Some(0), &mut f).unwrap(), Video::Shown(0));
+        } else {
+            r.render_video_all(&mut src, &mut f).unwrap();
+        }
+        f.0[0].1.clone()
+    };
+    assert_eq!(one(2049, false), mean(2049), "offline: area at any size");
+    assert_eq!(one(2049, true), a.to_vec(), "live, one column past 2^22 pixels: nearest (the top-left source pixel)");
+    assert_eq!(one(2048, true), mean(2048), "live at 2^22 pixels: area");
 }

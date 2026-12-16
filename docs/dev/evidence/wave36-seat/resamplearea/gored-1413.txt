@@ -1,0 +1,15 @@
+# SR1413 go-reds (one mutant each, by name, restored and cmp-checked; load < 6 before each)
+```
+  load=5.86 avail=14920
+D1 the band unfitted: rc=101 ['test nle_face::striapacetail_tests::resamplearea_band_paints_the_area_fit ... FAILED'] ['handlers/stria/src/nle_face.rs:10777:9:']
+  restored True
+  load=5.89 avail=14882
+D2 fit_area nearest: rc=101 ['test view::resamplearea_tests::resamplearea_fit_area_paints_as_the_area_road ... FAILED'] ['unaos/libs/media/timeline_core/src/view.rs:14019:9:']
+  restored True
+  load=5.57 avail=15198
+D3 pace_small nearest: rc=101 ['test nle_face::striapacetail_tests::striapacetail_small_paints_same ... FAILED'] ['handlers/stria/src/nle_face.rs:10795:9:']
+  restored True
+  load=4.95 avail=14906
+D4 the live bound ignored: rc=101 ['test view::resamplearea_tests::resamplearea_fit_area_paints_as_the_area_road ... FAILED'] ['unaos/libs/media/timeline_core/src/view.rs:14026:9:']
+  restored True
+```

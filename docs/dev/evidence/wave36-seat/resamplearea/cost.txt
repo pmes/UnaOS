@@ -1,0 +1,22 @@
+# RESAMPLE-AREA — cost per frame, RGBA (load 2.4-5.7 at the time; release unless said)
+
+Prototype in scratch (u64 division per sample), before the exact reciprocal:
+1080p dev: 1920x1080 -> 640x360 RGBA per frame: nearest 2.061287ms, proposed box naive 124.249974ms, proposed box streaming 106.208784ms, proposed box fast 99.394803ms, area_rows (1 plane) 23.236118ms [449770]
+4K dev: 3840x2160 -> 1920x1080 RGBA per frame: nearest 18.262684ms, proposed box naive 620.02145ms, proposed box streaming 537.741912ms, proposed box fast 493.004526ms, area_rows (1 plane) 142.251592ms [1349010]
+1080p release: 1920x1080 -> 640x360 RGBA per frame: nearest 416.108µs, proposed box naive 8.002215ms, proposed box streaming 8.159104ms, proposed box fast 4.951089ms, area_rows (1 plane) 1.452677ms [2248850]
+4K release: 3840x2160 -> 1920x1080 RGBA per frame: nearest 4.275369ms, proposed box naive 50.823017ms, proposed box streaming 50.647521ms, proposed box fast 37.470373ms, area_rows (1 plane) 12.347909ms [6745050]
+
+yuv_core::scale::box_rows as built (SR1411), exact reciprocal (Recip) in place of the per-sample division:
+[resamplearea] 1920x1080 -> 640x360 RGBA per frame: nearest 379.441µs, box_rows 4.150989ms [899240]
+[resamplearea] 3840x2160 -> 1920x1080 RGBA per frame: nearest 4.247051ms, box_rows 24.026871ms [2697750]
+
++ the integer-ratio horizontal path (sw % dw == 0: no straddle, the same S branch-free):
+[resamplearea] 1920x1080 -> 640x360 RGBA per frame: nearest 389.389µs, box_rows 3.556351ms [899240]
+[resamplearea] 3840x2160 -> 1920x1080 RGBA per frame: nearest 3.771285ms, box_rows 22.423841ms [2697750]
+
+Before -> after (release): 1080p -> 640x360  4.95 ms -> 3.56 ms;  4K -> 1080p  37.5 ms -> 22.4 ms (nearest 0.4 / 3.8 ms).
+4K is still over 20 ms. Next step, owed RESAMPLE-AREA-FAST: u32 vertical accumulators whenever 255 * sw * sh < 2^32
+(true up to 16.8 Mpx, i.e. 4K), then row-parallel / SIMD sums. Meanwhile THE RULE for a live render (render's Cx::live:
+a clock drives it): area when the source has at most 2^22 pixels (1440p and below: <= ~3.6 ms at 1080p), nearest above it;
+offline (an export, the host's render) always area. A fixed rule, not a timer: the same picture under the same road is the
+same bytes, and a 4K preview never stutters on the fit.
