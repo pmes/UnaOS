@@ -1,0 +1,25 @@
+# C2: who enables timeline_core's 'oracle' feature (cargo tree -e features -i timeline_core). Normal builds (no dev edges) must not; test builds (dev edges) do.
+== stria: normal + build edges (a face's or library's own build)
+   no 'oracle' anywhere
+== stria: with dev edges (its tests)
+├── timeline_core feature "oracle"
+== nle: normal + build edges (a face's or library's own build)
+   no 'oracle' anywhere
+== nle: with dev edges (its tests)
+├── timeline_core feature "oracle"
+== export_core: normal + build edges (a face's or library's own build)
+   no 'oracle' anywhere
+== export_core: with dev edges (its tests)
+├── timeline_core feature "oracle"
+== timeline_core: normal + build edges (a face's or library's own build)
+   no 'oracle' anywhere
+== timeline_core: with dev edges (its tests)
+├── timeline_core feature "oracle"
+== the whole host workspace, normal + build edges
+   lines naming oracle: 0
+== the kernel (unaos-kernel, crates/kernel/Cargo.toml) with videoplayer, the feature that links timeline_core; normal + build edges, every target:
+timeline_core v0.1.0 (/home/user/exec/striarender/unaos/libs/media/timeline_core)
+└── unaos-kernel v0.1.0 (/home/user/exec/striarender/unaos/crates/kernel)
+    ├── unaos-kernel feature "default" (command-line)
+    └── unaos-kernel feature "videoplayer" (command-line)
+   (no 'timeline_core feature ...' line: the kernel links it with no feature at all, so no oracle)

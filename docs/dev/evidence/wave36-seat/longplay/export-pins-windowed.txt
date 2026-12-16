@@ -1,0 +1,41 @@
+# C1 / C3: export_core's suite with the window set through tests/common/mod.rs's one line (LONGPLAY_WINDOW; unset = whole, run in THE FINAL RUN): every pin byte-identical windowed. G7 (gored-1448.txt) proves the knob took effect (no extension -> red).
+== LONGPLAY_WINDOW=1
+start: load=3.98 load5=3.40 avail=15215 21:31:53
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/8f3880b815e9a769/out/export_core-8f3880b815e9a769)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/drive.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/bed3f52e52355ca2/out/drive-bed3f52e52355ca2)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.95s
+     Running tests/fmp4.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/b024202e03ba8c10/out/fmp4-b024202e03ba8c10)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 560.14s
+     Running tests/kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/0e11fe0809bf0413/out/kat-0e11fe0809bf0413)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+     Running tests/planes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/98f214a3d93cc2da/out/planes-98f214a3d93cc2da)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.89s
+     Running tests/stop.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/9ae104b54d00b144/out/stop-9ae104b54d00b144)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
+     Running tests/stream.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/c0e29e2a576af58c/out/stream-c0e29e2a576af58c)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.39s
+     Running tests/words.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/c87b6e7c59773a96/out/words-c87b6e7c59773a96)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+== LONGPLAY_WINDOW=25
+start: load=3.56 load5=4.99 avail=15182 21:41:32
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/8f3880b815e9a769/out/export_core-8f3880b815e9a769)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/drive.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/bed3f52e52355ca2/out/drive-bed3f52e52355ca2)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.89s
+     Running tests/fmp4.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/b024202e03ba8c10/out/fmp4-b024202e03ba8c10)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 559.04s
+     Running tests/kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/0e11fe0809bf0413/out/kat-0e11fe0809bf0413)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests/planes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/98f214a3d93cc2da/out/planes-98f214a3d93cc2da)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+     Running tests/stop.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/9ae104b54d00b144/out/stop-9ae104b54d00b144)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
+     Running tests/stream.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/c0e29e2a576af58c/out/stream-c0e29e2a576af58c)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.96s
+     Running tests/words.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaR/debug/build/export_core/c87b6e7c59773a96/out/words-c87b6e7c59773a96)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.98s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0

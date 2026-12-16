@@ -13,3 +13,7 @@ audio_core = { path = "../audio_core" }
 pixel_core = { path = "../pixel_core" }
 yuv_core = { path = "../yuv_core" }
 timeline_core = { path = "../timeline_core", default-features = false, features = ["render"] }
+
+[dev-dependencies]
+# AUDIO-RUNS-BY-EDGE (LEDGER SR1449): the per-tick oracle compare, in this crate's tests only (never in a normal build).
+timeline_core = { path = "../timeline_core", default-features = false, features = ["render", "oracle"] }

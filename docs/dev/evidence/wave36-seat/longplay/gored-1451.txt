@@ -1,0 +1,7 @@
+# SR1451 go-reds, by name, each restored and cmp-checked.
+  load=2.72 avail=14826
+H1 every span loaded, whatever the window: rc=101 ['test longplay_host_picture_times_read_by_window ... FAILED'] ['handlers/stria/tests/longplay.rs:212:9:']
+  restored True
+  load=2.83 avail=14791
+H2 the origin not subtracted: rc=101 ['test longplay_host_picture_times_are_the_frame_list ... FAILED'] ['handlers/stria/tests/longplay.rs:256:5:']
+  restored True

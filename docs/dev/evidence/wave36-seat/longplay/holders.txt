@@ -1,0 +1,7 @@
+# C6: every holder of a step or run index across calls, outside timeline_core (working tree at SR1450; the kernel at a764e87ca)
+- handlers/stria/src/nle.rs:513 `rr.steps()` (the first video step, before any play) and :520-537 `next_step()` / `Next::Audio(s, ri)` / `run_pcm(&mut host, ri, ..)`: the host's offline render. Its Options (nle.rs:2953, `..Default::default()`) have keep_back None: no trim. That road calls no trimming entry anyway (next_step, frame and run_pcm never trim), and run_pcm of a dropped run answers None, which the loop already skips (`else { continue }`).
+- unaos/libs/media/export_core/src/drive.rs:98 `r.video_total(src)`: read before play (whole: counted at new; grid: one a tick). The rest of drive is video() / sound(), which hold no index (Video::Shown(t)).
+- unaos/crates/kernel/src/video/quarry/livedir.rs:1050 `t.steps()`: not the renderer (a history step).
+- handlers/stria/src/nle_face.rs, tools/nle/src/main.rs: `schedule::schedule` / `audio_runs` directly (whole lists, unchanged); no Renderer.
+- vessels/stria-view: no Renderer, no schedule.
+- The kernel at a764e87ca: no Renderer; `timeline_core::schedule::schedule` at vplay.rs:1067 (signature unchanged, the whole list) and `vmix::hand_stack`; no index of a Renderer's. No kernel line changes or stops compiling (schedule() and schedule_cadence() keep their signatures).

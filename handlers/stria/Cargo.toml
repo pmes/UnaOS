@@ -35,6 +35,8 @@ text_host = { path = "../../libs/text_host" }
 log = "0.4"
 
 [dev-dependencies]
+# AUDIO-RUNS-BY-EDGE (LEDGER SR1449): the per-tick oracle compare, in this crate's tests only (never in a normal build).
+timeline_core = { path = "../../unaos/libs/media/timeline_core", features = ["oracle"] }
 # start_paused tests (auto-advancing time through the drain-timeout path)
 tokio = { version = "1.53", features = ["rt", "sync", "time", "macros", "test-util"] }
 # AV1PLAYERCOLOUR (SR347): tests/media.rs reuses av1_core's ONE public-vector fetcher by path (it names both crates).

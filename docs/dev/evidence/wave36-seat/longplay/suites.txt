@@ -1,0 +1,53 @@
+# LONGPLAY: THE FINAL RUN, once on SR1451's tree (the wrapper waited for load1 and load5 under 6 and 6000 MB free before each crate; the oracle feature on in every crate's tests)
+== no_std timeline_core
+start: load=2.78 load5=2.08 avail=14775 22:56:34
+    Finished `dev` profile [unoptimized] target(s) in 7.15s
+rc=0
+timeline_core 0 failed; rc=0; start: load=2.89 load5=2.13 avail=14603 22:56:42
+export_core 0 failed; rc=0; start: load=4.67 load5=4.23 avail=14694 23:09:44
+nle 0 failed; rc=0; start: load=3.90 load5=3.79 avail=14791 23:19:29
+stria 1 failed; rc=101; start: load=4.88 load5=4.04 avail=15066 23:19:53
+# the one red: striaentryusage_bare_word_refused_with_usage (stria tests/nle.rs; the known container-font red, not this arc's)
+== timeline_core
+unittests: test result: ok. 941 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 773.22s
+tests/cadence.rs: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/cancel.rs: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/edges.rs: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s
+tests/editlist.rs: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+tests/edits.rs: test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/edl.rs: test result: ok. 69 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+tests/mix.rs: test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+tests/nosel.rs: test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+tests/ops.rs: test result: ok. 612 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+tests/picks.rs: test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+tests/says.rs: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+tests/schedule.rs: test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+tests/seq.rs: test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+tests/setclips.rs: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/transition.rs: test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+== export_core
+unittests: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/drive.rs: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.43s
+tests/fmp4.rs: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 563.20s
+tests/kat.rs: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+tests/planes.rs: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
+tests/stop.rs: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s
+tests/stream.rs: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.79s
+tests/words.rs: test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.94s
+== nle
+unittests: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/cli.rs: test result: ok. 57 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.73s
+tests/export_words_corpus.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.57s
+== stria
+unittests: test result: ok. 309 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.63s
+tests/audio.rs: test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+tests/export_words_corpus.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.15s
+tests/filefacts.rs: test result: ok. 12 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 3.40s
+tests/livegrow.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+tests/longplay.rs: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.43s
+tests/media.rs: test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.23s
+tests/nle.rs: test result: FAILED. 1394 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 94.32s
+tests/nle_export.rs: test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.37s
+tests/onekeys.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/spans_host.rs: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+tests/wordroad.rs: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.30s

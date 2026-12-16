@@ -95,7 +95,7 @@ impl<F: Files> Export<F> {
 pub fn drive<S: Source, F: Files>(r: &mut Renderer<S>, src: &mut S, x: &mut Export<F>, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<(), DriveFail<F::Error>> {
     let fmt = r.format();
     x.set_audio_fmt(fmt);
-    let total = r.steps().iter().filter(|s| s.kind == Kind::Video).count() as u64;
+    let total = r.video_total(src).map_err(DriveFail::Render)?; // LONGPLAY (SR1448): the range's video steps, whole or windowed
     let tb = r.timeline().tb;
     let mut done = 0u64;
     loop {
