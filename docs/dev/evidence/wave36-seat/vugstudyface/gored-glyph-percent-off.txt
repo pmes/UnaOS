@@ -1,0 +1,23 @@
+load-gate: load 3.47 avail 15335 MB at 20:49:04
+    Finished `test` profile [unoptimized] target(s) in 2.27s
+
+running 1 test
+test every_sentence_the_core_says_has_its_glyphs ... FAILED
+
+failures:
+
+---- every_sentence_the_core_says_has_its_glyphs stdout ----
+295 sentences walked
+
+thread 'every_sentence_the_core_says_has_its_glyphs' (19821) panicked at unaos/libs/cad/vugface_core/tests/study_result.rs:292:5:
+characters with no glyph: [('%', "the recovered and reported peaks agree within 1.83 % on the elements around the peak")]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    every_sentence_the_core_says_has_its_glyphs
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 6.30s
+
+error: test failed, to rerun pass `-p vugface_core --test study_result`
+RC 101

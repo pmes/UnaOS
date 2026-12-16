@@ -1,0 +1,23 @@
+load-gate: load 3.47 avail 15243 MB at 20:49:01
+    Finished `test` profile [unoptimized] target(s) in 2.09s
+
+running 1 test
+test the_safety_sentence_claims_no_more_than_the_estimate ... FAILED
+
+failures:
+
+---- the_safety_sentence_claims_no_more_than_the_estimate stdout ----
+
+thread 'the_safety_sentence_claims_no_more_than_the_estimate' (19751) panicked at unaos/libs/cad/vugface_core/tests/study_result.rs:170:5:
+assertion failed: w(lo + 1e-9,
+        EstimateFrom::Check).ends_with("close to 1: within the estimate 5.00 %, it cannot be said whether the part yields")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_safety_sentence_claims_no_more_than_the_estimate
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p vugface_core --test study_result`
+RC 101
