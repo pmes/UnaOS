@@ -5015,6 +5015,7 @@ dependencies = [
  "keyname_core",
  "libm",
  "pixel_core",
+ "timeline_core",
  "yuv_core",
 ]
 

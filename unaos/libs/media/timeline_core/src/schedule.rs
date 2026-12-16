@@ -240,8 +240,19 @@ impl AudioRun {
     }
 }
 
-/// NLE4: the audio mix runs for output ticks `range` (see the module docs).
+/// NLE4: the audio mix runs for output ticks `range` (see the module docs). AUDIO-RUNS-BY-EDGE (LEDGER SR1449): each run's
+/// end is found by edge, not by tick (see the named tail block); the per-tick walk is the oracle under `test` / `oracle`.
 pub fn audio_runs(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Result<Vec<AudioRun>, ScheduleError> {
+    let runs = runs_of(tl, range.clone(), idx, true)?;
+    #[cfg(any(test, feature = "oracle"))]
+    if range.end.saturating_sub(range.start) <= ORACLE_MAX_TICKS {
+        assert_eq!(runs, audio_runs_ticked(tl, range, idx)?, "AUDIO-RUNS-BY-EDGE (SR1449): the edge walk differs from the tick walk");
+    }
+    Ok(runs)
+}
+
+/// NLE4's run walk; `by_edge` (SR1449) finds a run's end by edge, else tick by tick (the oracle).
+fn runs_of(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex, by_edge: bool) -> Result<Vec<AudioRun>, ScheduleError> {
     let on = tl.playing(); let tl: &Timeline = &on; check(tl, &range, idx)?; // STRIACLIPDISABLE (SR9199): an off clip is not there (lib.rs tail `Timeline::playing`)
     let tracks: Vec<usize> = tl.active_tracks().filter(|&i| tl.tracks[i].kind == Kind::Audio).collect(); // STRIATRACKMUTESOLO (SR837): only the active audio tracks mix
     if !tl.tracks.iter().any(|t| t.kind == Kind::Audio) { // STRIATRACKMUTESOLO (SR837): every audio track muted is silent runs, not none
@@ -268,13 +279,20 @@ pub fn audio_runs(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Re
     // NLE3b: the same for each track's UNDER layer (the outgoing's handle inside a crossfade).
     let mut xnext: Vec<Option<(SourceId, i64)>> = alloc::vec![None; tl.tracks.len()];
     let mut out = Vec::new();
+    let edges = if by_edge { Edges::of(tl, &tracks, &range) } else { Edges::default() }; // SR1449
     let mut t = range.start;
     while t < range.end {
         let here = key(t); let phere = pan_piece(tl, &tracks, t); let uhere = under_pan_piece(tl, &tracks, t); // STRIAPANAUTOWRITE (SR9084): a keyed outgoing clip's pan splits the under layer's runs (file tail); STRIAPANAUTOMATION (SR9050): an automated clip's pan splits runs too (file tail)
-        let mut end = t + 1;
-        while end < range.end && key(end) == here && pan_piece(tl, &tracks, end) == phere && under_pan_piece(tl, &tracks, end) == uhere {
-            end += 1;
-        }
+        let same = |m: i64| key(m) == here && pan_piece(tl, &tracks, m) == phere && under_pan_piece(tl, &tracks, m) == uhere;
+        let end = if by_edge {
+            edges.run_end(t, range.end, &same) // SR1449: by edge
+        } else {
+            let mut end = t + 1;
+            while end < range.end && same(end) {
+                end += 1;
+            }
+            end
+        };
         let mut layers = Vec::new();
         for (k, &ti) in tracks.iter().enumerate() {
             match here[k] {
@@ -1735,3 +1753,139 @@ fn picture_ticks(tl: &Timeline, idx: &dyn SourceIndex, src: SourceId, first: i64
     ticks.dedup();
     Some(ticks)
 }
+
+// ---- AUDIO-RUNS-BY-EDGE (LEDGER SR1449): a run's end found by edge, not by tick (named tail block) ----
+// THE RULE. A run is the longest stretch from `t` over which the run key (each audio track's clip, fade segment and fade
+// word), the pan pieces and the under pan pieces equal their value at `t`. Bisection finds the first change of a stretch
+// exactly when NO COMPONENT RETURNS to an earlier value inside it. [`Edges`] holds the STRUCTURAL edges that cut the range
+// into such stretches: each audio clip's start and end (between them the clip index is fixed; "no clip" can return, so
+// those edges are needed), and, for every gain-envelope and pan point (source ticks), EVERY timeline tick whose span
+// `src_at(t)..src_at(t + 1)` touches the point (and one either side), mapped through the clip's monotone clock by binary
+// search (a ramp test and a pan can flip back across a point; between points a ramp test is fixed and a pan is one
+// segment's rounded line through a monotone clock). What needs no edge, because it never returns: the fade segment (0, 1,
+// 2 in order), a linear fade's word (0 then -1, once), an equal-power or ramping word (`t + 1`, never repeated), a fade to
+// silence (after its clip's end, then none). So "equal at both ends" means "equal throughout", and the first change in a
+// stretch is found by bisection. A structural edge where nothing changes continues the run. A
+// run costs O(edges + log ticks) evaluations of the key, whatever the tick: a 2-hour flat clip is one run on an ns
+// timeline. The per-tick walk ([`audio_runs_ticked`], private unless `test` or the `oracle` feature) is the oracle:
+// [`audio_runs`] is compared with it under that cfg when the range is at most [`ORACLE_MAX_TICKS`]; a kernel or face build
+// carries neither the walk nor the compare.
+
+/// SR1449: the longest range the oracle re-walks tick by tick (2^20 ticks).
+#[cfg(any(test, feature = "oracle"))]
+pub const ORACLE_MAX_TICKS: i64 = 1 << 20;
+
+/// SR1449: the per-tick run walk (the oracle).
+#[cfg(any(test, feature = "oracle"))]
+pub fn audio_runs_ticked(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Result<Vec<AudioRun>, ScheduleError> {
+    runs_of(tl, range, idx, false)
+}
+
+/// SR1449: the structural edges of a range: single ticks (`at`, sorted) and stretches where every tick is one (`dense`,
+/// inclusive, sorted and merged).
+#[derive(Debug, Default)]
+struct Edges {
+    at: Vec<i64>,
+    dense: Vec<(i64, i64)>,
+}
+
+impl Edges {
+    fn of(tl: &Timeline, tracks: &[usize], range: &Range<i64>) -> Edges {
+        let mut e = Edges::default();
+        let (lo, hi) = (range.start, range.end);
+        for &ti in tracks {
+            for c in &tl.tracks[ti].clips {
+                e.at.extend([c.at, c.end()]);
+                let pts = c.gain_env.points().iter().map(|p| p.0).chain(c.pan_keys.points().iter().map(|p| p.0));
+                for p in pts {
+                    if let Some(d) = touching(c, p, lo, hi) {
+                        e.dense.push(d);
+                    }
+                }
+            }
+        }
+        e.at.retain(|&x| x > lo && x < hi);
+        e.at.sort_unstable();
+        e.at.dedup();
+        e.dense.sort_unstable();
+        let mut merged: Vec<(i64, i64)> = Vec::new();
+        for (a, b) in e.dense.drain(..) {
+            match merged.last_mut() {
+                Some(m) if a <= m.1.saturating_add(1) => m.1 = m.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        e.dense = merged;
+        e
+    }
+
+    /// The first structural edge after `lo` (`i64::MAX`: none).
+    fn next(&self, lo: i64) -> i64 {
+        let p = self.at.get(self.at.partition_point(|&x| x <= lo)).copied().unwrap_or(i64::MAX);
+        let k = self.dense.partition_point(|d| d.1 < lo.saturating_add(1));
+        let d = match self.dense.get(k) {
+            Some(&(a, _)) if a <= lo.saturating_add(1) => lo.saturating_add(1),
+            Some(&(a, _)) => a,
+            None => i64::MAX,
+        };
+        p.min(d)
+    }
+
+    /// The end of the run starting at `t` (`same(t)` holds): the first tick in `t + 1..end` where `same` fails, else `end`.
+    fn run_end(&self, t: i64, end: i64, same: &dyn Fn(i64) -> bool) -> i64 {
+        let mut lo = t;
+        loop {
+            let e = self.next(lo).min(end).max(lo + 1);
+            if !same(e - 1) {
+                // monotone over lo..e: bisect for the first change (same(a), !same(b))
+                let (mut a, mut b) = (lo, e - 1);
+                while b - a > 1 {
+                    let m = a + (b - a) / 2;
+                    if same(m) {
+                        a = m;
+                    } else {
+                        b = m;
+                    }
+                }
+                return b;
+            }
+            if e >= end || !same(e) {
+                return e;
+            }
+            lo = e;
+        }
+    }
+}
+
+/// SR1449: the timeline ticks of `lo - 1..=hi` whose source span touches point `p` of clip `c` (its clock `src_at` is
+/// monotone: rising, or falling when reversed), widened by one tick each side; `None` when no tick does.
+fn touching(c: &crate::Clip, p: i64, lo: i64, hi: i64) -> Option<(i64, i64)> {
+    let kt = |t: i64| c.src_at(t);
+    let span = |t: i64| {
+        let (a, b) = (kt(t), kt(t.saturating_add(1)));
+        let (l, h) = (a.min(b), a.max(b));
+        (l, h.max(l.saturating_add(1)))
+    };
+    // the first tick in lo-1..=hi where a monotone predicate turns true (hi + 1: never)
+    let first = |pred: &dyn Fn(i64) -> bool| {
+        let (mut a, mut b) = (lo.saturating_sub(1), hi.saturating_add(1));
+        while a < b {
+            let m = a + (b - a) / 2;
+            if pred(m) {
+                b = m;
+            } else {
+                a = m + 1;
+            }
+        }
+        a
+    };
+    // touching: span.0 <= p <= span.1. Forward: span rises, so "span.1 >= p" turns true and "span.0 > p" turns true later.
+    let (a, b) = if c.reverse {
+        (first(&|t| span(t).0 <= p), first(&|t| span(t).1 < p).saturating_sub(1))
+    } else {
+        (first(&|t| span(t).1 >= p), first(&|t| span(t).0 > p).saturating_sub(1))
+    };
+    let (a, b) = (a.max(lo.saturating_sub(1)), b.min(hi));
+    (a <= b).then(|| (a.saturating_sub(1), b.saturating_add(1)))
+}
+

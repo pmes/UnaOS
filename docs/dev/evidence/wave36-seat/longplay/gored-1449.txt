@@ -1,0 +1,22 @@
+# SR1449 go-reds, by name, each restored and cmp-checked. First pass (E1, E2 green: the fade and crossfade edges were not needed, since those components never return; removed, and the rule reworded):
+  load=3.12 avail=14683
+E1 the fade-out start edge dropped: rc=0 ['test audiorunsbyedge_equals_the_tick_walk_on_random_timelines ... ok'] []
+  restored True
+  load=3.42 avail=14298
+E2 crossfade / fade-to-silence edges dropped: rc=0 ['test audiorunsbyedge_equals_the_tick_walk_on_random_timelines ... ok'] []
+  restored True
+  load=4.13 avail=14988
+E3 gain / pan point edges dropped: rc=101 ['test audiorunsbyedge_equals_the_tick_walk_on_random_timelines ... FAILED'] ['unaos/libs/media/timeline_core/src/schedule.rs:249:9:']
+  restored True
+# Probe: the oracle runs in an integration test (self dev-dependency): every run to the range end -> the compare panics
+probe: rc=101 test a_gap_is_a_run_with_no_layers FAILED at schedule.rs:249 (the oracle's assert_eq)
+# The second pass. Its first attempt hit the host's full disk (rc=101 with no test lines: void) and was rerun after space was freed:
+  load=3.1 avail=14845
+E3 gain / pan point edges dropped: rc=101 ['test audiorunsbyedge_equals_the_tick_walk_on_random_timelines ... FAILED'] ['unaos/libs/media/timeline_core/src/schedule.rs:249:9:']
+  restored True
+  load=3.14 avail=14908
+E4 clip start / end edges dropped: rc=101 ['test audiorunsbyedge_equals_the_tick_walk_on_random_timelines ... FAILED'] ['unaos/libs/media/timeline_core/src/schedule.rs:249:9:']
+  restored True
+  load=3.36 avail=14928
+E5 bisection replaced by the stretch end: rc=101 ['test audiorunsbyedge_equals_the_tick_walk_on_random_timelines ... FAILED'] ['unaos/libs/media/timeline_core/src/schedule.rs:249:9:']
+  restored True
