@@ -5203,7 +5203,7 @@ fn striaexportpresets_proxy_is_the_tables_encoder() {
     assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     assert!(face.wait_export());
     let line = face.notes.error.take().expect("the result line");
-    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + aac:64 in "), "{line}");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" preset proxy: h264 + aac:64 crf=32 scale=1/2 in "), "{line}"); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     let p = preset_named("proxy").unwrap();
     let (tl, src) = synth_fixture();
     std::fs::create_dir_all(&direct).unwrap();
@@ -5220,16 +5220,16 @@ fn striaexportpresets_refused_by_name() {
     let mut face = nlefaceexport_face(tl, src);
     let d = root.display().to_string();
     for (v, want) in [
-        (format!("export {d} --preset"), "export: --preset needs one of web|archive|proxy".to_string()),
-        (format!("export {d} --preset gif"), "export: unknown preset gif (web|archive|proxy)".to_string()),
-        (format!("export {d} png --preset web"), "export: --preset web takes only [<dir>]".to_string()),
+        (format!("export {d} --preset"), "export: --preset: a value is required".to_string()), // STRIAEXPORTWORDS (SR1419, F3): the table's one sentence
+        (format!("export {d} --preset gif"), "export: --preset gif: one of web|archive|proxy".to_string()), // F3: the table's one sentence
+        // F4: `export <d> png --preset web` left this list: the preset written last wins (export_words_corpus pins it)
     ] {
         assert!(face.verb(&v), "{v}");
         assert_eq!(face.notes.error.take(), Some(want), "{v}");
         assert!(!face.exporting() && !root.exists(), "{v}: a refused preset makes nothing");
     }
     assert!(face.verb(&format!("export {d} png wav extra")));
-    assert!(face.notes.error.take().is_some_and(|u| u.starts_with("export: usage: export [--all] [<dir>] [") && u.contains(" [--preset web|archive|proxy | [qp N]")), "the usage names the presets, one alternation with the rate words (keeperfix SR10234)"); // fold3-trunk: SR1076 / SR1091's rate words follow the preset words
+    assert!(face.notes.error.take().is_some_and(|u| u.starts_with("export: usage: export [--all] [<dir>] [") && u.contains(" [--preset web|archive|proxy] [mkv]")), "the usage names the presets, then THE table's words (STRIAEXPORTWORDS SR1419)"); // fold3-trunk: SR1076 / SR1091's rate words follow the preset words
 }
 
 // ---- STRIASLIPVIEW (LEDGER SR858): the slip drag previews the clip's new first and last frame (named tail block) ----
@@ -10047,10 +10047,10 @@ fn striaexportpresetsmore_bare_export_takes_the_pick() {
     assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     assert!(face.wait_export());
     let line = face.notes.error.take().expect("the result line");
-    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + aac:64 in "), "{line}");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" preset proxy: h264 + aac:64 crf=32 scale=1/2 in "), "{line}"); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     assert!(face.verb(&format!("export {} --preset proxy", named.display())));
     assert!(face.wait_export());
-    assert!(face.notes.error.take().is_some_and(|l| l.contains(" h264 + aac:64 in ")));
+    assert!(face.notes.error.take().is_some_and(|l| l.contains(" preset proxy: h264 + aac:64 crf=32 scale=1/2 in "))); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     assert_eq!(std::fs::read(picked.join("movie.mp4")).unwrap(), std::fs::read(named.join("movie.mp4")).unwrap(), "the pick is SR871's --preset, byte-exact");
     println!("striaexportpresetsmore: picked proxy {line}");
 }
@@ -11951,7 +11951,7 @@ fn striaexportpresetsnext_face_proxy_is_the_scaled_table_encoder() {
     assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     assert!(face.wait_export());
     let line = face.notes.error.take().expect("the result line");
-    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + aac:64 in "), "{line}");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" preset proxy: h264 + aac:64 crf=32 scale=1/2 in "), "{line}"); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     let p = preset_named("proxy").unwrap();
     let (tl, src) = synth_fixture();
     std::fs::create_dir_all(&direct).unwrap();
@@ -32799,7 +32799,7 @@ fn striaexportagainopts_replays_the_preset_settings() {
     assert!(f.verb(&format!("export --all {} --preset proxy", a.display())));
     assert_eq!(f.wait_exports(), 1);
     let first = f.notes.error.take().expect("the first line");
-    assert!(first.starts_with("export: 35 frames, ") && first.contains(" h264 + aac:64 in "), "{first}");
+    assert!(first.starts_with("export: 35 frames, ") && first.contains(" preset proxy: h264 + aac:64 crf=32 scale=1/2 in "), "{first}"); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     let bytes = std::fs::read(a.join("movie.mp4")).unwrap();
     let _ = std::fs::remove_dir_all(&a);
     assert!(f.verb("export-again"));
@@ -32824,7 +32824,7 @@ fn striaexportagainopts_queued_preset_replays_its_settings() {
     assert!(f.export_skip());
     assert_eq!(f.wait_exports(), 2);
     let line = f.notes.error.take().expect("the queued job's line");
-    assert!(line.contains(" h264 + aac:64 in "), "{line}");
+    assert!(line.contains(" preset proxy: h264 + aac:64 crf=32 scale=1/2 in "), "{line}"); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     let bytes = std::fs::read(b.join("movie.mp4")).unwrap();
     let _ = std::fs::remove_dir_all(&b);
     assert!(f.verb("export-again"));
@@ -32966,7 +32966,7 @@ fn striaexportpresetuser_export_takes_user_row() {
     assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     assert!(face.wait_export());
     let line = face.notes.error.take().expect("the result line");
-    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + aac:48 in "), "{line}");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" preset tiny: h264 + aac:48 crf=40 scale=1/4 in "), "{line}"); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     let p = *face.preset_table().iter().find(|p| p.name == "tiny").unwrap();
     let (tl, src) = synth_fixture();
     std::fs::create_dir_all(&direct).unwrap();
@@ -32997,9 +32997,9 @@ fn striaexportpresetuser_unknown_names_every_row() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src).with_export_presets("tiny: h264 + aac:48 crf=40 scale=1/4\nlossless: png + wav");
     assert!(face.verb(&format!("export {} --preset gif", nlefaceexport_dir("user-gif").display())));
-    assert_eq!(face.notes.error.take().as_deref().map(|l| l.contains("unknown preset gif (web|archive|proxy|tiny|lossless)")), Some(true));
+    assert_eq!(face.notes.error.take().as_deref().map(|l| l.contains("--preset gif: one of web|archive|proxy|tiny|lossless")), Some(true)); // STRIAEXPORTWORDS (SR1419, F3)
     assert!(face.verb(&format!("export {} --preset", nlefaceexport_dir("user-none").display())));
-    assert_eq!(face.notes.error.take().as_deref().map(|l| l.contains("--preset needs one of web|archive|proxy|tiny|lossless")), Some(true));
+    assert_eq!(face.notes.error.take().as_deref().map(|l| l.contains("--preset: a value is required")), Some(true)); // STRIAEXPORTWORDS (SR1419, F3): a missing value's one sentence
 }
 
 // ---- STRIAEXPORTQUEUEREORDER (LEDGER SR9922): the waiting entries in order (named tail block) ----
@@ -33437,8 +33437,9 @@ fn striaexportloneaudio_lone_words_no_doc() {
     println!("striaexportloneaudio: 5 lone audio words ask for the directory, 2 bad rates refused by name");
 }
 
-/// A picked preset leaves a lone audio word as the audio; `--preset` beside a lone audio or format word is refused by
-/// SR871's own text (both made a directory of that word before).
+/// A picked preset leaves a lone audio word as the audio. STRIAEXPORTWORDS (SR1419, F4; was SR871's `--preset <p> takes only
+/// [<dir>]`): `--preset` after a lone audio or format word is taken, the preset written last wins, and with no document the
+/// next word the verb reads is the directory's (neither ever makes a directory of that word).
 #[test]
 fn striaexportloneaudio_preset_keeps_lone_audio() {
     let (tl, src) = synth_fixture();
@@ -33451,10 +33452,10 @@ fn striaexportloneaudio_preset_keeps_lone_audio() {
     assert!(face.notes.error.take().is_some_and(|e| e.starts_with("export: aac rate \"0\": ")), "a bad rate under a picked preset");
     for w in ["aac", "none", "png", "h264"] {
         assert!(face.verb(&format!("export {w} --preset web")));
-        assert_eq!(face.notes.error.take().as_deref(), Some("export: --preset web takes only [<dir>]"), "{w}");
+        assert_eq!(face.notes.error.take().as_deref(), Some("export: no directory (no document path)"), "{w}: taken (F4), the directory next");
         assert!(!face.exporting() && !std::path::Path::new(w).exists(), "{w}: no job, no directory");
     }
-    println!("striaexportloneaudio: the picked preset keeps the lone audio; --preset beside a lone audio / format word refused");
+    println!("striaexportloneaudio: the picked preset keeps the lone audio; --preset after a lone audio / format word wins (F4)");
 }
 
 /// `export marker <audio>` reads the lone word as the audio too (the one `export_audio_word`): no document asks for
@@ -35726,8 +35727,8 @@ fn striafaceusageexact_export_usage_is_the_tables() {
     assert!(face.verb("export a b c d"));
     let u = face.notes.error.take().expect("the usage refusal");
     let audio: Vec<String> = AUDIO_NAMES.iter().map(|w| if *w == "aac" { "aac[:KBPS]".to_string() } else { w.to_string() }).collect();
-    let plan = " | [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]]"; // keeper fold SR10233: trunk's rate and plan words (SR1076 / SR1091) follow the tables; keeperfix SR10234: in the preset's group, the other side of its `|`
-    let want = format!("export: usage: export [--all] [<dir>] [{}] [{}] [--preset {}{plan}", VIDEO_NAMES.join("|"), audio.join("|"), preset_words());
+    let plan = " [mkv] [crash-safe] [bitrate KBPS] [crf N] [qp N] [gop N] [scenecut [K]] [min-keyint N] [aq [K]] [bframes N] [hrd] [two-pass] [qcomp F] [cplxblur N] [qblur F] [qpstep N] [pass2 k=v,...] [scale N] [range IN..OUT]"; // STRIAEXPORTWORDS (SR1419): THE table's face words, in table order
+    let want = format!("export: usage: export [--all] [<dir>] [{}] [{}] [--preset {}]{plan}", VIDEO_NAMES.join("|"), audio.join("|"), preset_words());
     assert_eq!(u, want, "the usage is the tables, exactly");
     let groups: Vec<&str> = u.strip_suffix(plan).unwrap_or(&u).split(" [").skip(1).map(|g| g.strip_suffix(']').unwrap_or(g)).collect();
     assert_eq!(groups.len(), 5, "{u}");
@@ -36172,7 +36173,7 @@ fn redreview_save_keeps_an_unrelated_error() {
 
 #[test]
 fn face_export_twopass_words_parse_as_the_cli() {
-    use stria::nle_export::{Pass2Cli, pass2_cli_of, qblur_of, qcomp_of, qpstep_of};
+    use stria::nle_export::{H264Opts, qblur_of, qcomp_of, qpstep_of, words};
     use stria::nle_face::export_plan_of;
     let p = export_plan_of("out/ h264 bitrate 400 two-pass qcomp 0.6 qblur 1 cplxblur 10 qpstep 2").expect("the plan words");
     assert!(p.two_pass);
@@ -36182,8 +36183,9 @@ fn face_export_twopass_words_parse_as_the_cli() {
     assert_eq!((p.opts.qblur_q8, qblur_of("1")), (Some(256), Some(256)));
     assert_eq!(p.opts.cplxblur, Some(10));
     assert_eq!((p.opts.qpstep, qpstep_of("2")), (Some(2), Some(2)));
-    let cli = pass2_cli_of("qcomp=0.6,qblur=1,cplxblur=10,qpstep=2").expect("the CLI's --pass2 of the same four");
-    assert_eq!(Pass2Cli { qcomp: p.opts.qcomp, cplxblur: p.opts.cplxblur, qblur_q8: p.opts.qblur_q8, qpstep: p.opts.qpstep }, cli);
+    let mut cli = H264Opts::default();
+    words::pass2_into("qcomp=0.6,qblur=1,cplxblur=10,qpstep=2", &mut cli).expect("the CLI's --pass2 of the same four"); // STRIAEXPORTWORDS (SR1419): THE table's pass2 parse
+    assert_eq!((p.opts.qcomp, p.opts.cplxblur, p.opts.qblur_q8, p.opts.qpstep), (cli.qcomp, cli.cplxblur, cli.qblur_q8, cli.qpstep));
     assert_eq!(export_plan_of("bitrate 400 two-pass qcomp 0.2 qcomp 0.7").expect("last wins").opts.qcomp, Some((70, 100)));
     let d = export_plan_of("out/ png").expect("no plan words");
     assert!(!d.two_pass && d.opts.bitrate.is_none() && d.opts.qcomp.is_none() && d.opts.qpstep.is_none());
@@ -36193,7 +36195,7 @@ fn face_export_twopass_words_parse_as_the_cli() {
     assert_eq!(export_plan_of("h264 qcomp 0.6").unwrap_err(), "qcomp needs two-pass");
     assert_eq!(export_plan_of("two-pass qcomp 0.6").unwrap_err(), "two-pass needs bitrate");
     assert_eq!(export_plan_of("bitrate x").unwrap_err(), "bitrate x: not a positive integer");
-    println!("face_export_twopass: words parse as the CLI's pass2_cli_of, qcomp 0.6 = {:?}", p.opts.qcomp);
+    println!("face_export_twopass: words parse as the CLI's --pass2, qcomp 0.6 = {:?}", p.opts.qcomp);
 }
 
 #[test]
@@ -36214,7 +36216,7 @@ fn face_export_twopass_refused_by_name_exports_nothing() {
     }
     assert!(face.verb(&format!("export {} h264 x y z", root.display())));
     let usage = face.notes.error.take().expect("the usage refusal");
-    for w in ["bitrate <kbps>", "two-pass", "qcomp F", "cplxblur N", "qblur F", "qpstep N"] {
+    for w in ["bitrate KBPS", "two-pass", "qcomp F", "cplxblur N", "qblur F", "qpstep N"] { // STRIAEXPORTWORDS (SR1419): THE table's usage words
         assert!(usage.starts_with("export: usage: ") && usage.contains(w), "{w}: {usage}");
     }
     println!("face_export_twopass: refused by name, nothing exported; {usage}");
@@ -36240,8 +36242,9 @@ fn face_export_twopass_plans_from_a_first_pass() {
 
 #[test]
 fn face_export_qp_words_parse_as_the_lib() {
-    use stria::nle_export::{H264Opts, knob_or_default, rate_word_into};
+    use stria::nle_export::{PRESETS, words};
     use stria::nle_face::export_plan_of;
+    let cli = |w: &str| { let v: Vec<&str> = w.split_whitespace().collect(); words::parse(&v, &PRESETS, words::Road::Cli, None).expect(w).h264 }; // STRIAEXPORTWORDS (SR1419): the CLI's road through THE table
     let p = export_plan_of("out/ h264 crf 23").expect("crf");
     assert_eq!(p.opts.crf, Some(23));
     assert_eq!(p.opts.qp, 26, "qp stays the Default's under crf (the CLI's rule)");
@@ -36254,19 +36257,19 @@ fn face_export_qp_words_parse_as_the_lib() {
     assert!(h.opts.hrd && h.opts.bitrate == Some(400));
     let bare = export_plan_of("scenecut aq").expect("bare scenecut / aq");
     assert_eq!((bare.opts.scenecut, bare.opts.aq), (Some(40), Some(10)), "x264's defaults");
-    assert_eq!(knob_or_default("aq", Some("h264")), (10, false), "a non-number next word is left unread");
-    // Each face word equals the lib's parse of the same word (the CLI's `num` / `what` and its optional arms are these fns).
+    assert_eq!(export_plan_of("aq h264").expect("aq h264").opts.aq, Some(10), "a non-number next word is left unread");
+    // Each face word equals the CLI's `--` word of the same row (THE table, one parse).
     for (k, v) in [("qp", "30"), ("crf", "23"), ("gop", "48"), ("min-keyint", "12"), ("scenecut", "55"), ("aq", "2")] {
-        let mut want = H264Opts { scenecut: Some(40), ..H264Opts::default() };
-        rate_word_into(k, v, &mut want).expect("a rate word").expect("a good value");
+        let want = cli(&format!("--scenecut 40 --{k} {v}"));
         let face = export_plan_of(&format!("scenecut 40 {k} {v}")).expect(k).opts;
         assert_eq!((face.qp, face.crf, face.gop, face.min_keyint, face.scenecut, face.aq), (want.qp, want.crf, want.gop, want.min_keyint, want.scenecut, want.aq), "{k} {v}");
     }
     for k in ["scenecut", "aq"] {
-        assert_eq!(knob_or_default(k, Some("7")), (7, true));
-        assert_eq!(knob_or_default(&format!("--{k}"), None), knob_or_default(k, None), "the CLI's flag and the face's word");
+        let (a, b) = (cli(&format!("--{k} 7")), export_plan_of(&format!("{k} 7")).expect(k).opts);
+        assert_eq!((a.scenecut, a.aq), (b.scenecut, b.aq), "the CLI's flag and the face's word, with K");
+        let (a, b) = (cli(&format!("--{k}")), export_plan_of(k).expect(k).opts);
+        assert_eq!((a.scenecut, a.aq), (b.scenecut, b.aq), "the CLI's flag and the face's word, bare");
     }
-    assert!(rate_word_into("bitrate", "400", &mut H264Opts::default()).is_none(), "bitrate is not a rate knob of the lib's");
     assert_eq!(export_plan_of("crf bogus").unwrap_err(), "crf bogus: not a whole number within 0..=255");
     assert_eq!(export_plan_of("gop x").unwrap_err(), "gop x: not a whole number within 0..=4294967295");
     assert_eq!(export_plan_of("crf").unwrap_err(), "crf: a value is required");
@@ -36295,7 +36298,7 @@ fn face_export_qp_words_refused_by_name_exports_nothing() {
     }
     assert!(face.verb(&format!("export {} h264 x y z", root.display())));
     let usage = face.notes.error.take().expect("the usage refusal");
-    for w in ["qp N", "gop N", "crf N", "scenecut [K]", "min-keyint N", "aq [K]", "[hrd]", "bitrate <kbps>", "two-pass"] {
+    for w in ["qp N", "gop N", "crf N", "scenecut [K]", "min-keyint N", "aq [K]", "[hrd]", "bitrate KBPS", "two-pass"] { // STRIAEXPORTWORDS (SR1419): THE table's usage words
         assert!(usage.starts_with("export: usage: ") && usage.contains(w), "{w}: {usage}");
     }
     println!("face_export_qp_words: refused by name, nothing exported; {usage}");
@@ -36546,7 +36549,8 @@ fn keeperexportagain_two_pass_replays_the_plan() {
 /// With `web` picked, `export <dir> bitrate 400` (three words: the picked preset is not in force) is taken with the typed
 /// words: no refusal, the result names the face's default audio (`wav`, not web's `aac`), the video is byte-equal to the same
 /// words on a face with no preset picked, and `export-preset save` notes settings no knob preset names (web's would be kept as
-/// its word). A bare `export aq` with `web` picked (the preset in force) is refused naming `aq`, and nothing starts.
+/// its word). A bare `export aq` with `web` picked (the preset in force) is taken (STRIAEXPORTWORDS SR1419, F4: aq over web's
+/// aq; was refused naming `aq`); with no document the directory is the next word read, and nothing starts.
 #[test]
 fn keeperfix_picked_preset_plan_words_follow_the_preset_rule() {
     let (a, b) = (nlefaceexport_dir("keeperfix-picked"), nlefaceexport_dir("keeperfix-none"));
@@ -36554,13 +36558,13 @@ fn keeperfix_picked_preset_plan_words_follow_the_preset_rule() {
     let mut f = nlefaceexport_face(tl, src);
     assert!(f.verb("preset web"));
     assert!(f.verb("export aq"));
-    assert_eq!(f.notes.error.take().as_deref(), Some("export: aq cannot go with the picked preset web: the preset sets the H.264 options (pick preset none to use aq)"));
-    assert!(!f.exporting(), "a refused export starts nothing");
+    assert_eq!(f.notes.error.take().as_deref(), Some("export: no directory (no document path)"), "F4: taken, the directory next");
+    assert!(!f.exporting(), "no directory: nothing starts");
     assert!(f.verb(&format!("export {} bitrate 400", a.display())));
     assert!(f.notes.error.is_none(), "taken: {:?}", f.notes.error);
     assert!(f.wait_export());
     let line = f.notes.error.take().expect("the result line");
-    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + wav in "), "the typed words, not web's h264 + aac: {line}");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + wav bitrate=400 in "), "the typed words, not web's h264 + aac: {line}"); // STRIAEXPORTWORDS (SR1419): the result line names the bitrate
     assert!(f.verb("export-preset save P"));
     assert_eq!(f.notes.note.take().as_deref(), Some("export-preset: saved P (encoder settings not kept: a run uses the defaults)"), "the bitrate settings, not web's (web's are kept as its word)");
     assert_eq!(f.export_preset().map(|p| p.name), Some("web"), "the pick stays for the next bare export");
@@ -36569,7 +36573,7 @@ fn keeperfix_picked_preset_plan_words_follow_the_preset_rule() {
     assert!(g.verb(&format!("export {} bitrate 400", b.display())));
     assert!(g.wait_export());
     let reference = g.notes.error.take().expect("the reference line");
-    assert!(reference.contains(" h264 + wav in "), "{reference}");
+    assert!(reference.contains(" h264 + wav bitrate=400 in "), "{reference}");
     assert_eq!(std::fs::read(a.join("video.mp4")).unwrap(), std::fs::read(b.join("video.mp4")).unwrap(), "byte-equal to the same words with no preset picked");
     let _ = std::fs::remove_dir_all(&a);
     let _ = std::fs::remove_dir_all(&b);

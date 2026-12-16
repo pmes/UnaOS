@@ -103,7 +103,7 @@ pub const CRASH_SAFE_HELP: &str = "can be played while it is being written; safe
 pub const WORDS: &[Word] = &[
     Word { name: "video", spell: &["video", "--video"], arg: Arg::Video, value: "h264|png|i420|y4m|raw", roads: (true, true), help: "the picture: an H.264 movie (the default), a PNG per frame, or raw frames (i420, y4m, raw)" },
     Word { name: "png", spell: &["--png"], arg: Arg::None, value: "", roads: (false, true), help: "the same as video png" },
-    Word { name: "audio", spell: &["audio", "--audio"], arg: Arg::Audio, value: "wav|aac|aac:KBPS|mp4|none", roads: (true, true), help: "the sound: a WAV file beside it (the default), AAC in the movie at 128 kb/s or at KBPS, PCM in the movie, or none" },
+    Word { name: "audio", spell: &["audio", "--audio"], arg: Arg::Audio, value: "wav|aac|mp4|none|aac:KBPS", roads: (true, true), help: "the sound: a WAV file beside it (the default), AAC in the movie at 128 kb/s or at KBPS, PCM in the movie, or none" },
     Word { name: "aac", spell: &["--aac"], arg: Arg::None, value: "", roads: (false, true), help: "the same as audio aac" },
     Word { name: "mkv", spell: &["mkv", "--mkv"], arg: Arg::None, value: "", roads: (true, true), help: "a Matroska file instead of MP4" },
     Word { name: "crash-safe", spell: &["crash-safe", "fragmented", "--crash-safe", "--fragmented"], arg: Arg::None, value: "", roads: (true, true), help: CRASH_SAFE_HELP },
@@ -124,7 +124,7 @@ pub const WORDS: &[Word] = &[
     Word { name: "qpstep", spell: &["qpstep", "--qpstep"], arg: Arg::QpStep, value: "N", roads: (true, true), help: "two-pass: the largest quality step from one picture to the next (4)" },
     Word { name: "pass2", spell: &["pass2", "--pass2"], arg: Arg::Pass2, value: "k=v,...", roads: (true, true), help: "two-pass: any of qcomp, cplxblur, qblur, qpstep in one word" },
     Word { name: "pass", spell: &["--pass"], arg: Arg::Text, value: "1|2", roads: (false, true), help: "run one pass of a two-pass export, its records in the --stats file" },
-    Word { name: "stats", spell: &["--stats"], arg: Arg::Text, value: "FILE", roads: (false, true), help: "the two-pass records' file for --pass" },
+    Word { name: "stats", spell: &["--stats"], arg: Arg::Text, value: "<file>", roads: (false, true), help: "the two-pass records' file for --pass" },
     Word { name: "scale", spell: &["scale", "--scale"], arg: Arg::U32, value: "N", roads: (true, true), help: "make the picture N times smaller" },
     Word { name: "range", spell: &["range"], arg: Arg::Text, value: "IN..OUT", roads: (true, false), help: "export these frames or timecodes instead of the marked range" },
     Word { name: "all", spell: &["--all"], arg: Arg::None, value: "", roads: (true, false), help: "export the whole timeline, not the marked range" },
@@ -504,6 +504,12 @@ fn apply(p: &mut Parse, r: &'static Word, w: &str, v: Option<&str>, presets: &'s
         }
         "audio" => {
             let Some(a) = audio_named(val) else { return said(format!("{w} {val}: one of {}|aac:KBPS", AUDIO_NAMES.join("|"))) };
+            if let AudioOut::Aac(k) = a {
+                let (c, rate) = crate::aac_ceiling();
+                if k > c {
+                    return said(format!("{w} {val}: above the AAC-LC ceiling of {c} kb/s (2 channels at {rate} Hz)")); // SR1419: the ceiling no mix lifts, at the parse, before any file
+                }
+            }
             p.set(Slot::Audio, val);
             p.c.audio = a;
         }
@@ -613,6 +619,25 @@ pub fn pass2_into(s: &str, o: &mut H264Opts) -> Result<(), String> {
 /// The words against each other, after all are read (the face's order: two-pass, the plan, the rate words; then the
 /// CLI's pass file, as the CLI checked it first; then the picture and the container).
 fn check(p: &mut Parse, road: Road) -> Result<(), Refusal> {
+    if road == Road::Cli {
+        // The CLI's order before the table (`nle export`'s option checks, then `two_pass_of`'s mode): kept so a refusal it
+        // named first is still named first.
+        if let (Some(b), Some(c)) = (p.typed("bitrate").filter(|_| p.c.h264.bitrate.is_some()), p.typed("crf").filter(|_| p.c.h264.crf.is_some())) {
+            return said(format!("{b} and {c} are exclusive"));
+        }
+        p.c.two_pass = match (core::mem::take(&mut p.c.two_pass), p.pass.take(), p.stats.take()) {
+            (TwoPass::InProcess, Some(_), _) => return said("--two-pass and --pass are exclusive".into()),
+            (TwoPass::InProcess, None, Some(_)) => return said("--stats needs --pass 1|2".into()),
+            (_, Some(n), _) if n.parse::<u8>().is_err() => return said(format!("--pass {n}: not 1 or 2")),
+            (m, None, None) => m,
+            (_, None, Some(_)) => return said("--stats needs --pass 1|2".into()),
+            (_, Some(_), None) => return said("--pass needs --stats <file>".into()),
+            (_, Some(n), Some(f)) if n == "1" => TwoPass::Pass1(f),
+            (_, Some(n), Some(f)) if n == "2" => TwoPass::Pass2(f),
+            (_, Some(n), Some(_)) if n.parse::<u8>().is_err() => return said(format!("--pass {n}: not 1 or 2")),
+            (_, Some(_), Some(_)) => return said("--pass takes 1 or 2".into()),
+        };
+    }
     let o = &p.c.h264;
     let tp = p.typed("two-pass").map(str::to_owned);
     if let Some(t) = &tp {
@@ -621,7 +646,7 @@ fn check(p: &mut Parse, road: Road) -> Result<(), Refusal> {
         }
     }
     if let (None, Some(k)) = (&tp, &p.plan) {
-        if p.pass.is_none() {
+        if !matches!(p.c.two_pass, TwoPass::Pass1(_) | TwoPass::Pass2(_)) {
             return said(format!("{k} needs {}", styled(k, "two-pass")));
         }
     }
@@ -635,17 +660,6 @@ fn check(p: &mut Parse, road: Road) -> Result<(), Refusal> {
         return said(format!("{m} needs {}", styled(m, "scenecut")));
     }
     if road == Road::Cli {
-        p.c.two_pass = match (core::mem::take(&mut p.c.two_pass), p.pass.take(), p.stats.take()) {
-            (TwoPass::InProcess, Some(_), _) => return said("--two-pass and --pass are exclusive".into()),
-            (TwoPass::InProcess, None, Some(_)) => return said("--stats needs --pass 1|2".into()),
-            (m, None, None) => m,
-            (_, None, Some(_)) => return said("--stats needs --pass 1|2".into()),
-            (_, Some(_), None) => return said("--pass needs --stats <file>".into()),
-            (_, Some(n), Some(f)) if n == "1" => TwoPass::Pass1(f),
-            (_, Some(n), Some(f)) if n == "2" => TwoPass::Pass2(f),
-            (_, Some(n), Some(_)) if n.parse::<u8>().is_err() => return said(format!("--pass {n}: not 1 or 2")),
-            (_, Some(_), Some(_)) => return said("--pass takes 1 or 2".into()),
-        };
         if matches!(p.c.two_pass, TwoPass::Pass1(_) | TwoPass::Pass2(_)) {
             if p.c.h264.bitrate.is_none() {
                 return said("--pass needs --bitrate".into());
@@ -680,6 +694,9 @@ fn check(p: &mut Parse, road: Road) -> Result<(), Refusal> {
                 return said(format!("{w} needs {}", h264(&w)));
             }
         }
+    }
+    if let (Some(m), AudioOut::Aac(_)) = (p.typed("mkv"), p.c.audio) {
+        return said(format!("{m} with aac sound: a Matroska file cannot hold AAC's start delay yet (owed MKV-AAC-PRIMING); export mp4, or the sound as wav")); // SR1419: refused at the parse, before any file
     }
     if let Some(cs) = p.typed("crash-safe").filter(|_| p.c.container == Container::Mkv) {
         return said(format!("{cs} needs mp4"));
@@ -805,9 +822,12 @@ impl Choice {
             if o.hrd {
                 s += " hrd";
             }
-            if self.two_pass != TwoPass::Off {
-                s += " two-pass";
-            }
+            s += match self.two_pass {
+                TwoPass::Off => "",
+                TwoPass::InProcess => " two-pass",
+                TwoPass::Pass1(_) => " pass 1",
+                TwoPass::Pass2(_) => " pass 2",
+            };
         }
         if self.scale > 1 {
             s += &format!(" scale=1/{}", self.scale);

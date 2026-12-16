@@ -131,6 +131,8 @@ fn striaexportwords_refusals_in_the_typed_spelling() {
         ("--preset bogus", "--preset bogus: one of web|archive|proxy"),
         ("--preset", "--preset: a value is required"),
         ("crash-safe mkv", "crash-safe needs mp4"),
+        ("audio aac:2000", "audio aac:2000: above the AAC-LC ceiling of 1138 kb/s (2 channels at 96000 Hz)"), // SR1419: the ceiling at the parse, before any file
+        ("mkv audio aac", "mkv with aac sound: a Matroska file cannot hold AAC's start delay yet (owed MKV-AAC-PRIMING); export mp4, or the sound as wav"), // SR1419: worded for a person
         ("video png bitrate 400", "bitrate needs h264"),
         ("video png qp 30", "qp needs h264"),
         ("video png bitrate 400 two-pass", "two-pass needs h264"),
@@ -203,7 +205,7 @@ fn striaexportwords_argv_round_trips() {
 /// The fit seam: `Choice::estimate` is export_core's `estimate` over the built options, before any run.
 #[test]
 fn striaexportwords_estimate_is_the_exports() {
-    for line in ["bitrate 400", "bitrate 400 aac", "bitrate 800 aac:96 mkv", "bitrate 400 mp4", "bitrate 400 none", "crf 23", "png", "qp 30"] {
+    for line in ["bitrate 400", "bitrate 400 aac", "bitrate 800 aac:96 crash-safe", "bitrate 400 mp4 mkv", "bitrate 400 none", "crf 23", "png", "qp 30"] {
         let c = face(line).unwrap();
         for fmt in [Some((48_000, 2)), None] {
             let mut o = c.options(TB);

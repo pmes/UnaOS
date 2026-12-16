@@ -2148,7 +2148,8 @@ mod playaudio_tests {
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-use crate::nle_export::{AudioOut, Container, ExportError, ExportReport, H264Opts, Pass2Cli, PresetOpts, VIDEO_NAMES, VideoEncoder, export_as_with, knob_or_default, pass1_stats, pass2_cli_of, rate_word_into, video_named_with}; // STRIAEXPORTPRESETS (SR871): the table with a preset's H.264 options
+use crate::nle_export::{AudioOut, Container, ExportError, ExportReport, H264Opts, PresetOpts, VIDEO_NAMES, VideoEncoder, export_as_with, pass1_stats, video_named_with}; // STRIAEXPORTPRESETS (SR871): the table with a preset's H.264 options
+use export_core::words::{Road, TwoPass}; // STRIAEXPORTWORDS (SR1419): THE export word table's road and two-pass mode
 
 /// NLE5d (SR694): the export band's height (px), painted over the ruler's foot while an export runs.
 pub const EXPORT_BAND_H: u32 = 2;
@@ -2169,6 +2170,7 @@ pub struct ExportJob {
     range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, started: std::time::Instant, rate_ema: f64, rate_at: (std::time::Instant, u64), passes: u8, chapters: String, named: bool, marker: Option<String>, // NLE5DEXPORTMESSAGEAUDIO (SR756): the video word and the audio the result line and the witness name; STRIAEXPORTRANGEBAND (SR9099): the entry is named on the running row (a queued start or a marker word, file tail); STRIAEXPORTNAMES (SR9124): the marker entry's real name, on the result line (file tail)
     sgen: u64, used: Option<Vec<timeline_core::SourceId>>, timeline: Timeline, // STRIAEXPORTAGAINSNAPSHOT (SR9887): the timeline this job renders, kept for `export-again as-exported` (file tail); STRIAPROXYWORKERSCAN (SR9132): the sources the exported range reads (None: unknown, every reel) (file tail); STRIAPROXYSCAN (SR9116): the sources generation the export cloned (file tail)
     opts: (H264Opts, u8), // STRIAEXPORTAGAINOPTS (SR9908): the H.264 options and scale the job started with, kept for export-again (file tail)
+    layout: (Container, bool), said: String, // STRIAEXPORTWORDS (SR1419): the container and crash-safe word (export-again keeps them); the choice in words, the result line's
 }
 
 impl Face {
@@ -2181,16 +2183,27 @@ impl Face {
         if words.next() != Some("export") {
             return None;
         }
-        let all = v.split_whitespace().any(|w| w == EXPORT_ALL); let args: Vec<&str> = words.filter(|w| *w != EXPORT_ALL).collect(); if let Some(e) = preset_plan_refusal(&args, self.export_preset.map(|p| p.name)) { self.notes.error = Some(format!("export: {e}")); return Some(true); } let args = self.picked_preset_words(args); let preset = args.contains(&"--preset"); let (args, opts) = export_preset_words(args, self.presets); let (args, plan) = export_plan_words(args); let Ok(plan) = plan.map_err(|e| self.notes.error = Some(format!("export: {e}"))) else { return Some(true) }; let (args, audio) = export_audio_word(args); // STRIAENTRYWORDS (SR9169): the `--all` word is one const (file tail); H264ENCTWOPASSQCOMPFACE (SR1076): the rate and plan words first, a bad one refused by name; fold3-trunk: the preset first, so a rate word beside `--preset` is refused by SR871's text and the two never both set the options; keeper fold SR10233: a rate or plan word beside a preset (named or picked) is refused by the word typed, never dropped (file tail)
+        let args: Vec<&str> = words.collect();
+        let c = match export_core::words::parse(&args, self.presets, Road::Face, self.export_preset) { // STRIAEXPORTWORDS (SR1419): THE table's one parse (export_core::words): the last word written wins, every refusal before any dir or job
+            Ok(c) => c,
+            Err(e) => {
+                self.notes.error = Some(format!("export: {e}"));
+                return Some(true);
+            }
+        };
         if let Some((d, t)) = self.export_progress().filter(|_| self.export_queue.len() >= EXPORT_QUEUE_MAX) { // STRIAEXPORTQUEUE (SR881): busy = running and the queue full
             self.notes.error = Some(format!("export: busy ({d}/{t})"));
             return Some(true);
         }
-        if let Err(e) = &audio { self.notes.error = Some(format!("export: {e}")); return Some(true); } // fold3 r5 (SR9856): a bad audio word is refused by name before the directory is asked for (`aac:0` with no document)
-        if let Err(e) = &opts { self.notes.error = Some(format!("export: {e}")); return Some(true); } // fold3 r5 (SR9856): and `--preset` beside a lone audio or format word, by SR871's text
-        let (dir, fmt) = match self.export_args(&args) { Ok(x) => x, Err(e) => { self.notes.error = Some(format!("export: {e}")); return Some(true); } }; // STRIAEXPORTRANGE (SR9075): the dir / format grammar lifted once (file tail)
-        if let Err(e) = plan_check(&plan, &fmt).and(audio).and_then(|a| opts.and_then(|(o, s)| self.export_or_queue(&dir, &fmt, if all { None } else { self.export_range() }, a, (if preset { o } else { plan.opts.clone() }, s), plan))) { // STRIAEXPORTPRESETS (SR871): a preset's H.264 options (file tail) // STRIAEXPORTQUEUE (SR881): a running job queues the request (file tail); H264ENCTWOPASSQCOMPFACE (SR1076): plan_check and the plan beside the options
-            self.notes.error = Some(format!("export: {e}"));
+        let idle = self.export.is_none();
+        let started = self.export_dir(c.dir.as_deref()).and_then(|dir| {
+            let range = self.choice_range(&c)?;
+            self.export_or_queue(&dir, c.video, range, c.audio, (c.h264.clone(), c.scale), ExportPlan::of(&c)) // STRIAEXPORTQUEUE (SR881): a running job queues the request (file tail)
+        });
+        match started {
+            Ok(()) if idle => self.notes.set(Some(format!("export: {}", c.words()))), // STRIAEXPORTWORDS (SR1419): the pre-run line, the effective choice in words, until the job's first frame (export_tick); a queued request has its queued line
+            Ok(()) => {}
+            Err(e) => self.notes.error = Some(format!("export: {e}")),
         }
         Some(true)
     }
@@ -2209,6 +2222,7 @@ impl Face {
         let passes = 1 + (plan.two_pass && fmt == "h264") as u64; let span = self.striaaacratecapface_span(&range); let (done, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(crate::nle_export::export_total(&self.state.timeline, &span) * passes)), Arc::new(AtomicBool::new(false))); let span_used = span.clone(); // STRIAPROXYWORKERSCAN (SR9132): the span the clause's reels are read over; NLE5DEXPORTMESSAGEETATOTAL (SR820): the range resolved once, the total seeded before the spawn; STRIACLIPOFFMORE (SR9219): the whole span ends at the programme's end
         let (d, t, c) = (Arc::clone(&done), Arc::clone(&total), Arc::clone(&cancel));
         let kept = (opts.clone(), scale); // STRIAEXPORTAGAINOPTS (SR9908): the settings kept on the job before the thread takes them (file tail)
+        let (layout, said) = ((plan.container, plan.fragmented), plan.said.clone()); // STRIAEXPORTWORDS (SR1419): the container and crash-safe word, and the choice in words for the result line
         let video = fmt.to_string(); let (tl, sources, path, fmt, span) = (self.state.timeline.clone(), Arc::clone(&self.sources), dir.to_path_buf(), fmt.to_string(), span);
         let handle = std::thread::Builder::new()
             .name("nle-export".into())
@@ -2226,10 +2240,10 @@ impl Face {
                     }
                     Ok(())
                 };
-                progress(0, t.load(Relaxed))?; let video = crate::nle_export::scaled(face_video(&fmt, &tl, span.clone(), &sources, &path, ExportPlan { opts, ..plan }, &mut progress)?, scale); export_as_with(&tl, span, &sources, &path, video, audio, Container::Mp4, &mut |n, of| progress(n + (passes - 1) * of, passes * of)) // H264ENCTWOPASSFACEPROGRESS (SR1093): pass 1 inside the one closure; pass 2 reads frames + n of 2 x frames; NLEFACEEXPORTJSONZERO (SR1110): reading 0 once before the first frame (the k = 0 hold); fold3-trunk: the encoder's options are the start's `opts` (a preset's, or the plan's words when no preset: SR871 refuses the two together), the frames through SR989's scaler
+                progress(0, t.load(Relaxed))?; let video = crate::nle_export::scaled(face_video(&fmt, &tl, span.clone(), &sources, &path, ExportPlan { opts, ..plan }, &mut progress)?, scale); crate::nle_export::export_as_with_layout(&tl, span, &sources, &path, video, audio, layout.0, layout.1, &mut |n, of| progress(n + (passes - 1) * of, passes * of)) // H264ENCTWOPASSFACEPROGRESS (SR1093): pass 1 inside the one closure; pass 2 reads frames + n of 2 x frames; NLEFACEEXPORTJSONZERO (SR1110): reading 0 once before the first frame (the k = 0 hold); fold3-trunk: the encoder's options are the start's `opts` (a preset's, or the plan's words when no preset: SR871 refuses the two together), the frames through SR989's scaler
             })
             .map_err(|e| format!("{}: {e}", dir.display()))?;
-        let started = std::time::Instant::now(); self.export = Some(ExportJob { dir: dir.to_path_buf(), done, total, cancel, handle: Some(handle), shown: 0, chapters: self.export_chapters(&range), range, video, audio, started, rate_ema: 0.0, rate_at: (started, 0), named: false, sgen: self.sources_gen, marker: None, used: range_sources(&self.state.timeline, &span_used, &*self.sources, audio), timeline: self.state.timeline.clone(), opts: kept, passes: passes as u8 }); // STRIAEXPORTAGAINSNAPSHOT (SR9887): the clone the thread renders, the queued snapshot under SR914's swap (file tail); STRIAEXPORTRANGEBAND (SR9099): a plain start is unnamed (file tail); STRIAPROXYWORKERSCAN (SR9132): the range's reels, for the stale clause (file tail)
+        let started = std::time::Instant::now(); self.export = Some(ExportJob { dir: dir.to_path_buf(), done, total, cancel, handle: Some(handle), shown: 0, chapters: self.export_chapters(&range), range, video, audio, started, rate_ema: 0.0, rate_at: (started, 0), named: false, sgen: self.sources_gen, marker: None, used: range_sources(&self.state.timeline, &span_used, &*self.sources, audio), timeline: self.state.timeline.clone(), opts: kept, passes: passes as u8, layout, said }); // STRIAEXPORTAGAINSNAPSHOT (SR9887): the clone the thread renders, the queued snapshot under SR914's swap (file tail); STRIAEXPORTRANGEBAND (SR9099): a plain start is unnamed (file tail); STRIAPROXYWORKERSCAN (SR9132): the range's reels, for the stale clause (file tail)
         Ok(())
     }
     /// The deterministic seam: start an export of `fmt` into `dir` that holds after frame `k` until it is cancelled (Esc,
@@ -2265,7 +2279,12 @@ impl Face {
             return true;
         }
         eta_sample(j, std::time::Instant::now()); let d = fnv1a(job_line(j).as_bytes());
+        let ran = j.done.load(Relaxed) > 0;
         let moved = d != j.shown;
+        if ran && self.notes.note.as_deref().is_some_and(|n| n.strip_prefix("export: ") == Some(j.said.as_str())) {
+            self.notes.clear(); // STRIAEXPORTWORDS (SR1419): the pre-run line gives way to the running line at the first frame
+        }
+        let Some(j) = self.export.as_mut() else { return false };
         j.shown = d;
         moved
     }
@@ -2289,7 +2308,7 @@ impl Face {
         let Some(mut j) = self.export.take() else { return };
         let (d, t) = (j.done.load(Relaxed), j.total.load(Relaxed));
         let line = match j.handle.take().map(|h| h.join()) {
-            Some(Ok(Ok(r))) => format!("export: {} frames{}, {} bytes, {} -> {}{}", r.frames, ticks_note(&j.range), r.bytes, export_words(&j.video, j.audio, j.started.elapsed(), r.frames, (self.state.timeline.tb.den, self.state.timeline.tb.num)), j.dir.display(), chapters_done(&j.dir, &j.chapters)),
+            Some(Ok(Ok(r))) => format!("export: {} frames{}, {} bytes, {} -> {}{}", r.frames, ticks_note(&j.range), r.bytes, export_words(&j.video, j.audio, &j.said, j.started.elapsed(), r.frames, (self.state.timeline.tb.den, self.state.timeline.tb.num)), j.dir.display(), chapters_done(&j.dir, &j.chapters)),
             Some(Ok(Err(ExportError::Io(e)))) if e.kind() == std::io::ErrorKind::Interrupted && j.cancel.load(Relaxed) => {
                 format!("export: cancelled at {d}/{t} frames; partial files left in {}", j.dir.display())
             }
@@ -2351,24 +2370,7 @@ fn paint_marks(px: Vec<u8>, l: Layout, order: PixelOrder, marks: (Option<i64>, O
 }
 
 // ---- NLE5DEXPORTAUDIOOPTIONS (LEDGER SR722): the export verb's audio word through the one audio table (named tail block) ----
-/// The `export` verb's optional last word (`export [--all] [<dir>] [fmt] [audio]`): of one to three words (STRIAEXPORTLONEAUDIO SR9856: a lone one too), a last word the
-/// audio table ([`crate::nle_export::audio_named`]) takes is the audio; a third word it does not take is refused by name
-/// (`unknown audio <w> (wav|aac|mp4|none)`). Otherwise the words are SR694's / SR717's and the audio is `AudioOut::Wav`
-/// (the audio words and `VIDEO_NAMES` are disjoint, so every grammar the verb took before parses the same).
-fn export_audio_word(mut args: Vec<&str>) -> (Vec<&str>, Result<AudioOut, String>) {
-    let named = args.last().and_then(|w| crate::nle_export::audio_named(w)); if let Some(e) = striaexportaacbitrate_refusal(&mut args) { return (args, Err(e)); }
-    match (args.len(), named) {
-        (1..=3, Some(a)) => { // STRIAEXPORTLONEAUDIO (SR9856): a lone audio word is the audio, not the directory (file tail)
-            args.pop();
-            (args, Ok(a))
-        }
-        (3, None) => {
-            let w = args.pop().unwrap_or_default();
-            (args, Err(format!("unknown audio {w}; the words are {}", export_usage()))) // NLE5DEXPORTMESSAGEAUDIO (SR756)
-        }
-        _ => (args, Ok(AudioOut::Wav)),
-    }
-}
+// STRIAEXPORTWORDS (SR1419): this block's parse moved into THE export word table (`export_core::words`); its rule is a row there.
 
 // ---- STRIAINFOREEL (LEDGER SR743): the face's message line — an error, else the selected clip's reel summary (named tail block) ----
 // `last_error` stays THE message; its idle text is the selected clip's reel line (`<reel>: <nle::Sources::summary>`). It paints as
@@ -2663,19 +2665,20 @@ impl Face {
 // ---- NLE5DEXPORTMESSAGEAUDIO (LEDGER SR756): the result line and the refusal name the words (named tail block) ----
 /// The result line's words for what was written: `<video> + <audio>` (the audio as the table spells it,
 /// [`crate::nle_export::audio_word`]: `wav`, `mp4`, `aac`, `aac:K`), or `<video>, no audio` under `AudioOut::None`; then ` in <t>`, the job's wall time ([`wall_words`], NLE5DEXPORTMESSAGEDURATION SR775), and ` (<r> fps, <m>x)` ([`rate_words`], NLE5DEXPORTMESSAGERATE SR785; the multiple of real time at the timeline's frame rate `fps` as (num, den), [`realtime_words`], SR794).
-fn export_words(video: &str, audio: AudioOut, wall: Duration, frames: u64, fps: (u64, u64)) -> String {
+fn export_words(video: &str, audio: AudioOut, said: &str, wall: Duration, frames: u64, fps: (u64, u64)) -> String {
+    let rate = rate_words(frames, wall, fps).map(|r| format!(" ({r})")).unwrap_or_default();
+    let plain = said.is_empty() || said == format!("{video} + {}", crate::nle_export::audio_word(&audio)); // STRIAEXPORTWORDS (SR1419): a choice that says more than its pair says it all
     match audio {
-        AudioOut::None => format!("{video}, no audio in {}{}", wall_words(wall), rate_words(frames, wall, fps).map(|r| format!(" ({r})")).unwrap_or_default()),
-        a => format!("{video} + {} in {}{}", crate::nle_export::audio_word(&a), wall_words(wall), rate_words(frames, wall, fps).map(|r| format!(" ({r})")).unwrap_or_default()),
+        _ if !plain => format!("{said} in {}{rate}", wall_words(wall)),
+        AudioOut::None => format!("{video}, no audio in {}{rate}", wall_words(wall)),
+        a => format!("{video} + {} in {}{rate}", crate::nle_export::audio_word(&a), wall_words(wall)),
     }
 }
 
-/// The `export` verb's usage, from the two tables (`VIDEO_NAMES`, `AUDIO_NAMES`; `aac` shown as `aac[:KBPS]`):
-/// `export [--all] [<dir>] [h264|png|i420|y4m|raw] [wav|aac[:KBPS]|mp4|none]`. The usage refusal and the unknown-audio
-/// refusal both name it.
+/// The `export` verb's usage: THE word table's ([`export_core::words::usage`], STRIAEXPORTWORDS SR1419). The usage refusal
+/// and the unknown-audio refusal both name it.
 fn export_usage() -> String {
-    let audio: Vec<&str> = crate::nle_export::AUDIO_NAMES.iter().map(|w| if *w == "aac" { "aac[:KBPS]" } else { *w }).collect();
-    format!("export [--all] [<dir>] [{}] [{}] [--preset {} | [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]]", VIDEO_NAMES.join("|"), audio.join("|"), crate::nle_export::preset_words()) // STRIAEXPORTPRESETS (SR871): the preset words; H264ENCTWOPASSQCOMPFACE (SR1076): the rate and plan words; NLEFACEEXPORTQPWORDS (SR1091): the CLI's rate words; keeperfix (SR10234): `--preset` and the rate and plan words are one `[a | b]` group, the usage's own alternation, since a preset and those words do not go together
+    export_core::words::usage(&crate::nle_export::PRESETS) // STRIAEXPORTWORDS (SR1419): THE table's usage
 }
 
 impl Face {
@@ -3492,28 +3495,7 @@ impl Face {
 }
 
 // ---- STRIAEXPORTPRESETS (LEDGER SR871): the export verb's `--preset <name>` through the one preset table (named tail block) ----
-/// The `export` verb's `--preset <name>` (`export [--all] [<dir>] --preset web|archive|proxy`): no `--preset` leaves the words
-/// as they are with the face's default H.264 options (every grammar before parses the same). `--preset <p>` is removed and,
-/// with at most a directory left, the preset's video and audio words (`table`: the face's, SR9891) are appended, so the
-/// verb's own match and [`export_audio_word`] read them; the preset's H.264 options come back. Refused by name: a missing
-/// name, an unknown one, and a format / audio word beside a preset.
-fn export_preset_words<'a>(mut args: Vec<&'a str>, table: &'static [crate::nle_export::ExportPreset]) -> (Vec<&'a str>, Result<(H264Opts, u8), String>) { // STRIAEXPORTPRESETSNEXT (SR989): the preset's scale divisor beside its options (file tail); STRIAEXPORTPRESETUSER (SR9891): the face's table (file tail)
-    let Some(i) = args.iter().position(|w| *w == "--preset") else { return (args, Ok((H264Opts::default(), 1))) }; // STRIAEXPORTPRESETSNEXT (SR989): no preset, no scale
-    args.remove(i);
-    if i >= args.len() {
-        return (args, Err(format!("--preset needs one of {}", crate::nle_export::preset_words_in(table)))); // STRIAEXPORTPRESETUSER (SR9891): every row of the face's table
-    }
-    let w = args.remove(i);
-    let Some(p) = crate::nle_export::preset_in(table, w) else { // STRIAEXPORTPRESETUSER (SR9891): THE lookup over the face's table
-        return (args, Err(format!("unknown preset {w} ({})", crate::nle_export::preset_words_in(table)))); // STRIAEXPORTPRESETUSER (SR9891)
-    };
-    if args.len() > 1 || args.first().is_some_and(|w| striaexportloneaudio_audio_word(w) || VIDEO_NAMES.contains(w)) { // STRIAEXPORTLONEAUDIO (SR9856): a lone audio or format word beside a preset is refused, not a directory (file tail)
-        return (args, Err(format!("--preset {} takes only [<dir>]", p.name)));
-    }
-    args.push(p.video);
-    args.push(p.audio);
-    (args, Ok((p.opts(), p.scale))) // STRIAEXPORTPRESETSNEXT (SR989): the table's divisor
-}
+// STRIAEXPORTWORDS (SR1419): this block's parse moved into THE export word table (`export_core::words`); its rule is a row there.
 
 // ---- STRIAAUDIOSCRUB (LEDGER SR865): a ruler scrub step plays one frame through the play road (named tail block) ----
 
@@ -4600,20 +4582,7 @@ mod facegoldens_tests {
 }
 
 // ---- STRIAEXPORTAACBITRATE (LEDGER SR887): a bad aac rate refused by name (named tail block) ----
-/// The `export` verb's bad AAC rate, refused by name before any job: of two or three words, a last word `aac:<k>` that the
-/// audio table ([`crate::nle_export::audio_named`]) refuses (`aac:0`, `aac:x`, `aac:`) is popped and named
-/// (`aac rate "<k>": aac:KBPS takes a whole number of kb/s above 0; the words are <usage>`). Without it the two-word form
-/// `export <dir> aac:0` fell to the format slot (`unknown format aac:0`). Every other word: `None` (the grammar unchanged).
-fn striaexportaacbitrate_refusal(args: &mut Vec<&str>) -> Option<String> {
-    if let Some(e) = striaaacratecap_ceiling(args) { return Some(e); } // STRIAAACRATECAP (SR9867): a rate above the ceiling no mix lifts (file tail)
-    let k = match args.last() {
-        Some(w) if (1..=3).contains(&args.len()) && crate::nle_export::audio_named(w).is_none() => w.strip_prefix("aac:")?, // STRIAEXPORTLONEAUDIO (SR9856): one word too (file tail)
-        _ => return None,
-    };
-    let e = format!("aac rate \"{k}\": {AAC_RATE_RULE}; the words are {}", export_usage()); // STRIAENTRYARGAACRATE (SR9907): the rule text the entry hint reads too (file tail)
-    args.pop();
-    Some(e)
-}
+// STRIAEXPORTWORDS (SR1419): this block's parse moved into THE export word table (`export_core::words`); its rule is a row there.
 
 // ---- STRIALOUDNESSCANCEL (LEDGER SR903): Esc / a second `loudness` cancels the measure; its progress on the message line (named tail block) ----
 
@@ -6971,18 +6940,6 @@ impl Face {
             None => "preset none: export's own words".to_string(),
         });
         Some(true)
-    }
-    /// The `export` verb's words with the picked preset: `--preset <name>` appended ONLY when the words hold no `--preset`
-    /// and at most one word that is not a [`VIDEO_NAMES`] word (`export`, `export <dir>`); any explicit format, audio or
-    /// `--preset` word wins and the words come back untouched. SR871's [`export_preset_words`] then reads them.
-    fn picked_preset_words<'a>(&self, mut args: Vec<&'a str>) -> Vec<&'a str> {
-        let Some(p) = self.export_preset else { return args };
-        if !picked_preset_in_force(&args) { // keeperfix (SR10234): THE rule, which preset_plan_refusal reads too; STRIAEXPORTLONEAUDIO (SR9856): a lone audio word is explicit too (file tail)
-            return args;
-        }
-        args.push("--preset");
-        args.push(p.name);
-        args
     }
     /// The picked export preset a bare `export` takes (None: the export's own words).
     pub fn export_preset(&self) -> Option<&'static crate::nle_export::ExportPreset> {
@@ -10152,23 +10109,23 @@ fn export_safe_name(name: &str) -> String {
     if s.is_empty() { "_".to_string() } else { s }
 }
 impl Face {
-    /// The `export` grammar's directory and format words (`--all` and the audio word already taken): none = the default
-    /// directory `<document's dir>/<stem>-export` and h264; a lone format word the format; a lone other word the directory;
-    /// `<dir> <fmt>`. Refused: more words (`usage: ..`), no directory and no document path.
-    fn export_args(&self, args: &[&str]) -> Result<(std::path::PathBuf, String), String> {
-        let (dir, fmt) = match args {
-            [] => (None, "h264"),
-            [f] if VIDEO_NAMES.contains(f) => (None, *f),
-            [d] => (Some(*d), "h264"),
-            [d, f] => (Some(*d), *f),
-            _ => return Err(format!("usage: {}", export_usage())), // NLE5DEXPORTMESSAGEAUDIO (SR756): the one usage
-        };
-        let dir = match (dir, &self.doc_path) {
-            (Some(d), _) => std::path::PathBuf::from(d),
-            (None, Some(p)) => p.with_file_name(format!("{}-export", p.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled"))),
-            (None, None) => return Err("no directory (no document path)".into()),
-        };
-        Ok((dir, fmt.to_string()))
+    /// STRIAEXPORTWORDS (SR1419): the directory of a parsed choice (`Choice::dir`, the face's directory word): none = the default
+    /// directory `<document's dir>/<stem>-export`. Refused: no directory and no document path.
+    fn export_dir(&self, dir: Option<&str>) -> Result<std::path::PathBuf, String> {
+        match (dir, &self.doc_path) {
+            (Some(d), _) => Ok(std::path::PathBuf::from(d)),
+            (None, Some(p)) => Ok(p.with_file_name(format!("{}-export", p.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled")))),
+            (None, None) => Err("no directory (no document path)".into()),
+        }
+    }
+    /// STRIAEXPORTWORDS (SR1419): the range a choice exports: `range IN..OUT` its ticks or timecodes (the CLI's `--range` rule,
+    /// [`export_core::words::range_ticks`]), else `--all` the whole timeline, else the marked range.
+    fn choice_range(&self, c: &export_core::words::Choice) -> Result<Option<std::ops::Range<i64>>, String> {
+        match (&c.range, c.all) {
+            (Some(r), _) => export_core::words::range_ticks(r, self.state.timeline.fps()).map(|(a, b)| Some(a..b)).map_err(|e| format!("range {r}: {e}")),
+            (None, true) => Ok(None),
+            (None, false) => Ok(self.export_range()),
+        }
     }
     /// The ranged markers' entries in tick order, `(name, safe name, at..min(at + len, end))`, and how many ranged markers
     /// lie past the timeline's end (an empty range: skipped).
@@ -10197,7 +10154,7 @@ impl Face {
             _ => return None,
         };
         let word = if all { "export markers" } else { "export marker" };
-        let (args, audio) = export_audio_word(words.collect());
+        let args: Vec<&str> = words.collect(); // STRIAEXPORTWORDS (SR1419): read by THE parse below
         let ph = self.state.playhead;
         let (list, past) = if all {
             let (list, past) = self.export_marker_ranges();
@@ -10233,29 +10190,25 @@ impl Face {
             self.notes.error = Some(if all { format!("{word}: {} ranges, room for {room}", list.len()) } else { format!("{word}: busy ({d}/{t})") });
             return Some(true);
         }
-        let (base, fmt) = match self.export_args(&args) {
-            Ok(x) => x,
+        let c = match export_core::words::parse(&args, self.presets, Road::Face, None) { // STRIAEXPORTWORDS (SR1419): THE table's one parse (no picked preset: a marker export's words are its own)
+            Ok(c) => c,
             Err(e) => {
                 self.notes.error = Some(format!("{word}: {e}"));
                 return Some(true);
             }
         };
-        let audio = match audio {
-            Ok(a) => a,
+        let base = match self.export_dir(c.dir.as_deref()) {
+            Ok(d) => d,
             Err(e) => {
                 self.notes.error = Some(format!("{word}: {e}"));
                 return Some(true);
             }
         };
-        if !VIDEO_NAMES.contains(&fmt.as_str()) {
-            self.notes.error = Some(format!("{word}: unknown format {fmt} ({})", VIDEO_NAMES.join("|")));
-            return Some(true);
-        }
         let mut started = None;
         for (i, (name, safe, r)) in list.iter().enumerate() {
             let dir = base.join(safe);
             let idle = self.export.is_none();
-            if let Err(e) = self.export_or_queue(&dir, &fmt, Some(r.clone()), audio, (H264Opts::default(), 1), ExportPlan::default()) {
+            if let Err(e) = self.export_or_queue(&dir, c.video, Some(r.clone()), c.audio, (c.h264.clone(), c.scale), ExportPlan::of(&c)) {
                 self.notes.error = Some(if all { format!("{word}: {safe}: {e} ({i} queued before it)") } else { format!("{word}: {e}") });
                 return Some(true);
             }
@@ -10862,7 +10815,7 @@ struct EntryVocab<'a> {
 
 impl timeline_core::face::EntryFacts for EntryVocab<'_> {
     fn export_words(&self, _tl: &Timeline) -> Vec<String> {
-        VIDEO_NAMES.iter().chain(crate::nle_export::AUDIO_NAMES.iter()).copied().chain([EXPORT_ALL]).map(String::from).collect() // STRIAENTRYWORDS (SR9169): the lists `export_verb` / `audio_named` read
+        export_core::words::completions().into_iter().map(String::from).collect() // STRIAENTRYWORDS (SR9169); STRIAEXPORTWORDS (SR1419): THE table's words
     }
     fn aac_rates(&self, tl: &Timeline) -> Vec<String> {
         aac_rate_words(tl) // STRIAENTRYARGAACRATE (SR9907): the rates this exporter names
@@ -12888,6 +12841,7 @@ pub struct ExportAgain {
     sgen: u64, used: Option<Vec<timeline_core::SourceId>>, // STRIAEXPORTAGAINSOURCES (SR9900): the sources generation and the range's reels the job cloned at (file tail)
     opts: (H264Opts, u8), // STRIAEXPORTAGAINOPTS (SR9908): the H.264 options and scale the job ran with (a preset run: its knob word's, else the defaults, STRIAEXPORTPRESETOPTS SR9917) (file tail)
     two_pass: bool, // keeper fold SR10233: the job ran H264ENCTWOPASSQCOMPFACE's (SR1076) planned pass (`ExportJob.passes` 2); the replay plans again from a first pass
+    layout: (Container, bool), // STRIAEXPORTWORDS (SR1419): the job's container and crash-safe word, replayed as they ran
 }
 
 impl Face {
@@ -12898,7 +12852,7 @@ impl Face {
             (None, Some(r)) => AgainRange::Marks(r.clone()),
             (None, None) => AgainRange::Whole,
         };
-        self.last_export = Some(ExportAgain { dir: j.dir.clone(), fmt: j.video.clone(), range, audio: j.audio, timeline: Some(j.timeline.clone()), sgen: j.sgen, used: j.used.clone(), opts: j.opts.clone(), two_pass: j.passes > 1 }); // keeper fold SR10233: the plan kept beside the options // STRIAEXPORTAGAINSOURCES (SR9900): the job's generation and reels kept (file tail); STRIAEXPORTAGAINSNAPSHOT (SR9887): the rendered timeline kept (file tail)
+        self.last_export = Some(ExportAgain { dir: j.dir.clone(), fmt: j.video.clone(), range, audio: j.audio, timeline: Some(j.timeline.clone()), sgen: j.sgen, used: j.used.clone(), opts: j.opts.clone(), two_pass: j.passes > 1, layout: j.layout }); // keeper fold SR10233: the plan kept beside the options // STRIAEXPORTAGAINSOURCES (SR9900): the job's generation and reels kept (file tail); STRIAEXPORTAGAINSNAPSHOT (SR9887): the rendered timeline kept (file tail)
     }
     /// The directory `export-again` would export into; `None` before any export has ended.
     pub fn last_export_dir(&self) -> Option<&std::path::Path> {
@@ -12942,7 +12896,7 @@ impl Face {
             },
         };
         let idle = self.export.is_none();
-        if let Err(e) = self.export_or_queue(&a.dir, &a.fmt, range, a.audio, a.opts.clone(), ExportPlan { opts: a.opts.0.clone(), two_pass: a.two_pass }) { // STRIAEXPORTAGAINOPTS (SR9908): the settings the replayed job ran with (file tail); keeper fold SR10233: and its plan, so a two-pass job replays both passes
+        if let Err(e) = self.export_or_queue(&a.dir, &a.fmt, range, a.audio, a.opts.clone(), ExportPlan { opts: a.opts.0.clone(), two_pass: a.two_pass, container: a.layout.0, fragmented: a.layout.1, said: String::new() }) { // STRIAEXPORTAGAINOPTS (SR9908): the settings the replayed job ran with (file tail); keeper fold SR10233: and its plan, so a two-pass job replays both passes
             self.notes.error = Some(format!("{word}: {e}"));
             return true;
         }
@@ -13045,7 +12999,7 @@ impl Face {
             timeline_core::PresetRange::Marks(a, b) => AgainRange::Marks(a..b),
             timeline_core::PresetRange::Marker(m) => AgainRange::Marker(m),
         };
-        self.replay_export(&word, ExportAgain { dir: std::path::PathBuf::from(crate::nle::preset_doc_resolve(&p.dir, self.doc_path.as_deref())), fmt: p.fmt, range, audio, timeline: None, sgen: 0, used: None, opts: knob_opts(p.knob.as_deref()), two_pass: false }); // STRIAEXPORTPRESETOPTS (SR9917): the kept knob word's settings through the one lookup (file tail); STRIAEXPORTAGAINSOURCES (SR9900): read only by `as-exported`, which refuses a preset first (file tail); STRIAEXPORTAGAINSNAPSHOT (SR9887): a preset keeps no timeline (file tail); STRIAEXPORTPRESETDIR (SR9218): a relative directory read against the document's folder (nle.rs tail)
+        self.replay_export(&word, ExportAgain { dir: std::path::PathBuf::from(crate::nle::preset_doc_resolve(&p.dir, self.doc_path.as_deref())), fmt: p.fmt, range, audio, timeline: None, sgen: 0, used: None, opts: knob_opts(p.knob.as_deref()), two_pass: false, layout: (Container::Mp4, false) }); // STRIAEXPORTPRESETOPTS (SR9917): the kept knob word's settings through the one lookup (file tail); STRIAEXPORTAGAINSOURCES (SR9900): read only by `as-exported`, which refuses a preset first (file tail); STRIAEXPORTAGAINSNAPSHOT (SR9887): a preset keeps no timeline (file tail); STRIAEXPORTPRESETDIR (SR9218): a relative directory read against the document's folder (nle.rs tail)
     }
 }
 
@@ -19644,24 +19598,7 @@ impl Face {
 }
 
 // ---- STRIAAACRATECAP (LEDGER SR9867): an AAC rate above the ceiling no mix lifts, refused before any job (named tail block) ----
-/// SR887's refusal fn's first call: of two or three words, a last `aac:<k>` the audio table takes whose rate is above
-/// [`crate::nle_export::aac_ceiling`] (the AAC-LC cap in stereo at the highest AAC rate, 1138 kb/s) is popped and named
-/// (`aac rate "<k>": above the AAC-LC ceiling of <c> kb/s (2 channels at <rate> Hz); the words are <usage>`) before any
-/// job (no dir, no thread). A rate under the ceiling but above the mix's own cap ends the job at its first audio step
-/// (`nle_export`'s `ExportError::AacCap`). Every other word: `None`.
-fn striaaacratecap_ceiling(args: &mut Vec<&str>) -> Option<String> {
-    let k = match args.last().and_then(|w| crate::nle_export::audio_named(w)) {
-        Some(AudioOut::Aac(k)) if (2..=3).contains(&args.len()) => k,
-        _ => return None,
-    };
-    let (c, rate) = crate::nle_export::aac_ceiling();
-    if k <= c {
-        return None;
-    }
-    let e = format!("aac rate \"{k}\": above the AAC-LC ceiling of {c} kb/s (2 channels at {rate} Hz); the words are {}", export_usage());
-    args.pop();
-    Some(e)
-}
+// STRIAEXPORTWORDS (SR1419): this block's parse moved into THE export word table (`export_core::words`); its rule is a row there.
 
 // ---- STRIAAACRATECAPFACE (LEDGER SR9871): the mix's own AAC cap, refused before any job (named tail block) ----
 impl Face {
@@ -19736,8 +19673,8 @@ mod striaentryargaacrate_tests {
         assert_eq!(rate_hint_at("export", 0, "aac:9").as_deref(), Some("aac:KBPS takes a whole number of kb/s above 0 (aac alone: 128)"));
         assert_eq!(rate_hint_at("export", 0, "aac"), None);
         assert_eq!(rate_hint_at("tc", 0, "aac:9"), None);
-        let mut args = vec!["out", "aac:0"];
-        assert!(striaexportaacbitrate_refusal(&mut args).is_some_and(|e| e.starts_with("aac rate \"0\": aac:KBPS takes a whole number of kb/s above 0; the words are export ")));
+        let e = export_core::words::parse(&["out", "aac:0"], &crate::nle_export::PRESETS, Road::Face, None).unwrap_err().to_string(); // STRIAEXPORTWORDS (SR1419): THE table's parse
+        assert!(e.starts_with("aac rate \"0\": aac:KBPS takes a whole number of kb/s above 0; the words are export "), "{e}");
     }
 }
 
@@ -19797,12 +19734,8 @@ pub fn frame_format(path: &std::path::Path) -> Result<(), FrameError> {
 // `export marker(s)` alike (the one fn); a lone bad `aac:K` meets SR887's refusal; a picked preset leaves a lone audio
 // word as it is (`picked_preset_words`), and `--preset` beside a lone audio or format word is refused by SR871's own
 // `--preset <p> takes only [<dir>]` (it made a directory named `png` / `aac` before). A directory of such a name is
+// STRIAEXPORTWORDS (SR1419): this block's parse moved into THE export word table (`export_core::words`); SR1419 (F4) reverses the `--preset` refusal: the last word written wins.
 // written `./wav`.
-/// STRIAEXPORTLONEAUDIO (SR9856): an export word that names audio: one the audio table ([`crate::nle_export::audio_named`])
-/// takes, or any `aac:<k>` (so a bad rate reaches SR887's refusal, never the directory slot or a preset).
-fn striaexportloneaudio_audio_word(w: &str) -> bool {
-    crate::nle_export::audio_named(w).is_some() || w.starts_with("aac:")
-}
 
 // ---- STRIARESTORELOCK (LEDGER SR9836): recover's lock refusal named (named tail block) ----
 // NLE-COMMIT-RESULT-DROPPED-B. `recover_from` applies the autosave through `EditorState::restore_result`; over a locked
@@ -20955,72 +20888,40 @@ mod redreview_gap_tests {
 
 /// The export's H.264 rate and plan: `opts` the ONE table's options ([`crate::nle_export::video_named_with`]), `two_pass` the
 /// planned pass asked for (its first-pass records are made on the export thread). Default = the face's constant-QP export.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ExportPlan {
     /// `bitrate` and the planned pass's four (`qcomp`, `cplxblur`, `qblur_q8`, `qpstep`); every other field the Default's.
     pub opts: H264Opts,
     /// `two-pass`: the export is planned from a first pass at `opts.bitrate`.
     pub two_pass: bool,
+    /// STRIAEXPORTWORDS (SR1419): `mkv` (else MP4) and `crash-safe` (the MP4 written fragmented).
+    pub container: Container,
+    pub fragmented: bool,
+    /// STRIAEXPORTWORDS (SR1419): the choice in words (`Choice::words`) for the result line; empty: the video and audio pair.
+    pub said: String,
 }
 
-/// The export verb's word-and-value options (`two-pass` is a lone word): `bitrate <kbps>` and the planned pass's four, x264's names
-/// as `nle export --pass2`'s keys ([`crate::nle_export::PASS2_KEYS`]), then the CLI's rate words (NLEFACEEXPORTQPWORDS SR1091: `hrd` a lone
-/// word and `scenecut` / `aq`'s optional value taken before the valued arm).
-pub const EXPORT_PLAN_KEYS: [&str; 12] = ["bitrate", "qcomp", "cplxblur", "qblur", "qpstep", "qp", "gop", "crf", "scenecut", "min-keyint", "aq", "hrd"];
-
-/// The rate and plan words stripped from the export verb's words before the positional match (the `--all` shape): `bitrate <kbps>`
-/// (a positive integer), `two-pass`, `qcomp F` `cplxblur N` `qblur F` `qpstep N` (each through `pass2_cli_of`'s own parse and text).
-/// Refused by name: a word with no value, a bad value, `two-pass` without `bitrate`, a plan word without `two-pass`.
-fn export_plan_words(args: Vec<&str>) -> (Vec<&str>, Result<ExportPlan, String>) {
-    let (mut rest, mut plan, mut p2, mut plan_word) = (Vec::new(), ExportPlan::default(), Pass2Cli::default(), None::<&str>);
-    let mut it = args.into_iter();
-    while let Some(w) = it.next() {
-        match w {
-            "two-pass" => plan.two_pass = true,
-            "hrd" => plan.opts.hrd = true, // NLEFACEEXPORTQPWORDS (SR1091): the flag road, the lone word's shape
-            "scenecut" | "aq" => { let (k, took) = knob_or_default(w, it.as_slice().first().copied()); if took { it.next(); } if w == "aq" { plan.opts.aq = Some(k) } else { plan.opts.scenecut = Some(k) } } // NLEFACEEXPORTQPWORDS (SR1091): the optional value
-            k if EXPORT_PLAN_KEYS.contains(&k) => {
-                let Some(v) = it.next() else { return (rest, Err(format!("{k}: a value is required"))) };
-                if k == "bitrate" {
-                    match v.parse::<u32>().ok().filter(|&b| b > 0) {
-                        Some(b) => plan.opts.bitrate = Some(b),
-                        None => return (rest, Err(format!("bitrate {v}: not a positive integer"))),
-                    }
-                } else if let Some(r) = rate_word_into(k, v, &mut plan.opts) { if let Err(e) = r { return (rest, Err(e)) } } else { // NLEFACEEXPORTQPWORDS (SR1091): qp / gop / crf / min-keyint
-                    match pass2_cli_of(&format!("{k}={v}")) {
-                        Ok(p) => p2 = p.over(p2),
-                        Err(e) => return (rest, Err(e)),
-                    }
-                    plan_word.get_or_insert(k);
-                }
-            }
-            w => rest.push(w),
-        }
-    }
-    if plan.two_pass && plan.opts.bitrate.is_none() {
-        return (rest, Err("two-pass needs bitrate".to_string()));
-    }
-    if let (false, Some(k)) = (plan.two_pass, plan_word) {
-        return (rest, Err(format!("{k} needs two-pass")));
-    }
-    if let Err(e) = rate_words_check(&plan.opts) { return (rest, Err(e)) } plan.opts = p2.into_opts(plan.opts); // NLEFACEEXPORTQPWORDS (SR1091): the rate words' refusals
-    (rest, Ok(plan))
-}
-
-/// The plan against the verb's video word: a rate or a plan is H.264's (`two-pass needs h264`, `bitrate needs h264`).
-fn plan_check(plan: &ExportPlan, fmt: &str) -> Result<(), String> {
-    match (plan.two_pass, plan.opts.bitrate.is_some(), fmt == "h264") {
-        (true, _, false) => Err("two-pass needs h264".to_string()),
-        (false, true, false) => Err("bitrate needs h264".to_string()),
-        _ => rate_needs_h264(&plan.opts, fmt), // NLEFACEEXPORTQPWORDS (SR1091): every rate word is H.264's
+impl Default for ExportPlan {
+    fn default() -> Self {
+        ExportPlan { opts: H264Opts::default(), two_pass: false, container: Container::Mp4, fragmented: false, said: String::new() }
     }
 }
+
+impl ExportPlan {
+    /// STRIAEXPORTWORDS (SR1419): a parsed choice's plan: its H.264 options, its in-process two-pass, its layout and its words.
+    pub fn of(c: &export_core::words::Choice) -> Self {
+        ExportPlan { opts: c.h264.clone(), two_pass: c.two_pass == TwoPass::InProcess, container: c.container, fragmented: c.fragmented, said: c.words() }
+    }
+}
+
+
+
 
 /// The export thread's encoder: the ONE table ([`video_named_with`]) with the plan's options; under `two-pass` the lib's first pass
 /// ([`pass1_stats`], `<dir>/pass1/` at the table's GOP) runs first and its records plan this pass. A first-pass refusal is the
 /// export's (`ExportError::Io`).
 fn face_video(fmt: &str, tl: &Timeline, span: std::ops::Range<i64>, sources: &Sources, dir: &std::path::Path, plan: ExportPlan, progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>) -> Result<Box<dyn VideoEncoder>, ExportError> {
-    let ExportPlan { mut opts, two_pass } = plan;
+    let ExportPlan { mut opts, two_pass, .. } = plan;
     if two_pass && fmt == "h264" {
         let (num, den) = (tl.tb.num.max(1) as u32, tl.tb.den.max(1) as u32);
         let gop = opts.gop.unwrap_or((den / num).max(1));
@@ -21035,7 +20936,8 @@ fn face_video(fmt: &str, tl: &Timeline, span: std::ops::Range<i64>, sources: &So
 /// The export verb's rate and plan words as [`ExportPlan`] (the test seam: `export_plan_of("bitrate 400 two-pass qcomp 0.6")`);
 /// the positional words are ignored, a refusal is the verb's text after `export: `.
 pub fn export_plan_of(words: &str) -> Result<ExportPlan, String> {
-    export_plan_words(words.split_whitespace().collect()).1
+    let w: Vec<&str> = words.split_whitespace().collect();
+    export_core::words::parse(&w, &crate::nle_export::PRESETS, Road::Face, None).map(|c| ExportPlan::of(&c)).map_err(|e| e.to_string()) // STRIAEXPORTWORDS (SR1419): THE table's parse
 }
 
 // ---- NLEFACEEXPORTQPWORDS (LEDGER SR1091): the CLI's rate words on the face's export (named tail block) ----
@@ -21043,28 +20945,9 @@ pub fn export_plan_of(words: &str) -> Result<ExportPlan, String> {
 // `--min-keyint` `--aq [K]` `--hrd`) stayed CLI-only. They are words of `export_plan_words` now, each value through the lib's ONE
 // parse (`nle_export::rate_word_into` / `knob_or_default`, moved from tools/nle), onto the ONE table's options. Owed:
 // NLE-FACE-EXPORT-COMPLETIONS, H264ENC-TWOPASS-FACE-PROGRESS, NLE-FACE-EXPORT-PRESETS, NLE-FACE-EXPORT-WORDS-ONE-TABLE.
+// STRIAEXPORTWORDS (SR1419): this block's parse moved into THE export word table (`export_core::words`); NLE-FACE-EXPORT-WORDS-ONE-TABLE is paid.
 
-/// The rate words against each other, whatever the video word: `bitrate` and `crf` are exclusive (`nle export`'s own words),
-/// `hrd` signals the CBR bucket (needs `bitrate`), `min-keyint` bounds the scene cut (needs `scenecut`). The CLI ignores the last
-/// two silently (owed NLE-FACE-EXPORT-WORDS-ONE-TABLE).
-fn rate_words_check(o: &H264Opts) -> Result<(), String> {
-    match (o.bitrate.is_some(), o.crf.is_some(), o.hrd, o.min_keyint.is_some() && o.scenecut.is_none()) {
-        (true, true, _, _) => Err("bitrate and crf are exclusive".to_string()),
-        (false, _, true, _) => Err("hrd needs bitrate".to_string()),
-        (_, _, _, true) => Err("min-keyint needs scenecut".to_string()),
-        _ => Ok(()),
-    }
-}
 
-/// A rate word on a video word other than `h264` refused by name (`<word> needs h264`, SR1076's `bitrate needs h264`): the first
-/// set of `qp` (other than the Default's), `gop`, `crf`, `scenecut`, `min-keyint`, `aq`, `hrd`, in that order.
-fn rate_needs_h264(o: &H264Opts, fmt: &str) -> Result<(), String> {
-    let set = [("qp", o.qp != H264Opts::default().qp), ("gop", o.gop.is_some()), ("crf", o.crf.is_some()), ("scenecut", o.scenecut.is_some()), ("min-keyint", o.min_keyint.is_some()), ("aq", o.aq.is_some()), ("hrd", o.hrd)];
-    match set.iter().find(|(_, on)| *on) {
-        Some((w, _)) if fmt != "h264" => Err(format!("{w} needs h264")),
-        _ => Ok(()),
-    }
-}
 
 // ---- H264ENCTWOPASSFACEPROGRESS (LEDGER SR1093): the hold seam with a plan (named tail block) ----
 // SR1076's two-pass export ran its first pass before the job's progress closure existed: the band read 0 and Esc was unread
@@ -21106,89 +20989,76 @@ impl Face {
 
 // ---- KEEPER FOLD (LEDGER SR10233): a rate or plan word beside a preset is refused by the word typed (named tail block) ----
 // SR871's `--preset` and SR948's picked preset set the H.264 options whole; SR1076 / SR1091's rate and plan words set them
-// one by one. Where the two lines met (the trunk trial, exec-fold3-trunk) a lone `scenecut` / `aq` beside `--preset` was
-// read as the preset's directory word and then stripped by the plan parse: the export went to the default folder with the
-// preset's options and the word the user typed did nothing. Now the words the user typed are read FIRST: with a preset in
-// force (`--preset <name>`, or a picked preset under its own rule) any rate or plan word (`two-pass` or an
-// [`EXPORT_PLAN_KEYS`] word) refuses the export, naming that word and the preset.
-// keeperfix (SR10234): the picked preset is in force only where [`Face::picked_preset_words`] appends it: no `--preset`,
-// at most one word, and that word no format or audio word ([`picked_preset_in_force`], the ONE rule both read). The first
-// cut refused a plan word beside a picked preset in any export, so `export out bitrate 400` with `web` picked was refused
-// though the preset was not in force for it; it is now taken with the typed words and the preset is not applied.
-
-/// Whether the face's picked preset is in force for the export verb's words `args` (`--all` taken out): no `--preset`, at
-/// most one word, and that word no [`VIDEO_NAMES`] word and no lone audio word (`export`, `export <dir>`, `export aq`).
-/// THE rule: [`Face::picked_preset_words`] appends the preset by it and [`preset_plan_refusal`] refuses by it.
-fn picked_preset_in_force(args: &[&str]) -> bool {
-    !args.contains(&"--preset") && args.len() <= 1 && !args.first().is_some_and(|w| VIDEO_NAMES.contains(w) || striaexportloneaudio_audio_word(w))
-}
-
-/// The refusal for `args` (the verb's words after `export`, `--all` taken out) when a preset is in force and a rate or plan
-/// word is among them; `picked`: the face's picked preset's name. None: nothing to refuse here.
-fn preset_plan_refusal(args: &[&str], picked: Option<&str>) -> Option<String> {
-    let named = args.iter().position(|w| *w == "--preset").map(|i| args.get(i + 1).copied());
-    let skip = args.iter().position(|w| *w == "--preset").map(|i| i + 1);
-    let word = args.iter().enumerate().find(|&(i, w)| Some(i) != skip && (*w == "two-pass" || EXPORT_PLAN_KEYS.contains(w))).map(|(_, w)| *w)?;
-    match named {
-        Some(Some(p)) => Some(format!("{word} cannot go with --preset {p}: the preset sets the H.264 options (drop {word} or the preset)")),
-        Some(None) => None, // `--preset` with no name: export_preset_words names that refusal
-        None => {
-            picked.filter(|_| picked_preset_in_force(args)).map(|p| format!("{word} cannot go with the picked preset {p}: the preset sets the H.264 options (pick preset none to use {word})"))
-        }
-    }
-}
+// one by one. SR10233 refused a rate or plan word beside a preset in force, naming the word and the preset; keeperfix
+// (SR10234) made the picked preset's rule ONE (no `--preset`, at most one word, and that word no format or audio word).
+// STRIAEXPORTWORDS (SR1419, F4): a preset is a starting point. A word written after it changes that one value (the last
+// word written wins, as the CLI already read SR948's `--bitrate` after a crf preset), and the pre-run and result lines
+// name the override once (`preset web, with bitrate 4000 in place of its crf`). SR10234's rule is unchanged and lives in
+// the table (`export_core::words::picked_preset_in_force`). The tests below keep their names and pin the new answers.
 
 #[cfg(test)]
 mod keeperpresetplan_tests {
     use super::*;
 
-    /// A rate or plan word beside a named or a picked preset is refused by the word typed; without a preset, or with a
-    /// format word beside a picked one, nothing is refused here.
-    #[test]
-    fn keeperpresetplan_refused_by_the_word_typed() {
-        for w in ["scenecut", "aq", "two-pass", "hrd"] {
-            let e = preset_plan_refusal(&["--preset", "web", w], None).expect(w);
-            assert!(e.starts_with(&format!("{w} cannot go with --preset web")), "{e}");
-        }
-        assert!(preset_plan_refusal(&["out", "--preset", "web", "bitrate", "400"], None).is_some_and(|e| e.starts_with("bitrate cannot go with --preset web")));
-        assert!(preset_plan_refusal(&["scenecut"], Some("web")).is_some_and(|e| e.starts_with("scenecut cannot go with the picked preset web")));
-        assert!(preset_plan_refusal(&["aq"], Some("web")).is_some_and(|e| e.starts_with("aq cannot go with the picked preset web")), "a bare `export aq`: the picked preset is in force");
-        assert!(preset_plan_refusal(&["two-pass"], Some("proxy")).is_some_and(|e| e.starts_with("two-pass cannot go with the picked preset proxy")));
-        assert_eq!(preset_plan_refusal(&["bitrate", "400", "two-pass"], Some("proxy")), None, "keeperfix SR10234: three words, the picked preset is not in force");
-        assert_eq!(preset_plan_refusal(&["out", "bitrate", "400"], Some("web")), None, "keeperfix SR10234: `export out bitrate 400`, the picked preset is not in force");
-        assert_eq!(preset_plan_refusal(&["h264", "bitrate", "400"], Some("web")), None, "a format word: the picked preset is not in force");
-        assert_eq!(preset_plan_refusal(&["bitrate", "400", "two-pass"], None), None);
-        assert_eq!(preset_plan_refusal(&["--preset", "web"], None), None);
-        assert_eq!(preset_plan_refusal(&["--preset"], None), None);
-        assert_eq!(preset_plan_refusal(&["out"], Some("web")), None);
+    fn choice(words: &str, picked: Option<&str>) -> Result<export_core::words::Choice, export_core::words::Refusal> {
+        let w: Vec<&str> = words.split_whitespace().collect();
+        export_core::words::parse(&w, &crate::nle_export::PRESETS, Road::Face, picked.and_then(crate::nle_export::preset_named))
     }
 
-    /// keeperfix (SR10234): one rule decides whether the picked preset is in force, and both readers agree on every shape:
-    /// the refusal fires for a plan word only where `picked_preset_words` would append the preset.
+    /// STRIAEXPORTWORDS (SR1419, F4; was SR10233's refusal): a rate or plan word beside a named or a picked preset sets its
+    /// one value over the preset's, and the choice's words name it once; a plan word the preset leaves without its bitrate is
+    /// refused by the table's own sentence.
+    #[test]
+    fn keeperpresetplan_refused_by_the_word_typed() {
+        let c = choice("--preset web scenecut", None).unwrap();
+        assert_eq!((c.preset, c.h264.scenecut), (Some("web"), Some(40)));
+        assert_eq!(c.words(), "preset web, with scenecut in place of its scenecut: h264 + aac crf=23 aq=10 scenecut=40");
+        let c = choice("out --preset web bitrate 400", None).unwrap();
+        assert_eq!((c.h264.bitrate, c.h264.crf), (Some(400), None), "bitrate after a crf preset drops its crf");
+        assert_eq!(c.words(), "preset web, with bitrate 400 in place of its crf: h264 + aac bitrate=400 aq=10 scenecut=40");
+        assert_eq!(choice("--preset web two-pass", None).unwrap_err().to_string(), "two-pass needs bitrate");
+        assert_eq!(choice("--preset web hrd", None).unwrap_err().to_string(), "hrd needs bitrate");
+        assert_eq!(choice("aq", Some("web")).unwrap().words(), "preset web, with aq in place of its aq: h264 + aac crf=23 aq=10 scenecut=40", "a bare `export aq`: the pick is in force");
+        assert_eq!(choice("two-pass", Some("proxy")).unwrap_err().to_string(), "two-pass needs bitrate");
+        assert_eq!(choice("bitrate 400 two-pass", Some("proxy")).unwrap().words(), "h264 + wav bitrate=400 two-pass", "keeperfix SR10234: three words, the pick is not in force");
+        assert_eq!(choice("out bitrate 400", Some("web")).unwrap().words(), "h264 + wav bitrate=400", "keeperfix SR10234: the pick is not in force");
+        assert_eq!(choice("h264 bitrate 400", Some("web")).unwrap().preset, None, "a format word: the pick is not in force");
+        assert_eq!(choice("--preset web", None).unwrap().words(), "preset web: h264 + aac crf=23 aq=10 scenecut=40");
+        assert_eq!(choice("--preset", None).unwrap_err().to_string(), "--preset: a value is required");
+        assert_eq!(choice("out", Some("web")).unwrap().preset, Some("web"));
+    }
+
+    /// keeperfix (SR10234): one rule decides whether the picked preset is in force; THE parse applies the pick exactly where
+    /// the rule says (the inputs SR10234 pinned, unchanged).
     #[test]
     fn keeperfix_picked_preset_one_rule() {
         let (tl, src) = synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.verb("preset web"));
+        let picked = face.export_preset().map(|p| p.name);
+        assert_eq!(picked, Some("web"));
         for args in [&[][..], &["out"], &["aq"], &["two-pass"], &["h264"], &["wav"], &["out", "bitrate", "400"], &["bitrate", "400"], &["--preset", "proxy"], &["out", "--preset", "proxy"]] {
-            let appended = face.picked_preset_words(args.to_vec()).len() > args.len();
-            assert_eq!(appended, picked_preset_in_force(args), "{args:?}");
-            let plan_word = args.iter().any(|w| *w == "two-pass" || EXPORT_PLAN_KEYS.contains(w));
-            assert_eq!(preset_plan_refusal(args, Some("web")).is_some(), plan_word && appended, "{args:?}");
+            let in_force = export_core::words::picked_preset_in_force(args);
+            assert_eq!(in_force, matches!(args, [] | ["out"] | ["aq"] | ["two-pass"]), "{args:?}");
+            match choice(&args.join(" "), picked) {
+                Ok(c) => assert_eq!(c.preset == Some("web"), in_force, "{args:?}"),
+                Err(e) => assert!(in_force && args == ["two-pass"], "{args:?}: {e}"),
+            }
         }
     }
 
-    /// Through the verb: `export --preset web scenecut` and a picked preset with a bare `export aq` refuse, nothing starts.
+    /// STRIAEXPORTWORDS (SR1419, F4; was SR10233's refusal through the verb): `export --preset web scenecut` and a picked
+    /// preset with a bare `export aq` are taken; with no document path the next word the verb reads is the directory's.
     #[test]
     fn keeperpresetplan_face_refuses_and_starts_nothing() {
         let (tl, src) = synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.verb("export --preset web scenecut"));
-        assert_eq!(face.notes.error.take().as_deref(), Some("export: scenecut cannot go with --preset web: the preset sets the H.264 options (drop scenecut or the preset)"));
+        assert_eq!(face.notes.error.take().as_deref(), Some("export: no directory (no document path)"));
         assert!(face.export_progress().is_none());
         assert!(face.verb("preset web"));
         assert!(face.verb("export aq"));
-        assert_eq!(face.notes.error.take().as_deref(), Some("export: aq cannot go with the picked preset web: the preset sets the H.264 options (pick preset none to use aq)"));
+        assert_eq!(face.notes.error.take().as_deref(), Some("export: no directory (no document path)"));
         assert!(face.export_progress().is_none());
     }
 }
