@@ -1,0 +1,35 @@
+# SR1448 go-reds, by name, each restored and cmp-checked.
+  load=5.28 avail=14597
+G1 the walk state not carried across advances: rc=101 ['test render::windowtests::longplay_window_equivalence_on_the_grid ... FAILED'] ['unaos/libs/media/timeline_core/src/render/windowtests.rs:438:17:']
+  restored True
+  load=5.87 avail=14012
+G2 a step forced at a window start: rc=101 [] []
+  restored True
+  load=3.83 avail=15105
+G3 an answer not cut to its window: rc=101 ['test render::windowtests::longplay_overlapping_ragged_answers_are_cut_to_their_window ... FAILED'] ['unaos/libs/media/timeline_core/src/render/windowtests.rs:608:13:']
+  restored True
+  load=4.15 avail=14736
+G4 no extension in sound(): rc=101 ['test render::windowtests::longplay_window_equivalence_on_the_grid ... FAILED'] ['unaos/libs/media/timeline_core/src/render/windowtests.rs:438:17:']
+  restored True
+  load=4.1 avail=14860
+G5 no doubling: rc=101 ['test render::windowtests::longplay_a_lying_source_stays_bounded ... FAILED'] ['unaos/libs/media/timeline_core/src/render/windowtests.rs:641:9:']
+  restored True
+  load=3.78 avail=15167
+G6 the new scan picks one step late (C5 oracle): rc=101 ['test render::windowtests::longplay_the_video_scan_is_bounded ... FAILED'] ['unaos/libs/media/timeline_core/src/render.rs:673:9:']
+  restored True
+  load=3.69 avail=14866
+G8 no summary under a window: rc=101 [] []
+  restored True
+  load=3.66 avail=14976
+G9 the lenient index drops picture_times: rc=101 ['test render::windowtests::longplay_a_growing_source_keeps_its_cadence ... FAILED'] ['unaos/libs/media/timeline_core/src/render/windowtests.rs:687:106:']
+  restored True
+  load=3.63 avail=14788
+G7 (export pins, LONGPLAY_WINDOW=1) no extension: the knob took effect: rc=101 ['test striaexport_drive_interleave_is_the_frame_end ... FAILED'] ['unaos/libs/media/export_core/tests/drive.rs:52:9:']
+  restored True
+# G2 as first written never ended on a 1 ns window (each extension forced a step 1 ns on): its test binary was stopped by pid (rc=101, no test line: void). G8 as first written did not compile (None in both arms): void. Both redone:
+  load=2.53 avail=15126
+G2 (redone, finite) a duplicate step at each window break: rc=101 ['test render::windowtests::longplay_window_equivalence_under_source_cadence ... FAILED'] ['unaos/libs/media/timeline_core/src/render/windowtests.rs:458:17:']
+  restored True
+  load=4.24 avail=14784
+G8 (redone) the summary is the first window only: rc=101 ['test render::windowtests::longplay_the_raster_reads_the_whole_range ... FAILED'] ['unaos/libs/media/timeline_core/src/render/windowtests.rs:673:5:']
+  restored True

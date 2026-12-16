@@ -2,3 +2,8 @@
 GATE-LEDGER: strict=off reason=HEAD 8dba0283 on `exec-rmbp-striarender` is NOT contained in main / origin/main — track content, cross-branch refs deferred (UNAOS_LEDGER_STRICT=1 to require them now)
 GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3814 rows:
 the log names nothing of SR1448-SR1451 (0 matches)
+
+# SR1448 commit: bash unaos/scripts/ledger-check.sh (full log in the seat's scratch, lc1448.txt)
+GATE-LEDGER: strict=off reason=HEAD f83101d9 on `exec-rmbp-striarender` is NOT contained in main / origin/main — track content, cross-branch refs deferred (UNAOS_LEDGER_STRICT=1 to require them now)
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3815 rows:
+the log names nothing of SR1448-SR1451 (0 matches)
