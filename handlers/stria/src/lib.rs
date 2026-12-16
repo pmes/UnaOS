@@ -60,6 +60,7 @@
 
 pub mod media;
 pub mod media_bus;
+pub mod media_open; // DEMUX-READ-SPANS-PLAYER (LEDGER SR1435): what the Player plays from, opened once, a file through its source
 /// NLE1 (SR194): the editor render — a timeline_core schedule through the dsp decoder registry.
 pub mod nle;
 /// NLE5 (SR204): the editor export — the encoder seam (PNG / raw), WAV and PCM16 MP4 audio.

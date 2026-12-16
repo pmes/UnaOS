@@ -1,0 +1,51 @@
++ 2026-12-16T21:33:43Z load=4.74 3.76 tree=31085ef51 st cargo test --offline --no-fail-fast -p stria -p play-check -p stria-view -p nle -p gneiss_pal
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/gneiss_pal/3a513fc3f02c0816/out/gneiss_pal-3a513fc3f02c0816)
+test result: ok. 126 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+     Running tests/audio_track.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/gneiss_pal/7d0deeb28641b747/out/audio_track-7d0deeb28641b747)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.26s
+     Running tests/heif_avif.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/gneiss_pal/3dd4a973cbea4c69/out/heif_avif-3dd4a973cbea4c69)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+     Running tests/local_embed_golden.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/gneiss_pal/47000e405dd2e833/out/local_embed_golden-47000e405dd2e833)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/nle/39619f2573e3fbc3/out/nle-39619f2573e3fbc3)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/cli.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/nle/40e740de241a7a92/out/cli-40e740de241a7a92)
+test result: ok. 57 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.37s
+     Running tests/export_words_corpus.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/nle/1f63927b593864e4/out/export_words_corpus-1f63927b593864e4)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.54s
+     Running unittests src/main.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/play-check/beb5cfa534846b83/out/play_check-beb5cfa534846b83)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+     Running tests/audio_oracle.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/play-check/cd1e23fc1bab65af/out/audio_oracle-cd1e23fc1bab65af)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/oracle.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/play-check/946138ec284207c8/out/oracle-946138ec284207c8)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/stria/59695a73f644c25a/out/stria-59695a73f644c25a)
+test result: ok. 309 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.21s
+     Running tests/audio.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/stria/80f6624d077cc811/out/audio-80f6624d077cc811)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+     Running tests/export_words_corpus.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/stria/3e8d051d4fd80d63/out/export_words_corpus-3e8d051d4fd80d63)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.03s
+     Running tests/filefacts.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/stria/38e0f3045f19d6fb/out/filefacts-38e0f3045f19d6fb)
+test result: ok. 12 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 4.60s
+     Running tests/livegrow.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/stria/7ddea74f7c13877c/out/livegrow-7ddea74f7c13877c)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/media.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/stria/5046a0f5b99d2517/out/media-5046a0f5b99d2517)
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.04s
+     Running tests/nle.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/stria/5d78debdc8e187da/out/nle-5d78debdc8e187da)
+test striaentryusage_bare_word_refused_with_usage ... FAILED
+test result: FAILED. 1394 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 63.05s
+     Running tests/nle_export.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/stria/05a5bda74d1c10eb/out/nle_export-05a5bda74d1c10eb)
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.02s
+     Running tests/onekeys.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/stria/f609fd9f81a65e04/out/onekeys-f609fd9f81a65e04)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/spans_host.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/stria/44f85ade0eb1bf06/out/spans_host-44f85ade0eb1bf06)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+     Running tests/spans_player.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/stria/b602af1661a72c2a/out/spans_player-b602af1661a72c2a)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.12s
+     Running tests/wordroad.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/stria/64de1ea3a0463ba0/out/wordroad-64de1ea3a0463ba0)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.99s
+     Running unittests src/main.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxS/debug/build/stria-view/372702a272356547/out/stria_view-372702a272356547)
+test result: ok. 391 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.21s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=101

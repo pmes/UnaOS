@@ -76,3 +76,68 @@ impl ReadAt for FileAt {
         r.map_err(fault)
     }
 }
+
+// ---- DEMUX-READ-SPANS-PLAYER (LEDGER SR1435): THE one audio_core byte source over a `ReadAt` (named tail block) ----
+
+/// SR1435: the read fault that ended a [`Reader`]'s read, kept by name for its owner: audio_core's `Error::Io` carries
+/// no words, so the owner takes them from here when a decode fails.
+pub type FaultSlot = Arc<std::sync::Mutex<Option<ReadFault>>>;
+
+/// SR1435: how many times in a row a [`Reader`] asks again after `Busy` before it names the read `Gone` (audio_core's
+/// decoders do not promise to resume after a failed read, so a Busy is answered here, never handed to them).
+pub const BUSY_RETRIES: u32 = 8;
+
+/// SR1435: the ONE `audio_core::io::Read` over a `ReadAt` (a bare audio file read through its open file, never whole):
+/// forward reads at `pos`, `seek` moves `pos`, `len` is the source's. A fault is kept in its [`FaultSlot`] and read
+/// as `Error::Io`.
+pub struct Reader {
+    src: Arc<dyn ReadAt>,
+    pos: u64,
+    fault: FaultSlot,
+}
+
+impl Reader {
+    pub fn new(src: Arc<dyn ReadAt>, fault: FaultSlot) -> Reader {
+        Reader { src, pos: 0, fault }
+    }
+}
+
+impl gneiss_pal::dsp::audio::Read for Reader {
+    fn read(&mut self, buf: &mut [u8]) -> gneiss_pal::dsp::audio::Result<usize> {
+        let len = self.src.len();
+        if self.pos >= len || buf.is_empty() {
+            return Ok(0);
+        }
+        let n = buf.len().min((len - self.pos) as usize);
+        let mut busy = 0;
+        let got = loop {
+            match self.src.read_at(self.pos, &mut buf[..n]) {
+                Ok(0) => break Err(ReadFault::Gone(String::from("the source returned no bytes inside its length"))),
+                Ok(k) if k > n => break Err(ReadFault::Gone(String::from("the source claimed more bytes than asked"))),
+                Ok(k) => break Ok(k),
+                Err(ReadFault::Busy(_)) if busy < BUSY_RETRIES => busy += 1,
+                Err(ReadFault::Busy(w)) => break Err(ReadFault::Gone(format!("busy {} times in a row: {w}", BUSY_RETRIES + 1))),
+                Err(e) => break Err(e),
+            }
+        };
+        match got {
+            Ok(k) => {
+                self.pos += k as u64;
+                Ok(k)
+            }
+            Err(f) => {
+                if let Ok(mut s) = self.fault.lock() {
+                    *s = Some(f);
+                }
+                Err(gneiss_pal::dsp::audio::Error::Io)
+            }
+        }
+    }
+    fn seek(&mut self, off: u64) -> gneiss_pal::dsp::audio::Result<bool> {
+        self.pos = off.min(self.src.len());
+        Ok(true)
+    }
+    fn len(&self) -> Option<u64> {
+        Some(self.src.len())
+    }
+}

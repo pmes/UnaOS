@@ -1,5 +1,6 @@
-# AUDIOTRACK (SR45) vectors for tests/audio_track.rs, fetched at test time (never committed):
-# <name> <sha256> <url>. Not cached and offline = the case FAILS, never skips. The same files (and
-# hashes) AUDIOCODEC's tests/vectors.txt pins.
+# AUDIOTRACK (SR45) vectors for tests/audio_track.rs, IN THE TREE under tests/data/chromium/ (GNEISS-AUDIOTRACK-VECTORS,
+# LEDGER SR1434: no test contacts a non-loopback host; see chromium/NOTICE). <name> <sha256> <origin url>: the url is
+# provenance only, nothing fetches it. A file absent or with another sha256 FAILS its case by name, never skips. The
+# same files (and hashes) AUDIOCODEC's tests/vectors.txt pins.
 sfx.mp3 46364ebce1b9b2f278b35a7dc05b10427a33c073cf085cfa1a4ab33f3d307565 https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.mp3
 sfx.flac 5f4d585500284beee09124fcc3fa2a45d5931f0241d089a817ae3940bbc90ad0 https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.flac

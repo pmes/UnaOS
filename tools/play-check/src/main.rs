@@ -246,19 +246,24 @@ fn main() {
     };
     let hz: u32 = arg(&args, "--hz").and_then(|s| s.parse().ok()).unwrap_or(60);
     let want: Option<u64> = arg(&args, "--frame").and_then(|s| s.parse().ok());
-    let bytes = std::fs::read(file).unwrap_or_else(|e| {
+    // DEMUX-READ-SPANS-PLAYER (LEDGER SR1438): the file through its source, opened once (the Player's own door, the bus's)
+    let opened = stria::file_at::open(std::path::Path::new(file)).map_err(|e| e.to_string()).and_then(|f| stria::media_open::Opened::from_source(f).map_err(|e| e.to_string())).unwrap_or_else(|e| {
         eprintln!("play-check: {file}: {e}");
         std::process::exit(2)
     });
     let time = ManualTime::new();
     let audio_out = arg(&args, "--audio-out");
     let device = audio_out.as_ref().map(|_| {
-        let rate = Player::probe_audio_rate(&bytes).max(1) as u64;
+        let rate = opened.audio_rate().max(1) as u64;
         std::sync::Arc::new(std::sync::Mutex::new(Device { time: time.clone(), rate, cap: rate / 2, pushed: Vec::new(), base: 0, base_t: 0, playing: false, cuts: Vec::new() }))
     });
     let aout: Option<Box<dyn AudioOut>> = device.as_ref().map(|d| Box::new(SharedDevice(d.clone())) as Box<dyn AudioOut>);
-    let direct = (args.iter().any(|a| a == "--md5" || a == "--i420-oracle")).then(|| bytes.clone()); // SR1415: decision B
-    let mut p = Player::open(bytes, Arc::new(time.clone()), aout, hz).unwrap_or_else(|e| {
+    // SR1415: decision B; SR1438: those two oracle modes decode the file whole by design, so only they read it whole
+    let direct = (args.iter().any(|a| a == "--md5" || a == "--i420-oracle")).then(|| std::fs::read(file).unwrap_or_else(|e| {
+        eprintln!("play-check: {file}: {e}");
+        std::process::exit(2)
+    }));
+    let mut p = Player::open_opened(opened, Arc::new(time.clone()), aout, hz).unwrap_or_else(|e| {
         eprintln!("play-check: {file}: {e}");
         std::process::exit(2)
     });
