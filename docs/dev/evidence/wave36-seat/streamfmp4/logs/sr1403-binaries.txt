@@ -1,0 +1,66 @@
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+    Finished `test` profile [unoptimized] target(s) in 5.55s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/d08e974d3352d019/out/demux_core-d08e974d3352d019)
+
+running 29 tests
+test build::btrt_kats::btrt_is_the_last_child_in_both_writers ... ok
+test build::btrt_kats::btrt_is_written_only_when_given_and_reads_back ... ok
+test build::mkv_stream_kats::mkv_aac_track_and_its_edit_list ... ok
+test build::chapters_mkv_kats::striachaptersmkv_mkv_chapters_bytes ... ok
+test build::mkv_stream_kats::mkv_refuses_by_name_and_the_rule ... ok
+test build::stream_kats::coded_video_track_is_the_retired_literal ... ok
+test build::chapters_mkv_kats::striachaptersmkv_chapters_read_back ... ok
+test build::stream_kats::streamed_moov_is_the_one_shot_moov ... ok
+test build::striachaptersqtmore_kats::striachaptersqtmore_encd_titles ... ok
+test build::striachaptersqtmore_kats::striachaptersqtmore_moof_samples ... ok
+test build::striachaptersqtmore_kats::striachaptersqtmore_utf16_bom_titles ... ok
+test build::striachaptersqtprobe_kats::striachaptersqtprobe_chap_track_read_back ... ok
+test build::striachaptersqtprobe_kats::striachaptersqtprobe_chpl_first_and_misses ... ok
+test build::striachaptersrange_kats::striachaptersrange_mkv_end_read_back ... ok
+test build::chpl_kats::striachaptersmp4_chpl_bytes ... ok
+test build::synth_reel_kats::synth_reel_pin ... ok
+test build::synth_reel_kats::synth_reel_decodes ... ok
+test build::table::kats::demuxstreamtable_offset_escape_boundary ... ok
+test build::table::kats::demuxstreamtable_runs_and_keys ... ok
+test build::tests::mp4a_track_round_trip ... ok
+test build::tests::stand_in_kat ... ok
+test heif::tests::a_2x2_grid_names_its_tiles_in_order ... ok
+test heif::tests::an_av01_item_reads_back_with_av1c_and_pixi ... ok
+test heif::tests::clap_rect_rounds_and_bounds ... ok
+test heif::tests::heic_brands_are_told_from_avif_and_sequences ... ok
+test heif::tests::one_hvc1_item_reads_back ... ok
+test heif::tests::refusals_are_named ... ok
+test build::stream_kats::streamed_interleave_is_the_one_shot ... ok
+test build::mkv_stream_kats::mkv_round_trip ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/moov_bytes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/6b4d42ce1f16e1cf/out/moov_bytes-6b4d42ce1f16e1cf)
+
+running 5 tests
+test demuxstreamtable_past_4g_offsets_at_the_escape_boundary ... ok
+test demuxstreamtable_stream_bytes_unchanged ... ok
+test streamfmp4_one_shot_fragmented_bytes_unchanged ... ok
+test demuxstreamtable_one_shot_bytes_unchanged ... ok
+test demuxstreamtable_two_hour_finish_writes ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+
+     Running tests/stream_chpl.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/afe97ac1ea62bdbd/out/stream_chpl-afe97ac1ea62bdbd)
+
+running 2 tests
+test striaexport_stream_and_one_shot_carry_the_same_chpl ... ok
+test striaexport_stream_no_chapters_bytes_unchanged ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/stream_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/e362cafcc68482c6/out/stream_heap-e362cafcc68482c6)
+
+running 3 tests
+test demuxstreamtable_two_hours ... ok
+test demuxstreamtable_held_is_the_closed_form ... ok
+test demuxstreamtable_finish_writes_no_moov_in_memory ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.24s
+

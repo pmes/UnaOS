@@ -1,0 +1,121 @@
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:1751:            return Route::NotFound;
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:1759:            return Route::Status;
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:1762:            return Route::FsList;
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:1768:            return Route::UsbList;
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:1773:                    return Route::UsbFile(s);
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:1776:            return Route::NotFound;
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:1782:                    return Route::FsFile(s);
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:1785:            return Route::NotFound;
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:1787:        Route::NotFound
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:2747:                Route::Status => {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:2752:                Route::FsList => {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:2775:                Route::FsFile(name) => {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:2823:                Route::UsbList => match usb_read_dir() {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:2837:                Route::UsbFile(name) => match usb_read_file(name) {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/genet.rs:2872:                Route::NotFound => http_response(
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/aarch64/syscall.rs:23071:    let mut text: alloc::vec::Vec<u8> = alloc::vec::Vec::new(); #[cfg(feature = "busreg")] { let mut pw = [0u8; 32]; ppid.write(&mut pw); match crate::bus_route::route_request(&BUSREG_OPS, asid as usize, agen, pw, &hdr, body) { crate::bus_route::Route::Kernel => {} crate::bus_route::Route::Relayed => return 0, crate::bus_route::Route::Reply(st) => return bus_reply_enqueue(asid, hdr.corr, hdr.verb, st, &[]) } }
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/arch/x86_64/syscall.rs:25011:    let mut text: alloc::vec::Vec<u8> = alloc::vec::Vec::new(); #[cfg(feature = "busreg")] { match crate::bus_route::route_request(&BUSREG_OPS, row, cgen, busreg_caller_stamp(row, cgen), &hdr, body) { crate::bus_route::Route::Kernel => {} crate::bus_route::Route::Relayed => return 0, crate::bus_route::Route::Reply(st) => return busx_reply_enqueue(row, hdr.corr, hdr.verb, st, &[]) } }
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/bus_route.rs:217:        return Route::Reply(register(ops, caller_row, body));
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/bus_route.rs:220:        return Route::Kernel;
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/bus_route.rs:223:        return Route::Reply(st); // PREFSCAP (B454): the deputy door is shut
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/bus_route.rs:226:        return Route::Reply(ENOENT); // no fulfiller: an answer, never a hang
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/bus_route.rs:228:    if let Some(st) = tagid_relay_gate(hdr.verb, ful_row, ful_gen) { return Route::Reply(st); } // BUSREG-TAG-IDENTITY (B1157): no private body reaches a holder not named as the fulfiller (file tail)
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/bus_route.rs:230:        return Route::Reply(EAGAIN);
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/bus_route.rs:255:        return Route::Reply(EAGAIN);
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/bus_route.rs:270:        return Route::Reply(EAGAIN);
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/bus_route.rs:273:    Route::Relayed
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/bus_route.rs:1397:        matches!(route_request(fx.ops, crate::prefs_client::KCLIENT_ROW, crate::prefs_client::KCLIENT_GEN, crate::prefs_client::principal(), &h, BODY), Route::Relayed)
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/bus_route.rs:1580:        if matches!(route_request(fx.ops, crate::prefs_client::KCLIENT_ROW, crate::prefs_client::KCLIENT_GEN, crate::prefs_client::principal(), &h, BODY), Route::Relayed) {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/finemotion.rs:337:        == super::TpRoute::Rel { buttons: 0, dx: 1, dy: 0 };
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:14123:                            // silently dropped one. `TpRoute::Rel` keeps this arm's body verbatim;
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:14124:                            // `TpRoute::Mt` is the kept hypothesis decode, witnessed and NEVER
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:14126:                            // `TpRoute::None` is a runt, exactly as before — no event, no state
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:14140:                              TpRoute::Rel { buttons, dx, dy } => {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:14206:                              TpRoute::Mt { present, x, y } => {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:14220:                              TpRoute::Vendor(f) => {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:14258:                              TpRoute::None => {}
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17145:            (TpRoute::Vendor(_), false) => (1u8, "legacy", "vendor"),
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17146:            (TpRoute::Rel { .. }, true) => (2u8, "vendor", "legacy"),
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17210:/// delegates to already gate on length and id, so a malformed report reaches `TpRoute::None`
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17215:            Some((buttons, dx, dy)) => TpRoute::Rel { buttons, dx, dy },
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17216:            None => TpRoute::None,
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17220:                Some((present, x, y)) => TpRoute::Mt { present, x, y },
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17221:                None => TpRoute::None,
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17225:            Some(f) => TpRoute::Vendor(mtreport::contacts(report, f)), // TRACKPADMT (B818): the frame every consumer reads is its CONTACTS (touch_major >= 50), never the header's nfinger records
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17226:            None => TpRoute::None,
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17277:    let runt_ok = d1 == TpRoute::None;
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17278:    let rel_ok = d2 == TpRoute::Rel { buttons: 0x00, dx: -7, dy: 0 }
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17279:        && d3 == TpRoute::Rel { buttons: 0x00, dx: -6, dy: 0 }
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17280:        && d4 == TpRoute::Rel { buttons: 0x00, dx: -7, dy: 0 };
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17281:    let mt_ok = dm == TpRoute::Mt { present: true, x: 100, y: 200 };
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17282:    let empty_ok = de == TpRoute::None;
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17300:        TpRoute::Rel { buttons, dx, dy } => (dx, dy, buttons),
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17304:        TpRoute::Mt { present, x, y } => (present, x, y),
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17375:        let TpRoute::Vendor(f) = r else {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17398:        if let TpRoute::Vendor(f) = trackpad_dispatch(&F2) {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17408:        if let (TpRoute::Vendor(fa), TpRoute::Vendor(fb)) = (da, db) {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17416:    let legacy_ok = trackpad_dispatch(&r11) == TpRoute::Rel { buttons: 0x00, dx: -7, dy: 0 }
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:17417:        && trackpad_dispatch(&[0x60, 0x02]) == TpRoute::None;
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/ehci/mod.rs:20462:            TpRoute::Vendor(f) => Some(f),
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/gpu/kepler.rs:1522:            // called first in `SeptRoute::route` below (PMC PFIFO bit 8, mc/gk104.c:28; the 0x204 probe and enable,
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/gpu/kepler.rs:1558:                                    let sept = SeptRoute::route(bar0, bar1, userd_off);
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/drivers/hda_play.rs:1510:    audio_core::route(&head).map_or("demux", audio_core::Route::via)
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/fs/filetype.rs:466:            "player" if !m.starts_with("video/") => Some(match audio_core::route(&head) { Some(audio_core::Route::Demux) => ("demux_core", true), Some(_) => ("audio_core", true), None => ("audio_core", false) }), // SOUNDOPENERS (B500): a sound in the Player is audio_core's (its own reader, or demux_core for MP4/Matroska) — never the picture demuxer's alone
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/prefs_client.rs:237:        crate::bus_route::Route::Relayed => {}
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/prefs_client.rs:604:        _ => crate::bus_route::Route::Reply(EINVAL),
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/prefs_client.rs:610:        crate::bus_route::Route::Relayed => {}
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/prefs_client.rs:611:        crate::bus_route::Route::Reply(e) => return Err(if e == 0 { EINVAL } else { e }),
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/prefs_client.rs:612:        crate::bus_route::Route::Kernel => return Err(EINVAL),
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/prefs_client.rs:1990:    if !relayed_write(hdr.verb) || !matches!(r, crate::bus_route::Route::Reply(e) if e == una_abi::EAGAIN) {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/prefs_client.rs:2012:    let refused = kept && pendcap_refuse(&h, una_abi::BUS_VERB_R3PREF_SET, crate::bus_route::Route::Reply(una_abi::EAGAIN)).is_some_and(|a| a.status == una_abi::EAGAIN);
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/prefs_client.rs:2014:    let fell = pendcap_refuse(&h, una_abi::BUS_VERB_R3PREF_SET, crate::bus_route::Route::Reply(una_abi::EAGAIN)).is_none();
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/soundopeners.rs:81:        let via = audio_core::route(&head).map_or("demux", audio_core::Route::via); // the one predicate (M1)
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:1985:    face: timeline_core::face::State, // ONEKEYSKERNEL (SR10254): the face core's pointer state (the live drag, snap default, roll tool), the host's `Face.core`; was the DRAG / ROLL_TOOL statics and `snap_off`
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2005:    *g = Some(Edit { path: String::from(path), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help_table: ring_table(), hs: timeline_core::face::HelpState::default(), entry: timeline_core::face::EntryState::default() }); shuttle_close(); // STRIAKSHUTTLE (SR9061): a fresh EDL opens at 1x (file tail)
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2102:/// then the entry line's (SR1317 `face::entry_input`, over no vocabulary of this face's: `face::NoVocab`), performed: a
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2108:        let r = match timeline_core::face::entry_input(ev, &mut e.entry, &timeline_core::face::NoVocab, &e.st.timeline)? {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2122:                serial_println!("[nle] entry line={} hint={}", line, timeline_core::face::entry_hint(&e.entry, &timeline_core::face::NoVocab, &e.st.timeline).as_deref().unwrap_or("-"));
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2175:/// host's road (nle_face.rs:11259 `self.verb(&line)`): `help <q>` is SR1316's `face::help_search` (the host's
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2176:/// `help_search_verb`, first in its word road); every other line is [`edit_word_road`]'s, and a line it answers no word for
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2177:/// is `face::not_a_word_note` on the band. A line is never routed as a key (`face::route` is the key road's): review round,
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2186:        match timeline_core::face::help_search(&mut e.hs, &e.help_table, line) {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2207:/// `face::route` on a word (a key's, or an accepted line's) and its road, every road the core answers, no wildcard
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2213:    let route = timeline_core::face::route(verb, shown)?; // STRIAUNITEDK (SR10259): the core's ONE order, the host `Face::key`'s: the help answers first (a key it did not type dismisses it), then the key's road; `None`: not taken
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2216:        Route::Dismiss => return help_hidden(path, verb),
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2217:        Route::Shuttle(w) => { let r = shuttle_key(path, w, ms); effects.iter().for_each(|e| edit_effect(Some(*e))); return r; } // STRIAKSHUTTLE (SR9061): J / K / L are transport, not an edit (file tail)
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2218:        Route::Stop => { let r = shuttle_key(path, "stop", ms); effects.iter().for_each(|e| edit_effect(Some(*e))); return r; }
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2219:        Route::Entry(_) => return edit_entry_open(path, verb), // STRIAUNITEDK part 2 (SR1317): the entry line opens; the ring door answers no `enter` row yet (`Faces::Host` until a goto performer exists)
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2220:        Route::Cancel => return None, // the ring door answers no Escape row (`Faces::Host`); an open entry line takes Escape first
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2221:        Route::Verb(w) | Route::Editor(w) => w,
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2226:/// STRIAUNITEDK part 2 (SR10259): `Route::Entry` performed: SR1317's `EntryState::open` (the `enter <text>` seed rule is the
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2227:/// core's `face::entry_text`), the band marked. Nothing to save or seek.
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2241:    if verb == "help" { return help_toggled(path); } // STRIAUNITEDK review round (SR10259): the bare word toggles the help, the host word road's own arm (nle_face.rs:305); a key's `?` reaches it through `Route::Verb`
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2546:// `face::release` on the Player's ONE `face::State` (in `Edit`, beside the editor state) and perform their answers: the
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2889:fn edit_effect(e: Option<timeline_core::face::Effect>) {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:2890:    use timeline_core::face::Effect;
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:3347:// `face::history_word` (`history`, `history <n>`, a bad count's refusal) and the text is `face::history_note` (the undo line
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:3354:    match timeline_core::face::history_word(verb)? {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:3825:// help's road is timeline_core's `face::route` ([`edit_key`]'s match: [`help_toggled`], [`help_hidden`]): `help` toggles the
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:3847:/// word road's `help` arm, reached by a key's `Route::Verb("help")`, a typed `help`, or a blank `help <q>`'s
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:3860:/// `face::route`'s `Route::Dismiss` (the help shows: the key `verb` only hides it), performed through `HelpState::hide`
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:4930:/// (`face::entry_hint` over `face::NoVocab`); `None` while the line is closed.
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:4933:    Some(match timeline_core::face::entry_hint(es, &timeline_core::face::NoVocab, tl) {
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:5728:    *EDIT.lock() = Some(Edit { path: path.clone(), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help_table: ring_table(), hs: timeline_core::face::HelpState::default(), entry: timeline_core::face::EntryState::default() });
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:5852:        let es = || EDIT.lock().as_ref().map_or((None, None), |e| (e.entry.line(), timeline_core::face::entry_hint(&e.entry, &timeline_core::face::NoVocab, &e.st.timeline)));
+origin/exec-striaunited-kernel:unaos/crates/kernel/src/video/vplay.rs:5911:        let want_refused = timeline_core::face::history_word("history 0").and_then(|r| r.err());
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:1865:        return Route::Echo(vein_core::prefs::Reason::Chosen);
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:1869:            Plan::Claude { .. } => Route::Gemini,
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:1870:            Plan::Echo(r) => Route::Echo(r),
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:1874:        Plan::Claude { .. } => Route::Claude,
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:1875:        Plan::Echo(r) => Route::Echo(r),
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:1881:        Route::Claude => b"claude",
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:1882:        Route::Gemini => b"gemini",
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:1883:        Route::Echo(_) => b"echo",
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:1951:        Route::Gemini => b"tls verified",
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:1952:        Route::Claude => match sess().transport() {
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:1957:        Route::Echo(_) => b"offline",
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:1966:        Route::Echo(_) => 0,
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:1978:        Route::Echo(_) => vein_core::provider::ECHO_MODEL.as_bytes(),
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:2120:        Route::Echo(_) => {
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:2125:        Route::Gemini => Some(send_gemini(model, system, &mut on)),
+origin/exec-striaunited-kernel:unaos/crates/user-lumen/src/main.rs:2126:        Route::Claude => {

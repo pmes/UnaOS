@@ -1,0 +1,7 @@
+bash unaos/scripts/ledger-check.sh at commit T's tree (rc=1, red at the cut)
+before (commit P's tree, 299b6de5a): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3764 rows:
+after (the SR1356 row, logs-T/ as .txt): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3765 rows:
+lines naming SR1356 among the findings: 0
+measured on the way: with the cargo logs copied as *.log the count was 2972 (+12, one per file: "evidence excerpt carries no
+boot anchor", the rule for serial captures); stored as .txt, 2960.
+the branch's own line (refs/heads/exec-rmbp-striahostroads UNREGISTERED) is in both runs: exec-branches.txt is not this seat's to touch.

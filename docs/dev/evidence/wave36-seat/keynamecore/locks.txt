@@ -1,0 +1,75 @@
+cargo metadata --locked --offline --format-version 1 > /dev/null; echo rc=$? (the SR1399 tree), in every workspace:
+. rc=0
+unaos rc=0
+unaos/crates/user-abiprobe rc=0
+unaos/crates/user-aether rc=0
+unaos/crates/user-big rc=0
+unaos/crates/user-blob rc=0
+unaos/crates/user-blob-x86 rc=0
+unaos/crates/user-diag rc=0
+unaos/crates/user-elf rc=0
+unaos/crates/user-holocron rc=0
+unaos/crates/user-linux-hello rc=0
+unaos/crates/user-linux-rust rc=0
+unaos/crates/user-lumen rc=0
+unaos/crates/user-micring3 rc=0
+unaos/crates/user-midden rc=0
+unaos/crates/user-net rc=0
+unaos/crates/user-prefs rc=0
+unaos/crates/user-pulse rc=0
+unaos/crates/user-stat rc=0
+unaos/crates/user-stria rc=0
+unaos/crates/user-una rc=0
+unaos/crates/user-vug rc=0
+unaos/crates/kernel rc=0
+
+git diff --stat on the locks (both gain the keyname_core block and timeline_core's dependency line; no user-* lock names timeline_core):
+ Cargo.lock       | 5 +++++
+ unaos/Cargo.lock | 5 +++++
+ 2 files changed, 10 insertions(+)
+diff --git a/Cargo.lock b/Cargo.lock
+index 2de739384..6aebc5290 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2657,6 +2657,10 @@ dependencies = [
+  "crypto_core",
+ ]
+ 
++[[package]]
++name = "keyname_core"
++version = "0.1.0"
++
+ [[package]]
+ name = "khronos-egl"
+ version = "6.0.0"
+@@ -5008,6 +5012,7 @@ version = "0.1.0"
+ dependencies = [
+  "audio_core",
+  "demux_core",
++ "keyname_core",
+  "libm",
+  "pixel_core",
+  "yuv_core",
+diff --git a/unaos/Cargo.lock b/unaos/Cargo.lock
+index 684703b2f..5d2bf70a1 100644
+--- a/unaos/Cargo.lock
++++ b/unaos/Cargo.lock
+@@ -185,6 +185,10 @@ dependencies = [
+  "una-abi",
+ ]
+ 
++[[package]]
++name = "keyname_core"
++version = "0.1.0"
++
+ [[package]]
+ name = "lazy_static"
+ version = "1.5.1"
+@@ -424,6 +428,7 @@ name = "timeline_core"
+ version = "0.1.0"
+ dependencies = [
+  "demux_core",
++ "keyname_core",
+  "libm",
+  "pixel_core",
+  "yuv_core",

@@ -1,0 +1,31 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+warning: unused variable: `t`
+   --> unaos/libs/media/demux_core/src/mp4.rs:209:14
+    |
+209 |         for (t, &b) in traks.iter_mut().zip(&before) {
+    |              ^ help: if this is intentional, prefix it with an underscore: `_t`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+warning: `demux_core` (lib) generated 1 warning (run `cargo fix --lib -p demux_core` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 3.99s
+     Running tests/torn_moof.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/8b6d2e6c59626851/out/torn_moof-8b6d2e6c59626851)
+
+running 3 tests
+test torn_moof_cut_inside_the_moov_refuses ... ok
+test torn_moof_every_cut_opens_the_whole_fragments ... FAILED
+test torn_moof_zero_hole_refused_zero_tail_opens ... ok
+
+failures:
+
+---- torn_moof_every_cut_opens_the_whole_fragments stdout ----
+one_shot: 10117 B, cuts 1085..=10117, 8 fragments; mismatches (first 6): [(2037, 0, [Err("Truncated"), Err("Truncated"), Ok(0)]), (2038, 0, [Err("Truncated"), Err("Truncated"), Ok(0)]), (2039, 0, [Err("Truncated"), Err("Truncated"), Ok(0)]), (2040, 0, [Err("Truncated"), Err("Truncated"), Ok(0)]), (2041, 0, [Err("Truncated"), Err("Truncated"), Ok(0)]), (2042, 0, [Err("Truncated"), Err("Truncated"), Ok(0)])]
+
+
+failures:
+    torn_moof_every_cut_opens_the_whole_fragments
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+
+error: test failed, to rerun pass `-p demux_core --test torn_moof`

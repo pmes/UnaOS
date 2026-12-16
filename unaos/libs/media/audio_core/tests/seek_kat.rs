@@ -135,7 +135,7 @@ fn flac_subset_seek() {
 fn testf_mp3() {
     let Some(b) = testf("TEST.MP3") else { return };
     let targets = [0, 40, 100, 160, 250];
-    check("TEST.MP3", &b, "xing", 1152, false, &targets);
+    check("TEST.MP3", &b, "frames", 0, true, &targets); // MP3-FAST (SR1440): was ("xing", 1152, false), the TOC estimate
     // the frames after the Xing frame: walk the headers
     let id3 = 10 + (((b[6] as usize) << 21) | ((b[7] as usize) << 14) | ((b[8] as usize) << 7) | b[9] as usize);
     let flen = |o: usize| -> usize {
@@ -169,8 +169,8 @@ fn testf_mp3() {
     let mut vb = v.clone();
     vb.extend_from_slice(audio);
     // without the LAME gapless trim the decode starts at the first frame: compare against that file's own decode
-    check("TEST.MP3+VBRI", &vb, "vbri", 1152, false, &targets);
-    check("TEST.MP3 (no tag)", audio, "cbr", 1152, false, &targets);
+    check("TEST.MP3+VBRI", &vb, "frames", 0, true, &targets); // MP3-FAST (SR1440): was ("vbri", 1152, false)
+    check("TEST.MP3 (no tag)", audio, "frames", 0, true, &targets); // MP3-FAST (SR1440): was ("cbr", 1152, false)
 }
 
 /// TEST.M4A (AAC-LC in MP4, an edit list's priming) through its sample table.

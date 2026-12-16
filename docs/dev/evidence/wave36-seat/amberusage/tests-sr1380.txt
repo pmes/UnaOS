@@ -1,0 +1,176 @@
+# SR1380: by name while building, then the full suites once at this commit (R143)
+## by name
+     Running tests/usage_cli.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/amber_bytes/6131cbdf8c4aee0f/out/usage_cli-6131cbdf8c4aee0f)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+     Running tests/usage_view.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/matrix/01aca7c012a8553a/out/usage_view-01aca7c012a8553a)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+## CARGO_BUILD_JOBS=2 cargo test -p usage_core
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/ae8e52cba27b3547/out/usage_core-ae8e52cba27b3547)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/budget.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/2ba6b475189707d4/out/budget-2ba6b475189707d4)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+     Running tests/card.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/1915502c21696e2d/out/card-1915502c21696e2d)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.25s
+     Running tests/face.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/b254671f7e6d7044/out/face-b254671f7e6d7044)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.44s
+     Running tests/fit.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/74c1cc027cc16a68/out/fit-74c1cc027cc16a68)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/narrow.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/ab35d7ebb11bcd82/out/narrow-ab35d7ebb11bcd82)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests/treemap.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/72665dba2028ee99/out/treemap-72665dba2028ee99)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/volume.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/b6134dabfa80788e/out/volume-b6134dabfa80788e)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+names:
+test a_limit_is_refused_before_the_model_allocates_past_it
+test a_million_entries_within_the_budget
+test a_one_percent_change_is_measured
+test a_person_explores_the_volume
+test a_point_hits_the_cell_that_holds_it
+test a_snapshot_volume_gets_only_what_can_be_proven
+test an_unattended_job_is_never_offered_kept_versions
+test aspect_ratios_are_measured_and_pinned
+test c1_the_words_per_kind
+test c2_the_card_waits_for_the_pointer_to_rest
+test c3_the_preview_arrives_without_moving_the_card
+test c4_the_card_stays_in_the_view
+test c5_the_key_shows_the_card_of_the_selection
+test c6_a_list_row_has_the_same_card
+test c7_the_list_offers_only_what_frees_something
+test fits_exactly
+test hover_frames
+test no_row_cuts_its_size
+test no_word_a_person_reads_names_the_machinery
+test nothing_suffices_says_how_much_is_still_missing
+test one_option_alone_suffices
+test parts_sum_to_the_volume
+test returns_are_the_free_block_change
+test short_by_one_block_takes_the_trash_first
+test small_items_merge_into_one_exact_cell
+test the_cells_tile_the_rectangle_exactly
+test the_file_systems_charges_change_the_answer
+test the_full_save_default_is_what_the_lib_drops
+test the_host_shape_counts_without_runs
+test the_name_gives_way_in_the_middle
+test the_same_input_gives_the_same_layout
+test the_smallest_pair_keeps_only_the_versions_it_needs
+test the_walk_changes_nothing
+test unknown_size_and_unread_free_space
+test versions_panel_and_resize
+
+## CARGO_BUILD_JOBS=2 cargo test -p amber_bytes
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/amber_bytes/62a959d0a49ee835/out/amber_bytes-62a959d0a49ee835)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running unittests src/bin/amber.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/amber_bytes/c103d2c59da8136e/out/amber-c103d2c59da8136e)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/amber_bytes/0de0d1e753afccc0/out/amber_bytes-0de0d1e753afccc0)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/amber_cli.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/amber_bytes/9bf5d45f7b06e817/out/amber_cli-9bf5d45f7b06e817)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.20s
+     Running tests/usage_cli.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/amber_bytes/6131cbdf8c4aee0f/out/usage_cli-6131cbdf8c4aee0f)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+names:
+test a_host_folder
+test bus_wire_end_to_end
+test card_end_to_end
+test disks::tests::macos_disks_from_plists
+test disks::tests::plist_parses_diskutil_shapes
+test disks::tests::synthetic_sysfs
+test dry_run_and_size_bound_signature
+test fit_speaks_plainly
+test gpt_tests::gpt_show_reads_the_golden_card
+test layout::tests::card_layout_is_the_golden_plan
+test layout::tests::sizes_and_refusals
+test policy::tests::block_devices_need_both_keys
+test policy::tests::images_yes_everything_else_no
+test python_fixture_verifies_and_is_healthy
+test recover_end_to_end
+test signer::tests::sha256_known_answers
+test the_picture_of_the_view
+test usage_prints_the_parts_the_tree_and_the_outdated_first_list
+
+## CARGO_BUILD_JOBS=2 cargo test -p matrix
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/matrix/57ac32a34da71011/out/matrix-57ac32a34da71011)
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/core_kats.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/matrix/804702a4294537e0/out/core_kats-804702a4294537e0)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/finder.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/matrix/fd57e1fd0985362b/out/finder-fd57e1fd0985362b)
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/finder_bus.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/matrix/4a74712b1c8cc06a/out/finder_bus-4a74712b1c8cc06a)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/genesis.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/matrix/6fd17c50b4cdba31/out/genesis-6fd17c50b4cdba31)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/usage_view.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/matrix/6308130d97c62909/out/usage_view-6308130d97c62909)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+names:
+test a_film_and_a_sound_through_stria
+test a_picture_through_facet
+test a_refusal_is_no_preview_and_the_card_keeps_its_facts
+test a_text_head_is_capped
+test an_answer_that_never_comes_never_blocks
+test ascend_from_child_reaches_parent
+test bare_name_and_parent_rel
+test browse_and_file_op_reach_the_bus
+test copy_file_and_dir_recursively
+test delete_confirms_then_refuses_without_the_one_trash
+test descend_reports_parent_and_breadcrumbs
+test dispatch_browse_to_yields_dir_listed
+test dispatch_denied_browse_reports_result_not_listing
+test dispatch_file_op_returns_result_and_refresh
+test dispatch_ignores_non_finder_events
+test finder_and_genesis_are_distinct_capabilities
+test finder_listing_host_and_core_identical
+test genesis_excludes_build_noise
+test genesis_host_and_core_identical_on_fixture
+test genesis_includes_all_asset_types
+test genesis_never_follows_links_host_and_core
+test genesis_prunes_dir_of_only_symlinks
+test genesis_prunes_empty_dirs
+test genesis_skips_symlinks
+test gitignore_subset_and_hidden
+test graft::tests::apply_graft_end_to_end
+test graft::tests::decode_extracts_target_symbols
+test graft::tests::decode_ignores_other_targets_and_malformed_payloads
+test graft::tests::graft_replaces_children_of_nested_target
+test graft::tests::graft_returns_false_when_target_missing
+test indexer_single_file_payload_identical_to_host
+test indexer_tree_walk_matches_host_on_one_source_dir
+test list_excludes_build_noise_and_trash
+test list_root_orders_dirs_first_then_files_and_keeps_empty_dirs
+test listing_frame_matches_the_finder
+test move_relocates_the_entry
+test new_folder_round_trips
+test open_accepts_files_and_refuses_dirs
+test opening_an_image_delegates_to_facet
+test query_ranks_and_keeps_tree_order
+test rename_round_trips
+test resolve_rejects_dotdot_escape
+test resolve_sandbox_reasons_and_normal_form
+test scanner_tests::extract_deps_survive_literals_and_inline_mods
+test scanner_tests::split_handles_inline_mod_block
+test scanner_tests::split_handles_nested_mod_and_use_braces
+test scanner_tests::split_ignores_semicolon_in_char_and_raw_string
+test scanner_tests::split_ignores_semicolon_inside_string
+test scanner_tests::split_keeps_use_braces_attached
+test scanner_tests::split_survives_escaped_char_literals
+test scanner_tests::strip_handles_char_literals_and_lifetimes
+test scanner_tests::strip_handles_escaped_char_literals
+test scanner_tests::strip_handles_nested_block_comments
+test scanner_tests::strip_keeps_block_comment_marker_inside_string
+test scanner_tests::strip_keeps_escaped_quote_in_string
+test scanner_tests::strip_keeps_line_comment_marker_inside_string
+test scanner_tests::strip_keeps_raw_string_with_comment_markers
+test symlink_shown_flagged_but_never_followed
+test the_host_walk_counts_a_hard_link_once
+test the_views_delete_goes_through_the_finders_interlock
+test trash::tests::keys_are_the_kernel_literals
+test trash::tests::refusals
+test trash::tests::trash_query_rename_restore_empty
+test write_to_readonly_dir_surfaces_loud_denial
+
+## matrix's normal dependency closure (cargo tree -p matrix -e normal): 63 crates before yuv_core's path line, 63 after, the same set (yuv_core v0.1.0 was already in it)
+## pins: frame 01 (usage_core face) and the CLI view (amber_bytes usage_cli) held

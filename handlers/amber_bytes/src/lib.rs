@@ -16,6 +16,7 @@ pub mod layout;
 pub mod ops;
 pub mod policy;
 pub mod signer;
+pub mod usage; // AMBERUSAGE (SR1358): `amber usage` / `amber fit` over usage_core
 
 pub use bus::{Amber, Request, Response};
 pub use layout::{Fs, LayoutSpec, PartSpec};

@@ -1,0 +1,6 @@
+# STRIAEXPORT SR1376: bash unaos/scripts/ledger-check.sh -> rc=1 (the known pre-repair red)
+before (merge 2c32cd375): GATE-LEDGER RED 2960 / 3767 rows; GATE-BRANCH RED 2511
+after:
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3768 rows:
+GATE-BRANCH: RED — 2513 finding(s):
+the SR1376 row adds no GATE-LEDGER finding; GATE-BRANCH counts refs repo-wide (this commit adds no ref): the +2 are other sessions' branches

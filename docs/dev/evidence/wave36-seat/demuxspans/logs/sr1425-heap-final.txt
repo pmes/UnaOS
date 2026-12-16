@@ -1,0 +1,22 @@
++ 2026-12-16T18:53:39Z load=3.43 cargo test -p demux_core --test spans_heap -- --nocapture
+   Compiling demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 6.15s
+     Running tests/spans_heap.rs (<scratch>/tgt-demuxS/debug/build/demux_core/7a9eacbd2d084a6a/out/spans_heap-7a9eacbd2d084a6a)
+
+running 3 tests
+progressive 10 min file 14215961 B | open over a source: 13 calls, held 2416310 B (over bytes: 2416350 B besides the file), peak 4831406 B, biggest allocation 2415000 B
+test a_progressive_film_holds_its_table_only ... ok
+fMP4+mfra  1 Mb/s file 906329933 B | open: 12 calls 172532 B, held 313180 B, peak 467387 B | seek mid: 3 calls 34132 B, held 317380 B | 1 s play: 5 calls 163840 B, peak +70164 B
+fMP4+mfra  8 Mb/s file 7206329933 B | open: 12 calls 172532 B, held 313180 B, peak 467387 B | seek mid: 3 calls 34132 B, held 317380 B | 1 s play: 54 calls 1031072 B, peak +68896 B
+fMP4+mfra 32 Mb/s file 28806329933 B | open: 12 calls 172532 B, held 313180 B, peak 467387 B | seek mid: 3 calls 34132 B, held 317380 B | 1 s play: 138 calls 4025984 B, peak +176896 B
+test a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate ... ok
+test a_two_hour_webm_without_cues_walks_its_block_headers_coalesced has been running for over 60 seconds
+WebM no Cues  1 Mb/s file 907178653 B | full open: 25715 calls (3.6/s of film) 842606956 B read (92.88 % of the file), held 30240656 B, peak 74280944 B
+WebM no Cues  8 Mb/s file 7207178653 B | full open: 180001 calls (25.0/s of film) 5898244026 B read (81.84 % of the file), held 30241259 B, peak 74281547 B
+WebM no Cues 32 Mb/s file 28807178653 B | full open: 540001 calls (75.0/s of film) 6082568013 B read (21.11 % of the file), held 30241259 B, peak 74281547 B
+test a_two_hour_webm_without_cues_walks_its_block_headers_coalesced ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 112.92s
+
+rc=0

@@ -1,0 +1,48 @@
+# cut iii (SR1318) suites, CARGO_TARGET_DIR tgt-striafacepress, CARGO_BUILD_JOBS=2
+timeline_core rc=0
+stria rc=101
+stria-view rc=0
+nle rc=0
+done
+timeline_core: 1707 ok, 0 failed
+stria: 1806 ok, 1 failed
+stria-view: 391 ok, 0 failed
+nle: 60 ok, 0 failed
+FAILED striaentryusage_bare_word_refused_with_usage
+## name-set diff ii -> iii
+-- timeline_core
+382a383,386
+> ok face::preview::facepreview_tests::facehistory_input_table
+> ok face::preview::facepreview_tests::facehistory_shown_picked_cleared_reoffered
+> ok face::preview::facepreview_tests::facehistory_stack_note
+> ok face::preview::facepreview_tests::facehistory_word_and_note
+-- stria
+-- stria-view
+-- nle
+## name-set diff base (0274a9afb) -> iii
+-- timeline_core
+343a344,349
+> ok face::entry::faceentry_tests::faceentry_arg_complete_and_hint
+> ok face::entry::faceentry_tests::faceentry_caret_and_recall
+> ok face::entry::faceentry_tests::faceentry_default_facts
+> ok face::entry::faceentry_tests::faceentry_escape_cancels_only_the_line
+> ok face::entry::faceentry_tests::faceentry_goto_opened_typed_completed_accepted
+> ok face::entry::faceentry_tests::faceentry_input_table
+357a364,371
+> ok face::help::facehelp_tests::facehelp_enter_and_chords_dismiss
+> ok face::help::facehelp_tests::facehelp_input_table
+> ok face::help::facehelp_tests::facehelp_kernel_no_query
+> ok face::help::facehelp_tests::facehelp_no_match_keeps_the_filter
+> ok face::help::facehelp_tests::facehelp_pointer_while_shown
+> ok face::help::facehelp_tests::facehelp_ring_bytes_type_as_host_keys
+> ok face::help::facehelp_tests::facehelp_search_word
+> ok face::help::facehelp_tests::facehelp_typing_narrows_and_question_dismisses
+368a383,386
+> ok face::preview::facepreview_tests::facehistory_input_table
+> ok face::preview::facepreview_tests::facehistory_shown_picked_cleared_reoffered
+> ok face::preview::facepreview_tests::facehistory_stack_note
+> ok face::preview::facepreview_tests::facehistory_word_and_note
+-- stria
+-- stria-view
+-- nle
+goldens: git diff --exit-code handlers/stria/tests/face_goldens.txt empty

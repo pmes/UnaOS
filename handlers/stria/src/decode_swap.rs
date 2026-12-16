@@ -246,7 +246,7 @@ pub struct SetIndex {
 
 /// Which demuxer an index was built over: its bytes and, on a full open, its sample count (an indexed open's window moves).
 fn stamp(demux: &Demuxer) -> (usize, usize) {
-    (Arc::as_ptr(&demux.bytes()) as usize, if demux.indexed() { usize::MAX } else { demux.samples().len() })
+    (demux.source_key(), if demux.indexed() { usize::MAX } else { demux.samples().len() }) // DEMUX-READ-SPANS (SR1427): the open file, either store
 }
 
 impl SetIndex {
@@ -283,7 +283,8 @@ impl SetIndex {
 
     fn scan(&mut self, track: &Track, demux: &Demuxer, ti: usize) {
         for s in demux.samples().iter().filter(|s| s.track_index == ti && s.keyframe) {
-            let sets = if track.frame_prefix.is_empty() { param_sets(track, demux.sample_data(s)) } else { param_sets(track, &demux.packet_at(s).data) };
+            let pk; // DEMUX-READ-SPANS (SR1427): a reel read through its file reads the key (a fault: no sets from it)
+            let sets = if !demux.in_memory() { pk = demux.try_packet_at(s).map(|p| p.data).unwrap_or_default(); param_sets(track, &pk) } else if track.frame_prefix.is_empty() { param_sets(track, demux.sample_data(s)) } else { param_sets(track, &demux.packet_at(s).data) };
             let Some(blob) = sets.filter(|b| !b.is_empty()) else { continue };
             let id = match self.blobs.iter().position(|b| *b == blob) {
                 Some(i) => i,

@@ -1,0 +1,63 @@
++ 2026-12-16T18:26:51Z load=3.75 cargo check -p gneiss_pal --features hevc,av1
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.26
+   Compiling libc v0.2.190
+    Checking pin-project-lite v0.2.17
+   Compiling syn v3.0.9
+   Compiling crossbeam-utils v0.8.23
+   Compiling serde_core v1.0.229
+   Compiling autocfg v1.5.1
+   Compiling num-traits v0.2.19
+   Compiling zmij v1.0.23
+    Checking parking v2.2.1
+    Checking crypto_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/sys/crypto_core)
+    Checking event-listener v5.4.2
+    Checking errno v0.3.14
+   Compiling anyhow v1.0.104
+   Compiling serde_json v1.0.154
+    Checking futures-core v0.3.34
+   Compiling serde v1.0.229
+    Checking signal-hook-registry v1.4.8
+    Checking concurrent-queue v2.5.0
+    Checking event-listener-strategy v0.5.4
+    Checking mio v1.2.4
+    Checking elf_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/sys/elf_core)
+    Checking raw_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/raw_core)
+    Checking iana-time-zone v0.1.65
+    Checking bytes v1.12.1
+    Checking memchr v2.8.3
+    Checking itoa v1.0.18
+    Checking chrono v0.4.45
+    Checking pixel_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/pixel_core)
+    Checking type_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/sys/type_core)
+    Checking async-channel v2.5.0
+    Checking tls_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/sys/tls_core)
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+    Checking demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+    Checking psl_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/net/psl_core)
+    Checking futures-task v0.3.34
+    Checking slab v0.4.12
+    Checking html_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/web/html_core)
+    Checking log v0.4.34
+    Checking http_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/net/http_core)
+    Checking futures-util v0.3.34
+    Checking hevc_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/hevc_core)
+    Checking audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+    Checking av1_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/av1_core)
+    Checking vp9_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/vp9_core)
+   Compiling serde_derive v1.0.229
+   Compiling tokio-macros v2.7.2
+    Checking tokio v1.54.1
+    Checking bandy v0.1.0 (/home/user/exec/demuxspans/libs/bandy)
+    Checking gneiss_pal v0.1.0 (/home/user/exec/demuxspans/libs/gneiss_pal)
+    Finished `dev` profile [unoptimized] target(s) in 47.22s
+rc=0

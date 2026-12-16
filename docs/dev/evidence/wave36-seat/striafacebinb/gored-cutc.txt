@@ -1,0 +1,17 @@
+== GO-RED: Road::Crop and Road::Xform swapped in ORDER (face/route.rs), nothing else
+-pub const ORDER: [Road; 15] = [Road::Leave, Road::StaleGrab, Road::SourceScrub, Road::SourceRuler, Road::SourceDrag, Road::XformSplit, Road::Bin, Road::PreviewMeter, Road::Crop, Road::Xform, Road::PreviewHistory, Road::Takes, Road::HistoryPick, Road::Rest, Road::Band];
++pub const ORDER: [Road; 15] = [Road::Leave, Road::StaleGrab, Road::SourceScrub, Road::SourceRuler, Road::SourceDrag, Road::XformSplit, Road::Bin, Road::PreviewMeter, Road::Xform, Road::Crop, Road::PreviewHistory, Road::Takes, Road::HistoryPick, Road::Rest, Road::Band];
+rc=101
+test face::route::faceroute_tests::faceroute_order_is_the_host_on ... FAILED
+test face::route::faceroute_tests::faceroute_order_table ... FAILED
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 783 filtered out; finished in 107.38s
+thread 'face::route::faceroute_tests::faceroute_order_is_the_host_on' (22122) panicked at unaos/libs/media/timeline_core/src/face/route.rs:177:9:
+assertion `left == right` failed
+  left: [Leave, StaleGrab, SourceScrub, SourceRuler, SourceDrag, XformSplit, Bin, PreviewMeter, Xform, Crop, PreviewHistory, Takes, HistoryPick, Rest, Band]
+ right: [Leave, StaleGrab, SourceScrub, SourceRuler, SourceDrag, XformSplit, Bin, PreviewMeter, Crop, Xform, PreviewHistory, Takes, HistoryPick, Rest, Band]
+--
+thread 'face::route::faceroute_tests::faceroute_order_table' (22123) panicked at unaos/libs/media/timeline_core/src/face/route.rs:634:13:
+assertion `left == right` failed: Event { input: Some(Press { x: 0.5, y: 6.5, mods: Known(0) }), from: Surfaces { got: None, face: None, preview: None, tracks: None, bin: None } } Conf { face: None, split: None, bin: None }
+  left: (Xform, true)
+ right: (Crop, true)
+restored route.rs sha256 0987ef0f0deadf2b643f26f69f2f1f61ea209cbb0e273c74d9054c0582f238d1 -> 0987ef0f0deadf2b643f26f69f2f1f61ea209cbb0e273c74d9054c0582f238d1

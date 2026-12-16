@@ -1,0 +1,51 @@
+mp4-control open rc=0 file_bytes=820 result=ok samples=10 ms=0 peak_heap=110813 biggest_ask=32768
+mp4-control partial rc=0 file_bytes=820 result=ok samples=10 ms=0 peak_heap=110816 biggest_ask=32768
+mp4-control indexed rc=0 file_bytes=820 result=ok samples=10 ms=0 peak_heap=110816 biggest_ask=32768
+mp4-top-largesize-2^63 open rc=0 file_bytes=828 result=refused "invalid container: box size outside its parent" ms=0 peak_heap=110824 biggest_ask=32768
+mp4-top-largesize-2^63 partial rc=0 file_bytes=828 result=refused "invalid container: no moov box" ms=0 peak_heap=110827 biggest_ask=32768
+mp4-top-largesize-2^63 indexed rc=0 file_bytes=828 result=refused "invalid container: box size outside its parent" ms=0 peak_heap=110827 biggest_ask=32768
+mp4-stsz-fixed1-count-u32max open rc=134 ABORT memory allocation of 17179869180 bytes failed | note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+mp4-stsz-fixed1-count-u32max partial rc=134 ABORT memory allocation of 17179869180 bytes failed | note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+mp4-stsz-fixed1-count-u32max indexed rc=134 ABORT memory allocation of 17179869180 bytes failed | note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+mp4-co64-offset-u64max open rc=101 PANIC thread 'main' (32358) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mp4.rs:739:13: | attempt to add with overflow
+mp4-co64-offset-u64max partial rc=101 PANIC thread 'main' (32369) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mp4.rs:739:13: | attempt to add with overflow
+mp4-co64-offset-u64max indexed rc=101 PANIC thread 'main' (32382) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mp4.rs:739:13: | attempt to add with overflow
+mp4-ctts-count-u32max open rc=124 HANG (20 s wall)
+mp4-ctts-count-u32max partial rc=124 HANG (20 s wall)
+mp4-ctts-count-u32max indexed rc=124 HANG (20 s wall)
+mp4-elst-empty-sum-overflow open rc=101 PANIC thread 'main' (2617) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mp4.rs:368:21: | attempt to add with overflow
+mp4-elst-empty-sum-overflow partial rc=101 PANIC thread 'main' (2627) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mp4.rs:368:21: | attempt to add with overflow
+mp4-elst-empty-sum-overflow indexed rc=101 PANIC thread 'main' (2638) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mp4.rs:368:21: | attempt to add with overflow
+mp4-elst-media-time-i64min open rc=101 PANIC thread 'main' (2648) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mp4.rs:796:17: | attempt to subtract with overflow
+mp4-elst-media-time-i64min partial rc=101 PANIC thread 'main' (2659) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mp4.rs:796:17: | attempt to subtract with overflow
+mp4-elst-media-time-i64min indexed rc=101 PANIC thread 'main' (2669) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mp4.rs:796:17: | attempt to subtract with overflow
+fmp4-control open rc=0 file_bytes=1096 result=ok samples=10 ms=0 peak_heap=6072 biggest_ask=1440
+fmp4-control partial rc=0 file_bytes=1096 result=ok samples=10 ms=0 peak_heap=6075 biggest_ask=1440
+fmp4-control indexed rc=0 file_bytes=1096 result=ok samples=10 ms=0 peak_heap=6075 biggest_ask=1440
+fmp4-tfdt-near-i64max open rc=101 PANIC thread 'main' (2713) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mp4.rs:906:17: | attempt to add with overflow
+fmp4-tfdt-near-i64max partial rc=101 PANIC thread 'main' (2723) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mp4.rs:906:17: | attempt to add with overflow
+fmp4-tfdt-near-i64max indexed rc=101 PANIC thread 'main' (2733) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mp4.rs:906:17: | attempt to add with overflow
+fmp4-tfhd-base-u64max open rc=0 file_bytes=1104 result=ok samples=10 ms=0 peak_heap=10369 biggest_ask=1440
+fmp4-tfhd-base-u64max partial rc=0 file_bytes=1104 result=ok samples=10 ms=0 peak_heap=10372 biggest_ask=1440
+fmp4-tfhd-base-u64max indexed rc=0 file_bytes=1104 result=ok samples=10 ms=0 peak_heap=10372 biggest_ask=1440
+fmp4-trun-count-u32max open rc=0 file_bytes=1096 result=refused "truncated container" ms=0 peak_heap=10354 biggest_ask=1440
+fmp4-trun-count-u32max partial rc=0 file_bytes=1096 result=refused "truncated container" ms=0 peak_heap=10357 biggest_ask=1440
+fmp4-trun-count-u32max indexed rc=0 file_bytes=1096 result=refused "truncated container" ms=0 peak_heap=10357 biggest_ask=1440
+mkv-control open rc=0 file_bytes=198 result=ok samples=2 ms=0 peak_heap=3854 biggest_ask=1408
+mkv-control partial rc=0 file_bytes=198 result=ok samples=2 ms=0 peak_heap=3857 biggest_ask=1408
+mkv-control indexed rc=0 file_bytes=198 result=ok samples=2 ms=0 peak_heap=3857 biggest_ask=1408
+mkv-cluster-ts-i64max-plus-rel open rc=101 PANIC thread 'main' (2837) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mkv.rs:495:21: | attempt to add with overflow
+mkv-cluster-ts-i64max-plus-rel partial rc=101 PANIC thread 'main' (2847) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mkv.rs:495:21: | attempt to add with overflow
+mkv-cluster-ts-i64max-plus-rel indexed rc=101 PANIC thread 'main' (2858) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mkv.rs:495:21: | attempt to add with overflow
+mkv-ebml-lace-size-sum open rc=101 PANIC thread 'main' (2870) panicked at /root/.rustup/toolchains/nightly-2026-10-26-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/iter/traits/accum.rs:206:1: | attempt to add with overflow
+mkv-ebml-lace-size-sum partial rc=101 PANIC thread 'main' (2880) panicked at /root/.rustup/toolchains/nightly-2026-10-26-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/iter/traits/accum.rs:206:1: | attempt to add with overflow
+mkv-ebml-lace-size-sum indexed rc=101 PANIC thread 'main' (2890) panicked at /root/.rustup/toolchains/nightly-2026-10-26-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/iter/traits/accum.rs:206:1: | attempt to add with overflow
+mkv-defaultduration-2^62-laced open rc=101 PANIC thread 'main' (2900) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mkv.rs:566:20: | attempt to multiply with overflow
+mkv-defaultduration-2^62-laced partial rc=101 PANIC thread 'main' (2910) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mkv.rs:566:20: | attempt to multiply with overflow
+mkv-defaultduration-2^62-laced indexed rc=101 PANIC thread 'main' (2920) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mkv.rs:566:20: | attempt to multiply with overflow
+mkv-pts-min-and-max-fill open rc=101 PANIC thread 'main' (2931) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mkv.rs:602:13: | attempt to subtract with overflow
+mkv-pts-min-and-max-fill partial rc=101 PANIC thread 'main' (2941) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mkv.rs:602:13: | attempt to subtract with overflow
+mkv-pts-min-and-max-fill indexed rc=101 PANIC thread 'main' (2952) panicked at /home/user/exec/demuxspans/unaos/libs/media/demux_core/src/mkv.rs:602:13: | attempt to subtract with overflow
+mkv-segment-size-past-end open rc=0 file_bytes=181 result=refused "truncated container" ms=0 peak_heap=1420 biggest_ask=544
+mkv-segment-size-past-end partial rc=0 file_bytes=181 result=refused "truncated container" ms=0 peak_heap=1423 biggest_ask=544
+mkv-segment-size-past-end indexed rc=0 file_bytes=181 result=refused "truncated container" ms=0 peak_heap=1423 biggest_ask=544

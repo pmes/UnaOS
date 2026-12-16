@@ -1,0 +1,11 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+    Finished `test` profile [unoptimized] target(s) in 0.26s
+     Running tests/moov_bytes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/6b4d42ce1f16e1cf/out/moov_bytes-6b4d42ce1f16e1cf)
+
+running 3 tests
+test demuxstreamtable_past_4g_offsets_at_the_escape_boundary ... ok
+test demuxstreamtable_stream_bytes_unchanged ... ok
+test demuxstreamtable_one_shot_bytes_unchanged ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+

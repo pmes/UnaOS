@@ -281,6 +281,46 @@ impl Canvas {
             }
         });
     }
+    /// RESAMPLE-AREA (LEDGER SR1411): [`Canvas::blit_policy`] with an exact AREA average where the placed rect SHRINKS its
+    /// source on both axes (yuv_core::scale's `box_rows`: no aliasing on a downscale); an upscale, a ratio of 1, a mixed
+    /// stretch (one axis down, the other up) or anything `box_rows` refuses is `blit_policy` itself, byte for byte. The
+    /// geometry is `fit.place` (the same rect as nearest); the box outside it is left as it was.
+    pub fn blit_policy_area(&mut self, s: &Still, x0: u32, y0: u32, bw: u32, bh: u32, fit: crate::SizePolicy) {
+        let (sw, sh) = (s.width as usize, s.height as usize);
+        if sw == 0 || sh == 0 || bw == 0 || bh == 0 || s.rgba.len() < sw * sh * 4 {
+            return;
+        }
+        let p = fit.place(sw, sh, bw as usize, bh as usize);
+        let down = p.dst.w <= p.src.w && p.dst.h <= p.src.h && (p.dst.w, p.dst.h) != (p.src.w, p.src.h);
+        if !down || !self.box_into(s, x0, y0, p) {
+            self.blit_policy(s, x0, y0, bw, bh, fit);
+        }
+    }
+    /// `s`'s `p.src` rect box-averaged into `p.dst` (offset `x0`, `y0`), clipped to the canvas; false (nothing written)
+    /// when `box_rows` refuses.
+    fn box_into(&mut self, s: &Still, x0: u32, y0: u32, p: crate::Place) -> bool {
+        let (px, _) = s.rgba.as_chunks::<4>();
+        let (dw, dh) = (p.dst.w, p.dst.h);
+        let (mut h, mut acc, mut row) = (vec![0u32; (dw + 1) * 4], vec![0u64; 2 * dw * 4], vec![[0u8; 4]; dw]);
+        let (cw, ch) = (self.w as usize, self.h as usize);
+        let (ox, oy) = (x0 as usize + p.dst.x, y0 as usize + p.dst.y);
+        let pen = Canvas { w: 0, h: 0, order: self.order, px: Vec::new() };
+        let dst = &mut self.px;
+        yuv_core::scale::box_rows(px, s.width as usize, p.src, dw, dh, &mut h, &mut acc, &mut row, |r, line| {
+            let y = oy + r;
+            if y >= ch {
+                return;
+            }
+            for (c, &sample) in line.iter().enumerate() {
+                let x = ox + c;
+                if x >= cw {
+                    break;
+                }
+                let di = (y * cw + x) * 4;
+                dst[di..di + 4].copy_from_slice(&pen.put(sample));
+            }
+        })
+    }
 }
 
 /// The label hook: one line of text at `x` / `baseline`, clipped to columns `clip` (the host's text_host shaper; a face
@@ -1242,6 +1282,9 @@ pub trait PeakSource {
     fn gain_q16(&self, cdb: i32) -> i64;
     /// STRIATHUMBNAILS (SR839): the head still of `src` at source tick `src_tick` ([`head_still`]-sized; none: no head).
     fn thumb(&self, _src: crate::SourceId, _src_tick: i64) -> Option<&Still> { None }
+    /// STRIAUNITEDK (SR10259): a number that changes whenever any table this source answers changes, or `None` (the
+    /// default): no such number, so a press refills the onset magnets every time (`face::perform::magnets`).
+    fn generation(&self) -> Option<u64> { None }
 }
 
 /// THE ONE reduction: `interleaved` (`channels` per frame at `rate` Hz) to `ceil(frames * per_sec / rate)` buckets, bucket
@@ -13885,5 +13928,118 @@ mod striatrackgainrow0paint_tests {
         assert_eq!(px(&a0, 2, 18), put(TGAIN), "row 0's gain badge box at row0 0");
         assert_eq!(px(&a0, 2, 2), put(RULER), "ruler at row0 0");
         std::println!("striatrackgainrow0paint: row0 1 -> the ruler's left end stays plain");
+    }
+}
+
+// ---- RESAMPLE-AREA (LEDGER SR1412-SR1413): the live rule and the preview's fit (named tail block) ----
+
+/// RESAMPLE-AREA (LEDGER SR1412): the most source pixels a LIVE picture (a clock drives it: the renderer's live road, the
+/// face's preview band) is fitted by area average; a larger source is fitted nearest (4K's area fit costs ~22 ms in release:
+/// owed RESAMPLE-AREA-FAST), so a preview never stutters on the fit. Offline every downscale is area. A fixed rule, never a
+/// timer: the same picture on the same road is the same bytes.
+pub const AREA_LIVE_MAX_PIXELS: u64 = 1 << 22;
+
+/// RESAMPLE-AREA (LEDGER SR1413): `s` at the size Letterbox places it in a `bw x bh` box, so the painter's `blit_fit` of it
+/// is a 1:1 copy: area-averaged up to [`AREA_LIVE_MAX_PIXELS`] source pixels (the face's preview is live), nearest above;
+/// `None` when nothing is sized or the placed rect is not smaller than `s` on both axes (a fitted still is never fitted
+/// twice; an upscale paints as before).
+pub fn fit_area(s: &Still, bw: u32, bh: u32) -> Option<Still> {
+    let (sw, sh) = (s.width as usize, s.height as usize);
+    if sw == 0 || sh == 0 || bw == 0 || bh == 0 || s.rgba.len() < sw * sh * 4 {
+        return None;
+    }
+    let d = crate::SizePolicy::Letterbox.place(sw, sh, bw as usize, bh as usize).dst;
+    if d.w > sw || d.h > sh || (d.w, d.h) == (sw, sh) {
+        return None;
+    }
+    let (dw, dh) = (d.w as u32, d.h as u32);
+    let mut c = Canvas::new(dw, dh, Order::Rgba);
+    if s.width as u64 * s.height as u64 <= AREA_LIVE_MAX_PIXELS {
+        c.blit_policy_area(s, 0, 0, dw, dh, crate::SizePolicy::Stretch);
+    } else {
+        c.blit_policy(s, 0, 0, dw, dh, crate::SizePolicy::Stretch);
+    }
+    Some(Still { width: dw, height: dh, rgba: c.px })
+}
+
+// ---- RESAMPLE-AREA (LEDGER SR1411): Canvas::blit_policy_area (named tail block) ----
+#[cfg(test)]
+mod resamplearea_tests {
+    use super::*;
+    use crate::SizePolicy;
+
+    fn still(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> Still {
+        Still { width: w, height: h, rgba: (0..w * h).flat_map(|i| f(i % w, i / w)).collect() }
+    }
+    fn paint(s: &Still, bw: u32, bh: u32, fit: SizePolicy, area: bool) -> Vec<u8> {
+        let mut c = Canvas::new(bw, bh, Order::Rgba);
+        c.rect(0, 0, bw as i64, bh as i64, [1, 2, 3, 4]);
+        if area { c.blit_policy_area(s, 0, 0, bw, bh, fit) } else { c.blit_policy(s, 0, 0, bw, bh, fit) }
+        c.px
+    }
+
+    #[test]
+    fn resamplearea_a_checker_shrinks_to_its_mid() {
+        let s = still(8, 4, |x, y| if (x + y) % 2 == 0 { [10, 20, 30, 255] } else { [201, 100, 0, 255] });
+        let a = paint(&s, 4, 2, SizePolicy::Stretch, true);
+        assert!(a.chunks_exact(4).all(|p| p == [106, 60, 15, 255]), "(10 + 201) / 2 half up, per channel: {a:?}");
+        let n = paint(&s, 4, 2, SizePolicy::Stretch, false);
+        assert!(n.chunks_exact(4).all(|p| p == [10, 20, 30, 255] || p == [201, 100, 0, 255]), "nearest keeps one of the two (the go-red)");
+    }
+
+    #[test]
+    fn resamplearea_anything_but_a_shrink_is_blit_policy() {
+        let s = still(8, 2, |x, y| [x as u8 * 30, y as u8 * 90, 7, 255]);
+        for (bw, bh, fit) in [(16, 4, SizePolicy::Stretch), (8, 2, SizePolicy::Stretch), (4, 4, SizePolicy::Stretch), (16, 16, SizePolicy::Letterbox), (3, 9, SizePolicy::Fill)] {
+            assert_eq!(paint(&s, bw, bh, fit, true), paint(&s, bw, bh, fit, false), "{bw}x{bh} {fit:?}: an upscale, ratio 1 or a mixed stretch is nearest, byte for byte");
+        }
+        // a source past box_rows' 65536 a side: box_rows refuses, so nearest, byte for byte (nothing written by the area road)
+        let wide = still(65_537, 1, |x, _| [(x % 256) as u8, 0, 0, 255]);
+        assert_eq!(paint(&wide, 64, 1, SizePolicy::Stretch, true), paint(&wide, 64, 1, SizePolicy::Stretch, false));
+    }
+
+    #[test]
+    fn resamplearea_letterbox_keeps_its_bars_and_its_constant() {
+        // a constant 64 x 48 into 40 x 40: the placed rect (40 x 30 at y 5) is the colour exactly, the bars untouched
+        let s = still(64, 48, |_, _| [37, 200, 91, 255]);
+        let a = paint(&s, 40, 40, SizePolicy::Letterbox, true);
+        for (i, p) in a.chunks_exact(4).enumerate() {
+            let y = i / 40;
+            assert_eq!(p, if (5..35).contains(&y) { [37, 200, 91, 255] } else { [1, 2, 3, 4] }, "row {y}");
+        }
+    }
+
+    #[test]
+    fn resamplearea_fit_area_paints_as_the_area_road() {
+        // RESAMPLE-AREA (SR1413): a 64 x 48 split into the 40 x 40 band: the still at its placed 40 x 30, area; painted into
+        // the band it is a 1:1 copy, equal to the area blit of the full still
+        let s = still(64, 48, |x, _| if x < 31 { [10, 20, 30, 255] } else { [200, 100, 0, 255] });
+        let f = fit_area(&s, 40, 40).expect("a shrink");
+        assert_eq!((f.width, f.height), (40, 30));
+        assert_eq!(paint(&f, 40, 40, SizePolicy::Letterbox, false), paint(&s, 40, 40, SizePolicy::Letterbox, true));
+        assert_ne!(paint(&f, 40, 40, SizePolicy::Letterbox, false), paint(&s, 40, 40, SizePolicy::Letterbox, false), "not nearest's");
+        assert!(fit_area(&f, 40, 40).is_none(), "never fitted twice");
+        assert!(fit_area(&s, 128, 96).is_none(), "an upscale paints as before");
+        // past the live bound: nearest to the placed size (2049 x 2048 into 4 x 4: Letterbox 4 x 3), its top-left pixel
+        let big = still(2049, 2048, |x, _| if x == 0 { [9, 9, 9, 255] } else { [250, 250, 250, 255] });
+        let n = fit_area(&big, 4, 4).expect("a shrink");
+        assert_eq!(((n.width, n.height), &n.rgba[..4]), ((4, 3), &[9u8, 9, 9, 255][..]), "nearest above AREA_LIVE_MAX_PIXELS");
+    }
+
+    #[test]
+    fn resamplearea_fill_averages_its_cropped_rect() {
+        // Fill of 8 x 2 into 2 x 2 crops the middle 2 x 2... at 1:1 (not a shrink: nearest); into 1 x 1 it crops x 3..5
+        // (2 x 2) and averages those four
+        let s = still(8, 2, |x, y| [(x * 10 + y * 100) as u8, 0, 0, 255]);
+        let a = paint(&s, 1, 1, SizePolicy::Fill, true);
+        let p = SizePolicy::Fill.place(8, 2, 1, 1).src;
+        let mut sum = 0u32;
+        for y in p.y..p.y + p.h {
+            for x in p.x..p.x + p.w {
+                sum += x as u32 * 10 + y as u32 * 100;
+            }
+        }
+        let n = (p.w * p.h) as u32;
+        assert_eq!(a[0] as u32, (sum + n / 2) / n, "the crop rect's mean, half up ({p:?})");
     }
 }

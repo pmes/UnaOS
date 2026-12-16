@@ -1,0 +1,48 @@
+# STRIAEXPORT C1 (SR1365): go-red by one-line mutation (script gored/mut.py; originals restored from copies, sha256 checked)
+batch 1 (mutations 1 Due tick-1, 2 skip run-size record, 3 with_pair ignores reels, 4 U/V swapped, 5 AtFinish drops last packet, 6 AAC flush off, 8 stats cleared, 9 cap one channel short, 14 estimate x1024): cargo test -p export_core striaexport --no-fail-fast -> rc=101
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test striaexport_drive_interleave_is_the_frame_end ... FAILED
+test striaexport_drive_is_render_all ... ok
+test striaexport_two_pass_holds_no_film ... FAILED
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.99s
+test striaexport_aac_cap_is_refused ... FAILED
+test striaexport_estimate_is_closed_form ... FAILED
+test striaexport_refusals_read_as_sentences ... ok
+test striaexport_wav_raw_png_files ... ok
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+test striaexport_plain_step_is_the_ordinary_road ... FAILED
+test striaexport_file_colour_rule ... FAILED
+test striaexport_planes_road_equals_rgba_road ... FAILED
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
+test striaexport_abandon_removes_what_it_created ... ok
+test striaexport_stream_parses ... FAILED
+test striaexport_stream_holds_no_unit ... ok
+test striaexport_stream_and_at_finish_parse_to_the_same_tracks ... FAILED
+test striaexport_stream_aac_is_the_one_shot_track ... FAILED
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+thread 'striaexport_plain_step_is_the_ordinary_road' (21468) panicked at unaos/libs/media/export_core/tests/planes.rs:89:5:
+assertion `left == right` failed: taken: the same report and size events
+
+batch 2 (7 WAV header frames 0, 10 build.rs chpl line removed, 11 Stream holds as AtFinish): -> rc=101
+test striaexport_stream_no_chapters_bytes_unchanged ... ok
+test striaexport_stream_and_one_shot_carry_the_same_chpl ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test striaexport_drive_is_render_all ... FAILED
+test striaexport_drive_interleave_is_the_frame_end ... ok
+test striaexport_two_pass_holds_no_film ... FAILED
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.58s
+test striaexport_estimate_is_closed_form ... ok
+test striaexport_refusals_read_as_sentences ... ok
+test striaexport_aac_cap_is_refused ... ok
+test striaexport_wav_raw_png_files ... FAILED
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test striaexport_abandon_removes_what_it_created ... FAILED
+test striaexport_stream_holds_no_unit ... FAILED
+test striaexport_stream_parses ... FAILED
+test striaexport_stream_and_at_finish_parse_to_the_same_tracks ... FAILED
+test striaexport_stream_aac_is_the_one_shot_track ... FAILED
+test result: FAILED. 0 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.27s
+
+no_std: planted 'use std::vec::Vec as _StdVec;' in export_core lib.rs: cargo build -p export_core -> rc=101
+error[E0433]: cannot find module or crate `std` in this scope
+restored: cargo build -p export_core -> rc=0

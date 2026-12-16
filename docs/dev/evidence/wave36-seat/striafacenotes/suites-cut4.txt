@@ -1,0 +1,27 @@
+SUITES commit 4 (SR1322)
+rc=0 timeline_core
+rc=101 stria
+rc=0 stria-view
+rc=0 nle
+DONE
+timeline_core: 1720 passed 0 failed
+stria: 1806 passed 1 failed
+stria-view: 391 passed 0 failed
+nle: 60 passed 0 failed
+== name-set diff base -> c4
+3502a3503,3513
+> timeline_core|unittests|face::info::faceinfo_tests::faceinfo_host_table|ok
+> timeline_core|unittests|face::info::faceinfo_tests::faceinfo_no_facts_table|ok
+> timeline_core|unittests|face::info::faceinfo_tests::faceinfo_stats_cap|ok
+> timeline_core|unittests|face::notes::facenotes_clear_tests::facenotes_clear_on_table|ok
+> timeline_core|unittests|face::notes::facenotes_clear_tests::facenotes_set_and_clear|ok
+> timeline_core|unittests|face::notes::facenotes_edit_tests::facenotes_edit_host_table|ok
+> timeline_core|unittests|face::notes::facenotes_edit_tests::facenotes_edit_no_facts|ok
+> timeline_core|unittests|face::notes::facenotes_export_tests::facenotes_export_host_table|ok
+> timeline_core|unittests|face::notes::facenotes_export_tests::facenotes_export_no_facts|ok
+> timeline_core|unittests|face::notes::facenotes_outcome_tests::facenotes_outcome_host_table|ok
+> timeline_core|unittests|face::notes::facenotes_outcome_tests::facenotes_outcome_no_facts|ok
+3505a3517,3518
+> timeline_core|unittests|face::perform::perform_commit_tests::perform_commit_refusal|ok
+> timeline_core|unittests|face::perform::perform_commit_tests::perform_commit_trim_move_edge_as_host|ok
+== goldens rc=0

@@ -1,0 +1,26 @@
+warning: unused import: `crypto_core::Digest`
+   --> /home/user/exec/amberusage/unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+op=append versioning=false k=1 lands_from_free=Some(1)
+op=append versioning=false k=4 lands_from_free=Some(4)
+op=append versioning=false k=10 lands_from_free=Some(10)
+op=append versioning=true k=1 lands_from_free=Some(1)
+op=append versioning=true k=4 lands_from_free=Some(4)
+op=append versioning=true k=10 lands_from_free=Some(10)
+op=overwrite versioning=false k=1 lands_from_free=Some(1)
+op=overwrite versioning=false k=4 lands_from_free=Some(1)
+op=overwrite versioning=false k=10 lands_from_free=Some(4)
+op=overwrite versioning=true k=1 lands_from_free=Some(1)
+op=overwrite versioning=true k=4 lands_from_free=Some(4)
+op=overwrite versioning=true k=10 lands_from_free=Some(10)
+op=truncate versioning=false k=1 lands_from_free=Some(1)
+op=truncate versioning=false k=4 lands_from_free=Some(4)
+op=truncate versioning=false k=10 lands_from_free=Some(10)
+op=truncate versioning=true k=1 lands_from_free=Some(1)
+op=truncate versioning=true k=4 lands_from_free=Some(4)
+op=truncate versioning=true k=10 lands_from_free=Some(10)

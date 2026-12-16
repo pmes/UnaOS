@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! CHARTER: Stria — the host face's file arm of demux_core's `ReadAt` (DEMUX-READ-SPANS, LEDGER SR1427): a reel is read
+//! through its open file, never into memory whole. The ring-3 face's arm is the bench's (`SYS_STAT` + `SYS_PATH_READ`).
+//!
+//! The contract kept: `len()` is the file's length AT OPEN and never moves. Every read first asks the open file for its
+//! metadata: a file that shrank or grew, or was rewritten in place (its modification time moved), since the open is
+//! refused by name as `Gone` — never read as stale or mixed bytes presented as a frame. A file replaced by a rename keeps
+//! reading the file that was opened (the inode the handle holds, whole and consistent with its length); the face's watch
+//! reopens the new one. `WouldBlock` and `Interrupted` are `Busy` (ask again); every other error is `Gone`, its words kept.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use gneiss_pal::dsp::demux::{ReadAt, ReadFault};
+
+/// One reel's open file.
+pub struct FileAt {
+    file: std::fs::File,
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+/// Open `path` as a source demux_core reads through.
+pub fn open(path: &Path) -> std::io::Result<Arc<FileAt>> {
+    let file = std::fs::File::open(path)?;
+    let m = file.metadata()?;
+    Ok(Arc::new(FileAt { file, len: m.len(), modified: m.modified().ok() }))
+}
+
+/// Fill `buf` from `offset` of `src`, demux_core's own loop rule: `Ok(0)` inside the length, or more bytes than asked,
+/// is `Gone` by name; a read past the length is `Gone` too (the caller asked for bytes the source does not hold).
+pub fn read_exact(src: &dyn ReadAt, offset: u64, buf: &mut [u8]) -> Result<(), ReadFault> {
+    if offset.checked_add(buf.len() as u64).is_none_or(|end| end > src.len()) {
+        return Err(ReadFault::Gone(format!("a read of {} B at {offset} runs past the source's {} B", buf.len(), src.len())));
+    }
+    let mut done = 0;
+    while done < buf.len() {
+        let ask = buf.len() - done;
+        match src.read_at(offset + done as u64, &mut buf[done..])? {
+            0 => return Err(ReadFault::Gone(String::from("the source returned no bytes inside its length"))),
+            n if n > ask => return Err(ReadFault::Gone(String::from("the source claimed more bytes than asked"))),
+            n => done += n,
+        }
+    }
+    Ok(())
+}
+
+fn fault(e: std::io::Error) -> ReadFault {
+    match e.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted => ReadFault::Busy(e.to_string()),
+        _ => ReadFault::Gone(e.to_string()),
+    }
+}
+
+impl ReadAt for FileAt {
+    fn len(&self) -> u64 {
+        self.len
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+        let m = self.file.metadata().map_err(fault)?;
+        if m.len() != self.len {
+            return Err(ReadFault::Gone(format!("the file changed since it was opened (length {} B, now {} B)", self.len, m.len())));
+        }
+        if m.modified().ok() != self.modified {
+            return Err(ReadFault::Gone(String::from("the file was rewritten since it was opened")));
+        }
+        if offset >= self.len || buf.is_empty() {
+            return Ok(0);
+        }
+        let n = buf.len().min((self.len - offset) as usize);
+        #[cfg(unix)]
+        let r = std::os::unix::fs::FileExt::read_at(&self.file, &mut buf[..n], offset);
+        #[cfg(windows)]
+        let r = std::os::windows::fs::FileExt::seek_read(&self.file, &mut buf[..n], offset);
+        r.map_err(fault)
+    }
+}

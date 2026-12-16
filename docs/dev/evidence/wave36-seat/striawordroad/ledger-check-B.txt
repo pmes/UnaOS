@@ -1,0 +1,4 @@
+bash unaos/scripts/ledger-check.sh at commit B's tree
+before (commit A): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3758 rows:
+after:  GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3759 rows:
+lines naming SR1346 among the findings: 0

@@ -1,0 +1,18 @@
+# ONEFACE-STRUCTS (SR1414): go-red, every file restored by copy, sha256 -c OK
+1. the gate's TYPE narrowed to struct only -> --selftest:
+ONEFACE: SELFTEST FAILED — plant handlers/stria/src/ze.rs: want ['oneface|handlers/stria/src/ze.rs|Answer'] added, scanned [] added, [] lost
+   exit 2 (SELFTEST FAILED is exit 2: the cut above masked it; re-measured)
+2. live plants, one line appended to handlers/stria/src/nle_face.rs at a time, the gate run on the tree:
+   plant `struct WordState;` rc=1: oneface|handlers/stria/src/nle_face.rs|WordState new=1 stale=0 -> FAIL
+   plant `pub struct Layout;` rc=1: oneface|handlers/stria/src/nle_face.rs|Layout new=1 stale=0 -> FAIL
+   plant `enum Answer {}` rc=1: oneface|handlers/stria/src/nle_face.rs|Answer new=1 stale=0 -> FAIL
+   plant `union Clip { a: u8 }` rc=1: oneface|handlers/stria/src/nle_face.rs|Clip new=1 stale=0 -> FAIL
+   plant `trait SourceIndex {}` rc=1: oneface|handlers/stria/src/nle_face.rs|SourceIndex new=1 stale=0 -> FAIL
+   plant `pub type Facts = u8;` rc=1: oneface|handlers/stria/src/nle_face.rs|Facts new=1 stale=0 -> FAIL
+   plant `type Facts = u8;` rc=0: new=0 stale=0 -> PASS
+3. a samename row's type removed (user-stria bar.rs Hit renamed in a copy; the gate on the tree):
+ONEFACE: STALE samename stria unaos/crates/user-stria/src/bar.rs:Hit  — that face type is gone: delete the registry `samename` row
+ONEFACE: apps=2 stria=11 aether=12 files=673 kernel_decls=37985 findings=23 baseline=23 new=0 stale=1 -> FAIL
+unaos/crates/user-stria/src/bar.rs: OK
+unaos/scripts/oneface-check.py: OK
+handlers/stria/src/nle_face.rs: OK

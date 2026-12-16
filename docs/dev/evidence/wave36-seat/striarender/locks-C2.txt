@@ -1,0 +1,40 @@
+cargo metadata --locked --format-version 1 > log 2>&1; echo rc=$? (C2 tree)
+. rc=0 
+unaos rc=0 
+unaos/crates/user-abiprobe rc=0 
+unaos/crates/user-aether rc=0 
+unaos/crates/user-big rc=0 
+unaos/crates/user-blob-x86 rc=0 
+unaos/crates/user-blob rc=0 
+unaos/crates/user-diag rc=0 
+unaos/crates/user-elf rc=0 
+unaos/crates/user-holocron rc=0 
+unaos/crates/user-linux-hello rc=0 
+unaos/crates/user-linux-rust rc=0 
+unaos/crates/user-lumen rc=0 
+unaos/crates/user-micring3 rc=0 
+unaos/crates/user-midden rc=0 
+unaos/crates/user-net rc=0 
+unaos/crates/user-prefs rc=0 
+unaos/crates/user-pulse rc=0 
+unaos/crates/user-stat rc=0 
+unaos/crates/user-stria rc=0 
+unaos/crates/user-una rc=0 
+unaos/crates/user-vug rc=0 
+unaos/crates/kernel rc=0
+
+git diff --stat on the locks:
+ Cargo.lock | 1 +
+ 1 file changed, 1 insertion(+)
+diff --git a/Cargo.lock b/Cargo.lock
+index d775569ba..d2af432bc 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4993,6 +4993,7 @@ dependencies = [
+ name = "timeline_core"
+ version = "0.1.0"
+ dependencies = [
++ "audio_core",
+  "demux_core",
+  "libm",
+  "pixel_core",

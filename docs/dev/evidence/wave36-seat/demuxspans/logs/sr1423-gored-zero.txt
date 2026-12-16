@@ -1,0 +1,25 @@
++ 2026-12-16T18:26:06Z load=3.52 cargo test -p demux_core --test spans a_source_that_breaks
+   Compiling demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 4.71s
+     Running tests/spans.rs (<scratch>/tgt-demuxS/debug/build/demux_core/30e2663b2e1dc510/out/spans-30e2663b2e1dc510)
+
+running 1 test
+test a_source_that_breaks_the_contract_is_refused_as_gone ... FAILED
+
+failures:
+
+---- a_source_that_breaks_the_contract_is_refused_as_gone stdout ----
+
+thread 'a_source_that_breaks_the_contract_is_refused_as_gone' (4160) panicked at unaos/libs/media/demux_core/tests/spans.rs:244:30:
+prog: a lie at call 0 (over=false) gave ERR not an MP4 or Matroska/WebM file
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_source_that_breaks_the_contract_is_refused_as_gone
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.08s
+
+error: test failed, to rerun pass `-p demux_core --test spans`
+rc=101

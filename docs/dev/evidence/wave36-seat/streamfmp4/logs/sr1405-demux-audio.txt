@@ -1,0 +1,189 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 13.68s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/audio_core/0e084edf8c5b6ade/out/audio_core-0e084edf8c5b6ade)
+
+running 65 tests
+test aac::enc::tests::aac_enc_mdct_matches_direct ... ok
+test aac::enc::tests::aac_enc_asc_bytes ... ok
+test aac::enc::tests::aac_enc_adts_round_trip ... ok
+test aac::enc::tests::aac_enc_ms_correlated ... ok
+test aac::enc::tests::aac_enc_cpe_budget ... ok
+test aac::enc::tests::aac_enc_reservoir ... ok
+test aac::enc::tests::aac_enc_res_pe ... ok
+test aac::enc::tests::aac_enc_short_mdct_matches_direct ... ok
+test aac::enc::tests::aac_enc_short_click_sequence ... ok
+test aac::enc::tests::aac_enc_psy_flat ... ok
+test aac::enc::tests::aac_enc_silence_tiny ... ok
+test aac::enc::tests::aac_enc_short_pre_echo ... ok
+test aac::enc::tests::aac_enc_tns_burst ... ok
+test aac::enc::tests::aac_enc_tns_multi ... ok
+test aac::enc::tests::aac_enc_sine_snr ... ok
+test aac::sbr::ps_tests::identity_is_passthrough ... ok
+test aac::sbr::ps_tests::mixing_matches_iid_icc ... ok
+test aac::sbr::ps_tests::stage_iid ... ok
+test aac::sbr::tests::codebooks_are_complete_prefix_codes ... ok
+test aac::sbr::tests::frequency_tables_hold_their_invariants ... ok
+test aac::sbr::tests::qmf_matches_the_definition ... ok
+test aac::enc::tests::aac_enc_psy_pred ... ok
+test aiff::tests::ext80 ... ok
+test bits::tests::msb_and_lsb ... ok
+test crc::tests::check_values ... ok
+test math::tests::against_std ... ok
+test math::tests::bessel_i0_is_the_series ... ok
+test math::tests::mathone_equals_libm ... ok
+test md5::tests::rfc1321_suite ... ok
+test aac::sbr::tests::qmf_round_trip ... ok
+test meter::strialoudnessnext_tests::strialoudnessnext_true_peak_finds_the_intersample_peak ... ok
+test aac::enc::tests::aac_enc_tns_norm ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_k_weighting_is_the_standards_48k_table ... ok
+test aac::enc::tests::aac_enc_tns_down ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_silence_reads_the_floor ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_streaming_equals_one_push ... ok
+test meter::tests::meter_peak_holds_then_decays ... ok
+test meter::tests::meter_silence_is_the_floor ... ok
+test meter::tests::meter_sine_peak_and_rms ... ok
+test mp3::tests::huff24_code ... ok
+test ramp::tests::at_is_linear_and_truncates ... ok
+test ramp::tests::gain_q16_matches_std ... ok
+test ramp::tests::kernel_fixture_envelope ... ok
+test resample::kernel_i16::i16_bt_periods_count ... ok
+test resample::kernel_i16::i16_equal_rates_are_bit_exact ... ok
+test resample::kernel_i16::i16_frame_calls_equal_the_whole_f32_stream ... ok
+test resample::kernel_i16::i16_saturates_never_wraps ... ok
+test resample::kernel_i16::q_cost_per_frame ... ok
+test resample::kernel_i16::q_keeps_15k_going_up ... ok
+test resample::kernel_i16::q_rejects_images_going_down ... ok
+test resample::kernel_i16::q_sines_within_one_lsb ... ok
+test resample::tests::doubling_the_rate_puts_midpoints_between ... ok
+test resample::tests::equal_rates_are_bit_exact ... ok
+test resample::tests::forty_eight_k_to_forty_four_one_k ... ok
+test resample::tests::sinc_blocks_join_bit_exact ... ok
+test resample::tests::sinc_counts_like_linear_and_holds_the_anchor ... ok
+test resample::tests::sinc_equal_rates_are_bit_exact ... ok
+test resample::tests::sinc_keeps_15k_going_up ... ok
+test resample::tests::sinc_rejects_the_images_going_down ... ok
+test vorbis::tests::float32_unpack_known ... ok
+test vorbis::tests::imdct_matches_the_definition ... ok
+test wav::tests::g711_tables ... ok
+test meter::strialoudnessnext_tests::strialoudnessnext_range_reads_the_step ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_997hz_sine_reads_its_level ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_relative_gate_drops_the_quiet_parts ... ok
+
+test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 53.83s
+
+     Running tests/aac_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/audio_core/201a22ca85bca9e8/out/aac_kat-201a22ca85bca9e8)
+
+running 3 tests
+test aac_vectors_vs_faad2 ... ok
+test heaac_vs_ffmpeg ... ok
+test aac_fetched_streams ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.13s
+
+     Running tests/facts_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/audio_core/aff2414f8d80decb/out/facts_testf-aff2414f8d80decb)
+
+running 2 tests
+test testf_audio_facts_match_the_decoder ... ok
+test id3_title_and_bad_input ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/flac_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/audio_core/4ab3ff0279b4a63a/out/flac_kat-4ab3ff0279b4a63a)
+
+running 2 tests
+test flac_subset_big ... ok
+test flac_subset ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.37s
+
+     Running tests/lossy_oracle.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/audio_core/e60bc1f5c196b58d/out/lossy_oracle-e60bc1f5c196b58d)
+
+running 3 tests
+test probe_chromium_frames ... ignored
+test vs_reference_library ... ok
+test lossy_vs_chromium ... FAILED
+
+failures:
+
+---- lossy_vs_chromium stdout ----
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/gen/opus-t01.opus ch=2 frames=288067 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/gen/opus-t02.opus ch=2 frames=288067 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/gen/opus-t03.opus ch=2 frames=288067 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/gen/opus-t04.opus ch=2 frames=288067 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/gen/opus-t05.opus ch=2 frames=288067 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/gen/opus-t06.opus ch=2 frames=287707 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/gen/opus-t07.opus ch=2 frames=287707 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/gen/opus-t08.opus ch=2 frames=289147 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/gen/opus-t09.opus ch=2 frames=144547 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/gen/opus-t10.opus ch=2 frames=145507 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/gen/opus-t11.opus ch=2 frames=287707 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/gen/opus-t12.opus ch=2 frames=288547 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/data/vorbis/v01.ogg ch=2 frames=132300 rate=44100
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/data/vorbis/v02.ogg ch=1 frames=132300 rate=44100
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/data/vorbis/v03.ogg ch=2 frames=96000 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/data/vorbis/v04.ogg ch=2 frames=66150 rate=22050
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/data/vorbis/v05.ogg ch=1 frames=32000 rate=8000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/data/vorbis/v06.ogg ch=2 frames=144000 rate=96000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/data/vorbis/v07.ogg ch=6 frames=96000 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/data/vorbis/v08.ogg ch=2 frames=96000 rate=32000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/data/vorbis/v09.ogg ch=1 frames=33075 rate=11025
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/data/vorbis/v10.ogg ch=3 frames=88200 rate=44100
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/lossy/chromium-bear-opus.ogg ch=2 frames=132169 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/lossy/chromium-sfx-opus.ogg ch=1 frames=13844 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/lossy/chromium-opus-trimming-test.ogg ch=1 frames=545026 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/lossy/chromium-sfx.ogg ch=1 frames=15307 rate=44100
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/lossy/chromium-9ch.ogg ch=9 frames=4800 rate=48000
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/lossy/chromium-sfx.mp3 ch=1 frames=11025 rate=44100
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3 ch=2 frames=440687 rate=44100
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/lossy/chromium-id3_png_test.mp3 ch=2 frames=44928 rate=44100
+OK /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/lossy/chromium-icy_sfx.mp3 ch=1 frames=14976 rate=44100
+FAIL /home/user/exec/striaexport/unaos/libs/media/audio_core/tests/vectors/lossy/chromium-midstream_config_change.mp3: EncodingError: Unable to decode audio data
+opus-t01.opus                            Opus 2ch 48000Hz frames ours=288067 chromium=288067 SNR=inf dB max|d|=0.00e0 -> OK
+opus-t02.opus                            Opus 2ch 48000Hz frames ours=288067 chromium=288067 SNR=inf dB max|d|=0.00e0 -> OK
+opus-t03.opus                            Opus 2ch 48000Hz frames ours=288067 chromium=288067 SNR=inf dB max|d|=0.00e0 -> OK
+opus-t04.opus                            Opus 2ch 48000Hz frames ours=288067 chromium=288067 SNR=70.8 dB max|d|=8.14e-5 -> OK
+opus-t05.opus                            Opus 2ch 48000Hz frames ours=288067 chromium=288067 SNR=69.2 dB max|d|=1.17e-4 -> OK
+opus-t06.opus                            Opus 2ch 48000Hz frames ours=287707 chromium=287707 SNR=67.9 dB max|d|=1.24e-4 -> OK
+opus-t07.opus                            Opus 2ch 48000Hz frames ours=287707 chromium=287707 SNR=68.1 dB max|d|=1.60e-4 -> OK
+opus-t08.opus                            Opus 2ch 48000Hz frames ours=289147 chromium=289147 SNR=67.8 dB max|d|=3.39e-4 -> OK
+opus-t09.opus                            Opus 2ch 48000Hz frames ours=144547 chromium=144547 SNR=70.2 dB max|d|=2.26e-4 -> OK
+opus-t10.opus                            Opus 2ch 48000Hz frames ours=145507 chromium=145507 SNR=55.5 dB max|d|=6.83e-3 -> OK
+opus-t11.opus                            Opus 2ch 48000Hz frames ours=287707 chromium=287707 SNR=68.5 dB max|d|=1.28e-4 -> OK
+opus-t12.opus                            Opus 2ch 48000Hz frames ours=288547 chromium=288547 SNR=95.2 dB max|d|=4.37e-5 -> OK
+v01.ogg                                  Vorbis 2ch 44100Hz frames ours=132300 chromium=132300 SNR=136.5 dB max|d|=1.19e-7 -> OK
+v02.ogg                                  Vorbis 1ch 44100Hz frames ours=132300 chromium=132300 SNR=136.1 dB max|d|=8.94e-8 -> OK
+v03.ogg                                  Vorbis 2ch 48000Hz frames ours=96000 chromium=96000 SNR=136.3 dB max|d|=1.19e-7 -> OK
+v04.ogg                                  Vorbis 2ch 22050Hz frames ours=66150 chromium=66150 SNR=136.6 dB max|d|=8.94e-8 -> OK
+v05.ogg                                  Vorbis 1ch 8000Hz frames ours=32000 chromium=32000 SNR=137.0 dB max|d|=7.45e-8 -> OK
+v06.ogg                                  Vorbis 2ch 96000Hz frames ours=144000 chromium=144000 SNR=136.6 dB max|d|=8.94e-8 -> OK
+v07.ogg                                  Vorbis 6ch 48000Hz frames ours=96000 chromium=96000 SNR=0.8 dB max|d|=1.15e0 -> FAIL
+v08.ogg                                  Vorbis 2ch 32000Hz frames ours=96000 chromium=96000 SNR=136.6 dB max|d|=1.19e-7 -> OK
+v09.ogg                                  Vorbis 1ch 11025Hz frames ours=33075 chromium=33075 SNR=136.7 dB max|d|=5.96e-8 -> OK
+v10.ogg                                  Vorbis 3ch 44100Hz frames ours=88200 chromium=88200 SNR=136.4 dB max|d|=1.19e-7 -> OK
+chromium-bear-opus.ogg                   Opus 2ch 48000Hz frames ours=132169 chromium=132169 SNR=60.2 dB max|d|=6.86e-5 -> OK
+chromium-sfx-opus.ogg                    Opus 1ch 48000Hz frames ours=13844 chromium=13844 SNR=76.3 dB max|d|=2.78e-4 -> OK
+chromium-opus-trimming-test.ogg          Opus 1ch 48000Hz frames ours=545026 chromium=545026 SNR=80.7 dB max|d|=4.48e-5 -> OK
+chromium-sfx.ogg                         Vorbis 1ch 44100Hz frames ours=15435 chromium=15307 SNR=137.7 dB max|d|=3.58e-7 -> OK
+chromium-9ch.ogg                         Vorbis 9ch 48000Hz frames ours=4800 chromium=4800 SNR=136.2 dB max|d|=1.19e-7 -> OK
+chromium-sfx.mp3                         Mp3 1ch 44100Hz frames ours=11025 chromium=11025 SNR=126.9 dB max|d|=7.75e-7 -> OK
+chromium-bear-audio-10s-CBR-has-TOC.mp3  Mp3 2ch 44100Hz frames ours=440687 chromium=440687 SNR=126.5 dB max|d|=3.73e-8 -> OK
+chromium-id3_png_test.mp3                Mp3 2ch 44100Hz frames ours=44928 chromium=44928 SNR=inf dB max|d|=0.00e0 -> OK
+  chromium-icy_sfx.mp3 aligned at Chromium sample 2257 (3951 extra frames there)
+chromium-icy_sfx.mp3                     Mp3 1ch 44100Hz frames ours=11025 chromium=14976 SNR=126.9 dB max|d|=7.75e-7 -> OK
+SKIP chromium-midstream_config_change.mp3     (no Chromium reference)
+lossy vs Chromium: 30/31 within the SNR floor; worst 0.8 dB
+
+thread 'lossy_vs_chromium' (26042) panicked at unaos/libs/media/audio_core/tests/lossy_oracle.rs:102:5:
+assertion `left == right` failed
+  left: 30
+ right: 31
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    lossy_vs_chromium
+
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.04s
+
+error: test failed, to rerun pass `-p audio_core --test lossy_oracle`

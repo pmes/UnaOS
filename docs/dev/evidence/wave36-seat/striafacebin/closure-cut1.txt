@@ -1,0 +1,27 @@
+   240-   268    29 on [STOP]
+   407-   411     5 mods_in
+   416-   419     4 layout [STOP]
+   451-   473    23 release [STOP]
+   476-   495    20 hover [STOP]
+  1433-  1438     6 takes
+  1539-  1545     7 layout_for
+  2686-  2688     3 hovered_clip
+  2726-  2729     4 hover_moved
+ 10394- 10399     6 src_ruler_band
+ 10437- 10466    30 source_ruler_input
+ 10636- 10639     4 begin_source_drag
+ 10642- 10670    29 source_drag_input
+ 11874- 11876     3 src_tick_at
+ 11909- 11919    11 on_source_reel
+ 11922- 11927     6 source_scrub_burst
+ 11931- 11960    30 source_scrub_input
+ 12499- 12507     9 swap_reel
+ 13346- 13351     6 into_reel
+ 13354- 13356     3 out_of_reel
+ 14052- 14055     4 src_snap_press
+ 14058- 14074    17 src_snap_tick
+ 20470- 20473     4 drop_track_grab
+ 20487- 20491     5 drop_stale_grab
+ 20526- 20528     3 track_drop
+ 21984- 21996    13 pointer_leave
+units 26 lines 284

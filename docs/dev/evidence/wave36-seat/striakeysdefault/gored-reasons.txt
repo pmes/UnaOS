@@ -1,0 +1,117 @@
+   Compiling timeline_core v0.1.0 (unaos/libs/media/timeline_core)
+warning: unused imports: `String`, `ToString`, and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:569:106
+    |
+558 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+569 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6885:9
+     |
+6885 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6885 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `editor::EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6885:9
+     |
+6885 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6885 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6891:9
+     |
+6891 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6891 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `editor::EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6891:9
+     |
+6891 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6891 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib test) generated 8 warnings (run `cargo fix --lib -p timeline_core --tests` to apply 3 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 14.30s
+     Running unittests src/lib.rs (<scratch>/tgt-striafacepress/debug/build/timeline_core/6f737b836a5d75cc/out/timeline_core-6f737b836a5d75cc)
+
+running 1 test
+test keys::keysdefault_tests::keysdefault_no_ring_reasons_are_the_fold ... FAILED
+
+failures:
+
+---- keys::keysdefault_tests::keysdefault_no_ring_reasons_are_the_fold stdout ----
+
+thread 'keys::keysdefault_tests::keysdefault_no_ring_reasons_are_the_fold' (21857) panicked at unaos/libs/media/timeline_core/src/keys.rs:1288:17:
+assertion `left == right` failed: undo: byte 0x1a arrives
+  left: true
+ right: false
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<bool, bool>
+   4: timeline_core::keys::keysdefault_tests::keysdefault_no_ring_reasons_are_the_fold
+   5: timeline_core::keys::keysdefault_tests::keysdefault_no_ring_reasons_are_the_fold::{closure#0}
+   6: <timeline_core::keys::keysdefault_tests::keysdefault_no_ring_reasons_are_the_fold::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    keys::keysdefault_tests::keysdefault_no_ring_reasons_are_the_fold
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 791 filtered out; finished in 0.07s
+
+error: test failed, to rerun pass `-p timeline_core --lib`

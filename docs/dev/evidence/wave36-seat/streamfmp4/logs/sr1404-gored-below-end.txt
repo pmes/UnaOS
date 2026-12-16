@@ -1,0 +1,59 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 5.24s
+     Running tests/fmp4_stream.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/607cd7bb9c7ccdf8/out/fmp4_stream-607cd7bb9c7ccdf8)
+
+running 7 tests
+test streamfmp4_append_only ... FAILED
+test streamfmp4_cap_cut_non_sync_reads_across ... FAILED
+test streamfmp4_cut_at_each_fragment_boundary_reads_the_fragments_before ... ok
+test streamfmp4_late_track_refused_by_name ... ok
+test streamfmp4_mfra_opens_indexed ... ok
+test streamfmp4_parses_back_as_the_progressive_stream ... FAILED
+test streamfmp4_stream_bytes_pin ... FAILED
+
+failures:
+
+---- streamfmp4_append_only stdout ----
+
+thread 'streamfmp4_append_only' (12476) panicked at unaos/libs/media/demux_core/tests/fmp4_stream.rs:205:84:
+b_aac_extras: write at 55898 below the end 55902
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- streamfmp4_cap_cut_non_sync_reads_across stdout ----
+
+thread 'streamfmp4_cap_cut_non_sync_reads_across' (12477) panicked at unaos/libs/media/demux_core/tests/fmp4_stream.rs:103:13:
+assertion `left == right` failed
+  left: [82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82]
+ right: [82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 0, 0, 0, 0]
+
+---- streamfmp4_parses_back_as_the_progressive_stream stdout ----
+b_aac_extras: progressive 57610 B, fragmented 56126 B, 8 fragments
+
+thread 'streamfmp4_parses_back_as_the_progressive_stream' (12481) panicked at unaos/libs/media/demux_core/tests/fmp4_stream.rs:103:13:
+assertion `left == right` failed
+  left: [118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118]
+ right: [118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 118, 0, 0, 0, 0]
+
+---- streamfmp4_stream_bytes_pin stdout ----
+("b_aac_extras", 0x197b68de31b307dc),
+("no_b_pcm", 0x91725114fb6f2373),
+("video_only", 0x1f2442a628e38679),
+("aac_only", 0x30193f8535ada917),
+("pcm_only", 0x8a37aedcd5880155),
+
+thread 'streamfmp4_stream_bytes_pin' (12482) panicked at unaos/libs/media/demux_core/tests/fmp4_stream.rs:268:5:
+assertion `left == right` failed
+  left: [("b_aac_extras", 1836176576609454044), ("no_b_pcm", 10480528433404126067), ("video_only", 2243991795755353721), ("aac_only", 3465871229602081047), ("pcm_only", 9959621364451639637)]
+ right: [("b_aac_extras", 2136537583796032092), ("no_b_pcm", 9342313620897473330), ("video_only", 17556527834468393597), ("aac_only", 18245577246184775959), ("pcm_only", 4801739857127733348)]
+
+
+failures:
+    streamfmp4_append_only
+    streamfmp4_cap_cut_non_sync_reads_across
+    streamfmp4_parses_back_as_the_progressive_stream
+    streamfmp4_stream_bytes_pin
+
+test result: FAILED. 3 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+
+error: test failed, to rerun pass `-p demux_core --test fmp4_stream`

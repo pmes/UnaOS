@@ -1,0 +1,46 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+warning: unnecessary parentheses around `if` condition
+   --> unaos/libs/media/demux_core/src/build/fmp4.rs:194:16
+    |
+194 |             if (s.keyframe && ns >= self.rule.target_ns)  {
+    |                ^                                       ^
+    |
+    = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+    |
+194 -             if (s.keyframe && ns >= self.rule.target_ns)  {
+194 +             if s.keyframe && ns >= self.rule.target_ns  {
+    |
+
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+warning: `demux_core` (lib) generated 1 warning (run `cargo fix --lib -p demux_core` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 4.77s
+     Running tests/fmp4_stream.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/607cd7bb9c7ccdf8/out/fmp4_stream-607cd7bb9c7ccdf8)
+
+running 7 tests
+test streamfmp4_append_only ... ok
+test streamfmp4_cap_cut_non_sync_reads_across ... FAILED
+test streamfmp4_cut_at_each_fragment_boundary_reads_the_fragments_before ... ok
+test streamfmp4_late_track_refused_by_name ... ok
+test streamfmp4_mfra_opens_indexed ... ok
+test streamfmp4_parses_back_as_the_progressive_stream ... ok
+test streamfmp4_stream_bytes_pin ... ok
+
+failures:
+
+---- streamfmp4_cap_cut_non_sync_reads_across stdout ----
+cap: 3 fragments, opening on a keyframe: [true, true, true]
+
+thread 'streamfmp4_cap_cut_non_sync_reads_across' (11854) panicked at unaos/libs/media/demux_core/tests/fmp4_stream.rs:241:5:
+assertion `left == right` failed
+  left: [true, true, true]
+ right: [true, false, true, false, true]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    streamfmp4_cap_cut_non_sync_reads_across
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+error: test failed, to rerun pass `-p demux_core --test fmp4_stream`

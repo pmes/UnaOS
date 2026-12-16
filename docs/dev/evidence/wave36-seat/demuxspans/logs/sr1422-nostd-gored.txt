@@ -1,0 +1,13 @@
++ 2026-12-16T18:03:04Z load=4.98 cargo check -p demux_core
+    Checking demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/media/demux_core/src/lib.rs:52:5
+   |
+52 | use std::time::Instant;
+   |     ^^^ use of unresolved module or unlinked crate `std`
+   |
+   = help: if you wanted to use a crate named `std`, use `cargo add std` to add it to your `Cargo.toml`
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `demux_core` (lib) due to 1 previous error
+rc=101

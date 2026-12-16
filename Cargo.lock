@@ -167,13 +167,16 @@ dependencies = [
  "clap",
  "hex",
  "indicatif",
+ "matrix",
  "memchr",
  "memmap2",
+ "pixel_core",
  "rand 0.10.3",
  "serde",
  "serde_json",
  "sha2",
  "unafs",
+ "usage_core",
 ]
 
 [[package]]
@@ -1515,6 +1518,18 @@ name = "exfat_core"
 version = "0.1.0"
 
 [[package]]
+name = "export_core"
+version = "0.1.0"
+dependencies = [
+ "audio_core",
+ "demux_core",
+ "h264enc_core",
+ "pixel_core",
+ "timeline_core",
+ "yuv_core",
+]
+
+[[package]]
 name = "exr"
 version = "1.74.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2660,6 +2675,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyname_core"
+version = "0.1.0"
+
+[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2931,6 +2950,8 @@ dependencies = [
  "trash_core",
  "una-abi",
  "unafs",
+ "usage_core",
+ "yuv_core",
 ]
 
 [[package]]
@@ -4768,6 +4789,7 @@ dependencies = [
  "av1_core",
  "bandy",
  "demux_core",
+ "export_core",
  "gneiss_pal",
  "h264enc_core",
  "log",
@@ -5014,7 +5036,9 @@ dependencies = [
 name = "timeline_core"
 version = "0.1.0"
 dependencies = [
+ "audio_core",
  "demux_core",
+ "keyname_core",
  "libm",
  "pixel_core",
  "yuv_core",
@@ -5347,6 +5371,22 @@ name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+
+[[package]]
+name = "usage_core"
+version = "0.1.0"
+dependencies = [
+ "crypto_core",
+ "font_core",
+ "matrix_core",
+ "palette_core",
+ "pixel_core",
+ "trash_core",
+ "type_core",
+ "una-abi",
+ "unafs",
+ "usage_core",
+]
 
 [[package]]
 name = "usbnet_core"

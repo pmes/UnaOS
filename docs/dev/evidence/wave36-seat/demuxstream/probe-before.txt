@@ -1,0 +1,10 @@
+video=1000 samples=2875 bframes=false: after_push=184974 B (64.3 B/sample) push_peak=234126 B (81.4 B/sample) finish_peak=302498 B (105.2 B/sample) moov=24180 B (8.4 B/sample)
+video=100000 samples=287500 bframes=false: after_push=23593614 B (82.1 B/sample) push_peak=29885070 B (103.9 B/sample) finish_peak=35509746 B (123.5 B/sample) moov=2317020 B (8.1 B/sample)
+video=180000 samples=517500 bframes=false: after_push=47186574 B (91.2 B/sample) push_peak=59769486 B (115.5 B/sample) finish_peak=69052658 B (133.4 B/sample) moov=4169820 B (8.1 B/sample)
+video=180000 samples=517500 bframes=true: after_push=47186574 B (91.2 B/sample) push_peak=59769486 B (115.5 B/sample) finish_peak=70492674 B (136.2 B/sample) moov=5609836 B (10.8 B/sample)
+mkv video=1000: after_push=2074 B (2.07 B/video sample) peak=4235 B
+mkv video=180000: after_push=197146 B (1.10 B/video sample) peak=556983 B
+video=1000 samples=2875 bframes=false: after_push=184974 B (64.3 B/sample) push_peak=234126 B (81.4 B/sample) finish_peak=302498 B (105.2 B/sample) moov=24180 B (8.4 B/sample)
+video=100000 samples=287500 bframes=false: after_push=23593614 B (82.1 B/sample) push_peak=29885070 B (103.9 B/sample) finish_peak=35509746 B (123.5 B/sample) moov=2317020 B (8.1 B/sample)
+video=180000 samples=517500 bframes=false: after_push=47186574 B (91.2 B/sample) push_peak=59769486 B (115.5 B/sample) finish_peak=69052658 B (133.4 B/sample) moov=4169820 B (8.1 B/sample)
+video=180000 samples=517500 bframes=true: after_push=47186574 B (91.2 B/sample) push_peak=59769486 B (115.5 B/sample) finish_peak=70492674 B (136.2 B/sample) moov=5609836 B (10.8 B/sample)

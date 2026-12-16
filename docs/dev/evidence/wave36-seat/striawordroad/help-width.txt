@@ -1,0 +1,40 @@
+# NOSEL-HELP (SR1347): the six phrases measured as the host help's first column paints a row: HELP_PAD 4 + keys + HELP_KEY_GAP 12 + phrase,
+# TextStyle::new(["sans"], 11.0) (the host face's label style), against 320 px (the canvas of the face's goldens and tests). Fonts present:
+# [fonts] discover faces=110. A row is in the first column whenever a help query puts it first (help <q>).
+
+## the approved wording "the selection, or the clip under the playhead" (first measure): five would clip where the old did not
+widest other phrase px=359.9
+opacity-	keys="8" kw=6.8	old=167.8 first_col=190.6	new=352.3 first_col=375.2	fits320 old=true new=false
+opacity+	keys="9" kw=6.8	old=147.4 first_col=170.2	new=331.9 first_col=354.7	fits320 old=true new=false
+clip-off	keys="Ctrl+e / Meta+e" kw=82.3	old=144.0 first_col=242.4	new=308.9 first_col=407.3	fits320 old=true new=false
+track-lock	keys="Ctrl+k / Meta+k / F" kw=98.2	old=193.0 first_col=307.2	new=360.4 first_col=474.6	fits320 old=true new=false
+label	keys="N" kw=8.3	old=164.8 first_col=189.1	new=350.8 first_col=375.1	fits320 old=true new=false
+fade-both	keys="Ctrl+Shift+B / Meta+Shift+B" kw=145.1	old=167.8 first_col=328.9	new=329.6 first_col=490.6	fits320 old=false new=false
+
+## shorter single wordings tried
+opacity-	kw=6.8	296.2	fits	the selection or playhead clip 10 % more transparent
+opacity-	kw=6.8	276.6	fits	selection or playhead clip 10 % more transparent
+opacity-	kw=6.8	162.1	fits	clip 10 % more transparent
+opacity+	kw=6.8	275.8	fits	the selection or playhead clip 10 % more opaque
+opacity+	kw=6.8	256.2	fits	selection or playhead clip 10 % more opaque
+opacity+	kw=6.8	141.6	fits	clip 10 % more opaque
+clip-off	kw=82.3	328.3	CLIPS	switch the selection or playhead clip off / on
+clip-off	kw=82.3	271.9	fits	selection or playhead clip off / on
+clip-off	kw=82.3	213.8	fits	switch the clip off / on
+track-lock	kw=98.2	374.4	CLIPS	lock / unlock the selection or playhead clip's track
+track-lock	kw=98.2	371.7	CLIPS	lock / unlock the selected or playhead clip's track
+track-lock	kw=98.2	259.9	fits	lock / unlock the clip's track
+label	kw=8.3	274.9	fits	step the selection or playhead clip's colour label
+label	kw=8.3	229.7	fits	selection or playhead clip's colour label
+label	kw=8.3	160.4	fits	step the clip's colour label
+fade-both	kw=145.1	414.9	CLIPS	clear both fades of the selection or playhead clip
+fade-both	kw=145.1	383.5	CLIPS	clear the selection or playhead clip's fades
+fade-both	kw=145.1	300.3	fits	clear both fades of the clip
+
+## committed: the 37 sibling phrases' wording, "the clip" (with nothing selected: the clip under the playhead)
+opacity-	keys="8"	old "selection 10 % more transparent" 190.6 px fits	new "clip 10 % more transparent" 162.1 px fits
+opacity+	keys="9"	old "selection 10 % more opaque" 170.2 px fits	new "clip 10 % more opaque" 141.6 px fits
+clip-off	keys="Ctrl+e / Meta+e"	old "switch the selection off / on" 242.4 px fits	new "switch the clip off / on" 213.8 px fits
+track-lock	keys="Ctrl+k / Meta+k / F"	old "lock / unlock the selected clip's track" 307.2 px fits	new "lock / unlock the clip's track" 259.9 px fits
+label	keys="N"	old "step the selection's colour label" 189.1 px fits	new "step the clip's colour label" 160.4 px fits
+fade-both	keys="Ctrl+Shift+B / Meta+Shift+B"	old "clear both fades of the selection" 328.9 px clips	new "clear both fades of the clip" 300.3 px fits

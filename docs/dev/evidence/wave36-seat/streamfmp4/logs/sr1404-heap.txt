@@ -1,0 +1,12 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+    Finished `test` profile [unoptimized] target(s) in 0.34s
+     Running tests/fmp4_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/f5b1be3b14804378/out/fmp4_heap-f5b1be3b14804378)
+
+running 2 tests
+test streamfmp4_memory_independent_of_length ... no mfra: 10 s (76562, 65101, 10), 2 h (76562, 46117069, 7200), 20 h (76562, 461161069, 72000)
+ok
+test streamfmp4_mfra_adds_its_index_exactly ... mfra: 2 h 7200 fragments peak 199188 (no mfra 76562); 20 h 72000 fragments peak 1237140; closed form 2 h 123264, 20 h 1161216
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.78s
+

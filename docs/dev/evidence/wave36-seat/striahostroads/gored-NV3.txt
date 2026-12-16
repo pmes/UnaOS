@@ -1,0 +1,4 @@
+# NOSEL-VERBS-ALL NV3 (SR1391): go-red, editor.rs restored by copy, sha256 -c OK
+The ("fade-in", Attr(Audio)) row dropped: cargo test -p timeline_core --no-fail-fast --test nosel -> rc=101, 14 passed 4 failed:
+nosel_verbs_all_nv3_attr_names_the_clip (nosel.rs:772), striahostroads_nosel_verbs_all_is_exact (:679), strianosel_per_word_table
+(:387), strianosel_table_covers_keys_rows (:426).

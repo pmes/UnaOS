@@ -1,0 +1,3 @@
++ 2026-12-16T18:27:45Z load=3.79 cargo check -p demux_core
+    Finished `dev` profile [unoptimized] target(s) in 0.11s
+rc=0

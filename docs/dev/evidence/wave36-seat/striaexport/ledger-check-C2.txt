@@ -1,0 +1,6 @@
+# STRIAEXPORT C2 (SR1375): bash unaos/scripts/ledger-check.sh -> rc=1 (the known pre-repair red)
+before (C1 4c6b0149f): GATE-LEDGER RED 2960 / 3765 rows; GATE-BRANCH RED 2511
+after:
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3766 rows:
+GATE-BRANCH: RED — 2511 finding(s):
+the SR1375 row adds no GATE-LEDGER finding

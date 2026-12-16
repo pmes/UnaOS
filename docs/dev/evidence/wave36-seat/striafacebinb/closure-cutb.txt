@@ -1,0 +1,31 @@
+   434-   438     5 mods_in
+   443-   446     4 layout [STOP]
+   478-   482     5 release [STOP]
+   509-   514     6 hover [STOP]
+  5132-  5147    16 verb [STOP]
+  5386-  5388     3 bin
+  5392-  5417    26 bin_input
+  5420-  5424     5 bin_click
+  6621-  6631    11 bin_scroll
+  6635-  6651    17 bin_unused
+  8931-  8950    20 bin_press
+  8952-  8966    15 bin_move
+  8969-  8981    13 bin_release
+  8984-  8990     7 bin_lay
+  9866-  9879    14 bin_load
+ 10663- 10666     4 begin_source_drag
+ 12902- 12904     3 forget_source_play
+ 14487- 14489     3 bin_facts
+ 14492- 14496     5 bin_lost_at
+ 14968- 14972     5 bin_top
+ 15380- 15386     7 bin_header_click
+ 19771- 19787    17 source_select_pick
+ 19921- 19930    10 bin_carry
+ 19934- 19956    23 bin_carry_begin
+ 20165- 20169     5 bin_carry_release
+ 20270- 20277     8 bin_carry_kept_marks
+ 20379- 20385     7 bin_lost_row
+ 20387- 20393     7 bin_lost_lay
+ 21995- 22004    10 bin_select
+ 23897- 23904     8 bin_bar
+units 30 lines 289

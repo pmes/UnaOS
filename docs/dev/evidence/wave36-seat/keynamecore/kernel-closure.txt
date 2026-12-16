@@ -1,0 +1,234 @@
+KEYNAMECORE (SR1399) kernel closure, before (5e8fc91f8) and after (the SR1399 tree). The bench classes keyname_core SYSTEM (the byte
+encoding of keys is the kernel's contract with ring-3 programs); it is not feature-gated.
+Command, from unaos/ (STRIARENDER's): cargo tree -Zjson-target-spec --locked --manifest-path crates/kernel/Cargo.toml -e normal --prefix none --features videoplayer --target $PWD/<spec>.json | sort -u
+keyname_core enters through timeline_core (the kernel's videoplayer dependency line, default-features = false), a plain non-optional dependency.
+
+== x86_64-unaos: before 52 lines, after 53 lines; diff:
+17a18
+> keyname_core v0.1.0 (libs/sys/keyname_core)
+-- before:
+amber_core v0.1.0 (libs/sys/amber_core)
+audio_core v0.1.0 (libs/media/audio_core)
+av1_core v0.1.0 (libs/media/av1_core)
+bit_field v0.10.3
+bitflags v2.13.2
+cfg-if v1.0.5
+const_fn v0.4.12 (proc-macro)
+crypto_core v0.1.0 (libs/sys/crypto_core)
+demux_core v0.1.0 (libs/media/demux_core)
+elf_core v0.1.0 (libs/sys/elf_core)
+exfat_core v0.1.0 (libs/fs/exfat_core)
+fdt v0.1.5
+font8x8 v0.3.1
+font_core v0.1.0 (libs/text/font_core)
+h264_core v0.1.0 (libs/media/h264_core)
+h264enc_core v0.1.0 (libs/media/h264enc_core)
+jobs_core v0.1.0 (libs/sys/jobs_core)
+lazy_static v1.5.1
+ldso_core v0.1.0 (libs/sys/ldso_core)
+libm v0.2.16
+linked_list_allocator v0.10.6
+lock_api v0.4.14
+lock_api v0.4.14 (*)
+midden_core v0.1.0 (libs/sys/midden_core)
+midden_core v0.1.0 (libs/sys/midden_core) (*)
+net v0.1.0 (crates/net)
+noto-sans-mono-bitmap v0.3.2
+palette_core v0.1.0 (libs/sys/palette_core)
+pixel_core v0.1.0 (libs/media/pixel_core)
+pixel_core v0.1.0 (libs/media/pixel_core) (*)
+prefs_core v0.1.0 (libs/sys/prefs_core)
+raw_core v0.1.0 (libs/media/raw_core)
+rustversion v1.0.23 (proc-macro)
+scopeguard v1.2.0
+spin v0.12.3
+spin v0.9.9
+spinning_top v0.2.5
+timeline_core v0.1.0 (libs/media/timeline_core)
+trash_core v0.1.0 (libs/fs/trash_core)
+type_core v0.1.0 (libs/sys/type_core)
+type_core v0.1.0 (libs/sys/type_core) (*)
+type_registry_core v0.1.0 (libs/sys/type_registry_core)
+uart_16550 v0.9.0
+una-abi v0.1.0 (crates/una-abi)
+unaos-boot-info v0.1.0 (crates/boot-info)
+unaos-kernel v0.1.0 (crates/kernel)
+volatile v0.4.6
+volatile v0.6.1
+vp8_core v0.1.0 (libs/media/vp8_core)
+vp8_core v0.1.0 (libs/media/vp8_core) (*)
+x86_64 v0.15.5
+yuv_core v0.1.0 (libs/media/yuv_core)
+-- after:
+amber_core v0.1.0 (libs/sys/amber_core)
+audio_core v0.1.0 (libs/media/audio_core)
+av1_core v0.1.0 (libs/media/av1_core)
+bit_field v0.10.3
+bitflags v2.13.2
+cfg-if v1.0.5
+const_fn v0.4.12 (proc-macro)
+crypto_core v0.1.0 (libs/sys/crypto_core)
+demux_core v0.1.0 (libs/media/demux_core)
+elf_core v0.1.0 (libs/sys/elf_core)
+exfat_core v0.1.0 (libs/fs/exfat_core)
+fdt v0.1.5
+font8x8 v0.3.1
+font_core v0.1.0 (libs/text/font_core)
+h264_core v0.1.0 (libs/media/h264_core)
+h264enc_core v0.1.0 (libs/media/h264enc_core)
+jobs_core v0.1.0 (libs/sys/jobs_core)
+keyname_core v0.1.0 (libs/sys/keyname_core)
+lazy_static v1.5.1
+ldso_core v0.1.0 (libs/sys/ldso_core)
+libm v0.2.16
+linked_list_allocator v0.10.6
+lock_api v0.4.14
+lock_api v0.4.14 (*)
+midden_core v0.1.0 (libs/sys/midden_core)
+midden_core v0.1.0 (libs/sys/midden_core) (*)
+net v0.1.0 (crates/net)
+noto-sans-mono-bitmap v0.3.2
+palette_core v0.1.0 (libs/sys/palette_core)
+pixel_core v0.1.0 (libs/media/pixel_core)
+pixel_core v0.1.0 (libs/media/pixel_core) (*)
+prefs_core v0.1.0 (libs/sys/prefs_core)
+raw_core v0.1.0 (libs/media/raw_core)
+rustversion v1.0.23 (proc-macro)
+scopeguard v1.2.0
+spin v0.12.3
+spin v0.9.9
+spinning_top v0.2.5
+timeline_core v0.1.0 (libs/media/timeline_core)
+trash_core v0.1.0 (libs/fs/trash_core)
+type_core v0.1.0 (libs/sys/type_core)
+type_core v0.1.0 (libs/sys/type_core) (*)
+type_registry_core v0.1.0 (libs/sys/type_registry_core)
+uart_16550 v0.9.0
+una-abi v0.1.0 (crates/una-abi)
+unaos-boot-info v0.1.0 (crates/boot-info)
+unaos-kernel v0.1.0 (crates/kernel)
+volatile v0.4.6
+volatile v0.6.1
+vp8_core v0.1.0 (libs/media/vp8_core)
+vp8_core v0.1.0 (libs/media/vp8_core) (*)
+x86_64 v0.15.5
+yuv_core v0.1.0 (libs/media/yuv_core)
+
+== aarch64-unaos: before 56 lines, after 57 lines; diff:
+15a16
+> keyname_core v0.1.0 (libs/sys/keyname_core)
+-- before:
+amber_core v0.1.0 (libs/sys/amber_core)
+audio_core v0.1.0 (libs/media/audio_core)
+av1_core v0.1.0 (libs/media/av1_core)
+cfg-if v1.0.5
+crypto_core v0.1.0 (libs/sys/crypto_core)
+demux_core v0.1.0 (libs/media/demux_core)
+elf_core v0.1.0 (libs/sys/elf_core)
+exfat_core v0.1.0 (libs/fs/exfat_core)
+fdt v0.1.5
+font8x8 v0.3.1
+font_core v0.1.0 (libs/text/font_core)
+geode_core v0.1.0 (libs/fs/geode_core)
+h264_core v0.1.0 (libs/media/h264_core)
+h264enc_core v0.1.0 (libs/media/h264enc_core)
+jobs_core v0.1.0 (libs/sys/jobs_core)
+lazy_static v1.5.1
+ldso_core v0.1.0 (libs/sys/ldso_core)
+libm v0.2.16
+linked_list_allocator v0.10.6
+lock_api v0.4.14
+lock_api v0.4.14 (*)
+midden_core v0.1.0 (libs/sys/midden_core)
+midden_core v0.1.0 (libs/sys/midden_core) (*)
+net v0.1.0 (crates/net)
+noto-sans-mono-bitmap v0.3.2
+palette_core v0.1.0 (libs/sys/palette_core)
+pixel_core v0.1.0 (libs/media/pixel_core)
+pixel_core v0.1.0 (libs/media/pixel_core) (*)
+prefs_core v0.1.0 (libs/sys/prefs_core)
+proc-macro2 v1.0.107
+proc-macro2 v1.0.107 (*)
+quote v1.0.47
+quote v1.0.47 (*)
+raw_core v0.1.0 (libs/media/raw_core)
+scopeguard v1.2.0
+spin v0.12.3
+spin v0.9.9
+spinning_top v0.2.5
+syn v3.0.6
+thiserror v2.0.21
+thiserror-impl v2.0.21 (proc-macro)
+timeline_core v0.1.0 (libs/media/timeline_core)
+trash_core v0.1.0 (libs/fs/trash_core)
+type_core v0.1.0 (libs/sys/type_core)
+type_core v0.1.0 (libs/sys/type_core) (*)
+type_registry_core v0.1.0 (libs/sys/type_registry_core)
+una-abi v0.1.0 (crates/una-abi)
+unafs v0.1.0 (libs/fs/unafs)
+unafs v0.1.0 (libs/fs/unafs) (*)
+unaos-boot-info v0.1.0 (crates/boot-info)
+unaos-kernel v0.1.0 (crates/kernel)
+unicode-ident v1.0.26
+volatile v0.6.1
+vp8_core v0.1.0 (libs/media/vp8_core)
+vp8_core v0.1.0 (libs/media/vp8_core) (*)
+yuv_core v0.1.0 (libs/media/yuv_core)
+-- after:
+amber_core v0.1.0 (libs/sys/amber_core)
+audio_core v0.1.0 (libs/media/audio_core)
+av1_core v0.1.0 (libs/media/av1_core)
+cfg-if v1.0.5
+crypto_core v0.1.0 (libs/sys/crypto_core)
+demux_core v0.1.0 (libs/media/demux_core)
+elf_core v0.1.0 (libs/sys/elf_core)
+exfat_core v0.1.0 (libs/fs/exfat_core)
+fdt v0.1.5
+font8x8 v0.3.1
+font_core v0.1.0 (libs/text/font_core)
+geode_core v0.1.0 (libs/fs/geode_core)
+h264_core v0.1.0 (libs/media/h264_core)
+h264enc_core v0.1.0 (libs/media/h264enc_core)
+jobs_core v0.1.0 (libs/sys/jobs_core)
+keyname_core v0.1.0 (libs/sys/keyname_core)
+lazy_static v1.5.1
+ldso_core v0.1.0 (libs/sys/ldso_core)
+libm v0.2.16
+linked_list_allocator v0.10.6
+lock_api v0.4.14
+lock_api v0.4.14 (*)
+midden_core v0.1.0 (libs/sys/midden_core)
+midden_core v0.1.0 (libs/sys/midden_core) (*)
+net v0.1.0 (crates/net)
+noto-sans-mono-bitmap v0.3.2
+palette_core v0.1.0 (libs/sys/palette_core)
+pixel_core v0.1.0 (libs/media/pixel_core)
+pixel_core v0.1.0 (libs/media/pixel_core) (*)
+prefs_core v0.1.0 (libs/sys/prefs_core)
+proc-macro2 v1.0.107
+proc-macro2 v1.0.107 (*)
+quote v1.0.47
+quote v1.0.47 (*)
+raw_core v0.1.0 (libs/media/raw_core)
+scopeguard v1.2.0
+spin v0.12.3
+spin v0.9.9
+spinning_top v0.2.5
+syn v3.0.6
+thiserror v2.0.21
+thiserror-impl v2.0.21 (proc-macro)
+timeline_core v0.1.0 (libs/media/timeline_core)
+trash_core v0.1.0 (libs/fs/trash_core)
+type_core v0.1.0 (libs/sys/type_core)
+type_core v0.1.0 (libs/sys/type_core) (*)
+type_registry_core v0.1.0 (libs/sys/type_registry_core)
+una-abi v0.1.0 (crates/una-abi)
+unafs v0.1.0 (libs/fs/unafs)
+unafs v0.1.0 (libs/fs/unafs) (*)
+unaos-boot-info v0.1.0 (crates/boot-info)
+unaos-kernel v0.1.0 (crates/kernel)
+unicode-ident v1.0.26
+volatile v0.6.1
+vp8_core v0.1.0 (libs/media/vp8_core)
+vp8_core v0.1.0 (libs/media/vp8_core) (*)
+yuv_core v0.1.0 (libs/media/yuv_core)

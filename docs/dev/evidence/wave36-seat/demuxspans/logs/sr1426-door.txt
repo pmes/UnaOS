@@ -1,0 +1,13 @@
++ 2026-12-16T19:03:19Z load=0.70 cargo test -p audio_core --test spans_door
+   Compiling demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 3.45s
+     Running tests/spans_door.rs (<scratch>/tgt-demuxS/debug/build/audio_core/5418787ed7f2be6f/out/spans_door-5418787ed7f2be6f)
+
+running 2 tests
+test every_door_decodes_alike_over_bytes_and_over_a_source ... ok
+test a_fault_mid_stream_is_io_and_the_same_block_asked_again_continues_sample_exact ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.39s
+
+rc=0

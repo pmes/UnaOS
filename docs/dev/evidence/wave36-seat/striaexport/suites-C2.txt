@@ -1,0 +1,44 @@
+# STRIAEXPORT C2 (SR1375): the full suites ONCE, on the last commit's tree (R143); this tree holds the STRIARENDER merge f6ef4a77a, so it is also the merged tree's one run (the seat's step 4)
+cmd: cargo test -p export_core -p timeline_core -p demux_core -p stria -p nle --no-fail-fast  -> rc=101 (the one known red below)
+Running unittests src/lib.rs  :: test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/common.rs  :: test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/facts_testf.rs  :: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/kats.rs  :: test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/mime_testf.rs  :: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/nle_kats.rs  :: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/samples.rs  :: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/seek_index.rs  :: test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/seek_track.rs  :: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/stream_chpl.rs  :: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/videoplayer_testf.rs  :: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running unittests src/lib.rs  :: test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/drive.rs  :: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/kat.rs  :: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/planes.rs  :: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/stream.rs  :: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running unittests src/main.rs  :: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/cli.rs  :: test result: ok. 57 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running unittests src/lib.rs  :: test result: ok. 307 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/audio.rs  :: test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/media.rs  :: test result: ok. 54 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/nle.rs  :: test result: FAILED. 1394 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/nle_export.rs  :: test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/onekeys.rs  :: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/wordroad.rs  :: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running unittests src/lib.rs  :: test result: ok. 861 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/editlist.rs  :: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/edl.rs  :: test result: ok. 69 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/mix.rs  :: test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/nosel.rs  :: test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/ops.rs  :: test result: ok. 612 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/schedule.rs  :: test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/seq.rs  :: test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/setclips.rs  :: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Running tests/transition.rs  :: test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Doc-tests demux_core :: test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Doc-tests export_core :: test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Doc-tests stria :: test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+Doc-tests timeline_core :: test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+total: 3723 passed, 1 failed
+the one failure: striaentryusage_bare_word_refused_with_usage (tests/nle.rs:19890, the known container-font red; STRIARENDER suites-C4.txt names it at the same line)
+host pins in --test nle_export (41 passed, no test file edited): NLE6UTP1_NLE_EXPORT_PIN 0xe1498435238bff8e, NLE5DCLITABLE_BEFORE[0..8], H264ENCTWOPASSQBLURCLI_QBLUR2 0x5686ea89b7b03ec3, the HRD btrt pair, the colour checks, the MKV round trip

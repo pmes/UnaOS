@@ -3,7 +3,7 @@
 ## 1. What it is
 - `unaos/arroyo` is the one build/test entry point (a bash script; verbs at its `case` near the file tail).
 - `./arroyo check` type-checks both arches (every kernel cfg leg) and runs GATE-LEDGER (`unaos/arroyo:8854`, `unaos/arroyo:9480-9517`).
-- `./arroyo gates` runs every host gate in `GATES_SET` (no cargo, ~30 s), one `gate=<name> rc=<n>` line each, then `GATES: <n> run <n> green -> PASS|FAIL`; exit = the worst rc (`unaos/arroyo:14426-14443`).
+- `./arroyo gates` runs every host gate in `GATES_SET` (26 rows, no cargo, ~30 s), one `gate=<name> rc=<n>` line each, then `GATES: <n> run <n> green -> PASS|FAIL`; exit = the worst rc (`unaos/arroyo:14426-14443`).
 - Fold legs beside the compile legs: `foldleg` (the x86 kernel + loader built under `image-line.env`), `twoboot` (the image booted twice under QEMU; `twoboot --card` adds boots 3-4 on a native card, keyed at boot 3's first-user form and unlocked at boot 4 by the typist — KEYBOOT4 B864, `unaos/scripts/specs/x86-twoboot-3.spec` / `-4.spec`; the plain leg stays two boots), `knoboff <feature>` / `knoboff env NAME=VAL[,…]` (knob-off byte identity of a cargo feature / of an `option_env!` knob, `unaos/arroyo:14086`).
 - The image legs of `./arroyo check` (KERNEL_CFG_MATRIX tail): each is the knob line a card flies, so the fold type-checks it.
 
@@ -35,7 +35,7 @@
 | BP-gates-14 | No fn anywhere under `video/` REACHES an outbound act — a socket opened, an active connect, the stack's outbound ledger (BP-net-11), a DNS query built, `http_core`/`tls_core` — through path calls into any module, net modules included (a read-only accessor is reached freely; the act is the sink, not the module name); a user verb's entry would sit on the gate's BOUNDARY table with its reason (none today) (BP-bar-10). | `unaos/scripts/nonet-reach.py:1-30` | `gates` row `nonetreach` (`NONET-REACH: roots= edges= reach=0 -> PASS`; control: a synthetic dock -> helper -> socket-open tree and a DNS alias, judged exactly; plant: a video fn -> a helper outside `video/` -> `smolnet::stack_open_tcp`) |
 | BP-gates-15 | Every `:: TAG: … ->` verdict a typed lane's verbs print (the verb's register/defer fn and its same-file callee closure; tags by witness-owners.py's SITE) is named by a REQUIRE/OPTIONAL/FORBID/PENDING/COMPLETE/COUNT of that lane's spec, or skipped there by `# COVERAGE-SKIP TAG <why>`; the lanes are arroyo's `SPEC-COVERAGE:` comment markers, each held equal to its line's own verb list (SPECCOVERAGE, zenbook-ledger Z58). | `unaos/scripts/spec-coverage.sh:1-40` | `gates` row `speccov` (`SPEC-COVERAGE: lanes=2 unscored=0 -> PASS`; control: a synthetic module whose one verdict sits in a callee beside a `"{"` literal must yield exactly {ZZCTL}, else rc 2; plant: a marked lane on `zz_gateplant.spec`) |
 
-## 3. The host gates (`GATES_SET`, `unaos/arroyo:14354`)
+## 3. The host gates (`GATES_SET`, `unaos/arroyo:14977`)
 | row | script | holds |
 |---|---|---|
 | charter | `unaos/scripts/charter-check.sh` | CHARTER lines, no dotfile prefs (BP-shape-8) |
@@ -58,6 +58,7 @@
 | neutral (SR166) | `tools/neutral-check.py`; ruled exceptions `tools/neutral.allow` (row + reason, shrink-only) | BP-shape-4: no board word part in an identifier or string of `unaos/crates/kernel/src` minus `arch/` (no drivers/ dir is board-specific today) |
 | firmware (SR166) | `tools/firmware-census.py` | BP-shape-11: the `git ls-files` census of `unaos/firmware/` (pins digest rows + a resolving ledger row; no binary) |
 | locktype (SR188) | `unaos/scripts/lock-type.py` (imports `tools/neutral-check.py`'s lexer) | BP-cores-20: no raw `spin::Mutex`/`MutexGuard`/`spin::mutex::*`/`spin::RwLock*` in the code of `unaos/crates/kernel/src`, save sync.rs's six allow rows (the registry's inner lock, exact path+line, shrink-only) and GATEREDS's one RwLock row (`unaos/crates/kernel/src/video/colour.rs` :41 XF: a settings-thread writer, per-frame `try_read` scanout readers; deleted when SYNC-RWLOCK lands, rmbp-ledger B1096); `spin::Once` and `spin::Spin` pass |
+| oneface (SR1302) | `unaos/scripts/oneface-check.py` (registry `unaos/scripts/oneface.registry`, baseline `unaos/scripts/oneface.baseline`, shrink-only; imports `tools/neutral-check.py`'s lexer) | BP-handlers-4 / BP-shape-2 (R104): an app's key, help and note words have one home, its face core; no kernel file declares a `distinct` word, a file tied to the app (its CHARTER or its core crate named) declares no `word`, the kernel names no face module; outside the kernel only the core declares them (an `owed` core: one crate). Rows: Stria (timeline_core) and Aether (paint core owed); 31 findings at 99a98dab6 (Stria 19, Aether 12). Not caught: a table copied under a new name outside the registry; a capability in ONE face only (absence is not duplication, owed ONEFACE-ABSENCE) |
 | speccov (Z58) | `unaos/scripts/spec-coverage.sh` (imports `tools/neutral-check.py`'s lexer and `unaos/scripts/witness-owners.py`'s SITE) | BP-gates-15: test-zenbook's 12 typed verbs print 15 tags and x86-zenbook.spec names 15; kernel8-test --desk's `textscale` prints 2 and pi4-desktop.spec names 2 |
 
 ## 4. Verbs (`unaos/arroyo` tail `case`)

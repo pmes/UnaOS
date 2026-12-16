@@ -108,6 +108,8 @@ pub enum ScheduleError {
     Opacity(SourceId),
     /// STRIAPOSITIONSCALE (SR879): a placed (picture-in-picture) clip of this source over a transition, or placed under another layer (two layers only).
     Xform(SourceId),
+    /// SOURCECADENCE (SR1417): a timeline the source cadence does not cover, named ([`CadenceRefusal`]).
+    Cadence(CadenceRefusal),
 }
 
 impl core::fmt::Display for ScheduleError {
@@ -117,6 +119,7 @@ impl core::fmt::Display for ScheduleError {
             ScheduleError::Invalid(e) => write!(f, "invalid timeline: {e}"),
             ScheduleError::OutOfSource(s) => write!(f, "clip past the end of source {}", s.0),
             ScheduleError::NoKeyframe(s) => write!(f, "source {} has no stream to seek", s.0),
+            ScheduleError::Cadence(r) => write!(f, "source cadence: {r}"), // SOURCECADENCE (SR1417)
             ScheduleError::Opacity(s) => write!(f, "source {} is not opaque over a transition, or tops a stack of more than four layers", s.0),
             ScheduleError::Xform(s) => write!(f, "source {} is placed (pip / scale) over a transition or under another layer (two layers only)", s.0),
         }
@@ -125,7 +128,12 @@ impl core::fmt::Display for ScheduleError {
 
 /// The winner at tick `t` for `kind`: (track index, clip index).
 pub fn top(tl: &Timeline, kind: Kind, t: i64) -> Option<(usize, usize)> { // STRIAFREEZEFRAME (SR880): pub(crate), `Timeline::freeze` reads the same winner; STRIAKMUTE (SR9017): pub, the kernel Player's shown clip (vplay.rs `shown_clip`); STRIAKPANKEYS (SR9189): public, the kernel Player aims its pan keys at the heard audio clip through it
-    tl.active_tracks().rev().filter(|&i| tl.tracks[i].kind == kind).find_map(|i| tl.clip_at(i, t).filter(|&c| !tl.tracks[i].clips[c].off).map(|c| (i, c))) // STRIATRACKMUTESOLO (SR837): a muted / unsoloed track never wins; STRIACLIPSATTOP (SR9830): an off clip is never the winner (file tail)
+    top_in(tl, kind, t, |_| true) // STRIANOSEL (SR1338): THE predicate is `top_in`'s
+}
+
+/// STRIANOSEL (LEDGER SR1338): [`top`] over the tracks `on` keeps (the editor's target tracks): THE winner predicate.
+pub fn top_in(tl: &Timeline, kind: Kind, t: i64, on: impl Fn(usize) -> bool) -> Option<(usize, usize)> {
+    tl.active_tracks().rev().filter(|&i| tl.tracks[i].kind == kind && on(i)).find_map(|i| tl.clip_at(i, t).filter(|&c| !tl.tracks[i].clips[c].off).map(|c| (i, c))) // STRIATRACKMUTESOLO (SR837): a muted / unsoloed track never wins; STRIACLIPSATTOP (SR9830): an off clip is never the winner (file tail)
 }
 
 /// The schedule for output ticks `range` (see the module docs).
@@ -1558,3 +1566,172 @@ mod striagainenvrate_tests {
 // track whose clip at `t` is on. `Timeline::clips_at` stays a listing (video from the top, audio from A1, nothing
 // filtered) for the words that name every clip under the playhead. The kernel's own copies (vplay.rs `shown_clip`'s
 // second line L2778, `top_clip`) are owed NLE-CLIPS-AT-TOP-KERNEL.
+
+// ---- SOURCECADENCE (LEDGER SR1417): the video steps at the source's own picture times (named tail block) ----
+// THE RULE. GRID cadence (the default, [`schedule`]): one video step per output tick. SOURCE cadence ([`schedule_cadence`]):
+// for a video clip whose source states its picture times ([`SourceIndex::picture_times`], ns from the source's start), ONE
+// video step per source picture inside the clip's played source range, at `out_t` = the clip's `at` plus the picture's source
+// tick less `src_in` (the clip's 1x map), `len` = until the next step (the clip's or the range's end for the last); the clip's
+// first tick (and the range's first tick) always opens a step, which shows the picture covering it, as the grid's would. A
+// source that states none is stepped on the grid (so a constant-rate source gives the grid's steps either way). A gap is ONE
+// step of its length. The audio run headers are the grid's, each after the video step that covers its first tick. The list
+// the source hands is sorted and deduped, what lies outside the clip's range dropped, the arithmetic saturating (RENDERGUARD).
+// SCOPE: one video track, no video transition, and clips the 1x map covers: a second video track, a transition, a speed, a
+// reverse, an opacity below opaque or its keys, a placement or its keys are REFUSED BY NAME ([`CadenceRefusal`]), never
+// silently gridded (each needs a mix or a rate rule of its own: a later arc, on a measurement). More steps than the caller's
+// cap is refused naming both figures. Owed SOURCECADENCE-WINDOWED: the list built by window as the clock advances (the
+// signature already asks by range); AUDIO-RUNS-BY-EDGE: [`audio_runs`] still walks every output tick.
+
+/// SR1417: how a render's video steps fall (see the rule above).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cadence {
+    /// One video step per output tick (the editor's and the export's; byte-identical to before SR1417).
+    #[default]
+    Grid,
+    /// One video step per source picture (a file player's one-clip timeline).
+    Source,
+}
+
+/// SR1417: the default cap on the steps one source-cadence render range may hold (a caller sets its own,
+/// `render::Options::max_source_steps`): about 4 hours at 60 pictures a second, 64 MiB of steps at 64 bytes each.
+pub const MAX_SOURCE_STEPS: usize = 1 << 20;
+
+/// SR1417: why a timeline was refused source cadence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CadenceRefusal {
+    /// More than one video track (the count).
+    Tracks(usize),
+    /// A transition on video track `track` at tick `at`.
+    Transition { track: usize, at: i64 },
+    /// A clip of this source plays at a speed other than 1x.
+    Speed(SourceId),
+    /// A clip of this source plays reversed.
+    Reverse(SourceId),
+    /// A clip of this source is below opaque or has opacity keys (a mix with what is under it).
+    Opacity(SourceId),
+    /// A clip of this source is placed (picture-in-picture) or has placement keys.
+    Placed(SourceId),
+    /// The range would hold at least `steps` steps (those made and the rest of the clip being stepped), more than the
+    /// caller's `max`.
+    Steps { steps: u64, max: usize },
+}
+
+impl core::fmt::Display for CadenceRefusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            CadenceRefusal::Tracks(n) => write!(f, "{n} video tracks (one is covered)"),
+            CadenceRefusal::Transition { track, at } => write!(f, "a transition on video track {track} at tick {at}"),
+            CadenceRefusal::Speed(s) => write!(f, "source {} plays at a speed other than 1x", s.0),
+            CadenceRefusal::Reverse(s) => write!(f, "source {} plays reversed", s.0),
+            CadenceRefusal::Opacity(s) => write!(f, "source {} is below opaque or keyed", s.0),
+            CadenceRefusal::Placed(s) => write!(f, "source {} is placed", s.0),
+            CadenceRefusal::Steps { steps, max } => write!(f, "at least {steps} steps, more than the cap of {max}"),
+        }
+    }
+}
+
+/// SR1417: [`schedule`] under `cadence`; `max_steps` caps a source-cadence range ([`MAX_SOURCE_STEPS`] by default).
+pub fn schedule_cadence(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex, cadence: Cadence, max_steps: usize) -> Result<Vec<Step>, ScheduleError> {
+    if cadence == Cadence::Grid {
+        return schedule(tl, range, idx);
+    }
+    let on = tl.playing();
+    let tl: &Timeline = &on;
+    check(tl, &range, idx)?;
+    handles_fit(tl, idx)?;
+    let refuse = |r: CadenceRefusal| Err(ScheduleError::Cadence(r));
+    let vt: Vec<usize> = (0..tl.tracks.len()).filter(|&i| tl.tracks[i].kind == Kind::Video).collect();
+    if vt.len() > 1 {
+        return refuse(CadenceRefusal::Tracks(vt.len()));
+    }
+    for &ti in &vt {
+        if let Some(x) = tl.tracks[ti].transitions.first() {
+            return refuse(CadenceRefusal::Transition { track: ti, at: x.at });
+        }
+        for c in &tl.tracks[ti].clips {
+            if c.rate_q16 != 0x1_0000 {
+                return refuse(CadenceRefusal::Speed(c.src));
+            }
+            if c.reverse {
+                return refuse(CadenceRefusal::Reverse(c.src));
+            }
+            if c.opacity != crate::OPAQUE || c.opacity_keys.len() > 0 {
+                return refuse(CadenceRefusal::Opacity(c.src));
+            }
+            if c.xform != crate::Xform::NONE || !c.xkeys.is_empty() {
+                return refuse(CadenceRefusal::Placed(c.src));
+            }
+        }
+    }
+    let runs = if tl.tracks.iter().any(|t| t.kind == Kind::Audio) { audio_runs(tl, range.clone(), idx)? } else { Vec::new() };
+    let mut video: Vec<Step> = Vec::new();
+    if let Some(&ti) = vt.first() {
+        let clips = &tl.tracks[ti].clips;
+        let mut v_next: Option<(SourceId, i64)> = None;
+        let mut t = range.start;
+        let mut ci = clips.iter().position(|c| c.end() > t).unwrap_or(clips.len());
+        while t < range.end {
+            match clips.get(ci).filter(|c| c.at <= t) {
+                None => {
+                    // a gap: one step to the next clip's start (or the range's end)
+                    let end = clips.get(ci).map_or(range.end, |c| c.at.min(range.end));
+                    video.push(Step { kind: Kind::Video, track: None, src: None, src_t: 0, out_t: t, len: end - t, seek: None, vmix: None, stack: NO_STACK });
+                    v_next = None;
+                    t = end;
+                }
+                Some(c) => {
+                    let end = c.end().min(range.end);
+                    let first = c.src_at(t);
+                    let last = c.src_at(end); // the source tick the clip would continue at
+                    let ticks = picture_ticks(tl, idx, c.src, first, last);
+                    // the steps' source ticks: the first tick, then every picture after it (or every tick: no stated times)
+                    let mut at: Vec<i64> = Vec::new();
+                    at.push(first);
+                    match ticks {
+                        Some(p) => at.extend(p.into_iter().filter(|&s| s > first && s < last)),
+                        None => at.extend(first.saturating_add(1)..last),
+                    }
+                    for (k, &s) in at.iter().enumerate() {
+                        let next_s = at.get(k + 1).copied().unwrap_or(last);
+                        let out_t = c.at.saturating_add(s.saturating_sub(c.src_in));
+                        let seek = seek_for(tl, idx, Kind::Video, c.src, s, v_next)?;
+                        video.push(Step { kind: Kind::Video, track: Some(ti), src: Some(c.src), src_t: s, out_t, len: next_s.saturating_sub(s), seek, vmix: None, stack: NO_STACK });
+                        v_next = Some((c.src, next_s));
+                        if video.len() > max_steps {
+                            return refuse(CadenceRefusal::Steps { steps: steps_of(&at, video.len(), k), max: max_steps });
+                        }
+                    }
+                    t = end;
+                    ci += 1;
+                }
+            }
+        }
+    }
+    // the audio run headers in the grid's order: each after the video step that covers its first tick
+    let mut out: Vec<Step> = Vec::with_capacity(video.len() + runs.len());
+    let mut run = runs.iter().peekable();
+    for (k, v) in video.iter().enumerate() {
+        out.push(*v);
+        let until = video.get(k + 1).map_or(i64::MAX, |n| n.out_t);
+        while let Some(r) = run.next_if(|r| r.out_t < until) {
+            out.push(r.header());
+        }
+    }
+    out.extend(run.map(|r| r.header()));
+    Ok(out)
+}
+
+/// SR1417: the step count a refused range would have held (those made, plus the rest of the clip being stepped).
+fn steps_of(at: &[i64], made: usize, k: usize) -> u64 {
+    (made as u64).saturating_add((at.len() - k - 1) as u64)
+}
+
+/// SR1417: the source ticks of `src`'s pictures inside source ticks `first..last` (`None`: the source states none): the
+/// source's list mapped by the timeline's time base, sorted, deduped, what lies outside dropped (saturating: RENDERGUARD).
+fn picture_ticks(tl: &Timeline, idx: &dyn SourceIndex, src: SourceId, first: i64, last: i64) -> Option<Vec<i64>> {
+    let (from, to) = (tl.tb.to_ns(first), tl.tb.to_ns(last));
+    let mut ticks: Vec<i64> = idx.picture_times(src, from, to)?.into_iter().filter(|&p| p >= from && p < to).map(|p| tl.tb.from_ns(p).clamp(first, last.saturating_sub(1))).collect();
+    ticks.sort_unstable();
+    ticks.dedup();
+    Some(ticks)
+}

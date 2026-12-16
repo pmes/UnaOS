@@ -1,0 +1,87 @@
+# GATE-ONEFACE registry (GATEONEFACE, LEDGER SR1302; unaos/scripts/oneface-check.py, docs/dev/STRUCTURAL_GATES.md §GATE-ONEFACE).
+# An app's behaviour (its keys, verbs, help and notes) has ONE home, its no_std face core (BP-shape-2, BP-handlers-4,
+# R104; docs/dev/evidence/wave36-seat/ONE-STRIA-PLAN.md step 2). One row: `app | field | value`. Fields:
+#   core      the ONE face core (a crate path), or `owed` when no core exists yet (then a word may live in ONE crate)
+#   charter   the CODEX handler name a kernel file's CHARTER line names for this app (the app tie in the kernel)
+#   scope     the app's paths outside the kernel (space-separated), where rule 2 looks
+#   face      a face module the kernel may not name: an identifier (code) or a path with `/` (a string, `#[path]`)
+#   distinct  a word (one feature, aliases space-separated, `*` = any [A-Za-z0-9_] run) the kernel census found declared
+#             nowhere else in unaos/crates/kernel/src: flagged in ANY kernel file, tied or not
+#   word      a generic word: flagged in the kernel only in a file tied to the app (charter, or names the core crate)
+# The census beside each row was taken at 99a98dab6 (kernel declarations of that name, `fn`/`const`/`static`, in code).
+
+stria | core | unaos/libs/media/timeline_core
+stria | charter | Stria
+stria | scope | handlers/stria vessels/stria-view tools/nle unaos/crates/user-stria
+stria | face | nle_face handlers/stria
+stria | distinct | EDIT_KEYS        # census: 1 (video/vplay.rs) — the Player's key table
+stria | distinct | TRANSPORT_KEYS   # census: 1 (video/vplay.rs)
+stria | distinct | JUMP_WORDS       # census: 1 (video/vplay.rs)
+stria | distinct | AUDIO_WORDS      # census: 1 (video/vplay.rs) — the gain words' target rule
+stria | distinct | edit_*_note      # census: 8, all video/vplay.rs (size track audio dur opacity pan lock label)
+stria | word | KEYS                 # census: 4 untied (prefs_client.rs tests.rs video/fnrow.rs video/quarry/folderview.rs): generic
+stria | word | help_key             # census: 2 (video/vplay.rs, video/fnrow.rs untied): generic
+stria | word | HELP_KEY             # census: 1 (video/vplay.rs), but a generic help name the kernel help furniture (help.rs) may carry
+stria | word | help_rows            # census: 1 (video/vplay.rs), generic as HELP_KEY
+stria | word | help_transport       # census: 1 (video/vplay.rs), generic as HELP_KEY
+stria | word | help_verb            # census: 1 (video/vplay.rs), generic as HELP_KEY
+# STRIAFACENOTES (LEDGER SR1322, the seat's word): the editor's note fns live in timeline_core::face (face/info.rs, face/notes.rs).
+# EXACT NAMES BY DESIGN, never widen them to wildcards: measured at SR1322's tree over the stria scope, `*_refusal` / `*_usage`
+# matched 40 declarations (about 25 test fns named `*_refusal`, and the word-road adapters that stay host: usage_refusal,
+# refusal_usage, export_usage, preset_plan_refusal; entry_usage moved to the core with STRIAWORDROAD B SR1346), `*_drag_note` a test fn, `*_info_line` the playhead-info
+# text not moved yet (NOTES-MORE), and `job_line` is the export job's host adapter: a wildcard would be baselined into
+# silence. A name joins its row when its fn moves into the core.
+stria | word | info_line reel_places_line           # census: 1 untied (smolnet.rs `info_line`): generic
+stria | word | grade_slider_line audio_line db_words # census: 0
+stria | word | clip_info_note track_info_line transition_info_line marks_info_note undo_info_note view_info_note marker_info_note # census: 0
+stria | word | drag_note_text drag_note_len gain_env_drag_note track_drag_words track_drag_text track_moved_note # census: 0
+stria | word | export_line export_line_passes       # census: 0
+stria | word | find_marker_refusal marker_move_refusal preset_name_refusal recover_refusal straddle_refusal razor_locked_text close_gaps_all_refusal # census: 0
+# STRIANOSEL (LEDGER SR1338, R136): the nothing-selected rule's names live in timeline_core::editor (one resolver, one table).
+stria | distinct | acting_clip cut_tracks nosel_kind NOSEL  # census: 0 (3644fd3ee)
+# STRIAWORDROAD (LEDGER SR1345): THE word table and THE face word road live in timeline_core::face::words. `class_of` is NOT
+# registered: an unrelated allocator size-class fn of that name is declared in unaos/crates/user-stria/src/heap.rs (the
+# app's scope) and in kernel sync.rs / video/lag.rs. `WORDS` is a `word` (the kernel declares untied WORDS statics).
+stria | distinct | word_road not_here_note  # census: 0 (6c5b1b124)
+stria | word | WORDS refit                 # census: 3 untied WORDS (tests.rs, ring3abi.rs, hsp_tegra.rs), 0 refit in the kernel
+# STRIAWORDROAD B (LEDGER SR1346): the entry line's argument vocabulary lives in timeline_core::face::vocab (the host keeps its
+# exporter's facts, `EntryVocab`, and one usage adapter, `face_usage`).
+stria | distinct | ENTRY_ARGS ENTRY_USAGE arg_matches aac_rate_hint arg_values  # census: 0 (6c5b1b124 + SR1345)
+stria | word | entry_usage arg_kind        # census: 0
+# STRIAWORDROAD C (LEDGER SR1347): the selection set's clips are `EditorState::set_clips` (the host composed them itself).
+stria | word | set_clips                   # census: 0
+# STRIACANCELDECLINES (LEDGER SR1352): whether Escape / `cancel` has anything to end is the core's answer (face::words).
+stria | word | cancel_live nothing_to_cancel_note  # census: 0 (4d05e3395)
+# STRIAHOSTROADS N (LEDGER SR1353): the list and info words' lines and their helpers live in timeline_core::face::says / info.
+stria | word | keys_for_in action_of_in key_actions words_noun words_syntax WORDS_SHOWN gaps_len gaps_at gaps_extreme source_clip_counts clip_list_track playhead_info_line  # census: 0 (a764e87ca)
+# STRIAHOSTROADS E (LEDGER SR1354): the edit words the host spelled or performed live in timeline_core (editor.rs tail, face::edits).
+stria | word | spelled SPELLINGS speed_word speed_verb next_speed rspeed_cycle SPEED_CYCLE TITLE_SECS mark_arg TITLE_INK_EDIT_REFUSAL TITLE_SIZE_EDIT_REFUSAL RETITLE_EDIT_REFUSAL  # census: 0 (a764e87ca)
+# STRIAHOSTROADS P (LEDGER SR1355): the pick / find / goto / tc words, the face's layout rule and the word road's memory live in timeline_core::face::picks.
+stria | word | WordState tc_unit_of goto_target view_selection_span source_select_line GRADE_SLIDER_CH GRADE_SLIDER_USAGE  # census: 0 (a764e87ca); `lay` stays unregistered (a generic name)
+# STRIAHOSTROADS T (LEDGER SR1356): NOSEL-TRANSITION's one edit-point rule lives beside acting_clip (timeline_core editor.rs).
+stria | distinct | acting_cut cut_words  # census: 0 (a764e87ca)
+
+aether | core | owed                # the ONE paint core under unaos/libs/web/ (QUEUE.md 2026-12-01 row), not built yet
+aether | charter | Aether
+aether | scope | handlers/aether unaos/crates/user-aether
+aether | face | handlers/aether
+aether | distinct | filter_group                         # census: 0 — host render/mod.rs and ring-3 paint.rs
+aether | distinct | paint_img_alt image_alt             # census: 0
+aether | distinct | paint_img_alt_lines image_alt_lines # census: 0
+aether | distinct | paint_broken_icon broken_icon       # census: 0
+aether | distinct | paint_file_color file_color         # census: 0
+aether | word | marker_text marker                      # census: 1 untied (logts.rs `marker`): generic
+# ONEFACE-STRUCTS (LEDGER SR1414): rule 3 reads timeline_core's public types; a face type that only SHARES a core type's name is
+# a `samename` row, its reason what the face type IS (one sentence checkable against the file). A row whose declaration is gone
+# is STALE (delete it). The four user-stria rows are measured at the cloud's base (3dc80af7e): the bench rewrote that crate on
+# exec-striahome, so they are re-measured when its landing merges.
+stria | samename | unaos/crates/user-stria/src/bar.rs:Hit          # the ring-3 player's control bar hit (Play, Seek, Mute, Vol), not the timeline canvas's view::Hit
+stria | samename | unaos/crates/user-stria/src/main.rs:Line         # a fixed 320-byte console line buffer (`b`, `n`), not face::says::Line's note-write order
+stria | samename | unaos/crates/user-stria/src/main.rs:Refusal      # why a file did not open (`reason`, `say`), not render::Refusal's budget-dropped layer
+stria | samename | unaos/crates/user-stria/src/media.rs:Sound       # the player's sound track (an audio_core Decoder, its codec and PCM shaping), not render::Sound's result
+stria | samename | unaos/crates/kernel/src/audio/mixer.rs:Source    # a mixer input stream (`id`, `name`, `gain`), not the timeline's media Source
+stria | samename | unaos/crates/kernel/src/audio/mod.rs:Source      # an open capture source (16-bit PCM from the capture ring, `app`, `ch`, `rate`), not the timeline's media Source
+stria | samename | unaos/crates/kernel/src/video/player.rs:Drag     # what the media player's pointer holds (None, Scrub, Vol), not view::Drag, the editor's drag
+stria | samename | unaos/crates/kernel/src/video/player.rs:State    # the media player's playing-file state (path, name, codec line), not face::State
+# ONEFACE-STRUCTS (SR1414): keyname_core's names (KEYNAMECORE SR1399), outside rule 3's single core: census 0 outside it (3dc80af7e)
+stria | distinct | ring_key ring_byte

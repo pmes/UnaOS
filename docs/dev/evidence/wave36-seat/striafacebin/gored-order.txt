@@ -1,0 +1,152 @@
+mutated: 4 diff lines
+94c94
+< pub const ORDER: [Road; 15] = [Road::Leave, Road::StaleGrab, Road::SourceScrub, Road::SourceRuler, Road::SourceDrag, Road::XformSplit, Road::Bin, Road::PreviewMeter, Road::Crop, Road::Xform, Road::PreviewHistory, Road::Takes, Road::HistoryPick, Road::Rest, Road::Band];
+---
+> pub const ORDER: [Road; 15] = [Road::Leave, Road::StaleGrab, Road::SourceScrub, Road::SourceDrag, Road::SourceRuler, Road::XformSplit, Road::Bin, Road::PreviewMeter, Road::Crop, Road::Xform, Road::PreviewHistory, Road::Takes, Road::HistoryPick, Road::Rest, Road::Band];
+   Compiling timeline_core v0.1.0 (/home/user/exec/striafacebin/unaos/libs/media/timeline_core)
+warning: unused imports: `String`, `ToString`, and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:569:106
+    |
+558 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+569 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6898:9
+     |
+6898 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6898 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `editor::EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6898:9
+     |
+6898 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6898 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6904:9
+     |
+6904 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6904 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `editor::EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6904:9
+     |
+6904 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6904 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib test) generated 8 warnings (run `cargo fix --lib -p timeline_core --tests` to apply 3 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 12.39s
+     Running unittests src/lib.rs (<target>/debug/build/timeline_core/6f737b836a5d75cc/out/timeline_core-6f737b836a5d75cc)
+
+running 8 tests
+test face::route::faceroute_tests::faceroute_dispatch_offers_in_order_and_stops ... ok
+test face::route::faceroute_tests::faceroute_leave_as_host ... ok
+test face::route::faceroute_tests::faceroute_input_seam ... ok
+test face::route::faceroute_tests::faceroute_stale_grab_as_host ... ok
+test face::route::faceroute_tests::faceroute_takes_as_host ... ok
+test face::route::faceroute_tests::faceroute_order_is_the_host_on ... FAILED
+test face::route::faceroute_tests::faceroute_unknown_mods ... ok
+test face::route::faceroute_tests::faceroute_order_table has been running for over 60 seconds
+test face::route::faceroute_tests::faceroute_order_table ... FAILED
+
+failures:
+
+---- face::route::faceroute_tests::faceroute_order_is_the_host_on stdout ----
+
+thread 'face::route::faceroute_tests::faceroute_order_is_the_host_on' (7115) panicked at unaos/libs/media/timeline_core/src/face/route.rs:171:9:
+assertion `left == right` failed
+  left: [Leave, StaleGrab, SourceScrub, SourceDrag, SourceRuler, XformSplit, Bin, PreviewMeter, Crop, Xform, PreviewHistory, Takes, HistoryPick, Rest, Band]
+ right: [Leave, StaleGrab, SourceScrub, SourceRuler, SourceDrag, XformSplit, Bin, PreviewMeter, Crop, Xform, PreviewHistory, Takes, HistoryPick, Rest, Band]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<[timeline_core::face::route::Road; 15], [timeline_core::face::route::Road; 15]>
+   4: timeline_core::face::route::faceroute_tests::faceroute_order_is_the_host_on
+   5: timeline_core::face::route::faceroute_tests::faceroute_order_is_the_host_on::{closure#0}
+   6: <timeline_core::face::route::faceroute_tests::faceroute_order_is_the_host_on::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- face::route::faceroute_tests::faceroute_order_table stdout ----
+
+thread 'face::route::faceroute_tests::faceroute_order_table' (7116) panicked at unaos/libs/media/timeline_core/src/face/route.rs:444:13:
+assertion `left == right` failed: Event { input: Some(Press { x: 0.5, y: 58.5, mods: Known(0) }), from: Surfaces { got: Some(0), face: Some(1), preview: Some(0), tracks: Some(1) } } Conf { face: Some(1), split: Some((0, 1)) }
+  left: (SourceDrag, true)
+ right: (SourceRuler, true)
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<(timeline_core::face::route::Road, bool), (timeline_core::face::route::Road, bool)>
+   4: timeline_core::face::route::faceroute_tests::faceroute_order_table::{closure#2}
+   5: timeline_core::face::route::faceroute_tests::sweep::<timeline_core::face::route::faceroute_tests::faceroute_order_table::{closure#2}>
+   6: timeline_core::face::route::faceroute_tests::faceroute_order_table
+   7: timeline_core::face::route::faceroute_tests::faceroute_order_table::{closure#0}
+   8: <timeline_core::face::route::faceroute_tests::faceroute_order_table::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    face::route::faceroute_tests::faceroute_order_is_the_host_on
+    face::route::faceroute_tests::faceroute_order_table
+
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 763 filtered out; finished in 76.53s
+
+error: test failed, to rerun pass `-p timeline_core --lib`
+red run rc=101
+restored byte-identical sha256=9b832a4eb04923067c1d2aecb76464fc7b8c083809fa2d3c3096c7bdecc4e05b  -
+green run rc=0

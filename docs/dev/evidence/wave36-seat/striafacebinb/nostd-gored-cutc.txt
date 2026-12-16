@@ -1,0 +1,15 @@
+== green
+rc=0
+    Finished `dev` profile [unoptimized] target(s) in 3.94s
+== go-red: a temporary 'use std::time::Instant;' in face/preview.rs
+rc=101
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/media/timeline_core/src/face/preview.rs:18:5
+   |
+18 | use std::time::Instant;
+--
+error: could not compile `timeline_core` (lib) due to 1 previous error; 5 warnings emitted
+restored sha256 6c92f6d451c6793a6ac9886d3990cd40d9ec6aa8c18301f83b0b96f70444df60 -> 6c92f6d451c6793a6ac9886d3990cd40d9ec6aa8c18301f83b0b96f70444df60
+== green again
+rc=0
+    Finished `dev` profile [unoptimized] target(s) in 3.83s

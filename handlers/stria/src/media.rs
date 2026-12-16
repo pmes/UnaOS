@@ -9,13 +9,13 @@
 //! ```text
 //!  bytes ─▶ dsp::demux::Demuxer ─▶ packets (decode order, tracks merged)
 //!            ├─ video ─▶ dsp::video::VideoDecoder ─▶ frame queue (pts order)
-//!            │                                      └▶ dsp::avsync::Scheduler ─▶ FrameSink (RGBA)
+//!            │                                      └▶ dsp::avsync::Scheduler ─▶ render::FrameSink (planes or RGBA)
 //!            └─ audio ─▶ dsp::audio_track (Opus/Vorbis/AAC/MP3/FLAC/PCM, gapless) ─┐
 //!  bytes ─▶ dsp::audio::Decoder (bare MP3/Ogg/FLAC/WAV/AIFF/ADTS file) ─────────────┤
 //!                       stereo f32 ─▶ AudioOut (resonance stereo StreamSource) ◀───┘
 //!                                     └▶ consumed frames ─▶ AudioClock
-//!                       peak L/R per 50 ms ─▶ FrameSink::levels (the meters)
-//!                       RMS L/R per 50 ms (audio_core::meter) ─▶ FrameSink::levels_rms
+//!                       peak L/R per 50 ms ─▶ Player::take_levels (the meters)
+//!                       RMS L/R per 50 ms (audio_core::meter) ─▶ Player::take_levels
 //!  master clock = audio (when an audio track decodes and an output exists) else wall
 //! ```
 //!
@@ -38,20 +38,14 @@ use gneiss_pal::dsp::audio::{self as ac, AudioDecoder};
 use gneiss_pal::dsp::audio_track::{AudioTrackDecoder, Timing, audio_decoder_for};
 use gneiss_pal::dsp::avsync::{Decision, DriftMeter, DriftReport, MasterClock, SchedStats, Scheduler, TimeSource};
 use gneiss_pal::dsp::demux::{Demuxer, Packet, Track, TrackKind};
-use gneiss_pal::dsp::video::{Frame, VideoDecoder, reorder_depth, colour_of};
+use gneiss_pal::dsp::video::{Frame, Pixels, VideoDecoder, reorder_depth, colour_of};
+/// ONEFACE-FRAMESINK step 1 (SR1415): THE picture sink the Player presents through, re-exported for its callers (the same item).
+pub use timeline_core::render::{FrameSink, Planes};
 
-/// Where presented frames (and the audio meters) go.
-pub trait FrameSink {
-    /// `ordinal` is the frame's index in presentation order since open (0-based; counted over
-    /// every decoded frame, so drops leave gaps).
-    fn present(&mut self, frame: &Frame, ordinal: u64);
-    /// Audio meters that came due: per [`LEVEL_WINDOW_NS`] window from `pts_ns` on, the peak
-    /// absolute sample of the left and right channel as played.
-    fn levels(&mut self, _pts_ns: i64, _peaks: &[[f32; 2]]) {}
-    /// METERPLAYER (SR319): the same windows as [`FrameSink::levels`] (same `pts_ns`, same count, called right after it):
-    /// the RMS of the left and right channel in dBFS, read from `audio_core::meter` at the window's close (floor -96).
-    fn levels_rms(&mut self, _pts_ns: i64, _rms_db: &[[f64; 2]]) {}
-}
+/// Audio meters that came due ([`Player::take_levels`]): per [`LEVEL_WINDOW_NS`] window from the first's `pts_ns` on, the
+/// peak absolute sample of the left and right channel as played, and (METERPLAYER SR319) the same windows' RMS in dBFS read
+/// from `audio_core::meter` at each window's close (floor -96).
+pub type Levels = (i64, Vec<[f32; 2]>, Vec<[f64; 2]>);
 
 /// The meter window: 50 ms.
 pub const LEVEL_WINDOW_NS: i64 = 50_000_000;
@@ -205,6 +199,13 @@ pub fn to_stereo(x: &[f32], ch: usize) -> Vec<f32> {
     o
 }
 
+/// THE RULE OF A PRESENTED FRAME (ONEFACE-FRAMESINK step 1, LEDGER SR1415): the Player hands its frames to THE picture sink,
+/// `timeline_core::render::FrameSink`, exactly as the renderer does: an 8-bit 4:2:0 frame (`Pixels::I420`) is offered
+/// through the planes road when the sink takes planes (`present_planes` at its pts, with the Player's colour; false: its
+/// RGBA follows), and every other frame, or a sink that does not take planes, gets `present(pts_ns, w, h, rgba)` with the
+/// RGBA made by `Frame::to_rgba_colour` under the Player's colour and the video track's chroma (the call the bus sink made
+/// before, so every pixel is the one the bus has always sent). A frame's presentation index is [`Player::ordinal`]; the
+/// meters are [`Player::take_levels`].
 pub struct Player {
     demux: Option<Demuxer>,
     vtrack: Option<Track>,
@@ -267,6 +268,9 @@ pub struct Player {
     edit_map: Vec<timeline_core::Clip>,
     /// SWAPBACK (SR329): the video stream's swap state (the parked real decoder while the stand-in plays); tick thread only.
     vswap: crate::decode_swap::DecodeSwap,
+    /// SR1415: the last presented frame's ordinal, and the meters due since the last [`Player::take_levels`].
+    ordinal: Option<u64>,
+    due: Vec<Levels>,
 }
 
 /// AETHERMEDIA2 (SR134): a live session's resume state.
@@ -373,8 +377,10 @@ impl Player {
                 (Some(demux), vtrack, vdec, audio, dur, start)
             }
             Err(container_err) => match open_audio_file(&bytes) {
-                Ok((dec, info)) => {
-                    let frames = match info.frames {
+                Ok((mut dec, info)) => {
+                    // MP3-FAST (LEDGER SR1439): the length a full decode delivers, learnt by audio_core's header walk (MP3:
+                    // the tag a cap, never a promise); other formats: the stated length. Unknown: counted as before.
+                    let frames = match dec.length(u64::MAX).ok().flatten() {
                         Some(f) => f,
                         None => {
                             // no stated length (an MP3 without a Xing header): count it once
@@ -480,6 +486,8 @@ impl Player {
             info,
             edit_map,
             vswap: Default::default(),
+            ordinal: None,
+            due: Vec::new(),
         })
     }
 
@@ -987,6 +995,31 @@ impl Player {
         self.demux = Some(demux);
     }
 
+    /// SR1415: the ordinal of the frame the last [`Player::tick`] presented (its index in presentation order since open,
+    /// 0-based, counted over every decoded frame, so drops leave gaps); `None` before the first.
+    pub fn ordinal(&self) -> Option<u64> {
+        self.ordinal
+    }
+
+    /// SR1415: the meters that came due since the last call ([`Levels`]), in order; read after each [`Player::tick`].
+    pub fn take_levels(&mut self) -> Vec<Levels> {
+        std::mem::take(&mut self.due)
+    }
+
+    /// SR1415: one frame to the sink by THE RULE (see [`Player`]).
+    fn show(&self, f: &Frame, sink: &mut dyn FrameSink) {
+        if sink.takes_planes() {
+            if let Pixels::I420 { y, u, v, y_stride, uv_stride } = &f.pixels {
+                let p = Planes { w: f.width, h: f.height, y, u, v, y_stride: *y_stride, uv_stride: *uv_stride, colour: self.colour().copied() };
+                if sink.present_planes(f.pts_ns, &p) {
+                    return;
+                }
+            }
+        }
+        let chroma = self.video_track().map_or(gneiss_pal::dsp::video::Chroma::Nearest, gneiss_pal::dsp::video::chroma_of);
+        sink.present(f.pts_ns, f.width, f.height, &f.to_rgba_colour(self.colour(), chroma));
+    }
+
     /// One display refresh.
     pub fn tick(&mut self, sink: &mut dyn FrameSink) -> Tick {
         self.feed_audio();
@@ -996,9 +1029,8 @@ impl Player {
         let now = self.clock.media_ns();
         self.meter.record(self.time.now_ns() as i64, now);
         let mut presented = false;
-        if let Some((t, peaks, rms)) = self.due_levels(now, self.audio_eof) {
-            sink.levels(t, &peaks);
-            sink.levels_rms(t, &rms);
+        if let Some(l) = self.due_levels(now, self.audio_eof) {
+            self.due.push(l); // SR1415: pulled by `take_levels`, in the order they came due
             if self.vtrack.is_none() {
                 presented = true;
             }
@@ -1014,7 +1046,8 @@ impl Player {
                 Decision::Present => {
                     let f = self.queue.pop_front().unwrap();
                     self.meter.av_offset(f.pts_ns, now);
-                    sink.present(&f, self.next_ordinal);
+                    self.show(&f, sink);
+                    self.ordinal = Some(self.next_ordinal);
                     self.next_ordinal += 1;
                     self.on_glass = Some(f.pts_ns);
                     presented = true;

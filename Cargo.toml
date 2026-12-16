@@ -16,10 +16,12 @@ members = [
     "unaos/libs/fs/exfat_core", # EXFAT (B392): the exFAT reader the kernel's removable volumes and the host KATs share
     "unaos/libs/sys/prefs_core",
     "unaos/libs/sys/palette_core", # PALETTECORE (B559): the one no_std palette table the kernel and the four ring-3 programs link
+    "unaos/libs/sys/keyname_core", # KEYNAMECORE (SR1399): the names of keys as a ring-3 program receives them (ring byte <-> key + modifiers, the named keys' GTK / AppKit / ring names); timeline_core::keys re-exports it
     "unaos/libs/fs/kvstore_core", # AETHERSTORAGE (SR94): the no_std ordered KV store (one log file per database, undoable txns, IDB key encoding) Aether storage links
     "unaos/libs/fs/trash_core", # TRASHCORE (B449): the one Trash core Matrix's VaultTrash and the kernel's fs/trash.rs share
     "unaos/libs/fs/geode_core", # GEODEMOD (SR157): the one .geode v1 encoder/decoder handlers/geode and the kernel's fs/geodew.rs share
     "unaos/libs/fs/matrix_core", # MATRIXCORE (SR99): the no_std Map core (tree model, ignore rules, Finder listing, token indexer, query) handlers/matrix and UNA.ELF link
+    "unaos/libs/fs/usage_core", # AMBERUSAGE (SR1357): the no_std usage core (blocks held, hidden parts, outdated-first plan, full-save answer, fit check, treemap, by-size view) Amber Bytes and Matrix's Finder link
     "unaos/libs/sys/wifi_core",
     "unaos/libs/sys/usbnet_core", # NETFRAME (B368): the USB Ethernet rx framing core the kernel driver and the host KATs share
     "unaos/libs/sys/vein_core",
@@ -52,6 +54,7 @@ members = [
     "unaos/libs/media/h264enc_core", # H264ENC (SR197): the Constrained Baseline H.264 encoder (CAVLC, I + integer-pel P) over h264_core's inverse side; no_std, Stria's export core
     "unaos/libs/media/hevc_core", # HEVCPARSE (SR199): the from-spec H.265/HEVC bitstream parser and intra decoder (8-bit 4:2:0 I slices) Stria links beside h264_core; no_std, its one dep h264_core (CABAC engine, bit reader, NAL framing, Frame)
     "unaos/libs/media/sbc_core", # A2DP (B739): the SBC encoder (the A2DP mandatory codec) from the specification; no_std, no alloc, zero deps; the kernel includes src/sbc.rs by #[path]
+    "unaos/libs/media/export_core", # STRIAEXPORT (SR1365): Stria's ONE export sink (encoders, colour, AAC, WAV, raw, chapters, the streamed and one-shot mux) both faces link; no_std
     "unaos/libs/media/timeline_core", # NLE1 (SR194): the no_std timeline core (EDL model, pure edit ops, CMX 3600 text, keyframe-aware render schedule) Stria's render links
     "unaos/libs/cad/photo_core", # VUGPHOTOGRID (SR503): Vug's no_std photo core (a flat part on graph paper: grid lines, the lattice homography with its residual as the uncertainty, the silhouette, the contour, lines / arcs / circles, a sketch_core sketch with inferred constraints); deps geom_core + sketch_core + pixel_core + libm; the timeline_core shape
     "tools/photo", # VUGPHOTOGRID (SR503): Vug's headless photo face — a photo in, photo_core's measurement out as a doc_core document (the sketch, an extrude with --thickness) and a residual report

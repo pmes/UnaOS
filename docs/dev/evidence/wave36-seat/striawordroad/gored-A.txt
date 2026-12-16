@@ -1,0 +1,14 @@
+M2 play re-classed Editor rc=101
+test face::words::tests::words_editor_rows_are_the_dispatch ... FAILED
+test face::words::tests::words_table_covers_the_population ... FAILED
+test face::words::tests::words_through_dispatch ... FAILED
+M3 route's Editor arm dropped rc=101
+test face::words::tests::words_route_is_the_table ... FAILED
+thread 'face::words::tests::words_route_is_the_table' (23945) panicked at unaos/libs/media/timeline_core/src/face/words.rs:477:17:
+M1 the snap row deleted rc=101
+test face::words::tests::words_route_is_the_table ... FAILED
+test face::words::tests::words_core_arms ... FAILED
+test face::words::tests::words_core_words_never_save_or_touch_the_document ... FAILED
+no_std rc=0
+no_std plant rc=101
+error[E0433]: cannot find module or crate `std` in this scope

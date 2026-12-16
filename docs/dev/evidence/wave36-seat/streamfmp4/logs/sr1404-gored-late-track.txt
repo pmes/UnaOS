@@ -1,0 +1,29 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 4.98s
+     Running tests/fmp4_stream.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/607cd7bb9c7ccdf8/out/fmp4_stream-607cd7bb9c7ccdf8)
+
+running 7 tests
+test streamfmp4_append_only ... ok
+test streamfmp4_cap_cut_non_sync_reads_across ... ok
+test streamfmp4_cut_at_each_fragment_boundary_reads_the_fragments_before ... ok
+test streamfmp4_late_track_refused_by_name ... FAILED
+test streamfmp4_mfra_opens_indexed ... ok
+test streamfmp4_parses_back_as_the_progressive_stream ... ok
+test streamfmp4_stream_bytes_pin ... ok
+
+failures:
+
+---- streamfmp4_late_track_refused_by_name stdout ----
+
+thread 'streamfmp4_late_track_refused_by_name' (11711) panicked at unaos/libs/media/demux_core/tests/fmp4_stream.rs:220:49:
+called `Result::unwrap_err()` on an `Ok` value: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    streamfmp4_late_track_refused_by_name
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s
+
+error: test failed, to rerun pass `-p demux_core --test fmp4_stream`

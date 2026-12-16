@@ -1,0 +1,183 @@
++ 2026-12-16T19:22:06Z load=5.70 cargo test -p gneiss_pal --no-fail-fast
+   Compiling tokio v1.54.1
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+   Compiling bandy v0.1.0 (/home/user/exec/demuxspans/libs/bandy)
+   Compiling gneiss_pal v0.1.0 (/home/user/exec/demuxspans/libs/gneiss_pal)
+    Finished `test` profile [unoptimized] target(s) in 23.57s
+     Running unittests src/lib.rs (<scratch>/tgt-demuxS/debug/build/gneiss_pal/6da984826b1f634b/out/gneiss_pal-6da984826b1f634b)
+
+running 109 tests
+test api::claudecode::tests::a_continuation_resumes_and_an_edited_history_does_not ... ok
+test api::claudecode::tests::a_fresh_multi_turn_request_flattens_the_history ... ok
+test api::claudecode::tests::a_long_system_prompt_goes_through_a_file ... ok
+test api::claudecode::tests::a_plain_not_logged_in_line_is_quoted_verbatim ... ok
+test api::claudecode::tests::a_missing_binary_names_the_preference ... ok
+test api::claudecode::tests::a_refused_credential_fails_on_the_first_401_retry ... ok
+test api::claudecode::tests::a_refused_credential_does_not_wait_out_the_cli_retries ... ok
+test api::claudecode::tests::an_api_error_result_is_classified_and_never_shown_as_reply_text ... ok
+test api::claudecode::tests::fingerprints_delimit_part_boundaries ... ok
+test api::claudecode::tests::one_turn_is_the_prompt_on_stdin_with_tools_off ... ok
+test api::claudecode::tests::recorded_turn_streams_its_partial_deltas_in_order ... ok
+test api::claudecode::tests::refusals_are_said_never_silent ... ok
+test api::claudecode::tests::results_classify_by_api_status ... ok
+test api::claudecode::tests::a_logged_out_cli_is_reported_verbatim ... ok
+test api::claudecode::tests::a_non_zero_exit_carries_its_code_and_stderr_and_drops_the_session ... ok
+test api::claudecode::tests::without_partials_the_assistant_message_carries_the_text ... ok
+test api::embed::tests::batch_width_is_checked ... ok
+test api::embed::tests::default_is_gemini_when_a_project_is_configured ... ok
+test api::embed::tests::default_is_gemini_when_the_key_var_is_set ... ok
+test api::embed::tests::default_is_off_without_gemini_config ... ok
+test api::embed::tests::embedder_is_independent_of_the_chat_provider ... ok
+test api::embed::tests::explicit_off_and_overrides ... ok
+test api::embed::tests::label_names_both_halves ... ok
+test api::embed::tests::missing_key_at_build_is_a_config_error_naming_the_var ... ok
+test api::claudecode::tests::the_provider_streams_the_recorded_reply ... ok
+test api::embed::tests::no_embedder_answers_empty_vectors ... ok
+test api::embed::tests::unknown_embedder_and_gcloud_without_project_are_config_errors ... ok
+test api::claudecode::tests::a_thread_rides_one_cli_session_and_an_edit_or_new_starts_fresh ... ok
+test api::http::cache_tests::cache_fresh_response_served_without_network ... ok
+test api::http::cache_tests::cache_disk_tier_persists_and_bounds ... ok
+test api::http::cache_tests::cache_stale_revalidates_with_304 ... ok
+test api::http::cache_tests::cache_modes_no_store_and_only_if_cached ... ok
+test api::http::cache_tests::cache_unsafe_method_invalidates ... ok
+test api::http::cache_tests::writeone_disk_tier_sweeps_part ... ok
+test api::http::ws_tests::close_frames_and_violations ... ok
+test api::http::ws_tests::handshake_checks ... ok
+test api::http::ws_tests::rfc6455_section_5_7_examples ... ok
+test api::http::ws_tests::sha1_and_accept_kats ... ok
+test api::http::ws_tests::wss_is_not_refused_up_front ... ok
+test api::provider::tests::claudecode_needs_no_key_and_reads_its_binary ... ok
+test api::provider::tests::defaults_are_claude_with_anthropic_key_env ... ok
+test api::provider::tests::gemini_api_key_mode_needs_no_project ... ok
+test api::provider::tests::gemini_needs_a_project_under_gcloud ... ok
+test api::claudecode::tests::the_second_turn_resumes_the_same_cli_session ... ok
+test api::http::ws_tests::client_against_a_local_server ... ok
+test api::provider::tests::menu_labels_are_pref_writes_and_the_status_line_is_shared ... ok
+test api::provider::tests::missing_key_is_a_clear_error_not_a_fallback ... ok
+test api::provider::tests::model_menu_preselects_the_configured_model ... ok
+test api::provider::tests::overrides_are_read ... ok
+test api::provider::tests::unknown_provider_is_a_config_error ... ok
+test api::sse::tests::event_stream_html_semantics ... ok
+test api::sse::tests::events_split_across_chunks_and_crlf ... ok
+test api::sse::tests::finish_flushes_unterminated_event ... ok
+test api::tests::claude_429_exhausted_is_retryable_error ... ok
+test api::sse::tests::utf8_split_mid_sequence ... ok
+test api::tests::claude_429_honours_retry_after_then_succeeds ... ok
+test api::http::ws_tests::client_over_agent_upgrade_keeps_early_frames ... ok
+test api::tests::claude_fallbacks_off_sends_neither_header_nor_field ... ok
+test api::tests::claude_attachments_never_silently_dropped ... ok
+test api::tests::claude_non_streaming_parse ... ok
+test api::tests::claude_refusal ... ok
+test api::tests::claude_sse_fixture_parse_pure ... ok
+test api::tests::claude_sse_refusal_and_truncated_stream ... ok
+test api::tests::claude_5xx_is_retried ... ok
+test api::tests::claude_request_shape_golden ... ok
+test api::tests::claude_400_and_401_are_final ... ok
+test api::tests::claude_thread_is_n_messages_not_one ... ok
+test api::tests::claude_stream_over_http ... ok
+test api::tests::gemini_api_key_mode_and_block_is_refusal ... ok
+test api::tests::gemini_request_shape_and_parse ... ok
+test api::tests::gemini_urls_come_from_configuration ... ok
+test api::tests::gemini_embedder_both_modes ... ok
+test api::tests::gemini_thread_is_n_contents ... ok
+test api::thread::tests::requests_carry_every_turn_with_its_role_and_the_system_alone ... ok
+test api::thread::tests::the_trim_is_one_step_and_starts_on_a_user_turn ... ok
+test api::thread::tests::undo_drops_the_last_exchange_and_clear_drops_all ... ok
+test dsp::audio::tests::reexport_decodes ... ok
+test dsp::audio_track::tests::pcm_layouts_known_answers ... ok
+test dsp::avsync::tests::audio_master_fast_device_measured_and_video_follows ... ok
+test dsp::avsync::tests::audio_clock_tracks_played_frames_and_interpolates ... ok
+test api::tests::gemini_stream_over_http ... ok
+test dsp::avsync::tests::cadence_30_on_60_is_2_2 ... ok
+test dsp::avsync::tests::sixty_on_thirty_drops_every_other ... ok
+test dsp::avsync::tests::wall_master_has_no_drift ... ok
+test dsp::avsync::tests::pause_freezes_and_seek_jumps ... ok
+test dsp::video::profile_tests::profile_tokens_kat ... ok
+test dsp::video::h264::setids_tests::swapbacksetidsavc_reads_sps_pps_ids ... ok
+test dsp::video::tests::colourone_hand_computed_samples ... ok
+test dsp::avsync::tests::cadence_24_on_60_is_3_2 ... ok
+test dsp::video::tests::colourone_untagged_hd_is_bt709 ... ok
+test dsp::audio_track::tests::pcm16_round_trips_exactly_through_both_containers ... ok
+test dsp::video::tests::h264_track_gets_h264_core ... ok
+test dsp::video::tests::i420_to_rgba_bt601_limited ... ok
+test dsp::video::tests::stand_in_paints_the_shared_kat ... ok
+test dsp::video::tests::unsupported_codec_is_named_and_stand_in_is_labelled ... ok
+test dsp::video::tests::bars_are_where_the_layout_says ... ok
+nonet: curl refused (no test may leave loopback)
+test dsp::video::tests::vp8_webm_decodes_to_chromiums_frames ... ok
+test dsp::video::tests::utp1_stream_decodes_to_its_ordinals ... ok
+test dsp::video::tests::vp9_track_gets_vp9_core ... ok
+test forge::tests::rfc4648_vectors ... ok
+test forge::tests::test_client_creation_without_token ... ok
+test fs::tests::savedialog_fs_missing_folder ... ok
+test fs::tests::savedialog_fs_write_replace ... ok
+test mhtml::tests::mhtml_lines_short ... ok
+test mhtml::tests::mhtml_read_lf_start ... ok
+test mhtml::tests::mhtml_round_trip ... ok
+test forge::tests::rest_endpoints_against_a_mock ... ok
+test dsp::video::tests::colourone_the_601_limited_table_is_the_historical_one ... ok
+test dsp::video::tests::counter_round_trips_at_many_sizes ... ok
+
+test result: ok. 109 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.89s
+
+     Running tests/audio_track.rs (<scratch>/tgt-demuxS/debug/build/gneiss_pal/bddb0fc17af3431a/out/audio_track-bddb0fc17af3431a)
+
+running 5 tests
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test flac_in_mp4_and_matroska_is_exact ... FAILED
+test mp3_in_mp4_with_the_lame_edit_equals_the_file_decode ... FAILED
+test aac_mp4_gapless_equals_the_file_decode ... ok
+test vorbis_in_webm_equals_the_ogg_decode ... ok
+test opus_through_both_containers_is_libopus_exact_and_pre_skip_trimmed ... ok
+
+failures:
+
+---- flac_in_mp4_and_matroska_is_exact stdout ----
+
+thread 'flac_in_mp4_and_matroska_is_exact' (13877) panicked at libs/gneiss_pal/tests/audio_track.rs:78:17:
+sfx.flac: not cached in <scratch>/demuxspans/vectors-empty and the download from https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.flac failed with curl exit Some(7): there was no network, so nothing was tested
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- mp3_in_mp4_with_the_lame_edit_equals_the_file_decode stdout ----
+
+thread 'mp3_in_mp4_with_the_lame_edit_equals_the_file_decode' (13878) panicked at libs/gneiss_pal/tests/audio_track.rs:78:17:
+sfx.mp3: not cached in <scratch>/demuxspans/vectors-empty and the download from https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.mp3 failed with curl exit Some(7): there was no network, so nothing was tested
+
+
+failures:
+    flac_in_mp4_and_matroska_is_exact
+    mp3_in_mp4_with_the_lame_edit_equals_the_file_decode
+
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.41s
+
+error: test failed, to rerun pass `-p gneiss_pal --test audio_track`
+     Running tests/heif_avif.rs (<scratch>/tgt-demuxS/debug/build/gneiss_pal/356b1fc0b019f325/out/heif_avif-356b1fc0b019f325)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/local_embed_golden.rs (<scratch>/tgt-demuxS/debug/build/gneiss_pal/5418131e294e8c1e/out/local_embed_golden-5418131e294e8c1e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests gneiss_pal
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 1 target failed:
+    `-p gneiss_pal --test audio_track`
+rc=101

@@ -1,0 +1,47 @@
++ 2026-12-16T18:55:43Z load=4.79 cargo test -p demux_core --test spans_lying --test stream_chpl --test stream_heap --test torn_moof --test videoplayer_testf
+   Compiling demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+    Finished `test` profile [unoptimized] target(s) in 2.98s
+     Running tests/spans_lying.rs (<scratch>/tgt-demuxS/debug/build/demux_core/974b133e654ab300/out/spans_lying-974b133e654ab300)
+
+running 2 tests
+test every_lying_file_is_answered_by_name_in_bounded_time_on_the_slice ... ok
+test every_lying_file_is_answered_alike_over_a_source ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/stream_chpl.rs (<scratch>/tgt-demuxS/debug/build/demux_core/afe97ac1ea62bdbd/out/stream_chpl-afe97ac1ea62bdbd)
+
+running 2 tests
+test striaexport_stream_no_chapters_bytes_unchanged ... ok
+test striaexport_stream_and_one_shot_carry_the_same_chpl ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/stream_heap.rs (<scratch>/tgt-demuxS/debug/build/demux_core/e362cafcc68482c6/out/stream_heap-e362cafcc68482c6)
+
+running 3 tests
+test demuxstreamtable_two_hours ... ok
+test demuxstreamtable_held_is_the_closed_form ... ok
+test demuxstreamtable_finish_writes_no_moov_in_memory ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.38s
+
+     Running tests/torn_moof.rs (<scratch>/tgt-demuxS/debug/build/demux_core/8b6d2e6c59626851/out/torn_moof-8b6d2e6c59626851)
+
+running 3 tests
+test torn_moof_zero_hole_refused_zero_tail_opens ... ok
+test torn_moof_cut_inside_the_moov_refuses ... ok
+test torn_moof_every_cut_opens_the_whole_fragments ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.33s
+
+     Running tests/videoplayer_testf.rs (<scratch>/tgt-demuxS/debug/build/demux_core/416a895457896022/out/videoplayer_testf-416a895457896022)
+
+running 3 tests
+test testf_webm_opus_sound ... ok
+test testf_video_decodes ... ok
+test testf_webm_vorbis_sound ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+rc=0

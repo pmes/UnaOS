@@ -60,7 +60,9 @@ pub mod edl;
 pub mod editor;
 pub mod schedule;
 pub mod vmix;
+#[cfg(feature = "render")] pub mod render; // STRIARENDER (LEDGER SR1359): THE EDL render engine both faces drive (feature `render`, default on; the kernel links timeline_core with default-features = false)
 pub mod view;
+pub mod keys; pub mod face; // ONEKEYS (LEDGER SR1301): the editor's ONE key table, its help rows and the ring-key-name map; STRIAFACECORE (LEDGER SR1304): `face`, the face core's key road (Input -> word -> Route, Effect)
 
 /// The ONE time-base type (demux_core's): seconds per tick = `num / den`. A timeline's is `1/fps`.
 pub use demux_core::Timebase;
@@ -535,6 +537,9 @@ pub enum EditError {
     HoldMix, // STRIAFREEZEMIX (SR9852): a freeze with the playhead inside a transition's mix (or under a transition to black), which a one-clip hold cannot show
     SwapFade, // STRIACLIPSWAPAUDIOPAIR (SR9873): a swap or reverse-order word (STRIACLIPREVERSEAUDIOPAIR SR9885) would change an implied audio fade on a track it does not move
     SplitCount, // STRIASPLITERRORWORD (SR9932): split-count with n under 2, a missing / bad / extra argument, a clip shorter than n ticks, or past SPLIT_EVERY_MAX pieces
+    /// NOSEL-VERBS-ALL NV2 (LEDGER SR1390, the seat's Q3): a kind-3 / track word with nothing selected found no clip under the
+    /// playhead on its target tracks ([`crate::editor::EditorState::acting_clip`]); its note says what to select.
+    NothingUnder,
 }
 
 impl core::fmt::Display for EditError {
@@ -542,6 +547,7 @@ impl core::fmt::Display for EditError {
         f.write_str(match self {
             EditError::NoTrack => "no such track",
             EditError::NoClip => "no such clip",
+            EditError::NothingUnder => "no such clip; nothing under the playhead (select the clip it acts on)", // NOSEL-VERBS-ALL NV2 (SR1390, Q3)
             EditError::NoSource => "no such source",
             EditError::Overlap => "clips overlap",
             EditError::OutOfSource => "past the source's end",
@@ -634,6 +640,14 @@ pub trait SourceIndex {
     /// The presentation time (ns from the source's start) of the last keyframe of the source's `kind` stream at or
     /// before `t_ns` — where a decoder must seek to show `t_ns`. `None` if the source has no such stream.
     fn keyframe_ns(&self, src: SourceId, kind: Kind, t_ns: i64) -> Option<i64>;
+    /// SOURCECADENCE (LEDGER SR1417): the presentation times of the source's video pictures inside `from_ns..to_ns`, on the
+    /// SAME clock as [`SourceIndex::keyframe_ns`] (ns from the source's start: source tick 0 is 0), ascending. `None`: the
+    /// source states none (a still, a title, an index that cannot say), so the schedule steps it on the grid. Asked per clip
+    /// and per render range, so an indexed source answers for that stretch only (SOURCECADENCE-WINDOWED will ask by window
+    /// with the same signature). The schedule sorts, dedupes and drops what lies outside the range (RENDERGUARD's rule).
+    fn picture_times(&self, _src: SourceId, _from_ns: i64, _to_ns: i64) -> Option<alloc::vec::Vec<i64>> {
+        None
+    }
 }
 
 impl Timeline {
@@ -5275,7 +5289,7 @@ mod striaspeedreverse_tests {
     fn striaspeedreverse_editor_word_is_one_undo_step_and_trims_refuse() {
         let base = tl(alloc::vec![a(0, 10, 0), a(20, 30, 10)]);
         let mut st = EditorState::new(base.clone());
-        assert_eq!(st.verb("reverse"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("reverse"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(st.undo());
         st.select(0, 0).unwrap();
         assert_eq!(st.verb("reverse"), Some(Ok(())));
         assert_eq!((st.selected().map(|c| c.reverse), st.undo_depth()), (Some(true), 1));
@@ -8438,7 +8452,9 @@ mod striaspeedpitchpreserve_tests {
     #[test]
     fn striaspeedpitchpreserve_word_is_one_commit_and_undoes() {
         let mut ed = EditorState::new(tl(alloc::vec![a(0, 20, 0).at_rate(0x2_0000)]));
-        assert_eq!(ed.verb("pitch"), Some(Err(EditError::NoClip)), "nothing selected");
+        let ph = ed.playhead; ed.playhead = ed.timeline.end() + 10; // NOSEL-VERBS-ALL NV3 (SR1391): measured where nothing is under the playhead (at the old playhead the word now acts on the clip there)
+        assert_eq!(ed.verb("pitch"), Some(Err(EditError::NothingUnder)), "nothing selected");
+        ed.playhead = ph;
         ed.select(0, 0).unwrap();
         assert_eq!(ed.verb("pitch"), Some(Ok(())));
         assert!(ed.timeline.tracks[0].clips[0].keep_pitch);

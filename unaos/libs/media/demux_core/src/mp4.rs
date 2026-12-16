@@ -24,6 +24,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::at::Fetch;
 use crate::read::Reader;
 use crate::{Codec, Edit, EditSegment, Error, Format, IndexPoint, IndexedOpen, Parsed, Sample, SpanReader, Timebase, Track, TrackKind};
 
@@ -54,7 +55,13 @@ pub fn boxes(data: &[u8], from: usize, to: usize) -> Result<Vec<BoxHeader>, Erro
 
 /// The one box whose header starts at `p` inside `data[..to]`.
 fn box_at(data: &[u8], p: usize, to: usize) -> Result<BoxHeader, Error> {
-    let mut r = Reader::new(&data[p..to]);
+    box_head(&data[p..to.min(p.saturating_add(32))], p, to)
+}
+
+/// DEMUX-READ-SPANS (SR1423): THE box-header decoder, for a region walk ([`box_at`]) and a file walk ([`head_at`]):
+/// `b` holds the bytes from `p` (what the header needs, at most 32), `to` is the parent's end.
+pub(crate) fn box_head(b: &[u8], p: usize, to: usize) -> Result<BoxHeader, Error> {
+    let mut r = Reader::new(b);
     let size32 = r.u32()?;
     let kind = r.fourcc()?;
     let (size, mut hdr) = match size32 {
@@ -114,14 +121,15 @@ struct TrakState {
 const NON_SYNC: u32 = 0x0001_0000;
 
 /// MP4ONE (rmbp B464): the top level of a file cut short — the last box clamped to the end of the data.
-fn boxes_partial(data: &[u8]) -> Vec<BoxHeader> {
+fn boxes_partial(f: &mut Fetch) -> Result<Vec<BoxHeader>, Error> {
+    let len = f.len();
     let mut out = Vec::new();
     let mut p = 0usize;
-    while data.len() - p >= 8 {
-        let mut r = Reader::new(&data[p..]);
+    while len - p >= 8 {
+        let mut r = Reader::new(f.get(p, (len - p).min(32))?); // DEMUX-READ-SPANS (SR1423): the header through the window
         let (Ok(size32), Ok(kind)) = (r.u32(), r.fourcc()) else { break };
         let (size, hdr) = match size32 {
-            0 => ((data.len() - p) as u64, 8usize),
+            0 => ((len - p) as u64, 8usize),
             1 => match r.u64() {
                 Ok(s) => (s, 16usize),
                 Err(_) => break,
@@ -129,14 +137,53 @@ fn boxes_partial(data: &[u8]) -> Vec<BoxHeader> {
             n => (n as u64, 8usize),
         };
         let hdr = if &kind == b"uuid" { hdr + 16 } else { hdr };
-        if size < hdr as u64 || p + hdr > data.len() {
+        if size < hdr as u64 || p + hdr > len {
             break;
         }
-        let end = p + (size.min((data.len() - p) as u64) as usize);
+        let end = p + (size.min((len - p) as u64) as usize);
         out.push(BoxHeader { kind, start: p, body: p + hdr, end });
         p = end;
     }
-    out
+    Ok(out)
+}
+
+/// DEMUX-TORN-MOOF (SR1405): the top level and where the file stops being whole. After the `moov`, a fragment's box that
+/// runs past the end (`moof`, `mdat`, `mfra`, `sidx`, `free`, `skip`), a header cut short, or zeros from a box boundary to the end
+/// are the tear of a file cut while it was written: the boxes before it, and its offset. A `moov` cut short and a
+/// zero-filled hole with bytes after it are refused by name; any other box past the end is refused as before.
+fn top_whole(f: &mut Fetch) -> Result<(Vec<BoxHeader>, usize), Error> {
+    let (len, mut out, mut p, mut moov) = (f.len(), Vec::new(), 0usize, false);
+    while p < len {
+        if f.get(p, (len - p).min(8))?.iter().all(|&x| x == 0) {
+            if f.all_zero(p)? {
+                break;
+            }
+            return Err(Error::Invalid("a zero-filled hole inside the file"));
+        }
+        if len - p < 8 {
+            break; // trailing bytes shorter than a header, tolerated at the top level as before
+        }
+        match head_at(f, p, len) {
+            Ok(b) => {
+                moov |= &b.kind == b"moov";
+                p = b.end;
+                out.push(b);
+            }
+            Err(e @ Error::Read(_)) => return Err(e), // DEMUX-READ-SPANS (SR1423): a fault is never a tear
+            Err(e) => {
+                let kind: [u8; 4] = f.get(p + 4, 4)?.try_into().map_err(|_| Error::Truncated)?;
+                let kind = &kind[..];
+                if kind == b"moov" {
+                    return Err(Error::Invalid("the moov is cut short"));
+                }
+                if moov && [b"moof", b"mdat", b"mfra", b"sidx", b"free", b"skip"].iter().any(|k| kind == &k[..]) {
+                    break;
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok((out, p))
 }
 
 /// What `moov` says: the movie timescale and duration, `trex` defaults, `mehd`, and every `trak` with its progressive table.
@@ -148,18 +195,38 @@ struct Moov {
     traks: Vec<TrakState>,
 }
 
-pub(crate) fn parse(data: &[u8], partial: bool) -> Result<Parsed, Error> {
-    let top = if partial { boxes_partial(data) } else { boxes(data, 0, data.len())? };
-    let moov = child(&top, b"moov").ok_or(Error::Invalid("no moov box"))?;
-    let Moov { movie_ts, movie_dur, trex, fragment_dur, mut traks } = parse_moov(data, moov)?;
+pub(crate) fn parse(f: &mut Fetch, partial: bool) -> Result<Parsed, Error> {
+    let (top, whole) = match top_whole(f) {
+        Ok(t) => t,
+        Err(e @ Error::Read(_)) => return Err(e),
+        Err(e @ Error::Invalid("the moov is cut short" | "a zero-filled hole inside the file")) => return Err(e),
+        Err(_) if partial => (boxes_partial(f)?, f.len()),
+        Err(e) => return Err(e),
+    };
+    let moov = *child(&top, b"moov").ok_or(Error::Invalid("no moov box"))?;
+    let mv = f.region(moov.start, moov.end - moov.start, "moov")?; // DEMUX-READ-SPANS (SR1423): the moov, one region
+    let moov_rel = rel(&moov);
+    let Moov { movie_ts, movie_dur, trex, fragment_dur, mut traks } = parse_moov(&mv, &moov_rel)?;
 
-    // Fragments, in file order.
-    for m in top.iter().filter(|b| &b.kind == b"moof") {
-        parse_moof(data, m, &mut traks, &trex)?;
+    // Fragments, in file order. DEMUX-TORN-MOOF (SR1405): the LAST one is dropped whole when its samples run past the
+    // whole file (the tear cut its mdat, or came right after its moof); an earlier one past the end refuses as before.
+    let moofs: Vec<&BoxHeader> = top.iter().filter(|b| &b.kind == b"moof").collect();
+    let mut before: Vec<usize> = Vec::new();
+    for (i, m) in moofs.iter().enumerate() {
+        if i + 1 == moofs.len() {
+            before = traks.iter().map(|t| t.samples.len()).collect();
+        }
+        let mf = f.region(m.start, m.end - m.start, "moof")?;
+        parse_moof(&mf, &rel(m), &mut traks, &trex, m.start)?;
+    }
+    if traks.iter().zip(&before).any(|(t, &b)| t.samples[b..].iter().any(|s| s.offset + s.size as u64 > whole as u64)) {
+        for (t, &b) in traks.iter_mut().zip(&before) {
+            t.samples.truncate(b);
+        }
     }
 
     let declared = declared_ns(movie_ts, movie_dur, fragment_dur);
-    apply_smpb(data, moov, &mut traks);
+    apply_smpb(&mv, &moov_rel, &mut traks);
 
     let mut tracks = Vec::new();
     let mut samples = Vec::new();
@@ -312,12 +379,12 @@ fn parse_trak(data: &[u8], trak: &BoxHeader, movie_ts: u32) -> Result<TrakState,
                 if edit.is_some() {
                     // the first media edit set the shift; later entries are the segment list's only
                 } else if media_time == -1 {
-                    empty_movie += dur;
+                    empty_movie = empty_movie.checked_add(dur).ok_or(Error::Invalid(OVER_EDIT))?; // DEMUX-LYING (SR1422)
                 } else {
                     let empty_media = Timebase { num: 1, den: movie_ts as u64 }
                         .to_ns(empty_movie);
                     let empty_media = Timebase { num: 1, den: timescale as u64 }.from_ns(empty_media);
-                    shift = media_time - empty_media;
+                    shift = media_time.checked_sub(empty_media).ok_or(Error::Invalid(OVER_EDIT))?; // DEMUX-LYING (SR1422)
                     edit = Some(Edit { media_time, segment: dur as u64, movie_timescale: movie_ts });
                     if dur > 0 {
                         play_ns = Some(Timebase { num: 1, den: movie_ts as u64 }.to_ns(dur) as u64);
@@ -357,8 +424,11 @@ fn parse_trak(data: &[u8], trak: &BoxHeader, movie_ts: u32) -> Result<TrakState,
     }
 
     let samples = build_table(data, &stbl, shift)?;
-    let next_dts = samples.last().map(|s| s.dts + s.duration as i64).unwrap_or(0);
-    let edits = edit_segments(&raw_edits, movie_ts, shift);
+    let next_dts = match samples.last() {
+        Some(s) => s.dts.checked_add(s.duration as i64).ok_or(Error::Invalid(OVER_TIME))?, // DEMUX-LYING (SR1422)
+        None => 0,
+    };
+    let edits = edit_segments(&raw_edits, movie_ts, shift)?;
     Ok(TrakState { track, shift, samples, next_dts, edits })
 }
 
@@ -572,6 +642,7 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
         full(&mut r)?;
         let fixed = r.u32()?;
         let n = r.u32()? as usize;
+        crate::table_room(0, n)?; // DEMUX-LYING (SR1422): a fixed-size count is backed by no bytes: capped before `vec!`
         if fixed != 0 {
             sizes = alloc::vec![fixed; n];
         } else {
@@ -589,6 +660,7 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
         r.skip(3)?;
         let field = r.u8()?;
         let n = r.u32()? as usize;
+        crate::table_room(0, n)?; // DEMUX-LYING (SR1422)
         match field {
             4 => {
                 let mut i = 0;
@@ -683,7 +755,7 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
                 discard_ns: 0,
                 depends: 0,
             });
-            o += sizes[si] as u64;
+            o = o.checked_add(sizes[si] as u64).ok_or(Error::Invalid("chunk offset overflows"))?; // DEMUX-LYING (SR1422)
             si += 1;
         }
     }
@@ -707,7 +779,7 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
             }
             out[i].dts = dts;
             out[i].duration = delta as u64;
-            dts += delta as i64;
+            dts = dts.checked_add(delta as i64).ok_or(Error::Invalid(OVER_TIME))?; // DEMUX-LYING (SR1422)
             i += 1;
         }
     }
@@ -716,7 +788,7 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
         let d = if i > 0 { out[i - 1].duration } else { 0 };
         out[i].dts = dts;
         out[i].duration = d;
-        dts += d as i64;
+        dts = dts.checked_add(d as i64).ok_or(Error::Invalid(OVER_TIME))?; // DEMUX-LYING (SR1422)
         i += 1;
     }
 
@@ -732,15 +804,16 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
             let raw = r.u32()?;
             let off = if v == 1 { raw as i32 as i64 } else { raw as i64 };
             for _ in 0..count {
-                if i < n {
-                    cto[i] = off;
+                if i >= n {
+                    break; // DEMUX-LYING (SR1422): a count past the table does nothing, so it is not walked
                 }
+                cto[i] = off;
                 i += 1;
             }
         }
     }
     for (s, c) in out.iter_mut().zip(cto) {
-        s.pts = s.dts + c - shift;
+        s.pts = pts_of(s.dts, c, shift)?; // DEMUX-LYING (SR1422)
     }
 
     // DEMUXSEEK (SR200): sample dependency flags (§8.6.4), one byte per sample.
@@ -773,7 +846,8 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
     Ok(out)
 }
 
-fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Trex]) -> Result<(), Error> {
+/// `at`: the moof's offset in the file (DEMUX-READ-SPANS SR1423: `moof` is a region's, positions relative to it).
+fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Trex], at: usize) -> Result<(), Error> {
     let kids = children(data, moof)?;
     let mut prev_traf_end: Option<u64> = None;
     for traf in kids.iter().filter(|b| &b.kind == b"traf") {
@@ -795,8 +869,8 @@ fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Tr
         };
         let base = match base_data_offset {
             Some(b) => b,
-            None if default_base_is_moof => moof.start as u64,
-            None => prev_traf_end.unwrap_or(moof.start as u64),
+            None if default_base_is_moof => at as u64,
+            None => prev_traf_end.unwrap_or(at as u64),
         };
 
         let mut dts = traks[ti].next_dts;
@@ -815,13 +889,14 @@ fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Tr
             let count = r.u32()?;
             if tf & 0x1 != 0 {
                 let off = r.i32()? as i64;
-                cursor = (base as i64 + off).max(0) as u64;
+                cursor = (base as i64).checked_add(off).ok_or(Error::Invalid("trun data offset overflows"))?.max(0) as u64; // DEMUX-LYING (SR1422)
             }
             let first_flags = if tf & 0x4 != 0 { Some(r.u32()?) } else { None };
             let per = [0x100, 0x200, 0x400, 0x800].iter().filter(|&&b| tf & b != 0).count();
             if (count as usize).saturating_mul(per * 4) > r.remaining() {
                 return Err(Error::Truncated);
             }
+            crate::table_room(traks[ti].samples.len(), count as usize)?; // DEMUX-LYING (SR1422): a trun with no per-sample field is backed by no bytes
             for k in 0..count {
                 let dur = if tf & 0x100 != 0 { r.u32()? } else { def_dur };
                 let size = if tf & 0x200 != 0 { r.u32()? } else { def_size };
@@ -842,15 +917,15 @@ fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Tr
                     track_index: 0,
                     offset: cursor,
                     size,
-                    pts: dts + cto - shift,
+                    pts: pts_of(dts, cto, shift)?, // DEMUX-LYING (SR1422)
                     dts,
                     duration: dur as u64,
                     keyframe: !is_video || flags & NON_SYNC == 0,
                     discard_ns: 0,
                     depends: (flags >> 20) as u8, // DEMUXSEEK (SR200): is_leading .. has_redundancy, bits 27..20
                 });
-                cursor += size as u64;
-                dts += dur as i64;
+                cursor = cursor.checked_add(size as u64).ok_or(Error::Invalid("chunk offset overflows"))?; // DEMUX-LYING (SR1422)
+                dts = dts.checked_add(dur as i64).ok_or(Error::Invalid(OVER_TIME))?;
             }
         }
         traks[ti].next_dts = dts;
@@ -865,16 +940,20 @@ fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Tr
 
 /// Every `elst` entry (segment_duration in movie ticks, media_time in media ticks, media_rate 16.16) as an
 /// [`EditSegment`] list: movie-timeline starts summed in ns, media times on the pts axis (less the first media edit's shift).
-fn edit_segments(raw: &[(i64, i64, i32)], movie_ts: u32, shift: i64) -> Vec<EditSegment> {
+fn edit_segments(raw: &[(i64, i64, i32)], movie_ts: u32, shift: i64) -> Result<Vec<EditSegment>, Error> {
     let mtb = Timebase { num: 1, den: movie_ts as u64 };
     let mut start = 0i64;
     let mut out = Vec::with_capacity(raw.len());
     for &(dur, media_time, rate) in raw {
         let duration_ns = mtb.to_ns(dur).max(0) as u64;
-        out.push(EditSegment { start_ns: mtb.to_ns(start), duration_ns, media_pts: (media_time != -1).then(|| media_time - shift), rate });
+        let media_pts = match media_time {
+            -1 => None,
+            t => Some(t.checked_sub(shift).ok_or(Error::Invalid(OVER_EDIT))?), // DEMUX-LYING (SR1422)
+        };
+        out.push(EditSegment { start_ns: mtb.to_ns(start), duration_ns, media_pts, rate });
         start = start.saturating_add(dur);
     }
-    out
+    Ok(out)
 }
 
 /// DEMUXSEEK (SR200): what a span load needs of `moov`.
@@ -890,13 +969,23 @@ pub(crate) struct Spans {
 /// none), else
 /// the `mfra` the trailing `mfro` points at (each `tfra` entry's time and `moof_offset`). Every position must begin a `moof`,
 /// and the first `moof` must give every `traf` a `tfdt`. `None` for a progressive file or one without a usable index.
-pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
-    let len = data.len();
+pub(crate) fn parse_index(f: &mut Fetch) -> Result<Option<IndexedOpen>, Error> {
+    let len = f.len();
+    // DEMUX-READ-SPANS (SR1423): over bytes in hand every check is eager, as before; over a face's source (`lazy`) the
+    // open reads no header per fragment: the whole-file walk and the per-position moof check move to each span's load.
+    let lazy = !f.is_mem();
+    if !lazy {
+        match top_whole(f) {
+            Ok((_, whole)) if whole >= len => {}
+            Err(e @ Error::Read(_)) => return Err(e),
+            _ => return Ok(None), // DEMUX-TORN-MOOF (SR1405): a file cut short (or refused) opens whole, not by an index it lost
+        }
+    }
     let mut top: Vec<BoxHeader> = Vec::new();
     let mut first_moof: Option<usize> = None;
     let mut p = 0usize;
     while len - p >= 8 {
-        let b = box_at(data, p, len)?;
+        let b = head_at(f, p, len)?;
         if &b.kind == b"moof" {
             first_moof = Some(p);
             break;
@@ -905,8 +994,10 @@ pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
         top.push(b);
     }
     let Some(first_moof) = first_moof else { return Ok(None) };
-    let Some(moov) = child(&top, b"moov") else { return Ok(None) };
-    let Moov { movie_ts, movie_dur, trex, fragment_dur, mut traks } = parse_moov(data, moov)?;
+    let Some(moov) = child(&top, b"moov").copied() else { return Ok(None) };
+    let mv = f.region(moov.start, moov.end - moov.start, "moov")?;
+    let moov_rel = rel(&moov);
+    let Moov { movie_ts, movie_dur, trex, fragment_dur, mut traks } = parse_moov(&mv, &moov_rel)?;
     if traks.iter().any(|t| !t.samples.is_empty()) {
         return Ok(None);
     }
@@ -914,7 +1005,8 @@ pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
 
     let mut index: Vec<IndexPoint> = Vec::new();
     for sx in top.iter().filter(|b| &b.kind == b"sidx") {
-        let mut r = body(data, sx);
+        let sb = f.region(sx.start, sx.end - sx.start, "sidx")?;
+        let mut r = body(&sb, &rel(sx));
         let (v, _) = full(&mut r)?;
         let ref_id = r.u32()?;
         let timescale = r.u32()?.max(1);
@@ -939,30 +1031,38 @@ pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
             pos = pos.saturating_add((w & 0x7FFF_FFFF) as u64);
             t = t.saturating_add(dur as i64);
         }
+        if pos > len as u64 {
+            return Ok(None); // DEMUX-TORN-MOOF (SR1405): the sidx indexes more than the file holds: cut short, opened whole
+        }
     }
     if index.is_empty() && len >= 16 {
-        if let Ok(mfro) = box_at(data, len - 16, len) {
-            if &mfro.kind == b"mfro" {
-                let mut r = body(data, &mfro);
-                full(&mut r)?;
-                let size = r.u32()? as usize;
-                if size >= 8 && size <= len {
-                    let mfra = box_at(data, len - size, len)?;
-                    if &mfra.kind == b"mfra" {
-                        for tf in children(data, &mfra)?.iter().filter(|b| &b.kind == b"tfra") {
-                            let mut r = body(data, tf);
-                            let (v, _) = full(&mut r)?;
-                            let id = r.u32()?;
-                            let sizes = r.u32()?;
-                            let (lt, lr, ls) = (((sizes >> 4) & 3) as usize + 1, ((sizes >> 2) & 3) as usize + 1, (sizes & 3) as usize + 1);
-                            let n = r.u32()?;
-                            let Some(ti) = ti_of(id) else { continue };
-                            let tb = traks[ti].track.timebase;
-                            for _ in 0..n {
-                                let (time, off) = if v == 1 { (r.u64()? as i64, r.u64()?) } else { (r.u32()? as i64, r.u32()? as u64) };
-                                r.skip(lt + lr + ls)?;
-                                index.push(IndexPoint { track_index: ti, pts_ns: tb.to_ns(time), pos: off });
-                            }
+        let mfro = match head_at(f, len - 16, len) {
+            Ok(m) => Some(m),
+            Err(e @ Error::Read(_)) => return Err(e),
+            Err(_) => None,
+        };
+        if let Some(mfro) = mfro.filter(|m| &m.kind == b"mfro") {
+            let mb = f.region(mfro.start, mfro.end - mfro.start, "mfro")?;
+            let mut r = body(&mb, &rel(&mfro));
+            full(&mut r)?;
+            let size = r.u32()? as usize;
+            if size >= 8 && size <= len {
+                let mfra = head_at(f, len - size, len)?;
+                if &mfra.kind == b"mfra" {
+                    let ra = f.region(mfra.start, mfra.end - mfra.start, "mfra")?;
+                    for tf in children(&ra, &rel(&mfra))?.iter().filter(|b| &b.kind == b"tfra") {
+                        let mut r = body(&ra, tf);
+                        let (v, _) = full(&mut r)?;
+                        let id = r.u32()?;
+                        let sizes = r.u32()?;
+                        let (lt, lr, ls) = (((sizes >> 4) & 3) as usize + 1, ((sizes >> 2) & 3) as usize + 1, (sizes & 3) as usize + 1);
+                        let n = r.u32()?;
+                        let Some(ti) = ti_of(id) else { continue };
+                        let tb = traks[ti].track.timebase;
+                        for _ in 0..n {
+                            let (time, off) = if v == 1 { (r.u64()? as i64, r.u64()?) } else { (r.u32()? as i64, r.u32()? as u64) };
+                            r.skip(lt + lr + ls)?;
+                            index.push(IndexPoint { track_index: ti, pts_ns: tb.to_ns(time), pos: off });
                         }
                     }
                 }
@@ -972,14 +1072,30 @@ pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
     if index.is_empty() {
         return Ok(None);
     }
-    for x in &index {
-        let at = x.pos as usize;
-        if at < first_moof || at >= len || len - at < 8 || &box_at(data, at, len)?.kind != b"moof" {
+    let in_file = |at: u64| at >= first_moof as u64 && at < len as u64 && len as u64 - at >= 8;
+    if lazy {
+        // DEMUX-READ-SPANS (SR1423), the lazy index rule: every position inside the file, the first and the last one a
+        // moof now; every other position is checked by the load of its span (`load_span`), which refuses it by name.
+        let (lo, hi) = index.iter().fold((u64::MAX, 0u64), |(lo, hi), x| (lo.min(x.pos), hi.max(x.pos)));
+        if !index.iter().all(|x| in_file(x.pos)) {
             return Ok(None);
         }
+        for at in [lo, hi] {
+            if &head_at(f, at as usize, len)?.kind != b"moof" {
+                return Ok(None);
+            }
+        }
+    } else {
+        for x in &index {
+            let at = x.pos as usize;
+            if !in_file(x.pos) || &head_at(f, at, len)?.kind != b"moof" {
+                return Ok(None);
+            }
+        }
     }
-    let m0 = box_at(data, first_moof, len)?;
-    if !crate::fragment::moof_has_tfdt(&data[m0.start..m0.end])? {
+    let m0 = head_at(f, first_moof, len)?;
+    let m0r = f.region(m0.start, m0.end - m0.start, "moof")?;
+    if !crate::fragment::moof_has_tfdt(&m0r)? {
         return Ok(None);
     }
 
@@ -992,7 +1108,7 @@ pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
     let spans: Vec<(u64, u64)> = starts.iter().enumerate().map(|(i, &a)| (a, starts.get(i + 1).copied().unwrap_or(len as u64))).collect();
 
     let declared = declared_ns(movie_ts, movie_dur, fragment_dur);
-    apply_smpb(data, moov, &mut traks);
+    apply_smpb(&mv, &moov_rel, &mut traks);
     let sp = Spans { trex, tracks: traks.iter().map(|t| (t.track.clone(), t.shift)).collect() };
     let n = traks.len();
     let mut tracks = Vec::with_capacity(n);
@@ -1007,21 +1123,31 @@ pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
 
 /// DEMUXSEEK (SR200): one span `[from, to)` of an indexed open — each `moof` through [`parse_moof`] (a `moof` without a
 /// `tfdt` in every `traf` is refused: its decode times would depend on the fragments not read), other boxes skipped.
-pub(crate) fn load_span(data: &[u8], sp: &Spans, from: usize, to: usize) -> Result<Vec<Vec<Sample>>, Error> {
-    let len = data.len();
+/// DEMUX-READ-SPANS (SR1423): the span must begin a `moof` (the lazy index rule's check), else [`NOT_A_MOOF`].
+pub(crate) fn load_span(f: &mut Fetch, sp: &Spans, from: usize, to: usize) -> Result<Vec<Vec<Sample>>, Error> {
+    let len = f.len();
     let mut traks: Vec<TrakState> = sp
         .tracks
         .iter()
         .map(|(t, shift)| TrakState { track: t.clone(), shift: *shift, samples: Vec::new(), next_dts: 0, edits: Vec::new() })
         .collect();
+    let starts_moof = match (from < len && len - from >= 8).then(|| head_at(f, from, len)) {
+        Some(Ok(b)) => &b.kind == b"moof",
+        Some(Err(e @ Error::Read(_))) => return Err(e),
+        _ => false,
+    };
+    if !starts_moof {
+        return Err(Error::Invalid(NOT_A_MOOF));
+    }
     let mut p = from;
     while p < to.min(len) && len - p >= 8 {
-        let b = box_at(data, p, len)?;
+        let b = head_at(f, p, len)?;
         if &b.kind == b"moof" {
-            if !crate::fragment::moof_has_tfdt(&data[b.start..b.end])? {
+            let r = f.region(b.start, b.end - b.start, "moof")?;
+            if !crate::fragment::moof_has_tfdt(&r)? {
                 return Err(Error::Unsupported("a fragment without tfdt cannot be read by the index"));
             }
-            parse_moof(data, &b, &mut traks, &sp.trex)?;
+            parse_moof(&r, &rel(&b), &mut traks, &sp.trex, b.start)?;
         }
         p = b.end;
     }
@@ -1090,13 +1216,15 @@ fn btrt_box(data: &[u8], kids: &[BoxHeader]) -> Option<(u32, u32, u32)> {
 // the chapters read so far; a file cut short is walked as `Demuxer::open_partial` walks it.
 
 /// STRIACHAPTERSMKV (SR9096): the file's `chpl` chapters as (start ns, title), in file order; empty when it has none. STRIACHAPTERSQTPROBE (SR10149): the chpl half of [`chapters`] (file tail).
-fn chpl_chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPTERSRANGE (SR9121): the triple of `facts::chapters_of`; chpl carries no end (None)
+fn chpl_chapters(f: &mut Fetch) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPTERSRANGE (SR9121): the triple of `facts::chapters_of`; chpl carries no end (None)
     let mut out = Vec::new();
-    let top = boxes_partial(data);
-    let Some(moov) = child(&top, b"moov") else { return out };
-    let Some(udta) = children(data, moov).ok().and_then(|k| child(&k, b"udta").copied()) else { return out };
-    let Some(chpl) = children(data, &udta).ok().and_then(|k| child(&k, b"chpl").copied()) else { return out };
-    let mut r = body(data, &chpl);
+    let Ok(top) = boxes_partial(f) else { return out }; // DEMUX-READ-SPANS (SR1423): the walk through the window
+    let Some(moov) = child(&top, b"moov").copied() else { return out };
+    let Ok(data) = f.region(moov.start, moov.end - moov.start, "moov") else { return out };
+    let moov = rel(&moov);
+    let Some(udta) = children(&data, &moov).ok().and_then(|k| child(&k, b"udta").copied()) else { return out };
+    let Some(chpl) = children(&data, &udta).ok().and_then(|k| child(&k, b"chpl").copied()) else { return out };
+    let mut r = body(&data, &chpl);
     let Ok((version, _)) = full(&mut r) else { return out };
     if version == 1 && r.skip(4).is_err() {
         return out;
@@ -1119,27 +1247,30 @@ fn chpl_chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPT
 /// STRIACHAPTERSMKV (SR9096) / STRIACHAPTERSQTPROBE (SR10149): the file's chapters as (start ns, title, end ns): its
 /// `chpl`, else its QuickTime chapter track; empty when it has neither.
 pub fn chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> {
-    let nero = chpl_chapters(data);
+    let f = &mut Fetch::slice(data); // DEMUX-READ-SPANS (SR1423): the one walk, over the bytes in hand
+    let nero = chpl_chapters(f);
     if !nero.is_empty() {
         return nero;
     }
-    qt_chapters(data)
+    qt_chapters(f)
 }
 
 /// STRIACHAPTERSQTPROBE (SR10149): the chapter track a `tref/chap` names, one triple per sample, in file order. A sample
 /// cut short or outside the file keeps the chapters read so far; a moov `parse_moov` refuses gives none. The movie's `moof`s are walked too (STRIACHAPTERSQTMORE SR10184).
-fn qt_chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> {
+fn qt_chapters(f: &mut Fetch) -> Vec<(i64, String, Option<i64>)> {
     let mut out = Vec::new();
-    let top = boxes_partial(data);
-    let Some(moov) = child(&top, b"moov") else { return out };
-    let Ok(kids) = children(data, moov) else { return out };
-    let Some(id) = kids.iter().filter(|b| &b.kind == b"trak").find_map(|t| chap_ref(data, t)) else { return out };
-    let Ok(mut m) = parse_moov(data, moov) else { return out };
-    qt_moofs(data, &top, &mut m); // STRIACHAPTERSQTMORE (SR10184): chapter samples a moof carries
+    let Ok(top) = boxes_partial(f) else { return out };
+    let Some(moov) = child(&top, b"moov").copied() else { return out };
+    let Ok(data) = f.region(moov.start, moov.end - moov.start, "moov") else { return out };
+    let moov = rel(&moov);
+    let Ok(kids) = children(&data, &moov) else { return out };
+    let Some(id) = kids.iter().filter(|b| &b.kind == b"trak").find_map(|t| chap_ref(&data, t)) else { return out };
+    let Ok(mut m) = parse_moov(&data, &moov) else { return out };
+    qt_moofs(f, &top, &mut m); // STRIACHAPTERSQTMORE (SR10184): chapter samples a moof carries
     let Some(t) = m.traks.iter().find(|t| t.track.id == id) else { return out };
     for s in &t.samples {
-        let from = s.offset as usize;
-        let Some(bytes) = data.get(from..from.saturating_add(s.size as usize)) else { break };
+        let Ok(bytes) = f.region(s.offset as usize, s.size as usize, "chapter sample") else { break };
+        let bytes = &bytes[..];
         let mut r = Reader::new(bytes);
         let Ok(len) = r.u16() else { break };
         let Ok(title) = r.bytes(len as usize) else { break };
@@ -1167,9 +1298,10 @@ fn chap_ref(data: &[u8], trak: &BoxHeader) -> Option<u32> {
 // refuses ends the walk with nothing said: the samples read so far stay (owed NLE-CHAPTERS-QT-MOOF-REFUSED).
 
 /// STRIACHAPTERSQTMORE (SR10184): every top-level `moof` through [`parse_moof`], in file order, onto the moov's traks.
-fn qt_moofs(data: &[u8], top: &[BoxHeader], m: &mut Moov) {
-    for f in top.iter().filter(|b| &b.kind == b"moof") {
-        if parse_moof(data, f, &mut m.traks, &m.trex).is_err() {
+fn qt_moofs(f: &mut Fetch, top: &[BoxHeader], m: &mut Moov) {
+    for b in top.iter().filter(|b| &b.kind == b"moof") {
+        let Ok(r) = f.region(b.start, b.end - b.start, "moof") else { break };
+        if parse_moof(&r, &rel(b), &mut m.traks, &m.trex, b.start).is_err() {
             break;
         }
     }
@@ -1197,3 +1329,32 @@ fn utf16(b: &[u8], be: bool) -> String {
     }
     s
 }
+
+// ---- DEMUX-LYING (LEDGER SR1422): the times a lying file can overflow (named tail block) ----
+// Every time the tables add up is checked: a file whose numbers do not fit an i64 is refused by name, never wrapped
+// (release) or panicked on (debug). A file whose numbers fit reads exactly as before.
+
+/// An edit list whose durations or media times do not fit.
+const OVER_EDIT: &str = "edit list times overflow";
+/// Decode times (stts / tfdt + trun durations) that do not fit.
+const OVER_TIME: &str = "decode times overflow";
+
+/// `dts + cto - shift`, checked: the presentation time of a sample.
+fn pts_of(dts: i64, cto: i64, shift: i64) -> Result<i64, Error> {
+    dts.checked_add(cto).and_then(|t| t.checked_sub(shift)).ok_or(Error::Invalid("presentation times overflow"))
+}
+
+// ---- DEMUX-READ-SPANS (LEDGER SR1423): the file walk through the window (named tail block) ----
+
+/// The box whose header starts at `p` of the file (inside `[.., to)`), its header read through the window.
+fn head_at(f: &mut Fetch, p: usize, to: usize) -> Result<BoxHeader, Error> {
+    box_head(f.get(p, (to - p).min(32))?, p, to)
+}
+
+/// `b` as the header of its own region (the box read whole: positions from its first byte).
+fn rel(b: &BoxHeader) -> BoxHeader {
+    BoxHeader { kind: b.kind, start: 0, body: b.body - b.start, end: b.end - b.start }
+}
+
+/// The lazy index rule's refusal: a span the index names does not begin a `moof`.
+pub(crate) const NOT_A_MOOF: &str = "the index names a position that holds no moof";

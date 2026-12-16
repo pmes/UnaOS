@@ -1,0 +1,8 @@
+# SOURCECADENCE (SR1417) go-red: two mutations of schedule.rs, one run of `cargo test -p timeline_core --test cadence`, restored after
+mutation 1: schedule.rs:1692 `None => at.extend(first.saturating_add(1)..last),` -> `None => {}` (drop the no-times fallback)
+mutation 2: schedule.rs:1734 `ticks.sort_unstable();` -> removed (stop sorting a lying list)
+result: 7 passed; 2 failed:
+  sourcecadence_falls_back_to_the_grid ... FAILED (cadence.rs:75)
+  sourcecadence_lying_source_is_sorted_deduped_and_bounded ... FAILED (cadence.rs:129)
+restored from a copy; the restored file is the one built and committed (the whole-crate runs after it are green).
+no_std: `cargo check -p timeline_core --no-default-features` rc=0 (no_std + alloc, 9 warnings, all pre-existing).

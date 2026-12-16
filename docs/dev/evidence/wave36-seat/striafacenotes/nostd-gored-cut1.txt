@@ -1,0 +1,5 @@
+NO_STD GO-RED commit 1: 'use std::time::Instant;' added to face/info.rs, sha256 before ab00c02ddee3b399c680c5d7b8388d2a95a2092e76a49063079e61e1d33517b0
+error[E0433]: cannot find module or crate `std` in this scope
+error: could not compile `timeline_core` (lib) due to 1 previous error; 5 warnings emitted
+rc=101
+restored equal=yes

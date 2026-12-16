@@ -1,0 +1,376 @@
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:569:106
+    |
+558 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+569 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6898:9
+     |
+6898 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6898 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6898:9
+     |
+6898 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6898 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6904:9
+     |
+6904 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6904 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6904:9
+     |
+6904 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6904 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+warning: unnecessary parentheses around `if` condition
+    --> handlers/stria/src/nle_face.rs:8718:121
+     |
+8718 | ..."{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" })));
+     |                                           ^                                               ^
+     |
+     = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+     |
+8718 -                 self.note = track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" })));
+8718 +                 self.note = track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if if word == "solo" { tr.solo } else { tr.muted } { "on" } else { "off" })));
+     |
+
+warning: unused variable: `frac`
+    --> handlers/stria/src/nle_face.rs:1385:9
+     |
+1385 |     let frac = |db: f64| view::db_frac(db, METER_VIEW_DB); // STRIACLIPGAINFACE (SR838): the ONE dB map, lifted to timeline_core view
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_frac`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `pan_mix` is never used
+    --> handlers/stria/src/nle.rs:1278:4
+     |
+1278 | fn pan_mix(pan_cq8: i8, ch: usize) -> [i64; 2] {
+     |    ^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `laid` is never read
+   --> handlers/stria/src/nle_face.rs:204:5
+    |
+155 | pub struct Face {
+    |            ---- field in this struct
+...
+204 |     laid: Option<String>, keys: Vec<(String, &'static str)>, looping: bool, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's...
+    |     ^^^^
+
+warning: method `hover_moved` is never used
+    --> handlers/stria/src/nle_face.rs:2779:8
+     |
+2756 | impl Face {
+     | --------- method in this implementation
+...
+2779 |     fn hover_moved(&mut self, was: Option<(usize, usize)>) -> bool {
+     |        ^^^^^^^^^^^
+
+warning: method `laid_line` is never used
+    --> handlers/stria/src/nle_face.rs:6255:8
+     |
+6238 | impl Face {
+     | --------- method in this implementation
+...
+6255 |     fn laid_line(&self, w: &str) -> Option<String> {
+     |        ^^^^^^^^^
+
+warning: method `want` is never used
+    --> handlers/stria/src/nle_face.rs:9481:8
+     |
+9479 | impl Thumbs {
+     | ----------- method in this implementation
+9480 |     /// STRIATHUMBNAILSTHREE (SR9044): mark `(src, tick)` wanted by this paint; true when it is keyed already.
+9481 |     fn want(&mut self, src: timeline_core::SourceId, tick: i64) -> bool {
+     |        ^^^^
+
+warning: constant `ENTRY_ELLIPSIS` is never used
+     --> handlers/stria/src/nle_face.rs:14536:7
+      |
+14536 | const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
+      |       ^^^^^^^^^^^^^^
+
+warning: `stria` (lib) generated 8 warnings (run `cargo fix --lib -p stria` to apply 2 suggestions)
+warning: unused variable: `n`
+    --> handlers/stria/tests/nle.rs:4662:9
+     |
+4662 |     let n = VERBS.len();
+     |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `n`
+    --> handlers/stria/tests/nle.rs:6032:9
+     |
+6032 |     let n = VERBS.len();
+     |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `n`
+     --> handlers/stria/tests/nle.rs:14499:9
+      |
+14499 |     let n = VERBS.len();
+      |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:19632:9
+      |
+19632 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:19683:9
+      |
+19683 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:19709:9
+      |
+19709 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:20509:9
+      |
+20509 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:21253:9
+      |
+21253 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:21679:9
+      |
+21679 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:21986:9
+      |
+21986 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:22643:9
+      |
+22643 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `n`
+     --> handlers/stria/tests/nle.rs:22732:9
+      |
+22732 |     let n = VERBS.len();
+      |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `p`
+     --> handlers/stria/tests/nle.rs:22772:9
+      |
+22772 |     let p = VERBS.iter().position(|w| *w == "copy-here").expect("copy-here");
+      |         ^ help: if this is intentional, prefix it with an underscore: `_p`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23029:9
+      |
+23029 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `n`
+     --> handlers/stria/tests/nle.rs:23063:9
+      |
+23063 |     let n = VERBS.len();
+      |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23194:9
+      |
+23194 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23228:9
+      |
+23228 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `n`
+     --> handlers/stria/tests/nle.rs:23369:9
+      |
+23369 |     let n = VERBS.len();
+      |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23540:9
+      |
+23540 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23592:9
+      |
+23592 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23756:9
+      |
+23756 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23785:9
+      |
+23785 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:24499:9
+      |
+24499 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:24827:9
+      |
+24827 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `n`
+     --> handlers/stria/tests/nle.rs:24953:9
+      |
+24953 |     let n = VERBS.len();
+      |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:26009:9
+      |
+26009 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `n`
+     --> handlers/stria/tests/nle.rs:26151:9
+      |
+26151 |     let n = VERBS.len();
+      |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:26733:9
+      |
+26733 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: `stria` (test "nle") generated 28 warnings (run `cargo fix --test "nle" -p stria` to apply 28 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 0.13s
+     Running tests/nle.rs (<scratch>/tgt-striafacepress/debug/build/stria/4d0407afbb5e7fb1/out/nle-4d0407afbb5e7fb1)
+
+running 1 test
+test striaentryusage_bare_word_refused_with_usage ... FAILED
+
+failures:
+
+---- striaentryusage_bare_word_refused_with_usage stdout ----
+[fonts] discover files=109 bytes_read=0 faces=110 ms=6 cache=hit
+[fonts] fallback faces=79 bytes_read=0 ms=30
+
+thread 'striaentryusage_bare_word_refused_with_usage' (25271) panicked at handlers/stria/tests/nle.rs:19881:13:
+assertion `left == right` failed: row 49 outside the message row is untouched
+  left: [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]
+ right: [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 14, 14, 16, 255, 105, 105, 118, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 50, 50, 56, 255, 71, 71, 80, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<&[u8], &[u8]>
+   4: nle::striaentryusage_bare_word_refused_with_usage
+   5: nle::striaentryusage_bare_word_refused_with_usage::{closure#0}
+   6: <nle::striaentryusage_bare_word_refused_with_usage::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    striaentryusage_bare_word_refused_with_usage
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1393 filtered out; finished in 0.20s
+
+error: test failed, to rerun pass `-p stria --test nle`

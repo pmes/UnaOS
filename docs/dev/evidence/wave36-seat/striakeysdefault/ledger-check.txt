@@ -1,0 +1,8 @@
+# ledger-check.sh verdict lines: cut 30b243bcb, then the commit tree
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3745 rows:
+GATE-BRANCH: RED — 2440 finding(s):
+FIRMWARE: census=git files=4 pins=4 digests=12 other=0 findings=0 -> PASS
+
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3747 rows:
+GATE-BRANCH: RED — 2441 finding(s):
+FIRMWARE: census=git files=4 pins=4 digests=12 other=0 findings=0 -> PASS

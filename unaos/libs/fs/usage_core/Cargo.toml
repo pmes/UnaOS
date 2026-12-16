@@ -1,0 +1,35 @@
+[package]
+name = "usage_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "Where a volume's space went: the usage model (blocks held, the hidden parts), the outdated-first removal plan, the full-save answer, the fit check before a big job, the treemap geometry and the interactive by-size view, shared by Amber Bytes, Matrix's Finder and the UnaOS face."
+
+# AMBERUSAGE (LEDGER SR1357; R139, R140, R141). CHARTER: Amber Bytes (Disks, widened by R139) owns the volume side
+# (totals, the hidden parts, the fit check, the full-save answer); the by-size VIEW is a mode of Matrix's Finder
+# (R140). Seam `shared-core`, the midden_core / matrix_core shape: `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`,
+# a member of the ROOT host workspace (handlers/amber_bytes and handlers/matrix link it, the host tests run here).
+# The walk is an EXTENSION of matrix_core's one Volume seam (`Held: matrix_core::Volume`), never a second walker.
+# Dependencies: in-tree no_std cores only. `unafs` (no_std, default-features off) is optional: the UnaFS adapter
+# lives here because both the host image path and the UnaOS face need it.
+[dependencies]
+matrix_core = { path = "../matrix_core" }
+type_core = { path = "../../sys/type_core" }
+trash_core = { path = "../trash_core" }
+palette_core = { path = "../../sys/palette_core" }
+una-abi = { path = "../../../crates/una-abi" }
+unafs = { path = "../unafs", default-features = false, optional = true }
+
+[features]
+default = []
+unafs = ["dep:unafs"]
+
+# The integration tests run the UnaFS adapter (this crate with its own `unafs` feature) on images they build with
+# the std unafs, and pin a frame with pixel_core's PNG encoder and crypto_core's SHA-256.
+[dev-dependencies]
+usage_core = { path = ".", features = ["unafs"] }
+unafs = { path = "../unafs" }
+pixel_core = { path = "../../media/pixel_core" }
+crypto_core = { path = "../../sys/crypto_core" }
+# The labelled frames for Peter draw their words with the kernel's own text engine and the repo's Inter (never pinned).
+font_core = { path = "../../text/font_core" }

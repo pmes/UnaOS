@@ -1,0 +1,376 @@
++ 2026-12-16T19:11:47Z load=5.69 cargo check -p stria --tests
+   Compiling pkg-config v0.3.34
+    Checking audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+   Compiling alsa-sys v0.4.0
+    Checking tokio v1.54.1
+   Compiling cpal v0.18.2
+    Checking bitflags v2.13.2
+    Checking cfg-if v1.0.5
+    Checking alsa v0.11.0
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+    Checking dasp_sample v0.11.0
+    Checking keyname_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/sys/keyname_core)
+    Checking timeline_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/timeline_core)
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+    Checking bandy v0.1.0 (/home/user/exec/demuxspans/libs/bandy)
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+    Checking h264enc_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/h264enc_core)
+    Checking ringbuf v0.5.3
+    Checking font_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/text/font_core)
+    Checking text_host v0.1.0 (/home/user/exec/demuxspans/libs/text_host)
+    Checking export_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/export_core)
+    Checking resonance v0.1.0 (/home/user/exec/demuxspans/libs/resonance)
+    Checking gneiss_pal v0.1.0 (/home/user/exec/demuxspans/libs/gneiss_pal)
+    Checking stria v0.1.0 (/home/user/exec/demuxspans/handlers/stria)
+warning: unnecessary parentheses around `if` condition
+    --> handlers/stria/src/nle_face.rs:8350:124
+     |
+8350 | ..."{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+     |                                           ^                                               ^
+     |
+     = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+     |
+8350 -                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+8350 +                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if if word == "solo" { tr.solo } else { tr.muted } { "on" } else { "off" }))));
+     |
+
+warning: unused variable: `frac`
+    --> handlers/stria/src/nle_face.rs:1376:9
+     |
+1376 |     let frac = |db: f64| view::db_frac(db, METER_VIEW_DB); // STRIACLIPGAINFACE (SR838): the ONE dB map, lifted to timeline_core view
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_frac`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `laid` is never read
+   --> handlers/stria/src/nle_face.rs:202:5
+    |
+155 | pub struct Face {
+    |            ---- field in this struct
+...
+202 |     laid: Option<String>, keys: Vec<(String, &'static str)>, looping: bool, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's...
+    |     ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `hover_moved` is never used
+    --> handlers/stria/src/nle_face.rs:2738:8
+     |
+2715 | impl Face {
+     | --------- method in this implementation
+...
+2738 |     fn hover_moved(&mut self, was: Option<(usize, usize)>) -> bool {
+     |        ^^^^^^^^^^^
+
+warning: method `laid_line` is never used
+    --> handlers/stria/src/nle_face.rs:6012:8
+     |
+5995 | impl Face {
+     | --------- method in this implementation
+...
+6012 |     fn laid_line(&self, w: &str) -> Option<String> {
+     |        ^^^^^^^^^
+
+warning: method `want` is never used
+    --> handlers/stria/src/nle_face.rs:9049:8
+     |
+9047 | impl Thumbs {
+     | ----------- method in this implementation
+9048 |     /// STRIATHUMBNAILSTHREE (SR9044): mark `(src, tick)` wanted by this paint; true when it is keyed already.
+9049 |     fn want(&mut self, src: timeline_core::SourceId, tick: i64) -> bool {
+     |        ^^^^
+
+warning: constant `ENTRY_ELLIPSIS` is never used
+     --> handlers/stria/src/nle_face.rs:13726:7
+      |
+13726 | const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
+      |       ^^^^^^^^^^^^^^
+
+warning: `stria` (lib) generated 7 warnings (run `cargo fix --lib -p stria` to apply 2 suggestions)
+warning: unused import: `synth_source`
+  --> handlers/stria/tests/nle_export.rs:19:73
+   |
+19 | use stria::nle::{RenderSink, SYNTH_RATE, Sources, render, synth_sample, synth_source};
+   |                                                                         ^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `SourceId`
+  --> handlers/stria/tests/nle_export.rs:22:33
+   |
+22 | use timeline_core::{Clip, Kind, SourceId, Timeline};
+   |                                 ^^^^^^^^
+
+warning: `stria` (test "nle_export") generated 2 warnings (run `cargo fix --test "nle_export" -p stria` to apply 2 suggestions)
+warning: `stria` (lib test) generated 5 warnings (5 duplicates)
+warning: unused variable: `n`
+    --> handlers/stria/tests/nle.rs:4683:9
+     |
+4683 |     let n = VERBS.len();
+     |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `n`
+    --> handlers/stria/tests/nle.rs:6059:9
+     |
+6059 |     let n = VERBS.len();
+     |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `n`
+     --> handlers/stria/tests/nle.rs:14551:9
+      |
+14551 |     let n = VERBS.len();
+      |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:19687:9
+      |
+19687 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:19738:9
+      |
+19738 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:19764:9
+      |
+19764 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:20564:9
+      |
+20564 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:21308:9
+      |
+21308 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:21734:9
+      |
+21734 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:22041:9
+      |
+22041 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:22700:9
+      |
+22700 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `n`
+     --> handlers/stria/tests/nle.rs:22789:9
+      |
+22789 |     let n = VERBS.len();
+      |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `p`
+     --> handlers/stria/tests/nle.rs:22829:9
+      |
+22829 |     let p = VERBS.iter().position(|w| *w == "copy-here").expect("copy-here");
+      |         ^ help: if this is intentional, prefix it with an underscore: `_p`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23088:9
+      |
+23088 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `n`
+     --> handlers/stria/tests/nle.rs:23122:9
+      |
+23122 |     let n = VERBS.len();
+      |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23253:9
+      |
+23253 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23287:9
+      |
+23287 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `n`
+     --> handlers/stria/tests/nle.rs:23428:9
+      |
+23428 |     let n = VERBS.len();
+      |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23599:9
+      |
+23599 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23651:9
+      |
+23651 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23815:9
+      |
+23815 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:23844:9
+      |
+23844 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:24558:9
+      |
+24558 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:24886:9
+      |
+24886 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `n`
+     --> handlers/stria/tests/nle.rs:25012:9
+      |
+25012 |     let n = VERBS.len();
+      |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:26070:9
+      |
+26070 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: unused variable: `n`
+     --> handlers/stria/tests/nle.rs:26214:9
+      |
+26214 |     let n = VERBS.len();
+      |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `pos`
+     --> handlers/stria/tests/nle.rs:26796:9
+      |
+26796 |     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+      |         ^^^ help: if this is intentional, prefix it with an underscore: `_pos`
+
+warning: `stria` (test "nle") generated 28 warnings (run `cargo fix --test "nle" -p stria` to apply 28 suggestions)
+    Finished `dev` profile [unoptimized] target(s) in 32.07s
+rc=0

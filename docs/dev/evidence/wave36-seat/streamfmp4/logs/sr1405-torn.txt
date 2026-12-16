@@ -1,0 +1,16 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 6.02s
+     Running tests/torn_moof.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/8b6d2e6c59626851/out/torn_moof-8b6d2e6c59626851)
+
+running 3 tests
+test torn_moof_cut_inside_the_moov_refuses ... ok
+test torn_moof_every_cut_opens_the_whole_fragments ... one_shot: 10117 B, cuts 1085..=10117, 8 fragments; mismatches (first 6): []
+one_shot_mfra: 10417 B, cuts 1085..=10417, 8 fragments; mismatches (first 6): []
+one_shot_sidx: 10253 B, cuts 1085..=10253, 8 fragments; mismatches (first 6): []
+streamed: 6889 B, cuts 1069..=6889, 4 fragments; mismatches (first 6): []
+ok
+test torn_moof_zero_hole_refused_zero_tail_opens ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.47s
+
