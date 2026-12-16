@@ -371,6 +371,10 @@ fn filefacts_seek_points_measured() {
         let mut d = ac::Decoder::open_bytes(b.clone()).unwrap();
         let p = d.seek(300).unwrap();
         println!("FILEFACTS seek {name}: {:?}", p.map(|p| (p.table, p.exact, p.sample, p.landed)));
+        if name == "mp3" {
+            // MP3-FAST (SR1440): was ("cbr", false, 12719, 13230), an estimate; now the walk's table, exact
+            assert_eq!(p.map(|p| (p.table, p.exact, p.landed)), Some(("frames", true, 13230)));
+        }
     }
 }
 
@@ -534,7 +538,21 @@ fn filefacts_cost_two_hours_mp3_counted() {
     while b.len() / MP3_LEN * 1152 < 2 * 3600 * 44_100 {
         b.extend_from_slice(&one);
     }
-    time_open("mp3 2 h (decode count)", b);
+    time_open("mp3 2 h (header walk, MP3-FAST)", b.clone());
+    // MP3-FAST (SR1441): a run from 1 h in, through the render (the door's exact seek)
+    let tl0 = Timeline::new(25);
+    let mut src = Sources::new(&tl0);
+    src.add(SourceId(0), b).unwrap();
+    let d = src.duration(SourceId(0)).unwrap();
+    let mut tl = Timeline::new(25);
+    let s = tl.add_source("M", d);
+    let t = tl.add_track(Kind::Audio);
+    tl.tracks[t].clips = vec![Clip::new(s, 0, d, 0)];
+    let at = 3600 * 25;
+    let t0 = std::time::Instant::now();
+    let mut sink = Pcm::default();
+    render(&tl, at..at + 1, &src, &mut sink).unwrap();
+    println!("FILEFACTS cost mp3 2 h: a run from 1 h in (one tick rendered) {:.3} s, {} samples", t0.elapsed().as_secs_f64(), sink.pcm.len());
 }
 
 /// 2 h of ADTS (no stated length: learnt by the decoder's header walk).

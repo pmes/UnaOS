@@ -7,7 +7,8 @@
 //! (MPEG-1/2/2.5 Layer III, count1 spectra, a bit reservoir laid as a FIFO up to the most main_data_begin can reach);
 //! nothing is fetched.
 
-use audio_core::{AudioDecoder, Decoder, Read};
+use audio_core::{AudioDecoder, Decoder, Read, SeekPoint};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -83,6 +84,9 @@ impl Opts {
             _ => [11025, 12000, 8000],
         };
         t[self.sri as usize]
+    }
+    fn spf(&self) -> usize {
+        if self.lsf() { 576 } else { 1152 }
     }
     fn len(&self, bi: u8) -> usize {
         if bi == 0 {
@@ -372,6 +376,109 @@ fn mp3fast_length_is_what_the_decode_delivers() {
     }
 }
 
+// ---- test 2: a run from any point equals the whole decode's slice ----
+
+struct SeekFile {
+    name: &'static str,
+    bytes: Vec<u8>,
+    /// Accepted frames' offsets (into `bytes`).
+    offs: Vec<usize>,
+    spf: u64,
+    skip0: u64,
+    extra: Vec<u64>,
+}
+
+fn seek_files() -> Vec<SeekFile> {
+    let mk = |name, o: &Opts, head: Option<Vec<u8>>, skip0: u64, extra: Vec<u64>| {
+        let (f, offs) = frames(o);
+        let h = head.unwrap_or_default();
+        let offs = offs.iter().map(|x| x + h.len()).collect();
+        let mut b = h;
+        b.extend(f);
+        SeekFile { name, bytes: b, offs, spf: o.spf() as u64, skip0, extra }
+    };
+    let cbr = Opts::new(3, 0, 2, 9, 120);
+    let mut vbr = Opts::new(3, 0, 2, 9, 120);
+    vbr.rates = (0..120).map(|i| [5u8, 9, 11, 14, 7, 3, 1][i % 7]).collect();
+    vbr.reservoir = true;
+    vbr.quads = 12;
+    vbr.seed = 3;
+    let mut m2 = Opts::new(2, 0, 2, 8, 200);
+    m2.reservoir = true;
+    m2.quads = 18;
+    let mut m25 = Opts::new(0, 2, 1, 4, 200);
+    m25.reservoir = true;
+    m25.quads = 20;
+    // the most a main_data_begin reaches: 32 kbit/s, 48 kHz, stereo: 96-byte frames, 60 bytes of main data, a FIFO
+    // that settles at main_data_begin = 511 (9 frames back)
+    let mut max = Opts::new(3, 1, 2, 1, 240);
+    max.reservoir = true;
+    max.quads = 20;
+    max.seed = 4;
+    let mut maxr = max.clone();
+    maxr.refuse = vec![120, 130, 133, 134, 144, 170];
+    let (fc, offc) = frames(&cbr);
+    let (fv, offv) = frames(&vbr);
+    let lame = xing(&cbr, 9, 120, Some((&offc, fc.len())), Some((576, 1000)));
+    let vb = vbri(&vbr, 14, &offv, fv.len(), 4);
+    let spf1 = 1152u64;
+    vec![
+        mk("cbr", &cbr, None, 0, vec![]),
+        mk("cbr + Xing TOC + LAME", &cbr, Some(lame), 576 + 529, vec![]),
+        mk("vbr (reservoir)", &vbr, None, 0, vec![]),
+        mk("vbr + VBRI", &vbr, Some(vb), 0, vec![]),
+        mk("MPEG-2 (reservoir)", &m2, None, 0, vec![]),
+        mk("MPEG-2.5 mono (reservoir)", &m25, None, 0, vec![]),
+        mk("max reservoir", &max, None, 0, vec![]),
+        // refused frames inside the pre-roll window (130, 133, 134) and directly before the target frame (144 -> 145)
+        mk("max reservoir + refused", &maxr, None, 0, vec![121 * spf1 - 1, 135 * spf1, 139 * spf1 + 17, 145 * spf1, 145 * spf1 + 600, 171 * spf1]),
+    ]
+}
+
+fn run_from(b: &[u8], t: u64) -> (SeekPoint, Vec<f32>) {
+    let mut d = open(b);
+    let p = d.seek_sample(t).expect("seeks").expect("a seek point");
+    (p, rest(&mut d))
+}
+
+#[test]
+fn mp3fast_seek_is_sample_exact_from_any_point() {
+    let mut dist: BTreeMap<String, BTreeMap<u64, u32>> = BTreeMap::new();
+    for f in seek_files() {
+        let (ch, all) = whole(&f.bytes);
+        let len = (all.len() / ch) as u64;
+        let spf = f.spf;
+        let mut points: Vec<u64> = vec![0, 1, 7, spf - 1, spf, spf + 1, 2 * spf + 5, 3 * spf + spf / 2, 5 * spf, 8 * spf + 3, 11 * spf - 1];
+        for i in [20u64, 33, 57, 64, 65, 90] {
+            let r = i * spf;
+            if r >= f.skip0 {
+                points.extend([r - f.skip0, r - f.skip0 + 1, r - f.skip0 + spf / 2 + 3]);
+            }
+        }
+        // the end (C5): the last frame, total - 1, total, past the end
+        let last = (len + f.skip0 - 1) / spf * spf;
+        points.extend([last.saturating_sub(f.skip0), len - 1, len, len + 5000]);
+        points.extend(&f.extra);
+        for t in points {
+            let (p, got) = run_from(&f.bytes, t);
+            assert!(p.exact, "{} from {t}: exact", f.name);
+            let want = if t >= len { &all[all.len()..] } else { &all[t as usize * ch..] };
+            assert!(got == want, "{} from {t} ({:?}): {} samples, want {} (first difference at {:?})", f.name, p, got.len(), want.len(), got.iter().zip(want.iter()).position(|(a, b)| a != b));
+            if t < len {
+                assert_eq!(p.table, "frames", "{} from {t}", f.name);
+                let k = (t + f.skip0) / spf;
+                let j = if p.sample == 0 { 0 } else { f.offs.iter().position(|&o| o as u64 == p.byte).expect("a frame start") as u64 };
+                *dist.entry(f.name.to_string()).or_default().entry(k - j).or_default() += 1;
+            } else {
+                assert_eq!((p.table, p.landed), ("end", len), "{} from {t}: the named end", f.name);
+            }
+        }
+    }
+    for (name, d) in &dist {
+        println!("MP3FAST pre-roll {name}: {}", d.iter().map(|(k, n)| format!("{k} frames x{n}")).collect::<Vec<_>>().join(", "));
+    }
+}
+
 // ---- test 3: the walk is lazy, once, and capped by the caller ----
 
 struct Counting {
@@ -413,10 +520,19 @@ fn mp3fast_walk_is_lazy_once_and_capped() {
     assert!(walked >= b.len() as u64, "the walk read the file: {walked}");
     assert_eq!(d.length(u64::MAX).unwrap(), Some(5000 * 1152));
     assert_eq!(read.load(Ordering::Relaxed), walked, "a second length() reads nothing");
+    let p = d.seek_sample(2500 * 1152 + 3).unwrap().unwrap();
+    assert!(p.exact);
+    assert!(read.load(Ordering::Relaxed) - walked < 2 << 20, "a seek after the walk reads a window, not the file");
     println!("MP3FAST reads: open {at_open}, walk {}, file {}", walked - at_open, b.len());
-    // the caller's cap: past it, no length
+    // the caller's cap: past it, no length; a seek on a stream walked past its cap is today's estimate (pinned)
     let mut d = open(&b);
     assert_eq!(d.length(10).unwrap(), None);
+    let p = d.seek_sample(2500 * 1152).unwrap().unwrap();
+    assert_eq!((p.table, p.exact), ("cbr", false), "past the cap: today's estimate");
+    let mut d = open(&b);
+    d.set_cap(10);
+    let p = d.seek_sample(2500 * 1152).unwrap().unwrap();
+    assert_eq!((p.table, p.exact), ("cbr", false), "an unwalked stream's seek takes the same cap");
 }
 
 // ---- test 4: hostile input ----
@@ -460,5 +576,11 @@ fn mp3fast_cost_two_hours() {
     let n = d.length(u64::MAX).unwrap().unwrap();
     let walk = t.elapsed();
     let bytes = read.load(Ordering::Relaxed);
-    println!("MP3FAST cost 2 h: {} bytes, {} samples, walk {:.3} s reading {} bytes", b.len(), n, walk.as_secs_f64(), bytes);
+    let w = d.walked().unwrap();
+    let t = std::time::Instant::now();
+    let p = d.seek_sample(3600 * 44_100).unwrap().unwrap();
+    let mut buf = vec![0f32; 4096 * 2];
+    d.next(&mut buf).unwrap();
+    let seek = t.elapsed();
+    println!("MP3FAST cost 2 h: {} bytes, {} samples, walk {:.3} s reading {} bytes, table {} bytes, seek to 1 h + first block {:.4} s ({:?})", b.len(), n, walk.as_secs_f64(), bytes, w.table_bytes(), seek.as_secs_f64(), p);
 }

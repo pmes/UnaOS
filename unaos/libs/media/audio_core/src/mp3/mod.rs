@@ -1050,13 +1050,22 @@ impl Source for Mp3Stream {
     /// (frame counts: exact), the Xing TOC (a byte fraction per percent of the time: an estimate), or the first
     /// frame's bitrate (CBR: an estimate). The pre-roll frames' PCM is dropped.
     fn seek(&mut self, t: u64) -> Result<Option<SeekPoint>> {
-        self.seek_estimate(t)
+        // MP3-FAST (SR1440): sample-exact from the walk's table; a stream not walkable (past the cap, unseekable) takes
+        // today's estimate
+        if !self.ensure_walk()? { return self.seek_estimate(t); }
+        self.seek_exact(t).map(Some)
     }
     fn length(&mut self, max_frames: u64) -> Result<Option<u64>> {
         self.cap = max_frames;
         Ok(if self.ensure_walk()? { self.walk.as_ref().map(|w| w.length) } else { None })
     }
     fn set_cap(&mut self, max_frames: u64) { self.cap = max_frames; }
+    fn walked(&self) -> Option<Walk> { self.walk.clone() }
+    fn adopt(&mut self, w: Walk) {
+        self.total = Some(w.length);
+        self.walk = Some(w);
+        self.over = None;
+    }
 }
 
 impl Mp3Stream {
@@ -1120,6 +1129,76 @@ impl Mp3Stream {
         Ok(Some(Walk { length, accepted: a, raw, table: alloc::sync::Arc::new(table) }))
     }
 
+    /// MP3-FAST (LEDGER SR1440): restart so the next block starts at output sample `t` exactly. The target frame `k`
+    /// (an ACCEPTED-frame index) depends on the spectra of the two granules before its own (MPEG-1: frame k-1; LSF:
+    /// frames k-2 and k-1): the IMDCT overlap and the synthesis window's 16 slots. A spectrum is the full decode's when
+    /// its frame's main_data_begin bytes are in the reservoir, which only ACCEPTED frames feed. So the restart is the
+    /// LATEST accepted frame j at or before the first needed frame whose accepted frames up to each needed frame f hold
+    /// main_data_begin(f) bytes, checked until the frames after it hold the most a main_data_begin can reach (511 bytes,
+    /// LSF 255). No such j at or after a table entry: the entry before; none at all: the decode's own top (frame 0).
+    fn seek_exact(&mut self, t: u64) -> Result<SeekPoint> {
+        let w = self.walk.clone().expect("walked");
+        self.dec.reset();
+        if t >= w.length {
+            // the named end: nothing more to deliver
+            self.done = true;
+            self.skip = 0;
+            self.emitted = w.length;
+            let end = self.s.len().unwrap_or(0);
+            return Ok(SeekPoint { byte: end, sample: w.length, exact: true, table: "end", landed: w.length });
+        }
+        let spf = self.first.samples() as u64;
+        let k = (t + self.skip0) / spf;
+        let (need, reach) = if self.first.lsf() { (2, 255usize) } else { (1, 511usize) };
+        let f0 = k.saturating_sub(need);
+        let mut c = f0 / WALK_STRIDE;
+        let j = loop {
+            let fr = self.collect(&w, c, f0, k, reach)?;
+            if let Some(j) = pick(&fr, f0) { break Some(j); }
+            if c == 0 { break None; }
+            c -= 1;
+        };
+        let (ji, at) = match j {
+            Some((ji, at)) if ji > 0 => (ji, at),
+            _ => (0, self.first_byte),
+        };
+        if ji == 0 {
+            self.to_top()?;
+        } else {
+            self.s.seek(at)?;
+            self.in_sync = true; // a table frame is a known frame start
+        }
+        let raw = ji * spf;
+        self.skip = self.skip0.saturating_sub(raw);
+        self.emitted = raw.saturating_sub(self.skip0);
+        self.done = false;
+        self.dec.reset();
+        Ok(SeekPoint { byte: at, sample: self.emitted, exact: true, table: "frames", landed: self.emitted })
+    }
+
+    /// The accepted frames from table entry `c` on: (index, offset, main length, main_data_begin), until the frames from
+    /// `f0` hold `reach` bytes past `k` (or the stream ends).
+    fn collect(&mut self, w: &Walk, c: u64, f0: u64, k: u64, reach: usize) -> Result<Vec<(u64, u64, usize, usize)>> {
+        let mut idx = c * WALK_STRIDE;
+        if c == 0 {
+            self.to_top()?;
+        } else {
+            let at = w.table.get(c as usize).copied().unwrap_or(self.first_byte);
+            self.s.seek(at)?;
+            self.in_sync = true;
+        }
+        let mut out = Vec::new();
+        let mut held = 0usize;
+        while let Some(f) = self.take_frame()? {
+            let Some((main, mdb)) = f.main else { continue };
+            out.push((idx, f.at, main, mdb));
+            if idx >= f0 { held += main; }
+            if idx >= k && held >= reach { break; }
+            idx += 1;
+        }
+        Ok(out)
+    }
+
     /// SEEKTABLE (rmbp B433): today's estimate, for a stream the walk cannot serve.
     fn seek_estimate(&mut self, t: u64) -> Result<Option<SeekPoint>> {
         let spf = self.first.samples() as u64;
@@ -1163,6 +1242,21 @@ impl Mp3Stream {
         self.emitted = sample;
         Ok(Some(SeekPoint { byte, sample, exact, table: named, landed: sample }))
     }
+}
+
+/// MP3-FAST (SR1440): the latest accepted frame at or before `f0` from which every frame from `f0` on finds its
+/// main_data_begin bytes in what the restart has fed the reservoir.
+fn pick(fr: &[(u64, u64, usize, usize)], f0: u64) -> Option<(u64, u64)> {
+    let last = fr.iter().rposition(|f| f.0 <= f0)?;
+    'j: for j in (0..=last).rev() {
+        let mut held = 0usize;
+        for f in &fr[j..] {
+            if f.0 >= f0 && f.3 > held.min(4096) { continue 'j; }
+            held += f.2;
+        }
+        return Some((fr[j].0, fr[j].1));
+    }
+    None
 }
 
 #[cfg(test)]

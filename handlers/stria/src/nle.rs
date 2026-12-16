@@ -2948,6 +2948,8 @@ pub(crate) struct Bare {
     /// The decoder's seek restarts sample-exactly for this codec (measured: suites.md), so a run opens through it; else a
     /// run decodes from the top and drops up to its start (exact, its cost the distance).
     seeks: bool,
+    /// MP3-FAST (SR1440): the MP3's header walk, made once at open and adopted by every run (no second walk).
+    walk: Option<ac::mp3::Walk>,
 }
 
 /// An audio_core byte source over the shared file (no copy per run).
@@ -2999,7 +3001,7 @@ fn open_decoder(bytes: &Arc<Vec<u8>>) -> Result<ac::Decoder, String> {
 /// back and seek points that are estimates without a VBRI table) and Opus (a pre-roll that converges, not exact) decode
 /// from the top. `sbr`: the output rate is twice the ADTS header's (implicit SBR).
 fn bare_seeks(codec: ac::Codec, sbr: bool) -> bool {
-    matches!(codec, ac::Codec::Pcm | ac::Codec::Flac | ac::Codec::Vorbis) || (codec == ac::Codec::Aac && !sbr)
+    matches!(codec, ac::Codec::Pcm | ac::Codec::Flac | ac::Codec::Vorbis | ac::Codec::Mp3) || (codec == ac::Codec::Aac && !sbr) // MP3-FAST (SR1440): MP3 restarts exactly from its walk's table
 }
 
 /// The sampling rate an ADTS header states (`None`: not ADTS at the top).
@@ -3025,10 +3027,11 @@ impl Media {
         }
         let max_frames = max_secs.saturating_mul(info.rate as u64);
         let too_long = |frames: u64| refuse(format!("at least {frames} frames ({} s), more than the limit of {max_secs} s", frames / info.rate as u64));
+        let mut walk = None;
         let frames = if info.codec == ac::Codec::Mp3 {
             // MP3-FAST (LEDGER SR1439): what a full decode delivers, by audio_core's header walk under the caller's cap
             match dec.length(max_frames).map_err(|e| refuse(e.to_string()))? {
-                Some(f) => f,
+                Some(f) => { walk = dec.walked(); f }
                 None => return Err(too_long(max_frames.saturating_add(1))),
             }
         } else { match info.frames {
@@ -3051,7 +3054,7 @@ impl Media {
         } };
         if frames > max_frames { return Err(too_long(frames)); }
         let sbr = format == ac::Format::Adts && adts_rate(&bytes).is_some_and(|r| info.rate == 2 * r);
-        let bare = Bare { bytes, codec: info.codec, rate: info.rate, ch: info.channels as usize, frames, seeks: bare_seeks(info.codec, sbr) };
+        let bare = Bare { bytes, codec: info.codec, rate: info.rate, ch: info.channels as usize, frames, seeks: bare_seeks(info.codec, sbr), walk };
         // the empty one-track table every track-fact reader (peaks, facts, the edit-list lay) reads the rate and channels from
         let demux = Demuxer::open_wav(bare_table(info.rate, info.channels)).map_err(|e| refuse(e.to_string()))?;
         let audio = demux.tracks().iter().position(|t| t.kind == TrackKind::Audio);
@@ -3119,10 +3122,10 @@ impl BareRun {
     /// ([`Bare::seeks`] and the point `exact`), else from the top; then the samples up to `start` decoded and dropped.
     fn open(b: &Bare, start: u64) -> Result<BareRun, String> {
         let mut dec = b.decoder()?;
+        if let Some(w) = &b.walk { dec.adopt(w.clone()); }
         let mut at = 0u64;
         if b.seeks && start > 0 {
-            let ms = start.saturating_mul(1000) / b.rate as u64;
-            match dec.seek(ms).map_err(|e| e.to_string())? {
+            match dec.seek_sample(start).map_err(|e| e.to_string())? { // MP3-FAST (SR1440): to the sample, no millisecond rounding
                 Some(p) if p.exact => at = p.landed,
                 Some(_) => dec = b.decoder()?,
                 None => {}
