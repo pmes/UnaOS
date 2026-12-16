@@ -149,6 +149,9 @@ pub enum PngError {
     BadText,
 }
 
+/// The largest zlib stream the encoder takes ([`PngError::TooLarge`] above it), the PNG chunk length's signed limit.
+const ZLIB_MAX: u64 = 0x7FFF_FFFF;
+
 /// Largest IDAT payload one emitted chunk carries.
 pub const CHUNK: usize = 64 * 1024;
 /// LZ77 window (RFC 1951 maximum distance).
@@ -246,21 +249,23 @@ pub struct PngEncoder {
 }
 
 impl PngEncoder {
-    /// The WORST-CASE-by-stored-size byte length for `width` x `height` (what the old writer always
-    /// produced). Kept as the bound a refusal quotes; the real size is `deflated + 69-ish`.
-    /// `None` on a zero dimension or an arithmetic overflow.
+    /// PNG-ENCODED-LEN-BOUND (LEDGER SR1478): THE upper bound of what [`PngEncoder::new`] (the RGB writer, 3 bytes a
+    /// pixel: the kernel's screenshot) emits for `width` x `height`: [`PngEncoder::encoded_bound`] at bpp 3, one rule. It
+    /// was the old STORED writer's size, which SHOTZIP's fixed-Huffman output exceeds on a picture of 9-bit literals (the
+    /// screenshot's progress `bytes=done/need` and its refusal sentences quote this figure; nothing reserves by it).
+    /// `None` on a zero dimension, an overflow, or a stream the encoder refuses as [`PngError::TooLarge`].
     pub fn encoded_len(width: u32, height: u32) -> Option<usize> {
+        Self::zlib_bound(width, height, 3).filter(|&z| z <= ZLIB_MAX)?;
+        usize::try_from(Self::encoded_bound(width, height, 3)?).ok()
+    }
+
+    /// The zlib stream's upper bound at `bpp` (the part [`PngEncoder::encoded_bound`] frames in IDAT chunks).
+    fn zlib_bound(width: u32, height: u32, bpp: u8) -> Option<u64> {
         if width == 0 || height == 0 {
             return None;
         }
-        let row = (width as usize).checked_mul(3)?.checked_add(1)?;
-        let raw = row.checked_mul(height as usize)?;
-        let blocks = raw.div_ceil(MAX_STORED);
-        let zlib = raw.checked_add(blocks.checked_mul(5)?)?.checked_add(6)?;
-        if zlib > 0x7FFF_FFFF {
-            return None;
-        }
-        zlib.checked_add(57)
+        let raw = (width as u64).checked_mul(bpp as u64)?.checked_add(1)?.checked_mul(height as u64)?;
+        raw.checked_mul(9)?.checked_add(3 + 7)?.div_ceil(8).checked_add(2 + 4)
     }
 
     /// STRIAEXPORT-FIT (LEDGER SR1459): an UPPER BOUND on the bytes this encoder emits for `width` x `height` at `bpp`
@@ -268,15 +273,10 @@ impl PngEncoder {
     /// Sub-filtered rows are `h * (1 + bpp * w)` bytes; ONE fixed-Huffman block spends at most 9 bits on a byte (a literal
     /// 144..=255 is 9 bits; every match of length >= 3 costs at most 25 bits, under 9 a byte) plus its 3-bit header and
     /// 7-bit end; the zlib header and Adler-32 are 6 bytes; every IDAT chunk of at most [`CHUNK`] payload bytes adds 12; the
-    /// signature, IHDR and IEND are 45. [`PngEncoder::encoded_len`] (the old stored size) is NOT a bound of this
-    /// encoder's output: a run of literals 144..=255 is 9/8 of its input. `None` on a zero side or an overflow.
+    /// signature, IHDR and IEND are 45 (a run of literals 144..=255 is 9/8 of its input). [`PngEncoder::encoded_len`] is
+    /// this at bpp 3 (SR1478). `None` on a zero side or an overflow.
     pub fn encoded_bound(width: u32, height: u32, bpp: u8) -> Option<u64> {
-        if width == 0 || height == 0 {
-            return None;
-        }
-        let raw = (width as u64).checked_mul(bpp as u64)?.checked_add(1)?.checked_mul(height as u64)?;
-        let deflate = raw.checked_mul(9)?.checked_add(3 + 7)?.div_ceil(8);
-        let zlib = deflate.checked_add(2 + 4)?;
+        let zlib = Self::zlib_bound(width, height, bpp)?;
         let idat = zlib.div_ceil(CHUNK as u64).checked_mul(12)?;
         zlib.checked_add(idat)?.checked_add(SIGNATURE.len() as u64 + 25 + 12)
     }
@@ -294,12 +294,12 @@ impl PngEncoder {
     }
 
     fn with_bpp(width: u32, height: u32, bpp: u8) -> Result<Self, PngError> {
-        let total = match PngEncoder::encoded_len(width, height) {
-            Some(n) => n,
+        // PNG-ENCODED-LEN-BOUND (SR1478): the stream's bound at THIS writer's bpp (it read the RGB stored size for both).
+        match PngEncoder::zlib_bound(width, height, bpp) {
+            Some(z) if z <= ZLIB_MAX => {}
             None if width == 0 || height == 0 => return Err(PngError::EmptyImage),
-            None => return Err(PngError::TooLarge),
-        };
-        let _ = total;
+            _ => return Err(PngError::TooLarge),
+        }
         let row = width as usize * bpp as usize + 1;
         let mut ring: Vec<u8> = Vec::new();
         let mut head: Vec<u32> = Vec::new();
