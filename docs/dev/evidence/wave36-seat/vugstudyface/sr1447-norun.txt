@@ -1,0 +1,9 @@
+load-gate: 1-min 4.49 5-min 5.64 avail 15187 MB at 21:40:04
+    Finished `test` profile [unoptimized] target(s) in 6.83s
+  Executable unittests src/lib.rs (<target>/debug/build/doc_host/1ecaa27feb4ffd07/out/doc_host-1ecaa27feb4ffd07)
+  Executable tests/dirlib.rs (<target>/debug/build/doc_host/144def5de7002ca0/out/dirlib-144def5de7002ca0)
+  Executable unittests src/main.rs (<target>/debug/build/photo/8c2f7b320bcdf865/out/photo-8c2f7b320bcdf865)
+  Executable tests/photo.rs (<target>/debug/build/photo/1f908ab154031bc1/out/photo-1f908ab154031bc1)
+  Executable unittests src/main.rs (<target>/debug/build/scan/e25d7b7f64f96f59/out/scan-e25d7b7f64f96f59)
+  Executable tests/scan.rs (<target>/debug/build/scan/554eb09777380fa3/out/scan-554eb09777380fa3)
+norun rc=0
