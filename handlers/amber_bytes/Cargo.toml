@@ -34,6 +34,12 @@ amber_core = { path = "../../unaos/libs/sys/amber_core" }
 # AMBER1 (SR34): the UnaFS format entry (`unafs::format`) — no_std core only, no host backends.
 unafs = { path = "../../unaos/libs/fs/unafs", default-features = false }
 
+# AMBERUSAGE (SR1358, R139): where a volume's space went — the usage core (its UnaFS walk), Matrix's StdVolume (the ONE
+# std walker, R2 of the measure) and pixel_core's PNG encoder (the picture of the core's view). In-tree, no crates.io dep.
+usage_core = { path = "../../unaos/libs/fs/usage_core", features = ["unafs"] }
+matrix = { path = "../matrix" }
+pixel_core = { path = "../../unaos/libs/media/pixel_core" }
+
 # AMBER1 (SR34): the bus wire (JSON requests/responses) — utilities, latest stable at the time added.
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"

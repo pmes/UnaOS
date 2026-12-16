@@ -21,6 +21,7 @@ members = [
     "unaos/libs/fs/trash_core", # TRASHCORE (B449): the one Trash core Matrix's VaultTrash and the kernel's fs/trash.rs share
     "unaos/libs/fs/geode_core", # GEODEMOD (SR157): the one .geode v1 encoder/decoder handlers/geode and the kernel's fs/geodew.rs share
     "unaos/libs/fs/matrix_core", # MATRIXCORE (SR99): the no_std Map core (tree model, ignore rules, Finder listing, token indexer, query) handlers/matrix and UNA.ELF link
+    "unaos/libs/fs/usage_core", # AMBERUSAGE (SR1357): the no_std usage core (blocks held, hidden parts, outdated-first plan, full-save answer, fit check, treemap, by-size view) Amber Bytes and Matrix's Finder link
     "unaos/libs/sys/wifi_core",
     "unaos/libs/sys/usbnet_core", # NETFRAME (B368): the USB Ethernet rx framing core the kernel driver and the host KATs share
     "unaos/libs/sys/vein_core",

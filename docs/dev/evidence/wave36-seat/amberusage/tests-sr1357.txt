@@ -1,0 +1,69 @@
+# SR1357 by-name test runs (R143), cargo test -p usage_core --test <name>
+## t-volume2
+     Running tests/volume.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/17c3c02a5fc1bd79/out/volume-17c3c02a5fc1bd79)
+test parts_sum_to_the_volume ... ok
+test a_snapshot_volume_gets_only_what_can_be_proven ... FAILED
+test returns_are_the_free_block_change ... ok
+test the_walk_changes_nothing ... ok
+test the_full_save_default_is_what_the_lib_drops ... ok
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
+## t-volume3
+     Running tests/volume.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/17c3c02a5fc1bd79/out/volume-17c3c02a5fc1bd79)
+test a_snapshot_volume_gets_only_what_can_be_proven ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.02s
+## t-run4
+     Running tests/budget.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/4213b62a6a47edef/out/budget-4213b62a6a47edef)
+test a_limit_is_refused_before_the_model_allocates_past_it ... ok
+test a_million_entries_within_the_budget ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.72s
+     Running tests/face.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/a8f339d7a348b229/out/face-a8f339d7a348b229)
+test versions_panel_and_resize ... ok
+test a_person_explores_the_volume ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/fit.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/c605ed72782a9da6/out/fit-c605ed72782a9da6)
+test an_unattended_job_is_never_offered_kept_versions ... ok
+test fits_exactly ... ok
+test short_by_one_block_takes_the_trash_first ... ok
+test one_option_alone_suffices ... ok
+test nothing_suffices_says_how_much_is_still_missing ... ok
+test the_file_systems_charges_change_the_answer ... ok
+test the_host_shape_counts_without_runs ... ok
+test unknown_size_and_unread_free_space ... ok
+test no_word_a_person_reads_names_the_machinery ... ok
+test the_smallest_pair_keeps_only_the_versions_it_needs ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/treemap.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/56fe016c467e4da0/out/treemap-56fe016c467e4da0)
+test a_point_hits_the_cell_that_holds_it ... worst aspects [7.0, 31.0, 2.4]
+test small_items_merge_into_one_exact_cell ... FAILED
+test aspect_ratios_are_measured_and_pinned ... FAILED
+test a_one_percent_change_is_measured ... FAILED
+test the_same_input_gives_the_same_layout ... ok
+test the_cells_tile_the_rectangle_exactly ... ok
+test result: FAILED. 3 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+## t-run5
+     Running tests/face.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/a8f339d7a348b229/out/face-a8f339d7a348b229)
+test versions_panel_and_resize ... ok
+test a_person_explores_the_volume ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/treemap.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/56fe016c467e4da0/out/treemap-56fe016c467e4da0)
+test a_one_percent_change_is_measured ... ok
+test a_point_hits_the_cell_that_holds_it ... ok
+test aspect_ratios_are_measured_and_pinned ... ok
+test small_items_merge_into_one_exact_cell ... ok
+test the_cells_tile_the_rectangle_exactly ... ok
+test the_same_input_gives_the_same_layout ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+## t-run13
+     Running tests/face.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/a8f339d7a348b229/out/face-a8f339d7a348b229)
+test versions_panel_and_resize ... ok
+test a_person_explores_the_volume ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.55s
+## t-run14
+     Running tests/face.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/b254671f7e6d7044/out/face-b254671f7e6d7044)
+test versions_panel_and_resize ... ok
+test a_person_explores_the_volume ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.37s
+## t-words
+     Running tests/fit.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/c605ed72782a9da6/out/fit-c605ed72782a9da6)
+test no_word_a_person_reads_names_the_machinery ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.02s

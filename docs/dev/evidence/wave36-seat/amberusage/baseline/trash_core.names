@@ -1,0 +1,8 @@
+test attrs_store_scoped_to_this_users_trash
+test attrs_store_trash_rename_restore_empty
+test collision_names
+test index_round_trip_and_junk
+test index_store_fat_shape
+test keys_are_the_abi_literals
+test refusals
+test restore_refuses_occupied_or_gone_origin

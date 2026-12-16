@@ -25,6 +25,10 @@ trash_core = { path = "../../unaos/libs/fs/trash_core" }
 # MATRIXCORE (SR99, R104): the Map core — genesis tree, ignore rules, the Finder's listing and sandbox, the token
 # indexer, the query model; this handler is its std volume and its bus face, UNA.ELF links the same core.
 matrix_core = { path = "../../unaos/libs/fs/matrix_core" }
+# AMBERUSAGE (SR1358, R140): the by-size view of the Finder is usage_core's face; its `unafs` feature is the vault walk.
+usage_core = { path = "../../unaos/libs/fs/usage_core", features = ["unafs"] }
+# AMBERHOVER (SR1380): a poster frame is fitted into the card with THE one nearest resampler (yuv_core::scale), in-tree no_std.
+yuv_core = { path = "../../unaos/libs/media/yuv_core" }
 
 [dev-dependencies]
 tempfile = "3"

@@ -69,3 +69,53 @@ impl Volume for StdVolume {
         std::fs::read(self.abs(path)).ok()
     }
 }
+
+impl StdVolume {
+    /// AMBERHOVER (SR1380): at most `max` bytes from the start of `path` (a text's head for the hover card); `None`
+    /// when it cannot be read. Never reads past `max`.
+    pub fn head(&self, path: &str, max: u64) -> Option<Vec<u8>> {
+        use std::io::Read;
+        let f = std::fs::File::open(self.abs(path)).ok()?;
+        let mut out = Vec::new();
+        f.take(max).read_to_end(&mut out).ok()?;
+        Some(out)
+    }
+}
+
+/// AMBERUSAGE (SR1358): the usage view's walk over the same `StdVolume` (the ONE std walker; Amber Bytes' `amber
+/// usage <folder>` uses it too). Blocks are the host's own count (`st_blocks`, 512-byte units): sharing below a file
+/// is invisible to std, a hard link is counted once (by device and inode). The host's free space is not read (std
+/// has no statvfs and no dependency is added for it: the seat's S2), so the folder's view states only the folder.
+impl usage_core::Held for StdVolume {
+    fn facts(&mut self, path: &str) -> Option<usage_core::Facts> {
+        let m = std::fs::symlink_metadata(self.abs(path)).ok()?;
+        let kind = kind_of(m.file_type());
+        let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+        #[cfg(unix)]
+        let (blocks, id, link) = {
+            use std::os::unix::fs::MetadataExt;
+            let id = m.ino() ^ m.dev().rotate_left(48);
+            (m.blocks(), id, (kind == Kind::File && m.nlink() > 1).then_some(id))
+        };
+        #[cfg(not(unix))]
+        let (blocks, id, link) = (m.len().div_ceil(512), 0u64, None);
+        Some(usage_core::Facts {
+            id,
+            kind,
+            mtime,
+            size: if kind == Kind::File { m.len() } else { 0 },
+            own: usage_core::Blocks::Count(blocks),
+            versions: Vec::new(),
+            trashed_at: None,
+            link_id: link,
+        })
+    }
+
+    fn totals(&mut self) -> Option<usage_core::Totals> {
+        None
+    }
+
+    fn costs(&self) -> usage_core::Costs {
+        usage_core::Costs { unit: 512, per_file_blocks: 0, write_margin: 0 }
+    }
+}
