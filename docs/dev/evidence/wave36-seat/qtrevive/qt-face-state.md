@@ -32,7 +32,7 @@ First layer (name resolution; rustc stops here at the tip):
 | 6 | `libs/quartzite/src/platforms/qt/vein_bridge.rs:529` | `HistoryItem` has no `sender` (it has `origin`, `display_name`, `content`, `timestamp`, `is_chat`) | `display_name.unwrap_or("Unknown")`: what the GTK face (`platforms/gtk/workspace/reactor.rs:89`) and the macOS face (`platforms/macos/workspace/chat_manager.rs:339`) show; Vein's vault fills it with the sender (`handlers/vein/src/vault.rs:343`); `origin` is an enum of who, not a name |
 
 Errors 1-3 have one cause, and it is a real defect whoever revives the face must know. The Qt `NativeWindow` IS defined
-(`lib.rs:78-81`, beside the other platforms'), but `lib.rs:76` is a dangling `#[cfg(all(target_os = "linux", feature =
+(`lib.rs:79-82`, beside the other platforms'), but `lib.rs:76` is a dangling `#[cfg(all(target_os = "linux", feature =
 "gtk"))]`: an attribute line with no item, before the `// --- Linux (*nix) / Qt ---` comment. It attaches to the next
 item, so the Qt definition needs gtk AND qt. The fix deletes that one line; GTK-only builds are unchanged. Its twin is
 `lib.rs:53`, a dangling `#[cfg(target_os = "macos")]` before the Windows block that attaches to the Windows
