@@ -8,6 +8,7 @@
 //! answer, a smaller still centred, a larger one refused), the key, the list row, and what the outdated list offers.
 
 mod common;
+mod pins;
 use common::*;
 
 use std::collections::VecDeque;
@@ -421,7 +422,9 @@ fn hover_frames() {
     let mut lines = Vec::new();
     let mut shot = |f: &Face, name: &str, did: &str, text: &mut FontText| {
         let file = format!("card-{name}.png");
-        std::fs::write(dir.join(&file), png(&paint(f, Some(text)), f.w, f.h)).unwrap();
+        let bytes = png(&paint(f, Some(text)), f.w, f.h);
+        pins::pin(&format!("usage/{file}"), &bytes);
+        std::fs::write(dir.join(&file), bytes).unwrap();
         let c = f.card.as_ref().unwrap();
         lines.push(format!("| {file} | {did} | {} \u{2014} {} |", c.content.title, c.content.facts.join(" / ")));
     };

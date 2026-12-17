@@ -1,0 +1,6 @@
+FINDERTHUMBS SR1498: usage_core (with the browse module) and its dependency closure built for x86_64-unknown-none (core + alloc only, no std)
+$ cargo check -p usage_core --lib --features unafs --target x86_64-unknown-none -Z build-std=core,alloc
+    Finished `dev` profile [unoptimized] target(s) in 22.35s
+warning: the following packages contain code that will be rejected by a future version of Rust: core v0.0.0 (/root/.rustup/toolchains/nightly-2026-10-26-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core)
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+rc=0

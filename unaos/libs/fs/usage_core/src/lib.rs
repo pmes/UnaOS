@@ -24,6 +24,7 @@
 //! * [`words`] — every sentence a person reads, in plain words and sizes.
 //! * [`card`] — the hover card (AMBERHOVER): context for whatever the pointer rests on, and the preview hook.
 //! * [`face`] — the interactive view: a state machine driven by input events, painted into RGBA.
+//! * [`browse`] — the file browser's rule (FINDERTHUMBS): pictures and glyphs in its rows, its asks, its card.
 //!
 //! Nothing in this crate removes, writes or moves anything: the answers are data a face shows and a person acts on.
 
@@ -32,6 +33,7 @@
 
 extern crate alloc;
 
+pub mod browse; // FINDERTHUMBS (SR1498): the browser's rule: what a row shows, where, what it asks and when
 pub mod candidates;
 pub mod card;
 pub mod cells; // AMBERTHUMBS (SR1484): which cells show a picture, where, and asking for them

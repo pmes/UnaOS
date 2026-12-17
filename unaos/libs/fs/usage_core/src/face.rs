@@ -925,11 +925,11 @@ pub fn candidate_parts(u: &Usage, c: &Candidate) -> Parts {
 // ---------------------------------------------------------------------------------------------------------------
 // Pixels (RASTER-ONE owed: the one shared fill-rect)
 
-fn rgba(c: u32) -> [u8; 4] {
+pub(crate) fn rgba(c: u32) -> [u8; 4] {
     [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]
 }
 
-fn tok(pair: (u32, u32), dark: bool) -> [u8; 4] {
+pub(crate) fn tok(pair: (u32, u32), dark: bool) -> [u8; 4] {
     rgba(if dark { pair.1 } else { pair.0 })
 }
 
@@ -964,7 +964,7 @@ pub fn age_colour(a: Age, dark: bool) -> [u8; 4] {
     }
 }
 
-fn fill(px: &mut [u8], w: i32, h: i32, r: Rect, c: [u8; 4]) {
+pub(crate) fn fill(px: &mut [u8], w: i32, h: i32, r: Rect, c: [u8; 4]) {
     let (x0, y0) = (r.x.max(0), r.y.max(0));
     let (x1, y1) = ((r.x + r.w).min(w), (r.y + r.h).min(h));
     for y in y0..y1 {
@@ -975,7 +975,7 @@ fn fill(px: &mut [u8], w: i32, h: i32, r: Rect, c: [u8; 4]) {
     }
 }
 
-fn frame(px: &mut [u8], w: i32, h: i32, r: Rect, t: i32, c: [u8; 4]) {
+pub(crate) fn frame(px: &mut [u8], w: i32, h: i32, r: Rect, t: i32, c: [u8; 4]) {
     fill(px, w, h, Rect::new(r.x, r.y, r.w, t), c);
     fill(px, w, h, Rect::new(r.x, r.y + r.h - t, r.w, t), c);
     fill(px, w, h, Rect::new(r.x, r.y, t, r.h), c);
@@ -1122,78 +1122,28 @@ pub fn paint(f: &Face, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
     px
 }
 
-/// The card: on top of everything, its size fixed (an answer only fills the box and the reserved lines).
+/// The card: on top of everything, its size fixed (an answer only fills the box and the reserved lines). FINDERTHUMBS
+/// (SR1498): the card is [`card::paint`]'s, the ONE card painter the browser's popover shows too; the face places it.
 fn paint_card(f: &Face, c: &Card, px: &mut [u8], w: i32, h: i32, labels: Option<&mut dyn Text>) {
-    use palette_core as p;
-    let d = f.dark;
-    let r = c.rect;
-    fill(px, w, h, r, tok(p::SURFACE_OVERLAY, d));
-    frame(px, w, h, r, 1, tok(p::LINE_STRONG, d));
-    let l = &c.layout;
-    if l.boxr.w > 0 {
-        let b = Rect::new(r.x + l.boxr.x, r.y + l.boxr.y, l.boxr.w, l.boxr.h);
-        // AMBERTHUMBS (SR1484): no picture is words only: the box keeps its room in the card's own colour, never an
-        // empty frame standing for a broken picture.
-        if c.answer != Some(Preview::None) {
-            fill(px, w, h, b, tok(p::SURFACE_SUNKEN, d));
+    let card = card::paint(&c.content, &c.layout, c.answer.as_ref(), f.dark, labels);
+    blit(px, w, h, c.rect, &card);
+}
+
+/// Copy the `r.w x r.h` RGBA `src` onto `px` at `r`, clipped to the `w x h` picture.
+pub(crate) fn blit(px: &mut [u8], w: i32, h: i32, r: Rect, src: &[u8]) {
+    for yy in 0..r.h {
+        let qy = r.y + yy;
+        if qy < 0 || qy >= h {
+            continue;
         }
-        if let Some(Preview::Still { still, .. }) = &c.answer {
-            // Centred, 1:1, never stretched.
-            let (sw, sh) = (still.w as i32, still.h as i32);
-            let (ox, oy) = (b.x + (b.w - sw) / 2, b.y + (b.h - sh) / 2);
-            for yy in 0..sh {
-                for xx in 0..sw {
-                    let (qx, qy) = (ox + xx, oy + yy);
-                    if qx < 0 || qy < 0 || qx >= w || qy >= h {
-                        continue;
-                    }
-                    let si = ((yy * sw + xx) * 4) as usize;
-                    let o = ((qy * w + qx) * 4) as usize;
-                    px[o..o + 3].copy_from_slice(&still.rgba[si..si + 3]);
-                    px[o + 3] = 255;
-                }
+        for xx in 0..r.w {
+            let qx = r.x + xx;
+            if qx < 0 || qx >= w {
+                continue;
             }
+            let (s, o) = (((yy * r.w + xx) * 4) as usize, ((qy * w + qx) * 4) as usize);
+            px[o..o + 4].copy_from_slice(&src[s..s + 4]);
         }
-    }
-    if l.strip.w > 0 {
-        // AMBERTHUMBS (SR1484): a sound's strip, one bar a window, centred on the row's middle line.
-        let s = Rect::new(r.x + l.strip.x, r.y + l.strip.y, l.strip.w, l.strip.h);
-        if !matches!(c.answer, Some(Preview::None | Preview::Length(_))) {
-            fill(px, w, h, s, tok(p::SURFACE_SUNKEN, d));
-        }
-        if let Some(Preview::Strip { peaks, .. }) = &c.answer {
-            let n = peaks.len() as i32;
-            for (k, &v) in peaks.iter().enumerate() {
-                let (x0, x1) = (s.x + k as i32 * s.w / n, s.x + (k as i32 + 1) * s.w / n);
-                let bh = ((v as i32 * (s.h - 4)) / 255).max(1);
-                fill(px, w, h, Rect::new(x0, s.y + (s.h - bh) / 2, (x1 - x0 - 1).max(1), bh), rgba(p::ACCENTS[0]));
-            }
-        }
-    }
-    let Some(t) = labels else { return };
-    let (ink, ink2) = (tok(p::TEXT_PRIMARY, d), tok(p::TEXT_SECONDARY, d));
-    let clip = (r.x + PAD_X, r.x + r.w - PAD_X);
-    let top = if l.boxr.w > 0 { l.boxr.y + l.boxr.h + card::GAP } else { card::PAD };
-    let mut y = r.y + top;
-    for line in &l.title {
-        t.text(px, w as u32, h as u32, line, r.x + PAD_X, y + 11, ink, clip);
-        y += card::LINE;
-    }
-    for line in &l.facts {
-        t.text(px, w as u32, h as u32, line, r.x + PAD_X, y + 11, ink2, clip);
-        y += card::LINE;
-    }
-    let mut y = r.y + l.reserved_y;
-    let more: Vec<String> = match (&c.answer, c.content.kind) {
-        (Some(Preview::Still { length_ns: Some(n), .. }) | Some(Preview::Length(n)) | Some(Preview::Strip { length_ns: n, .. }), _) => alloc::vec![format!("Length {}", card::length(*n))],
-        (Some(Preview::Lines(ls)), _) => ls.iter().map(|s| words::shorten_end(s, l.chars)).collect(),
-        (None | Some(Preview::Pending), Some(card::PreviewKind::Film | card::PreviewKind::Sound)) => alloc::vec![String::from("Length \u{2026}")],
-        _ => Vec::new(),
-    };
-    for line in more.iter().take(l.reserved) {
-        t.text(px, w as u32, h as u32, line, r.x + PAD_X, y + 11, ink2, clip);
-        y += card::LINE;
     }
 }
 
-const PAD_X: i32 = card::PAD;

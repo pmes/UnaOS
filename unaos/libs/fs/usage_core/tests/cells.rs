@@ -7,6 +7,7 @@
 //! for what is never opened, words only when there is no picture; and the frames for Peter at 960 x 600 and 480 x 320.
 
 mod common;
+mod pins;
 use common::*;
 
 use std::collections::BTreeSet;
@@ -331,7 +332,9 @@ struct Frames {
 impl Frames {
     fn shot(&mut self, f: &Face, name: &str, did: &str) {
         let file = format!("{name}.png");
-        std::fs::write(self.dir.join(&file), png(&paint(f, Some(&mut self.text)), f.w, f.h)).unwrap();
+        let bytes = png(&paint(f, Some(&mut self.text)), f.w, f.h);
+        pins::pin(&format!("thumb/{file}"), &bytes);
+        std::fs::write(self.dir.join(&file), bytes).unwrap();
         let says = match &f.card {
             Some(c) => format!("{} \u{2014} {}", c.content.title, c.content.facts.join(" / ")),
             None => f.status(),

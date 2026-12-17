@@ -8,6 +8,7 @@
 //! dir), label-free plus one labelled set drawn by font_core with the repo's Inter; frame 01's sha256 is pinned (T9).
 
 mod common;
+mod pins;
 use common::*;
 
 use usage_core::candidates::{CandidateKind, Returns, freed};
@@ -94,16 +95,22 @@ impl Frames {
         let bare = png(&paint(f, None), f.w, f.h);
         if let Some(d) = &self.dir {
             let file = format!("frame-{:02}-{name}.png", self.n);
+            pins::pin(&format!("usage/{file}"), &bare);
             std::fs::write(d.join(&file), &bare).unwrap();
-            std::fs::write(d.join(format!("labelled-{:02}-{name}.png", self.n)), png(&paint(f, Some(&mut self.text)), f.w, f.h)).unwrap();
+            let labelled = format!("labelled-{:02}-{name}.png", self.n);
+            let bytes = png(&paint(f, Some(&mut self.text)), f.w, f.h);
+            pins::pin(&format!("usage/{labelled}"), &bytes);
+            std::fs::write(d.join(labelled), bytes).unwrap();
             self.lines.push(format!("| {file} | {did} | {} | {} |", f.crumbs(), f.status()));
         }
         bare
     }
     fn variant(&mut self, f: &Face, name: &str, what: &str) {
         if let Some(d) = &self.dir {
-            std::fs::write(d.join(format!("variant-{name}.png")), png(&paint(f, None), f.w, f.h)).unwrap();
-            std::fs::write(d.join(format!("variant-{name}-labelled.png")), png(&paint(f, Some(&mut self.text)), f.w, f.h)).unwrap();
+            for (file, bytes) in [(format!("variant-{name}.png"), png(&paint(f, None), f.w, f.h)), (format!("variant-{name}-labelled.png"), png(&paint(f, Some(&mut self.text)), f.w, f.h))] {
+                pins::pin(&format!("usage/{file}"), &bytes);
+                std::fs::write(d.join(file), bytes).unwrap();
+            }
             self.lines.push(format!("| variant-{name}.png | {what} | {} | {} |", f.crumbs(), f.status()));
         }
     }

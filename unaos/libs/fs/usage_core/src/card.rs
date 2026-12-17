@@ -32,7 +32,7 @@ use alloc::vec::Vec;
 
 use crate::model::touches;
 use crate::class::Class;
-use crate::face::{Item, Target};
+use crate::face::{Item, Target, Text, fill, frame, rgba, tok};
 use crate::model::{NodeKind, Usage};
 use crate::treemap::Rect;
 use crate::words;
@@ -195,25 +195,30 @@ fn removal(u: &Usage, i: usize) -> String {
             format!("Emptying it frees {x}. This cannot be undone.")
         };
     }
-    let x = words::blocks(n.blocks, unit);
+    removal_of(u, &n.path, n.blocks, n.in_trash)
+}
+
+/// What removing the entry at `path` (holding `blocks`, inside a Trash or not) frees: a node's or a browser row's.
+fn removal_of(u: &Usage, path: &str, blocks: u64, in_trash: bool) -> String {
+    let x = words::blocks(blocks, u.unit());
     if u.has_snapshots() {
         let runs: Vec<(u64, u64)> = u
             .old
             .iter()
-            .filter(|o| o.path == n.path)
+            .filter(|o| o.path == path)
             .flat_map(|o| o.runs.iter().copied())
-            .chain(u.vfiles.iter().filter(|f| f.path == n.path).flat_map(|f| f.live.iter().copied().chain(f.versions.iter().flat_map(|v| v.runs.iter().copied()))))
+            .chain(u.vfiles.iter().filter(|f| f.path == path).flat_map(|f| f.live.iter().copied().chain(f.versions.iter().flat_map(|v| v.runs.iter().copied()))))
             .collect();
         if touches(&runs, &u.pinned) {
             return String::from("A snapshot keeps it; removing it frees nothing while the snapshot stays.");
         }
-        return if n.in_trash {
+        return if in_trash {
             format!("Removing it frees at most {x} (a snapshot may keep some). This cannot be undone.")
         } else {
             format!("Frees at most {x} once the Trash is emptied (a snapshot may keep some).")
         };
     }
-    if n.in_trash { format!("Removing it frees {x}. This cannot be undone.") } else { format!("Frees {x} once the Trash is emptied.") }
+    if in_trash { format!("Removing it frees {x}. This cannot be undone.") } else { format!("Frees {x} once the Trash is emptied.") }
 }
 
 fn versions_lines(u: &Usage, name: &str, vs: &[crate::model::VersionView], held: u64) -> Content {
@@ -316,27 +321,94 @@ pub fn content(u: &Usage, item: &Item, view_total: u64) -> Content {
                 facts.push(removal(u, i));
                 return Content { title, facts, kind: None, path: None };
             }
-            if n.mtime > 0 {
-                facts.push(format!("Changed {}", words::ago(n.mtime, now)));
-            }
-            if n.vers > 0 {
-                let k = n.versions.len();
-                facts.push(format!("+{k} kept version{} holding {}", if k == 1 { "" } else { "s" }, sz(n.vers)));
-            }
-            if let Some(t) = n.trashed_at {
-                facts.push(format!("Moved to the Trash {}", words::ago(t, now)));
-            }
-            // AMBERTHUMBS (SR1484, C5): what is never opened says so (the scan does not read where a link points).
-            match n.kind {
-                NodeKind::Link => facts.push(String::from("A link to another place; it is shown here, never followed.")),
-                NodeKind::Other => facts.push(String::from("A special file (a device, a pipe or a socket); it is never opened.")),
-                _ => {}
-            }
-            facts.push(removal(u, i));
-            let kind = if n.kind == NodeKind::File { kind_of(&n.name) } else { None };
-            Content { title, facts, kind, path: kind.map(|_| n.path.clone()) }
+            let f = FileFacts { kind: n.kind, mtime: n.mtime, vers: n.vers, versions: n.versions.len(), trashed_at: n.trashed_at, in_trash: n.in_trash };
+            file_lines(u, title, facts, &n.name, &n.path, n.blocks, &f)
         }
     }
+}
+
+/// FINDERTHUMBS (SR1498): what the card needs of a file beyond its name, path and blocks: from its node, or from the
+/// browser row's one `lstat` ([`content_of_entry`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileFacts {
+    pub kind: NodeKind,
+    pub mtime: u64,
+    pub vers: u64,
+    pub versions: usize,
+    pub trashed_at: Option<u64>,
+    pub in_trash: bool,
+}
+
+/// The card's lines for a file, a link or a special file after its title and first lines (`facts`: where it is and
+/// what it holds): the ONE file branch [`content`] and [`content_of_entry`] both say.
+pub fn file_lines(u: &Usage, title: String, mut facts: Vec<String>, name: &str, path: &str, blocks: u64, f: &FileFacts) -> Content {
+    let now = u.config.now;
+    if f.mtime > 0 {
+        facts.push(format!("Changed {}", words::ago(f.mtime, now)));
+    }
+    if f.vers > 0 {
+        let k = f.versions;
+        facts.push(format!("+{k} kept version{} holding {}", if k == 1 { "" } else { "s" }, words::blocks(f.vers, u.unit())));
+    }
+    if let Some(t) = f.trashed_at {
+        facts.push(format!("Moved to the Trash {}", words::ago(t, now)));
+    }
+    // AMBERTHUMBS (SR1484, C5): what is never opened says so (the scan does not read where a link points).
+    match f.kind {
+        NodeKind::Link => facts.push(String::from("A link to another place; it is shown here, never followed.")),
+        NodeKind::Other => facts.push(String::from("A special file (a device, a pipe or a socket); it is never opened.")),
+        _ => {}
+    }
+    facts.push(removal_of(u, path, blocks, f.in_trash));
+    let kind = if f.kind == NodeKind::File { kind_of(name) } else { None };
+    Content { title, facts, kind, path: kind.map(|_| String::from(path)) }
+}
+
+/// The folder `path` is in (`""` at the top of a relative walk).
+fn folder_of(path: &str) -> &str {
+    path.trim_end_matches('/').rsplit_once('/').map(|(p, _)| if p.is_empty() && path.starts_with('/') { "/" } else { p }).unwrap_or("")
+}
+
+/// The blocks a face at `folder`'s level shares out (its items' weights, the Trash's inline, as [`crate::Face`] opens).
+pub fn folder_total(u: &Usage, folder: &str) -> u64 {
+    let p = u.find(folder).or_else(|| u.nodes.iter().position(|n| n.parent.is_none()));
+    p.map(|p| u.nodes[p].children.iter().map(|&c| u.nodes[c].blocks).sum()).unwrap_or(0)
+}
+
+/// FINDERTHUMBS (SR1498): the card of a browser row at `path`, from its ONE `lstat` (`facts`, [`crate::Held::facts`])
+/// and the usage model of its folder (built once per folder visit, off the face's thread). A row the model kept is the
+/// SAME card the usage view shows ([`content`]); a row the model folded into "Everything else" (the usual case in a
+/// big folder) says its own facts through the same file branch ([`file_lines`]), its share of the same folder total.
+pub fn content_of_entry(u: &Usage, facts: &crate::held::Facts, path: &str) -> Content {
+    let total = folder_total(u, folder_of(path));
+    if let Some(i) = u.find(path) {
+        let n = &u.nodes[i];
+        let item = Item { target: Target::Node(i), weight: n.blocks, class: n.class, label: n.name.clone(), mtime: n.mtime };
+        return content(u, &item, total);
+    }
+    let name = words::name_of(path);
+    let kind = match facts.kind {
+        matrix_core::Kind::Dir => NodeKind::Dir,
+        matrix_core::Kind::File => NodeKind::File,
+        matrix_core::Kind::Symlink => NodeKind::Link,
+        matrix_core::Kind::Other => NodeKind::Other,
+    };
+    let vers: u64 = facts.versions.iter().map(|v| v.kept).sum();
+    let blocks = facts.own.count().saturating_add(vers);
+    let in_trash = u.trash_dirs.iter().any(|t| path.starts_with(t.path.as_str()) && path[t.path.len()..].starts_with('/'));
+    let mut lines = alloc::vec![parent_words(u, path)];
+    let mut share = format!("{} \u{00b7} {} of this view", words::blocks(blocks, u.unit()), words::share(blocks, total));
+    if let Some(p) = u.parts {
+        share.push_str(&format!(" \u{00b7} {} of the disk", words::share(blocks, p.block_count)));
+    }
+    lines.push(share);
+    if kind == NodeKind::Dir {
+        // A folder the model did not keep one by one: what it holds is in its own view (open it).
+        lines.push(String::from("A folder; open it to see what it holds."));
+        return Content { title: String::from(name), facts: lines, kind: None, path: None };
+    }
+    let f = FileFacts { kind, mtime: facts.mtime, vers, versions: facts.versions.len(), trashed_at: facts.trashed_at, in_trash };
+    file_lines(u, String::from(name), lines, name, path, blocks, &f)
 }
 
 /// `s` wrapped to lines of at most `chars` characters, at spaces when it can (a word longer than a line is cut).
@@ -455,4 +527,81 @@ pub fn place(anchor: (i32, i32), w: i32, h: i32, cell: Rect, view: Rect) -> Rect
     r.x = r.x.min(view.x + view.w - r.w).max(view.x);
     r.y = r.y.min(view.y + view.h - r.h).max(view.y);
     r
+}
+
+/// THE ONE CARD PAINTER (FINDERTHUMBS, LEDGER SR1498): the card alone, `layout.w x layout.h` RGBA, top row first. The
+/// usage face places it over its map (`face::paint`); the browser shows it in its popover. Its size is the layout's
+/// (fixed before any answer: an answer only fills the box, the strip and the reserved lines). `labels` draws the
+/// words; without it the card has no text and does not depend on a font.
+pub fn paint(c: &Content, l: &Layout, answer: Option<&Preview>, dark: bool, labels: Option<&mut dyn Text>) -> Vec<u8> {
+    use palette_core as p;
+    let (w, h) = (l.w.max(0), l.h.max(0));
+    let mut px = alloc::vec![0u8; (w as usize) * (h as usize) * 4];
+    let r = Rect::new(0, 0, w, h);
+    fill(&mut px, w, h, r, tok(p::SURFACE_OVERLAY, dark));
+    frame(&mut px, w, h, r, 1, tok(p::LINE_STRONG, dark));
+    if l.boxr.w > 0 {
+        let b = l.boxr;
+        // AMBERTHUMBS (SR1484): no picture is words only: the box keeps its room in the card's own colour, never an
+        // empty frame standing for a broken picture.
+        if answer != Some(&Preview::None) {
+            fill(&mut px, w, h, b, tok(p::SURFACE_SUNKEN, dark));
+        }
+        if let Some(Preview::Still { still, .. }) = answer {
+            // Centred, 1:1, never stretched.
+            let (sw, sh) = (still.w as i32, still.h as i32);
+            let (ox, oy) = (b.x + (b.w - sw) / 2, b.y + (b.h - sh) / 2);
+            for yy in 0..sh {
+                for xx in 0..sw {
+                    let (qx, qy) = (ox + xx, oy + yy);
+                    if qx < 0 || qy < 0 || qx >= w || qy >= h {
+                        continue;
+                    }
+                    let si = ((yy * sw + xx) * 4) as usize;
+                    let o = ((qy * w + qx) * 4) as usize;
+                    px[o..o + 3].copy_from_slice(&still.rgba[si..si + 3]);
+                    px[o + 3] = 255;
+                }
+            }
+        }
+    }
+    if l.strip.w > 0 {
+        // AMBERTHUMBS (SR1484): a sound's strip, one bar a window, centred on the row's middle line.
+        let s = l.strip;
+        if !matches!(answer, Some(Preview::None | Preview::Length(_))) {
+            fill(&mut px, w, h, s, tok(p::SURFACE_SUNKEN, dark));
+        }
+        if let Some(Preview::Strip { peaks, .. }) = answer {
+            let n = peaks.len() as i32;
+            for (k, &v) in peaks.iter().enumerate() {
+                let (x0, x1) = (s.x + k as i32 * s.w / n, s.x + (k as i32 + 1) * s.w / n);
+                let bh = ((v as i32 * (s.h - 4)) / 255).max(1);
+                fill(&mut px, w, h, Rect::new(x0, s.y + (s.h - bh) / 2, (x1 - x0 - 1).max(1), bh), rgba(p::ACCENTS[0]));
+            }
+        }
+    }
+    let Some(t) = labels else { return px };
+    let (ink, ink2) = (tok(p::TEXT_PRIMARY, dark), tok(p::TEXT_SECONDARY, dark));
+    let clip = (PAD, w - PAD);
+    let mut y = if l.boxr.w > 0 { l.boxr.y + l.boxr.h + GAP } else { PAD };
+    for line in &l.title {
+        t.text(&mut px, w as u32, h as u32, line, PAD, y + 11, ink, clip);
+        y += LINE;
+    }
+    for line in &l.facts {
+        t.text(&mut px, w as u32, h as u32, line, PAD, y + 11, ink2, clip);
+        y += LINE;
+    }
+    let mut y = l.reserved_y;
+    let more: Vec<String> = match (answer, c.kind) {
+        (Some(Preview::Still { length_ns: Some(n), .. }) | Some(Preview::Length(n)) | Some(Preview::Strip { length_ns: n, .. }), _) => alloc::vec![format!("Length {}", length(*n))],
+        (Some(Preview::Lines(ls)), _) => ls.iter().map(|s| words::shorten_end(s, l.chars)).collect(),
+        (None | Some(Preview::Pending), Some(PreviewKind::Film | PreviewKind::Sound)) => alloc::vec![String::from("Length \u{2026}")],
+        _ => Vec::new(),
+    };
+    for line in more.iter().take(l.reserved) {
+        t.text(&mut px, w as u32, h as u32, line, PAD, y + 11, ink2, clip);
+        y += LINE;
+    }
+    px
 }
