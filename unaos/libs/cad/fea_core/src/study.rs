@@ -194,6 +194,10 @@ pub enum Stage {
     Iterating,
     /// Stresses, the reactions, the balance and the error estimate.
     Recovering,
+    /// FEA-KINDS (SR1492): LOBPCG's steps for the natural modes.
+    Modes { step: usize },
+    /// FEA-KINDS (SR1493): LOBPCG's steps for the buckling modes.
+    Buckles { step: usize },
 }
 
 impl Stage {
@@ -204,6 +208,8 @@ impl Stage {
             Stage::Factoring => "factoring the stiffness (the direct solve)",
             Stage::Iterating => "solving (iterating)",
             Stage::Recovering => "recovering the stresses and the error estimate",
+            Stage::Modes { .. } => "finding the mode shapes",
+            Stage::Buckles { .. } => "finding the buckling modes",
         }
     }
 }
@@ -226,6 +232,10 @@ impl Progress {
     /// more".
     pub fn words(&self) -> alloc::string::String {
         let mut s = alloc::string::String::from(self.stage.words());
+        if let Stage::Modes { step } | Stage::Buckles { step } = self.stage {
+            s.push_str(&alloc::format!(": step {step}"));
+            return s;
+        }
         if let Some(f) = self.fraction {
             s.push_str(&alloc::format!(", {:.0} %", 100.0 * f));
         }
@@ -258,6 +268,8 @@ pub enum Road {
 #[derive(Clone, Debug)]
 pub struct Study<'a> {
     pub mesh: &'a VolMesh,
+    /// FEA-KINDS (SR1492): what the study computes; [`Study::new`] sets `Kind::Static` ([`crate::run`]'s, unchanged).
+    pub kind: crate::kinds::Kind,
     /// T10 (the default and the element of record); T4 runs the same mesh's corner tetrahedra on nodes 0..corners, kept
     /// only as the documented counter-example (plan §3.2).
     pub order: Order,
@@ -307,6 +319,7 @@ impl<'a> Study<'a> {
     pub fn new(mesh: &'a VolMesh, material: &'a Material, tol: Tol) -> Study<'a> {
         Study {
             mesh,
+            kind: crate::kinds::Kind::Static,
             order: Order::T10,
             material,
             build: None,
@@ -515,21 +528,10 @@ fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, boo
     Ok((f, recalled))
 }
 
-/// Run the study: resolve, connectivity, rigid-mode check, D, loads, assembly, the constrained solve, the results and
-/// the balance, in that order; the first refusal returns.
-pub fn run(s: &Study) -> Result<StudyResult, FeaError> {
-    run_watched(s, &mut |_| true)
-}
-
-/// FEAROUNDHOLE (LEDGER SR1407): [`run`] with `watch` asked at each stage's start, every 256th element of the assembly,
-/// every 64th column of the envelope factor, every 1,024 rows of IC(0) and every PCG iteration, and twice in the
-/// recovery; false stops the study: `FeaError::Stopped { stage }`, no result, every buffer dropped (no thread: the
-/// caller's closure is the only seam). A watch that always continues is [`run`], bit for bit.
-pub fn run_watched(s: &Study, watch: &mut dyn FnMut(Progress) -> bool) -> Result<StudyResult, FeaError> {
-    // FEA-RESULT-BYTES (VUGFEASUPPORTS): the resolution stage's vectors (the active connectivity and faces, the node
-    // frames) are checked against the budget BEFORE they are allocated, from the mesh's counts; once built, their exact
-    // capacities (with the load lists, the fits, the prescribed values and the load vector) are the BASE every later
-    // stage counts beside what it adds (crate::solve, crate::result).
+/// FEA-KINDS (SR1492): the resolution every kind starts with, [`run_watched`]'s first steps in its order: the resolution
+/// stage's bytes checked from the mesh's counts before they are allocated, the active view, the node frames, the
+/// connectivity.
+pub(crate) fn resolved<'a>(s: &Study<'a>) -> Result<(Active<'a>, support::Frames), FeaError> {
     let k = match s.order {
         Order::T10 => 10,
         Order::T4 => 4,
@@ -552,6 +554,25 @@ pub fn run_watched(s: &Study, watch: &mut dyn FnMut(Progress) -> bool) -> Result
     let a = active(s)?;
     let frames = support::frames(s, &a)?;
     support::connected(&a)?;
+    Ok((a, frames))
+}
+
+/// Run the study: resolve, connectivity, rigid-mode check, D, loads, assembly, the constrained solve, the results and
+/// the balance, in that order; the first refusal returns.
+pub fn run(s: &Study) -> Result<StudyResult, FeaError> {
+    run_watched(s, &mut |_| true)
+}
+
+/// FEAROUNDHOLE (LEDGER SR1407): [`run`] with `watch` asked at each stage's start, every 256th element of the assembly,
+/// every 64th column of the envelope factor, every 1,024 rows of IC(0) and every PCG iteration, and twice in the
+/// recovery; false stops the study: `FeaError::Stopped { stage }`, no result, every buffer dropped (no thread: the
+/// caller's closure is the only seam). A watch that always continues is [`run`], bit for bit.
+pub fn run_watched(s: &Study, watch: &mut dyn FnMut(Progress) -> bool) -> Result<StudyResult, FeaError> {
+    // FEA-RESULT-BYTES (VUGFEASUPPORTS): the resolution stage's vectors (the active connectivity and faces, the node
+    // frames) are checked against the budget BEFORE they are allocated, from the mesh's counts; once built, their exact
+    // capacities (with the load lists, the fits, the prescribed values and the load vector) are the BASE every later
+    // stage counts beside what it adds (crate::solve, crate::result).
+    let (a, frames) = resolved(s)?;
     let modes = support::rigid_modes(&a, &frames, s.tol);
     if !modes.is_empty() {
         return Err(FeaError::Unconstrained { modes });

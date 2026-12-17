@@ -211,7 +211,7 @@ fn walk(k: &SymCsr, qs: &[Option<geom_core::Mat3>], held: &[bool], dmean: f64, b
 /// (r, c) is stored at (min, max) of (inv[r], inv[c]) and each row's pairs are sorted by column through one scratch of
 /// the longest row. `base` is what the caller already holds; every allocation here is checked against `budget` first.
 /// Returns Kc and this stage's peak (base included); a stage past `budget` refuses `too_large` with its figure.
-fn constrained(
+pub(crate) fn constrained(
     k: &SymCsr,
     qs: &[Option<geom_core::Mat3>],
     held: &[bool],

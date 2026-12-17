@@ -60,6 +60,7 @@ pub mod richardson;
 pub mod coarse;
 pub mod cylinder;
 pub mod peak;
+pub mod kinds;
 
 mod result;
 mod solve;
@@ -79,6 +80,7 @@ pub use study::{
     Study, Support, free_modes, roller_edges, run,
 };
 pub use study::{Progress, Stage, run_watched}; // FEAROUNDHOLE (SR1407)
+pub use kinds::{Kind, MODES_MAX, Modal, Mode, run_modal_watched}; // FEA-KINDS (SR1492)
 pub use solve::{ENVELOPE_FLOPS, IC0_SHIFTS}; // FEAROUNDHOLE (SR1407)
 pub use result::{
     Balance, Cost, Criterion, FloorStop, floor_words, parts, ErrorEstimate, Exceeds, OutsideLinear, Peak, PinReaction, Reaction, Safety, StudyResult, Tripped,
@@ -180,6 +182,13 @@ pub enum FeaError {
     /// FEAROUNDHOLE (LEDGER SR1407): the caller's watch ([`run_watched`]) answered false during `stage`. No result and
     /// nothing held: every buffer of the study was dropped on the way out.
     Stopped { stage: Stage },
+    /// FEA-KINDS (SR1492): a study asked for `asked` modes, outside 1..=`max` ([`kinds::MODES_MAX`]).
+    Modes { asked: usize, max: usize },
+    /// FEA-KINDS (SR1492): the part has `free` free degrees of freedom, fewer than the `asked` modes.
+    TooFewFree { free: usize, asked: usize },
+    /// FEA-KINDS (SR1492, K3): the eigen search did not settle in `iterations` steps (its worst backward error `worst`):
+    /// no frequency or factor of the unsettled block is given.
+    EigenNotSettled { iterations: usize, worst: f64 },
 }
 
 impl From<MaterialError> for FeaError {
@@ -207,6 +216,12 @@ impl fmt::Display for FeaError {
                 value, pivot
             ),
             FeaError::Stopped { stage } => write!(f, "Stopped: the study was stopped while {}; it holds no result", stage.words()),
+            FeaError::Modes { asked, max } => write!(f, "Modes: {asked} modes asked; a study takes 1 to {max}"),
+            FeaError::TooFewFree { free, asked } => write!(f, "TooFewFree: the part has {free} free degrees of freedom, fewer than the {asked} modes asked"),
+            FeaError::EigenNotSettled { iterations, worst } => write!(
+                f,
+                "EigenNotSettled: the search did not settle in {iterations} steps (its worst residual {worst:.0e}): no frequency or factor is given"
+            ),
             FeaError::Solve(e) => write!(f, "Solve: {:?}", e),
             FeaError::NodeOutOfRange { element, slot, node, nodes } => {
                 write!(f, "NodeOutOfRange: element {} slot {} names node {} of {}", element, slot, node, nodes)

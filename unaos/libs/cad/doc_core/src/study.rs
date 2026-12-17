@@ -43,6 +43,10 @@ pub enum StudyStage {
     Recovering,
     /// FEA-PEAK-ESTIMATE (LEDGER SR1428): the same study on a coarser mesh, after the study's own result is whole.
     CheckingPeak,
+    /// FEA-KINDS (SR1492): the natural modes' eigen search.
+    Modes,
+    /// FEA-KINDS (SR1493): the buckling modes' eigen search.
+    Buckles,
 }
 
 impl StudyStage {
@@ -55,6 +59,8 @@ impl StudyStage {
             StudyStage::Iterating => "solving (iterating)",
             StudyStage::Recovering => "recovering the stresses and the error estimate",
             StudyStage::CheckingPeak => "checking the peak on a coarser mesh",
+            StudyStage::Modes => "finding the mode shapes",
+            StudyStage::Buckles => "finding the buckling modes",
         }
     }
     fn of(s: fea_core::Stage) -> StudyStage {
@@ -63,6 +69,8 @@ impl StudyStage {
             fea_core::Stage::Factoring => StudyStage::Factoring,
             fea_core::Stage::Iterating => StudyStage::Iterating,
             fea_core::Stage::Recovering => StudyStage::Recovering,
+            fea_core::Stage::Modes { .. } => StudyStage::Modes,
+            fea_core::Stage::Buckles { .. } => StudyStage::Buckles,
         }
     }
     /// The share of the whole study a stage spans (a face's one bar): meshing 0..0.1, assembling 0.1..0.2, the solve
@@ -72,7 +80,7 @@ impl StudyStage {
         match self {
             StudyStage::Meshing => (0.0, 0.1),
             StudyStage::Assembling => (0.1, 0.2),
-            StudyStage::Factoring | StudyStage::Iterating => (0.2, 0.9),
+            StudyStage::Factoring | StudyStage::Iterating | StudyStage::Modes | StudyStage::Buckles => (0.2, 0.9),
             StudyStage::Recovering => (0.9, 1.0),
             StudyStage::CheckingPeak => (1.0, 1.0),
         }
