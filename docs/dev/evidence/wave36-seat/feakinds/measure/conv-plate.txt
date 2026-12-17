@@ -1,0 +1,23 @@
+cantilever plate h 10: 8118 DOF; assembly (K, M) 0.02 s; SA 0.06 s; LOBPCG 106 iterations (840 V-cycles), 3.75 s; peak heap 24 MB; residuals ["9e-7", "4e-7", "4e-7", "2e-7"]
+  mode 1: 339.3154 Hz  [z 62% ry 39% ]
+  mode 2: 823.1392 Hz  [rx 69% ]
+  mode 3: 2070.3222 Hz  [z 18% ry 17% ]
+  mode 4: 2625.5797 Hz  []
+  CLOSED cantilever plate h 10 | plate 1 (Leissa) | 339.5361 Hz | FE 339.3154 Hz | -0.065 %
+  SUBSPACE cantilever plate h 10: 10 outer iterations, 14898 PCG iterations, 33.77 s; mode 1 339.3154 Hz (LOBPCG 339.3154)
+cantilever plate h 5: 31095 DOF; assembly (K, M) 0.09 s; SA 0.26 s; LOBPCG 94 iterations (744 V-cycles), 14.88 s; peak heap 92 MB; residuals ["8e-7", "3e-7", "2e-7", "7e-7"]
+  mode 1: 338.1040 Hz  [z 61% ry 37% ]
+  mode 2: 818.8611 Hz  [rx 69% ]
+  mode 3: 2058.3618 Hz  [z 18% ry 18% ]
+  mode 4: 2615.4373 Hz  []
+  CLOSED cantilever plate h 5 | plate 1 (Leissa) | 339.5361 Hz | FE 338.1040 Hz | -0.422 %
+  SUBSPACE cantilever plate h 5: 9 outer iterations, 10660 PCG iterations, 101.56 s; mode 1 338.1040 Hz (LOBPCG 338.1040)
+cantilever plate h 3.3333333: 114300 DOF; assembly (K, M) 0.56 s; SA 1.41 s; LOBPCG 88 iterations (696 V-cycles), 73.72 s; peak heap 425 MB; residuals ["8e-7", "8e-7", "2e-7", "3e-7"]
+  mode 1: 337.4026 Hz  [z 61% ry 38% ]
+  mode 2: 815.9860 Hz  [rx 69% ]
+  mode 3: 2052.0199 Hz  [z 18% ry 17% ]
+  mode 4: 2609.2515 Hz  []
+  CLOSED cantilever plate h 3.3333333 | plate 1 (Leissa) | 339.5361 Hz | FE 337.4026 Hz | -0.628 %
+  SUBSPACE cantilever plate h 3.3333333: 9 outer iterations, 10173 PCG iterations, 436.38 s; mode 1 337.4026 Hz (LOBPCG 337.4026)
+test sr1491_kinds ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 666.70s

@@ -1,0 +1,38 @@
+free-free bar h 5: unheld: six rigid-body modes, their Rayleigh quotients ["4.2e-4", "3.5e-4", "3.4e-4", "3.1e-4", "2.2e-4", "5.7e-4"] (1/s^2; the first elastic is ~1e8)
+free-free bar h 5: 5043 DOF; assembly (K, M) 0.02 s; SA 0.04 s; LOBPCG 40 iterations (468 V-cycles), 1.81 s; peak heap 24 MB; residuals ["2e-7", "4e-7", "3e-7", "3e-7", "2e-7", "7e-7", "1e-7", "1e-7"]
+  mode 1: 5015.5804 Hz  []
+  mode 2: 5015.5961 Hz  []
+  mode 3: 13074.3799 Hz  []
+  mode 4: 13074.5049 Hz  []
+  mode 5: 14494.9853 Hz  []
+  mode 6: 23913.2208 Hz  []
+  mode 7: 23913.5947 Hz  []
+  mode 8: 25218.9561 Hz  []
+  CLOSED free-free bar h 5 | free-free bending 1 (pair) | 5188.4716 Hz | FE 5015.5961 Hz | -3.332 %
+  CLOSED free-free bar h 5 | free-free axial 1 | 25237.7233 Hz | FE 25218.9561 Hz | -0.074 %
+free-free bar h 3.3333333: unheld: six rigid-body modes, their Rayleigh quotients ["1.6e-4", "-8.8e-5", "-8.0e-5", "-3.4e-4", "1.1e-3", "3.4e-4"] (1/s^2; the first elastic is ~1e8)
+free-free bar h 3.3333333: 19089 DOF; assembly (K, M) 0.06 s; SA 0.19 s; LOBPCG 38 iterations (444 V-cycles), 7.02 s; peak heap 96 MB; residuals ["6e-7", "5e-7", "4e-7", "3e-7", "5e-7", "4e-7", "8e-7", "5e-7"]
+  mode 1: 5014.5142 Hz  []
+  mode 2: 5014.5570 Hz  []
+  mode 3: 13064.3741 Hz  []
+  mode 4: 13064.7650 Hz  []
+  mode 5: 14391.4884 Hz  []
+  mode 6: 23875.5720 Hz  []
+  mode 7: 23876.9830 Hz  []
+  mode 8: 25218.9392 Hz  []
+  CLOSED free-free bar h 3.3333333 | free-free bending 1 (pair) | 5188.4716 Hz | FE 5014.5570 Hz | -3.352 %
+  CLOSED free-free bar h 3.3333333 | free-free axial 1 | 25237.7233 Hz | FE 25218.9392 Hz | -0.074 %
+free-free bar h 2.5: unheld: six rigid-body modes, their Rayleigh quotients ["-2.1e-4", "-1.5e-4", "2.2e-4", "1.9e-4", "-7.5e-5", "5.4e-4"] (1/s^2; the first elastic is ~1e8)
+free-free bar h 2.5: 37179 DOF; assembly (K, M) 0.11 s; SA 0.44 s; LOBPCG 44 iterations (516 V-cycles), 17.87 s; peak heap 188 MB; residuals ["3e-7", "5e-7", "8e-7", "3e-7", "2e-7", "7e-7", "7e-7", "7e-7"]
+  mode 1: 5014.4296 Hz  []
+  mode 2: 5014.4334 Hz  []
+  mode 3: 13063.5457 Hz  []
+  mode 4: 13063.5817 Hz  []
+  mode 5: 14384.0752 Hz  []
+  mode 6: 23872.2779 Hz  []
+  mode 7: 23872.4171 Hz  []
+  mode 8: 25218.9372 Hz  []
+  CLOSED free-free bar h 2.5 | free-free bending 1 (pair) | 5188.4716 Hz | FE 5014.4334 Hz | -3.354 %
+  CLOSED free-free bar h 2.5 | free-free axial 1 | 25237.7233 Hz | FE 25218.9372 Hz | -0.074 %
+test sr1491_kinds ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.75s
