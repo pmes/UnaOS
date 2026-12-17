@@ -428,7 +428,7 @@ impl Player {
                         match AudioSwap::open(t, timing, vtrack.is_some()) {
                             Ok(d) => {
                                 let idx = demux.track_index(t.id).unwrap_or(0);
-                                let first = demux.track_samples(idx).map(|s| t.to_ns(s.pts)).min().unwrap_or(0) - timing.shift_ns;
+                                let first = crate::nle::first_ns(&demux, idx).unwrap_or(0) - timing.shift_ns; // TABLE-CALLERS (SR1508): demux_core's first_pts
                                 astart = Some(if timing.floor_ns == i64::MIN { first } else { first.max(timing.floor_ns) });
                                 audio = Some(AudioSrc::Track { track: t.clone(), dec: d });
                             }
@@ -443,7 +443,7 @@ impl Player {
                 // MP4 and Matroska streams often start later than zero).
                 let vstart = vtrack.as_ref().and_then(|vt| {
                     let vi = demux.track_index(vt.id)?;
-                    demux.track_samples(vi).map(|s| vt.to_ns(s.pts)).min()
+                    crate::nle::first_ns(&demux, vi) // TABLE-CALLERS (SR1508): demux_core's first_pts
                 });
                 let start = match (vstart, astart) {
                     (Some(v), Some(a)) => v.min(a),
@@ -487,6 +487,8 @@ impl Player {
             (Some(t), Some(d)) => (t.width, t.height, t.codec_name.clone(), d.is_real(), d.name().to_string()),
             _ => (0, 0, String::new(), false, String::new()),
         };
+        // TABLE-CALLERS (SR1508): a fault reading the audio table's sizes refuses the open by name, as every read fault at open
+        let audio_bitrate = audio_bitrate_of(audio.as_ref(), demux.as_ref(), file_bytes, duration_ns).map_err(OpenError::Container)?;
         let info = MediaInfo {
             duration_ns,
             width,
@@ -504,12 +506,12 @@ impl Player {
             channels: if audio.is_some() { channels } else { 0 },
             audio_start_ns,
             bitrate: bitrate_of(vtrack.as_ref().and_then(|t| t.btrt), vtrack.as_ref().and_then(gneiss_pal::dsp::video::hrd_bit_rate), file_bytes, duration_ns),
-            audio_bitrate: audio_bitrate_of(audio.as_ref(), demux.as_ref(), file_bytes, duration_ns), // STRIAINFOAUDIOBITRATE (SR742): the audio's own rate
+            audio_bitrate, // STRIAINFOAUDIOBITRATE (SR742): the audio's own rate
         };
         log::info!("{}", open_line(&info)); // STRIAINFOBITRATE (SR728): the open wire
         let early = 500_000_000 / display_hz.max(1) as u64;
         let edit_map = edit_map_of(demux.as_ref(), vtrack.as_ref());
-        let vpts = video_pts(demux.as_ref(), vtrack.as_ref());
+        let vpts = video_pts(demux.as_ref(), vtrack.as_ref()).map_err(OpenError::Container)?; // TABLE-CALLERS (SR1508): a read fault refuses the open by name
         let decoder_names = match (&vtrack, &vdec) {
             (Some(t), Some(d)) => (if d.is_real() { d.name().to_string() } else { String::new() }, gneiss_pal::dsp::video::TestPattern::stand_in(t).name().to_string()),
             _ => (String::new(), String::new()),
@@ -961,7 +963,10 @@ impl Player {
         l.sound_at_end = false;
         l.video_waits = false;
         self.info.duration_ns = duration_ns;
-        self.vpts = video_pts(Some(&demux), self.vtrack.as_ref());
+        self.vpts = match video_pts(Some(&demux), self.vtrack.as_ref()) {
+            Ok(v) => v,
+            Err(e) => return self.stop(e.to_string()), // TABLE-CALLERS (SR1508): a live demuxer is in memory; a fault would stop by name
+        };
         let Ok(road) = self.road.as_mut() else { return };
         if let Err(e) = road.refresh_live(demux, ended) {
             self.stop(e.to_string());
@@ -1064,7 +1069,7 @@ fn edit_map_of(demux: Option<&Demuxer>, vtrack: Option<&Track>) -> Vec<timeline_
         return Vec::new();
     }
     let t = &d.tracks()[i];
-    let origin = d.track_samples(i).map(|s| t.to_ns(s.pts)).min().unwrap_or(0);
+    let origin = crate::nle::first_ns(d, i).unwrap_or(0); // TABLE-CALLERS (SR1508): demux_core's first_pts
     let mut tl = timeline_core::Timeline::new(1_000_000_000);
     let src = tl.add_source("PLAY", t.duration_ns as i64);
     let kind = if t.kind == TrackKind::Video { timeline_core::Kind::Video } else { timeline_core::Kind::Audio };
@@ -1255,16 +1260,16 @@ pub fn pcm_bitrate(channels: u16, rate: u32, bits: u16) -> Option<u64> {
 }
 
 /// [`MediaInfo::audio_bitrate`] from the audio source the open holds (a container track, or an audio file's decoder).
-fn audio_bitrate_of(audio: Option<&AudioSrc>, demux: Option<&Demuxer>, file_bytes: u64, duration_ns: u64) -> String {
+fn audio_bitrate_of(audio: Option<&AudioSrc>, demux: Option<&Demuxer>, file_bytes: u64, duration_ns: u64) -> Result<String, gneiss_pal::dsp::demux::Error> {
     let exact = |bps: Option<u64>| bps.map(|b| (0u32, 0u32, b.min(u32::MAX as u64) as u32));
     match audio {
-        Some(AudioSrc::Track { track, .. }) => track_audio_bitrate(track, demux), // STRIAINFOREELAUDIO (SR761): the lifted Track arm (file tail)
+        Some(AudioSrc::Track { track, .. }) => track_audio_bitrate_read(track, demux), // STRIAINFOREELAUDIO (SR761): the lifted Track arm (file tail); TABLE-CALLERS (SR1508): a fault is the open's
         Some(AudioSrc::File { dec, .. }) => {
             let i = dec.info();
             let pcm = if i.codec == ac::Codec::Pcm { pcm_bitrate(i.channels, i.rate, i.bits) } else { None };
-            bitrate_of(exact(pcm), None, file_bytes, duration_ns)
+            Ok(bitrate_of(exact(pcm), None, file_bytes, duration_ns))
         }
-        Some(AudioSrc::Road) | None => String::new(),
+        Some(AudioSrc::Road) | None => Ok(String::new()),
     }
 }
 
@@ -1292,14 +1297,37 @@ pub fn summary_parts(video: &str, width: u32, height: u32, profile: &str, bitrat
 
 /// A container audio track's rate through THE rule (`bitrate_of`): PCM exact (channels x rate x bits), else the track's btrt / esds
 /// avg, else `~` the track's own sample bytes (from `demux`) over its span.
+///
+/// TABLE-CALLERS (LEDGER SR1508): a fault reading the track's sizes (a paged table reads them through its pages) shows
+/// [`UNREAD_RATE`], never a number; its words are logged here, once ([`track_audio_bitrate_read`] hands them to a caller
+/// that refuses by them: the Player's open).
 pub fn track_audio_bitrate(track: &Track, demux: Option<&Demuxer>) -> String {
+    track_audio_bitrate_read(track, demux).unwrap_or_else(|e| {
+        log::warn!("[STRIA] :: audio bitrate: {e}");
+        UNREAD_RATE.to_string()
+    })
+}
+
+/// TABLE-CALLERS (SR1508): what a person reads for a rate a read fault kept from being measured.
+pub const UNREAD_RATE: &str = "?";
+
+/// TABLE-CALLERS (SR1508): [`track_audio_bitrate`] with a read fault as its refusal. The sizes are read only when the rule
+/// needs them (no exact PCM rate, no btrt / esds average): demux_core's `track_bytes` (a paged table's sizes read once and
+/// kept), an index open its loaded window's as before.
+pub fn track_audio_bitrate_read(track: &Track, demux: Option<&Demuxer>) -> Result<String, gneiss_pal::dsp::demux::Error> {
     let pcm = match &track.codec {
         gneiss_pal::dsp::demux::Codec::Pcm { bits, .. } => pcm_bitrate(track.channels, track.sample_rate, *bits),
         _ => None,
     };
     let exact = pcm.map(|b| (0u32, 0u32, b.min(u32::MAX as u64) as u32));
-    let bytes = demux.and_then(|d| Some(d.track_samples(d.track_index(track.id)?).map(|s| s.size as u64).sum::<u64>())).unwrap_or(0);
-    bitrate_of(exact.or(track.btrt), None, bytes, track.duration_ns)
+    let stated = exact.or(track.btrt);
+    let mut bytes = 0;
+    if let (true, Some(d)) = (stated.is_none_or(|(_, _, avg)| avg == 0), demux) {
+        if let Some(i) = d.track_index(track.id) {
+            bytes = if d.indexed() { crate::nle::held_track(d, i).map(|s| s.size as u64).sum::<u64>() } else { d.track_bytes(i)? };
+        }
+    }
+    Ok(bitrate_of(stated, None, bytes, track.duration_ns))
 }
 
 /// The decoder token a person reads for a container audio track: the registry's own decoder name (`audio_decoder_for`, the decoder
@@ -1312,12 +1340,14 @@ pub fn track_audio_decoder(track: &Track, demux: &Demuxer) -> &'static str {
 // ---- PLAYERFACE (LEDGER SR1454): the Player's pictures from the editor's renderer (named tail block) ----
 
 /// PLAYERFACE (SR1454): the video track's sample pts (ns), sorted (empty without a picture).
-fn video_pts(demux: Option<&Demuxer>, vtrack: Option<&Track>) -> Vec<i64> {
-    let (Some(d), Some(vt)) = (demux, vtrack) else { return Vec::new() };
-    let Some(i) = d.track_index(vt.id) else { return Vec::new() };
-    let mut v: Vec<i64> = d.track_samples(i).map(|s| vt.to_ns(s.pts)).collect();
+/// TABLE-CALLERS (LEDGER SR1508): read whole through demux_core's `try_track_samples` (a paged table through its pages;
+/// a memory open from its table), a read fault or a table's lie the caller's refusal; an index open its window.
+fn video_pts(demux: Option<&Demuxer>, vtrack: Option<&Track>) -> Result<Vec<i64>, gneiss_pal::dsp::demux::Error> {
+    let (Some(d), Some(vt)) = (demux, vtrack) else { return Ok(Vec::new()) };
+    let Some(i) = d.track_index(vt.id) else { return Ok(Vec::new()) };
+    let mut v: Vec<i64> = if d.indexed() { crate::nle::held_track(d, i).map(|s| vt.to_ns(s.pts)).collect() } else { d.try_track_samples(i).map(|s| s.map(|s| vt.to_ns(s.pts))).collect::<Result<_, _>>()? };
     v.sort_unstable();
-    v
+    Ok(v)
 }
 
 /// PLAYERFACE (SR1454): the Player's sink as the road sees it: a step's time (timeline ticks, ns from the stream's first

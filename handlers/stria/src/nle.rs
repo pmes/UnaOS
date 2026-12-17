@@ -153,6 +153,10 @@ struct Media {
     bare: Option<Arc<Bare>>,
     /// PLAYERFACE (SR1457): a live (MSE) source's slot: its runs continue in each refreshed demuxer ([`LiveSlot`]).
     live: Option<Arc<LiveSlot>>,
+    /// TABLE-CALLERS (LEDGER SR1508): a read fault (or a table's lie) met where the answer cannot carry it
+    /// ([`SourceIndex::picture_times`] answers `Option`): kept, by its words, and every later run of the reel is refused by
+    /// them ([`Vid::open`]), so the fault is never read as "this reel states no pictures".
+    table_fault: std::sync::OnceLock<String>,
 }
 
 impl Media {
@@ -214,15 +218,9 @@ impl Media {
                 demux.load_at(i, i64::MIN).map_err(err)?;
             }
         }
-        let origin = |i: Option<usize>| {
-            i.map(|i| {
-                let tb = demux.tracks()[i].timebase;
-                demux.track_samples(i).map(|s| tb.to_ns(s.pts)).min().unwrap_or(0)
-            })
-            .unwrap_or(0)
-        };
+        let origin = |i: Option<usize>| i.and_then(|i| first_ns(&demux, i)).unwrap_or(0); // TABLE-CALLERS (SR1508): demux_core's first_pts, an index open its window
         let (v0, a0) = (origin(video), origin(audio));
-        Ok(Media { demux, video, audio, v0, a0, sets: Default::default(), park: Default::default(), bare: None, live: None })
+        Ok(Media { demux, video, audio, v0, a0, sets: Default::default(), park: Default::default(), bare: None, live: None, table_fault: Default::default() })
     }
     fn stream(&self, kind: Kind) -> Option<(usize, i64)> {
         match kind {
@@ -360,7 +358,17 @@ impl SourceIndex for Sources {
             return None;
         }
         let (i, origin) = m.stream(Kind::Video)?;
-        let times = picture_times_in(&m.demux, i, origin.saturating_add(from_ns), origin.saturating_add(to_ns))?;
+        let times = match picture_times_in(&m.demux, i, origin.saturating_add(from_ns), origin.saturating_add(to_ns)) {
+            Ok(t) => t?,
+            Err(e) => {
+                // TABLE-CALLERS (SR1508): the trait answers Option (the kernel implements it too): the grid here, the fault
+                // kept on the reel and every run of it refused by its words (Vid::open), never "no pictures"
+                let words = e.to_string();
+                log::warn!("[STRIA] :: reel={} picture times: {words}", src.0);
+                let _ = m.table_fault.set(words);
+                return None;
+            }
+        };
         Some(times.into_iter().map(|p| p - origin).collect())
     }
 }
@@ -368,27 +376,33 @@ impl SourceIndex for Sources {
 /// LONGPLAY (SR1451): track `track`'s pictures presented in `from..to` (ns, the stream's clock), sorted. Indexed: the span
 /// holding `from`, then the span of each index point inside the window (the track's own points, else every point, as
 /// `load_at` chooses), one at a time through a share; else the table in memory, filtered.
-fn picture_times_in(d: &Demuxer, track: usize, from: i64, to: i64) -> Option<Vec<i64>> {
+fn picture_times_in(d: &Demuxer, track: usize, from: i64, to: i64) -> Result<Option<Vec<i64>>, gneiss_pal::dsp::demux::Error> {
     let mut out = Vec::new();
-    let take = |c: &Demuxer, out: &mut Vec<i64>| {
-        let t = &c.tracks()[track];
-        out.extend(c.track_samples(track).map(|s| t.to_ns(s.pts)).filter(|&p| p >= from && p < to));
-    };
-    d.tracks().get(track)?;
+    let Some(t) = d.tracks().get(track) else { return Ok(None) };
+    let keep = |p: i64| p >= from && p < to;
     if d.indexed() {
         let own = d.index().iter().any(|p| p.track_index == track);
         let inside: Vec<i64> = d.index().iter().filter(|p| !own || p.track_index == track).map(|p| p.pts_ns).filter(|&p| p > from && p < to).collect();
         let mut c = d.share();
         for at in core::iter::once(from).chain(inside) {
-            c.load_at(track, at).ok()?;
-            take(&c, &mut out);
+            if c.load_at(track, at).is_err() {
+                return Ok(None); // as before this arc: a span that does not load states no times (the grid)
+            }
+            out.extend(held_track(&c, track).map(|s| t.to_ns(s.pts)).filter(|&p| keep(p)));
         }
     } else {
-        take(d, &mut out);
+        // TABLE-CALLERS (SR1508): the whole table through demux_core's fallible twin (a paged table read through its
+        // pages; a read fault or a lie is the caller's to carry)
+        for s in d.try_track_samples(track) {
+            let p = t.to_ns(s?.pts);
+            if keep(p) {
+                out.push(p);
+            }
+        }
     }
     out.sort_unstable();
     out.dedup();
-    Some(out)
+    Ok(Some(out))
 }
 
 /// Nanoseconds to a sample index at `rate`, rounded.
@@ -432,6 +446,9 @@ pub(crate) struct Vid {
 
 impl Vid {
     fn open(m: &Media, src: SourceId, key_ns: i64) -> Result<Vid, RenderError> {
+        if let Some(words) = m.table_fault.get() {
+            return Err(RenderError::Demux(words.clone())); // TABLE-CALLERS (SR1508): a fault the reel's index met, by its words
+        }
         let (i, origin) = m.stream(Kind::Video).ok_or(RenderError::NoStream(src, Kind::Video))?;
         let track = &m.demux.tracks()[i];
         let held = m.park.lock().ok().and_then(|mut p| p.take()); // SWAPBACK-NLECACHE (SR388): the reel's held swap and decoder, reset as a Player seek resets
@@ -440,7 +457,7 @@ impl Vid {
                 dec.reset();
                 (swap, dec)
             }
-            None => (DecodeSwap::with_index(m.sets.get_or_init(|| Arc::new(crate::decode_swap::SetIndex::of(track, &m.demux))).clone()), crate::decode_swap::open(track)), // NLE-STANDIN-OPEN (SR353): the Player's decoder-or-stand-in, never a refused render; SWAPBACKSPANCACHE (SR370): the reel's index walked once
+            None => (DecodeSwap::with_index(set_index(m, track)?), crate::decode_swap::open(track)), // NLE-STANDIN-OPEN (SR353): the Player's decoder-or-stand-in, never a refused render; SWAPBACKSPANCACHE (SR370): the reel's index walked once
         };
         let mut cursor = m.demux.share();
         cursor.seek_track(i, origin + key_ns);
@@ -3379,7 +3396,7 @@ impl Media {
         // the empty one-track table every track-fact reader (peaks, facts, the edit-list lay) reads the rate and channels from
         let demux = Demuxer::open_wav(bare_table(info.rate, info.channels)).map_err(|e| refuse(e.to_string()))?;
         let audio = demux.tracks().iter().position(|t| t.kind == TrackKind::Audio);
-        Ok(Media { demux, video: None, audio, v0: 0, a0: 0, sets: Default::default(), park: Default::default(), bare: Some(Arc::new(bare)), live: None })
+        Ok(Media { demux, video: None, audio, v0: 0, a0: 0, sets: Default::default(), park: Default::default(), bare: Some(Arc::new(bare)), live: None, table_fault: Default::default() })
     }
 }
 
@@ -3815,7 +3832,7 @@ fn live_ranges(d: &Demuxer) -> Vec<Vec<(i64, i64)>> {
     for kind in [TrackKind::Video, TrackKind::Audio] {
         let Some(i) = d.tracks().iter().position(|t| t.kind == kind) else { continue };
         let t = &d.tracks()[i];
-        let mut v: Vec<(i64, i64)> = d.track_samples(i).map(|s| (t.to_ns(s.pts), t.to_ns(s.pts + s.duration as i64))).collect();
+        let mut v: Vec<(i64, i64)> = held_track(d, i).map(|s| (t.to_ns(s.pts), t.to_ns(s.pts + s.duration as i64))).collect(); // TABLE-CALLERS (SR1508): a live source is in memory
         v.sort_unstable();
         let o = v.first().map_or(0, |x| x.0);
         let mut r: Vec<(i64, i64)> = Vec::new();
@@ -3867,7 +3884,7 @@ impl LiveRun {
         match self.last_dts {
             Some(t) => {
                 let ti = self.track_index;
-                let pos = d.samples().iter().position(|s| s.track_index == ti && s.dts > t).unwrap_or(d.samples().len());
+                let pos = held(&d).iter().position(|s| s.track_index == ti && s.dts > t).unwrap_or(held(&d).len()); // TABLE-CALLERS (SR1508): a live source is in memory
                 d.set_position(pos);
             }
             None => {
@@ -3936,4 +3953,39 @@ impl Sources {
         let tl = s.lay_whole(tl, "P", id)?;
         Ok((tl.link_av(), s))
     }
+}
+
+// ---- TABLE-CALLERS (LEDGER SR1508): the reads of a table in hand, and the editor's first-pts (named tail block) ----
+
+/// TABLE-CALLERS (SR1508): track `ti`'s samples this open HOLDS: an index open's loaded window, or a memory open's whole
+/// table. On any other open (a source's table, paged by default: demux_core `OpenOptions::paged_table`) it answers nothing;
+/// its readers take demux_core's fallible twins (`try_track_samples`, `first_pts`, `track_bytes`, `sample`).
+pub(crate) fn held_track(d: &Demuxer, ti: usize) -> impl Iterator<Item = &gneiss_pal::dsp::demux::Sample> + '_ {
+    let held = d.indexed() || d.in_memory();
+    d.track_samples(ti).filter(move |_| held)
+}
+
+/// TABLE-CALLERS (SR1508): [`held_track`] over every track, in decode order (an index open's window, a memory open's table).
+pub(crate) fn held(d: &Demuxer) -> &[gneiss_pal::dsp::demux::Sample] {
+    if d.indexed() || d.in_memory() { d.samples() } else { &[] }
+}
+
+/// TABLE-CALLERS (SR1508): track `i`'s first presented time in ns: demux_core's `first_pts` (memory on a whole or paged
+/// table; SR1486), an index open the min over its loaded window as before; `None` without a sample.
+pub(crate) fn first_ns(d: &Demuxer, i: usize) -> Option<i64> {
+    let tb = d.tracks().get(i)?.timebase;
+    if d.indexed() {
+        return held_track(d, i).map(|s| tb.to_ns(s.pts)).min();
+    }
+    d.first_pts(i).ok().flatten().map(|p| tb.to_ns(p))
+}
+
+/// TABLE-CALLERS (SR1508): the reel's set index, built once ([`crate::decode_swap::SetIndex::of`]); a read fault refuses
+/// the run by its words and keeps nothing, so the next run asks again.
+fn set_index(m: &Media, track: &Track) -> Result<Arc<crate::decode_swap::SetIndex>, RenderError> {
+    if let Some(i) = m.sets.get() {
+        return Ok(i.clone());
+    }
+    let i = Arc::new(crate::decode_swap::SetIndex::of(track, &m.demux).map_err(|e| RenderError::Demux(e.to_string()))?);
+    Ok(m.sets.get_or_init(|| i).clone())
 }

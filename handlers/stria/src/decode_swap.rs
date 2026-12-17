@@ -133,9 +133,21 @@ impl DecodeSwap {
             return None;
         }
         let ti = demux.track_index(track.id)?;
-        let (key, key_ns) = demux.keyframe_before(ti, t_ns)?;
-        let &s = demux.samples().get(key)?;
-        let index = self.index_for(track, demux);
+        let (key_ns, s) = match key_sample(demux, ti, t_ns) {
+            Ok(k) => k?,
+            Err(e) => {
+                // TABLE-CALLERS (SR1508): the run's own read of this keyframe refuses by the same words
+                log::warn!("[STRIA] :: video reseed: {e}");
+                return None;
+            }
+        };
+        let index = match self.index_for(track, demux) {
+            Ok(i) => i,
+            Err(e) => {
+                log::warn!("[STRIA] :: video reseed: {e}");
+                return None;
+            }
+        };
         let want = index.replay(track.to_ns(s.dts));
         let want_key = index.key(&want);
         let out_key = self.last_at.map(|a| index.key(&index.replay(a))).or_else(|| self.seeded.clone()).unwrap_or_else(|| index.key(&[]));
@@ -207,17 +219,17 @@ impl DecodeSwap {
 
     /// The open's set index, rebuilt (and the parked spans, keyed by its blob ids, dropped) when `demux` is not the one it
     /// was built over (a live demuxer rebuilt after an append).
-    fn index_for(&mut self, track: &Track, demux: &Demuxer) -> Arc<SetIndex> {
+    fn index_for(&mut self, track: &Track, demux: &Demuxer) -> Result<Arc<SetIndex>, gneiss_pal::dsp::demux::Error> {
         if let Some(i) = self.index.as_ref().filter(|i| i.stamp == stamp(demux)) {
-            return i.clone();
+            return Ok(i.clone());
         }
         if self.index.is_some() {
             self.spans.clear();
             self.seeded = None;
         }
-        let i = Arc::new(SetIndex::of(track, demux));
+        let i = Arc::new(SetIndex::of(track, demux)?);
         self.index = Some(i.clone());
-        i
+        Ok(i)
     }
 }
 
@@ -250,20 +262,30 @@ pub struct SetIndex {
 
 /// Which demuxer an index was built over: its bytes and, on a full open, its sample count (an indexed open's window moves).
 fn stamp(demux: &Demuxer) -> (usize, usize) {
-    (demux.source_key(), if demux.indexed() { usize::MAX } else { demux.samples().len() }) // DEMUX-READ-SPANS (SR1427): the open file, either store
+    // DEMUX-READ-SPANS (SR1427): the open file, either store; TABLE-CALLERS (SR1508): a table not in hand counts its tracks'
+    // samples (found at open), a memory open its table as before
+    (demux.source_key(), if demux.indexed() { usize::MAX } else if demux.in_memory() { crate::nle::held(demux).len() } else { demux.tracks().iter().map(|t| t.sample_count as usize).sum() })
 }
 
 impl SetIndex {
     /// Walk `demux` (track `track`) once: a full open's sample table, or every span of an indexed open.
-    pub fn of(track: &Track, demux: &Demuxer) -> SetIndex {
+    /// TABLE-CALLERS (LEDGER SR1508): a read fault (the table's or a keyframe's bytes) or a table's lie is the refusal
+    /// (before: a keyframe that did not read gave no sets, the index built without them).
+    pub fn of(track: &Track, demux: &Demuxer) -> Result<SetIndex, gneiss_pal::dsp::demux::Error> {
         let mut ix = SetIndex { stamp: stamp(demux), blobs: Vec::new(), ids: Vec::new(), carriers: Vec::new() };
-        let Some(ti) = demux.track_index(track.id) else { return ix };
+        let Some(ti) = demux.track_index(track.id) else { return Ok(ix) };
         if param_sets(track, &[]).is_none() {
-            return ix;
+            return Ok(ix);
         }
         if !demux.indexed() {
-            ix.scan(track, demux, ti);
-            return ix;
+            // TABLE-CALLERS (SR1508): the whole table through demux_core's fallible twin (a paged table through its pages)
+            for s in demux.try_track_samples(ti) {
+                let s = s?;
+                if s.keyframe {
+                    ix.scan_one(track, demux, &s)?;
+                }
+            }
+            return Ok(ix);
         }
         let mut c = demux.share();
         let mut points = demux.index().to_vec();
@@ -273,23 +295,25 @@ impl SetIndex {
             if x.pts_ns <= covered || c.load_at(x.track_index, x.pts_ns).is_err() {
                 continue;
             }
-            let Some(first) = c.samples().first().map(|s| s.offset) else { continue };
-            covered = c.samples().iter().map(|s| c.tracks()[s.track_index].to_ns(s.pts)).max().unwrap_or(covered);
+            let Some(first) = crate::nle::held(&c).first().map(|s| s.offset) else { continue };
+            covered = crate::nle::held(&c).iter().map(|s| c.tracks()[s.track_index].to_ns(s.pts)).max().unwrap_or(covered);
             if seen.contains(&first) {
                 continue;
             }
             seen.push(first);
-            ix.scan(track, &c, ti);
+            for s in crate::nle::held(&c).iter().filter(|s| s.track_index == ti && s.keyframe) {
+                ix.scan_one(track, &c, s)?;
+            }
         }
         ix.carriers.sort_by_key(|e| e.0);
-        ix
+        Ok(ix)
     }
 
-    fn scan(&mut self, track: &Track, demux: &Demuxer, ti: usize) {
-        for s in demux.samples().iter().filter(|s| s.track_index == ti && s.keyframe) {
-            let pk; // DEMUX-READ-SPANS (SR1427): a reel read through its file reads the key (a fault: no sets from it)
-            let sets = if !demux.in_memory() { pk = demux.try_packet_at(s).map(|p| p.data).unwrap_or_default(); param_sets(track, &pk) } else if track.frame_prefix.is_empty() { param_sets(track, demux.sample_data(s)) } else { param_sets(track, &demux.packet_at(s).data) };
-            let Some(blob) = sets.filter(|b| !b.is_empty()) else { continue };
+    fn scan_one(&mut self, track: &Track, demux: &Demuxer, s: &gneiss_pal::dsp::demux::Sample) -> Result<(), gneiss_pal::dsp::demux::Error> {
+        {
+            let pk; // DEMUX-READ-SPANS (SR1427): a reel read through its file reads the key; TABLE-CALLERS (SR1508): a fault is the refusal
+            let sets = if !demux.in_memory() { pk = demux.try_packet_at(s)?.data; param_sets(track, &pk) } else if track.frame_prefix.is_empty() { param_sets(track, demux.sample_data(s)) } else { param_sets(track, &demux.packet_at(s).data) };
+            let Some(blob) = sets.filter(|b| !b.is_empty()) else { return Ok(()) };
             let id = match self.blobs.iter().position(|b| *b == blob) {
                 Some(i) => i,
                 None => {
@@ -300,6 +324,7 @@ impl SetIndex {
             };
             self.carriers.push((track.to_ns(s.dts), id));
         }
+        Ok(())
     }
 
     /// The set state at decode time `at_ns`: the distinct blobs of every carrier at or before it, ordered by their last
@@ -328,4 +353,17 @@ impl SetIndex {
         }
         SetKey::Ids(m.into_iter().map(|((kind, id), unit)| (kind, id, unit)).collect())
     }
+}
+
+// ---- TABLE-CALLERS (LEDGER SR1508): the run's keyframe sample on every open kind (named tail block) ----
+
+/// TABLE-CALLERS (SR1508): the keyframe at or before `t_ns` on track `ti` and its sample: demux_core's
+/// `keyframe_at_or_before` + `sample` (from memory, or a paged table's pages: a read fault or a lie is the refusal); an
+/// index open its loaded window as before (`keyframe_before`, `samples`). `Ok(None)`: no keyframe there.
+fn key_sample(demux: &Demuxer, ti: usize, t_ns: i64) -> Result<Option<(i64, gneiss_pal::dsp::demux::Sample)>, gneiss_pal::dsp::demux::Error> {
+    if demux.indexed() {
+        return Ok(demux.keyframe_before(ti, t_ns).filter(|_| demux.indexed()).and_then(|(key, key_ns)| crate::nle::held(demux).get(key).map(|&s| (key_ns, s))));
+    }
+    let Some((k, key_ns)) = demux.keyframe_at_or_before(ti, t_ns)? else { return Ok(None) };
+    Ok(demux.sample(ti, k)?.map(|s| (key_ns, s)))
 }
