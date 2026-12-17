@@ -1,0 +1,18 @@
+load-gate: load 3.61 avail 15327 MB disk 18G at 16:03:39
+   Compiling libm v0.2.16
+   Compiling yuv_core v0.1.0 (/home/user/exec/nocues/unaos/libs/media/yuv_core)
+   Compiling crypto_core v0.1.0 (/home/user/exec/nocues/unaos/libs/sys/crypto_core)
+   Compiling demux_core v0.1.0 (/home/user/exec/nocues/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/nocues/unaos/libs/media/audio_core)
+   Compiling av1_core v0.1.0 (/home/user/exec/nocues/unaos/libs/media/av1_core)
+   Compiling vp8_core v0.1.0 (/home/user/exec/nocues/unaos/libs/media/vp8_core)
+   Compiling h264_core v0.1.0 (/home/user/exec/nocues/unaos/libs/media/h264_core)
+    Finished `release` profile [optimized] target(s) in 29.65s
+     Running tests/spans_walk.rs (<target>/release/build/demux_core/156cb089ba0592d9/out/spans_walk-156cb089ba0592d9)
+
+running 1 test
+SEEK-TO-END 2 h 8 Mb/s: 230393 calls, 6156255674 B read, 1.73 s walking, 1801 ticks of 4 loads (at 50 Hz: 36.0 s of ticks), longest tick 3.33 ms, record (7200, 2016000)
+test measure_a_seek_to_the_end_of_the_two_hour_8_mbps_film ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.73s
+

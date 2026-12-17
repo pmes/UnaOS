@@ -1,0 +1,4 @@
+load-gate: load 3.50 avail 15367 MB disk 18G at 16:04:23
+    Checking demux_core v0.1.0 (/home/user/exec/nocues/unaos/libs/media/demux_core)
+    Finished `dev` profile [unoptimized] target(s) in 1.52s
+rc=0

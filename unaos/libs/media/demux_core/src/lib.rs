@@ -75,6 +75,7 @@ pub mod colour;
 #[cfg(feature = "testkit")]
 pub mod testkit; // DEMUX-TEST-KIT (LEDGER SR1488): the test kit, ONLY behind a dev-dependency
 pub mod table_at; // DEMUX-READ-TABLE (LEDGER SR1476): a progressive MP4's sample table read where it lies (OpenOptions::paged_table)
+pub mod walk; // NOCUES-VISITED (LEDGER SR1534): a cue-less open's walked prefix, exact or "not yet"
 pub mod wav; // STRIAIMPORTWAV (SR889): RIFF/WAVE as a one-track PCM table (Demuxer::open_wav only)
 
 /// Why a file could not be demuxed.
@@ -754,6 +755,8 @@ struct Lazy {
     /// DEMUX-MKV-NOCUES (SR1474): a cue-less open's Clusters visited so far, by position (`spans[k]` is `visits[k]`'s
     /// `(pos, end)`; an unknown end is `u64::MAX` until parsed); empty for an open by Cues / sidx / mfra.
     visits: Vec<mkv::Visit>,
+    /// NOCUES-VISITED (LEDGER SR1534): a cue-less open's walked prefix ([`walk`]); empty until walked.
+    walk: walk::Record,
 }
 
 impl Demuxer {
@@ -833,7 +836,7 @@ impl Demuxer {
             decode_time,
             edits,
             index,
-            lazy: Some(Lazy { spans, loaded: 0..0, reader, visits }),
+            lazy: Some(Lazy { spans, loaded: 0..0, reader, visits, walk: Default::default() }),
             paged: None,
         })
     }

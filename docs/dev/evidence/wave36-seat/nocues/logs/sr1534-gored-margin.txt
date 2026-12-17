@@ -1,0 +1,27 @@
+== the change: walk.rs covered() takes the LAST clean keyframe (checked_sub(1)) instead of the second-to-last; restored: cmp identical
+load-gate: load 1.61 avail 15151 MB disk 18G at 16:02:03
+   Compiling demux_core v0.1.0 (/home/user/exec/nocues/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/nocues/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 5.25s
+     Running tests/spans_walk.rs (<target>/debug/build/demux_core/cf650920fdc94fe4/out/spans_walk-cf650920fdc94fe4)
+
+running 1 test
+test a_walked_stretch_is_the_whole_walk_and_an_unwalked_one_is_not_yet ... FAILED
+
+failures:
+
+---- a_walked_stretch_is_the_whole_walk_and_an_unwalked_one_is_not_yet stdout ----
+
+thread 'a_walked_stretch_is_the_whole_walk_and_an_unwalked_one_is_not_yet' (13678) panicked at unaos/libs/media/demux_core/tests/spans_walk.rs:93:21:
+assertion `left == right` failed: reordered across Clusters: pictures in 60000000..100000000 after 1 steps
+  left: Some([])
+ right: Some([80000000])
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_walked_stretch_is_the_whole_walk_and_an_unwalked_one_is_not_yet
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.51s
+
+error: test failed, to rerun pass `-p demux_core --test spans_walk`
