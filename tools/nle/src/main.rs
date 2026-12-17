@@ -105,8 +105,8 @@ fn load(edl_path: &str, fps: u32, srcs: &[(String, String)]) -> (Timeline, Sourc
     let mut sources = Sources::new(&tl);
     for s in tl.sources.iter().filter(|s| s.title.is_none()) { // STRIATITLECLIP (SR828): a title source has no file
         let Some((_, path)) = srcs.iter().find(|(r, _)| *r == s.reel) else { if let Some(ok) = sources.add_doc_sequence(&stria::nle::seq_doc_resolve(s, std::path::Path::new(edl_path))) { if !ok { eprintln!("nle: {}", sources.seq_lost().unwrap_or_default()); } continue; } die(format!("no --src for reel {}", s.reel)) }; // STRIASEQRELINK (SR9174): a relative pattern read against the EDL's folder; STRIASEQPATH (SR9144): no --src: the document's `* UNA SEQPATH` (a lost reel is named; the render then refuses it)
-        if stria::nle::seq_pattern(path).is_some() { sources.add_sequence(s.id, path).unwrap_or_else(|e| die(format!("{path}: {e}"))); continue; } let bytes = std::fs::read(path).unwrap_or_else(|e| die(format!("{path}: {e}"))); // STRIAIMPORTIMAGESEQUENCE (SR888): a `%04d` path is a PNG sequence reel
-        sources.add(s.id, bytes).unwrap_or_else(|e| die(format!("{path}: {e}")));
+        if stria::nle::seq_pattern(path).is_some() { sources.add_sequence(s.id, path).unwrap_or_else(|e| die(format!("{path}: {e}"))); continue; } // STRIAIMPORTIMAGESEQUENCE (SR888): a `%04d` path is a PNG sequence reel
+        sources.add_file(s.id, std::path::Path::new(path)).unwrap_or_else(|e| die(format!("{path}: {e}"))); // TABLE-CALLERS (LEDGER SR1508): a reel read through its open file, never held whole (its table paged: SR1509)
     }
     (tl, sources)
 }
