@@ -1,0 +1,113 @@
+// VOLMESH-THIN-FILLET measurement harness (scratch, not product): an L section with its inner corner filleted, and the
+// SR1524 floor-filleted enclosure, through an instrumented copy of volmesh_core (PROBE=1 prints every inverted element).
+use brep_core::sketch_core::{Edge as PEdge, Loop as PLoop};
+use brep_core::{Brep, Frame, Surface};
+use geom_core::{Arc2, Tol, Vec2, Vec3};
+use std::f64::consts::{FRAC_PI_2, PI};
+use std::time::Instant;
+use volmesh_core::{EntityId, FaceSize, GeneralOptions, MeshParams, MeshProgress, Profile, SizeField, mesh_general_watched};
+
+const T: Tol = Tol::DEFAULT;
+
+fn ln(a: (f64, f64), b: (f64, f64), k: u32) -> PEdge { PEdge::Line { from: Vec2::new(a.0, a.1), to: Vec2::new(b.0, b.1), src: EntityId(k) } }
+fn poly(p: &[(f64, f64)]) -> Profile {
+    let n = p.len();
+    let edges = (0..n).map(|i| ln(p[i], p[(i + 1) % n], i as u32)).collect();
+    let mut a = 0.0; for i in 0..n { let (x0, y0) = p[i]; let (x1, y1) = p[(i + 1) % n]; a += 0.5 * (x0 * y1 - x1 * y0); }
+    Profile { outer: PLoop { edges, area: a }, holes: vec![] }
+}
+/// A rounded rectangle, counter-clockwise; `base` numbers its entities.
+fn rrect(x0: f64, y0: f64, x1: f64, y1: f64, r: f64, base: u32) -> PLoop {
+    let arc = |cx: f64, cy: f64, st: f64, k: u32| PEdge::Arc { arc: Arc2 { centre: Vec2::new(cx, cy), radius: r, start: st, sweep: FRAC_PI_2 }, src: EntityId(base + k) };
+    let edges = vec![
+        ln((x0 + r, y0), (x1 - r, y0), base), arc(x1 - r, y0 + r, -FRAC_PI_2, base + 1),
+        ln((x1, y0 + r), (x1, y1 - r), base + 2), arc(x1 - r, y1 - r, 0.0, base + 3),
+        ln((x1 - r, y1), (x0 + r, y1), base + 4), arc(x0 + r, y1 - r, FRAC_PI_2, base + 5),
+        ln((x0, y1 - r), (x0, y0 + r), base + 6), arc(x0 + r, y0 + r, PI, base + 7),
+    ];
+    PLoop { edges, area: (x1 - x0) * (y1 - y0) - (4.0 - PI) * r * r }
+}
+fn rev(l: PLoop) -> PLoop {
+    let edges = l.edges.iter().rev().map(|e| match e {
+        PEdge::Line { from, to, src } => PEdge::Line { from: *to, to: *from, src: *src },
+        PEdge::Arc { arc, src } => PEdge::Arc { arc: Arc2 { start: arc.start + arc.sweep, sweep: -arc.sweep, ..*arc }, src: *src },
+    }).collect();
+    PLoop { edges, area: -l.area }
+}
+fn ext(p: &Profile, z0: f64, len: f64) -> Brep { brep_core::extrude(p, &Frame::WORLD.moved(Vec3::new(0.0, 0.0, z0)), if len > 0.0 { Vec3::Z } else { -Vec3::Z }, len.abs(), T).unwrap() }
+
+/// The L: floor x 0..40 thick g (y), wall x 0..g up to y 20, extruded 20 along z; the inner corner (g, g) filleted r.
+fn lfil(g: f64, r: f64) -> Brep {
+    let len: f64 = std::env::var("LLEN").ok().and_then(|s| s.parse().ok()).unwrap_or(20.0);
+    let b = ext(&poly(&[(0.0, 0.0), (40.0, 0.0), (40.0, g), (g, g), (g, 20.0), (0.0, 20.0)]), 0.0, len);
+    let e = b.edges.iter().find(|e| e.name.role == brep_core::Role::Sweep && (b.vertices[e.v[0] as usize].p - Vec3::new(g, g, 0.0)).mag() < 1e-9).unwrap().id;
+    brep_core::fillet(&b, &[e], r, T).unwrap()
+}
+
+/// SR1524's enclosure: the 80 x 50 x 30 R5 box, the R3 pocket 28 deep (2 mm walls and floor), the lip, the floor's
+/// eight edges filleted r.
+fn encl(r: f64) -> Brep { cup(80.0, 50.0, 30.0, 2.0, r, true) }
+/// A rounded cup W x D x H, R5 outside, walls and floor g (pocket R 5 - g), optionally the 1 mm lip; floor edges filleted r.
+fn cup(w: f64, dd: f64, hh: f64, g: f64, r: f64, lip: bool) -> Brep {
+    let pr = |l: PLoop| Profile { outer: l, holes: vec![] };
+    let bx = ext(&pr(rrect(0.0, 0.0, w, dd, 5.0, 0)), 0.0, hh);
+    let pk = ext(&pr(rrect(g, g, w - g, dd - g, 5.0 - g, 10)), hh, -(hh - g));
+    let mut b = brep_core::difference(&bx, &pk, T).unwrap();
+    if lip {
+        let l = ext(&Profile { outer: rrect(1.0, 1.0, w - 1.0, dd - 1.0, 4.0, 20), holes: vec![rev(rrect(2.0, 2.0, w - 2.0, dd - 2.0, 3.0, 30))] }, hh, 3.0);
+        b = brep_core::union(&b, &l, T).unwrap();
+    }
+    let g2 = g;
+    if r <= 0.0 { return b; }
+    let es: Vec<brep_core::Id> = b.edges.iter().filter(|e| { let m = e.curve.point(0.5 * (e.t0 + e.t1)); [b.vertices[e.v[0] as usize].p, b.vertices[e.v[1] as usize].p, m].iter().all(|p| (p.z - g2).abs() < 1e-9) }).map(|e| e.id).collect();
+    assert_eq!(es.len(), 8, "floor edges");
+    brep_core::fillet(&b, &es, r, T).unwrap()
+}
+
+fn class(last: &str) -> &'static str {
+    match last { "the surface" => "protection", "inserting points" => "tiling", "quality" => "sliver", "quadratic nodes" => "inverted", "starting a round" => "surface-refused", _ => "?" }
+}
+
+fn run(label: &str, b: &Brep, h: f64, quarter: Option<u32>, faces: Vec<FaceSize>, max_rounds: u32) {
+    let v = brep_core::properties(b, T).unwrap().volume;
+    let field = SizeField { per_quarter_turn: quarter, faces, grade: std::env::var("GRADE").ok().and_then(|s| s.parse().ok()).unwrap_or(1.6) };
+    let t0 = Instant::now();
+    let mut rounds: Vec<(u32, String, f64)> = Vec::new();
+    let mut cur = (0u32, String::new());
+    let mut tr = Instant::now();
+    let mut w = |m: MeshProgress| {
+        if m.round != cur.0 { if cur.0 != 0 { rounds.push((cur.0, cur.1.clone(), tr.elapsed().as_secs_f64())); } cur = (m.round, String::new()); tr = Instant::now(); }
+        cur.1 = m.step.to_string();
+        true
+    };
+    let r = mesh_general_watched(b, &MeshParams { h, max_elements: 2_000_000 }, &field, GeneralOptions { max_rounds, ..GeneralOptions::default() }, T, &mut w);
+    rounds.push((cur.0, cur.1.clone(), tr.elapsed().as_secs_f64()));
+    let seq: Vec<String> = rounds.iter().map(|(n, s, t)| format!("{n}:{}({:.1}s)", class(s), t)).collect();
+    match r {
+        Ok(g) => println!("{label}: OK {:.1}s off-surface {:.5} | {} T10, rounds {}, dihedral {:.2}..{:.2}, volume rel {:.2e} | {}", t0.elapsed().as_secs_f64(), volmesh_core::probe_offsurf(), g.stats.elements, g.stats.rounds, g.stats.min_dihedral_deg, g.stats.max_dihedral_deg, (g.stats.volume - v).abs() / v, seq.join(" ")),
+        Err(e) => println!("{label}: REFUSED {:.1}s | {e} | {}", t0.elapsed().as_secs_f64(), seq.join(" ")),
+    }
+}
+
+/// FILSIZE=k: every concave curved face (a reversed cylinder or torus: a concave fillet) gets size k x its radius.
+fn fil_sizes(b: &Brep) -> Vec<FaceSize> {
+    let Some(k) = std::env::var("FILSIZE").ok().and_then(|s| s.parse::<f64>().ok()) else { return vec![] };
+    (0..b.faces.len() as u32).filter_map(|i| {
+        let f = &b.faces[i as usize];
+        let r = match f.surface { Surface::Cylinder { r, .. } if f.reversed => r, Surface::Torus { minor, .. } if f.reversed => minor, _ => return None };
+        Some(FaceSize { face: b.face_ref(i).ok()?, h: k * r })
+    }).collect()
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let num = |i: usize, d: f64| a.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
+    let rounds: u32 = std::env::var("ROUNDS").ok().and_then(|s| s.parse().ok()).unwrap_or(32);
+    let quarter: Option<u32> = std::env::var("QUARTER").ok().and_then(|s| s.parse().ok());
+    match a[1].as_str() {
+        "lfil" => { let (g, r, h) = (num(2, 2.0), num(3, 1.0), num(4, 4.0)); let b = lfil(g, r); run(&format!("L g {g} r {r} h {h} q {quarter:?}"), &b, h, quarter, fil_sizes(&b), rounds) }
+        "encl" => { let (r, h) = (num(2, 1.0), num(3, 4.0)); let b = encl(r); println!("valid {:?}", brep_core::validate(&b, T).map(|_| ())); run(&format!("enclosure r {r} h {h} q {quarter:?}"), &b, h, quarter, fil_sizes(&b), rounds) }
+        "cup" => { let (w, d, hh, g, r, h) = (num(2, 40.0), num(3, 30.0), num(4, 15.0), num(5, 2.0), num(6, 1.0), num(7, 4.0)); let b = cup(w, d, hh, g, r, std::env::var("LIP").is_ok()); run(&format!("cup {w}x{d}x{hh} g {g} r {r} h {h} q {quarter:?} lip {}", std::env::var("LIP").is_ok()), &b, h, quarter, fil_sizes(&b), rounds) }
+        _ => panic!("mode"),
+    }
+}

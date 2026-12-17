@@ -1,0 +1,2 @@
+valid Ok(())
+enclosure r 1 h 4 q Some(2): REFUSED 0.2s | TooLarge: the mesh needs 2459787 elements, the budget is 2000000 | 0:?(0.2s)

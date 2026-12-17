@@ -1,0 +1,3 @@
+valid Ok(())
+enclosure r 1 h 4 q Some(2): REFUSED 307.0s | ElementInverted: element 17224 has det J <= 0 | 1:protection(1.4s) 2:protection(5.0s) 3:protection(4.7s) 4:protection(5.3s) 5:protection(5.4s) 6:tiling(7.6s) 7:protection(6.1s) 8:tiling(8.4s) 9:inverted(12.3s) 10:protection(5.9s) 11:inverted(12.5s) 12:protection(8.9s) 13:protection(9.0s) 14:inverted(14.1s) 15:inverted(11.9s) 16:protection(6.2s) 17:inverted(13.1s) 18:protection(8.9s) 19:sliver(13.8s) 20:inverted(12.0s) 21:inverted(11.8s) 22:inverted(11.7s) 23:inverted(12.3s) 24:protection(6.5s) 25:inverted(12.0s) 26:inverted(11.5s) 27:inverted(12.3s) 28:inverted(11.1s) 29:inverted(13.3s) 30:protection(7.5s) 31:inverted(12.1s) 32:inverted(12.4s)
+rc=0

@@ -1,0 +1,2 @@
+ROUND 5: 49345 elements, 0 inverted after untangle (56 untangle moves)
+cup 40x30x15 g 2 r 1 h 4 q Some(2) lip true: OK 9.0s | 49345 T10, rounds 5, dihedral 5.00..173.40, volume rel 3.60e-6 | 1:protection(0.5s) 2:protection(1.4s) 3:tiling(2.1s) 4:protection(1.8s) 5:inverted(3.0s)

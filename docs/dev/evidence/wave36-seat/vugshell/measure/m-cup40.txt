@@ -1,0 +1,2 @@
+ROUND 3: 35106 elements, 0 inverted after untangle (62 untangle moves)
+cup 40x30x15 g 2 r 1 h 4 q Some(2) lip false: OK 2.6s | 35106 T10, rounds 3, dihedral 5.00..174.14, volume rel 5.66e-6 | 1:protection(0.4s) 2:protection(0.5s) 3:inverted(1.5s)

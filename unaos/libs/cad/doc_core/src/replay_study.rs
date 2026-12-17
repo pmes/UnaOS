@@ -1,0 +1,231 @@
+//! The study half of replay, moved whole from replay.rs (VUGSHELL SR1551, a pure move under the file cap).
+
+use super::*;
+
+// ---- VUGSTUDY (SR1370, plan arc D4): the study in the document ----
+
+/// The studies on the FINAL bodies (step 3's table, `Replay::bodies`). Each `material` resolves in material_core's
+/// library (`Fault::Material` by its own name). Each `study` needs its body live (else `Upstream(<body>)`) and the
+/// body's material replayed (else `Upstream(<material>)`); a body that still is its opening extrude / revolve carries
+/// that sweep (the swept road). Each support / load needs its study (else `Upstream(<study>)`) and its face word
+/// resolved on the body by brep_core's `Brep::resolve_face`: a refusal is a `Failure` at the statement's line by
+/// [`name_fault`] (`NoSuchFace`, `AmbiguousFace`, `SourceGone`, `WrongKind`), never a drop, and the study is then not
+/// in `Replay::studies`.
+pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids: &Ids) {
+    let lib = material_core::Library::builtin();
+    let mut mats: BTreeMap<String, (String, String, Option<material_core::Material>)> = BTreeMap::new();
+    for (i, s) in doc.stmts.iter().enumerate() {
+        if let Stmt::Material { id, of, lib: l } = s.plain() {
+            let m = match lib.get(l) {
+                Ok(m) => Some(m.clone()),
+                Err(e) => {
+                    fail(r, doc.line(i), id, Fault::Material(e));
+                    None
+                }
+            };
+            mats.insert(of.clone(), (id.clone(), l.clone(), m));
+        }
+    }
+    let mut outs: Vec<(StudyOut, bool)> = Vec::new();
+    for (i, s) in doc.stmts.iter().enumerate() {
+        let line = doc.line(i);
+        match s.plain() {
+            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes } => {
+                let Some(body) = r.bodies.iter().find(|b| b.id == *of).cloned() else {
+                    fail(r, line, id, Fault::Upstream(of.clone()));
+                    continue;
+                };
+                let (material_id, lib_id, material) = match mats.get(of) {
+                    Some((mid, l, Some(m))) => (mid.clone(), l.clone(), m.clone()),
+                    Some((mid, _, None)) => {
+                        fail(r, line, id, Fault::Upstream(mid.clone()));
+                        continue;
+                    }
+                    None => {
+                        fail(r, line, id, Fault::Upstream(of.clone()));
+                        continue;
+                    }
+                };
+                let sweep = if body.at == body.id { study_sweep(doc, of, by_id, work, tol, ids) } else { None };
+                let out = StudyOut {
+                    id: id.clone(),
+                    line,
+                    of: of.clone(),
+                    body: body.brep,
+                    sweep,
+                    material_id,
+                    lib: lib_id,
+                    material,
+                    h: *h,
+                    elements: *elements,
+                    budget: *budget,
+                    quarter: *quarter,
+                    kind: crate::StudyKind::fea(*kind, *modes),
+                    supports: Vec::new(),
+                    loads: Vec::new(),
+                    entities: ids.names.clone(),
+                };
+                outs.push((out, true));
+            }
+            Stmt::Support { id, study, face, .. } | Stmt::Load { id, study, face, .. } => {
+                let Some(k) = outs.iter().position(|(o, _)| o.id == *study) else {
+                    fail(r, line, id, Fault::Upstream(study.clone()));
+                    continue;
+                };
+                let rf = match face {
+                    None => None,
+                    Some(w) => match study_face(&outs[k].0.body, w, i, ids, tol) {
+                        Ok(rf) => Some(rf),
+                        Err(f) => {
+                            fail(r, line, id, f);
+                            outs[k].1 = false;
+                            continue;
+                        }
+                    },
+                };
+                let item = StudyItem { id: id.clone(), line, face: face.clone() };
+                let built = match s.plain() {
+                    Stmt::Support { kind, .. } => fea_support(kind, rf).map(|x| outs[k].0.supports.push((item, x))),
+                    Stmt::Load { kind, .. } => fea_load(kind, rf).map(|x| outs[k].0.loads.push((item, x))),
+                    _ => Some(()),
+                };
+                if built.is_none() {
+                    // Only a Doc built in code can hold a face kind with no face word (the reader requires `face=`).
+                    fail(r, line, id, Fault::BadFaceWord { name: String::new(), what: "no face word" });
+                    outs[k].1 = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    r.studies = outs.into_iter().filter(|(_, ok)| *ok).map(|(o, _)| o).collect();
+}
+
+/// The body `of`'s opening statement as a [`StudySweep`], when it is a bare extrude / revolve that replays.
+fn study_sweep(doc: &Doc, of: &str, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids: &Ids) -> Option<StudySweep> {
+    let s = doc.stmts.iter().map(|x| x.plain()).find(|x| x.id() == Some(of))?;
+    let (profile, frame) = swept(s, by_id, work, tol, ids)?.ok()?;
+    match s {
+        Stmt::Extrude { dir, length, .. } => Some(StudySweep::Extrude { profile, frame, dir: bv3(*dir), length: *length }),
+        Stmt::Revolve { axis_o, axis_d, angle, .. } => {
+            Some(StudySweep::Revolve { profile, frame, axis_o: bv2(axis_o[0], axis_o[1]), axis_d: bv2(axis_d[0], axis_d[1]), angle: *angle })
+        }
+        _ => None,
+    }
+}
+
+/// A support's / load's face word (statement index `at`) read with the entities declared before it (THE word road,
+/// [`read_word`]) and resolved on `body` by brep_core's `resolve_face`; a refusal by name ([`name_fault`]).
+pub(super) fn study_face(body: &Brep, w: &str, at: usize, ids: &Ids, tol: Tol) -> Result<brep_core::Ref, Fault> {
+    let (rf, gone) = read_word(w, &|x: &str| ids.look(x, at)).map_err(|(e, _)| Fault::BadFaceWord { name: unbracket(w), what: e.what })?;
+    let spell = |k: u32| ids.name(k, usize::MAX);
+    match body.resolve_face(&rf) {
+        Ok(_) => Ok(rf),
+        Err(e) => Err(match name_fault(e, unbracket(w), matches!(rf, brep_core::Ref::Name(_)), body, &gone, &spell) {
+            // VUGSTUDYLIFT (SR1387): the faces the word names, each with its word and a hint.
+            Fault::AmbiguousFace { name, faces, count, .. } => {
+                let slots = body.face_matches(&rf).unwrap_or_default();
+                Fault::AmbiguousFace { name, faces, count, choices: face_choices(body, &slots, &spell, tol) }
+            }
+            // VUGSTUDYLIFT (SR1387): a piece word whose source is one face again: the split is gone; that face's word.
+            Fault::NoSuchFace { name, faces, .. } => {
+                let unsplit = match &rf {
+                    brep_core::Ref::Piece { of, .. } => match body.face_matches(&brep_core::Ref::Face(of.clone())).as_deref() {
+                        Ok([one]) => minted_face(body, *one, &spell),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                Fault::NoSuchFace { name, faces, unsplit }
+            }
+            other => other,
+        }),
+    }
+}
+
+/// fea_core's support for a statement's kind and resolved face word; None for a face kind with no face (a Doc built in
+/// code: the reader requires `face=`).
+fn fea_support(k: &crate::SupportKind, face: Option<brep_core::Ref>) -> Option<fea_core::Support> {
+    use crate::SupportKind as K;
+    use fea_core::Support as S;
+    Some(match (k, face) {
+        (K::Point { at, axes }, _) => S::Point { at: bv3(*at), axes: *axes },
+        (K::PointMoved { at, axes, by }, _) => S::PointMoved { at: bv3(*at), axes: *axes, by: bv3(*by) },
+        (_, None) => return None,
+        (K::Fixed, Some(face)) => S::Fixed { face },
+        (K::Roller, Some(face)) => S::Roller { face },
+        (K::Cylinder { radial, axial, tangential }, Some(face)) => S::Cylinder { face, radial: *radial, axial: *axial, tangential: *tangential },
+        (K::Moved { by }, Some(face)) => S::Moved { face, by: bv3(*by) },
+        (K::CylinderMoved { radial, tangential, by }, Some(face)) => S::CylinderMoved { face, radial: *radial, tangential: *tangential, by: bv3(*by) },
+    })
+}
+
+/// fea_core's load for a statement's kind and resolved face word; None for a face kind with no face.
+fn fea_load(k: &crate::LoadKind, face: Option<brep_core::Ref>) -> Option<fea_core::Load> {
+    use crate::LoadKind as K;
+    use fea_core::Load as L;
+    Some(match (k, face) {
+        (K::Gravity(v), _) => L::Gravity { g: bv3(*v) },
+        (K::Temperature(t), _) => L::Temperature { delta: *t },
+        (_, None) => return None,
+        (K::Force(v), Some(face)) => L::Force { face, total: bv3(*v) },
+        (K::Pressure(p), Some(face)) => L::Pressure { face, p: *p },
+        (K::Bearing(v), Some(face)) => L::Bearing { face, total: bv3(*v) },
+        (K::Remote { force, at }, Some(face)) => L::Remote { face, force: bv3(*force), at: bv3(*at) },
+        (K::Moment(v), Some(face)) => L::Moment { face, moment: bv3(*v) },
+    })
+}
+
+/// VUGSTUDY (SR1370): a replay failure as one line a person reads: its line and statement id, then the study faults as
+/// sentences naming the face word as written; every other fault by its name (`Debug`, the pre-SR590 words).
+impl core::fmt::Display for Failure {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "line {}, {}: ", self.line, self.id)?;
+        let list = |xs: &[String]| xs.iter().map(|x| alloc::format!("[{x}]")).collect::<Vec<_>>().join(", ");
+        match &self.fault {
+            Fault::NoSuchFace { name, faces, unsplit: Some(one) } => write!(
+                f,
+                "NoSuchFace: the piece [{name}] is not split off any more: its face is one face again, [{one}]; its faces are {}",
+                list(faces)
+            ),
+            Fault::NoSuchFace { name, faces, .. } => {
+                write!(f, "NoSuchFace: the face [{name}] is no face of the body; its faces are {}", list(faces))
+            }
+            Fault::AmbiguousFace { name, faces, count, choices } if !choices.is_empty() => {
+                // VUGSTUDYLIFT (SR1387): the faces it names as a person's choice, each with its hint.
+                let hint = |c: &FaceChoice| {
+                    let t = if c.touches.is_empty() { String::new() } else { alloc::format!(", touches {}", list(&c.touches)) };
+                    alloc::format!("{:.1} mm^2{t}", c.area)
+                };
+                let named: Vec<String> = choices
+                    .iter()
+                    .map(|c| match &c.word {
+                        Some(w) => alloc::format!("[{w}] ({})", hint(c)),
+                        None => alloc::format!("a face no word tells apart ({})", hint(c)),
+                    })
+                    .collect();
+                let mut rest: Vec<String> = faces.clone();
+                rest.retain(|x| !choices.iter().any(|c| c.word.as_deref() == Some(x.as_str())));
+                write!(f, "AmbiguousFace: the face [{name}] is {count} faces of the body; choose one: {}", named.join(" or "))?;
+                if choices.iter().all(|c| c.word.is_none()) {
+                    write!(f, "; they have one source and touch the same faces, so no word tells them apart: change the model so they differ, or name another face")?;
+                }
+                write!(f, "; the body's other faces are {}", list(&rest))
+            }
+            Fault::AmbiguousFace { name, faces, count, .. } => write!(
+                f,
+                "AmbiguousFace: the face [{name}] is {count} faces of the body; name one by its source word: {}",
+                list(faces)
+            ),
+            Fault::SourceGone { name, source, entity } => {
+                let ent = entity.as_ref().map(|e| alloc::format!(" (entity {e})")).unwrap_or_default();
+                let what = if name == source { alloc::format!("the word [{name}]{ent} is") } else { alloc::format!("the word [{name}] names [{source}]{ent}, which is") };
+                write!(f, "SourceGone: {what} on no face of the body (a later edit removed it, or its entity is gone)")
+            }
+            Fault::BadFaceWord { name, what } => write!(f, "BadFaceWord: the face word [{name}] does not read: {what}"),
+            Fault::Material(e) => write!(f, "Material: {e}"),
+            Fault::Upstream(u) => write!(f, "Upstream: waits on {u}, which did not replay"),
+            other => write!(f, "{:?}", other),
+        }
+    }
+}
