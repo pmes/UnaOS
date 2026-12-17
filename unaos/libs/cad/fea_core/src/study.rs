@@ -64,9 +64,24 @@ pub const PCG_REL_TOL: f64 = 1e-9;
 /// that passes the first time is the same bits as before; `Cost::rebalanced` says when the re-solve answered.
 pub const BALANCE_MARGIN: f64 = 10.0;
 /// FEA-SCALE SR1470 (C8): smoothed aggregation's PCG iteration cap; past it the study falls back to IC(0) and says so
-/// (`Cost::fell_back`). SR1469 measured 49-60 iterations on solids and 110-200 on a thin bending plate; the cap's
-/// derivation (the thin-plate worst case) is in SR1470's evidence. A documented default for [`Study::sa_max_iter`].
-pub const SA_MAX_ITER: usize = 500;
+/// (`Cost::fell_back`). A documented default for [`Study::sa_max_iter`].
+///
+/// DERIVATION, THE THIN-PART WORST CASE (tests/sr1470_thin.rs, release): solids take 49-60 iterations; a thin plate
+/// bent by an end load (120 x 60, the near end fixed, h 6, 15,894 DOF, the load scaled by t^3 so the tip stays near
+/// 3.43 mm) takes, to its rounding floor (geom_core `FLOOR_K`), on smoothed aggregation:
+///
+/// | thickness | t / span | iterations | true residual at the floor | backward error |
+/// |---|---|---|---|---|
+/// | 2 mm | 1/60 | 542 | 2.3e-8 | 1.23 eps |
+/// | 1.5 mm | 1/80 | 761 | 8.0e-8 | 1.50 eps |
+/// | 1 mm | 1/120 | 1,235 | 5.0e-7 | 3.04 eps |
+/// | 0.75 mm | 1/160 | 1,789 | 1.7e-6 | 2.84 eps |
+/// | 0.5 mm | 1/240 | 3,506 | 1.2e-5 | 3.89 eps |
+///
+/// It passes 500 at 1/60 and grows as about 1 / t; it fails nowhere down to 1/240. IC(0), the fallback, is slower on
+/// every one (the 1/60 plate in steel: 4,453 iterations), so the cap stops only a hierarchy that is not converging:
+/// 5,000, 1.43 times the thinnest measured.
+pub const SA_MAX_ITER: usize = 5000;
 /// The progress words' scale: up to this many envelope multiply-adds is "seconds" (about 1.3 s at the measured
 /// 1.6e9 a second), up to 100 times it "minutes". FEA-SCALE SR1470 parted it from `ENVELOPE_FLOPS` (SR1407's 2e9, the
 /// same number until the road boundary moved to 7e8) so the words a person reads did not change with the road rule.

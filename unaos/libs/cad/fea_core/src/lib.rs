@@ -81,7 +81,7 @@ pub use study::{
 pub use study::{Progress, Stage, run_watched}; // FEAROUNDHOLE (SR1407)
 pub use solve::{ENVELOPE_FLOPS, IC0_SHIFTS}; // FEAROUNDHOLE (SR1407)
 pub use result::{
-    Balance, Cost, Criterion, FloorStop, parts, ErrorEstimate, Exceeds, OutsideLinear, Peak, PinReaction, Reaction, Safety, StudyResult, Tripped,
+    Balance, Cost, Criterion, FloorStop, floor_words, parts, ErrorEstimate, Exceeds, OutsideLinear, Peak, PinReaction, Reaction, Safety, StudyResult, Tripped,
     Work, Worst,
 };
 pub use estimate::{Patches, compliance, energy_error};

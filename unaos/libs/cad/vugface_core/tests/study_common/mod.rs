@@ -36,6 +36,16 @@ pub fn lug(h: f64, q: u32) -> String {
     )
 }
 
+/// FEA-SCALE SR1470 (C7): the bending plate 120 x 60 x 2 (thickness / span 1/60), the x = 0 end fixed, 50 N down on the
+/// x = 120 end, steel-s235, h 6: it solves at the rounding floor (fea_core tests/bending_plate.rs).
+pub fn bending_plate() -> String {
+    format!(
+        "{HEAD}{}extrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=2\nmaterial m1 of=plate lib=steel-s235\nstudy t1 of=plate h=6\n\
+         support root study=t1 kind=fixed face=[swept extrude s1l4]\nload tip study=t1 face=[swept extrude s1l2] force=[0 0 -50]\n",
+        rect("s1", 120.0, 60.0)
+    )
+}
+
 /// The L-bracket (arms 10 wide, 60 long, 10 thick; the sharp inside corner at (10, 10)): the vertical arm's end fixed,
 /// 100 N down on the horizontal arm's end, h 5.
 pub fn bracket() -> String {

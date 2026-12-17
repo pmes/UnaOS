@@ -254,7 +254,7 @@ impl Cost {
     /// "solved as far as the arithmetic allows: the forces balance to 3 parts in 100 million".
     pub fn floor_sentence(&self) -> Option<String> {
         let f = self.floor?;
-        Some(alloc::format!("solved as far as the arithmetic allows: the forces balance to {}", parts(f.force_rel)))
+        Some(floor_words(f.force_rel))
     }
 
     /// FEA-SCALE SR1470 (C6): which road solved the study, in words a face can show.
@@ -271,13 +271,20 @@ impl Cost {
     }
 }
 
-/// A relative miss in plain words: "3 parts in 100 million" (rounded up, so the words never claim better), "exactly".
+/// FEA-SCALE SR1470 (F2): the floor sentence for a balance miss `force_rel` (the one template; a face and its glyph test
+/// read it here).
+pub fn floor_words(force_rel: f64) -> String {
+    alloc::format!("solved as far as the arithmetic allows: the forces balance to {}", parts(force_rel))
+}
+
+/// A relative miss in plain words: "3 parts in 100 million" (rounded up, so the words never claim better); a miss under
+/// a trillionth is "1 part in a trillion" (still true: it is no larger); zero is "exactly".
 pub fn parts(x: f64) -> String {
     if !(x > 0.0) {
         return String::from("exactly");
     }
     let mut p = 0i32;
-    while x * libm::pow(10.0, p as f64) < 1.0 && p < 18 {
+    while x * libm::pow(10.0, p as f64) < 1.0 && p < 12 {
         p += 1;
     }
     let n = libm::ceil(x * libm::pow(10.0, p as f64) - 1e-9).max(1.0) as u64;
@@ -294,8 +301,7 @@ pub fn parts(x: f64) -> String {
         9 => String::from("a billion"),
         10 => String::from("10 billion"),
         11 => String::from("100 billion"),
-        12 => String::from("a trillion"),
-        p => alloc::format!("10^{p}"),
+        _ => String::from("a trillion"),
     };
     alloc::format!("{n} {} in {words}", if n == 1 { "part" } else { "parts" })
 }

@@ -22,3 +22,4 @@ marks the study panel's runs.
 | 12-lug-deformed | 960x600 | `v` | "shape: deformed, displacements drawn 100 times their size" |
 | 13-lug-result-640x480 | 640x480 | the lug at the narrow size | everything inside the frame; the sentences paged: "lines 1-17 of 19: PageDown / PageUp" |
 | 14-bracket-singular-640x480 | 640x480 | the bracket at the narrow size | the peak's label wrapped under the ring, clear of the legend |
+| 15-plate-at-the-floor | 960x600 | `x`, `r` on the bending plate 120 x 60 x 2 (FEA-SCALE SR1470) | solved on multigrid at the rounding floor; the one line "solved as far as the arithmetic allows: the forces balance to 2 parts in a billion" under fea_core's peak sentence; the coarse-mesh line names the 2 mm faces |

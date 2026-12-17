@@ -259,6 +259,10 @@ fn every_sentence_the_core_says_has_its_glyphs() {
         }
     }
     said.push(study::load_words(&LoadKind::Remote { force: [1.0, 2.0, 3.0], at: [0.5, 0.25, -1.0] }));
+    // FEA-SCALE SR1470 (F2): the rounding-floor line at every magnitude it can say.
+    for x in [0.0, 3e-2, 4.1e-4, 1.6e-6, 2.7e-8, 3.86e-9, 5.5e-10, 1e-11, 7e-13, 1e-20] {
+        said.push(fea_core::floor_words(x));
+    }
     for (k, w) in study::KEYS {
         said.push(format!("{k} {w}"));
     }
@@ -266,7 +270,9 @@ fn every_sentence_the_core_says_has_its_glyphs() {
     for text in [lug(5.0, 4), bracket()] {
         let mut f = solved(&text, (960, 600));
         let s = f.v.study.shown.clone().unwrap();
-        said.extend(study::result_lines(&f.v, &s));
+        let lines = study::result_lines(&f.v, &s);
+        assert!(!lines.iter().any(|l| l.starts_with("solved as far as the arithmetic allows")), "SR1470 F2: no floor line on a study that met the tolerance: {lines:?}");
+        said.extend(lines);
         said.extend(study::legend_labels(&s));
         said.extend(study::legend_notes(&f.v, &s));
         f.key("v");

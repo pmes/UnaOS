@@ -144,3 +144,20 @@ fn frames_refused() {
     f.run_here();
     shot(&f, "11-refused-too-big", "x, r under limits of 100 elements (a small machine, for the frame)");
 }
+
+/// FEA-SCALE SR1470 (C7, F2): the bending plate (120 x 60 x 2, the near end fixed, 50 N down at the far end) solves at
+/// the rounding floor, and the screen says so in one line, right under fea_core's peak sentences.
+#[test]
+fn frames_the_bending_plate() {
+    let mut f = host(open(&bending_plate()));
+    f.key("x");
+    f.key("r");
+    f.run_here();
+    let s = f.v.study.shown.clone().expect("the plate solves");
+    let lines = study::result_lines(&f.v, &s);
+    let floor = s.solved.result.cost.floor.expect("at the rounding floor");
+    println!("plate: {} ({} iterations); {:?}", s.solved.result.cost.road_words(), s.solved.result.cost.iterations, lines);
+    assert!(lines.iter().any(|l| l.starts_with("solved as far as the arithmetic allows: the forces balance to")), "{lines:?}");
+    assert!(floor.backward <= floor.bound);
+    shot(&f, "15-plate-at-the-floor", "x, r on the bending plate (120 x 60 x 2, h 6): solved as far as the arithmetic allows");
+}

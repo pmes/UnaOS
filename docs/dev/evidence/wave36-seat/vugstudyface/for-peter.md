@@ -31,5 +31,9 @@ itself says.
 13. ![](frames/13-lug-result-640x480.png) The same result in a small window: nothing runs off, and the words page.
 14. ![](frames/14-bracket-singular-640x480.png) The bracket in a small window.
 
+15. ![](frames/15-plate-at-the-floor.png) A thin plate (2 mm over 120 mm) bent at its end. Before, the app refused it:
+    no method could get the numbers to balance to a billionth. Now it is solved as far as the computer's arithmetic
+    allows, and the screen says exactly how far: "the forces balance to 2 parts in a billion".
+
 On the Mac, Escape does not arrive yet (nor Tab): the Mac window drops both keys before the app sees them. Until the
 fix (owed, QUARTZITE-MAC-ESC-TAB), stop a running study or leave the screen with `x`.

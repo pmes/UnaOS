@@ -808,7 +808,7 @@ pub struct Solution {
 ///
 /// | the plate | road | true residual reached | backward error | / eps |
 /// |---|---|---|---|---|
-/// | h 6, 15,894 DOF | PCG + smoothed aggregation (a stall at its 500-iteration cap) | 2.29e-8 | 2.78e-16 | 1.25 |
+/// | h 6, 15,894 DOF | PCG + smoothed aggregation (542 iterations) | 2.32e-8 | 2.73e-16 | 1.23 |
 /// | h 6 | envelope (direct) | 4.36e-8 | 6.79e-16 | 3.06 |
 /// | h 3.2, 53,154 DOF | PCG + smoothed aggregation (273 iterations) | 1.58e-8 | 2.24e-16 | 1.01 |
 /// | h 3.2 | envelope (direct) | 5.77e-8 | 1.30e-15 | 5.87 |

@@ -1615,11 +1615,14 @@ pub fn safety_words(factor: f64, strength: f64, field: &str, lib: &str, recalled
     }
 }
 
-/// The result's sentences block, in order: fea_core's `PeakTrust` sentences verbatim, the safety line, the
-/// outside-linear and coarse-mesh lines, the size. A singular peak's figure appears in none (MEASURE C1).
+/// The result's sentences block, in order: fea_core's `PeakTrust` sentences verbatim, the rounding-floor line when the
+/// answer stands there (FEA-SCALE SR1470, F2: fea_core `Cost::floor_sentence`, never on a study that met the tolerance),
+/// the safety line, the outside-linear and coarse-mesh lines, the size. A singular peak's figure appears in none
+/// (MEASURE C1).
 pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     let r = &s.solved.result;
     let mut out = s.solved.peak.sentences();
+    out.extend(r.cost.floor_sentence());
     let lib = cache(view).and_then(|c| c.studies.iter().find(|x| x.id == s.id).map(|x| x.lib.clone())).unwrap_or_default();
     let (e, from) = match &s.solved.peak.check {
         Check::Done { estimate, .. } => (*estimate, EstimateFrom::Check),
