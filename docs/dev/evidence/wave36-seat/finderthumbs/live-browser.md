@@ -6,7 +6,8 @@
   design's "host browser") and `reactor.rs` are in no binary. Re-enabling those four lines for one check gives 10
   errors before this arc (`spline::Event` drift in sidebar.rs:218, :291-294 and comms.rs:246, :386, :540-542), the
   same 10 with this arc's wiring and none in it (logs/sr1500-gtk-revive.txt). Owed QUARTZITE-GTK-WORKSPACE-REVIVE,
-  then FINDERTHUMBS-GTK-WIRE (gtk-browser.patch re-applies at the SR1500 commit's parent with `git apply`).
+  then FINDERTHUMBS-GTK-WIRE (gtk-browser.patch applies whole at a2311d385, the SR1500 commit's parent; at
+  1d2edb88e every file but its Cargo.lock hunk applies (`git apply --exclude=Cargo.lock`), and cargo writes the lock's line).
 - **Linux Qt (lumen / aether-shell `--features qt`): live in the build, not compilable on this seat** (no Qt6:
   `pkg-config Qt6Core` not found). Rows: `libs/quartzite/src/platforms/qt/assets/qml/NexusPanel.qml:125-141` (a
   ListView over `MatrixModel`), the model `libs/quartzite/src/platforms/qt/vein_bridge.rs:441-460` (id, label, depth).
