@@ -1,0 +1,8 @@
+# Ruling (a): the kernel at a764e87ca: every SourceIndex impl (each takes the new defaulted buffered), and anything named buffered on a SourceIndex
+a764e87ca:unaos/crates/kernel/src/video/vplay.rs:939:impl timeline_core::SourceIndex for Reels {
+-- 'fn buffered' in the kernel:
+   none
+-- schedule()/schedule_cadence()/audio_runs() signatures unchanged in this tree (the kernel's calls):
+140:pub fn schedule(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Result<Vec<Step>, ScheduleError> {
+203:pub fn audio_runs(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Result<Vec<AudioRun>, ScheduleError> {
+1653:pub fn schedule_cadence(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex, cadence: Cadence, max_steps: usize) -> Result<Vec<Step>, ScheduleError> {
