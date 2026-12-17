@@ -83,3 +83,11 @@ Each number was measured on several meshes.
   not hide.
 - **Densities:** every material in the library states a density with its source. If a material ever did not, the
   screen would say "the material ... states no density (absent, not invented): a natural frequency needs the mass".
+
+- **A part that cannot buckle the way it is loaded** (a rod pulled between held ends; frames 20a and 20b) used to be
+  refused as "did not settle". It is now checked directly: "it does not buckle under these loads: checked directly up
+  to a million times them", or, where something at a held edge gets in the way, "it does not buckle below 351,700
+  times these loads". The screen gives only the low figure, never a guess above it.
+- **Faster and smaller** (later arc): six modes of the 295,000-unknown part now take 221 s and buckling 90 s, with
+  127 MB less memory and exactly the same answers. The earlier "1.4x slower than the prototype" compared two different
+  stopping rules.

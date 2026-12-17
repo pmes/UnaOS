@@ -10,6 +10,9 @@
 //!   peak, so the yield factor is a figure: the slender column buckles before it yields, the stocky one yields first.
 //! * THE ROD PULLED BETWEEN HELD ENDS (z = 0 fixed, z = 100 moved +0.05 mm): its first "buckle" is LOCAL, at the held
 //!   faces, and its factor falls with the mesh (the MEASURE's artefact): said as local, not as a buckle of the part.
+//! * FEA-NO-BUCKLE (SR1502): the rod PULLED between held ends, whose forward search does not settle, answered by the
+//!   direct check (a lower bound at h 10, checked up to a million at h 7); the check's margin against the rounding; a
+//!   strip that does buckle, settled and not checked.
 //! * No load, the stop, the bits, the bytes.
 
 mod bench;
@@ -29,6 +32,8 @@ static PEAK: AtomicUsize = AtomicUsize::new(0);
 thread_local! {
     static ON: Cell<bool> = const { Cell::new(false) };
 }
+/// The tests that count the heap run one at a time (CUR is global; SR1502 added a third).
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 // SAFETY: forwards to the system allocator unchanged; the counters are relaxed atomics read only by this test.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
@@ -178,23 +183,104 @@ fn a_buckle_at_a_singular_support_is_said_to_be_local() {
     }
     println!("stub factors {factors:?}");
     assert!(factors.len() == 2 && factors[1] < factors[0], "the local factor falls with the mesh: {factors:?}");
-    let m = bar(100.0, 10.0);
-    let mut s = Study::new(&m, &mat, T);
+}
+
+fn pulled<'a>(m: &'a VolMesh, mat: &'a material_core::Material) -> Study<'a> {
+    let mut s = Study::new(m, mat, T);
     s.supports = vec![
-        Support::Fixed { face: name_where(&m, |x| x.z == 0.0) },
-        Support::Moved { face: name_where(&m, |x| x.z == 100.0), by: Vec3::new(0.0, 0.0, 0.05) },
+        Support::Fixed { face: name_where(m, |x| x.z == 0.0) },
+        Support::Moved { face: name_where(m, |x| x.z == 100.0), by: Vec3::new(0.0, 0.0, 0.05) },
     ];
-    match run_buckling_watched(&s, 1, &mut |_| true) {
-        Err(FeaError::EigenNotSettled { iterations, worst }) => {
-            println!("pulled rod: not settled in {iterations} steps (worst {worst:.0e})");
-            assert!(worst > 1e-12);
+    s
+}
+
+/// FEA-NO-BUCKLE (SR1502): the rod PULLED 0.05 mm between held ends, whose forward search does not settle (its modes
+/// sit in a cluster near zero), answered by the direct check (K + σ Kg factored, the margin CHECK_MARGIN). MEASURED
+/// (tests/sr1502_measure.rs, the prototype's own matrices): at h 7 nothing buckles up to a million times the loads; at
+/// h 10 a held-edge factor at 351,809 times (the discrete pencil has it; the search cannot settle on it). The h 10 rod
+/// is said as a LOWER bound, never "never"; the h 7 rod as checked up to a million. The stated bytes bound the counted
+/// heap on this road too. GO-RED: the check off (check_direct answering None) refuses both EigenNotSettled.
+#[test]
+fn a_pulled_rod_is_checked_directly() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mat = s235();
+    // h 10: the bracket.
+    let m = bar(100.0, 10.0);
+    let s = pulled(&m, &mat);
+    ON.with(|o| o.set(true));
+    let base = CUR.load(Relaxed);
+    PEAK.store(base, Relaxed);
+    let b = run_buckling_watched(&s, 1, &mut |_| true).unwrap_or_else(|e| panic!("h 10: {e}"));
+    let peak = PEAK.load(Relaxed) - base;
+    ON.with(|o| o.set(false));
+    let c = b.checked.clone().expect("h 10: checked");
+    let lines = buckling_lines(&b);
+    println!("h 10: {c:?}; counted {peak} B, stated {} B\n{lines:#?}", b.bytes);
+    let by = c.by.expect("h 10: bracketed");
+    assert!(c.below <= by && by <= c.below * (1.0 + fea_core::kinds::CHECK_REL) * (1.0 + 1e-12), "{c:?}");
+    assert!((c.below - 351_809.3).abs() <= 1e-3 * 351_809.3, "h 10: the measure's 351,809: {c:?}");
+    assert!(b.modes.is_empty() && !b.reversed, "{b:?}");
+    assert!(lines[0].starts_with("it does not buckle below 351,"), "{lines:?}");
+    assert!(lines[1].starts_with("how this was checked: the search for a buckle did not settle in 300 steps"), "{lines:?}");
+    assert!(peak <= b.bytes && b.bytes as f64 <= 1.025 * peak as f64, "h 10: counted {peak}, stated {}", b.bytes);
+    // h 7: checked up to a million, then the reversed loads as today.
+    let m = bar(100.0, 7.0);
+    let b = run_buckling_watched(&pulled(&m, &mat), 1, &mut |_| true).unwrap_or_else(|e| panic!("h 7: {e}"));
+    let lines = buckling_lines(&b);
+    println!("h 7: {:?}\n{lines:#?}", b.checked);
+    let c = b.checked.clone().expect("h 7: checked");
+    assert!(c.by.is_none() && c.below == fea_core::kinds::FACTOR_MAX && c.factors == 1, "{c:?}");
+    assert!(b.reversed, "{b:?}");
+    assert!(lines[0].starts_with("it does not buckle under these loads: checked directly up to a million times them; "), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.contains("positive definite") && !l.contains("degrees of freedom")), "N1: {lines:?}");
+}
+
+/// SR1502 (N2): the margin is past the factor's own backward error at the widest row the envelope road allows (computed
+/// from ENVELOPE_FLOPS, not typed), and without it a factor can pass a matrix that is NOT positive definite: the 2 x 2
+/// [[a, a], [a, c]] with c the float just under a (determinant a (c − a) < 0), for which an unshifted Cholesky
+/// completes by rounding; the margin refuses it.
+#[test]
+fn the_check_margin_is_past_the_rounding() {
+    use fea_core::kinds::{CHECK_MARGIN, check_margin_needed, firm, holds, widest_of};
+    use geom_core::linalg::SymCsr;
+    let w = widest_of(fea_core::ENVELOPE_FLOPS);
+    println!("widest row on the road {w}: margin needed {:.3e}, held {CHECK_MARGIN:e}", check_margin_needed(w));
+    assert!(check_margin_needed(w) <= CHECK_MARGIN);
+    let mut wrong = None;
+    for a in 2..20_000u32 {
+        let a = a as f64;
+        let c = f64::from_bits(a.to_bits() - 1);
+        let k = SymCsr::from_parts(2, vec![0, 2, 3], vec![0, 1, 1], vec![a, a, c]).unwrap();
+        let g = SymCsr::from_parts(2, vec![0, 1, 2], vec![0, 1], vec![0.0, 0.0]).unwrap();
+        let bare = holds(&firm(&k, &g, 0.0, 0.0).unwrap().unwrap(), 1.0, usize::MAX).unwrap().unwrap().0;
+        if bare {
+            let kept = firm(&k, &g, 0.0, CHECK_MARGIN).unwrap().map(|x| holds(&x, CHECK_MARGIN, usize::MAX).unwrap().unwrap().0);
+            wrong = Some((a, kept));
+            break;
         }
-        other => println!("pulled rod: {:?}", other.map(|b| b.modes.iter().map(|m| (m.factor, m.local)).collect::<Vec<_>>())),
     }
+    println!("the unshifted factor passes [[a, a], [a, a-]] at a = {wrong:?}");
+    let (a, kept) = wrong.expect("a case the unshifted count passes wrongly");
+    assert_eq!(kept, Some(false), "a {a}: the margin refuses it");
+}
+
+/// SR1502 (N3): a part in tension and compression that DOES buckle (a thin cantilever strip 2 x 10 x 60 under a tip load
+/// in its stiff direction: lateral-torsional) settles as before: the direct check is not made.
+#[test]
+fn a_strip_that_buckles_settles_and_is_not_checked() {
+    let mat = s235();
+    let m = extrude_sized(&rect(2.0, 10.0), 60.0, 2.0, None);
+    let mut s = Study::new(&m, &mat, T);
+    s.supports = vec![Support::Fixed { face: name_where(&m, |x| x.z == 0.0) }];
+    s.loads = vec![Load::Force { face: name_where(&m, |x| x.z == 60.0), total: Vec3::new(0.0, -100.0, 0.0) }];
+    let b = buckle(&s, 1);
+    println!("{:#?}", buckling_lines(&b));
+    assert!(b.checked.is_none() && !b.reversed && !b.modes.is_empty(), "{b:?}");
 }
 
 #[test]
 fn no_load_and_a_stop() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let mat = s235();
     let m = bar(100.0, 10.0);
     let mut s = Study::new(&m, &mat, T);
@@ -212,6 +298,7 @@ fn no_load_and_a_stop() {
 /// K7 and K2: the same bits on two runs at two sizes; the stated bytes against the counted heap at three.
 #[test]
 fn the_same_bits_twice_and_the_stated_bytes() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let mat = s235();
     for h in [12.0, 9.0, 7.0] {
         let m = bar(200.0, h);

@@ -123,6 +123,20 @@ fn every_kind_sentence_has_its_glyphs() {
         said.extend(fea_core::kinds::buckling_lines(&b));
         said.extend(fea_core::kinds::buckle_lines(&b, 0));
     }
+    // FEA-NO-BUCKLE (SR1502): checked up to a million then the reversed loads; a lower bound; yields first below it.
+    for (by, rev, yf) in [(None, true, None), (Some(351_802.5), false, None), (Some(351_802.5), false, Some(2.24))] {
+        let mut c = b.clone();
+        c.checked = Some(fea_core::kinds::Checked { below: if by.is_some() { 351_774.7 } else { fea_core::kinds::FACTOR_MAX }, by, factors: 20, widest: 1414, dofs: 819, steps: 300, worst: 1e-5 });
+        c.reversed = rev;
+        c.reversed_unsettled = None;
+        c.yield_factor = yf;
+        c.yield_withheld = yf.is_none();
+        if !rev {
+            c.modes.clear();
+            c.groups.clear();
+        }
+        said.extend(fea_core::kinds::buckling_lines(&c));
+    }
     for (c, t, why) in [(Some(vec![51.2]), None, None), (Some(vec![50.0]), Some(vec![49.0]), None), (Some(vec![]), None, None), (None, None, Some("the coarser mesh has 23000 degrees of freedom, past the 5000 checked by itself (k checks it)"))] {
         said.extend(fea_core::kinds::trust_lines("frequency", &[51.0], c.as_deref(), t.as_deref(), why, 0));
     }

@@ -35,7 +35,7 @@ use alloc::vec::Vec;
 
 use geom_core::linalg::lobpcg::{LOBPCG_ETA, LOBPCG_MAX_ITER, Pencil, lobpcg_bytes, lobpcg_watched};
 use geom_core::linalg::sa::Sa;
-use geom_core::linalg::{SolveRefusal, SymCsr, jacobi_sym, norm_inf};
+use geom_core::linalg::{EnvelopeFactor, SolveRefusal, SymCsr, jacobi_sym, norm_inf};
 use geom_core::{Mat3, Vec3};
 use material_core::Derived;
 
@@ -739,6 +739,163 @@ pub const FACTOR_MAX: f64 = 1e6;
 /// stress there, not a buckle of the part (FEA-KINDS MEASURE: a rod pulled between held ends "buckles" at a factor that
 /// falls as the mesh is refined, 6737 then 2522, all at its held faces).
 pub const LOCAL_SHARE: f64 = 0.5;
+/// FEA-NO-BUCKLE (SR1502): the direct check factors K + σ Kg − τ diag, τ this: a factor that completes then proves
+/// K + σ Kg positive definite, so no buckling factor of the loads as applied lies in (0, σ] (Sylvester). It must exceed
+/// [`check_margin_needed`] of the widest envelope row, the factor's own backward error (Higham 2002, Thm 10.5).
+pub const CHECK_MARGIN: f64 = 1e-6;
+/// The bisection's stop: the bracket [below, by] is this tight (relative) before it is said.
+pub const CHECK_REL: f64 = 1e-4;
+/// The lowest σ the bisection starts from (a factor below this times the loads is not bracketed: the study is undecided).
+pub const CHECK_FROM: f64 = 1e-3;
+
+/// FEA-NO-BUCKLE (SR1502): the direct check's answer when the forward search did not settle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Checked {
+    /// No buckling factor of the loads as applied lies in (0, below]: K + below Kg factored positive definite with the
+    /// margin [`CHECK_MARGIN`].
+    pub below: f64,
+    /// Where the check stops holding (the factor refused a pivot), within [`CHECK_REL`] of `below`; None when `below` is
+    /// [`FACTOR_MAX`] and the check held there.
+    pub by: Option<f64>,
+    /// The factors made, the widest envelope row they could hold (from the plan), the degrees of freedom.
+    pub factors: usize,
+    pub widest: usize,
+    pub dofs: usize,
+    /// The forward search's steps and its worst residual when it stopped unsettled.
+    pub steps: usize,
+    pub worst: f64,
+}
+
+/// The widest envelope row a plan of `flops` multiply-adds can hold: Σ w² / 2 ≥ w² / 2.
+pub fn widest_of(flops: f64) -> usize {
+    libm::floor(libm::sqrt(2.0 * flops.max(0.0))) as usize
+}
+
+/// The backward error of a Cholesky that completes on an envelope of widest row `w`, relative to the diagonal: LLᵀ =
+/// A + ΔA with |ΔA| ≤ γ_{w+1} |L||Lᵀ| (Higham 2002, Thm 10.5); (|L||Lᵀ|)_ij ≤ ‖l_i‖ ‖l_j‖ = (a_ii a_jj)^½ (1 + O(γ)) and a
+/// row of the envelope holds at most 2w + 1 entries, so ‖D^-½ ΔA D^-½‖₂ ≤ (2w + 1) γ_{w+1} (1.01 for the O(γ)).
+pub fn check_margin_needed(w: usize) -> f64 {
+    let u = f64::EPSILON / 2.0;
+    let k = (w + 1) as f64;
+    let g = k * u / (1.0 - k * u);
+    (2.0 * w as f64 + 1.0) * g * 1.01
+}
+
+/// K + σ G − τ diag(K + σ G) on K's pattern (G's inside it; each row's diagonal first, as `solve::constrained` emits);
+/// None when a diagonal is not positive (then it is not positive definite).
+pub fn firm(k: &SymCsr, g: &SymCsr, sigma: f64, tau: f64) -> Result<Option<SymCsr>, FeaError> {
+    let n = k.n();
+    let mut rs = vec![0usize; n + 1];
+    let mut col = Vec::with_capacity(k.nnz());
+    let mut val = Vec::with_capacity(k.nnz());
+    for r in 0..n {
+        let (kc, kv) = k.row(r);
+        let (gc, gv) = g.row(r);
+        let mut j = 0;
+        for (q, (&c, &v)) in kc.iter().zip(kv).enumerate() {
+            while j < gc.len() && gc[j] < c {
+                j += 1;
+            }
+            let add = if j < gc.len() && gc[j] == c { gv[j] } else { 0.0 };
+            let mut x = v + sigma * add;
+            if q == 0 {
+                if c != r || !(x > 0.0) {
+                    return Ok(None);
+                }
+                x -= tau * x;
+            }
+            col.push(c);
+            val.push(x);
+        }
+        rs[r + 1] = col.len();
+    }
+    Ok(Some(SymCsr::from_parts(n, rs, col, val)?))
+}
+
+/// Does the envelope Cholesky of `a` complete (every pivot positive)? None when its plan is past [`crate::ENVELOPE_FLOPS`],
+/// past `budget`, or its widest row needs a margin past `tau`; else the verdict and the plan's peak bytes.
+pub fn holds(a: &SymCsr, tau: f64, budget: usize) -> Result<Option<(bool, usize, usize)>, FeaError> {
+    let plan = match EnvelopeFactor::plan(a, budget) {
+        Ok(p) => p,
+        Err(SolveRefusal::TooLarge { .. }) => return Ok(None),
+        Err(e) => return Err(FeaError::Solve(e)),
+    };
+    let w = widest_of(plan.flops);
+    if plan.flops > crate::ENVELOPE_FLOPS || check_margin_needed(w) > tau || plan.bytes > budget {
+        return Ok(None);
+    }
+    let bytes = plan.bytes;
+    match EnvelopeFactor::factor_watched(a, plan, budget, &mut |_| true) {
+        Ok(_) => Ok(Some((true, bytes, w))),
+        Err(SolveRefusal::NotPositiveDefinite { .. }) => Ok(Some((false, bytes, w))),
+        Err(SolveRefusal::TooLarge { .. }) => Ok(None),
+        Err(e) => Err(FeaError::Solve(e)),
+    }
+}
+
+/// THE DIRECT CHECK (SR1502), run only when the forward search did not settle: K + FACTOR_MAX Kg (with the margin)
+/// factored; if it holds, nothing buckles that way up to [`FACTOR_MAX`]; else σ is bisected (geometric, from
+/// [`CHECK_FROM`]) to [`CHECK_REL`]. None: the check cannot be made here (past the envelope road, the budget or the
+/// margin, or a factor below CHECK_FROM): the caller keeps today's refusal. `watch` is asked before every factor.
+#[allow(clippy::too_many_arguments)]
+fn check_direct(
+    kc: &SymCsr,
+    kgc: &SymCsr,
+    now: usize,
+    budget: usize,
+    peak: &mut usize,
+    steps: usize,
+    worst: f64,
+    watch: &mut dyn FnMut(Progress) -> bool,
+) -> Result<Option<Checked>, FeaError> {
+    let n = kc.n();
+    let a_bytes = SymCsr::csr_bytes(n, kc.nnz());
+    if now.saturating_add(a_bytes) > budget {
+        return Ok(None);
+    }
+    let left = budget - now - a_bytes;
+    let mut factors = 0usize;
+    let mut widest = 0usize;
+    let mut verdict = |sigma: f64, factors: &mut usize, widest: &mut usize, peak: &mut usize| -> Result<Option<bool>, FeaError> {
+        let at = steps.saturating_add(*factors);
+        if !watch(Progress { stage: Stage::Buckles { step: at }, fraction: Some((*factors as f64 / 24.0).min(1.0)), work: None }) {
+            return Err(FeaError::Stopped { stage: Stage::Buckles { step: at } });
+        }
+        *factors += 1;
+        let a = match firm(kc, kgc, sigma, CHECK_MARGIN)? {
+            Some(a) => a,
+            None => return Ok(Some(false)),
+        };
+        match holds(&a, CHECK_MARGIN, left)? {
+            Some((ok, bytes, w)) => {
+                *peak = (*peak).max(now.saturating_add(a_bytes).saturating_add(bytes));
+                *widest = (*widest).max(w);
+                Ok(Some(ok))
+            }
+            None => Ok(None),
+        }
+    };
+    let done = |below: f64, by: Option<f64>, factors: usize, widest: usize| Checked { below, by, factors, widest, dofs: n, steps, worst };
+    match verdict(FACTOR_MAX, &mut factors, &mut widest, peak)? {
+        None => return Ok(None),
+        Some(true) => return Ok(Some(done(FACTOR_MAX, None, factors, widest))),
+        Some(false) => {}
+    }
+    match verdict(CHECK_FROM, &mut factors, &mut widest, peak)? {
+        Some(true) => {}
+        _ => return Ok(None),
+    }
+    let (mut lo, mut hi) = (CHECK_FROM, FACTOR_MAX);
+    while hi > lo * (1.0 + CHECK_REL) {
+        let mid = libm::sqrt(lo * hi);
+        match verdict(mid, &mut factors, &mut widest, peak)? {
+            Some(true) => lo = mid,
+            Some(false) => hi = mid,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(done(lo, Some(hi), factors, widest)))
+}
 
 /// One buckling mode.
 #[derive(Clone, Debug, PartialEq)]
@@ -767,6 +924,9 @@ pub struct Buckling {
     pub yield_factor: Option<f64>,
     /// The static peak is singular: whether it yields first cannot be said from it.
     pub yield_withheld: bool,
+    /// FEA-NO-BUCKLE (SR1502): the forward search did not settle and the direct check answered (None on every study
+    /// whose search settled).
+    pub checked: Option<Checked>,
     /// The static study's result (its stress, its peak, its safety).
     pub static_result: crate::StudyResult,
     pub iterations: usize,
@@ -933,10 +1093,25 @@ pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progr
             e => FeaError::Solve(e),
         }
     };
-    let fwd = search(1.0, LOBPCG_MAX_ITER, &mut sa, watch).map_err(|e| refuse(e, now))?;
+    let mut checked: Option<Checked> = None;
+    let fwd = match search(1.0, LOBPCG_MAX_ITER, &mut sa, watch) {
+        Ok(e) => e,
+        // SR1502: an unsettled forward search is answered by the direct check where it can be made, else refused as today.
+        Err(SolveRefusal::NotConverged { iterations, residual }) => match {
+            peak = peak.max(now.saturating_add(lb).saturating_add(shapes));
+            check_direct(&kc, &kgc, now, s.budget, &mut peak, iterations, residual, watch)?
+        } {
+            Some(c) => {
+                checked = Some(c);
+                geom_core::linalg::lobpcg::Eigen { values: Vec::new(), vectors: Vec::new(), eta: Vec::new(), iterations, floor: false, bytes: 0 }
+            }
+            None => return Err(FeaError::EigenNotSettled { iterations, worst: residual }),
+        },
+        Err(e) => return Err(refuse(e, now)),
+    };
     peak = peak.max(now.saturating_add(fwd.bytes).saturating_add(shapes));
     let factors = |e: &geom_core::linalg::lobpcg::Eigen| -> Vec<(usize, f64)> {
-        (0..modes).filter(|&j| e.values[j] < 0.0).map(|j| (j, -1.0 / e.values[j])).filter(|&(_, f)| f <= FACTOR_MAX).collect()
+        (0..modes.min(e.values.len())).filter(|&j| e.values[j] < 0.0).map(|j| (j, -1.0 / e.values[j])).filter(|&(_, f)| f <= FACTOR_MAX).collect()
     };
     let mut iterations = fwd.iterations;
     let mut floor = fwd.floor;
@@ -944,9 +1119,11 @@ pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progr
     let mut reversed = false;
     let mut reversed_unsettled = None;
     let mut eig = fwd;
-    if found.is_empty() {
+    // A bracketed check found something buckling forward: no reversed search.
+    let bracketed = checked.as_ref().is_some_and(|c| c.by.is_some());
+    if found.is_empty() && !bracketed {
         reversed = true;
-        let cap = 3 * iterations.max(1);
+        let cap = if checked.is_some() { LOBPCG_MAX_ITER } else { 3 * iterations.max(1) };
         match search(-1.0, cap, &mut sa, watch) {
             Ok(e) => {
                 iterations += e.iterations;
@@ -1011,6 +1188,7 @@ pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progr
         reversed_unsettled,
         yield_factor,
         yield_withheld: singular,
+        checked,
         static_result: r,
         iterations,
         floor,
@@ -1043,17 +1221,70 @@ pub fn times(f: f64) -> String {
     format!("{} times the loads", sig4(libm::fabs(f)))
 }
 
+/// A LOWER bound in words: rounded DOWN to four significant figures, thousands grouped ("351,800"); [`FACTOR_MAX`] is
+/// "a million".
+pub fn lower4(v: f64) -> String {
+    if v == FACTOR_MAX {
+        return String::from("a million");
+    }
+    if !(v.is_finite()) || v <= 0.0 {
+        return format!("{v}");
+    }
+    let mag = libm::floor(libm::log10(v)) as i32;
+    let q = libm::pow(10.0, (mag - 3) as f64);
+    let f = libm::floor(v / q) * q;
+    if mag < 3 {
+        let dec = (3 - mag) as usize;
+        return format!("{f:.dec$}");
+    }
+    let digits = format!("{}", libm::round(f) as u64);
+    let mut out = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// The buckling result's sentences.
 pub fn buckling_lines(b: &Buckling) -> Vec<String> {
     let mut out = Vec::new();
+    // SR1502: the direct check's words (only when the forward search did not settle).
+    let how = |c: &Checked| {
+        format!(
+            "how this was checked: the search for a buckle did not settle in {} steps, so the part's stiffness under the loads at that size was worked out directly{}: it stayed firm in every direction{}, with room to spare past the arithmetic's own rounding",
+            c.steps,
+            if c.by.is_some() { format!(", {} times, narrowing in on where it stops being firm", c.factors) } else { String::new() },
+            if c.by.is_some() { " below that" } else { "" }
+        )
+    };
+    let certified = b.checked.as_ref().filter(|c| c.by.is_none());
+    let bracket = b.checked.as_ref().filter(|c| c.by.is_some());
     if b.reversed {
+        let head = match certified {
+            Some(c) => format!("it does not buckle under these loads: checked directly up to {} times them", lower4(c.below)),
+            None => String::from("it does not buckle under these loads"),
+        };
         match (b.modes.first(), b.reversed_unsettled) {
             (_, Some(cap)) => out.push(format!(
-                "it does not buckle under these loads; under the reversed loads the search did not settle in {cap} steps (study the reversed loads as their own study)"
+                "{head}; under the reversed loads the search did not settle in {cap} steps (study the reversed loads as their own study)"
             )),
-            (Some(m), None) => out.push(format!("it does not buckle under these loads; under the reversed loads it buckles at {}", times(m.factor))),
+            (Some(m), None) => out.push(format!("{head}; under the reversed loads it buckles at {}", times(m.factor))),
+            (None, None) if certified.is_some() => out.push(format!("{head}; nor under them reversed")),
             (None, None) => out.push(String::from("it does not buckle under these loads, nor under them reversed")),
         }
+        if let Some(c) = certified {
+            out.push(how(c));
+        }
+    }
+    if let Some(c) = bracket {
+        out.push(format!(
+            "it does not buckle below {} times these loads; somewhere above that the check stops holding, and whether that is a buckle of the part or only of a held edge could not be told",
+            lower4(c.below)
+        ));
+        out.push(how(c));
     }
     for &(first, count) in &b.groups {
         let m = &b.modes[first];
@@ -1091,6 +1322,12 @@ pub fn buckling_lines(b: &Buckling) -> Vec<String> {
             "it buckles before it yields: it buckles at {}; the peak stress reaches the design strength only at {}",
             times(f),
             times(y)
+        )),
+        // SR1502 (N5): with only a lower bound, yields-first only from a figure the static peak allows, below it.
+        (Some(y), None, false) if !b.yield_withheld && bracket.is_some_and(|c| y < c.below) => out.push(format!(
+            "yields first: at {} the peak stress reaches the design strength; it does not buckle below {} times these loads",
+            times(y),
+            lower4(bracket.map_or(0.0, |c| c.below))
         )),
         _ => {}
     }

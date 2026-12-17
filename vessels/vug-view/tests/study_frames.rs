@@ -223,3 +223,29 @@ fn frames_buckling_refused() {
     f.run_here();
     shot(&f, "19-buckling-refused-no-load", "x, r on a buckling study with no load");
 }
+
+/// FEA-NO-BUCKLE (SR1502): a rod pulled 0.05 mm between held ends, whose search for a buckle does not settle, answered
+/// by the direct check: at h 7 checked up to a million times the loads (then the reversed loads, as before); at h 10 a
+/// lower bound only (something at its held edges stops the check near 351,800 times the loads).
+#[test]
+fn frames_the_pulled_rod() {
+    let pulled = |h: f64| {
+        kind_bar(
+            100.0,
+            h,
+            " kind=buckling",
+            "support root study=t1 kind=fixed face=[extrude cap_start 0 0]\nsupport pull study=t1 kind=moved face=[extrude cap_end 0 0] by=[0 0 0.05]\n",
+        )
+    };
+    for (h, name, keys) in [
+        (7.0, "20a-pulled-rod-checked", "x, r on a 10 x 10 x 100 rod, z = 0 fixed, z = 100 moved 0.05 mm (pulled), kind=buckling, h 7"),
+        (10.0, "20b-pulled-rod-lower-bound", "x, r on the same rod at h 10"),
+    ] {
+        let mut f = host(open(&pulled(h)));
+        f.key("x");
+        f.key("r");
+        f.run_here();
+        assert!(study::kind_current(&f.v), "{:?}", f.v.study.status);
+        shot(&f, name, keys);
+    }
+}
