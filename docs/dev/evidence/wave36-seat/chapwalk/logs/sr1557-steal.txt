@@ -1,0 +1,3 @@
+cpu line of /proc/stat (user nice system idle iowait irq softirq steal guest guest_nice), 10 s apart, 4 vCPUs:
+cpu  16325118 0 430228 13412545 181852 0 86972 113833 0 0
+cpu  16325995 0 430344 13415522 181852 0 86993 113850 0 0
