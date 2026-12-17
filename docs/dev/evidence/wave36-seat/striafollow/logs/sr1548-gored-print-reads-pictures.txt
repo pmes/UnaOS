@@ -1,0 +1,209 @@
+load-gate: load 0.53 avail 15370 MB disk 17G at 19:00:30
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+   Compiling timeline_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/timeline_core)
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+   Compiling export_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/export_core)
+   Compiling stria v0.1.0 (/home/user/exec/striafollow/handlers/stria)
+warning: unnecessary parentheses around `if` condition
+    --> handlers/stria/src/nle_face.rs:8314:124
+     |
+8314 | ..."{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+     |                                           ^                                               ^
+     |
+     = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+     |
+8314 -                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+8314 +                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if if word == "solo" { tr.solo } else { tr.muted } { "on" } else { "off" }))));
+     |
+
+warning: unused variable: `frac`
+    --> handlers/stria/src/nle_face.rs:1378:9
+     |
+1378 |     let frac = |db: f64| view::db_frac(db, METER_VIEW_DB); // STRIACLIPGAINFACE (SR838): the ONE dB map, lifted to timeline_core view
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_frac`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `laid` is never read
+   --> handlers/stria/src/nle_face.rs:202:5
+    |
+155 | pub struct Face {
+    |            ---- field in this struct
+...
+202 |     laid: Option<String>, keys: Vec<(String, &'static str)>, looping: bool, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's...
+    |     ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `hover_moved` is never used
+    --> handlers/stria/src/nle_face.rs:2746:8
+     |
+2723 | impl Face {
+     | --------- method in this implementation
+...
+2746 |     fn hover_moved(&mut self, was: Option<(usize, usize)>) -> bool {
+     |        ^^^^^^^^^^^
+
+warning: method `laid_line` is never used
+    --> handlers/stria/src/nle_face.rs:5988:8
+     |
+5971 | impl Face {
+     | --------- method in this implementation
+...
+5988 |     fn laid_line(&self, w: &str) -> Option<String> {
+     |        ^^^^^^^^^
+
+warning: method `want` is never used
+    --> handlers/stria/src/nle_face.rs:9013:8
+     |
+9011 | impl Thumbs {
+     | ----------- method in this implementation
+9012 |     /// STRIATHUMBNAILSTHREE (SR9044): mark `(src, tick)` wanted by this paint; true when it is keyed already.
+9013 |     fn want(&mut self, src: timeline_core::SourceId, tick: i64) -> bool {
+     |        ^^^^
+
+warning: constant `ENTRY_ELLIPSIS` is never used
+     --> handlers/stria/src/nle_face.rs:13701:7
+      |
+13701 | const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
+      |       ^^^^^^^^^^^^^^
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+warning: `stria` (lib) generated 7 warnings (run `cargo fix --lib -p stria` to apply 2 suggestions)
+   Compiling nle v0.1.0 (/home/user/exec/striafollow/tools/nle)
+warning: unused variable: `track`
+   --> tools/nle/src/main.rs:168:21
+    |
+168 | ...   let track = s.track.and_then(|t| tl.track_name(t)).unwrap_or_else(|| "-".into()); // STRIATRACKGAINTHREE (SR9024): timeline_c...
+    |           ^^^^^ help: if this is intentional, prefix it with an underscore: `_track`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nle` (bin "nle") generated 1 warning (run `cargo fix --bin "nle" -p nle` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 11.12s
+     Running tests/schedule_walk.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/nle/a3808ac66572b875/out/schedule_walk-a3808ac66572b875)
+
+running 1 test
+
+thread 'a_cueless_reels_schedule_prints_as_the_cues_open_and_walks_nothing' (11347) panicked at tools/nle/tests/schedule_walk.rs:45:5:
+assertion `left == right` failed: stdout: byte for byte the Cues open's print
+  left: "reel=AX open=indexed dts=presentation edits=0 applied=1 summary=\"V_UNAOS/TESTPATTERN 64x48 ~3 kb/s\"\nout=0 kind=V track=V1 src=AX src_t=0 len=1 seek_ns=0\nout=1 kind=V track=V1 src=AX src_t=1 len=1 seek_ns=-\nout=2 kind=V track=V1 src=AX src_t=2 len=1 seek_ns=-\nout=3 kind=V track=V1 src=AX src_t=3 len=1 seek_ns=-\nout=4 kind=V track=V1 src=AX src_t=4 len=1 seek_ns=-\nout=5 kind=V track=V1 src=AX src_t=5 len=1 seek_ns=-\nout=6 kind=V track=V1 src=AX src_t=6 len=1 seek_ns=-\nout=7 kind=V track=V1 src=AX src_t=7 len=1 seek_ns=-\nout=8 kind=V track=V1 src=AX src_t=8 len=1 seek_ns=-\nout=9 kind=V track=V1 src=AX src_t=9 len=1 seek_ns=-\nout=10 kind=V track=V1 src=AX src_t=10 len=1 seek_ns=-\nout=11 kind=V track=V1 src=AX src_t=11 len=1 seek_ns=-\nout=12 kind=V track=V1 src=AX src_t=12 len=1 seek_ns=-\nout=13 kind=V track=V1 src=AX src_t=13 len=1 seek_ns=-\nout=14 kind=V track=V1 src=AX src_t=14 len=1 seek_ns=-\nout=15 kind=V track=V1 src=AX src_t=15 len=1 seek_ns=-\nout=16 kind=V track=V1 src=AX src_t=16 len=1 seek_ns=-\nout=17 kind=V track=V1 src=AX src_t=17 len=1 seek_ns=-\nout=18 kind=V track=V1 src=AX src_t=18 len=1 seek_ns=-\nout=19 kind=V track=V1 src=AX src_t=19 len=1 seek_ns=-\nout=20 kind=V track=V1 src=AX src_t=20 len=1 seek_ns=-\nout=21 kind=V track=V1 src=AX src_t=21 len=1 seek_ns=-\nout=22 kind=V track=V1 src=AX src_t=22 len=1 seek_ns=-\nout=23 kind=V track=V1 src=AX src_t=23 len=1 seek_ns=-\nout=24 kind=V track=V1 src=AX src_t=24 len=1 seek_ns=-\nout=25 kind=V track=V1 src=AX src_t=25 len=1 seek_ns=-\nout=26 kind=V track=V1 src=AX src_t=26 len=1 seek_ns=-\nout=27 kind=V track=V1 src=AX src_t=27 len=1 seek_ns=-\nout=28 kind=V track=V1 src=AX src_t=28 len=1 seek_ns=-\nout=29 kind=V track=V1 src=AX src_t=29 len=1 seek_ns=-\nout=30 kind=V track=V1 src=AX src_t=30 len=1 seek_ns=-\nout=31 kind=V track=V1 src=AX src_t=31 len=1 seek_ns=-\nout=32 kind=V track=V1 src=AX src_t=32 len=1 seek_ns=-\nout=33 kind=V track=V1 src=AX src_t=33 len=1 seek_ns=-\nout=34 kind=V track=V1 src=AX src_t=34 len=1 seek_ns=-\nout=35 kind=V track=V1 src=AX src_t=35 len=1 seek_ns=-\nout=36 kind=V track=V1 src=AX src_t=36 len=1 seek_ns=-\nout=37 kind=V track=V1 src=AX src_t=37 len=1 seek_ns=-\nout=38 kind=V track=V1 src=AX src_t=38 len=1 seek_ns=-\nout=39 kind=V track=V1 src=AX src_t=39 len=1 seek_ns=-\nout=40 kind=V track=V1 src=AX src_t=40 len=1 seek_ns=-\nout=41 kind=V track=V1 src=AX src_t=41 len=1 seek_ns=-\nout=42 kind=V track=V1 src=AX src_t=42 len=1 seek_ns=-\nout=43 kind=V track=V1 src=AX src_t=43 len=1 seek_ns=-\nout=44 kind=V track=V1 src=AX src_t=44 len=1 seek_ns=-\nout=45 kind=V track=V1 src=AX src_t=45 len=1 seek_ns=-\nout=46 kind=V track=V1 src=AX src_t=46 len=1 seek_ns=-\nout=47 kind=V track=V1 src=AX src_t=47 len=1 seek_ns=-\nout=48 kind=V track=V1 src=AX src_t=48 len=1 seek_ns=-\nout=49 kind=V track=V1 src=AX src_t=49 len=1 seek_ns=-\nout=50 kind=V track=V1 src=AX src_t=50 len=1 seek_ns=-\nout=51 kind=V track=V1 src=AX src_t=51 len=1 seek_ns=-\nout=52 kind=V track=V1 src=AX src_t=52 len=1 seek_ns=-\nout=53 kind=V track=V1 src=AX src_t=53 len=1 seek_ns=-\nout=54 kind=V track=V1 src=AX src_t=54 len=1 seek_ns=-\nout=55 kind=V track=V1 src=AX src_t=55 len=1 seek_ns=-\nout=56 kind=V track=V1 src=AX src_t=56 len=1 seek_ns=-\nout=57 kind=V track=V1 src=AX src_t=57 len=1 seek_ns=-\nout=58 kind=V track=V1 src=AX src_t=58 len=1 seek_ns=-\nout=59 kind=V track=V1 src=AX src_t=59 len=1 seek_ns=-\nout=60 kind=V track=V1 src=AX src_t=60 len=1 seek_ns=-\nout=61 kind=V track=V1 src=AX src_t=61 len=1 seek_ns=-\nout=62 kind=V track=V1 src=AX src_t=62 len=1 seek_ns=-\nout=63 kind=V track=V1 src=AX src_t=63 len=1 seek_ns=-\nout=64 kind=V track=V1 src=AX src_t=64 len=1 seek_ns=-\nout=65 kind=V track=V1 src=AX src_t=65 len=1 seek_ns=-\nout=66 kind=V track=V1 src=AX src_t=66 len=1 seek_ns=-\nout=67 kind=V track=V1 src=AX src_t=67 len=1 seek_ns=-\nout=68 kind=V track=V1 src=AX src_t=68 len=1 seek_ns=-\nout=69 kind=V track=V1 src=AX src_t=69 len=1 seek_ns=-\nout=70 kind=V track=V1 src=AX src_t=70 len=1 seek_ns=-\nout=71 kind=V track=V1 src=AX src_t=71 len=1 seek_ns=-\nout=72 kind=V track=V1 src=AX src_t=72 len=1 seek_ns=-\nout=73 kind=V track=V1 src=AX src_t=73 len=1 seek_ns=-\nout=74 kind=V track=V1 src=AX src_t=74 len=1 seek_ns=-\nout=75 kind=V track=V1 src=AX src_t=75 len=1 seek_ns=-\nout=76 kind=V track=V1 src=AX src_t=76 len=1 seek_ns=-\nout=77 kind=V track=V1 src=AX src_t=77 len=1 seek_ns=-\nout=78 kind=V track=V1 src=AX src_t=78 len=1 seek_ns=-\nout=79 kind=V track=V1 src=AX src_t=79 len=1 seek_ns=-\nout=80 kind=V track=V1 src=AX src_t=80 len=1 seek_ns=-\nout=81 kind=V track=V1 src=AX src_t=81 len=1 seek_ns=-\nout=82 kind=V track=V1 src=AX src_t=82 len=1 seek_ns=-\nout=83 kind=V track=V1 src=AX src_t=83 len=1 seek_ns=-\nout=84 kind=V track=V1 src=AX src_t=84 len=1 seek_ns=-\nout=85 kind=V track=V1 src=AX src_t=85 len=1 seek_ns=-\nout=86 kind=V track=V1 src=AX src_t=86 len=1 seek_ns=-\nout=87 kind=V track=V1 src=AX src_t=87 len=1 seek_ns=-\nout=88 kind=V track=V1 src=AX src_t=88 len=1 seek_ns=-\nout=89 kind=V track=V1 src=AX src_t=89 len=1 seek_ns=-\nout=90 kind=V track=V1 src=AX src_t=90 len=1 seek_ns=-\nout=91 kind=V track=V1 src=AX src_t=91 len=1 seek_ns=-\nout=92 kind=V track=V1 src=AX src_t=92 len=1 seek_ns=-\nout=93 kind=V track=V1 src=AX src_t=93 len=1 seek_ns=-\nout=94 kind=V track=V1 src=AX src_t=94 len=1 seek_ns=-\nout=95 kind=V track=V1 src=AX src_t=95 len=1 seek_ns=-\nout=96 kind=V track=V1 src=AX src_t=96 len=1 seek_ns=-\nout=97 kind=V track=V1 src=AX src_t=97 len=1 seek_ns=-\nout=98 kind=V track=V1 src=AX src_t=98 len=1 seek_ns=-\nout=99 kind=V track=V1 src=AX src_t=99 len=1 seek_ns=-\nout=100 kind=V track=V1 src=AX src_t=100 len=1 seek_ns=-\nout=101 kind=V track=V1 src=AX src_t=101 len=1 seek_ns=-\nout=102 kind=V track=V1 src=AX src_t=102 len=1 seek_ns=-\nout=103 kind=V track=V1 src=AX src_t=103 len=1 seek_ns=-\nout=104 kind=V track=V1 src=AX src_t=104 len=1 seek_ns=-\nout=105 kind=V track=V1 src=AX src_t=105 len=1 seek_ns=-\nout=106 kind=V track=V1 src=AX src_t=106 len=1 seek_ns=-\nout=107 kind=V track=V1 src=AX src_t=107 len=1 seek_ns=-\nout=108 kind=V track=V1 src=AX src_t=108 len=1 seek_ns=-\nout=109 kind=V track=V1 src=AX src_t=109 len=1 seek_ns=-\nout=110 kind=V track=V1 src=AX src_t=110 len=1 seek_ns=-\nout=111 kind=V track=V1 src=AX src_t=111 len=1 seek_ns=-\nout=112 kind=V track=V1 src=AX src_t=112 len=1 seek_ns=-\nout=113 kind=V track=V1 src=AX src_t=113 len=1 seek_ns=-\nout=114 kind=V track=V1 src=AX src_t=114 len=1 seek_ns=-\nout=115 kind=V track=V1 src=AX src_t=115 len=1 seek_ns=-\nout=116 kind=V track=V1 src=AX src_t=116 len=1 seek_ns=-\nout=117 kind=V track=V1 src=AX src_t=117 len=1 seek_ns=-\nout=118 kind=V track=V1 src=AX src_t=118 len=1 seek_ns=-\nout=119 kind=V track=V1 src=AX src_t=119 len=1 seek_ns=-\nout=120 kind=V track=V1 src=AX src_t=120 len=1 seek_ns=-\nout=121 kind=V track=V1 src=AX src_t=121 len=1 seek_ns=-\nout=122 kind=V track=V1 src=AX src_t=122 len=1 seek_ns=-\nout=123 kind=V track=V1 src=AX src_t=123 len=1 seek_ns=-\nout=124 kind=V track=V1 src=AX src_t=124 len=1 seek_ns=-\nout=125 kind=V track=V1 src=AX src_t=125 len=1 seek_ns=-\nout=126 kind=V track=V1 src=AX src_t=126 len=1 seek_ns=-\nout=127 kind=V track=V1 src=AX src_t=127 len=1 seek_ns=-\nout=128 kind=V track=V1 src=AX src_t=128 len=1 seek_ns=-\nout=129 kind=V track=V1 src=AX src_t=129 len=1 seek_ns=-\nout=130 kind=V track=V1 src=AX src_t=130 len=1 seek_ns=-\nout=131 kind=V track=V1 src=AX src_t=131 len=1 seek_ns=-\nout=132 kind=V track=V1 src=AX src_t=132 len=1 seek_ns=-\nout=133 kind=V track=V1 src=AX src_t=133 len=1 seek_ns=-\nout=134 kind=V track=V1 src=AX src_t=134 len=1 seek_ns=-\nout=135 kind=V track=V1 src=AX src_t=135 len=1 seek_ns=-\nout=136 kind=V track=V1 src=AX src_t=136 len=1 seek_ns=-\nout=137 kind=V track=V1 src=AX src_t=137 len=1 seek_ns=-\nout=138 kind=V track=V1 src=AX src_t=138 len=1 seek_ns=-\nout=139 kind=V track=V1 src=AX src_t=139 len=1 seek_ns=-\nout=140 kind=V track=V1 src=AX src_t=140 len=1 seek_ns=-\nout=141 kind=V track=V1 src=AX src_t=141 len=1 seek_ns=-\nout=142 kind=V track=V1 src=AX src_t=142 len=1 seek_ns=-\nout=143 kind=V track=V1 src=AX src_t=143 len=1 seek_ns=-\nout=144 kind=V track=V1 src=AX src_t=144 len=1 seek_ns=-\nout=145 kind=V track=V1 src=AX src_t=145 len=1 seek_ns=-\nout=146 kind=V track=V1 src=AX src_t=146 len=1 seek_ns=-\nout=147 kind=V track=V1 src=AX src_t=147 len=1 seek_ns=-\nout=148 kind=V track=V1 src=AX src_t=148 len=1 seek_ns=-\nout=149 kind=V track=V1 src=AX src_t=149 len=1 seek_ns=-\nout=150 kind=V track=V1 src=AX src_t=150 len=1 seek_ns=-\nout=151 kind=V track=V1 src=AX src_t=151 len=1 seek_ns=-\nout=152 kind=V track=V1 src=AX src_t=152 len=1 seek_ns=-\nout=153 kind=V track=V1 src=AX src_t=153 len=1 seek_ns=-\nout=154 kind=V track=V1 src=AX src_t=154 len=1 seek_ns=-\nout=155 kind=V track=V1 src=AX src_t=155 len=1 seek_ns=-\nout=156 kind=V track=V1 src=AX src_t=156 len=1 seek_ns=-\nout=157 kind=V track=V1 src=AX src_t=157 len=1 seek_ns=-\nout=158 kind=V track=V1 src=AX src_t=158 len=1 seek_ns=-\nout=159 kind=V track=V1 src=AX src_t=159 len=1 seek_ns=-\nout=160 kind=V track=V1 src=AX src_t=160 len=1 seek_ns=-\nout=161 kind=V track=V1 src=AX src_t=161 len=1 seek_ns=-\nout=162 kind=V track=V1 src=AX src_t=162 len=1 seek_ns=-\nout=163 kind=V track=V1 src=AX src_t=163 len=1 seek_ns=-\nout=164 kind=V track=V1 src=AX src_t=164 len=1 seek_ns=-\nout=165 kind=V track=V1 src=AX src_t=165 len=1 seek_ns=-\nout=166 kind=V track=V1 src=AX src_t=166 len=1 seek_ns=-\nout=167 kind=V track=V1 src=AX src_t=167 len=1 seek_ns=-\nout=168 kind=V track=V1 src=AX src_t=168 len=1 seek_ns=-\nout=169 kind=V track=V1 src=AX src_t=169 len=1 seek_ns=-\nout=170 kind=V track=V1 src=AX src_t=170 len=1 seek_ns=-\nout=171 kind=V track=V1 src=AX src_t=171 len=1 seek_ns=-\nout=172 kind=V track=V1 src=AX src_t=172 len=1 seek_ns=-\nout=173 kind=V track=V1 src=AX src_t=173 len=1 seek_ns=-\nout=174 kind=V track=V1 src=AX src_t=174 len=1 seek_ns=-\nout=175 kind=V track=V1 src=AX src_t=175 len=1 seek_ns=-\nout=176 kind=V track=V1 src=AX src_t=176 len=1 seek_ns=-\nout=177 kind=V track=V1 src=AX src_t=177 len=1 seek_ns=-\nout=178 kind=V track=V1 src=AX src_t=178 len=1 seek_ns=-\nout=179 kind=V track=V1 src=AX src_t=179 len=1 seek_ns=-\nout=180 kind=V track=V1 src=AX src_t=180 len=1 seek_ns=-\nout=181 kind=V track=V1 src=AX src_t=181 len=1 seek_ns=-\nout=182 kind=V track=V1 src=AX src_t=182 len=1 seek_ns=-\nout=183 kind=V track=V1 src=AX src_t=183 len=1 seek_ns=-\nout=184 kind=V track=V1 src=AX src_t=184 len=1 seek_ns=-\nout=185 kind=V track=V1 src=AX src_t=185 len=1 seek_ns=-\nout=186 kind=V track=V1 src=AX src_t=186 len=1 seek_ns=-\nout=187 kind=V track=V1 src=AX src_t=187 len=1 seek_ns=-\nout=188 kind=V track=V1 src=AX src_t=188 len=1 seek_ns=-\nout=189 kind=V track=V1 src=AX src_t=189 len=1 seek_ns=-\nout=190 kind=V track=V1 src=AX src_t=190 len=1 seek_ns=-\nout=191 kind=V track=V1 src=AX src_t=191 len=1 seek_ns=-\nout=192 kind=V track=V1 src=AX src_t=192 len=1 seek_ns=-\nout=193 kind=V track=V1 src=AX src_t=193 len=1 seek_ns=-\nout=194 kind=V track=V1 src=AX src_t=194 len=1 seek_ns=-\nout=195 kind=V track=V1 src=AX src_t=195 len=1 seek_ns=-\nout=196 kind=V track=V1 src=AX src_t=196 len=1 seek_ns=-\nout=197 kind=V track=V1 src=AX src_t=197 len=1 seek_ns=-\nout=198 kind=V track=V1 src=AX src_t=198 len=1 seek_ns=-\nout=199 kind=V track=V1 src=AX src_t=199 len=1 seek_ns=-\nout=200 kind=V track=V1 src=AX src_t=200 len=1 seek_ns=-\nout=201 kind=V track=V1 src=AX src_t=201 len=1 seek_ns=-\nout=202 kind=V track=V1 src=AX src_t=202 len=1 seek_ns=-\nout=203 kind=V track=V1 src=AX src_t=203 len=1 seek_ns=-\nout=204 kind=V track=V1 src=AX src_t=204 len=1 seek_ns=-\nout=205 kind=V track=V1 src=AX src_t=205 len=1 seek_ns=-\nout=206 kind=V track=V1 src=AX src_t=206 len=1 seek_ns=-\nout=207 kind=V track=V1 src=AX src_t=207 len=1 seek_ns=-\nout=208 kind=V track=V1 src=AX src_t=208 len=1 seek_ns=-\nout=209 kind=V track=V1 src=AX src_t=209 len=1 seek_ns=-\nout=210 kind=V track=V1 src=AX src_t=210 len=1 seek_ns=-\nout=211 kind=V track=V1 src=AX src_t=211 len=1 seek_ns=-\nout=212 kind=V track=V1 src=AX src_t=212 len=1 seek_ns=-\nout=213 kind=V track=V1 src=AX src_t=213 len=1 seek_ns=-\nout=214 kind=V track=V1 src=AX src_t=214 len=1 seek_ns=-\nout=215 kind=V track=V1 src=AX src_t=215 len=1 seek_ns=-\nout=216 kind=V track=V1 src=AX src_t=216 len=1 seek_ns=-\nout=217 kind=V track=V1 src=AX src_t=217 len=1 seek_ns=-\nout=218 kind=V track=V1 src=AX src_t=218 len=1 seek_ns=-\nout=219 kind=V track=V1 src=AX src_t=219 len=1 seek_ns=-\nout=220 kind=V track=V1 src=AX src_t=220 len=1 seek_ns=-\nout=221 kind=V track=V1 src=AX src_t=221 len=1 seek_ns=-\nout=222 kind=V track=V1 src=AX src_t=222 len=1 seek_ns=-\nout=223 kind=V track=V1 src=AX src_t=223 len=1 seek_ns=-\nout=224 kind=V track=V1 src=AX src_t=224 len=1 seek_ns=-\nout=225 kind=V track=V1 src=AX src_t=225 len=1 seek_ns=-\nout=226 kind=V track=V1 src=AX src_t=226 len=1 seek_ns=-\nout=227 kind=V track=V1 src=AX src_t=227 len=1 seek_ns=-\nout=228 kind=V track=V1 src=AX src_t=228 len=1 seek_ns=-\nout=229 kind=V track=V1 src=AX src_t=229 len=1 seek_ns=-\nout=230 kind=V track=V1 src=AX src_t=230 len=1 seek_ns=-\nout=231 kind=V track=V1 src=AX src_t=231 len=1 seek_ns=-\nout=232 kind=V track=V1 src=AX src_t=232 len=1 seek_ns=-\nout=233 kind=V track=V1 src=AX src_t=233 len=1 seek_ns=-\nout=234 kind=V track=V1 src=AX src_t=234 len=1 seek_ns=-\nout=235 kind=V track=V1 src=AX src_t=235 len=1 seek_ns=-\nout=236 kind=V track=V1 src=AX src_t=236 len=1 seek_ns=-\nout=237 kind=V track=V1 src=AX src_t=237 len=1 seek_ns=-\nout=238 kind=V track=V1 src=AX src_t=238 len=1 seek_ns=-\nout=239 kind=V track=V1 src=AX src_t=239 len=1 seek_ns=-\nout=240 kind=V track=V1 src=AX src_t=240 len=1 seek_ns=-\nout=241 kind=V track=V1 src=AX src_t=241 len=1 seek_ns=-\nout=242 kind=V track=V1 src=AX src_t=242 len=1 seek_ns=-\nout=243 kind=V track=V1 src=AX src_t=243 len=1 seek_ns=-\nout=244 kind=V track=V1 src=AX src_t=244 len=1 seek_ns=-\nout=245 kind=V track=V1 src=AX src_t=245 len=1 seek_ns=-\nout=246 kind=V track=V1 src=AX src_t=246 len=1 seek_ns=-\nout=247 kind=V track=V1 src=AX src_t=247 len=1 seek_ns=-\nout=248 kind=V track=V1 src=AX src_t=248 len=1 seek_ns=-\nout=249 kind=V track=V1 src=AX src_t=249 len=1 seek_ns=-\n"
+ right: "reel=AX open=indexed dts=presentation edits=0 applied=1 summary=\"V_UNAOS/TESTPATTERN 64x48 ~3 kb/s\"\nout=0 kind=V track=V1 src=AX src_t=0 len=1 seek_ns=0\nout=1 kind=V track=V1 src=AX src_t=1 len=1 seek_ns=-\nout=2 kind=V track=V1 src=AX src_t=2 len=1 seek_ns=-\nout=3 kind=V track=V1 src=AX src_t=3 len=1 seek_ns=-\nout=4 kind=V track=V1 src=AX src_t=4 len=1 seek_ns=-\nout=5 kind=V track=V1 src=AX src_t=5 len=1 seek_ns=-\nout=6 kind=V track=V1 src=AX src_t=6 len=1 seek_ns=-\nout=7 kind=V track=V1 src=AX src_t=7 len=1 seek_ns=-\nout=8 kind=V track=V1 src=AX src_t=8 len=1 seek_ns=-\nout=9 kind=V track=V1 src=AX src_t=9 len=1 seek_ns=-\nout=10 kind=V track=V1 src=AX src_t=10 len=1 seek_ns=-\nout=11 kind=V track=V1 src=AX src_t=11 len=2 seek_ns=-\nout=13 kind=V track=V1 src=AX src_t=13 len=1 seek_ns=-\nout=14 kind=V track=V1 src=AX src_t=14 len=1 seek_ns=-\nout=15 kind=V track=V1 src=AX src_t=15 len=1 seek_ns=-\nout=16 kind=V track=V1 src=AX src_t=16 len=1 seek_ns=-\nout=17 kind=V track=V1 src=AX src_t=17 len=1 seek_ns=-\nout=18 kind=V track=V1 src=AX src_t=18 len=1 seek_ns=-\nout=19 kind=V track=V1 src=AX src_t=19 len=1 seek_ns=-\nout=20 kind=V track=V1 src=AX src_t=20 len=1 seek_ns=-\nout=21 kind=V track=V1 src=AX src_t=21 len=1 seek_ns=-\nout=22 kind=V track=V1 src=AX src_t=22 len=1 seek_ns=-\nout=23 kind=V track=V1 src=AX src_t=23 len=1 seek_ns=-\nout=24 kind=V track=V1 src=AX src_t=24 len=1 seek_ns=-\nout=25 kind=V track=V1 src=AX src_t=25 len=1 seek_ns=-\nout=26 kind=V track=V1 src=AX src_t=26 len=1 seek_ns=-\nout=27 kind=V track=V1 src=AX src_t=27 len=1 seek_ns=-\nout=28 kind=V track=V1 src=AX src_t=28 len=1 seek_ns=-\nout=29 kind=V track=V1 src=AX src_t=29 len=1 seek_ns=-\nout=30 kind=V track=V1 src=AX src_t=30 len=1 seek_ns=-\nout=31 kind=V track=V1 src=AX src_t=31 len=1 seek_ns=-\nout=32 kind=V track=V1 src=AX src_t=32 len=1 seek_ns=-\nout=33 kind=V track=V1 src=AX src_t=33 len=1 seek_ns=-\nout=34 kind=V track=V1 src=AX src_t=34 len=1 seek_ns=-\nout=35 kind=V track=V1 src=AX src_t=35 len=1 seek_ns=-\nout=36 kind=V track=V1 src=AX src_t=36 len=2 seek_ns=-\nout=38 kind=V track=V1 src=AX src_t=38 len=1 seek_ns=-\nout=39 kind=V track=V1 src=AX src_t=39 len=1 seek_ns=-\nout=40 kind=V track=V1 src=AX src_t=40 len=1 seek_ns=-\nout=41 kind=V track=V1 src=AX src_t=41 len=1 seek_ns=-\nout=42 kind=V track=V1 src=AX src_t=42 len=1 seek_ns=-\nout=43 kind=V track=V1 src=AX src_t=43 len=1 seek_ns=-\nout=44 kind=V track=V1 src=AX src_t=44 len=1 seek_ns=-\nout=45 kind=V track=V1 src=AX src_t=45 len=1 seek_ns=-\nout=46 kind=V track=V1 src=AX src_t=46 len=1 seek_ns=-\nout=47 kind=V track=V1 src=AX src_t=47 len=1 seek_ns=-\nout=48 kind=V track=V1 src=AX src_t=48 len=1 seek_ns=-\nout=49 kind=V track=V1 src=AX src_t=49 len=1 seek_ns=-\nout=50 kind=V track=V1 src=AX src_t=50 len=1 seek_ns=-\nout=51 kind=V track=V1 src=AX src_t=51 len=1 seek_ns=-\nout=52 kind=V track=V1 src=AX src_t=52 len=1 seek_ns=-\nout=53 kind=V track=V1 src=AX src_t=53 len=1 seek_ns=-\nout=54 kind=V track=V1 src=AX src_t=54 len=1 seek_ns=-\nout=55 kind=V track=V1 src=AX src_t=55 len=1 seek_ns=-\nout=56 kind=V track=V1 src=AX src_t=56 len=1 seek_ns=-\nout=57 kind=V track=V1 src=AX src_t=57 len=1 seek_ns=-\nout=58 kind=V track=V1 src=AX src_t=58 len=1 seek_ns=-\nout=59 kind=V track=V1 src=AX src_t=59 len=1 seek_ns=-\nout=60 kind=V track=V1 src=AX src_t=60 len=1 seek_ns=-\nout=61 kind=V track=V1 src=AX src_t=61 len=2 seek_ns=-\nout=63 kind=V track=V1 src=AX src_t=63 len=1 seek_ns=-\nout=64 kind=V track=V1 src=AX src_t=64 len=1 seek_ns=-\nout=65 kind=V track=V1 src=AX src_t=65 len=1 seek_ns=-\nout=66 kind=V track=V1 src=AX src_t=66 len=1 seek_ns=-\nout=67 kind=V track=V1 src=AX src_t=67 len=1 seek_ns=-\nout=68 kind=V track=V1 src=AX src_t=68 len=1 seek_ns=-\nout=69 kind=V track=V1 src=AX src_t=69 len=1 seek_ns=-\nout=70 kind=V track=V1 src=AX src_t=70 len=1 seek_ns=-\nout=71 kind=V track=V1 src=AX src_t=71 len=1 seek_ns=-\nout=72 kind=V track=V1 src=AX src_t=72 len=1 seek_ns=-\nout=73 kind=V track=V1 src=AX src_t=73 len=1 seek_ns=-\nout=74 kind=V track=V1 src=AX src_t=74 len=1 seek_ns=-\nout=75 kind=V track=V1 src=AX src_t=75 len=1 seek_ns=-\nout=76 kind=V track=V1 src=AX src_t=76 len=1 seek_ns=-\nout=77 kind=V track=V1 src=AX src_t=77 len=1 seek_ns=-\nout=78 kind=V track=V1 src=AX src_t=78 len=1 seek_ns=-\nout=79 kind=V track=V1 src=AX src_t=79 len=1 seek_ns=-\nout=80 kind=V track=V1 src=AX src_t=80 len=1 seek_ns=-\nout=81 kind=V track=V1 src=AX src_t=81 len=1 seek_ns=-\nout=82 kind=V track=V1 src=AX src_t=82 len=1 seek_ns=-\nout=83 kind=V track=V1 src=AX src_t=83 len=1 seek_ns=-\nout=84 kind=V track=V1 src=AX src_t=84 len=1 seek_ns=-\nout=85 kind=V track=V1 src=AX src_t=85 len=1 seek_ns=-\nout=86 kind=V track=V1 src=AX src_t=86 len=2 seek_ns=-\nout=88 kind=V track=V1 src=AX src_t=88 len=1 seek_ns=-\nout=89 kind=V track=V1 src=AX src_t=89 len=1 seek_ns=-\nout=90 kind=V track=V1 src=AX src_t=90 len=1 seek_ns=-\nout=91 kind=V track=V1 src=AX src_t=91 len=1 seek_ns=-\nout=92 kind=V track=V1 src=AX src_t=92 len=1 seek_ns=-\nout=93 kind=V track=V1 src=AX src_t=93 len=1 seek_ns=-\nout=94 kind=V track=V1 src=AX src_t=94 len=1 seek_ns=-\nout=95 kind=V track=V1 src=AX src_t=95 len=1 seek_ns=-\nout=96 kind=V track=V1 src=AX src_t=96 len=1 seek_ns=-\nout=97 kind=V track=V1 src=AX src_t=97 len=1 seek_ns=-\nout=98 kind=V track=V1 src=AX src_t=98 len=1 seek_ns=-\nout=99 kind=V track=V1 src=AX src_t=99 len=1 seek_ns=-\nout=100 kind=V track=V1 src=AX src_t=100 len=1 seek_ns=-\nout=101 kind=V track=V1 src=AX src_t=101 len=1 seek_ns=-\nout=102 kind=V track=V1 src=AX src_t=102 len=1 seek_ns=-\nout=103 kind=V track=V1 src=AX src_t=103 len=53 seek_ns=-\nout=156 kind=V track=V1 src=AX src_t=156 len=1 seek_ns=-\nout=157 kind=V track=V1 src=AX src_t=157 len=1 seek_ns=-\nout=158 kind=V track=V1 src=AX src_t=158 len=1 seek_ns=-\nout=159 kind=V track=V1 src=AX src_t=159 len=1 seek_ns=-\nout=160 kind=V track=V1 src=AX src_t=160 len=1 seek_ns=-\nout=161 kind=V track=V1 src=AX src_t=161 len=2 seek_ns=-\nout=163 kind=V track=V1 src=AX src_t=163 len=1 seek_ns=-\nout=164 kind=V track=V1 src=AX src_t=164 len=1 seek_ns=-\nout=165 kind=V track=V1 src=AX src_t=165 len=1 seek_ns=-\nout=166 kind=V track=V1 src=AX src_t=166 len=1 seek_ns=-\nout=167 kind=V track=V1 src=AX src_t=167 len=1 seek_ns=-\nout=168 kind=V track=V1 src=AX src_t=168 len=1 seek_ns=-\nout=169 kind=V track=V1 src=AX src_t=169 len=1 seek_ns=-\nout=170 kind=V track=V1 src=AX src_t=170 len=1 seek_ns=-\nout=171 kind=V track=V1 src=AX src_t=171 len=1 seek_ns=-\nout=172 kind=V track=V1 src=AX src_t=172 len=1 seek_ns=-\nout=173 kind=V track=V1 src=AX src_t=173 len=1 seek_ns=-\nout=174 kind=V track=V1 src=AX src_t=174 len=1 seek_ns=-\nout=175 kind=V track=V1 src=AX src_t=175 len=1 seek_ns=-\nout=176 kind=V track=V1 src=AX src_t=176 len=1 seek_ns=-\nout=177 kind=V track=V1 src=AX src_t=177 len=1 seek_ns=-\nout=178 kind=V track=V1 src=AX src_t=178 len=1 seek_ns=-\nout=179 kind=V track=V1 src=AX src_t=179 len=1 seek_ns=-\nout=180 kind=V track=V1 src=AX src_t=180 len=1 seek_ns=-\nout=181 kind=V track=V1 src=AX src_t=181 len=1 seek_ns=-\nout=182 kind=V track=V1 src=AX src_t=182 len=1 seek_ns=-\nout=183 kind=V track=V1 src=AX src_t=183 len=1 seek_ns=-\nout=184 kind=V track=V1 src=AX src_t=184 len=1 seek_ns=-\nout=185 kind=V track=V1 src=AX src_t=185 len=1 seek_ns=-\nout=186 kind=V track=V1 src=AX src_t=186 len=2 seek_ns=-\nout=188 kind=V track=V1 src=AX src_t=188 len=1 seek_ns=-\nout=189 kind=V track=V1 src=AX src_t=189 len=1 seek_ns=-\nout=190 kind=V track=V1 src=AX src_t=190 len=1 seek_ns=-\nout=191 kind=V track=V1 src=AX src_t=191 len=1 seek_ns=-\nout=192 kind=V track=V1 src=AX src_t=192 len=1 seek_ns=-\nout=193 kind=V track=V1 src=AX src_t=193 len=1 seek_ns=-\nout=194 kind=V track=V1 src=AX src_t=194 len=1 seek_ns=-\nout=195 kind=V track=V1 src=AX src_t=195 len=1 seek_ns=-\nout=196 kind=V track=V1 src=AX src_t=196 len=1 seek_ns=-\nout=197 kind=V track=V1 src=AX src_t=197 len=1 seek_ns=-\nout=198 kind=V track=V1 src=AX src_t=198 len=1 seek_ns=-\nout=199 kind=V track=V1 src=AX src_t=199 len=1 seek_ns=-\nout=200 kind=V track=V1 src=AX src_t=200 len=1 seek_ns=-\nout=201 kind=V track=V1 src=AX src_t=201 len=1 seek_ns=-\nout=202 kind=V track=V1 src=AX src_t=202 len=1 seek_ns=-\nout=203 kind=V track=V1 src=AX src_t=203 len=1 seek_ns=-\nout=204 kind=V track=V1 src=AX src_t=204 len=1 seek_ns=-\nout=205 kind=V track=V1 src=AX src_t=205 len=1 seek_ns=-\nout=206 kind=V track=V1 src=AX src_t=206 len=1 seek_ns=-\nout=207 kind=V track=V1 src=AX src_t=207 len=1 seek_ns=-\nout=208 kind=V track=V1 src=AX src_t=208 len=1 seek_ns=-\nout=209 kind=V track=V1 src=AX src_t=209 len=1 seek_ns=-\nout=210 kind=V track=V1 src=AX src_t=210 len=1 seek_ns=-\nout=211 kind=V track=V1 src=AX src_t=211 len=2 seek_ns=-\nout=213 kind=V track=V1 src=AX src_t=213 len=1 seek_ns=-\nout=214 kind=V track=V1 src=AX src_t=214 len=1 seek_ns=-\nout=215 kind=V track=V1 src=AX src_t=215 len=1 seek_ns=-\nout=216 kind=V track=V1 src=AX src_t=216 len=1 seek_ns=-\nout=217 kind=V track=V1 src=AX src_t=217 len=1 seek_ns=-\nout=218 kind=V track=V1 src=AX src_t=218 len=1 seek_ns=-\nout=219 kind=V track=V1 src=AX src_t=219 len=1 seek_ns=-\nout=220 kind=V track=V1 src=AX src_t=220 len=1 seek_ns=-\nout=221 kind=V track=V1 src=AX src_t=221 len=1 seek_ns=-\nout=222 kind=V track=V1 src=AX src_t=222 len=1 seek_ns=-\nout=223 kind=V track=V1 src=AX src_t=223 len=1 seek_ns=-\nout=224 kind=V track=V1 src=AX src_t=224 len=1 seek_ns=-\nout=225 kind=V track=V1 src=AX src_t=225 len=1 seek_ns=-\nout=226 kind=V track=V1 src=AX src_t=226 len=1 seek_ns=-\nout=227 kind=V track=V1 src=AX src_t=227 len=1 seek_ns=-\nout=228 kind=V track=V1 src=AX src_t=228 len=1 seek_ns=-\nout=229 kind=V track=V1 src=AX src_t=229 len=1 seek_ns=-\nout=230 kind=V track=V1 src=AX src_t=230 len=1 seek_ns=-\nout=231 kind=V track=V1 src=AX src_t=231 len=1 seek_ns=-\nout=232 kind=V track=V1 src=AX src_t=232 len=1 seek_ns=-\nout=233 kind=V track=V1 src=AX src_t=233 len=1 seek_ns=-\nout=234 kind=V track=V1 src=AX src_t=234 len=1 seek_ns=-\nout=235 kind=V track=V1 src=AX src_t=235 len=1 seek_ns=-\nout=236 kind=V track=V1 src=AX src_t=236 len=2 seek_ns=-\nout=238 kind=V track=V1 src=AX src_t=238 len=1 seek_ns=-\nout=239 kind=V track=V1 src=AX src_t=239 len=1 seek_ns=-\nout=240 kind=V track=V1 src=AX src_t=240 len=1 seek_ns=-\nout=241 kind=V track=V1 src=AX src_t=241 len=1 seek_ns=-\nout=242 kind=V track=V1 src=AX src_t=242 len=1 seek_ns=-\nout=243 kind=V track=V1 src=AX src_t=243 len=1 seek_ns=-\nout=244 kind=V track=V1 src=AX src_t=244 len=1 seek_ns=-\nout=245 kind=V track=V1 src=AX src_t=245 len=1 seek_ns=-\nout=246 kind=V track=V1 src=AX src_t=246 len=1 seek_ns=-\nout=247 kind=V track=V1 src=AX src_t=247 len=1 seek_ns=-\nout=248 kind=V track=V1 src=AX src_t=248 len=1 seek_ns=-\nout=249 kind=V track=V1 src=AX src_t=249 len=1 seek_ns=-\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test a_cueless_reels_schedule_prints_as_the_cues_open_and_walks_nothing ... FAILED
+
+failures:
+
+failures:
+    a_cueless_reels_schedule_prints_as_the_cues_open_and_walks_nothing
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p nle --test schedule_walk`

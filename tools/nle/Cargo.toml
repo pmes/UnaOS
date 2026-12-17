@@ -20,3 +20,4 @@ timeline_core = { path = "../../unaos/libs/media/timeline_core" }
 # AUDIO-RUNS-BY-EDGE (LEDGER SR1449): the per-tick oracle compare, in this crate's tests only (never in a normal build).
 timeline_core = { path = "../../unaos/libs/media/timeline_core", features = ["oracle"] }
 fit_core = { path = "../../unaos/libs/fs/fit_core" } # STRIAEXPORT-FIT (SR1460): a test's synthetic volume's Costs
+demux_core = { path = "../../unaos/libs/media/demux_core" } # SCHEDULE-NOT-YET (SR1548): a test's cue-less Matroska (`build::mkv`)

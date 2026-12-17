@@ -176,3 +176,30 @@ fn a_two_hour_cueless_reel_adds_by_its_head() {
     assert_eq!((calls, bytes), (59, 1_810_092), "the add's reads (pinned)");
 }
 
+
+// ---- SCHEDULE-NOT-YET (LEDGER SR1548): the readers of the schedule outside render answer the same walked and not ----
+
+/// SR1548: what the three readers outside `render` read, over a cue-less reel nobody walked and then walked whole: the mix
+/// format (`stria::nle::mix_format`, the export's pre-ask), each video step's reels (`range_sources` in nle_face: the step's
+/// source and its transition's) and each audio run's layers (`audio_sources` in nle_face). Equal: none of them walks.
+#[test]
+fn the_schedule_readers_outside_render_answer_the_same_walked_and_not() {
+    // 10 s at 24 fps on the 25 fps timeline: the reel's pictures are off the timeline's grid
+    let tone: Vec<i16> = (0..480_000).map(|i| ((i as f32 * 0.0577).sin() * 9_000.0) as i16).collect();
+    let (tl, s) = lazy(&Fixture::pattern(160, 120, 24, 240, 24).pcm16(48_000, 1, &tone).mkv());
+    let range = 0..tl.end_playing();
+    let read = |s: &Sources| {
+        let steps = timeline_core::schedule::schedule(&tl, range.clone(), s).unwrap();
+        let ids: Vec<_> = steps.iter().map(|st| (st.out_t, st.kind, st.src, st.vmix.and_then(|m| m.src))).collect();
+        let runs: Vec<Vec<SourceId>> = timeline_core::schedule::audio_runs(&tl, range.clone(), s).unwrap().iter().map(|r| r.layers.iter().map(|l| l.src).collect()).collect();
+        (stria::nle::mix_format(&tl, range.clone(), s).unwrap(), ids, runs)
+    };
+    assert!(s.picture_times(SourceId(0), 0, 10_000_000_000).is_none(), "not walked: the reel states no picture times yet");
+    let unwalked = read(&s);
+    walk_by_ticks(&tl, &s);
+    assert!(s.picture_times(SourceId(0), 0, 10_000_000_000).is_some(), "walked");
+    let walked = read(&s);
+    assert_eq!(unwalked, walked, "mix format, step reels and audio layers: the same walked and not");
+    assert_eq!(walked.0, Some((48_000, 1)), "the mix format read");
+    println!("SCHEDULE-READERS: mix {:?}, {} video/audio steps, {} audio runs: equal walked and not", walked.0, walked.1.len(), walked.2.len());
+}

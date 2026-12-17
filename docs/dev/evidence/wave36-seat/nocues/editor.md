@@ -48,9 +48,10 @@ asked during the walk (red).
 - CHAPTERS-AT-SCAN: `demux_core::facts::chapters_at`, called by `Sources::from_media_at` (a media file opened as the
   edit), finds Chapters by stepping every top-level element: on the 2-hour cue-less WebM 7,261 calls / 5,594,284 B at
   open (a backtrace in the evidence run). The SeekHead names Chapters' place; reading it there is the core's fix.
-- A schedule asked outside `render` (the `nle schedule` CLI print, a view that reads `picture_times` directly) over an
-  unwalked lazy reel answers `None` (noted on the reel): the grid, until walked. The face's tick and every batch walk
-  first; such a reader must call `walk_range` first.
+- (Corrected by SCHEDULE-NOT-YET, LEDGER SR1548, measured: no product reader of the schedule outside `render` reads
+  picture times. `schedule::schedule` is `Cadence::Grid`; only the render's picture cadence asks `picture_times`, and
+  render walks first. The `nle schedule` print, `mix_format` and the face's `range_sources` / `audio_sources` answer the
+  same walked and not; nothing outside render walks: striafollow/schedule-not-yet.md.)
 
 Rows: BP-handlers-6 kept, its NOCUES clause extended in place; BP-handlers-14 kept (timeline_core untouched, no trait
 widening); BP-handlers-4, BP-shape-2, BP-shape-10 kept.
