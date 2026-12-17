@@ -241,8 +241,22 @@ fn a_pulled_rod_is_checked_directly() {
 /// advice. A thin flange's own plate buckle: a buckle, no advice. A T (a base held on its whole face, a 2 mm fin pressed
 /// on top: the fin buckles, a real buckle that SR1503's rule called "not a buckle of the part"): a buckle. GO-RED: the
 /// dismissal put back reds the T (and the stub).
+/// FEA-SLOW-TEST (SR1514): 85.46 s alone in dev (the flange at h 4 28.86 s and h 3.5 43.89 s); the dev test meshes the
+/// flange once, at h 4.5 (5,301 DOF, 17.92, share 0.353), with every assertion unchanged. The two finer flanges are the
+/// release measure [`a_buckle_near_a_held_face_is_reported_full`].
 #[test]
 fn a_buckle_near_a_held_face_is_reported() {
+    held_face_cases(&[4.5]);
+}
+
+/// SR1514: the full-size case (the stub and the flange at h 4 and 3.5: 282.3, 17.77, 17.52), a release measure.
+#[test]
+#[ignore = "release measure (SR1514): cargo test --release -p fea_core --test kinds_buckling -- --ignored"]
+fn a_buckle_near_a_held_face_is_reported_full() {
+    held_face_cases(&[4.0, 3.5]);
+}
+
+fn held_face_cases(flange_h: &[f64]) {
     let mat = s235();
     let m = bar(10.0, 2.5);
     let mut s = Study::new(&m, &mat, T);
@@ -259,7 +273,7 @@ fn a_buckle_near_a_held_face_is_reported() {
         outer: bench::lines(&[(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (30.0, 4.0), (30.0, 6.0), (10.0, 6.0), (10.0, 10.0), (0.0, 10.0)]),
         holes: vec![],
     };
-    for h in [4.0, 3.5] {
+    for &h in flange_h {
         let m = extrude_sized(&p, 40.0, h, None);
         let mut s = Study::new(&m, &mat, T);
         s.supports = vec![Support::Fixed { face: name_where(&m, |x| x.z == 0.0) }];
