@@ -1,0 +1,228 @@
+// VOLMESH-THIN measurement harness (scratch, not product): drive volmesh_core's general road on thin bodies with a watch,
+// timing each round and naming the step each restart came after.
+use brep_core::sketch_core::{Edge as PEdge, Loop as PLoop};
+use brep_core::{Brep, Frame};
+use geom_core::{Tol, Vec2, Vec3};
+use std::time::Instant;
+use volmesh_core::{EntityId, GeneralOptions, MeshParams, MeshProgress, Profile, SizeField, mesh_general_watched};
+
+const T: Tol = Tol::DEFAULT;
+
+fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
+    let p = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+    let edges = (0..4).map(|i| { let (a, b) = (p[i], p[(i + 1) % 4]); PEdge::Line { from: Vec2::new(a.0, a.1), to: Vec2::new(b.0, b.1), src: EntityId(i as u32) } }).collect();
+    Profile { outer: PLoop { edges, area: (x1 - x0) * (y1 - y0) }, holes: vec![] }
+}
+fn boxb(x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> Brep {
+    brep_core::extrude(&rect(x0, y0, x1, y1), &Frame::WORLD.moved(Vec3::new(0.0, 0.0, z0)), Vec3::Z, z1 - z0, T).unwrap()
+}
+
+/// The restart steps, by the last step the watch saw in a round.
+fn class(last: &str) -> &'static str {
+    match last {
+        "the surface" => "protection",
+        "inserting points" => "tiling",
+        "quality" => "sliver",
+        "quadratic nodes" => "inverted",
+        "starting a round" => "surface-refused",
+        _ => "?",
+    }
+}
+
+fn run(label: &str, b: &Brep, h: f64, quarter: Option<u32>, grade: f64, max_rounds: u32, cap: u64) {
+    let field = SizeField { per_quarter_turn: quarter, faces: vec![], grade };
+    let est = volmesh_core::general_estimate(b, &MeshParams { h, max_elements: cap }, &field, T);
+    let t0 = Instant::now();
+    let mut rounds: Vec<(u32, String, f64)> = Vec::new();
+    let mut cur = (0u32, String::new());
+    let mut tr = Instant::now();
+    let mut w = |m: MeshProgress| {
+        if m.round != cur.0 {
+            if cur.0 != 0 { rounds.push((cur.0, cur.1.clone(), tr.elapsed().as_secs_f64())); }
+            cur = (m.round, String::new());
+            tr = Instant::now();
+        }
+        cur.1 = m.step.to_string();
+        true
+    };
+    let r = mesh_general_watched(b, &MeshParams { h, max_elements: cap }, &field, GeneralOptions { max_rounds, ..GeneralOptions::default() }, T, &mut w);
+    rounds.push((cur.0, cur.1.clone(), tr.elapsed().as_secs_f64()));
+    let secs = t0.elapsed().as_secs_f64();
+    let seq: Vec<String> = rounds.iter().map(|(n, s, t)| format!("{n}:{}({:.1}s)", class(s), t)).collect();
+    match r {
+        Ok(g) => {
+            let log: Vec<String> = g.log.iter().map(|(w, n, s)| format!("{w} x{n} min {s:.3}")).collect();
+            println!("{label}: OK {:.1}s est {:?} | {} | log [{}]", secs, est, g.stats, log.join("; "));
+            // the elements through the thickness: printed by the caller's own measure
+        }
+        Err(e) => println!("{label}: REFUSED {:.1}s est {:?} | {e} | rounds {}", secs, est, seq.join(" ")),
+    }
+    if std::env::var("SEQ").is_ok() { println!("   rounds: {}", seq.join(" ")); }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let mode = a.get(1).map(|s| s.as_str()).unwrap_or("plate");
+    let h: f64 = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(4.0);
+    let grade: f64 = std::env::var("GRADE").ok().and_then(|s| s.parse().ok()).unwrap_or(1.6);
+    let rounds: u32 = std::env::var("ROUNDS").ok().and_then(|s| s.parse().ok()).unwrap_or(32);
+    let quarter: Option<u32> = std::env::var("QUARTER").ok().and_then(|s| s.parse().ok());
+    let ts: Vec<f64> = a.iter().skip(3).filter_map(|s| s.parse().ok()).collect();
+    match mode {
+        // a plate t x 40 x 40 (t along z)
+        "plate" => for &t in &ts { run(&format!("plate 40x40x{t} h {h}"), &boxb(0.0, 0.0, 0.0, 40.0, 40.0, t), h, quarter, grade, rounds, 2_000_000) },
+        // an open box 40 x 40 x 20 with walls and floor t (a pocket cut from the top)
+        "openbox" => for &t in &ts {
+            let b = brep_core::difference(&boxb(0.0, 0.0, 0.0, 40.0, 40.0, 20.0), &boxb(t, t, t, 40.0 - t, 40.0 - t, 25.0), T).unwrap();
+            run(&format!("openbox 40x40x20 wall {t} h {h}"), &b, h, quarter, grade, rounds, 2_000_000)
+        },
+        // an L of two thin plates joined (a wall standing on a plate)
+        "tee" => for &t in &ts {
+            let w: f64 = std::env::var("TEE_W").ok().and_then(|s| s.parse().ok()).unwrap_or(40.0);
+            let hh: f64 = std::env::var("TEE_H").ok().and_then(|s| s.parse().ok()).unwrap_or(20.0);
+            let b = brep_core::union(&boxb(0.0, 0.0, 0.0, w, w, t), &boxb(0.0, 0.5 * w - 0.5 * t, t, w, 0.5 * w + 0.5 * t, hh), T).unwrap();
+            run(&format!("tee 40x40 wall {t} h {h}"), &b, h, quarter, grade, rounds, 2_000_000)
+        },
+        "doc" => {
+            let text = std::fs::read_to_string(&a[3]).unwrap();
+            let doc = doc_core::read(&text).unwrap();
+            let r = doc_core::replay(&doc, T);
+            for f in &r.failures { println!("FAILURE {f}"); }
+            for st in &r.studies {
+                let q = quarter.or(st.quarter);
+                run(&format!("{} study {} h {h} q {:?}", a[3], st.id, q), &st.body, h, q, grade, rounds, 2_000_000);
+            }
+        }
+        // a plane-strain cantilever strip L x b x t: x = 0 fixed, rollers on y = 0 and y = b, P down on x = L
+        "bend" => {
+            let (l, b, t, p) = (40.0, 8.0, 2.0, 10.0);
+            for &n in &ts { bend(l, b, t, p, t / n, grade) }
+        }
+        "pinsolve" => pinsolve(),
+        "solve" => {
+            let text = std::fs::read_to_string(&a[3]).unwrap();
+            let doc = doc_core::read(&text).unwrap();
+            let r = doc_core::replay(&doc, T);
+            for st in &r.studies {
+                let t0 = Instant::now();
+                let mut words: Vec<String> = Vec::new();
+                let mut w = |p: &doc_core::Progress| { if words.last() != Some(&p.words) && words.len() < 400 { words.push(p.words.clone()); } true };
+                let lim = doc_core::Limits::new(std::env::var("LIMEL").ok().and_then(|s| s.parse().ok()).unwrap_or(400_000), std::env::var("LIMMB").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(1024) << 20);
+                match doc_core::solve_study_watched(st, lim, T, &mut w) {
+                    Ok(sv) => {
+                        let m = sv.mesh.mesh();
+                        println!("{} study {}: SOLVED {:.1}s; {} T10 {} nodes; peak {:.6} MPa at ({:.3}, {:.3}, {:.3}); safety {:?}; bytes {}; iterations {}", a[3], st.id, t0.elapsed().as_secs_f64(), m.tets.len(), m.nodes.len(), sv.peak.peak, sv.peak.at.x, sv.peak.at.y, sv.peak.at.z, sv.result.safety.as_ref().map(|x| x.factor).ok(), sv.result.cost.bytes, sv.result.cost.iterations);
+                        println!("   sentences: {:?}", sv.peak.sentences());
+                    }
+                    Err(e) => println!("{} study {}: FAULT {:.1}s {e}", a[3], st.id, t0.elapsed().as_secs_f64()),
+                }
+                if std::env::var("WORDS").is_ok() { for x in &words { println!("   words: {x}"); } }
+            }
+        }
+        _ => panic!("mode"),
+    }
+}
+
+fn face_of(m: &vmreal::VolMesh, on: impl Fn(Vec3) -> bool) -> brep_core::Ref {
+    let mut ids: Vec<brep_core::Id> = Vec::new();
+    for b in &m.boundary {
+        if b.nodes[..3].iter().all(|&i| on(m.nodes[i as usize])) && !ids.contains(&b.face) { ids.push(b.face); }
+    }
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    m.face_ref(ids[0]).unwrap()
+}
+
+/// Elements a vertical line meets, averaged over sample points (the linear corner tetrahedra).
+fn through(m: &volmesh_core::VolMesh, t: f64, pts: &[(f64, f64)]) -> f64 {
+    let mut tot = 0usize;
+    for &(x, y) in pts {
+        let mut hit = std::collections::BTreeSet::new();
+        for k in 0..400 {
+            let q = Vec3::new(x, y, t * (k as f64 + 0.5) / 400.0);
+            for (e, tt) in m.tets.iter().enumerate() {
+                let c: Vec<Vec3> = (0..4).map(|i| m.nodes[tt[i] as usize]).collect();
+                let v = |a: Vec3, b: Vec3, c2: Vec3, d: Vec3| (b - a).dot((c2 - a).cross(d - a));
+                let v0 = v(c[0], c[1], c[2], c[3]);
+                let s = [v(q, c[1], c[2], c[3]), v(c[0], q, c[2], c[3]), v(c[0], c[1], q, c[3]), v(c[0], c[1], c[2], q)];
+                if s.iter().all(|&w| w * v0 >= 0.0) { hit.insert(e); }
+            }
+        }
+        tot += hit.len();
+    }
+    tot as f64 / pts.len() as f64
+}
+
+fn bend(l: f64, b: f64, t: f64, p: f64, h: f64, grade: f64) {
+    let body = boxb(0.0, 0.0, 0.0, l, b, t);
+    let t0 = Instant::now();
+    let g = volmesh_core::mesh_general(&body, &MeshParams { h, max_elements: 2_000_000 }, &SizeField { per_quarter_turn: None, faces: vec![], grade }, T).unwrap();
+    let ms = t0.elapsed().as_secs_f64();
+    let m = &g.mesh;
+    let lib = material_core::Library::builtin();
+    let mat = lib.get("steel-s235").unwrap();
+    let (e, nu) = match &mat.model { material_core::Model::Isotropic(i) => (i.young.as_ref().unwrap().value(), i.poisson.as_ref().unwrap().value()), _ => panic!() };
+    let mut s = fea_core::Study::new(m, mat, T);
+    s.supports = vec![
+        fea_core::Support::Fixed { face: face_of(m, |x| x.x == 0.0) },
+        fea_core::Support::Roller { face: face_of(m, |x| x.y == 0.0) },
+        fea_core::Support::Roller { face: face_of(m, |x| x.y == b) },
+    ];
+    s.loads = vec![fea_core::Load::Force { face: face_of(m, |x| x.x == l), total: Vec3::new(0.0, 0.0, -p) }];
+    let t1 = Instant::now();
+    let r = fea_core::run(&s).unwrap();
+    let ss = t1.elapsed().as_secs_f64();
+    let tipf: Vec<usize> = { let mut v: Vec<usize> = m.boundary.iter().filter(|bt| bt.nodes[..3].iter().all(|&i| m.nodes[i as usize].x == l)).flat_map(|bt| bt.nodes.iter().map(|&i| i as usize)).collect(); v.sort(); v.dedup(); v };
+    let tip = -tipf.iter().map(|&i| r.displacement[i].z).sum::<f64>() / tipf.len() as f64;
+    let dp = e * t * t * t / (12.0 * (1.0 - nu * nu));
+    let wb = p * l * l * l / (3.0 * dp * b);
+    let gs = e / (2.0 * (1.0 + nu));
+    let ws = p * l / (5.0 / 6.0 * gs * b * t);
+    let thr = through(m, t, &[(10.0, 2.0), (20.0, 4.0), (30.0, 6.0), (25.0, 3.3), (15.0, 5.1)]);
+    println!("bend L {l} b {b} t {t} h {h:.4}: {} T10, {} dofs, through {:.2}, mesh {:.1}s solve {:.1}s; tip {:.6} mm; plate strip {:.6} (+shear {:.6} = {:.6}); rel to strip+shear {:+.4}",
+        m.tets.len(), 3 * m.nodes.len(), thr, ms, ss, tip, wb, ws, wb + ws, tip / (wb + ws) - 1.0);
+}
+
+mod vmreal { pub use volmesh_core::*; }
+fn real(m: &volmesh_core::VolMesh) -> volmesh_core::VolMesh { m.clone() }
+
+/// Condition 1: the moved pins' solves. thin 20x10x1 at h 5 (the pin's mesh) as a plane-strain cantilever (x 0 fixed,
+/// rollers y 0 / y 10, 1 N down on x 20) against strip theory + shear; the L bracket pin (h 5) as general_bracket.rs
+/// loads it (x 40 fixed, 1000 N -z on y 40): energy and the y 40 face's mean z (no closed form).
+fn pinsolve() {
+    let lib = material_core::Library::builtin();
+    let mat = lib.get("steel-s235").unwrap();
+    let (e, nu) = match &mat.model { material_core::Model::Isotropic(i) => (i.young.as_ref().unwrap().value(), i.poisson.as_ref().unwrap().value()), _ => panic!() };
+    let mean_on = |m: &vmreal::VolMesh, r: &fea_core::StudyResult, on: &dyn Fn(Vec3) -> bool| -> Vec3 {
+        let mut v: Vec<usize> = m.boundary.iter().filter(|bt| bt.nodes[..3].iter().all(|&i| on(m.nodes[i as usize]))).flat_map(|bt| bt.nodes.iter().map(|&i| i as usize)).collect();
+        v.sort(); v.dedup();
+        v.iter().map(|&i| r.displacement[i]).fold(Vec3::ZERO, |a, b| a + b) * (1.0 / v.len() as f64)
+    };
+    {
+        let (l, b, t, p) = (20.0, 10.0, 1.0, 1.0);
+        let g = volmesh_core::mesh_general(&boxb(0.0, 0.0, 0.0, l, b, t), &MeshParams { h: 5.0, max_elements: 2_000_000 }, &SizeField::new(), T).unwrap();
+        let m = real(&g.mesh);
+        let mut s = fea_core::Study::new(&m, mat, T);
+        s.supports = vec![
+            fea_core::Support::Fixed { face: face_of(&m, |x| x.x == 0.0) },
+            fea_core::Support::Roller { face: face_of(&m, |x| x.y == 0.0) },
+            fea_core::Support::Roller { face: face_of(&m, |x| x.y == b) },
+        ];
+        s.loads = vec![fea_core::Load::Force { face: face_of(&m, |x| x.x == l), total: Vec3::new(0.0, 0.0, -p) }];
+        let r = fea_core::run(&s).unwrap();
+        let tip = -mean_on(&m, &r, &|x| x.x == l).z;
+        let dp = e * t * t * t / (12.0 * (1.0 - nu * nu));
+        let w = p * l * l * l / (3.0 * dp * b) + p * l / (5.0 / 6.0 * e / (2.0 * (1.0 + nu)) * b * t);
+        println!("thin 20x10x1 h5: {} T10, min dihedral {:.2}; tip {:.6e} mm vs strip + shear {:.6e}: {:+.3} %; energy {:.6e}", g.stats.elements, g.stats.min_dihedral_deg, tip, w, 100.0 * (tip / w - 1.0), r.energy);
+    }
+    {
+        let body = brep_core::union(&boxb(0.0, 0.0, 0.0, 40.0, 10.0, 20.0), &boxb(-5.0, 5.0, 2.0, 10.0, 40.0, 18.0), T).unwrap();
+        let g = volmesh_core::mesh_general(&body, &MeshParams { h: 5.0, max_elements: 2_000_000 }, &SizeField::new(), T).unwrap();
+        let m = real(&g.mesh);
+        let mut s = fea_core::Study::new(&m, mat, T);
+        s.supports = vec![fea_core::Support::Fixed { face: face_of(&m, |x| (x.x - 40.0).abs() <= 1e-9) }];
+        s.loads = vec![fea_core::Load::Force { face: face_of(&m, |x| (x.y - 40.0).abs() <= 1e-9), total: Vec3::new(0.0, 0.0, -1000.0) }];
+        let r = fea_core::run(&s).unwrap();
+        let d = mean_on(&m, &r, &|x| (x.y - 40.0).abs() <= 1e-9);
+        println!("L bracket h5: {} T10, min dihedral {:.2}; energy {:.6} N mm; y 40 face mean z {:.6e} mm; peak gauss {:.3} MPa", g.stats.elements, g.stats.min_dihedral_deg, r.energy, d.z, r.peak_gauss.1);
+    }
+}

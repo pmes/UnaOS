@@ -1,0 +1,2 @@
+ROUND 2: 7001 elements, 0 inverted after untangle (7 untangle moves)
+L g 2 r 1 h 4 q Some(2): OK 0.3s | 7001 T10, rounds 2, dihedral 5.01..173.52, volume rel 1.35e-6 | 1:protection(0.0s) 2:inverted(0.2s)

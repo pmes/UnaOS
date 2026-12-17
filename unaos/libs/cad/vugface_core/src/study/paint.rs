@@ -41,6 +41,9 @@ pub fn safety_words(factor: f64, strength: f64, field: &str, lib: &str, recalled
 /// the safety line, the outside-linear and coarse-mesh lines, the size. A singular peak's figure appears in none
 /// (MEASURE C1).
 pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
+    if view.study.forces {
+        return force_lines(view, s);
+    }
     let r = &s.solved.result;
     let mut out = s.solved.peak.sentences();
     out.extend(r.cost.floor_sentence());
@@ -67,6 +70,10 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         }
         Err(m) => format!("no factor of safety: {lib} states no strength ({m})"),
     });
+    // FEA-THERMAL (SR1518): under a temperature the strength compared with is the source's, at room temperature.
+    if let Some(out_t) = temperature_line(view, s, &lib) {
+        out.push(out_t);
+    }
     if let Some(o) = &r.outside_linear {
         let strain = matches!(o.tripped, fea_core::Tripped::Strain | fea_core::Tripped::Both);
         let disp = matches!(o.tripped, fea_core::Tripped::Displacement | fea_core::Tripped::Both);
@@ -516,4 +523,36 @@ pub fn model_rect<X: Face>(view: &View<X>) -> (f32, f32, f32, f32) {
     let (_, top) = sentence_page(view, s, legend_foot(view, s));
     let y1 = (top - 8.0).max(h * 0.3);
     (LEGEND_PX + 8.0, 8.0, x1.max(LEGEND_PX + 40.0), y1)
+}
+
+/// FEA-REACTIONS (SR1517): the reactions' sentences (fea_core `reaction_lines`, verbatim), each support by its statement
+/// id in the study's order, then the way back.
+pub fn force_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
+    let names: Vec<String> = cache(view)
+        .and_then(|c| c.studies.iter().find(|x| x.id == s.id))
+        .map(|x| x.supports.iter().map(|(it, _)| it.id.clone()).collect())
+        .unwrap_or_default();
+    let names: Vec<&str> = names.iter().map(|x| x.as_str()).collect();
+    let mut out = match &s.solved.reactions {
+        Ok(x) => fea_core::reaction::reaction_lines(x, &names),
+        Err(e) => vec![format!("the reactions could not be read: {e}")],
+    };
+    out.push("n: back to the stress".to_string());
+    out
+}
+
+/// FEA-THERMAL (SR1518): the line a study with a temperature carries after its safety line: the change, the expansion
+/// it used (source, recalled), and that the factor compares with the room-temperature strength (a weaker strength
+/// when hot is not modelled). None without a temperature (every other result's words unchanged).
+fn temperature_line<X: Face>(view: &View<X>, s: &Shown, lib: &str) -> Option<String> {
+    let st = cache(view)?.studies.iter().find(|x| x.id == s.id)?;
+    let dt: f64 = st.loads.iter().filter_map(|(_, l)| if let fea_core::Load::Temperature { delta } = l { Some(*delta) } else { None }).reduce(|a, b| a + b)?;
+    let figure = match st.material.field(material_core::Field::Expansion) {
+        Ok(a) => format!("expanding {} per K ({lib}{})", a.value(), if a.is_recalled() { ", recalled" } else { "" }),
+        Err(_) => format!("by its expansions across and along its build axis ({lib})"),
+    };
+    Some(format!(
+        "a uniform temperature change of {} K, {figure}: the factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled",
+        plain(dt)
+    ))
 }

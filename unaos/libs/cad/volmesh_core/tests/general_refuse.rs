@@ -21,13 +21,12 @@ fn bodies_outside_the_road_refuse_by_name() {
     println!("{}", r.unwrap_err());
     // No solid.
     assert_eq!(mesh_general(&brep_core::Brep::new(), &params(5.0), &SizeField::new(), T).unwrap_err(), Refusal::EmptyBody);
-    // A cone face (a chamfered boss rim's frustum).
-    let b = boss();
-    let rim = b.edges.iter().position(|e| matches!(e.curve, brep_core::Curve::Circle { .. }) && e.curve.point(e.t0).z > 19.0).unwrap();
-    let ch = brep_core::chamfer(&b, &[b.edges[rim].id], 1.0, 1.0, T).unwrap();
-    let r = mesh_general(&ch, &params(3.0), &SizeField::new(), T);
-    let Err(e @ Refusal::UnsupportedSurface { kind: SurfaceKind::Cone, face }) = r else { panic!("{r:?}") };
-    assert!(ch.faces.iter().any(|f| f.id == face && f.name.op == OpKind::Chamfer));
+    // A sphere face (MESH-QUADRIC SR1522: was a cone face, a chamfered boss rim's frustum, which the road now meshes:
+    // tests/quadric.rs).
+    let ball = brep_core::primitives::sphere(5.0, T).unwrap();
+    let r = mesh_general(&ball, &params(3.0), &SizeField::new(), T);
+    let Err(e @ Refusal::UnsupportedSurface { kind: SurfaceKind::Sphere, face }) = r else { panic!("{r:?}") };
+    assert!(ball.faces.iter().any(|f| f.id == face));
     println!("{e}");
 }
 
@@ -80,8 +79,12 @@ fn size_field_refusals_name_what() {
 fn the_round_bound_refuses_not_conforming() {
     let b = thin();
     let r = mesh_general_rounds(&b, &params(5.0), &SizeField::new(), 1, T);
-    let Err(e @ Refusal::NotConforming { rounds: 1, at }) = r else { panic!("{r:?}") };
+    let Err(e @ Refusal::NotConforming { rounds: 1, at, check, times: 1 }) = r else { panic!("{r:?}") };
     assert!(at.z >= -1e-9 && at.z <= 1.0 + 1e-9, "{at:?}");
+    assert!(check.starts_with("protection"), "{check}");
     println!("{e}");
+    // VOLMESH-FORECAST (SR1542), old -> new words: "...; last at (x, y, z)" -> "...; it never settled near (x, y, z),
+    // where the <check> check failed in <n> of them".
+    assert!(e.to_string().contains("it never settled near (") && e.to_string().contains("check failed in 1 of them"), "{e}");
     assert!(mesh_general_rounds(&b, &params(5.0), &SizeField::new(), 8, T).is_ok());
 }

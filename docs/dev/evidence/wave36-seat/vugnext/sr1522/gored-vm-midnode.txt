@@ -1,0 +1,3 @@
+| body | nodes | T10 | dihedral min | curved nodes | worst off surface | brep volume rel | mesh volume rel | rounds | ms |
+thread 'curved_bodies_mesh_on_their_true_surfaces' (1999) panicked at unaos/libs/cad/volmesh_core/tests/quadric.rs:187:104:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 6.60s

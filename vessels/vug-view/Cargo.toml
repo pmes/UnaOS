@@ -40,8 +40,15 @@ pixel_core = { path = "../../unaos/libs/media/pixel_core" }
 bandy = { path = "../../libs/bandy" }
 tokio = { version = "1.53", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
 log = "0.4"
+# EXPORT (SR1523): gneiss_pal's ONE host file writer (`fs::save_bytes`) for an exported part, its network face off (Facet's
+# spelling; no crate the lock does not hold). The macOS table below adds its default features for the window.
+gneiss_pal = { path = "../../libs/gneiss_pal", default-features = false }
 
 # The window: quartzite's AppKit image surface (macOS first; other backends follow quartzite).
 [target.'cfg(target_os = "macos")'.dependencies]
 quartzite = { path = "../../libs/quartzite", default-features = false }
 gneiss_pal = { path = "../../libs/gneiss_pal" }
+
+[dev-dependencies]
+# EXPORT (SR1523): tests/export.rs reads an exported STEP back (in tree).
+step_core = { path = "../../unaos/libs/cad/step_core" }

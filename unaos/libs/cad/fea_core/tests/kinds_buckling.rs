@@ -241,8 +241,22 @@ fn a_pulled_rod_is_checked_directly() {
 /// advice. A thin flange's own plate buckle: a buckle, no advice. A T (a base held on its whole face, a 2 mm fin pressed
 /// on top: the fin buckles, a real buckle that SR1503's rule called "not a buckle of the part"): a buckle. GO-RED: the
 /// dismissal put back reds the T (and the stub).
+/// FEA-SLOW-TEST (SR1514): 85.46 s alone in dev (the flange at h 4 28.86 s and h 3.5 43.89 s); the dev test meshes the
+/// flange once, at h 4.5 (5,301 DOF, 17.92, share 0.353), with every assertion unchanged. The two finer flanges are the
+/// release measure [`a_buckle_near_a_held_face_is_reported_full`].
 #[test]
 fn a_buckle_near_a_held_face_is_reported() {
+    held_face_cases(&[4.5]);
+}
+
+/// SR1514: the full-size case (the stub and the flange at h 4 and 3.5: 282.3, 17.77, 17.52), a release measure.
+#[test]
+#[ignore = "release measure (SR1514): cargo test --release -p fea_core --test kinds_buckling -- --ignored"]
+fn a_buckle_near_a_held_face_is_reported_full() {
+    held_face_cases(&[4.0, 3.5]);
+}
+
+fn held_face_cases(flange_h: &[f64]) {
     let mat = s235();
     let m = bar(10.0, 2.5);
     let mut s = Study::new(&m, &mat, T);
@@ -259,7 +273,7 @@ fn a_buckle_near_a_held_face_is_reported() {
         outer: bench::lines(&[(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (30.0, 4.0), (30.0, 6.0), (10.0, 6.0), (10.0, 10.0), (0.0, 10.0)]),
         holes: vec![],
     };
-    for h in [4.0, 3.5] {
+    for &h in flange_h {
         let m = extrude_sized(&p, 40.0, h, None);
         let mut s = Study::new(&m, &mat, T);
         s.supports = vec![Support::Fixed { face: name_where(&m, |x| x.z == 0.0) }];
@@ -398,4 +412,64 @@ fn the_same_bits_twice_and_the_stated_bytes() {
             assert_eq!(bits(&a), bits(&b), "h {h}");
         }
     }
+}
+
+/// FEA-CHECK-CAP (SR1519): the direct check states each factor's cost (`Progress::work`, its multiply-adds) before the
+/// factor starts, and a stop inside the check holds nothing: the h 10 rod, stopped at the check's first stated factor,
+/// is `Stopped` at a Buckles step and its heap is back where it began.
+#[test]
+fn the_check_states_its_cost_and_stops() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mat = s235();
+    let m = bar(100.0, 10.0);
+    let s = pulled(&m, &mat);
+    let mut stated: Vec<(usize, f64, f64)> = Vec::new();
+    let b = run_buckling_watched(&s, 1, &mut |p| {
+        if let (Some(w), Stage::Buckles { step }, Some(f)) = (p.work, p.stage, p.fraction) {
+            stated.push((step, w, f));
+        }
+        true
+    })
+    .unwrap_or_else(|e| panic!("h 10: {e}"));
+    let c = b.checked.clone().expect("h 10: checked");
+    let firsts = stated.windows(2).filter(|x| x[0].0 != x[1].0).count() + usize::from(!stated.is_empty());
+    println!("{} stated progress calls over {firsts} factors; the check made {}; work {:e}", stated.len(), c.factors, stated[0].1);
+    assert!(firsts >= 2 && firsts <= c.factors, "a cost stated before each factor made: {firsts} of {}", c.factors);
+    assert!(stated.iter().all(|x| x.1 > 0.0 && x.1 <= fea_core::kinds::CHECK_FLOPS), "{:?}", &stated[..3]);
+    assert!(stated.iter().any(|x| x.1 > 0.0) && stated.iter().map(|x| x.2).collect::<Vec<_>>().windows(2).all(|x| x[1] >= x[0]), "fraction never decreases");
+    ON.with(|o| o.set(true));
+    let base = CUR.load(Relaxed);
+    let r = run_buckling_watched(&s, 1, &mut |p| p.work.is_none() || !matches!(p.stage, Stage::Buckles { .. }));
+    let left = CUR.load(Relaxed) as isize - base as isize;
+    ON.with(|o| o.set(false));
+    match r {
+        Err(FeaError::Stopped { stage: Stage::Buckles { step } }) => assert!(step >= c.steps, "stopped in the check: step {step}"),
+        other => panic!("expected Stopped in the check: {other:?}"),
+    }
+    assert_eq!(left, 0, "a stop inside the check holds nothing");
+}
+
+/// FEA-CHECK-CAP (SR1519), release: the rod at h 3 (23,391 DOF; the check's factor plans 2.49e9 multiply-adds, past
+/// ENVELOPE_FLOPS 7e8, under CHECK_FLOPS 7.5e9) was REFUSED EigenNotSettled; it is answered: a held-edge factor
+/// bracketed [151,514.5, 151,526.5], the stated bytes at least the counted heap. GO-RED: CHECK_FLOPS back to
+/// ENVELOPE_FLOPS refuses it EigenNotSettled.
+#[test]
+#[ignore = "release measure (SR1519): cargo test --release -p fea_core --test kinds_buckling -- --ignored"]
+fn a_pulled_rod_past_the_static_road_is_checked() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mat = s235();
+    let m = bar(100.0, 3.0);
+    let s = pulled(&m, &mat);
+    ON.with(|o| o.set(true));
+    let base = CUR.load(Relaxed);
+    PEAK.store(base, Relaxed);
+    let b = run_buckling_watched(&s, 1, &mut |_| true).unwrap_or_else(|e| panic!("h 3: {e}"));
+    let peak = PEAK.load(Relaxed) - base;
+    ON.with(|o| o.set(false));
+    let c = b.checked.clone().expect("h 3: checked");
+    println!("h 3: {} DOF, {c:?}, counted {peak} stated {}\n{:#?}", b.dofs, b.bytes, buckling_lines(&b));
+    assert_eq!(b.dofs, 23_391);
+    assert!((c.below - 151_514.5).abs() < 0.5 && c.by.is_some_and(|x| (x - 151_526.5).abs() < 0.5), "{c:?}");
+    assert!(peak <= b.bytes, "counted {peak} stated {}", b.bytes);
+    assert!(buckling_lines(&b)[0].starts_with("it does not buckle below 151,5"), "{:?}", buckling_lines(&b));
 }

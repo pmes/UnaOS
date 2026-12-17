@@ -1,0 +1,62 @@
+// SR1520 measurement harness (scratch, not product): replay a .vug through doc_core, say every failure and each body's
+// closed-form mass, then solve each static study at a small cap and say its fault or its peak.
+use brep_core::Tol;
+fn main() {
+    let path = std::env::args().nth(1).expect("path");
+    let solve = std::env::args().any(|a| a == "--solve");
+    let text = std::fs::read_to_string(&path).expect("read");
+    let doc = match doc_core::read(&text) { Ok(d) => d, Err(e) => { println!("READ REFUSED: {e}"); return; } };
+    let tol = Tol::default();
+    let r = doc_core::replay(&doc, tol);
+    for f in &r.failures { println!("FAILURE line {} {}: {f}", f.line, f.id); }
+    for b in &r.bodies {
+        let v = brep_core::validate(&b.brep, tol).map(|_| "valid".to_string()).unwrap_or_else(|e| format!("{e:?}"));
+        match brep_core::properties(&b.brep, tol) {
+            Ok(m) => println!("BODY {} at {}: {v}; volume {:.6} mm3 area {:.6} mm2 centroid ({:.6}, {:.6}, {:.6})", b.id, b.at, m.volume, m.area, m.centroid.x, m.centroid.y, m.centroid.z),
+            Err(e) => println!("BODY {} at {}: {v}; mass REFUSED {e:?}", b.id, b.at),
+        }
+    }
+    if std::env::args().any(|a| a == "--export") {
+        for b in &r.bodies {
+            let m0 = brep_core::properties(&b.brep, tol).ok();
+            let h = step_core::Header { name: &b.id, timestamp: "2026-12-17T00:00:00", author: "", organization: "", originating_system: "vug", description: "" };
+            match step_core::write(core::slice::from_ref(&b.brep), &h, tol) {
+                Err(e) => println!("STEP {} write REFUSED {e:?}", b.id),
+                Ok(t) => match step_core::read(&t, tol) {
+                    Err(e) => println!("STEP {} wrote {} bytes; read back REFUSED {e:?}", b.id, t.len()),
+                    Ok(v) => { let m1 = brep_core::properties(&v[0], tol).ok(); println!("STEP {} wrote {} bytes, read {} body; volume {:?} -> {:?}", b.id, t.len(), v.len(), m0.as_ref().map(|m| m.volume), m1.as_ref().map(|m| m.volume)); }
+                },
+            }
+            match brep_core::tessellate(&b.brep, 0.05, tol) {
+                Err(e) => println!("TESS {} REFUSED {e:?}", b.id),
+                Ok(t) => println!("TESS {} triangles {} closed-loops {:?} mesh volume {:?} euler {}", b.id, t.mesh.triangles.len(), t.mesh.boundary_loops().map(|l| l.len()), t.mesh.volume(tol), t.mesh.euler_characteristic()),
+            }
+        }
+    }
+    if std::env::args().any(|a| a == "--detj") {
+        for st in &r.studies {
+            let field = volmesh_core::SizeField { per_quarter_turn: Some(2), faces: Vec::new(), grade: doc_core::STUDY_GENERAL_GRADE };
+            let g = volmesh_core::mesh_general(&st.body, &volmesh_core::MeshParams { h: 3.0, max_elements: 400_000 }, &field, tol).unwrap();
+            let m = &g.mesh;
+            let mut bad = 0;
+            for e in 0..m.tets.len() {
+                let x = m.element(e);
+                let mins = volmesh_core::rule::SOLVER_POINTS.iter().map(|&l| volmesh_core::quadratic::t10_det(&x, l)).fold(f64::INFINITY, f64::min);
+                let mut fmin = f64::INFINITY;
+                for (k, (l, _)) in fea_core::quad::TET11.points.iter().enumerate() {
+                    match fea_core::element::b_matrix(fea_core::Order::T10, &x, [l[1], l[2], l[3]], e, k) { Ok(b) => fmin = fmin.min(b.det_j), Err(_) => fmin = -1.0 }
+                }
+                if fmin <= 0.0 || mins <= 0.0 { bad += 1; if bad < 4 { println!("element {e}: volmesh min {mins:e}, fea min {fmin:e}"); } }
+            }
+            println!("{} elements, {bad} bad; rounds {}", m.tets.len(), g.stats.rounds);
+        }
+    }
+    if solve {
+        for s in &r.studies {
+            match doc_core::solve_study(s, doc_core::Limits::new(400_000, 1 << 30), tol) {
+                Ok(sv) => { let p = format!("{:?}", sv.peak); println!("STUDY {} solved: {}", s.id, &p[..p.len().min(400)]); }
+                Err(e) => println!("STUDY {} FAULT: {e}", s.id),
+            }
+        }
+    }
+}

@@ -1,0 +1,5 @@
+| body | nodes | T10 | dihedral min | curved nodes | worst off surface | brep volume rel | mesh volume rel | rounds | ms |
+| body | nodes | T10 | dihedral min | curved nodes | worst off surface | brep volume rel | mesh volume rel | rounds | ms |
+thread 'the_stepped_shaft_meshes_on_its_true_surfaces' (1469) panicked at unaos/libs/cad/volmesh_core/tests/quadric.rs:191:9:
+stepped shaft (cone chamfer, torus fillet): 8 rounds
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 78.70s

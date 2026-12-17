@@ -1,0 +1,2 @@
+BODY box at ff: valid; volume 22461.442955 mm3 area 23536.331953 mm2 centroid (40.000000, 25.000000, 11.155895)
+STUDY t1 FAULT: study t1 (line 90) did not mesh: NotConforming: the mesh did not conform to the body within 32 rounds; last at (78.000, 9.993, 23.333)

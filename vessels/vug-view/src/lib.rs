@@ -21,6 +21,7 @@ pub mod view;
 pub mod keys; // VUGFACE-KEYNAMES (SR1468): the host edge, host spellings and bandy bits as the core's
 // VUGFACEFILLET (SR511): the edge tool — fillet / chamfer an edge of the body.
 pub mod fillet;
+pub mod export; // EXPORT (SR1523): `export <path>` on the `:` line, the core's bytes through gneiss_pal's one writer
 pub mod deviation; // VUGFACEDEVIATION (SR525): a scan against its design document, in the band's colours
 pub mod study; // VUGSTUDYFACE (SR1444): the study screen's worker thread
 
@@ -45,6 +46,8 @@ pub struct Viewer {
     // face opened or wrote that file (an existing file it did not is refused by name), the bare title.
     pub save_to: Option<std::path::PathBuf>,
     claimed: bool,
+    /// EXPORT (SR1523): the existing path a refused `export` armed (the next `export` of exactly it overwrites).
+    pub export_armed: Option<std::path::PathBuf>,
     name: String,
     /// VUGDOCPHOTOREF (SR652): the photo whose measurement frames the document (its file, resolved, and its pitch, mm):
     /// set when a photo opens by its path and from a .vug's `photo` statement; SR649's carry names the crop on it, its frame
@@ -64,7 +67,7 @@ impl Viewer {
     pub fn new(model: Model, title: &str, size: (u32, u32), preset: Preset) -> Viewer {
         let mut view = View::new(&model, size, preset);
         view.study.limits = study::STUDY_LIMITS; // VUGSTUDYFACE (SR1444): the machine's limits, set once
-        Viewer { model, view, title: title.to_string(), save_to: None, claimed: false, name: title.to_string(), photo_doc: None, photo_frame: None, worker: None, wake: None } // VUGDOCPHOTOREF (SR652): photo_doc; VUGDOCPHOTOREFCROP (SR660): photo_frame
+        Viewer { model, view, title: title.to_string(), save_to: None, claimed: false, export_armed: None, name: title.to_string(), photo_doc: None, photo_frame: None, worker: None, wake: None } // VUGDOCPHOTOREF (SR652): photo_doc; VUGDOCPHOTOREFCROP (SR660): photo_frame
     }
 
     /// VUGFACEPHOTO (SR506): THE open road — a .png / .jpg / .jpeg (else any file pixel_core recognises that is not a

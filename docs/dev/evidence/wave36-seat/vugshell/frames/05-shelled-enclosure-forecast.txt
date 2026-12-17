@@ -1,0 +1,75 @@
+05-shelled-enclosure-forecast: 960x600
+keys: x, r (the enclosure made by the shell: what its mesh will cost, said first)
+
+screen: solving: meshing: about 72839 to 291358 elements, about 570 to 2277 MB, minutes; the thinnest wall 0.949 mm between [operand 0 [inner [swept extrude 14]]] and [operand 1 [swept extrude 37]] at (77.503, 3.347, 30.935) (Esc stops)
+document:
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point op0 sketch=s1 x=5 y=0
+point op1 sketch=s1 x=75 y=0
+point op2 sketch=s1 x=80 y=5
+point op3 sketch=s1 x=80 y=45
+point op4 sketch=s1 x=75 y=50
+point op5 sketch=s1 x=5 y=50
+point op6 sketch=s1 x=0 y=45
+point op7 sketch=s1 x=0 y=5
+point oc0 sketch=s1 x=75 y=5
+point oc1 sketch=s1 x=75 y=45
+point oc2 sketch=s1 x=5 y=45
+point oc3 sketch=s1 x=5 y=5
+line ol0 sketch=s1 a=op0 b=op1
+arc oa0 sketch=s1 centre=oc0 r=5 start=-1.5707963267948966 end=0
+line ol1 sketch=s1 a=op2 b=op3
+arc oa1 sketch=s1 centre=oc1 r=5 start=0 end=1.5707963267948966
+line ol2 sketch=s1 a=op4 b=op5
+arc oa2 sketch=s1 centre=oc2 r=5 start=1.5707963267948966 end=3.141592653589793
+line ol3 sketch=s1 a=op6 b=op7
+arc oa3 sketch=s1 centre=oc3 r=5 start=3.141592653589793 end=4.71238898038469
+extrude box sketch=s1 outer=ol0 dir=[0 0 1] length=30
+shell sh1 on=box t=2 open=[extrude cap_end 0 0]
+sketch s3 o=[0 0 30] z=[0 0 1] x=[1 0 0]
+point mp0 sketch=s3 x=5 y=1
+point mp1 sketch=s3 x=75 y=1
+point mp2 sketch=s3 x=79 y=5
+point mp3 sketch=s3 x=79 y=45
+point mp4 sketch=s3 x=75 y=49
+point mp5 sketch=s3 x=5 y=49
+point mp6 sketch=s3 x=1 y=45
+point mp7 sketch=s3 x=1 y=5
+point mc0 sketch=s3 x=75 y=5
+point mc1 sketch=s3 x=75 y=45
+point mc2 sketch=s3 x=5 y=45
+point mc3 sketch=s3 x=5 y=5
+line ml0 sketch=s3 a=mp0 b=mp1
+arc ma0 sketch=s3 centre=mc0 r=4 start=-1.5707963267948966 end=0
+line ml1 sketch=s3 a=mp2 b=mp3
+arc ma1 sketch=s3 centre=mc1 r=4 start=0 end=1.5707963267948966
+line ml2 sketch=s3 a=mp4 b=mp5
+arc ma2 sketch=s3 centre=mc2 r=4 start=1.5707963267948966 end=3.141592653589793
+line ml3 sketch=s3 a=mp6 b=mp7
+arc ma3 sketch=s3 centre=mc3 r=4 start=3.141592653589793 end=4.71238898038469
+point np0 sketch=s3 x=5 y=2
+point np1 sketch=s3 x=75 y=2
+point np2 sketch=s3 x=78 y=5
+point np3 sketch=s3 x=78 y=45
+point np4 sketch=s3 x=75 y=48
+point np5 sketch=s3 x=5 y=48
+point np6 sketch=s3 x=2 y=45
+point np7 sketch=s3 x=2 y=5
+point nc0 sketch=s3 x=75 y=5
+point nc1 sketch=s3 x=75 y=45
+point nc2 sketch=s3 x=5 y=45
+point nc3 sketch=s3 x=5 y=5
+line nl0 sketch=s3 a=np0 b=np1
+arc na0 sketch=s3 centre=nc0 r=3 start=-1.5707963267948966 end=0
+line nl1 sketch=s3 a=np2 b=np3
+arc na1 sketch=s3 centre=nc1 r=3 start=0 end=1.5707963267948966
+line nl2 sketch=s3 a=np4 b=np5
+arc na2 sketch=s3 centre=nc2 r=3 start=1.5707963267948966 end=3.141592653589793
+line nl3 sketch=s3 a=np6 b=np7
+arc na3 sketch=s3 centre=nc3 r=3 start=3.141592653589793 end=4.71238898038469
+extrude lip sketch=s3 outer=ml0 dir=[0 0 1] length=3 as=join into=box
+material m1 of=box lib=al-6061-t6
+study t1 of=box h=2.3
+support base study=t1 kind=fixed face=[extrude cap_start 0 0]
+load lid study=t1 face=[operand 1 [swept extrude ml0]] force=[0 50 0]

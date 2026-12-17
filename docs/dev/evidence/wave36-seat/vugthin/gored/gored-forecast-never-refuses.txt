@@ -1,0 +1,72 @@
+load-gate: load 1.78 avail 15440 MB disk 16362 MB at 19:03:47
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugthin/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 1.31s
+     Running tests/forecast.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugthin/debug/build/volmesh_core/a0a2938de14385ae/out/forecast-a0a2938de14385ae)
+
+running 2 tests
+test a_thin_wall_past_the_limit_is_refused_by_name_before_meshing ... FAILED
+test the_forecast_is_about_the_real_count ... ok
+
+failures:
+
+---- a_thin_wall_past_the_limit_is_refused_by_name_before_meshing stdout ----
+forecast 3583 elements; thinnest WallNote { faces: ["[operand 0 [extrude cap_start 0 0]]", "[operand 0 [extrude cap_end 0 0]] (one of the 2 faces that word names)"], gap: 1.0, at: Vec3 { x: 2.222222222222219, y: 9.5, z: 1.0 }, h: 1.5 }
+
+thread 'a_thin_wall_past_the_limit_is_refused_by_name_before_meshing' (23252) panicked at unaos/libs/cad/volmesh_core/tests/forecast.rs:72:55:
+Ok(Forecast { elements: 3583, walls: [WallNote { faces: ["[operand 0 [extrude cap_start 0 0]]", "[operand 0 [extrude cap_end 0 0]] (one of the 2 faces that word names)"], gap: 1.0, at: Vec3 { x: 2.222222222222219, y: 9.5, z: 1.0 }, h: 1.5 }, WallNote { faces: ["[operand 0 [extrude cap_start 0 0]]", "[operand 0 [extrude cap_end 0 0]] (one of the 2 faces that word names)"], gap: 1.0, at: Vec3 { x: 18.464262723566087, y: 16.797596056899422, z: 0.0 }, h: 1.5 }, WallNote { faces: ["[operand 0 [extrude cap_end 0 0]] (one of the 2 faces that word names)", "[operand 1 [swept extrude 2]]"], gap: 1.0, at: Vec3 { x: 9.999999999999986, y: 9.5, z: 1.0 }, h: 1.5 }, WallNote { faces: ["[operand 0 [extrude cap_end 0 0]] (one of the 2 faces that word names)", "[operand 1 [swept extrude 0]]"], gap: 1.0, at: Vec3 { x: 16.66666666666667, y: 10.5, z: 1.0 }, h: 1.5 }] })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_thin_wall_past_the_limit_is_refused_by_name_before_meshing
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.56s
+
+error: test failed, to rerun pass `-p volmesh_core --test forecast`
+error: 1 target failed:
+    `-p volmesh_core --test forecast`
+load-gate: load 1.99 avail 15401 MB disk 16362 MB at 19:04:13
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugthin/unaos/libs/cad/volmesh_core)
+   Compiling fea_core v0.1.0 (/home/user/exec/vugthin/unaos/libs/cad/fea_core)
+   Compiling doc_core v0.1.0 (/home/user/exec/vugthin/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 3.63s
+     Running tests/study_thin.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugthin/debug/build/doc_core/dadeefb813565268/out/study_thin-dadeefb813565268)
+
+running 2 tests
+test a_thin_wall_past_the_limit_is_refused_before_meshing ... FAILED
+test a_thin_part_says_its_cost_before_meshing ... ok
+
+failures:
+
+---- a_thin_wall_past_the_limit_is_refused_before_meshing stdout ----
+TooLarge: study t1 (line 23) needs 994 elements, past this machine's limit of 500; a coarser h asks for less
+
+thread 'a_thin_wall_past_the_limit_is_refused_before_meshing' (24924) panicked at unaos/libs/cad/doc_core/tests/study_thin.rs:76:5:
+TooLarge: study t1 (line 23) needs 994 elements, past this machine's limit of 500; a coarser h asks for less
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_thin_wall_past_the_limit_is_refused_before_meshing
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.60s
+
+error: test failed, to rerun pass `-p doc_core --test study_thin`

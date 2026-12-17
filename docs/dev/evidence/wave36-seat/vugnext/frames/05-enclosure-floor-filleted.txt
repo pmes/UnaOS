@@ -1,0 +1,4 @@
+05-enclosure-floor-filleted: 960x600
+keys: (none: vug-view encl-floor-chain.vug --size 960x600, the SR1520 enclosure with its pocket floor chain filleted r 1)
+
+the rounded pocket floor meets its walls in a round, all the way round (four cylinder blends, four torus quarters)

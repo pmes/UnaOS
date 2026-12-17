@@ -430,6 +430,13 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
             w.u("count", *count as u64);
         }
+        // SHELL (SR1552)
+        Stmt::Shell { id, on, t, open } => {
+            w.head("shell", id);
+            w.w("on", on);
+            w.f("t", *t);
+            w.w("open", open);
+        }
         Stmt::Mirror { id, of, plane_o, plane_n, join } => {
             w.head("mirror", id);
             w.w("of", of);
@@ -518,6 +525,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 }
                 K::Moment(v) => w.arr("moment", v),
                 K::Gravity(v) => w.arr("gravity", v),
+                K::Temperature(t) => w.f("temperature", *t),
             }
         }
         Stmt::Driven { stmt: inner, exprs } => {

@@ -54,8 +54,9 @@ pub fn t10_volume(x: &[Vec3; 10]) -> f64 {
     tet_points().iter().map(|&(l, w)| w * t10_det(x, l)).sum()
 }
 
-/// Check element `element`: det J > 0 at its four corners and at the 27 points of [`crate::rule::tet_points`],
-/// else [`Refusal::ElementInverted`]; returns its volume.
+/// Check element `element`: det J > 0 at its four corners, at the 27 points of [`crate::rule::tet_points`] and
+/// (MESH-QUADRIC, SR1522) at the solver's own points [`crate::rule::SOLVER_POINTS`], else [`Refusal::ElementInverted`];
+/// returns its volume.
 pub fn t10_check(element: u32, x: &[Vec3; 10]) -> Result<f64, Refusal> {
     let corners = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
     for l in corners {
@@ -70,6 +71,11 @@ pub fn t10_check(element: u32, x: &[Vec3; 10]) -> Result<f64, Refusal> {
             return Err(Refusal::ElementInverted { element });
         }
         v += w * d;
+    }
+    for l in crate::rule::SOLVER_POINTS {
+        if !(t10_det(x, l) > 0.0) {
+            return Err(Refusal::ElementInverted { element });
+        }
     }
     Ok(v)
 }

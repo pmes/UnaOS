@@ -306,6 +306,7 @@ fn swept(s: &Source, out: &mut Vec<u32>) {
         Source::Swept { entity, .. } => out.push(entity.0),
         Source::Operand { of, .. } => swept(of, out),
         Source::Instance { of, .. } | Source::Mirror { of } => swept(of, out), // VUGPATTERN (SR1350): the appended sources
+        Source::Inner { of } => swept(of, out), // SHELL (SR1552)
         Source::Blend { edge, .. } => {
             for f in &edge.faces {
                 swept(f, out);

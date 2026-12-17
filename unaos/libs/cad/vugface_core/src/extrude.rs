@@ -30,7 +30,7 @@ pub fn extrude(p: &Profile, plane: &Frame, distance: f64, tol: brep_core::Tol) -
 }
 
 /// The chord a Brep is tessellated to: a thousandth of its vertex bounds' diagonal, never under 1e-3 mm.
-fn chord_for(b: &Brep) -> f64 {
+pub(crate) fn chord_for(b: &Brep) -> f64 {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for v in &b.vertices {

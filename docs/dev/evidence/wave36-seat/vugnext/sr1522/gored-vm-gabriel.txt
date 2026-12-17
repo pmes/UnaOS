@@ -1,0 +1,4 @@
+| body | nodes | T10 | dihedral min | curved nodes | worst off surface | brep volume rel | mesh volume rel | rounds | ms |
+thread 'curved_bodies_mesh_on_their_true_surfaces' (4939) panicked at unaos/libs/cad/volmesh_core/tests/quadric.rs:188:104:
+ring torus R 10 r 2 at 4 per quarter: NotConforming: the mesh did not conform to the body within 17 rounds; last at (10.343, 0.000, -1.970)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 224.67s

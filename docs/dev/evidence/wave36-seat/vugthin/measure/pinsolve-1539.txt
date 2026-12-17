@@ -1,0 +1,6 @@
+== before (base road)
+thin 20x10x1 h5: 1133 T10, min dihedral 10.93; tip 1.377564e-2 mm vs strip + shear 1.389638e-2: -0.869 %; energy 6.887795e-3
+L bracket h5: 5978 T10, min dihedral 10.01; energy 62.186613 N mm; y 40 face mean z -1.243719e-1 mm; peak gauss 180.118 MPa
+== after SR1539
+thin 20x10x1 h5: 1379 T10, min dihedral 10.23; tip 1.379530e-2 mm vs strip + shear 1.389638e-2: -0.727 %; energy 6.897629e-3
+L bracket h5: 6362 T10, min dihedral 10.01; energy 62.320533 N mm; y 40 face mean z -1.246397e-1 mm; peak gauss 295.846 MPa

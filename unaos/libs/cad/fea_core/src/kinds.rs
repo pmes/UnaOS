@@ -503,6 +503,9 @@ pub fn run_modal_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress
     if modes == 0 || modes > MODES_MAX {
         return Err(FeaError::Modes { asked: modes, max: MODES_MAX });
     }
+    if crate::thermal::delta(s).is_some() {
+        return Err(FeaError::TemperatureInKind { kind: "a frequency study" });
+    }
     let (a, frames) = crate::study::resolved(s)?;
     let d = constitutive(s.material, s.build.as_ref())?;
     let rho = s.material.density()?;
@@ -749,6 +752,14 @@ pub const LOCAL_ZONE: f64 = 0.5;
 /// K + σ Kg positive definite, so no buckling factor of the loads as applied lies in (0, σ] (Sylvester). It must exceed
 /// [`check_margin_needed`] of the widest envelope row, the factor's own backward error (Higham 2002, Thm 10.5).
 pub const CHECK_MARGIN: f64 = 1e-6;
+/// FEA-CHECK-CAP (SR1519): the largest envelope plan (multiply-adds) one factor of the direct check may take. The check
+/// had borrowed the static road's [`crate::ENVELOPE_FLOPS`] (SR1470's crossover against smoothed aggregation, a speed
+/// choice that does not apply: no iterative road can count a pencil's negative eigenvalues). MEASURED (tests/sr1519_measure.rs,
+/// release, the seat's 4-core box: about 2.2e9 multiply-adds a second, 20 factors a check): the pulled rod at 23,391 DOF
+/// (2.49e9 a factor) checked in 21.6 s after a 23.7 s search; at 37,179 DOF (7.41e9) in 61.2 s after 43.5 s. The cap is
+/// that largest measured plan: a check of about a minute, its cost stated before each factor and stoppable inside it.
+/// The margin never binds below it (the widest real row 1,511 needs 5e-10 against CHECK_MARGIN 1e-6).
+pub const CHECK_FLOPS: f64 = 7.5e9;
 /// The bisection's stop: the bracket [below, by] is this tight (relative) before it is said.
 pub const CHECK_REL: f64 = 1e-4;
 /// The lowest σ the bisection starts from (a factor below this times the loads is not bracketed: the study is undecided).
@@ -818,23 +829,36 @@ pub fn firm(k: &SymCsr, g: &SymCsr, sigma: f64, tau: f64) -> Result<Option<SymCs
     Ok(Some(SymCsr::from_parts(n, rs, col, val)?))
 }
 
-/// Does the envelope Cholesky of `a` complete (every pivot positive)? None when its plan is past [`crate::ENVELOPE_FLOPS`],
-/// past `budget`, or its widest row needs a margin past `tau`; else the verdict and the plan's peak bytes.
+/// Does the envelope Cholesky of `a` complete (every pivot positive)? None when its plan is past [`CHECK_FLOPS`], past
+/// `budget`, or its widest row needs a margin past `tau`; else the verdict, the plan's peak bytes and its widest row.
 pub fn holds(a: &SymCsr, tau: f64, budget: usize) -> Result<Option<(bool, usize, usize)>, FeaError> {
+    holds_watched(a, tau, budget, &mut |_, _| true)
+}
+
+/// FEA-CHECK-CAP (SR1519): [`holds`] with `watch(work, fraction)`: asked once with the plan's multiply-adds and 0 BEFORE
+/// any factor value is allocated (the plan's bytes already checked against `budget`), then with the factor's fraction
+/// as it runs; false stops it (`FeaError::Stopped`, the caller names the stage), nothing held. The margin is judged on
+/// the plan's own widest row (`EnvelopePlan::widest`), the row length Higham's bound grows with.
+pub fn holds_watched(a: &SymCsr, tau: f64, budget: usize, watch: &mut dyn FnMut(f64, f64) -> bool) -> Result<Option<(bool, usize, usize)>, FeaError> {
     let plan = match EnvelopeFactor::plan(a, budget) {
         Ok(p) => p,
         Err(SolveRefusal::TooLarge { .. }) => return Ok(None),
         Err(e) => return Err(FeaError::Solve(e)),
     };
-    let w = widest_of(plan.flops);
-    if plan.flops > crate::ENVELOPE_FLOPS || check_margin_needed(w) > tau || plan.bytes > budget {
+    let w = plan.widest();
+    if plan.flops > CHECK_FLOPS || check_margin_needed(w) > tau || plan.bytes > budget {
         return Ok(None);
     }
-    let bytes = plan.bytes;
-    match EnvelopeFactor::factor_watched(a, plan, budget, &mut |_| true) {
+    let (bytes, flops) = (plan.bytes, plan.flops);
+    let stop = FeaError::Stopped { stage: Stage::Buckles { step: 0 } };
+    if !watch(flops, 0.0) {
+        return Err(stop);
+    }
+    match EnvelopeFactor::factor_watched(a, plan, budget, &mut |f| watch(flops, f)) {
         Ok(_) => Ok(Some((true, bytes, w))),
         Err(SolveRefusal::NotPositiveDefinite { .. }) => Ok(Some((false, bytes, w))),
         Err(SolveRefusal::TooLarge { .. }) => Ok(None),
+        Err(SolveRefusal::Stopped { .. }) => Err(stop),
         Err(e) => Err(FeaError::Solve(e)),
     }
 }
@@ -864,7 +888,8 @@ fn check_direct(
     let mut widest = 0usize;
     let mut verdict = |sigma: f64, factors: &mut usize, widest: &mut usize, peak: &mut usize| -> Result<Option<bool>, FeaError> {
         let at = steps.saturating_add(*factors);
-        if !watch(Progress { stage: Stage::Buckles { step: at }, fraction: Some((*factors as f64 / 24.0).min(1.0)), work: None }) {
+        let fraction = (*factors as f64 / 24.0).min(1.0);
+        if !watch(Progress { stage: Stage::Buckles { step: at }, fraction: Some(fraction), work: None }) {
             return Err(FeaError::Stopped { stage: Stage::Buckles { step: at } });
         }
         *factors += 1;
@@ -872,7 +897,12 @@ fn check_direct(
             Some(a) => a,
             None => return Ok(Some(false)),
         };
-        match holds(&a, CHECK_MARGIN, left)? {
+        // FEA-CHECK-CAP (SR1519): each factor's cost is stated before it starts, and it can be stopped inside.
+        let mut ask = |work: f64, f: f64| watch(Progress { stage: Stage::Buckles { step: at }, fraction: Some((fraction + f / 24.0).min(1.0)), work: Some(work) });
+        match holds_watched(&a, CHECK_MARGIN, left, &mut ask).map_err(|e| match e {
+            FeaError::Stopped { .. } => FeaError::Stopped { stage: Stage::Buckles { step: at } },
+            e => e,
+        })? {
             Some((ok, bytes, w)) => {
                 *peak = (*peak).max(now.saturating_add(a_bytes).saturating_add(bytes));
                 *widest = (*widest).max(w);
@@ -999,6 +1029,9 @@ fn geometric_element(order: Order, coords: &[Vec3], d: &material_core::Voigt6, u
 pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress) -> bool) -> Result<Buckling, FeaError> {
     if modes == 0 || modes > MODES_MAX {
         return Err(FeaError::Modes { asked: modes, max: MODES_MAX });
+    }
+    if crate::thermal::delta(s).is_some() {
+        return Err(FeaError::TemperatureInKind { kind: "a buckling study" });
     }
     let r = crate::run_watched(s, watch)?;
     let (a, frames) = crate::study::resolved(s)?;

@@ -1,0 +1,15 @@
+PEEL inverted flap dihedral 12.05
+PEEL inverted flap dihedral 11.73
+PEEL inverted flap dihedral 12.28
+PEEL inverted flap dihedral 10.52
+PEEL inverted flap dihedral 10.45
+PEEL inverted flap dihedral 12.66
+PEEL inverted flap dihedral 12.07
+PEEL inverted flap dihedral 12.27
+PEEL inverted flap dihedral 12.77
+PEEL inverted flap dihedral 12.83
+PEEL inverted flap dihedral 11.33
+PEEL inverted flap dihedral 12.22
+PEEL inverted flap dihedral 11.78
+ROUND 9: 131558 elements, 0 inverted after untangle (126 untangle moves)
+RELAX round 9: 6 mid nodes moved, largest move off the surface 0.02329 mm, 0 elements inverted at the final positions

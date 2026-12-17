@@ -36,8 +36,11 @@
 extern crate alloc;
 
 pub mod cut;
+pub mod export; // EXPORT (SR1523): a part leaving as STEP or binary STL, bytes only
 pub mod extrude;
 pub mod fillet;
+// SHELL (SR1553): the shell tool.
+pub mod shell;
 pub mod help;
 pub mod journal;
 pub mod keys; // VUGFACE-KEYNAMES (SR1467): the key names and bits are keyname_core's

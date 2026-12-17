@@ -20,8 +20,8 @@ use crate::Refusal;
 use crate::build::Seg2;
 use crate::curve::{Curve, Frame};
 use geom_core::{
-    Arc2, Circle2, Cylinder, Line, Line2, LineCircle, LineCylinder, LineLine2, LinePlane, Plane, Predicate, Tol, Vec2, Vec3,
-    line_circle2, line_cylinder, line_line2, line_plane, orient2d, orient3d,
+    Arc2, Circle2, Cylinder, Line, Line2, LineCircle, LineCylinder, LineLine2, LinePlane, LineRevolution, Plane, Predicate, Tol, Vec2,
+    Vec3, line_circle2, line_cylinder, line_line2, line_plane, line_revolution, orient2d, orient3d,
 };
 use crate::surface::Surface;
 use crate::topo::{Brep, Face, UvBox};
@@ -311,10 +311,11 @@ pub(crate) fn start_angle(s: &Seg2) -> f64 {
     }
 }
 
-/// A point already on a curved face's surface against its uv box (cylinder only).
+/// A point already on a curved face's surface against its uv box. MESH-QUADRIC (SR1522): a cone, sphere or torus face
+/// by [`in_rev_box`].
 fn in_box(s: &Surface, uv: &UvBox, p: Vec3, tol: Tol) -> Result<Where, Refusal> {
     let Surface::Cylinder { f, r } = s else {
-        return Err(Refusal::Unsupported("classification against a cone, sphere or torus face"));
+        return in_rev_box(s, uv, p, tol);
     };
     let (a, b, c) = f.local(p);
     let tu = tol.lin / *r;
@@ -327,6 +328,49 @@ fn in_box(s: &Surface, uv: &UvBox, p: Vec3, tol: Tol) -> Result<Where, Refusal> 
     }
     let inside = u > uv.u0 + tu && u < uv.u1 - tu && c > uv.v0 + tol.lin && c < uv.v1 - tol.lin;
     let near = u >= uv.u0 - tu && u <= uv.u1 + tu && c >= uv.v0 - tol.lin && c <= uv.v1 + tol.lin;
+    Ok(if inside {
+        Where::Inside
+    } else if near {
+        Where::Boundary
+    } else {
+        Where::Outside
+    })
+}
+
+/// MESH-QUADRIC (LEDGER SR1522): a point on a cone, sphere or torus face against its uv box, the cylinder's rule with
+/// each band in the surface's own measure: u's band `tol.lin` over the point's distance from the axis (a point on the
+/// axis is a pole or an apex: `Undecidable`), v's `tol.lin` along a cone's axis or over a sphere's or tube's radius,
+/// a torus's v unwrapped like u.
+fn in_rev_box(s: &Surface, uv: &UvBox, p: Vec3, tol: Tol) -> Result<Where, Refusal> {
+    let (a, b, _) = s.frame().local(p);
+    let rho = libm::hypot(a, b);
+    if rho <= tol.lin {
+        return Err(Refusal::Undecidable);
+    }
+    let tv = match *s {
+        Surface::Sphere { r, .. } => tol.lin / r,
+        Surface::Torus { minor, .. } => tol.lin / minor,
+        Surface::Cone { .. } => tol.lin,
+        _ => return Err(Refusal::Unsupported("a uv box on a plane")),
+    };
+    let tu = tol.lin / rho;
+    let (mut u, mut v) = s.uv_raw(p);
+    while u < uv.u0 - tu {
+        u += TAU;
+    }
+    while u >= uv.u0 + TAU - tu {
+        u -= TAU;
+    }
+    if matches!(s, Surface::Torus { .. }) {
+        while v < uv.v0 - tv {
+            v += TAU;
+        }
+        while v >= uv.v0 + TAU - tv {
+            v -= TAU;
+        }
+    }
+    let inside = u > uv.u0 + tu && u < uv.u1 - tu && v > uv.v0 + tv && v < uv.v1 - tv;
+    let near = u >= uv.u0 - tu && u <= uv.u1 + tu && v >= uv.v0 - tv && v <= uv.v1 + tv;
     Ok(if inside {
         Where::Inside
     } else if near {
@@ -354,7 +398,11 @@ pub(crate) fn outward(face: &Face, p: Vec3) -> Result<Vec3, Refusal> {
             let d = p - f.o;
             Ok((d - f.z * d.dot(f.z)).normalize()? * s)
         }
-        _ => Err(Refusal::Unsupported("classification against a cone, sphere or torus face")),
+        // MESH-QUADRIC (SR1522): the surface normal at the point's (u, v) (refused at a pole or an apex).
+        s3 => {
+            let (u, v) = s3.uv_raw(p);
+            Ok(s3.normal(u, v)? * s)
+        }
     }
 }
 
@@ -410,7 +458,7 @@ impl<'a> Body<'a> {
             let d = ray.dir;
             let mut n = 0u32;
             for (fi, g) in &self.faces {
-                let mut cand: [Option<f64>; 2] = [None, None];
+                let mut cand: Vec<f64> = Vec::new();
                 match self.b.faces[*fi as usize].surface {
                     Surface::Plane { f } => match line_plane(&ray, &Plane::from_point_normal(f.o, f.z)?, tol) {
                         LinePlane::InPlane => continue 'dirs,
@@ -431,7 +479,7 @@ impl<'a> Body<'a> {
                             if !ahead {
                                 continue 'dirs;
                             }
-                            cand[0] = Some(t);
+                            cand.push(t);
                         }
                     },
                     // VUGQUADRIC (SR1325): geom_core's `line_cylinder` (the closed form moved there).
@@ -444,11 +492,29 @@ impl<'a> Body<'a> {
                             }
                             continue;
                         }
-                        LineCylinder::Two(s0, s1) => cand = [Some(s0), Some(s1)],
+                        LineCylinder::Two(s0, s1) => cand = alloc::vec![s0, s1],
                     },
-                    _ => return Err(Refusal::Unsupported("classification against a cone, sphere or torus face")),
+                    // MESH-QUADRIC (SR1522): geom_core's `line_revolution`; a touch on the face is ambiguous, as the
+                    // cylinder's tangent is.
+                    surf => {
+                        let rev = surf.revolution().ok_or(Refusal::Unsupported("a cone of zero slope"))?;
+                        match line_revolution(&ray, &rev, tol) {
+                            LineRevolution::On => continue 'dirs,
+                            LineRevolution::Hits(h) => {
+                                for (s, touch) in h {
+                                    if touch {
+                                        if s > -tol.lin && in_face(g, p + d * s, tol)? != Where::Outside {
+                                            continue 'dirs;
+                                        }
+                                    } else {
+                                        cand.push(s);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                for s in cand.into_iter().flatten() {
+                for s in cand {
                     if s <= tol.lin {
                         continue;
                     }

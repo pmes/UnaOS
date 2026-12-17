@@ -1,0 +1,16 @@
+bar: 2697 T10, rounds 1 [], dihedral 10.19, nodes+tets hash c04cd9ef3a498af5, 0.19s
+plate minus r5: 9290 T10, rounds 1 [], dihedral 5.02, nodes+tets hash 51e3c049fbaf3dc8, 0.20s
+Kirsch quarter t5: 2911 T10, rounds 2 [protection vertex x2 min 7.500], dihedral 10.19, nodes+tets hash 18a56a2c0b21b075, 0.21s
+L bracket: 6362 T10, rounds 2 [protection wall x4 min 3.021], dihedral 10.01, nodes+tets hash 6ad83c99144b4610, 0.20s
+boss r5: 10037 T10, rounds 1 [], dihedral 10.09, nodes+tets hash 7ec0f2dfdb4d00cb, 0.20s
+fillet r3: 5645 T10, rounds 1 [], dihedral 10.05, nodes+tets hash fc50a9ef97e5c211, 0.13s
+round pocket r5: 9681 T10, rounds 1 [], dihedral 10.00, nodes+tets hash 9df484fe30d027b4, 0.20s
+square pocket: 1705 T10, rounds 1 [], dihedral 10.92, nodes+tets hash 95f18586a18273a3, 0.09s
+thin 20x10x1: 1379 T10, rounds 2 [protection vertex x2 min 1.500], dihedral 10.23, nodes+tets hash fc788980dd97dca7, 0.08s
+plate minus r5 q2: 2894 T10, rounds 1 [], dihedral 5.07, nodes+tets hash cc8b53ffd89ca44d, 0.10s
+plate minus r5 q8: 32274 T10, rounds 1 [], dihedral 10.01, nodes+tets hash b7c1c3e6f46276b4, 0.63s
+thin 20x10x1 h5: 1379 T10, min dihedral 10.23; tip 1.379530e-2 mm vs strip + shear 1.389638e-2: -0.727 %; energy 6.897629e-3
+L bracket h5: 6362 T10, min dihedral 10.01; energy 62.320533 N mm; y 40 face mean z -1.246397e-1 mm; peak gauss 295.846 MPa
+/home/user/exec/vugthin/docs/dev/evidence/wave36-seat/vugnext/sr1520-measure/bracket-full.vug study t1: SOLVED 14.4s; min dihedral 5.00; 35001 T10 53454 nodes; peak 60.319870 MPa at (5.130, 19.448, 7.990); safety Some(Some(3.895897005216769)); bytes 261406634; iterations 75
+/home/user/exec/vugthin/docs/dev/evidence/wave36-seat/vugnext/sr1520-measure/encl-study.vug study t1: SOLVED 88.7s; min dihedral 5.02; 68991 T10 114918 nodes; peak 27.448763 MPa at (45.081, 2.000, 2.000); safety Some(Some(10.055097918591905)); bytes 534284514; iterations 248
+/root/unaos-bench/scratch/cloud/wave36/vugthin/measure/shaft-study-q2.vug study t1: SOLVED 23.0s; min dihedral 5.00; 50579 T10 70951 nodes; peak 70.723292 MPa at (30.633, -0.171, -8.068); safety Some(Some(3.3228091146803287)); bytes 378428789; iterations 59

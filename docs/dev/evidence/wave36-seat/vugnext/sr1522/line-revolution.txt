@@ -1,0 +1,15 @@
+load-gate: load 4.12 avail 15362 MB disk 20 GB at 13:55:18
+   Compiling geom_core v0.1.0 (/home/user/exec/vugnext/unaos/libs/cad/geom_core)
+    Finished `test` profile [unoptimized] target(s) in 0.40s
+     Running tests/line_revolution.rs (<target>/debug/build/geom_core/185a506b5e805717/out/line_revolution-185a506b5e805717)
+
+running 3 tests
+top: [(10.999999999999996, true), (29.0, true)]
+test sphere_and_cone ... ok
+[(9.999999999999996, false), (12.000000000000032, false), (28.00000000000003, false), (30.0, false)]
+skew: [(21.617466768301078, false), (23.331488987745914, false)]
+test a_line_through_the_centre_crosses_the_tube_four_times ... ok
+test touches_misses_and_a_skew_line ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

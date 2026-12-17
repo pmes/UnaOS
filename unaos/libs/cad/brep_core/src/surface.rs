@@ -122,6 +122,40 @@ impl Surface {
     }
 }
 
+impl Surface {
+    /// MESH-QUADRIC (LEDGER SR1522): the (u, v) of a point ON the surface, unwrapped: u = atan2 in (-π, π] on every
+    /// surface of revolution (the plane's own (u, v) for a plane), v the cylinder's and cone's axial coordinate, the
+    /// sphere's latitude, the torus's angle about the tube (atan2, in (-π, π]). The caller wraps both into its face's
+    /// uv box. Each is the inverse of [`Surface::point`] on the surface.
+    pub fn uv_raw(&self, p: Vec3) -> (f64, f64) {
+        let (a, b, c) = self.frame().local(p);
+        match self {
+            Surface::Plane { .. } => (a, b),
+            Surface::Cylinder { .. } | Surface::Cone { .. } => (libm::atan2(b, a), c),
+            Surface::Sphere { .. } => (libm::atan2(b, a), libm::atan2(c, libm::hypot(a, b))),
+            Surface::Torus { major, .. } => (libm::atan2(b, a), libm::atan2(c, libm::hypot(a, b) - *major)),
+        }
+    }
+
+    /// MESH-QUADRIC (LEDGER SR1522): this surface as geom_core's [`Revolution`] (the cone as its double cone, apex at
+    /// v = -r0 / k), for geom_core's `line_revolution`. `None` for a cone of zero slope (a cylinder written as a cone).
+    pub fn revolution(&self) -> Option<Revolution> {
+        let rev = match *self {
+            Surface::Plane { f } => Revolution::Plane(Plane::from_point_normal(f.o, f.z).ok()?),
+            Surface::Cylinder { f, r } => Revolution::Cylinder(geom_core::Cylinder::new(Line::new(f.o, f.z).ok()?, r).ok()?),
+            Surface::Cone { f, r0, k } => {
+                if k == 0.0 {
+                    return None;
+                }
+                Revolution::Cone(geom_core::Cone::new(f.o - f.z * (r0 / k), f.z, libm::fabs(k)).ok()?)
+            }
+            Surface::Sphere { f, r } => Revolution::Sphere(geom_core::Sphere::new(f.o, r).ok()?),
+            Surface::Torus { f, major, minor } => Revolution::Torus(geom_core::Torus::new(f.o, f.z, major, minor).ok()?),
+        };
+        Some(rev)
+    }
+}
+
 /// The outcome of a surface/surface intersection.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Intersection {

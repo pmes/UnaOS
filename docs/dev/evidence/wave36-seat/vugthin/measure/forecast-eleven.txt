@@ -1,0 +1,13 @@
+forecast 3583 elements; thinnest WallNote { faces: ["[operand 0 [extrude cap_start 0 0]]", "[operand 0 [extrude cap_end 0 0]] (one of the 2 faces that word names)"], gap: 1.0, at: Vec3 { x: 2.222222222222219, y: 9.5, z: 1.0 }, h: 1.5 }
+bar: forecast 1358 / real 2697 = 0.504 (179 ms); walls []
+plate minus r5: forecast 5042 / real 10101 = 0.499 (239 ms); walls []
+Kirsch quarter t5: forecast 2643 / real 3280 = 0.806 (321 ms); walls [(5.0, 7.5)]
+L bracket: forecast 3905 / real 6362 = 0.614 (332 ms); walls [(2.0141865142159965, 3.0212797713239947), (2.033500507531027, 3.0502507612965406)]
+boss r5: forecast 5093 / real 10037 = 0.507 (267 ms); walls []
+fillet r3: forecast 4976 / real 5645 = 0.881 (243 ms); walls []
+round pocket r5: forecast 5195 / real 10623 = 0.489 (288 ms); walls []
+square pocket: forecast 1494 / real 1705 = 0.876 (314 ms); walls []
+thin 20x10x1: forecast 1006 / real 1379 = 0.730 (140 ms); walls [(1.0, 1.5)]
+plate minus r5 q2: forecast 1964 / real 2894 = 0.679 (216 ms); walls []
+plate minus r5 q8: forecast 22165 / real 33648 = 0.659 (524 ms); walls []
+ratio 0.489 .. 0.881

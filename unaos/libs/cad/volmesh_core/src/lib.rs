@@ -27,8 +27,10 @@
 //!    uv-rectangles (after cuts, joins and fillets), by conforming Delaunay on a fixed exact surface (general.rs's doc):
 //!    every brep vertex a mesh node and every brep edge a chain of mesh edges, the same [`VolMesh`] shape, every boundary
 //!    triangle named by the brep face it came from; [`mesh_body`] takes the swept road when the body is the caller's one
-//!    sweep (bit for bit) and this road otherwise. Cone, sphere and torus faces, ellipse and NURBS edges, edges whose
-//!    faces meet under [`MIN_EDGE_DIHEDRAL_DEG`] and face corners under [`MIN_CORNER_DEG`] refuse by name.
+//!    sweep (bit for bit) and this road otherwise. MESH-QUADRIC (LEDGER SR1522): cone and ring-torus faces too (a chamfer,
+//!    a fillet of a round edge, a revolved shoulder), clear of the axis within [`MAX_PATCH_RHO_RATIO`]. Sphere faces,
+//!    ellipse and NURBS edges, edges whose faces meet under [`MIN_EDGE_DIHEDRAL_DEG`] and face corners under
+//!    [`MIN_CORNER_DEG`] refuse by name.
 //! 6. VUGVOLGRADED (LEDGER SR1336), [`mesh_sweep_sized`] / [`mesh_body_sized`]: a [`SizeField`] beside
 //!    [`MeshParams`] (whose `h` is then the far field): a curvature rule (`per_quarter_turn`), per-face sizes by brep
 //!    Name and a gradation (`grade`). Boundary first: each profile segment is divided at equal increments of its
@@ -91,6 +93,11 @@ pub const MIN_ANGLE_DEG: f64 = 20.0;
 /// The largest arc of its circle a curved element edge may span (45 degrees): the bound the quadratic-geometry
 /// error is stated for (the deficit of one piece is r^2 phi^5 / 960 to leading order).
 pub const MAX_ARC_STEP: f64 = FRAC_PI_4;
+/// MESH-QUADRIC (LEDGER SR1522): the general road meshes a cone or torus patch in (sigma rho u, s(v)) with one
+/// rho, so a triangle there is stretched in u by the patch's largest distance from the axis over its smallest; past this
+/// ratio (or with a pole or an apex in the patch) the face is refused `UnsupportedSurface` by name. A seat's choice:
+/// every fillet and chamfer of a hole, boss or shaft step at least twice its own size from the axis is under it.
+pub const MAX_PATCH_RHO_RATIO: f64 = 2.0;
 /// The sharpest input corner the refinement accepts; a sharper one refuses [`Refusal::SharpCorner`].
 pub const MIN_CORNER_DEG: f64 = 60.0;
 
@@ -256,6 +263,9 @@ pub enum Refusal {
     Undecidable,
     /// This element's Jacobian determinant is not positive at one of the listed points (or its corners are flat).
     ElementInverted { element: u32 },
+    /// VOLMESH-THIN-FILLET (SR1555): an element at `at` stays valid only with a mid node moved `off` mm off a curved face
+    /// of local radius `radius`, more than [`RELAX_MAX_SHARE`] of it; not taken.
+    MidNodeMove { at: Vec3, off: f64, radius: f64 },
     /// [`mesh_body`]: the body holds an entity (a face, else an edge, else a vertex, first in arena order) that this
     /// sweep did not make (a fillet, chamfer, boolean or import entity), or a face (name and surface) the replay does
     /// not have (`id` is then that face of the body; a face only the replay has is named by the replay's Id).
@@ -285,7 +295,8 @@ pub enum Refusal {
     EmptyBody,
     /// The body is more than one solid (a study is one connected body, fea_core's `Disconnected`; mesh each solid).
     MultipleSolids { solids: u32 },
-    /// A face the general road does not mesh: a cone, sphere or torus (owed VOLMESH-GENERAL-QUADRIC), or a curved face
+    /// A face the general road does not mesh: a sphere, a cone or torus patch reaching the axis or past
+    /// [`MAX_PATCH_RHO_RATIO`] (MESH-QUADRIC, SR1522, built the rest of VOLMESH-GENERAL-QUADRIC), or a curved face
     /// with no uv rectangle.
     UnsupportedSurface { face: Id, kind: SurfaceKind },
     /// An edge that is neither a line nor a circle (an ellipse or a NURBS curve).
@@ -294,9 +305,15 @@ pub enum Refusal {
     SharpEdge { edge: Id, degrees: f64 },
     /// This face's corner at `vertex` is `degrees`, under [`MIN_CORNER_DEG`].
     SharpFaceCorner { face: Id, vertex: Id, degrees: f64 },
-    /// The general road did not conform within `rounds` (restart rounds, or chain reconciliations); `at` is the last
-    /// place it failed.
-    NotConforming { rounds: u32, at: Vec3 },
+    /// The general road did not conform within `rounds` (restart rounds, or chain reconciliations). VOLMESH-FORECAST
+    /// (LEDGER SR1542): `at` is the place that never settled, the cell (the far field's size) the most rounds restarted
+    /// at (SR1520's enclosure named its last tiling restart, not its lip), `check` the check that failed there last and
+    /// `times` the rounds it failed in.
+    NotConforming { rounds: u32, at: Vec3, check: &'static str, times: u32 },
+    /// VOLMESH-FORECAST (LEDGER SR1542): before a round, the forecast found a wall (two faces sharing no edge, `faces`
+    /// their durable words) `gap` mm thick at `at` that needs elements of at most `h` mm, and with them the mesh needs
+    /// about `elements`, past `budget`.
+    ThinWall { faces: [String; 2], gap: f64, at: Vec3, h: f64, elements: u64, budget: u64 },
     /// FEAROUNDHOLE (LEDGER SR1408): the caller's watch ([`mesh_general_watched`]) answered false in round `round`; no
     /// mesh, nothing held.
     Stopped { round: u32 },
@@ -327,6 +344,11 @@ impl fmt::Display for Refusal {
             Refusal::TooLarge { elements, budget } => write!(f, "TooLarge: the mesh needs {elements} elements, the budget is {budget}"),
             Refusal::Undecidable => write!(f, "Undecidable: an exact predicate could not decide a configuration"),
             Refusal::ElementInverted { element } => write!(f, "ElementInverted: element {element} has det J <= 0"),
+            Refusal::MidNodeMove { at, off, radius } => write!(
+                f,
+                "MidNodeMove: the element at ({:.3}, {:.3}, {:.3}) stays valid only with a mid node {off:.4} mm off a face of radius {radius:.3} mm ({:.1} %, past the {:.0} % allowed); use a finer h or more element edges per quarter turn (quarter=) there",
+                at.x, at.y, at.z, 100.0 * off / radius, 100.0 * RELAX_MAX_SHARE
+            ),
             Refusal::NotSwept { id, op } => write!(f, "NotSwept: entity {:?} was made by {:?}, not by this sweep", id, op),
             Refusal::Untagged { triangle } => write!(f, "Untagged: boundary triangle {triangle} resolves to no single face"),
             Refusal::Brep(r) => write!(f, "Brep: {:?}", r),
@@ -352,7 +374,7 @@ impl fmt::Display for Refusal {
                 write!(f, "MultipleSolids: the body is {solids} separate solids; a mesh for analysis is one solid")
             }
             Refusal::UnsupportedSurface { face, kind } => {
-                write!(f, "UnsupportedSurface: face {:?} is a {:?}; the general mesher takes planes and cylinders", face, kind)
+                write!(f, "UnsupportedSurface: face {:?} is a {:?}; the general mesher takes planes, cylinders, and cone and torus patches clear of the axis (no apex) whose distance from it changes by at most {}x across them (a sphere is not taken)", face, kind, MAX_PATCH_RHO_RATIO)
             }
             Refusal::UnsupportedCurve { edge } => {
                 write!(f, "UnsupportedCurve: edge {:?} is neither a line nor a circle", edge)
@@ -367,10 +389,15 @@ impl fmt::Display for Refusal {
                 "SharpFaceCorner: face {:?} has a {degrees:.2} degree corner at vertex {:?}, under {MIN_CORNER_DEG}",
                 face, vertex
             ),
-            Refusal::NotConforming { rounds, at } => write!(
+            Refusal::NotConforming { rounds, at, check, times } => write!(
                 f,
-                "NotConforming: the mesh did not conform to the body within {rounds} rounds; last at ({:.3}, {:.3}, {:.3})",
+                "NotConforming: the mesh did not conform to the body within {rounds} rounds; it never settled near ({:.3}, {:.3}, {:.3}), where the {check} check failed in {times} of them",
                 at.x, at.y, at.z
+            ),
+            Refusal::ThinWall { faces, gap, at, h, elements, budget } => write!(
+                f,
+                "ThinWall: the wall between {} and {} is {gap:.3} mm thick at ({:.3}, {:.3}, {:.3}); it needs elements of at most {h:.3} mm there, and the mesh then needs about {elements} elements, past the limit of {budget}: raise the limit, thicken the wall, or study a smaller part",
+                faces[0], faces[1], at.x, at.y, at.z
             ),
             Refusal::Stopped { round } => write!(f, "Stopped: meshing was stopped in round {round}; there is no mesh"),
         }
@@ -430,7 +457,24 @@ pub struct VolMesh {
     /// [`mesh_general`], the sweep's replay on [`mesh_sweep`]): every `BoundaryTri::face` is one of its face Ids, and
     /// its faces' sources are the durable names [`VolMesh::face`] resolves.
     pub body: Brep,
+    /// VOLMESH-THIN-FILLET (SR1555): the mid nodes the general road moved off their curved face toward their chord to
+    /// keep an element valid (empty on every other mesh): geometry the solver does not have on the true surface.
+    pub moved: Vec<OffSurface>,
 }
+
+/// VOLMESH-THIN-FILLET (SR1555): a mid node moved off its curved face: its node, how far it now is from where it sat on
+/// the surface (mm), and the local radius of curvature there (mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OffSurface {
+    pub node: u32,
+    pub off: f64,
+    pub radius: f64,
+}
+
+/// VOLMESH-THIN-FILLET (SR1555): the largest move of a mid node off its curved face, as a share of the local radius,
+/// that the general road takes to keep an element valid (measured: at most 2.3 % on the floor-filleted enclosure); a
+/// larger one is not taken, and at the last round is refused `MidNodeMove`.
+pub const RELAX_MAX_SHARE: f64 = 0.05;
 
 impl VolMesh {
     /// The ten positions of element `e`.
@@ -478,6 +522,7 @@ impl VolMesh {
         n += b.loops.iter().map(|l| v(l.coedges.capacity(), size_of::<u32>())).sum::<usize>();
         n += b.shells.iter().map(|s| v(s.faces.capacity(), size_of::<u32>())).sum::<usize>();
         n += b.solids.iter().map(|s| v(s.shells.capacity(), size_of::<u32>())).sum::<usize>();
+        n += v(self.moved.capacity(), size_of::<OffSurface>()); // VOLMESH-THIN-FILLET (SR1555)
         for f in &b.faces {
             n += v(f.inner.capacity(), size_of::<u32>()) + v(f.also.capacity(), size_of::<brep_core::Source>());
             n += source_heap(&f.src) + f.also.iter().map(source_heap).sum::<usize>();
@@ -500,6 +545,7 @@ fn source_heap(s: &brep_core::Source) -> usize {
     match s {
         Source::Name(_) | Source::Swept { .. } => 0,
         Source::Operand { of, .. } | Source::Instance { of, .. } | Source::Mirror { of } => size_of::<Source>() + source_heap(of),
+        Source::Inner { of } => size_of::<Source>() + source_heap(of), // SHELL (SR1552): a shell's inside face
         Source::Blend { edge: e, .. } => size_of::<brep_core::EdgeRef>() + edge(e),
         Source::Corner { vertex, .. } => size_of::<brep_core::VertexRef>() + vertex_heap(vertex),
     }
@@ -706,7 +752,7 @@ fn sweep_sized(sweep: &Sweep, params: &MeshParams, field: &SizeField, tag: Optio
         }
     };
     let corners = built.nodes.len() as u32;
-    let mesh = VolMesh { nodes, corners, tets, boundary, body };
+    let mesh = VolMesh { nodes, corners, tets, boundary, body, moved: Vec::new() };
     let stats = stats::measure(&mesh, &plane, &vols, body_volume);
     Ok(SweptMesh { mesh, plane, stats, h, field: resolved })
 }
@@ -772,6 +818,31 @@ pub fn general_estimate(body: &Brep, params: &MeshParams, field: &SizeField, tol
     general::estimate_of(body, params, field, tol)
 }
 
+/// VOLMESH-FORECAST (LEDGER SR1542): what a general mesh will cost, said BEFORE its first round ([`general_forecast`]):
+/// the element estimate with the walls the protection check reads on the first surface in the size field, and those walls,
+/// the thinnest first. An estimate, never a promise: the faces say "about".
+#[derive(Clone, Debug, PartialEq)]
+pub struct Forecast {
+    pub elements: u64,
+    pub walls: Vec<WallNote>,
+}
+
+/// One wall the forecast read: its two faces by their durable words, how thick, where, the element size it asks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WallNote {
+    pub faces: [String; 2],
+    pub gap: f64,
+    pub at: Vec3,
+    pub h: f64,
+}
+
+/// VOLMESH-FORECAST (LEDGER SR1542): the forecast of [`mesh_general`] on `body`: the road's set-up, ONE surface mesh and
+/// the protection check (the same functions the rounds run), its sources in the field, then the a-priori estimate. Past
+/// `params.max_elements` it refuses [`Refusal::ThinWall`] naming the thinnest wall (else `TooLarge`) before any round.
+pub fn general_forecast(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<Forecast, Refusal> {
+    general::forecast(body, params, field, tol)
+}
+
 /// A mesh of a body by either road.
 #[derive(Clone, Debug)]
 pub enum BodyMesh {
@@ -835,6 +906,13 @@ pub struct GeneralStats {
     pub peeled: u32,
     /// Interior vertex moves that untangled a curved element its surface mid nodes inverted.
     pub untangled: u32,
+    /// VOLMESH-THIN-FILLET (SR1555): flaps on a curved face that its mid nodes inverted, peeled at any dihedral.
+    pub peeled_inverted: u32,
+    /// VOLMESH-THIN-FILLET (SR1555): mid nodes moved off their curved face (`VolMesh::moved`), the largest move (mm)
+    /// and the largest as a share of the local radius.
+    pub relaxed: u32,
+    pub relax_max: f64,
+    pub relax_share: f64,
     pub bad_before: u32,
     pub bad_after: u32,
     pub estimate: u64,

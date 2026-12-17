@@ -48,3 +48,42 @@ pub fn tri_points() -> [([f64; 3], f64); 9] {
     }
     out
 }
+
+/// MESH-QUADRIC (LEDGER SR1522): the points fea_core evaluates a 10-node tetrahedron's B at (its `TET4` and Keast's
+/// 11-point `TET11`, then the six mid nodes in C3D10 edge order, where result.rs says each node's stress; the corners are
+/// checked already), barycentric, so the mesher's element check (`quadratic::t10_check`) sees det J at every point the
+/// solver will: a curved element of the stepped shaft's study, positive at the corners and the 27 points above, was
+/// measured negative at its node 6 (det J -4.7e-4) and fea_core refused it `ElementInverted`. fea_core links this crate,
+/// not the other way, so the points are held here as data and fea_core's tests/quadrature.rs pins them equal to its own.
+pub const SOLVER_POINTS: [[f64; 4]; 21] = {
+    const Q: f64 = 0.25;
+    const T4A: f64 = 0.5854101966249685;
+    const T4B: f64 = 0.1381966011250105;
+    const C: f64 = 11.0 / 14.0;
+    const D: f64 = 1.0 / 14.0;
+    const A: f64 = 0.3994035761667992;
+    const B: f64 = 0.1005964238332008;
+    [
+        [T4A, T4B, T4B, T4B],
+        [T4B, T4A, T4B, T4B],
+        [T4B, T4B, T4A, T4B],
+        [T4B, T4B, T4B, T4A],
+        [Q, Q, Q, Q],
+        [C, D, D, D],
+        [D, C, D, D],
+        [D, D, C, D],
+        [D, D, D, C],
+        [A, A, B, B],
+        [A, B, A, B],
+        [A, B, B, A],
+        [B, A, A, B],
+        [B, A, B, A],
+        [B, B, A, A],
+        [0.5, 0.5, 0.0, 0.0],
+        [0.0, 0.5, 0.5, 0.0],
+        [0.5, 0.0, 0.5, 0.0],
+        [0.5, 0.0, 0.0, 0.5],
+        [0.0, 0.5, 0.0, 0.5],
+        [0.0, 0.0, 0.5, 0.5],
+    ]
+};

@@ -1,0 +1,5 @@
+thread 'every_refusal_is_named' (12426) panicked at unaos/libs/cad/vugface_core/tests/export.rs:78:9:
+assertion `left == right` failed: part.obj
+  left: Ok(Stl)
+ right: Err(Extension { path: "part.obj" })
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s

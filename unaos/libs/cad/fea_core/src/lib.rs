@@ -61,6 +61,8 @@ pub mod coarse;
 pub mod cylinder;
 pub mod peak;
 pub mod kinds;
+pub mod reaction; // FEA-REACTIONS (SR1517)
+pub mod thermal; // FEA-THERMAL (SR1518)
 
 mod result;
 mod solve;
@@ -189,6 +191,8 @@ pub enum FeaError {
     /// FEA-KINDS (SR1492, K3): the eigen search did not settle in `iterations` steps (its worst backward error `worst`):
     /// no frequency or factor of the unsettled block is given.
     EigenNotSettled { iterations: usize, worst: f64 },
+    /// FEA-THERMAL (SR1518): a temperature load in a frequency or buckling study (`kind` names it): not modelled there.
+    TemperatureInKind { kind: &'static str },
 }
 
 impl From<MaterialError> for FeaError {
@@ -221,6 +225,10 @@ impl fmt::Display for FeaError {
             FeaError::EigenNotSettled { iterations, worst } => write!(
                 f,
                 "EigenNotSettled: the search did not settle in {iterations} steps (its worst residual {worst:.0e}): no frequency or factor is given"
+            ),
+            FeaError::TemperatureInKind { kind } => write!(
+                f,
+                "TemperatureInKind: a temperature does not enter {kind} here; it is a load of a stress study only"
             ),
             FeaError::Solve(e) => write!(f, "Solve: {:?}", e),
             FeaError::NodeOutOfRange { element, slot, node, nodes } => {

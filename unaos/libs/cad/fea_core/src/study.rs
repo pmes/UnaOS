@@ -167,6 +167,9 @@ pub enum Load {
     Remote { face: Ref, force: Vec3, at: Vec3 },
     /// A couple (N mm) carried by the face as the least-squares traction with zero resultant force.
     Moment { face: Ref, moment: Vec3 },
+    /// FEA-THERMAL (SR1518): a UNIFORM temperature change (K) from the temperature the part was made at (crate::thermal):
+    /// the material's expansion as a load, every stress D (eps − eps_th). Static studies only.
+    Temperature { delta: f64 },
 }
 
 impl Load {
@@ -178,7 +181,7 @@ impl Load {
             | Load::Bearing { face, .. }
             | Load::Remote { face, .. }
             | Load::Moment { face, .. } => Some(face),
-            Load::Gravity { .. } => None,
+            Load::Gravity { .. } | Load::Temperature { .. } => None,
         }
     }
 }
@@ -232,11 +235,15 @@ impl Progress {
     /// more".
     pub fn words(&self) -> alloc::string::String {
         let mut s = alloc::string::String::from(self.stage.words());
+        let stepped = matches!(self.stage, Stage::Modes { .. } | Stage::Buckles { .. });
         if let Stage::Modes { step } | Stage::Buckles { step } = self.stage {
             s.push_str(&alloc::format!(": step {step}"));
-            return s;
+            if self.work.is_none() {
+                return s;
+            }
         }
-        if let Some(f) = self.fraction {
+        // FEA-CHECK-CAP (SR1519): a buckling step that states its work (the direct check's factor) says it too.
+        if let (Some(f), false) = (self.fraction, stepped) {
             s.push_str(&alloc::format!(", {:.0} %", 100.0 * f));
         }
         if let Some(w) = self.work {
@@ -523,9 +530,33 @@ fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, boo
                     add(&mut f, a.cell(e), &fe);
                 }
             }
+            Load::Temperature { delta } => {
+                if !delta.is_finite() {
+                    return Err(FeaError::NonFinite { what: "load", index: li });
+                }
+                if s.loads.iter().position(|l| matches!(l, Load::Temperature { .. })) == Some(li) {
+                    thermal_load(s, a, &mut f, &mut recalled)?;
+                }
+            }
         }
     }
     Ok((f, recalled))
+}
+
+/// FEA-THERMAL (SR1518): the thermal load of the study's summed temperature change, added once.
+fn thermal_load(s: &Study, a: &Active, f: &mut [f64], recalled: &mut bool) -> Result<(), FeaError> {
+    let (th, rec) = crate::thermal::strain(s)?;
+    *recalled |= rec;
+    let d = constitutive(s.material, s.build.as_ref())?;
+    for e in 0..a.elements() {
+        let fe = crate::thermal::force(a.order, &a.coords(e), &d.value, &th, e, s.tol)?;
+        for (k, &node) in a.cell(e).iter().enumerate() {
+            for c in 0..3 {
+                f[3 * node + c] += fe[3 * k + c];
+            }
+        }
+    }
+    Ok(())
 }
 
 /// FEA-KINDS (SR1492): the resolution every kind starts with, [`run_watched`]'s first steps in its order: the resolution

@@ -1,0 +1,3 @@
+# brep_core tests/fillet.rs --nocapture --test-threads 1: HEAD 5aa8f9259 (a throwaway worktree) against the split tree, diff of the output without the cargo and timing lines
+IDENTICAL
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s

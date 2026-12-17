@@ -2,7 +2,10 @@
 //! LEDGER SR1341).
 //!
 //! The surface the general mesh conforms to, built from the brep FIRST, so its sharp features are exact by construction:
-//! 1. The body read: one solid, every face a plane or a cylinder uv-rectangle, every edge a line or a circle, every
+//! 1. The body read: one solid, every face a plane or a uv-rectangle on a cylinder, cone or ring torus (MESH-QUADRIC,
+//!    SR1522: a patch clear of the axis whose distance from it changes by at most `MAX_PATCH_RHO_RATIO`; a sphere is
+//!    refused: every node of it lies on one sphere, so a face triangle is a Delaunay face only if it is Delaunay ON the
+//!    sphere, which no unrolled domain gives), every edge a line or a circle, every
 //!    edge's two faces meeting at an angle between their half-planes of at least `MIN_EDGE_DIHEDRAL_DEG`, every face
 //!    corner at least `MIN_CORNER_DEG`; each refused by name, naming the brep entity.
 //! 2. The 3D size field `Field3`: the far field, per-face sizes by brep Name, the curvature rule on every cylinder face
@@ -12,18 +15,22 @@
 //!    positions `curve.point(t)`, ends the brep vertices: one chain per edge, shared by its faces.
 //! 4. FACE meshes by cdt.rs's `refine` (Ruppert, MIN_ANGLE_DEG) in each face's own 2D domain: a plane in its face frame
 //!    (classify.rs's convention: z the outward normal, the outer loop counter-clockwise), a cylinder unrolled
-//!    isometrically to (sigma r u, v) (sigma = -1 on a reversed face, so every loop has the material on its left). A
+//!    isometrically to (sigma r u, v) (sigma = -1 on a reversed face, so every loop has the material on its left);
+//!    MESH-QUADRIC (SR1522): a cone or torus the same way, (sigma rho u, s(v)) with rho the patch's distance from the
+//!    axis at its middle v and s(v) its CONFORMAL coordinate (`s_of`: angles kept, so the empty-circle test the 3D
+//!    conformity reads holds triangle by triangle), a cone's and a torus's faces then flipped to the Gabriel diagonal in
+//!    3D (`gabriel`); a node is lifted by the surface's own (u, v). A
 //!    boundary piece cdt.rs splits (always at its parametric midpoint) is read back as the dyadic midpoint in the edge's
 //!    own parameter and added to the shared chain; every face is re-meshed until none splits a chain (`MAX_RECONCILE`).
 
 use crate::cdt;
 use crate::profile::{Curve as C2, Loops, Piece, Pieces, Seg};
 use crate::size;
-use crate::{Entity, MAX_ARC_STEP, MAX_RECONCILE, MIN_CORNER_DEG, MIN_EDGE_DIHEDRAL_DEG, Refusal, SizeField, Tri2};
+use crate::{Entity, MAX_ARC_STEP, MAX_PATCH_RHO_RATIO, MAX_RECONCILE, MIN_CORNER_DEG, MIN_EDGE_DIHEDRAL_DEG, Refusal, SizeField, Tri2};
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
-use brep_core::{Brep, Curve, Frame, Surface};
+use brep_core::{Brep, Curve, Frame, Surface, UvBox};
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
 use geom_core::{Tol, Vec2, Vec3};
 use sketch_core::EntityId;
@@ -33,15 +40,91 @@ use sketch_core::EntityId;
 pub(crate) enum Dom {
     /// The face frame: z the outward normal.
     Plane { f: Frame },
-    /// (sigma r u, v) on the cylinder of frame f and radius r.
-    Cyl { f: Frame, r: f64, sigma: f64, surface: Surface },
+    /// MESH-QUADRIC (SR1522): (sigma rho u, s(v)) on a surface of revolution of frame f (a cylinder: rho its r, s = v).
+    Rev { rho: f64, sigma: f64, surface: Surface },
+}
+
+/// MESH-QUADRIC (SR1522): the patch's second 2D coordinate at v, and its inverse: the CONFORMAL (isothermal) coordinate
+/// rho_ref int ds / rho of a surface of revolution, so the unrolled domain keeps every angle and, triangle by triangle, the
+/// empty-circle test the 3D Delaunay conformity (general.rs step 5) reads: a cone's rho_ref sqrt(1 + k^2) / k ln(rho /
+/// rho_ref), a torus's rho_ref 2 m / sqrt(R^2 - m^2) atan(sqrt((R - m) / (R + m)) tan(v / 2)) continued by its period.
+/// The cylinder's is v itself (rho constant), so its unrolled domain is the one it always was, bit for bit. Measured
+/// against the length along the meridian (tests/quadric.rs, the stepped shaft at 2 pieces per quarter turn, dev profile):
+/// 6 rounds and 44.4 s here, 8 rounds and 77.6 s there (each restart a tiling failure or a curved element inverted at a
+/// solver point, cured by the next round's sizes).
+pub(crate) fn s_of(surface: &Surface, rho_ref: f64, v: f64) -> f64 {
+    match *surface {
+        Surface::Cone { r0, k, .. } => rho_ref * libm::sqrt(1.0 + k * k) / k * libm::log((r0 + k * v) / rho_ref),
+        Surface::Torus { major, minor, .. } => {
+            let (c, a) = torus_w(major, minor);
+            let p = TAU * minor / libm::sqrt(major * major - minor * minor);
+            let n = libm::round(v / TAU);
+            let v0 = v - TAU * n;
+            let w = if libm::fabs(v0) >= PI { libm::copysign(0.5 * p, v0) } else { c * libm::atan(a * libm::tan(0.5 * v0)) };
+            rho_ref * (w + p * n)
+        }
+        _ => v,
+    }
+}
+
+fn v_of(surface: &Surface, rho_ref: f64, s: f64) -> f64 {
+    match *surface {
+        Surface::Cone { r0, k, .. } => (rho_ref * libm::exp(s / rho_ref * k / libm::sqrt(1.0 + k * k)) - r0) / k,
+        Surface::Torus { major, minor, .. } => {
+            let (c, a) = torus_w(major, minor);
+            let p = TAU * minor / libm::sqrt(major * major - minor * minor);
+            let w = s / rho_ref;
+            let n = libm::round(w / p);
+            let w0 = w - p * n;
+            2.0 * libm::atan(libm::tan(w0 / c) / a) + TAU * n
+        }
+        _ => s,
+    }
+}
+
+/// The torus's isothermal constants: 2 m / sqrt(R^2 - m^2) and sqrt((R - m) / (R + m)) (R > m: a ring torus, checked
+/// at the body read).
+fn torus_w(major: f64, minor: f64) -> (f64, f64) {
+    (2.0 * minor / libm::sqrt(major * major - minor * minor), libm::sqrt((major - minor) / (major + minor)))
+}
+
+/// MESH-QUADRIC (SR1522): the distance from the axis at v, and its smallest and largest over a uv box's v range
+/// (endpoints and the interior extrema: a torus's outer and inner circles).
+fn rho_at(surface: &Surface, v: f64) -> f64 {
+    match *surface {
+        Surface::Cylinder { r, .. } => r,
+        Surface::Cone { r0, k, .. } => r0 + k * v,
+        Surface::Sphere { r, .. } => r * libm::cos(v),
+        Surface::Torus { major, minor, .. } => major + minor * libm::cos(v),
+        Surface::Plane { .. } => 0.0,
+    }
+}
+
+pub(crate) fn rho_range(surface: &Surface, uv: &UvBox) -> (f64, f64) {
+    let mut vs = alloc::vec![uv.v0, uv.v1];
+    for k in -2..=2 {
+        let c = PI * k as f64;
+        if c > uv.v0 && c < uv.v1 {
+            vs.push(c);
+        }
+    }
+    let r: Vec<f64> = vs.iter().map(|&v| rho_at(surface, v)).collect();
+    (r.iter().copied().fold(f64::INFINITY, f64::min), r.iter().copied().fold(f64::NEG_INFINITY, f64::max))
+}
+
+/// The domain's rho: the cylinder's r exactly, else the distance from the axis at the box's middle v.
+fn rho_ref(surface: &Surface, uv: &UvBox) -> f64 {
+    match *surface {
+        Surface::Cylinder { r, .. } => r,
+        _ => rho_at(surface, 0.5 * (uv.v0 + uv.v1)),
+    }
 }
 
 impl Dom {
     pub fn lift(&self, q: Vec2) -> Vec3 {
         match *self {
             Dom::Plane { f } => f.o + f.x * q.x + f.y * q.y,
-            Dom::Cyl { r, sigma, surface, .. } => surface.point(q.x / (sigma * r), q.y),
+            Dom::Rev { rho, sigma, surface, .. } => surface.point(q.x / (sigma * rho), v_of(&surface, rho, q.y)),
         }
     }
     fn to2(&self, p: Vec3) -> Vec2 {
@@ -50,10 +133,7 @@ impl Dom {
                 let d = p - f.o;
                 Vec2::new(d.dot(f.x), d.dot(f.y))
             }
-            Dom::Cyl { f, .. } => {
-                let (_, _, c) = f.local(p);
-                Vec2::new(0.0, c)
-            }
+            Dom::Rev { rho, surface, .. } => Vec2::new(0.0, s_of(&surface, rho, surface.uv_raw(p).1)),
         }
     }
 }
@@ -175,6 +255,14 @@ impl Field3 {
         let k = |v: f64| libm::floor(v / self.cell) as i64;
         [k(p.x), k(p.y), k(p.z)]
     }
+    /// VOLMESH-THIN (LEDGER SR1539): a WALL source, the size `h` on `surface` over the box [lo, hi] (general.rs: a
+    /// protection violation between two faces that share no edge, its face's failing triangles' box): the same face source
+    /// a per-face size is, so every triangle the next round makes in that part of the wall is under it, wherever its
+    /// centroid lands.
+    pub fn add_wall(&mut self, surface: Surface, lo: Vec3, hi: Vec3, h: f64) {
+        self.src.push((Src::Face { surface, lo, hi }, h));
+        self.min = self.min.min(h);
+    }
     /// A restart source: the size `h` at `p`, dropped when the field already asks h or less there.
     pub fn add_point(&mut self, p: Vec3, h: f64) {
         if self.at(p) <= h {
@@ -234,6 +322,15 @@ pub(crate) fn check_body(b: &Brep, tol: Tol) -> Result<(), Refusal> {
     for f in &b.faces {
         match (f.surface, f.uv) {
             (Surface::Plane { .. }, _) | (Surface::Cylinder { .. }, Some(_)) => {}
+            // MESH-QUADRIC (SR1522): a patch clear of the axis (no pole, no apex) whose distance from it changes by
+            // at most MAX_PATCH_RHO_RATIO; past either it stays refused by name.
+            (s @ (Surface::Cone { .. } | Surface::Torus { .. }), Some(uv)) => {
+                let (lo, hi) = rho_range(&s, &uv);
+                let ring = !matches!(s, Surface::Torus { major, minor, .. } if major <= minor);
+                if !(ring && lo > tol.lin && hi <= MAX_PATCH_RHO_RATIO * lo) {
+                    return Err(Refusal::UnsupportedSurface { face: f.id, kind: s.kind() });
+                }
+            }
             (s, _) => return Err(Refusal::UnsupportedSurface { face: f.id, kind: s.kind() }),
         }
     }
@@ -273,7 +370,11 @@ pub(crate) fn check_edges(b: &Brep, tol: Tol) -> Result<(), Refusal> {
                     let d = p - f.o;
                     (d - f.z * d.dot(f.z)).normalize().map_err(|_| Refusal::Undecidable)? * s
                 }
-                _ => return Err(Refusal::UnsupportedSurface { face: face.id, kind: face.surface.kind() }),
+                // MESH-QUADRIC (SR1522): the surface's own normal at the point's (u, v).
+                sf => {
+                    let (u, v) = sf.uv_raw(p);
+                    sf.normal(u, v).map_err(|_| Refusal::Undecidable)? * s
+                }
             };
             let dir = if rev { -t } else { t };
             n.cross(dir).normalize().map_err(|_| Refusal::Undecidable)
@@ -300,7 +401,14 @@ pub(crate) fn resolve(b: &Brep, h: f64, field: &SizeField, tol: Tol) -> Result<F
     }
     if let Some(n) = field.per_quarter_turn {
         for (i, f) in b.faces.iter().enumerate() {
-            if let Surface::Cylinder { r, .. } = f.surface {
+            // MESH-QUADRIC (SR1522): a torus's tube curvature too (a cone's is its circle edges'; a sphere never gets here).
+            let curv = match f.surface {
+                Surface::Cylinder { r, .. } => Some(r),
+                Surface::Sphere { r, .. } => Some(r),
+                Surface::Torus { minor, .. } => Some(minor),
+                _ => None,
+            };
+            if let Some(r) = curv {
                 let hs = r * FRAC_PI_2 / n as f64;
                 if !(hs > tol.lin) {
                     return Err(Refusal::SizeBelowTol { size: hs });
@@ -396,55 +504,89 @@ pub(crate) fn face_dom(b: &Brep, fi: usize, tol: Tol) -> Result<FaceDom, Refusal
             }
             Ok(FaceDom { dom, loops, maps })
         }
-        (Surface::Cylinder { f, r }, Some(uv)) => {
+        // MESH-QUADRIC (SR1522): every surface of revolution as the cylinder always was (module doc step 4): each co-edge
+        // a 2D line, u walked from the loop's first vertex by each parallel circle's advance; v each vertex's own,
+        // a meridian circle's advance where it closes on itself, a torus's v wrapped into its box like u.
+        (surf @ (Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }), Some(uv)) => {
+            let f = *surf.frame();
             let sigma = s;
-            let dom = Dom::Cyl { f, r, sigma, surface: face.surface };
-            let tu = tol.lin / r;
-            let uraw = |p: Vec3| {
-                let (a, bb, _) = f.local(p);
-                libm::atan2(bb, a)
+            let rho = rho_ref(&surf, &uv);
+            let dom = Dom::Rev { rho, sigma, surface: surf };
+            let tu = tol.lin / rho;
+            let wraps_v = matches!(surf, Surface::Torus { .. });
+            let tv = match surf {
+                Surface::Torus { minor, .. } => tol.lin / minor,
+                _ => tol.lin,
+            };
+            let uraw = |p: Vec3| surf.uv_raw(p).0;
+            let vcand = |p: Vec3| {
+                let v = surf.uv_raw(p).1;
+                if wraps_v { wrap_near(v, uv.v0, uv.v1, tv) } else { alloc::vec![v] }
             };
             for (li, lp) in b.face_loops(fi as u32).enumerate() {
                 let ces = &b.loops[lp as usize].coedges;
-                // Per co-edge: its u candidates at the start, its u advance, its v at both ends.
+                // Per co-edge: its u candidates at the start, its u advance, its v candidates at both ends, a meridian
+                // circle's v advance.
                 let mut info = Vec::new();
                 for &ce in ces {
                     let c = b.coedges[ce as usize];
                     let e = &b.edges[c.edge as usize];
                     let (ta, tb) = b.coedge_range(ce);
                     let (va, vb) = b.coedge_ends(ce);
-                    let du = match e.curve {
-                        Curve::Circle { f: cf, .. } => (tb - ta) * if cf.z.dot(f.z) > 0.0 { 1.0 } else { -1.0 },
-                        _ => 0.0,
+                    let (du, dv) = match e.curve {
+                        Curve::Circle { f: cf, .. } if libm::fabs(cf.z.dot(f.z)) < 0.5 => {
+                            // A meridian: v advances with the edge's own angle, its sense read a step along it.
+                            let v0 = surf.uv_raw(e.curve.point(ta)).1;
+                            let mut d1 = surf.uv_raw(e.curve.point(ta + 1e-3 * (tb - ta))).1 - v0;
+                            while d1 > PI {
+                                d1 -= TAU;
+                            }
+                            while d1 < -PI {
+                                d1 += TAU;
+                            }
+                            (0.0, Some(libm::fabs(tb - ta) * if d1 > 0.0 { 1.0 } else { -1.0 }))
+                        }
+                        Curve::Circle { f: cf, .. } => ((tb - ta) * if cf.z.dot(f.z) > 0.0 { 1.0 } else { -1.0 }, None),
+                        _ => (0.0, None),
                     };
                     let cand = wrap_near(uraw(vpos(va)), uv.u0, uv.u1, tu);
-                    info.push((c.edge, ta, tb, du, cand, dom.to2(vpos(va)).y, dom.to2(vpos(vb)).y));
+                    info.push((c.edge, ta, tb, du, cand, vcand(vpos(va)), vcand(vpos(vb)), dv));
                 }
-                let mut starts: Option<Vec<f64>> = None;
-                for &u0 in &info[0].4 {
-                    let mut cur = u0;
-                    let mut st = Vec::new();
-                    let mut ok = true;
-                    for it in &info {
-                        if !it.4.iter().any(|&c| libm::fabs(c - cur) <= tu) {
-                            ok = false;
-                            break;
+                let near = |cs: &[f64], x: f64| cs.iter().copied().min_by(|a, b| libm::fabs(a - x).total_cmp(&libm::fabs(b - x))).unwrap_or(x);
+                let mut starts: Option<Vec<(f64, f64, f64)>> = None;
+                'u0: for &u0 in &info[0].4 {
+                    for &v0 in &info[0].5 {
+                        let (mut cur, mut curv) = (u0, v0);
+                        let mut st = Vec::new();
+                        let mut ok = true;
+                        for it in &info {
+                            if !it.4.iter().any(|&c| libm::fabs(c - cur) <= tu) || wraps_v && !it.5.iter().any(|&c| libm::fabs(c - curv) <= tv) {
+                                ok = false;
+                                break;
+                            }
+                            let vs = if wraps_v { near(&it.5, curv) } else { it.5[0] };
+                            let ve = match it.7 {
+                                Some(d) => vs + d,
+                                None => near(&it.6, vs),
+                            };
+                            st.push((cur, vs, ve));
+                            cur += it.3;
+                            curv = ve;
                         }
-                        st.push(cur);
-                        cur += it.3;
-                    }
-                    if ok && libm::fabs(cur - u0) <= tu {
-                        starts = Some(st);
-                        break;
+                        if ok && libm::fabs(cur - u0) <= tu && (!wraps_v || libm::fabs(curv - v0) <= tv) {
+                            starts = Some(st);
+                            break 'u0;
+                        }
                     }
                 }
-                let starts = starts.ok_or(Refusal::BadParam("cylinder face loop does not close in its uv box"))?;
+                let starts = starts.ok_or(Refusal::BadParam("curved face loop does not close in its uv box"))?;
                 let mut row = Vec::new();
                 let mut mrow = Vec::new();
                 for (si, it) in info.iter().enumerate() {
-                    let (edge, ta, tb, du, _, ya, yb) = *it;
-                    let a2 = Vec2::new(sigma * r * starts[si], ya);
-                    let b2 = Vec2::new(sigma * r * (starts[si] + du), yb);
+                    let (edge, ta, tb, du, ..) = *it;
+                    let (u_s, v_s, v_e) = starts[si];
+                    let a2 = Vec2::new(sigma * rho * u_s, s_of(&surf, rho, v_s));
+                    let b2 = Vec2::new(sigma * rho * (u_s + du), s_of(&surf, rho, v_e));
                     row.push(Seg { curve: C2::Line { from: a2, to: b2 }, src: EntityId(edge), loop_: li as u32, index: si as u32 });
                     mrow.push(CoMap { edge, ta, tb, arc: None });
                 }
@@ -577,7 +719,7 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
         reconcile += 1;
         if reconcile > MAX_RECONCILE {
             let (e, t) = added[0];
-            return Err(Refusal::NotConforming { rounds: reconcile, at: b.edges[e as usize].curve.point(t) });
+            return Err(Refusal::NotConforming { rounds: reconcile, at: b.edges[e as usize].curve.point(t), check: "chain reconciliation", times: reconcile });
         }
         for (e, t) in added {
             let ts = &mut chains[e as usize];
@@ -629,12 +771,69 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
                 map[k] = (pos.len() - 1) as u32;
             }
         }
-        for t in &tri.tris {
+        // MESH-QUADRIC (SR1522): a cone or torus face's triangles flipped to the Gabriel diagonal in 3D (`gabriel`).
+        let flipped;
+        let ts = match fd.dom {
+            Dom::Rev { surface: Surface::Cone { .. } | Surface::Torus { .. }, .. } => {
+                let p3: Vec<Vec3> = map.iter().map(|&g| pos[g as usize]).collect();
+                flipped = gabriel(&tri.tris, &tri.nodes, &p3);
+                &flipped
+            }
+            _ => &tri.tris,
+        };
+        for t in ts {
             tris.push((fi as u32, [map[t[0] as usize], map[t[1] as usize], map[t[2] as usize]]));
         }
         min_angle = min_angle.min(tri.min_angle_deg);
     }
     Ok(SurfMesh { pos, tris, segs, min_angle, reconcile })
+}
+
+/// MESH-QUADRIC (LEDGER SR1522): a face mesh's interior edges flipped until each triangle's equatorial ball (general.rs
+/// `tri_ball`, the ball the protection step reads) is clear of the node across each of its interior edges, the Gabriel
+/// condition under which a surface triangle is a face of the 3D Delaunay. A cone's or torus's uv-Delaunay triangles
+/// are not always Gabriel in 3D: a near-rectangle there is not cocircular, and the CDT's diagonal may be the other one
+/// (measured: the ring torus R 10 r 2 at 4 pieces per quarter turn restarted for tiling 16 .. 166 times a round). A flip
+/// is taken only where the quad is convex in the face's 2D domain (both new triangles counter-clockwise) and the new pair
+/// is itself clear; passes are bounded by the triangle count. A cylinder's face never comes here (its bits unchanged).
+fn gabriel(tris: &[[u32; 3]], q: &[Vec2], p: &[Vec3]) -> Vec<[u32; 3]> {
+    let mut t: Vec<[u32; 3]> = tris.to_vec();
+    let inside = |a: u32, b: u32, c: u32, x: u32| {
+        let ball = crate::general::tri_ball(p[a as usize], p[b as usize], p[c as usize]);
+        (p[x as usize] - ball.c).mag_sq() < ball.r2 * (1.0 - 1e-9)
+    };
+    let ccw = |a: u32, b: u32, c: u32| (q[b as usize] - q[a as usize]).cross(q[c as usize] - q[a as usize]) > 0.0;
+    for _ in 0..t.len().max(1) {
+        // Each directed edge (a, b) -> (triangle, the vertex across).
+        let mut at: BTreeMap<(u32, u32), (usize, u32)> = BTreeMap::new();
+        for (k, tr) in t.iter().enumerate() {
+            for i in 0..3 {
+                at.insert((tr[i], tr[(i + 1) % 3]), (k, tr[(i + 2) % 3]));
+            }
+        }
+        let mut done = vec![false; t.len()];
+        let mut flips = 0;
+        let keys: Vec<(u32, u32)> = at.keys().copied().filter(|&(a, b)| a < b).collect();
+        for (a, b) in keys {
+            let (Some(&(k1, c)), Some(&(k2, d))) = (at.get(&(a, b)), at.get(&(b, a))) else { continue };
+            if done[k1] || done[k2] || !(inside(a, b, c, d) || inside(b, a, d, c)) {
+                continue;
+            }
+            // (a, b, c) and (b, a, d) become (a, d, c) and (d, b, c).
+            if !(ccw(a, d, c) && ccw(d, b, c)) || inside(a, d, c, b) || inside(d, b, c, a) {
+                continue;
+            }
+            t[k1] = [a, d, c];
+            t[k2] = [d, b, c];
+            done[k1] = true;
+            done[k2] = true;
+            flips += 1;
+        }
+        if flips == 0 {
+            break;
+        }
+    }
+    t
 }
 
 /// The initial boundary pieces of a face from the chains: every chain node of every co-edge in traversal order.

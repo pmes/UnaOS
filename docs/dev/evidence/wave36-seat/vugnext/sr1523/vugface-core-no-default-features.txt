@@ -1,0 +1,13 @@
+load-gate: load 1.16 avail 15368 MB disk 18 GB at 15:18:57
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling vugface_core v0.1.0 (unaos/libs/cad/vugface_core)
+    Finished `dev` profile [unoptimized] target(s) in 2.44s
+nostd rc=0

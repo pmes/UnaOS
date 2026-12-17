@@ -1,0 +1,20 @@
+load-gate: load 0.77 avail 15108 MB disk 19 GB at 14:55:27
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling fea_core v0.1.0 (/home/user/exec/vugnext/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 0.46s
+     Running tests/curved_exact.rs (<target>/debug/build/fea_core/5d540d2566bdbd9c/out/curved_exact-5d540d2566bdbd9c)
+
+running 1 test
+ring torus: 2144 T10, 3783 nodes; worst |u - alpha dT (p - A)| 4.07e-11 mm against 1.440e-2 mm across; peak von Mises 1.46e-4 MPa
+test a_heated_free_ring_torus_expands_without_stress ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.71s
+

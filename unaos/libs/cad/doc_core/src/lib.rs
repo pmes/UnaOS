@@ -141,6 +141,7 @@ pub use replay::{StudyItem, StudyOut, StudySweep, face_word}; // VUGSTUDY (SR137
 pub use replay::FaceChoice; // VUGSTUDYLIFT (SR1387)
 pub use study::{Limits, Solved, StudyFault, Whose, solve_study}; // VUGSTUDYSOLVE (SR1371)
 pub use study::{Progress, STUDY_GENERAL_GRADE, StudyStage, solve_study_watched}; // FEAROUNDHOLE (SR1409)
+pub use study::{FORECAST_BYTES_PER_ELEMENT, FORECAST_SECONDS_PER_ELEMENT, FORECAST_SPREAD, forecast_study, forecast_words}; // VOLMESH-FORECAST (SR1542)
 pub use study::{CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428)
 pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind, kind_trust_lines, solve_kind_watched}; // FEA-KINDS (SR1494)
 pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
@@ -329,6 +330,11 @@ pub enum Stmt {
     /// `mirror <id> of=<body> plane_o= plane_n= [as=join]`: the body's reflection in the plane through `plane_o` normal
     /// to `plane_n`, a new body named `id`, or (`join`) united with the body, standing in it.
     Mirror { id: String, of: String, plane_o: [f64; 3], plane_n: [f64; 3], join: bool },
+    // SHELL (SR1552): a wall thickness from a body.
+    /// `shell <id> on=<feature> t=<mm> open=<face word>`: brep_core `shell` of the solid of `on` (a feature or an earlier
+    /// edit), its wall `t` mm, the face `open` opened; `open` is brep_core's face word as written (the study's road). A
+    /// feature itself, so a later edit or study stands on it.
+    Shell { id: String, on: String, t: f64, open: String },
     // VUGSTUDY (SR1370, plan arc D4): the study is part of the document (the module doc's study table).
     /// `material <id> of=<body> lib=<library id>`: the body's material, an entry of material_core's library (one per
     /// body; a boolean's or a new mirror's body has its own, never an operand's).
@@ -428,6 +434,9 @@ pub enum LoadKind {
     Moment([f64; 3]),
     /// `gravity=[x y z]`: an acceleration (no face).
     Gravity([f64; 3]),
+    /// FEA-THERMAL (SR1518): `temperature=<K>`: a uniform temperature change from the temperature the part was made at
+    /// (no face; a stress study only).
+    Temperature(f64),
 }
 
 impl LoadKind {
@@ -440,12 +449,13 @@ impl LoadKind {
             LoadKind::Remote { .. } => "remote",
             LoadKind::Moment(_) => "moment",
             LoadKind::Gravity(_) => "gravity",
+            LoadKind::Temperature(_) => "temperature",
         }
     }
 }
 
 /// VUGSTUDY (SR1370): the value keys of a load, exactly one of which a load statement carries.
-pub const LOAD_KEYS: [&str; 6] = ["force", "pressure", "bearing", "remote", "moment", "gravity"];
+pub const LOAD_KEYS: [&str; 7] = ["force", "pressure", "bearing", "remote", "moment", "gravity", "temperature"];
 
 /// VUGPATTERN (SR1351): where a pattern's instances go.
 #[derive(Clone, Debug, PartialEq)]
@@ -500,6 +510,7 @@ impl Stmt {
             Stmt::Driven { stmt, .. } => stmt.id(),
             Stmt::Referenced { edit, .. } => edit.id(), // VUGDOCNAMES (SR1339)
             Stmt::Pattern { id, .. } | Stmt::Mirror { id, .. } => Some(id), // VUGPATTERN (SR1351)
+            Stmt::Shell { id, .. } => Some(id), // SHELL (SR1552)
             Stmt::Material { id, .. } | Stmt::Study { id, .. } | Stmt::Support { id, .. } | Stmt::Load { id, .. } => Some(id), // VUGSTUDY (SR1370)
             Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
@@ -566,6 +577,7 @@ impl Stmt {
             Stmt::Referenced { edit, .. } => edit.refs(),
             // VUGPATTERN (SR1351): a pattern's feature, a mirror's body.
             Stmt::Pattern { of, .. } | Stmt::Mirror { of, .. } => alloc::vec![of.as_str()],
+            Stmt::Shell { on, .. } => alloc::vec![on.as_str()], // SHELL (SR1552)
             // VUGSTUDY (SR1370): a material's and a study's body, a support's / load's study (a face word's entities are
             // sources, not dependencies: the VUGDOCNAMES rule).
             Stmt::Material { of, .. } | Stmt::Study { of, .. } => alloc::vec![of.as_str()],

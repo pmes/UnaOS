@@ -1,5 +1,6 @@
 //! CHARTER: Vug (CODEX §2, 3D) — shared-core: volmesh_core's general road (VUGVOLGENERAL, LEDGER SR1341): a
-//! conforming tetrahedral mesh of any validated body whose faces are planes and cylinder uv-rectangles.
+//! conforming tetrahedral mesh of any validated body whose faces are planes and cylinder uv-rectangles (MESH-QUADRIC,
+//! SR1522: and cone and ring-torus uv-rectangles clear of the axis, surface.rs step 1).
 //!
 //! Conforming Delaunay on a fixed, exact surface with protecting balls (Shewchuk, "Tetrahedral mesh generation by
 //! Delaunay refinement", SoCG 1998; Cheng, Dey & Shewchuk, Delaunay Mesh Generation, CRC 2012; both recalled). Each ROUND:
@@ -7,7 +8,14 @@
 //!    chains, face meshes, chains reconciled;
 //! 2. PROTECTION: no node of another face strictly inside a face triangle's equatorial ball, and no triangle of a face
 //!    sharing no edge with it (an opposite wall) nearer the ball's centre than its radius; a violation adds size sources
-//!    (RESTART_GAP x the measured gap, within 5 % .. 75 % of the triangle's longest edge) and the round restarts;
+//!    (RESTART_GAP x the measured gap, within 5 % .. 75 % of the triangle's longest edge) and the round restarts.
+//!    VOLMESH-THIN (LEDGER SR1539): a violation between two faces that share no edge (a wall, or a coplanar face across
+//!    a rib; the gap then the node's distance to the triangle, not to its plane) adds ONE WALL source per violated face
+//!    (surface.rs `Field3::add_wall`, the box of its failing triangles padded by their longest edge), so the next round's
+//!    triangles there are under it wherever their centroids land; a node of a face sharing an edge with the triangle's (a
+//!    concave corner's foot) keeps the two point sources. Measured on the SR1520 enclosure (h 2.3, grade 1.6, release): two
+//!    point sources per violation left 3 .. 30 violations on its 1 mm lip every round from round 8 to 31 (NotConforming);
+//!    wall sources settle it in 3 rounds;
 //! 3. interior points: the leaf centres and corners of an octree over the body's box (FEAROUNDHOLE SR1408: a leaf split
 //!    while its side is past the field AT ITS CENTRE, [`Octree::Centre`]; SR1341's rule, past the field's Lipschitz lower
 //!    bound over the leaf, h(c) − (grade − 1) 0.866 side, [`Octree::LowerBound`], meshed near a small hole at 0.35 to
@@ -54,17 +62,20 @@ use geom_core::{Predicate, Tol, Vec3, insphere, orient3d};
 
 /// The estimate grid: GRID^3 cells over the body's box.
 const GRID: usize = 24;
+/// MESH-QUADRIC (SR1522): how near the unit ratio |d^2 / r^2| a node on another triangle's equatorial ball counts as on
+/// it (rounding: measured 4e-15 .. 3e-14 on the stepped shaft; a seat's band well above it and far below any real gap).
+const NEAR_TIE: f64 = 1e-9;
 /// A restart's size over the gap it must clear (a modelling bound: under sqrt 3, Ruppert's circumradius bound).
 const RESTART_GAP: f64 = 1.5;
 
 /// A surface triangle's equatorial ball: centre, squared radius.
 #[derive(Clone, Copy)]
-struct Ball {
-    c: Vec3,
-    r2: f64,
+pub(crate) struct Ball {
+    pub c: Vec3,
+    pub r2: f64,
 }
 
-fn tri_ball(a: Vec3, b: Vec3, c: Vec3) -> Ball {
+pub(crate) fn tri_ball(a: Vec3, b: Vec3, c: Vec3) -> Ball {
     let (u, v) = (b - a, c - a);
     let w = u.cross(v);
     let den = 2.0 * w.mag_sq();
@@ -301,6 +312,50 @@ enum Round {
     Done(GeneralMesh),
     /// Restart with these sources (point, size), the first where it failed, and which check failed.
     Again(Vec<(Vec3, f64)>, &'static str),
+    /// VOLMESH-THIN (LEDGER SR1539): a protection restart: the point sources of the violations at a concave corner (a
+    /// node of a face that shares an edge with the triangle's face) and one WALL source per face whose triangles a face
+    /// sharing no edge with it violated.
+    Walls(Vec<(Vec3, f64)>, Vec<Wall>, &'static str),
+}
+
+/// VOLMESH-THIN (LEDGER SR1539): a wall source: the body face `face`, the box of its failing triangles padded by their
+/// longest edge, the size asked there (`surface::Field3::add_wall`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Wall {
+    pub face: u32,
+    pub lo: Vec3,
+    pub hi: Vec3,
+    pub h: f64,
+    /// SR1542: where its least gap is.
+    pub at: Vec3,
+}
+
+/// One face's protection violations against faces it shares no edge with: their triangles' box, the least gap and the
+/// longest triangle edge among them.
+#[derive(Clone, Copy)]
+struct WallHit {
+    lo: Vec3,
+    hi: Vec3,
+    gap: f64,
+    l: f64,
+    /// SR1542: the face across the least gap and the point there (the forecast names them).
+    other: u32,
+    at: Vec3,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wall_hit(w: &mut BTreeMap<u32, WallHit>, face: u32, p: [Vec3; 3], gap: f64, l: f64, other: u32, at: Vec3) {
+    let e = w.entry(face).or_insert(WallHit { lo: p[0], hi: p[0], gap: f64::INFINITY, l: 0.0, other, at });
+    if gap < e.gap {
+        e.other = other;
+        e.at = at;
+    }
+    for q in p {
+        e.lo = Vec3::new(e.lo.x.min(q.x), e.lo.y.min(q.y), e.lo.z.min(q.z));
+        e.hi = Vec3::new(e.hi.x.max(q.x), e.hi.y.max(q.y), e.hi.z.max(q.z));
+    }
+    e.gap = e.gap.min(gap);
+    e.l = e.l.max(l);
 }
 
 /// FEAROUNDHOLE (LEDGER SR1408): how the interior octree (module doc step 3) decides a leaf is small enough.
@@ -314,16 +369,19 @@ pub enum Octree {
 }
 
 /// FEAROUNDHOLE (LEDGER SR1408): the general road's options: the restart rounds (`crate::MAX_ROUNDS` by default) and the
-/// octree rule ([`Octree::Centre`] by default).
+/// octree rule ([`Octree::Centre`] by default). VOLMESH-THIN-FILLET (SR1555): `curved_cure`, on by default, peels a flap
+/// its own surface mid nodes invert at any dihedral and relaxes what untangle leaves inverted; off, the road is the one
+/// before SR1555 (the cure's closed cases compare the two).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GeneralOptions {
     pub max_rounds: u32,
     pub octree: Octree,
+    pub curved_cure: bool,
 }
 
 impl Default for GeneralOptions {
     fn default() -> Self {
-        GeneralOptions { max_rounds: crate::MAX_ROUNDS, octree: Octree::Centre }
+        GeneralOptions { max_rounds: crate::MAX_ROUNDS, octree: Octree::Centre, curved_cure: true }
     }
 }
 
@@ -338,7 +396,7 @@ pub struct MeshProgress {
 /// Mesh `body` by the general road under `field`, `params.h` the far field: [`crate::mesh_general`] is this with
 /// `crate::MAX_ROUNDS`; a smaller `max_rounds` reaches `NotConforming` sooner (the termination test).
 pub fn mesh_general_rounds(body: &Brep, params: &MeshParams, field: &SizeField, max_rounds: u32, tol: Tol) -> Result<GeneralMesh, Refusal> {
-    mesh_general_watched(body, params, field, GeneralOptions { max_rounds, octree: Octree::Centre }, tol, &mut |_| true)
+    mesh_general_watched(body, params, field, GeneralOptions { max_rounds, ..GeneralOptions::default() }, tol, &mut |_| true)
 }
 
 /// FEAROUNDHOLE (LEDGER SR1408): the general road with its options and a watch asked at each round's start and steps,
@@ -353,6 +411,93 @@ pub fn mesh_general_watched(
     watch: &mut dyn FnMut(MeshProgress) -> bool,
 ) -> Result<GeneralMesh, Refusal> {
     let max_rounds = opts.max_rounds;
+    let (mut f, doms, lo, hi) = setup(body, params, field, tol)?;
+    let est = estimate(body, &f, lo, hi, tol);
+    if est > params.max_elements {
+        return Err(Refusal::TooLarge { elements: est, budget: params.max_elements });
+    }
+    let body_volume = brep_core::properties(body, tol)?.volume;
+    let mut log: Vec<(&'static str, u32, f64)> = Vec::new();
+    // VOLMESH-FORECAST (SR1542): where the rounds restart, by cell of the far field's size: (rounds, first point, last
+    // check, last round). The refusal names the cell the most rounds restarted at.
+    let mut places: BTreeMap<[i64; 3], (u32, Vec3, &'static str, u32)> = BTreeMap::new();
+    let cell = params.h;
+    // VOLMESH-THIN-FILLET (SR1555): the cells (of the far field's size) where an inversion restarted a round.
+    let mut inverted_at: BTreeSet<[i64; 3]> = BTreeSet::new();
+    fn mark(places: &mut BTreeMap<[i64; 3], (u32, Vec3, &'static str, u32)>, cell: f64, pts: &mut dyn Iterator<Item = Vec3>, why: &'static str, round: u32) {
+        let mut seen: BTreeSet<[i64; 3]> = BTreeSet::new();
+        for p in pts {
+            let k = [libm::floor(p.x / cell) as i64, libm::floor(p.y / cell) as i64, libm::floor(p.z / cell) as i64];
+            if seen.insert(k) {
+                let e = places.entry(k).or_insert((0, p, why, round));
+                e.0 += 1;
+                e.2 = why;
+                e.3 = round;
+            }
+        }
+    }
+    let stuck = |places: &BTreeMap<[i64; 3], (u32, Vec3, &'static str, u32)>, rounds: u32| {
+        let best = places.values().max_by(|a, b| a.0.cmp(&b.0).then(a.3.cmp(&b.3)));
+        match best {
+            Some(&(times, at, check, _)) => Refusal::NotConforming { rounds, at, check, times },
+            None => Refusal::NotConforming { rounds, at: lo, check: "conformity", times: 0 },
+        }
+    };
+    for round in 1..=max_rounds {
+        if !watch(MeshProgress { round, step: "starting a round" }) {
+            return Err(Refusal::Stopped { round });
+        }
+        match one_round(body, params, &f, &doms, lo, hi, body_volume, round, (opts.octree, opts.curved_cure, &inverted_at, cell), tol, watch)? {
+            Round::Done(mut m) => {
+                m.stats.estimate = est;
+                m.log = log;
+                return Ok(m);
+            }
+            Round::Walls(src, ws, why) => {
+                let least = src.iter().map(|x| x.1).chain(ws.iter().map(|w| w.h)).fold(f64::INFINITY, f64::min);
+                log.push((why, (src.len() + ws.len()) as u32, least));
+                mark(&mut places, cell, &mut src.iter().map(|x| x.0).chain(ws.iter().map(|w| w.at)), why, round);
+                for (p, s) in src {
+                    if !(s > tol.lin) {
+                        return Err(Refusal::NotConforming { rounds: round, at: p, check: why, times: 1 });
+                    }
+                    f.add_point(p, s);
+                }
+                for w in ws {
+                    if !(w.h > tol.lin) {
+                        return Err(Refusal::NotConforming { rounds: round, at: w.at, check: why, times: 1 });
+                    }
+                    f.add_wall(body.faces[w.face as usize].surface, w.lo, w.hi, w.h);
+                }
+            }
+            Round::Again(src, why) => {
+                log.push((why, src.len() as u32, src.iter().map(|x| x.1).fold(f64::INFINITY, f64::min)));
+                // A restart must name somewhere to refine: an empty list would repeat the round unchanged.
+                if src.is_empty() {
+                    return Err(stuck(&places, round));
+                }
+                mark(&mut places, cell, &mut src.iter().map(|x| x.0), why, round);
+                // VOLMESH-THIN-FILLET (SR1555): where an inversion restarted a round, relax may act in the next ones.
+                if why == "inverted" {
+                    for &(p, _) in &src {
+                        inverted_at.insert(cell_of(p, cell));
+                    }
+                }
+                for (p, s) in src {
+                    if !(s > tol.lin) {
+                        return Err(Refusal::NotConforming { rounds: round, at: p, check: why, times: 1 });
+                    }
+                    f.add_point(p, s);
+                }
+            }
+        }
+    }
+    Err(stuck(&places, max_rounds))
+}
+
+/// The road's set-up, shared by [`mesh_general_watched`], the forecast and the estimate: the parameters, the body read
+/// (supported surfaces and curves, face corners, edge dihedrals), the size field and the body's box (its edges sampled).
+fn setup(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<(Field3, Vec<surface::FaceDom>, Vec3, Vec3), Refusal> {
     let h = params.h;
     if !(h.is_finite() && h > 0.0) {
         return Err(Refusal::BadParam("h"));
@@ -378,7 +523,7 @@ pub fn mesh_general_watched(
         }
     }
     surface::check_body(body, tol)?;
-    let mut f = surface::resolve(body, h, field, tol)?;
+    let f = surface::resolve(body, h, field, tol)?;
     let doms: Vec<_> = (0..body.faces.len()).map(|i| surface::face_dom(body, i, tol)).collect::<Result<_, _>>()?;
     surface::check_corners(body, &doms)?;
     surface::check_edges(body, tol)?;
@@ -391,65 +536,67 @@ pub fn mesh_general_watched(
             hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
         }
     }
-    let est = estimate(body, &f, lo, hi, tol);
-    if est > params.max_elements {
-        return Err(Refusal::TooLarge { elements: est, budget: params.max_elements });
+    Ok((f, doms, lo, hi))
+}
+
+/// What the protection check found (module doc step 2): the point sources of the violations at a concave corner and,
+/// VOLMESH-THIN (SR1539), the violations between faces sharing no edge per violated face; `why` names the check.
+struct Prot {
+    again: Vec<(Vec3, f64)>,
+    walls: BTreeMap<u32, WallHit>,
+    why: &'static str,
+}
+
+impl Prot {
+    /// The wall sources (one per violated face: its failing triangles' box padded by their longest edge, at the size the
+    /// restart rule asks at the least gap).
+    fn wall_sources(&self) -> Vec<Wall> {
+        self.walls
+            .iter()
+            .map(|(&face, w)| {
+                let pad = Vec3::new(w.l, w.l, w.l);
+                Wall { face, lo: w.lo - pad, hi: w.hi + pad, h: (RESTART_GAP * w.gap).clamp(0.05 * w.l, 0.75 * w.l), at: w.at }
+            })
+            .collect()
     }
-    let body_volume = brep_core::properties(body, tol)?.volume;
-    let mut last = lo;
-    let mut log: Vec<(&'static str, u32, f64)> = Vec::new();
-    for round in 1..=max_rounds {
-        if !watch(MeshProgress { round, step: "starting a round" }) {
-            return Err(Refusal::Stopped { round });
+    /// The restart this round takes, or None when nothing is violated.
+    fn round(self) -> Option<Round> {
+        if self.again.is_empty() && self.walls.is_empty() {
+            return None;
         }
-        match one_round(body, params, &f, &doms, lo, hi, body_volume, round, opts.octree, tol, watch)? {
-            Round::Done(mut m) => {
-                m.stats.estimate = est;
-                m.log = log;
-                return Ok(m);
+        if self.walls.is_empty() {
+            return Some(Round::Again(self.again, self.why));
+        }
+        let ws = self.wall_sources();
+        Some(Round::Walls(self.again, ws, self.why))
+    }
+}
+
+/// THE PROTECTION CHECK (module doc step 2), shared by every round and the forecast.
+fn protection(body: &Brep, s: &SurfMesh, balls: &[Ball], grid: &BallGrid, lo: Vec3, hi: Vec3, tol: Tol) -> Result<Prot, Refusal> {
+    let mut again: Vec<(Vec3, f64)> = Vec::new();
+    let mut nv = 0usize;
+    // The faces sharing an edge (each face with itself too).
+    let mut adj: BTreeSet<(u32, u32)> = BTreeSet::new();
+    {
+        let mut by_edge: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for (fi, _) in body.faces.iter().enumerate() {
+            for lp in body.face_loops(fi as u32) {
+                for &ce in &body.loops[lp as usize].coedges {
+                    by_edge.entry(body.coedges[ce as usize].edge).or_default().push(fi as u32);
+                }
             }
-            Round::Again(src, why) => {
-                log.push((why, src.len() as u32, src.iter().map(|x| x.1).fold(f64::INFINITY, f64::min)));
-                // A restart must name somewhere to refine: an empty list would repeat the round unchanged.
-                let Some(first) = src.first() else { return Err(Refusal::NotConforming { rounds: round, at: last }) };
-                last = first.0;
-                for (p, s) in src {
-                    if !(s > tol.lin) {
-                        return Err(Refusal::NotConforming { rounds: round, at: p });
-                    }
-                    f.add_point(p, s);
+        }
+        for fs in by_edge.values() {
+            for &a in fs {
+                for &b in fs {
+                    adj.insert((a, b));
                 }
             }
         }
     }
-    Err(Refusal::NotConforming { rounds: max_rounds, at: last })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn one_round(
-    body: &Brep,
-    params: &MeshParams,
-    f: &Field3,
-    doms: &[surface::FaceDom],
-    lo: Vec3,
-    hi: Vec3,
-    body_volume: f64,
-    round: u32,
-    octree: Octree,
-    tol: Tol,
-    watch: &mut dyn FnMut(MeshProgress) -> bool,
-) -> Result<Round, Refusal> {
-    let mut ask = |step: &'static str| if watch(MeshProgress { round, step }) { Ok(()) } else { Err(Refusal::Stopped { round }) };
-    let max = params.max_elements;
-    let cap = usize::try_from(max.saturating_mul(4).saturating_add(4096)).unwrap_or(usize::MAX);
-    // 1. The surface.
-    let s = surface::mesh_surface(body, doms, f, max, tol)?;
-    ask("the surface")?;
-    // 2. Protection.
-    let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
-    let grid = BallGrid::new(balls.clone(), lo, hi);
-    let mut again: Vec<(Vec3, f64)> = Vec::new();
-    let mut nv = 0usize;
+    // VOLMESH-THIN (SR1539): the violations between faces sharing no edge, per violated face.
+    let mut walls: BTreeMap<u32, WallHit> = BTreeMap::new();
     // The faces each node lies on (a chain node on every face of its edge).
     let mut on: Vec<Vec<u32>> = vec![Vec::new(); s.pos.len()];
     for &(fc, t) in &s.tris {
@@ -476,33 +623,27 @@ fn one_round(
                 let nrm = (pb - pa).cross(pc - pa);
                 let gap = libm::fabs((p - pa).dot(nrm)) / nrm.mag();
                 let l = longest(pa, pb, pc);
+                nv += 1;
+                // VOLMESH-THIN (SR1539): a node of a face sharing no edge with the triangle's face (an opposite wall, a
+                // coplanar face across a rib) is a WALL: its gap is the node's distance to the triangle itself (to the
+                // plane it reads 0 across a rib's coplanar foot faces). A node of an adjacent face (a concave corner's
+                // foot) keeps the two point sources.
+                if on[v].iter().all(|&g| !adj.contains(&(g, fc))) {
+                    let gap = match geom_core::closest_point_triangle(p, pa, pb, pc, tol) {
+                        Ok((q, _)) => (q - p).mag(),
+                        Err(_) => gap,
+                    };
+                    wall_hit(&mut walls, fc, [pa, pb, pc], gap, l, on[v][0], p);
+                    continue;
+                }
                 let h = (RESTART_GAP * gap).clamp(0.05 * l, 0.75 * l);
                 again.push(((pa + pb + pc) / 3.0, h));
                 again.push((p, h));
-                nv += 1;
             }
         }
     }
     // The same, against whole triangles of faces sharing no edge with the triangle's own face (an opposite wall, a
     // nearby feature): the distance from the ball's centre to the nearest such triangle under the radius.
-    let mut adj: BTreeSet<(u32, u32)> = BTreeSet::new();
-    {
-        let mut by_edge: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        for (fi, _) in body.faces.iter().enumerate() {
-            for lp in body.face_loops(fi as u32) {
-                for &ce in &body.loops[lp as usize].coedges {
-                    by_edge.entry(body.coedges[ce as usize].edge).or_default().push(fi as u32);
-                }
-            }
-        }
-        for fs in by_edge.values() {
-            for &a in fs {
-                for &b in fs {
-                    adj.insert((a, b));
-                }
-            }
-        }
-    }
     let bound: Vec<Ball> = s
         .tris
         .iter()
@@ -526,19 +667,50 @@ fn one_round(
             let gap = (q - b.c).mag();
             if gap < r * (1.0 - 1e-9) {
                 let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
-                let l = longest(pa, pb, pc);
-                let h = (RESTART_GAP * gap).clamp(0.05 * l, 0.75 * l);
-                again.push(((pa + pb + pc) / 3.0, h));
-                again.push((q, h));
+                wall_hit(&mut walls, fk, [pa, pb, pc], gap, longest(pa, pb, pc), fu, q);
             }
         }
     }
-    if !again.is_empty() {
+    if !again.is_empty() || !walls.is_empty() {
         again.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.0.y.total_cmp(&b.0.y)).then(a.0.z.total_cmp(&b.0.z)).then(a.1.total_cmp(&b.1)));
         again.dedup_by(|a, b| a.0 == b.0);
         let why = if nv > 0 { "protection vertex" } else { "protection wall" };
-        return Ok(Round::Again(again, why));
+        if walls.is_empty() {
+            return Ok(Prot { again, walls, why });
+        }
+        return Ok(Prot { again, walls, why });
     }
+    Ok(Prot { again, walls, why: "" })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn one_round(
+    body: &Brep,
+    params: &MeshParams,
+    f: &Field3,
+    doms: &[surface::FaceDom],
+    lo: Vec3,
+    hi: Vec3,
+    body_volume: f64,
+    round: u32,
+    (octree, cure, inverted_at, cell): (Octree, bool, &BTreeSet<[i64; 3]>, f64),
+    tol: Tol,
+    watch: &mut dyn FnMut(MeshProgress) -> bool,
+) -> Result<Round, Refusal> {
+    let mut ask = |step: &'static str| if watch(MeshProgress { round, step }) { Ok(()) } else { Err(Refusal::Stopped { round }) };
+    let max = params.max_elements;
+    let cap = usize::try_from(max.saturating_mul(4).saturating_add(4096)).unwrap_or(usize::MAX);
+    // 1. The surface.
+    let s = surface::mesh_surface(body, doms, f, max, tol)?;
+    ask("the surface")?;
+    // 2. Protection.
+    let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
+    let grid = BallGrid::new(balls.clone(), lo, hi);
+    if let Some(r) = protection(body, &s, &balls, &grid, lo, hi, tol)?.round() {
+        return Ok(r);
+    }
+    // The tiling check's restarts (step 5).
+    let mut again: Vec<(Vec3, f64)> = Vec::new();
     // 3. Interior points; 4. Delaunay.
     let inner = interior(body, f, &grid, lo, hi, cap, octree, tol)?;
     let mut d = Del::new(lo, hi, cap)?;
@@ -567,6 +739,7 @@ fn one_round(
     let faces = d.faces();
     let gid = |v: u32| v + 4;
     let mut surf: BTreeMap<[u32; 3], u32> = BTreeMap::new();
+    let mut untiled: Vec<usize> = Vec::new();
     for g in tie_groups(&s)? {
         let face = s.tris[g[0]].0;
         let mut verts: Vec<u32> = g.iter().flat_map(|&k| s.tris[k].1).collect();
@@ -597,6 +770,10 @@ fn one_round(
         }
         let got: f64 = found.iter().map(|k| area3(d.pts[k[0] as usize], d.pts[k[1] as usize], d.pts[k[2] as usize])).sum();
         if libm::fabs(got - area) > 1e-9 * area {
+            if g.len() == 1 {
+                untiled.push(g[0]);
+                continue;
+            }
             let t = s.tris[g[0]].1;
             let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
             again.push(((pa + pb + pc) / 3.0, 0.5 * longest(pa, pb, pc)));
@@ -604,6 +781,60 @@ fn one_round(
         }
         for key in found {
             surf.insert(key, face);
+        }
+    }
+    // MESH-QUADRIC (SR1522): THE NEAR TIE. Two untiled triangles of one face across an edge whose apexes each lie on the
+    // other's equatorial ball to rounding (|d^2 / r^2 - 1| <= NEAR_TIE) are four points cocircular in exact arithmetic
+    // and not in floating point (chain nodes on one circle, a graded grid's near-rectangle): the face's 2D CDT and
+    // del3's exact insphere then choose different diagonals. When BOTH triangles of the other diagonal are Delaunay
+    // faces, they are the face's surface triangles (the tie group's rule: the group tiled by Delaunay faces among its own
+    // nodes). Measured: the stepped shaft's bottom disc and its r 8 wall beside the fillet restarted for tiling every
+    // round at 4 pieces per quarter turn, each untiled triangle with one such node at 1 - 4e-15 of its ball. Every other
+    // untiled triangle restarts the round as before. SCOPED to a body with a cone or torus face, so every plane / cylinder
+    // mesh is the one it was, bit for bit (the seat's condition); applied to every body it moves three of tests/quadric.rs's
+    // eleven pinned meshes (the plate minus r 5 at 4 pieces per quarter turn 10,101 -> 9,290 tetrahedra, the plate at 8,
+    // the round pocket), each by a tiling restart it no longer needs: owed VOLMESH-NEAR-TIE for the seat to rule.
+    let quadric = body.faces.iter().any(|f| matches!(f.surface, Surface::Cone { .. } | Surface::Torus { .. }));
+    let mut taken = vec![!quadric; s.tris.len()];
+    let near = |a: u32, b: u32, c: u32, x: u32| {
+        let bl = tri_ball(s.pos[a as usize], s.pos[b as usize], s.pos[c as usize]);
+        libm::fabs((s.pos[x as usize] - bl.c).mag_sq() / bl.r2 - 1.0) <= NEAR_TIE
+    };
+    for &k1 in &untiled {
+        for &k2 in &untiled {
+            if k1 >= k2 || taken[k1] || taken[k2] || s.tris[k1].0 != s.tris[k2].0 {
+                continue;
+            }
+            let (t1, t2) = (s.tris[k1].1, s.tris[k2].1);
+            let shared: Vec<u32> = t1.iter().copied().filter(|x| t2.contains(x)).collect();
+            if shared.len() != 2 {
+                continue;
+            }
+            let (a, b) = (shared[0], shared[1]);
+            let c = t1.iter().copied().find(|x| !shared.contains(x)).ok_or(Refusal::Undecidable)?;
+            let e = t2.iter().copied().find(|x| !shared.contains(x)).ok_or(Refusal::Undecidable)?;
+            if !(near(a, b, c, e) && near(a, b, e, c)) {
+                continue;
+            }
+            let key = |x: u32, y: u32, z: u32| {
+                let mut k = [gid(x), gid(y), gid(z)];
+                k.sort_unstable();
+                k
+            };
+            let (n1, n2) = (key(a, c, e), key(b, c, e));
+            if faces.contains_key(&n1) && faces.contains_key(&n2) {
+                surf.insert(n1, s.tris[k1].0);
+                surf.insert(n2, s.tris[k1].0);
+                taken[k1] = true;
+                taken[k2] = true;
+            }
+        }
+    }
+    for &k in &untiled {
+        if !taken[k] || !quadric {
+            let t = s.tris[k].1;
+            let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
+            again.push(((pa + pb + pc) / 3.0, 0.5 * longest(pa, pb, pc)));
         }
     }
     if !again.is_empty() {
@@ -699,7 +930,8 @@ fn one_round(
     // 7b. Sliver relocation (module doc step 7): only interior points move; the topology is kept.
     let smoothed = relocate(&mut d, &ins, 4 + s.pos.len() as u32)?;
     // 7c. Sliver peeling: a chord sliver on a curved face leaves the inside.
-    let peeled = peel(body, &d, &mut inside, &mut surf, 4 + s.pos.len() as u32)?;
+    let (peeled, flaps) = peel(body, &s, &d, &mut inside, &mut surf, 4 + s.pos.len() as u32, cure)?;
+    let peeled_inverted = flaps.len() as u32;
     let ins: Vec<u32> = d.tets().filter(|&t| inside[t as usize]).collect();
     // Surface edges -> their face (the face mesh the triangle came from).
     let mut sedge: BTreeMap<(u32, u32), u32> = BTreeMap::new();
@@ -767,6 +999,10 @@ fn one_round(
     let mut vols: Vec<f64> = Vec::with_capacity(ins.len());
     let mut vlin = 0.0;
     let mut inverted: Vec<(Vec3, f64)> = Vec::new();
+    // VOLMESH-THIN-FILLET (SR1555): each mid node's local radius, and the elements still inverted after untangle.
+    let mut rad: BTreeMap<u32, f64> = BTreeMap::new();
+    let mut bad: Vec<usize> = Vec::new();
+    let mut bad_src: Vec<(Vec3, f64)> = Vec::new();
     ask("quadratic nodes")?;
     for (e, &t) in ins.iter().enumerate() {
         let v = d.tv[t as usize];
@@ -783,6 +1019,7 @@ fn one_round(
                     nodes.push(p);
                     let id = (nodes.len() - 1) as u32;
                     mids.insert(key, id);
+                    rad.insert(id, local_radius(body, &s, &sedge, key, p));
                     id
                 }
             };
@@ -792,18 +1029,82 @@ fn one_round(
         match t10_check(e as u32, &x) {
             Ok(vol) => vols.push(vol),
             Err(_) => {
-                // Every inverted element of the round becomes a source (half its longest edge), not only the first.
-                if round >= crate::MAX_ROUNDS {
-                    return Err(Refusal::ElementInverted { element: e as u32 });
-                }
+                bad.push(e);
                 let c = (x[0] + x[1] + x[2] + x[3]) / 4.0;
-                let h = longest(x[0], x[1], x[2]).max(longest(x[0], x[1], x[3]));
-                inverted.push((c, 0.5 * h));
+                bad_src.push((c, 0.5 * longest(x[0], x[1], x[2]).max(longest(x[0], x[1], x[3]))));
                 vols.push(0.0);
             }
         }
         vlin += (x[1] - x[0]).dot((x[2] - x[0]).cross(x[3] - x[0])) / 6.0;
         tets.push(tt);
+    }
+    // VOLMESH-THIN-FILLET (SR1555): RELAX, after peel and untangle: an element still inverted has its curved mid nodes moved
+    // toward their chords by the least fraction that makes it valid (curved::relax), every element sharing a moved node
+    // checked again, to a fixed point; a move past RELAX_MAX_SHARE of the local radius is not taken. What stays inverted
+    // becomes a source (half its longest edge), every one, and the round restarts; at the last round it is refused by
+    // name: MidNodeMove when a move past the share was what it needed, else ElementInverted.
+    let mut moved: BTreeMap<u32, (Vec3, f64)> = BTreeMap::new();
+    let mut refused: Option<(Vec3, f64, f64)> = None;
+    if !bad.is_empty() {
+        let mut users: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        for (e, tt) in tets.iter().enumerate() {
+            for &n in &tt[4..] {
+                users.entry(n).or_default().push(e);
+            }
+        }
+        let mut affected: BTreeSet<usize> = bad.iter().copied().collect();
+        let mut todo = if cure { bad.clone() } else { Vec::new() };
+        for _pass in 0..8 {
+            if todo.is_empty() {
+                break;
+            }
+            let mut next: BTreeSet<usize> = BTreeSet::new();
+            for &e in &todo {
+                // Restarts first: relax acts only where an inversion already restarted an earlier round (the walk SR1554
+                // measured, round after round at one place); a body one restart settles keeps that road's mesh.
+                let c = (0..4).fold(Vec3::ZERO, |a, k| a + nodes[tets[e][k] as usize]) / 4.0;
+                if !recurs(inverted_at, c, cell) {
+                    continue;
+                }
+                match relax(&mut nodes, &tets[e], &mut moved, &rad) {
+                    Ok(ns) => {
+                        for n in ns {
+                            next.extend(users[&n].iter().copied());
+                        }
+                    }
+                    Err(r) => {
+                        refused.get_or_insert(r);
+                    }
+                }
+            }
+            affected.extend(next.iter().copied());
+            let xs = |u: usize| -> [Vec3; 10] { core::array::from_fn(|k| nodes[tets[u][k] as usize]) };
+            todo = next.into_iter().filter(|&u| t10_check(u as u32, &xs(u)).is_err()).collect();
+            if todo.is_empty() {
+                break;
+            }
+        }
+        for &e in &affected {
+            let x: [Vec3; 10] = core::array::from_fn(|k| nodes[tets[e][k] as usize]);
+            match t10_check(e as u32, &x) {
+                Ok(vol) => vols[e] = vol,
+                Err(_) => {
+                    if round >= crate::MAX_ROUNDS {
+                        return Err(match refused {
+                            Some((at, off, radius)) => Refusal::MidNodeMove { at, off, radius },
+                            None => Refusal::ElementInverted { element: e as u32 },
+                        });
+                    }
+                    inverted.push((x[0], 0.0));
+                }
+            }
+        }
+    }
+    // ALL OR NOTHING (SR1555): a round the cure does not complete restarts with exactly the sources the road before it
+    // adds (each flap peeled for its inversion and each element inverted after untangle, at half its longest edge), so a
+    // cure that does not finish a round leaves no trace on the rounds after it.
+    if !inverted.is_empty() {
+        inverted = flaps.iter().chain(bad_src.iter()).copied().collect();
     }
     if !inverted.is_empty() {
         return Ok(Round::Again(inverted, "inverted"));
@@ -824,12 +1125,17 @@ fn one_round(
         let m = |p: u32, q: u32| mids[&(p.min(q), p.max(q))];
         let six = [cmap[&a], cmap[&b], cmap[&c], m(a, b), m(b, c), m(c, a)];
         let bf = &body.faces[face as usize];
-        if six.iter().any(|&n| !(bf.surface.distance(nodes[n as usize]) <= tol.lin)) {
+        // A moved mid node (SR1555) sits off its face by its stated move, never more.
+        let allowed = |n: u32| moved.get(&n).map(|&(p, _)| (nodes[n as usize] - p).mag()).unwrap_or(0.0) + tol.lin;
+        if six.iter().any(|&n| !(bf.surface.distance(nodes[n as usize]) <= allowed(n))) {
             return Err(Refusal::Untagged { triangle: tri as u32 });
         }
         boundary.push(BoundaryTri { nodes: six, element: elem[&tin], face: bf.id, src: None });
     }
-    let mesh = VolMesh { nodes, corners, tets, boundary, body: body.clone() };
+    let off: Vec<crate::OffSurface> = moved.iter().map(|(&node, &(p, radius))| crate::OffSurface { node, off: (nodes[node as usize] - p).mag(), radius }).collect();
+    let (relax_max, relax_share) = off.iter().fold((0.0f64, 0.0f64), |(m, s), o| (m.max(o.off), s.max(o.off / o.radius)));
+    let relaxed = off.len() as u32;
+    let mesh = VolMesh { nodes, corners, tets, boundary, body: body.clone(), moved: off };
     let stats = GeneralStats {
         nodes: mesh.nodes.len() as u32,
         corners,
@@ -849,6 +1155,10 @@ fn one_round(
         relocated: smoothed,
         untangled,
         peeled,
+        peeled_inverted,
+        relaxed,
+        relax_max,
+        relax_share,
         bad_before,
         bad_after,
         estimate: 0,
@@ -945,10 +1255,14 @@ fn relocate(d: &mut Del, ins: &[u32], first_free: u32) -> Result<u32, Refusal> {
 /// band between the cylinder and its chords (a quad of four cylinder nodes, both diagonals). It is peeled: it leaves the
 /// inside, and its other two faces (the quad's other diagonal, both inside-adjacent) become that face's surface
 /// triangles. Every node stays ON the cylinder, the Name is the same face's, the mesh volume moves by the sliver's own
-/// (inside the chord band); repeated while one is found. Returns the count.
-fn peel(body: &Brep, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3], u32>, first_free: u32) -> Result<u32, Refusal> {
+/// (inside the chord band); repeated while one is found. VOLMESH-THIN-FILLET (SR1555): a flap of the same shape over
+/// the dihedral bound is peeled too when its T10, with its mid nodes on the surface, is inverted (the flaps on a concave
+/// fillet untangle cannot reach: it has no interior vertex). Returns (the count, of which taken for the inversion).
+fn peel(body: &Brep, s: &SurfMesh, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3], u32>, first_free: u32, cure: bool) -> Result<(u32, Vec<(Vec3, f64)>), Refusal> {
     let faces = d.faces();
     let mut count = 0u32;
+    // SR1555: each flap peeled for its inversion, as the source the round's restart would have added for it.
+    let mut for_inversion: Vec<(Vec3, f64)> = Vec::new();
     loop {
         let mut done = true;
         for t in d.tets() {
@@ -959,7 +1273,8 @@ fn peel(body: &Brep, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3],
             if v.iter().any(|&x| x < 4 || x >= first_free) {
                 continue;
             }
-            if quality(v.map(|x| d.pts[x as usize])).1 >= QUALITY_DIHEDRAL_DEG {
+            let low = quality(v.map(|x| d.pts[x as usize])).1 < QUALITY_DIHEDRAL_DEG;
+            if !low && !cure {
                 continue;
             }
             let keys: Vec<[u32; 3]> = (0..4)
@@ -974,8 +1289,29 @@ fn peel(body: &Brep, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3],
                 continue;
             }
             let face = on[0].1;
-            if !matches!(body.faces[face as usize].surface, Surface::Cylinder { .. }) {
+            // MESH-QUADRIC (SR1522): any curved face (a plane has no chord band).
+            if matches!(body.faces[face as usize].surface, Surface::Plane { .. }) {
                 continue;
+            }
+            // SR1555: over the dihedral bound, only a flap its own surface mid nodes invert.
+            if !low {
+                let mut se: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+                for o in &on {
+                    let k = keys[o.0];
+                    for (a, b) in [(k[0], k[1]), (k[1], k[2]), (k[0], k[2])] {
+                        se.insert((a, b), face);
+                    }
+                }
+                let mut x = [Vec3::ZERO; 10];
+                for i in 0..4 {
+                    x[i] = d.pts[v[i] as usize];
+                }
+                for (slot, &(i, j)) in TET_EDGES.iter().enumerate() {
+                    x[4 + slot] = mid_node(body, s, d, &se, (v[i].min(v[j]), v[i].max(v[j])));
+                }
+                if t10_score(&x) > 0.0 {
+                    continue;
+                }
             }
             // The other two faces must each border an inside tetrahedron (they become the boundary).
             let others: Vec<usize> = (0..4).filter(|&i| on.iter().all(|o| o.0 != i)).collect();
@@ -996,170 +1332,91 @@ fn peel(body: &Brep, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3],
                 surf.insert(keys[i], face);
             }
             count += 1;
+            if !low {
+                let p = v.map(|q| d.pts[q as usize]);
+                for_inversion.push(((p[0] + p[1] + p[2] + p[3]) / 4.0, 0.5 * longest(p[0], p[1], p[2]).max(longest(p[0], p[1], p[3]))));
+            }
             done = false;
         }
         if done || count > 1_000_000 {
-            return Ok(count);
+            return Ok((count, for_inversion));
         }
     }
 }
 
-/// The T10 of the inside tetrahedron `t` at the current positions (corners first, mids by `mid_node`).
-fn t10_of(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32, u32), u32>, t: u32) -> [Vec3; 10] {
-    let v = d.tv[t as usize];
-    let mut x = [Vec3::ZERO; 10];
-    for i in 0..4 {
-        x[i] = d.pts[v[i] as usize];
-    }
-    for (slot, &(i, j)) in TET_EDGES.iter().enumerate() {
-        x[4 + slot] = mid_node(body, s, d, sedge, (v[i].min(v[j]), v[i].max(v[j])));
-    }
-    x
-}
-
-/// The curved element's worst Jacobian, scale-free: the least det J over the corners and the quadrature points of
-/// `t10_check`, over (6 x the straight volume) (1 for a straight element; at or under 0 inverted).
-fn t10_score(x: &[Vec3; 10]) -> f64 {
-    let v6 = (x[1] - x[0]).dot((x[2] - x[0]).cross(x[3] - x[0]));
-    if !(v6 > 0.0) {
-        return -1.0;
-    }
-    let mut m = f64::INFINITY;
-    for l in [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]] {
-        m = m.min(t10_det(x, l));
-    }
-    for (l, _) in tet_points() {
-        m = m.min(t10_det(x, l));
-    }
-    m / v6
-}
-
-/// UNTANGLING (the curved half of the sliver step): an inside element whose T10, with its mid nodes ON the curved
-/// surface, is inverted at a corner or a quadrature point (a thin element whose edge or face lies on a concave wall,
-/// pushed through by the sagitta) has each of its INTERIOR vertices (whose edges are straight) moved by `relocate`'s
-/// search (26 directions x 4 steps) to raise the least scaled Jacobian (`t10_score`) over the vertex's star, keeping
-/// every star element positive by exact orient3d and its smallest dihedral at or over MIN_GENERAL_DIHEDRAL_DEG; 8
-/// sweeps at most. An element it cannot untangle (no interior vertex, or no move helps) is left to the round's
-/// restart. Returns the moves made.
-fn untangle(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedge: &BTreeMap<(u32, u32), u32>, first_free: u32) -> Result<u32, Refusal> {
-    let mut star: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for &t in ins {
-        for &v in &d.tv[t as usize] {
-            if v >= first_free {
-                star.entry(v).or_default().push(t);
-            }
-        }
-    }
-    let score = |d: &Del, ts: &[u32]| -> f64 { ts.iter().map(|&t| t10_score(&t10_of(body, s, d, sedge, t))).fold(f64::INFINITY, f64::min) };
-    let admissible = |d: &Del, ts: &[u32]| -> Result<bool, Refusal> {
-        for &t in ts {
-            let p = d.tv[t as usize].map(|v| d.pts[v as usize]);
-            if crate::del3::vol(p[0], p[1], p[2], p[3])? != 1 || quality(p).1 < MIN_GENERAL_DIHEDRAL_DEG {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    };
-    let mut dirs: Vec<Vec3> = Vec::new();
-    for i in -1i32..=1 {
-        for j in -1i32..=1 {
-            for k in -1i32..=1 {
-                if (i, j, k) != (0, 0, 0) {
-                    let v = Vec3::new(i as f64, j as f64, k as f64);
-                    dirs.push(v / v.mag());
-                }
-            }
-        }
-    }
-    let mut moves = 0u32;
-    for _sweep in 0..8 {
-        let bad: Vec<u32> = ins.iter().copied().filter(|&t| t10_score(&t10_of(body, s, d, sedge, t)) <= 0.0).collect();
-        if bad.is_empty() {
-            break;
-        }
-        let mut changed = false;
-        for t in bad {
-            for v in d.tv[t as usize] {
-                let Some(ts) = star.get(&v) else { continue };
-                let x0 = d.pts[v as usize];
-                let mut len = 0.0;
-                let mut cnt = 0.0;
-                for &u in ts {
-                    for &w in &d.tv[u as usize] {
-                        if w != v {
-                            len += (d.pts[w as usize] - x0).mag();
-                            cnt += 1.0;
-                        }
-                    }
-                }
-                let len = len / cnt;
-                let mut best = (score(d, ts), x0);
-                for step in [0.25, 0.0625, 0.015625, 0.00390625] {
-                    for &dir in &dirs {
-                        let x = best.1 + dir * (step * len);
-                        d.pts[v as usize] = x;
-                        let q = score(d, ts);
-                        if q > best.0 && admissible(d, ts)? {
-                            best = (q, x);
-                        }
-                    }
-                    d.pts[v as usize] = best.1;
-                }
-                if best.1 != x0 {
-                    moves += 1;
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    Ok(moves)
-}
-
-/// The mid node of the tetrahedron edge `key` (del3 ids; surface nodes are id - 4 in the surface mesh).
-fn mid_node(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32, u32), u32>, key: (u32, u32)) -> Vec3 {
-    let (pa, pb) = (d.pts[key.0 as usize], d.pts[key.1 as usize]);
-    let straight = (pa + pb) * 0.5;
-    let Some(&face) = sedge.get(&key) else { return straight };
-    let (ga, gb) = (key.0 - 4, key.1 - 4);
-    if let Some(&(e, ta, tb)) = s.segs.get(&(ga.min(gb), ga.max(gb))) {
-        return body.edges[e as usize].curve.point(0.5 * (ta + tb));
-    }
-    match body.faces[face as usize].surface {
-        Surface::Cylinder { f, .. } => {
-            let u = |p: Vec3| {
-                let (a, b, _) = f.local(p);
-                libm::atan2(b, a)
-            };
-            let (ua, ub) = (u(pa), u(pb));
-            let mut du = ub - ua;
-            while du > PI {
-                du -= TAU;
-            }
-            while du < -PI {
-                du += TAU;
-            }
-            let v = 0.5 * ((pa - f.o).dot(f.z) + (pb - f.o).dot(f.z));
-            body.faces[face as usize].surface.point(ua + 0.5 * du, v)
-        }
-        _ => straight,
-    }
-}
+// VOLMESH-THIN-FILLET (SR1555): the curved half lives in general_curved.rs (a pure move under the file cap).
+#[path = "general_curved.rs"]
+mod curved;
+use curved::{local_radius, mid_node, relax, t10_score, untangle};
 
 /// The estimate (for the caller's print and the budget test).
 pub(crate) fn estimate_of(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<u64, Refusal> {
-    surface::check_body(body, tol)?;
-    let f = surface::resolve(body, params.h, field, tol)?;
-    let vpos: Vec<Vec3> = body.vertices.iter().map(|v| v.p).collect();
-    let (mut lo, mut hi) = bbox(&vpos);
-    for e in &body.edges {
-        for k in 0..=16 {
-            let p = e.curve.point(e.t0 + (e.t1 - e.t0) * k as f64 / 16.0);
-            lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
-            hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+    let (f, _, lo, hi) = setup(body, params, field, tol)?;
+    Ok(estimate(body, &f, lo, hi, tol))
+}
+
+/// A face's durable word (brep_core `face_ref`); a face a boolean split shares its source's word with the other piece,
+/// so it is that word and how many faces it names (a person finds it by the word and the place).
+fn face_word(body: &Brep, slot: u32) -> alloc::string::String {
+    let src = || crate::Ref::Face(body.faces[slot as usize].src.clone()).to_word();
+    match body.face_ref(slot) {
+        Ok(r) => r.to_word(),
+        Err(crate::NameRefusal::Ambiguous { count, .. }) => alloc::format!("{} (one of the {count} faces that word names)", src()),
+        Err(_) => src(),
+    }
+}
+
+/// VOLMESH-FORECAST (LEDGER SR1542): `crate::general_forecast`. One surface mesh and the protection check (the round's
+/// own [`protection`]) put the walls the first round would find in the field, then the a-priori [`estimate`]; the walls are
+/// listed thinnest first, one per pair of faces.
+pub(crate) fn forecast(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<crate::Forecast, Refusal> {
+    let (mut f, doms, lo, hi) = setup(body, params, field, tol)?;
+    let s = surface::mesh_surface(body, &doms, &f, params.max_elements, tol)?;
+    let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
+    let grid = BallGrid::new(balls.clone(), lo, hi);
+    let prot = protection(body, &s, &balls, &grid, lo, hi, tol)?;
+    let ws = prot.wall_sources();
+    let mut notes: Vec<(f64, [u32; 2], Vec3, f64)> = Vec::new();
+    for (w, (&face, hit)) in ws.iter().zip(prot.walls.iter()) {
+        let pair = [face.min(hit.other), face.max(hit.other)];
+        match notes.iter_mut().find(|n| n.1 == pair) {
+            Some(n) if hit.gap < n.0 => *n = (hit.gap, pair, hit.at, n.3.min(w.h)),
+            Some(n) => n.3 = n.3.min(w.h),
+            None => notes.push((hit.gap, pair, hit.at, w.h)),
         }
     }
-    Ok(estimate(body, &f, lo, hi, tol))
+    notes.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    for &(p, h) in &prot.again {
+        if h > tol.lin {
+            f.add_point(p, h);
+        }
+    }
+    for w in &ws {
+        if w.h > tol.lin {
+            f.add_wall(body.faces[w.face as usize].surface, w.lo, w.hi, w.h);
+        }
+    }
+    let elements = estimate(body, &f, lo, hi, tol);
+    let walls: Vec<crate::WallNote> = notes
+        .iter()
+        .map(|&(gap, pair, at, h)| crate::WallNote { faces: [face_word(body, pair[0]), face_word(body, pair[1])], gap, at, h })
+        .collect();
+    if elements > params.max_elements {
+        return Err(match walls.first() {
+            Some(w) => Refusal::ThinWall { faces: w.faces.clone(), gap: w.gap, at: w.at, h: w.h, elements, budget: params.max_elements },
+            None => Refusal::TooLarge { elements, budget: params.max_elements },
+        });
+    }
+    Ok(crate::Forecast { elements, walls })
+}
+
+/// VOLMESH-THIN-FILLET (SR1555): the cell of the far field's size a point is in.
+fn cell_of(p: Vec3, cell: f64) -> [i64; 3] {
+    [libm::floor(p.x / cell) as i64, libm::floor(p.y / cell) as i64, libm::floor(p.z / cell) as i64]
+}
+
+/// VOLMESH-THIN-FILLET (SR1555): whether `p`'s cell or one beside it is where an inversion already restarted a round.
+fn recurs(at: &BTreeSet<[i64; 3]>, p: Vec3, cell: f64) -> bool {
+    let k = cell_of(p, cell);
+    (-1..=1).any(|i| (-1..=1).any(|j| (-1..=1).any(|l| at.contains(&[k[0] + i, k[1] + j, k[2] + l]))))
 }

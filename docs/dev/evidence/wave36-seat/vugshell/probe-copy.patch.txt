@@ -1,0 +1,146 @@
+--- /home/user/exec/vugshell/unaos/libs/cad/volmesh_core/src/general.rs	2026-12-17 19:39:09.481236873 +0000
++++ volmesh_probe/src/general.rs	2026-12-17 20:18:03.839890569 +0000
+@@ -919,7 +919,7 @@
+     // 7b. Sliver relocation (module doc step 7): only interior points move; the topology is kept.
+     let smoothed = relocate(&mut d, &ins, 4 + s.pos.len() as u32)?;
+     // 7c. Sliver peeling: a chord sliver on a curved face leaves the inside.
+-    let peeled = peel(body, &d, &mut inside, &mut surf, 4 + s.pos.len() as u32)?;
++    let peeled = peel(body, &s, &d, &mut inside, &mut surf, 4 + s.pos.len() as u32)?;
+     let ins: Vec<u32> = d.tets().filter(|&t| inside[t as usize]).collect();
+     // Surface edges -> their face (the face mesh the triangle came from).
+     let mut sedge: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+@@ -1009,9 +1009,18 @@
+             tt[4 + slot] = id;
+         }
+         let x: [Vec3; 10] = core::array::from_fn(|k| nodes[tt[k] as usize]);
++        let mut x = x;
++        if t10_check(e as u32, &x).is_err() && std::env::var("CURE").map(|c| c.contains("relax")).unwrap_or(false) {
++            let mut straight = x;
++            for (k, &(i, j)) in TET_EDGES.iter().enumerate() { straight[4 + k] = (x[i] + x[j]) * 0.5; }
++            let mut a = 0.0;
++            for k in (0..=40).rev() { let f = k as f64 / 40.0; let mut y = straight; for m in 4..10 { y[m] = straight[m] + (x[m] - straight[m]) * f; } if t10_score(&y) > 0.0 { a = f; break; } }
++            for m in 4..10 { let y = straight[m] + (x[m] - straight[m]) * a; let off = (y - x[m]).mag(); if off > 0.0 { RELAX_MAX.with(|c| c.set(c.get().max(off))); RELAXED.with(|c| c.set(c.get() + 1)); } nodes[tt[m] as usize] = y; x[m] = y; }
++        }
+         match t10_check(e as u32, &x) {
+             Ok(vol) => vols.push(vol),
+             Err(_) => {
++                probe_inverted(body, &s, &d, &sedge, &v, &x, 4 + s.pos.len() as u32, round);
+                 // Every inverted element of the round becomes a source (half its longest edge), not only the first.
+                 if round >= crate::MAX_ROUNDS {
+                     return Err(Refusal::ElementInverted { element: e as u32 });
+@@ -1025,6 +1034,13 @@
+         vlin += (x[1] - x[0]).dot((x[2] - x[0]).cross(x[3] - x[0])) / 6.0;
+         tets.push(tt);
+     }
++    if std::env::var("PROBE").is_ok() { std::eprintln!("ROUND {round}: {} elements, {} inverted after untangle ({} untangle moves)", ins.len(), inverted.len(), untangled); }
++    if std::env::var("CURE").map(|c| c.contains("relax")).unwrap_or(false) {
++        // a relaxed mid node is shared: every element is checked again at the final positions
++        let mut again = 0u32;
++        for (e, tt) in tets.iter().enumerate() { let x: [Vec3; 10] = core::array::from_fn(|k| nodes[tt[k] as usize]); if t10_check(e as u32, &x).is_err() { again += 1; let c = (x[0]+x[1]+x[2]+x[3])/4.0; inverted.push((c, 0.5 * longest(x[0], x[1], x[2]))); } }
++        if std::env::var("PROBE").is_ok() { std::eprintln!("RELAX round {round}: {} mid nodes moved, largest move off the surface {:.5} mm, {again} elements inverted at the final positions", RELAXED.with(|c| c.get()), RELAX_MAX.with(|c| c.get())); }
++    }
+     if !inverted.is_empty() {
+         return Ok(Round::Again(inverted, "inverted"));
+     }
+@@ -1044,6 +1060,7 @@
+         let m = |p: u32, q: u32| mids[&(p.min(q), p.max(q))];
+         let six = [cmap[&a], cmap[&b], cmap[&c], m(a, b), m(b, c), m(c, a)];
+         let bf = &body.faces[face as usize];
++        if std::env::var("CURE").map(|c| c.contains("relax")).unwrap_or(false) { for &n in &six { OFFSURF.with(|c| c.set(c.get().max(bf.surface.distance(nodes[n as usize])))); } } else
+         if six.iter().any(|&n| !(bf.surface.distance(nodes[n as usize]) <= tol.lin)) {
+             return Err(Refusal::Untagged { triangle: tri as u32 });
+         }
+@@ -1166,7 +1183,8 @@
+ /// inside, and its other two faces (the quad's other diagonal, both inside-adjacent) become that face's surface
+ /// triangles. Every node stays ON the cylinder, the Name is the same face's, the mesh volume moves by the sliver's own
+ /// (inside the chord band); repeated while one is found. Returns the count.
+-fn peel(body: &Brep, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3], u32>, first_free: u32) -> Result<u32, Refusal> {
++fn peel(body: &Brep, s: &SurfMesh, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3], u32>, first_free: u32) -> Result<u32, Refusal> {
++    let cure_peel = std::env::var("CURE").map(|c| c.contains("peel")).unwrap_or(false);
+     let faces = d.faces();
+     let mut count = 0u32;
+     loop {
+@@ -1179,7 +1197,8 @@
+             if v.iter().any(|&x| x < 4 || x >= first_free) {
+                 continue;
+             }
+-            if quality(v.map(|x| d.pts[x as usize])).1 >= QUALITY_DIHEDRAL_DEG {
++            let low = quality(v.map(|x| d.pts[x as usize])).1 < QUALITY_DIHEDRAL_DEG;
++            if !low && !cure_peel {
+                 continue;
+             }
+             let keys: Vec<[u32; 3]> = (0..4)
+@@ -1198,6 +1217,15 @@
+             if matches!(body.faces[face as usize].surface, Surface::Plane { .. }) {
+                 continue;
+             }
++            if !low {
++                let mut se: BTreeMap<(u32, u32), u32> = BTreeMap::new();
++                for o in &on { let k = keys[o.0]; for (a, b) in [(k[0], k[1]), (k[1], k[2]), (k[0], k[2])] { se.insert((a, b), face); } }
++                let mut x = [Vec3::ZERO; 10];
++                for i in 0..4 { x[i] = d.pts[v[i] as usize]; }
++                for (slot, &(i, j)) in TET_EDGES.iter().enumerate() { x[4 + slot] = mid_node(body, s, d, &se, (v[i].min(v[j]), v[i].max(v[j]))); }
++                if t10_score(&x) > 0.0 { continue; }
++                if std::env::var("PROBE").is_ok() { std::eprintln!("PEEL inverted flap dihedral {:.2}", quality(v.map(|q| d.pts[q as usize])).1); }
++            }
+             // The other two faces must each border an inside tetrahedron (they become the boundary).
+             let others: Vec<usize> = (0..4).filter(|&i| on.iter().all(|o| o.0 != i)).collect();
+             let ok = others.iter().all(|&i| {
+@@ -1445,3 +1473,37 @@
+     }
+     Ok(crate::Forecast { elements, walls })
+ }
++
++
++// ---- PROBE (scratch only, never product): what an inverted curved element is ----
++fn probe_inverted(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32, u32), u32>, v: &[u32; 4], x: &[Vec3; 10], first_free: u32, round: u32) {
++    if std::env::var("PROBE").is_err() { return; }
++    let kind = |f: u32| match body.faces[f as usize].surface { Surface::Plane{..}=>"P", Surface::Cylinder{..}=>"C", Surface::Torus{..}=>"T", Surface::Cone{..}=>"K", Surface::Sphere{..}=>"S" };
++    let interior = v.iter().filter(|&&q| q >= first_free).count();
++    let mut straight = *x;
++    let mut sag_max = 0.0f64; let mut edges = std::string::String::new();
++    for (k, &(i, j)) in TET_EDGES.iter().enumerate() {
++        let key = (v[i].min(v[j]), v[i].max(v[j]));
++        let m = (x[i] + x[j]) * 0.5;
++        straight[4 + k] = m;
++        let sag = (x[4 + k] - m).mag();
++        let len = (x[i] - x[j]).mag();
++        let on = match sedge.get(&key) { Some(&f) => { let g = (key.0.wrapping_sub(4), key.1.wrapping_sub(4)); if s.segs.contains_key(&(g.0.min(g.1), g.0.max(g.1))) { alloc::format!("E{}", kind(f)) } else { alloc::format!("{}{}", kind(f), f) } }, None => "-".into() };
++        if sag > 0.0 { sag_max = sag_max.max(sag); }
++        edges.push_str(&alloc::format!(" {on}:len{len:.3}/sag{sag:.4}"));
++    }
++    let p = [x[0], x[1], x[2], x[3]];
++    let q = quality(p);
++    let v6 = (x[1]-x[0]).dot((x[2]-x[0]).cross(x[3]-x[0]));
++    // heights: each corner's distance to the opposite face's plane; the least
++    let mut hmin = f64::INFINITY;
++    for i in 0..4 { let o: std::vec::Vec<usize> = (0..4).filter(|&j| j != i).collect(); let n = (p[o[1]]-p[o[0]]).cross(p[o[2]]-p[o[0]]); let h = (p[i]-p[o[0]]).dot(n).abs()/n.mag(); hmin = hmin.min(h); }
++    // the largest fraction of the curvature displacement the element takes with det J > 0
++    let mut amax = 0.0;
++    for k in (0..=20).rev() { let a = k as f64 / 20.0; let mut y = straight; for m in 4..10 { y[m] = straight[m] + (x[m]-straight[m]) * a; } if t10_score(&y) > 0.0 { amax = a; break; } }
++    let c = (x[0]+x[1]+x[2]+x[3]) / 4.0;
++    std::eprintln!("INV r{round} at ({:.3},{:.3},{:.3}) interior {interior} lin-dihedral {:.2} v6 {:.4e} hmin {:.4} sagmax {:.4} sag/h {:.3} straight-score {:.3} curved-score {:.3} amax {:.2} |{edges}", c.x, c.y, c.z, q.1, v6, hmin, sag_max, sag_max / hmin, t10_score(&straight), t10_score(x), amax);
++}
++
++std::thread_local! { static RELAX_MAX: core::cell::Cell<f64> = core::cell::Cell::new(0.0); static RELAXED: core::cell::Cell<u32> = core::cell::Cell::new(0); pub(crate) static OFFSURF: core::cell::Cell<f64> = core::cell::Cell::new(0.0); }
++pub fn probe_offsurf() -> f64 { OFFSURF.with(|c| c.get()) }
+--- /home/user/exec/vugshell/unaos/libs/cad/volmesh_core/src/lib.rs	2026-12-17 19:39:09.481236873 +0000
++++ volmesh_probe/src/lib.rs	2026-12-17 19:54:19.807261712 +0000
+@@ -51,14 +51,16 @@
+ //! (BP-vug-2: [`MIN_ANGLE_DEG`], [`MAX_ARC_STEP`] and [`MIN_CORNER_DEG`] are modelling bounds, not tolerances); the crate
+ //! is pure, deterministic (Vec and BTreeMap only, no hash order) and allocates only through `alloc` (BP-vug-4).
+ #![no_std]
+-#![forbid(unsafe_code)]
++
+ 
+ extern crate alloc;
++extern crate std;
+ 
+ mod cdt;
+ // VUGVOLGENERAL (SR1341): the 3D Delaunay tetrahedralization the general road builds on.
+ mod del3;
+ mod general;
++pub use general::probe_offsurf;
+ mod profile;
+ pub mod quadratic;
+ pub mod rule;

@@ -1,0 +1,14 @@
+63 | const MAX_STORED: usize = 65535;
+
+
+running 2 tests
+test at_the_sr1522_study_fields_the_cure_takes_no_action ... h=3 quarter=2: 50579 T10, 6 rounds; peeled for inversion 0, relaxed 0; log [("inverted", 3, 0.37759209052648884), ("inverted", 8, 0.3569975879747088), ("inverted", 4, 0.3999007671313709), ("inverted", 6, 0.34719415470697124), ("inverted", 4, 0.3113685669079883)]
+h=3 quarter=4: 83619 T10, 1 rounds; peeled for inversion 0, relaxed 0; log []
+ok
+test where_the_cure_moves_nodes_the_peak_with_and_without_it ... cure false: 27565 T10, 8 rounds, moved 0 (at most 0.00000 mm, 0.000 %); peak 76.903 MPa at (30.304, -1.507, -8.144)
+cure true: 27565 T10, 8 rounds, moved 0 (at most 0.00000 mm, 0.000 %); peak 76.903 MPa at (30.304, -1.507, -8.144)
+peak with the cure against without: +0.000 MPa (+0.000 %)
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 46.09s
+

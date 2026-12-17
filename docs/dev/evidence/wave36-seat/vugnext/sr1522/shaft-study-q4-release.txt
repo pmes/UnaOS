@@ -1,0 +1,2 @@
+BODY sh at fs: valid; volume 19590.540865 mm3 area 4622.814437 mm2 centroid (24.190597, 0.000000, 0.000000)
+STUDY t1 solved: PeakTrust { peak: 72.89837058082617, at: Vec3 { x: 30.68761070212933, y: -0.14817501930786545, z: 8.048682004915467 }, patch_gap: 0.019408066495119624, singular: None, check: Unchecked(Larger { dofs: None, limit: 20000 }) }

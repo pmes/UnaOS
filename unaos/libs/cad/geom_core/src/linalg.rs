@@ -915,6 +915,14 @@ pub struct EnvelopeFactor {
     bytes: usize,
 }
 
+impl EnvelopePlan {
+    /// FEA-CHECK-CAP (SR1519): the widest row of the envelope, max (i − first[i]): the row length a Cholesky's backward
+    /// error grows with (Higham 2002, Thm 10.5), never wider than sqrt(2 flops).
+    pub fn widest(&self) -> usize {
+        self.first.iter().enumerate().map(|(i, &f)| i - f).max().unwrap_or(0)
+    }
+}
+
 impl EnvelopeFactor {
     /// Order by [`rcm`] (its bytes checked first), compute the envelope, check perm + inv + first + start + the packed
     /// values against `budget` BEFORE the values are allocated, scatter, factor. A pivot that is not positive and

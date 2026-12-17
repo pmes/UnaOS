@@ -1,0 +1,5 @@
+04-export-written: 960x600
+keys: :export bracket.stl{Return}
+
+EXPORTED BRACKET.STL: STL BINARY, MILLIMETRES, 228 TRIANGLES AT A 0.088 MM CHORD, 11484 BYTES
+(bracket.stl written beside bracket.vug through gneiss_pal fs::save_bytes)
