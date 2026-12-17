@@ -509,10 +509,11 @@ fn play_all(file: Vec<u8>) -> (Player, Vec<(i64, Option<u32>)>) {
     let mut p = Player::open(file, Arc::new(time.clone()), None, DISPLAY_HZ).expect("opens");
     p.play();
     let mut c = Counters(Vec::new());
-    for _ in 0..2000 {
+    for k in 0..2000 {
         if p.tick(&mut c) == Tick::Ended {
             break;
         }
+        assert!(k > 0 || c.0.len() == 1, "SR1455: the programme's first picture on the first refresh (no lead-in)");
         time.advance(PERIOD_NS);
     }
     (p, c.0)
@@ -577,4 +578,52 @@ fn playerface_early_is_the_only_time_bend() {
         assert_eq!(p.tick(&mut c), Tick::Presented, "frame {k}: at P - EARLY");
         assert_eq!(c.0.last().unwrap().1, Some(k as u32));
     }
+}
+
+// ---- PLAYERFACE stage 2 (LEDGER SR1455): the Player's sound from the editor's renderer ----
+
+/// A 48 kHz stereo IEEE-float WAV (WAVE_FORMAT_IEEE_FLOAT, 32-bit) of `frames` frames, left `l(i)` and right `r(i)`.
+fn wav_float(frames: usize, l: impl Fn(usize) -> f32, r: impl Fn(usize) -> f32) -> Vec<u8> {
+    let data: Vec<u8> = (0..frames).flat_map(|i| [l(i).to_le_bytes(), r(i).to_le_bytes()]).flatten().collect();
+    let mut w = Vec::new();
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    w.extend_from_slice(&16u32.to_le_bytes());
+    w.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+    w.extend_from_slice(&2u16.to_le_bytes());
+    w.extend_from_slice(&48_000u32.to_le_bytes());
+    w.extend_from_slice(&(48_000u32 * 8).to_le_bytes());
+    w.extend_from_slice(&8u16.to_le_bytes());
+    w.extend_from_slice(&32u16.to_le_bytes());
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    w.extend_from_slice(&data);
+    w
+}
+
+/// PLAYERFACE (SR1455, RENDER-PCM-FLOAT (b)): a source sample past full scale reaches the device UNCLAMPED: the road's
+/// float mix never clamps, and the Player's device stage (gain, mute, stretch, `AudioOut::push`) has no clamp of its own;
+/// the device (cpal's F32 output) is where a sample past 1.0 is clipped, by the OS. Every sample heard is the file's.
+#[test]
+fn playerface_a_sample_past_full_scale_reaches_the_device_unclamped() {
+    let frames = 24_000;
+    let (l, r) = (|i: usize| if (i / 24) % 2 == 0 { 1.5f32 } else { -1.5 }, |i: usize| 0.25 * (i % 100) as f32 / 10.0 - 1.25);
+    let file = wav_float(frames, l, r);
+    let time = ManualTime::new();
+    let cap = Cap::new(48_000);
+    let mut p = Player::open(file, Arc::new(time.clone()), Some(Box::new(cap.clone())), DISPLAY_HZ).expect("a float WAV opens");
+    p.play();
+    for _ in 0..200 {
+        if p.tick(&mut Counters(Vec::new())) == Tick::Ended {
+            break;
+        }
+        cap.play(48_000);
+        time.advance(PERIOD_NS);
+    }
+    let heard = cap.0.lock().unwrap().heard.clone();
+    assert_eq!(heard.len() / 2, frames, "every frame heard");
+    assert!(heard.iter().any(|x| x.abs() > 1.0), "past full scale reaches the device");
+    let want: Vec<f32> = (0..frames).flat_map(|i| [l(i), r(i)]).collect();
+    assert!(heard == want, "every sample the file's own, none clamped");
 }

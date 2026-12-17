@@ -1,0 +1,40 @@
+== old-release-1
+release wav stereo 48k, 10 s: 1.376 ms per second of media (best of 3)
+release wav stereo 44.1k, 10 s: 1.156 ms per second of media (best of 3)
+release pattern 320x240 + pcm mono 48k mp4, 10 s: 4.035 ms per second of media (best of 3)
+release pattern 320x240 + pcm mono 48k mkv, 10 s: 4.004 ms per second of media (best of 3)
+== new-release-1
+release wav stereo 48k, 10 s: 1.257 ms per second of media (best of 3)
+release wav stereo 44.1k, 10 s: 1.150 ms per second of media (best of 3)
+release pattern 320x240 + pcm mono 48k mp4, 10 s: 4.021 ms per second of media (best of 3)
+release pattern 320x240 + pcm mono 48k mkv, 10 s: 4.175 ms per second of media (best of 3)
+== old-release-2
+release wav stereo 48k, 10 s: 1.266 ms per second of media (best of 3)
+release wav stereo 44.1k, 10 s: 1.164 ms per second of media (best of 3)
+release pattern 320x240 + pcm mono 48k mp4, 10 s: 4.055 ms per second of media (best of 3)
+release pattern 320x240 + pcm mono 48k mkv, 10 s: 3.985 ms per second of media (best of 3)
+== new-release-2
+release wav stereo 48k, 10 s: 1.266 ms per second of media (best of 3)
+release wav stereo 44.1k, 10 s: 1.165 ms per second of media (best of 3)
+release pattern 320x240 + pcm mono 48k mp4, 10 s: 4.029 ms per second of media (best of 3)
+release pattern 320x240 + pcm mono 48k mkv, 10 s: 3.998 ms per second of media (best of 3)
+== old-dev-1
+dev wav stereo 48k, 10 s: 14.122 ms per second of media (best of 3)
+dev wav stereo 44.1k, 10 s: 12.560 ms per second of media (best of 3)
+dev pattern 320x240 + pcm mono 48k mp4, 10 s: 64.900 ms per second of media (best of 3)
+dev pattern 320x240 + pcm mono 48k mkv, 10 s: 64.759 ms per second of media (best of 3)
+== new-dev-1
+dev wav stereo 48k, 10 s: 13.773 ms per second of media (best of 3)
+dev wav stereo 44.1k, 10 s: 12.456 ms per second of media (best of 3)
+dev pattern 320x240 + pcm mono 48k mp4, 10 s: 65.132 ms per second of media (best of 3)
+dev pattern 320x240 + pcm mono 48k mkv, 10 s: 65.886 ms per second of media (best of 3)
+== old-dev-2
+dev wav stereo 48k, 10 s: 14.223 ms per second of media (best of 3)
+dev wav stereo 44.1k, 10 s: 12.405 ms per second of media (best of 3)
+dev pattern 320x240 + pcm mono 48k mp4, 10 s: 64.329 ms per second of media (best of 3)
+dev pattern 320x240 + pcm mono 48k mkv, 10 s: 67.318 ms per second of media (best of 3)
+== new-dev-2
+dev wav stereo 48k, 10 s: 14.408 ms per second of media (best of 3)
+dev wav stereo 44.1k, 10 s: 13.149 ms per second of media (best of 3)
+dev pattern 320x240 + pcm mono 48k mp4, 10 s: 67.990 ms per second of media (best of 3)
+dev pattern 320x240 + pcm mono 48k mkv, 10 s: 67.758 ms per second of media (best of 3)

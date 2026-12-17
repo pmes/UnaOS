@@ -244,12 +244,14 @@ pub struct Sources {
     proxy: std::sync::Mutex<Vec<(SourceId, Arc<Media>)>>, // STRIAPROXYMEDIA (SR882): each source's attached preview proxy, locked for one find or one push (file tail)
     peak_paths: Vec<(SourceId, std::path::PathBuf)>, // STRIAWAVEMULTI (SR9071): the media file of each source opened from a path with the peak cache on (file tail)
     bare_max_secs: u64, // FILEFACTS (SR1416): the longest bare audio file `add` opens (seconds; `BARE_MAX_SECS` unless the caller says)
+    /// PLAYERFACE (SR1455): the Player's own open said the open-time audio stand-in line; its road's runs do not again.
+    pub(crate) player_said: bool,
     peak_dir: Option<std::path::PathBuf>, // STRIAWAVECACHEPREF (SR9098): the per-user peak cache dir a read-only media dir falls back to (file tail)
 }
 
 impl Sources {
     pub fn new(tl: &Timeline) -> Sources {
-        Sources { tb: tl.tb, media: Vec::new(), audio_rate: 0, applied: Vec::new(), stand_in: Default::default(), titles: Default::default(), seqs: Vec::new(), proxy: Default::default(), seq_doc: seq_doc_rates(tl), peak_paths: Vec::new(), bare_max_secs: BARE_MAX_SECS, peak_dir: None, seq_lost: Vec::new(), seq_base: Vec::new() } // STRIAIMPORTIMAGESEQUENCE (SR888): no sequence reel yet; STRIASEQRATEEDL (SR9053): the EDL's `* UNA SEQRATE` rates (file tail); STRIASEQPATH (SR9144): nothing lost yet; STRIASEQRELINKUNDO (SR9196): no relink yet
+        Sources { tb: tl.tb, media: Vec::new(), audio_rate: 0, applied: Vec::new(), stand_in: Default::default(), titles: Default::default(), seqs: Vec::new(), proxy: Default::default(), seq_doc: seq_doc_rates(tl), peak_paths: Vec::new(), bare_max_secs: BARE_MAX_SECS, peak_dir: None, seq_lost: Vec::new(), seq_base: Vec::new(), player_said: false } // STRIAIMPORTIMAGESEQUENCE (SR888): no sequence reel yet; STRIASEQRATEEDL (SR9053): the EDL's `* UNA SEQRATE` rates (file tail); STRIASEQPATH (SR9144): nothing lost yet; STRIASEQRELINKUNDO (SR9196): no relink yet
     }
     /// NLE4: render audio at `hz` (sources at other rates are resampled); 0 = the first scheduled audio source's rate.
     pub fn set_audio_rate(&mut self, hz: u32) {
@@ -500,6 +502,10 @@ impl Aud {
     /// STRIA-CHANNEL-MAP (LEDGER SR1394): the run at the decoder's OWN channel count and rate; the render core maps it into
     /// the project's (mono on both sides, stereo folded, 5.1 downmixed) or refuses a layout it has no map for by name.
     fn open_own(m: &Media, src: SourceId, key_ns: i64) -> Result<Aud, RenderError> {
+        Self::open_own_said(m, src, key_ns, true)
+    }
+    /// PLAYERFACE (SR1455): [`Aud::open_own`], the open-time stand-in line said only when `say`.
+    fn open_own_said(m: &Media, src: SourceId, key_ns: i64, say: bool) -> Result<Aud, RenderError> {
         if let Some(b) = &m.bare {
             // FILEFACTS (SR1416): the run starts at the sample at or before `key_ns`, from audio_core's own decoder
             let start = (key_ns.max(0) as i128 * b.rate as i128 / 1_000_000_000) as u64;
@@ -508,7 +514,7 @@ impl Aud {
         }
         let (i, origin) = m.stream(Kind::Audio).ok_or(RenderError::NoStream(src, Kind::Audio))?;
         let track = &m.demux.tracks()[i];
-        let dec = crate::media::AudioSwap::open(track, Timing::of(&m.demux, track), true).map_err(|e| RenderError::Decode(e.to_string()))?; // NLESTANDINAUDIOEDITOR (SR713): the one decoder-or-silent-stand-in (media.rs AudioSwap)
+        let dec = crate::media::AudioSwap::open_said(track, Timing::of(&m.demux, track), true, say).map_err(|e| RenderError::Decode(e.to_string()))?; // NLESTANDINAUDIOEDITOR (SR713): the one decoder-or-silent-stand-in (media.rs AudioSwap)
         let rate = dec.sample_rate();
         let mut cursor = m.demux.share();
         cursor.seek_track(i, origin + key_ns);
@@ -2901,6 +2907,17 @@ pub(crate) struct HostAud {
     ch: usize,
     feed: Feed,
     rest: Vec<f32>,
+    /// PLAYERFACE (SR1455, C6): the Player's runs answer a transient `Busy` read as the renderer's "not yet".
+    busy_waits: bool,
+    src: SourceId,
+    /// PLAYERFACE (SR1455): the Player's runs end SOFTLY: past their stream's last sample they hand silence until the
+    /// core stops reading at the clip's stated end (the programme is the source laid at its stated length; a stream that
+    /// decodes out a few ms before it, Opus's end trim, would else lose its last partial chunk to `Short`).
+    soft_end: bool,
+    /// PLAYERFACE (SR1455): the Player's runs: where the stream's real samples end (ns after its origin), told once it is
+    /// known, and the next real sample's time so far.
+    end_at: Option<Arc<std::sync::atomic::AtomicI64>>,
+    next_ns: i64,
 }
 
 impl timeline_core::render::AudioRun for HostAud {
@@ -2922,7 +2939,12 @@ impl timeline_core::render::AudioRun for HostAud {
             return Ok(Some((None, k)));
         }
         loop {
-            match self.feed.next_block().map_err(timeline_core::render::Error::from)? { // FILEFACTS (SR1416) / DEMUX-READ-SPANS (SR1427): Demux and Decode kept apart
+            let busy_waits = self.busy_waits;
+            let src = self.src;
+            match self.feed.next_block().map_err(|e| match e {
+                FeedError::Busy(_) if busy_waits => timeline_core::render::Error::Growing { src, what: timeline_core::render::NOT_YET }, // SR1455, C6
+                e => timeline_core::render::Error::from(e),
+            })? { // FILEFACTS (SR1416) / DEMUX-READ-SPANS (SR1427): Demux and Decode kept apart
                 Some(b) => {
                     if b.samples.is_empty() {
                         continue;
@@ -2930,7 +2952,15 @@ impl timeline_core::render::AudioRun for HostAud {
                     let k = (out.len() / ch).min(b.samples.len() / ch);
                     out[..k * ch].copy_from_slice(&b.samples[..k * ch]);
                     self.rest = b.samples[k * ch..].to_vec();
+                    self.next_ns = b.pts_ns + ((b.samples.len() / ch) as i128 * 1_000_000_000 / self.rate.max(1) as i128) as i64;
                     return Ok(Some((Some(b.pts_ns), k)));
+                }
+                None if self.soft_end => {
+                    if let Some(e) = &self.end_at {
+                        e.store(self.next_ns - self.origin, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    out.fill(0.0);
+                    return Ok(Some((None, out.len() / ch)));
                 }
                 None => return Ok(None),
             }
@@ -2987,8 +3017,8 @@ impl timeline_core::render::Source for Host<'_> {
     }
     fn open_audio(&mut self, src: SourceId, key_ns: i64, _channels: u16) -> Result<HostAud, timeline_core::render::Error> {
         let m = self.s.get(src).map_err(to_core)?;
-        let a = Aud::open_own(m, src, key_ns).map_err(to_core)?; // STRIA-CHANNEL-MAP (SR1394): the project's count is a hint; the run delivers its own
-        Ok(HostAud { origin: a.origin, rate: a.rate, ch: a.ch, feed: a.feed, rest: Vec::new() })
+        let a = Aud::open_own_said(m, src, key_ns, !self.s.player_said).map_err(to_core)?; // STRIA-CHANNEL-MAP (SR1394): the project's count is a hint; the run delivers its own
+        Ok(HostAud { origin: a.origin, rate: a.rate, ch: a.ch, feed: a.feed, rest: Vec::new(), busy_waits: false, src, soft_end: false, end_at: None, next_ns: i64::MIN })
     }
     fn title(&mut self, text: &str, style: &timeline_core::TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
         (*self.s.title_card_cached(text, style, w, h)).clone()
@@ -3361,12 +3391,14 @@ enum Feed {
 enum FeedError {
     Demux(String),
     Decode(String),
+    /// PLAYERFACE (SR1455, C6): a transient `Busy` read (its words as `Demux` gave them; the cursor kept).
+    Busy(String),
 }
 
 impl From<FeedError> for RenderError {
     fn from(e: FeedError) -> RenderError {
         match e {
-            FeedError::Demux(w) => RenderError::Demux(w),
+            FeedError::Demux(w) | FeedError::Busy(w) => RenderError::Demux(w),
             FeedError::Decode(w) => RenderError::Decode(w),
         }
     }
@@ -3375,7 +3407,7 @@ impl From<FeedError> for RenderError {
 impl From<FeedError> for timeline_core::render::Error {
     fn from(e: FeedError) -> timeline_core::render::Error {
         match e {
-            FeedError::Demux(w) => timeline_core::render::Error::Demux(w),
+            FeedError::Demux(w) | FeedError::Busy(w) => timeline_core::render::Error::Demux(w),
             FeedError::Decode(w) => timeline_core::render::Error::Decode(w),
         }
     }
@@ -3385,13 +3417,17 @@ impl Feed {
     fn next_block(&mut self) -> Result<Option<gneiss_pal::dsp::audio_track::AudioBlock>, FeedError> {
         match self {
             Feed::Packets { cursor, dec, track_id } => loop {
-                match cursor.try_next_packet().map_err(|e| FeedError::Demux(e.to_string()))? { // DEMUX-READ-SPANS (SR1427): a read fault named, the cursor kept
+                let next = cursor.try_next_packet().map_err(|e| match e {
+                    gneiss_pal::dsp::demux::Error::Read(gneiss_pal::dsp::demux::ReadFault::Busy(_)) => FeedError::Busy(e.to_string()),
+                    e => FeedError::Demux(e.to_string()),
+                });
+                match next? { // DEMUX-READ-SPANS (SR1427): a read fault named, the cursor kept
                     Some(p) if p.track == *track_id => return dec.decode(&p).map(Some).map_err(|e| FeedError::Decode(e.to_string())),
                     Some(_) => {}
                     None => return Ok(None),
                 }
             },
-            Feed::Bare(r) => r.next_block().map_err(FeedError::Decode),
+            Feed::Bare(r) => r.next_block(),
         }
     }
     fn stood_in(&self) -> bool {
@@ -3401,6 +3437,8 @@ impl Feed {
 
 /// FILEFACTS (SR1416): one run over a bare file, its next block starting at output sample `at`.
 pub(crate) struct BareRun {
+    /// SR1455: the file's source, asked for its read fault when the decoder stops.
+    src: crate::media_open::BareSrc,
     dec: ac::Decoder,
     at: u64,
     rate: u32,
@@ -3422,7 +3460,7 @@ impl BareRun {
                 None => {}
             }
         }
-        let mut r = BareRun { dec, at, rate: b.rate, ch: b.ch, buf: vec![0f32; BARE_BLOCK * b.ch] };
+        let mut r = BareRun { dec, at, rate: b.rate, ch: b.ch, buf: vec![0f32; BARE_BLOCK * b.ch], src: b.src.clone() };
         while r.at < start {
             let want = ((start - r.at) as usize).min(BARE_BLOCK);
             let n = r.dec.next(&mut r.buf[..want * r.ch]).map_err(|e| e.to_string())?;
@@ -3431,8 +3469,18 @@ impl BareRun {
         }
         Ok(r)
     }
-    fn next_block(&mut self) -> Result<Option<gneiss_pal::dsp::audio_track::AudioBlock>, String> {
-        let n = self.dec.next(&mut self.buf).map_err(|e| e.to_string())?;
+    /// The next block; a decoder that stops on the file's read fault names the fault (the editor's "read failed: ..."
+    /// words, `Demux`), never a decode string (PLAYERFACE SR1455: what the old Player's bare road said).
+    fn next_block(&mut self) -> Result<Option<gneiss_pal::dsp::audio_track::AudioBlock>, FeedError> {
+        let n = match self.dec.next(&mut self.buf) {
+            Ok(n) => n,
+            Err(e) => {
+                return Err(match self.src.take_fault() {
+                    Some(f) => FeedError::Demux(gneiss_pal::dsp::demux::Error::Read(f).to_string()),
+                    None => FeedError::Decode(e.to_string()),
+                })
+            }
+        };
         if n == 0 { return Ok(None); }
         let pts_ns = (self.at as i128 * 1_000_000_000 / self.rate as i128) as i64;
         self.at += n as u64;
@@ -3458,6 +3506,8 @@ pub(crate) struct OwnedHost {
     stand_in_size: Vec<(SourceId, (u32, u32))>,
     /// PLAYERFACE (SR1454): which decoder made the picture last presented (0 none yet, 1 real, 2 stand-in).
     shown: Arc<std::sync::atomic::AtomicU8>,
+    /// PLAYERFACE (SR1455): where the sound's real samples end (ns after the stream's origin; `i64::MAX`: not yet known).
+    sound_end: Arc<std::sync::atomic::AtomicI64>,
 }
 
 impl OwnedHost {
@@ -3486,6 +3536,14 @@ impl timeline_core::render::Source for OwnedHost {
         if let (Some(v), Some(&(_, (w, h)))) = (f.video.as_mut(), self.stand_in_size.iter().find(|(id, _)| *id == src)) {
             (v.w, v.h, v.pic_bytes) = (w, h, w as usize * h as usize * 4);
         }
+        // PLAYERFACE (SR1455; STRIARENDER-PREROLL-HOST for the Player): a container's audio track opens 100 ms before the
+        // frame it needs and discards them, as the old Player's seek did (a reset Opus / AAC decoder re-converges); a bare
+        // file restarts at the sample (its own exact seek, as before)
+        if let (Some(a), Ok(m)) = (f.audio.as_mut(), self.parts.1.get(src)) {
+            if m.bare.is_none() {
+                a.preroll = (PLAYER_AUDIO_PREROLL_NS as u64 * a.rate as u64 / 1_000_000_000) as u32;
+            }
+        }
         Some(f)
     }
     fn open_video(&mut self, src: SourceId, key_ns: i64, proxy: bool) -> Result<Vid, timeline_core::render::Error> {
@@ -3496,7 +3554,11 @@ impl timeline_core::render::Source for OwnedHost {
         Ok(v)
     }
     fn open_audio(&mut self, src: SourceId, key_ns: i64, channels: u16) -> Result<HostAud, timeline_core::render::Error> {
-        self.host().open_audio(src, key_ns, channels)
+        let mut a = self.host().open_audio(src, key_ns, channels)?;
+        a.busy_waits = true; // PLAYERFACE (SR1455, C6): a transient Busy is "not yet", never the stop
+        a.soft_end = true; // PLAYERFACE (SR1455): past its last sample, silence to the clip's stated end
+        a.end_at = Some(self.sound_end.clone()); // ... and the Player told where the real samples ended
+        Ok(a)
     }
     fn title(&mut self, text: &str, style: &timeline_core::TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
         self.host().title(text, style, w, h)
@@ -3538,6 +3600,9 @@ pub struct PlayerRoad {
     tb: Timebase,
     cadence: timeline_core::render::Cadence,
 }
+
+/// PLAYERFACE (SR1455): a container audio track's pre-roll on the Player's road (the old Player's `AUDIO_PREROLL_NS`).
+pub const PLAYER_AUDIO_PREROLL_NS: i64 = 100_000_000;
 
 /// PLAYERFACE: the road's horizon and keep-back (ns).
 pub const PLAYER_WINDOW_NS: i64 = 2_000_000_000;
@@ -3583,6 +3648,7 @@ impl PlayerRoad {
         for x in parts.0.sources.iter_mut() {
             x.size_policy = SizePolicy::Adopt;
         }
+        parts.1.player_said = true; // SR1455: the Player's open said its audio stand-in line
         let tb = parts.0.tb;
         let clips = parts.0.tracks.iter().find(|t| t.kind == Kind::Video).map(|t| t.clips.clone()).unwrap_or_default();
         let stand_in_size = parts.0.sources.iter().filter_map(|x| {
@@ -3591,8 +3657,9 @@ impl PlayerRoad {
             (t.width == 0 || t.height == 0).then_some(())?;
             decoder_for(t).is_err().then_some((x.id, (t.width.max(64), t.height.max(48))))
         }).collect();
-        let src = OwnedHost { parts, stand_in_size, shown: Default::default() };
-        let opt = Options { cadence, window: Some(tb.from_ns(PLAYER_WINDOW_NS).max(1)), keep_back: Some(tb.from_ns(PLAYER_KEEP_BACK_NS)), ..Default::default() };
+        let src = OwnedHost { parts, stand_in_size, shown: Default::default(), sound_end: Arc::new(std::sync::atomic::AtomicI64::new(i64::MAX)) };
+        // the Player hears stereo (SR1455: its device stage, meters and stretch are two-channel), at the source's own rate
+        let opt = Options { cadence, channels: Some(2), window: Some(tb.from_ns(PLAYER_WINDOW_NS).max(1)), keep_back: Some(tb.from_ns(PLAYER_KEEP_BACK_NS)), ..Default::default() };
         let tl = &src.parts.0;
         // the tick at or before `from`; at or past the end, the last tick (a seek past the last picture shows it, as the old
         // Player did)
@@ -3601,6 +3668,11 @@ impl PlayerRoad {
             Ok(r) => Ok(PlayerRoad { src, r, clips, tb, cadence }),
             Err(e) => Err((src.parts, e)),
         }
+    }
+    /// PLAYERFACE (SR1455): where the sound's real samples end, ns of programme (a one-segment reel: its stream's time),
+    /// once a run has met it; the road hands silence past it to the clip's stated end.
+    pub fn sound_end(&self) -> Option<i64> {
+        Some(self.src.sound_end.load(std::sync::atomic::Ordering::Relaxed)).filter(|&e| e != i64::MAX)
     }
     /// The steps the road has dropped (a late refresh's earlier pictures, never presented).
     pub fn dropped(&self) -> u64 {
