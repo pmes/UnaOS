@@ -1,0 +1,11 @@
+JPEG-DCT-SCALE C1: the full decode's time AFTER the parse split and the wrapping IDCT arithmetic (release, median of 7; load average 3.9-4.2; before: logs/time-before.txt at 3.7); and the scaled entry at a 160x106 box
+TIME noise-420-base.jpg 17630405 B: median 572.600425ms (min 551.870052ms, max 665.527777ms)
+SCALED-TIME noise-420-base.jpg at least 160x106: median 154.035915ms (min 150.265947ms, max 156.546377ms)
+TIME noise-420-prog.jpg 19214225 B: median 950.384313ms (min 944.167484ms, max 968.421982ms)
+SCALED-TIME noise-420-prog.jpg at least 160x106: median 528.780739ms (min 526.722221ms, max 544.707897ms)
+TIME mandel-420-base.jpg 1370817 B: median 397.847997ms (min 393.568241ms, max 399.750035ms)
+SCALED-TIME mandel-420-base.jpg at least 160x106: median 37.72507ms (min 37.418543ms, max 40.249902ms)
+TIME mandel-420-prog.jpg 1312972 B: median 469.803393ms (min 465.196683ms, max 475.249057ms)
+SCALED-TIME mandel-420-prog.jpg at least 160x106: median 104.757308ms (min 103.655235ms, max 119.672ms)
+TIME mandel-444-base.jpg 2429093 B: median 384.72893ms (min 374.597122ms, max 402.466721ms)
+SCALED-TIME mandel-444-base.jpg at least 160x106: median 50.145355ms (min 48.33328ms, max 50.657832ms)

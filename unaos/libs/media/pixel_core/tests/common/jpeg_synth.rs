@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-//! JPEG-DCT-SCALE (LEDGER SR1489): a small JPEG WRITER for the tests, so every JPEG a test needs is made in the test
-//! (no fetched files): baseline (SOF0) or progressive (SOF2: DC first and refine, AC first, spectral bands), any of
-//! 4:2:0 / 4:2:2 / 4:4:0 / 4:4:4 / grey / Adobe CMYK, restart intervals, an EXIF orientation, odd sizes. The FDCT is
-//! the float definition (T.81 A.3.3); the tables are Annex K's (K.1, K.2 scaled; K.3-K.6 Huffman). `dc_only` writes
-//! every block as its mean (no FDCT): the fast road for 100-megapixel files.
-#![allow(dead_code)]
+// JPEG-DCT-SCALE (LEDGER SR1489): a small JPEG WRITER for the tests, so every JPEG a test needs is made in the test
+// (no fetched files): baseline (SOF0) or progressive (SOF2: DC first and refine, AC first, spectral bands), any of
+// 4:2:0 / 4:2:2 / 4:4:0 / 4:4:4 / grey / Adobe CMYK, restart intervals, an EXIF orientation, odd sizes. The FDCT is
+// the float definition (T.81 A.3.3); the tables are Annex K's (K.1, K.2 scaled; K.3-K.6 Huffman). `dc_only` writes
+// every block as its mean (no FDCT): the fast road for 100-megapixel files.
+// (include!-able: no inner attributes; the includer allows dead code.)
 
 /// What a component's sample is at (x, y) of its own plane, given the picture's size.
 pub type Content = fn(usize, usize, usize, usize, usize) -> u8;

@@ -183,6 +183,11 @@ pub fn decode_png(bytes: &[u8]) -> Result<Image, Error> {
 pub fn decode_jpeg(bytes: &[u8]) -> Result<Image, Error> {
     jpeg::decode(bytes)
 }
+/// JPEG-DCT-SCALE (SR1489): a JPEG at 1/2, 1/4 or 1/8 of its size, the smallest that still covers `at_least`
+/// ([`jpeg::decode_scaled`]); `decode_jpeg` and `decode` are unchanged.
+pub fn decode_jpeg_scaled(bytes: &[u8], at_least: (u32, u32), limits: jpeg::ScaleLimits) -> Result<jpeg::Scaled, Error> {
+    jpeg::decode_scaled(bytes, at_least, limits)
+}
 pub fn decode_gif(bytes: &[u8]) -> Result<Image, Error> {
     gif::decode(bytes)
 }
