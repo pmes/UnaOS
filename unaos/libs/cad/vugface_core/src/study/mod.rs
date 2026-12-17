@@ -97,6 +97,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Delete / BackSpace", "remove the row (u brings it back)"),
     ("r", "run the study (one at a time; Esc stops it)"),
     ("v", "the deformed shape on / off (its scale is said in the legend)"),
+    ("n", "on a stress result: the force each support carries, in newtons, and their balance (n again: the stress)"),
     ("k / Shift+k", "check the peak on a coarser mesh / with a third level too"),
     ("[ / ]", "on a natural-frequency or buckling result: the previous / next mode"),
     ("PageDown / PageUp", "the result's sentences, when they do not all fit (the last line says how many more)"),
@@ -141,6 +142,8 @@ pub struct Screen {
     /// While a face is being picked: the body face under the pointer (body index, face Id).
     pub hover_face: Option<(u32, Id)>,
     pub deformed: bool,
+    /// FEA-REACTIONS (SR1517): the result's sentences are the supports' reactions (`n`), not the stress.
+    pub forces: bool,
     /// The first line of the result's sentences shown when they do not all fit (PageDown / PageUp).
     pub page: usize,
     /// The machine's limits (the face's; vug-view sets them once).
@@ -164,6 +167,7 @@ impl Default for Screen {
             pinned: None,
             hover_face: None,
             deformed: false,
+            forces: false,
             page: 0,
             limits: DEFAULT_LIMITS,
             cache: None,

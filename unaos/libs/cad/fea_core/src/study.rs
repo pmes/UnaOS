@@ -232,11 +232,15 @@ impl Progress {
     /// more".
     pub fn words(&self) -> alloc::string::String {
         let mut s = alloc::string::String::from(self.stage.words());
+        let stepped = matches!(self.stage, Stage::Modes { .. } | Stage::Buckles { .. });
         if let Stage::Modes { step } | Stage::Buckles { step } = self.stage {
             s.push_str(&alloc::format!(": step {step}"));
-            return s;
+            if self.work.is_none() {
+                return s;
+            }
         }
-        if let Some(f) = self.fraction {
+        // FEA-CHECK-CAP (SR1519): a buckling step that states its work (the direct check's factor) says it too.
+        if let (Some(f), false) = (self.fraction, stepped) {
             s.push_str(&alloc::format!(", {:.0} %", 100.0 * f));
         }
         if let Some(w) = self.work {

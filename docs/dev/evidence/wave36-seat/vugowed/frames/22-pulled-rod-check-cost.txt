@@ -1,0 +1,19 @@
+22-pulled-rod-check-cost: 960x600
+keys: x, r on the pulled rod at h 10 (a real progress of the direct check, as the watch said it)
+
+[panel] STUDY T1 OF BAR: BUCKLING, 1 MODE;
+[panel] ELEMENT SIZE H 10 MM, CURVES AT THE
+[panel] MESHER'S OWN COUNT
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA,
+[panel] POISSON 0.3, YIELD 235 MPA, ULTIMATE
+[panel] 360 MPA, RECALLED)
+[panel] SUPPORT ROOT: FIXED ON [EXTRUDE
+[panel] CAP_START 0 0] (PLANE, 100.0 MM²)
+[panel] SUPPORT PULL: MOVED BY [0 0 0.05] MM ON
+[panel] [EXTRUDE CAP_END 0 0] (PLANE, 100.0
+[panel] MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+[panel] SOLVING: FINDING THE BUCKLING MODES:
+[panel] STEP 300 (ABOUT 1.0E6 MULTIPLY-ADDS:
+[panel] SECONDS) (ESC STOPS)

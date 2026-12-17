@@ -41,6 +41,9 @@ pub fn safety_words(factor: f64, strength: f64, field: &str, lib: &str, recalled
 /// the safety line, the outside-linear and coarse-mesh lines, the size. A singular peak's figure appears in none
 /// (MEASURE C1).
 pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
+    if view.study.forces {
+        return force_lines(view, s);
+    }
     let r = &s.solved.result;
     let mut out = s.solved.peak.sentences();
     out.extend(r.cost.floor_sentence());
@@ -516,4 +519,20 @@ pub fn model_rect<X: Face>(view: &View<X>) -> (f32, f32, f32, f32) {
     let (_, top) = sentence_page(view, s, legend_foot(view, s));
     let y1 = (top - 8.0).max(h * 0.3);
     (LEGEND_PX + 8.0, 8.0, x1.max(LEGEND_PX + 40.0), y1)
+}
+
+/// FEA-REACTIONS (SR1517): the reactions' sentences (fea_core `reaction_lines`, verbatim), each support by its statement
+/// id in the study's order, then the way back.
+pub fn force_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
+    let names: Vec<String> = cache(view)
+        .and_then(|c| c.studies.iter().find(|x| x.id == s.id))
+        .map(|x| x.supports.iter().map(|(it, _)| it.id.clone()).collect())
+        .unwrap_or_default();
+    let names: Vec<&str> = names.iter().map(|x| x.as_str()).collect();
+    let mut out = match &s.solved.reactions {
+        Ok(x) => fea_core::reaction::reaction_lines(x, &names),
+        Err(e) => vec![format!("the reactions could not be read: {e}")],
+    };
+    out.push("n: back to the stress".to_string());
+    out
 }

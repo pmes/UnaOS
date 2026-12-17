@@ -194,6 +194,7 @@ pub(super) fn rows_key<X: Face>(view: &mut View<X>, k: &str, fk: Option<FieldKey
         ("k", _) => Some(run(view, Some(false))),
         ("K", _) => Some(run(view, Some(true))),
         ("v", _) => Some(toggle_deformed(view)),
+        ("n", _) => Some(toggle_forces(view)),
         // FEA-KINDS (SR1495): the previous / next mode of a natural-frequency or buckling result.
         ("[", _) | ("]", _) if kind_current(view) => {
             let (at, n) = view.study.kind.as_ref().map_or((0, 0), |k| (k.at, k.solved.answer.count()));
@@ -294,6 +295,22 @@ pub(super) fn stop<X: Face>(view: &mut View<X>) {
         r.stopping = true;
         r.words = format!("stopping ({})", r.words);
     }
+}
+
+/// FEA-REACTIONS (SR1517): the reactions in place of the stress sentences, on a current stress result only; a frequency
+/// or buckling result has no reactions and prints none.
+pub(super) fn toggle_forces<X: Face>(view: &mut View<X>) -> bool {
+    if kind_current(view) {
+        view.study.status = Some(("a frequency or buckling study carries no reactions: they belong to a stress study".into(), false));
+        return true;
+    }
+    if !is_current(view) {
+        view.study.status = Some(("no current result: r runs the study".into(), false));
+        return true;
+    }
+    view.study.forces = !view.study.forces;
+    view.study.page = 0;
+    true
 }
 
 pub(super) fn toggle_deformed<X: Face>(view: &mut View<X>) -> bool {

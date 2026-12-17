@@ -140,6 +140,9 @@ pub struct Solved {
     pub mesh: BodyMesh,
     pub result: StudyResult,
     pub peak: PeakTrust,
+    /// FEA-REACTIONS (SR1517): each support's force and moment as fea_core says them (`fea_core::reaction`), read from
+    /// the result after it is whole; a frequency or buckling study is a [`KindSolved`] and has none.
+    pub reactions: Result<fea_core::reaction::Reactions, fea_core::FeaError>,
 }
 
 /// Why a study did not solve, by name, at the statement it is about.
@@ -258,7 +261,8 @@ pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut d
     } else {
         check(s, &mesh, &result, limits, tol, Some(limits.check_dofs), false, watch)
     };
-    Ok(Solved { mesh, result, peak })
+    let reactions = fea_core::reaction::reactions(&s.study(mesh.mesh(), 0, tol), &result);
+    Ok(Solved { mesh, result, peak, reactions })
 }
 
 /// FEA-PEAK-ESTIMATE (LEDGER SR1428): THE CHECK OF A SOLVED STUDY'S PEAK, on request: the same study on a mesh at twice

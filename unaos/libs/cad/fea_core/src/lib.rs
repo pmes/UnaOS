@@ -61,6 +61,7 @@ pub mod coarse;
 pub mod cylinder;
 pub mod peak;
 pub mod kinds;
+pub mod reaction; // FEA-REACTIONS (SR1517)
 
 mod result;
 mod solve;
