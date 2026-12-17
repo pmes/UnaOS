@@ -57,7 +57,7 @@ fn auto_takes_pcg_when_the_envelope_solve_vectors_do_not_fit() {
         let r = run(&cantilever(&m, &mat, Road::Auto, budget)).unwrap_or_else(|e| panic!("budget {budget}: {e}"));
         println!("Auto at {budget} ({} short of the envelope road): road {:?}, peak {}", b_env - budget, r.cost.road, r.cost.bytes);
         assert_eq!(r.cost.road, Road::Pcg);
-        assert_eq!(r.cost.precond, Some(Precond::Ic0));
+        assert_eq!(r.cost.precond, Some(Precond::Sa), "the default preconditioner (smoothed aggregation since SR1470; IC(0) before)");
         assert!(r.cost.bytes <= budget);
         assert!(cross(&env, &r) <= 5e-10, "the roads agree as cantilever_study.rs pins them");
     }

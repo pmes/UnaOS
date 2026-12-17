@@ -27,7 +27,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use geom_core::Vec3;
-use geom_core::linalg::{EnvelopeFactor, Pcg, Precond, Solution, SolveRefusal, SymCsr, rcm, rcm_bytes, solve_pcg_watched};
+use geom_core::linalg::sa::Sa;
+use geom_core::linalg::{EnvelopeFactor, Pcg, Precond, Solution, SolveRefusal, SymCsr, rcm, rcm_bytes, solve_pcg_sa_watched, solve_pcg_watched};
 use material_core::{Derived, Voigt6};
 
 use crate::FeaError;
@@ -38,23 +39,30 @@ use crate::support::Frames;
 const W: usize = core::mem::size_of::<usize>();
 const F: usize = core::mem::size_of::<f64>();
 
-/// FEAROUNDHOLE (LEDGER SR1407): the most multiply-adds (geom_core `EnvelopePlan::flops`, Σ w_i² / 2 after RCM) for
-/// which `Road::Auto` takes the envelope Cholesky; past it Auto takes PCG. DERIVATION (measured at SR1407, release, one
-/// core of the 4-core seat machine; the evidence's tables): the factor runs at 1.6e9 multiply-adds a second, so 2e9 is
-/// about 1.3 s (about 30 s in a debug build, 23 times slower). The envelope / IC(0) wall-time ratio by factor cost:
+/// The most multiply-adds (geom_core `EnvelopePlan::flops`, Σ w_i² / 2 after RCM) for which `Road::Auto` takes the
+/// envelope Cholesky; past it Auto takes PCG with the study's preconditioner (smoothed aggregation by default).
 ///
-/// | study (h 5) | Σ w² / 2 | envelope | PCG IC(0) | ratio |
-/// |---|---|---|---|---|
-/// | the lug through a document, with SR1408's octree | 6.2e8 | 0.42 s | 1.08 s | 0.39 |
-/// | the plain cantilever bar | 7.3e8 | 0.46 s | 0.85 s | 0.54 |
-/// | the lug through a document | 1.05e9 | 0.64 s | 1.65 s | 0.39 |
-/// | the bar with one round hole, with SR1408's octree and grade 1.6 | 3.6e11 | 220 s, then Unbalanced | 5.9 s | 37 |
-/// | the bar with one round hole, at SR1407's cut | 1.8e12 | 1,345 s (3.7 GB), then Unbalanced | 21.3 s | 63 |
+/// FEA-SCALE SR1470 (C6), RE-DERIVED against smoothed aggregation (tests/sr1470_crossover.rs, release, one core of the
+/// seat; SR1470's evidence): THE COST MODEL. The envelope factor runs at about 1.8e9 multiply-adds a second, so its time
+/// is flops / 1.8e9; PCG with smoothed aggregation takes 3.2e-5 to 4.2e-5 s per DOF (51-72 iterations, flat with size).
+/// The envelope / SA wall-time ratio by factor cost:
 ///
-/// Under it the direct road is the faster one and exact to rounding; past a few 1e11 it is 37 to 63 times slower and its
-/// rounding then fails the balance check (owed FEA-ENVELOPE-DRIFT). 2e9 sits past the last measured envelope win and
-/// two orders below the first measured loss.
-pub const ENVELOPE_FLOPS: f64 = 2e9;
+/// | study | DOF | Σ w² / 2 | envelope | SA | ratio |
+/// |---|---|---|---|---|---|
+/// | the cantilever h 4 | 11,322 | 5.1e8 | 0.32 s | 0.37 s | 0.87 |
+/// | the lug h 7 (4 per quarter turn) | 9,030 | 5.7e8 | 0.28 s | 0.26 s | 1.05 |
+/// | the cantilever h 3.8 | 12,870 | 6.8e8 | 0.41 s | 0.42 s | 0.98 |
+/// | the L-bracket h 5 | 12,420 | 6.9e8 | 0.39 s | 0.39 s | 1.01 |
+/// | the cantilever h 3.7 | 13,338 | 7.1e8 | 0.42 s | 0.45 s | 0.94 |
+/// | the cantilever h 3.5 | 14,337 | 7.6e8 | 0.48 s | 0.46 s | 1.05 |
+/// | the cantilever h 3.1 | 21,105 | 1.8e9 | 1.02 s | 0.68 s | 1.51 |
+/// | the lug h 4 | 17,451 | 2.6e9 | 1.26 s | 0.54 s | 2.34 |
+///
+/// From 5.7e8 to 7.6e8 the two roads are within 6 % of each other; ties go to the envelope (exact to rounding, no
+/// stop), so the boundary sits at 7e8 (about 0.4 s); past 1e9 PCG wins by 1.5 to 2.3 times and the ratio grows. (SR1407's
+/// 2e9 was derived against IC(0), 2 to 4 times slower than SA; under it the envelope then cost up to 1.5 times SA's
+/// time. The progress words keep their own scale, `study::WORK_SECONDS`.)
+pub const ENVELOPE_FLOPS: f64 = 7e8;
 
 /// FEAROUNDHOLE (LEDGER SR1407): the IC(0) diagonal shifts PCG tries in order after a breakdown (the diagonal scaled by
 /// 1 + alpha; geom_core `solve_pcg_watched`). Measured: the SR1349 lug (swept, h 5) breaks down unshifted and holds at
@@ -71,6 +79,8 @@ pub(crate) struct Solved {
     pub road: Road,
     /// The preconditioner PCG ran with (None on the envelope road).
     pub precond: Option<Precond>,
+    /// FEA-SCALE SR1470 (C8): smoothed aggregation could not answer and IC(0) did.
+    pub fell_back: bool,
     pub iterations: usize,
     pub residual: f64,
     pub bytes: usize,
@@ -386,7 +396,7 @@ pub(crate) fn solve(
     };
     let solve_vectors = n.saturating_mul(3).saturating_mul(F);
     // The natural-order Kc: the envelope's, block-Jacobi's, and Auto's to try the envelope factor on.
-    let natural = s.road != Road::Pcg || s.precond == Precond::Jacobi3;
+    let natural = s.road != Road::Pcg || s.precond != Precond::Ic0;
     let mut road = s.road;
     let mut nat: Option<(SymCsr, EnvelopeFactor)> = None;
     let mut kc_nat: Option<SymCsr> = None;
@@ -438,41 +448,34 @@ pub(crate) fn solve(
             kc_nat = Some(kc);
         }
     }
-    let precond = if road == Road::Pcg { Some(s.precond) } else { None };
+    let mut precond = if road == Road::Pcg { Some(s.precond) } else { None };
+    let mut fell_back = false;
     // (the system solved, its right-hand side, the answer in node-major global DOF order, the road's peak)
     let (kc, rhs, mut sol, perm, stage) = match (road, precond) {
+        (Road::Pcg, Some(Precond::Sa)) => {
+            let kc = kc_nat.take().ok_or(FeaError::Solve(SolveRefusal::Parameter { name: "road" }))?;
+            let held_now = held_k.saturating_add(SymCsr::csr_bytes(n, kc.nnz()));
+            match sa_road(s, &kc, &fp, a.nodes, &qs, &held, held_now, watch, &too_large) {
+                Ok((sol, setup, stage)) => {
+                    peak = peak.max(setup);
+                    (kc, fp, sol, None, stage)
+                }
+                // C8: smoothed aggregation that cannot answer is no refused study: IC(0) on RCM answers, and says so.
+                Err(None) => {
+                    drop(kc);
+                    fell_back = true;
+                    precond = Some(Precond::Ic0);
+                    let (kc, rhs, sol, perm, stage, pk) = ic0_road(s, &k, &qs, &held, dmean, held_k, &fp, n, watch, &too_large)?;
+                    peak = peak.max(pk);
+                    (kc, rhs, sol, Some(perm), stage)
+                }
+                Err(Some(e)) => return Err(e),
+            }
+        }
         (Road::Pcg, Some(Precond::Ic0)) => {
             drop(kc_nat.take());
-            // The RCM order of K's pattern, its bytes from geom_core's own count.
-            let rstage = held_k.saturating_add(rcm_bytes(&k));
-            if rstage > s.budget {
-                return Err(too_large(rstage));
-            }
-            peak = peak.max(rstage);
-            let perm = rcm(&k, usize::MAX)?;
-            let pw = n.saturating_mul(W);
-            let base = held_k.saturating_add(pw).saturating_add(pw);
-            let mut inv = vec![0usize; n];
-            for (new, &old) in perm.iter().enumerate() {
-                inv[old] = new;
-            }
-            let (kc, stage) = constrained(&k, &qs, &held, dmean, Some(&inv), base, s.budget, &too_large)?;
-            drop(inv);
-            peak = peak.max(stage);
-            // FEA-RESULT-BYTES: the permuted right-hand side is held beside the solve (SR1342's figure left it out).
-            let held_now = held_k.saturating_add(pw).saturating_add(SymCsr::csr_bytes(n, kc.nnz())).saturating_add(n.saturating_mul(F));
-            if held_now > s.budget {
-                return Err(too_large(held_now));
-            }
-            let rhs: Vec<f64> = perm.iter().map(|&old| fp[old]).collect();
-            let p = Pcg { precond: Precond::Ic0, rel_tol: s.pcg_rel_tol, max_iter: s.pcg_max_iter };
-            let mut it_watch = |x: f64| watch(Progress { stage: Stage::Iterating, fraction: Some(x), work: None });
-            let sol = solve_pcg_watched(&kc, &rhs, &p, &IC0_SHIFTS, s.budget.saturating_sub(held_now), &mut it_watch).map_err(|e| match e {
-                SolveRefusal::TooLarge { bytes, .. } => too_large(held_now.saturating_add(bytes)),
-                SolveRefusal::Stopped { .. } => FeaError::Stopped { stage: Stage::Iterating },
-                e => FeaError::Solve(e),
-            })?;
-            let stage = held_now.saturating_add(sol.bytes);
+            let (kc, rhs, sol, perm, stage, pk) = ic0_road(s, &k, &qs, &held, dmean, held_k, &fp, n, watch, &too_large)?;
+            peak = peak.max(pk);
             (kc, rhs, sol, Some(perm), stage)
         }
         _ => {
@@ -564,7 +567,121 @@ pub(crate) fn solve(
         u[3 * i + 1] = g.y;
         u[3 * i + 2] = g.z;
     }
-    Ok(Solved { u, k, road, precond, iterations: sol.iterations, residual, bytes: peak, shift: sol.shift, constrained: constrained_dofs, elements, lift })
+    Ok(Solved { u, k, road, precond, fell_back, iterations: sol.iterations, residual, bytes: peak, shift: sol.shift, constrained: constrained_dofs, elements, lift })
+}
+
+/// The IC(0) road (VUGFEASTREAM): K's reverse Cuthill-McKee order, Kc written in it, PCG with IC(0) and the shift
+/// schedule. (Kc, its right-hand side, the answer, the order, the iterating stage's figure, the road's peak.)
+#[allow(clippy::too_many_arguments)]
+fn ic0_road(
+    s: &Study,
+    k: &SymCsr,
+    qs: &[Option<geom_core::Mat3>],
+    held: &[bool],
+    dmean: f64,
+    held_k: usize,
+    fp: &[f64],
+    n: usize,
+    watch: &mut dyn FnMut(Progress) -> bool,
+    too_large: &dyn Fn(usize) -> FeaError,
+) -> Result<(SymCsr, Vec<f64>, Solution, Vec<usize>, usize, usize), FeaError> {
+    // The RCM order of K's pattern, its bytes from geom_core's own count.
+    let rstage = held_k.saturating_add(rcm_bytes(k));
+    if rstage > s.budget {
+        return Err(too_large(rstage));
+    }
+    let mut peak = rstage;
+    let perm = rcm(k, usize::MAX)?;
+    let pw = n.saturating_mul(W);
+    let base = held_k.saturating_add(pw).saturating_add(pw);
+    let mut inv = vec![0usize; n];
+    for (new, &old) in perm.iter().enumerate() {
+        inv[old] = new;
+    }
+    let (kc, stage) = constrained(k, qs, held, dmean, Some(&inv), base, s.budget, too_large)?;
+    drop(inv);
+    peak = peak.max(stage);
+    // FEA-RESULT-BYTES: the permuted right-hand side is held beside the solve (SR1342's figure left it out).
+    let held_now = held_k.saturating_add(pw).saturating_add(SymCsr::csr_bytes(n, kc.nnz())).saturating_add(n.saturating_mul(F));
+    if held_now > s.budget {
+        return Err(too_large(held_now));
+    }
+    let rhs: Vec<f64> = perm.iter().map(|&old| fp[old]).collect();
+    let p = Pcg { precond: Precond::Ic0, rel_tol: s.pcg_rel_tol, max_iter: s.pcg_max_iter };
+    let mut it_watch = |x: f64| watch(Progress { stage: Stage::Iterating, fraction: Some(x), work: None });
+    let sol = solve_pcg_watched(&kc, &rhs, &p, &IC0_SHIFTS, s.budget.saturating_sub(held_now), &mut it_watch).map_err(|e| match e {
+        SolveRefusal::TooLarge { bytes, .. } => too_large(held_now.saturating_add(bytes)),
+        SolveRefusal::Stopped { .. } => FeaError::Stopped { stage: Stage::Iterating },
+        e => FeaError::Solve(e),
+    })?;
+    let stage = held_now.saturating_add(sol.bytes);
+    Ok((kc, rhs, sol, perm, stage, peak))
+}
+
+/// FEA-SCALE SR1470: THE SMOOTHED-AGGREGATION ROAD (geom_core `linalg::sa`) on the natural-order Kc. The near-null
+/// space is the six rigid-body modes about the active nodes' centroid, each node's in its own frame (Q_i^T), zero on a
+/// held row; nothing is allocated for it. Stages, each checked before what it counts: Kc held + the hierarchy's setup
+/// peak, then + the hierarchy kept + PCG's five vectors. Ok((answer, setup figure, iterating figure)); Err(None) when
+/// the hierarchy or its PCG cannot answer (a stalled coarsening, a coarsest breakdown, no convergence within
+/// `Study::sa_max_iter`, an indefinite direction): the caller falls back to IC(0); Err(Some) a refusal (too large, stopped).
+#[allow(clippy::too_many_arguments)]
+fn sa_road(
+    s: &Study,
+    kc: &SymCsr,
+    fp: &[f64],
+    nodes: &[Vec3],
+    qs: &[Option<geom_core::Mat3>],
+    held: &[bool],
+    held_now: usize,
+    watch: &mut dyn FnMut(Progress) -> bool,
+    too_large: &dyn Fn(usize) -> FeaError,
+) -> Result<(Solution, usize, usize), Option<FeaError>> {
+    if held_now > s.budget {
+        return Err(Some(too_large(held_now)));
+    }
+    let nn = kc.n() / 3;
+    let mut c = Vec3::ZERO;
+    for p in &nodes[..nn] {
+        c += *p;
+    }
+    let c = c * (1.0 / nn.max(1) as f64);
+    let null = |r: usize, col: usize| -> f64 {
+        if held[r] {
+            return 0.0;
+        }
+        let i = r / 3;
+        let p = nodes[i] - c;
+        let g = match col {
+            0 => Vec3::new(1.0, 0.0, 0.0),
+            1 => Vec3::new(0.0, 1.0, 0.0),
+            2 => Vec3::new(0.0, 0.0, 1.0),
+            3 => Vec3::new(0.0, -p.z, p.y),
+            4 => Vec3::new(p.z, 0.0, -p.x),
+            _ => Vec3::new(-p.y, p.x, 0.0),
+        };
+        let l = rot_t(&qs[i], g);
+        [l.x, l.y, l.z][r % 3]
+    };
+    let rem = s.budget - held_now;
+    let mut setup_watch = || watch(Progress { stage: Stage::Iterating, fraction: Some(0.0), work: None });
+    let mut sa = match Sa::build_watched(kc, &null, held, rem, &mut setup_watch) {
+        Ok(sa) => sa,
+        Err(SolveRefusal::TooLarge { bytes, .. }) => return Err(Some(too_large(held_now.saturating_add(bytes)))),
+        Err(SolveRefusal::Stopped { .. }) => return Err(Some(FeaError::Stopped { stage: Stage::Iterating })),
+        Err(_) => return Err(None),
+    };
+    let setup = held_now.saturating_add(sa.peak);
+    let kept = held_now.saturating_add(sa.bytes);
+    let mut it_watch = |x: f64| watch(Progress { stage: Stage::Iterating, fraction: Some(x), work: None });
+    match solve_pcg_sa_watched(kc, fp, &mut sa, s.pcg_rel_tol, s.sa_max_iter, s.budget.saturating_sub(kept), &mut it_watch) {
+        Ok(sol) => {
+            let stage = kept.saturating_add(sol.bytes);
+            Ok((sol, setup, stage))
+        }
+        Err(SolveRefusal::TooLarge { bytes, .. }) => Err(Some(too_large(kept.saturating_add(bytes)))),
+        Err(SolveRefusal::Stopped { .. }) => Err(Some(FeaError::Stopped { stage: Stage::Iterating })),
+        Err(_) => Err(None),
+    }
 }
 
 /// FEAROUNDHOLE (LEDGER SR1407): the envelope factor from its plan, its predicted work stated to the caller BEFORE the

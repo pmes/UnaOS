@@ -100,4 +100,6 @@ fn the_estimate_keeps_the_peak_and_the_accounted_bytes() {
 // VUGSTUDYNAMES (SR1364): the active boundary faces are keyed by their body face Id (8 bytes) where they were keyed by
 // the four-field Name (12, padded): every figure 8 bytes per boundary triangle lower (352 / 154 / 1,440 triangles),
 // moved from 12,106,019 / 2,856,158 / 16,678,902.
-const ACCOUNTED_NOW: [usize; 3] = [12_103_203, 2_854_926, 16_667_382];
+// FEA-SCALE SR1470 (a moved pin): the Kirsch study's PCG is smoothed aggregation by default, its exact figure
+// 16,436,766 (IC(0)'s was 16,667,382; the heap peak beside it is still at or below the 2d2d5901b figure).
+const ACCOUNTED_NOW: [usize; 3] = [12_103_203, 2_854_926, 16_436_766];

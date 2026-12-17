@@ -1179,6 +1179,28 @@ fn sr1469_precond() {
         if has("ic1nat") {
             ic("IC(1) natural f64", None, true, false);
         }
+        if has("sacore") {
+            // SR1470: the product's hierarchy (geom_core linalg::sa), its own byte figures against the counted heap.
+            let (h0, t) = start("sacore");
+            let nn = sys.k.n() / 3;
+            let c = sys.xyz.iter().take(nn).fold(Vec3::new(0.0, 0.0, 0.0), |a, &p| a + p) * (1.0 / nn as f64);
+            let null = |r: usize, col: usize| -> f64 {
+                if sys.held[r] {
+                    return 0.0;
+                }
+                let p = sys.xyz[r / 3] - c;
+                let rows = [[1.0, 0.0, 0.0, 0.0, p.z, -p.y], [0.0, 1.0, 0.0, -p.z, 0.0, p.x], [0.0, 0.0, 1.0, p.y, -p.x, 0.0]];
+                rows[r % 3][col]
+            };
+            let mut sa = geom_core::linalg::sa::Sa::build_watched(&sys.k, &null, &sys.held, usize::MAX, &mut || true).unwrap();
+            let setup = t.elapsed().as_secs_f64();
+            let setup_heap = PEAK.load(Relaxed) - h0;
+            let t2 = Instant::now();
+            let sol = geom_core::linalg::solve_pcg_sa_watched(&sys.k, &sys.f, &mut sa, TOL, max_it(), usize::MAX, &mut |_| true).unwrap();
+            let it_s = t2.elapsed().as_secs_f64();
+            let extra = PEAK.load(Relaxed) - h0;
+            report(&name, dof, "SA core (geom_core)", setup, it_s, sol.iterations, extra, sys_bytes, &sol.x, &sys, &format!("setup peak {} B (heap {} B), kept {} B, levels {:?}", sa.peak, setup_heap, sa.bytes, sa.levels));
+        }
         if has("sa") {
             let runs = if std::env::var("SR_DET").is_ok() { 2 } else { 1 };
             let mut seen = vec![];

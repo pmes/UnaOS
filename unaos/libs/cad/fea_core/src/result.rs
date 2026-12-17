@@ -227,6 +227,25 @@ pub struct Cost {
     /// FEA-BALANCE-PCG-MARGIN (LEDGER SR1472): the first PCG answer missed the balance check by rounding and this is the
     /// re-solve at the stop divided by `crate::study::BALANCE_MARGIN` (`iterations` and `residual` are the re-solve's).
     pub rebalanced: bool,
+    /// FEA-SCALE SR1470 (C8): the road first taken could not answer and the next one did: smoothed aggregation could not
+    /// (a stalled coarsening, a coarsest breakdown, no convergence within `Study::sa_max_iter`) and IC(0) did (`precond`
+    /// `Ic0`); or Auto's envelope answer missed the balance and PCG answered (`road` `Pcg`).
+    pub fell_back: bool,
+}
+
+impl Cost {
+    /// FEA-SCALE SR1470 (C6): which road solved the study, in words a face can show.
+    pub fn road_words(&self) -> &'static str {
+        match (self.road, self.precond, self.fell_back) {
+            (Road::Envelope, ..) => "solved directly (envelope Cholesky)",
+            (_, Some(Precond::Sa), true) => "solved iteratively with multigrid: the direct solve missed the balance",
+            (_, Some(Precond::Sa), false) => "solved iteratively with multigrid (smoothed aggregation)",
+            (_, Some(Precond::Ic0), true) => "solved iteratively with IC(0): multigrid could not answer",
+            (_, Some(Precond::Ic0), false) => "solved iteratively with IC(0)",
+            (_, Some(Precond::Jacobi3), _) => "solved iteratively with block-Jacobi",
+            _ => "solved",
+        }
+    }
 }
 
 /// A study's result.
@@ -521,6 +540,7 @@ pub(crate) fn results(
         residual: sv.residual,
         shift: sv.shift,
         rebalanced: false,
+        fell_back: sv.fell_back,
     };
     Ok(StudyResult {
         order: a.order,

@@ -3,9 +3,10 @@
 
 //! FEAROUNDHOLE (LEDGER SR1407): `Road::Auto` chooses by COST as well as bytes, and IC(0) retries with a diagonal shift.
 //!
-//! * THE BOUNDARY through two real studies either side of [`ENVELOPE_FLOPS`] (2e9 multiply-adds of the envelope
-//!   factor, its derivation at the constant): the plain cantilever (10 x 10 x 100, swept) at h 3.1 plans 1.81e9 and Auto
-//!   takes the envelope; at h 3.05 it plans 2.02e9 and Auto takes PCG; the same h 3.05 study forced onto the envelope
+//! * THE BOUNDARY through two real studies either side of [`ENVELOPE_FLOPS`] (FEA-SCALE SR1470 moved it from 2e9 to 7e8
+//!   multiply-adds, re-derived against smoothed aggregation at the constant; the pinned meshes moved with it from h 3.1 /
+//!   3.05): the plain cantilever (10 x 10 x 100, swept) at h 3.8 plans 6.83e8 and Auto takes the envelope; at h 3.7 it
+//!   plans 7.05e8 and Auto takes PCG; the same h 3.7 study forced onto the envelope
 //!   agrees with Auto's PCG answer within the balance tolerance (strain energy, relative) and states its cost BEFORE the
 //!   factor starts (`Progress::work`, in words). The exact boundary (inclusive, one ulp past it) is the pure
 //!   `choose_road` unit test.
@@ -52,26 +53,26 @@ fn max_rel(a: &StudyResult, b: &StudyResult) -> f64 {
 #[test]
 fn auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree() {
     let mat = iso_fixture();
-    let under = mesh(&rect(10.0, 10.0), 100.0, 3.1);
+    let under = mesh(&rect(10.0, 10.0), 100.0, 3.8);
     let (r, work, _) = watched(&cantilever(&under, &mat, Road::Auto));
     let w_under = work.expect("the envelope road states its plan");
-    println!("h 3.1: DOF {}, plan {w_under:.4e} multiply-adds (ENVELOPE_FLOPS {ENVELOPE_FLOPS:.1e}): road {:?}", r.cost.dofs, r.cost.road);
+    println!("h 3.8: DOF {}, plan {w_under:.4e} multiply-adds (ENVELOPE_FLOPS {ENVELOPE_FLOPS:.1e}): road {:?}", r.cost.dofs, r.cost.road);
     assert!(w_under <= ENVELOPE_FLOPS && w_under > 0.8 * ENVELOPE_FLOPS, "just under: {w_under:.4e}");
     assert_eq!(r.cost.road, Road::Envelope);
 
-    let over = mesh(&rect(10.0, 10.0), 100.0, 3.05);
+    let over = mesh(&rect(10.0, 10.0), 100.0, 3.7);
     let (auto, work, _) = watched(&cantilever(&over, &mat, Road::Auto));
     assert_eq!(work, None, "Auto past the cost never starts the factor");
-    assert_eq!((auto.cost.road, auto.cost.precond, auto.cost.shift), (Road::Pcg, Some(Precond::Ic0), 0.0));
+    assert_eq!((auto.cost.road, auto.cost.precond, auto.cost.shift), (Road::Pcg, Some(Precond::Sa), 0.0), "PCG with the default, smoothed aggregation (SR1470)");
     let (forced, work, words) = watched(&cantilever(&over, &mat, Road::Envelope));
     let w_over = work.expect("the forced envelope states its plan before the factor");
     let words = words.unwrap();
-    println!("h 3.05: DOF {}, plan {w_over:.4e}: Auto took {:?} ({} iterations); forced: {words}", auto.cost.dofs, auto.cost.road, auto.cost.iterations);
+    println!("h 3.7: DOF {}, plan {w_over:.4e}: Auto took {:?} ({} iterations); forced: {words}", auto.cost.dofs, auto.cost.road, auto.cost.iterations);
     assert!(w_over > ENVELOPE_FLOPS && w_over < 1.2 * ENVELOPE_FLOPS, "just over: {w_over:.4e}");
-    assert!(words.contains("multiply-adds: minutes"), "{words}");
+    assert!(words.contains("multiply-adds: seconds"), "SR1470: the words keep their own scale (WORK_SECONDS 2e9): {words}");
     let de = (auto.energy - forced.energy).abs() / forced.energy;
     let du = max_rel(&forced, &auto);
-    println!("h 3.05: |energy_pcg - energy_env| / energy_env = {de:.3e}; max |u_pcg - u_env| / max |u_env| = {du:.3e}");
+    println!("h 3.7: |energy_pcg - energy_env| / energy_env = {de:.3e}; max |u_pcg - u_env| / max |u_env| = {du:.3e}");
     assert!(de <= BALANCE_REL, "the two answers agree within the balance tolerance: {de:.3e}");
     assert!(auto.balance.force_rel <= BALANCE_REL && forced.balance.force_rel <= BALANCE_REL);
 }

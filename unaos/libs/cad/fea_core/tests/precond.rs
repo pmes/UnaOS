@@ -51,7 +51,7 @@ fn ic0_after_rcm_is_the_default_and_beats_block_jacobi_on_iterations() {
     let graded = graded16();
     let annulus = mesh(&quarter_annulus(10.0, 20.0), 10.0, 2.5);
     let mut cant = Study::new(&bar, &mat, T);
-    assert_eq!(cant.precond, Precond::Ic0, "IC(0) is the default");
+    assert_eq!(cant.precond, Precond::Sa, "smoothed aggregation is the default since SR1470 (IC(0) before; this test names IC(0) where it compares it)");
     cant.supports = vec![Support::Fixed { face: name_where(&bar, |x| x.z == 0.0) }];
     cant.loads = vec![Load::Force { face: name_where(&bar, |x| x.z == 100.0), total: Vec3::new(0.0, -100.0, 0.0) }];
     let plate_load = |m: &VolMesh| vec![Load::Force { face: name_where(m, |x| (x.x - 100.0).abs() <= 1e-9), total: Vec3::new(20000.0, 0.0, 0.0) }];

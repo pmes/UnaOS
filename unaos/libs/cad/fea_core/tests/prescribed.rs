@@ -152,8 +152,10 @@ fn a_guided_cantilever_tip_moved_by_delta_and_superposition() {
 
 /// Uniform bar: measured (printed), pinned with margin.
 const PIN_UNIFORM: f64 = 1e-9;
-/// Roads (printed); SR1342's cantilever pin.
-const PIN_ROADS: f64 = 5e-10;
+/// Roads (printed); SR1342's cantilever pin was 5e-10. FEA-SCALE SR1470 (a moved pin): PCG is smoothed aggregation by
+/// default; it stops at the same true residual (1e-9) in 32-43 iterations, at 7.9e-10, where IC(0)'s last step landed
+/// deeper; the roads then agree to 2.95e-9 (the moved bar) and 1.30e-9 (the guided cantilever), measured.
+const PIN_ROADS: f64 = 5e-9;
 /// The energy identity on the guided cantilever (printed).
 const PIN_IDENTITY: f64 = 1e-9;
 /// Guided reaction / closed form − 1 per level (printed), pinned +/- 5e-5: +2.163 % at h 5, +1.764 % at h 10/3,

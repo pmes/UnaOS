@@ -63,6 +63,14 @@ pub const PCG_REL_TOL: f64 = 1e-9;
 /// tighter stop is below the problem's rounding floor: `NotConverged`) is the FIRST `Unbalanced` returned. Every answer
 /// that passes the first time is the same bits as before; `Cost::rebalanced` says when the re-solve answered.
 pub const BALANCE_MARGIN: f64 = 10.0;
+/// FEA-SCALE SR1470 (C8): smoothed aggregation's PCG iteration cap; past it the study falls back to IC(0) and says so
+/// (`Cost::fell_back`). SR1469 measured 49-60 iterations on solids and 110-200 on a thin bending plate; the cap's
+/// derivation (the thin-plate worst case) is in SR1470's evidence. A documented default for [`Study::sa_max_iter`].
+pub const SA_MAX_ITER: usize = 500;
+/// The progress words' scale: up to this many envelope multiply-adds is "seconds" (about 1.3 s at the measured
+/// 1.6e9 a second), up to 100 times it "minutes". FEA-SCALE SR1470 parted it from `ENVELOPE_FLOPS` (SR1407's 2e9, the
+/// same number until the road boundary moved to 7e8) so the words a person reads did not change with the road rule.
+pub const WORK_SECONDS: f64 = 2e9;
 /// The fewest element edges a face may carry across its smallest extent before it is flagged `MeshTooCoarse` (plan §3.3:
 /// "thinner than two T10 elements across"). A documented default for [`Study::min_across`].
 pub const MIN_ACROSS: usize = 2;
@@ -199,17 +207,17 @@ pub struct Progress {
 impl Progress {
     /// The stage, its percentage, and for the direct road its predicted work in words: "about N multiply-adds: <class>"
     /// with the class from the measured release rate (1.6e9 multiply-adds a second on the SR1407 machine; a debug build
-    /// about 23 times slower): up to [`crate::ENVELOPE_FLOPS`] "seconds", up to 100 x it "minutes", past that "tens of
-    /// minutes or more".
+    /// about 23 times slower): up to [`WORK_SECONDS`] "seconds", up to 100 x it "minutes", past that "tens of minutes or
+    /// more".
     pub fn words(&self) -> alloc::string::String {
         let mut s = alloc::string::String::from(self.stage.words());
         if let Some(f) = self.fraction {
             s.push_str(&alloc::format!(", {:.0} %", 100.0 * f));
         }
         if let Some(w) = self.work {
-            let class = if w <= crate::ENVELOPE_FLOPS {
+            let class = if w <= WORK_SECONDS {
                 "seconds"
-            } else if w <= 100.0 * crate::ENVELOPE_FLOPS {
+            } else if w <= 100.0 * WORK_SECONDS {
                 "minutes"
             } else {
                 "tens of minutes or more"
@@ -246,12 +254,15 @@ pub struct Study<'a> {
     pub supports: Vec<Support>,
     pub loads: Vec<Load>,
     pub road: Road,
-    /// PCG's preconditioner (VUGFEASTREAM): `Precond::Ic0`, the zero-fill incomplete Cholesky on the constrained system
-    /// in the reverse Cuthill-McKee order of K's pattern (the default: 4.0 to 4.5 times fewer iterations than
-    /// block-Jacobi on the benchmark systems, 1.2 to 2.2 times less time, one value per stored entry more), or
-    /// `Precond::Jacobi3`, 3x3 block-Jacobi in node order (three values per DOF: the lean choice under a tight budget,
-    /// SR1333's road bit for bit). An IC(0) breakdown is refused `Solve(IcBreakdown)`, never shifted.
+    /// PCG's preconditioner. FEA-SCALE SR1470: `Precond::Sa`, smoothed aggregation on the natural-order constrained
+    /// system (the default: SR1469 measured 49-60 iterations flat with size on solids against IC(0)'s 250-993, 4.0 to
+    /// 5.7 times faster at 300k-500k DOF; it falls back to IC(0) when it cannot answer, `Cost::fell_back`); or
+    /// `Precond::Ic0` (VUGFEASTREAM), the zero-fill incomplete Cholesky in the reverse Cuthill-McKee order of K's pattern
+    /// (the default before SR1470), with the shift schedule `IC0_SHIFTS`; or `Precond::Jacobi3`, 3x3 block-Jacobi in node
+    /// order (three values per DOF, SR1333's road bit for bit). A caller forces one with `road = Road::Pcg`.
     pub precond: Precond,
+    /// FEA-SCALE SR1470: smoothed aggregation's PCG iteration cap ([`SA_MAX_ITER`]); past it, IC(0).
+    pub sa_max_iter: usize,
     /// PCG's stop: the true relative residual (geom_core `Pcg::rel_tol`).
     pub pcg_rel_tol: f64,
     /// PCG's iteration cap (geom_core `Pcg::max_iter`); [`Study::new`] sets 4 x the DOF count.
@@ -274,7 +285,8 @@ pub struct Study<'a> {
 }
 
 impl<'a> Study<'a> {
-    /// A T10 study of `mesh` in `material` with no supports or loads, the Auto road, IC(0), [`PCG_REL_TOL`], 4 x DOF PCG
+    /// A T10 study of `mesh` in `material` with no supports or loads, the Auto road, smoothed aggregation (SR1470,
+    /// [`SA_MAX_ITER`]), [`PCG_REL_TOL`], 4 x DOF PCG
     /// iterations, [`BALANCE_REL`], an unlimited budget, a solid part, and the documented defaults [`MIN_ACROSS`],
     /// [`MIN_PER_QUARTER`], [`ROLLER_EDGE_DEG`], [`LINEAR_STRAIN`], [`LINEAR_DISPLACEMENT`].
     pub fn new(mesh: &'a VolMesh, material: &'a Material, tol: Tol) -> Study<'a> {
@@ -287,7 +299,8 @@ impl<'a> Study<'a> {
             supports: Vec::new(),
             loads: Vec::new(),
             road: Road::Auto,
-            precond: Precond::Ic0,
+            precond: Precond::Sa,
+            sa_max_iter: SA_MAX_ITER,
             pcg_rel_tol: PCG_REL_TOL,
             pcg_max_iter: 4 * 3 * mesh.nodes.len(),
             balance_rel: BALANCE_REL,
@@ -543,22 +556,60 @@ pub fn run_watched(s: &Study, watch: &mut dyn FnMut(Progress) -> bool) -> Result
     if f.iter().all(|&v| v == 0.0) && !moving {
         return Err(FeaError::NoLoad);
     }
-    let solved = solve::solve(s, &a, &frames, &d, &f, base, watch)?;
-    let pcg = solved.road == Road::Pcg;
     let recalled = d.recalled || rho_recalled;
-    match result::results(s, &a, &frames, &d, &f, solved, recalled, base, watch) {
+    let (first, road) = answer(s, &a, &frames, &d, &f, base, recalled, watch);
+    match first {
+        // FEA-SCALE SR1470 (C8): Auto's direct answer that misses the balance (the envelope's rounding on a thin part:
+        // the 120 x 60 x 2 bending plate measured force_rel 5.5e-9) is no refused study: PCG answers, and says so.
+        // Only when PCG cannot answer either does the person see the refusal, the envelope's own words.
+        Err(first @ FeaError::Unbalanced { .. }) if s.road == Road::Auto && road == Some(Road::Envelope) => {
+            let mut p = s.clone();
+            p.road = Road::Pcg;
+            match answer(&p, &a, &frames, &d, &f, base, recalled, watch).0 {
+                Ok(mut r) => {
+                    r.cost.fell_back = true;
+                    Ok(r)
+                }
+                Err(FeaError::Solve(_)) | Err(FeaError::Unbalanced { .. }) => Err(first),
+                Err(e) => Err(e),
+            }
+        }
+        other => other,
+    }
+}
+
+/// One solve and its result, with FEA-BALANCE-PCG-MARGIN's re-solve (SR1472); beside it the road the solve took
+/// (None when the solve itself refused).
+#[allow(clippy::too_many_arguments)]
+fn answer(
+    s: &Study,
+    a: &Active,
+    frames: &support::Frames,
+    d: &material_core::Derived<material_core::Voigt6>,
+    f: &[f64],
+    base: usize,
+    recalled: bool,
+    watch: &mut dyn FnMut(Progress) -> bool,
+) -> (Result<StudyResult, FeaError>, Option<Road>) {
+    let solved = match solve::solve(s, a, frames, d, f, base, watch) {
+        Ok(v) => v,
+        Err(e) => return (Err(e), None),
+    };
+    let road = solved.road;
+    let pcg = road == Road::Pcg;
+    let r = match result::results(s, a, frames, d, f, solved, recalled, base, watch) {
         // FEA-BALANCE-PCG-MARGIN (SR1472): a PCG answer that missed the balance by rounding (within BALANCE_MARGIN of the
         // tolerance) is solved once more with the stop tightened by BALANCE_MARGIN; the first refusal stands when that
         // cannot answer. A miss past the margin is no rounding (a loose stop): refused at once, as before.
         Err(first @ FeaError::Unbalanced { force_rel, moment_rel, tolerance }) if pcg && force_rel.max(moment_rel) <= tolerance * BALANCE_MARGIN => {
             let mut tight = s.clone();
             tight.pcg_rel_tol = s.pcg_rel_tol / BALANCE_MARGIN;
-            let solved = match solve::solve(&tight, &a, &frames, &d, &f, base, watch) {
+            let solved = match solve::solve(&tight, a, frames, d, f, base, watch) {
                 Ok(v) => v,
-                Err(FeaError::Solve(geom_core::linalg::SolveRefusal::NotConverged { .. })) => return Err(first),
-                Err(e) => return Err(e),
+                Err(FeaError::Solve(geom_core::linalg::SolveRefusal::NotConverged { .. })) => return (Err(first), Some(road)),
+                Err(e) => return (Err(e), Some(road)),
             };
-            match result::results(&tight, &a, &frames, &d, &f, solved, recalled, base, watch) {
+            match result::results(&tight, a, frames, d, f, solved, recalled, base, watch) {
                 Ok(mut r) => {
                     r.cost.rebalanced = true;
                     Ok(r)
@@ -568,5 +619,6 @@ pub fn run_watched(s: &Study, watch: &mut dyn FnMut(Progress) -> bool) -> Result
             }
         }
         other => other,
-    }
+    };
+    (r, Some(road))
 }
