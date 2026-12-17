@@ -1,0 +1,14 @@
+CHAPTERS-AFTER-WALK saved early: 254 B of EDL, 0 markers; the media reopened and walked: [(0, "Intro", 0), (20, "Act 1", 20)]
+test a_document_saved_before_the_walk_ended_holds_no_markers_and_the_media_reopened_lays_them ... ok
+CHAPTERS-AFTER-WALK fault: export refused 'render: demux: read failed: gone at 0', lay refused 'demux: read failed: gone at 0'
+test a_read_fault_at_the_late_ask_is_named_never_no_chapters ... ok
+test an_edl_is_not_media_by_its_head ... ok
+test a_chapters_read_fault_is_the_answer_and_busy_is_asked_again ... ok
+CHAPTERS-AFTER-WALK 193928 B: 6 ticks of 1 Cluster to the end, 1 ask, markers [(0, "Intro", 0), (20, "Act 1", 20)]; 20 more ticks: 0 reads
+test chapters_after_the_clusters_are_laid_once_the_walk_ends_as_the_cues_open_lays_them ... ok
+test a_media_edl_through_its_source_is_the_bytes_door_exactly ... ok
+CHAPTERS-AFTER-WALK export: 1 files equal to the Cues open's, chapters ["Intro", "Act 1"]
+test an_export_of_the_cue_less_media_carries_the_chapters_its_walk_found ... ok
+test chapters_at_reads_only_where_chapters_can_lie ... ok
+test a_two_hour_film_as_the_edl_held_before_and_after ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.24s

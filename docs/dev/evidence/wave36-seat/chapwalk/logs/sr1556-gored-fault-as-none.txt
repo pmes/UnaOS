@@ -1,0 +1,10 @@
+# go-red fault-as-none: applied alone in handlers/stria/src/nle/walk.rs, the test run, then the file restored (sha256 equal to the tree before)
+-             Err(e) => Late::Fault(e.to_string()),
++             Err(_) => Late::Read(Vec::new()),
+
+test a_chapters_read_fault_is_the_answer_and_busy_is_asked_again ... ok
+test a_read_fault_at_the_late_ask_is_named_never_no_chapters ... FAILED
+thread 'a_read_fault_at_the_late_ask_is_named_never_no_chapters' (31557) panicked at handlers/stria/tests/media_at.rs:468:116:
+refused: Report { frames: 50, files: 1, bytes: 198986, fnv: 7681884707709402405, pcm_frames: 96000, stand_in_audio: 0 }
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.19s
+error: test failed, to rerun pass `-p stria --test media_at`

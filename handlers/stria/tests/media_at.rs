@@ -337,3 +337,140 @@ fn chapters_at_reads_only_where_chapters_can_lie() {
         assert_eq!(facts::chapters_at(&f, Some(past)).unwrap(), Read(chapters()), "the walk record says where the Clusters end");
     }
 }
+
+// ---- CHAPTERS-AFTER-WALK (LEDGER SR1556): a "not yet" reel's chapters laid once its walk reaches the end (named tail block) ----
+
+/// A source over bytes that counts its calls and, once `armed`, faults every read below `head_end` (the first Cluster's
+/// offset): the walk reads only Clusters, `chapters_at` starts at the file's head.
+struct Tally {
+    b: Vec<u8>,
+    calls: Arc<AtomicU64>,
+    armed: Arc<std::sync::atomic::AtomicBool>,
+    head_end: u64,
+}
+impl ReadAt for Tally {
+    fn len(&self) -> u64 {
+        self.b.len() as u64
+    }
+    fn read_at(&self, o: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+        self.calls.fetch_add(1, Relaxed);
+        if self.armed.load(Relaxed) && o < self.head_end {
+            return Err(ReadFault::Gone(format!("gone at {o}")));
+        }
+        let n = buf.len().min(self.b.len().saturating_sub(o as usize));
+        buf[..n].copy_from_slice(&self.b[o as usize..o as usize + n]);
+        Ok(n)
+    }
+}
+fn tally(b: &[u8], head_end: u64) -> (Arc<dyn ReadAt>, Arc<AtomicU64>, Arc<std::sync::atomic::AtomicBool>) {
+    let (calls, armed) = (Arc::new(AtomicU64::new(0)), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    (Arc::new(Tally { b: b.to_vec(), calls: calls.clone(), armed: armed.clone(), head_end }), calls, armed)
+}
+
+/// The markers as a person sees them: (tick, name, len), in order.
+fn markers(tl: &timeline_core::Timeline) -> Vec<(i64, String, i64)> {
+    tl.markers.iter().map(|m| (m.at, m.name.clone(), m.len)).collect()
+}
+
+/// SR1556: a cue-less Matroska with its Chapters after its Clusters opens with no markers and nothing claimed ("not
+/// yet"); the editor's walk ticks lay them when the walk reaches the end: the SAME markers (ticks, names, order, ranged
+/// lengths) and the same timeline as the Cues open of the same media, which reads them at once. `chapters_at` is asked
+/// ONCE, at that tick (0 asks before it; 1 after it and after 20 more ticks, which read nothing more). Laying twice is
+/// the same timeline.
+#[test]
+fn chapters_after_the_clusters_are_laid_once_the_walk_ends_as_the_cues_open_lays_them() {
+    use stria::nle::{Walking, FACE_WALK_LOADS};
+    let (with_cues, f) = (chapters_after_clusters(true), chapters_after_clusters(false));
+    let (tl_c, src_c) = Sources::from_media_at("AX", Arc::new(with_cues), 25).unwrap().unwrap();
+    assert_eq!(markers(&tl_c), vec![(0, "Intro".into(), 0), (20, "Act 1".into(), 20)], "the Cues open: the two chapters at once");
+    assert!(!src_c.chapters_waiting() && src_c.with_walked_chapters(&tl_c).unwrap() == tl_c, "the Cues open waits for nothing");
+
+    let (src, calls, _) = tally(&f, 0);
+    let (tl, s) = Sources::from_media_at("AX", src, 25).unwrap().unwrap();
+    assert!(tl.markers.is_empty(), "not yet: no markers laid at the open");
+    assert!(s.chapters_waiting(), "the reel's chapters wait for its walk");
+    let mut ticks = 0;
+    loop {
+        assert_eq!(s.with_walked_chapters(&tl).unwrap(), tl, "tick {ticks}: nothing laid before the walk ends");
+        assert_eq!(s.chapter_asks(), 0, "tick {ticks}: not asked before the walk ends");
+        ticks += 1;
+        let w = s.walk_tick(&tl, 1); // one Cluster a tick: the ask's moment is seen among several ticks
+        if w == Walking::Done {
+            break;
+        }
+        assert!(matches!(w, Walking::Walking { .. }), "tick {ticks}: {w:?}");
+        assert!(ticks < 100, "the walk ends");
+    }
+    assert_eq!(s.chapter_asks(), 1, "asked once, at the tick the walk reached the end");
+    let n = calls.load(Relaxed);
+    for _ in 0..20 {
+        assert_eq!(s.walk_tick(&tl, FACE_WALK_LOADS), Walking::Done);
+    }
+    assert_eq!((s.chapter_asks(), calls.load(Relaxed)), (1, n), "20 more ticks: no second ask, no read");
+    assert!(!s.chapters_waiting(), "answered");
+    let laid = s.with_walked_chapters(&tl).unwrap();
+    assert_eq!(markers(&laid), markers(&tl_c), "the Cues open's markers: ticks, names, order, lengths");
+    assert_eq!(laid, tl_c, "the Cues open's timeline");
+    assert_eq!(s.with_walked_chapters(&laid).unwrap(), laid, "laid twice: the same");
+    println!("CHAPTERS-AFTER-WALK {} B: {ticks} ticks of 1 Cluster to the end, 1 ask, markers {:?}; 20 more ticks: 0 reads", f.len(), markers(&laid));
+}
+
+/// SR1556: the export of the cue-less media walks first, then takes its chapters: the exported file is the Cues open's
+/// export byte for byte (the chapters in it), and the editor CLI's sidecar text names them.
+#[test]
+fn an_export_of_the_cue_less_media_carries_the_chapters_its_walk_found() {
+    use stria::nle_export::{export_as, Container, H264Encoder};
+    let (tl_c, src_c) = Sources::from_media_at("AX", Arc::new(chapters_after_clusters(true)), 25).unwrap().unwrap();
+    let (tl, s) = Sources::from_media_at("AX", Arc::new(chapters_after_clusters(false)), 25).unwrap().unwrap();
+    let (dc, dl) = (dir("sr1556-export-cues"), dir("sr1556-export-cueless"));
+    export_as(&tl_c, 0..tl_c.end(), &src_c, &dc, Box::new(H264Encoder::new(26, 10)), AudioOut::Mp4, Container::Mp4).unwrap();
+    export_as(&tl, 0..tl.end(), &s, &dl, Box::new(H264Encoder::new(26, 10)), AudioOut::Mp4, Container::Mp4).unwrap();
+    let (fc, fl) = (files(&dc), files(&dl));
+    assert!(fl == fc, "the exported files, byte for byte");
+    let mp4 = &fl.iter().find(|x| x.0.ends_with(".mp4")).expect("an mp4").1;
+    let back: Vec<String> = facts::chapters_of(mp4).into_iter().map(|c| c.1).collect();
+    assert_eq!(back, vec!["Intro", "Act 1"], "the chapters in the exported file");
+    assert_eq!(s.chapter_asks(), 1, "the export's walk asked once");
+    assert_eq!(s.with_walked_chapters(&tl).unwrap().chapters(0..tl.end()), tl_c.chapters(0..tl_c.end()), "the CLI's sidecar text");
+    println!("CHAPTERS-AFTER-WALK export: {} files equal to the Cues open's, chapters {back:?}", fl.len());
+}
+
+/// SR1556: a document saved before the walk ended holds the clips and NO markers (none were laid: the EDL has no marker
+/// line); reopened as that EDL it has none either (an EDL's markers are its own lines). Reopening the MEDIA lays the
+/// Cues open's markers once its walk ends.
+#[test]
+fn a_document_saved_before_the_walk_ended_holds_no_markers_and_the_media_reopened_lays_them() {
+    let (tl_c, _) = Sources::from_media_at("AX", Arc::new(chapters_after_clusters(true)), 25).unwrap().unwrap();
+    let f = chapters_after_clusters(false);
+    let (tl, _s) = Sources::from_media_at("AX", Arc::new(f.clone()), 25).unwrap().unwrap();
+    let saved = timeline_core::edl::write(&tl, "AX").unwrap();
+    let back = timeline_core::edl::parse(&saved, 25).unwrap();
+    assert!(back.markers.is_empty(), "the saved document: no markers");
+    assert_eq!(back.tracks.iter().map(|t| t.clips.len()).sum::<usize>(), tl.tracks.iter().map(|t| t.clips.len()).sum::<usize>(), "the saved document: the clips");
+    let (tl2, s2) = Sources::from_media_at("AX", Arc::new(f), 25).unwrap().unwrap();
+    let range = 0..tl2.end();
+    assert!(s2.walk_range(&tl2, &range, &mut |_| false).unwrap(), "walked");
+    assert_eq!(markers(&s2.with_walked_chapters(&tl2).unwrap()), markers(&tl_c), "the media reopened and walked: the Cues open's markers");
+    println!("CHAPTERS-AFTER-WALK saved early: {} B of EDL, 0 markers; the media reopened and walked: {:?}", saved.len(), markers(&tl_c));
+}
+
+/// SR1556: a read fault when the chapters are asked after the walk is named where the file's other faults go: the lay
+/// refuses with the fault's words (never "no chapters"), and an export refuses by them before any file.
+#[test]
+fn a_read_fault_at_the_late_ask_is_named_never_no_chapters() {
+    use stria::nle_export::{export_as, Container, H264Encoder};
+    let f = chapters_after_clusters(false);
+    let facts::Chapters::NotYet { from } = facts::chapters_at(&f, None).unwrap() else { panic!("not yet") };
+    let (src, _, armed) = tally(&f, from);
+    let (tl, s) = Sources::from_media_at("AX", src, 25).unwrap().unwrap();
+    armed.store(true, Relaxed); // after the open: the head reads fault from here on
+    let d = dir("sr1556-fault");
+    let e = export_as(&tl, 0..tl.end(), &s, &d, Box::new(H264Encoder::new(26, 10)), AudioOut::Mp4, Container::Mp4).expect_err("refused");
+    let words = e.to_string();
+    assert!(words.contains("gone at"), "the export refuses by the fault's words: {words}");
+    assert!(files(&d).is_empty(), "no file written");
+    assert_eq!(s.chapter_asks(), 1);
+    let lay = s.with_walked_chapters(&tl).expect_err("the lay refuses");
+    assert!(lay.to_string().contains("gone at"), "named: {lay}");
+    println!("CHAPTERS-AFTER-WALK fault: export refused '{words}', lay refused '{lay}'");
+}

@@ -252,11 +252,12 @@ pub struct Sources {
     /// PLAYERFACE (SR1455): the Player's own open said the open-time audio stand-in line; its road's runs do not again.
     pub(crate) player_said: bool,
     peak_dir: Option<std::path::PathBuf>, // STRIAWAVECACHEPREF (SR9098): the per-user peak cache dir a read-only media dir falls back to (file tail)
+    late: walk::LateChapters, // CHAPTERS-AFTER-WALK (SR1556): the reels whose chapters wait for their walk's end (nle/walk.rs tail)
 }
 
 impl Sources {
     pub fn new(tl: &Timeline) -> Sources {
-        Sources { tb: tl.tb, media: Vec::new(), audio_rate: 0, applied: Vec::new(), stand_in: Default::default(), titles: Default::default(), seqs: Vec::new(), proxy: Default::default(), seq_doc: seq_doc_rates(tl), peak_paths: Vec::new(), bare_max_secs: BARE_MAX_SECS, peak_dir: None, seq_lost: Vec::new(), seq_base: Vec::new(), player_said: false } // STRIAIMPORTIMAGESEQUENCE (SR888): no sequence reel yet; STRIASEQRATEEDL (SR9053): the EDL's `* UNA SEQRATE` rates (file tail); STRIASEQPATH (SR9144): nothing lost yet; STRIASEQRELINKUNDO (SR9196): no relink yet
+        Sources { tb: tl.tb, media: Vec::new(), audio_rate: 0, applied: Vec::new(), stand_in: Default::default(), titles: Default::default(), seqs: Vec::new(), proxy: Default::default(), seq_doc: seq_doc_rates(tl), peak_paths: Vec::new(), bare_max_secs: BARE_MAX_SECS, peak_dir: None, seq_lost: Vec::new(), seq_base: Vec::new(), player_said: false, late: Default::default() } // STRIAIMPORTIMAGESEQUENCE (SR888): no sequence reel yet; STRIASEQRATEEDL (SR9053): the EDL's `* UNA SEQRATE` rates (file tail); STRIASEQPATH (SR9144): nothing lost yet; STRIASEQRELINKUNDO (SR9196): no relink yet
     }
     /// NLE4: render audio at `hz` (sources at other rates are resampled); 0 = the first scheduled audio source's rate.
     pub fn set_audio_rate(&mut self, hz: u32) {
@@ -743,10 +744,10 @@ impl Sources {
         let id = SourceId(0);
         sources.add_at(id, src.clone())?;
         sources.ntsc_adopt(id, &mut tl);
-        // CHAPTERS-AT-SCAN (SR1546): read where chapters can lie; "not yet" (a cue-less reel's Clusters unwalked) lays none now
+        // CHAPTERS-AT-SCAN (SR1546): read where chapters can lie; "not yet" (a cue-less reel's Clusters unwalked) lays none now, SR1556 lays them once walked
         let chapters = match busy_again(|| gneiss_pal::dsp::demux::facts::chapters_at(&*src, None)).map_err(|e| RenderError::Demux(e.to_string()))? {
             gneiss_pal::dsp::demux::facts::Chapters::Read(v) => v,
-            gneiss_pal::dsp::demux::facts::Chapters::NotYet { .. } => Vec::new(),
+            gneiss_pal::dsp::demux::facts::Chapters::NotYet { .. } => { sources.late.wait(id, src.clone()); Vec::new() } // CHAPTERS-AFTER-WALK (SR1556): asked again once the walk reaches the end (nle/walk.rs tail)
         };
         let tl = sources.lay_whole(tl, reel, id)?.with_chapters(&chapters);
         Ok(Some((tl.link_av(), sources)))

@@ -94,7 +94,12 @@ impl Sources {
             let left = max_bytes.saturating_sub(g.walked_bytes() - b0); // a Busy asked again spends only what is left
             g.walk_bytes(origin.saturating_add(to_ns), loads, left)
         })?;
-        Ok((r, g.walk_held().0 - n0, g.walked_bytes() - b0))
+        let (got, past) = ((r, g.walk_held().0 - n0, g.walked_bytes() - b0), g.walked_past());
+        drop(g);
+        if let Some(past) = past {
+            self.late.ask(id, past); // CHAPTERS-AFTER-WALK (SR1556): the reel's chapters asked once, when its walk first reaches the Segment's end
+        }
+        Ok(got)
     }
 
     /// SR1535: source `id`'s walked pictures (stream ns) from `from` up to the walk's covered time, and that time (stream
@@ -260,5 +265,100 @@ pub fn face_walk_tick(sources: &Sources, tl: &Timeline, playhead: i64, notes: &m
             }
             false
         }
+    }
+}
+
+// ---- CHAPTERS-AFTER-WALK (LEDGER SR1556): a reel's chapters asked again once its walk reaches the end (named tail block) ----
+// `demux_core::facts::chapters_at` answers "not yet" for a cue-less Matroska whose head names no Chapters (they can lie
+// after the Clusters). `Sources::from_media_at` notes such a reel here ([`LateChapters::wait`]) and lays no markers at the
+// open. The ONE call every walk takes (`Sources::walk_source_bytes`: the editor's tick, a batch's walk, the Player's gate)
+// asks `chapters_at(src, walked_past)` ONCE, the first time the walk record reports the Segment's end; the answer is kept
+// (the chapters, or the read fault by its words). [`Sources::with_walked_chapters`] lays them through the open's own
+// `Timeline::with_chapters`, so the markers are the ones an open that could read them at once lays. Until then nothing is
+// laid and nothing claims the file has none.
+
+/// SR1556: where a reel's late chapters stand.
+#[derive(Clone)]
+pub(super) enum Late {
+    /// "Not yet" at the open: the reel's source, asked again once walked to the end.
+    Waiting(Arc<dyn gneiss_pal::dsp::demux::ReadAt>),
+    /// Read after the walk: (start ns, title, end ns), as the open's `chapters_at` gives them.
+    Read(Vec<(i64, String, Option<i64>)>),
+    /// Being asked (its reads run outside the lock): read as waiting.
+    Asking,
+    /// The ask's read fault, by its words (`demux: read failed: ...`): never "no chapters".
+    Fault(String),
+}
+
+/// SR1556: the reels whose chapters wait for their walk, and the asks made (the pin's count). Locked for one note, one ask
+/// or one read; the ask's reads run outside the lock.
+#[derive(Default)]
+pub(super) struct LateChapters {
+    reels: std::sync::Mutex<Vec<(SourceId, Late)>>,
+    asks: std::sync::atomic::AtomicUsize,
+}
+
+impl LateChapters {
+    /// SR1556: reel `id` answered "not yet" at its open over `src`.
+    pub(super) fn wait(&self, id: SourceId, src: Arc<dyn gneiss_pal::dsp::demux::ReadAt>) {
+        if let Ok(mut g) = self.reels.lock() {
+            g.retain(|r| r.0 != id);
+            g.push((id, Late::Waiting(src)));
+        }
+    }
+
+    /// SR1556: reel `id`'s walk reached the Segment's end at `past` (the last Cluster's end): a waiting reel is asked once,
+    /// its state leaving `Waiting` before the read (a second walk call finds it taken). Any other reel: nothing.
+    fn ask(&self, id: SourceId, past: u64) {
+        let src = {
+            let Ok(mut g) = self.reels.lock() else { return };
+            let Some(slot) = g.iter_mut().find(|r| r.0 == id) else { return };
+            let Late::Waiting(src) = &slot.1 else { return };
+            let src = src.clone();
+            slot.1 = Late::Asking;
+            src
+        };
+        self.asks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let late = match busy_again(|| gneiss_pal::dsp::demux::facts::chapters_at(&*src, Some(past))) {
+            Ok(gneiss_pal::dsp::demux::facts::Chapters::Read(v)) => Late::Read(v),
+            // the walk says where the Clusters end, so "not yet" cannot come back; kept honest all the same
+            Ok(gneiss_pal::dsp::demux::facts::Chapters::NotYet { .. }) => Late::Waiting(src),
+            Err(e) => Late::Fault(e.to_string()),
+        };
+        log::info!("[STRIA] :: chapters after the walk: reel {} {}", id.0, match &late { Late::Read(v) => format!("{} read", v.len()), Late::Fault(e) => e.clone(), Late::Waiting(_) | Late::Asking => "not yet".into() });
+        if let Ok(mut g) = self.reels.lock() {
+            if let Some(slot) = g.iter_mut().find(|r| r.0 == id) {
+                slot.1 = late;
+            }
+        }
+    }
+}
+
+impl Sources {
+    /// SR1556: `tl` with every reel's chapters read after its walk laid as markers, through the open's own
+    /// `Timeline::with_chapters` (a tick already marked keeps its marker, as at an open); a reel still waiting lays
+    /// nothing; a reel whose ask faulted refuses by the fault's words (`RenderError::Demux`, where the file's other faults
+    /// go), never as "no chapters". Laying twice gives the same timeline.
+    pub fn with_walked_chapters(&self, tl: &Timeline) -> Result<Timeline, RenderError> {
+        let reels = self.late.reels.lock().map_err(|_| RenderError::Demux("the reel's chapters: their lock was poisoned".into()))?.clone();
+        let mut out = tl.clone();
+        for (_, l) in reels {
+            match l {
+                Late::Read(v) => out = out.with_chapters(&v),
+                Late::Fault(e) => return Err(RenderError::Demux(e)),
+                Late::Waiting(_) | Late::Asking => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// SR1556: true while a reel's chapters wait for its walk to reach the end (nothing laid, nothing claimed).
+    pub fn chapters_waiting(&self) -> bool {
+        self.late.reels.lock().is_ok_and(|g| g.iter().any(|r| matches!(r.1, Late::Waiting(_) | Late::Asking)))
+    }
+
+    /// SR1556: the `chapters_at` asks made after walks (the pin: one per waiting reel, never one per tick).
+    pub fn chapter_asks(&self) -> usize {
+        self.late.asks.load(std::sync::atomic::Ordering::Relaxed)
     }
 }

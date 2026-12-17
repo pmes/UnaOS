@@ -1,0 +1,10 @@
+# go-red ask-per-tick: applied alone in handlers/stria/src/nle/walk.rs, the test run, then the file restored (sha256 equal to the tree before)
+-             Ok(gneiss_pal::dsp::demux::facts::Chapters::Read(v)) => Late::Read(v),
++             Ok(gneiss_pal::dsp::demux::facts::Chapters::Read(_)) => Late::Waiting(src.clone()),
+
+test chapters_after_the_clusters_are_laid_once_the_walk_ends_as_the_cues_open_lays_them ... FAILED
+thread 'chapters_after_the_clusters_are_laid_once_the_walk_ends_as_the_cues_open_lays_them' (31854) panicked at handlers/stria/tests/media_at.rs:409:5:
+assertion `left == right` failed: 20 more ticks: no second ask, no read
+  left: (21, 80)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.03s
+error: test failed, to rerun pass `-p stria --test media_at`

@@ -53,3 +53,8 @@ the kernel until it opens over a source; when it does, each row moves first (or 
 - CHAPTERS-AT-SCAN-KERNEL: `facts::chapters_at` now takes the walk record's end (`Demuxer::walked_past`) and answers
   `Chapters::NotYet` for a Matroska whose Clusters nothing passes (SR1546): a kernel open over a source asks again once
   walked, never reads "not yet" as none.
+- CHAPTERS-AFTER-WALK-KERNEL (SR1556): when a kernel open over a source answers `Chapters::NotYet`, the kernel face asks
+  `facts::chapters_at(src, walked_past)` ONCE when that reel's walk first reaches the Segment's end and lays the answer as
+  the open would (host: stria nle/walk.rs `LateChapters`, `Sources::with_walked_chapters`); a fault there is named, never
+  read as none. The kernel opens Matroska over bytes today (`chapters_of` walks every Cluster in hand), so nothing is owed
+  until it opens one lazily.

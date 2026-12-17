@@ -223,10 +223,10 @@ fn export_verb(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, di
     let enc = stria::nle_export::scaled(enc, c.scale); // STRIAEXPORTPRESETSNEXT (SR989): 1 hands the encoder back itself. H264ENCTWOPASSFILE (SR719): `--pass 1` keeps the records' handle, which the table cannot hand out (owed H264ENC-TWOPASS-FILE-TABLE)
     let (aud, container, fragmented) = (c.audio, c.container, c.fragmented);
     std::fs::create_dir_all(dir).unwrap_or_else(|e| die(format!("{dir}: {e}")));
-    let chapters = tl.chapters(range.clone()); // STRIAEXPORTCHAPTERSCLI (SR9136): the range's markers as the face's ffmetadata text, taken before the export moves `range`
+    let span = range.clone(); // STRIAEXPORTCHAPTERSCLI (SR9136): the range kept before the export moves `range`; CHAPTERS-AFTER-WALK (SR1556): its chapters are taken after the export walked
     let r = if video == "png" { png_export(tl, range, sources, dir, aud, (container, fragmented)) } else if matches!(video, "i420" | "y4m") { planar_export(tl, range, sources, dir, video, aud, (container, fragmented)) } else { stria::nle_export::export_as_with_layout(tl, range, sources, std::path::Path::new(dir), enc, aud, container, fragmented, &mut |_, _| Ok(())).unwrap_or_else(|e| die(e.to_string())) }; // ADOPTPNG (SR405) / NLERAWEXPORT (SR689): their arms (file tail); STRIAEXPORTWORDS (SR1419): the layout on every arm
     if r.stand_in_audio > 0 { eprintln!("nle: audio stand-in reels={}", r.stand_in_audio); } // NLESTANDINAUDIOEDITOR (SR713): reels whose audio rendered as the silent stand-in
-    let ch = stria::nle_face::chapters_done(std::path::Path::new(dir), &chapters); if !ch.is_empty() { eprintln!("nle: {}", ch.trim_start_matches(", ")); } // STRIAEXPORTCHAPTERSCLI (SR9136): the face's ONE sidecar writer: `<dir>/chapters.txt` on a finished export with a marker in range
+    let chapters = sources.with_walked_chapters(tl).unwrap_or_else(|e| die(e.to_string())).chapters(span); let ch = stria::nle_face::chapters_done(std::path::Path::new(dir), &chapters); if !ch.is_empty() { eprintln!("nle: {}", ch.trim_start_matches(", ")); } // STRIAEXPORTCHAPTERSCLI (SR9136): the face's ONE sidecar writer: `<dir>/chapters.txt` on a finished export with a marker in range
     if let (TwoPass::Pass1(f), Some(s)) = (&c.two_pass, &kept) { write_pass1(f, &s.borrow(), tl); } // H264ENCTWOPASSFILE (SR719): pass 1's records to `--stats` (file tail)
     println!(
         "{{\"codec\":\"{video}\",\"frames\":{},\"files\":{},\"bytes\":{},\"fnv\":\"{:016x}\",\"pcm_frames\":{}}}",

@@ -1,0 +1,9 @@
+# go-red export-before-walk: applied alone in handlers/stria/src/nle_export.rs, the test run, then the file restored (sha256 equal to the tree before)
+-     let chapters = walked_chapter_starts(tl, sources, &range).map_err(ExportError::Render)?;
++     let chapters = Ok::<_, RenderError>(tl.chapter_starts(range.clone())).map_err(ExportError::Render)?;
+
+test an_export_of_the_cue_less_media_carries_the_chapters_its_walk_found ... FAILED
+thread 'an_export_of_the_cue_less_media_carries_the_chapters_its_walk_found' (31637) panicked at handlers/stria/tests/media_at.rs:429:5:
+the exported files, byte for byte
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.39s
+error: test failed, to rerun pass `-p stria --test media_at`
