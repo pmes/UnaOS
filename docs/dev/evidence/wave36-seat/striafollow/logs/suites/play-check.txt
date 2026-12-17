@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized] target(s) in 10.91s
+     Running unittests src/main.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/play-check/0b29a9d6ca71a759/out/play_check-0b29a9d6ca71a759)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+     Running tests/audio_oracle.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/play-check/8b2d8512a5921638/out/audio_oracle-8b2d8512a5921638)
+test compressed_tracks_play_as_chromium_decodes_them ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.63s
+     Running tests/oracle.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/play-check/c3a411769979ad80/out/oracle-c3a411769979ad80)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.98s

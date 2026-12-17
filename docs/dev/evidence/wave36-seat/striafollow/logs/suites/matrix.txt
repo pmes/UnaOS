@@ -1,0 +1,20 @@
+    Finished `test` profile [unoptimized] target(s) in 16.62s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/matrix/5e6b0bdb69afc85e/out/matrix-5e6b0bdb69afc85e)
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/core_kats.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/matrix/17c4dd29f5df570b/out/core_kats-17c4dd29f5df570b)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/finder.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/matrix/adba1fa97a003b1d/out/finder-adba1fa97a003b1d)
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/finder_bus.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/matrix/08680c331a90ef70/out/finder_bus-08680c331a90ef70)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/finder_frames.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/matrix/10316cff508d1e1d/out/finder_frames-10316cff508d1e1d)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 331.34s
+     Running tests/genesis.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/matrix/8be8ecf2682fcaf2/out/genesis-8be8ecf2682fcaf2)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/thumb_service.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/matrix/94f0e91da4bb19a4/out/thumb_service-94f0e91da4bb19a4)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 52.35s
+     Running tests/thumbs.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/matrix/a9a1666f2ef8d31c/out/thumbs-a9a1666f2ef8d31c)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.85s
+     Running tests/usage_view.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/matrix/7e8765f3687cacfd/out/usage_view-7e8765f3687cacfd)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

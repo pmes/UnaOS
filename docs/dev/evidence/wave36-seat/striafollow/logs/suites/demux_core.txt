@@ -1,0 +1,48 @@
+    Finished `test` profile [unoptimized] target(s) in 7.11s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/1995a38ebfd43e7e/out/demux_core-1995a38ebfd43e7e)
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/common.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/723a9864c3db5fc5/out/common-723a9864c3db5fc5)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/facts_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/fc74c93a3866ae8b/out/facts_testf-fc74c93a3866ae8b)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/fmp4_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/d45b2c0c65b8164a/out/fmp4_heap-d45b2c0c65b8164a)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.61s
+     Running tests/fmp4_stream.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/94cda99d527209db/out/fmp4_stream-94cda99d527209db)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+     Running tests/kats.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/3f30113da8dadd9e/out/kats-3f30113da8dadd9e)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/key.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/969381dfc794e390/out/key-969381dfc794e390)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/mime_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/cea17cc1ed31b930/out/mime_testf-cea17cc1ed31b930)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/moov_bytes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/4b4d896c35f4a7e3/out/moov_bytes-4b4d896c35f4a7e3)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+     Running tests/nle_kats.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/96035e22dafc6986/out/nle_kats-96035e22dafc6986)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/samples.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/1ea67a0a18fb3f77/out/samples-1ea67a0a18fb3f77)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/seek_index.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/6bd7792788f607bd/out/seek_index-6bd7792788f607bd)
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+     Running tests/seek_track.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/9c5b668e865b0c60/out/seek_track-9c5b668e865b0c60)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/spans.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/82813df8b4e6595c/out/spans-82813df8b4e6595c)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+     Running tests/spans_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/a9891d5c17d83cdf/out/spans_heap-a9891d5c17d83cdf)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 110.03s
+     Running tests/spans_lying.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/19ea05a404ce70b4/out/spans_lying-19ea05a404ce70b4)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/spans_nocues.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/b5c5e7aa3ea9c68e/out/spans_nocues-b5c5e7aa3ea9c68e)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.44s
+     Running tests/spans_table.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/152ea0463fc6f600/out/spans_table-152ea0463fc6f600)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.32s
+     Running tests/spans_walk.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/cf650920fdc94fe4/out/spans_walk-cf650920fdc94fe4)
+test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 8.24s
+     Running tests/stream_chpl.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/5064eb9e5c9620b4/out/stream_chpl-5064eb9e5c9620b4)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/stream_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/db8da2f33b1c2b21/out/stream_heap-db8da2f33b1c2b21)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+     Running tests/torn_moof.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/0a13eb774d6e58aa/out/torn_moof-0a13eb774d6e58aa)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.88s
+     Running tests/videoplayer_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/566e251439295127/out/videoplayer_testf-566e251439295127)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

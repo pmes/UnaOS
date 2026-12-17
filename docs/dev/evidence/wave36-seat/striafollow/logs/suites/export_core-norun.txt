@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized] target(s) in 11.67s
+  Executable unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/export_core/7c3ee8af3679bea5/out/export_core-7c3ee8af3679bea5)
+  Executable tests/drive.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/export_core/3e8014f783dd35c5/out/drive-3e8014f783dd35c5)
+  Executable tests/fit.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/export_core/6756391299bac5de/out/fit-6756391299bac5de)
+  Executable tests/fitmeasure.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/export_core/b6940a439d5a59a4/out/fitmeasure-b6940a439d5a59a4)
+  Executable tests/fmp4.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/export_core/897b45f48fa495fd/out/fmp4-897b45f48fa495fd)
+  Executable tests/kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/export_core/4d798778782722e4/out/kat-4d798778782722e4)
+  Executable tests/planes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/export_core/662c4cdb37473911/out/planes-662c4cdb37473911)
+  Executable tests/stop.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/export_core/af7fd41500018a2c/out/stop-af7fd41500018a2c)
+  Executable tests/stream.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/export_core/011cbf7c2ae90463/out/stream-011cbf7c2ae90463)
+  Executable tests/words.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/export_core/0e17bc53fb1689e0/out/words-0e17bc53fb1689e0)
