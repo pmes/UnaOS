@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use geom_core::linalg::sa::Sa;
-use geom_core::linalg::{Pcg, Precond, SolveRefusal, SymCsr, rcm, solve_pcg, solve_pcg_sa_watched};
+use geom_core::linalg::{FLOOR_K, Pcg, Precond, SolveRefusal, SymCsr, floor_bound, norm_inf, rcm, solve_pcg, solve_pcg_sa_watched};
 
 struct Counting;
 static CUR: AtomicUsize = AtomicUsize::new(0);
@@ -231,4 +231,35 @@ fn sa_refusals_are_named() {
     assert_eq!(Sa::build_watched(&k, &null, &held[1..], usize::MAX, &mut || true).err(), Some(SolveRefusal::Dimension { what: "held", expected: k.n(), got: k.n() - 1 }));
     assert_eq!(Sa::build_watched(&k, &null, &held, usize::MAX, &mut || false).err(), Some(SolveRefusal::Stopped { at: "sa" }));
     assert!(matches!(Sa::build_watched(&k, &null, &held, 10, &mut || true), Err(SolveRefusal::TooLarge { .. })));
+}
+
+/// FEA-SCALE SR1470 (ruling (a), F1 / F4): a stop no f64 reaches ends AT THE ROUNDING FLOOR, its backward error the TRUE
+/// residual's (recomputed here from K, x, f: the same bits), within `floor_bound`; a stall far above the floor (three
+/// iterations) is still NotConverged. Go-reds (SR1470's evidence): FLOOR_K made 1e15 accepts the three-iteration solve;
+/// the floor test fed the recurrence residual reports a backward error that is not the true one.
+#[test]
+fn floor_stop_is_the_true_residual_and_a_stall_above_it_is_not() {
+    let (k, f, xyz, held) = elasticity(12, 9, 9);
+    let null = null_of(&xyz, &held);
+    let mut sa = Sa::build_watched(&k, &null, &held, usize::MAX, &mut || true).unwrap();
+    let s = solve_pcg_sa_watched(&k, &f, &mut sa, 1e-18, 2000, usize::MAX, &mut |_| true).unwrap();
+    let eta = s.floor.expect("a stop below f64's reach stands at the rounding floor");
+    let mut ax = vec![0.0; k.n()];
+    k.mul(&s.x, &mut ax).unwrap();
+    let r: Vec<f64> = f.iter().zip(&ax).map(|(b, a)| b - a).collect();
+    let inf = |v: &[f64]| v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+    let mut tmp = vec![0.0; k.n()];
+    let kinf = norm_inf(&k, &mut tmp);
+    println!("{} DOF: stopped at the floor after {} iterations, true residual {:.2e}, backward error {:.2e} ({:.2} eps; bound {} eps)", k.n(), s.iterations, s.residual, eta, eta / f64::EPSILON, FLOOR_K);
+    assert_eq!(eta, inf(&r) / (kinf * inf(&s.x) + inf(&f)), "the backward error is the TRUE residual's");
+    assert!(inf(&r) <= floor_bound(kinf, inf(&s.x), inf(&f)));
+    assert!(s.residual > 1e-18, "it did not meet the stop");
+    let mut sa2 = Sa::build_watched(&k, &null, &held, usize::MAX, &mut || true).unwrap();
+    match solve_pcg_sa_watched(&k, &f, &mut sa2, 1e-9, 3, usize::MAX, &mut |_| true) {
+        Err(SolveRefusal::NotConverged { iterations, residual }) => {
+            println!("capped at 3: NotConverged, residual {residual:.2e}");
+            assert_eq!(iterations, 3);
+        }
+        other => panic!("a stall above the floor is not an answer: {:?}", other.map(|x| (x.iterations, x.floor))),
+    }
 }

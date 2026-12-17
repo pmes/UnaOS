@@ -1130,7 +1130,7 @@ fn sr1469_precond() {
                 Ok(s) => s,
                 Err(e) => {
                     println!("ROW | {name} | {dof} | IC(0) RCM f64 (geom_core, today) | NOT CONVERGED | {:.2} | | {:.2} | | | | | | | {e:?}", setup, t2.elapsed().as_secs_f64());
-                    geom_core::linalg::Solution { x: vec![], iterations: 0, residual: 0.0, bytes: 0, shift: 0.0 }
+                    geom_core::linalg::Solution { x: vec![], iterations: 0, residual: 0.0, bytes: 0, shift: 0.0, floor: None }
                 }
             };
             let it_s = t2.elapsed().as_secs_f64();

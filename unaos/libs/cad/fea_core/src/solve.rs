@@ -28,7 +28,7 @@ use alloc::vec::Vec;
 
 use geom_core::Vec3;
 use geom_core::linalg::sa::Sa;
-use geom_core::linalg::{EnvelopeFactor, Pcg, Precond, Solution, SolveRefusal, SymCsr, rcm, rcm_bytes, solve_pcg_sa_watched, solve_pcg_watched};
+use geom_core::linalg::{EnvelopeFactor, Pcg, Precond, Solution, SolveRefusal, SymCsr, floor_bound, norm_inf, rcm, rcm_bytes, solve_pcg_sa_watched, solve_pcg_watched};
 use material_core::{Derived, Voigt6};
 
 use crate::FeaError;
@@ -81,6 +81,15 @@ pub(crate) struct Solved {
     pub precond: Option<Precond>,
     /// FEA-SCALE SR1470 (C8): smoothed aggregation could not answer and IC(0) did.
     pub fell_back: bool,
+    /// FEA-SCALE SR1470 (F1): geom_core `floor_bound` of this answer (|Kc|_inf, |x|_inf, |f|_inf): the largest residual
+    /// component the arithmetic's floor allows.
+    pub floor_abs: f64,
+    /// The answer's normwise backward error |r|_inf / (|Kc|_inf |x|_inf + |f|_inf), from the TRUE residual.
+    pub backward: f64,
+    /// PCG stopped at the rounding floor (geom_core `Solution::floor`), not at `pcg_rel_tol`.
+    pub stopped_at_floor: bool,
+    /// The free DOF (the residual's rows).
+    pub free: usize,
     pub iterations: usize,
     pub residual: f64,
     pub bytes: usize,
@@ -538,6 +547,16 @@ pub(crate) fn solve(
     let rr: f64 = rhs.iter().zip(&y).map(|(b, ax)| (b - ax) * (b - ax)).sum();
     let bb: f64 = rhs.iter().map(|b| b * b).sum();
     let residual = if bb > 0.0 { libm::sqrt(rr / bb) } else { libm::sqrt(rr) };
+    // FEA-SCALE SR1470 (ruling (a), F1): the same answer's normwise backward error and the rounding floor's residual
+    // bound (geom_core `floor_bound`, the ONE function PCG's floor stop and the balance check use), from the TRUE
+    // residual; y is reused for |Kc|_inf's row sums (no allocation).
+    let r_inf = rhs.iter().zip(&y).fold(0.0f64, |m, (b, ax)| m.max(libm::fabs(b - ax)));
+    let k_inf = norm_inf(&kc, &mut y);
+    let x_inf = sol.x.iter().fold(0.0f64, |m, v| m.max(libm::fabs(*v)));
+    let b_inf = rhs.iter().fold(0.0f64, |m, v| m.max(libm::fabs(*v)));
+    let floor_abs = floor_bound(k_inf, x_inf, b_inf);
+    let backward = if k_inf * x_inf + b_inf > 0.0 { r_inf / (k_inf * x_inf + b_inf) } else { 0.0 };
+    let stopped_at_floor = sol.floor.is_some();
     if let Some(pl) = &pres {
         for j in 0..n {
             let old = perm.as_ref().map_or(j, |p| p[j]);
@@ -567,7 +586,7 @@ pub(crate) fn solve(
         u[3 * i + 1] = g.y;
         u[3 * i + 2] = g.z;
     }
-    Ok(Solved { u, k, road, precond, fell_back, iterations: sol.iterations, residual, bytes: peak, shift: sol.shift, constrained: constrained_dofs, elements, lift })
+    Ok(Solved { u, k, road, precond, fell_back, floor_abs, backward, stopped_at_floor, free: n - constrained_dofs, iterations: sol.iterations, residual, bytes: peak, shift: sol.shift, constrained: constrained_dofs, elements, lift })
 }
 
 /// The IC(0) road (VUGFEASTREAM): K's reverse Cuthill-McKee order, Kc written in it, PCG with IC(0) and the shift

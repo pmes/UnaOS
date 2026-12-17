@@ -794,6 +794,72 @@ pub struct Solution {
     /// FEAROUNDHOLE (SR1407): the IC(0) diagonal shift alpha the preconditioner was factored with (the diagonal scaled by
     /// 1 + alpha); 0 on every other road and whenever the unshifted factor held.
     pub shift: f64,
+    /// FEA-SCALE SR1470 (ruling (a), F1): Some(the normwise backward error |r|_inf / (|A|_inf |x|_inf + |b|_inf)) when
+    /// the stop was AT THE ROUNDING FLOOR: the true residual missed `rel_tol` but met [`floor_bound`]; None when it met
+    /// `rel_tol` (every solve that did before is the same bits) and on the direct road.
+    pub floor: Option<f64>,
+}
+
+/// FEA-SCALE SR1470 (ruling (a), F1): the multiple of the f64 unit roundoff (eps = 2.22e-16) a normwise backward error
+/// may reach and still be the arithmetic's own floor.
+///
+/// DERIVATION, measured (fea_core, release; SR1470's evidence). The floor-bound fixture is the 120 x 60 x 2 bending
+/// plate (x = 0 fixed, 50 N down on x = 120), whose true relative residual stalls between 1e-8 and 3e-8 on every road:
+///
+/// | the plate | road | true residual reached | backward error | / eps |
+/// |---|---|---|---|---|
+/// | h 6, 15,894 DOF | PCG + smoothed aggregation (a stall at its 500-iteration cap) | 2.29e-8 | 2.78e-16 | 1.25 |
+/// | h 6 | envelope (direct) | 4.36e-8 | 6.79e-16 | 3.06 |
+/// | h 3.2, 53,154 DOF | PCG + smoothed aggregation (273 iterations) | 1.58e-8 | 2.24e-16 | 1.01 |
+/// | h 3.2 | envelope (direct) | 5.77e-8 | 1.30e-15 | 5.87 |
+/// | h 2.4, 95,760 DOF | PCG + smoothed aggregation (205 iterations) | 1.42e-8 | 1.20e-16 | 0.54 |
+///
+/// The largest is 5.87 eps; 10 is the smallest round figure admitting every one, with 1.70 times headroom over it. The
+/// bound is loose where |A| |x| dwarfs |b| (this plate: a relative residual of about 2.5e-7 is already inside it), so it
+/// is consulted only after a STALL ([`STALL`]) and only after the true residual missed the caller's stop.
+pub const FLOOR_K: f64 = 10.0;
+
+/// FEA-SCALE SR1470 (F4): a restart whose true residual is above this fraction of the previous restart's has stalled
+/// (restarting has stopped helping); only then is the floor tested. Half: a converging restart cycle gains far more (the
+/// bracket's re-solve 2.8e-10 -> 8.7e-11, block-Jacobi's cantilever 1.18e-9 -> under 1e-9), a stalled one nothing (the
+/// plate's true residual repeats at 4e-8).
+pub const STALL: f64 = 0.5;
+
+/// THE ROUNDING FLOOR, computed (never a second fixed tolerance): the largest residual component, `|b - A x|_inf`, an
+/// answer may carry and be as good as f64 makes it: `FLOOR_K` eps (|A|_inf |x|_inf + |b|_inf), the normwise backward
+/// error bound (Higham, "Accuracy and Stability of Numerical Algorithms", 2nd ed. 2002, §7.1, Rigal-Gaches). PCG
+/// accepts an answer by it only when the true residual missed the caller's stop; fea_core's balance check sums it over
+/// the free rows (the same function, one place).
+pub fn floor_bound(a_inf: f64, x_inf: f64, b_inf: f64) -> f64 {
+    FLOOR_K * f64::EPSILON * (a_inf * x_inf + b_inf)
+}
+
+/// |A|_inf of the symmetric matrix stored as its upper triangle: the largest row sum of |a_ij| over both triangles,
+/// summed in row order with `tmp` (n values) as the row-sum workspace; no allocation.
+pub fn norm_inf(a: &SymCsr, tmp: &mut [f64]) -> f64 {
+    tmp.iter_mut().for_each(|v| *v = 0.0);
+    for r in 0..a.n {
+        for p in a.row_start[r]..a.row_start[r + 1] {
+            let (c, v) = (a.col[p], libm::fabs(a.val[p]));
+            tmp[r] += v;
+            if c != r {
+                tmp[c] += v;
+            }
+        }
+    }
+    tmp.iter().fold(0.0f64, |m, &v| m.max(v))
+}
+
+fn inf(v: &[f64]) -> f64 {
+    v.iter().fold(0.0f64, |m, &x| m.max(libm::fabs(x)))
+}
+
+/// The floor test on the TRUE residual `r` (b - A x, recomputed from A, x, b by the caller): Some(backward error) when
+/// `|r|_inf <= floor_bound`; `a_inf` is computed once (into `tmp`) and kept.
+fn at_floor(a: &SymCsr, x: &[f64], b: &[f64], r: &[f64], a_inf: &mut Option<f64>, tmp: &mut [f64]) -> Option<f64> {
+    let ai = *a_inf.get_or_insert_with(|| norm_inf(a, tmp));
+    let (xi, bi, ri) = (inf(x), inf(b), inf(r));
+    if ri <= floor_bound(ai, xi, bi) { Some(ri / (ai * xi + bi)) } else { None }
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -962,7 +1028,7 @@ impl EnvelopeFactor {
             x[self.perm[i]] = y[i];
         }
         let residual = true_residual(a, &x, b, &mut y);
-        Ok(Solution { x, iterations: 0, residual, bytes, shift: 0.0 })
+        Ok(Solution { x, iterations: 0, residual, bytes, shift: 0.0, floor: None })
     }
 }
 
@@ -1157,7 +1223,7 @@ fn pcg_loop(
     let mut q = alloc::vec![0.0f64; n];
     let bnorm = libm::sqrt(dot(b, b));
     if bnorm == 0.0 {
-        return Ok(Solution { x, iterations: 0, residual: 0.0, bytes, shift });
+        return Ok(Solution { x, iterations: 0, residual: 0.0, bytes, shift, floor: None });
     }
     let goal = libm::log(1.0 / rel_tol).max(f64::MIN_POSITIVE);
     let mut reached = 0.0f64;
@@ -1165,9 +1231,25 @@ fn pcg_loop(
     d.copy_from_slice(&z);
     let mut rz = dot(&r, &z);
     let mut it = 0usize;
+    let mut a_inf: Option<f64> = None;
+    // F4, STAGNATION IS NOT CONVERGENCE, and the floor is never a shortcut: the floor test runs only once restarting has
+    // stopped helping, a restart's true residual no lower than half the previous restart's (`STALL`). A solve still
+    // converging restarts exactly as before (the same bits); only a true stall is judged against the floor.
+    let mut last_true: Option<f64> = None;
     loop {
         if it >= max_iter {
-            let residual = true_residual(a, &x, b, &mut q);
+            // F4: at the cap the answer is accepted only after a stall, at the rounding floor (the TRUE residual); a stall
+            // above it, or a solve still converging, is NotConverged.
+            let _ = a.mul(&x, &mut q);
+            for i in 0..n {
+                z[i] = b[i] - q[i];
+            }
+            let residual = libm::sqrt(dot(&z, &z)) / bnorm;
+            if last_true.is_some_and(|prev| residual > STALL * prev) {
+                if let Some(eta) = at_floor(a, &x, b, &z, &mut a_inf, &mut q) {
+                    return Ok(Solution { x, iterations: it, residual, bytes, shift, floor: Some(eta) });
+                }
+            }
             return Err(SolveRefusal::NotConverged { iterations: it, residual });
         }
         let rel = libm::sqrt(dot(&r, &r)) / bnorm;
@@ -1196,8 +1278,18 @@ fn pcg_loop(
             let residual = libm::sqrt(dot(&r, &r)) / bnorm;
             if residual <= rel_tol {
                 let _ = watch(1.0);
-                return Ok(Solution { x, iterations: it, residual, bytes, shift });
+                return Ok(Solution { x, iterations: it, residual, bytes, shift, floor: None });
             }
+            // FEA-SCALE SR1470 (F1): the stop missed. After a stall (this restart no better than half the last), at the
+            // rounding floor (the TRUE residual r, just recomputed) the answer is accepted and says so; otherwise the
+            // recurrences restart, as before.
+            if last_true.is_some_and(|prev| residual > STALL * prev) {
+                if let Some(eta) = at_floor(a, &x, b, &r, &mut a_inf, &mut q) {
+                    let _ = watch(1.0);
+                    return Ok(Solution { x, iterations: it, residual, bytes, shift, floor: Some(eta) });
+                }
+            }
+            last_true = Some(residual);
             apply(&r, &mut z);
             d.copy_from_slice(&z);
             rz = dot(&r, &z);
@@ -1234,4 +1326,40 @@ pub fn solve_pcg_sa_watched(
     within(n, bytes, budget)?;
     let mut apply = |r: &[f64], z: &mut [f64]| sa.apply(a, r, z);
     pcg_loop(a, b, rel_tol, max_iter, bytes, 0.0, &mut apply, watch)
+}
+
+#[cfg(test)]
+mod floor_tests {
+    use super::*;
+
+    /// FEA-SCALE SR1470 (F4): the floor decision on one system: an answer off by 1e-6 is far above the floor (its
+    /// backward error many orders past FLOOR_K eps) and is not accepted; the solved answer's is at it. Go-red: FLOOR_K
+    /// made 1e15 accepts the answer off by 1e-6.
+    #[test]
+    fn the_floor_admits_only_the_arithmetic_floor() {
+        let n = 60;
+        let mut t = Vec::new();
+        for i in 0..n {
+            t.push((i, i, 4.0));
+            if i + 1 < n {
+                t.push((i, i + 1, -1.0));
+            }
+        }
+        let a = SymCsr::from_triplets(n, &t, usize::MAX).unwrap();
+        let b: Vec<f64> = (0..n).map(|i| 1.0 + (i % 5) as f64).collect();
+        let s = solve_pcg(&a, &b, &Pcg { precond: Precond::Ic0, rel_tol: 1e-14, max_iter: 200 }, usize::MAX).unwrap();
+        let (mut tmp, mut r) = (alloc::vec![0.0; n], alloc::vec![0.0; n]);
+        let mut a_inf = None;
+        let res = |x: &[f64], r: &mut [f64], tmp: &mut [f64]| {
+            let _ = a.mul(x, tmp);
+            for i in 0..n {
+                r[i] = b[i] - tmp[i];
+            }
+        };
+        res(&s.x, &mut r, &mut tmp);
+        assert!(at_floor(&a, &s.x, &b, &r, &mut a_inf, &mut tmp).is_some(), "the solved answer is at the floor");
+        let off: Vec<f64> = s.x.iter().map(|v| v * (1.0 + 1e-6)).collect();
+        res(&off, &mut r, &mut tmp);
+        assert_eq!(at_floor(&a, &off, &b, &r, &mut a_inf, &mut tmp), None, "an answer off by 1e-6 is not the floor");
+    }
 }

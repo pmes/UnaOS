@@ -231,9 +231,32 @@ pub struct Cost {
     /// (a stalled coarsening, a coarsest breakdown, no convergence within `Study::sa_max_iter`) and IC(0) did (`precond`
     /// `Ic0`); or Auto's envelope answer missed the balance and PCG answered (`road` `Pcg`).
     pub fell_back: bool,
+    /// FEA-SCALE SR1470 (ruling (a), F2): Some when the answer stands AT THE ROUNDING FLOOR (it missed the PCG stop or the
+    /// balance tolerance, and met geom_core's `floor_bound`); None on every study that met them.
+    pub floor: Option<FloorStop>,
+}
+
+/// FEA-SCALE SR1470 (F2): an answer the arithmetic allowed no closer: what it reached and the bound it met.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloorStop {
+    /// The TRUE relative residual reached |f - Kc u|_2 / |f|_2.
+    pub residual: f64,
+    /// Its normwise backward error |r|_inf / (|Kc|_inf |u|_inf + |f|_inf).
+    pub backward: f64,
+    /// The bound the backward error met: `FLOOR_K` x the unit roundoff.
+    pub bound: f64,
+    /// How far the reactions miss the loads, relative (the balance check's figure).
+    pub force_rel: f64,
 }
 
 impl Cost {
+    /// FEA-SCALE SR1470 (F2): the sentence a face shows when the answer stands at the rounding floor, None otherwise:
+    /// "solved as far as the arithmetic allows: the forces balance to 3 parts in 100 million".
+    pub fn floor_sentence(&self) -> Option<String> {
+        let f = self.floor?;
+        Some(alloc::format!("solved as far as the arithmetic allows: the forces balance to {}", parts(f.force_rel)))
+    }
+
     /// FEA-SCALE SR1470 (C6): which road solved the study, in words a face can show.
     pub fn road_words(&self) -> &'static str {
         match (self.road, self.precond, self.fell_back) {
@@ -246,6 +269,35 @@ impl Cost {
             _ => "solved",
         }
     }
+}
+
+/// A relative miss in plain words: "3 parts in 100 million" (rounded up, so the words never claim better), "exactly".
+pub fn parts(x: f64) -> String {
+    if !(x > 0.0) {
+        return String::from("exactly");
+    }
+    let mut p = 0i32;
+    while x * libm::pow(10.0, p as f64) < 1.0 && p < 18 {
+        p += 1;
+    }
+    let n = libm::ceil(x * libm::pow(10.0, p as f64) - 1e-9).max(1.0) as u64;
+    let words = match p {
+        0 => String::from("1"),
+        1 => String::from("10"),
+        2 => String::from("100"),
+        3 => String::from("1,000"),
+        4 => String::from("10,000"),
+        5 => String::from("100,000"),
+        6 => String::from("a million"),
+        7 => String::from("10 million"),
+        8 => String::from("100 million"),
+        9 => String::from("a billion"),
+        10 => String::from("10 billion"),
+        11 => String::from("100 billion"),
+        12 => String::from("a trillion"),
+        p => alloc::format!("10^{p}"),
+    };
+    alloc::format!("{n} {} in {words}", if n == 1 { "part" } else { "parts" })
 }
 
 /// A study's result.
@@ -481,8 +533,20 @@ pub(crate) fn results(
     let force_rel = (fsum + rsum).mag() / fscale;
     let mden = fscale * l + msum.mag();
     let moment_rel = (msum + rmom).mag() / if mden > 0.0 { mden } else { 1.0 };
+    // FEA-SCALE SR1470 (ruling (a), F1): an answer at the rounding floor (PCG stopped there, or the direct road's) whose
+    // balance misses the tolerance is checked against the SAME computed floor instead: the reactions miss the loads by
+    // no more than the free rows' floor residuals add up to, |F + R| <= free x floor_abs (and the moment by l times it,
+    // l the bounding diagonal, |x_i - c| <= l). A PCG answer that met its stop never takes this (SR1472's re-solve first).
+    let mut floor = None;
     if !(force_rel <= s.balance_rel) || !(moment_rel <= s.balance_rel) {
-        return Err(FeaError::Unbalanced { force_rel, moment_rel, tolerance: s.balance_rel });
+        let allow = sv.free as f64 * sv.floor_abs;
+        let may = sv.stopped_at_floor || sv.road == Road::Envelope;
+        if !(may && (fsum + rsum).mag() <= allow && (msum + rmom).mag() <= l * allow) {
+            return Err(FeaError::Unbalanced { force_rel, moment_rel, tolerance: s.balance_rel });
+        }
+        floor = Some(FloorStop { residual: sv.residual, backward: sv.backward, bound: geom_core::linalg::FLOOR_K * f64::EPSILON, force_rel });
+    } else if sv.stopped_at_floor {
+        floor = Some(FloorStop { residual: sv.residual, backward: sv.backward, bound: geom_core::linalg::FLOOR_K * f64::EPSILON, force_rel });
     }
     let balance = Balance {
         centre: c,
@@ -541,6 +605,7 @@ pub(crate) fn results(
         shift: sv.shift,
         rebalanced: false,
         fell_back: sv.fell_back,
+        floor,
     };
     Ok(StudyResult {
         order: a.order,

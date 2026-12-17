@@ -99,19 +99,18 @@ fn a_material_lacking_poisson_and_a_small_budget_refuse() {
         }
         other => panic!("{:?}", other),
     }
-    // PCG asked for a residual below its attainable floor refuses NotConverged after pcg_max_iter, no field returned.
+    // PCG asked for a residual below its attainable floor: before FEA-SCALE SR1470 it refused NotConverged after
+    // pcg_max_iter. Ruling (a) (a moved pin): it answers AT THE ROUNDING FLOOR and says so (the true residual reached,
+    // above the stop; the backward error within geom_core's bound). A stall ABOVE the floor is still NotConverged
+    // (geom_core tests/sa.rs, fea_core tests/sa_road.rs).
     s.budget = usize::MAX;
     s.road = Road::Pcg;
     s.pcg_rel_tol = 1e-15;
-    let e = run(&s).unwrap_err();
-    show("pcg stop 1e-15", &e);
-    match e {
-        FeaError::Solve(SolveRefusal::NotConverged { iterations, residual }) => {
-            assert_eq!(iterations, s.pcg_max_iter);
-            assert!(residual > 1e-15);
-        }
-        other => panic!("{:?}", other),
-    }
+    let r = run(&s).expect("a stop below the floor answers at the floor");
+    let f = r.cost.floor.expect("and says so");
+    println!("pcg stop 1e-15: {} at {} iterations, residual {:.2e}, backward error {:.2e}", r.cost.floor_sentence().unwrap(), r.cost.iterations, f.residual, f.backward);
+    assert!(f.residual > 1e-15 && f.backward <= f.bound);
+    let _ = SolveRefusal::Parameter { name: "unused" };
 }
 
 #[test]
