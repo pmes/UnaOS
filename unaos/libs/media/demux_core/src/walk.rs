@@ -208,4 +208,12 @@ impl Demuxer {
     pub fn walk_held(&self) -> (usize, usize) {
         self.lazy.as_ref().map_or((0, 0), |lz| (lz.walk.clusters.len(), lz.walk.held()))
     }
+
+    /// CHAPTERS-AT-SCAN (LEDGER SR1546): where the Clusters end, once the walk reached the Segment's end (the last walked
+    /// Cluster's end): `crate::facts::chapters_at` reads the top level after the Clusters from there. `None` until then
+    /// and on every open but a cue-less one.
+    pub fn walked_past(&self) -> Option<u64> {
+        let w = &self.lazy.as_ref().filter(|lz| !lz.visits.is_empty())?.walk;
+        if w.done { w.clusters.last().map(|c| c.1) } else { None }
+    }
 }

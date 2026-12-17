@@ -181,16 +181,21 @@ fn a_chapters_read_fault_is_the_answer_and_busy_is_asked_again() {
         let want = facts::chapters_of(&f);
         assert_eq!(want.len(), if name.contains("chpl") || name.contains("Chapters") { 2 } else { 0 }, "{name}: the chapters written");
         let clean = Faulty { b: f.clone(), at: u64::MAX, busy: false, calls: AtomicU64::new(0) };
-        assert_eq!(facts::chapters_at(&clean).unwrap(), want, "{name}: over a source, the bytes' chapters");
+        // CHAPTERS-AT-SCAN (SR1546): the cue-less pattern video (no SeekHead, no Cues) answers "not yet" at its first Cluster
+        let answer = facts::chapters_at(&clean, None).unwrap();
+        assert!(matches!(answer, facts::Chapters::NotYet { .. }) == name.contains("pattern video"), "{name}: not yet only there");
+        if !name.contains("pattern video") {
+            assert_eq!(answer, facts::Chapters::Read(want.clone()), "{name}: over a source, the bytes' chapters");
+        }
         let calls = clean.calls.load(Relaxed);
         for k in 0..calls {
             let gone = Faulty { b: f.clone(), at: k, busy: false, calls: AtomicU64::new(0) };
-            match facts::chapters_at(&gone) {
+            match facts::chapters_at(&gone, None) {
                 Err(Error::Read(ReadFault::Gone(m))) => assert_eq!(m, format!("gone at {k}"), "{name}: the fault by name"),
                 r => panic!("{name} call {k} of {calls}: a fault must be the answer, got {r:?}"),
             }
             let busy = Faulty { b: f.clone(), at: k, busy: true, calls: AtomicU64::new(0) };
-            assert_eq!(stria::nle::busy_again(|| facts::chapters_at(&busy)).unwrap(), want, "{name} call {k}: Busy asked again");
+            assert_eq!(stria::nle::busy_again(|| facts::chapters_at(&busy, None)).unwrap(), answer, "{name} call {k}: Busy asked again");
         }
         println!("MEDIA-AT chapters {name}: {} chapters in {calls} calls; each call faulted: named; each call Busy: asked again", want.len());
     }
@@ -225,4 +230,110 @@ fn a_two_hour_film_as_the_edl_held_before_and_after() {
     assert_eq!(after.0.tracks.len(), 2, "both streams laid");
     assert!(held_b as u64 > len, "before: the file is held ({held_b} B for a {len} B file)");
     assert!((held_a as u64) < len / 100, "after: {held_a} B held for a {len} B file");
+}
+
+// ---- CHAPTERS-AT-SCAN (LEDGER SR1546): chapters read only where they can lie (named tail block) ----
+
+/// A source that counts the calls and bytes a reader asks of it.
+struct Counted<'a> {
+    inner: &'a dyn ReadAt,
+    calls: AtomicU64,
+    bytes: AtomicU64,
+}
+impl ReadAt for Counted<'_> {
+    fn len(&self) -> u64 {
+        self.inner.len()
+    }
+    fn read_at(&self, o: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+        let n = self.inner.read_at(o, buf)?;
+        self.calls.fetch_add(1, Relaxed);
+        self.bytes.fetch_add(n as u64, Relaxed);
+        Ok(n)
+    }
+}
+fn counted(src: &dyn ReadAt) -> Counted<'_> {
+    Counted { inner: src, calls: AtomicU64::new(0), bytes: AtomicU64::new(0) }
+}
+
+/// The Chapters element of `file` (its bytes as written).
+fn chapters_element(file: &[u8]) -> Vec<u8> {
+    let at = file.windows(4).position(|w| w == [0x10, 0x43, 0xA7, 0x70]).expect("a Chapters element");
+    let first = file[at + 4];
+    let n = first.leading_zeros() as usize + 1;
+    let mut size = (first as u64) & (0xFF >> n);
+    for b in &file[at + 5..at + 4 + n] {
+        size = size << 8 | *b as u64;
+    }
+    file[at..at + 4 + n + size as usize].to_vec()
+}
+
+/// A Matroska (Segment of unknown size, `cues` or none) with the two chapters written AFTER its Clusters.
+fn chapters_after_clusters(cues: bool) -> Vec<u8> {
+    let x = Mp4Extras { chapters: chapters(), ..Mp4Extras::default() };
+    let with = build::mux(&[build::pcm16_track(1, 48_000, 1, &tone(96_000), 960)], Container::Mkv, &x).unwrap();
+    let mut f = build::mkv(&tracks(), &MkvOptions { cues, unknown_size_segment: true, ..MkvOptions::default() });
+    f.extend_from_slice(&chapters_element(&with));
+    f
+}
+
+/// SR1546: `chapters_at` over the six files of SR1529's equality test answers the chapters it answered before (the
+/// bytes' chapters; the cue-less pattern video, no SeekHead and no Cues, "not yet" where it said none), in the calls
+/// and bytes pinned; over the 2-hour cue-less WebM it stops at the first Cluster (was 7,200 calls, 3,718,656 B). Chapters
+/// after the Clusters: "not yet" with neither Cues nor a walk; read where the Cues' last Cluster or the walk record
+/// (`Demuxer::walked_past`) says the Clusters end.
+#[test]
+fn chapters_at_reads_only_where_chapters_can_lie() {
+    use facts::Chapters::{NotYet, Read};
+    // (name, calls, bytes) at 42323701e: mp4 1 / 32,768; mkv with Cues 6 / 163,921; mkv with Chapters 1 / 32,768;
+    // pattern video 5 / 163,840; wav 1 / 32,768; adts 1 / 13,292.
+    let pins: Vec<(u64, u64)> = vec![(1, 32_768), (4, 33_442), (1, 32_768), (1, 32_768), (1, 32_768), (1, 13_292)];
+    let mut seen = Vec::new();
+    for (name, f) in fixtures() {
+        let c = counted(&f);
+        let got = facts::chapters_at(&c, None).unwrap();
+        let (n, b) = (c.calls.load(Relaxed), c.bytes.load(Relaxed));
+        println!("CHAPTERS-AT {name}: {} B, {got:?}, {n} calls, {b} B read", f.len());
+        match got {
+            Read(v) => assert_eq!(v, facts::chapters_of(&f), "{name}: the bytes' chapters"),
+            NotYet { .. } => assert!(name.contains("pattern video") && facts::chapters_of(&f).is_empty(), "{name}: not yet only where none were found"),
+        }
+        seen.push((n, b));
+    }
+    assert_eq!(seen, pins, "the six files: the calls and bytes pinned");
+    let film = demux_core::testkit::Webm::new(8);
+    let c = counted(&*film);
+    let got = facts::chapters_at(&c, None).unwrap();
+    let (n, b) = (c.calls.load(Relaxed), c.bytes.load(Relaxed));
+    println!("CHAPTERS-AT 2-hour cue-less WebM: {} B, {got:?}, {n} calls, {b} B read (was 7,200 calls, 3,718,656 B)", film.len());
+    assert_eq!(got, NotYet { from: film.head.len() as u64 }, "the 2-hour film: not yet, at its first Cluster");
+    assert_eq!((n, b), (1, 32_768), "the 2-hour film: the head only");
+    // the two MP4 2-hour films: the top level walked to the moov only
+    let frag = demux_core::testkit::Fmp4::new(8);
+    let prog = demux_core::testkit::film(false);
+    for (what, src, pin) in [("fragmented (mfra)", &*frag as &dyn ReadAt, (1, 32_768)), ("progressive, moov last", &*prog as &dyn ReadAt, (130, 4_203_101))] {
+        let c = counted(src);
+        let got = facts::chapters_at(&c, None).unwrap();
+        println!("CHAPTERS-AT 2-hour MP4 {what}: {} B, {got:?}, {} calls, {} B read", src.len(), c.calls.load(Relaxed), c.bytes.load(Relaxed));
+        assert_eq!(got, Read(Vec::new()), "{what}: no chapters");
+        assert_eq!((c.calls.load(Relaxed), c.bytes.load(Relaxed)), pin, "{what}: the calls and bytes pinned");
+    }
+
+    for cues in [false, true] {
+        let f = chapters_after_clusters(cues);
+        assert_eq!(facts::chapters_of(&f), chapters(), "bytes in hand: every Cluster walked, the chapters after them");
+        let got = facts::chapters_at(&f, None).unwrap();
+        println!("CHAPTERS-AT chapters after the Clusters, cues {cues}: {got:?}");
+        if cues {
+            assert_eq!(got, Read(chapters()), "the Cues' last Cluster says where the Clusters end");
+            continue;
+        }
+        let NotYet { from } = got else { panic!("no Cues, no walk: not yet, never none; got {got:?}") };
+        let src: Arc<dyn ReadAt> = Arc::new(f.clone());
+        let mut d = gneiss_pal::dsp::demux::Demuxer::open_indexed_at(src, gneiss_pal::dsp::demux::OpenOptions { cueless_lazy: true, ..Default::default() }).unwrap();
+        assert_eq!(d.walked_past(), None, "the walk has not reached the Segment's end");
+        while d.walk(i64::MAX, 4).unwrap() != gneiss_pal::dsp::demux::walk::Walked::Whole {}
+        let past = d.walked_past().expect("walked to the end");
+        assert!(past > from, "the Clusters end past the first");
+        assert_eq!(facts::chapters_at(&f, Some(past)).unwrap(), Read(chapters()), "the walk record says where the Clusters end");
+    }
 }

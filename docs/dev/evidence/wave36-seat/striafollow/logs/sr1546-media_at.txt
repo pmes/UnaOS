@@ -1,0 +1,193 @@
+load-gate: load 3.07 avail 15304 MB disk 17G at 18:44:11
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling audio_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/audio_core)
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+   Compiling timeline_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/timeline_core)
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling gneiss_pal v0.1.0 (/home/user/exec/striafollow/libs/gneiss_pal)
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+   Compiling export_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/export_core)
+   Compiling stria v0.1.0 (/home/user/exec/striafollow/handlers/stria)
+warning: unnecessary parentheses around `if` condition
+    --> handlers/stria/src/nle_face.rs:8314:124
+     |
+8314 | ..."{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+     |                                           ^                                               ^
+     |
+     = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+     |
+8314 -                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+8314 +                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if if word == "solo" { tr.solo } else { tr.muted } { "on" } else { "off" }))));
+     |
+
+warning: unused variable: `frac`
+    --> handlers/stria/src/nle_face.rs:1378:9
+     |
+1378 |     let frac = |db: f64| view::db_frac(db, METER_VIEW_DB); // STRIACLIPGAINFACE (SR838): the ONE dB map, lifted to timeline_core view
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_frac`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+warning: field `laid` is never read
+   --> handlers/stria/src/nle_face.rs:202:5
+    |
+155 | pub struct Face {
+    |            ---- field in this struct
+...
+202 |     laid: Option<String>, keys: Vec<(String, &'static str)>, looping: bool, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's...
+    |     ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `hover_moved` is never used
+    --> handlers/stria/src/nle_face.rs:2746:8
+     |
+2723 | impl Face {
+     | --------- method in this implementation
+...
+2746 |     fn hover_moved(&mut self, was: Option<(usize, usize)>) -> bool {
+     |        ^^^^^^^^^^^
+
+warning: method `laid_line` is never used
+    --> handlers/stria/src/nle_face.rs:5988:8
+     |
+5971 | impl Face {
+     | --------- method in this implementation
+...
+5988 |     fn laid_line(&self, w: &str) -> Option<String> {
+     |        ^^^^^^^^^
+
+warning: method `want` is never used
+    --> handlers/stria/src/nle_face.rs:9013:8
+     |
+9011 | impl Thumbs {
+     | ----------- method in this implementation
+9012 |     /// STRIATHUMBNAILSTHREE (SR9044): mark `(src, tick)` wanted by this paint; true when it is keyed already.
+9013 |     fn want(&mut self, src: timeline_core::SourceId, tick: i64) -> bool {
+     |        ^^^^
+
+warning: constant `ENTRY_ELLIPSIS` is never used
+     --> handlers/stria/src/nle_face.rs:13701:7
+      |
+13701 | const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
+      |       ^^^^^^^^^^^^^^
+
+warning: `stria` (lib) generated 7 warnings (run `cargo fix --lib -p stria` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 11.62s
+     Running tests/media_at.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/24eb97bfb903a8f7/out/media_at-24eb97bfb903a8f7)
+
+running 5 tests
+test an_edl_is_not_media_by_its_head ... ok
+test a_chapters_read_fault_is_the_answer_and_busy_is_asked_again ... ok
+test chapters_at_reads_only_where_chapters_can_lie ... ok
+test a_media_edl_through_its_source_is_the_bytes_door_exactly ... ok
+test a_two_hour_film_as_the_edl_held_before_and_after ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.29s
+

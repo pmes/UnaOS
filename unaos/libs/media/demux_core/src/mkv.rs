@@ -717,16 +717,7 @@ pub(crate) fn parse_index(f: &mut Fetch, opts: &crate::OpenOptions) -> Result<Op
             }
             ID_SEEK_HEAD => {
                 let data = f.region(p, e.end - p, "SeekHead")?;
-                let e = rel(&e, p);
-                for sk in kids(&data, e.body, e.end)?.iter().filter(|x| x.id == ID_SEEK) {
-                    let (mut id, mut pos) = (0u64, None);
-                    for c in kids(&data, sk.body, sk.end)? {
-                        match c.id {
-                            ID_SEEK_ID => id = uint(&data, &c)?,
-                            ID_SEEK_POSITION => pos = Some(uint(&data, &c)?),
-                            _ => {}
-                        }
-                    }
+                for (id, pos) in seek_entries(&data, &rel(&e, p))? {
                     if id == ID_CUES as u64 {
                         cues_at = pos.and_then(|x| seg.body.checked_add(x as usize));
                     }
@@ -766,27 +757,7 @@ pub(crate) fn parse_index(f: &mut Fetch, opts: &crate::OpenOptions) -> Result<Op
 
     let mut index: Vec<IndexPoint> = Vec::new();
     for cp in kids(&data, cues.body, cues.end)?.iter().filter(|x| x.id == ID_CUE_POINT) {
-        let mut time: Option<u64> = None;
-        let mut at: Vec<(u64, u64)> = Vec::new();
-        for c in kids(&data, cp.body, cp.end)? {
-            match c.id {
-                ID_CUE_TIME => time = Some(uint(&data, &c)?),
-                ID_CUE_TRACK_POSITIONS => {
-                    let (mut trk, mut pos) = (None, None);
-                    for x in kids(&data, c.body, c.end)? {
-                        match x.id {
-                            ID_CUE_TRACK => trk = Some(uint(&data, &x)?),
-                            ID_CUE_CLUSTER_POSITION => pos = Some(uint(&data, &x)?),
-                            _ => {}
-                        }
-                    }
-                    if let (Some(t), Some(q)) = (trk, pos) {
-                        at.push((t, q));
-                    }
-                }
-                _ => {}
-            }
-        }
+        let (time, at) = cue_point(&data, cp)?;
         let Some(time) = time else { continue };
         for (trk, rel) in at {
             let Some(ti) = tracks.iter().position(|t| t.track.id as u64 == trk) else { continue };
@@ -929,54 +900,10 @@ fn colour_master(data: &[u8], e: &El) -> Option<crate::colour::Colour> {
     Some(c)
 }
 
-// ---- STRIACHAPTERSMKV (LEDGER SR9096): the Matroska chapters read back (named tail block) ----
-// NLE-CHAPTERS-PROBE: Chapters 0x1043A770 -> the first EditionEntry 0x45B9 holding a ChapterAtom 0xB6 -> each atom's
-// ChapterTimeStart 0x91 (ns) and its first ChapterDisplay 0x80's ChapString 0x85. The Segment's top level is walked by
-// `read_el` up to an unknown-size element (a live Cluster); nested chapters are not read. STRIACHAPTERSRANGE (SR9121): ChapterTimeEnd 0x92 is read too.
-
-/// STRIACHAPTERSMKV (SR9096): the file's chapters as (start ns, title), sorted by start; empty when it has none.
-pub fn chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPTERSRANGE (SR9121): a ranged chapter's ChapterTimeEnd (ns) too, None without one
-    chapters_in(&mut Fetch::slice(data)).unwrap_or_default() // NLE-FROM-MEDIA-AT (SR1529): the bytes in hand, which never fault
-}
-
-/// NLE-FROM-MEDIA-AT (LEDGER SR1529): [`chapters`]' one walk through the window (bytes or a source): a read fault is the
-/// answer (never "no chapters"); any other refusal ends the walk with the chapters found, as before. The Chapters
-/// element is read as one region and its atoms parsed there.
-pub(crate) fn chapters_in(f: &mut Fetch) -> Result<Vec<(i64, String, Option<i64>)>, Error> {
-    let mut out = Vec::new();
-    let seg = match segment(f) { Ok((_, seg)) => seg, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) };
-    let mut p = seg.body;
-    while p < seg.end {
-        let e = match el_at(f, p, seg.end) { Ok(e) => e, Err(e @ Error::Read(_)) => return Err(e), Err(_) => break };
-        if e.id == 0x1043_A770 {
-            let data = match f.region(e.body, e.end - e.body, "Chapters") { Ok(r) => r, Err(e @ Error::Read(_)) => return Err(e), Err(_) => break };
-            let data = &data[..];
-            for ed in kids(data, 0, data.len()).unwrap_or_default().iter().filter(|x| x.id == 0x45B9) {
-                for atom in kids(data, ed.body, ed.end).unwrap_or_default().iter().filter(|x| x.id == 0xB6) {
-                    let parts = kids(data, atom.body, atom.end).unwrap_or_default();
-                    let start = parts.iter().find(|x| x.id == 0x91).and_then(|x| uint(data, x).ok()).unwrap_or(0);
-                    let title = parts
-                        .iter()
-                        .find(|x| x.id == 0x80)
-                        .and_then(|d| kids(data, d.body, d.end).ok()?.into_iter().find(|x| x.id == 0x85))
-                        .map(|s| string(data, &s))
-                        .unwrap_or_default();
-                    let end = parts.iter().find(|x| x.id == 0x92).and_then(|x| uint(data, x).ok()).map(|e| e.min(i64::MAX as u64) as i64); out.push((start.min(i64::MAX as u64) as i64, title, end)); // STRIACHAPTERSRANGE (SR9121): the ChapterTimeEnd
-                }
-                if !out.is_empty() {
-                    break;
-                }
-            }
-            break;
-        }
-        if e.unknown {
-            break;
-        }
-        p = e.end;
-    }
-    out.sort_by_key(|c| c.0);
-    Ok(out)
-}
+// STRIACHAPTERSMKV (LEDGER SR9096) / CHAPTERS-AT-SCAN (LEDGER SR1546): the Matroska chapters read back: `chapters.rs`.
+mod chapters;
+pub use chapters::chapters;
+pub(crate) use chapters::chapters_in;
 
 // ---- DEMUX-LYING (LEDGER SR1422): the times a lying file can overflow (named tail block) ----
 // A block's time (Cluster Timestamp + the block's offset, then each laced frame's step) and a lace's sizes are
@@ -1443,4 +1370,51 @@ fn probed_open(
         edits: alloc::vec![Vec::new(); n],
     };
     Ok(Some(IndexedOpen { parsed, index: Vec::new(), spans, reader: SpanReader::Mkv(sp), visits, scanned_ns }))
+}
+
+// ---- CHAPTERS-AT-SCAN (LEDGER SR1546): the SeekHead and CuePoint parses (named tail block) ----
+// `parse_index`'s own two parses, moved here unchanged so the chapters walk (`chapters.rs`, this module's child) reads by them too.
+
+/// DEMUXSEEK (SR200) / SR1546: a SeekHead's entries (SeekID, SeekPosition relative to the Segment's body), `e` its element
+/// in `data`.
+fn seek_entries(data: &[u8], e: &El) -> Result<Vec<(u64, Option<u64>)>, Error> {
+    let mut out = Vec::new();
+    for sk in kids(data, e.body, e.end)?.iter().filter(|x| x.id == ID_SEEK) {
+        let (mut id, mut pos) = (0u64, None);
+        for c in kids(data, sk.body, sk.end)? {
+            match c.id {
+                ID_SEEK_ID => id = uint(data, &c)?,
+                ID_SEEK_POSITION => pos = Some(uint(data, &c)?),
+                _ => {}
+            }
+        }
+        out.push((id, pos));
+    }
+    Ok(out)
+}
+
+/// DEMUXSEEK (SR200) / SR1546: one CuePoint's CueTime and its (CueTrack, CueClusterPosition) pairs.
+fn cue_point(data: &[u8], cp: &El) -> Result<(Option<u64>, Vec<(u64, u64)>), Error> {
+    let mut time: Option<u64> = None;
+    let mut at: Vec<(u64, u64)> = Vec::new();
+    for c in kids(data, cp.body, cp.end)? {
+        match c.id {
+            ID_CUE_TIME => time = Some(uint(data, &c)?),
+            ID_CUE_TRACK_POSITIONS => {
+                let (mut trk, mut pos) = (None, None);
+                for x in kids(data, c.body, c.end)? {
+                    match x.id {
+                        ID_CUE_TRACK => trk = Some(uint(data, &x)?),
+                        ID_CUE_CLUSTER_POSITION => pos = Some(uint(data, &x)?),
+                        _ => {}
+                    }
+                }
+                if let (Some(t), Some(q)) = (trk, pos) {
+                    at.push((t, q));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok((time, at))
 }

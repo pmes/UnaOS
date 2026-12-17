@@ -122,6 +122,11 @@ const NON_SYNC: u32 = 0x0001_0000;
 
 /// MP4ONE (rmbp B464): the top level of a file cut short — the last box clamped to the end of the data.
 fn boxes_partial(f: &mut Fetch) -> Result<Vec<BoxHeader>, Error> {
+    boxes_partial_to(f, None)
+}
+
+/// [`boxes_partial`], stopping after the first box of kind `stop` (CHAPTERS-AT-SCAN SR1546: the chapters' walk to the `moov`).
+fn boxes_partial_to(f: &mut Fetch, stop: Option<&[u8; 4]>) -> Result<Vec<BoxHeader>, Error> {
     let len = f.len();
     let mut out = Vec::new();
     let mut p = 0usize;
@@ -142,6 +147,9 @@ fn boxes_partial(f: &mut Fetch) -> Result<Vec<BoxHeader>, Error> {
         }
         let end = p + (size.min((len - p) as u64) as usize);
         out.push(BoxHeader { kind, start: p, body: p + hdr, end });
+        if stop == Some(&kind) {
+            break;
+        }
         p = end;
     }
     Ok(out)
@@ -1229,16 +1237,6 @@ fn btrt_box(data: &[u8], kids: &[BoxHeader]) -> Option<(u32, u32, u32)> {
 // u8 count, per chapter a u64 start in 100 ns units, a u8 title length, the title bytes (UTF-8, lossy). A short read keeps
 // the chapters read so far; a file cut short is walked as `Demuxer::open_partial` walks it.
 
-/// STRIACHAPTERSMKV (SR9096): the file's `chpl` chapters as (start ns, title), in file order; empty when it has none. STRIACHAPTERSQTPROBE (SR10149): the chpl half of [`chapters`] (file tail).
-fn chpl_chapters(f: &mut Fetch) -> Result<Vec<(i64, String, Option<i64>)>, Error> { // STRIACHAPTERSRANGE (SR9121): the triple of `facts::chapters_of`; chpl carries no end (None)
-    let out = Vec::new();
-    // NLE-FROM-MEDIA-AT (SR1529): a read fault through the window is the answer; any other refusal is "none", as before
-    let top = match boxes_partial(f) { Ok(t) => t, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) }; // DEMUX-READ-SPANS (SR1423): the walk through the window
-    let Some(moov) = child(&top, b"moov").copied() else { return Ok(out) };
-    let data = match f.region(moov.start, moov.end - moov.start, "moov") { Ok(d) => d, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) };
-    Ok(chpl_of(&data, &moov))
-}
-
 /// The `chpl` entries of a moov held as `data` (its header `moov`, file offsets).
 fn chpl_of(data: &[u8], moov: &BoxHeader) -> Vec<(i64, String, Option<i64>)> {
     let mut out = Vec::new();
@@ -1274,24 +1272,29 @@ pub fn chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> {
 /// NLE-FROM-MEDIA-AT (LEDGER SR1529): [`chapters`]' one walk through the window (bytes or a source); a read fault is the
 /// answer, never "no chapters".
 pub(crate) fn chapters_in(f: &mut Fetch) -> Result<Vec<(i64, String, Option<i64>)>, Error> {
-    let nero = chpl_chapters(f)?;
+    // CHAPTERS-AT-SCAN (SR1546): the top level walked to the `moov` only, the moov read once for both halves
+    let out = Vec::new();
+    let top = match boxes_partial_to(f, Some(b"moov")) { Ok(t) => t, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) }; // DEMUX-READ-SPANS (SR1423): the walk through the window
+    let Some(moov) = child(&top, b"moov").copied() else { return Ok(out) };
+    let data = match f.region(moov.start, moov.end - moov.start, "moov") { Ok(d) => d, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) };
+    let nero = chpl_of(&data, &moov);
     if !nero.is_empty() {
         return Ok(nero);
     }
-    qt_chapters(f)
+    qt_chapters(f, &data, &moov)
 }
 
 /// STRIACHAPTERSQTPROBE (SR10149): the chapter track a `tref/chap` names, one triple per sample, in file order. A sample
 /// cut short or outside the file keeps the chapters read so far; a moov `parse_moov` refuses gives none. The movie's `moof`s are walked too (STRIACHAPTERSQTMORE SR10184).
-fn qt_chapters(f: &mut Fetch) -> Result<Vec<(i64, String, Option<i64>)>, Error> {
+/// CHAPTERS-AT-SCAN (SR1546): the moov held as `data` (`moov` its header, file offsets); the top level past the moov (its
+/// `moof`s) is walked only when the moov names a chapter track.
+fn qt_chapters(f: &mut Fetch, data: &[u8], moov: &BoxHeader) -> Result<Vec<(i64, String, Option<i64>)>, Error> {
     let mut out = Vec::new();
+    let moov = rel(moov);
+    let Ok(kids) = children(data, &moov) else { return Ok(out) };
+    let Some(id) = kids.iter().filter(|b| &b.kind == b"trak").find_map(|t| chap_ref(data, t)) else { return Ok(out) };
+    let Ok(mut m) = parse_moov(data, &moov) else { return Ok(out) };
     let top = match boxes_partial(f) { Ok(t) => t, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) }; // NLE-FROM-MEDIA-AT (SR1529): a read fault is the answer
-    let Some(moov) = child(&top, b"moov").copied() else { return Ok(out) };
-    let data = match f.region(moov.start, moov.end - moov.start, "moov") { Ok(d) => d, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) };
-    let moov = rel(&moov);
-    let Ok(kids) = children(&data, &moov) else { return Ok(out) };
-    let Some(id) = kids.iter().filter(|b| &b.kind == b"trak").find_map(|t| chap_ref(&data, t)) else { return Ok(out) };
-    let Ok(mut m) = parse_moov(&data, &moov) else { return Ok(out) };
     qt_moofs(f, &top, &mut m)?; // STRIACHAPTERSQTMORE (SR10184): chapter samples a moof carries
     let Some(t) = m.traks.iter().find(|t| t.track.id == id) else { return Ok(out) };
     for s in &t.samples {

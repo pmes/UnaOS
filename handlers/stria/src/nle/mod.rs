@@ -743,7 +743,11 @@ impl Sources {
         let id = SourceId(0);
         sources.add_at(id, src.clone())?;
         sources.ntsc_adopt(id, &mut tl);
-        let chapters = busy_again(|| gneiss_pal::dsp::demux::facts::chapters_at(&*src)).map_err(|e| RenderError::Demux(e.to_string()))?;
+        // CHAPTERS-AT-SCAN (SR1546): read where chapters can lie; "not yet" (a cue-less reel's Clusters unwalked) lays none now
+        let chapters = match busy_again(|| gneiss_pal::dsp::demux::facts::chapters_at(&*src, None)).map_err(|e| RenderError::Demux(e.to_string()))? {
+            gneiss_pal::dsp::demux::facts::Chapters::Read(v) => v,
+            gneiss_pal::dsp::demux::facts::Chapters::NotYet { .. } => Vec::new(),
+        };
         let tl = sources.lay_whole(tl, reel, id)?.with_chapters(&chapters);
         Ok(Some((tl.link_av(), sources)))
     }
