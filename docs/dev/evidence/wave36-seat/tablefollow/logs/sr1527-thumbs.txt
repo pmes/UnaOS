@@ -1,0 +1,12 @@
+MEASURE cue-less WebM 1 Mb/s, 907178653 B, 2 h: poster 4x4 after 8 calls 197128 B, length Some(7200000000000)
+MEASURE cue-less WebM 8 Mb/s, 7207178653 B, 2 h: poster 4x4 after 32 calls 954024 B, length Some(7200000000000)
+MEASURE cue-less WebM 32 Mb/s, 28807178653 B, 2 h: poster 4x4 after 86 calls 1055880 B, length Some(7200000000000)
+MEASURE film 7000006159 B: poster 160x120 after 37049 B in 9 reads, length Some(1000000000)
+MEASURE huge header: 262144 B read of 8388641 B
+MEASURE peak bound at the host caps: 335883264 B
+MEASURE no picture in reach: 38527 B in 16 reads
+MEASURE sound 115097263 B: 40 windows after 1376256 B in 42 reads, length Some(7193509637188)
+MEASURE cancel Film: the flag set after each of 9 reads, every run Cancelled within one read
+MEASURE cancel Sound: the flag set after each of 42 reads, every run Cancelled within one read
+MEASURE cancel Picture: the flag set after each of 18 reads, every run Cancelled within one read
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.12s

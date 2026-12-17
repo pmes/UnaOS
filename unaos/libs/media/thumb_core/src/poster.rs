@@ -7,13 +7,14 @@
 //! two are two copies of one rule, named in the ledger (R104). Stria's `MediaPoster` is not a third: it opens a paused
 //! Player whose first presented frame stays live for play (owed: THUMB-POSTER-STRIA).
 //!
-//! The film is opened through the spans reader (`Demuxer::open_at`) over the counted door: its index and those samples
-//! are read, never the file. A film whose first keyframe is at minute 50 reads 8 samples and shows no picture.
+//! The film is opened through the spans reader (`Demuxer::open_at`, a Matroska by its head: `open_indexed_at` with
+//! `cueless_lazy`, SR1527) over the counted door: its index and those samples are read, never the file. A film whose first
+//! keyframe is at minute 50 reads 8 samples and shows no picture.
 
 use alloc::sync::Arc;
 use core::sync::atomic::AtomicBool;
 
-use demux_core::{Demuxer, OpenOptions, ReadAt};
+use demux_core::{Demuxer, Format, OpenOptions, Packet, ReadAt};
 
 use crate::read::Counted;
 use crate::{Caps, FirstPicture, Host, Rgba, Thumb, Why, scale};
@@ -21,22 +22,46 @@ use crate::{Caps, FirstPicture, Host, Rgba, Thumb, Why, scale};
 /// How many of the video track's first samples the rule tries.
 pub const SAMPLES: usize = 8;
 
-/// THE poster rule over an open film: the first picture of the first [`SAMPLES`] samples (None: none decoded).
-pub fn rule(d: &Demuxer, pic: &mut dyn FirstPicture) -> Result<Option<Rgba>, Why> {
+/// THE poster rule over an open film: the first picture of the first [`SAMPLES`] samples (None: none decoded). A table
+/// open reads them from its table; an index open (a Matroska opened by its head, SR1527) reads the same samples, the
+/// video track's first in decode order, through its cursor, which visits the first Cluster only.
+pub fn rule(d: &mut Demuxer, pic: &mut dyn FirstPicture) -> Result<Option<Rgba>, Why> {
     let Some(vt) = d.video_track() else { return Ok(None) };
+    let (id, ti) = (vt.id, d.track_index(vt.id).unwrap_or(0));
+    if d.indexed() {
+        let mut n = 0;
+        while n < SAMPLES {
+            let Some(pk) = d.try_next_packet().map_err(|_| Why::Unreadable)? else { break };
+            if pk.track != id {
+                continue;
+            }
+            n += 1;
+            if let Some(r) = step(pic, &pk) {
+                return r;
+            }
+        }
+        return Ok(None);
+    }
     // TABLE-CALLERS (LEDGER SR1508): the table read whole on every open kind through demux_core's fallible twin (on a paged
     // open `track_samples` is EMPTY and would read as "no picture"); a read fault or a table's lie is Unreadable, as the
     // payload's own fault below
-    for s in d.try_track_samples(d.track_index(vt.id).unwrap_or(0)).take(SAMPLES) {
+    for s in d.try_track_samples(ti).take(SAMPLES) {
         let s = s.map_err(|_| Why::Unreadable)?;
         let pk = d.try_packet_at(&s).map_err(|_| Why::Unreadable)?;
-        match pic.decode(&pk) {
-            Ok(Some(p)) => return Ok(Some(p)),
-            Ok(None) => {}
-            Err(()) => return Ok(None),
+        if let Some(r) = step(pic, &pk) {
+            return r;
         }
     }
     Ok(None)
+}
+
+/// One sample through the decoder: a picture ends the search, a decode error ends it with none, else the next.
+fn step(pic: &mut dyn FirstPicture, pk: &Packet) -> Option<Result<Option<Rgba>, Why>> {
+    match pic.decode(pk) {
+        Ok(Some(p)) => Some(Ok(Some(p))),
+        Ok(None) => None,
+        Err(()) => Some(Ok(None)),
+    }
 }
 
 /// The poster `src` shows, within `caps`, and the film's length.
@@ -47,7 +72,18 @@ pub fn make(src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<AtomicBool>, host: &
 
 fn film(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Thumb {
     let opts = OpenOptions { head_max: caps.film_head, ..OpenOptions::default() };
-    let d = match Demuxer::open_at(src.clone(), opts) {
+    // NOCUES-CALLERS (LEDGER SR1527): a Matroska head (demux_core's `probe` on the first 8 bytes) opens by its head,
+    // `cueless_lazy`: a WebM without Cues is never walked whole for its poster. An MP4 stays a paged `open_at`.
+    let mut head = [0u8; 8];
+    let n = match src.read_at(0, &mut head) {
+        Ok(n) => n,
+        Err(_) => return Thumb::Nothing(src.stopped().unwrap_or(Why::Unreadable)),
+    };
+    let opened = match demux_core::probe(&head[..n]) {
+        Some(Format::Matroska) => Demuxer::open_indexed_at(src.clone(), OpenOptions { cueless_lazy: true, ..opts }),
+        _ => Demuxer::open_at(src.clone(), opts),
+    };
+    let mut d = match opened {
         Ok(d) => d,
         Err(_) => return Thumb::Nothing(src.stopped().unwrap_or(Why::Unreadable)),
     };
@@ -57,7 +93,7 @@ fn film(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Thumb {
     }
     let Some(mut pic) = host.video(vt) else { return Thumb::Nothing(Why::NoPicture) };
     let length_ns = Some(d.duration_ns()).filter(|&n| n > 0);
-    match rule(&d, &mut *pic) {
+    match rule(&mut d, &mut *pic) {
         Ok(Some(p)) => {
             if src.cancelled() {
                 return Thumb::Nothing(Why::Cancelled);

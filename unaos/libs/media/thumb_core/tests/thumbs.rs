@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use common::*;
-use thumb_core::{Caps, Counted, Kind, ReadAt, Thumb, Why, make, poster, scale};
+use thumb_core::{Caps, Counted, FirstPicture, Host, Kind, Packet, ReadAt, Rgba, Thumb, Track, Why, make, poster, scale};
 
 fn flag() -> Arc<AtomicBool> {
     Arc::new(AtomicBool::new(false))
@@ -120,6 +120,57 @@ fn amberthumbs_film_over_its_budget_stops() {
     let big = Caps { max_pixels: 16, ..Caps::HOST };
     assert_eq!(make(Kind::Film, film_7gb(), &big, &flag(), &mut TestHost::new()), Thumb::Nothing(Why::TooLarge));
     assert_eq!(make(Kind::Film, bytes_of(png(8, 8)), &Caps::HOST, &flag(), &mut TestHost::new()), Thumb::Nothing(Why::Unreadable));
+}
+
+// ---- a film without Cues (NOCUES-CALLERS SR1527) ----
+
+/// A face whose decoder answers a picture for the first packet it is given (the generated film's payload is no codec's).
+struct FirstOne {
+    decodes: Arc<std::sync::atomic::AtomicU64>,
+    track: Arc<std::sync::atomic::AtomicU64>,
+}
+impl FirstPicture for FirstOne {
+    fn decode(&mut self, pkt: &Packet) -> Result<Option<Rgba>, ()> {
+        self.decodes.fetch_add(1, Relaxed);
+        self.track.store(pkt.track as u64, Relaxed);
+        Ok(Some(Rgba { w: 4, h: 4, rgba: vec![9; 64] }))
+    }
+}
+struct OneHost(FirstOne);
+impl Host for OneHost {
+    fn video(&mut self, _: &Track) -> Option<Box<dyn FirstPicture>> {
+        Some(Box::new(FirstOne { decodes: self.0.decodes.clone(), track: self.0.track.clone() }))
+    }
+    fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn audio_core::io::Read> {
+        TestHost::new().bare_audio(src)
+    }
+}
+
+/// A 2-hour WebM without Cues (demux_core's testkit, generated, never held) gets its poster from its head and its first
+/// Cluster (one second of film, whatever the length): at every bitrate the bytes to the first picture are within the
+/// open's two reads, that Cluster and two 32 KiB read-aheads; at 8 Mb/s the calls and bytes are pinned. Before SR1527 the poster
+/// opened it by the whole walk (every Cluster's block headers: 5.9 GB of 7.2 GB at 8 Mb/s), over the film's 16 MiB budget.
+#[test]
+fn amberthumbs_cueless_webm_poster_reads_its_head_and_first_cluster() {
+    use demux_core::testkit::{SECONDS, Webm};
+    for mbps in [1u64, 8, 32] {
+        let src = Webm::new(mbps);
+        let len = src.len();
+        let mut h = OneHost(FirstOne { decodes: Default::default(), track: Default::default() });
+        let t = make(Kind::Film, src.clone(), &Caps::HOST, &flag(), &mut h);
+        let Thumb::Still { pic, length_ns } = t else { panic!("{mbps} Mb/s: {t:?}") };
+        let (calls, bytes) = (src.calls.load(Relaxed), src.read.load(Relaxed));
+        println!("MEASURE cue-less WebM {mbps} Mb/s, {len} B, 2 h: poster {}x{} after {calls} calls {bytes} B, length {length_ns:?}", pic.w, pic.h);
+        assert_eq!(h.0.decodes.load(Relaxed), 1, "{mbps} Mb/s: the first sample decoded");
+        assert_eq!(h.0.track.load(Relaxed), 1, "{mbps} Mb/s: the video track's sample");
+        assert_eq!(length_ns, Some(SECONDS * 1_000_000_000), "{mbps} Mb/s: the stated length");
+        // the open's two reads (the head, the end's scan: NOCUES' 2 calls / 33,280 B), the first Cluster, two read-aheads
+        let first = src.cluster + 4 * 32 * 1024;
+        assert!(bytes <= first, "{mbps} Mb/s: {bytes} B to the first picture, past the open and first Cluster ({first} B)");
+        if mbps == 8 {
+            assert_eq!((calls, bytes), (32, 954_024), "8 Mb/s: the calls and bytes to the first picture");
+        }
+    }
 }
 
 // ---- sounds ----

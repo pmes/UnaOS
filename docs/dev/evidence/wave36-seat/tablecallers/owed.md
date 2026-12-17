@@ -34,3 +34,9 @@ the kernel until it opens over a source; when it does, each row moves first (or 
 - Export and the editor must not take the lazy open (decided, as built): they open through `Media::open_reel` with
   `cueless_lazy` off, so a cue-less reel is walked whole at add and every seek is exact from memory. NOCUES-EDITOR stays
   owed.
+
+## TABLE-CALLERS-KERNEL, added by tablefollow (SR1527, SR1529)
+
+- The kernel's poster (vplay.rs `poster_task`, THUMB-POSTER-KERNEL) opens a film over bytes: a cue-less Matroska is walked
+  whole. The host poster now probes the head and opens a Matroska by `open_indexed_at` + `cueless_lazy` (thumb_core
+  poster.rs, SR1527); the kernel mirrors it when it calls thumb_core's `rule` (whose signature is now `&mut Demuxer`).

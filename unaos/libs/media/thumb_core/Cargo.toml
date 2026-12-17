@@ -23,5 +23,6 @@ yuv_core = { path = "../yuv_core" }
 # committed vectors only (demux_core's WPT films, audio_core's Chromium sounds): nothing staged, nothing fetched.
 gneiss_pal = { path = "../../../../libs/gneiss_pal" }
 pixel_core = { path = "../pixel_core" }
-demux_core = { path = "../demux_core" }
+# NOCUES-CALLERS (SR1527): the generated 2-hour cue-less WebM (demux_core::testkit, SR1488), a dev edge only.
+demux_core = { path = "../demux_core", features = ["testkit"] }
 audio_core = { path = "../audio_core" }
