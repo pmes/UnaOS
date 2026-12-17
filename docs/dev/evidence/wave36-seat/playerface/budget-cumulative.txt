@@ -1,3 +1,4 @@
+SUPERSEDED IN PART (SR1504): built right (each tree from itself), but its PICTURE rows are the profile harness's per-picture steady state, which credits the old Player's decode-ahead to its open (measured: equal instructions and CPU over whole plays); the picture rows are replaced by sr1504-budget.md's CPU per second of media. Its sound / seek / live rows stand.
 == release: best of 2 rounds, old (1e535c03d) / new (worktree), new/old
 video test pattern 1280x720 (RGBA codec) RGBA               1.696     1.680  0.99x
 video test pattern 1280x720 (RGBA codec) planes             1.701     1.676  0.99x

@@ -1,3 +1,4 @@
+VOID (SR1504): both sides of this 'old vs new' measure built and ran the WORKTREE (the seat runner cd'd into it; one target dir hid the switch); kept, never used; the corrected measure is playerface/sr1504-budget.md.
 == old-release-1
 release test pattern 1280x720 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 1.975, old planes 1.979, road RGBA 1.966, road planes 1.993; fill alone 0.213; road RGBA / old RGBA 1.00x, road planes / old planes 1.01x; open to first frame ms: old 2.62/2.56, road 2.58/2.54
 release test pattern 1920x1080 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 4.593, old planes 4.602, road RGBA 4.300, road planes 4.461; fill alone 0.497; road RGBA / old RGBA 0.94x, road planes / old planes 0.97x; open to first frame ms: old 12.91/12.94, road 12.65/12.94

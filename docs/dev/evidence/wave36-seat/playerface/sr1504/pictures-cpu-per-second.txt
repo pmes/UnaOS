@@ -1,0 +1,8 @@
+release pattern-720p   CPU per s of media: old     57.4 ms (  5.74% core) new     56.8 ms (  5.68% core) 0.988x  [old playerface_pic_cost-37ebafe6159d0e47 from tgt-old]
+release pattern-1080p  CPU per s of media: old    121.1 ms ( 12.11% core) new    113.2 ms ( 11.32% core) 0.934x  [old playerface_pic_cost-37ebafe6159d0e47 from tgt-old]
+release h264-720p      CPU per s of media: old    326.8 ms ( 32.68% core) new    331.0 ms ( 33.10% core) 1.013x  [old playerface_pic_cost-37ebafe6159d0e47 from tgt-old]
+release h264-1080p     CPU per s of media: old    760.8 ms ( 76.08% core) new    761.6 ms ( 76.16% core) 1.001x  [old playerface_pic_cost-37ebafe6159d0e47 from tgt-old]
+dev     pattern-720p   CPU per s of media: old    699.6 ms ( 69.96% core) new    654.3 ms ( 65.43% core) 0.935x  [old playerface_pic_cost-f2a0d751d917f92d from tgt-old]
+dev     pattern-1080p  CPU per s of media: old   1596.2 ms (159.62% core) new   1487.1 ms (148.71% core) 0.932x  [old playerface_pic_cost-f2a0d751d917f92d from tgt-old]
+dev     h264-720p      CPU per s of media: old   2922.3 ms (292.23% core) new   2892.3 ms (289.23% core) 0.990x  [old playerface_pic_cost-f2a0d751d917f92d from tgt-old]
+dev     h264-1080p     CPU per s of media: old   7477.8 ms (747.78% core) new   7524.8 ms (752.48% core) 1.006x  [old playerface_pic_cost-f2a0d751d917f92d from tgt-old]

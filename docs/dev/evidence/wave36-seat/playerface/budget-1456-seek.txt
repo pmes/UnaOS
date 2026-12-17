@@ -1,3 +1,4 @@
+VOID (SR1504): both sides of this 'old vs new' measure built and ran the WORKTREE (the seat runner cd'd into it; one target dir hid the switch); kept, never used; the corrected measure is playerface/sr1504-budget.md.
 == KB-new-dev-1 (old: the tree at 1e535c03d, before any cut; new: this tree)
 dev pattern 320x240 + pcm 48k mp4, 60 s: 11.489 ms per seek to its first picture (best of 3, 11 targets)
 dev pattern 1280x720, 10 s: 157.958 ms per seek to its first picture (best of 3, 11 targets)
