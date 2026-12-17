@@ -5,69 +5,11 @@
 #![allow(dead_code)]
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-use demux_core::{Demuxer, ReadAt, ReadFault};
+use demux_core::Demuxer;
 
-/// A counting source over bytes in hand.
-pub struct Src {
-    pub bytes: Vec<u8>,
-    /// The most one call returns (a face's per-call ceiling; 1 = every read short).
-    pub max: usize,
-    /// Fail the call with this index once: `(index, busy)`.
-    pub fail_at: Option<(u64, bool)>,
-    /// Break the contract at this call: `true` answers more bytes than asked, `false` answers `Ok(0)` inside the length.
-    pub lie_at: Option<(u64, bool)>,
-    pub calls: AtomicU64,
-    pub read: AtomicU64,
-    pub biggest_ask: AtomicU64,
-}
-
-impl Src {
-    pub fn new(bytes: Vec<u8>, max: usize) -> Arc<Src> {
-        Arc::new(Src { bytes, max, fail_at: None, lie_at: None, calls: AtomicU64::new(0), read: AtomicU64::new(0), biggest_ask: AtomicU64::new(0) })
-    }
-    pub fn lying(bytes: Vec<u8>, at: u64, over: bool) -> Arc<Src> {
-        Arc::new(Src { bytes, max: usize::MAX, fail_at: None, lie_at: Some((at, over)), calls: AtomicU64::new(0), read: AtomicU64::new(0), biggest_ask: AtomicU64::new(0) })
-    }
-    pub fn failing(bytes: Vec<u8>, max: usize, at: u64, busy: bool) -> Arc<Src> {
-        Arc::new(Src { bytes, max, fail_at: Some((at, busy)), lie_at: None, calls: AtomicU64::new(0), read: AtomicU64::new(0), biggest_ask: AtomicU64::new(0) })
-    }
-    pub fn calls(&self) -> u64 {
-        self.calls.load(Relaxed)
-    }
-    pub fn read(&self) -> u64 {
-        self.read.load(Relaxed)
-    }
-}
-
-impl ReadAt for Src {
-    fn len(&self) -> u64 {
-        self.bytes.len() as u64
-    }
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
-        let k = self.calls.fetch_add(1, Relaxed);
-        self.biggest_ask.fetch_max(buf.len() as u64, Relaxed);
-        if let Some((at, busy)) = self.fail_at {
-            if k == at {
-                return Err(if busy { ReadFault::Busy(format!("busy at call {k}")) } else { ReadFault::Gone(format!("gone at call {k}")) });
-            }
-        }
-        if let Some((at, over)) = self.lie_at {
-            if k == at {
-                return Ok(if over { buf.len() + 1 } else { 0 });
-            }
-        }
-        let o = offset as usize;
-        if o >= self.bytes.len() {
-            return Ok(0);
-        }
-        let n = buf.len().min(self.max).min(self.bytes.len() - o);
-        buf[..n].copy_from_slice(&self.bytes[o..o + n]);
-        self.read.fetch_add(n as u64, Relaxed);
-        Ok(n)
-    }
-}
+/// A counting source over bytes in hand: DEMUX-TEST-KIT (SR1488), the one kit.
+pub use demux_core::testkit::Src;
 
 /// The three opens, over bytes and over a source.
 #[derive(Clone, Copy, Debug)]

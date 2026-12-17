@@ -1226,6 +1226,7 @@ version = "0.1.0"
 dependencies = [
  "audio_core",
  "av1_core",
+ "demux_core",
  "h264_core",
  "vp8_core",
 ]

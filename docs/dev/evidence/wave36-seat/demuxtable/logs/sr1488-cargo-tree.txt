@@ -1,0 +1,18 @@
+# DEMUX-TEST-KIT (SR1488): who enables demux_core's testkit feature (cargo tree -e features, offline, at the SR1488 tree)
+## 1. root workspace, NORMAL and BUILD edges, every target: the product build
+rc=0 lines=116 testkit hits=0
+└── demux_core feature "default"
+## 2. the kernel workspace (unaos/), NORMAL and BUILD edges, every target
+rc=0 lines=7 testkit hits=0
+└── demux_core feature "default"
+## 3. unaos/crates/user-stria (its own lock), NORMAL and BUILD edges, --target x86_64-unknown-linux-gnu (its .cargo config names a .json spec that cargo tree refuses on stable; feature resolution does not depend on the target)
+rc=0 lines=11 testkit hits=0
+└── demux_core feature "default"
+## 3. unaos/crates/user-aether (its own lock), NORMAL and BUILD edges, --target x86_64-unknown-linux-gnu (its .cargo config names a .json spec that cargo tree refuses on stable; feature resolution does not depend on the target)
+rc=101: "package ID specification `demux_core` did not match any packages" (its Cargo.lock holds no demux_core: it does not link it)
+
+## 4. CONTROL (must hit): the root workspace WITH dev edges, demux_core's own tests
+rc=0 testkit hits=1
+├── demux_core feature "testkit"
+## 5. GO-RED of the check: testkit put in demux_core's default -> the product tree (1.) shows it: testkit hits=1 (red); reverted, Cargo.toml sha256 before 9626558be0967dc3e0e8929eec848c2abf303d4e5167fa2067a6b84ca17545c6 after 9626558be0967dc3e0e8929eec848c2abf303d4e5167fa2067a6b84ca17545c6
+└── demux_core feature "testkit"
