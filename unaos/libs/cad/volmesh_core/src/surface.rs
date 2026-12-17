@@ -255,6 +255,14 @@ impl Field3 {
         let k = |v: f64| libm::floor(v / self.cell) as i64;
         [k(p.x), k(p.y), k(p.z)]
     }
+    /// VOLMESH-THIN (LEDGER SR1539): a WALL source, the size `h` on `surface` over the box [lo, hi] (general.rs: a
+    /// protection violation between two faces that share no edge, its face's failing triangles' box): the same face source
+    /// a per-face size is, so every triangle the next round makes in that part of the wall is under it, wherever its
+    /// centroid lands.
+    pub fn add_wall(&mut self, surface: Surface, lo: Vec3, hi: Vec3, h: f64) {
+        self.src.push((Src::Face { surface, lo, hi }, h));
+        self.min = self.min.min(h);
+    }
     /// A restart source: the size `h` at `p`, dropped when the field already asks h or less there.
     pub fn add_point(&mut self, p: Vec3, h: f64) {
         if self.at(p) <= h {

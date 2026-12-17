@@ -8,7 +8,14 @@
 //!    chains, face meshes, chains reconciled;
 //! 2. PROTECTION: no node of another face strictly inside a face triangle's equatorial ball, and no triangle of a face
 //!    sharing no edge with it (an opposite wall) nearer the ball's centre than its radius; a violation adds size sources
-//!    (RESTART_GAP x the measured gap, within 5 % .. 75 % of the triangle's longest edge) and the round restarts;
+//!    (RESTART_GAP x the measured gap, within 5 % .. 75 % of the triangle's longest edge) and the round restarts.
+//!    VOLMESH-THIN (LEDGER SR1539): a violation between two faces that share no edge (a wall, or a coplanar face across
+//!    a rib; the gap then the node's distance to the triangle, not to its plane) adds ONE WALL source per violated face
+//!    (surface.rs `Field3::add_wall`, the box of its failing triangles padded by their longest edge), so the next round's
+//!    triangles there are under it wherever their centroids land; a node of a face sharing an edge with the triangle's (a
+//!    concave corner's foot) keeps the two point sources. Measured on the SR1520 enclosure (h 2.3, grade 1.6, release): two
+//!    point sources per violation left 3 .. 30 violations on its 1 mm lip every round from round 8 to 31 (NotConforming);
+//!    wall sources settle it in 3 rounds;
 //! 3. interior points: the leaf centres and corners of an octree over the body's box (FEAROUNDHOLE SR1408: a leaf split
 //!    while its side is past the field AT ITS CENTRE, [`Octree::Centre`]; SR1341's rule, past the field's Lipschitz lower
 //!    bound over the leaf, h(c) − (grade − 1) 0.866 side, [`Octree::LowerBound`], meshed near a small hole at 0.35 to
@@ -305,6 +312,40 @@ enum Round {
     Done(GeneralMesh),
     /// Restart with these sources (point, size), the first where it failed, and which check failed.
     Again(Vec<(Vec3, f64)>, &'static str),
+    /// VOLMESH-THIN (LEDGER SR1539): a protection restart: the point sources of the violations at a concave corner (a
+    /// node of a face that shares an edge with the triangle's face) and one WALL source per face whose triangles a face
+    /// sharing no edge with it violated.
+    Walls(Vec<(Vec3, f64)>, Vec<Wall>, &'static str),
+}
+
+/// VOLMESH-THIN (LEDGER SR1539): a wall source: the body face `face`, the box of its failing triangles padded by their
+/// longest edge, the size asked there (`surface::Field3::add_wall`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Wall {
+    pub face: u32,
+    pub lo: Vec3,
+    pub hi: Vec3,
+    pub h: f64,
+}
+
+/// One face's protection violations against faces it shares no edge with: their triangles' box, the least gap and the
+/// longest triangle edge among them.
+#[derive(Clone, Copy)]
+struct WallHit {
+    lo: Vec3,
+    hi: Vec3,
+    gap: f64,
+    l: f64,
+}
+
+fn wall_hit(w: &mut BTreeMap<u32, WallHit>, face: u32, p: [Vec3; 3], gap: f64, l: f64) {
+    let e = w.entry(face).or_insert(WallHit { lo: p[0], hi: p[0], gap: f64::INFINITY, l: 0.0 });
+    for q in p {
+        e.lo = Vec3::new(e.lo.x.min(q.x), e.lo.y.min(q.y), e.lo.z.min(q.z));
+        e.hi = Vec3::new(e.hi.x.max(q.x), e.hi.y.max(q.y), e.hi.z.max(q.z));
+    }
+    e.gap = e.gap.min(gap);
+    e.l = e.l.max(l);
 }
 
 /// FEAROUNDHOLE (LEDGER SR1408): how the interior octree (module doc step 3) decides a leaf is small enough.
@@ -412,6 +453,23 @@ pub fn mesh_general_watched(
                 m.log = log;
                 return Ok(m);
             }
+            Round::Walls(src, ws, why) => {
+                let least = src.iter().map(|x| x.1).chain(ws.iter().map(|w| w.h)).fold(f64::INFINITY, f64::min);
+                log.push((why, (src.len() + ws.len()) as u32, least));
+                last = ws.first().map(|w| (w.lo + w.hi) * 0.5).or(src.first().map(|x| x.0)).unwrap_or(last);
+                for (p, s) in src {
+                    if !(s > tol.lin) {
+                        return Err(Refusal::NotConforming { rounds: round, at: p });
+                    }
+                    f.add_point(p, s);
+                }
+                for w in ws {
+                    if !(w.h > tol.lin) {
+                        return Err(Refusal::NotConforming { rounds: round, at: (w.lo + w.hi) * 0.5 });
+                    }
+                    f.add_wall(body.faces[w.face as usize].surface, w.lo, w.hi, w.h);
+                }
+            }
             Round::Again(src, why) => {
                 log.push((why, src.len() as u32, src.iter().map(|x| x.1).fold(f64::INFINITY, f64::min)));
                 // A restart must name somewhere to refine: an empty list would repeat the round unchanged.
@@ -454,6 +512,27 @@ fn one_round(
     let grid = BallGrid::new(balls.clone(), lo, hi);
     let mut again: Vec<(Vec3, f64)> = Vec::new();
     let mut nv = 0usize;
+    // The faces sharing an edge (each face with itself too).
+    let mut adj: BTreeSet<(u32, u32)> = BTreeSet::new();
+    {
+        let mut by_edge: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for (fi, _) in body.faces.iter().enumerate() {
+            for lp in body.face_loops(fi as u32) {
+                for &ce in &body.loops[lp as usize].coedges {
+                    by_edge.entry(body.coedges[ce as usize].edge).or_default().push(fi as u32);
+                }
+            }
+        }
+        for fs in by_edge.values() {
+            for &a in fs {
+                for &b in fs {
+                    adj.insert((a, b));
+                }
+            }
+        }
+    }
+    // VOLMESH-THIN (SR1539): the violations between faces sharing no edge, per violated face.
+    let mut walls: BTreeMap<u32, WallHit> = BTreeMap::new();
     // The faces each node lies on (a chain node on every face of its edge).
     let mut on: Vec<Vec<u32>> = vec![Vec::new(); s.pos.len()];
     for &(fc, t) in &s.tris {
@@ -480,33 +559,27 @@ fn one_round(
                 let nrm = (pb - pa).cross(pc - pa);
                 let gap = libm::fabs((p - pa).dot(nrm)) / nrm.mag();
                 let l = longest(pa, pb, pc);
+                nv += 1;
+                // VOLMESH-THIN (SR1539): a node of a face sharing no edge with the triangle's face (an opposite wall, a
+                // coplanar face across a rib) is a WALL: its gap is the node's distance to the triangle itself (to the
+                // plane it reads 0 across a rib's coplanar foot faces). A node of an adjacent face (a concave corner's
+                // foot) keeps the two point sources.
+                if on[v].iter().all(|&g| !adj.contains(&(g, fc))) {
+                    let gap = match geom_core::closest_point_triangle(p, pa, pb, pc, tol) {
+                        Ok((q, _)) => (q - p).mag(),
+                        Err(_) => gap,
+                    };
+                    wall_hit(&mut walls, fc, [pa, pb, pc], gap, l);
+                    continue;
+                }
                 let h = (RESTART_GAP * gap).clamp(0.05 * l, 0.75 * l);
                 again.push(((pa + pb + pc) / 3.0, h));
                 again.push((p, h));
-                nv += 1;
             }
         }
     }
     // The same, against whole triangles of faces sharing no edge with the triangle's own face (an opposite wall, a
     // nearby feature): the distance from the ball's centre to the nearest such triangle under the radius.
-    let mut adj: BTreeSet<(u32, u32)> = BTreeSet::new();
-    {
-        let mut by_edge: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        for (fi, _) in body.faces.iter().enumerate() {
-            for lp in body.face_loops(fi as u32) {
-                for &ce in &body.loops[lp as usize].coedges {
-                    by_edge.entry(body.coedges[ce as usize].edge).or_default().push(fi as u32);
-                }
-            }
-        }
-        for fs in by_edge.values() {
-            for &a in fs {
-                for &b in fs {
-                    adj.insert((a, b));
-                }
-            }
-        }
-    }
     let bound: Vec<Ball> = s
         .tris
         .iter()
@@ -530,18 +603,27 @@ fn one_round(
             let gap = (q - b.c).mag();
             if gap < r * (1.0 - 1e-9) {
                 let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
-                let l = longest(pa, pb, pc);
-                let h = (RESTART_GAP * gap).clamp(0.05 * l, 0.75 * l);
-                again.push(((pa + pb + pc) / 3.0, h));
-                again.push((q, h));
+                wall_hit(&mut walls, fk, [pa, pb, pc], gap, longest(pa, pb, pc));
             }
         }
     }
-    if !again.is_empty() {
+    if !again.is_empty() || !walls.is_empty() {
         again.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.0.y.total_cmp(&b.0.y)).then(a.0.z.total_cmp(&b.0.z)).then(a.1.total_cmp(&b.1)));
         again.dedup_by(|a, b| a.0 == b.0);
         let why = if nv > 0 { "protection vertex" } else { "protection wall" };
-        return Ok(Round::Again(again, why));
+        if walls.is_empty() {
+            return Ok(Round::Again(again, why));
+        }
+        // One wall source per violated face: its failing triangles' box padded by their longest edge, the size today's
+        // restart rule asks for at the least gap (RESTART_GAP x gap within 5 % .. 75 % of that edge).
+        let ws = walls
+            .iter()
+            .map(|(&face, w)| {
+                let pad = Vec3::new(w.l, w.l, w.l);
+                Wall { face, lo: w.lo - pad, hi: w.hi + pad, h: (RESTART_GAP * w.gap).clamp(0.05 * w.l, 0.75 * w.l) }
+            })
+            .collect();
+        return Ok(Round::Walls(again, ws, why));
     }
     // 3. Interior points; 4. Delaunay.
     let inner = interior(body, f, &grid, lo, hi, cap, octree, tol)?;

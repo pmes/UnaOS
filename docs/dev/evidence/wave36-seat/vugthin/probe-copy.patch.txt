@@ -1,0 +1,200 @@
+--- /dev/fd/63	2026-12-17 17:48:59.197962955 +0000
++++ /root/unaos-bench/scratch/cloud/wave36/vugthin/probe/volmesh_probe/src/general.rs	2026-12-17 17:28:39.878611275 +0000
+@@ -305,6 +305,8 @@
+     Done(GeneralMesh),
+     /// Restart with these sources (point, size), the first where it failed, and which check failed.
+     Again(Vec<(Vec3, f64)>, &'static str),
++    /// PROBE: restart with region sources (face, lo, hi, h).
++    AgainR(Vec<(u32, Vec3, Vec3, f64)>, Vec<(Vec3, f64)>, &'static str),
+ }
+ 
+ /// FEAROUNDHOLE (LEDGER SR1408): how the interior octree (module doc step 3) decides a leaf is small enough.
+@@ -412,11 +414,23 @@
+                 m.log = log;
+                 return Ok(m);
+             }
++            Round::AgainR(regs, keep, why) => {
++                for (p, s) in keep { f.add_point(p, s); }
++                if std::env::var("PROBE").is_ok() { std::eprintln!("R{round} restart {why}: {} region sources, least h {:.3}", regs.len(), regs.iter().map(|r| r.3).fold(f64::INFINITY, f64::min)); }
++                log.push((why, regs.len() as u32, regs.iter().map(|r| r.3).fold(f64::INFINITY, f64::min)));
++                last = regs[0].1;
++                for (fc, lo, hi, h) in regs {
++                    f.add_region(body.faces[fc as usize].surface, lo, hi, h);
++                }
++            }
+             Round::Again(src, why) => {
+                 log.push((why, src.len() as u32, src.iter().map(|x| x.1).fold(f64::INFINITY, f64::min)));
+                 // A restart must name somewhere to refine: an empty list would repeat the round unchanged.
+                 let Some(first) = src.first() else { return Err(Refusal::NotConforming { rounds: round, at: last }) };
+                 last = first.0;
++                let (mut acc, mut drop) = (0u32, 0u32);
++                for &(p, s) in &src { if f.at(p) <= s { drop += 1 } else { acc += 1 } }
++                if std::env::var("PROBE").is_ok() { std::eprintln!("R{round} restart {why}: {} sources, {acc} lower the field, {drop} dropped (field already at or under)", src.len()); }
+                 for (p, s) in src {
+                     if !(s > tol.lin) {
+                         return Err(Refusal::NotConforming { rounds: round, at: p });
+@@ -454,6 +468,27 @@
+     let grid = BallGrid::new(balls.clone(), lo, hi);
+     let mut again: Vec<(Vec3, f64)> = Vec::new();
+     let mut nv = 0usize;
++    let mut dbg_v: Vec<(u32, Vec<u32>, f64, f64, f64, Vec3, f64)> = Vec::new();
++    let mut regions: BTreeMap<u32, (Vec3, Vec3, f64, f64)> = BTreeMap::new();
++    let mut keep: Vec<(Vec3, f64)> = Vec::new();
++    let mut adj0: BTreeSet<(u32, u32)> = BTreeSet::new();
++    {
++        let mut by_edge: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
++        for (fi, _) in body.faces.iter().enumerate() {
++            for lp in body.face_loops(fi as u32) {
++                for &ce in &body.loops[lp as usize].coedges {
++                    by_edge.entry(body.coedges[ce as usize].edge).or_default().push(fi as u32);
++                }
++            }
++        }
++        for fs in by_edge.values() { for &a in fs { for &b in fs { adj0.insert((a, b)); } } }
++    }
++    fn reg(r: &mut BTreeMap<u32, (Vec3, Vec3, f64, f64)>, fc: u32, p: &[Vec3; 3], gap: f64, l: f64) {
++        let e = r.entry(fc).or_insert((p[0], p[0], f64::INFINITY, 0.0));
++        for q in p { e.0 = Vec3::new(e.0.x.min(q.x), e.0.y.min(q.y), e.0.z.min(q.z)); e.1 = Vec3::new(e.1.x.max(q.x), e.1.y.max(q.y), e.1.z.max(q.z)); }
++        e.2 = e.2.min(gap); e.3 = e.3.max(l);
++    }
++    let mut dbg_w: Vec<(u32, u32, f64, f64, f64, Vec3)> = Vec::new();
+     // The faces each node lies on (a chain node on every face of its edge).
+     let mut on: Vec<Vec<u32>> = vec![Vec::new(); s.pos.len()];
+     for &(fc, t) in &s.tris {
+@@ -484,6 +519,14 @@
+                 again.push(((pa + pb + pc) / 3.0, h));
+                 again.push((p, h));
+                 nv += 1;
++                dbg_v.push((fc, on[v].clone(), gap, h, l, p, libm::sqrt(b.r2)));
++                if on[v].iter().all(|&g2| !adj0.contains(&(g2, fc))) {
++                    let gap2 = match geom_core::closest_point_triangle(p, pa, pb, pc, tol) { Ok((q, _)) => (q - p).mag(), Err(_) => gap };
++                    reg(&mut regions, fc, &[pa, pb, pc], gap2, l);
++                } else {
++                    keep.push(((pa + pb + pc) / 3.0, h));
++                    keep.push((p, h));
++                }
+             }
+         }
+     }
+@@ -534,6 +577,8 @@
+                 let h = (RESTART_GAP * gap).clamp(0.05 * l, 0.75 * l);
+                 again.push(((pa + pb + pc) / 3.0, h));
+                 again.push((q, h));
++                dbg_w.push((fk, fu, gap, r, l, q));
++                reg(&mut regions, fk, &[pa, pb, pc], gap, l);
+             }
+         }
+     }
+@@ -541,6 +586,16 @@
+         again.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.0.y.total_cmp(&b.0.y)).then(a.0.z.total_cmp(&b.0.z)).then(a.1.total_cmp(&b.1)));
+         again.dedup_by(|a, b| a.0 == b.0);
+         let why = if nv > 0 { "protection vertex" } else { "protection wall" };
++        dbg_report(body, round, &dbg_v, &dbg_w);
++        if std::env::var("REGION").is_ok() {
++            let k: f64 = std::env::var("REGION").unwrap().parse().unwrap_or(1.5);
++            let regs: Vec<(u32, Vec3, Vec3, f64)> = regions.iter().map(|(&fc, &(lo, hi, gap, l))| {
++                let pad = Vec3::new(l, l, l);
++                (fc, lo - pad, hi + pad, (k * gap).min(0.75 * l).max(0.05 * l))
++            }).collect();
++            if regs.is_empty() { return Ok(Round::Again(again, why)); }
++            return Ok(Round::AgainR(regs, keep, why));
++        }
+         return Ok(Round::Again(again, why));
+     }
+     // 3. Interior points; 4. Delaunay.
+@@ -626,7 +681,7 @@
+     // mesh is the one it was, bit for bit (the seat's condition); applied to every body it moves three of tests/quadric.rs's
+     // eleven pinned meshes (the plate minus r 5 at 4 pieces per quarter turn 10,101 -> 9,290 tetrahedra, the plate at 8,
+     // the round pocket), each by a tiling restart it no longer needs: owed VOLMESH-NEAR-TIE for the seat to rule.
+-    let quadric = body.faces.iter().any(|f| matches!(f.surface, Surface::Cone { .. } | Surface::Torus { .. }));
++    let quadric = std::env::var("NEARTIE_ALL").is_ok() || body.faces.iter().any(|f| matches!(f.surface, Surface::Cone { .. } | Surface::Torus { .. }));
+     let mut taken = vec![!quadric; s.tris.len()];
+     let near = |a: u32, b: u32, c: u32, x: u32| {
+         let bl = tri_ball(s.pos[a as usize], s.pos[b as usize], s.pos[c as usize]);
+@@ -670,6 +725,9 @@
+         }
+     }
+     if !again.is_empty() {
++        let mut by: BTreeMap<u32, (u32, Vec3)> = BTreeMap::new();
++        for &k in &untiled { let t = s.tris[k].1; let e = by.entry(s.tris[k].0).or_insert((0, s.pos[t[0] as usize])); e.0 += 1; }
++        if std::env::var("PROBE").is_ok() { std::eprintln!("R{round} tiling: {} untiled singles, {} sources; by face: {:?}", untiled.len(), again.len(), by.iter().map(|(f, (n, p))| alloc::format!("f{f}:{:?} x{n} at ({:.2},{:.2},{:.2})", body.faces[*f as usize].surface.kind(), p.x, p.y, p.z)).collect::<Vec<_>>()); }
+         return Ok(Round::Again(again, "tiling"));
+     }
+     // 6. Parity.
+@@ -830,6 +888,7 @@
+     let mut vols: Vec<f64> = Vec::with_capacity(ins.len());
+     let mut vlin = 0.0;
+     let mut inverted: Vec<(Vec3, f64)> = Vec::new();
++    let mut inv_regions: BTreeMap<u32, (Vec3, Vec3, f64, f64)> = BTreeMap::new();
+     ask("quadratic nodes")?;
+     for (e, &t) in ins.iter().enumerate() {
+         let v = d.tv[t as usize];
+@@ -863,12 +922,29 @@
+                 let h = longest(x[0], x[1], x[2]).max(longest(x[0], x[1], x[3]));
+                 inverted.push((c, 0.5 * h));
+                 vols.push(0.0);
++                for &(i, j) in TET_EDGES.iter() {
++                    let key = (v[i].min(v[j]), v[i].max(v[j]));
++                    if let Some(&fc) = sedge.get(&key) {
++                        if !matches!(body.faces[fc as usize].surface, Surface::Plane { .. }) {
++                            let e = inv_regions.entry(fc).or_insert((x[0], x[0], f64::INFINITY, 0.0));
++                            for q in &x[..4] { e.0 = Vec3::new(e.0.x.min(q.x), e.0.y.min(q.y), e.0.z.min(q.z)); e.1 = Vec3::new(e.1.x.max(q.x), e.1.y.max(q.y), e.1.z.max(q.z)); }
++                            e.2 = e.2.min(0.5 * h); e.3 = e.3.max(h);
++                        }
++                    }
++                }
+             }
+         }
+         vlin += (x[1] - x[0]).dot((x[2] - x[0]).cross(x[3] - x[0])) / 6.0;
+         tets.push(tt);
+     }
+     if !inverted.is_empty() {
++        if std::env::var("PROBE").is_ok() {
++            std::eprintln!("R{round} inverted: {} elements; first: {:?}", inverted.len(), inverted.iter().take(8).map(|(c, h)| alloc::format!("({:.2},{:.2},{:.2}) h {:.3} field {:.3}", c.x, c.y, c.z, h, f.at(*c))).collect::<Vec<_>>());
++        }
++        if std::env::var("REGION_INV").is_ok() && !inv_regions.is_empty() {
++            let regs: Vec<(u32, Vec3, Vec3, f64)> = inv_regions.iter().map(|(&fc, &(lo, hi, h, l))| { let pad = Vec3::new(2.0 * l, 2.0 * l, 2.0 * l); (fc, lo - pad, hi + pad, h) }).collect();
++            return Ok(Round::AgainR(regs, Vec::new(), "inverted"));
++        }
+         return Ok(Round::Again(inverted, "inverted"));
+     }
+     let elem: BTreeMap<u32, u32> = ins.iter().enumerate().map(|(e, &t)| (t, e as u32)).collect();
+@@ -1243,3 +1319,24 @@
+     }
+     Ok(estimate(body, &f, lo, hi, tol))
+ }
++
++fn dbg_report(body: &Brep, round: u32, v: &[(u32, Vec<u32>, f64, f64, f64, Vec3, f64)], w: &[(u32, u32, f64, f64, f64, Vec3)]) {
++    let k = |f: u32| alloc::format!("f{f}:{:?}", body.faces[f as usize].surface.kind());
++    let mut pairs: BTreeMap<(u32, u32), (u32, f64, f64, f64, Vec3, f64)> = BTreeMap::new();
++    for (fc, on, gap, h, l, p, r) in v {
++        let e = pairs.entry((*fc, on[0])).or_insert((0, f64::INFINITY, f64::INFINITY, 0.0, *p, 0.0));
++        e.0 += 1; if *gap < e.1 { e.1 = *gap; e.4 = *p; e.5 = *r; } e.2 = e.2.min(*h); e.3 = e.3.max(*l);
++    }
++    if std::env::var("PROBE").is_ok() { std::eprintln!("R{round} protection: {} vertex, {} wall", v.len(), w.len()); }
++    for ((a, b), (n, g, h, l, p, r)) in &pairs {
++        if std::env::var("PROBE").is_ok() { std::eprintln!("   V tri {} node {} x{n} min gap {g:.4} (ball r {r:.3}) min h {h:.3} max l {l:.3} at ({:.3},{:.3},{:.3})", k(*a), k(*b), p.x, p.y, p.z); }
++    }
++    let mut wp: BTreeMap<(u32, u32), (u32, f64, f64, Vec3)> = BTreeMap::new();
++    for (a, b, gap, r, _l, q) in w {
++        let e = wp.entry((*a, *b)).or_insert((0, f64::INFINITY, 0.0, *q));
++        e.0 += 1; if *gap < e.1 { e.1 = *gap; e.2 = *r; e.3 = *q; }
++    }
++    for ((a, b), (n, g, r, q)) in &wp {
++        if std::env::var("PROBE").is_ok() { std::eprintln!("   W tri {} vs {} x{n} min gap {g:.4} (r {r:.3}) at ({:.3},{:.3},{:.3})", k(*a), k(*b), q.x, q.y, q.z); }
++    }
++}
+--- /dev/fd/63	2026-12-17 17:48:59.201962955 +0000
++++ /root/unaos-bench/scratch/cloud/wave36/vugthin/probe/volmesh_probe/src/surface.rs	2026-12-17 16:53:23.462290720 +0000
+@@ -255,6 +255,11 @@
+         let k = |v: f64| libm::floor(v / self.cell) as i64;
+         [k(p.x), k(p.y), k(p.z)]
+     }
++    /// PROBE: a region source on a face's surface over a box.
++    pub fn add_region(&mut self, surface: Surface, lo: Vec3, hi: Vec3, h: f64) {
++        self.src.push((Src::Face { surface, lo, hi }, h));
++        self.min = self.min.min(h);
++    }
+     /// A restart source: the size `h` at `p`, dropped when the field already asks h or less there.
+     pub fn add_point(&mut self, p: Vec3, h: f64) {
+         if self.at(p) <= h {

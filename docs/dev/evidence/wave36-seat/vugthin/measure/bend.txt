@@ -1,0 +1,4 @@
+bend L 40 b 8 t 2 h 2.0000: 1986 T10, 10752 dofs, through 5.60, mesh 0.2s solve 0.3s; tip 0.172922 mm; plate strip 0.173333 (+shear 0.000371 = 0.173705); rel to strip+shear -0.0045
+bend L 40 b 8 t 2 h 1.0000: 24003 T10, 106674 dofs, through 10.20, mesh 1.3s solve 7.3s; tip 0.173294 mm; plate strip 0.173333 (+shear 0.000371 = 0.173705); rel to strip+shear -0.0024
+bend L 40 b 8 t 2 h 0.6667: 36815 T10, 171504 dofs, through 10.60, mesh 7.1s solve 12.8s; tip 0.173347 mm; plate strip 0.173333 (+shear 0.000371 = 0.173705); rel to strip+shear -0.0021
+bend L 40 b 8 t 2 h 0.5000: 218190 T10, 913401 dofs, through 27.80, mesh 11.0s solve 88.5s; tip 0.173381 mm; plate strip 0.173333 (+shear 0.000371 = 0.173705); rel to strip+shear -0.0019

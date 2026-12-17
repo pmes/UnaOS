@@ -106,5 +106,7 @@ fn kirsch_on_both_roads_meets_heywood() {
     }
 }
 
-/// Measured (results.md): the general road's Kt at n 4 and 8, pinned +/- 1e-3.
-const PIN_KT: [f64; 2] = [3.0741, 3.0874];
+/// Measured (results.md): the general road's Kt at n 4 and 8, pinned +/- 1e-3. VOLMESH-THIN (LEDGER SR1539): a wall source
+/// settles the quarter plate's protection restarts (2,390 -> 3,280 T10 at n 4): 3.0741 -> 3.0550 (+1.38 % -> +0.75 % of
+/// Heywood) and 3.0874 -> 3.0867 (+1.82 % -> +1.80 %).
+const PIN_KT: [f64; 2] = [3.0550, 3.0867];

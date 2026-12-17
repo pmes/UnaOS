@@ -30,17 +30,21 @@ fn plane_cylinder() -> Vec<(&'static str, brep_core::Brep, f64, SizeField)> {
     ]
 }
 
-/// Measured at fe42b7052 (the base): the digest of each mesh above.
+/// Measured at fe42b7052 (the base): the digest of each mesh above. VOLMESH-THIN (LEDGER SR1539) moved three, each by a
+/// protection restart between faces sharing no edge that a wall source now settles (old -> new, T10): the Kirsch quarter
+/// 0x67705d2bf4fb7375 -> 0x38fb61623bae2fe6 (2,390 -> 3,280; Kt n 4 3.0741 -> 3.0550 against Heywood 3.0322), the L
+/// bracket 0x96ddd196243d4842 -> 0x735b774cef5c5804 (5,978 -> 6,362; energy 62.1866 -> 62.3205 N mm), the thin plate
+/// 0xd509a47f8fc02760 -> 0x2c37e15b20ff5a39 (1,133 -> 1,379; plane-strain tip -0.869 % -> -0.727 % of strip theory).
 const BASE_DIGESTS: [u64; 11] = [
     0xce155c14d5292a6d,
     0x222f2b44337b4b26,
-    0x67705d2bf4fb7375,
-    0x96ddd196243d4842,
+    0x38fb61623bae2fe6,
+    0x735b774cef5c5804,
     0x30c9960ffc5f3f89,
     0x3a031e3524b9c01d,
     0x25ae5ba36d63d153,
     0x201c151e4b9561e2,
-    0xd509a47f8fc02760,
+    0x2c37e15b20ff5a39,
     0x3fed363995f32b79,
     0x541f534169acf6ce,
 ];
