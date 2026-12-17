@@ -1,0 +1,36 @@
+FINDERTHUMBS SR1500: the suites, once, at the SR1500 tree
+
+## suite-test_p_amber_bytes
+passed 18, failed 0
+    Finished `test` profile [unoptimized] target(s) in 22.78s
+
+## suite-test_p_lumen_norun
+passed 0, failed 0
+    Finished `test` profile [unoptimized] target(s) in 2m 04s
+  Executable unittests src/main.rs 
+
+## suite-test_p_matrix
+passed 75, failed 0
+    Finished `test` profile [unoptimized] target(s) in 2.05s
+
+## suite-test_p_quartzite_features_gtk_lib
+passed 58, failed 0
+    Finished `test` profile [unoptimized] target(s) in 1m 30s
+
+## suite-test_p_quartzite_lib
+passed 57, failed 0
+    Finished `test` profile [unoptimized] target(s) in 13.46s
+
+## suite-test_p_thumb_core
+passed 24, failed 0
+    Finished `test` profile [unoptimized] target(s) in 1.18s
+
+## suite-test_p_una_norun
+rc=0 (first run rc=101: libadwaita-sys build script, the seat had no libadwaita-1 headers; installed libadwaita-1-dev 1.5.0, re-run)
+    Finished `test` profile [unoptimized] target(s) in 12.34s
+
+## suite-test_p_usage_core
+passed 52, failed 0
+    Finished `test` profile [unoptimized] target(s) in 0.11s
+
+rc: usage_core 0, matrix 0, thumb_core 0, amber_bytes 0, quartzite --lib 0, quartzite --features gtk --lib 0, lumen --no-run 0, una --no-run 0

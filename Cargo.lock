@@ -2923,6 +2923,7 @@ dependencies = [
  "async-channel",
  "bandy",
  "elessar",
+ "font_core",
  "glib",
  "gneiss_pal",
  "gtk4",

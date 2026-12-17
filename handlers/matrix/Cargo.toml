@@ -34,4 +34,6 @@ rustix = { version = "1.1", features = ["fs"] }
 
 [dev-dependencies]
 tempfile = "3"
+# FINDERTHUMBS (SR1500): the browser frames for Peter draw their words with font_core and the repo's Inter.
+font_core = { path = "../../unaos/libs/text/font_core" }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }

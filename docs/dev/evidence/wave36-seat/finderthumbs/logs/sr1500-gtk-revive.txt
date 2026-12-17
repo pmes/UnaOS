@@ -1,0 +1,26 @@
+FINDERTHUMBS SR1500: the GTK workspace revive measurement (quartzite/src/platforms/gtk/mod.rs lines 349-352 un-commented for one check, restored and sha-checked)
+## with HEAD's sidebar.rs and workspace/mod.rs (before this arc)
+error[E0559]: variant `spline::Event::Input` has no field named `text`	 --> libs/quartzite/src/platforms/gtk/workspace/comms.rs:246:25
+error[E0559]: variant `spline::Event::Input` has no field named `text`	 --> libs/quartzite/src/platforms/gtk/workspace/comms.rs:386:25
+error[E0559]: variant `spline::Event::ComplexInput` has no field named `subject`	 --> libs/quartzite/src/platforms/gtk/workspace/comms.rs:540:25
+error[E0559]: variant `spline::Event::ComplexInput` has no field named `body`	 --> libs/quartzite/src/platforms/gtk/workspace/comms.rs:541:25
+error[E0559]: variant `spline::Event::ComplexInput` has no field named `point_break`	 --> libs/quartzite/src/platforms/gtk/workspace/comms.rs:542:25
+error[E0308]: mismatched types	 --> libs/quartzite/src/platforms/gtk/workspace/sidebar.rs:218:47
+error[E0559]: variant `spline::Event::CreateNode` has no field named `model`	 --> libs/quartzite/src/platforms/gtk/workspace/sidebar.rs:291:21
+error[E0559]: variant `spline::Event::CreateNode` has no field named `history`	 --> libs/quartzite/src/platforms/gtk/workspace/sidebar.rs:292:21
+error[E0559]: variant `spline::Event::CreateNode` has no field named `temperature`	 --> libs/quartzite/src/platforms/gtk/workspace/sidebar.rs:293:21
+error[E0559]: variant `spline::Event::CreateNode` has no field named `system_prompt`	 --> libs/quartzite/src/platforms/gtk/workspace/sidebar.rs:294:21
+error: could not compile `quartzite` (lib) due to 10 previous errors; 9 warnings emitted	 --> libs/quartzite/Cargo.toml:33:1
+
+## with gtk-browser.patch applied
+error[E0559]: variant `spline::Event::Input` has no field named `text`	 --> libs/quartzite/src/platforms/gtk/workspace/comms.rs:246:25
+error[E0559]: variant `spline::Event::Input` has no field named `text`	 --> libs/quartzite/src/platforms/gtk/workspace/comms.rs:386:25
+error[E0559]: variant `spline::Event::ComplexInput` has no field named `subject`	 --> libs/quartzite/src/platforms/gtk/workspace/comms.rs:540:25
+error[E0559]: variant `spline::Event::ComplexInput` has no field named `body`	 --> libs/quartzite/src/platforms/gtk/workspace/comms.rs:541:25
+error[E0559]: variant `spline::Event::ComplexInput` has no field named `point_break`	 --> libs/quartzite/src/platforms/gtk/workspace/comms.rs:542:25
+error[E0308]: mismatched types	 --> libs/quartzite/src/platforms/gtk/workspace/sidebar.rs:218:47
+error[E0559]: variant `spline::Event::CreateNode` has no field named `model`	 --> libs/quartzite/src/platforms/gtk/workspace/sidebar.rs:291:21
+error[E0559]: variant `spline::Event::CreateNode` has no field named `history`	 --> libs/quartzite/src/platforms/gtk/workspace/sidebar.rs:292:21
+error[E0559]: variant `spline::Event::CreateNode` has no field named `temperature`	 --> libs/quartzite/src/platforms/gtk/workspace/sidebar.rs:293:21
+error[E0559]: variant `spline::Event::CreateNode` has no field named `system_prompt`	 --> libs/quartzite/src/platforms/gtk/workspace/sidebar.rs:294:21
+error: could not compile `quartzite` (lib) due to 10 previous errors; 9 warnings emitted	 --> libs/quartzite/Cargo.toml:96:1
