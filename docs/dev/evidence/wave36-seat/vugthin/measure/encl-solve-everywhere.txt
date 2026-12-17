@@ -1,0 +1,2 @@
+/home/user/exec/vugthin/docs/dev/evidence/wave36-seat/vugnext/sr1520-measure/encl-study.vug study t1: SOLVED 89.1s; min dihedral 5.02; 68991 T10 114918 nodes; peak 27.448763 MPa at (45.081, 2.000, 2.000); safety Some(Some(10.055097918591905)); bytes 534284514; iterations 248
+   sentences: ["the highest stress is at a sharp inside corner, where the stress grows as the mesh is refined; it is not a reliable number: round the corner or read the stress a little away from it"]

@@ -1,0 +1,2 @@
+/root/unaos-bench/scratch/cloud/wave36/vugthin/measure/shaft-study-q2.vug study t1: SOLVED 24.0s; min dihedral 5.00; 50579 T10 70951 nodes; peak 70.723292 MPa at (30.633, -0.171, -8.068); safety Some(Some(3.3228091146803287)); bytes 378428789; iterations 59
+   sentences: ["the recovered and reported peaks agree within 15.6 % on the elements around the peak", "the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)"]
