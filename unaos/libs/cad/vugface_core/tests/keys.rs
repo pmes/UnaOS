@@ -105,7 +105,8 @@ fn vugfacekeynames_help_spellings_unchanged() {
     let col = |t: &[(&'static str, &'static str)]| t.iter().map(|r| r.0).collect::<Vec<&'static str>>();
     assert_eq!(col(vugface_core::help::SHORTCUTS), ["h / 0", "1", "3", "7", "p", "l / c / a", "e", "o", "d", "Esc", "click", "middle / right drag", "Alt+drag", "wheel / pinch", "f / Shift+f", "i", "Tab", "Enter / Backspace", "Escape", "PageDown / PageUp", "r", "t", "u / U", "Up / Down, Delete, Enter", "s / Cmd+S", "Cmd+Shift+S", "d (outside a sketch)", "x", "?"]);
     // FEA-KINDS (SR1495): one row added, "[ / ]" (the modes of a natural-frequency or buckling result); every spelling
-    // before it unchanged.
-    assert_eq!(col(vugface_core::study::KEYS), ["x", "Up / Down", "Left / Right", "Enter", "Delete / BackSpace", "r", "v", "k / Shift+k", "[ / ]", "PageDown / PageUp", "click", "pointer", "Esc", "h 1 3 7 u U ?"]);
+    // before it unchanged. FEA-REACTIONS (SR1517): one row added, "n" (the force each support carries), after "v"; every
+    // other spelling unchanged.
+    assert_eq!(col(vugface_core::study::KEYS), ["x", "Up / Down", "Left / Right", "Enter", "Delete / BackSpace", "r", "v", "n", "k / Shift+k", "[ / ]", "PageDown / PageUp", "click", "pointer", "Esc", "h 1 3 7 u U ?"]);
     assert_eq!(col(vugface_core::study::SHADOWS), ["r", "Up / Down", "Delete / BackSpace", "Enter", "Esc", "Tab", "PageDown / PageUp"]);
 }
