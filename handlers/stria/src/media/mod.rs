@@ -279,6 +279,8 @@ pub struct Player {
     /// PLAYERFACE (SR1454, D6): EARLY, the ONE time bend: a picture is due at `now + early_ns` (half a display period, the
     /// scheduler's own window).
     early_ns: i64,
+    /// NOCUES-PLAYER (LEDGER SR1535): a cue-less open's walk ([`walkgate`]); `None` for every other open.
+    walk: Option<WalkGate>,
 }
 
 /// AETHERMEDIA2 (SR134) / PLAYERFACE (SR1457): a live session's state. Its runs continue in each refreshed demuxer on the
@@ -411,7 +413,7 @@ impl Player {
         }
         // PLAYERFACE (SR1453): the ONE open handed to the editor's Sources (a container's demuxer shared, a bare file's
         // source and walk): no second parse. The old pump below still plays; a refusal there is kept, never the Player's.
-        let host = crate::nle::Sources::from_opened("P", &mut opened).and_then(|parts| crate::nle::PlayerRoad::open(parts, 0).map_err(|(_, e)| e));
+        let host = crate::nle::Sources::from_opened("P", &mut opened).and_then(first_walk).and_then(|parts| crate::nle::PlayerRoad::open(parts, 0).map_err(|(_, e)| e));
         let mut audio_note = String::new(); let file_bytes = match &opened { Opened::Demux { file_bytes, .. } | Opened::Bare { file_bytes, .. } => *file_bytes }; // STRIAINFOBITRATE (SR728): the measured rate's size; SR1435: the file's length, never its bytes
         let mut audio_start_ns = 0i64;
         let (demux, vtrack, vdec, audio, duration_ns, start_ns) = match opened { // SR1435: opened once (DEMUXWIRE SR213 / NLEPROBEHDRWIRE SR305: decode times and colour filled there)
@@ -511,7 +513,7 @@ impl Player {
         log::info!("{}", open_line(&info)); // STRIAINFOBITRATE (SR728): the open wire
         let early = 500_000_000 / display_hz.max(1) as u64;
         let edit_map = edit_map_of(demux.as_ref(), vtrack.as_ref());
-        let vpts = crate::nle::busy_again(|| video_pts(demux.as_ref(), vtrack.as_ref())).map_err(OpenError::Container)?; // TABLE-CALLERS (SR1508): a read fault refuses the open by name
+        let (vpts, walk) = match walked_vpts(&host) { Some((v, g)) => (v, Some(g)), None => (crate::nle::busy_again(|| video_pts(demux.as_ref(), vtrack.as_ref())).map_err(OpenError::Container)?, None) }; // NOCUES-PLAYER (SR1535): a cue-less open's pictures from its walk; TABLE-CALLERS (SR1508): a read fault refuses the open by name
         let decoder_names = match (&vtrack, &vdec) {
             (Some(t), Some(d)) => (if d.is_real() { d.name().to_string() } else { String::new() }, gneiss_pal::dsp::video::TestPattern::stand_in(t).name().to_string()),
             _ => (String::new(), String::new()),
@@ -559,6 +561,7 @@ impl Player {
             vpts,
             video_end: false,
             early_ns: early as i64,
+            walk,
         })
     }
 
@@ -709,7 +712,16 @@ impl Player {
         self.audio_eof = false;
         self.on_glass = None;
         self.clock.seek(ns);
-        // PLAYERFACE (SR1454; LONGPLAY-SEEK): a new road from the target over the same parts
+        self.video_end = false;
+        self.road_dropped = 0;
+        if self.walk_defer(ns) {
+            return; // NOCUES-PLAYER (SR1535): the road is rebuilt once the target's stretch is walked
+        }
+        self.reroad(ns);
+    }
+
+    /// PLAYERFACE (SR1454; LONGPLAY-SEEK): a new road from the target over the same parts.
+    fn reroad(&mut self, ns: i64) {
         let origin = self.vpts.first().copied().unwrap_or(0);
         let mut from = (ns - self.prog0_now()).max(0);
         // a seek at or past the LAST picture starts the road on that picture (the old Player showed it there; a run has no
@@ -731,8 +743,6 @@ impl Player {
                 self.stop(why);
             }
         }
-        self.video_end = false;
-        self.road_dropped = 0;
     }
 
     fn audio_next_ns(&self) -> i64 {
@@ -951,7 +961,7 @@ impl Player {
 
     /// AETHERMEDIA2 (SR134): a live session holds at the end of its buffered data.
     pub fn waiting(&self) -> bool {
-        self.live.as_ref().is_some_and(|l| l.waiting)
+        self.live.as_ref().is_some_and(|l| l.waiting) || self.walk_waiting() // NOCUES-PLAYER (SR1535): or the walk is behind
     }
 
     /// AETHERMEDIA2 (SR134) / PLAYERFACE (SR1457): the appended segments changed: `demux` holds every buffered frame,
@@ -1017,6 +1027,9 @@ impl Player {
     pub fn tick(&mut self, sink: &mut dyn FrameSink) -> Tick {
         if self.stopped.is_some() {
             return Tick::Stopped; // SR1435: nothing new after the stop; the sink keeps the frame it last took
+        }
+        if self.walk_gate() {
+            return if self.stopped.is_some() { Tick::Stopped } else { Tick::Idle }; // NOCUES-PLAYER (SR1535): waiting for the walk
         }
         self.feed_audio();
         self.pump();
@@ -1096,5 +1109,8 @@ fn edit_map_of(demux: Option<&Demuxer>, vtrack: Option<&Track>) -> Vec<timeline_
 // STRIA-FILE-CAP (SR1530): the Player in files by what each part is; every item reachable as before.
 mod info;
 mod road;
+mod walkgate; // NOCUES-PLAYER (LEDGER SR1535): the tick's gate on a cue-less open's walk
 pub use info::*;
+pub use walkgate::{walk_loads, FIRST_WALK_NS, WALK_AHEAD_NS, WALK_LOADS_FIRST, WALK_LOADS_MAX, WALK_MARGIN_NS, WALK_SHARE_PLAYING_NS, WALK_SHARE_WAITING_NS};
+use walkgate::*;
 use road::*; // no item of road.rs is pub: the Player's own

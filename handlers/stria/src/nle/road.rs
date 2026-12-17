@@ -435,6 +435,9 @@ pub(super) fn set_index(m: &Media, track: &Track) -> Result<Arc<crate::decode_sw
     if let Some(i) = m.sets.get() {
         return Ok(i.clone());
     }
+    if let Some(r) = super::walk::set_index(m, track) {
+        return r; // NOCUES-PLAYER (SR1535): a cue-less reel's index over its walked keyframes (cached once whole)
+    }
     let i = Arc::new(busy_again(|| crate::decode_swap::SetIndex::of(track, &m.demux)).map_err(|e| RenderError::Demux(e.to_string()))?);
     Ok(m.sets.get_or_init(|| i).clone())
 }

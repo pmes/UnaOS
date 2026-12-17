@@ -309,6 +309,20 @@ impl SetIndex {
         Ok(ix)
     }
 
+    /// NOCUES-PLAYER (LEDGER SR1535): a cue-less reel's index over the keyframes its walk recorded (`demux_core::walk`'s
+    /// `walked_keys`, decode order), each key's bytes read through `demux` as [`SetIndex::of`] reads them; a fault refuses.
+    pub fn of_keys(track: &Track, demux: &Demuxer, keys: &[gneiss_pal::dsp::demux::Sample]) -> Result<SetIndex, gneiss_pal::dsp::demux::Error> {
+        let mut ix = SetIndex { stamp: stamp(demux), blobs: Vec::new(), ids: Vec::new(), carriers: Vec::new() };
+        if param_sets(track, &[]).is_none() {
+            return Ok(ix);
+        }
+        for s in keys {
+            ix.scan_one(track, demux, s)?;
+        }
+        ix.carriers.sort_by_key(|e| e.0);
+        Ok(ix)
+    }
+
     fn scan_one(&mut self, track: &Track, demux: &Demuxer, s: &gneiss_pal::dsp::demux::Sample) -> Result<(), gneiss_pal::dsp::demux::Error> {
         {
             let pk; // DEMUX-READ-SPANS (SR1427): a reel read through its file reads the key; TABLE-CALLERS (SR1508): a fault is the refusal

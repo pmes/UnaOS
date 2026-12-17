@@ -236,6 +236,9 @@ pub fn track_audio_bitrate_read(track: &Track, demux: Option<&Demuxer>) -> Resul
     let mut bytes = 0;
     if let (true, Some(d)) = (stated.is_none_or(|(_, _, avg)| avg == 0), demux) {
         if let Some(i) = d.track_index(track.id) {
+            if d.cueless() {
+                return Ok(UNREAD_RATE.to_string()); // NOCUES-PLAYER (SR1535): a cue-less open's sizes are not read until walked: `?`, never the first Cluster's
+            }
             bytes = if d.indexed() { crate::nle::held_track(d, i).map(|s| s.size as u64).sum::<u64>() } else { crate::nle::busy_again(|| d.track_bytes(i))? };
         }
     }

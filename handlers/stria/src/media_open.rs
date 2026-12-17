@@ -98,7 +98,13 @@ impl Opened {
     /// A file through its source, never whole: `Demuxer::open_at`, else the bare door over the same source.
     pub fn from_source(src: Arc<dyn ReadAt>) -> Result<Opened, OpenError> {
         let file_bytes = src.len();
-        match Demuxer::open_at(src.clone(), OpenOptions::default()) {
+        // NOCUES-PLAYER (LEDGER SR1535): a Matroska head opens by its head (`cueless_lazy`: an indexed open, a cue-less one
+        // walked as it plays, media/walkgate.rs); every other container opens paged, as before
+        let mut head = [0u8; 8];
+        let n = crate::file_at::read_exact(&*src, 0, &mut head[..src.len().min(8) as usize]).map(|_| src.len().min(8) as usize).map_err(|e| OpenError::Container(DemuxError::Read(e)))?;
+        let mkv = gneiss_pal::dsp::demux::probe(&head[..n]) == Some(gneiss_pal::dsp::demux::Format::Matroska);
+        let opened = if mkv { Demuxer::open_indexed_at(src.clone(), OpenOptions { cueless_lazy: true, ..OpenOptions::default() }) } else { Demuxer::open_at(src.clone(), OpenOptions::default()) };
+        match opened {
             Ok(mut demux) => {
                 demux.derive_dts(reorder_depth);
                 demux.try_fill_colour(colour_of).map_err(OpenError::Container)?;

@@ -157,6 +157,8 @@ struct Media {
     /// ([`SourceIndex::picture_times`] answers `Option`): kept, by its words, and every later run of the reel is refused by
     /// them ([`Vid::open`]), so the fault is never read as "this reel states no pictures".
     table_fault: std::sync::OnceLock<String>,
+    /// NOCUES-PLAYER (LEDGER SR1535): a cue-less reel's walker (`walk::walker`: a share of `demux`, locked for one call).
+    walk: Option<walk::Walker>,
 }
 
 impl Media {
@@ -220,7 +222,8 @@ impl Media {
         }
         let origin = |i: Option<usize>| i.and_then(|i| first_ns(&demux, i)).unwrap_or(0); // TABLE-CALLERS (SR1508): demux_core's first_pts, an index open its window
         let (v0, a0) = (origin(video), origin(audio));
-        Ok(Media { demux, video, audio, v0, a0, sets: Default::default(), park: Default::default(), bare: None, live: None, table_fault: Default::default() })
+        let walk = walk::walker(&demux); // NOCUES-PLAYER (SR1535): a cue-less reel walks through a share of its demuxer
+        Ok(Media { demux, video, audio, v0, a0, sets: Default::default(), park: Default::default(), bare: None, live: None, table_fault: Default::default(), walk })
     }
     fn stream(&self, kind: Kind) -> Option<(usize, i64)> {
         match kind {
@@ -358,6 +361,7 @@ impl SourceIndex for Sources {
             return None;
         }
         let (i, origin) = m.stream(Kind::Video)?;
+        if let Some(t) = walk::picture_times(m, i, origin.saturating_add(from_ns), origin.saturating_add(to_ns)) { return t.map(|v| v.into_iter().map(|p| p - origin).collect()); } // NOCUES-PLAYER (SR1535): a cue-less reel answers from its walk, or "not yet"
         let times = match busy_again(|| picture_times_in(&m.demux, i, origin.saturating_add(from_ns), origin.saturating_add(to_ns))) {
             Ok(t) => t?,
             Err(e) => {
@@ -450,6 +454,7 @@ impl Vid {
             return Err(RenderError::Demux(words.clone())); // TABLE-CALLERS (SR1508): a fault the reel's index met, by its words
         }
         let (i, origin) = m.stream(Kind::Video).ok_or(RenderError::NoStream(src, Kind::Video))?;
+        walk::refuse_unwalked(m, origin + key_ns)?; // NOCUES-PLAYER (SR1535): a run only where the walk has covered its key
         let track = &m.demux.tracks()[i];
         let held = m.park.lock().ok().and_then(|mut p| p.take()); // SWAPBACK-NLECACHE (SR388): the reel's held swap and decoder, reset as a Player seek resets
         let (mut swap, mut dec) = match held {
@@ -1450,6 +1455,7 @@ impl Sources {
 mod blocks;
 mod engine;
 mod road;
+mod walk; // NOCUES-PLAYER (SR1535) / NOCUES-EDITOR (SR1536): the calls into demux_core::walk
 pub use blocks::*;
 pub use engine::*;
 pub use road::*;

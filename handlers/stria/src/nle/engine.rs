@@ -543,7 +543,7 @@ impl Media {
         // the empty one-track table every track-fact reader (peaks, facts, the edit-list lay) reads the rate and channels from
         let demux = Demuxer::open_wav(bare_table(info.rate, info.channels)).map_err(|e| refuse(e.to_string()))?;
         let audio = demux.tracks().iter().position(|t| t.kind == TrackKind::Audio);
-        Ok(Media { demux, video: None, audio, v0: 0, a0: 0, sets: Default::default(), park: Default::default(), bare: Some(Arc::new(bare)), live: None, table_fault: Default::default() })
+        Ok(Media { demux, video: None, audio, v0: 0, a0: 0, sets: Default::default(), park: Default::default(), bare: Some(Arc::new(bare)), live: None, table_fault: Default::default(), walk: None })
     }
 }
 

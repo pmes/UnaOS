@@ -380,6 +380,41 @@ fn counted(file: &[u8]) -> Arc<Counted> {
     Arc::new(Counted { b: file.to_vec(), bytes: Default::default(), log: Default::default() })
 }
 
+/// NOCUES-PLAYER (LEDGER SR1535): a Matroska's top-level Clusters (start, end), found by walking the EBML elements: where a
+/// cue-less open's walk and its runs read. Empty for any other container.
+fn mkv_clusters(f: &[u8]) -> Vec<(u64, u64)> {
+    fn vint(f: &[u8], at: usize, keep_marker: bool) -> Option<(u64, usize)> {
+        let b = *f.get(at)?;
+        let n = b.leading_zeros() as usize + 1;
+        if n > 8 || at + n > f.len() {
+            return None;
+        }
+        let mut v = if keep_marker { b as u64 } else { (b as u64) & (0xFF >> n) };
+        for k in 1..n {
+            v = (v << 8) | f[at + k] as u64;
+        }
+        Some((v, n))
+    }
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while let (Some((id, a)), Some((size, b))) = (vint(f, at, true), vint(f, at + vint(f, at, true).map_or(0, |x| x.1), false)) {
+        let body = at + a + b;
+        if id == 0x1853_8067 {
+            at = body; // the Segment: its children are the walk's level
+            continue;
+        }
+        let end = if size == (1u64 << (7 * b)) - 1 { f.len() } else { body + size as usize };
+        if id == 0x1F43_B675 {
+            out.push((at as u64, end.min(f.len()) as u64));
+        }
+        if end <= at || end > f.len() {
+            break;
+        }
+        at = end;
+    }
+    out
+}
+
 /// TABLE-DEFAULT (SR1509): an MP4's sample-table list bodies (where a paged table reads its pages): (start, end, the
 /// trak's ordinal, the list's type), found by walking the boxes. Empty for any other container.
 fn list_bodies(f: &[u8]) -> Vec<(u64, u64, usize, [u8; 4])> {
@@ -443,7 +478,17 @@ fn playerface_one_open_one_parse_by_the_reads() {
         let lists = list_bodies(&file);
         let video = p.video_track().map(|t| t.id as usize);
         let (mut parse, mut pages, mut per_list) = (0u64, 0u64, vec![0u64; lists.len()]);
+        // NOCUES-PLAYER (SR1535): a cue-less Matroska opens by its head; what the Player reads after it is its Clusters (the
+        // first stretch walked, the first run's Cluster): told apart by WHERE, as an MP4's pages are
+        let clusters = mkv_clusters(&file);
+        let (mut walked, mut walk_calls, mut per_cluster) = (0u64, 0u64, vec![0u64; clusters.len()]);
         for &(off, n) in &b.log.lock().unwrap()[before..] {
+            if let Some(k) = clusters.iter().position(|&(a, z)| off >= a && off < z) {
+                walked += n;
+                walk_calls += 1;
+                per_cluster[k] += n;
+                continue;
+            }
             match lists.iter().position(|&(a, z, ..)| off >= a && off + n <= z) {
                 Some(k) => {
                     pages += n;
@@ -452,6 +497,7 @@ fn playerface_one_open_one_parse_by_the_reads() {
                 None => parse += n,
             }
         }
+        println!("PLAYERFACE clusters {name}: {} Clusters {:?}, read {walk_calls} calls {walked} B, per Cluster {per_cluster:?}", clusters.len(), clusters);
         println!("PLAYERFACE reads {name}: open {at_open} B, then parse {parse} B (the old Player's own work: {want} B), table pages {pages} B");
         // (1) ONE open, one parse: the parse reads after the open are the old Player's own work
         assert_eq!(parse, want, "{name}: the Player's open parsed {parse} B after the open, its own work alone {want} B");
@@ -467,6 +513,12 @@ fn playerface_one_open_one_parse_by_the_reads() {
         }
         if name == "pattern+pcm mp4" {
             assert_eq!(pages, 1_200, "{name}: the picture list's pages at open (pinned)");
+        }
+        if name == "pattern+pcm mkv" {
+            // NOCUES-PLAYER (SR1535): a cue-less Matroska opens by its head; after it the Player reads only Clusters (the head's
+            // first for the reel's origin, DEMUX-NOCUES-LOADMIN; the first stretch walked, media/walkgate.rs FIRST_WALK_NS),
+            // through the core's 64 KiB fetch windows: pinned exactly
+            assert_eq!((walk_calls, walked), (48, 673_056), "{name}: the Clusters read at open (pinned)");
         }
     }
 }
