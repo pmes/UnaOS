@@ -59,6 +59,11 @@ fn paged() -> OpenOptions {
     OpenOptions { paged_table: true, ..Default::default() }
 }
 
+/// TABLE-DEFAULT (SR1509) opt-out: the WHOLE table, the side every paged == whole comparison here holds the paged one to.
+fn whole() -> OpenOptions {
+    OpenOptions { paged_table: false, ..Default::default() }
+}
+
 // ---- the fixtures ----
 
 fn video() -> build::MediaTrack {
@@ -317,7 +322,7 @@ fn run(d: &mut Demuxer, n: usize) -> Vec<(usize, Result<Option<Packet>, String>)
 /// The paged open of `src` answers as its whole-table open: tracks, every packet, seeks, positions, a share; at `cache`
 /// pages per list. Returns the packet count.
 fn equal_to_the_whole(name: &str, src: Arc<dyn ReadAt>, cache: u32) -> usize {
-    let whole = Demuxer::open_at(src.clone(), OpenOptions::default());
+    let whole = Demuxer::open_at(src.clone(), whole());
     let pg = Demuxer::open_at(src.clone(), OpenOptions { page_cache: cache, ..paged() });
     let (mut w, mut p) = match (whole, pg) {
         (Ok(w), Ok(p)) => (w, p),
@@ -427,7 +432,7 @@ fn a_fault_at_any_call_refuses_or_keeps_the_cursor() {
         s.calls()
     };
     let want: Vec<_> = {
-        let mut d = Demuxer::open_at(Src::new(f.clone(), 32 * 1024), OpenOptions::default()).unwrap();
+        let mut d = Demuxer::open_at(Src::new(f.clone(), 32 * 1024), whole()).unwrap();
         run(&mut d, usize::MAX)
     };
     for k in (0..calls).step_by(3) {
@@ -564,8 +569,8 @@ fn a_lie_in_the_middle_of_a_long_table_plays_up_to_it_then_names_the_sample() {
     let honest = build::mp4(&[build::test_pattern_track(1, 16, 16, 25, 20_000, 25)], &Mp4Options::default());
     let len = honest.len() as u32;
     let lie = stbl_body(&honest, b"stco", |b| be32(b, 8 + 4 * 10_000, len + 7));
-    let mut want = Demuxer::open_at(Src::new(honest, 32 * 1024), OpenOptions::default()).unwrap();
-    assert!(Demuxer::open_at(Src::new(lie.clone(), 32 * 1024), OpenOptions::default()).is_err(), "the whole table refuses it at open");
+    let mut want = Demuxer::open_at(Src::new(honest, 32 * 1024), whole()).unwrap();
+    assert!(Demuxer::open_at(Src::new(lie.clone(), 32 * 1024), whole()).is_err(), "the whole table refuses it at open");
     let mut d = Demuxer::open_at(Src::new(lie, 32 * 1024), paged()).unwrap();
     for k in 0..10_000 {
         assert_eq!(d.try_next_packet().unwrap(), want.try_next_packet().unwrap(), "packet {k}");
@@ -601,7 +606,7 @@ fn a_share_copies_no_table() {
 /// Every accessor of a paged open equals the whole table's answer (and the whole table's twins equal its infallible ones).
 fn accessors_equal(name: &str, f: &[u8]) {
     let src = Src::new(f.to_vec(), 32 * 1024);
-    let (Ok(mut w), Ok(mut p)) = (Demuxer::open_at(src.clone(), OpenOptions::default()), Demuxer::open_at(src.clone(), paged())) else { return };
+    let (Ok(mut w), Ok(mut p)) = (Demuxer::open_at(src.clone(), whole()), Demuxer::open_at(src.clone(), paged())) else { return };
     if !p.paged() {
         return;
     }
@@ -702,6 +707,108 @@ fn the_accessors_that_answer_empty_on_a_paged_open_are_a_closed_set() {
     }
 }
 
+// ---- TABLE-DEFAULT (LEDGER SR1509): paged is the default, and no caller outside demux_core reads an EMPTY accessor ----
+
+/// The five accessors that answer EMPTY on a paged open, as calls.
+const EMPTY_SET: [&str; 5] = [".samples(", ".track_samples(", ".samples_from(", ".keyframe_before(", ".first_sample("];
+
+/// One line's code: `//` comments and string / char literals blanked (a guard named there is no guard).
+fn code_of(line: &str) -> String {
+    let (mut out, mut it, mut in_str) = (String::new(), line.chars().peekable(), false);
+    while let Some(c) = it.next() {
+        if in_str {
+            match c {
+                '\\' => {
+                    it.next();
+                }
+                '"' => {
+                    in_str = false;
+                    out.push('"');
+                }
+                _ => out.push(' '),
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_str = true;
+                out.push('"');
+            }
+            '/' if it.peek() == Some(&'/') => break,
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// The lines of `text` that call one of the five without naming the open kind they hold IN CODE (`indexed()` or
+/// `in_memory()`: an index open's window, a memory open's table). `#[cfg(test)]` modules are skipped.
+fn unguarded(text: &str) -> Vec<(usize, String)> {
+    let (mut out, mut skip_depth, mut armed, mut depth) = (Vec::new(), None::<i64>, false, 0i64);
+    for (n, line) in text.lines().enumerate() {
+        let code = code_of(line);
+        if code.trim_start().starts_with("#[cfg(test)]") {
+            armed = true;
+        }
+        if armed && skip_depth.is_none() && code.contains("mod ") && code.contains('{') {
+            skip_depth = Some(depth);
+            armed = false;
+        }
+        let before = depth;
+        depth += code.matches('{').count() as i64 - code.matches('}').count() as i64;
+        if let Some(d) = skip_depth {
+            if depth <= d && before > d {
+                skip_depth = None;
+            }
+            continue;
+        }
+        if EMPTY_SET.iter().any(|c| code.contains(c)) && !code.contains("indexed()") && !code.contains("in_memory()") {
+            out.push((n + 1, line.trim().to_string()));
+        }
+    }
+    out
+}
+
+#[test]
+fn paged_is_the_default_and_no_caller_outside_reads_an_empty_accessor() {
+    // the default: the `_at` opens read a progressive table through its pages; a memory open keeps its table
+    assert!(OpenOptions::default().paged_table, "TABLE-DEFAULT: paged is the default");
+    let f = build::mp4(&[video(), audio()], &Mp4Options::default());
+    let d = Demuxer::open_at(Src::new(f.clone(), 32 * 1024), OpenOptions::default()).unwrap();
+    assert!(d.paged() && d.samples().is_empty(), "an open_at of a progressive film is paged by default");
+    let m = Demuxer::open(f).unwrap();
+    assert!(!m.paged() && !m.samples().is_empty(), "a memory open is unchanged: its table in hand");
+    // the scan's controls: a bare call, a guard only in a comment, a guard only in a string are each found; a real branch
+    // is not; a #[cfg(test)] module is skipped
+    assert_eq!(unguarded("let n = d.track_samples(0).count();").len(), 1);
+    assert_eq!(unguarded("let n = d.track_samples(0).count(); // d.indexed() is checked above").len(), 1);
+    assert_eq!(unguarded("let n = d.track_samples(0).count(); let w = \"indexed()\";").len(), 1);
+    assert_eq!(unguarded("let n = if d.indexed() { d.track_samples(0).count() } else { 0 };").len(), 0);
+    assert_eq!(unguarded("#[cfg(test)]\nmod tests {\n    fn t() { d.samples(); }\n}\nfn f() { d.first_sample(0); }").len(), 1);
+    // the census: every crate outside demux_core that links it (the kernel tree is not scanned: TABLE-CALLERS-KERNEL)
+    let root = format!("{}/../../../..", env!("CARGO_MANIFEST_DIR"));
+    let dirs = ["handlers/stria/src", "libs/gneiss_pal/src", "unaos/libs/media/audio_core/src", "unaos/libs/media/thumb_core/src", "unaos/libs/media/export_core/src", "unaos/libs/media/timeline_core/src", "tools/nle/src", "tools/play-check/src"];
+    let (mut files, mut found) = (0, Vec::new());
+    let mut stack: Vec<std::path::PathBuf> = dirs.iter().map(|d| std::path::Path::new(&root).join(d)).collect();
+    while let Some(p) = stack.pop() {
+        if p.is_dir() {
+            stack.extend(std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
+            continue;
+        }
+        if p.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&p).unwrap();
+        if !text.contains("Demuxer") {
+            continue;
+        }
+        files += 1;
+        found.extend(unguarded(&text).into_iter().map(|(n, l)| format!("{}:{n}: {l}", p.display())));
+    }
+    assert!(files >= 10, "the scan read {files} files that name Demuxer");
+    assert!(found.is_empty(), "calls of an accessor that is EMPTY on a paged open, outside demux_core, with no indexed() / in_memory() branch:\n{}", found.join("\n"));
+}
+
 // ---- SR1477: the 2-hour progressive film, GENERATED (never materialised) ----
 
 /// The 2-hour films: DEMUX-TEST-KIT (SR1488), the one kit.
@@ -741,7 +848,7 @@ fn a_two_hour_progressive_film_holds_its_runs_not_its_table() {
         // before: the whole table
         let base = mark();
         let c0 = f.at();
-        let mut w = Demuxer::open_at(f.clone(), OpenOptions::default()).unwrap();
+        let mut w = Demuxer::open_at(f.clone(), whole()).unwrap();
         let (wc, wb) = (f.at().0 - c0.0, f.at().1 - c0.1);
         let (w_held, w_peak) = (NOW.load(Relaxed) - base, PEAK.load(Relaxed) - base);
         assert_eq!(w.samples().len(), 517_500);
@@ -840,7 +947,7 @@ fn the_first_pts_and_the_range_equal_the_walk_over_the_table() {
     for (name, f) in fixtures() {
         let Ok(vec) = Demuxer::open(f.clone()) else { continue };
         let src = Src::new(f.clone(), 32 * 1024);
-        let w = Demuxer::open_at(src.clone(), OpenOptions::default()).unwrap();
+        let w = Demuxer::open_at(src.clone(), whole()).unwrap();
         let p = Demuxer::open_at(src.clone(), paged()).unwrap();
         for ti in 0..vec.tracks().len() {
             let lo = vec.track_samples(ti).map(|s| s.pts).min();

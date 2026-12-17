@@ -28,7 +28,9 @@ pub fn open_vec(k: Kind, b: Vec<u8>) -> Result<Demuxer, demux_core::Error> {
     }
 }
 pub fn open_src(k: Kind, s: Arc<Src>) -> Result<Demuxer, demux_core::Error> {
-    let o = demux_core::OpenOptions::default();
+    // TABLE-DEFAULT (SR1509) opt-out: this oracle compares a source open's WHOLE table with the bytes open's, line for line
+    // (a paged table answers EMPTY by contract); paged == whole is spans_table's
+    let o = demux_core::OpenOptions { paged_table: false, ..demux_core::OpenOptions::default() };
     match k {
         Kind::Open => Demuxer::open_at(s, o),
         Kind::Partial => Demuxer::open_partial_at(s, o),

@@ -313,6 +313,8 @@ fn playerface_host_sources_over_the_one_open() {
 struct Counted {
     b: Vec<u8>,
     bytes: std::sync::atomic::AtomicU64,
+    /// TABLE-DEFAULT (SR1509): every read (offset, bytes), so a pin can tell a parse's reads from a paged table's.
+    log: std::sync::Mutex<Vec<(u64, u64)>>,
 }
 impl gneiss_pal::dsp::demux::ReadAt for Counted {
     fn len(&self) -> u64 {
@@ -323,12 +325,43 @@ impl gneiss_pal::dsp::demux::ReadAt for Counted {
         let n = buf.len().min(self.b.len() - o);
         buf[..n].copy_from_slice(&self.b[o..o + n]);
         self.bytes.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+        self.log.lock().unwrap().push((offset, n as u64));
         Ok(n)
     }
 }
 
 fn counted(file: &[u8]) -> Arc<Counted> {
-    Arc::new(Counted { b: file.to_vec(), bytes: Default::default() })
+    Arc::new(Counted { b: file.to_vec(), bytes: Default::default(), log: Default::default() })
+}
+
+/// TABLE-DEFAULT (SR1509): an MP4's sample-table list bodies (where a paged table reads its pages): (start, end, the
+/// trak's ordinal, the list's type), found by walking the boxes. Empty for any other container.
+fn list_bodies(f: &[u8]) -> Vec<(u64, u64, usize, [u8; 4])> {
+    fn walk(f: &[u8], from: usize, to: usize, trak: &mut usize, cur: usize, out: &mut Vec<(u64, u64, usize, [u8; 4])>) {
+        let mut at = from;
+        while at + 8 <= to {
+            let size = u32::from_be_bytes(f[at..at + 4].try_into().unwrap()) as usize;
+            let kind: [u8; 4] = f[at + 4..at + 8].try_into().unwrap();
+            let (head, size) = if size == 1 && at + 16 <= to { (16, u64::from_be_bytes(f[at + 8..at + 16].try_into().unwrap()) as usize) } else { (8, if size == 0 { to - at } else { size }) };
+            if size < head || at + size > to {
+                return;
+            }
+            match &kind {
+                b"moov" | b"mdia" | b"minf" | b"stbl" | b"edts" => walk(f, at + head, at + size, trak, cur, out),
+                b"trak" => {
+                    *trak += 1;
+                    let me = *trak;
+                    walk(f, at + head, at + size, trak, me, out);
+                }
+                b"stsz" | b"stz2" | b"stco" | b"co64" | b"ctts" | b"sdtp" | b"stss" | b"stts" | b"stsc" => out.push(((at + head) as u64, (at + size) as u64, cur, kind)),
+                _ => {}
+            }
+            at += size;
+        }
+    }
+    let mut out = Vec::new();
+    walk(f, 0, f.len(), &mut 0, 0, &mut out);
+    out
 }
 
 /// ONE open, one parse: the bytes `Player::open_opened` reads after `Opened::from_source` are exactly what the old Player's
@@ -356,12 +389,39 @@ fn playerface_one_open_one_parse_by_the_reads() {
         // the Player with the host Sources built over the same open
         let b = counted(&file);
         let o = Opened::from_source(b.clone()).expect("opens");
-        let before = b.bytes.load(std::sync::atomic::Ordering::Relaxed);
+        let before = b.log.lock().unwrap().len();
         let p = Player::open_opened(o, Arc::new(ManualTime::new()), None, DISPLAY_HZ).expect("plays");
         assert!(p.host().is_ok(), "{name}");
-        let got = b.bytes.load(std::sync::atomic::Ordering::Relaxed) - before;
-        assert_eq!(got, want, "{name}: the Player's open read {got} B after the open, its own work alone {want} B");
-        println!("PLAYERFACE reads {name}: open {at_open} B, then {got} B (the old Player's own work: {want} B)");
+        // TABLE-DEFAULT (SR1509; the seat's ruling): told apart by WHAT was read: a read inside a sample-table list's body
+        // is a paged table's page, any other read is the parse's (or the door's own) work
+        let lists = list_bodies(&file);
+        let video = p.video_track().map(|t| t.id as usize);
+        let (mut parse, mut pages, mut per_list) = (0u64, 0u64, vec![0u64; lists.len()]);
+        for &(off, n) in &b.log.lock().unwrap()[before..] {
+            match lists.iter().position(|&(a, z, ..)| off >= a && off + n <= z) {
+                Some(k) => {
+                    pages += n;
+                    per_list[k] += n;
+                }
+                None => parse += n,
+            }
+        }
+        println!("PLAYERFACE reads {name}: open {at_open} B, then parse {parse} B (the old Player's own work: {want} B), table pages {pages} B");
+        // (1) ONE open, one parse: the parse reads after the open are the old Player's own work
+        assert_eq!(parse, want, "{name}: the Player's open parsed {parse} B after the open, its own work alone {want} B");
+        // (2) the pages read at open are the video track's: its lists only, each body read at most three times (the
+        // Player's picture list, the road's picture times, the first run's set index); a whole-table read (every track's
+        // pages) is red
+        for (k, &(a, z, trak, kind)) in lists.iter().enumerate() {
+            let body = z - a;
+            if Some(trak) != video {
+                assert_eq!(per_list[k], 0, "{name}: trak {trak}'s {} pages read at open", String::from_utf8_lossy(&kind));
+            }
+            assert!(per_list[k] <= 3 * body, "{name}: trak {trak}'s {} read {} B at open, its body {body} B", String::from_utf8_lossy(&kind), per_list[k]);
+        }
+        if name == "pattern+pcm mp4" {
+            assert_eq!(pages, 1_200, "{name}: the picture list's pages at open (pinned)");
+        }
     }
 }
 

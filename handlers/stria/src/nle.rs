@@ -358,7 +358,7 @@ impl SourceIndex for Sources {
             return None;
         }
         let (i, origin) = m.stream(Kind::Video)?;
-        let times = match picture_times_in(&m.demux, i, origin.saturating_add(from_ns), origin.saturating_add(to_ns)) {
+        let times = match busy_again(|| picture_times_in(&m.demux, i, origin.saturating_add(from_ns), origin.saturating_add(to_ns))) {
             Ok(t) => t?,
             Err(e) => {
                 // TABLE-CALLERS (SR1508): the trait answers Option (the kernel implements it too): the grid here, the fault
@@ -3961,8 +3961,7 @@ impl Sources {
 /// table. On any other open (a source's table, paged by default: demux_core `OpenOptions::paged_table`) it answers nothing;
 /// its readers take demux_core's fallible twins (`try_track_samples`, `first_pts`, `track_bytes`, `sample`).
 pub(crate) fn held_track(d: &Demuxer, ti: usize) -> impl Iterator<Item = &gneiss_pal::dsp::demux::Sample> + '_ {
-    let held = d.indexed() || d.in_memory();
-    d.track_samples(ti).filter(move |_| held)
+    d.track_samples(ti).filter(move |_| d.indexed() || d.in_memory())
 }
 
 /// TABLE-CALLERS (SR1508): [`held_track`] over every track, in decode order (an index open's window, a memory open's table).
@@ -3986,6 +3985,19 @@ fn set_index(m: &Media, track: &Track) -> Result<Arc<crate::decode_swap::SetInde
     if let Some(i) = m.sets.get() {
         return Ok(i.clone());
     }
-    let i = Arc::new(crate::decode_swap::SetIndex::of(track, &m.demux).map_err(|e| RenderError::Demux(e.to_string()))?);
+    let i = Arc::new(busy_again(|| crate::decode_swap::SetIndex::of(track, &m.demux)).map_err(|e| RenderError::Demux(e.to_string()))?);
     Ok(m.sets.get_or_init(|| i).clone())
+}
+
+/// TABLE-CALLERS (SR1508): a table read asked again while its source answers Busy (DEMUX-READ-SPANS-PLAYER's rule,
+/// SR1435: Busy is "ask again"), at most [`crate::file_at::BUSY_RETRIES`] more times; then, or on any other fault, the
+/// refusal itself.
+pub fn busy_again<T>(mut read: impl FnMut() -> Result<T, gneiss_pal::dsp::demux::Error>) -> Result<T, gneiss_pal::dsp::demux::Error> {
+    let mut again = 0;
+    loop {
+        match read() {
+            Err(gneiss_pal::dsp::demux::Error::Read(gneiss_pal::dsp::demux::ReadFault::Busy(_))) if again < crate::file_at::BUSY_RETRIES => again += 1,
+            r => return r,
+        }
+    }
 }

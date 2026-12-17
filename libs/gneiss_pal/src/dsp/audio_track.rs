@@ -92,7 +92,7 @@ impl Timing {
         // index open holds a window and keeps today's answer, the min over its loaded window
         let first = match demux.first_pts(idx) {
             Ok(p) => p.map_or(0, |p| track.to_ns(p)),
-            Err(_) => demux.track_samples(idx).map(|s| track.to_ns(s.pts)).min().unwrap_or(0),
+            Err(_) => if demux.indexed() { demux.track_samples(idx).map(|s| track.to_ns(s.pts)).min().unwrap_or(0) } else { 0 }, // TABLE-DEFAULT (SR1509): the window arm, guarded
         };
         match demux.format() {
             Format::Mp4 => {

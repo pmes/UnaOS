@@ -341,7 +341,7 @@ impl Demuxer {
     }
 
     fn open_with(data: Vec<u8>, partial: bool, wav: bool) -> Result<Demuxer, Error> {
-        Demuxer::open_store(at::Store::Mem(Arc::new(data)), OpenOptions::default(), partial, wav) // DEMUX-READ-SPANS (SR1423): the Vec opens are adapters
+        Demuxer::open_store(at::Store::Mem(Arc::new(data)), at::mem_opts(), partial, wav) // DEMUX-READ-SPANS (SR1423): the Vec opens are adapters
     }
 
     /// DEMUX-READ-SPANS (SR1423): THE open, over either store, through one [`at::Fetch`].
@@ -548,7 +548,7 @@ impl Demuxer {
         let order = merge(&tracks, per);
         let decode_time = alloc::vec![if format == Format::Mp4 { DecodeTime::Stored } else { DecodeTime::Presentation }; tracks.len()];
         let edits = alloc::vec![Vec::new(); tracks.len()];
-        Demuxer { store: at::Store::Mem(Arc::new(data)), opts: OpenOptions::default(), index_ok: true, win: Vec::new(), format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None, paged: None }
+        Demuxer { store: at::Store::Mem(Arc::new(data)), opts: at::mem_opts(), index_ok: true, win: Vec::new(), format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None, paged: None }
     }
     /// Seek to the last keyframe of the reference track (first video track, else track 0) whose
     /// presentation time is ≤ `target_ns` (the first keyframe if none is). Packets of every track
@@ -794,7 +794,7 @@ impl Demuxer {
     /// loaded window; an editor holds its own [`Demuxer::share`]. A file with no usable index (none, a position that is not a
     /// Cluster / moof, a hierarchical `sidx`, a progressive MP4) opens exactly as [`Demuxer::open`].
     pub fn open_indexed(data: Vec<u8>) -> Result<Demuxer, Error> {
-        Demuxer::open_indexed_store(at::Store::Mem(Arc::new(data)), OpenOptions::default()) // DEMUX-READ-SPANS (SR1423)
+        Demuxer::open_indexed_store(at::Store::Mem(Arc::new(data)), at::mem_opts()) // DEMUX-READ-SPANS (SR1423)
     }
 
     /// DEMUX-READ-SPANS (SR1423): THE index open, over either store. A read fault refuses the open (it is never "no

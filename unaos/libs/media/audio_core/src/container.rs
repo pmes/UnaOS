@@ -482,9 +482,10 @@ impl Bytes {
 /// `track_samples` is EMPTY) read whole through `try_track_samples` (a read fault is [`Error::Io`], the face keeping its
 /// words, as SR1426 left it; a table that lies is its named refusal); on any other open the table in hand exactly as
 /// before (an index open: its loaded window). 16 B a unit are then held by the MP4 door, as over a whole table.
+///
+/// TABLE-DEFAULT (LEDGER SR1509): every whole table (paged, a source's, a memory open's) through the fallible twin; an
+/// index open's loaded window as before.
 fn units_of(d: &Demuxer, idx: usize) -> Result<Vec<Sample>> {
-    if d.paged() {
-        return d.try_track_samples(idx).collect::<core::result::Result<Vec<Sample>, demux_core::Error>>().map_err(err);
-    }
-    Ok(d.track_samples(idx).copied().collect())
+    if d.indexed() { return Ok(d.track_samples(idx).copied().collect()); } // an index open: its loaded window
+    d.try_track_samples(idx).collect::<core::result::Result<Vec<Sample>, demux_core::Error>>().map_err(err)
 }

@@ -172,7 +172,8 @@ fn a_progressive_film_holds_its_table_only() {
     }
     let src = Arc::new(Plain(file, AtomicU64::new(0)));
     let base = mark();
-    let d = Demuxer::open_at(src.clone(), OpenOptions::default()).unwrap();
+    // TABLE-DEFAULT (SR1509) opt-out: this pins what the WHOLE table holds (SR1477's before figure)
+    let d = Demuxer::open_at(src.clone(), OpenOptions { paged_table: false, ..OpenOptions::default() }).unwrap();
     let (held, peak, big) = (NOW.load(Relaxed) - base, PEAK.load(Relaxed) - base, BIGGEST.load(Relaxed));
     assert_eq!(d.samples().len(), 43_125);
     println!(

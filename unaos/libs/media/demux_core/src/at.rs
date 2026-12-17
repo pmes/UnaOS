@@ -108,8 +108,10 @@ pub struct OpenOptions {
     pub last_scan: u64,
     /// DEMUX-READ-TABLE (LEDGER SR1476): a progressive MP4 opened by [`crate::Demuxer::open_at`] (or an index open that
     /// opens it whole) reads its sample table where it lies ([`crate::table_at`]) instead of expanding it: about 0.2 MB held
-    /// for a 2-hour film instead of 29 MB. OPT-IN (false: the whole table, as before) until TABLE-CALLERS moves every caller
-    /// of the table's infallible accessors to their fallible twins ([`crate::Demuxer::paged`]).
+    /// for a 2-hour film instead of 29 MB. The DEFAULT (TABLE-DEFAULT, LEDGER SR1509: every caller outside this crate reads a
+    /// table through the fallible twins, held by the source scan in tests/spans_table.rs); `false` is the explicit opt-out
+    /// that expands the whole table, for a test that compares against it ([`crate::Demuxer::paged`]). A memory open
+    /// (`Demuxer::open` over bytes) is unchanged by it: its table is in hand.
     pub paged_table: bool,
     /// SR1476: the pages of 32 KiB a paged table keeps per list per track between reads ([`crate::table_at::PAGE_CACHE`]).
     pub page_cache: u32,
@@ -124,8 +126,14 @@ pub const LAST_SCAN: u64 = 8 << 20;
 
 impl Default for OpenOptions {
     fn default() -> Self {
-        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN, paged_table: false, page_cache: crate::table_at::PAGE_CACHE }
+        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN, paged_table: true, page_cache: crate::table_at::PAGE_CACHE }
     }
+}
+
+/// TABLE-DEFAULT (LEDGER SR1509): the options of an open over bytes in hand (`Demuxer::open*` over a `Vec`): the table is
+/// expanded whole, as before the default turned paged (the bytes are held anyway; nothing to page).
+pub(crate) fn mem_opts() -> OpenOptions {
+    OpenOptions { paged_table: false, ..OpenOptions::default() }
 }
 
 /// THE loop over the contract: `buf` filled from `offset`, in [`READ_AHEAD`] asks, short reads looped. The range is

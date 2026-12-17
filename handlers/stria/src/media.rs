@@ -511,7 +511,7 @@ impl Player {
         log::info!("{}", open_line(&info)); // STRIAINFOBITRATE (SR728): the open wire
         let early = 500_000_000 / display_hz.max(1) as u64;
         let edit_map = edit_map_of(demux.as_ref(), vtrack.as_ref());
-        let vpts = video_pts(demux.as_ref(), vtrack.as_ref()).map_err(OpenError::Container)?; // TABLE-CALLERS (SR1508): a read fault refuses the open by name
+        let vpts = crate::nle::busy_again(|| video_pts(demux.as_ref(), vtrack.as_ref())).map_err(OpenError::Container)?; // TABLE-CALLERS (SR1508): a read fault refuses the open by name
         let decoder_names = match (&vtrack, &vdec) {
             (Some(t), Some(d)) => (if d.is_real() { d.name().to_string() } else { String::new() }, gneiss_pal::dsp::video::TestPattern::stand_in(t).name().to_string()),
             _ => (String::new(), String::new()),
@@ -963,7 +963,7 @@ impl Player {
         l.sound_at_end = false;
         l.video_waits = false;
         self.info.duration_ns = duration_ns;
-        self.vpts = match video_pts(Some(&demux), self.vtrack.as_ref()) {
+        self.vpts = match crate::nle::busy_again(|| video_pts(Some(&demux), self.vtrack.as_ref())) {
             Ok(v) => v,
             Err(e) => return self.stop(e.to_string()), // TABLE-CALLERS (SR1508): a live demuxer is in memory; a fault would stop by name
         };
@@ -1324,7 +1324,7 @@ pub fn track_audio_bitrate_read(track: &Track, demux: Option<&Demuxer>) -> Resul
     let mut bytes = 0;
     if let (true, Some(d)) = (stated.is_none_or(|(_, _, avg)| avg == 0), demux) {
         if let Some(i) = d.track_index(track.id) {
-            bytes = if d.indexed() { crate::nle::held_track(d, i).map(|s| s.size as u64).sum::<u64>() } else { d.track_bytes(i)? };
+            bytes = if d.indexed() { crate::nle::held_track(d, i).map(|s| s.size as u64).sum::<u64>() } else { crate::nle::busy_again(|| d.track_bytes(i))? };
         }
     }
     Ok(bitrate_of(stated, None, bytes, track.duration_ns))

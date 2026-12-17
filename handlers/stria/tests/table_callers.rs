@@ -109,3 +109,87 @@ fn a_damaged_file_s_set_index_is_a_named_refusal() {
     let e = Demuxer::open_at(Src::new(f[..cut].to_vec(), 32 * 1024), whole).err().map(|e| e.to_string());
     assert!(e.as_deref().is_some_and(|w| !w.is_empty()), "the whole open refuses a truncated film by name: {e:?}");
 }
+
+struct Nothing;
+impl stria::nle::RenderSink for Nothing {
+    fn frame(&mut self, _: i64, _: u32, _: u32, _: &[u8]) {}
+    fn pcm(&mut self, _: i64, _: u32, _: u16, _: &[f32]) {}
+}
+
+/// The seat's Q3 condition: a read fault met while the reel states its picture times (`SourceIndex::picture_times`,
+/// an `Option` the kernel's face implements too) is refused BY NAME and never read as "this reel has no pictures": the
+/// grid is answered, the fault is kept on the reel, and a render of the reel refuses by the fault's words. The kit's
+/// source fails ONE call, so a render that forgot the fault would play.
+#[test]
+fn a_picture_times_fault_is_refused_by_name_never_read_as_no_pictures() {
+    use timeline_core::{Kind, SourceIndex, Timeline};
+    // 250 pictures of the registry's own test pattern (every one decodes), a keyframe every 25
+    let f = build::mp4(&[build::test_pattern_track(1, 64, 48, 25, 250, 25)], &Mp4Options::default());
+    let build = |src: std::sync::Arc<Src>| {
+        let mut tl = Timeline::new(25);
+        let id = tl.add_source("A", 250);
+        let mut s = stria::nle::Sources::new(&tl);
+        s.add_at(id, src).expect("adds");
+        let v = tl.add_track(Kind::Video);
+        let tl = tl.lay_edit_list(v, id, &[], Timebase { num: 1, den: 25 }, 0).expect("lays");
+        (tl, s, id)
+    };
+    let counted = Src::new(f.clone(), 32 * 1024);
+    let (tl, s, id) = build(counted.clone());
+    let times = s.picture_times(id, 0, 10_000_000_000).expect("an intact reel states its pictures");
+    assert_eq!(times.len(), 250);
+    stria::nle::render(&tl, 0..25, &s, &mut Nothing).expect("the intact reel renders");
+    // the same reel, its source failing the first call after the open: the picture times' table read
+    let n = {
+        let c = Src::new(f.clone(), 32 * 1024);
+        let _ = build(c.clone());
+        c.calls()
+    };
+    let (tl, s, id) = build(Src::failing(f, 32 * 1024, n, false));
+    assert_eq!(s.picture_times(id, 0, 10_000_000_000), None, "the grid, not an empty list of pictures");
+    let e = stria::nle::render(&tl, 0..25, &s, &mut Nothing).err().map(|e| e.to_string());
+    assert!(e.as_deref().is_some_and(|w| w.contains(&format!("gone at call {n}"))), "the render refuses by the fault's words: {e:?}");
+}
+
+/// The seat's condition on the Busy rule (SR1435: Busy is "ask again"): a table read that answers Busy is asked again, at
+/// most `file_at::BUSY_RETRIES` more times; it never surfaces as a fault while an ask succeeds, and never loops past the
+/// bound (then the Busy itself is the named refusal). Through Stria: a Busy met while a reel states its picture times
+/// answers them, and keeps no fault.
+#[test]
+fn a_busy_table_read_is_asked_again_within_the_bound_never_a_fault() {
+    use demux_core::{Error, ReadFault};
+    use stria::file_at::BUSY_RETRIES;
+    let busy = || Err::<u32, Error>(Error::Read(ReadFault::Busy("busy".into())));
+    for k in [1, BUSY_RETRIES] {
+        let mut calls = 0;
+        let r = stria::nle::busy_again(|| {
+            calls += 1;
+            if calls <= k { busy() } else { Ok(7) }
+        });
+        assert_eq!((r.ok(), calls), (Some(7), k + 1), "{k} Busy answers then the read");
+    }
+    let mut calls = 0;
+    let r = stria::nle::busy_again(|| {
+        calls += 1;
+        busy()
+    });
+    assert!(matches!(r, Err(Error::Read(ReadFault::Busy(_)))), "past the bound the Busy is the refusal");
+    assert_eq!(calls, BUSY_RETRIES + 1, "asked once and BUSY_RETRIES times again, never more");
+    // through Stria: the reel's picture times over a source Busy once right after the open
+    use timeline_core::{Kind, SourceIndex, Timeline};
+    let f = build::mp4(&[build::test_pattern_track(1, 64, 48, 25, 250, 25)], &Mp4Options::default());
+    let open = |src: std::sync::Arc<Src>| {
+        let mut tl = Timeline::new(25);
+        let id = tl.add_source("A", 250);
+        let mut s = stria::nle::Sources::new(&tl);
+        s.add_at(id, src).expect("adds");
+        let v = tl.add_track(Kind::Video);
+        (tl.lay_edit_list(v, id, &[], Timebase { num: 1, den: 25 }, 0).expect("lays"), s, id)
+    };
+    let c = Src::new(f.clone(), 32 * 1024);
+    let _ = open(c.clone());
+    let n = c.calls();
+    let (tl, s, id) = open(Src::failing(f, 32 * 1024, n, true));
+    assert_eq!(s.picture_times(id, 0, 10_000_000_000).map(|t| t.len()), Some(250), "a Busy is asked again: the times");
+    stria::nle::render(&tl, 0..25, &s, &mut Nothing).expect("no fault kept: the reel renders");
+}

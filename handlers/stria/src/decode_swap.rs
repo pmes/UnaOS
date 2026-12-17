@@ -133,7 +133,7 @@ impl DecodeSwap {
             return None;
         }
         let ti = demux.track_index(track.id)?;
-        let (key_ns, s) = match key_sample(demux, ti, t_ns) {
+        let (key_ns, s) = match crate::nle::busy_again(|| key_sample(demux, ti, t_ns)) {
             Ok(k) => k?,
             Err(e) => {
                 // TABLE-CALLERS (SR1508): the run's own read of this keyframe refuses by the same words
@@ -227,7 +227,7 @@ impl DecodeSwap {
             self.spans.clear();
             self.seeded = None;
         }
-        let i = Arc::new(SetIndex::of(track, demux)?);
+        let i = Arc::new(crate::nle::busy_again(|| SetIndex::of(track, demux))?);
         self.index = Some(i.clone());
         Ok(i)
     }
