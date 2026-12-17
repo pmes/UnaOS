@@ -55,6 +55,14 @@ pub const BALANCE_REL: f64 = 1e-9;
 /// envelope's own residual is 7.9e-10 and PCG stalls near 1.2e-10 to 1.6e-10 with either preconditioner; on the Lamé and
 /// Kirsch systems it is 2e-13 to 3e-12 and 1e-11 is reached). A documented default for [`Study::pcg_rel_tol`].
 pub const PCG_REL_TOL: f64 = 1e-9;
+/// FEA-BALANCE-PCG-MARGIN (LEDGER SR1472): PCG stops on |r|_2 <= tol |f|_2, the balance check on the residual's rigid
+/// projection over Σ |f_i|: two norms, so an answer at the stop can miss a balance tolerance EQUAL to the stop by
+/// rounding (measured: the 20,460-DOF L-bracket, force_rel 1.02e-9 against 1e-9). When a PCG answer misses the balance
+/// check by no more than this margin times the tolerance (a rounding miss; a larger one is a loose stop, refused at once),
+/// the study is solved ONCE more with the stop divided by this margin; only if that answer misses too (or the
+/// tighter stop is below the problem's rounding floor: `NotConverged`) is the FIRST `Unbalanced` returned. Every answer
+/// that passes the first time is the same bits as before; `Cost::rebalanced` says when the re-solve answered.
+pub const BALANCE_MARGIN: f64 = 10.0;
 /// The fewest element edges a face may carry across its smallest extent before it is flagged `MeshTooCoarse` (plan §3.3:
 /// "thinner than two T10 elements across"). A documented default for [`Study::min_across`].
 pub const MIN_ACROSS: usize = 2;
@@ -536,5 +544,29 @@ pub fn run_watched(s: &Study, watch: &mut dyn FnMut(Progress) -> bool) -> Result
         return Err(FeaError::NoLoad);
     }
     let solved = solve::solve(s, &a, &frames, &d, &f, base, watch)?;
-    result::results(s, &a, &frames, &d, &f, solved, d.recalled || rho_recalled, base, watch)
+    let pcg = solved.road == Road::Pcg;
+    let recalled = d.recalled || rho_recalled;
+    match result::results(s, &a, &frames, &d, &f, solved, recalled, base, watch) {
+        // FEA-BALANCE-PCG-MARGIN (SR1472): a PCG answer that missed the balance by rounding (within BALANCE_MARGIN of the
+        // tolerance) is solved once more with the stop tightened by BALANCE_MARGIN; the first refusal stands when that
+        // cannot answer. A miss past the margin is no rounding (a loose stop): refused at once, as before.
+        Err(first @ FeaError::Unbalanced { force_rel, moment_rel, tolerance }) if pcg && force_rel.max(moment_rel) <= tolerance * BALANCE_MARGIN => {
+            let mut tight = s.clone();
+            tight.pcg_rel_tol = s.pcg_rel_tol / BALANCE_MARGIN;
+            let solved = match solve::solve(&tight, &a, &frames, &d, &f, base, watch) {
+                Ok(v) => v,
+                Err(FeaError::Solve(geom_core::linalg::SolveRefusal::NotConverged { .. })) => return Err(first),
+                Err(e) => return Err(e),
+            };
+            match result::results(&tight, &a, &frames, &d, &f, solved, recalled, base, watch) {
+                Ok(mut r) => {
+                    r.cost.rebalanced = true;
+                    Ok(r)
+                }
+                Err(FeaError::Unbalanced { .. }) => Err(first),
+                Err(e) => Err(e),
+            }
+        }
+        other => other,
+    }
 }

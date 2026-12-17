@@ -75,7 +75,7 @@ pub use quad::Rule;
 pub use shape::{Order, Shape, T4_FACES, T10_EDGES, T10_FACES, face_shape, shape};
 pub use stress::{Principal, principal, von_mises};
 pub use study::{
-    BALANCE_REL, LINEAR_DISPLACEMENT, LINEAR_STRAIN, Load, MIN_ACROSS, MIN_PER_QUARTER, PCG_REL_TOL, ROLLER_EDGE_DEG, Road,
+    BALANCE_MARGIN, BALANCE_REL, LINEAR_DISPLACEMENT, LINEAR_STRAIN, Load, MIN_ACROSS, MIN_PER_QUARTER, PCG_REL_TOL, ROLLER_EDGE_DEG, Road,
     Study, Support, free_modes, roller_edges, run,
 };
 pub use study::{Progress, Stage, run_watched}; // FEAROUNDHOLE (SR1407)

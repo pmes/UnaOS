@@ -224,6 +224,9 @@ pub struct Cost {
     /// FEAROUNDHOLE (LEDGER SR1407): the IC(0) diagonal shift alpha PCG's preconditioner was factored with (the diagonal
     /// scaled by 1 + alpha after a breakdown, `crate::solve::IC0_SHIFTS`); 0 on every other road and when none was needed.
     pub shift: f64,
+    /// FEA-BALANCE-PCG-MARGIN (LEDGER SR1472): the first PCG answer missed the balance check by rounding and this is the
+    /// re-solve at the stop divided by `crate::study::BALANCE_MARGIN` (`iterations` and `residual` are the re-solve's).
+    pub rebalanced: bool,
 }
 
 /// A study's result.
@@ -517,6 +520,7 @@ pub(crate) fn results(
         iterations: sv.iterations,
         residual: sv.residual,
         shift: sv.shift,
+        rebalanced: false,
     };
     Ok(StudyResult {
         order: a.order,
