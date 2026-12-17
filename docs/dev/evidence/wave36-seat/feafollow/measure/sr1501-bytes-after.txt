@@ -1,0 +1,3 @@
+h 12: 1365 DOF: counted 2606573 B, stated 2674125 B (+2.592 %)
+h 9: 2961 DOF: counted 5657465 B, stated 5776089 B (+2.097 %)
+h 7: 4425 DOF: counted 8659649 B, stated 8825121 B (+1.911 %)

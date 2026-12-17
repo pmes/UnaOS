@@ -548,11 +548,11 @@ pub fn run_modal_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress
     peak = peak.max(held_km);
     let straight = (0..elements).all(|e| crate::is_straight(&a.coords(e), s.tol));
     // Kc, then K dropped; Mc, then M dropped.
-    let (kc, p1) = crate::solve::constrained(&k, &qs, &held, dmean, None, held_km, s.budget, &too_large)?;
+    let (kc, p1) = crate::solve::constrained(&k, &qs, &held, dmean, false, None, held_km, s.budget, &too_large)?;
     peak = peak.max(p1);
     drop(k);
     let held_kc = base.saturating_add(side).saturating_add(SymCsr::csr_bytes(n, kc.nnz())).saturating_add(m_bytes);
-    let (mc, p2) = crate::solve::constrained(&m_full, &qs, &held, 0.0, None, held_kc, s.budget, &too_large)?;
+    let (mc, p2) = crate::solve::constrained(&m_full, &qs, &held, 0.0, true, None, held_kc, s.budget, &too_large)?;
     peak = peak.max(p2);
     drop(m_full);
     let mut now = base.saturating_add(side).saturating_add(SymCsr::csr_bytes(n, kc.nnz())).saturating_add(SymCsr::csr_bytes(n, mc.nnz()));
@@ -871,11 +871,11 @@ pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progr
     })?;
     let held_kkg = held_k.saturating_add(kg_bytes);
     peak = peak.max(held_kkg);
-    let (kc, p1) = crate::solve::constrained(&k, &qs, &held, dmean, None, held_kkg, s.budget, &too_large)?;
+    let (kc, p1) = crate::solve::constrained(&k, &qs, &held, dmean, false, None, held_kkg, s.budget, &too_large)?;
     peak = peak.max(p1);
     drop(k);
     let held_kc = base.saturating_add(side).saturating_add(SymCsr::csr_bytes(n, kc.nnz())).saturating_add(kg_bytes);
-    let (kgc, p2) = crate::solve::constrained(&kg, &qs, &held, 0.0, None, held_kc, s.budget, &too_large)?;
+    let (kgc, p2) = crate::solve::constrained(&kg, &qs, &held, 0.0, true, None, held_kc, s.budget, &too_large)?;
     peak = peak.max(p2);
     drop(kg);
     let mut now = base.saturating_add(side).saturating_add(SymCsr::csr_bytes(n, kc.nnz())).saturating_add(SymCsr::csr_bytes(n, kgc.nnz()));

@@ -158,7 +158,11 @@ fn walk_bytes(blocks: usize) -> usize {
 /// FEA-RESULT-BYTES (VUGFEASUPPORTS): the node's blocks sit in ONE scratch of `blocks` entries (`most_blocks`, counted by
 /// the caller) kept sorted by j: row 3i lists every j of the node in ascending order and rows 3i + 1, 3i + 2 a subset, so
 /// the blocks, their values and the order they are emitted in are SR1342's BTreeMap's, bit for bit.
-fn walk(k: &SymCsr, qs: &[Option<geom_core::Mat3>], held: &[bool], dmean: f64, blocks_cap: usize, emit: &mut impl FnMut(usize, usize, f64)) {
+/// FEA-KINDS-PROFILE (SR1501): `scalar` names a node-scalar matrix (fea_core::kinds `scalar_on`: the mass, Kg), whose
+/// entries are only those with column ≡ row (mod 3); a block between two unrotated nodes then emits only those, its
+/// other six being zeros the matrix never held (a product skips an exact-zero term bit for bit: the terms skipped are
+/// 0 · x, and a sum that starts at +0 is never -0). A block with a rotated node emits all nine, as K's always do.
+fn walk(k: &SymCsr, qs: &[Option<geom_core::Mat3>], held: &[bool], dmean: f64, scalar: bool, blocks_cap: usize, emit: &mut impl FnMut(usize, usize, f64)) {
     let mut blocks: Vec<(usize, [[f64; 3]; 3])> = Vec::with_capacity(blocks_cap);
     for i in 0..qs.len() {
         blocks.clear();
@@ -187,11 +191,12 @@ fn walk(k: &SymCsr, qs: &[Option<geom_core::Mat3>], held: &[bool], dmean: f64, b
         for (j, b) in blocks.iter() {
             let (j, b) = (*j, b);
             let tb = transform(&qs[i], &qs[j], b);
+            let diagonal_only = scalar && qs[i].is_none() && qs[j].is_none();
             for ar in 0..3 {
                 let r = 3 * i + ar;
                 for bc in 0..3 {
                     let c = 3 * j + bc;
-                    if c < r || held[r] || held[c] {
+                    if c < r || held[r] || held[c] || (diagonal_only && ar != bc) {
                         continue;
                     }
                     emit(r, c, tb[ar][bc]);
@@ -211,11 +216,14 @@ fn walk(k: &SymCsr, qs: &[Option<geom_core::Mat3>], held: &[bool], dmean: f64, b
 /// (r, c) is stored at (min, max) of (inv[r], inv[c]) and each row's pairs are sorted by column through one scratch of
 /// the longest row. `base` is what the caller already holds; every allocation here is checked against `budget` first.
 /// Returns Kc and this stage's peak (base included); a stage past `budget` refuses `too_large` with its figure.
+/// `scalar`: `k` is node-scalar (`walk`'s rule, SR1501); false for K.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn constrained(
     k: &SymCsr,
     qs: &[Option<geom_core::Mat3>],
     held: &[bool],
     dmean: f64,
+    scalar: bool,
     inv: Option<&[usize]>,
     base: usize,
     budget: usize,
@@ -237,7 +245,7 @@ pub(crate) fn constrained(
         return Err(too_large(starts));
     }
     let mut row_start = vec![0usize; n + 1];
-    walk(k, qs, held, dmean, blocks, &mut |r, c, _| row_start[at(r, c).0 + 1] += 1);
+    walk(k, qs, held, dmean, scalar, blocks, &mut |r, c, _| row_start[at(r, c).0 + 1] += 1);
     let longest = row_start[1..].iter().copied().max().unwrap_or(0);
     for r in 0..n {
         row_start[r + 1] += row_start[r];
@@ -252,7 +260,7 @@ pub(crate) fn constrained(
     next.copy_from_slice(&row_start[..n]);
     let mut col = vec![0usize; nnz];
     let mut val = vec![0.0f64; nnz];
-    walk(k, qs, held, dmean, blocks, &mut |r, c, v| {
+    walk(k, qs, held, dmean, scalar, blocks, &mut |r, c, v| {
         let (pr, pc) = at(r, c);
         let q = next[pr];
         col[q] = pc;
@@ -436,7 +444,7 @@ pub(crate) fn solve(
     }
     let natural = natural && !(road == Road::Pcg && s.precond == Precond::Ic0);
     if natural {
-        let (kc, stage) = constrained(&k, &qs, &held, dmean, None, held_k, s.budget, &too_large)?;
+        let (kc, stage) = constrained(&k, &qs, &held, dmean, false, None, held_k, s.budget, &too_large)?;
         peak = peak.max(stage);
         let held_now = held_k.saturating_add(SymCsr::csr_bytes(n, kc.nnz()));
         let rem = s.budget.saturating_sub(held_now);
@@ -643,7 +651,7 @@ fn ic0_road(
     for (new, &old) in perm.iter().enumerate() {
         inv[old] = new;
     }
-    let (kc, stage) = constrained(k, qs, held, dmean, Some(&inv), base, s.budget, too_large)?;
+    let (kc, stage) = constrained(k, qs, held, dmean, false, Some(&inv), base, s.budget, too_large)?;
     drop(inv);
     peak = peak.max(stage);
     // FEA-RESULT-BYTES: the permuted right-hand side is held beside the solve (SR1342's figure left it out).

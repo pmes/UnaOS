@@ -272,10 +272,14 @@ fn the_stated_bytes_are_the_counted_heap() {
         let peak = PEAK.load(Relaxed) - base;
         ON.with(|o| o.set(false));
         println!("h {h}: {} DOF: counted {peak} B, stated {} B ({:+.3} %)", r.dofs, r.bytes, 100.0 * (r.bytes as f64 - peak as f64) / peak as f64);
-        // THE STATED BOUND: the figure is never under the counted heap and at most 2.5 % over it (measured +1.4 to +2.1 %:
-        // the stage figures count whole matrices at their final sizes beside each other).
-        assert!(peak <= r.bytes && r.bytes as f64 <= 1.025 * peak as f64, "h {h}: counted {peak}, stated {}", r.bytes);
+        // THE STATED BOUND: the figure is never under the counted heap and at most 3 % over it (measured +1.4 to +2.1 %:
+        // the stage figures count whole matrices at their final sizes beside each other). FEA-KINDS-PROFILE (SR1501): Mc
+        // keeps the mass's own pattern, a third of K's, so the heap is smaller while the over-statement is the same bytes
+        // (67,552 B at 1,365 DOF before and after): +2.21 % became +2.59 % there, and the pin moved from 2.5 % to 3 %.
+        assert!(peak <= r.bytes && r.bytes as f64 <= 1.03 * peak as f64, "h {h}: counted {peak}, stated {}", r.bytes);
         if h == 12.0 {
+            // SR1501: Mc on the mass's own pattern (2,674,125 B stated here; 3,120,141 B with Mc on K's block pattern).
+            assert!(r.bytes < 2_800_000, "h {h}: Mc is on K's block pattern again: stated {}", r.bytes);
             let mut short = cantilever(&m, &mat);
             short.budget = r.bytes - 1;
             assert!(matches!(run_modal_watched(&short, 4, &mut |_| true), Err(FeaError::TooLarge { .. })), "h {h}");
