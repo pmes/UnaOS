@@ -222,6 +222,16 @@ pub trait PcmSink {
     }
     /// Track `track`'s own sum of the frames written at `at` (the same terms, clamped once).
     fn track(&mut self, _at: u64, _track: usize, _pcm: &[i16]) {}
+    /// RENDER-PCM-FLOAT (LEDGER SR1466): true: the live [`Renderer::sound`] hands this sink the mix BEFORE the one
+    /// quantisation, through [`PcmSink::write_float`] ONLY (every chunk made while it is true is float, written only as
+    /// float; never both, never interleaved; no taps on that road). The offline `render_all` road stays i16 (the export's).
+    fn takes_float(&self) -> bool {
+        false
+    }
+    /// RENDER-PCM-FLOAT (SR1466): frames `at..` of the float mix (interleaved, full scale 1.0, unclamped): the frames taken.
+    fn write_float(&mut self, _at: u64, _pcm: &[f32]) -> usize {
+        0
+    }
 }
 
 /// Why a render stopped. The source's words are carried verbatim; the core adds none but the sequence hold's range tail.
@@ -924,14 +934,19 @@ impl<S: Source> Renderer<S> {
             return Err(Error::Room { what: "reverse sound", need: chn * 4, free });
         }
         let mut t = taps.then(Vec::new);
-        let mut m = sound::Mix { tl: &self.tl, rate, ch, seeks: &mut self.report.seeks, rev_chunk, growing: &self.growing, ri };
+        let mut m = sound::Mix { tl: &self.tl, rate, ch, seeks: &mut self.report.seeks, rev_chunk, growing: &self.growing, ri, float: self.sound.float && live, out_f: Vec::new() }; // RENDER-PCM-FLOAT (SR1466): the live road only
         let acc = sound::mix_chunk(&mut m, src, &run, &mut self.sound.auds, &mut self.sound.rev, s0, n, j0, k, t.as_mut())?;
+        let out_f = core::mem::take(&mut m.out_f);
         for a in self.sound.auds.iter().flatten() {
             if a.stood_in() && !self.sound.stand_in.contains(&a.src) {
                 self.sound.stand_in.push(a.src);
             }
         }
         self.report.stand_in_audio = self.sound.stand_in.len() as u32;
+        if self.sound.float && live {
+            self.sound.pending_f = out_f.iter().map(|&x| x as f32).collect(); // RENDER-PCM-FLOAT (SR1466): the float chunk
+            return Ok((Vec::new(), None));
+        }
         Ok((sound::out_i16(&acc), t))
     }
 
@@ -944,7 +959,8 @@ impl<S: Source> Renderer<S> {
         let chn = ch.max(1) as usize;
         let mut wrote = 0usize;
         loop {
-            if self.sound.pending.is_empty() {
+            if self.sound.pending.is_empty() && self.sound.pending_f.is_empty() {
+                self.sound.float = pcm.takes_float(); // RENDER-PCM-FLOAT (SR1466): decided per chunk, before it is made
                 let ri = self.sound.ri;
                 while ri + 1 >= self.sound.end() && self.sound_needs(ri, rate) && self.extend(src)? {} // LONGPLAY (SR1448)
                 if ri >= self.sound.end() {
@@ -963,7 +979,7 @@ impl<S: Source> Renderer<S> {
                     continue;
                 }
                 let k = (n - self.sound.j0).min(CHUNK as i64);
-                let (out, taps) = match self.sound_chunk(src, ri, s0, n, self.sound.j0, k, pcm.taps(), true) {
+                let (out, taps) = match self.sound_chunk(src, ri, s0, n, self.sound.j0, k, pcm.taps() && !self.sound.float, true) {
                     Ok(c) => c,
                     // LIVEGROW (SR1431): nothing of the chunk was drained; the same chunk next call
                     Err(e) if is_not_yet(&e) => return Ok(if wrote > 0 { Sound::Wrote(wrote) } else { Sound::Waiting { at: (s0 + self.sound.j0) as u64 } }),
@@ -981,11 +997,20 @@ impl<S: Source> Renderer<S> {
                 self.sound.at = at;
                 self.sound.j0 += k;
             }
-            let took = pcm.write(self.sound.at, &self.sound.pending).min(self.sound.pending.len() / chn);
+            // RENDER-PCM-FLOAT (SR1466): a float chunk is written only as float, an i16 chunk only as i16
+            let took = if self.sound.pending_f.is_empty() {
+                pcm.write(self.sound.at, &self.sound.pending).min(self.sound.pending.len() / chn)
+            } else {
+                pcm.write_float(self.sound.at, &self.sound.pending_f).min(self.sound.pending_f.len() / chn)
+            };
             if took == 0 {
                 return Ok(if wrote > 0 { Sound::Wrote(wrote) } else { Sound::Full });
             }
-            self.sound.pending.drain(..took * chn);
+            if self.sound.pending_f.is_empty() {
+                self.sound.pending.drain(..took * chn);
+            } else {
+                self.sound.pending_f.drain(..took * chn);
+            }
             self.sound.at += took as u64;
             wrote += took;
         }
@@ -1026,6 +1051,9 @@ struct SoundState<A: AudioRun> {
     j0: i64,
     pending: Vec<i16>,
     at: u64,
+    /// RENDER-PCM-FLOAT (SR1466): the chunk being made is float (the sink takes float), and its frames not yet taken.
+    float: bool,
+    pending_f: Vec<f32>,
 }
 
 impl<A: AudioRun> SoundState<A> {
@@ -1038,7 +1066,7 @@ impl<A: AudioRun> SoundState<A> {
         self.base + self.runs.len()
     }
     fn new(runs: Vec<schedule::AudioRun>, tracks: usize) -> SoundState<A> {
-        SoundState { runs, base: 0, auds: (0..2 * tracks).map(|_| None).collect(), rev: Vec::new(), stand_in: Vec::new(), steps: 0, ri: 0, j0: 0, pending: Vec::new(), at: 0 }
+        SoundState { runs, base: 0, auds: (0..2 * tracks).map(|_| None).collect(), rev: Vec::new(), stand_in: Vec::new(), steps: 0, ri: 0, j0: 0, pending: Vec::new(), at: 0, float: false, pending_f: Vec::new() }
     }
     /// Run `ri`'s first stream frame and its frame count at `rate`.
     fn span(&self, tl: &Timeline, ri: usize, rate: u32) -> (i64, i64) {

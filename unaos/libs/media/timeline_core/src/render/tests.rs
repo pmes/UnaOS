@@ -926,3 +926,139 @@ fn resamplearea_the_live_rule() {
     assert_eq!(one(2048, true), mean(2048), "live at 2^22 pixels: area");
 }
 
+// ---- RENDER-PCM-FLOAT (LEDGER SR1466): the live mix before the one quantisation (named tail block) ----
+mod pcmfloat {
+    extern crate std;
+    use super::*;
+
+    /// A float-taking sink: what it took (frame-addressed, irregular takes), and whether the i16 road ever reached it.
+    struct F {
+        ch: usize,
+        got: Vec<f32>,
+        i16_frames: usize,
+        sizes: Vec<usize>,
+        i: usize,
+    }
+    impl PcmSink for F {
+        fn write(&mut self, _: u64, pcm: &[i16]) -> usize {
+            self.i16_frames += pcm.len() / self.ch;
+            pcm.len() / self.ch
+        }
+        fn takes_float(&self) -> bool {
+            true
+        }
+        fn write_float(&mut self, at: u64, pcm: &[f32]) -> usize {
+            assert_eq!(at as usize, self.got.len() / self.ch, "the float stream continues at the next unsent frame");
+            let n = if self.sizes.is_empty() { pcm.len() / self.ch } else { self.sizes[self.i % self.sizes.len()].min(pcm.len() / self.ch) };
+            self.i += 1;
+            self.got.extend_from_slice(&pcm[..n * self.ch]);
+            n
+        }
+    }
+
+    fn live_i16(tl: &Timeline, mut src: Synth, ch: usize) -> Vec<i16> {
+        let mut r = Renderer::new(tl, 0..tl.end_playing(), &src, &Synth::default(), Budget::UNBOUNDED, Options { channels: Some(ch as u16), ..Options::default() }).unwrap();
+        let mut p = Pcm { ch, got: Vec::new(), sizes: Vec::new(), i: 0 };
+        while r.sound(&mut src, &mut p).unwrap() != Sound::End {}
+        p.got
+    }
+    fn live_f(tl: &Timeline, mut src: Synth, ch: usize, sizes: Vec<usize>) -> F {
+        let mut r = Renderer::new(tl, 0..tl.end_playing(), &src, &Synth::default(), Budget::UNBOUNDED, Options { channels: Some(ch as u16), ..Options::default() }).unwrap();
+        let mut f = F { ch, got: Vec::new(), i16_frames: 0, sizes, i: 0 };
+        while r.sound(&mut src, &mut f).unwrap() != Sound::End {}
+        f
+    }
+    /// The i16 road's quantisation of one float sample (to_i16, then the one clamp).
+    fn q(x: f32) -> i16 {
+        libm::round(x as f64 * 32768.0).clamp(-32768.0, 32767.0) as i16
+    }
+
+    /// (i) At unity (0 dB, centred, no fade: k e = 2^32) every term is the source sample itself: to_i16 of the float mix
+    /// IS the i16 road, byte for byte, stereo and mono -> stereo, through irregular takes; (c) a float-taking sink gets only
+    /// float (no i16 frame ever reaches it).
+    #[test]
+    fn pcmfloat_unity_is_the_i16_road_byte_for_byte() {
+        let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+        for src in [Synth::default(), chans(&[(ids[0].0, 1)])] {
+            let i = live_i16(&tl, Synth { chans: src.chans.clone(), ..Default::default() }, 2);
+            let f = live_f(&tl, src, 2, alloc::vec![0, 7, 1024, 0, 1]);
+            assert_eq!(f.i16_frames, 0, "a float sink is written only float");
+            assert_eq!(f.got.len(), i.len());
+            for (j, (&a, &b)) in f.got.iter().zip(&i).enumerate() {
+                assert_eq!(q(a), b, "sample {j}");
+            }
+        }
+    }
+
+    /// (ii) Editor mixes: the i16 road floors each term and rounds each source sample first; the float road does neither.
+    /// The bound, derived: one LSB per layer (the floor of `x16 * k * e >> 32`, plus the input's own rounding: within one
+    /// LSB of `x * k * e` together) plus one for a mapped downmix (`sides_q16`'s single floor of the summed side). MEASURED
+    /// per case and asserted at that bound.
+    #[test]
+    fn pcmfloat_editor_mixes_within_the_measured_bound() {
+        let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+        let cross = {
+            let (mut tl, ids) = tl_of(&[(0, 5, 15, 0), (1, 20, 30, 10)], 1);
+            tl.add_track(Kind::Audio);
+            tl.tracks[1].clips = alloc::vec![Clip::new(ids[0], 5, 15, 0), Clip::new(ids[1], 20, 30, 10)];
+            tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap()
+        };
+        let cases: Vec<(&str, Timeline, Synth, usize, i32)> = alloc::vec![
+            ("gain -6 dB", tl.set_gain(1, 0, -600).unwrap(), Synth::default(), 2, 1),
+            ("pan hard left", tl.set_pan(1, 0, -127).unwrap(), Synth::default(), 2, 1),
+            ("5.1 -> stereo", tl.clone(), chans(&[(ids[0].0, 6)]), 2, 2),
+            ("7.1 -> mono", tl.clone(), chans(&[(ids[0].0, 8)]), 1, 2),
+            ("crossfade", cross, Synth::default(), 2, 2),
+        ];
+        for (name, t, src, ch, bound) in cases {
+            let i = live_i16(&t, Synth { chans: src.chans.clone(), ..Default::default() }, ch);
+            let f = live_f(&t, src, ch, Vec::new());
+            assert_eq!(f.got.len(), i.len(), "{name}");
+            let max = f.got.iter().zip(&i).map(|(&a, &b)| (q(a) as i32 - b as i32).abs()).max().unwrap_or(0);
+            std::println!("SR1466 {name}: max |to_i16(float) - i16| = {max} LSB (bound {bound})");
+            assert!(max <= bound, "{name}: {max} LSB over the bound {bound}");
+        }
+    }
+
+    /// (b) The float road never clamps: a hot mix (7.1 -> stereo at +24 dB) carries samples past full scale where the
+    /// i16 road clamps them; clipping is the Player's device stage's (today: none in Stria; the OS's f32 stream clips).
+    #[test]
+    fn pcmfloat_never_clamps() {
+        let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+        let hot = tl.set_gain(1, 0, crate::GAIN_MAX_CDB).unwrap();
+        let i = live_i16(&hot, chans(&[(ids[0].0, 8)]), 2);
+        let f = live_f(&hot, chans(&[(ids[0].0, 8)]), 2, Vec::new());
+        let over: Vec<usize> = f.got.iter().enumerate().filter(|(_, x)| x.abs() > 1.0).map(|(j, _)| j).collect();
+        assert!(!over.is_empty(), "the hot mix exceeds full scale");
+        for j in over {
+            assert_eq!(i[j].unsigned_abs(), if f.got[j] > 0.0 { 32767 } else { 32768 }, "sample {j}: the i16 road clamps, the float road does not");
+        }
+    }
+
+    /// The offline road (`render_all`, the export's) stays i16 for any sink.
+    #[test]
+    fn pcmfloat_offline_stays_i16() {
+        let (tl, _) = atl(&[(0, 20, 30, 0)]);
+        let mut src = Synth::default();
+        let mut r = Renderer::new(&tl, 0..tl.end_playing(), &src, &Synth::default(), Budget::UNBOUNDED, Options::default()).unwrap();
+        let mut f = F { ch: 2, got: Vec::new(), i16_frames: 0, sizes: Vec::new(), i: 0 };
+        r.render_all(&mut src, &mut Frames::default(), Some(&mut f)).unwrap();
+        assert_eq!((f.got.len(), f.i16_frames), (0, 400));
+    }
+
+    /// (d) The second accumulator runs only when taken: the live float road's cost against the i16 road's, printed.
+    #[test]
+    fn pcmfloat_cost() {
+        let (tl, ids) = atl(&[(0, 0, 100, 0)]);
+        let tl = tl.set_gain(1, 0, -300).unwrap();
+        let time = |float: bool| {
+            let t0 = std::time::Instant::now();
+            for _ in 0..20 {
+                if float { live_f(&tl, chans(&[(ids[0].0, 6)]), 2, Vec::new()); } else { live_i16(&tl, chans(&[(ids[0].0, 6)]), 2); }
+            }
+            t0.elapsed().as_secs_f64()
+        };
+        let (i, f) = (time(false), time(true));
+        std::println!("SR1466 cost: 20 x 100 ticks of 5.1 -> stereo, i16 road {:.3} ms, float road {:.3} ms ({:.2}x)", i * 1e3, f * 1e3, f / i);
+    }
+}

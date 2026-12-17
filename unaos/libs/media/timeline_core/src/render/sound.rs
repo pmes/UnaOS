@@ -234,6 +234,10 @@ pub(crate) struct Mix<'a> {
     /// LIVEGROW (SR1431): the sources growing this call; the run being mixed (its index).
     pub growing: &'a [SourceId],
     pub ri: usize,
+    /// RENDER-PCM-FLOAT (LEDGER SR1466): mix this chunk into `out_f` (f64, full scale 1.0) instead of the i64 acc: the SAME
+    /// layers, order and Q16 coefficients, the source sample never rounded, never clamped. Only when a sink takes float.
+    pub float: bool,
+    pub out_f: Vec<f64>,
 }
 
 /// Source `src`'s audio opened at the keyframe at or before `t_ns - pre-roll` (`seek` when there is no pre-roll).
@@ -280,7 +284,10 @@ pub(crate) fn mix_chunk<S: Source>(
     mut taps: Option<&mut Vec<Vec<i64>>>,
 ) -> Result<Vec<i64>, Error> {
     let chn = m.ch.max(1) as usize;
-    let mut acc = alloc::vec![0i64; k.max(0) as usize * chn];
+    let mut acc = alloc::vec![0i64; if m.float { 0 } else { k.max(0) as usize * chn }];
+    if m.float {
+        m.out_f = alloc::vec![0f64; k.max(0) as usize * chn]; // RENDER-PCM-FLOAT (SR1466): the only accumulator this chunk
+    }
     let tracks = auds.len() / 2;
     if let Some(t) = taps.as_mut() {
         **t = alloc::vec![alloc::vec![0i64; acc.len()]; tracks];
@@ -350,6 +357,10 @@ pub(crate) fn mix_chunk<S: Source>(
         let (from, rate) = auds[si].as_ref().map_or((chn, m.rate), |a| (a.ch, a.rate));
         if !maps(from, chn) {
             return Err(Error::Format { src: l.src, rate, channels: from as u16 });
+        }
+        if m.float {
+            mix_into_f(&mut m.out_f, &pcm, l, n, j0, from, chn); // RENDER-PCM-FLOAT (SR1466): no taps on the float road
+            continue;
         }
         mix_into(&mut acc, &pcm, l, n, j0, from, chn);
         if let Some(t) = taps.as_mut() {
@@ -446,6 +457,53 @@ fn mix_mapped(acc: &mut [i64], pcm: &[f32], l: &Layer, n: i64, j0: i64, from: us
                 }
             };
         }
+    }
+}
+
+/// RENDER-PCM-FLOAT (LEDGER SR1466): [`mix_into`]'s term in f64, full scale 1.0: `x * k * e / 2^32` with THE SAME Q16
+/// gain x pan (`k`) and envelope (`e`) and the same map ([`sides_q16`]'s layout, its c and 1/2 as `/ 65536`), where `x` is
+/// the source sample itself, not `to_i16(x)`. At unity (k e = 2^32: 0 dB, centred, no fade) the term is `x` exactly, so
+/// `to_i16` of the float mix is the i16 road's byte for byte; elsewhere the i16 road's per-term floor and its input
+/// rounding differ from it by at most one LSB per layer (+1 for a mapped downmix), measured in the tests. Never clamped.
+pub(crate) fn mix_into_f(acc: &mut [f64], pcm: &[f32], l: &Layer, n: i64, j0: i64, from: usize, to: usize) {
+    let g = audio_core::ramp::gain_q16(l.gain_cdb);
+    let pw = schedule::pan_edges_q16(l, to);
+    let (e0, e1) = (l.env[0] as i64, l.env[1] as i64);
+    const S32: f64 = 4_294_967_296.0;
+    for (j, f) in pcm.chunks(from).enumerate() {
+        if f.len() < from {
+            break;
+        }
+        let jj = j0 + j as i64;
+        let e = audio_core::ramp::at(e0, e1, jj, n);
+        for c in 0..to {
+            let k = g * audio_core::ramp::at(pw[0][c.min(1)], pw[1][c.min(1)], jj, n) >> 16;
+            let ke = (k * e) as f64 / S32;
+            let x = |i: usize| f[i] as f64;
+            acc[j * to + c] += match (from, to) {
+                (a, b) if a == b => x(c) * ke,
+                (1, _) => x(0) * ke,
+                (2, 1) => (x(0) + x(1)) * ke / 2.0,
+                _ => {
+                    let w = |i: usize| x(i);
+                    let (l, r) = sides_f(from, &w);
+                    (if to == 1 { (l + r) / 2.0 } else if c == 0 { l } else { r }) * ke
+                }
+            };
+        }
+    }
+}
+
+/// RENDER-PCM-FLOAT (SR1466): [`sides_q16`]'s layout in f64 (its c = DOWNMIX_Q16 / 65536, 6.1's back centre 1/2).
+fn sides_f(from: usize, w: &dyn Fn(usize) -> f64) -> (f64, f64) {
+    let c = DOWNMIX_Q16 as f64 / 65536.0;
+    match from {
+        3 => (w(0) + c * w(2), w(1) + c * w(2)),
+        4 => (w(0) + c * w(2), w(1) + c * w(3)),
+        5 => (w(0) + c * (w(2) + w(3)), w(1) + c * (w(2) + w(4))),
+        6 => (w(0) + c * (w(2) + w(4)), w(1) + c * (w(2) + w(5))),
+        7 => (w(0) + c * (w(2) + w(5)) + w(4) / 2.0, w(1) + c * (w(2) + w(6)) + w(4) / 2.0),
+        _ => (w(0) + c * (w(2) + w(4) + w(6)), w(1) + c * (w(2) + w(5) + w(7))),
     }
 }
 
