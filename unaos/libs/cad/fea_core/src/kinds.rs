@@ -739,6 +739,13 @@ pub const FACTOR_MAX: f64 = 1e6;
 /// stress there, not a buckle of the part (FEA-KINDS MEASURE: a rod pulled between held ends "buckles" at a factor that
 /// falls as the mesh is refined, 6737 then 2522, all at its held faces).
 pub const LOCAL_SHARE: f64 = 0.5;
+/// FEA-LOCAL-SHARE (SR1503): the zone is the elements whose centroid lies within this times the part's thickness
+/// ([`thickness_of`]) of a hard-held node, a singular-suspect roller edge or an inside edge: a zone in millimetres of the
+/// part, the same on every mesh. MEASURED (tests/sr1503_measure.rs; the share at h coarse / mid / fine): the stub
+/// 10 x 10 x 10 clamped and squeezed 1.000 / 0.933 / 1.000 (local); a thin flange's own plate buckle, its root an inside
+/// corner, 0.337 / 0.326 / 0.339 (real); the fixed-free column 0.036 / 0.043 / 0.046; the stub 20 long 0.49 / 0.42 / 0.49.
+/// The zone one element wide gave the clamped stub 1.00 / 0.72 / 0.49: local, then not, as the mesh was refined.
+pub const LOCAL_ZONE: f64 = 0.5;
 /// FEA-NO-BUCKLE (SR1502): the direct check factors K + σ Kg − τ diag, τ this: a factor that completes then proves
 /// K + σ Kg positive definite, so no buckling factor of the loads as applied lies in (0, σ] (Sylvester). It must exceed
 /// [`check_margin_needed`] of the widest envelope row, the factor's own backward error (Higham 2002, Thm 10.5).
@@ -1151,7 +1158,21 @@ pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progr
             }
         }
     }
-    let zone: Vec<usize> = (0..elements).filter(|&e| a.cell(e).iter().any(|&i| zone_node[i])).collect();
+    // SR1503: the zone in millimetres of the part: an element whose centroid is within LOCAL_ZONE x the thickness of a
+    // zone node (the nodes held hard, a suspect roller edge's, an inside edge's).
+    let zone: Vec<usize> = if found.is_empty() {
+        Vec::new()
+    } else {
+        let r = LOCAL_ZONE * thickness_of(s.mesh);
+        let zn: Vec<Vec3> = (0..nodes).filter(|&i| zone_node[i]).map(|i| a.nodes[i]).collect();
+        (0..elements)
+            .filter(|&e| {
+                let cell = a.cell(e);
+                let q = (a.nodes[cell[0]] + a.nodes[cell[1]] + a.nodes[cell[2]] + a.nodes[cell[3]]) * 0.25;
+                zn.iter().any(|&p| (q - p).mag() <= r)
+            })
+            .collect()
+    };
     let mut out = Vec::with_capacity(found.len());
     for &(j, f) in &found {
         let x = &eig.vectors[j * n..(j + 1) * n];
@@ -1248,6 +1269,49 @@ pub fn lower4(v: f64) -> String {
     out
 }
 
+/// FEA-LOCAL-SHARE (SR1503): the part's thickness, rotation-free: sqrt(12 λ_min) of the volume-weighted second moment
+/// of its elements' centroids about their mean (a box's smallest side exactly).
+pub fn thickness_of(m: &volmesh_core::VolMesh) -> f64 {
+    let (mut w, mut c) = (0.0f64, Vec3::ZERO);
+    let mut own = [0.0f64; 9];
+    let mut cs: Vec<(Vec3, f64)> = Vec::with_capacity(m.tets.len());
+    for t in &m.tets {
+        let p = [m.nodes[t[0] as usize], m.nodes[t[1] as usize], m.nodes[t[2] as usize], m.nodes[t[3] as usize]];
+        let v = libm::fabs((p[1] - p[0]).dot((p[2] - p[0]).cross(p[3] - p[0]))) / 6.0;
+        let q = (p[0] + p[1] + p[2] + p[3]) * 0.25;
+        cs.push((q, v));
+        w += v;
+        c += q * v;
+        // The tet's own second moment about its centroid: V / 20 Σ (v_i − q)(v_i − q)ᵀ (exact on a straight tet).
+        for pi in &p {
+            let d = [pi.x - q.x, pi.y - q.y, pi.z - q.z];
+            for a in 0..3 {
+                for b in 0..3 {
+                    own[3 * a + b] += v / 20.0 * d[a] * d[b];
+                }
+            }
+        }
+    }
+    if !(w > 0.0) {
+        return 0.0;
+    }
+    let c = c * (1.0 / w);
+    let mut g = [0.0f64; 9];
+    for k in 0..9 {
+        g[k] = own[k] / w;
+    }
+    for (q, v) in &cs {
+        let d = [q.x - c.x, q.y - c.y, q.z - c.z];
+        for a in 0..3 {
+            for b in 0..3 {
+                g[3 * a + b] += v * d[a] * d[b] / w;
+            }
+        }
+    }
+    let (vals, _) = jacobi_sym(&g, 3);
+    libm::sqrt(12.0 * vals[0].max(0.0))
+}
+
 /// The buckling result's sentences.
 pub fn buckling_lines(b: &Buckling) -> Vec<String> {
     let mut out = Vec::new();
@@ -1299,7 +1363,7 @@ pub fn buckling_lines(b: &Buckling) -> Vec<String> {
         for k in first..first + count {
             if b.modes[k].local {
                 out.push(format!(
-                    "mode {} is local: {:.0} % of its bending is at a held edge or a sharp corner, where the stress is singular (it shrinks as the mesh is refined): not a buckle of the part",
+                    "mode {} is local: {:.0} % of its bending lies within half the part's thickness of a held face or a sharp inside corner, where the stress does not settle: not a buckle of the part",
                     k + 1,
                     100.0 * b.modes[k].share
                 ));

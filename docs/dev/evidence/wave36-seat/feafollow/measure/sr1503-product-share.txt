@@ -1,0 +1,15 @@
+stub L 10 h 5: 615 DOF, factor 303.7879 (0.0 s), product share 1.000 local true
+stub L 10 h 3.5: 1701 DOF, factor 287.6405 (0.2 s), product share 0.933 local true
+stub L 10 h 2.5: 4131 DOF, factor 282.3212 (0.8 s), product share 1.000 local true
+stub L 20 h 5: 1107 DOF, factor 445.0050 (0.1 s), product share 0.487 local false
+stub L 20 h 3.5: 3159 DOF, factor 436.2500 (0.6 s), product share 0.421 local false
+stub L 20 h 2.5: 7803 DOF, factor 433.4878 (1.8 s), product share 0.490 local false
+flange h 4: 6804 DOF, factor 17.7740 (2.4 s), product share 0.352 local false
+flange h 3.5: 9300 DOF, factor 17.5189 (3.6 s), product share 0.330 local false
+flange h 3: 17400 DOF, factor 17.3137 (4.0 s), product share 0.348 local false
+flange h 2.5: 24552 DOF, factor 17.2502 (7.0 s), product share 0.341 local false
+flange h 2: 40098 DOF, factor 17.1100 (13.2 s), product share 0.326 local false
+flange h 1.5: 93555 DOF, factor 16.9616 (31.2 s), product share 0.340 local false
+column h 10: 1599 DOF, factor 10.8486 (0.2 s), product share 0.036 local false
+column h 7: 4425 DOF, factor 10.8210 (0.5 s), product share 0.043 local false
+column h 5: 9963 DOF, factor 10.8110 (1.2 s), product share 0.046 local false

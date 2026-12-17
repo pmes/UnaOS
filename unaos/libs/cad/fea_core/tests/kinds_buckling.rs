@@ -235,6 +235,38 @@ fn a_pulled_rod_is_checked_directly() {
     assert!(lines.iter().all(|l| !l.contains("positive definite") && !l.contains("degrees of freedom")), "N1: {lines:?}");
 }
 
+/// FEA-LOCAL-SHARE (SR1503): the zone is in millimetres of the part (elements whose centroid is within LOCAL_ZONE x its
+/// thickness of a held node or an inside edge), so the rule says the same on every mesh. The clamped stub's mode is local
+/// at h 2.5 too (the zone one element wide read 0.491 there: "buckles at 282.3 times the loads"); a thin flange's own
+/// plate buckle, its root an inside corner its whole length, is a buckle of the part on both meshes (share 0.35 / 0.33).
+/// GO-RED: the zone one element wide (the old rule) reads the stub at h 2.5 as a buckle.
+#[test]
+fn the_local_rule_holds_across_meshes() {
+    let mat = s235();
+    let m = bar(10.0, 2.5);
+    let mut s = Study::new(&m, &mat, T);
+    s.supports = vec![
+        Support::Fixed { face: name_where(&m, |x| x.z == 0.0) },
+        Support::Moved { face: name_where(&m, |x| x.z == 10.0), by: Vec3::new(0.0, 0.0, -0.01) },
+    ];
+    let b = buckle(&s, 1);
+    assert!(b.modes[0].local && b.modes[0].share > 0.9, "stub h 2.5: share {}", b.modes[0].share);
+    let lines = buckling_lines(&b);
+    assert!(lines.iter().any(|l| l.starts_with("mode 1 is local: ") && l.contains("within half the part's thickness")), "{lines:?}");
+    let p = sketch_core::Profile {
+        outer: bench::lines(&[(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (30.0, 4.0), (30.0, 6.0), (10.0, 6.0), (10.0, 10.0), (0.0, 10.0)]),
+        holes: vec![],
+    };
+    for h in [4.0, 3.5] {
+        let m = extrude_sized(&p, 40.0, h, None);
+        let mut s = Study::new(&m, &mat, T);
+        s.supports = vec![Support::Fixed { face: name_where(&m, |x| x.z == 0.0) }];
+        s.loads = vec![Load::Force { face: name_where(&m, |x| x.z == 40.0), total: Vec3::new(0.0, 0.0, -10000.0) }];
+        let b = buckle(&s, 1);
+        assert!(!b.modes[0].local && b.modes[0].share < 0.4, "flange h {h}: share {}", b.modes[0].share);
+    }
+}
+
 /// SR1502 (N2): the margin is past the factor's own backward error at the widest row the envelope road allows (computed
 /// from ENVELOPE_FLOPS, not typed), and without it a factor can pass a matrix that is NOT positive definite: the 2 x 2
 /// [[a, a], [a, c]] with c the float just under a (determinant a (c − a) < 0), for which an unshifted Cholesky
