@@ -1,0 +1,166 @@
+handlers/stria/src/nle_face/helpmore.rs:23: fn help_field(&mut self, q: &str) -> bool {
+handlers/stria/src/nle_face/helpmore.rs:31: fn help_query_line(&self, pitch: f32) -> f32 {
+handlers/stria/src/nle_face/helpmore.rs:35: fn paint_help_query(&self, lab: &mut Labels<'_>, c: &mut Canvas, l: Layout, ascent: f32) {
+handlers/stria/src/nle_face/helpmore.rs:96: fn scrub_gate(&mut self, ph: i64) -> bool {
+handlers/stria/src/nle_face/helpmore.rs:108: fn scrub_retry_tick(&mut self) -> bool {
+handlers/stria/src/nle_face/helpmore.rs:217: fn transition_len_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/helpmore.rs:290: fn target_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/helpmore.rs:309: fn picked_line(&self) -> Option<String> {
+handlers/stria/src/nle_face/helpmore.rs:324: struct PlaySync {
+handlers/stria/src/nle_face/helpmore.rs:339: fn sync_run(&mut self, live: bool) {
+handlers/stria/src/nle_face/helpmore.rs:352: fn sync_mark(&mut self, ph: i64) {
+handlers/stria/src/nle_face/helpmore.rs:498: enum BgJob {
+handlers/stria/src/nle_face/helpmore.rs:506: enum BgDone {
+handlers/stria/src/nle_face/helpmore.rs:513: struct Bg {
+handlers/stria/src/nle_face/helpmore.rs:579: fn ask_head(&mut self, tl: &Timeline, src: timeline_core::SourceId, src_in: i64) -> bool {
+handlers/stria/src/nle_face/helpmore.rs:602: fn ask_scan(&mut self, id: timeline_core::SourceId) -> bool {
+handlers/stria/src/nle_face/helpmore.rs:616: fn bg_busy(&self) -> bool {
+handlers/stria/src/nle_face/helpmore.rs:623: fn drain_bg(&mut self, block: bool, reloaded: &[(timeline_core::SourceId, u64)]) { // STRIAPROXYWATCH (SR9079): `reloaded` judges each result's generation
+handlers/stria/src/nle_face/helpmore.rs:710: fn marker_tc(&self, t: i64) -> String {
+handlers/stria/src/nle_face/helpmore.rs:715: fn marker_style_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/helpmore.rs:762: fn gain_track(&self, v: &str) -> Option<usize> {
+handlers/stria/src/nle_face/helpmore.rs:766: fn track_flag_face_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/helpmore.rs:789: use timeline_core::face::REDO_SEP; // STRIAUNDOTHREE (SR9027); STRIAFACEHISTORY (SR1318): timeline_core::face's
+handlers/stria/src/nle_face/helpmore.rs:807: fn watch_arm(&mut self) {
+handlers/stria/src/nle_face/helpmore.rs:819: fn watch_sources(&mut self, msg: Option<&SMessage>) { // STRIAPROXYWORKERSCAN (SR9132): `None` is the clock's idle scan (file tail)
+handlers/stria/src/nle_face/helpmore.rs:893: fn bin_range_paint(&self, px: Vec<u8>) -> Vec<u8> {
+handlers/stria/src/nle_face/helpmore.rs:1017: job: Option<NormalizeJob>, seen: Option<(&'static str, Vec<String>)>, // STRIASTALEWITNESS (SR9209): the last joined scan's kind and its stale reels (file tail)
+handlers/stria/src/nle_face/helpmore.rs:1021: struct NormalizeJob {
+handlers/stria/src/nle_face/helpmore.rs:1033: fn normalize_peak(&mut self, track: usize, c: Clip, ns: std::ops::Range<i64>, target: i32, os: u32) -> Result<Option<f32>, String> {
+handlers/stria/src/nle_face/helpmore.rs:1047: fn normalize_finish(&mut self, peak: f32, target: i32, os: u32) -> Result<String, String> {
+handlers/stria/src/nle_face/jklmore.rs:19: struct ShuttleStretch {
+handlers/stria/src/nle_face/jklmore.rs:62: fn reversed_frames(stereo: &[f32]) -> Vec<f32> {
+handlers/stria/src/nle_face/jklmore.rs:72: fn reverse_tick(&mut self, ph: i64) -> bool {
+handlers/stria/src/nle_face/jklmore.rs:328: fn click_burst(&mut self) {
+handlers/stria/src/nle_face/jklmore.rs:333: fn scrub_tick(&mut self, ph: i64) {
+handlers/stria/src/nle_face/jklmore.rs:341: fn scrub_due(&self) -> bool {
+handlers/stria/src/nle_face/jklmore.rs:349: fn scrub_metered(&self) -> bool {
+handlers/stria/src/nle_face/jklmore.rs:454: fn preset_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/jklmore.rs:520: fn preview_meter_input(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/jklmore.rs:619: fn roll_tool_note(&self) -> Option<String> {
+handlers/stria/src/nle_face/jklmore.rs:663: struct SlipHold {
+handlers/stria/src/nle_face/jklmore.rs:672: fn slip_word(&mut self, v: &str) -> Result<(), EditError> {
+handlers/stria/src/nle_face/jklmore.rs:682: fn slipmore_hold_check(&mut self) {
+handlers/stria/src/nle_face/jklmore.rs:697: fn slipmore_target<'a>(drag: Option<Drag>, shown: Option<&'a EditorState>, hold: Option<&SlipHold>, st: &'a EditorState) -> Option<((usize, usize, Clip), &'a Ti
+handlers/stria/src/nle_face/jklmore.rs:710: fn slipmore_slide(drag: Option<Drag>, hold: Option<&SlipHold>) -> bool {
+handlers/stria/src/nle_face/jklmore.rs:716: fn slip_cells(tl: &Timeline, track: usize, idx: usize, slide: bool) -> Option<[Option<(Timeline, i64)>; 2]> {
+handlers/stria/src/nle_face/jklmore.rs:776: fn offer_kept_autosave(&mut self) {
+handlers/stria/src/nle_face/jklmore.rs:801: fn list_entry_note(r: &ExportRequest) -> String {
+handlers/stria/src/nle_face/jklmore.rs:809: fn drop_queue_on_cancel(&mut self) {
+handlers/stria/src/nle_face/jklmore.rs:817: fn waiting_note(&self) -> String {
+handlers/stria/src/nle_face/jklmore.rs:840: fn crop_drag_on(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/jklmore.rs:871: fn history_pick(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/jklmore.rs:879: fn history_road(&mut self, msg: &SMessage, preview: bool) -> Option<timeline_core::face::Picked> {
+handlers/stria/src/nle_face/jklmore.rs:895: fn history_picked(&mut self, msg: &SMessage, p: timeline_core::face::Picked) -> Option<bool> {
+handlers/stria/src/nle_face/jklmore.rs:923: fn gaps_more_note_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/jklmore.rs:952: fn gaps_three_note_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/jklmore.rs:983: fn video_of(tl: &Timeline) -> Timeline {
+handlers/stria/src/nle_face/jklmore.rs:992: fn video_hit(&mut self, tl: &Timeline, t: i64) -> bool {
+handlers/stria/src/nle_face/jklmore.rs:1002: fn played(&mut self, tl: &Timeline, ph: i64, end: i64) {
+handlers/stria/src/nle_face/keymapstore.rs:36: fn clipboard_key(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/keymapstore.rs:66: fn keep_foreign_autosave(&mut self, doc: &std::path::Path) -> Result<(), String> {
+handlers/stria/src/nle_face/keymapstore.rs:88: fn recover_generation(v: &str) -> Option<usize> {
+handlers/stria/src/nle_face/keymapstore.rs:125: fn track_order_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/keymapstore.rs:149: fn proxy_gate(c: &AtomicBool, hold: Option<u64>, k: u64) -> Result<(), ExportError> {
+handlers/stria/src/nle_face/keymapstore.rs:163: fn proxy_words(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/keymapstore.rs:213: fn proxy_next(&mut self) {
+handlers/stria/src/nle_face/keymapstore.rs:246: fn proxy_auto(&mut self) {
+handlers/stria/src/nle_face/keymapstore.rs:282: fn jump_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/keymapstore.rs:312: fn laid_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/keymapstore.rs:342: fn gaps_all_note_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/keymapstore.rs:493: fn undo_jump_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/keymapstore.rs:517: struct LabelCache {
+handlers/stria/src/nle_face/keymapstore.rs:575: fn shaped(style: &TextStyle, cache: Option<&LabelCache>, s: &str) -> std::sync::Arc<text_host::line::Line> {
+handlers/stria/src/nle_face/keymapstore.rs:581: fn paint_labelled(st: &EditorState, l: Layout, order: PixelOrder, lab: Option<Labels<'_>>, preview: Option<&Still>, peaks: Option<&dyn view::PeakSource>) -> Vec
+handlers/stria/src/nle_face/keymapstore.rs:693: fn xform_note_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/ripplethree.rs:25: fn ripple_all_note(&self) -> Option<String> {
+handlers/stria/src/nle_face/ripplethree.rs:42: fn slipthree_cells(tl: &Timeline, track: usize, idx: usize, slide: bool, two: [Option<(Timeline, i64)>; 2]) -> Vec<Option<(Timeline, i64)>> {
+handlers/stria/src/nle_face/ripplethree.rs:55: fn slipthree_split(cells: &[Option<Still>]) -> Option<Still> {
+handlers/stria/src/nle_face/ripplethree.rs:66: fn slipthree_tcs(cells: &[Option<(Timeline, i64)>]) -> Vec<Option<String>> {
+handlers/stria/src/nle_face/ripplethree.rs:97: fn slipthree_paint_tc(&self, px: Vec<u8>, l: Layout, role: Role) -> Vec<u8> {
+handlers/stria/src/nle_face/ripplethree.rs:227: struct BandPx {
+handlers/stria/src/nle_face/ripplethree.rs:240: fn band(&self, l: Layout, order: Order, still: Option<&Still>, moving: bool, paint: impl Fn(Option<&Still>) -> Vec<u8>) -> Vec<u8> {
+handlers/stria/src/nle_face/ripplethree.rs:348: fn export_chapters(&self, range: &Option<std::ops::Range<i64>>) -> String {
+handlers/stria/src/nle_face/ripplethree.rs:376: fn headed(&self, v: &str) -> String {
+handlers/stria/src/nle_face/ripplethree.rs:404: fn spared(&self, k: &(timeline_core::SourceId, i64)) -> bool {
+handlers/stria/src/nle_face/ripplethree.rs:409: fn begin_paint(&mut self) {
+handlers/stria/src/nle_face/ripplethree.rs:486: fn marker_jump_name(&self, t: i64) -> String {
+handlers/stria/src/nle_face/ripplethree.rs:492: fn marker_marks_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/ripplethree.rs:530: fn xform_drag_on(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/ripplethree.rs:555: fn picture_road(&mut self, msg: &SMessage, road: fn(&timeline_core::face::Event, &mut timeline_core::face::State, &mut EditorState, &mut timeline_core::face::Pr
+handlers/stria/src/nle_face/ripplethree.rs:575: fn preview_at<'p>(&self, picture: &'p mut dyn FnMut(&EditorState) -> Option<(u32, u32)>) -> timeline_core::face::PreviewAt<'p> {
+handlers/stria/src/nle_face/ripplethree.rs:579: fn still_size(&self) -> Option<(u32, u32)> {
+handlers/stria/src/nle_face/ripplethree.rs:593: fn preview_history_input(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/ripplethree.rs:605: fn opacity_key_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/ripplethree.rs:635: fn preview_shown(st: &EditorState, sources: &Sources) -> Result<Option<Still>, RenderError> {
+handlers/stria/src/nle_face/ripplethree.rs:756: fn normalize_lufs_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/ripplethree.rs:796: fn normalize_lufs_finish(&mut self, r: crate::nle::LoudnessReading, target: i32) -> Result<String, String> {
+handlers/stria/src/nle_face/ripplethree.rs:803: fn normalize_lufs_say(&mut self, r: Result<String, String>) -> bool {
+handlers/stria/src/nle_face/ripplethree.rs:838: struct PlayPace {
+handlers/stria/src/nle_face/ripplethree.rs:857: fn pace(&mut self, end: i64) {
+handlers/stria/src/nle_face/ripplethree.rs:925: fn pace_run(&mut self, live: bool) {
+handlers/stria/src/nle_face/ripplethree.rs:1053: fn env_face_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/titlestyleface.rs:17: fn title_style_note(&mut self, v: &str) {
+handlers/stria/src/nle_face/titlestyleface.rs:35: fn xform_handles(&self, st: &EditorState, l: Layout, role: Role) -> Option<view::XformDrag> {
+handlers/stria/src/nle_face/titlestyleface.rs:86: use timeline_core::face::src_ruler_band;
+handlers/stria/src/nle_face/titlestyleface.rs:91: fn paint_source_ruler(px: Vec<u8>, l: Layout, order: PixelOrder, st: &EditorState) -> Vec<u8> {
+handlers/stria/src/nle_face/titlestyleface.rs:114: fn source_tick(&mut self) -> Option<bool> {
+handlers/stria/src/nle_face/titlestyleface.rs:124: fn source_ruler_input(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/titlestyleface.rs:258: fn transition_step_note(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/titlestyleface.rs:275: fn env_curve_face_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/titlestyleface.rs:303: fn source_drag_input(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/titlestyleface.rs:415: fn export_dir(&self, dir: Option<&str>) -> Result<std::path::PathBuf, String> {
+handlers/stria/src/nle_face/titlestyleface.rs:424: fn choice_range(&self, c: &export_core::words::Choice) -> Result<Option<std::ops::Range<i64>>, String> {
+handlers/stria/src/nle_face/titlestyleface.rs:433: fn export_marker_ranges(&self) -> (Vec<(String, String, std::ops::Range<i64>)>, usize) {
+handlers/stria/src/nle_face/titlestyleface.rs:447: fn export_marker_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/titlestyleface.rs:559: fn stale_in(reloaded: &[(timeline_core::SourceId, u64)], src: Option<timeline_core::SourceId>, sgen: u64) -> bool {
+handlers/stria/src/nle_face/titlestyleface.rs:565: fn sources_stale(&self, src: Option<timeline_core::SourceId>, sgen: u64) -> bool {
+handlers/stria/src/nle_face/titlestyleface.rs:569: fn bg_lease(&mut self) {
+handlers/stria/src/nle_face/titlestyleface.rs:578: fn bg_release(&mut self) {
+handlers/stria/src/nle_face/titlestyleface.rs:585: fn proxy_stale(&mut self, j: &mut ProxyJob) -> bool {
+handlers/stria/src/nle_face/titlestyleface.rs:630: struct LufsRun {
+handlers/stria/src/nle_face/titlestyleface.rs:695: fn normalize_lufs_many(&mut self, target: i32) -> Option<Result<String, String>> {
+handlers/stria/src/nle_face/titlestyleface.rs:732: fn normalize_peak_many(&mut self, target: i32, os: u32) -> Option<Result<String, String>> {
+handlers/stria/src/nle_face/titlestyleface.rs:764: fn normalize_lufs_many_finish(&mut self, run: Option<&LufsRun>, rs: Vec<Option<crate::nle::LoudnessReading>>, target: i32) -> Result<String, String> {
+handlers/stria/src/nle_face/titlestyleface.rs:769: fn normalize_peak_many_finish(&mut self, run: Option<&LufsRun>, ps: Vec<Option<f32>>, target: i32, os: u32) -> Result<String, String> {
+handlers/stria/src/nle_face/titlestyleface.rs:823: fn pace_tail(&mut self, at: i64) -> bool {
+handlers/stria/src/nle_face/titlestyleface.rs:845: fn pace_clear(&mut self) {
+handlers/stria/src/nle_face/titlestyleface.rs:862: fn pace_queued(&mut self) {
+handlers/stria/src/nle_face/helpmore.rs:1017: (field seen) pub(super) job: Option<NormalizeJob>, seen: Option<(&'static str, Vec<String>)>, // STRIASTALEWITNESS (SR9209): the last
+handlers/stria/src/nle_face/helpmore.rs:325: clock: Option<gneiss_pal::dsp::avsync::AudioClock>,
+handlers/stria/src/nle_face/helpmore.rs:327: meter: gneiss_pal::dsp::avsync::DriftMeter,
+handlers/stria/src/nle_face/helpmore.rs:516: out: u32,
+handlers/stria/src/nle_face/helpmore.rs:517: heads: Vec<(timeline_core::SourceId, i64)>,
+handlers/stria/src/nle_face/helpmore.rs:519: lease: Option<(Arc<Sources>, u64)>, // STRIAPROXYWATCH (SR9079): the face's parked clone and generation, taken at a paint, released by a reload
+handlers/stria/src/nle_face/helpmore.rs:520: gone: Arc<std::sync::Mutex<std::collections::BTreeSet<(timeline_core::SourceId, i64)>>>, // STRIATHUMBSBGCANCEL (SR9935): the in-flight heads the last served pa
+handlers/stria/src/nle_face/helpmore.rs:521: dropped: u32, // STRIATHUMBSBGCANCEL (SR9935): the heads answered `Dropped` so far (file tail)
+handlers/stria/src/nle_face/helpmore.rs:1024: clip: Clip,
+handlers/stria/src/nle_face/jklmore.rs:26: fn new(hz: u32) -> ShuttleStretch {
+handlers/stria/src/nle_face/jklmore.rs:30: fn set_rate(&mut self, r: f64) {
+handlers/stria/src/nle_face/jklmore.rs:42: fn reset(&mut self) {
+handlers/stria/src/nle_face/jklmore.rs:49: fn run(&mut self, stereo: &[f32]) -> Vec<f32> {
+handlers/stria/src/nle_face/keymapstore.rs:558: fn width(&self, style: &TextStyle, s: &str) -> f32 {
+handlers/stria/src/nle_face/keymapstore.rs:562: fn metrics(&self, style: &TextStyle) -> (f32, f32, f32) {
+handlers/stria/src/nle_face/ripplethree.rs:839: queue: std::collections::VecDeque<(i64, i64, Option<Still>)>,
+handlers/stria/src/nle_face/ripplethree.rs:841: next: Option<i64>,
+handlers/stria/src/nle_face/ripplethree.rs:842: on: Option<(i64, i64)>,
+handlers/stria/src/nle_face/ripplethree.rs:843: fresh: bool,
+handlers/stria/src/nle_face/ripplethree.rs:844: held: bool,
+handlers/stria/src/nle_face/titlestyleface.rs:632: watches: Vec<crate::nle::LoudnessWatch>,
+handlers/stria/src/nle_face/titlestyleface.rs:633: clips: Vec<((usize, usize), Clip)>,
+handlers/stria/src/nle_face/titlestyleface.rs:634: total: u64,
+handlers/stria/src/nle_face/titlestyleface.rs:640: fn new(clips: &[((usize, usize), Clip)], watched: bool) -> LufsRun {
+handlers/stria/src/nle_face/titlestyleface.rs:647: fn cancelled(&self) -> bool {
+handlers/stria/src/nle_face/titlestyleface.rs:651: fn done(&self) -> u64 {
+handlers/stria/src/nle_face/helpmore.rs:1026: (field lufs) os: u32, lufs: Option<LufsRun>, sgen: u64, // STRIANORMALIZESTALE (SR9168): the sources generation at the scan's clone (
+handlers/stria/src/nle_face/ripplethree.rs:845: (field small) queued_max: usize, tail: usize, small: Vec<(i64, u32, u32)>, // STRIAPACETAIL (SR9087): the drain ticks at the end, and 
+handlers/stria/src/nle_face/ripplethree.rs:845: (field tail) queued_max: usize, tail: usize, pub(super) small: Vec<(i64, u32, u32)>, // STRIAPACETAIL (SR9087): the drain ticks at th
+handlers/stria/src/nle_face/helpmore.rs:514: tx: std::sync::mpsc::Sender<BgJob>,
+handlers/stria/src/nle_face/helpmore.rs:515: rx: std::sync::mpsc::Receiver<BgDone>,
+handlers/stria/src/nle_face/helpmore.rs:518: scans: Vec<timeline_core::SourceId>,
+handlers/stria/src/nle_face/helpmore.rs:1022: track: usize,
+handlers/stria/src/nle_face/helpmore.rs:1023: index: usize,
+handlers/stria/src/nle_face/helpmore.rs:1025: target: i32,
+handlers/stria/src/nle_face/helpmore.rs:1026: os: u32, pub(super) lufs: Option<LufsRun>, sgen: u64, // STRIANORMALIZESTALE (SR9168): the sources generation at the scan's clone (file tail); STRIANORMALIZELUF
+handlers/stria/src/nle_face/helpmore.rs:1027: handle: std::thread::JoinHandle<Result<Option<NormalizeRead>, String>>, // STRIANORMALIZELUFS (SR9054): a peak or a loudness reading (file tail)
+handlers/stria/src/nle_face/helpmore.rs:1026: (field sgen) pub(super) os: u32, pub(super) lufs: Option<LufsRun>, sgen: u64, // STRIANORMALIZESTALE (SR9168): the sources generation
