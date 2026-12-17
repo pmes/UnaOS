@@ -116,11 +116,11 @@ impl FrameSink for Plane<'_> {
 
 /// What the old Player did: the open line, the frames (ordinal, pts, size, md5), the heard PCM (md5 per second of
 /// stereo f32 LE, and its length), the meters, and the tick sequence (run-length).
-fn scenario(out: &mut String, name: &str, file: &[u8], rate: Option<u32>, seek_ns: Option<i64>, planes: bool) {
+fn scenario(out: &mut String, name: &str, file: &[u8], rate: Option<u32>, seek_ns: Option<i64>, planes: bool, door: Door) {
     let time = ManualTime::new();
     let cap = rate.map(Cap::new);
     let aout: Option<Box<dyn AudioOut>> = cap.clone().map(|c| Box::new(c) as Box<dyn AudioOut>);
-    let mut p = Player::open(file.to_vec(), Arc::new(time.clone()), aout, DISPLAY_HZ).expect("the old Player opens it");
+    let mut p = door.open(name, file, Arc::new(time.clone()), aout);
     writeln!(out, "== {name}{}{}", seek_ns.map_or(String::new(), |s| format!(" seek {s}")), if planes { " planes" } else { "" }).unwrap();
     writeln!(out, "info {}", open_line(p.info())).unwrap();
     if let Some(s) = seek_ns {
@@ -253,16 +253,48 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
 
 /// Every scenario, in order: the golden's whole text.
 fn record() -> String {
+    record_through(Door::Bytes)
+}
+
+/// PLAYERFACE-FILE-DOOR (LEDGER SR1533): which door the scenarios open by. `Bytes`: bytes in hand (`Player::open`, a
+/// memory open), the door the golden was recorded through. `File`: the door a user's file takes (media_bus `open`): the
+/// file written to disk, `file_at::open`, `Opened::from_source` (the source open: a paged table, the bare door over the
+/// same source), `Player::open_opened`.
+#[derive(Clone, Copy)]
+enum Door {
+    Bytes,
+    File,
+}
+
+impl Door {
+    fn open(self, name: &str, file: &[u8], time: Arc<ManualTime>, aout: Option<Box<dyn AudioOut>>) -> Player {
+        match self {
+            Door::Bytes => Player::open(file.to_vec(), time, aout, DISPLAY_HZ).expect("the old Player opens it"),
+            Door::File => {
+                let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("playerface-file-door");
+                std::fs::create_dir_all(&dir).unwrap();
+                let path = dir.join(name.replace(|c: char| !c.is_ascii_alphanumeric(), "_"));
+                std::fs::write(&path, file).unwrap();
+                let src = stria::file_at::open(&path).expect("the file opens");
+                let o = stria::media_open::Opened::from_source(src).expect("the file door opens it");
+                Player::open_opened(o, time, aout, DISPLAY_HZ).expect("the Player plays the file door's open")
+            }
+        }
+    }
+}
+
+/// SR1533: every scenario through `door`, the golden's whole text.
+fn record_through(door: Door) -> String {
     let mut out = String::new();
     writeln!(out, "# PLAYERFACE golden (LEDGER SR1453): the OLD Player, recorded at the commit named in the evidence (docs/dev/evidence/wave36-seat/playerface/). Never regenerated from the new path.").unwrap();
     writeln!(out, "# Not recorded here (vectors absent from the tree, or a road of its own): Opus in WebM (audio.rs builds it from audio_core's opus .bit KATs), the HEVC KAT and AV1 reels (vectors not in the tree), MSE live (stage 5 records its own golden).").unwrap();
     let cases = cases();
     for (name, file, rate) in &cases {
-        scenario(&mut out, name, file, *rate, None, false);
-        scenario(&mut out, name, file, *rate, Some(700_007_000), false);
+        scenario(&mut out, name, file, *rate, None, false, door);
+        scenario(&mut out, name, file, *rate, Some(700_007_000), false, door);
     }
     for (name, file, rate) in cases.iter().filter(|c| c.0.starts_with("pattern")) {
-        scenario(&mut out, name, file, *rate, None, true);
+        scenario(&mut out, name, file, *rate, None, true, door);
     }
     out
 }
@@ -286,6 +318,20 @@ fn playerface_golden_old_player() {
         let first = got.lines().zip(want.lines()).position(|(a, b)| a != b);
         panic!("the Player differs from its golden at line {:?}:\n got: {:?}\nwant: {:?}", first.map(|i| i + 1), first.and_then(|i| got.lines().nth(i)), first.and_then(|i| want.lines().nth(i)));
     }
+}
+
+/// PLAYERFACE-FILE-DOOR (LEDGER SR1533): the same scenarios opened from a file on disk through the door a user's file
+/// takes (`file_at::open` -> `Opened::from_source` -> `Player::open_opened`, media_bus's own), compared line for line
+/// against the SAME golden file. Never records: the golden is the old Player's, written once (SR1453).
+#[test]
+fn playerface_golden_through_the_file_door() {
+    let got = record_through(Door::File);
+    let want = std::fs::read_to_string(golden_path()).expect("tests/golden/playerface.txt");
+    if got != want {
+        let first = got.lines().zip(want.lines()).position(|(a, b)| a != b);
+        panic!("the file door differs from the golden at line {:?}:\n got: {:?}\nwant: {:?}", first.map(|i| i + 1), first.and_then(|i| got.lines().nth(i)), first.and_then(|i| want.lines().nth(i)));
+    }
+    assert_eq!(got.lines().count(), want.lines().count(), "as many lines");
 }
 
 // ---- SR1453, the SOURCE half: the Player's ONE open handed to the editor's Sources ----
