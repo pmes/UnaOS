@@ -399,9 +399,22 @@ pub(crate) struct Vid {
     /// SWAPBACK-NLECACHE (SR388): the reel's slot this run's decoder and swap go back to when it closes.
     park: ReelPark,
     pending: VecDeque<Frame>,
+    /// PLAYERFACE (SR1454): per pending frame, whether the real decoder made it (not the stand-in); the last popped one's.
+    pending_real: VecDeque<bool>,
+    last_real: bool,
+    /// PLAYERFACE (SR1454): the Player's runs: where a presented picture says which decoder made it (1 real, 2 stand-in).
+    shown: Option<Arc<std::sync::atomic::AtomicU8>>,
+    /// PLAYERFACE (SR1454, C6): the Player's runs answer a transient `Busy` read as the renderer's "not yet" (the cursor
+    /// kept, asked again next refresh, as the old pump did); `busy` marks the refusal `pull` is returning.
+    busy_waits: bool,
+    busy: bool,
+    src: SourceId,
     done: bool,
     /// STRIARENDER (SR1361): the run decodes the source's attached proxy (its size seeded, no size line per paint).
     proxied: bool,
+    /// RENDER-PLANES-HOST (SR1454): the run's pictures offer their 8-bit 4:2:0 planes (the Player's road only: the
+    /// export's sink takes planes too, and its bytes stay the RGBA road's).
+    planes: bool,
 }
 
 impl Vid {
@@ -421,26 +434,38 @@ impl Vid {
         if let Some(hit) = swap.reseed(&mut dec, track, &cursor, origin + key_ns) { // SWAPBACKSEEK (SR353): the run's keyframe with every set in effect there
             log::info!("[STRIA] :: nle reseed reel={} cache={}", src.0, if hit { "hit" } else { "miss" });
         }
-        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), done: false, proxied: false })
+        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), pending_real: VecDeque::new(), last_real: true, shown: None, busy_waits: false, busy: false, src, done: false, proxied: false, planes: false })
     }
     fn pull(&mut self) -> Result<Option<Frame>, RenderError> {
         loop {
             if let Some(f) = self.pending.pop_front() {
+                self.last_real = self.pending_real.pop_front().unwrap_or(true);
                 return Ok(Some(f));
             }
             if self.done {
                 return Ok(None);
             }
-            match self.cursor.try_next_packet().map_err(|e| RenderError::Demux(e.to_string()))? { // DEMUX-READ-SPANS (SR1427): a read fault named, the cursor kept
+            let next = match self.cursor.try_next_packet() {
+                Err(gneiss_pal::dsp::demux::Error::Read(gneiss_pal::dsp::demux::ReadFault::Busy(why))) if self.busy_waits => {
+                    self.busy = true; // PLAYERFACE (SR1454, C6): transient: "not yet" ([`Vid`]'s VideoRun pull)
+                    return Err(RenderError::Demux(format!("read busy: {why}")));
+                }
+                r => r,
+            };
+            match next.map_err(|e| RenderError::Demux(e.to_string()))? { // DEMUX-READ-SPANS (SR1427): a read fault named, the cursor kept
                 Some(p) if p.track == self.track_id => {
                     let d = self.swap.decode(&mut self.dec, &self.track, &p).map_err(|e| RenderError::Decode(e.to_string()))?;
                     self.stood_in |= d.swap == Some(Swap::ToStandIn);
+                    let real = self.dec.is_real();
+                    self.pending_real.extend(d.frames.iter().map(|_| real));
                     self.pending.extend(d.frames);
                 }
                 Some(_) => {}
                 None => {
                     self.done = true;
-                    self.pending.extend(self.dec.flush());
+                    let (real, tail) = (self.dec.is_real(), self.dec.flush());
+                    self.pending_real.extend(tail.iter().map(|_| real));
+                    self.pending.extend(tail);
                 }
             }
         }
@@ -2799,6 +2824,20 @@ pub(crate) struct HostPic {
     f: std::sync::Arc<Frame>,
     colour: Option<gneiss_pal::dsp::demux::colour::Colour>,
     chroma: gneiss_pal::dsp::video::Chroma,
+    /// RENDER-PLANES-HOST (SR1454): its run is the Player's ([`Vid`]'s `planes`).
+    planes: bool,
+    /// PLAYERFACE (SR1454): the real decoder made it, and (the Player's runs) where its presentation says so.
+    real: bool,
+    shown: Option<Arc<std::sync::atomic::AtomicU8>>,
+}
+
+impl HostPic {
+    /// PLAYERFACE (SR1454): its bytes are being taken for presentation: say which decoder made it.
+    fn mark(&self) {
+        if let Some(s) = &self.shown {
+            s.store(if self.real { 1 } else { 2 }, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
 }
 
 impl timeline_core::render::Picture for HostPic {
@@ -2812,19 +2851,33 @@ impl timeline_core::render::Picture for HostPic {
         self.f.width as usize * self.f.height as usize * 4
     }
     fn rgba_into(&self, out: &mut [u8]) {
+        self.mark();
         out.copy_from_slice(&self.f.to_rgba_colour(self.colour.as_ref(), self.chroma));
     }
     /// RENDER-PASSTHROUGH (SR1465): the conversion's own buffer handed over (the same bytes `rgba_into` copies).
     fn rgba_owned(&self) -> Option<Vec<u8>> {
+        self.mark();
         Some(self.f.to_rgba_colour(self.colour.as_ref(), self.chroma))
+    }
+    /// RENDER-PLANES-HOST (SR1454): an 8-bit 4:2:0 picture of the Player's run as its planes and its track's colour, as the
+    /// old Player's `show` offered them; any other picture (RGBA, high depth), or a run not the Player's: RGBA only.
+    fn planes(&self) -> Option<timeline_core::render::Planes<'_>> {
+        if !self.planes {
+            return None;
+        }
+        self.mark();
+        match &self.f.pixels {
+            gneiss_pal::dsp::video::Pixels::I420 { y, u, v, y_stride, uv_stride } => Some(timeline_core::render::Planes { w: self.f.width, h: self.f.height, y, u, v, y_stride: *y_stride, uv_stride: *uv_stride, colour: self.colour }),
+            _ => None,
+        }
     }
 }
 
 impl timeline_core::render::VideoRun for Vid {
     type Pic = HostPic;
     fn pull(&mut self) -> Result<Option<HostPic>, timeline_core::render::Error> {
-        let f = Vid::pull(self).map_err(to_core)?;
-        Ok(f.map(|f| HostPic { f: std::sync::Arc::new(f), colour: self.track.colour, chroma: gneiss_pal::dsp::video::chroma_of(&self.track) }))
+        let f = Vid::pull(self).map_err(|e| if std::mem::take(&mut self.busy) { timeline_core::render::Error::Growing { src: self.src, what: timeline_core::render::NOT_YET } } else { to_core(e) })?;
+        Ok(f.map(|f| HostPic { f: std::sync::Arc::new(f), colour: self.track.colour, chroma: gneiss_pal::dsp::video::chroma_of(&self.track), planes: self.planes, real: self.last_real, shown: self.shown.clone() }))
     }
     fn track_size(&self) -> (u32, u32) {
         (self.track.width, self.track.height)
@@ -3396,33 +3449,198 @@ impl Sources {
 
 // ---- PLAYERFACE (LEDGER SR1454's road; SR1465's profile): the Player's renderer (named tail block) ----
 
-/// PLAYERFACE: the Player's renderer over its one-clip timeline ([`Sources::from_opened`]): source cadence (the source's
-/// own picture times), windowed (LONGPLAY: a 2 s horizon, 1 s kept behind), from `from` (ns) to the end. A seek is a new
-/// road from the target (LONGPLAY-SEEK: no in-renderer seek).
-pub struct PlayerRoad<'a> {
-    host: Host<'a>,
-    r: timeline_core::render::Renderer<Host<'a>>,
+/// PLAYERFACE (SR1454): the Player's one-clip timeline and Sources, OWNED (the Player holds its road), lending the editor's
+/// [`Host`] for each call; every answer is `Host`'s.
+pub(crate) struct OwnedHost {
+    parts: (Timeline, Sources),
+    /// PLAYERFACE (SR1454): a reel whose track states no size and that the test-pattern stand-in draws: the stand-in's
+    /// own size (`TestPattern`: the track's sides, at least 64 x 48), what its pictures are (the old Player showed them).
+    stand_in_size: Vec<(SourceId, (u32, u32))>,
+    /// PLAYERFACE (SR1454): which decoder made the picture last presented (0 none yet, 1 real, 2 stand-in).
+    shown: Arc<std::sync::atomic::AtomicU8>,
 }
 
-/// PLAYERFACE: the road's horizon and keep-back (ns ticks).
+impl OwnedHost {
+    fn host(&self) -> Host<'_> {
+        Host { s: &self.parts.1, tl: &self.parts.0 }
+    }
+}
+
+impl SourceIndex for OwnedHost {
+    fn duration(&self, src: SourceId) -> Option<i64> {
+        self.host().duration(src)
+    }
+    fn keyframe_ns(&self, src: SourceId, kind: Kind, t_ns: i64) -> Option<i64> {
+        self.host().keyframe_ns(src, kind, t_ns)
+    }
+    fn picture_times(&self, src: SourceId, from_ns: i64, to_ns: i64) -> Option<Vec<i64>> {
+        self.host().picture_times(src, from_ns, to_ns)
+    }
+}
+
+impl timeline_core::render::Source for OwnedHost {
+    type V = Vid;
+    type A = HostAud;
+    fn facts(&self, tl: &Timeline, src: SourceId) -> Option<timeline_core::render::Facts> {
+        let mut f = self.host().facts(tl, src)?;
+        if let (Some(v), Some(&(_, (w, h)))) = (f.video.as_mut(), self.stand_in_size.iter().find(|(id, _)| *id == src)) {
+            (v.w, v.h, v.pic_bytes) = (w, h, w as usize * h as usize * 4);
+        }
+        Some(f)
+    }
+    fn open_video(&mut self, src: SourceId, key_ns: i64, proxy: bool) -> Result<Vid, timeline_core::render::Error> {
+        let mut v = self.host().open_video(src, key_ns, proxy)?;
+        v.planes = true; // RENDER-PLANES-HOST (SR1454): the Player's runs offer planes
+        v.shown = Some(self.shown.clone()); // PLAYERFACE (SR1454): its presented pictures say which decoder made them
+        v.busy_waits = true; // PLAYERFACE (SR1454, C6): a transient Busy is "not yet", never the stop
+        Ok(v)
+    }
+    fn open_audio(&mut self, src: SourceId, key_ns: i64, channels: u16) -> Result<HostAud, timeline_core::render::Error> {
+        self.host().open_audio(src, key_ns, channels)
+    }
+    fn title(&mut self, text: &str, style: &timeline_core::TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
+        self.host().title(text, style, w, h)
+    }
+    fn seq_usable(&self, src: SourceId, n: u64) -> bool {
+        self.host().seq_usable(src, n)
+    }
+    fn seq_exists(&self, src: SourceId, n: u64) -> bool {
+        self.host().seq_exists(src, n)
+    }
+    fn seq_skipped(&self, src: SourceId, n: u64) -> bool {
+        self.host().seq_skipped(src, n)
+    }
+    fn seq_skip(&mut self, src: SourceId, n: u64, e: &timeline_core::render::Error) -> bool {
+        self.host().seq_skip(src, n, e)
+    }
+    fn seq_kept(&mut self, src: SourceId, n: u64, i: usize) -> Option<(u32, u32, Vec<u8>)> {
+        self.host().seq_kept(src, n, i)
+    }
+    fn seq_read(&mut self, src: SourceId, n: u64, i: usize) -> Result<(u32, u32, Vec<u8>), timeline_core::render::Error> {
+        self.host().seq_read(src, n, i)
+    }
+    fn event(&mut self, e: timeline_core::render::Event) {
+        self.host().event(e)
+    }
+}
+
+/// PLAYERFACE: the Player's renderer over its one-clip timeline ([`Sources::from_opened`]): source cadence (the source's
+/// own picture times), windowed (LONGPLAY: a 2 s horizon, 1 s kept behind), from `from` (ns) to the end. A seek is a new
+/// road from the target over the same parts (LONGPLAY-SEEK: no in-renderer seek; [`PlayerRoad::into_parts`]).
+/// PLAYERFACE (SR1454, the coordinator's ruling): where source cadence refuses the file's edit list (a clip at another
+/// speed or reversed: `CadenceRefusal::Speed` / `Reverse`), the road falls back to GRID cadence for that file, on the same
+/// list re-laid at the stream's own frame rate ([`regrid`]), rather than refusing a playable file.
+pub struct PlayerRoad {
+    src: OwnedHost,
+    r: timeline_core::render::Renderer<OwnedHost>,
+    /// The video track's clips and the timeline's tick (a shown step's source time: `Clip::src_at`).
+    clips: Vec<timeline_core::Clip>,
+    tb: Timebase,
+    cadence: timeline_core::render::Cadence,
+}
+
+/// PLAYERFACE: the road's horizon and keep-back (ns).
 pub const PLAYER_WINDOW_NS: i64 = 2_000_000_000;
 pub const PLAYER_KEEP_BACK_NS: i64 = 1_000_000_000;
 
-impl<'a> PlayerRoad<'a> {
-    pub fn open(tl: &'a Timeline, sources: &'a Sources, from: i64) -> Result<PlayerRoad<'a>, RenderError> {
-        use timeline_core::render::{Budget, Cadence, Options, Renderer};
-        let host = Host { s: sources, tl };
-        let opt = Options { cadence: Cadence::Source, window: Some(PLAYER_WINDOW_NS), keep_back: Some(PLAYER_KEEP_BACK_NS), ..Default::default() };
-        let r = Renderer::new(tl, from..tl.end_playing(), &host, &SeqRated(sources, tl), Budget::UNBOUNDED, opt).map_err(from_core)?;
-        Ok(PlayerRoad { host, r })
+/// PLAYERFACE (SR1454): the Player's one-clip timeline re-laid at the video stream's own frame rate (its sample count over
+/// its duration, rounded, 1..=240; an NTSC cadence adopted as `from_media` adopts it): GRID cadence's tick.
+fn regrid(parts: (Timeline, Sources)) -> Result<(Timeline, Sources), RenderError> {
+    let (_, mut s) = parts;
+    let id = SourceId(0);
+    let fps = {
+        let m = s.get(id)?;
+        let (i, _) = m.stream(Kind::Video).ok_or(RenderError::NoStream(id, Kind::Video))?;
+        let t = &m.demux.tracks()[i];
+        let (n, d) = (t.sample_count as u128, t.duration_ns as u128);
+        if n > 0 && d > 0 { ((n * 1_000_000_000 + d / 2) / d).clamp(1, 240) as u32 } else { 25 }
+    };
+    let mut tl = Timeline::new(fps);
+    s.tb = tl.tb;
+    s.applied.clear();
+    s.ntsc_adopt(id, &mut tl);
+    let tl = s.lay_whole(tl, "P", id)?;
+    Ok((tl.link_av(), s))
+}
+
+impl PlayerRoad {
+    /// The road over `parts` from `from` (ns); refused by name, the parts handed back with the refusal.
+    pub fn open(parts: (Timeline, Sources), from: i64) -> Result<PlayerRoad, ((Timeline, Sources), RenderError)> {
+        use timeline_core::render::{Cadence, Error as E};
+        use timeline_core::schedule::{CadenceRefusal as R, ScheduleError as S};
+        match Self::open_at(parts, from, Cadence::Source) {
+            Err((parts, E::Schedule(S::Cadence(R::Speed(_) | R::Reverse(_))))) => match regrid(parts) {
+                Ok(grid) => Self::open_at(grid, from, Cadence::Grid).map_err(|(p, e)| (p, from_core(e))),
+                Err(e) => Err(((Timeline::new(25), Sources::new(&Timeline::new(25))), e)),
+            },
+            r => r.map_err(|(p, e)| (p, from_core(e))),
+        }
     }
-    /// The picture due at `now` (ns; `None`: the next, never dropped) to `sink`.
+    fn open_at(mut parts: (Timeline, Sources), from: i64, cadence: timeline_core::render::Cadence) -> Result<PlayerRoad, ((Timeline, Sources), timeline_core::render::Error)> {
+        use timeline_core::render::{Budget, Options, Renderer};
+        // RENDER-SIZE-FOLLOW (SR1464) for the Player: its one reel ADOPTS each picture's own size (a stream that changes
+        // size mid-way is shown at the new size, as the old Player showed it), never fitted into the first
+        for x in parts.0.sources.iter_mut() {
+            x.size_policy = SizePolicy::Adopt;
+        }
+        let tb = parts.0.tb;
+        let clips = parts.0.tracks.iter().find(|t| t.kind == Kind::Video).map(|t| t.clips.clone()).unwrap_or_default();
+        let stand_in_size = parts.0.sources.iter().filter_map(|x| {
+            let m = parts.1.get(x.id).ok()?;
+            let t = &m.demux.tracks()[m.video?];
+            (t.width == 0 || t.height == 0).then_some(())?;
+            decoder_for(t).is_err().then_some((x.id, (t.width.max(64), t.height.max(48))))
+        }).collect();
+        let src = OwnedHost { parts, stand_in_size, shown: Default::default() };
+        let opt = Options { cadence, window: Some(tb.from_ns(PLAYER_WINDOW_NS).max(1)), keep_back: Some(tb.from_ns(PLAYER_KEEP_BACK_NS)), ..Default::default() };
+        let tl = &src.parts.0;
+        // the tick at or before `from`; at or past the end, the last tick (a seek past the last picture shows it, as the old
+        // Player did)
+        let start = { let k = tb.from_ns(from); if tb.to_ns(k) > from { k - 1 } else { k } }.clamp(0, (tl.end_playing() - 1).max(0));
+        match Renderer::new(tl, start..tl.end_playing(), &src, &SeqRated(&src.parts.1, tl), Budget::UNBOUNDED, opt) {
+            Ok(r) => Ok(PlayerRoad { src, r, clips, tb, cadence }),
+            Err(e) => Err((src.parts, e)),
+        }
+    }
+    /// The steps the road has dropped (a late refresh's earlier pictures, never presented).
+    pub fn dropped(&self) -> u64 {
+        self.r.report().dropped
+    }
+    /// The cadence the road steps at (Source, or Grid where the file's edit list refused it).
+    pub fn cadence(&self) -> timeline_core::render::Cadence {
+        self.cadence
+    }
+    /// The timeline's tick and the video track's clips (what a shown step's source time is read from).
+    pub fn programme(&self) -> (Timebase, &[timeline_core::Clip]) {
+        (self.tb, &self.clips)
+    }
+    /// The one-clip timeline and the Sources it plays.
+    pub fn parts(&self) -> &(Timeline, Sources) {
+        &self.src.parts
+    }
+    /// The parts back (a seek opens a new road over them).
+    pub fn into_parts(self) -> (Timeline, Sources) {
+        self.src.parts
+    }
+    /// The picture due at `now` (ns; `None`: the next, never dropped) to `sink` (its times in the timeline's ticks).
     pub fn video(&mut self, now: Option<i64>, sink: &mut dyn timeline_core::render::FrameSink) -> Result<timeline_core::render::Video, RenderError> {
-        self.r.video(&mut self.host, now, sink).map_err(from_core)
+        let tb = self.tb;
+        let now = now.map(|t| { let k = tb.from_ns(t); if tb.to_ns(k) > t { k - 1 } else { k } }); // the tick at or before `now` (`from_ns` rounds)
+        self.src.shown.store(0, std::sync::atomic::Ordering::Relaxed);
+        self.r.video(&mut self.src, now, sink).map_err(from_core)
+    }
+    /// PLAYERFACE (SR1454): whether the real decoder (true) or the stand-in (false) made the picture the last `video` call
+    /// presented (`None`: it presented none).
+    pub fn shown_real(&self) -> Option<bool> {
+        match self.src.shown.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
     }
     /// The live sound from the next unsent frame, as far as `pcm` takes.
     pub fn sound(&mut self, pcm: &mut dyn timeline_core::render::PcmSink) -> Result<timeline_core::render::Sound, RenderError> {
-        self.r.sound(&mut self.host, pcm).map_err(from_core)
+        self.r.sound(&mut self.src, pcm).map_err(from_core)
     }
     /// The sound format (rate, channels), when the timeline has sound.
     pub fn format(&self) -> Option<(u32, u16)> {

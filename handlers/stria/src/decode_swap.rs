@@ -173,7 +173,11 @@ impl DecodeSwap {
             let _ = dec.decode(&Packet { track: track.id, pts: s.pts, dts: s.dts, duration: 0, keyframe: true, data, discard_ns: 0 });
         }
         dec.reset();
-        log::info!("[STRIA] :: video reseed: at {key_ns} sets={} cache={}", want.len(), if hit { "hit" } else { "miss" });
+        if !(want.is_empty() && hit) {
+            // PLAYERFACE (SR1454): a reseed that replays nothing on the decoder already in effect (a run opened at the
+            // stream's start, the Player's road's first run) is no seek's work: no line
+            log::info!("[STRIA] :: video reseed: at {key_ns} sets={} cache={}", want.len(), if hit { "hit" } else { "miss" });
+        }
         self.parked = None;
         self.seeded = Some(want_key);
         self.last_at = None;

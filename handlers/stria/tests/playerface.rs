@@ -414,9 +414,9 @@ fn old_player(file: &[u8], sink: &mut dyn FrameSink) -> (f64, f64, u32) {
 /// ms per frame of the renderer's road (the Player's one-clip timeline, source cadence, windowed) into `sink`.
 fn road(file: &[u8], sink: &mut dyn FrameSink) -> (f64, f64, u32) {
     let t0 = std::time::Instant::now();
-    let p = Player::open(file.to_vec(), Arc::new(ManualTime::new()), None, 25).unwrap();
-    let (tl, src) = p.host().expect("the host");
-    let mut r = stria::nle::PlayerRoad::open(tl, src, 0).unwrap();
+    let mut o = stria::media_open::Opened::from_bytes(file.to_vec()).expect("opens");
+    let parts = stria::nle::Sources::from_opened("P", &mut o).expect("the host");
+    let mut r = stria::nle::PlayerRoad::open(parts, 0).map_err(|(_, e)| e).expect("the road");
     let (mut n, mut t1) = (0u32, t0);
     loop {
         match r.video(None, sink).unwrap() {
@@ -491,4 +491,90 @@ fn playerface_profile_one_each() {
     let (old, _, _) = old_player(&file, &mut NoteRgba(0));
     let (new, _, _) = road(&file, &mut NoteRgba(0));
     assert!(old > 0.0 && new > 0.0);
+}
+
+// ---- PLAYERFACE stage 1 (LEDGER SR1454): the Player's pictures from the editor's renderer ----
+
+/// A sink that keeps each shown picture's test-pattern counter (what a person reads off it) and its pts.
+struct Counters(Vec<(i64, Option<u32>)>);
+impl FrameSink for Counters {
+    fn present(&mut self, pts: i64, w: u32, h: u32, rgba: &[u8]) {
+        self.0.push((pts, gneiss_pal::dsp::video::TestPattern::read_counter(rgba, w, h)));
+    }
+}
+
+/// Every picture a Player shows, played to its end on a 50 Hz display.
+fn play_all(file: Vec<u8>) -> (Player, Vec<(i64, Option<u32>)>) {
+    let time = ManualTime::new();
+    let mut p = Player::open(file, Arc::new(time.clone()), None, DISPLAY_HZ).expect("opens");
+    p.play();
+    let mut c = Counters(Vec::new());
+    for _ in 0..2000 {
+        if p.tick(&mut c) == Tick::Ended {
+            break;
+        }
+        time.advance(PERIOD_NS);
+    }
+    (p, c.0)
+}
+
+/// `editmap_file` (tests/nle.rs): two edits (25 ms..., then 5...) at `rate` (Q16; negative: reversed).
+fn edit_list_file(rate: i32) -> Vec<u8> {
+    let x = build::Mp4Extras { edit_lists: vec![(1, vec![(400, 25_000, rate), (400, 5_000, rate)]), (2, vec![(400, 48_000, rate), (400, 9_600, rate)])], ..Default::default() };
+    stria::nle::synth_source_with(0, 50, 25, &x)
+}
+
+/// PLAYERFACE (SR1454, D5 + the coordinator's ruling): the Player plays a file's WHOLE edit list (the old Player followed
+/// its first media edit only). At 1x the list plays on SOURCE cadence; where source cadence refuses it (a 2x or reversed
+/// edit) the Player falls back to GRID cadence at the stream's own frame rate rather than refusing a playable file. What a
+/// person sees (the test pattern's counter on each picture): 1x, frames 25-34 then 5-14; 2x, every other frame (25, 27 ...
+/// 43, then 5 ... 23) at the file's 25 fps; reversed, each segment backwards (34 ... 25, then 14 ... 5). Each picture's
+/// pts is its programme time on the Player's clock (0, 40 ms ... 760 ms: the list plays as one 0.8 s programme, the
+/// demuxer's edit shift putting its start at 0). MediaInfo keeps the source's duration (2 s), not the list's (0.8 s).
+#[test]
+fn playerface_edit_list_plays_whole_and_falls_back_to_the_grid() {
+    use timeline_core::render::Cadence;
+    let seg = |a: u32, step: i32| -> Vec<u32> { (0..10).map(|k| (a as i32 + step * k) as u32).collect() };
+    for (rate, cadence, want) in [
+        (0x1_0000, Cadence::Source, [seg(25, 1), seg(5, 1)].concat()),
+        (0x2_0000, Cadence::Grid, [seg(25, 2), seg(5, 2)].concat()),
+        (-0x1_0000, Cadence::Grid, [seg(34, -1), seg(14, -1)].concat()),
+    ] {
+        let (p, shown) = play_all(edit_list_file(rate));
+        assert_eq!(p.cadence(), Some(cadence), "rate {rate:#x}");
+        assert_eq!(shown.iter().map(|x| x.1.expect("a counter")).collect::<Vec<_>>(), want, "rate {rate:#x}");
+        let pts: Vec<i64> = shown.iter().map(|x| x.0).collect();
+        assert_eq!(pts, (0..20).map(|k| k * 40_000_000).collect::<Vec<_>>(), "rate {rate:#x}: each picture at its programme time");
+        assert_eq!(p.info().duration_ns, 2_000_000_000, "rate {rate:#x}: the source's duration");
+    }
+}
+
+/// PLAYERFACE (SR1454, the coordinator's ruling): the road's one-clip timeline holds the source in WHOLE ticks (ns,
+/// rounded up: 2 s of pictures is 2.000001 s of programme); the Player reports the SOURCE's duration, unchanged, and
+/// plays every picture once to Ended.
+#[test]
+fn playerface_reports_the_source_duration_not_the_whole_ticks() {
+    let (p, shown) = play_all(pattern_mp4(320, 240, 25, 50, 25));
+    assert_eq!(p.host().expect("the host").0.end_playing(), 2_000_001_000, "the programme: whole ticks");
+    assert_eq!(p.info().duration_ns, 2_000_000_000, "MediaInfo: the source's");
+    assert_eq!(shown.len(), 50);
+}
+
+/// PLAYERFACE (SR1454, D6): EARLY is the ONE time bend: a picture at pts P is shown on the first refresh whose clock is at
+/// or after P - EARLY (half a display period: 10 ms at 50 Hz), never a nanosecond before.
+#[test]
+fn playerface_early_is_the_only_time_bend() {
+    let time = ManualTime::new();
+    let mut p = Player::open(pattern_mp4(320, 240, 25, 50, 25), Arc::new(time.clone()), None, DISPLAY_HZ).unwrap();
+    p.play();
+    let mut c = Counters(Vec::new());
+    assert_eq!(p.tick(&mut c), Tick::Presented, "frame 0 at 0");
+    let early = 500_000_000 / DISPLAY_HZ as u64;
+    for k in 1..5u64 {
+        time.set(k * 40_000_000 - early - 1);
+        assert_ne!(p.tick(&mut c), Tick::Presented, "frame {k}: one ns before P - EARLY");
+        time.set(k * 40_000_000 - early);
+        assert_eq!(p.tick(&mut c), Tick::Presented, "frame {k}: at P - EARLY");
+        assert_eq!(c.0.last().unwrap().1, Some(k as u32));
+    }
 }

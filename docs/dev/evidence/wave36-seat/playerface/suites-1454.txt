@@ -1,0 +1,6 @@
+SR1454 suites (on 1e535c03d + SR1454), behind the load wait
+- playerface: the golden EQUAL on the road (1000 lines: pattern+pcm mp4/mkv, video only, mp4v stand-in, each with a seek, the planes scenarios, the audio-only fixtures on their unchanged road); the three pins green
+- go-reds: no Grid fallback -> playerface_edit_list_plays_whole_and_falls_back_to_the_grid red; EARLY bent by 1 ns -> playerface_early_is_the_only_time_bend red; the Player's runs not waiting on Busy -> playerface_a_busy_read_anywhere_is_not_yet_on_the_road red ("demux: read busy (try again)" at read 6); each restored
+- media.rs 55 green (it went 9 red on the first cut: swap names, size change, end seek, the bus's presented+dropped, reseed lines: each fixed in the Player/host, no test changed)
+- cargo test -p timeline_core -p export_core -p stria -p nle --no-fail-fast (proxies dead, offline): rc 101, the known container-font red only (striaentryusage_bare_word_refused_with_usage); 43 binaries green
+- budget: budget-1454.txt (the tree at 1e535c03d and this one alternated, two rounds each, release then dev)

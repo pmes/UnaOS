@@ -440,3 +440,31 @@ fn the_player_seeks_a_bare_file_from_its_path_to_the_same_sound_as_bytes() {
         assert!(!pa.is_empty(), "{name}: sound after the seek");
     }
 }
+
+/// PLAYERFACE (SR1454, C6): the Player's pictures come from the editor's renderer; a transient `Busy` read is "not yet"
+/// there too (the road waits, the cursor kept, asked again next refresh), never the stop: a Busy at EACH of the first 60
+/// reads after the open (the road's and the sound's alike) plays to Ended with the same frames, none lost or repeated.
+#[test]
+fn playerface_a_busy_read_anywhere_is_not_yet_on_the_road() {
+    let bytes = movie().mp4();
+    let clean = {
+        let time = ManualTime::new();
+        let mut p = Player::open(bytes.clone(), Arc::new(time.clone()), None, 60).unwrap();
+        play(&mut p, &time, 400, |_, _| {}).0
+    };
+    let probe = Arc::new(BusyOnce { bytes: bytes.clone(), calls: AtomicUsize::new(0), busy_at: usize::MAX });
+    let after_open = {
+        let o = Opened::from_source(probe.clone()).unwrap();
+        let n = probe.calls.load(Ordering::SeqCst);
+        drop(o);
+        n
+    };
+    for k in 1..=60 {
+        let src = Arc::new(BusyOnce { bytes: bytes.clone(), calls: AtomicUsize::new(0), busy_at: after_open + k });
+        let time = ManualTime::new();
+        let mut p = Player::open_opened(Opened::from_source(src.clone()).unwrap(), Arc::new(time.clone()), None, 60).unwrap();
+        let (shown, _, last) = play(&mut p, &time, 400, |_, _| {});
+        assert_eq!(last, Tick::Ended, "busy at read {k}: {:?}", p.stopped());
+        assert_eq!(shown.0, clean.0, "busy at read {k}: the same frames");
+    }
+}

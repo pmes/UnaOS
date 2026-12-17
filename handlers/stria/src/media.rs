@@ -277,9 +277,23 @@ pub struct Player {
     due: Vec<Levels>,
     /// SR1435: why playback stopped (`demux: read failed: ...`, the editor's sentence); `None` while it plays.
     stopped: Option<String>,
-    /// PLAYERFACE (LEDGER SR1453): the editor's Sources and one-clip timeline over this Player's ONE open (the road the
-    /// cut-over stages move playback onto); its refusal kept by name. Not played from yet: the old pump plays.
-    host: Result<(timeline_core::Timeline, crate::nle::Sources), crate::nle::RenderError>,
+    /// PLAYERFACE (LEDGER SR1453 / SR1454): the editor's renderer over this Player's ONE open (its Sources and one-clip
+    /// timeline): the pictures of a file come from it ([`Player::tick`]); its refusal kept by name.
+    road: Result<crate::nle::PlayerRoad, crate::nle::RenderError>,
+    /// PLAYERFACE (SR1454): the video samples' pts (ns), sorted: a shown step's source pts and ordinal ([`RoadSink`]).
+    vpts: Vec<i64>,
+    /// PLAYERFACE (SR1454): the road has shown its last picture.
+    video_end: bool,
+    /// PLAYERFACE (SR1454): the road's tick and video clips, copied when a road opens ([`RoadSink`]).
+    road_tb: timeline_core::Timebase,
+    road_clips: Vec<timeline_core::Clip>,
+    /// PLAYERFACE (SR1454): the road's drops already counted into the scheduler's stats (a new road starts at 0).
+    road_dropped: u64,
+    /// PLAYERFACE (SR1454): `MediaInfo`'s decoder names, real and stand-in (the picture presented says which plays).
+    decoder_names: (String, String),
+    /// PLAYERFACE (SR1454, D6): EARLY, the ONE time bend: a picture is due at `now + early_ns` (half a display period, the
+    /// scheduler's own window).
+    early_ns: i64,
 }
 
 /// AETHERMEDIA2 (SR134): a live session's resume state.
@@ -316,13 +330,22 @@ impl Player {
     /// used only when the stream has decodable audio. `display_hz` sets the scheduler's early
     /// window (half a display period).
     pub fn open(bytes: Vec<u8>, time: Arc<dyn TimeSource>, aout: Option<Box<dyn AudioOut>>, display_hz: u32) -> Result<Player, OpenError> {
-        Self::open_from(crate::media_open::Opened::from_bytes(bytes)?, time, aout, display_hz)
+        Self::open_from(crate::media_open::Opened::from_bytes(bytes)?, time, aout, display_hz).map(Player::on_file_road)
     }
 
     /// DEMUX-READ-SPANS-PLAYER (LEDGER SR1435): open the stream [`crate::media_open::Opened`] opened once (a file through
     /// its source, never whole: [`crate::media_open::Opened::from_source`]), as [`Player::open`] does bytes in hand.
     pub fn open_opened(o: crate::media_open::Opened, time: Arc<dyn TimeSource>, aout: Option<Box<dyn AudioOut>>, display_hz: u32) -> Result<Player, OpenError> {
-        Self::open_from(o, time, aout, display_hz)
+        Self::open_from(o, time, aout, display_hz).map(Player::on_file_road)
+    }
+
+    /// PLAYERFACE (SR1454): a FILE whose pictures come from the road holds no video decoder of its own (the road's runs
+    /// decode; `MediaInfo` keeps the names the open read). A live session keeps it: its pump plays until stage 5.
+    fn on_file_road(mut self) -> Player {
+        if self.on_road() {
+            self.vdec = None;
+        }
+        self
     }
 
     /// AETHERMEDIA2 (SR134): open a LIVE session over a demuxer of appended segments (an MSE
@@ -369,7 +392,7 @@ impl Player {
         }
         // PLAYERFACE (SR1453): the ONE open handed to the editor's Sources (a container's demuxer shared, a bare file's
         // source and walk): no second parse. The old pump below still plays; a refusal there is kept, never the Player's.
-        let host = crate::nle::Sources::from_opened("P", &mut opened);
+        let host = crate::nle::Sources::from_opened("P", &mut opened).and_then(|parts| crate::nle::PlayerRoad::open(parts, 0).map_err(|(_, e)| e));
         let mut audio_note = String::new(); let file_bytes = match &opened { Opened::Demux { file_bytes, .. } | Opened::Bare { file_bytes, .. } => *file_bytes }; // STRIAINFOBITRATE (SR728): the measured rate's size; SR1435: the file's length, never its bytes
         let mut audio_start_ns = 0i64;
         let (demux, vtrack, vdec, audio, duration_ns, start_ns) = match opened { // SR1435: opened once (DEMUXWIRE SR213 / NLEPROBEHDRWIRE SR305: decode times and colour filled there)
@@ -466,6 +489,11 @@ impl Player {
         log::info!("{}", open_line(&info)); // STRIAINFOBITRATE (SR728): the open wire
         let early = 500_000_000 / display_hz.max(1) as u64;
         let edit_map = edit_map_of(demux.as_ref(), vtrack.as_ref());
+        let vpts = video_pts(demux.as_ref(), vtrack.as_ref());
+        let decoder_names = match (&vtrack, &vdec) {
+            (Some(t), Some(d)) => (if d.is_real() { d.name().to_string() } else { String::new() }, gneiss_pal::dsp::video::TestPattern::stand_in(t).name().to_string()),
+            _ => (String::new(), String::new()),
+        };
         Ok(Player {
             demux,
             vtrack,
@@ -508,13 +536,32 @@ impl Player {
             ordinal: None,
             due: Vec::new(),
             stopped: None,
-            host,
+            road_tb: host.as_ref().map_or(timeline_core::Timebase::NANOS, |r| r.programme().0),
+            road_clips: host.as_ref().map(|r| r.programme().1.to_vec()).unwrap_or_default(),
+            road: host,
+            road_dropped: 0,
+            decoder_names,
+            vpts,
+            video_end: false,
+            early_ns: early as i64,
         })
     }
 
     /// PLAYERFACE (LEDGER SR1453): the editor's Sources and one-clip timeline over this Player's one open, or why not.
     pub fn host(&self) -> Result<&(timeline_core::Timeline, crate::nle::Sources), &crate::nle::RenderError> {
-        self.host.as_ref()
+        self.road.as_ref().map(crate::nle::PlayerRoad::parts)
+    }
+
+    /// PLAYERFACE (SR1454): the cadence the Player's pictures step at (Source; Grid where the file's edit list refused
+    /// source cadence); `None`: no road (no picture, or its refusal).
+    pub fn cadence(&self) -> Option<timeline_core::render::Cadence> {
+        self.road.as_ref().ok().filter(|_| self.vtrack.is_some()).map(crate::nle::PlayerRoad::cadence)
+    }
+
+    /// PLAYERFACE (SR1454): the pictures come from the road (a file with a picture; a live session keeps its own pump
+    /// until stage 5).
+    fn on_road(&self) -> bool {
+        self.vtrack.is_some() && self.live.is_none() && self.road.is_ok()
     }
 
     pub fn info(&self) -> &MediaInfo {
@@ -637,9 +684,12 @@ impl Player {
             let target = if self.vtrack.is_none() { (ns - AUDIO_PREROLL_NS).max(self.start_ns) } else { ns };
             let _ = d.seek(target);
         }
-        if let Some(v) = self.vdec.as_mut() {
-            v.reset();
-        } self.reseed_video(ns); // SWAPBACKSEEK (SR353): the target's in-band parameter sets, the stand-in re-evaluated there
+        if !self.on_road() {
+            if let Some(v) = self.vdec.as_mut() {
+                v.reset();
+            }
+            self.reseed_video(ns); // SWAPBACKSEEK (SR353): the target's in-band parameter sets, the stand-in re-evaluated there
+        } // SR1454: on the road the new run reseeds at its keyframe (the editor's `Vid::open`, the same DecodeSwap)
         match self.audio.as_mut() {
             Some(AudioSrc::Track { dec, .. }) => dec.reset(),
             Some(AudioSrc::File { src, dec, frames, rate, .. }) => {
@@ -693,6 +743,28 @@ impl Player {
         };
         self.on_glass = None;
         self.clock.seek(ns);
+        if self.on_road() {
+            // PLAYERFACE (SR1454; LONGPLAY-SEEK): a new road from the target over the same parts
+            let origin = self.vpts.first().copied().unwrap_or(0);
+            let mut from = (ns - prog0(&self.vpts, self.road_tb, &self.road_clips)).max(0);
+            // a seek at or past the LAST picture starts the road on that picture (the old Player showed it there; a run has
+            // no picture after it to hold the last one against): exact for a one-segment 1x reel, the old Player's case
+            if let ([c], Some(&last)) = (&self.road_clips[..], self.vpts.last()) {
+                if c.rate_q16 == 0x1_0000 && !c.reverse {
+                    let at = self.road_tb.to_ns(c.at) + (last - origin) - self.road_tb.to_ns(c.src_in);
+                    from = from.min(at.max(0));
+                }
+            }
+            let old = std::mem::replace(&mut self.road, Err(crate::nle::RenderError::Demux(String::new())));
+            if let Ok(r) = old {
+                self.road = crate::nle::PlayerRoad::open(r.into_parts(), from).map_err(|(_, e)| e);
+            }
+            if let Ok(r) = &self.road {
+                (self.road_tb, self.road_clips) = (r.programme().0, r.programme().1.to_vec());
+            }
+            self.video_end = false;
+            self.road_dropped = 0;
+        }
         if let Some(why) = fault {
             self.stop(why); // SR1437: the file failed under the seek: stopped by name, as in play
         }
@@ -785,6 +857,9 @@ impl Player {
             }
         }
         if Some(p.track) == self.vtrack.as_ref().map(|t| t.id) {
+            if self.on_road() {
+                return; // SR1454: the road decodes the pictures from its own cursor
+            }
             if let (Some(v), Some(vt)) = (self.vdec.as_mut(), self.vtrack.as_ref()) {
                 match self.vswap.decode(v, vt, &p) {
                     Ok(d) => self.video_decoded(d),
@@ -812,7 +887,7 @@ impl Player {
     /// Decode until the video queue holds enough frames (or audio enough samples), or EOF.
     fn pump(&mut self) {
         loop {
-            let want_video = self.vtrack.is_some() && !self.eof && self.queue.len() < VIDEO_AHEAD;
+            let want_video = self.vtrack.is_some() && !self.on_road() && !self.eof && self.queue.len() < VIDEO_AHEAD; // SR1454: the road decodes its own
             let want_audio = self.audio.is_some() && !self.audio_eof && self.audio_ahead_ns() < AUDIO_AHEAD_NS && (self.vtrack.is_none() || self.queue.len() < VIDEO_AHEAD * 4);
             if !want_video && !want_audio {
                 break;
@@ -1132,6 +1207,11 @@ impl Player {
                 presented = true;
             }
         }
+        if self.on_road() {
+            // PLAYERFACE (SR1454): the newest picture due by `now + EARLY` (the scheduler's early window, the ONE time bend),
+            // the ones before it dropped, from the editor's renderer
+            presented |= self.road_tick(now, sink);
+        }
         while let Some(head) = self.queue.front() {
             let next = self.queue.get(1).map(|f| f.pts_ns);
             match self.sched.decide(head.pts_ns, next, now) {
@@ -1152,10 +1232,16 @@ impl Player {
                 }
             }
         }
-        self.sched.on_display_tick(self.on_glass.is_some());
+        if self.on_road() {
+            if !presented && self.on_glass.is_some() {
+                self.sched.stats.repeated += 1; // SR1454: the scheduler's own rule for a held refresh
+            }
+        } else {
+            self.sched.on_display_tick(self.on_glass.is_some());
+        }
         if presented {
             Tick::Presented
-        } else if self.vtrack.is_some() && self.eof && self.queue.is_empty() && (self.audio.is_none() || (self.pending.is_empty() && self.stretched.is_empty() && self.audio_drained(now))) {
+        } else if self.vtrack.is_some() && (if self.on_road() { self.video_end } else { self.eof && self.queue.is_empty() }) && (self.audio.is_none() || (self.pending.is_empty() && self.stretched.is_empty() && self.audio_drained(now))) {
             // a video ends with its last frame AND its audio (a soundtrack may outlast the picture)
             Tick::Ended
         } else if self.vtrack.is_none() && self.audio_eof && self.pending.is_empty() && self.stretched.is_empty() && self.levels.is_empty() && self.audio_drained(now) {
@@ -1451,4 +1537,123 @@ pub fn track_audio_bitrate(track: &Track, demux: Option<&Demuxer>) -> String {
 /// decoder; logs nothing.
 pub fn track_audio_decoder(track: &Track, demux: &Demuxer) -> &'static str {
     audio_decoder_for(track, Timing::of(demux, track)).map_or("stand-in", |d| d.name())
+}
+
+// ---- PLAYERFACE (LEDGER SR1454): the Player's pictures from the editor's renderer (named tail block) ----
+
+/// PLAYERFACE (SR1454): the video track's sample pts (ns), sorted (empty without a picture).
+fn video_pts(demux: Option<&Demuxer>, vtrack: Option<&Track>) -> Vec<i64> {
+    let (Some(d), Some(vt)) = (demux, vtrack) else { return Vec::new() };
+    let Some(i) = d.track_index(vt.id) else { return Vec::new() };
+    let mut v: Vec<i64> = d.track_samples(i).map(|s| vt.to_ns(s.pts)).collect();
+    v.sort_unstable();
+    v
+}
+
+/// PLAYERFACE (SR1454): the Player's sink as the road sees it: a step's time (timeline ticks, ns from the stream's first
+/// picture) handed on as the source pts of the picture it shows (the newest sample at or before it: after a seek, the
+/// picture that COVERS the target, as the old Player showed it), its ordinal the count of samples before that one.
+struct RoadSink<'a> {
+    inner: &'a mut dyn FrameSink,
+    vpts: &'a [i64],
+    /// The timeline's tick and its video clips: a step's source time is its clip's `src_at` (EDITLISTPLAY: any segment,
+    /// speed or direction).
+    tb: timeline_core::Timebase,
+    clips: &'a [timeline_core::Clip],
+    shown: Option<(u64, i64)>,
+}
+
+impl RoadSink<'_> {
+    /// Step `out_t`'s picture: its ordinal (the samples before it) and its pts on the Player's clock ([`prog0`] plus its
+    /// programme start: a 1x clip's picture starts where its own sample falls in the clip, so a seek's covering picture
+    /// keeps its own time; on the grid, the step's time).
+    fn at(&self, out_t: i64) -> (u64, i64) {
+        let v0 = self.vpts.first().copied().unwrap_or(0);
+        let c = self.clips.iter().rev().find(|c| c.at <= out_t).or(self.clips.first());
+        let src_t = c.map_or(out_t, |c| c.src_at(out_t));
+        let t = self.tb.to_ns(src_t).saturating_add(v0);
+        let k = self.vpts.partition_point(|&p| p <= t).saturating_sub(1);
+        let prog = match c {
+            Some(c) if c.rate_q16 == 0x1_0000 && !c.reverse => self.tb.to_ns(c.at) + (self.vpts.get(k).copied().unwrap_or(t) - v0) - self.tb.to_ns(c.src_in),
+            _ => self.tb.to_ns(out_t),
+        };
+        (k as u64, prog0(self.vpts, self.tb, self.clips).saturating_add(prog))
+    }
+}
+
+/// PLAYERFACE (SR1454): where the programme starts on the Player's clock (presentation time, the demuxer's edit shift
+/// applied): the stream's first sample plus the first clip's source in, less its place (no edit list: the first pts).
+fn prog0(vpts: &[i64], tb: timeline_core::Timebase, clips: &[timeline_core::Clip]) -> i64 {
+    let v0 = vpts.first().copied().unwrap_or(0);
+    clips.first().map_or(v0, |c| v0 + tb.to_ns(c.src_in) - tb.to_ns(c.at))
+}
+
+impl FrameSink for RoadSink<'_> {
+    fn present(&mut self, out_t: i64, w: u32, h: u32, rgba: &[u8]) {
+        let (k, pts) = self.at(out_t);
+        self.shown = Some((k, pts));
+        self.inner.present(pts, w, h, rgba);
+    }
+    fn takes_planes(&self) -> bool {
+        self.inner.takes_planes()
+    }
+    fn present_planes(&mut self, out_t: i64, p: &Planes) -> bool {
+        let (k, pts) = self.at(out_t);
+        let took = self.inner.present_planes(pts, p);
+        if took {
+            self.shown = Some((k, pts));
+        }
+        took
+    }
+}
+
+impl Player {
+    /// SR1454: the road's new drops into the scheduler's stats (`MediaEnded`'s presented + dropped).
+    fn count_drops(&mut self) {
+        if let Ok(r) = &self.road {
+            let d = r.dropped();
+            self.sched.stats.dropped += d.saturating_sub(self.road_dropped);
+            self.road_dropped = d;
+        }
+    }
+
+    /// One refresh's picture from the road (see [`RoadSink`]); true: one was presented. The road's end is the picture's
+    /// end; a refusal stops playback by name, as a read fault does.
+    fn road_tick(&mut self, now: i64, sink: &mut dyn FrameSink) -> bool {
+        use timeline_core::render::Video;
+        let due = now.saturating_add(self.early_ns).saturating_sub(prog0(&self.vpts, self.road_tb, &self.road_clips));
+        let Ok(road) = self.road.as_mut() else { return false };
+        let mut rs = RoadSink { inner: sink, vpts: &self.vpts, tb: self.road_tb, clips: &self.road_clips, shown: None };
+        let got = road.video(Some(due), &mut rs);
+        let shown = rs.shown;
+        match got {
+            Ok(Video::Shown(_)) => {
+                self.count_drops();
+                let Some((k, pts)) = shown else { return false };
+                self.sched.stats.presented += 1;
+                if let Some(real) = self.road.as_ref().ok().and_then(crate::nle::PlayerRoad::shown_real) {
+                    // SWAPBACK on the road: MediaInfo names the decoder whose picture is on the glass
+                    self.info.real_video = real;
+                    let name = if real { &self.decoder_names.0 } else { &self.decoder_names.1 };
+                    if !name.is_empty() {
+                        self.info.video_decoder = name.clone();
+                    }
+                }
+                self.meter.av_offset(pts, now);
+                self.ordinal = Some(k);
+                self.on_glass = Some(pts);
+                true
+            }
+            Ok(Video::End) => {
+                self.count_drops();
+                self.video_end = true;
+                false
+            }
+            Ok(_) => false,
+            Err(e) => {
+                self.stop(e.to_string());
+                false
+            }
+        }
+    }
 }
