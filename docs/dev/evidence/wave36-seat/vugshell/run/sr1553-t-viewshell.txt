@@ -1,0 +1,13 @@
+63 | const MAX_STORED: usize = 65535;
+
+    Finished `test` profile [unoptimized] target(s) in 3.19s
+     Running tests/shell_frames.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugshell/debug/build/vug-view/c1858a25fa16d344/out/shell_frames-c1858a25fa16d344)
+
+running 4 tests
+test a_wall_too_thick_for_the_corners_is_refused_in_words_and_the_body_kept ... ok
+test frames_the_shelled_enclosure_said_and_studied ... ignored, release: the shelled enclosure's study is about 70,000 T10
+test u_gives_the_box_back_bit_for_bit ... ok
+test w_two_enter_hollows_the_box_and_records_one_shell ... ok
+
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.25s
+

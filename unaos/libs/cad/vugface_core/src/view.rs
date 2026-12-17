@@ -193,6 +193,8 @@ pub struct View<X = ()> {
     pub design: crate::sketch::Design,
     /// VUGFACEFILLET (SR511): the edge tool (`f` fillet, Shift+f chamfer) while it is open (fillet.rs).
     pub fillet: Option<crate::fillet::EdgeTool>,
+    /// SHELL (SR1553): the shell tool (`w`) while it is open (shell.rs).
+    pub shell: Option<crate::shell::ShellTool>,
     /// The face's own state, reached through `Deref` (`view.photo` on the host face): the host's photo
     /// (VUGFACEPHOTO SR506), deviation map (VUGFACEDEVIATION SR525), report sheet and `:` line (VUGFACEGDTREPORTOPEN
     /// SR581), until those roads move into this core; `()` on the UnaOS face.
@@ -207,7 +209,7 @@ impl<X: Face> View<X> {
     /// A view at Home over `model`.
     pub fn new(model: &Model, size: (u32, u32), preset: Preset) -> View<X> {
         let camera = Camera { eye: Vec3::zero(), yaw: 0.0, pitch: 0.0, fov_y: 30f32.to_radians() };
-        let mut v = View { camera, preset, size: (size.0.max(1), size.1.max(1)), picked: None, cursor: (0.0, 0.0), drag: None, design: Default::default(), fillet: None, ext: X::default(), help: None, study: Default::default() }; // VUGFACEGDTREPORTOPEN (SR581): sheet, entry; VUGFACEFILLET (SR511): fillet; VUGFACEDEVIATION (SR525): deviation
+        let mut v = View { camera, preset, size: (size.0.max(1), size.1.max(1)), picked: None, cursor: (0.0, 0.0), drag: None, design: Default::default(), fillet: None, shell: None, ext: X::default(), help: None, study: Default::default() }; // VUGFACEGDTREPORTOPEN (SR581): sheet, entry; VUGFACEFILLET (SR511): fillet; VUGFACEDEVIATION (SR525): deviation
         v.home(model);
         v
     }
@@ -278,6 +280,7 @@ impl<X: Face> View<X> {
     /// VUGFACE2 (SR485): the sketch overlay, drawn by `raster::render` over the frame.
     pub fn overlay(&self, fr: &mut crate::raster::Frame) {
         crate::sketch::overlay(self, fr); crate::fillet::overlay(self, fr); // VUGFACEFILLET (SR511): the edge tool over the sketch
+        crate::shell::overlay(self, fr); // SHELL (SR1553): the shell tool over the sketch
         // VUGFACEPHOTO (SR506): the proposal glyphs and the corner note over the sketch.
         X::overlay_mid(self, fr); // VUGFACEDEVIATION (SR525): the map's corner, top-right
         // VUGFACETREE (SR513): the tree panel over everything.
@@ -334,6 +337,7 @@ impl<X: Face> View<X> {
         let model = shown.as_deref().unwrap_or(model);
         if self.design.journal.edit.is_some() { if let Some(r) = crate::journal::key(&mut self.design, k) { return r; } } // VUGFACEBODIES (SR1340): an open row edit is a field: it takes every key first
         if let Some(r) = crate::fillet::key(self, model, k) { return r; } // VUGFACEFILLET (SR511): the edge tool's keys first
+        if let Some(r) = crate::shell::key(self, model, k) { return r; } // SHELL (SR1553): the shell tool's keys, after the edge tool's
         if let Some(r) = crate::study::key(self, k) { return r; } // VUGSTUDYFACE (SR1443): the open study screen's keys (it yields to a sketch, a pull, an open edit, the edge tool, Save As)
         // VUGFACEPHOTO (SR506): the proposal keys (i, Tab, Enter / Backspace on the focused one) before the sketch's.
         if let Some(r) = X::key_first(self, k) {
@@ -373,6 +377,7 @@ impl<X: Face> View<X> {
         let model = shown.as_deref().unwrap_or(model);
         crate::journal::cancel_edit(&mut self.design); // VUGFACEBODIES (SR1340): a click elsewhere closes a row edit, a preview dropped
         self.cursor = (x, y); if let Some(r) = X::press_first(self, button, x, y) { return r; } if let Some(r) = crate::fillet::press(self, model, button, mods, x, y) { return r; } // VUGINTENTSETFACELISTROWS (SR589): a click on a card's more line turns its page, photo first; VUGFACEFILLET (SR511): a click re-picks the edge
+        if let Some(r) = crate::shell::press(self, model, button, mods, x, y) { return r; } // SHELL (SR1553): a click re-picks the open face
         if let Some(r) = crate::sketch::press(self, button, mods, x, y) {
             return r;
         }

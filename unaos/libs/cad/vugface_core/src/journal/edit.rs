@@ -30,6 +30,7 @@ pub fn solid_stmts(doc: &Doc) -> Vec<Stmt> {
         .filter(|s| match bare(s) { // VUGFACEBODIES (SR1340): a cut, a join, a boolean and a driven feature feed a solid
             Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } | Stmt::Boolean { .. } => true,
             Stmt::Pattern { .. } | Stmt::Mirror { .. } => true, // VUGPATTERN (SR1351): a refused count names its line and keeps the body
+            Stmt::Shell { .. } => true, // SHELL (SR1552): an edit that feeds a solid
             Stmt::Sketch { id: sk, .. }
             | Stmt::Point { sketch: sk, .. }
             | Stmt::Line { sketch: sk, .. }
@@ -55,6 +56,7 @@ impl Journal {
         let new_id = match bare(&stmt) { // VUGFACECUT (SR1343): a source-word edit (`Referenced`) too
             Stmt::Fillet { .. } => free(&stmts, |n| format!("f{n}")),
             Stmt::Chamfer { .. } => free(&stmts, |n| format!("c{n}")),
+            Stmt::Shell { .. } => free(&stmts, |n| format!("sh{n}")), // SHELL (SR1553): sh, apart from the sketches' s
             _ => return None,
         };
         let slot: &mut Stmt = match &mut stmt {
@@ -62,7 +64,7 @@ impl Journal {
             s => s,
         };
         match slot {
-            Stmt::Fillet { id, on: o, .. } | Stmt::Chamfer { id, on: o, .. } => {
+            Stmt::Fillet { id, on: o, .. } | Stmt::Chamfer { id, on: o, .. } | Stmt::Shell { id, on: o, .. } => {
                 *id = new_id.clone();
                 *o = on;
             }
