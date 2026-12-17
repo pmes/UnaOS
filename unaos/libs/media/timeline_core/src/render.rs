@@ -493,7 +493,7 @@ impl<S: Source> Renderer<S> {
             (report.width, report.height) = (d.w, d.h);
         }
         // the raster is checked: w * h <= 2^28 (guard.rs's bound)
-        let black = [0u8, 0, 0, 255].repeat(report.width as usize * report.height as usize);
+        let black = Vec::new(); // RENDER-BLACK-LAZY (LEDGER SR1482): built at the first shown step with no source of its own
         let sound = SoundState::new(audio_runs, tl.tracks.len());
         let growth: Vec<(SourceId, Growth)> = tl.sources.iter().map(|x| (x.id, src.growth(x.id))).collect();
         let live = live_clips(&tl, src, idx, &growth);
@@ -818,6 +818,12 @@ impl<S: Source> Renderer<S> {
         let (w, h) = self.size();
         if w == 0 {
             return Err(Error::NoSize);
+        }
+        if show && s.src.is_none() && self.black.is_empty() {
+            // RENDER-BLACK-LAZY (LEDGER SR1482): the programme-sized black a gap or a to-black step shows, made when one is
+            // first shown (it was made at every new: 8.3 MB at 1080p, most of a seek's cost); the same bytes. The budget
+            // never counted it (Budget::free counts the runs' held pictures), made eagerly or now.
+            self.black = [0u8, 0, 0, 255].repeat(w as usize * h as usize);
         }
         let mut cx = video::Cx { tl: &self.tl, w, h, tol: self.tl.tb.to_ns(1) / 2, proxy: self.proxy, report: &mut self.report, budget: &mut self.budget, refusals: &mut self.refusals, live, out_t: s.out_t, fixed: self.fixed, fit_pull: self.fit_pull, growing: &self.growing };
         self.runs.hand(s);

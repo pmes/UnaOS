@@ -1,0 +1,13 @@
+# SR1482, the measurement that closes LONGPLAY-SEEK (release, a throwaway test before RENDER-BLACK-LAZY: an upper bound): Renderer::new over [t, end) with a 1 s window under source cadence, the 2-hour fragmented film behind the host's Sources (the counting reader)
+[sr1482] duration ticks 7200000000000 tb Timebase { num: 1, den: 1000000000 }
+[sr1482] new over [1 min, end) window 1 s: 3.815 ms, 15 read calls, 170660 B read, 265 allocations, 10035166 B allocated, 26 steps held
+[sr1482] new over [119 min, end) window 1 s: 3.000 ms, 15 read calls, 170660 B read, 265 allocations, 10035166 B allocated, 26 steps held
+[sr1482] new over [1 min again, end) window 1 s: 0.666 ms, 21 read calls, 238924 B read, 318 allocations, 10135242 B allocated, 27 steps held
+[sr1482] the source alone (picture_times of the window + 2 keyframes): 0.101 ms, 9 calls, 102396 B
+[sr1482] a scrub of 30 seeks: 20.5 ms in all, 0.684 ms a seek (2.1 % of one second)
+rc=0
+
+# After RENDER-BLACK-LAZY, the pin (stria tests/longplay.rs, debug build, --nocapture):
+[sr1482] new at 60 s: 15 read calls, 170660 B read, 264 allocations, 1740766 B allocated, 26 steps
+[sr1482] new at 7140 s: 15 read calls, 170660 B read, 264 allocations, 1740766 B allocated, 26 steps
+[sr1482] a scrub of 30 seeks: 173.9 ms in all (debug build)

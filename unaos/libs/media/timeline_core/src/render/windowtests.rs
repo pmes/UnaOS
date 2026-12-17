@@ -847,3 +847,21 @@ fn audiorunscurvefine_the_mixer_draws_the_envelope_straight_inside_a_run() {
     let want: Vec<i64> = (0..6).map(|j| (to_i16(0.75) * (g * p >> 16) * line(j)) >> 32).collect();
     assert_eq!(acc, want);
 }
+
+/// RENDER-BLACK-LAZY (LEDGER SR1482): the black a gap shows is made lazily, the same bytes: a gap's frame is exactly the
+/// programme black (4 x 2 of [0, 0, 0, 255]), and a picture around it is not.
+#[test]
+fn renderblacklazy_a_gap_shows_the_programme_black() {
+    let (mut tl, ids) = base(1);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = alloc::vec![Clip::new(ids[0], 0, 10, 0), Clip::new(ids[0], 20, 30, 15)];
+    let mut src = grid_src(1);
+    let mut r = Renderer::new(&tl, 0..25, &src, &src, Budget::UNBOUNDED, Options::default()).unwrap();
+    let mut f = Frames::default();
+    r.render_video_all(&mut src, &mut f).unwrap();
+    let black = [0u8, 0, 0, 255].repeat(8);
+    let gap: Vec<&(i64, Vec<u8>)> = f.0.iter().filter(|x| (10..15).contains(&x.0)).collect();
+    assert_eq!(gap.len(), 5);
+    assert!(gap.iter().all(|x| x.1 == black), "the gap is the programme black");
+    assert!(f.0.iter().filter(|x| x.0 < 10).all(|x| x.1 != black), "a picture is not black");
+}

@@ -1,0 +1,17 @@
+# SR1482 go-reds, by name, each restored and cmp-checked.
+  load=4.71 avail=15414
+S1 the black frame made eagerly at every new: rc=101 ['test longplay_a_seek_is_a_new_windowed_renderer ... FAILED'] ['handlers/stria/tests/longplay.rs:412:9:']
+  restored True
+  load=4.37 avail=15367
+S2 the lazy black frame of the wrong bytes: rc=0 ['test nle3cblack_a_dissolve_to_black ... ok'] []
+  restored True
+  load=4.51 avail=14220
+S3 the summary fetches picture times over the range (reads grow with position): rc=101 ['test longplay_a_seek_is_a_new_windowed_renderer ... FAILED'] ['handlers/stria/tests/longplay.rs:411:9:']
+  restored True
+# S2 stayed green against stria's nle3cblack_a_dissolve_to_black (that fixture's steps keep their own source: the black frame is not on its road); retargeted to a direct pin (a gap is exactly the programme black):
+  load=4.34 avail=15209
+S2 (retargeted) the lazy black frame of the wrong bytes: rc=101 ['test render::windowtests::renderblacklazy_a_gap_shows_the_programme_black ... FAILED'] ['unaos/libs/media/timeline_core/src/render/windowtests.rs:865:5:']
+  restored True
+  load=3.92 avail=15070
+S2b the lazy black never made (an empty frame): rc=101 ['test render::windowtests::renderblacklazy_a_gap_shows_the_programme_black ... FAILED'] ['unaos/libs/media/timeline_core/src/render/windowtests.rs:865:5:']
+  restored True

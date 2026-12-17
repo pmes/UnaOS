@@ -15,7 +15,33 @@ use std::time::Instant;
 use demux_core::build::{self, Mp4Extras, Mp4Options};
 use demux_core::{Demuxer, ReadAt, ReadFault, Timebase};
 use stria::nle::Sources;
-use timeline_core::{Kind, SourceIndex, Timeline};
+use timeline_core::render::{AudioFacts, AudioRun, Budget, Cadence, Error, Facts, Options, Picture, Renderer, Source, VideoFacts, VideoRun};
+use timeline_core::{Clip, Kind, SourceId, SourceIndex, Timeline};
+
+// ---- LONGPLAY-SEEK (LEDGER SR1482): a per-thread counting allocator (the tests of this file run in parallel) ----
+
+struct Count;
+thread_local! {
+    static ALLOCS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+unsafe impl std::alloc::GlobalAlloc for Count {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        let _ = ALLOCS.try_with(|c| {
+            let (n, b) = c.get();
+            c.set((n + 1, b + l.size() as u64));
+        });
+        unsafe { std::alloc::System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        unsafe { std::alloc::System.dealloc(p, l) }
+    }
+}
+#[global_allocator]
+static A: Count = Count;
+
+fn allocs() -> (u64, u64) {
+    ALLOCS.with(|c| c.get())
+}
 
 // ---- the counting reader (verbatim from demux_core/tests/spans_heap.rs) ----
 
@@ -257,3 +283,143 @@ fn longplay_host_picture_times_are_the_frame_list() {
     assert_eq!(s.picture_times(id, 400_000_000, 800_000_000).unwrap(), got.iter().copied().filter(|&p| (400_000_000..800_000_000).contains(&p)).collect::<Vec<_>>(), "a window");
     let _ = Kind::Video;
 }
+
+// ---- LONGPLAY-SEEK (LEDGER SR1482): a seek is a new renderer over [t, end) with a window: measured, closed ----
+
+#[derive(Clone)]
+struct NoPic;
+impl Picture for NoPic {
+    fn pts_ns(&self) -> i64 {
+        0
+    }
+    fn size(&self) -> (u32, u32) {
+        (1, 1)
+    }
+    fn bytes(&self) -> usize {
+        4
+    }
+    fn rgba_into(&self, _: &mut [u8]) {}
+}
+struct NoRun;
+impl VideoRun for NoRun {
+    type Pic = NoPic;
+    fn pull(&mut self) -> Result<Option<NoPic>, Error> {
+        Ok(None)
+    }
+    fn track_size(&self) -> (u32, u32) {
+        (1920, 1080)
+    }
+    fn origin_ns(&self) -> i64 {
+        0
+    }
+}
+struct NoAud;
+impl AudioRun for NoAud {
+    fn rate(&self) -> u32 {
+        48_000
+    }
+    fn origin_ns(&self) -> i64 {
+        0
+    }
+    fn channels(&self) -> u16 {
+        2
+    }
+    fn read(&mut self, _: &mut [f32]) -> Result<Option<(Option<i64>, usize)>, Error> {
+        Ok(None)
+    }
+}
+
+/// The host's index (Sources) as a render source: a renderer's `new` reads only the index and the facts. The film's
+/// synthetic moov declares about 1 s, so its true length is stated here.
+struct Over<'a>(&'a Sources);
+impl SourceIndex for Over<'_> {
+    fn duration(&self, _: SourceId) -> Option<i64> {
+        Some(SECONDS as i64 * S)
+    }
+    fn keyframe_ns(&self, s: SourceId, k: Kind, t: i64) -> Option<i64> {
+        self.0.keyframe_ns(s, k, t)
+    }
+    fn picture_times(&self, s: SourceId, a: i64, b: i64) -> Option<Vec<i64>> {
+        self.0.picture_times(s, a, b)
+    }
+}
+impl Source for Over<'_> {
+    type V = NoRun;
+    type A = NoAud;
+    fn facts(&self, _: &Timeline, _: SourceId) -> Option<Facts> {
+        Some(Facts { video: Some(VideoFacts { w: 1920, h: 1080, origin_ns: 0, pic_bytes: 1920 * 1080 * 4 }), audio: Some(AudioFacts { rate: 48_000, channels: 2, origin_ns: 0, preroll: 0 }), seq: None })
+    }
+    fn open_video(&mut self, s: SourceId, _: i64, _: bool) -> Result<NoRun, Error> {
+        Err(Error::Short(s))
+    }
+    fn open_audio(&mut self, s: SourceId, _: i64, _: u16) -> Result<NoAud, Error> {
+        Err(Error::Short(s))
+    }
+    fn title(&mut self, _: &str, _: &timeline_core::TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
+        timeline_core::view::Still { width: w, height: h, rgba: vec![0; (w * h * 4) as usize] }
+    }
+    fn seq_usable(&self, _: SourceId, _: u64) -> bool {
+        false
+    }
+    fn seq_exists(&self, _: SourceId, _: u64) -> bool {
+        false
+    }
+    fn seq_skipped(&self, _: SourceId, _: u64) -> bool {
+        false
+    }
+    fn seq_skip(&mut self, _: SourceId, _: u64, _: &Error) -> bool {
+        false
+    }
+    fn seq_kept(&mut self, _: SourceId, _: u64, _: usize) -> Option<(u32, u32, Vec<u8>)> {
+        None
+    }
+    fn seq_read(&mut self, s: SourceId, _: u64, _: usize) -> Result<(u32, u32, Vec<u8>), Error> {
+        Err(Error::Short(s))
+    }
+}
+
+/// Rule (SR1482, CLOSED by measurement): a seek is a new renderer over [t, end) with a 1 s window under source cadence.
+/// Its reads are the window's, not the position's: minute 1 and minute 119 read EXACTLY the same calls and bytes (the
+/// exact pin). Its cost is bounded by regression guards, headroom stated: reads under 2x the measured (15 calls, 170,660
+/// bytes), allocations under 400 (measured 264) and 2.5 MB (measured 1.74 MB with the black 1080p frame made lazily,
+/// RENDER-BLACK-LAZY; 10.0 MB before it; the design's 1.5 MB was an estimate before measuring), 30 seeks under 1 s in a
+/// debug build (measured 174 ms; the guard leaves room for a loaded machine; the budget figure is the release one in the
+/// evidence).
+#[test]
+fn longplay_a_seek_is_a_new_windowed_renderer() {
+    let f = Fmp4::new(1);
+    let mut tl = Timeline::new(25);
+    tl.tb = timeline_core::Timebase::NANOS;
+    let id = tl.add_source("film", SECONDS as i64 * S);
+    let mut s = Sources::new(&tl);
+    s.add_at(id, f.clone()).unwrap();
+    let end = SECONDS as i64 * S;
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(id, 0, end, 0)];
+    tl.tracks[1].clips = vec![Clip::new(id, 0, end, 0)];
+    let src = Over(&s);
+    let opt = Options { cadence: Cadence::Source, window: Some(S), ..Options::default() };
+    let _ = Renderer::new(&tl, 30 * S..end, &src, &src, Budget::UNBOUNDED, opt).unwrap(); // warm (first touches)
+    let mut seen = Vec::new();
+    for t in [60 * S, 119 * 60 * S] {
+        let (c0, b0, a0) = (f.calls.load(Relaxed), f.read.load(Relaxed), allocs());
+        let r = Renderer::new(&tl, t..end, &src, &src, Budget::UNBOUNDED, opt).unwrap();
+        let (calls, bytes, a1) = (f.calls.load(Relaxed) - c0, f.read.load(Relaxed) - b0, allocs());
+        let (n, ab) = (a1.0 - a0.0, a1.1 - a0.1);
+        println!("[sr1482] new at {} s: {calls} read calls, {bytes} B read, {n} allocations, {ab} B allocated, {} steps", t / S, r.steps().len());
+        assert!(calls <= 30 && bytes <= 341_320, "reads {calls} / {bytes}");
+        assert!(n <= 400 && ab <= 2_500_000, "allocations {n} / {ab} B");
+        seen.push((calls, bytes));
+    }
+    assert_eq!(seen[0], seen[1], "minute 1 and minute 119 read the same");
+    let t0 = Instant::now();
+    for k in 0..30i64 {
+        let t = (k * 239 % 7199) * S + k * 13;
+        let _ = Renderer::new(&tl, t..end, &src, &src, Budget::UNBOUNDED, opt).unwrap();
+    }
+    let ms = t0.elapsed().as_secs_f64() * 1e3;
+    println!("[sr1482] a scrub of 30 seeks: {ms:.1} ms in all (debug build)");
+    assert!(ms < 1_000.0, "30 seeks took {ms} ms");
+}
+
