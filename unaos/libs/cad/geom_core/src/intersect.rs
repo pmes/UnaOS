@@ -625,3 +625,184 @@ fn meridian_meet(o: Vec3, w: Vec3, a: &Revolution, b: &Revolution, tol: Tol) -> 
         _ => Err(SsiRefusal::Undecided(Undecided::OnAxis)),
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// MESH-QUADRIC (LEDGER SR1522): a line against any surface of revolution, for brep_core's ray parity over cone, sphere
+// and torus faces. The surface's implicit function along the line is a polynomial in the line's parameter (degree 1
+// for a plane, 2 for a cylinder, a double cone or a sphere, 4 for a torus); degree <= 2 is solved in closed form, the
+// torus by isolating its real roots between the real roots of its derivative (recursively, down to a line) and bisecting
+// each sign change to the last bit. A touch is an extremum of the polynomial whose point lies within `tol.lin` of the
+// surface (`Revolution::distance`); the crossings in the two intervals beside a touch are its own two and are not
+// listed (line_cylinder's rule: a closest approach within the band is `Tangent`, never `Two`).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// A line against a surface of revolution ([`line_revolution`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum LineRevolution {
+    /// The line lies on the surface within `tol.lin` (a plane's line, a cylinder's ruling, a cone's generator).
+    On,
+    /// Every crossing and touch, ascending in the line's parameter: `(t, touch)`.
+    Hits(Vec<(f64, bool)>),
+}
+
+/// Horner, coefficients ascending.
+fn poly_at(c: &[f64], t: f64) -> f64 {
+    c.iter().rev().fold(0.0, |acc, &k| acc * t + k)
+}
+
+/// The last bit of a sign change of `c` in [a, b] (fa, fb of opposite signs).
+fn bisect(c: &[f64], mut a: f64, mut b: f64) -> f64 {
+    let mut fa = poly_at(c, a);
+    for _ in 0..200 {
+        let m = 0.5 * (a + b);
+        if m <= a || m >= b {
+            break;
+        }
+        let fm = poly_at(c, m);
+        if fm == 0.0 {
+            return m;
+        }
+        if (fm < 0.0) == (fa < 0.0) {
+            a = m;
+            fa = fm;
+        } else {
+            b = m;
+        }
+    }
+    0.5 * (a + b)
+}
+
+/// The real roots of `c` (ascending coefficients, an exact zero leading term trimmed) in [lo, hi], ascending: each
+/// interval between consecutive real roots of the derivative is monotone, so it holds at most one root.
+fn real_roots(c: &[f64], lo: f64, hi: f64) -> Vec<f64> {
+    let mut n = c.len();
+    while n > 0 && c[n - 1] == 0.0 {
+        n -= 1;
+    }
+    let c = &c[..n];
+    if n <= 1 {
+        return Vec::new();
+    }
+    if n == 2 {
+        let t = -c[0] / c[1];
+        return if t >= lo && t <= hi { vec![t] } else { Vec::new() };
+    }
+    let d: Vec<f64> = (1..n).map(|i| c[i] * i as f64).collect();
+    let mut pts = vec![lo];
+    pts.extend(real_roots(&d, lo, hi));
+    pts.push(hi);
+    let mut out: Vec<f64> = Vec::new();
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (fa, fb) = (poly_at(c, a), poly_at(c, b));
+        if fa == 0.0 {
+            if out.last() != Some(&a) {
+                out.push(a);
+            }
+        } else if fb != 0.0 && (fa < 0.0) != (fb < 0.0) {
+            out.push(bisect(c, a, b));
+        }
+    }
+    if poly_at(c, hi) == 0.0 && out.last() != Some(&hi) {
+        out.push(hi);
+    }
+    out
+}
+
+/// The line `l` (unit `dir`) against `s` (see the section head). The cone is the DOUBLE cone (`Cone`'s own set): a
+/// caller whose face lies on one nappe filters by its face.
+pub fn line_revolution(l: &Line, s: &Revolution, tol: Tol) -> LineRevolution {
+    let d = l.dir;
+    // On: three points a long way apart all on the surface (a line meets a curved surface in at most four points).
+    let far = 1e3 * (1.0 + l.point.magnitude());
+    if [-far, 0.0, far].iter().all(|&t| s.distance(l.at(t)) <= tol.lin) {
+        return LineRevolution::On;
+    }
+    let axis_poly = |o: Vec3, w: Vec3| {
+        let q0 = l.point - o;
+        let (a0, a1) = (q0.dot(w), d.dot(w));
+        let (p0, p1) = (q0 - w * a0, d - w * a1);
+        ([p0.mag_sq(), 2.0 * p0.dot(p1), p1.mag_sq()], a0, a1)
+    };
+    let (c, lo, hi): (Vec<f64>, f64, f64) = match *s {
+        Revolution::Plane(pl) => (vec![pl.normal.dot(l.point) - pl.d, pl.normal.dot(d)], f64::NEG_INFINITY, f64::INFINITY),
+        Revolution::Cylinder(cy) => {
+            let (r, _, _) = axis_poly(cy.axis.point, cy.axis.dir);
+            (vec![r[0] - cy.radius * cy.radius, r[1], r[2]], f64::NEG_INFINITY, f64::INFINITY)
+        }
+        Revolution::Cone(k) => {
+            let (r, a0, a1) = axis_poly(k.apex, k.axis);
+            let s2 = k.slope * k.slope;
+            (vec![r[0] - s2 * a0 * a0, r[1] - 2.0 * s2 * a0 * a1, r[2] - s2 * a1 * a1], f64::NEG_INFINITY, f64::INFINITY)
+        }
+        Revolution::Sphere(sp) => {
+            let q0 = l.point - sp.centre;
+            let tc = -q0.dot(d);
+            (vec![q0.mag_sq() - sp.radius * sp.radius, 2.0 * q0.dot(d), d.mag_sq()], tc - 2.0 * sp.radius - 1.0, tc + 2.0 * sp.radius + 1.0)
+        }
+        Revolution::Torus(tr) => {
+            let (r, a0, a1) = axis_poly(tr.centre, tr.axis);
+            let k = tr.major * tr.major - tr.minor * tr.minor;
+            let sq = [r[0] + a0 * a0 + k, r[1] + 2.0 * a0 * a1, r[2] + a1 * a1];
+            let m = 4.0 * tr.major * tr.major;
+            let c = vec![
+                sq[0] * sq[0] - m * r[0],
+                2.0 * sq[0] * sq[1] - m * r[1],
+                sq[1] * sq[1] + 2.0 * sq[0] * sq[2] - m * r[2],
+                2.0 * sq[1] * sq[2],
+                sq[2] * sq[2],
+            ];
+            let tc = -(l.point - tr.centre).dot(d);
+            let b = 2.0 * (tr.major + tr.minor) + 1.0;
+            (c, tc - b, tc + b)
+        }
+    };
+    let touch = |t: f64| s.distance(l.at(t)) <= tol.lin;
+    let mut hits: Vec<(f64, bool)> = Vec::new();
+    if c.len() <= 3 {
+        // Closed form: a line (plane), or a quadratic whose vertex is its one extremum.
+        let (c0, c1, c2) = (c[0], c[1], if c.len() == 3 { c[2] } else { 0.0 });
+        if c2 == 0.0 || libm::fabs(c2) <= 1e-15 * (libm::fabs(c1) + libm::fabs(c0)) {
+            if c1 != 0.0 {
+                hits.push((-c0 / c1, false));
+            }
+        } else {
+            let tv = -c1 / (2.0 * c2);
+            if touch(tv) {
+                hits.push((tv, true));
+            } else {
+                let disc = c1 * c1 - 4.0 * c2 * c0;
+                if disc > 0.0 {
+                    let qq = -0.5 * (c1 + libm::sqrt(disc) * if c1 < 0.0 { -1.0 } else { 1.0 });
+                    let (t0, t1) = (qq / c2, c0 / qq);
+                    hits.push((t0.min(t1), false));
+                    hits.push((t0.max(t1), false));
+                }
+            }
+        }
+        return LineRevolution::Hits(hits);
+    }
+    // The quartic: its extrema split the interval; a touching extremum stands for the two crossings beside it.
+    let dc: Vec<f64> = (1..c.len()).map(|i| c[i] * i as f64).collect();
+    let crit = real_roots(&dc, lo, hi);
+    let touches: Vec<f64> = crit.iter().copied().filter(|&t| touch(t)).collect();
+    let mut pts = vec![lo];
+    pts.extend(crit.iter().copied());
+    pts.push(hi);
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if touches.contains(&a) || touches.contains(&b) {
+            continue;
+        }
+        let (fa, fb) = (poly_at(&c, a), poly_at(&c, b));
+        if fa == 0.0 {
+            hits.push((a, false));
+        } else if fb != 0.0 && (fa < 0.0) != (fb < 0.0) {
+            hits.push((bisect(&c, a, b), false));
+        }
+    }
+    hits.extend(touches.iter().map(|&t| (t, true)));
+    hits.sort_by(|x, y| x.0.total_cmp(&y.0));
+    hits.dedup_by(|x, y| x.0 == y.0);
+    LineRevolution::Hits(hits)
+}

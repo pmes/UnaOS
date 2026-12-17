@@ -1,0 +1,2 @@
+BODY sh at fs: valid; volume 19590.540865 mm3 area 4622.814437 mm2 centroid (24.190597, 0.000000, 0.000000)
+STUDY t1 solved: PeakTrust { peak: 70.72329221734671, at: Vec3 { x: 30.633150020648372, y: -0.17056260551793123, z: -8.067917167242642 }, patch_gap: 0.15559976957283195, singular: None, check: Unchecked(Refused { said: "a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)" }) }

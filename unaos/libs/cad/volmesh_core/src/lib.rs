@@ -27,8 +27,10 @@
 //!    uv-rectangles (after cuts, joins and fillets), by conforming Delaunay on a fixed exact surface (general.rs's doc):
 //!    every brep vertex a mesh node and every brep edge a chain of mesh edges, the same [`VolMesh`] shape, every boundary
 //!    triangle named by the brep face it came from; [`mesh_body`] takes the swept road when the body is the caller's one
-//!    sweep (bit for bit) and this road otherwise. Cone, sphere and torus faces, ellipse and NURBS edges, edges whose
-//!    faces meet under [`MIN_EDGE_DIHEDRAL_DEG`] and face corners under [`MIN_CORNER_DEG`] refuse by name.
+//!    sweep (bit for bit) and this road otherwise. MESH-QUADRIC (LEDGER SR1522): cone and ring-torus faces too (a chamfer,
+//!    a fillet of a round edge, a revolved shoulder), clear of the axis within [`MAX_PATCH_RHO_RATIO`]. Sphere faces,
+//!    ellipse and NURBS edges, edges whose faces meet under [`MIN_EDGE_DIHEDRAL_DEG`] and face corners under
+//!    [`MIN_CORNER_DEG`] refuse by name.
 //! 6. VUGVOLGRADED (LEDGER SR1336), [`mesh_sweep_sized`] / [`mesh_body_sized`]: a [`SizeField`] beside
 //!    [`MeshParams`] (whose `h` is then the far field): a curvature rule (`per_quarter_turn`), per-face sizes by brep
 //!    Name and a gradation (`grade`). Boundary first: each profile segment is divided at equal increments of its
@@ -91,6 +93,11 @@ pub const MIN_ANGLE_DEG: f64 = 20.0;
 /// The largest arc of its circle a curved element edge may span (45 degrees): the bound the quadratic-geometry
 /// error is stated for (the deficit of one piece is r^2 phi^5 / 960 to leading order).
 pub const MAX_ARC_STEP: f64 = FRAC_PI_4;
+/// MESH-QUADRIC (LEDGER SR1522): the general road meshes a cone or torus patch in (sigma rho u, s(v)) with one
+/// rho, so a triangle there is stretched in u by the patch's largest distance from the axis over its smallest; past this
+/// ratio (or with a pole or an apex in the patch) the face is refused `UnsupportedSurface` by name. A seat's choice:
+/// every fillet and chamfer of a hole, boss or shaft step at least twice its own size from the axis is under it.
+pub const MAX_PATCH_RHO_RATIO: f64 = 2.0;
 /// The sharpest input corner the refinement accepts; a sharper one refuses [`Refusal::SharpCorner`].
 pub const MIN_CORNER_DEG: f64 = 60.0;
 
@@ -285,7 +292,8 @@ pub enum Refusal {
     EmptyBody,
     /// The body is more than one solid (a study is one connected body, fea_core's `Disconnected`; mesh each solid).
     MultipleSolids { solids: u32 },
-    /// A face the general road does not mesh: a cone, sphere or torus (owed VOLMESH-GENERAL-QUADRIC), or a curved face
+    /// A face the general road does not mesh: a sphere, a cone or torus patch reaching the axis or past
+    /// [`MAX_PATCH_RHO_RATIO`] (MESH-QUADRIC, SR1522, built the rest of VOLMESH-GENERAL-QUADRIC), or a curved face
     /// with no uv rectangle.
     UnsupportedSurface { face: Id, kind: SurfaceKind },
     /// An edge that is neither a line nor a circle (an ellipse or a NURBS curve).
@@ -352,7 +360,7 @@ impl fmt::Display for Refusal {
                 write!(f, "MultipleSolids: the body is {solids} separate solids; a mesh for analysis is one solid")
             }
             Refusal::UnsupportedSurface { face, kind } => {
-                write!(f, "UnsupportedSurface: face {:?} is a {:?}; the general mesher takes planes and cylinders", face, kind)
+                write!(f, "UnsupportedSurface: face {:?} is a {:?}; the general mesher takes planes, cylinders, and cone and torus patches clear of the axis (no apex) whose distance from it changes by at most {}x across them (a sphere is not taken)", face, kind, MAX_PATCH_RHO_RATIO)
             }
             Refusal::UnsupportedCurve { edge } => {
                 write!(f, "UnsupportedCurve: edge {:?} is neither a line nor a circle", edge)

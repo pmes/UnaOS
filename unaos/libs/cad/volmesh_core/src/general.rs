@@ -1,5 +1,6 @@
 //! CHARTER: Vug (CODEX §2, 3D) — shared-core: volmesh_core's general road (VUGVOLGENERAL, LEDGER SR1341): a
-//! conforming tetrahedral mesh of any validated body whose faces are planes and cylinder uv-rectangles.
+//! conforming tetrahedral mesh of any validated body whose faces are planes and cylinder uv-rectangles (MESH-QUADRIC,
+//! SR1522: and cone and ring-torus uv-rectangles clear of the axis, surface.rs step 1).
 //!
 //! Conforming Delaunay on a fixed, exact surface with protecting balls (Shewchuk, "Tetrahedral mesh generation by
 //! Delaunay refinement", SoCG 1998; Cheng, Dey & Shewchuk, Delaunay Mesh Generation, CRC 2012; both recalled). Each ROUND:
@@ -54,17 +55,20 @@ use geom_core::{Predicate, Tol, Vec3, insphere, orient3d};
 
 /// The estimate grid: GRID^3 cells over the body's box.
 const GRID: usize = 24;
+/// MESH-QUADRIC (SR1522): how near the unit ratio |d^2 / r^2| a node on another triangle's equatorial ball counts as on
+/// it (rounding: measured 4e-15 .. 3e-14 on the stepped shaft; a seat's band well above it and far below any real gap).
+const NEAR_TIE: f64 = 1e-9;
 /// A restart's size over the gap it must clear (a modelling bound: under sqrt 3, Ruppert's circumradius bound).
 const RESTART_GAP: f64 = 1.5;
 
 /// A surface triangle's equatorial ball: centre, squared radius.
 #[derive(Clone, Copy)]
-struct Ball {
-    c: Vec3,
-    r2: f64,
+pub(crate) struct Ball {
+    pub c: Vec3,
+    pub r2: f64,
 }
 
-fn tri_ball(a: Vec3, b: Vec3, c: Vec3) -> Ball {
+pub(crate) fn tri_ball(a: Vec3, b: Vec3, c: Vec3) -> Ball {
     let (u, v) = (b - a, c - a);
     let w = u.cross(v);
     let den = 2.0 * w.mag_sq();
@@ -567,6 +571,7 @@ fn one_round(
     let faces = d.faces();
     let gid = |v: u32| v + 4;
     let mut surf: BTreeMap<[u32; 3], u32> = BTreeMap::new();
+    let mut untiled: Vec<usize> = Vec::new();
     for g in tie_groups(&s)? {
         let face = s.tris[g[0]].0;
         let mut verts: Vec<u32> = g.iter().flat_map(|&k| s.tris[k].1).collect();
@@ -597,6 +602,10 @@ fn one_round(
         }
         let got: f64 = found.iter().map(|k| area3(d.pts[k[0] as usize], d.pts[k[1] as usize], d.pts[k[2] as usize])).sum();
         if libm::fabs(got - area) > 1e-9 * area {
+            if g.len() == 1 {
+                untiled.push(g[0]);
+                continue;
+            }
             let t = s.tris[g[0]].1;
             let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
             again.push(((pa + pb + pc) / 3.0, 0.5 * longest(pa, pb, pc)));
@@ -604,6 +613,60 @@ fn one_round(
         }
         for key in found {
             surf.insert(key, face);
+        }
+    }
+    // MESH-QUADRIC (SR1522): THE NEAR TIE. Two untiled triangles of one face across an edge whose apexes each lie on the
+    // other's equatorial ball to rounding (|d^2 / r^2 - 1| <= NEAR_TIE) are four points cocircular in exact arithmetic
+    // and not in floating point (chain nodes on one circle, a graded grid's near-rectangle): the face's 2D CDT and
+    // del3's exact insphere then choose different diagonals. When BOTH triangles of the other diagonal are Delaunay
+    // faces, they are the face's surface triangles (the tie group's rule: the group tiled by Delaunay faces among its own
+    // nodes). Measured: the stepped shaft's bottom disc and its r 8 wall beside the fillet restarted for tiling every
+    // round at 4 pieces per quarter turn, each untiled triangle with one such node at 1 - 4e-15 of its ball. Every other
+    // untiled triangle restarts the round as before. SCOPED to a body with a cone or torus face, so every plane / cylinder
+    // mesh is the one it was, bit for bit (the seat's condition); applied to every body it moves three of tests/quadric.rs's
+    // eleven pinned meshes (the plate minus r 5 at 4 pieces per quarter turn 10,101 -> 9,290 tetrahedra, the plate at 8,
+    // the round pocket), each by a tiling restart it no longer needs: owed VOLMESH-NEAR-TIE for the seat to rule.
+    let quadric = body.faces.iter().any(|f| matches!(f.surface, Surface::Cone { .. } | Surface::Torus { .. }));
+    let mut taken = vec![!quadric; s.tris.len()];
+    let near = |a: u32, b: u32, c: u32, x: u32| {
+        let bl = tri_ball(s.pos[a as usize], s.pos[b as usize], s.pos[c as usize]);
+        libm::fabs((s.pos[x as usize] - bl.c).mag_sq() / bl.r2 - 1.0) <= NEAR_TIE
+    };
+    for &k1 in &untiled {
+        for &k2 in &untiled {
+            if k1 >= k2 || taken[k1] || taken[k2] || s.tris[k1].0 != s.tris[k2].0 {
+                continue;
+            }
+            let (t1, t2) = (s.tris[k1].1, s.tris[k2].1);
+            let shared: Vec<u32> = t1.iter().copied().filter(|x| t2.contains(x)).collect();
+            if shared.len() != 2 {
+                continue;
+            }
+            let (a, b) = (shared[0], shared[1]);
+            let c = t1.iter().copied().find(|x| !shared.contains(x)).ok_or(Refusal::Undecidable)?;
+            let e = t2.iter().copied().find(|x| !shared.contains(x)).ok_or(Refusal::Undecidable)?;
+            if !(near(a, b, c, e) && near(a, b, e, c)) {
+                continue;
+            }
+            let key = |x: u32, y: u32, z: u32| {
+                let mut k = [gid(x), gid(y), gid(z)];
+                k.sort_unstable();
+                k
+            };
+            let (n1, n2) = (key(a, c, e), key(b, c, e));
+            if faces.contains_key(&n1) && faces.contains_key(&n2) {
+                surf.insert(n1, s.tris[k1].0);
+                surf.insert(n2, s.tris[k1].0);
+                taken[k1] = true;
+                taken[k2] = true;
+            }
+        }
+    }
+    for &k in &untiled {
+        if !taken[k] || !quadric {
+            let t = s.tris[k].1;
+            let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
+            again.push(((pa + pb + pc) / 3.0, 0.5 * longest(pa, pb, pc)));
         }
     }
     if !again.is_empty() {
@@ -974,7 +1037,8 @@ fn peel(body: &Brep, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3],
                 continue;
             }
             let face = on[0].1;
-            if !matches!(body.faces[face as usize].surface, Surface::Cylinder { .. }) {
+            // MESH-QUADRIC (SR1522): any curved face (a plane has no chord band).
+            if matches!(body.faces[face as usize].surface, Surface::Plane { .. }) {
                 continue;
             }
             // The other two faces must each border an inside tetrahedron (they become the boundary).
@@ -1143,6 +1207,22 @@ fn mid_node(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32, u32), u32
             }
             let v = 0.5 * ((pa - f.o).dot(f.z) + (pb - f.o).dot(f.z));
             body.faces[face as usize].surface.point(ua + 0.5 * du, v)
+        }
+        // MESH-QUADRIC (SR1522): a cone, sphere or torus face edge's midpoint in the surface's own (u, v), each angle
+        // unwrapped to the short way (a torus's v too), so the mid node lies ON the surface.
+        surf @ (Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }) => {
+            let ((ua, va), (ub, vb)) = (surf.uv_raw(pa), surf.uv_raw(pb));
+            let short = |mut d: f64| {
+                while d > PI {
+                    d -= TAU;
+                }
+                while d < -PI {
+                    d += TAU;
+                }
+                d
+            };
+            let dv = if matches!(surf, Surface::Torus { .. }) { short(vb - va) } else { vb - va };
+            surf.point(ua + 0.5 * short(ub - ua), va + 0.5 * dv)
         }
         _ => straight,
     }

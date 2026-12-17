@@ -1,0 +1,3 @@
+thread 'a_line_through_the_centre_crosses_the_tube_four_times' (1745) panicked at unaos/libs/cad/geom_core/tests/line_revolution.rs:28:9:
+thread 'touches_misses_and_a_skew_line' (1747) panicked at unaos/libs/cad/geom_core/tests/line_revolution.rs:50:9:
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

@@ -172,7 +172,8 @@ fn swept_body(s: &Sweep) -> brep_core::Brep {
 }
 
 /// (i) Every SR1329 swept fixture by BOTH roads at the same h: volume against the body, element count, quality; the
-/// hemisphere (a sphere face) and a cone frustum refuse UnsupportedSurface on the general road by name; the kite's body
+/// hemisphere (a sphere face) refuses UnsupportedSurface and the cone frustum SharpEdge (MESH-QUADRIC SR1522: was
+/// UnsupportedSurface Cone) on the general road by name; the kite's body
 /// is refused by brep_core's validate.
 #[test]
 fn every_swept_fixture_on_both_roads() {
@@ -220,12 +221,14 @@ fn every_swept_fixture_on_both_roads() {
     println!("kite: {r:?}");
     assert!(matches!(r, Err(Refusal::Brep(brep_core::Refusal::Euler { .. }))));
     let cone = brep_core::primitives::cone(5.0, 3.0, 10.0, T).unwrap();
-    for (name, body, kind) in [("hemisphere", swept_body(&common::revolve_y(&hemi, TAU)), SurfaceKind::Sphere), ("cone frustum", cone, SurfaceKind::Cone)] {
-        let r = mesh_general(&body, &MeshParams { h: 2.0, max_elements: 2_000_000 }, &SizeField::new(), T);
-        let Err(e @ Refusal::UnsupportedSurface { kind: k, .. }) = r else { panic!("{name}: {r:?}") };
-        println!("{name}: {e}");
-        assert_eq!(k, kind);
-    }
+    let r = mesh_general(&swept_body(&common::revolve_y(&hemi, TAU)), &MeshParams { h: 2.0, max_elements: 2_000_000 }, &SizeField::new(), T);
+    let Err(e @ Refusal::UnsupportedSurface { kind: SurfaceKind::Sphere, .. }) = r else { panic!("hemisphere: {r:?}") };
+    println!("hemisphere: {e}");
+    // MESH-QUADRIC (SR1522): the frustum's cone face is taken now; the body is refused by the edge rule every body has
+    // (its narrow rim at 78.69 degrees, under 90): was UnsupportedSurface Cone.
+    let r = mesh_general(&cone, &MeshParams { h: 2.0, max_elements: 2_000_000 }, &SizeField::new(), T);
+    let Err(e @ Refusal::SharpEdge { .. }) = r else { panic!("cone frustum: {r:?}") };
+    println!("cone frustum: {e}");
 }
 
 /// Measured (results.md); the general road's curved volume at 45 degree pieces.

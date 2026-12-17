@@ -1,0 +1,3 @@
+thread 'the_ring_torus_classifies_across_both_seams' (1884) panicked at unaos/libs/cad/brep_core/tests/classify_rev.rs:113:9:
+assertion `left == right` failed: ring at Vec3 { x: -10.587014804687183, y: -1.4517786674749669, z: -2.454237404211506 }
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s

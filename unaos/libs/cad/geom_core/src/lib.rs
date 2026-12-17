@@ -41,9 +41,9 @@ pub mod vec;
 pub use bounds::{Aabb2, Aabb3, Interval};
 pub use closest::{TriFeature, closest_point_line, closest_point_plane, closest_point_segment, closest_point_triangle};
 pub use intersect::{
-    CircleCircle, CirclePlane, LineCircle, LineCylinder, LineLine2, LinePlane, PlanePlane, RayBox, RaySphere, RayTri,
+    CircleCircle, CirclePlane, LineCircle, LineCylinder, LineLine2, LineRevolution, LinePlane, PlanePlane, RayBox, RaySphere, RayTri,
     SegSeg2, SsiRefusal, SurfaceMeet, Undecided, circle_circle2, circle_plane, coaxial, line_circle2, line_cylinder,
-    line_line2, line_plane, plane_cone, plane_cylinder, plane_plane, plane_sphere, plane_torus, ray_aabb, ray_sphere,
+    line_line2, line_revolution, line_plane, plane_cone, plane_cylinder, plane_plane, plane_sphere, plane_torus, ray_aabb, ray_sphere,
     ray_triangle, segment_segment2, sphere_sphere,
 };
 // VUGQUADRIC (SR1325): the quadric forms and the conics the closed-form surface/surface table returns.
