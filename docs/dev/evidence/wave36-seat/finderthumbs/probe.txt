@@ -1,0 +1,4 @@
+PROBE wrote 5000 x 308305 B in 3.307926372s
+PROBE usage model of the 5000-photo folder: 13.679686ms, 66 nodes
+PROBE scroll 5000 rows in 498 frames over 8.015294373s: longest frame of asks 108.512µs; pictures shown while scrolling 0; worker runs 1472 dropped 497 max_running 1; the bottom's 30 filled 177.172292ms after stopping
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.52s
