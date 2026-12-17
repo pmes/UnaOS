@@ -1,0 +1,47 @@
+diff --git a/libs/quartzite/src/lib.rs b/libs/quartzite/src/lib.rs
+index 0c45bb611..789beea42 100644
+--- a/libs/quartzite/src/lib.rs
++++ b/libs/quartzite/src/lib.rs
+@@ -73,7 +73,6 @@ pub use platforms::gtk::Backend;
+ /// directly. Summoned facade-natively — never a command-line flag.
+ #[cfg(all(target_os = "linux", feature = "gtk"))]
+ pub use platforms::gtk::console_view::{install_console_summon, open_console_window};
+-#[cfg(all(target_os = "linux", feature = "gtk"))]
+ 
+ // --- Linux (*nix) / Qt ---
+ #[cfg(all(target_os = "linux", feature = "qt"))]
+diff --git a/libs/quartzite/src/platforms/qt/vein_bridge.rs b/libs/quartzite/src/platforms/qt/vein_bridge.rs
+index 5e15f3587..af6755b85 100644
+--- a/libs/quartzite/src/platforms/qt/vein_bridge.rs
++++ b/libs/quartzite/src/platforms/qt/vein_bridge.rs
+@@ -19,7 +19,7 @@ use cxx_qt_lib::{QModelIndex, QString, QVariant};
+ use std::sync::OnceLock;
+ 
+ use crate::platforms::qt::window::GLOBAL_TX;
+-use gneiss_pal::Event;
++use crate::Event;
+ use bandy::state::{HistoryItem, PreFlightPayload};
+ 
+ pub static VEIN_THREAD: OnceLock<cxx_qt::CxxQtThread<qobject::VeinBridge>> = OnceLock::new();
+@@ -526,7 +526,7 @@ pub fn route_history_batch(items: Vec<HistoryItem>) {
+     let mut rust_items: Vec<HistoryItemRust> = items
+         .into_iter()
+         .map(|i| HistoryItemRust {
+-            sender: i.sender,
++            sender: i.display_name.unwrap_or_else(|| "Unknown".to_string()), // the sender as the GTK and macOS faces show it
+             content: i.content,
+             timestamp: i.timestamp,
+             is_chat: i.is_chat,
+diff --git a/libs/quartzite/src/platforms/qt/window.rs b/libs/quartzite/src/platforms/qt/window.rs
+index e2192916a..3517f0be2 100644
+--- a/libs/quartzite/src/platforms/qt/window.rs
++++ b/libs/quartzite/src/platforms/qt/window.rs
+@@ -19,7 +19,7 @@ use tokio::sync::broadcast::Receiver;
+ use std::sync::OnceLock;
+ 
+ use crate::{NativeView, NativeWindow};
+-use gneiss_pal::Event;
++use crate::Event;
+ use bandy::SMessage;
+ use bandy::state::AppState;
+ use std::sync::{Arc, RwLock};
