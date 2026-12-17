@@ -5,7 +5,7 @@
 //! face supplies, never needing it as one slice.
 //!
 //! The face supplies only [`ReadAt`]: the source's length and a positional read. The host's is a `std::fs::File`
-//! (`handlers/stria/src/file_at.rs`); ring 3's is `SYS_STAT` + `SYS_PATH_READ` at an offset. A `Vec<u8>` is one too
+//! (`libs/gneiss_pal/src/dsp/file_at.rs`, re-exported as `stria::file_at`); ring 3's is `SYS_STAT` + `SYS_PATH_READ` at an offset. A `Vec<u8>` is one too
 //! (a memory open: the `Vec` opens are adapters over the same code). The core decides what to read and when, through
 //! ONE bounded window ([`Fetch`], a parse's own) and ONE loop over the contract ([`read_exact`]).
 //!

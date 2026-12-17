@@ -25,6 +25,9 @@
 pub mod audio;
 pub mod audio_track;
 pub mod avsync;
+/// DEMUX-READ-SPANS (LEDGER SR1427), moved from Stria by AMBERTHUMBS (SR1483): the host's file arm of demux_core's `ReadAt`
+/// and the ONE audio_core byte source over it, shared by every host face (Stria re-exports it at `stria::file_at`).
+pub mod file_at;
 /// The still-image core (PIXELCORE, SR25): `pixel_core` re-exported — PNG/JPEG/GIF/BMP/QOI/WebP (lossless + lossy + animated) and APNG.
 pub mod image;
 pub mod video;

@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use gneiss_pal::dsp::demux::{ReadAt, ReadFault};
+use crate::dsp::demux::{ReadAt, ReadFault};
 
 /// One reel's open file.
 pub struct FileAt {
@@ -102,8 +102,8 @@ impl Reader {
     }
 }
 
-impl gneiss_pal::dsp::audio::Read for Reader {
-    fn read(&mut self, buf: &mut [u8]) -> gneiss_pal::dsp::audio::Result<usize> {
+impl crate::dsp::audio::Read for Reader {
+    fn read(&mut self, buf: &mut [u8]) -> crate::dsp::audio::Result<usize> {
         let len = self.src.len();
         if self.pos >= len || buf.is_empty() {
             return Ok(0);
@@ -129,11 +129,11 @@ impl gneiss_pal::dsp::audio::Read for Reader {
                 if let Ok(mut s) = self.fault.lock() {
                     *s = Some(f);
                 }
-                Err(gneiss_pal::dsp::audio::Error::Io)
+                Err(crate::dsp::audio::Error::Io)
             }
         }
     }
-    fn seek(&mut self, off: u64) -> gneiss_pal::dsp::audio::Result<bool> {
+    fn seek(&mut self, off: u64) -> crate::dsp::audio::Result<bool> {
         self.pos = off.min(self.src.len());
         Ok(true)
     }

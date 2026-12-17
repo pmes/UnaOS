@@ -71,7 +71,7 @@ pub mod nle_face;
 pub mod media_source;
 /// SWAPBACK (SR329): the one codec-blind mid-stream video decoder swap (to the stand-in and back) the Player and the editor share.
 pub mod decode_swap;
-pub mod file_at; // DEMUX-READ-SPANS (LEDGER SR1427): a reel read through its open file, never whole
+pub use gneiss_pal::dsp::file_at; // DEMUX-READ-SPANS (LEDGER SR1427): a reel read through its open file, never whole; AMBERTHUMBS (SR1483): moved to gneiss_pal, every item at its old path
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
