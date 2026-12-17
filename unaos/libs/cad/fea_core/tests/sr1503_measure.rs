@@ -70,6 +70,28 @@ fn shares(label: &str, m: &VolMesh, s: &Study, hard: &dyn Fn(Vec3) -> bool) {
         en.push((x, touches(&touch_h), near(&hard_n), touches(&touch_i), near(&inside)));
     }
     let total: f64 = en.iter().map(|e| e.0).sum();
+    // SR1506 (b): the mode's extent: the volume carrying the top 90 % of its strain energy (densest elements first).
+    let mut dens: Vec<(f64, f64)> = m
+        .tets
+        .iter()
+        .zip(&en)
+        .map(|(t, e)| {
+            let p = [m.nodes[t[0] as usize], m.nodes[t[1] as usize], m.nodes[t[2] as usize], m.nodes[t[3] as usize]];
+            let v = ((p[1] - p[0]).dot((p[2] - p[0]).cross(p[3] - p[0]))).abs() / 6.0;
+            (e.0 / v.max(1e-300), v)
+        })
+        .collect();
+    dens.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let (mut acc, mut v90) = (0.0, 0.0);
+    for (d, v) in &dens {
+        if acc >= 0.9 * total {
+            break;
+        }
+        acc += d * v;
+        v90 += v;
+    }
+    let vol: f64 = dens.iter().map(|x| x.1).sum();
+    println!("  EXTENT {label}: top 90 % of the energy in {v90:.1} mm3 = {:.3} of the part; its cube root {:.2} mm", v90 / vol, v90.cbrt());
     // A distance zone holds an element by its centroid (never by touching): mesh-free.
     let share = |r: f64, h: bool, i: bool| {
         en.iter()
@@ -84,12 +106,12 @@ fn shares(label: &str, m: &VolMesh, s: &Study, hard: &dyn Fn(Vec3) -> bool) {
         rs.iter().map(|&r| format!("{:.3}", share(r, h, i))).collect::<Vec<_>>().join(" ")
     };
     println!(
-        "{label}: {} DOF, factor {:.4} ({:.1} s), product share {:.3} local {}; diag {:.1} mm; inside nodes {}, hard nodes {}",
+        "{label}: {} DOF, factor {:.4} ({:.1} s), product share {:.3} concentrated {}; diag {:.1} mm; inside nodes {}, hard nodes {}",
         b.dofs,
         md.factor,
         secs,
         md.share,
-        md.local,
+        md.concentrated,
         diag,
         inside.len(),
         hard_n.len()
@@ -128,6 +150,18 @@ fn sr1503_measure() {
             s.supports = vec![Support::Fixed { face: name_where(&m, |x| x.z == 0.0) }];
             s.loads = vec![Load::Force { face: name_where(&m, |x| x.z == 40.0), total: Vec3::new(0.0, 0.0, -10000.0) }];
             shares(&format!("flange h {h}"), &m, &s, &|p| p.z == 0.0);
+        }
+    }
+    if cases.contains("tee") {
+        // SR1505's T: a 60 x 8 base held on its 60 x 60 face, a 2 mm fin 40 tall pressed 1 kN: the fin buckles (real).
+        let p = Profile { outer: lines(&[(0.0, 0.0), (60.0, 0.0), (60.0, 8.0), (31.0, 8.0), (31.0, 48.0), (29.0, 48.0), (29.0, 8.0), (0.0, 8.0)]), holes: vec![] };
+        let th: Vec<f64> = std::env::var("KINDS_LS_TH").unwrap_or("4,3,2".into()).split(',').map(|v| v.parse().unwrap()).collect();
+        for h in th {
+            let m = extrude_sized(&p, 60.0, h, None);
+            let mut s = Study::new(&m, &mat, T);
+            s.supports = vec![Support::Fixed { face: name_where(&m, |x| x.y == 0.0) }];
+            s.loads = vec![Load::Force { face: name_where(&m, |x| x.y == 48.0), total: Vec3::new(0.0, -1000.0, 0.0) }];
+            shares(&format!("tee h {h}"), &m, &s, &|p| p.y == 0.0);
         }
     }
     if cases.contains("column") {

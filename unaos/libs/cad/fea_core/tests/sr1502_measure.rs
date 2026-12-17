@@ -199,7 +199,7 @@ fn case(label: &str, m: &VolMesh, s: &Study, held: &[bool], product: bool) {
                 b.iterations,
                 t2.elapsed().as_secs_f64(),
                 b.modes.iter().map(|x| x.factor).collect::<Vec<_>>(),
-                b.modes.iter().map(|x| x.local).collect::<Vec<_>>(),
+                b.modes.iter().map(|x| x.concentrated).collect::<Vec<_>>(),
                 b.reversed
             ),
             Err(e) => println!("  product LOBPCG: {e} ({:.2} s)", t2.elapsed().as_secs_f64()),

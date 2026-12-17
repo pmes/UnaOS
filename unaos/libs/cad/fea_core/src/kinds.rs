@@ -734,10 +734,9 @@ pub fn run_modal_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress
 /// A buckling factor past this many times the loads is no buckle of the loads as applied (its stress would be a million
 /// times theirs): nothing buckles that way.
 pub const FACTOR_MAX: f64 = 1e6;
-/// A buckling mode with more than this share of its strain energy in the elements that touch a hard-held node (a Fixed
-/// face or a Point support: where the stress is singular) or an inside corner is LOCAL: an artefact of the singular
-/// stress there, not a buckle of the part (FEA-KINDS MEASURE: a rod pulled between held ends "buckles" at a factor that
-/// falls as the mesh is refined, 6737 then 2522, all at its held faces).
+/// A buckling mode with more than this share of its strain energy in the zone ([`LOCAL_ZONE`]) is CONCENTRATED near a
+/// held face or an inside corner: said as advice, never as a dismissal (FEA-LOCAL-RULE SR1506: the dismissal called the
+/// T's real fin buckle "not a buckle of the part"; tests/sr1503_measure.rs found no settled mode that is an artefact).
 pub const LOCAL_SHARE: f64 = 0.5;
 /// FEA-LOCAL-SHARE (SR1503): the zone is the elements whose centroid lies within this times the part's thickness
 /// ([`thickness_of`]) of a hard-held node, a singular-suspect roller edge or an inside edge: a zone in millimetres of the
@@ -912,9 +911,13 @@ pub struct Buckle {
     pub eta: f64,
     /// The shape in the global frame, per node, its largest motion 1.
     pub shape: Vec<Vec3>,
-    /// The share of its strain energy in the singular zone; past [`LOCAL_SHARE`] the mode is local.
+    /// The share of its strain energy in the zone (SR1503's: half the part's thickness around a held face or an inside
+    /// corner).
     pub share: f64,
-    pub local: bool,
+    /// FEA-LOCAL-RULE (SR1506): past [`LOCAL_SHARE`] the mode is CONCENTRATED near a held face or an inside corner:
+    /// advice only (check it on a finer mesh); the mode is always reported as a buckle (measured: every settled mode
+    /// converges with the mesh and none shrinks with the element: none is an artefact of the support).
+    pub concentrated: bool,
 }
 
 /// A buckling study's answer, beside the static study it rests on.
@@ -1197,7 +1200,7 @@ pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progr
         kc.mul(x, &mut kx)?;
         let total = dot(x, &kx);
         let share = if total > 0.0 { ez / total } else { 0.0 };
-        out.push(Buckle { factor: if reversed { -f } else { f }, eta: eig.eta[j], shape: unit_shape(g), share, local: share > LOCAL_SHARE });
+        out.push(Buckle { factor: if reversed { -f } else { f }, eta: eig.eta[j], shape: unit_shape(g), share, concentrated: share > LOCAL_SHARE });
     }
     let groups = groups_of(&out.iter().map(|b| b.factor).collect::<Vec<_>>());
     let singular = crate::peak::singular_static(s, &r).is_some();
@@ -1377,16 +1380,16 @@ pub fn buckling_lines(b: &Buckling) -> Vec<String> {
         };
         out.push(format!("{head}: buckles at {}{dir}{pair}", times(m.factor)));
         for k in first..first + count {
-            if b.modes[k].local {
+            if b.modes[k].concentrated {
                 out.push(format!(
-                    "mode {} is local: {:.0} % of its bending lies within half the part's thickness of a held face or a sharp inside corner, where the stress does not settle: not a buckle of the part",
-                    k + 1,
-                    100.0 * b.modes[k].share
+                    "mode {}: most of its bending is close to a held face or a sharp inside corner; the number may shift on a finer mesh: check it",
+                    k + 1
                 ));
             }
         }
     }
-    let first_real = b.modes.iter().find(|m| !m.local).map(|m| libm::fabs(m.factor));
+    // SR1506: every settled mode is a buckle (nothing is dismissed).
+    let first_real = b.modes.first().map(|m| libm::fabs(m.factor));
     match (b.yield_factor, first_real, b.reversed) {
         (_, _, true) => {}
         (None, Some(f), false) if b.yield_withheld => out.push(format!(

@@ -91,3 +91,5 @@ Each number was measured on several meshes.
 - **Faster and smaller** (later arc): six modes of the 295,000-unknown part now take 221 s and buckling 90 s, with
   127 MB less memory and exactly the same answers. The earlier "1.4x slower than the prototype" compared two different
   stopping rules.
+- **A buckle near a held face is now always reported**, with a note to check it on a finer mesh. It used to be
+  dismissed, and on a T-shaped part that was wrong.
