@@ -830,3 +830,20 @@ fn longplay_memory_is_flat_over_a_long_session() {
     }
 }
 
+
+/// SR1481 relies on the mixer: inside a run the envelope is the straight line from `env[0]` at the run's first frame to
+/// `env[1]` at its end edge (sound.rs's `mix_into`, read, not changed). Pinned: a falling envelope over 6 frames mixes as
+/// that line.
+#[test]
+fn audiorunscurvefine_the_mixer_draws_the_envelope_straight_inside_a_run() {
+    use super::sound::{mix_into, to_i16};
+    let pcm = [0.75f32; 6];
+    let l = schedule::Layer { track: 0, src: SourceId(0), src_t: 0, seek: None, gain_cdb: 0, pan_cq8: 0, pan_to: 0, env: [schedule::ENV_ONE, 1000] };
+    let mut acc = alloc::vec![0i64; 6];
+    mix_into(&mut acc, &pcm, &l, 6, 0, 1, 1);
+    let g = audio_core::ramp::gain_q16(0);
+    let p = schedule::pan_edges_q16(&l, 1)[0][0];
+    let line = |j: i64| schedule::ENV_ONE as i64 + (1000 - schedule::ENV_ONE as i64) * j / 6;
+    let want: Vec<i64> = (0..6).map(|j| (to_i16(0.75) * (g * p >> 16) * line(j)) >> 32).collect();
+    assert_eq!(acc, want);
+}

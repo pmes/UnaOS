@@ -1,0 +1,6 @@
+# SR1481, the cost today (release, a throwaway test on an ns timeline, deleted): one run a tick in a curved stretch
+[sr1481] equal-power crossfade: 1000002 runs over 1 ms of curve on ns (152000192 B, 1.014 s, 9.86e5 runs/s); a 2 h ramp : 1.00e9 runs, 1.52e11 B, 1014 s
+[sr1481] linear gain ramp: 1000002 runs over 1 ms of curve on ns (96000192 B, 0.731 s, 1.37e6 runs/s); a 2 h ramp : 7.20e12 runs, 6.91e14 B, 5259635 s
+[sr1481] outgoing ramp under a crossfade: 1000002 runs over 1 ms of curve on ns (152000192 B, 0.884 s, 1.13e6 runs/s); a 2 h ramp : 1.00e9 runs, 1.52e11 B, 884 s
+rc=0
+(the rows scaled x1000 are a 1 s crossfade; the print's label said 2 h)

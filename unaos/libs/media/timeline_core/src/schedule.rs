@@ -264,6 +264,7 @@ impl RunWalk {
         }
         let range = self.t..self.end;
         let t = self.t;
+        let q = curve_q(tl.tb); // AUDIO-RUNS-CURVE-FINE (SR1481): 1 at every real timebase
         let RunWalk { tracks, next, xnext, edges, by_edge, .. } = self;
         let tracks: &Vec<usize> = tracks;
         let by_edge = *by_edge;
@@ -278,8 +279,8 @@ impl RunWalk {
                     tl.clip_at(ti, t).map(|ci| {
                         let c = &tl.tracks[ti].clips[ci];
                         let seg = if t < c.at + c.fade_in { 0 } else if t >= c.end() - c.fade_out { 2 } else { 1 };
-                        (ci, seg, under_piece(tl, ti, ci, t, env_piece(c, t, xpiece(xfade(ti, ci, t), t)))) // STRIAGAINENVCURVE (SR9083): the outgoing's envelope breaks the run too (file tail)
-                    }).or_else(|| black_key(tl, ti, t))
+                        (ci, seg, under_piece(tl, ti, ci, t, env_piece(c, t, xpiece(xfade(ti, ci, t), t, q), q), q)) // STRIAGAINENVCURVE (SR9083): the outgoing's envelope breaks the run too (file tail)
+                    }).or_else(|| black_key(tl, ti, t, q))
                 })
                 .collect()
         };
@@ -523,20 +524,20 @@ fn rise(x: &crate::Crossfade, e: i64) -> u32 {
 
 /// The run key's fade word for a tick inside fade `x` (or none): -1 outside, 0 a linear fade (one run per span), and
 /// `t + 1` an equal-power one (one run per tick, so every edge carries its own weight).
-fn xpiece(x: Option<crate::Crossfade>, t: i64) -> i64 {
+fn xpiece(x: Option<crate::Crossfade>, t: i64, q: i64) -> i64 {
     match x {
         None => -1,
-        Some(x) if x.curve == crate::Curve::EqualPower => t + 1,
+        Some(x) if x.curve == crate::Curve::EqualPower => word(t, q), // AUDIO-RUNS-CURVE-FINE (SR1481): `t + 1` at q = 1
         Some(_) => 0,
     }
 }
 
 /// A gap tick `t` of audio track `ti` inside a fade to silence: keyed as the outgoing clip (segment 3, past its end).
-fn black_key(tl: &Timeline, ti: usize, t: i64) -> Option<(usize, u8, i64)> {
+fn black_key(tl: &Timeline, ti: usize, t: i64, q: i64) -> Option<(usize, u8, i64)> {
     let tr = &tl.tracks[ti];
     let ci = tr.clips.iter().rposition(|c| c.end() <= t)?;
     let x = tl.fade_to_silence(ti, ci).filter(|x| x.at <= t && t < x.at + x.dur)?;
-    Some((ci, 3, env_piece(&tr.clips[ci], t, xpiece(Some(x), t)))) // STRIAGAINENVCURVE (SR9083): the tail breaks per tick in a ramp
+    Some((ci, 3, env_piece(&tr.clips[ci], t, xpiece(Some(x), t, q), q))) // STRIAGAINENVCURVE (SR9083): the tail breaks per tick in a ramp
 }
 
 /// A run `t..end` of clip `ci` on track `ti` lying past the clip's end (a fade to silence): its envelope `env` scaled down
@@ -709,8 +710,8 @@ fn pan_piece(tl: &Timeline, tracks: &[usize], t: i64) -> Vec<Option<i8>> {
 // and a fade-to-silence tail follow the envelope per tick through the same piece rule and scaling (SR9083).
 
 /// The run key's fade word with clip `c`'s envelope: `t + 1` (one run per tick) inside a ramping segment, else `xp`.
-fn env_piece(c: &crate::Clip, t: i64, xp: i64) -> i64 {
-    if c.gain_env.ramps_over(c.key_tick(t), c.key_tick(t + 1)) { t + 1 } else { xp } // STRIAGAINENVRATE (SR10009): a ramp met anywhere in the source span the tick plays (lib.rs tail)
+fn env_piece(c: &crate::Clip, t: i64, xp: i64, q: i64) -> i64 {
+    if c.gain_env.ramps_over(c.key_tick(t), c.key_tick(t + 1)) { word(t, q) } else { xp } // SR1481: `t + 1` at q = 1 // STRIAGAINENVRATE (SR10009): a ramp met anywhere in the source span the tick plays (lib.rs tail)
 }
 
 /// Run `t..end` of clip `c`: its edge envelope `env` scaled by the gain points relative to their peak.
@@ -888,10 +889,10 @@ impl AudioRun {
 
 /// The run key's fade word `xp` at tick `t` of clip `ci` on track `ti`: `t + 1` inside a crossfade whose outgoing clip's
 /// envelope ramps at that tick, else `xp`.
-fn under_piece(tl: &Timeline, ti: usize, ci: usize, t: i64, xp: i64) -> i64 {
+fn under_piece(tl: &Timeline, ti: usize, ci: usize, t: i64, xp: i64, q: i64) -> i64 {
     let x = tl.crossfade_at(ti, ci).filter(|x| x.partner == crate::Partner::Clip && t < x.at + x.dur);
     match x {
-        Some(_) if tl.tracks[ti].clips[ci - 1].gain_env.ramps_over(tl.tracks[ti].clips[ci - 1].key_tick(t), tl.tracks[ti].clips[ci - 1].key_tick(t + 1)) => t + 1, // STRIAGAINENVRATE (SR10009): the outgoing's span (lib.rs tail)
+        Some(_) if tl.tracks[ti].clips[ci - 1].gain_env.ramps_over(tl.tracks[ti].clips[ci - 1].key_tick(t), tl.tracks[ti].clips[ci - 1].key_tick(t + 1)) => word(t, q), // SR1481: `t + 1` at q = 1. STRIAGAINENVRATE (SR10009): the outgoing's span (lib.rs tail)
         _ => xp,
     }
 }
@@ -2222,3 +2223,118 @@ pub(crate) fn summary(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex, c
     Ok((steps, runs))
 }
 
+// ---- AUDIO-RUNS-CURVE-FINE (LEDGER SR1481): a curved stretch cut at a bounded step on a fine tick (named tail block) ----
+// THE RULE, two tiers. A run inside an equal-power crossfade or a RAMPING gain-envelope segment (on the clip, on a
+// crossfade's outgoing handle, or on a fade to silence) carries the curve's exact value at its two edges and is linear
+// between them (the mixer's own interpolation, sound.rs untouched). Today such a stretch is one run a TICK (the key's word
+// `t + 1`). EXACT TIER: where the tick is [`CURVE_EXACT_TICK_NS`] or coarser (every timebase a project uses: 1/90000 is
+// 11.1 us, 1/96000 10.4 us) the word stays `t + 1`, byte for byte, so no existing project's runs or PCM move. FINE TIER:
+// where the tick is finer (the nanosecond timelines, which exist only since SOURCECADENCE and have no project behind them)
+// the stretch is cut every [`CURVE_FINE_STEP_NS`]: the word is the step's index. One run a tick there was one run a
+// nanosecond (a 1 s equal-power crossfade: 1e9 runs, 152 GB). The fine step is the longest whose linear segments ADD at
+// most half a 16-bit LSB at full scale to the gap between today's values and the continuous curve, for every measured
+// shape (the table in the tests and the evidence). That gap, today's floor, is the envelope's own precision at every
+// timebase: a gain point's value is truncated to 0.01 dB (up to about 37.7 LSB at full scale) and the equal-power sine is
+// Q16 (about 1 LSB); no step can go under it, so the step is chosen against it. The word only rises inside a stretch, so SR1449's edge walk needs no new edge; the per-tick oracle uses the
+// same key.
+
+/// SR1481: a tick of this length (ns) or longer keeps one run a tick in a curved stretch (today's runs, byte for byte).
+pub const CURVE_EXACT_TICK_NS: i64 = 10_000;
+
+/// SR1481: on a finer tick, a curved stretch is cut every this many ns: 100 us, the longest step whose linear segments add
+/// at most half a 16-bit LSB at full scale beyond today's own precision (a centi-dB envelope, a Q16 sine) for every measured
+/// shape (an equal-power crossfade and dB ramps of 6 / 24 / 60 dB, over 10 ms, 1 s and 2 h): 0.318 LSB at worst; 1 ms
+/// added 1,370 (the 60 dB ramp over 10 ms). On an ns timeline: a 1 s crossfade is 10,000 runs, a 2-hour ramp 7.2e7.
+pub const CURVE_FINE_STEP_NS: i64 = 100_000;
+
+/// SR1481: the curved stretch's step in ticks of `tb`: 1 at the exact tier, else the fine step in ticks.
+pub(crate) fn curve_q(tb: crate::Timebase) -> i64 {
+    let tick = tb.to_ns(1);
+    if tick >= CURVE_EXACT_TICK_NS {
+        return 1;
+    }
+    let tick = tick.max(1); // a sub-nanosecond tick counts as 1 ns (its step is then shorter in time, never longer)
+    ((CURVE_FINE_STEP_NS + tick - 1) / tick).max(1)
+}
+
+/// SR1481: the curved word of tick `t` at step `q` (`t + 1` at q = 1).
+fn word(t: i64, q: i64) -> i64 {
+    if q == 1 { t + 1 } else { t.div_euclid(q) + 1 }
+}
+
+
+#[cfg(test)]
+mod audiorunscurvefine_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Crossfade, Curve, GainEnv, Partner};
+
+    /// The largest gap between the linear segments of `step` ns over `0..dur` (ns) whose edges are `f` (the run's edge
+    /// values, Q16, as the schedule computes them) and the CONTINUOUS curve `r` (Q16 as f64): the first and last 2,000
+    /// segments and 2,000 spread between (the curvature is largest at the ends), 64 points a segment. Returns the gap in
+    /// Q16 and in dB (where the curve is at least -60 dBFS; below that a ratio says nothing), and the FLOOR: the schedule's
+    /// own value at the same points against the curve (today's precision: a centi-dB envelope, a Q16 sine), in Q16.
+    fn worst(f: &dyn Fn(i64) -> u32, r: &dyn Fn(i64) -> f64, dur: i64, step: i64) -> (f64, f64, f64) {
+        let n = (dur + step - 1) / step;
+        let mut ks: Vec<i64> = (0..n.min(2000)).chain((n - 2000).max(0)..n).collect();
+        ks.extend((0..2000).map(|i| i * n / 2000));
+        let floor = ENV_ONE as f64 * 1e-3;
+        let (mut q16, mut db, mut fl) = (0f64, 0f64, 0f64);
+        for k in ks {
+            let (a, b) = (k * step, ((k + 1) * step).min(dur));
+            let (e0, e1) = (f(a) as f64, f(b) as f64);
+            for m in 0..=64 {
+                let t = a + (b - a) * m / 64;
+                let lin = e0 + (e1 - e0) * (t - a) as f64 / (b - a).max(1) as f64;
+                let ex = r(t);
+                q16 = q16.max((lin - ex).abs());
+                fl = fl.max((f(t) as f64 - ex).abs());
+                if ex >= floor && lin > 0.0 {
+                    db = db.max((20.0 * libm::log10(lin / ex)).abs());
+                }
+            }
+        }
+        (q16, db, fl)
+    }
+
+    /// The shapes of the ruling: an equal-power crossfade and dB ramps of 6, 24 and 60 dB, each over 10 ms, 1 s and 2 h:
+    /// (name, length, the schedule's edge value, the continuous curve).
+    #[allow(clippy::type_complexity)]
+    fn shapes() -> Vec<(std::string::String, i64, std::boxed::Box<dyn Fn(i64) -> u32>, std::boxed::Box<dyn Fn(i64) -> f64>)> {
+        let one = ENV_ONE as f64;
+        let mut v: Vec<(std::string::String, i64, std::boxed::Box<dyn Fn(i64) -> u32>, std::boxed::Box<dyn Fn(i64) -> f64>)> = Vec::new();
+        for (dn, d) in [("10 ms", 10_000_000i64), ("1 s", 1_000_000_000), ("2 h", 7_200 * 1_000_000_000)] {
+            let x = Crossfade { at: 0, dur: d, curve: Curve::EqualPower, partner: Partner::Clip };
+            v.push((std::format!("equal-power crossfade over {dn}"), d, std::boxed::Box::new(move |t| rise(&x, t)), std::boxed::Box::new(move |t| one * libm::sin(core::f64::consts::FRAC_PI_2 * t as f64 / d as f64))));
+            for db in [6i32, 24, 60] {
+                let g = GainEnv::EMPTY.with(0, -100 * db).unwrap().with(d, 0).unwrap();
+                v.push((std::format!("{db} dB ramp over {dn}"), d, std::boxed::Box::new(move |t| cdb_q16(g.at(t) - g.peak())), std::boxed::Box::new(move |t| one * libm::pow(10.0, -(db as f64) * (1.0 - t as f64 / d as f64) / 20.0))));
+            }
+        }
+        v
+    }
+
+    /// SR1481, the ruling's measurement: the gain error of linear segments against the exact curve, in dB and in 16-bit
+    /// LSB at full scale (Q16 / 2), for each shape at a series of steps; the fine step must keep every shape within half
+    /// an LSB. Printed (the evidence's table) and asserted at [`CURVE_FINE_STEP_NS`].
+    #[test]
+    fn audiorunscurvefine_gain_error_of_the_fine_step() {
+        let steps = [1_000_000i64, 500_000, 200_000, 100_000, 50_000, 20_000, 10_000];
+        let mut fits = Vec::new();
+        for &step in &steps {
+            let mut over = 0f64;
+            for (name, d, f, r) in shapes() {
+                let (q16, db, fl) = worst(&*f, &*r, d, step);
+                std::println!("[sr1481] step {:>7} ns  {name:<34} {:>9.3} LSB16  {:>9.5} dB  (today's floor {:>7.3} LSB16; added {:>8.3})", step, q16 / 2.0, db, fl / 2.0, (q16 - fl).max(0.0) / 2.0);
+                over = over.max((q16 - fl).max(0.0) / 2.0);
+            }
+            std::println!("[sr1481] step {step} ns: the most any shape adds beyond today's precision: {over:.3} LSB16");
+            if over <= 0.5 {
+                fits.push(step);
+            }
+        }
+        std::println!("[sr1481] the longest step adding at most half an LSB to every shape: {:?}", fits.first());
+        let at = shapes().into_iter().map(|(_, d, f, r)| { let (q, _, fl) = worst(&*f, &*r, d, CURVE_FINE_STEP_NS); (q - fl).max(0.0) / 2.0 }).fold(0f64, f64::max);
+        assert!(at <= 0.5, "CURVE_FINE_STEP_NS {CURVE_FINE_STEP_NS}: {at} LSB16");
+    }
+}

@@ -157,3 +157,99 @@ fn audiorunsbyedge_two_hours_on_an_ns_timeline_in_closed_form() {
     println!("[sr1449] 2 h on an ns timeline: {} runs in {ms:.2} ms", runs.len());
     assert!(ms < 2_000.0, "{ms} ms");
 }
+
+// ---- AUDIO-RUNS-CURVE-FINE (LEDGER SR1481) ----
+
+use timeline_core::schedule::{CURVE_EXACT_TICK_NS, CURVE_FINE_STEP_NS};
+
+/// Every curved shape on one timeline of `tb`, its curved stretches (output ticks) listed: an equal-power crossfade, a
+/// linear and a curved gain ramp on a clip, an outgoing clip's ramp under a linear crossfade, and a ramped fade to silence
+/// (a video dissolve to black over the same clip).
+fn curved(tb: Timebase, u: i64) -> (Timeline, Vec<(i64, i64)>) {
+    let mut tl = Timeline::new(25);
+    tl.tb = tb;
+    let s = tl.add_source("A", 1000 * u);
+    let v = tl.add_track(Kind::Video);
+    let a = tl.add_track(Kind::Audio);
+    let b = tl.add_track(Kind::Audio);
+    let ramp = GainEnv::EMPTY.with(20 * u, -1200).unwrap().with(68 * u, 0).unwrap();
+    tl.tracks[a].clips = vec![Clip::new(s, 0, 100 * u, 0), Clip::new(s, 200 * u, 300 * u, 100 * u)];
+    tl.tracks[b].clips = vec![
+        Clip { gain_env: ramp, ..Clip::new(s, 0, 100 * u, 0) },
+        Clip { gain_env: ramp.curved(Curve::EqualPower), ..Clip::new(s, 0, 100 * u, 100 * u) },
+        Clip { gain_env: GainEnv::EMPTY.with(240 * u, -600).unwrap().with(290 * u, 0).unwrap(), ..Clip::new(s, 200 * u, 248 * u, 200 * u) },
+        Clip::new(s, 500 * u, 600 * u, 248 * u),
+        Clip { gain_env: GainEnv::EMPTY.with(390 * u, -900).unwrap().with(500 * u, 0).unwrap(), ..Clip::new(s, 300 * u, 400 * u, 400 * u) },
+    ];
+    tl.tracks[v].clips = vec![Clip::new(s, 300 * u, 400 * u, 400 * u)];
+    let tl = tl.add_audio_xfade(a, 100 * u, 48 * u, Curve::EqualPower).unwrap();
+    let tl = tl.add_audio_xfade(b, 248 * u, 40 * u, Curve::Linear).unwrap();
+    let tl = tl.add_transition_to_black(v, 500 * u, TransitionKind::Dissolve, 60 * u).unwrap();
+    // the stretches the curved words cover: A1's equal-power crossfade, A2's two clip ramps, the outgoing ramp under its
+    // crossfade, and its ramped tail past the clip's end
+    (tl, vec![(100 * u, 148 * u), (20 * u, 68 * u), (120 * u, 168 * u), (248 * u, 288 * u), (490 * u, 500 * u)])
+}
+
+/// Rule (SR1481, the EXACT tier): on 1/48000 and 1/90000 (ticks of 10 us or longer: CURVE_EXACT_TICK_NS) every curved
+/// stretch is one run a tick, today's runs byte for byte; the per-tick oracle compares the whole range (the oracle feature).
+#[test]
+fn audiorunscurvefine_the_exact_tier_is_one_run_a_tick() {
+    for den in [48_000u64, 90_000] {
+        let tb = Timebase { num: 1, den };
+        assert!(tb.to_ns(1) >= CURVE_EXACT_TICK_NS, "1/{den} is the exact tier");
+        let (tl, stretches) = curved(tb, 1);
+        let runs = audio_runs(&tl, 0..tl.end() + 70, &Idx).unwrap();
+        for &(a, b) in &stretches {
+            for t in a + 1..b - 1 {
+                assert!(runs.iter().any(|r| r.out_t == t && r.len == 1) || runs.iter().any(|r| r.out_t <= t && t < r.out_t + r.len && r.len == 1), "1/{den}: a run a tick at {t} in {a}..{b}");
+            }
+        }
+    }
+}
+
+/// Rule (SR1481, the FINE tier, closed form): on an ns timeline a curved stretch is cut at the multiples of
+/// CURVE_FINE_STEP_NS (and at its own edges): an equal-power crossfade of 0.8 s and a gain ramp of 1 s are exactly the
+/// steps they cover; a 1 ms stretch is compared with the per-tick oracle (within its range bound).
+#[test]
+fn audiorunscurvefine_the_fine_tier_is_cut_at_the_step() {
+    const MS: i64 = 1_000_000;
+    let q = CURVE_FINE_STEP_NS;
+    let mut tl = Timeline::new(25);
+    tl.tb = Timebase::NANOS;
+    let s = tl.add_source("A", 10_000 * MS);
+    let a = tl.add_track(Kind::Audio);
+    let b = tl.add_track(Kind::Audio);
+    tl.tracks[a].clips = vec![Clip::new(s, 0, 1_500 * MS, 0), Clip::new(s, 2_000 * MS, 3_000 * MS, 1_500 * MS)];
+    tl.tracks[b].clips = vec![Clip { gain_env: GainEnv::EMPTY.with(3_000 * MS + 37, -2400).unwrap().with(4_000 * MS + 37, 0).unwrap(), ..Clip::new(s, 0, 5_000 * MS, 0) }];
+    let tl = tl.add_audio_xfade(a, 1_500 * MS, 800 * MS + 7, Curve::EqualPower).unwrap();
+    let t0 = Instant::now();
+    let runs = audio_runs(&tl, 0..5_000 * MS, &Idx).unwrap();
+    let ms = t0.elapsed().as_secs_f64() * 1e3;
+    let inside = |a: i64, b: i64| runs.iter().filter(|r| r.out_t >= a && r.out_t < b).collect::<Vec<_>>();
+    let buckets = |a: i64, b: i64| (b - 1).div_euclid(q) - a.div_euclid(q) + 1;
+    for (a, b) in [(1_500 * MS, 2_300 * MS + 7), (3_000 * MS + 37, 4_000 * MS + 37)] {
+        let rs = inside(a, b);
+        assert_eq!(rs.len() as i64, buckets(a, b), "{a}..{b}: one run a step");
+        assert!(rs.iter().all(|r| r.out_t == a || r.out_t % q == 0), "{a}..{b}: cut at the step's multiples");
+    }
+    println!("[sr1481] 5 s on ns with a 0.8 s equal-power crossfade and a 1 s ramp: {} runs in {ms:.1} ms (step {q} ns)", runs.len());
+}
+
+/// Rule (SR1481): the per-tick oracle (the oracle feature) walks a 1 ms stretch inside each fine-tier curve (2^20 ticks at
+/// most) and agrees: the stepped word only rises, so the edge walk's bisection finds every cut.
+#[test]
+fn audiorunscurvefine_the_oracle_walks_the_fine_tier() {
+    const MS: i64 = 1_000_000;
+    let mut tl = Timeline::new(25);
+    tl.tb = Timebase::NANOS;
+    let s = tl.add_source("A", 10_000 * MS);
+    let a = tl.add_track(Kind::Audio);
+    let b = tl.add_track(Kind::Audio);
+    tl.tracks[a].clips = vec![Clip::new(s, 0, 1_500 * MS, 0), Clip::new(s, 2_000 * MS, 3_000 * MS, 1_500 * MS)];
+    tl.tracks[b].clips = vec![Clip { gain_env: GainEnv::EMPTY.with(3_000 * MS + 37, -2400).unwrap().with(4_000 * MS + 37, 0).unwrap(), ..Clip::new(s, 0, 5_000 * MS, 0) }];
+    let tl = tl.add_audio_xfade(a, 1_500 * MS, 800 * MS + 7, Curve::EqualPower).unwrap();
+    for at in [1_700 * MS + 13, 3_500 * MS + 29] {
+        let runs = audio_runs(&tl, at..at + MS, &Idx).unwrap();
+        assert!(runs.len() <= 12, "{} runs in 1 ms", runs.len());
+    }
+}
