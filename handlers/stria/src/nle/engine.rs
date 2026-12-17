@@ -197,7 +197,8 @@ impl timeline_core::render::Source for Host<'_> {
         let m = self.s.get(src).ok()?;
         let video = m.video.map(|i| {
             let t = &m.demux.tracks()[i];
-            VideoFacts { w: t.width, h: t.height, origin_ns: m.v0, pic_bytes: t.width as usize * t.height as usize * 4 }
+            let (w, h) = if t.width == 0 || t.height == 0 { m.picture_size(src).unwrap_or((t.width, t.height)) } else { (t.width, t.height) }; // SR1538
+            VideoFacts { w, h, origin_ns: m.v0, pic_bytes: w as usize * h as usize * 4 }
         });
         let audio = m.audio.map(|i| {
             let t = &m.demux.tracks()[i];
@@ -549,7 +550,7 @@ impl Media {
         // the empty one-track table every track-fact reader (peaks, facts, the edit-list lay) reads the rate and channels from
         let demux = Demuxer::open_wav(bare_table(info.rate, info.channels)).map_err(|e| refuse(e.to_string()))?;
         let audio = demux.tracks().iter().position(|t| t.kind == TrackKind::Audio);
-        Ok(Media { demux, video: None, audio, v0: 0, a0: 0, sets: Default::default(), park: Default::default(), bare: Some(Arc::new(bare)), live: None, table_fault: Default::default(), walk: None })
+        Ok(Media { demux, video: None, audio, v0: 0, a0: 0, sets: Default::default(), park: Default::default(), bare: Some(Arc::new(bare)), live: None, table_fault: Default::default(), walk: None, pic_size: Default::default() })
     }
 }
 
@@ -708,3 +709,35 @@ impl Sources {
     }
 }
 
+// ---- RENDER-SIZE-FROM-PICTURE (LEDGER SR1538): a track that states no size is sized by its first picture (named tail block) ----
+
+/// SR1538: the largest picture side taken from a bitstream: the decoders' own bound (h264_core ps.rs refuses "picture
+/// larger than 16384 samples on a side"); a larger or empty side sizes nothing.
+pub const PICTURE_SIDE_MAX: u32 = 16_384;
+
+/// SR1538: `(w, h)` when both sides are in `1..=PICTURE_SIDE_MAX`.
+pub fn picture_side_bound(w: u32, h: u32) -> Option<(u32, u32)> {
+    ((1..=PICTURE_SIDE_MAX).contains(&w) && (1..=PICTURE_SIDE_MAX).contains(&h)).then_some((w, h))
+}
+
+impl Media {
+    /// SR1538: a video track that states no size (0 x 0) and that a REAL decoder takes is sized by its first decoded picture
+    /// (a run from the reel's start, the first pictures pulled), bounded by [`picture_side_bound`]; kept once found (a
+    /// miss, e.g. a cue-less reel not walked there yet, is asked again). `None`: no real decoder, or no picture.
+    pub(super) fn picture_size(&self, src: SourceId) -> Option<(u32, u32)> {
+        if let Some(&s) = self.pic_size.get() {
+            return Some(s);
+        }
+        let t = &self.demux.tracks()[self.video?];
+        decoder_for(t).ok()?;
+        let mut v = Vid::open(self, src, 0).ok()?;
+        for _ in 0..16 {
+            if let Some(f) = v.pull().ok()? {
+                let s = picture_side_bound(f.width, f.height)?;
+                log::info!("[STRIA] :: reel={} states no size: sized {}x{} by its first picture", src.0, s.0, s.1);
+                return Some(*self.pic_size.get_or_init(|| s));
+            }
+        }
+        None
+    }
+}

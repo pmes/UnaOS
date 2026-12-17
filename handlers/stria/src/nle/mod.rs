@@ -159,6 +159,8 @@ struct Media {
     table_fault: std::sync::OnceLock<String>,
     /// NOCUES-PLAYER (LEDGER SR1535): a cue-less reel's walker (`walk::walker`: a share of `demux`, locked for one call).
     walk: Option<walk::Walker>,
+    /// RENDER-SIZE-FROM-PICTURE (LEDGER SR1538): a track that states no size: its first decoded picture's (engine.rs).
+    pic_size: std::sync::OnceLock<(u32, u32)>,
 }
 
 impl Media {
@@ -223,7 +225,7 @@ impl Media {
         let origin = |i: Option<usize>| i.and_then(|i| first_ns(&demux, i)).unwrap_or(0); // TABLE-CALLERS (SR1508): demux_core's first_pts, an index open its window
         let (v0, a0) = (origin(video), origin(audio));
         let walk = walk::walker(&demux); // NOCUES-PLAYER (SR1535): a cue-less reel walks through a share of its demuxer
-        Ok(Media { demux, video, audio, v0, a0, sets: Default::default(), park: Default::default(), bare: None, live: None, table_fault: Default::default(), walk })
+        Ok(Media { demux, video, audio, v0, a0, sets: Default::default(), park: Default::default(), bare: None, live: None, table_fault: Default::default(), walk, pic_size: Default::default() })
     }
     fn stream(&self, kind: Kind) -> Option<(usize, i64)> {
         match kind {
