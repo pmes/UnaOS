@@ -720,3 +720,384 @@ pub fn run_modal_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress
         scale,
     })
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// LINEAR BUCKLING (FEA-KINDS SR1493).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// A buckling factor past this many times the loads is no buckle of the loads as applied (its stress would be a million
+/// times theirs): nothing buckles that way.
+pub const FACTOR_MAX: f64 = 1e6;
+/// A buckling mode with more than this share of its strain energy in the elements that touch a hard-held node (a Fixed
+/// face or a Point support: where the stress is singular) or an inside corner is LOCAL: an artefact of the singular
+/// stress there, not a buckle of the part (FEA-KINDS MEASURE: a rod pulled between held ends "buckles" at a factor that
+/// falls as the mesh is refined, 6737 then 2522, all at its held faces).
+pub const LOCAL_SHARE: f64 = 0.5;
+
+/// One buckling mode.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Buckle {
+    /// The factor on the loads: positive for the loads as applied, negative for the loads reversed.
+    pub factor: f64,
+    pub eta: f64,
+    /// The shape in the global frame, per node, its largest motion 1.
+    pub shape: Vec<Vec3>,
+    /// The share of its strain energy in the singular zone; past [`LOCAL_SHARE`] the mode is local.
+    pub share: f64,
+    pub local: bool,
+}
+
+/// A buckling study's answer, beside the static study it rests on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Buckling {
+    pub modes: Vec<Buckle>,
+    pub groups: Vec<(usize, usize)>,
+    /// Nothing buckles under the loads as applied; `modes` (if any) are under the reversed loads.
+    pub reversed: bool,
+    /// The reversed search did not settle in this many steps (only when `reversed`): no reversed factor is given.
+    pub reversed_unsettled: Option<usize>,
+    /// The factor at which the static peak reaches the design strength (the static factor of safety), withheld
+    /// (None) when that peak is singular (FEA-KINDS K1) or has no factor.
+    pub yield_factor: Option<f64>,
+    /// The static peak is singular: whether it yields first cannot be said from it.
+    pub yield_withheld: bool,
+    /// The static study's result (its stress, its peak, its safety).
+    pub static_result: crate::StudyResult,
+    pub iterations: usize,
+    pub floor: bool,
+    pub dofs: usize,
+    pub elements: usize,
+    pub bytes: usize,
+}
+
+/// The geometric stiffness's element matrix ∫ ∇N_a · σ ∇N_b dV from the element's displacements `ue` (global, 3 per
+/// node): σ = D B u at each point (TET5 on a straight T10, TET11 curved, TET1 on T4).
+fn geometric_element(order: Order, coords: &[Vec3], d: &material_core::Voigt6, ue: &[f64], e: usize, tol: geom_core::Tol, out: &mut [[f64; 10]; 10]) -> Result<(), FeaError> {
+    let rule = match order {
+        Order::T4 => &crate::quad::TET1,
+        Order::T10 if crate::is_straight(coords, tol) => &crate::quad::TET5,
+        Order::T10 => &TET11,
+    };
+    let m = order.nodes();
+    for (q, (p, w)) in rule.points.iter().enumerate() {
+        let bm = crate::b_matrix(order, coords, [p[1], p[2], p[3]], e, q)?;
+        let mut eps = [0.0f64; 6];
+        for (r, x) in eps.iter_mut().enumerate() {
+            for c in 0..3 * m {
+                *x += bm.b[r][c] * ue[c];
+            }
+        }
+        let mut sig = [0.0f64; 6];
+        for (r, x) in sig.iter_mut().enumerate() {
+            for c in 0..6 {
+                *x += d[r][c] * eps[c];
+            }
+        }
+        // Voigt: xx yy zz yz xz xy.
+        let st = [[sig[0], sig[5], sig[4]], [sig[5], sig[1], sig[3]], [sig[4], sig[3], sig[2]]];
+        let dv = w * bm.det_j / 6.0;
+        for a in 0..m {
+            let ga = [bm.b[0][3 * a], bm.b[1][3 * a + 1], bm.b[2][3 * a + 2]];
+            let sa = [
+                st[0][0] * ga[0] + st[0][1] * ga[1] + st[0][2] * ga[2],
+                st[1][0] * ga[0] + st[1][1] * ga[1] + st[1][2] * ga[2],
+                st[2][0] * ga[0] + st[2][1] * ga[1] + st[2][2] * ga[2],
+            ];
+            for b in 0..m {
+                let gb = [bm.b[0][3 * b], bm.b[1][3 * b + 1], bm.b[2][3 * b + 2]];
+                out[a][b] += dv * (sa[0] * gb[0] + sa[1] * gb[1] + sa[2] * gb[2]);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// LINEAR BUCKLING: the lowest `modes` factors of the study's loads, (K + λ Kg) x = 0, through the static study first
+/// ([`crate::run_watched`], every refusal of it passed through: a study with no load refuses `NoLoad`, a mechanism
+/// `Unconstrained`). Kg is built from the static displacement and eliminated through the same node frames; LOBPCG solves
+/// the pencil (Kg, K) (K the positive-definite side, ν = −1/λ) for the loads as applied; only when nothing buckles that
+/// way are the reversed loads searched, with three times the steps the first search took (`Buckling::reversed`,
+/// `reversed_unsettled`). The yield factor is the static factor of safety, withheld when the static peak is singular
+/// (FEA-KINDS K1); a mode with over [`LOCAL_SHARE`] of its strain energy at a singular support or an inside corner is
+/// LOCAL. `watch` sees the static stages, then `Stage::Buckles { step }`.
+pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress) -> bool) -> Result<Buckling, FeaError> {
+    if modes == 0 || modes > MODES_MAX {
+        return Err(FeaError::Modes { asked: modes, max: MODES_MAX });
+    }
+    let r = crate::run_watched(s, watch)?;
+    let (a, frames) = crate::study::resolved(s)?;
+    let d = constitutive(s.material, s.build.as_ref())?;
+    let elements = a.elements();
+    let n = a.dofs();
+    let too_large = |bytes: usize| FeaError::TooLarge { elements, dofs: n, bytes, budget: s.budget };
+    // The static result is held beside everything that follows.
+    let held_r = result_bytes(&r);
+    let base = a.bytes().saturating_add(frames.bytes()).saturating_add(held_r);
+    if base > s.budget {
+        return Err(too_large(base));
+    }
+    let mut peak = base.max(r.cost.bytes);
+    let mut asm_watch = |x: f64| watch(Progress { stage: Stage::Assembling, fraction: Some(x), work: None });
+    let asm = assemble_watched(a.order, a.nodes, &a.cells, &d, s.tol, s.budget.saturating_sub(base), &mut asm_watch).map_err(|e| match e {
+        FeaError::Solve(SolveRefusal::TooLarge { bytes, .. }) => too_large(base.saturating_add(bytes)),
+        e => e,
+    })?;
+    peak = peak.max(base.saturating_add(asm.bytes));
+    let k = asm.k;
+    let nodes = a.nodes.len();
+    let (qs, held) = held_of(&frames);
+    let side = nodes.saturating_mul(core::mem::size_of::<Option<Mat3>>()).saturating_add(n);
+    let held_k = base.saturating_add(side).saturating_add(SymCsr::csr_bytes(n, k.nnz()));
+    if held_k > s.budget {
+        return Err(too_large(held_k));
+    }
+    let mut diag = 0.0;
+    for row in 0..n {
+        diag += k.row(row).1[0];
+    }
+    let dmean = diag / n as f64;
+    let order = a.order;
+    let u = &r.displacement;
+    let (kg, kg_bytes) = scalar_on(&k, &a, s.budget.saturating_sub(held_k), &|b| too_large(held_k.saturating_add(b)), &mut |e, cell, out| {
+        let coords: Vec<Vec3> = cell.iter().map(|&i| a.nodes[i]).collect();
+        let ue: Vec<f64> = cell.iter().flat_map(|&i| [u[i].x, u[i].y, u[i].z]).collect();
+        geometric_element(order, &coords, &d.value, &ue, e, s.tol, out)
+    })?;
+    let held_kkg = held_k.saturating_add(kg_bytes);
+    peak = peak.max(held_kkg);
+    let (kc, p1) = crate::solve::constrained(&k, &qs, &held, dmean, None, held_kkg, s.budget, &too_large)?;
+    peak = peak.max(p1);
+    drop(k);
+    let held_kc = base.saturating_add(side).saturating_add(SymCsr::csr_bytes(n, kc.nnz())).saturating_add(kg_bytes);
+    let (kgc, p2) = crate::solve::constrained(&kg, &qs, &held, 0.0, None, held_kc, s.budget, &too_large)?;
+    peak = peak.max(p2);
+    drop(kg);
+    let mut now = base.saturating_add(side).saturating_add(SymCsr::csr_bytes(n, kc.nnz())).saturating_add(SymCsr::csr_bytes(n, kgc.nnz()));
+    let nfree = held.iter().filter(|&&h| !h).count();
+    if nfree < modes {
+        return Err(FeaError::TooFewFree { free: nfree, asked: modes });
+    }
+    let null = null_of(a.nodes, &qs, &held);
+    if !watch(Progress { stage: Stage::Buckles { step: 0 }, fraction: Some(0.0), work: None }) {
+        return Err(FeaError::Stopped { stage: Stage::Buckles { step: 0 } });
+    }
+    let mut sa = match Sa::build_watched(&kc, &null, &held, s.budget.saturating_sub(now), &mut || true) {
+        Ok(x) => x,
+        Err(SolveRefusal::TooLarge { bytes, .. }) => return Err(too_large(now.saturating_add(bytes))),
+        Err(e) => return Err(FeaError::Solve(e)),
+    };
+    peak = peak.max(now.saturating_add(sa.peak));
+    now = now.saturating_add(sa.bytes);
+    let block = (modes + GUARD).min(nfree);
+    let shapes = modes.saturating_mul(nodes).saturating_mul(core::mem::size_of::<Vec3>());
+    let lb = lobpcg_bytes(n, modes, block);
+    if now.saturating_add(lb).saturating_add(shapes) > s.budget {
+        return Err(too_large(now.saturating_add(lb).saturating_add(shapes)));
+    }
+    let (kg_inf, k_inf) = (norm_inf(&kgc, &mut vec![0.0; n]), norm_inf(&kc, &mut vec![0.0; n]));
+    let bv = |x: &[f64], y: &mut [f64]| {
+        let _ = kc.mul(x, y);
+    };
+    let proj = |v: &mut [f64]| {
+        for i in 0..v.len() {
+            if held[i] {
+                v[i] = 0.0;
+            }
+        }
+    };
+    // One search: `sign` +1 the loads as applied (A = Kg), -1 reversed (A = -Kg).
+    let search = |sign: f64, cap: usize, sa: &mut Sa, watch: &mut dyn FnMut(Progress) -> bool| -> Result<geom_core::linalg::lobpcg::Eigen, SolveRefusal> {
+        let av = |x: &[f64], y: &mut [f64]| {
+            let _ = kgc.mul(x, y);
+            if sign < 0.0 {
+                y.iter_mut().for_each(|v| *v = -*v);
+            }
+        };
+        let p = Pencil { n, a: &av, b: &bv, a_inf: kg_inf, b_inf: k_inf };
+        let mut t = |rr: &[f64], z: &mut [f64]| sa.apply(&kc, rr, z);
+        let mut ew = |it: usize, _w: f64| watch(Progress { stage: Stage::Buckles { step: it }, fraction: Some((it as f64 / cap as f64).min(1.0)), work: None });
+        lobpcg_watched(&p, &mut t, &proj, modes, block, LOBPCG_ETA, cap, s.budget.saturating_sub(now), &mut ew)
+    };
+    let refuse = |e: SolveRefusal, now: usize| -> FeaError {
+        match e {
+            SolveRefusal::Stopped { .. } => FeaError::Stopped { stage: Stage::Buckles { step: 0 } },
+            SolveRefusal::NotConverged { iterations, residual } => FeaError::EigenNotSettled { iterations, worst: residual },
+            SolveRefusal::Dimension { got, .. } => FeaError::TooFewFree { free: got, asked: modes },
+            SolveRefusal::TooLarge { bytes, .. } => too_large(now.saturating_add(bytes)),
+            e => FeaError::Solve(e),
+        }
+    };
+    let fwd = search(1.0, LOBPCG_MAX_ITER, &mut sa, watch).map_err(|e| refuse(e, now))?;
+    peak = peak.max(now.saturating_add(fwd.bytes).saturating_add(shapes));
+    let factors = |e: &geom_core::linalg::lobpcg::Eigen| -> Vec<(usize, f64)> {
+        (0..modes).filter(|&j| e.values[j] < 0.0).map(|j| (j, -1.0 / e.values[j])).filter(|&(_, f)| f <= FACTOR_MAX).collect()
+    };
+    let mut iterations = fwd.iterations;
+    let mut floor = fwd.floor;
+    let mut found = factors(&fwd);
+    let mut reversed = false;
+    let mut reversed_unsettled = None;
+    let mut eig = fwd;
+    if found.is_empty() {
+        reversed = true;
+        let cap = 3 * iterations.max(1);
+        match search(-1.0, cap, &mut sa, watch) {
+            Ok(e) => {
+                iterations += e.iterations;
+                floor |= e.floor;
+                peak = peak.max(now.saturating_add(e.bytes).saturating_add(shapes));
+                found = factors(&e);
+                eig = e;
+            }
+            Err(SolveRefusal::NotConverged { .. }) => {
+                iterations += cap;
+                reversed_unsettled = Some(cap);
+            }
+            Err(e) => return Err(refuse(e, now)),
+        }
+    }
+    // The singular zone: elements touching a hard-held node, a singular-suspect roller edge, or an inside corner.
+    let mut zone_node = vec![false; nodes];
+    for (i, nf) in frames.nodes.iter().enumerate() {
+        zone_node[i] = nf.hard || nf.edge;
+    }
+    for c in crate::peak::inside_edges(s.mesh, 180.0 + crate::peak::INSIDE_CORNER_DEG) {
+        for &i in &c.nodes {
+            if i < nodes {
+                zone_node[i] = true;
+            }
+        }
+    }
+    let zone: Vec<usize> = (0..elements).filter(|&e| a.cell(e).iter().any(|&i| zone_node[i])).collect();
+    let mut out = Vec::with_capacity(found.len());
+    for &(j, f) in &found {
+        let x = &eig.vectors[j * n..(j + 1) * n];
+        let g = to_global(&qs, x);
+        // x is K-normal (xᵀ Kc x = 1): the zone's share is its elements' own energy.
+        let mut ez = 0.0;
+        for &e in &zone {
+            let cell = a.cell(e);
+            let coords: Vec<Vec3> = cell.iter().map(|&i| a.nodes[i]).collect();
+            let ke = crate::stiffness(order, &coords, &d.value, e, s.tol)?;
+            let ue: Vec<f64> = cell.iter().flat_map(|&i| [g[i].x, g[i].y, g[i].z]).collect();
+            let m3 = ke.n;
+            for p in 0..m3 {
+                let mut row = 0.0;
+                for q in 0..m3 {
+                    row += ke.k[p * m3 + q] * ue[q];
+                }
+                ez += ue[p] * row;
+            }
+        }
+        let mut kx = vec![0.0; n];
+        kc.mul(x, &mut kx)?;
+        let total = dot(x, &kx);
+        let share = if total > 0.0 { ez / total } else { 0.0 };
+        out.push(Buckle { factor: if reversed { -f } else { f }, eta: eig.eta[j], shape: unit_shape(g), share, local: share > LOCAL_SHARE });
+    }
+    let groups = groups_of(&out.iter().map(|b| b.factor).collect::<Vec<_>>());
+    let singular = crate::peak::singular_static(s, &r).is_some();
+    let yield_factor = if singular { None } else { r.safety.as_ref().ok().and_then(|x| x.factor) };
+    Ok(Buckling {
+        modes: out,
+        groups,
+        reversed,
+        reversed_unsettled,
+        yield_factor,
+        yield_withheld: singular,
+        static_result: r,
+        iterations,
+        floor,
+        dofs: n,
+        elements,
+        bytes: peak,
+    })
+}
+
+/// The bytes a static result holds in its vectors (their capacities): the displacement, the Gauss-point stresses, the
+/// nodal stresses and von Mises, the error estimate's recovered field and element errors, the reactions and the
+/// coarse-mesh flags.
+fn result_bytes(r: &crate::StudyResult) -> usize {
+    let e = &r.estimate;
+    r.displacement
+        .capacity()
+        .saturating_mul(core::mem::size_of::<Vec3>())
+        .saturating_add(r.gauss.capacity().saturating_mul(core::mem::size_of::<(u32, crate::GaussStress)>()))
+        .saturating_add(r.nodal_stress.capacity().saturating_mul(core::mem::size_of::<[f64; 6]>()))
+        .saturating_add(r.nodal_von_mises.capacity().saturating_mul(F))
+        .saturating_add(e.recovered.capacity().saturating_mul(core::mem::size_of::<[f64; 6]>()))
+        .saturating_add(e.recovered_von_mises.capacity().saturating_mul(F))
+        .saturating_add(e.eta_e.capacity().saturating_mul(F))
+        .saturating_add(r.reactions.capacity().saturating_mul(core::mem::size_of::<crate::Reaction>()))
+        .saturating_add(r.coarse.capacity().saturating_mul(core::mem::size_of::<crate::MeshTooCoarse>()))
+}
+
+/// A factor in words: 4 significant figures and "times the loads".
+pub fn times(f: f64) -> String {
+    format!("{} times the loads", sig4(libm::fabs(f)))
+}
+
+/// The buckling result's sentences.
+pub fn buckling_lines(b: &Buckling) -> Vec<String> {
+    let mut out = Vec::new();
+    if b.reversed {
+        match (b.modes.first(), b.reversed_unsettled) {
+            (_, Some(cap)) => out.push(format!(
+                "it does not buckle under these loads; under the reversed loads the search did not settle in {cap} steps (study the reversed loads as their own study)"
+            )),
+            (Some(m), None) => out.push(format!("it does not buckle under these loads; under the reversed loads it buckles at {}", times(m.factor))),
+            (None, None) => out.push(String::from("it does not buckle under these loads, nor under them reversed")),
+        }
+    }
+    for &(first, count) in &b.groups {
+        let m = &b.modes[first];
+        let dir = if b.reversed { " reversed" } else { "" };
+        let head = if count == 1 { format!("mode {}", first + 1) } else { format!("modes {}-{}", first + 1, first + count) };
+        let pair = match count {
+            1 => String::new(),
+            2 => String::from(", a pair: any mix of their shapes buckles alike; the shape drawn is one of them"),
+            _ => String::from(", a group: any mix of their shapes buckles alike; the shape drawn is one of them"),
+        };
+        out.push(format!("{head}: buckles at {}{dir}{pair}", times(m.factor)));
+        for k in first..first + count {
+            if b.modes[k].local {
+                out.push(format!(
+                    "mode {} is local: {:.0} % of its bending is at a held edge or a sharp corner, where the stress is singular (it shrinks as the mesh is refined): not a buckle of the part",
+                    k + 1,
+                    100.0 * b.modes[k].share
+                ));
+            }
+        }
+    }
+    let first_real = b.modes.iter().find(|m| !m.local).map(|m| libm::fabs(m.factor));
+    match (b.yield_factor, first_real, b.reversed) {
+        (_, _, true) => {}
+        (None, Some(f), false) if b.yield_withheld => out.push(format!(
+            "it buckles at {}; whether it yields first cannot be said from the highest stress, which is where the stress does not settle (a sharp corner or the edge of a held face)",
+            times(f)
+        )),
+        (Some(y), Some(f), false) if y < f => out.push(format!(
+            "yields first: at {} the peak stress reaches the design strength; it would buckle at {}",
+            times(y),
+            times(f)
+        )),
+        (Some(y), Some(f), false) => out.push(format!(
+            "it buckles before it yields: it buckles at {}; the peak stress reaches the design strength only at {}",
+            times(f),
+            times(y)
+        )),
+        _ => {}
+    }
+    out.push(String::from("a perfect part: a real one with small flaws buckles lower (a column a little, a thin shell far lower)"));
+    out.push(String::from("linear, small displacement; not yet: imperfections, plasticity, contact, post-buckling"));
+    out
+}
+
+/// One buckling mode's own lines under the drawing (never a bound: a buckling factor may rise or fall with the mesh).
+pub fn buckle_lines(b: &Buckling, j: usize) -> Vec<String> {
+    let m = &b.modes[j];
+    vec![
+        format!("shown: buckling mode {} of {}, {}{}", j + 1, b.modes.len(), times(m.factor), if m.factor < 0.0 { " reversed" } else { "" }),
+        format!("solver: residual {:.0e} of the matrices{}", m.eta, if b.floor { " (as far as the arithmetic allows)" } else { "" }),
+    ]
+}

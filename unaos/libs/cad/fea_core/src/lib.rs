@@ -80,7 +80,7 @@ pub use study::{
     Study, Support, free_modes, roller_edges, run,
 };
 pub use study::{Progress, Stage, run_watched}; // FEAROUNDHOLE (SR1407)
-pub use kinds::{Kind, MODES_MAX, Modal, Mode, run_modal_watched}; // FEA-KINDS (SR1492)
+pub use kinds::{Buckle, Buckling, Kind, MODES_MAX, Modal, Mode, run_buckling_watched, run_modal_watched}; // FEA-KINDS (SR1492, SR1493)
 pub use solve::{ENVELOPE_FLOPS, IC0_SHIFTS}; // FEAROUNDHOLE (SR1407)
 pub use result::{
     Balance, Cost, Criterion, FloorStop, floor_words, parts, ErrorEstimate, Exceeds, OutsideLinear, Peak, PinReaction, Reaction, Safety, StudyResult, Tripped,
