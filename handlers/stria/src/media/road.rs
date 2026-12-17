@@ -180,6 +180,10 @@ impl Player {
             let mut feed = FloatFeed { room, got: Vec::new() };
             let Ok(road) = self.road.as_mut() else { return };
             let got = road.sound(&mut feed);
+            if let Some(real) = road.sound_real() {
+                // AUDIO-SWAP-NAME-ROAD (SR1537): MediaInfo names the decoder whose sound the road made, as the picture's
+                self.info.audio_decoder = if real { self.audio_real_name.clone() } else { "stand-in".into() };
+            }
             // where the real samples end (frames of programme): nothing past it is queued (the road's silence to the clip's
             // stated end is not the file's sound)
             let end = road.sound_end().map(|e| ((e as i128 * rate as i128 + 500_000_000) / 1_000_000_000) as u64);

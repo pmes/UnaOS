@@ -18,6 +18,8 @@ pub(crate) struct OwnedHost {
     shown: Arc<std::sync::atomic::AtomicU8>,
     /// PLAYERFACE (SR1455): where the sound's real samples end (ns after the stream's origin; `i64::MAX`: not yet known).
     sound_end: Arc<std::sync::atomic::AtomicI64>,
+    /// AUDIO-SWAP-NAME-ROAD (SR1537): which decoder made the last sound block (0 none yet, 1 real, 2 stand-in).
+    sound_shown: Arc<std::sync::atomic::AtomicU8>,
 }
 
 impl OwnedHost {
@@ -75,6 +77,7 @@ impl timeline_core::render::Source for OwnedHost {
         a.busy_waits = true; // PLAYERFACE (SR1455, C6): a transient Busy is "not yet", never the stop
         a.soft_end = true; // PLAYERFACE (SR1455): past its last sample, silence to the clip's stated end
         a.end_at = Some(self.sound_end.clone()); // ... and the Player told where the real samples ended
+        a.shown = Some(self.sound_shown.clone()); // SR1537: and which decoder made its sound
         Ok(a)
     }
     fn title(&mut self, text: &str, style: &timeline_core::TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
@@ -183,7 +186,7 @@ impl PlayerRoad {
             (t.width == 0 || t.height == 0).then_some(())?;
             decoder_for(t).is_err().then_some((x.id, (t.width.max(64), t.height.max(48))))
         }).collect();
-        let src = OwnedHost { parts, stand_in_size, shown: Default::default(), sound_end: Arc::new(std::sync::atomic::AtomicI64::new(i64::MAX)) };
+        let src = OwnedHost { parts, stand_in_size, shown: Default::default(), sound_end: Arc::new(std::sync::atomic::AtomicI64::new(i64::MAX)), sound_shown: Default::default() };
         // the Player hears stereo (SR1455: its device stage, meters and stretch are two-channel), at the source's own rate
         let opt = Options { cadence, channels: Some(2), window: Some(tb.from_ns(PLAYER_WINDOW_NS).max(1)), keep_back: Some(tb.from_ns(PLAYER_KEEP_BACK_NS)), ..Default::default() };
         let tl = &src.parts.0;
@@ -229,6 +232,14 @@ impl PlayerRoad {
     }
     /// PLAYERFACE (SR1454): whether the real decoder (true) or the stand-in (false) made the picture the last `video` call
     /// presented (`None`: it presented none).
+    pub fn sound_real(&self) -> Option<bool> {
+        match self.src.sound_shown.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    }
+    /// PLAYERFACE (SR1454): whether the real video decoder (true) or the stand-in (false) made the last picture.
     pub fn shown_real(&self) -> Option<bool> {
         match self.src.shown.load(std::sync::atomic::Ordering::Relaxed) {
             1 => Some(true),

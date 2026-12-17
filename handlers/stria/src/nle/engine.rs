@@ -107,6 +107,9 @@ pub(crate) struct HostAud {
     /// known, and the next real sample's time so far.
     pub(super) end_at: Option<Arc<std::sync::atomic::AtomicI64>>,
     next_ns: i64,
+    /// AUDIO-SWAP-NAME-ROAD (LEDGER SR1537): the Player's runs say which decoder made the last block (1 real, 2 the
+    /// stand-in), as its video runs do (`Vid::shown`).
+    pub(super) shown: Option<Arc<std::sync::atomic::AtomicU8>>,
 }
 
 impl timeline_core::render::AudioRun for HostAud {
@@ -138,6 +141,9 @@ impl timeline_core::render::AudioRun for HostAud {
                 Some(b) => {
                     if b.samples.is_empty() {
                         continue;
+                    }
+                    if let Some(s) = &self.shown {
+                        s.store(if self.feed.stood_in() { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed); // SR1537
                     }
                     let k = (out.len() / ch).min(b.samples.len() / ch);
                     out[..k * ch].copy_from_slice(&b.samples[..k * ch]);
@@ -208,7 +214,7 @@ impl timeline_core::render::Source for Host<'_> {
     fn open_audio(&mut self, src: SourceId, key_ns: i64, _channels: u16) -> Result<HostAud, timeline_core::render::Error> {
         let m = self.s.get(src).map_err(to_core)?;
         let a = Aud::open_own_said(m, src, key_ns, !self.s.player_said).map_err(to_core)?; // STRIA-CHANNEL-MAP (SR1394): the project's count is a hint; the run delivers its own
-        Ok(HostAud { origin: a.origin, rate: a.rate, ch: a.ch, feed: a.feed, rest: Vec::new(), busy_waits: false, src, soft_end: false, end_at: None, next_ns: i64::MIN })
+        Ok(HostAud { origin: a.origin, rate: a.rate, ch: a.ch, feed: a.feed, rest: Vec::new(), busy_waits: false, src, soft_end: false, end_at: None, next_ns: i64::MIN, shown: None })
     }
     fn title(&mut self, text: &str, style: &timeline_core::TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
         (*self.s.title_card_cached(text, style, w, h)).clone()

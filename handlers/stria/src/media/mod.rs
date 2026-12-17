@@ -281,6 +281,9 @@ pub struct Player {
     early_ns: i64,
     /// NOCUES-PLAYER (LEDGER SR1535): a cue-less open's walk ([`walkgate`]); `None` for every other open.
     walk: Option<WalkGate>,
+    /// AUDIO-SWAP-NAME-ROAD (LEDGER SR1537): the audio decoder's own name at open (`MediaInfo.audio_decoder` names the
+    /// stand-in while the road's audio run plays it, then this again).
+    audio_real_name: String,
 }
 
 /// AETHERMEDIA2 (SR134) / PLAYERFACE (SR1457): a live session's state. Its runs continue in each refreshed demuxer on the
@@ -511,6 +514,7 @@ impl Player {
             audio_bitrate, // STRIAINFOAUDIOBITRATE (SR742): the audio's own rate
         };
         log::info!("{}", open_line(&info)); // STRIAINFOBITRATE (SR728): the open wire
+        let audio_real_name = info.audio_decoder.clone(); // SR1537
         let early = 500_000_000 / display_hz.max(1) as u64;
         let edit_map = edit_map_of(demux.as_ref(), vtrack.as_ref());
         let (vpts, walk) = match walked_vpts(&host) { Some((v, g)) => (v, Some(g)), None => (crate::nle::busy_again(|| video_pts(demux.as_ref(), vtrack.as_ref())).map_err(OpenError::Container)?, None) }; // NOCUES-PLAYER (SR1535): a cue-less open's pictures from its walk; TABLE-CALLERS (SR1508): a read fault refuses the open by name
@@ -562,6 +566,7 @@ impl Player {
             video_end: false,
             early_ns: early as i64,
             walk,
+            audio_real_name,
         })
     }
 
