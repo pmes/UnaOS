@@ -9,11 +9,11 @@
 //! subtracted.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
 
 use demux_core::build::{self, Mp4Extras, Mp4Options};
-use demux_core::{Demuxer, ReadAt, ReadFault, Timebase};
+use demux_core::{Demuxer, ReadAt, Timebase};
 use stria::nle::Sources;
 use timeline_core::render::{AudioFacts, AudioRun, Budget, Cadence, Error, Facts, Options, Picture, Renderer, Source, VideoFacts, VideoRun};
 use timeline_core::{Clip, Kind, SourceId, SourceIndex, Timeline};
@@ -43,171 +43,9 @@ fn allocs() -> (u64, u64) {
     ALLOCS.with(|c| c.get())
 }
 
-// ---- the counting reader (verbatim from demux_core/tests/spans_heap.rs) ----
+// ---- the counting reader and the generated 2-hour fragmented MP4 + mfra: DEMUX-TEST-KIT (LEDGER SR1488), the one kit ----
 
-const SECONDS: u64 = 7_200;
-const CALL_MAX: usize = 32 * 1024;
-
-/// The sizes of one second at `mbps`: 25 video frames (90 %) and 50 audio units (10 %).
-fn sizes(mbps: u64) -> (u32, u32) {
-    let bytes = mbps * 1_000_000 / 8;
-    ((bytes * 9 / 10 / 25) as u32, (bytes / 10 / 50) as u32)
-}
-
-fn pay(off: u64) -> u8 {
-    (off.wrapping_mul(0x9E37_79B9) >> 13) as u8
-}
-
-// ---- the fragmented MP4 + mfra ----
-
-const MOOF: usize = 8 + 16 + (8 + 16 + 20 + 8 + 12 + 25 * 12) + (8 + 16 + 20 + 8 + 12 + 50 * 8);
-
-struct Fmp4 {
-    head: Vec<u8>,
-    tail: Vec<u8>,
-    v: u32,
-    a: u32,
-    frag: u64,
-    calls: AtomicU64,
-    read: AtomicU64,
-}
-
-fn be(o: &mut [u8], at: &mut usize, b: &[u8]) {
-    o[*at..*at + b.len()].copy_from_slice(b);
-    *at += b.len();
-}
-
-impl Fmp4 {
-    fn new(mbps: u64) -> Arc<Fmp4> {
-        let (v, a) = sizes(mbps);
-        // ftyp + moov (mvex / trex) from the writer, everything before its first moof
-        let tb = Timebase { num: 1, den: 25 };
-        let units = (0..25).map(|k| (k == 0, vec![0u8; 4], k as i64, k as i64));
-        let video = build::coded_video_track(build::coded_video_spec(1, *b"avc1", Some(*b"avcC"), vec![1, 0x64, 0, 0x28], 1920, 1080, tb), tb, units);
-        let audio = build::MediaTrack { spec: build::mp4a_spec(2, 48_000, 2, &[0x11, 0x90], 3, 128_000), samples: (0..50).map(|k| build::mp4a_sample(k, vec![0u8; 3])).collect() };
-        let f = build::mp4_with(&[video, audio], &Mp4Options { fragment: 25, ..Default::default() }, &Mp4Extras::default());
-        let mut p = 0;
-        while &f[p + 4..p + 8] != b"moof" {
-            p += u32::from_be_bytes(f[p..p + 4].try_into().unwrap()) as usize;
-        }
-        let head = f[..p].to_vec();
-        let frag = (MOOF + 8) as u64 + 25 * v as u64 + 50 * a as u64;
-        // the mfra: one tfra (the clock track, v1, 1-byte numbers) with an entry per fragment, then the mfro
-        let n = SECONDS as usize;
-        let tfra_len = 8 + 4 + 4 + 4 + 4 + n * 19;
-        let mfra_len = 8 + tfra_len + 16;
-        let mut t = Vec::with_capacity(mfra_len);
-        t.extend_from_slice(&(mfra_len as u32).to_be_bytes());
-        t.extend_from_slice(b"mfra");
-        t.extend_from_slice(&(tfra_len as u32).to_be_bytes());
-        t.extend_from_slice(b"tfra");
-        t.extend_from_slice(&[1, 0, 0, 0]);
-        t.extend_from_slice(&1u32.to_be_bytes());
-        t.extend_from_slice(&0u32.to_be_bytes());
-        t.extend_from_slice(&(n as u32).to_be_bytes());
-        for k in 0..n as u64 {
-            t.extend_from_slice(&(k * 25).to_be_bytes());
-            t.extend_from_slice(&(head.len() as u64 + k * frag).to_be_bytes());
-            t.extend_from_slice(&[1, 1, 1]);
-        }
-        t.extend_from_slice(&16u32.to_be_bytes());
-        t.extend_from_slice(b"mfro");
-        t.extend_from_slice(&[0, 0, 0, 0]);
-        t.extend_from_slice(&(mfra_len as u32).to_be_bytes());
-        Arc::new(Fmp4 { head, tail: t, v, a, frag, calls: AtomicU64::new(0), read: AtomicU64::new(0) })
-    }
-    fn body_len(&self) -> u64 {
-        self.head.len() as u64 + SECONDS * self.frag
-    }
-    /// Fragment `k`'s moof and mdat header, on the stack.
-    fn moof(&self, k: u64, o: &mut [u8; MOOF + 8]) {
-        let mut at = 0;
-        let b32 = |o: &mut [u8; MOOF + 8], at: &mut usize, x: u32| be(o, at, &x.to_be_bytes());
-        b32(o, &mut at, MOOF as u32);
-        be(o, &mut at, b"moof");
-        b32(o, &mut at, 16);
-        be(o, &mut at, b"mfhd");
-        b32(o, &mut at, 0);
-        b32(o, &mut at, k as u32 + 1);
-        for (track, n, size, dur, tfdt) in [(1u32, 25u32, self.v, 1u32, k * 25), (2, 50, self.a, 960, k * 48_000)] {
-            let video = track == 1;
-            let per = if video { 12 } else { 8 };
-            let trun = 8 + 12 + n as usize * per;
-            b32(o, &mut at, (8 + 16 + 20 + trun) as u32);
-            be(o, &mut at, b"traf");
-            b32(o, &mut at, 16);
-            be(o, &mut at, b"tfhd");
-            b32(o, &mut at, 0x0002_0000);
-            b32(o, &mut at, track);
-            b32(o, &mut at, 20);
-            be(o, &mut at, b"tfdt");
-            b32(o, &mut at, 0x0100_0000);
-            be(o, &mut at, &tfdt.to_be_bytes());
-            b32(o, &mut at, trun as u32);
-            be(o, &mut at, b"trun");
-            b32(o, &mut at, if video { 0x701 } else { 0x301 });
-            b32(o, &mut at, n);
-            let data = MOOF as u32 + 8 + if video { 0 } else { 25 * self.v };
-            b32(o, &mut at, data);
-            for j in 0..n {
-                b32(o, &mut at, dur);
-                b32(o, &mut at, size);
-                if video {
-                    b32(o, &mut at, if j == 0 { 0x0200_0000 } else { 0x0101_0000 });
-                }
-            }
-        }
-        b32(o, &mut at, (self.frag - MOOF as u64) as u32);
-        be(o, &mut at, b"mdat");
-        assert_eq!(at, MOOF + 8);
-    }
-    fn byte_span(&self, off: u64, buf: &mut [u8]) -> usize {
-        let h = self.head.len() as u64;
-        if off < h {
-            let n = buf.len().min((h - off) as usize);
-            buf[..n].copy_from_slice(&self.head[off as usize..off as usize + n]);
-            return n;
-        }
-        let body = self.body_len();
-        if off >= body {
-            let at = (off - body) as usize;
-            let n = buf.len().min(self.tail.len() - at);
-            buf[..n].copy_from_slice(&self.tail[at..at + n]);
-            return n;
-        }
-        let (k, r) = ((off - h) / self.frag, (off - h) % self.frag);
-        let hdr = (MOOF + 8) as u64;
-        if r < hdr {
-            let mut m = [0u8; MOOF + 8];
-            self.moof(k, &mut m);
-            let n = buf.len().min((hdr - r) as usize);
-            buf[..n].copy_from_slice(&m[r as usize..r as usize + n]);
-            return n;
-        }
-        let n = buf.len().min((self.frag - r) as usize);
-        for (i, b) in buf[..n].iter_mut().enumerate() {
-            *b = pay(off + i as u64);
-        }
-        n
-    }
-}
-
-impl ReadAt for Fmp4 {
-    fn len(&self) -> u64 {
-        self.body_len() + self.tail.len() as u64
-    }
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
-        self.calls.fetch_add(1, Relaxed);
-        let want = buf.len().min(CALL_MAX);
-        let mut done = 0;
-        while done < want && offset + (done as u64) < self.len() {
-            done += self.byte_span(offset + done as u64, &mut buf[done..want]);
-        }
-        self.read.fetch_add(done as u64, Relaxed);
-        Ok(done)
-    }
-}
-
+use demux_core::testkit::{Fmp4, SECONDS};
 
 // ---- the tests ----
 

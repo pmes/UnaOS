@@ -45,4 +45,5 @@ timeline_core = { path = "../../unaos/libs/media/timeline_core", features = ["or
 tokio = { version = "1.53", features = ["rt", "sync", "time", "macros", "test-util"] }
 # AV1PLAYERCOLOUR (SR347): tests/media.rs reuses av1_core's ONE public-vector fetcher by path (it names both crates).
 av1_core = { path = "../../unaos/libs/media/av1_core", features = ["std"] }
-demux_core = { path = "../../unaos/libs/media/demux_core" }
+# DEMUX-TEST-KIT (LEDGER SR1488; SR1511): the counting source and the generated films, in this crate's tests only.
+demux_core = { path = "../../unaos/libs/media/demux_core", features = ["testkit"] }

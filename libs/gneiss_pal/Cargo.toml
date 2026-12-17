@@ -66,4 +66,6 @@ name = "vein_check"
 required-features = ["std"]
 
 [dev-dependencies]
+# DEMUX-TEST-KIT (LEDGER SR1488; SR1511): the counting source, in this crate's tests only (resolver 2 keeps it out of builds).
+demux_core = { path = "../../unaos/libs/media/demux_core", features = ["testkit"] }
 tokio = { version = "1.53", features = ["rt", "macros", "time"] }

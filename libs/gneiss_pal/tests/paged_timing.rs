@@ -4,24 +4,13 @@
 //! whole table gives: every audio track of every fixture (AAC vectors, an AAC and a PCM track beside video, an edit list
 //! moving the media start before 0), paged == whole.
 
-use std::sync::Arc;
 
 use gneiss_pal::dsp::audio_track::Timing;
 use gneiss_pal::dsp::demux::build::{self, Mp4Options};
-use gneiss_pal::dsp::demux::{Demuxer, OpenOptions, ReadAt, ReadFault, TrackKind};
+use gneiss_pal::dsp::demux::{Demuxer, OpenOptions, TrackKind};
 
-struct Src(Vec<u8>);
-impl ReadAt for Src {
-    fn len(&self) -> u64 {
-        self.0.len() as u64
-    }
-    fn read_at(&self, off: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
-        let o = off as usize;
-        let n = buf.len().min(32 * 1024).min(self.0.len().saturating_sub(o));
-        buf[..n].copy_from_slice(&self.0[o..o + n]);
-        Ok(n)
-    }
-}
+/// DEMUX-TEST-KIT (LEDGER SR1488; SR1511): the one counting source, 32 KiB a call.
+use demux_core::testkit::Src;
 
 fn fixtures() -> Vec<(String, Vec<u8>)> {
     let mut v = Vec::new();
@@ -43,7 +32,7 @@ fn the_gapless_facts_of_a_paged_table_are_the_whole_tables() {
     let mut n = 0;
     for (name, f) in fixtures() {
         let whole = Demuxer::open(f.clone()).unwrap();
-        let paged = Demuxer::open_at(Arc::new(Src(f)), OpenOptions { paged_table: true, ..Default::default() }).unwrap();
+        let paged = Demuxer::open_at(Src::new(f, 32 * 1024), OpenOptions { paged_table: true, ..Default::default() }).unwrap();
         assert!(paged.paged() && paged.samples().is_empty(), "{name}");
         for t in whole.tracks().iter().filter(|t| t.kind == TrackKind::Audio) {
             assert_eq!(Timing::of(&paged, t), Timing::of(&whole, t), "{name}: track {}", t.id);
