@@ -1408,8 +1408,8 @@ pub(crate) fn dir_names(dir: &std::path::Path) -> std::io::Result<impl Iterator<
 mod striaseqdirnames_tests {
     use super::*;
 
-    /// The crate's own src folder (read, nothing written): the walk holds nle.rs and nle_face.rs and, as a sorted set,
-    /// equals a direct `read_dir` walk of the same folder.
+    /// The crate's own src folder (read, nothing written): the walk holds the nle module (a directory since
+    /// STRIA-FILE-CAP SR1530) and nle_face.rs and, as a sorted set, equals a direct `read_dir` walk of the same folder.
     #[test]
     fn striaseqdirnames_lists_the_folder() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -1418,7 +1418,7 @@ mod striaseqdirnames_tests {
         let mut want: Vec<String> = std::fs::read_dir(&src).unwrap().filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
         want.sort();
         assert_eq!(got, want);
-        assert!(got.iter().any(|n| n == "nle.rs"), "{got:?}");
+        assert!(got.iter().any(|n| n == "nle"), "{got:?}"); // STRIA-FILE-CAP (SR1530): nle.rs is the nle/ directory
         assert!(got.iter().any(|n| n == "nle_face.rs"), "{got:?}");
     }
 

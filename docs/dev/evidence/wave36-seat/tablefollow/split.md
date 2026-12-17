@@ -35,3 +35,8 @@ The cuts are at the files' own section markers (`// ---- NAME (LEDGER SRnnn): ..
   `AudioSwap` names media/info.rs, the other 2 media.rs references media/mod.rs. 119 lines; blueprint-check findings 0.
 - The suites (stria whole, both playerface goldens among them) run once at this commit: their counts are in
   suites.md (the docs commit after this one).
+
+## Missed in this commit, fixed in the next
+
+The in-crate unit test `striaseqdirnames_lists_the_folder` (nle/blocks.rs) also names `nle.rs` (a src folder walk):
+red in the suites at 064588057, fixed in the following commit (suites.md).
