@@ -1,0 +1,5 @@
+GORED falls-back-to-the-full-decode: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.47s)
+GORED coef-cap-not-passed: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.59s)
+GORED fit-from-the-scaled-size: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.45s)
+GORED pixel-cap-on-the-file-size: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.43s)
+DONE

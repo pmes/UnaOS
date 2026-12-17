@@ -6,6 +6,9 @@
 //! its body is read (a 60000 x 60000 PNG header costs its head). Then the file whole, through the counted door, pixel_core's
 //! first-frame decode (an animation's first picture: the Quarry rule, `decode_first_frame`), and [`crate::scale`].
 //! The cancel flag is read between every stage; a decode that has started runs to its end, bounded by the pixel cap.
+//! A JPEG (JPEG-DCT-SCALE SR1490) takes its own road: pixel_core's `decode_scaled` at the box's fitted size, so a
+//! photo far over the pixel cap still gets its picture; its caps are [`Caps::jpeg_file`], [`Caps::coef_bytes`] and
+//! [`Caps::jpeg_out_pixels`] (a progressive file keeps every coefficient: one over the cap is words only).
 
 use alloc::sync::Arc;
 use alloc::vec;
@@ -20,10 +23,11 @@ use crate::{Caps, Thumb, Why, scale};
 /// The picture `src` shows, within `caps`.
 pub fn make(src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<AtomicBool>) -> Thumb {
     let len = src.len();
-    if len > caps.max_file {
+    let any_file = caps.max_file.max(caps.jpeg_file);
+    if len > any_file {
         return Thumb::Nothing(Why::TooLarge);
     }
-    let src = Counted::new(src, caps.head.saturating_add(caps.max_file), cancel.clone());
+    let src = Counted::new(src, caps.head.saturating_add(any_file), cancel.clone());
     picture(&src, len, caps)
 }
 
@@ -32,11 +36,16 @@ fn picture(src: &Arc<Counted>, len: u64, caps: &Caps) -> Thumb {
     if read_exact(&**src, 0, &mut head).is_err() {
         return Thumb::Nothing(src.stopped().unwrap_or(Why::Unreadable));
     }
+    // JPEG-DCT-SCALE (SR1490): a JPEG has its own road and its own caps.
+    let jpeg = pixel_core::sniff(&head) == Some(pixel_core::Format::Jpeg);
+    if len > if jpeg { caps.jpeg_file } else { caps.max_file } {
+        return Thumb::Nothing(Why::TooLarge);
+    }
     let Some(f) = pixel_core::facts_of(&head) else { return Thumb::Nothing(Why::Unreadable) };
     if f.width == 0 || f.height == 0 {
         return Thumb::Nothing(Why::Unreadable);
     }
-    if f.width as u64 * f.height as u64 > caps.max_pixels {
+    if !jpeg && f.width as u64 * f.height as u64 > caps.max_pixels {
         return Thumb::Nothing(Why::TooLarge);
     }
     let bytes = if head.len() as u64 == len {
@@ -52,16 +61,30 @@ fn picture(src: &Arc<Counted>, len: u64, caps: &Caps) -> Thumb {
     if src.cancelled() {
         return Thumb::Nothing(Why::Cancelled);
     }
-    let img = match pixel_core::decode_first_frame(&bytes) {
-        Ok(i) => i,
-        Err(pixel_core::Error::TooLarge) => return Thumb::Nothing(Why::TooLarge),
-        Err(_) => return Thumb::Nothing(Why::Unreadable),
+    let img = if jpeg {
+        // The smallest 1/s that still covers the box's fitted size; the guards are on what is made.
+        let at_least = scale::fitted(f.width, f.height, caps.box_w, caps.box_h);
+        let limits = pixel_core::jpeg::ScaleLimits { max_coef_bytes: caps.coef_bytes, max_out_pixels: caps.jpeg_out_pixels };
+        match pixel_core::jpeg::decode_scaled(&bytes, at_least, limits) {
+            Ok(s) => s.image,
+            Err(pixel_core::Error::TooLarge) => return Thumb::Nothing(Why::TooLarge),
+            Err(_) => return Thumb::Nothing(Why::Unreadable),
+        }
+    } else {
+        match pixel_core::decode_first_frame(&bytes) {
+            Ok(i) => i,
+            Err(pixel_core::Error::TooLarge) => return Thumb::Nothing(Why::TooLarge),
+            Err(_) => return Thumb::Nothing(Why::Unreadable),
+        }
     };
     drop(bytes);
     if src.cancelled() {
         return Thumb::Nothing(Why::Cancelled);
     }
-    match scale::into_box(img.width, img.height, &img.rgba, caps.box_w, caps.box_h) {
+    // The size the FULL picture fits the box at (a JPEG decoded at 1/s is made at it exactly; SR1490).
+    let (dw, dh) = scale::fitted(f.width, f.height, caps.box_w, caps.box_h);
+    let (dw, dh) = (dw.min(img.width), dh.min(img.height));
+    match scale::into_size(img.width, img.height, &img.rgba, dw, dh) {
         Some(pic) => Thumb::Still { pic, length_ns: None },
         None => Thumb::Nothing(Why::Unreadable),
     }

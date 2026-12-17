@@ -11,7 +11,7 @@
 //!
 //! | kind | shows | read |
 //! |---|---|---|
-//! | [`Kind::Picture`] | its (first) picture, fitted in the box, never stretched | the head (facts) first, then the file whole, within the caps |
+//! | [`Kind::Picture`] | its (first) picture, fitted in the box, never stretched; a JPEG decoded at 1/2, 1/4 or 1/8, the smallest still covering the box | the head (facts) first, then the file whole, within the caps |
 //! | [`Kind::Film`] | its poster ([`poster::rule`], the first picture of the first [`poster::SAMPLES`] samples) and its length | the container's index and up to that many samples, never the file |
 //! | [`Kind::Sound`] | a waveform strip of [`Caps::windows`] short windows spread over it ([`strip`]), and its length | the index and the windows, never the file |
 //!
@@ -72,6 +72,12 @@ pub struct Caps {
     pub windows: u32,
     /// One window's length in milliseconds.
     pub window_ms: u32,
+    /// JPEG-DCT-SCALE (SR1490): a JPEG is decoded at 1/2, 1/4 or 1/8 (pixel_core `decode_scaled`), so its caps are its
+    /// own: the file at most, the coefficients the decoder may hold (a progressive file keeps them all), and the
+    /// SCALED output's pixels at most (the pixel cap judged on what is made, not on the file's size).
+    pub jpeg_file: u64,
+    pub coef_bytes: u64,
+    pub jpeg_out_pixels: u64,
 }
 
 impl Caps {
@@ -88,13 +94,25 @@ impl Caps {
         sound_bytes: 4 << 20,
         windows: 40,
         window_ms: 250,
+        jpeg_file: 64 << 20,
+        coef_bytes: 96 << 20,
+        jpeg_out_pixels: 1 << 22,
     };
 
     /// The most memory one thumbnail holds at once, in bytes (C4): the largest of [`Caps::picture_peak`],
     /// [`Caps::film_peak`] and [`Caps::sound_peak`]. One worker makes one at a time, so this is the worker's peak.
     /// At [`Caps::HOST`]: 2 x 32 MiB + 2 x 128 MiB + 256 KiB + the box, about 320 MiB; a small machine lowers the caps.
     pub fn peak_bytes(&self) -> u64 {
-        self.picture_peak().max(self.film_peak()).max(self.sound_peak())
+        self.picture_peak().max(self.film_peak()).max(self.sound_peak()).max(self.jpeg_peak())
+    }
+    /// A JPEG's (SR1490): its file in hand, its coefficients, the scaled planes (at most four components) and RGBA at
+    /// the output cap, the head, the box.
+    pub fn jpeg_peak(&self) -> u64 {
+        self.jpeg_file
+            .saturating_add(self.coef_bytes)
+            .saturating_add(self.jpeg_out_pixels.saturating_mul(8))
+            .saturating_add(self.head)
+            .saturating_add(self.boxed())
     }
     /// A picture's: its file in hand and the decoder's copy of its compressed stream (a PNG's joined IDAT), its decoded
     /// RGBA and the decoder's working copy of the same size (a PNG's filtered rows), the head, the box (measured:

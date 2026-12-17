@@ -61,9 +61,17 @@ fn amberthumbs_huge_header_reads_only_its_head() {
 fn amberthumbs_file_over_its_cap_is_never_read() {
     let f = flag();
     let src = Probe::new(bytes_of(png(64, 64)), u64::MAX, f.clone());
-    let tiny = Caps { max_file: 16, ..Caps::HOST };
+    // Over every file cap: nothing read at all.
+    let tiny = Caps { max_file: 16, jpeg_file: 16, ..Caps::HOST };
     assert_eq!(make(Kind::Picture, src.clone(), &tiny, &f, &mut TestHost::new()), Thumb::Nothing(Why::TooLarge));
     assert_eq!(src.reads.load(Relaxed), 0);
+    // JPEG-DCT-SCALE (SR1490): over the picture cap but under the JPEG one, only its head is read (to know it is not a
+    // JPEG), never its body.
+    let src = Probe::new(bytes_of(png(512, 512)), u64::MAX, f.clone());
+    let total = src.len();
+    let small = Caps { max_file: 16, head: 64, ..Caps::HOST };
+    assert_eq!(make(Kind::Picture, src.clone(), &small, &f, &mut TestHost::new()), Thumb::Nothing(Why::TooLarge));
+    assert!(src.bytes.load(Relaxed) <= 64 && total > 64, "{} of {total}", src.bytes.load(Relaxed));
 }
 
 // ---- films ----
@@ -210,6 +218,6 @@ fn amberthumbs_peak_bound_is_stated_by_the_caps() {
     let host = Caps::HOST.peak_bytes();
     println!("MEASURE peak bound at the host caps: {host} B");
     assert_eq!(host, 2 * (32 << 20) + 2 * 4 * (1 << 25) + (256 << 10) + 160 * 120 * 4);
-    let small = Caps { max_pixels: 1 << 22, max_file: 8 << 20, film_bytes: 4 << 20, ..Caps::HOST };
+    let small = Caps { max_pixels: 1 << 22, max_file: 8 << 20, film_bytes: 4 << 20, jpeg_file: 8 << 20, coef_bytes: 8 << 20, jpeg_out_pixels: 1 << 20, ..Caps::HOST };
     assert!(small.peak_bytes() < host / 4);
 }

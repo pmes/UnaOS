@@ -27,7 +27,14 @@ pub fn fitted(w: u32, h: u32, bw: u32, bh: u32) -> (u32, u32) {
 /// `rgba` (`w x h`, straight RGBA) box-averaged into `bw x bh` at [`fitted`]'s size. None for a malformed picture.
 pub fn into_box(w: u32, h: u32, rgba: &[u8], bw: u32, bh: u32) -> Option<Rgba> {
     let (dw, dh) = fitted(w, h, bw, bh);
-    if dw == 0 || rgba.len() != w as usize * h as usize * 4 {
+    into_size(w, h, rgba, dw, dh)
+}
+
+/// `rgba` (`w x h`) box-averaged to exactly `dw x dh` (never larger than `w x h`). JPEG-DCT-SCALE (SR1490): a picture
+/// decoded at 1/s is made at the size the FULL picture fits the box at, so the card's picture has the full road's size
+/// (1/s rounds the picture's sides up, which would move the fit by a pixel).
+pub fn into_size(w: u32, h: u32, rgba: &[u8], dw: u32, dh: u32) -> Option<Rgba> {
+    if dw == 0 || dh == 0 || dw > w || dh > h || rgba.len() != w as usize * h as usize * 4 {
         return None;
     }
     let (px, _) = rgba.as_chunks::<4>();
