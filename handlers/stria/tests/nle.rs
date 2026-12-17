@@ -262,8 +262,8 @@ fn a_48k_source_on_a_44k1_project_is_resampled() {
 }
 
 /// STRIA-CHANNEL-MAP (LEDGER SR1394; was `only_a_channel_mismatch_is_refused`): a mono reel and a stereo reel play
-/// together in stereo: the mono on both sides at unity, each side summed and clamped once. A 4-channel reel (no map) is
-/// still refused by name.
+/// together in stereo: the mono on both sides at unity, each side summed and clamped once. A 9-channel reel (no map) is
+/// still refused by name (RENDER-CHANNEL-MAP-ALL, SR1463: was a 4-channel reel; 3 to 8 now map).
 #[test]
 fn a_mono_and_a_stereo_reel_play_stereo() {
     let pcm_reel = |ch: u16| {
@@ -291,10 +291,10 @@ fn a_mono_and_a_stereo_reel_play_stereo() {
     }
     let mut src = Sources::new(&tl);
     src.add(a, synth_source(0, 50, 25)).unwrap();
-    src.add(st, pcm_reel(4)).unwrap();
+    src.add(st, pcm_reel(9)).unwrap();
     let e = render(&tl, 0..10, &src, &mut StriaImportWavSink::default()).unwrap_err();
-    assert!(matches!(e, stria::nle::RenderError::Format { src: s, channels: 4, .. } if s == st), "{e:?}");
-    assert_eq!(e.to_string(), format!("source {} audio {SYNTH_RATE} Hz x4: no downmix for that many channels (mono, stereo and 5.1 play in any project)", st.0));
+    assert!(matches!(e, stria::nle::RenderError::Format { src: s, channels: 9, .. } if s == st), "{e:?}");
+    assert_eq!(e.to_string(), format!("source {} audio {SYNTH_RATE} Hz x9: no downmix for 9 channels (1 to 8 play in any project)", st.0));
 }
 
 // ---- NLE3b / NLE3c (SR209): the audio crossfade under a dissolve; the W041 / W101 / W201 wipes; a fade from black.

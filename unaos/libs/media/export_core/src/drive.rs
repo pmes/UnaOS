@@ -36,7 +36,7 @@ impl<E: fmt::Display> fmt::Display for DriveFail<E> {
             DriveFail::Render(R::NoStream(s, k)) => write!(f, "source {} has no {} stream", s.0, if *k == Kind::Video { "video" } else { "audio" }),
             DriveFail::Render(R::Demux(m)) => write!(f, "a reel could not be read: {m}"),
             DriveFail::Render(R::Decode(m)) => write!(f, "a picture could not be decoded: {m}"),
-            DriveFail::Render(R::Format { src, rate, channels }) => write!(f, "source {} has {channels} channels at {rate} Hz: no downmix for that many channels (mono, stereo and 5.1 play in any project)", src.0),
+            DriveFail::Render(R::Format { src, rate, channels }) => write!(f, "source {} has {channels} channels at {rate} Hz: no downmix for {channels} channels (1 to 8 play in any project)", src.0), // RENDER-CHANNEL-MAP-ALL (SR1463)
             DriveFail::Render(R::Short(s)) => write!(f, "source {} ended before the timeline did", s.0),
             DriveFail::Render(R::NoSize) => f.write_str("the timeline has no picture size to export"),
             DriveFail::Render(R::Schedule(e)) => write!(f, "the timeline could not be scheduled: {e:?}"),

@@ -781,16 +781,58 @@ fn chmap_five_one_downmixes_by_bs775() {
     }
 }
 
+/// RENDER-CHANNEL-MAP-ALL (LEDGER SR1463): every count 3..=8 against its closed form, written out here independently of
+/// `sides_q16` (WAVE order, the default layout per count, c = 46341 in Q16, LFE dropped, 6.1's back centre at c c = 1/2),
+/// to stereo and to mono; each channel carries its own signal, so every coefficient is pinned. Was
+/// `chmap_four_channels_are_refused_by_name` (SR1393): a 4-channel reel is now mapped, and the refusal is 9 channels.
 #[test]
-fn chmap_four_channels_are_refused_by_name() {
+fn chmap_three_to_eight_channels_downmix_by_bs775() {
     let (tl, ids) = atl(&[(0, 20, 30, 0)]);
-    match mapped(&tl, chans(&[(ids[0].0, 4)]), stereo()) {
-        Err(Error::Format { src, channels: 4, .. }) => assert_eq!(src, ids[0]),
-        other => panic!("a 4-channel reel in a stereo project must be refused by name: {:?}", other.map(|x| x.1)),
+    let c = 46341i128;
+    for n in 3..=8usize {
+        let (got, fmt) = mapped(&tl, chans(&[(ids[0].0, n as u16)]), stereo()).unwrap();
+        assert_eq!(fmt.1, 2, "{n} channels");
+        let (mono, _) = mapped(&tl, chans(&[(ids[0].0, n as u16)]), Options { channels: Some(1), ..Options::default() }).unwrap();
+        for j in 0..400 {
+            let x = |ch: usize| i16_of(smp(ids[0].0, 800 + j as i64, ch)) as i128;
+            let (l, r) = match n {
+                3 => ((x(0) << 16) + c * x(2), (x(1) << 16) + c * x(2)),
+                4 => ((x(0) << 16) + c * x(2), (x(1) << 16) + c * x(3)),
+                5 => ((x(0) << 16) + c * x(2) + c * x(3), (x(1) << 16) + c * x(2) + c * x(4)),
+                6 => ((x(0) << 16) + c * x(2) + c * x(4), (x(1) << 16) + c * x(2) + c * x(5)),
+                7 => ((x(0) << 16) + c * x(2) + c * x(5) + 32768 * x(4), (x(1) << 16) + c * x(2) + c * x(6) + 32768 * x(4)),
+                _ => ((x(0) << 16) + c * (x(2) + x(4) + x(6)), (x(1) << 16) + c * (x(2) + x(5) + x(7))),
+            };
+            let k = 65536i128 * 65536;
+            assert_eq!((got[j * 2] as i128, got[j * 2 + 1] as i128), ((l * k >> 48).clamp(-32768, 32767), (r * k >> 48).clamp(-32768, 32767)), "{n} channels, frame {j}");
+            assert_eq!(mono[j] as i128, ((l + r) * k >> 49).clamp(-32768, 32767), "{n} channels, frame {j}, mono");
+        }
     }
-    // a project of only 4-channel reels keeps them (today's rule, no map)
+}
+
+#[test]
+fn chmap_nine_channels_are_refused_by_name() {
+    let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+    match mapped(&tl, chans(&[(ids[0].0, 9)]), stereo()) {
+        Err(Error::Format { src, channels: 9, .. }) => assert_eq!(src, ids[0]),
+        other => panic!("a 9-channel reel in a stereo project must be refused by name: {:?}", other.map(|x| x.1)),
+    }
+    // a project of only 4-channel reels keeps them (today's rule: the same count needs no map)
     let (got, fmt) = mapped(&tl, chans(&[(ids[0].0, 4)]), Options::default()).unwrap();
     assert_eq!((fmt.1, got.len()), (4, 400 * 4));
+}
+
+/// RENDER-CHANNEL-MAP-ALL (SR1463), condition (c): a full-scale frame on every channel exceeds full scale after the
+/// unnormalised downmix (as 5.1's always did): the i16 road clamps; the count of clamped samples is printed per layout.
+#[test]
+fn chmap_full_scale_clamp_count_per_layout() {
+    for n in 3..=8usize {
+        let w = |_: usize| 32767i128;
+        let (l, r) = super::sound::sides_q16(n, &w);
+        let (ls, rs) = (l * 65536 * 65536 >> 48, r * 65536 * 65536 >> 48);
+        // every layout's full-scale frame exceeds full scale on both sides: the i16 road clamps 2 of 2 (the figures: evidence)
+        assert!(ls > 32767 && rs > 32767, "{n} channels: L {ls} R {rs}");
+    }
 }
 
 #[test]
@@ -883,3 +925,4 @@ fn resamplearea_the_live_rule() {
     assert_eq!(one(2049, true), a.to_vec(), "live, one column past 2^22 pixels: nearest (the top-left source pixel)");
     assert_eq!(one(2048, true), mean(2048), "live at 2^22 pixels: area");
 }
+

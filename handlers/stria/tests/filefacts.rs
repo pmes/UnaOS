@@ -452,26 +452,61 @@ fn filefacts_flac_48k_resamples_as_a_wav_does() {
 }
 
 /// More than two channels: whatever the map says today (pinned): a 4-channel reel has no layout, refused by name.
+/// More than two channels (RENDER-CHANNEL-MAP-ALL, SR1463): an AIFF's order is WAVE's only at 3 channels (AIFF 1.3: L R
+/// C); at 4 (quad OR L C R S) to 8 the order cannot be proven, so the door refuses it by name rather than map it wrongly.
+/// Was (SR1416): a 4-channel AIFF played alone at x4 and was refused beside a stereo reel ("no downmix for that many
+/// channels"). A 3-channel AIFF beside a stereo reel now downmixes (L R C -> L + c C, R + c C).
 #[test]
 fn filefacts_four_channels_pinned_to_the_map() {
-    let b = aiff16(48_000, 4, 4_800, &signal(4_800, 4, 6));
+    let tl = Timeline::new(25);
+    let mut src = Sources::new(&tl);
+    let e = src.add(SourceId(0), aiff16(48_000, 4, 4_800, &signal(4_800, 4, 6))).expect_err("refused").to_string();
+    assert_eq!(e, "demux: bare audio (aiff): 4 channels: an AIFF's order for that count is not WAVE's (AIFF 1.3), so it is not mapped");
     let mut tl = Timeline::new(25);
     let mut src = Sources::new(&tl);
-    src.add(SourceId(0), b).unwrap();
-    let s = tl.add_source("Q", 2);
-    let t = tl.add_track(Kind::Audio);
-    tl.tracks[t].clips = vec![Clip::new(s, 0, 2, 0)];
+    src.add(SourceId(0), aiff16(48_000, 3, 4_800, &signal(4_800, 3, 6))).unwrap();
+    src.add(SourceId(1), flac16(48_000, 2, &signal(4_800, 2, 4), 1024)).unwrap();
+    let (a, b) = (tl.add_source("T", 2), tl.add_source("S", 2));
+    let (t, t2) = (tl.add_track(Kind::Audio), tl.add_track(Kind::Audio));
+    tl.tracks[t].clips = vec![Clip::new(a, 0, 2, 0)];
+    tl.tracks[t2].clips = vec![Clip::new(b, 0, 2, 0)];
     let mut sink = Pcm::default();
-    render(&tl, 0..2, &src, &mut sink).expect("alone, a 4-channel reel makes a 4-channel project");
-    assert_eq!(sink.ch, 4, "pinned: the project takes the reel's own count");
-    // beside a stereo reel the project is stereo, and 4 -> 2 has no layout: refused by name
-    let st = flac16(48_000, 2, &signal(4_800, 2, 4), 1024);
-    src.add(SourceId(1), st).unwrap();
-    let s2 = tl.add_source("S", 2);
-    let t2 = tl.add_track(Kind::Audio);
-    tl.tracks[t2].clips = vec![Clip::new(s2, 0, 2, 0)];
-    let e = render(&tl, 0..2, &src, &mut Pcm::default()).expect_err("4 -> 2: no layout").to_string();
-    assert_eq!(e, "source 0 audio 48000 Hz x4: no downmix for that many channels (mono, stereo and 5.1 play in any project)");
+    render(&tl, 0..2, &src, &mut sink).expect("3 -> 2 maps");
+    assert_eq!(sink.ch, 2);
+}
+
+/// RENDER-CHANNEL-MAP-ALL (SR1463), condition (a): the map reads WAVE order, so each decoder that can hand more than 2
+/// channels here must hand WAVE order, BY PROOF: a one-hot file per channel (only channel k carries a signal) rendered at
+/// its own count must put it at index k. WAV (WAVE order by definition), FLAC (its spec's 3-8-channel assignment IS
+/// WAVE's) and AIFF at 3 (L R C) are built here. Vorbis is remapped from its own order by `vorbis::wave_order` /
+/// audio_track (and v07's LFE agrees with Chromium at 137.9 dB on index 3, SR1452); AAC hands WAVE order from its
+/// channelConfiguration (aac/mod.rs); Opus refuses more than 2 channels (multistream owed); AIFF 4-8 are refused above.
+#[test]
+fn filefacts_wave_order_one_hot_per_decoder() {
+    let onehot = |n: usize, k: usize, frames: usize| -> Vec<i16> { (0..frames * n).map(|i| if i % n == k { ((i / n) as i16 % 200 + 100) * 50 } else { 0 }).collect() };
+    let wav = |n: usize, pcm: &[i16]| { let mut w = stria::nle_export::wav_header(48_000, n as u16, (pcm.len() / n) as u64).to_vec(); for v in pcm { w.extend_from_slice(&v.to_le_bytes()); } w };
+    let cases: Vec<(&str, usize, Box<dyn Fn(&[i16]) -> Vec<u8>>)> = vec![
+        ("wav 6", 6, Box::new(move |p: &[i16]| wav(6, p))),
+        ("flac 6", 6, Box::new(|p: &[i16]| flac16(48_000, 6, p, 1024))),
+        ("flac 8", 8, Box::new(|p: &[i16]| flac16(48_000, 8, p, 1024))),
+        ("aiff 3", 3, Box::new(|p: &[i16]| aiff16(48_000, 3, (p.len() / 3) as u32, p))),
+    ];
+    for (name, n, mk) in &cases {
+        for k in 0..*n {
+            let bytes = mk(&onehot(*n, k, 3840));
+            let mut tl = Timeline::new(25);
+            let mut src = Sources::new(&tl);
+            src.add(SourceId(0), bytes).unwrap();
+            let s = tl.add_source("H", 2);
+            let t = tl.add_track(Kind::Audio);
+            tl.tracks[t].clips = vec![Clip::new(s, 0, 2, 0)];
+            let mut sink = Pcm::default();
+            render(&tl, 0..2, &src, &mut sink).unwrap();
+            assert_eq!(sink.ch as usize, *n, "{name}");
+            let lit: Vec<usize> = (0..*n).filter(|&c| sink.pcm.iter().skip(c).step_by(*n).any(|&v| v != 0.0)).collect();
+            assert_eq!(lit, vec![k], "{name}: channel {k} must come out at index {k}");
+        }
+    }
 }
 
 // ---- C4: hostile input and the length limit ----

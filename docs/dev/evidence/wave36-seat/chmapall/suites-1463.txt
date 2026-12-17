@@ -1,0 +1,7 @@
+SR1463 suites (on 98f2c27c8 + SR1463), each cargo run behind the load wait (1- and 5-minute load under 6, MemAvailable >= 6000 MB, 18 GB disk free)
+- cargo test -p timeline_core --lib chmap : 13 passed
+- cargo test -p export_core --test kat : 5 passed
+- cargo test -p stria --test filefacts : 13 passed (2 ignored: the 2 h cost tests)
+- cargo test -p stria --test nle a_mono_and_a_stereo : 1 passed
+- go-red (the LFE folded into 5.1's left): 3 chmap tests red; restored
+- cargo test -p timeline_core -p export_core -p stria -p nle --no-fail-fast (proxies dead, offline): rc 101, the known container-font red only (striaentryusage_bare_word_refused_with_usage); 43 binaries green, stria nle 1394 + the font red

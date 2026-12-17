@@ -128,7 +128,7 @@ impl std::fmt::Display for RenderError {
             RenderError::Demux(e) => write!(f, "demux: {e}"),
             RenderError::Decode(e) => write!(f, "decode: {e}"),
             RenderError::Size { src, width, height } => write!(f, "source {} frame {width}x{height} is not the project size", src.0),
-            RenderError::Format { src, rate, channels } => write!(f, "source {} audio {rate} Hz x{channels}: no downmix for that many channels (mono, stereo and 5.1 play in any project)", src.0), // STRIA-CHANNEL-MAP (SR1394)
+            RenderError::Format { src, rate, channels } => write!(f, "source {} audio {rate} Hz x{channels}: no downmix for {channels} channels (1 to 8 play in any project)", src.0), // STRIA-CHANNEL-MAP (SR1394); RENDER-CHANNEL-MAP-ALL (SR1463): 3-8 now map
             RenderError::Short(s) => write!(f, "source {} ran out before its clip", s.0),
             RenderError::NoSize => f.write_str("no video source to size the frame"),
             RenderError::Edit(e) => write!(f, "edit list: {e}"),
@@ -3222,6 +3222,12 @@ impl Media {
         }
         if !BARE_CHANNELS.contains(&info.channels) {
             return Err(refuse(format!("{} channels, outside {}..={}", info.channels, BARE_CHANNELS.start(), BARE_CHANNELS.end())));
+        }
+        // RENDER-CHANNEL-MAP-ALL (SR1463), condition (a): the map reads WAVE order; AIFF 1.3 states 3 channels as L R C
+        // (WAVE's) but 4 as quad OR L C R S and 6 as L Lc C R Rc S: an order that cannot be proven is refused by name,
+        // never mapped wrongly (owed: CHANNEL-LAYOUT-MASK)
+        if format == ac::Format::Aiff && info.channels >= 4 {
+            return Err(refuse(format!("{} channels: an AIFF's order for that count is not WAVE's (AIFF 1.3), so it is not mapped", info.channels)));
         }
         let max_frames = max_secs.saturating_mul(info.rate as u64);
         let too_long = |frames: u64| refuse(format!("at least {frames} frames ({} s), more than the limit of {max_secs} s", frames / info.rate as u64));

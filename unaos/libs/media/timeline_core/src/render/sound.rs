@@ -360,9 +360,33 @@ pub(crate) fn mix_chunk<S: Source>(
 }
 
 /// STRIA-CHANNEL-MAP (LEDGER SR1393): a reel of `from` channels plays in a project of `to`: the same count, or one the
-/// map has a layout for (mono -> stereo, stereo -> mono, 5.1 -> stereo or mono).
+/// map has a layout for: mono -> stereo, stereo -> mono, and (RENDER-CHANNEL-MAP-ALL, LEDGER SR1463) 3 to 8 channels ->
+/// stereo or mono by ITU-R BS.775. More than 8 has no layout (refused by name, `Error::Format`).
 pub(crate) fn maps(from: usize, to: usize) -> bool {
-    from == to || matches!((from, to), (1, 2) | (2, 1) | (6, 2) | (6, 1))
+    from == to || matches!((from, to), (1, 2) | (2, 1)) || ((3..=8).contains(&from) && (to == 1 || to == 2))
+}
+
+/// RENDER-CHANNEL-MAP-ALL (LEDGER SR1463): the ONE downmix of a 3-8-channel frame `w` (WAVE order, 16-bit values) to its
+/// left and right sides in Q16, c = [`DOWNMIX_Q16`] (1/sqrt 2), LFE dropped, unnormalised (a full-scale frame on every
+/// channel exceeds full scale, as 5.1's always did: the export clamps once; the float road does not clamp). A count is
+/// AMBIGUOUS (4 = quad or 3.1, 5 = 5.0 or 4.1, 6 = 5.1 or hexagonal, 7 = 6.1 or 7.0): the rule is the DEFAULT layout for
+/// the count below; a container's channel mask is not honoured (owed: CHANNEL-LAYOUT-MASK):
+/// - 3 FL FR FC:                    L = FL + c FC;              R = FR + c FC
+/// - 4 FL FR BL BR (quad):          L = FL + c BL;              R = FR + c BR
+/// - 5 FL FR FC BL BR (5.0):        L = FL + c (FC + BL);       R = FR + c (FC + BR)
+/// - 6 FL FR FC LFE BL BR (5.1):    L = FL + c (FC + BL);       R = FR + c (FC + BR)   (STRIA-CHANNEL-MAP's, byte-identical)
+/// - 7 FL FR FC LFE BC SL SR (6.1): L = FL + c (FC + SL) + BC/2; R = FR + c (FC + SR) + BC/2   (c c = 1/2)
+/// - 8 FL FR FC LFE BL BR SL SR (7.1): L = FL + c (FC + BL + SL); R = FR + c (FC + BR + SR)
+pub(crate) fn sides_q16(from: usize, w: &dyn Fn(usize) -> i128) -> (i128, i128) {
+    let c = DOWNMIX_Q16;
+    match from {
+        3 => ((w(0) << 16) + c * w(2), (w(1) << 16) + c * w(2)),
+        4 => ((w(0) << 16) + c * w(2), (w(1) << 16) + c * w(3)),
+        5 => ((w(0) << 16) + c * (w(2) + w(3)), (w(1) << 16) + c * (w(2) + w(4))),
+        6 => ((w(0) << 16) + c * (w(2) + w(4)), (w(1) << 16) + c * (w(2) + w(5))),
+        7 => ((w(0) << 16) + c * (w(2) + w(5)) + (w(4) << 15), (w(1) << 16) + c * (w(2) + w(6)) + (w(4) << 15)),
+        _ => ((w(0) << 16) + c * (w(2) + w(4) + w(6)), (w(1) << 16) + c * (w(2) + w(5) + w(7))),
+    }
 }
 
 /// ITU-R BS.775's 1 / sqrt 2 in Q16: round(65536 / 1.41421356) (the centre and the surrounds into each front side).
@@ -414,9 +438,10 @@ fn mix_mapped(acc: &mut [i64], pcm: &[f32], l: &Layer, n: i64, j0: i64, from: us
                 1 => (x(0) * k * e) >> 32,
                 2 => ((x(0) + x(1)) * k * e) >> 33,
                 _ => {
+                    // RENDER-CHANNEL-MAP-ALL (SR1463): the one 3-8-channel downmix ([`sides_q16`]); 5.1 as before
                     let w = |i: usize| x(i) as i128;
-                    let side = |s: usize, b: usize| (w(s) << 16) + DOWNMIX_Q16 * (w(2) + w(b));
-                    let (num, sh) = if to == 1 { (side(0, 4) + side(1, 5), 49) } else if c == 0 { (side(0, 4), 48) } else { (side(1, 5), 48) };
+                    let (l, r) = sides_q16(from, &w);
+                    let (num, sh) = if to == 1 { (l + r, 49) } else if c == 0 { (l, 48) } else { (r, 48) };
                     ((num * k as i128 * e as i128) >> sh) as i64
                 }
             };
