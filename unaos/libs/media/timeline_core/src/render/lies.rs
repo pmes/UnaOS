@@ -28,6 +28,8 @@ struct LPic {
     /// Planes offered: the Y plane's length (the chroma planes whole).
     planes: Option<usize>,
     buf: alloc::rc::Rc<Vec<u8>>,
+    /// RENDER-PASSTHROUGH (SR1465): `rgba_owned` hands a buffer of this length, each byte its own (`None`: `rgba_into`).
+    owned: Option<usize>,
 }
 
 impl Picture for LPic {
@@ -43,6 +45,9 @@ impl Picture for LPic {
     fn rgba_into(&self, out: &mut [u8]) {
         let n = self.wrote.min(out.len());
         out[..n].fill(0x70 | (self.t & 0xf) as u8); // which picture: 0x70 + its tick
+    }
+    fn rgba_owned(&self) -> Option<Vec<u8>> {
+        self.owned.map(|n| alloc::vec![0x70 | (self.t & 0xf) as u8; n])
     }
     fn planes(&self) -> Option<Planes<'_>> {
         let y = self.planes?;
@@ -128,6 +133,7 @@ struct Liar {
     bytes: usize,
     wrote: usize,
     planes: Option<usize>,
+    owned: Option<usize>,
     over: usize,
     title: Option<(u32, u32, usize)>,
     /// A sequence reel: its facts' first-file size and what `seq_read` hands `(w, h, bytes)`.
@@ -146,7 +152,7 @@ struct Liar {
 
 impl Default for Liar {
     fn default() -> Liar {
-        Liar { facts: (4, 2), pic_bytes: 32, pic: (4, 2), bytes: 32, wrote: usize::MAX, planes: None, over: 0, title: None, seq: None, reverse: false, adopt: false, switch: None, adopted: Vec::new(), origin: 0, vlie: None, alie: None, len: 3 }
+        Liar { facts: (4, 2), pic_bytes: 32, pic: (4, 2), bytes: 32, wrote: usize::MAX, planes: None, owned: None, over: 0, title: None, seq: None, reverse: false, adopt: false, switch: None, adopted: Vec::new(), origin: 0, vlie: None, alie: None, len: 3 }
     }
 }
 
@@ -172,7 +178,7 @@ impl Source for Liar {
     }
     fn open_video(&mut self, _: SourceId, key_ns: i64, _: bool) -> Result<LRun, Error> {
         let buf = alloc::rc::Rc::new(alloc::vec![0u8; self.planes.map_or(0, |_| 64)]);
-        let pic = LPic { t: 0, pts: 0, w: self.pic.0, h: self.pic.1, bytes: self.bytes, wrote: self.wrote, planes: self.planes, buf };
+        let pic = LPic { t: 0, pts: 0, w: self.pic.0, h: self.pic.1, bytes: self.bytes, wrote: self.wrote, planes: self.planes, buf, owned: self.owned };
         Ok(LRun { next: key_ns / TICK_NS, pic, origin: self.origin, lie: self.vlie, switch: self.switch })
     }
     fn open_audio(&mut self, _: SourceId, key_ns: i64, _: u16) -> Result<LAud, Error> {
@@ -220,6 +226,8 @@ struct Sink {
     pcm: Vec<i16>,
     /// RENDER-SIZE-FOLLOW (SR1464): the sizes planes arrived at.
     psizes: Vec<(u32, u32)>,
+    /// RENDER-PASSTHROUGH (SR1465): every frame's RGBA.
+    all: Vec<Vec<u8>>,
 }
 
 impl FrameSink for Sink {
@@ -228,6 +236,7 @@ impl FrameSink for Sink {
         self.sizes.push((w, h));
         self.shown.push(rgba[0]);
         self.first.get_or_insert_with(|| rgba.to_vec());
+        self.all.push(rgba.to_vec());
     }
     fn takes_planes(&self) -> bool {
         self.planes
@@ -584,4 +593,41 @@ fn render_size_follow_planes_at_the_adopted_size() {
     assert_eq!(f.psizes, alloc::vec![(4, 2), (4, 2)], "Letterbox: planes only at the programme's size");
     assert_eq!(f.sizes, alloc::vec![(4, 2), (4, 2)], "the switched pictures letterboxed into the programme's size, by RGBA");
     assert!(adopted.is_empty());
+}
+
+// ---- RENDER-PASSTHROUGH (LEDGER SR1465): a picture's own conversion handed over (named tail block) ----
+
+#[test]
+fn render_passthrough_owned_frames_are_each_their_own_and_equal_the_zeroed_road() {
+    // three pictures, each a different byte: every frame the owned road shows is its own picture's bytes whole (never a
+    // previous frame's), and the same bytes as the zeroed-buffer road (`rgba_into`) frame for frame
+    let (owned, _) = plain(Liar { owned: Some(32), ..Default::default() }).unwrap();
+    let (zeroed, _) = plain(Liar::default()).unwrap();
+    assert_eq!(owned.all.len(), 3);
+    for (k, f) in owned.all.iter().enumerate() {
+        assert_eq!(f, &alloc::vec![0x70u8 | k as u8; 32], "frame {k}: its own picture's bytes only");
+    }
+    assert_eq!(owned.all, zeroed.all, "both roads byte-identical");
+}
+
+#[test]
+fn render_passthrough_a_short_or_long_owned_conversion_is_refused_by_name() {
+    for n in [8, 40] {
+        assert_eq!(err(plain(Liar { owned: Some(n), ..Default::default() })), Error::Count { src: ID, what: "picture", said: n, room: 32 }, "{n} bytes");
+    }
+}
+
+#[test]
+fn render_passthrough_the_room_is_asked_before_the_host_converts() {
+    // a reel whose facts say 4 x 2 hands a 65536 x 65536 picture, held as the source's own (no caller raster: converted
+    // in `Shot::rgba`): the same named Room as the zeroed road, unbounded (the allocator's refusal) and bounded (the
+    // budget's), asked before `rgba_owned` would make 2^34 bytes
+    let liar = || Liar { pic: (SRC, SRC), owned: Some(usize::MAX), ..Default::default() };
+    let opt = Options::default();
+    ALLOC_CAP.with(|c| c.set(1 << 20));
+    let unbounded = err(run(liar(), false, false, opt));
+    let bounded = err(run_in(liar(), false, false, Budget::bytes(1 << 30), opt, false));
+    ALLOC_CAP.with(|c| c.set(usize::MAX));
+    assert_eq!(unbounded, Error::Room { what: "picture", need: 1 << 34, free: 0 });
+    assert_eq!(bounded, Error::Room { what: "picture", need: 1 << 34, free: 1 << 30 });
 }

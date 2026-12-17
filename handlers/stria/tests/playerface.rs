@@ -364,3 +364,131 @@ fn playerface_one_open_one_parse_by_the_reads() {
         println!("PLAYERFACE reads {name}: open {at_open} B, then {got} B (the old Player's own work: {want} B)");
     }
 }
+
+// ---- RENDER-PASSTHROUGH (LEDGER SR1465): THE PROFILE, the old Player against the renderer's road (#[ignore]: run by name,
+// dev and release; the table goes in the evidence whichever way it ends) ----
+
+struct NoteRgba(u64);
+impl FrameSink for NoteRgba {
+    fn present(&mut self, _: i64, _: u32, _: u32, rgba: &[u8]) {
+        self.0 += rgba[0] as u64;
+    }
+}
+struct NotePlanes(u64, u64);
+impl FrameSink for NotePlanes {
+    fn present(&mut self, _: i64, _: u32, _: u32, rgba: &[u8]) {
+        self.0 += rgba[0] as u64;
+    }
+    fn takes_planes(&self) -> bool {
+        true
+    }
+    fn present_planes(&mut self, _: i64, p: &Planes) -> bool {
+        self.1 += p.y[0] as u64;
+        true
+    }
+}
+
+/// ms per frame of the old Player (a manual 25 fps clock, no audio) into `sink`.
+fn old_player(file: &[u8], sink: &mut dyn FrameSink) -> (f64, f64, u32) {
+    let (time, t0) = (ManualTime::new(), std::time::Instant::now()); // the open timed on both roads (each opens its decoder)
+    let mut p = Player::open(file.to_vec(), Arc::new(time.clone()), None, 25).unwrap();
+    p.play();
+    let (mut n, mut t1) = (0u32, t0);
+    for _ in 0..10_000 {
+        match p.tick(sink) {
+            Tick::Presented => {
+                n += 1;
+                if n == 1 {
+                    t1 = std::time::Instant::now();
+                }
+            }
+            Tick::Ended => break,
+            _ => {}
+        }
+        time.advance(40_000_000);
+    }
+    // (open to the first frame shown, ms; then ms per frame after it: the steady play the budget is about)
+    ((t1 - t0).as_secs_f64() * 1e3, t1.elapsed().as_secs_f64() * 1e3 / n.saturating_sub(1).max(1) as f64, n)
+}
+
+/// ms per frame of the renderer's road (the Player's one-clip timeline, source cadence, windowed) into `sink`.
+fn road(file: &[u8], sink: &mut dyn FrameSink) -> (f64, f64, u32) {
+    let t0 = std::time::Instant::now();
+    let p = Player::open(file.to_vec(), Arc::new(ManualTime::new()), None, 25).unwrap();
+    let (tl, src) = p.host().expect("the host");
+    let mut r = stria::nle::PlayerRoad::open(tl, src, 0).unwrap();
+    let (mut n, mut t1) = (0u32, t0);
+    loop {
+        match r.video(None, sink).unwrap() {
+            timeline_core::render::Video::Shown(_) => {
+                n += 1;
+                if n == 1 {
+                    t1 = std::time::Instant::now();
+                }
+            }
+            timeline_core::render::Video::End => break,
+            _ => {}
+        }
+    }
+    // (open to the first frame shown, ms; then ms per frame after it: the steady play the budget is about)
+    ((t1 - t0).as_secs_f64() * 1e3, t1.elapsed().as_secs_f64() * 1e3 / n.saturating_sub(1).max(1) as f64, n)
+}
+
+fn h264_fixture(w: u16, h: u16, frames: u32) -> Vec<u8> {
+    use stria::nle_export::{export, AudioOut, H264Encoder};
+    let file = pattern_mp4(w, h, 25, frames, 25);
+    let mut tl = timeline_core::Timeline::new(25);
+    let mut src = stria::nle::Sources::new(&tl);
+    src.add(timeline_core::SourceId(0), file).unwrap();
+    let d = timeline_core::SourceIndex::duration(&src, timeline_core::SourceId(0)).unwrap();
+    let s = tl.add_source("P", d);
+    let t = tl.add_track(timeline_core::Kind::Video);
+    tl.tracks[t].clips = vec![timeline_core::Clip::new(s, 0, d, 0)];
+    let dir = fresh_dir("playerface", &format!("h264-{w}x{h}"));
+    export(&tl, 0..d, &src, &dir, Box::new(H264Encoder::new(26, 25)), AudioOut::None).unwrap();
+    ["video.mp4", "movie.mp4"].iter().find_map(|n| std::fs::read(dir.join(n)).ok()).expect("the exported mp4")
+}
+
+#[test]
+#[ignore]
+fn playerface_profile() {
+    let profile = if cfg!(debug_assertions) { "dev" } else { "release" };
+    let cases: Vec<(String, Vec<u8>)> = vec![
+        ("test pattern 1280x720 (RGBA codec)".into(), pattern_mp4(1280, 720, 25, 50, 25)),
+        ("test pattern 1920x1080 (RGBA codec)".into(), pattern_mp4(1920, 1080, 25, 50, 25)),
+        ("H.264 1280x720 (I420)".into(), h264_fixture(1280, 720, 50)),
+        ("H.264 1920x1080 (I420)".into(), h264_fixture(1920, 1080, 50)),
+    ];
+    for (name, file) in &cases {
+        // best of three, the roads interleaved (one machine's noise falls on both); [open to first frame, per frame after]
+        let best = |a: &mut [f64; 2], (o, f, _): (f64, f64, u32)| *a = [a[0].min(o), a[1].min(f)];
+        let (mut or, mut op, mut rr, mut rp) = ([f64::MAX; 2], [f64::MAX; 2], [f64::MAX; 2], [f64::MAX; 2]);
+        let (n1, n2) = (old_player(file, &mut NoteRgba(0)).2, road(file, &mut NoteRgba(0)).2);
+        for _ in 0..3 {
+            best(&mut or, old_player(file, &mut NoteRgba(0)));
+            best(&mut op, old_player(file, &mut NotePlanes(0, 0)));
+            best(&mut rp, road(file, &mut NotePlanes(0, 0)));
+            best(&mut rr, road(file, &mut NoteRgba(0)));
+        }
+        let p = Player::open(file.clone(), Arc::new(ManualTime::new()), None, 25).unwrap();
+        let (w, h) = (p.info().width as usize, p.info().height as usize);
+        let t0 = std::time::Instant::now();
+        for _ in 0..50 {
+            let v = vec![0u8; w * h * 4];
+            std::hint::black_box(&v);
+        }
+        let fill = t0.elapsed().as_secs_f64() * 1e3 / 50.0;
+        println!("PROFILE {profile} {name}: frames old {n1} road {n2}; ms/frame after the first: old RGBA {:.3}, old planes {:.3}, road RGBA {:.3}, road planes {:.3}; fill alone {fill:.3}; road RGBA / old RGBA {:.2}x, road planes / old planes {:.2}x; open to first frame ms: old {:.2}/{:.2}, road {:.2}/{:.2}", or[1], op[1], rr[1], rp[1], rr[1] / or[1], rp[1] / op[1], or[0], op[0], rr[0], rp[0]);
+    }
+}
+
+/// SR1465's dev term, located under callgrind: one old Player and one road over the 720p test pattern (their inclusive
+/// costs side by side; `valgrind --tool=callgrind <the test binary> --ignored --exact playerface_profile_one_each`).
+#[test]
+#[ignore]
+fn playerface_profile_one_each() {
+    let file = pattern_mp4(1280, 720, 25, 50, 25);
+    let (old, _, _) = old_player(&file, &mut NoteRgba(0));
+    let (new, _, _) = road(&file, &mut NoteRgba(0));
+    assert!(old > 0.0 && new > 0.0);
+}

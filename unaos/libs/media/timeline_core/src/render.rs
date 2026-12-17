@@ -55,6 +55,14 @@ pub trait Picture: Clone {
     fn bytes(&self) -> usize;
     /// Straight RGBA at its own size into `out` (`w * h * 4`, a buffer the renderer counted), the track's colour applied.
     fn rgba_into(&self, out: &mut [u8]);
+    /// RENDER-PASSTHROUGH (LEDGER SR1465): a picture that converts into a buffer of its OWN hands that buffer over (its
+    /// exact `w * h * 4` RGBA, freshly made by the conversion), sparing the renderer's zeroed buffer and the copy into it.
+    /// Asked only after the budget and the allocator gave room for that size (RENDERGUARD); its length is checked (a short
+    /// or long one is refused by name, `Error::Count`); `None` (the default): `rgba_into`. Every byte is the conversion's
+    /// own: a buffer the host reuses must be rewritten whole, never carry a previous picture's bytes.
+    fn rgba_owned(&self) -> Option<alloc::vec::Vec<u8>> {
+        None
+    }
     /// STRIAEXPORT (SR1365): the picture as 8-bit 4:2:0 planes with its colour, when it is one; `None` (default): RGBA only.
     fn planes(&self) -> Option<Planes<'_>> {
         None
@@ -790,7 +798,8 @@ impl<S: Source> Renderer<S> {
         Ok(Some(match (own, s.vmix) {
             (None, None) => (w, h, self.black.clone()),
             (None, Some(_)) => (w, h, video::mixed(&mut cx, &mut self.runs, src, s, &self.black, true)?),
-            (Some((fw, fh, b)), _) => (fw, fh, video::mixed(&mut cx, &mut self.runs, src, s, &b, true)?),
+            (Some((fw, fh, b)), None) => (fw, fh, b), // RENDER-PASSTHROUGH (SR1465, measured): no mix, own's RGBA as made (`mixed` copied it whole)
+            (Some((fw, fh, b)), Some(_)) => (fw, fh, video::mixed(&mut cx, &mut self.runs, src, s, &b, true)?),
         }))
     }
 

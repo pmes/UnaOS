@@ -1,0 +1,4 @@
+SR1465 suites (on 8651a1c69 + SR1465), behind the load wait
+- by name: timeline_core render_passthrough (3) green; go-red: the `rgba_room` question dropped -> render_passthrough_the_room_is_asked_before_the_host_converts red (capacity overflow); restored
+- profile: playerface_profile dev and release (profile-final.txt); callgrind dev 720p (callgrind-dev-720p.txt)
+- cargo test -p timeline_core -p export_core -p stria -p nle --no-fail-fast (proxies dead, offline): rc 101, the known container-font red only (striaentryusage_bare_word_refused_with_usage); 43 binaries green

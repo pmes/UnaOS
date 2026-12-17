@@ -1,0 +1,5 @@
+41,949,434,383 (100.0%)  PROGRAM TOTALS
+41,549,087,917 (99.05%)  ???:<stria::decode_swap::DecodeSwap>::decode 
+41,548,926,053 (99.05%)  ???:demux_core::build::test_pattern_rgba 
+20,987,741,665 (50.03%)  ???:playerface::road 
+20,959,432,714 (49.96%)  ???:playerface::old_player 

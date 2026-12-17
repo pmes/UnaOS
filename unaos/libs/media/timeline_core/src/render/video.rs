@@ -157,10 +157,21 @@ impl<P: Picture> Shot<P> {
         }
     }
     /// RENDERGUARD (SR1400): a source picture's conversion through `guard::rgba_buf` (`budget`), never an abort.
-    fn rgba(&self, budget: &Budget) -> Result<Vec<u8>, Error> {
+    fn rgba(&self, budget: &Budget, id: SourceId) -> Result<Vec<u8>, Error> {
         Ok(match self {
             Shot::Pic(Held::Fit(f)) => f.rgba.clone(),
             Shot::Pic(Held::Src(p, d)) => {
+                // RENDER-PASSTHROUGH (LEDGER SR1465, measured: the zeroed buffer plus the copy into it were a term of the
+                // road's extra cost): the picture's own conversion, its room asked first (`rgba_room`) and its length
+                // checked exactly (the host's own initialised buffer: no uninitialised byte, never a previous frame's);
+                // else the zeroed buffer as before
+                let need = guard::rgba_room(*d, "picture", budget, 0)?; // the budget, then the allocator, as `rgba_buf` asks
+                if let Some(px) = p.rgba_owned() {
+                    if px.len() != need {
+                        return Err(Error::Count { src: id, what: "picture", said: px.len(), room: need });
+                    }
+                    return Ok(px);
+                }
                 let mut out = guard::rgba_buf(*d, "picture", budget, 0)?;
                 p.rgba_into(&mut out);
                 out
@@ -527,7 +538,7 @@ fn reel_rgba<S: Source>(cx: &mut Cx, src: &mut S, id: SourceId, f: &Shot<<S::V a
         }
         return Ok((rgba, w, h));
     }
-    let mut rgba = f.rgba(cx.budget)?;
+    let mut rgba = f.rgba(cx.budget, id)?;
     if g != Grade::IDENTITY {
         g.apply(&mut rgba);
     }

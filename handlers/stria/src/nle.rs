@@ -2795,7 +2795,8 @@ mod striaseqdirnames_tests {
 /// STRIARENDER: a decoded frame and the colour its run's track converts it by (`src_rgba`'s rule).
 #[derive(Clone)]
 pub(crate) struct HostPic {
-    f: Frame,
+    /// RENDER-PASSTHROUGH (SR1465, measured): shared, so the run's clones (`back`, `last`) never copy the decoded frame
+    f: std::sync::Arc<Frame>,
     colour: Option<gneiss_pal::dsp::demux::colour::Colour>,
     chroma: gneiss_pal::dsp::video::Chroma,
 }
@@ -2813,13 +2814,17 @@ impl timeline_core::render::Picture for HostPic {
     fn rgba_into(&self, out: &mut [u8]) {
         out.copy_from_slice(&self.f.to_rgba_colour(self.colour.as_ref(), self.chroma));
     }
+    /// RENDER-PASSTHROUGH (SR1465): the conversion's own buffer handed over (the same bytes `rgba_into` copies).
+    fn rgba_owned(&self) -> Option<Vec<u8>> {
+        Some(self.f.to_rgba_colour(self.colour.as_ref(), self.chroma))
+    }
 }
 
 impl timeline_core::render::VideoRun for Vid {
     type Pic = HostPic;
     fn pull(&mut self) -> Result<Option<HostPic>, timeline_core::render::Error> {
         let f = Vid::pull(self).map_err(to_core)?;
-        Ok(f.map(|f| HostPic { f, colour: self.track.colour, chroma: gneiss_pal::dsp::video::chroma_of(&self.track) }))
+        Ok(f.map(|f| HostPic { f: std::sync::Arc::new(f), colour: self.track.colour, chroma: gneiss_pal::dsp::video::chroma_of(&self.track) }))
     }
     fn track_size(&self) -> (u32, u32) {
         (self.track.width, self.track.height)
@@ -3386,5 +3391,41 @@ impl Sources {
     /// FILEFACTS (SR1416): the longest bare audio file [`Sources::add`] opens from now on (seconds).
     pub fn set_bare_max_secs(&mut self, secs: u64) {
         self.bare_max_secs = secs;
+    }
+}
+
+// ---- PLAYERFACE (LEDGER SR1454's road; SR1465's profile): the Player's renderer (named tail block) ----
+
+/// PLAYERFACE: the Player's renderer over its one-clip timeline ([`Sources::from_opened`]): source cadence (the source's
+/// own picture times), windowed (LONGPLAY: a 2 s horizon, 1 s kept behind), from `from` (ns) to the end. A seek is a new
+/// road from the target (LONGPLAY-SEEK: no in-renderer seek).
+pub struct PlayerRoad<'a> {
+    host: Host<'a>,
+    r: timeline_core::render::Renderer<Host<'a>>,
+}
+
+/// PLAYERFACE: the road's horizon and keep-back (ns ticks).
+pub const PLAYER_WINDOW_NS: i64 = 2_000_000_000;
+pub const PLAYER_KEEP_BACK_NS: i64 = 1_000_000_000;
+
+impl<'a> PlayerRoad<'a> {
+    pub fn open(tl: &'a Timeline, sources: &'a Sources, from: i64) -> Result<PlayerRoad<'a>, RenderError> {
+        use timeline_core::render::{Budget, Cadence, Options, Renderer};
+        let host = Host { s: sources, tl };
+        let opt = Options { cadence: Cadence::Source, window: Some(PLAYER_WINDOW_NS), keep_back: Some(PLAYER_KEEP_BACK_NS), ..Default::default() };
+        let r = Renderer::new(tl, from..tl.end_playing(), &host, &SeqRated(sources, tl), Budget::UNBOUNDED, opt).map_err(from_core)?;
+        Ok(PlayerRoad { host, r })
+    }
+    /// The picture due at `now` (ns; `None`: the next, never dropped) to `sink`.
+    pub fn video(&mut self, now: Option<i64>, sink: &mut dyn timeline_core::render::FrameSink) -> Result<timeline_core::render::Video, RenderError> {
+        self.r.video(&mut self.host, now, sink).map_err(from_core)
+    }
+    /// The live sound from the next unsent frame, as far as `pcm` takes.
+    pub fn sound(&mut self, pcm: &mut dyn timeline_core::render::PcmSink) -> Result<timeline_core::render::Sound, RenderError> {
+        self.r.sound(&mut self.host, pcm).map_err(from_core)
+    }
+    /// The sound format (rate, channels), when the timeline has sound.
+    pub fn format(&self) -> Option<(u32, u16)> {
+        self.r.format()
     }
 }
