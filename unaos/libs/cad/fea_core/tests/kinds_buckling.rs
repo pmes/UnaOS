@@ -120,7 +120,7 @@ fn the_fixed_free_column_against_euler_and_its_yield_withheld() {
     // Measured +0.15 % at h 5 (the prototype); shear lowers by 0.16 %.
     assert!(e.abs() <= 0.005, "{:+.3} %", 100.0 * e);
     assert_eq!(b.groups, vec![(0, 2)], "the square column's pair");
-    assert!(!b.modes[0].local && !b.reversed);
+    assert!(!b.modes[0].concentrated && !b.reversed);
     // K1: the clamp's edge carries the static peak: no yield figure.
     assert!(b.yield_withheld && b.yield_factor.is_none());
     let lines = buckling_lines(&b);
@@ -151,14 +151,11 @@ fn the_roller_base_column_buckles_before_it_yields_and_the_stocky_one_yields_fir
     assert!(lines.iter().any(|l| l.starts_with("yields first: at 23.5")), "{lines:?}");
 }
 
-/// A 10 x 10 x 10 stub clamped at both faces and squeezed 0.01 mm: its lowest "buckle" (about 300 times the load: some
-/// 60 GPa) sits at the clamped edges, where the stress is singular, and its factor falls as the mesh is refined
-/// (measured 303.8 then 287.6 at h 5 / 3.5, the share at the held faces 1.00 then 0.72): said to be local, not a buckle
-/// of the part. GO-RED: without the rule (a share threshold of 1.0) it reads as "mode 1: buckles at 303.8 times the
-/// loads". A rod PULLED between held ends (tension everywhere but at its corners) does not settle (its local modes sit in
-/// a cluster near zero): refused as not settled, never answered (K3).
+/// A STUB 10 x 10 x 10 clamped at z = 0 and squeezed 0.01 mm at z = 10: its mode is a buckle of the squat block (its factor
+/// converges, 303.8 then 287.6 at h 5 / 3.5, and its energy fills the stub: tests/sr1503_measure.rs), concentrated at the
+/// held faces: FEA-LOCAL-RULE (SR1506) reports it as a buckle with the advice line, and the yield withheld beside it (K1).
 #[test]
-fn a_buckle_at_a_singular_support_is_said_to_be_local() {
+fn a_squat_stub_is_reported_with_advice() {
     let mat = s235();
     let mut factors = Vec::new();
     let l: f64 = std::env::var("KINDS_STUB_L").map_or(10.0, |v| v.parse().unwrap());
@@ -176,13 +173,17 @@ fn a_buckle_at_a_singular_support_is_said_to_be_local() {
         if let Some(m0) = b.modes.first() {
             factors.push(m0.factor.abs());
             if std::env::var("KINDS_STUB_L").is_err() {
-                assert!(m0.local, "h {h}: share {}", m0.share);
-                assert!(lines.iter().any(|l| l.starts_with("mode 1 is local: ")), "{lines:?}");
+                // SR1506: reported as a buckle, with the advice line, never dismissed; and (L3) its yield is said withheld
+                // beside the factor (the static peak is at the clamp's edge: K1), so the factor is not left alone.
+                assert!(m0.concentrated, "h {h}: share {}", m0.share);
+                assert!(lines[0].starts_with("mode 1: buckles at "), "{lines:?}");
+                assert!(lines.iter().any(|l| l.starts_with("mode 1: most of its bending is close to a held face")), "{lines:?}");
+                assert!(b.yield_withheld && lines.iter().any(|l| l.contains("whether it yields first cannot be said")), "{lines:?}");
             }
         }
     }
     println!("stub factors {factors:?}");
-    assert!(factors.len() == 2 && factors[1] < factors[0], "the local factor falls with the mesh: {factors:?}");
+    assert!(factors.len() == 2 && factors[1] < factors[0], "the stub's factor falls with the mesh: {factors:?}");
 }
 
 fn pulled<'a>(m: &'a VolMesh, mat: &'a material_core::Material) -> Study<'a> {
@@ -235,13 +236,13 @@ fn a_pulled_rod_is_checked_directly() {
     assert!(lines.iter().all(|l| !l.contains("positive definite") && !l.contains("degrees of freedom")), "N1: {lines:?}");
 }
 
-/// FEA-LOCAL-SHARE (SR1503): the zone is in millimetres of the part (elements whose centroid is within LOCAL_ZONE x its
-/// thickness of a held node or an inside edge), so the rule says the same on every mesh. The clamped stub's mode is local
-/// at h 2.5 too (the zone one element wide read 0.491 there: "buckles at 282.3 times the loads"); a thin flange's own
-/// plate buckle, its root an inside corner its whole length, is a buckle of the part on both meshes (share 0.35 / 0.33).
-/// GO-RED: the zone one element wide (the old rule) reads the stub at h 2.5 as a buckle.
+/// FEA-LOCAL-RULE (SR1506): nothing is dismissed. A mode concentrated near a held face or an inside corner is reported
+/// as a buckle with one advice line (the number may shift on a finer mesh). The clamped stub at h 2.5: a buckle, with the
+/// advice. A thin flange's own plate buckle: a buckle, no advice. A T (a base held on its whole face, a 2 mm fin pressed
+/// on top: the fin buckles, a real buckle that SR1503's rule called "not a buckle of the part"): a buckle. GO-RED: the
+/// dismissal put back reds the T (and the stub).
 #[test]
-fn the_local_rule_holds_across_meshes() {
+fn a_buckle_near_a_held_face_is_reported() {
     let mat = s235();
     let m = bar(10.0, 2.5);
     let mut s = Study::new(&m, &mat, T);
@@ -250,9 +251,10 @@ fn the_local_rule_holds_across_meshes() {
         Support::Moved { face: name_where(&m, |x| x.z == 10.0), by: Vec3::new(0.0, 0.0, -0.01) },
     ];
     let b = buckle(&s, 1);
-    assert!(b.modes[0].local && b.modes[0].share > 0.9, "stub h 2.5: share {}", b.modes[0].share);
     let lines = buckling_lines(&b);
-    assert!(lines.iter().any(|l| l.starts_with("mode 1 is local: ") && l.contains("within half the part's thickness")), "{lines:?}");
+    assert!(b.modes[0].concentrated && b.modes[0].share > 0.9, "stub h 2.5: share {}", b.modes[0].share);
+    assert!(lines[0].starts_with("mode 1: buckles at 282."), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with("mode 1: most of its bending is close to a held face")), "{lines:?}");
     let p = sketch_core::Profile {
         outer: bench::lines(&[(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (30.0, 4.0), (30.0, 6.0), (10.0, 6.0), (10.0, 10.0), (0.0, 10.0)]),
         holes: vec![],
@@ -263,7 +265,53 @@ fn the_local_rule_holds_across_meshes() {
         s.supports = vec![Support::Fixed { face: name_where(&m, |x| x.z == 0.0) }];
         s.loads = vec![Load::Force { face: name_where(&m, |x| x.z == 40.0), total: Vec3::new(0.0, 0.0, -10000.0) }];
         let b = buckle(&s, 1);
-        assert!(!b.modes[0].local && b.modes[0].share < 0.4, "flange h {h}: share {}", b.modes[0].share);
+        let lines = buckling_lines(&b);
+        assert!(!b.modes[0].concentrated && b.modes[0].share < 0.4, "flange h {h}: share {}", b.modes[0].share);
+        assert!(lines[0].starts_with("mode 1: buckles at 17."), "{lines:?}");
+    }
+}
+
+/// SR1506: the T at dev size, its fin buckle concentrated near the held base and the fin's root (share 0.67 > 0.5: what
+/// SR1503's rule dismissed) and reported as a buckle with the advice line. GO-RED: the dismissal words put back.
+#[test]
+fn a_tee_fin_is_reported_as_a_buckle() {
+    let mat = s235();
+    // The T at dev size: SR1505's T (a 60 x 8 base held on its y = 0 face, a 2 mm fin 40 tall, 1 kN on the fin's top),
+    // 30 long instead of 60, at h 5.
+    let tee = sketch_core::Profile {
+        outer: bench::lines(&[(0.0, 0.0), (60.0, 0.0), (60.0, 8.0), (31.0, 8.0), (31.0, 48.0), (29.0, 48.0), (29.0, 8.0), (0.0, 8.0)]),
+        holes: vec![],
+    };
+    let m = extrude_sized(&tee, 30.0, 5.0, None);
+    let mut s = Study::new(&m, &mat, T);
+    s.supports = vec![Support::Fixed { face: name_where(&m, |x| x.y == 0.0) }];
+    s.loads = vec![Load::Force { face: name_where(&m, |x| x.y == 48.0), total: Vec3::new(0.0, -1000.0, 0.0) }];
+    let b = buckle(&s, 1);
+    let lines = buckling_lines(&b);
+    println!("tee: {} DOF, share {}, {lines:#?}", b.dofs, b.modes[0].share);
+    assert!(b.dofs <= 10_000 && b.modes[0].concentrated, "{} DOF, share {}", b.dofs, b.modes[0].share);
+    assert!(lines[0].starts_with("mode 1: buckles at "), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.contains("not a buckle of the part")), "{lines:?}");
+}
+
+/// SR1506 (L2): the retired words are said nowhere: no code line (comments aside) of fea_core's or the study face's
+/// sources holds "not a buckle of the part" or "is local".
+#[test]
+fn the_dismissal_words_are_retired() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for dir in [root.join("src"), root.join("../vugface_core/src")] {
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_some_and(|x| x == "rs") {
+                for (n, line) in std::fs::read_to_string(&p).unwrap().lines().enumerate() {
+                    let code = line.trim_start();
+                    if code.starts_with("//") {
+                        continue;
+                    }
+                    assert!(!code.contains("not a buckle of the part") && !code.contains("is local"), "{}:{}: {line}", p.display(), n + 1);
+                }
+            }
+        }
     }
 }
 

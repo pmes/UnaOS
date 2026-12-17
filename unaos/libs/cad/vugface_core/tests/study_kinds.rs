@@ -118,7 +118,7 @@ fn every_kind_sentence_has_its_glyphs() {
         b.reversed_unsettled = unsettled;
         b.yield_factor = yf;
         b.yield_withheld = yf.is_none();
-        b.modes[0].local = local;
+        b.modes[0].concentrated = local;
         b.modes[0].factor = if rev { -3.2 } else { 43.1 };
         said.extend(fea_core::kinds::buckling_lines(&b));
         said.extend(fea_core::kinds::buckle_lines(&b, 0));
