@@ -49,7 +49,7 @@ pub(super) fn refuse_unwalked(m: &Media, at: i64) -> Result<(), RenderError> {
     }
     match g.walked(at, at) {
         Walked::Whole => Ok(()),
-        Walked::NotYet { at_ns } => Err(RenderError::Demux(format!("not walked yet: the reel is walked to {at_ns} ns, the run starts at {at} ns"))),
+        Walked::NotYet { at_ns } => Err(RenderError::Demux(format!("waiting: the reel is walked to {at_ns} ns, the run starts at {at} ns"))),
     }
 }
 
@@ -115,5 +115,141 @@ impl Sources {
     /// SR1535: true when source `id` is a cue-less reel (it walks).
     pub fn walks(&self, id: SourceId) -> bool {
         self.get(id).is_ok_and(|m| m.walk.is_some())
+    }
+}
+
+// ---- NOCUES-EDITOR (LEDGER SR1536): the editor's reels walk on lay; a batch walks its range first ----
+
+/// SR1536: the Clusters a face tick walks (at SR1534's 0.83 ms a Cluster, about 6.7 ms of a 20 ms tick).
+pub const FACE_WALK_LOADS: usize = 8;
+/// SR1536: the Clusters a batch (an export, a render that is not the preview) walks between two asks of its stop.
+pub const BATCH_WALK_LOADS: usize = 64;
+/// SR1536: walked past a laid clip's end (ns of the reel): a windowed schedule asks a window past what it builds.
+pub const WALK_REACH_NS: i64 = 3 * PLAYER_WINDOW_NS;
+
+/// SR1536: what a walk tick did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Walking {
+    /// Every lazy reel laid is walked as far as its clips need.
+    Done,
+    /// Reel `reel` is walked to `at_ns` of the `of_ns` its clips need (ns after its origin; `of_ns` `i64::MAX`: its end).
+    Walking { reel: SourceId, at_ns: i64, of_ns: i64 },
+    /// A reel's walk stopped (an invalid Cluster, a read fault): its words.
+    Stopped(String),
+}
+
+impl Walking {
+    /// SR1536: what a person reads: `walking <reel> <t> s of <d> s` (the reel's name on `tl`).
+    pub fn words(&self, tl: &Timeline) -> String {
+        match self {
+            Walking::Done => "walked".into(),
+            Walking::Stopped(w) => w.clone(),
+            Walking::Walking { reel, at_ns, of_ns } => {
+                let name = tl.sources.iter().find(|s| s.id == *reel).map_or("?", |s| s.reel.as_str());
+                let secs = |ns: i64| if ns == i64::MAX || ns < 0 { "?".to_string() } else { format!("{:.1}", ns as f64 / 1e9) };
+                let of = if *of_ns == i64::MAX { tl.sources.iter().find(|s| s.id == *reel).map_or(i64::MAX, |s| tl.tb.to_ns(s.duration)) } else { *of_ns };
+                format!("walking {name} {} s of {} s", secs(*at_ns), secs(of))
+            }
+        }
+    }
+}
+
+impl Sources {
+    /// SR1536: each lazy reel laid on `tl` (clips starting before `before`) and how far it must be walked: its furthest
+    /// laid source end plus [`WALK_REACH_NS`] (ns after its origin), its end (`i64::MAX`) when that passes its duration.
+    fn walk_targets(&self, tl: &Timeline, before: i64) -> Vec<(SourceId, i64)> {
+        let mut out: Vec<(SourceId, i64)> = Vec::new();
+        for c in tl.tracks.iter().flat_map(|t| t.clips.iter()).filter(|c| c.at < before && self.walks(c.src)) {
+            let dur = tl.sources.iter().find(|s| s.id == c.src).map_or(i64::MAX, |s| s.duration);
+            let end = c.src_out.max(c.src_in);
+            let to = if end >= dur { i64::MAX } else { tl.tb.to_ns(end).saturating_add(WALK_REACH_NS) };
+            match out.iter_mut().find(|x| x.0 == c.src) {
+                Some(x) => x.1 = x.1.max(to),
+                None => out.push((c.src, to)),
+            }
+        }
+        out
+    }
+
+    /// SR1536: one walk step over `tl`'s lazy reels (clips starting before `before`), at most `loads` Clusters: the first
+    /// reel not yet walked as far as its clips need is walked.
+    fn walk_step(&self, tl: &Timeline, before: i64, loads: usize) -> Walking {
+        for (id, to) in self.walk_targets(tl, before) {
+            match self.walk_source(id, to, loads) {
+                Err(e) => return Walking::Stopped(format!("demux: walking reel {}: {e}", id.0)),
+                Ok((Walked::Whole, _)) => continue,
+                Ok((Walked::NotYet { at_ns }, _)) => {
+                    let o = self.get(id).ok().map_or(0, |m| m.v0);
+                    return Walking::Walking { reel: id, at_ns: if at_ns == i64::MIN { 0 } else { at_ns.saturating_sub(o) }, of_ns: to };
+                }
+            }
+        }
+        Walking::Done
+    }
+
+    /// SR1536 (NOCUES-EDITOR, the design's `walk_tick`): walk the lazy reels laid on `tl` toward their furthest laid clip
+    /// end, at most `loads` Clusters this call.
+    pub fn walk_tick(&self, tl: &Timeline, loads: usize) -> Walking {
+        self.walk_step(tl, i64::MAX, loads)
+    }
+
+    /// SR1536: a batch walks FIRST: every lazy reel the clips starting in `range` lay walked as far as they need, in steps of
+    /// [`BATCH_WALK_LOADS`]; `stop` is asked before each step with what is walking (true: stop). Ok(true) walked; Ok(false)
+    /// stopped by `stop`; a walk that cannot go on is the refusal by name.
+    pub fn walk_range(&self, tl: &Timeline, range: &std::ops::Range<i64>, stop: &mut dyn FnMut(&Walking) -> bool) -> Result<bool, RenderError> {
+        // asked BEFORE each step (the first too): an Esc lands before a Cluster is read
+        let mut loads = 0;
+        loop {
+            match self.walk_step(tl, range.end, loads) {
+                Walking::Done => return Ok(true),
+                Walking::Stopped(w) => return Err(RenderError::Demux(w)),
+                w => {
+                    if stop(&w) {
+                        return Ok(false);
+                    }
+                }
+            }
+            loads = BATCH_WALK_LOADS;
+        }
+    }
+}
+
+/// SR1536: the editor face's tick (`Face::tick`'s one line): walk the laid lazy reels ([`FACE_WALK_LOADS`]); while a
+/// reel under the playhead is not walked as far as its clip needs there, the message row reads `waiting: walking <reel>
+/// <t> s of <d> s` (MediaWaiting's word; no bus event) and true is answered (the playhead holds, the preview keeps its
+/// last still); the line goes once walked. A walk that cannot go on is the message row's error, once.
+pub fn face_walk_tick(sources: &Sources, tl: &Timeline, playhead: i64, notes: &mut timeline_core::face::NoteState) -> bool {
+    let ours = |n: &Option<String>| n.as_deref().is_some_and(|s| s.starts_with("waiting: walking"));
+    let step = sources.walk_tick(tl, FACE_WALK_LOADS);
+    if let Walking::Stopped(w) = &step {
+        if notes.error.as_deref() != Some(w.as_str()) {
+            notes.error = Some(w.clone());
+        }
+        if ours(&notes.note) {
+            notes.set(None);
+        }
+        return false;
+    }
+    let under = tl.tracks.iter().flat_map(|t| t.clips.iter()).filter(|c| c.at <= playhead && playhead < c.at + c.len() && sources.walks(c.src));
+    let mut wait = None;
+    for c in under {
+        let need = tl.tb.to_ns(c.src_at(playhead)).saturating_add(WALK_REACH_NS);
+        if let Ok((Walked::NotYet { at_ns }, _)) = sources.walk_source(c.src, need, 0) {
+            let o = sources.get(c.src).ok().map_or(0, |m| m.v0);
+            wait = Some(Walking::Walking { reel: c.src, at_ns: if at_ns == i64::MIN { 0 } else { at_ns.saturating_sub(o) }, of_ns: need });
+            break;
+        }
+    }
+    match wait {
+        Some(w) => {
+            notes.set(Some(format!("waiting: {}", w.words(tl))));
+            true
+        }
+        None => {
+            if ours(&notes.note) {
+                notes.set(None);
+            }
+            false
+        }
     }
 }

@@ -322,6 +322,7 @@ pub fn export_as_with_layout(
     let total = export_total(tl, &range); // NLE5DEXPORTMESSAGEETATOTAL (SR820): the one frame-count rule, the face's seed too (file tail)
     let on = tl.playing(); // STRIACLIPOFFMORE (SR9219): ONE playing view per render, `render`'s rule
     let playing: &Timeline = &on;
+    walk_first(playing, &range, sources, total, progress)?; // NOCUES-EDITOR (SR1536): the range's cue-less reels walked before frame 0 and before any file
     let (mut host, mut r) = crate::nle::core_render(playing, sources, range, false).map_err(ExportError::Render)?; // an export never decodes a proxy
     let mut x = export_core::Export::new(HostFiles(dir.to_path_buf()), export_core::Options { container, chapters, reels, fragmented, ..export_core::Options::new(video, audio) }, tl.tb);
     let mut cancel: Option<ExportError> = None;
@@ -422,6 +423,7 @@ pub fn pass1_stats(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources
     let chapters = tl.chapter_starts(range.clone());
     let total = export_total(tl, &range);
     let on = tl.playing();
+    walk_first(&on, &range, sources, total, progress).map_err(|e| e.to_string())?; // NOCUES-EDITOR (SR1536): walked first, as the export
     let (mut host, mut r) = crate::nle::core_render(&on, sources, range, false).map_err(|e| ExportError::Render(e).to_string())?;
     let mut x = export_core::Export::new(export_core::Discard, export_core::Options { container, chapters, reels, ..export_core::Options::new(Box::new(enc), AudioOut::None) }, tl.tb);
     let mut held: Option<ExportError> = None;
@@ -441,4 +443,34 @@ pub fn pass1_stats(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources
     }
     let v = stats.borrow().clone();
     Ok(v)
+}
+
+// ---- NOCUES-EDITOR (LEDGER SR1536): an export walks its cue-less reels first (named tail block) ----
+
+/// SR1536: before frame 0 and before any file is made, every cue-less reel the range lays is walked as far as its clips
+/// need (`Sources::walk_range`); what it is doing is named on the log (`export: walking <reel> <t> s of <d> s`) and the
+/// progress reads 0 of `total` between steps, so the face's Esc (`progress`'s refusal) stops it there: nothing is written.
+/// A walk that cannot go on refuses the export by name.
+fn walk_first(tl: &Timeline, range: &std::ops::Range<i64>, sources: &Sources, total: u64, progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>) -> Result<(), ExportError> {
+    let mut held: Option<ExportError> = None;
+    let mut said = String::new();
+    let walked = sources.walk_range(tl, range, &mut |w| {
+        let words = w.words(tl);
+        if words.split(' ').take(2).ne(said.split(' ').take(2)) {
+            log::info!("[STRIA] :: export: {words}");
+            said = words;
+        }
+        match progress(0, total) {
+            Ok(()) => false,
+            Err(e) => {
+                held = Some(e);
+                true
+            }
+        }
+    });
+    match walked {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(held.unwrap_or_else(|| ExportError::Io(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled")))),
+        Err(e) => Err(ExportError::Render(e)),
+    }
 }

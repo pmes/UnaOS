@@ -1,0 +1,20 @@
+export-no-walk rc=101
+test an_export_walks_first_and_esc_during_the_walk_leaves_no_file ... FAILED
+thread 'an_export_walks_first_and_esc_during_the_walk_leaves_no_file' (7176) panicked at handlers/stria/tests/nocues_editor.rs:92:117:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.79s
+export-no-walk restored identical
+face-no-wait rc=101
+test the_face_waits_with_the_word_while_the_reel_under_the_playhead_walks ... FAILED
+thread 'the_face_waits_with_the_word_while_the_reel_under_the_playhead_walks' (7259) panicked at handlers/stria/tests/nocues_editor.rs:124:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
+face-no-wait restored identical
+editor-not-lazy rc=101
+test a_lazy_reel_walked_by_ticks_schedules_renders_and_exports_as_the_whole_reel ... FAILED
+thread 'a_lazy_reel_walked_by_ticks_schedules_renders_and_exports_as_the_whole_reel' (7332) panicked at handlers/stria/tests/nocues_editor.rs:64:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
+editor-not-lazy restored identical
+esc-not-asked rc=101
+test an_export_walks_first_and_esc_during_the_walk_leaves_no_file ... FAILED
+thread 'an_export_walks_first_and_esc_during_the_walk_leaves_no_file' (7405) panicked at handlers/stria/tests/nocues_editor.rs:100:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 5.65s
+esc-not-asked restored identical

@@ -194,7 +194,7 @@ impl Media {
             Reel::Mem(bytes) if gneiss_pal::dsp::demux::wav::is_wav(bytes) => Demuxer::open_wav(bytes.clone()), // STRIAIMPORTWAV (SR889): a RIFF/WAVE reel is demux_core's one-track PCM table (its own door: Demuxer::open stays WAV-blind for the Player)
             Reel::Mem(bytes) => Demuxer::open_indexed(bytes.clone()),
             Reel::At(src) if gneiss_pal::dsp::demux::wav::is_wav_at(&**src).map_err(err)? => Demuxer::open_wav_at(src.clone(), o()),
-            Reel::At(src) => Demuxer::open_indexed_at(src.clone(), o()),
+            Reel::At(src) => Demuxer::open_indexed_at(src.clone(), gneiss_pal::dsp::demux::OpenOptions { cueless_lazy: true, ..o() }), // NOCUES-EDITOR (SR1536): a cue-less reel adds by its head and walks on lay (walk.rs)
         }
         .map_err(err)?;
         if demux.indexed() && demux.duration_ns() == 0 {
@@ -634,6 +634,7 @@ impl Aud {
 pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sink: &mut dyn RenderSink) -> Result<RenderReport, RenderError> {
     use timeline_core::render::Next;
     let on = tl.playing(); let tl: &Timeline = &on; // STRIACLIPOFFMORE (SR9219): ONE playing view per render
+    if !sink.proxy() && !sources.walk_range(tl, &range, &mut |_| sink.stop())? { return Ok(RenderReport { stopped: Some(range.start), ..Default::default() }); } // NOCUES-EDITOR (SR1536): a batch walks its range first; the preview never walks (it waits, walk.rs)
     let (mut host, mut rr) = core_render(tl, sources, range, sink.proxy())?; // STRIAEXPORT C3 (SR1377): the ONE opening, the export's door too (file tail)
     let mut r = RenderReport::default();
     (r.width, r.height) = rr.size();
@@ -1456,6 +1457,7 @@ mod blocks;
 mod engine;
 mod road;
 mod walk; // NOCUES-PLAYER (SR1535) / NOCUES-EDITOR (SR1536): the calls into demux_core::walk
+pub use walk::{face_walk_tick, Walking, BATCH_WALK_LOADS, FACE_WALK_LOADS, WALK_REACH_NS};
 pub use blocks::*;
 pub use engine::*;
 pub use road::*;

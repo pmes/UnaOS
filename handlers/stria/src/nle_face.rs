@@ -353,6 +353,7 @@ impl Face {
     /// One playback tick: the playhead steps `rate` frames (back when negative); playback stops at the end going
     /// forward and at 0 going back. True when it moved or stopped.
     pub fn tick(&mut self) -> bool {
+        if crate::nle::face_walk_tick(&self.sources, &self.state.timeline, self.state.playhead, &mut self.notes) && self.playing { return true; } // NOCUES-EDITOR (LEDGER SR1536): the laid cue-less reels walk each tick; the playhead holds and the message row says `waiting` while the reel under it is not walked (nle/walk.rs)
         if (self.info_tick() | (self.hover_dwell_tick()) | self.scrub_retry_tick()) && !self.playing { return true; } // STRIAINFOREELHOVERDELAY (SR789): the hover dwell counts on THE face clock; the crossing tick repaints (file tail); STRIAAUDIOSCRUBNEXT (SR988): a refused scrub step retried on the same clock (file tail)
         if !self.playing { self.meter_hold_tick();
             return false;
