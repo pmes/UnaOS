@@ -790,8 +790,8 @@ fn finish_study<X: Face>(view: &mut View<X>, d: Draft) -> bool {
     let mut stmts = doc.stmts.clone();
     match d.replaces {
         Some(i) => {
-            if let Some(Stmt::Study { id, of, elements, budget, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
-                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter };
+            if let Some(Stmt::Study { id, of, elements, budget, kind, modes, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
+                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes };
             }
         }
         None => return false,
@@ -836,7 +836,7 @@ fn make_study<X: Face>(view: &mut View<X>, lib: Option<&str>) -> bool {
         }
         None => (5.0, false),
     };
-    stmts.push(Stmt::Study { id: fresh_id(&doc, "t"), of: body, h, elements: None, budget: None, quarter: curved.then_some(4) });
+    stmts.push(Stmt::Study { id: fresh_id(&doc, "t"), of: body, h, elements: None, budget: None, quarter: curved.then_some(4), kind: None, modes: None });
     let r = commit(view, stmts);
     view.study.at = studies(&view.design.journal.doc).len().saturating_sub(1);
     view.study.row = 0;

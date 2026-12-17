@@ -445,7 +445,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             w.w("of", of);
             w.w("lib", lib);
         }
-        Stmt::Study { id, of, h, elements, budget, quarter } => {
+        Stmt::Study { id, of, h, elements, budget, quarter, kind, modes } => {
             w.head("study", id);
             w.w("of", of);
             w.f("h", *h);
@@ -457,6 +457,13 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
             if let Some(n) = quarter {
                 w.u("quarter", *n as u64);
+            }
+            // FEA-KINDS (SR1494): written only when set, so a static study's line is byte-identical.
+            if let Some(k) = kind {
+                w.w("kind", k.word());
+            }
+            if let Some(n) = modes {
+                w.u("modes", *n as u64);
             }
         }
         Stmt::Support { id, study, kind, face } => {

@@ -1101,3 +1101,30 @@ pub fn buckle_lines(b: &Buckling, j: usize) -> Vec<String> {
         format!("solver: residual {:.0e} of the matrices{}", m.eta, if b.floor { " (as far as the arithmetic allows)" } else { "" }),
     ]
 }
+
+/// FEA-KINDS (SR1494): how far mode `j`'s value (`what`: "frequency" or "factor") can be trusted, in words: its change
+/// against the coarser mesh (twice the element size) and, when run, the one four times coarser; never "accurate". With
+/// no coarser value, `why` (the caller's reason).
+pub fn trust_lines(what: &str, fine: &[f64], coarse: Option<&[f64]>, third: Option<&[f64]>, why: Option<&str>, j: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let change = |other: f64| -> String {
+        let r = (other - fine[j]) / libm::fabs(fine[j]);
+        if libm::fabs(r) < 5e-5 {
+            String::from("the same to four figures")
+        } else {
+            format!("{:.2} % {}", 100.0 * libm::fabs(r), if r > 0.0 { "higher" } else { "lower" })
+        }
+    };
+    match coarse {
+        Some(c) if j < c.len() => {
+            let mut s = format!("trust: on the coarser mesh (twice the element size) this {what} was {}", change(c[j]));
+            if let Some(t) = third.filter(|t| j < t.len()) {
+                s.push_str(&format!("; on one four times coarser, {}", change(t[j])));
+            }
+            out.push(s);
+        }
+        Some(_) => out.push(format!("trust: the coarser mesh has fewer modes; this {what} was not compared")),
+        None => out.push(format!("trust: not checked on a coarser mesh: {}", why.unwrap_or("not run"))),
+    }
+    out
+}

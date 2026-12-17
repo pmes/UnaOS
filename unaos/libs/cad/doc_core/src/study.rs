@@ -47,6 +47,8 @@ pub enum StudyStage {
     Modes,
     /// FEA-KINDS (SR1493): the buckling modes' eigen search.
     Buckles,
+    /// FEA-KINDS (SR1494): a natural-frequency or buckling study on a coarser mesh, after the study's own is whole.
+    CheckingKind,
 }
 
 impl StudyStage {
@@ -61,6 +63,7 @@ impl StudyStage {
             StudyStage::CheckingPeak => "checking the peak on a coarser mesh",
             StudyStage::Modes => "finding the mode shapes",
             StudyStage::Buckles => "finding the buckling modes",
+            StudyStage::CheckingKind => "checking on a coarser mesh",
         }
     }
     fn of(s: fea_core::Stage) -> StudyStage {
@@ -82,7 +85,7 @@ impl StudyStage {
             StudyStage::Assembling => (0.1, 0.2),
             StudyStage::Factoring | StudyStage::Iterating | StudyStage::Modes | StudyStage::Buckles => (0.2, 0.9),
             StudyStage::Recovering => (0.9, 1.0),
-            StudyStage::CheckingPeak => (1.0, 1.0),
+            StudyStage::CheckingPeak | StudyStage::CheckingKind => (1.0, 1.0),
         }
     }
 }
@@ -188,6 +191,7 @@ impl StudyOut {
         s.supports = self.supports.iter().map(|(_, x)| x.clone()).collect();
         s.loads = self.loads.iter().map(|(_, x)| x.clone()).collect();
         s.budget = budget;
+        s.kind = self.kind;
         s
     }
 }
@@ -288,6 +292,23 @@ fn mesh_and_run(
     tol: Tol,
     tell: &mut dyn FnMut(StudyStage, Option<f64>, String) -> bool,
 ) -> Result<(BodyMesh, StudyResult), Level2> {
+    mesh_and_run_with(s, h, quarter, ecap, bcap, dof_cap, tol, tell, &mut |st, w| fea_core::run_watched(st, w))
+}
+
+/// FEA-KINDS (SR1494): [`mesh_and_run`] with the fea_core run the study's kind takes (`run_watched` for the static
+/// stress, `run_modal_watched` / `run_buckling_watched`), the same mesh, caps, progress and refusals.
+#[allow(clippy::too_many_arguments)]
+fn mesh_and_run_with<R>(
+    s: &StudyOut,
+    h: f64,
+    quarter: Option<u32>,
+    ecap: (u64, Whose),
+    bcap: (u64, Whose),
+    dof_cap: Option<u64>,
+    tol: Tol,
+    tell: &mut dyn FnMut(StudyStage, Option<f64>, String) -> bool,
+    run: &mut dyn FnMut(&Study, &mut dyn FnMut(fea_core::Progress) -> bool) -> Result<R, FeaError>,
+) -> Result<(BodyMesh, R), Level2> {
     let ((ecap, ewhose), (bcap, bwhose)) = (ecap, bcap);
     let too = |what: &'static str, needed: u64, cap: u64, whose: Whose| Level2::Fault(StudyFault::TooLarge { study: s.id.clone(), line: s.line, what, needed, cap, whose });
     let params = MeshParams { h, max_elements: ecap };
@@ -330,7 +351,7 @@ fn mesh_and_run(
         }
     }
     let mut fw = |p: fea_core::Progress| tell(StudyStage::of(p.stage), p.fraction, p.words());
-    match fea_core::run_watched(&study, &mut fw) {
+    match run(&study, &mut fw) {
         Ok(result) => Ok((mesh, result)),
         Err(FeaError::Stopped { stage }) => Err(Level2::Stopped(StudyStage::of(stage))),
         Err(FeaError::TooLarge { bytes, .. }) | Err(FeaError::Solve(SolveRefusal::TooLarge { bytes, .. })) => {
@@ -557,4 +578,237 @@ fn fea_fault(s: &StudyOut, error: FeaError) -> StudyFault {
     }
     let said = alloc::format!("{id} (line {line}): {text}");
     StudyFault::Fea { id: id.to_string(), line, error, said }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// FEA-KINDS (SR1494): natural frequencies and linear buckling through the same road.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The automatic coarser check of a natural-frequency or buckling study runs when its coarser mesh has at most
+/// `Limits::check_dofs` / this many degrees of freedom. MEASURED (FEA-KINDS MEASURE, release): six modes cost 4.75 s at
+/// 17,451 DOF where a static solve costs about 0.5 s, nine to ten times as much; a quarter of the static figure (5,000 DOF
+/// at the default 20,000) keeps the automatic check near the static check's second (about 1.4 s), and a larger one runs
+/// on request (k).
+pub const KIND_CHECK_SHARE: u64 = 4;
+
+/// A natural-frequency or buckling study's answer (fea_core's), with what a face reads of it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum KindAnswer {
+    Modal(fea_core::Modal),
+    Buckling(fea_core::Buckling),
+}
+
+impl KindAnswer {
+    /// The modes shown (frequencies or factors).
+    pub fn count(&self) -> usize {
+        match self {
+            KindAnswer::Modal(m) => m.modes.len(),
+            KindAnswer::Buckling(b) => b.modes.len(),
+        }
+    }
+    /// The values compared across meshes: Hz, or factors.
+    pub fn values(&self) -> Vec<f64> {
+        match self {
+            KindAnswer::Modal(m) => m.modes.iter().map(|x| x.hz).collect(),
+            KindAnswer::Buckling(b) => b.modes.iter().map(|x| x.factor).collect(),
+        }
+    }
+    /// Mode `j`'s shape (global, per node, its largest motion 1).
+    pub fn shape(&self, j: usize) -> &[brep_core::geom_core::Vec3] {
+        match self {
+            KindAnswer::Modal(m) => &m.modes[j].shape,
+            KindAnswer::Buckling(b) => &b.modes[j].shape,
+        }
+    }
+    /// The result's sentences (fea_core's).
+    pub fn lines(&self) -> Vec<String> {
+        match self {
+            KindAnswer::Modal(m) => fea_core::kinds::modal_lines(m),
+            KindAnswer::Buckling(b) => fea_core::kinds::buckling_lines(b),
+        }
+    }
+    /// Mode `j`'s own sentences (fea_core's).
+    pub fn mode_lines(&self, j: usize) -> Vec<String> {
+        match self {
+            KindAnswer::Modal(m) => fea_core::kinds::mode_lines(m, j),
+            KindAnswer::Buckling(b) => fea_core::kinds::buckle_lines(b, j),
+        }
+    }
+    /// The most bytes the study held (fea_core's stated figure).
+    pub fn bytes(&self) -> usize {
+        match self {
+            KindAnswer::Modal(m) => m.bytes,
+            KindAnswer::Buckling(b) => b.bytes,
+        }
+    }
+    pub fn dofs(&self) -> usize {
+        match self {
+            KindAnswer::Modal(m) => m.dofs,
+            KindAnswer::Buckling(b) => b.dofs,
+        }
+    }
+}
+
+/// How far the values can be trusted against coarser meshes: the coarser (twice the element size) and, on request, the
+/// coarser still (four times) values, or why there is none.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KindCheck {
+    pub coarse: Option<Vec<f64>>,
+    pub third: Option<Vec<f64>>,
+    pub why: Option<String>,
+}
+
+/// A solved natural-frequency or buckling study: its mesh, its answer, its check.
+#[derive(Clone, Debug)]
+pub struct KindSolved {
+    pub mesh: BodyMesh,
+    pub answer: KindAnswer,
+    pub check: KindCheck,
+}
+
+fn run_kind(kind: fea_core::Kind, st: &Study, w: &mut dyn FnMut(fea_core::Progress) -> bool) -> Result<KindAnswer, FeaError> {
+    match kind {
+        fea_core::Kind::Modal { modes } => fea_core::run_modal_watched(st, modes, w).map(KindAnswer::Modal),
+        fea_core::Kind::Buckling { modes } => fea_core::run_buckling_watched(st, modes, w).map(KindAnswer::Buckling),
+        fea_core::Kind::Static => Err(FeaError::Modes { asked: 0, max: fea_core::MODES_MAX }),
+    }
+}
+
+/// A kind's refusal in its own words where the static words would mislead: a material with no density, a buckling
+/// study with no load; every other refusal is [`fea_fault`]'s.
+fn kind_fault(s: &StudyOut, f: StudyFault) -> StudyFault {
+    match f {
+        StudyFault::Fea { id, line, error: error @ FeaError::Material(material_core::MaterialError::MaterialField { field: material_core::Field::Density, .. }), .. } => {
+            let said = alloc::format!(
+                "{id} (line {line}): the material {} states no density (absent, not invented): a natural frequency needs the mass; choose a material that states one",
+                s.lib
+            );
+            StudyFault::Fea { id, line, error, said }
+        }
+        StudyFault::Fea { id, line, error: FeaError::NoLoad, .. } if matches!(s.kind, fea_core::Kind::Buckling { .. }) => {
+            let said = alloc::format!("{id} (line {line}): a buckling study needs a load: its factor multiplies the loads");
+            StudyFault::Fea { id, line, error: FeaError::NoLoad, said }
+        }
+        other => other,
+    }
+}
+
+/// THE ROAD for a natural-frequency or buckling study ([`StudyOut::kind`] not Static): mesh and run as
+/// [`solve_study_watched`] does (the same caps, the same progress, the stop holding nothing), then the coarser check BY
+/// ITSELF when that mesh has at most `limits.check_dofs` / [`KIND_CHECK_SHARE`] degrees of freedom, else on request
+/// ([`check_kind`]).
+pub fn solve_kind_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMut(&Progress) -> bool) -> Result<KindSolved, StudyFault> {
+    let stopped = |stage: StudyStage| StudyFault::Stopped { study: s.id.clone(), line: s.line, stage };
+    let mut reached = 0.0f64;
+    let mut was_stopped = false;
+    let (mesh, answer) = {
+        let mut tell = |stage: StudyStage, inner: Option<f64>, words: String| -> bool {
+            let (a, b) = stage.span();
+            reached = reached.max(a + (b - a) * inner.unwrap_or(0.0).clamp(0.0, 1.0));
+            let go = watch(&Progress { stage, fraction: reached, words });
+            was_stopped |= !go;
+            go
+        };
+        if !tell(StudyStage::Meshing, Some(0.0), String::from("meshing")) {
+            return Err(stopped(StudyStage::Meshing));
+        }
+        let ecap = cap(limits.elements, s.elements);
+        let bcap = cap(limits.bytes as u64, s.budget);
+        let kind = s.kind;
+        match mesh_and_run_with(s, s.h, s.quarter, ecap, bcap, None, tol, &mut tell, &mut |st, w| run_kind(kind, st, w)) {
+            Ok(x) => {
+                let _ = tell(StudyStage::Recovering, Some(1.0), String::from("done"));
+                x
+            }
+            Err(Level2::Fault(f)) => return Err(kind_fault(s, f)),
+            Err(Level2::Stopped(stage)) => return Err(stopped(stage)),
+            Err(Level2::Dofs(_)) => unreachable!("the study's own mesh has no degree-of-freedom cap"),
+        }
+    };
+    let check = if limits.check_dofs == 0 {
+        KindCheck { coarse: None, third: None, why: Some(String::from("the automatic check is off (k checks on a coarser mesh)")) }
+    } else if was_stopped {
+        KindCheck { coarse: None, third: None, why: Some(String::from("the check was stopped (k checks it)")) }
+    } else {
+        check_with(s, &mesh, &answer, limits, tol, Some((limits.check_dofs / KIND_CHECK_SHARE).max(1)), false, watch)
+    };
+    Ok(KindSolved { mesh, answer, check })
+}
+
+/// The check of a solved natural-frequency or buckling study ON REQUEST: the same study at twice the element size (and,
+/// with `third`, four times), under the same limits with the study's own mesh and answer held. Never a fault: a refusal is
+/// the check's `why`.
+pub fn check_kind(s: &StudyOut, solved: &KindSolved, limits: Limits, tol: Tol, third: bool, watch: &mut dyn FnMut(&Progress) -> bool) -> KindCheck {
+    check_with(s, &solved.mesh, &solved.answer, limits, tol, None, third, watch)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_with(
+    s: &StudyOut,
+    mesh: &BodyMesh,
+    answer: &KindAnswer,
+    limits: Limits,
+    tol: Tol,
+    auto: Option<u64>,
+    third: bool,
+    watch: &mut dyn FnMut(&Progress) -> bool,
+) -> KindCheck {
+    let none = |why: String| KindCheck { coarse: None, third: None, why: Some(why) };
+    let mut tell = |_: StudyStage, _: Option<f64>, words: String| -> bool {
+        watch(&Progress { stage: StudyStage::CheckingKind, fraction: 1.0, words: alloc::format!("checking on a coarser mesh: {words}") })
+    };
+    if !tell(StudyStage::CheckingKind, None, String::from("starting")) {
+        return none(String::from("the check was stopped (k checks it)"));
+    }
+    let ecap = cap(limits.elements, s.elements);
+    let bcap = cap(limits.bytes as u64, s.budget);
+    let mut held = (mesh.mesh().heap_bytes() as u64).saturating_add(answer.bytes() as u64);
+    let kind = s.kind;
+    let level = |c: &StudyOut, dof_cap: Option<u64>, held: u64, tell: &mut dyn FnMut(StudyStage, Option<f64>, String) -> bool| -> Result<(u64, Vec<f64>), String> {
+        let auto_elements = dof_cap.map(|d| (d / 3).max(1)).filter(|&a| a < ecap.0);
+        let e = (auto_elements.unwrap_or(ecap.0), ecap.1);
+        match mesh_and_run_with(c, c.h, c.quarter, e, (bcap.0.saturating_sub(held), bcap.1), dof_cap, tol, tell, &mut |st, w| run_kind(kind, st, w)) {
+            Ok((m, a)) => Ok(((m.mesh().heap_bytes() as u64).saturating_add(a.bytes() as u64), a.values())),
+            Err(Level2::Stopped(_)) => Err(String::from("the check was stopped (k checks it)")),
+            Err(Level2::Dofs(d)) => Err(alloc::format!(
+                "the coarser mesh has {d} degrees of freedom, past the {} checked by itself (k checks it)",
+                dof_cap.unwrap_or(0)
+            )),
+            Err(Level2::Fault(StudyFault::TooLarge { what: "elements", cap: at, .. })) if Some(at) == auto_elements => Err(alloc::format!(
+                "the coarser mesh has more than the {} degrees of freedom checked by itself (k checks it)",
+                dof_cap.unwrap_or(0)
+            )),
+            Err(Level2::Fault(f)) => Err(alloc::format!("the coarser mesh could not be solved: {f}")),
+        }
+    };
+    let c = match coarser(s, 2) {
+        Ok(c) => c,
+        Err(_) => return none(String::from("no coarser mesh can be made of this study")),
+    };
+    let (cbytes, coarse) = match level(&c, auto, held, &mut tell) {
+        Ok(x) => x,
+        Err(w) => return none(w),
+    };
+    if !third {
+        return KindCheck { coarse: Some(coarse), third: None, why: None };
+    }
+    held = held.saturating_add(cbytes);
+    let t = match coarser(s, 4) {
+        Ok(t) => t,
+        Err(_) => return KindCheck { coarse: Some(coarse), third: None, why: Some(String::from("no third, still coarser mesh can be made")) },
+    };
+    match level(&t, None, held, &mut tell) {
+        Ok((_, v)) => KindCheck { coarse: Some(coarse), third: Some(v), why: None },
+        Err(w) => KindCheck { coarse: Some(coarse), third: None, why: Some(alloc::format!("the third, still coarser mesh: {w}")) },
+    }
+}
+
+/// How far mode `j`'s value can be trusted, in words (fea_core `kinds::trust_lines`, built there).
+pub fn kind_trust_lines(solved: &KindSolved, j: usize) -> Vec<String> {
+    let what = match solved.answer {
+        KindAnswer::Modal(_) => "frequency",
+        KindAnswer::Buckling(_) => "factor",
+    };
+    let c = &solved.check;
+    fea_core::kinds::trust_lines(what, &solved.answer.values(), c.coarse.as_deref(), c.third.as_deref(), c.why.as_deref(), j)
 }

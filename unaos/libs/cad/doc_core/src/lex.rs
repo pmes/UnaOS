@@ -885,9 +885,31 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 None => None,
                 Some(v) => Some(int_max(&v, "quarter", line, u32::MAX as u64, f.lin)? as u32),
             };
+            // FEA-KINDS (SR1494): kind= and modes=.
+            let kind = match f.opt("kind") {
+                None => None,
+                Some(kv) => match &kv.val {
+                    Val::Word(w) if w == "modal" => Some(crate::StudyKind::Modal),
+                    Val::Word(w) if w == "buckling" => Some(crate::StudyKind::Buckling),
+                    _ => return Err(bad(&kv, "kind", line)),
+                },
+            };
+            let modes = match f.opt("modes") {
+                None => None,
+                Some(mv) => {
+                    let n = int(&mv, "modes", line, f.lin)?;
+                    if kind.is_none() {
+                        return Err(Refusal { line, col: mv.col, what: What::ModesOnStatic { study: id.0.clone() } });
+                    }
+                    if n == 0 || n > fea_core::kinds::MODES_MAX as u64 {
+                        return Err(Refusal { line, col: mv.col, what: What::Modes { study: id.0.clone(), asked: n } });
+                    }
+                    Some(n as u32)
+                }
+            };
             f.done()?;
             let id = st.declare(id, line, Kind::Study, None)?;
-            Stmt::Study { id, of, h, elements, budget, quarter }
+            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes }
         }
         "support" => {
             let id = need_id(tid, line, vcol)?;

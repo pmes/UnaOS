@@ -142,6 +142,7 @@ pub use replay::FaceChoice; // VUGSTUDYLIFT (SR1387)
 pub use study::{Limits, Solved, StudyFault, Whose, solve_study}; // VUGSTUDYSOLVE (SR1371)
 pub use study::{Progress, STUDY_GENERAL_GRADE, StudyStage, solve_study_watched}; // FEAROUNDHOLE (SR1409)
 pub use study::{CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428)
+pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind, kind_trust_lines, solve_kind_watched}; // FEA-KINDS (SR1494)
 pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
 pub use replay::{Overridden, ParamOut, replay_with}; // VUGDOCPARAM (SR1334)
 pub use replay::{edge_word, upgrade}; // VUGDOCNAMES (SR1339)
@@ -336,13 +337,42 @@ pub enum Stmt {
     /// final solid, meshed at far field `h` (with `quarter` element edges per quarter turn of every arc when given);
     /// `elements` / `budget` are OPTIONAL caps the document asks for, the machine's limits are the caller's
     /// ([`Limits`], the smaller applies).
-    Study { id: String, of: String, h: f64, elements: Option<u64>, budget: Option<u64>, quarter: Option<u32> },
+    /// FEA-KINDS (SR1494): `kind=modal` / `kind=buckling` (absent: the static stress study, written as before) and its
+    /// `modes=` (1 to 20; absent: fea_core's default, 6 modal, 1 buckling).
+    Study { id: String, of: String, h: f64, elements: Option<u64>, budget: Option<u64>, quarter: Option<u32>, kind: Option<StudyKind>, modes: Option<u32> },
     /// `support <id> study=<id> kind=<word> ...`: `face` the brep_core face word as stored (canonical, bracketed; None
     /// for the point kinds).
     Support { id: String, study: String, kind: SupportKind, face: Option<String> },
     /// `load <id> study=<id> [face=<word>] <force= | pressure= | bearing= | remote= at= | moment= | gravity=>`: `face`
     /// None for gravity.
     Load { id: String, study: String, kind: LoadKind, face: Option<String> },
+}
+
+/// FEA-KINDS (SR1494): what a `study` statement computes beside the static stress.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StudyKind {
+    /// `kind=modal`: the natural frequencies and their shapes.
+    Modal,
+    /// `kind=buckling`: the linear buckling factors of the study's loads.
+    Buckling,
+}
+
+impl StudyKind {
+    /// The statement's word.
+    pub fn word(&self) -> &'static str {
+        match self {
+            StudyKind::Modal => "modal",
+            StudyKind::Buckling => "buckling",
+        }
+    }
+    /// fea_core's kind with `modes` (absent: fea_core's default).
+    pub fn fea(kind: Option<StudyKind>, modes: Option<u32>) -> fea_core::Kind {
+        match kind {
+            None => fea_core::Kind::Static,
+            Some(StudyKind::Modal) => fea_core::Kind::Modal { modes: modes.map_or(fea_core::kinds::MODES_DEFAULT, |m| m as usize) },
+            Some(StudyKind::Buckling) => fea_core::Kind::Buckling { modes: modes.map_or(fea_core::kinds::BUCKLING_MODES_DEFAULT, |m| m as usize) },
+        }
+    }
 }
 
 /// VUGSTUDY (SR1370): a support's kind and its values (fea_core's `Support` without the face).
@@ -668,6 +698,10 @@ pub enum What {
     NoMaterial { study: String, body: String, near: Vec<(String, String)> },
     /// Load `load` carries `found` of the six load keys (force, pressure, bearing, remote, moment, gravity): exactly one.
     LoadKind { load: String, found: Vec<String> },
+    /// FEA-KINDS (SR1494): a study asks for `asked` modes, outside 1 to 20.
+    Modes { study: String, asked: u64 },
+    /// FEA-KINDS (SR1494): `modes=` on a study with no `kind=` (a static study has no modes).
+    ModesOnStatic { study: String },
 }
 
 // The word tables: one per enum, read by word and written by value (the ONE spelling of each).
@@ -749,6 +783,8 @@ impl core::fmt::Display for Refusal {
                 }
                 write!(f, "; write `material <id> of={body} lib=<library id>` before the study")
             }
+            What::Modes { study, asked } => write!(f, "Modes: study {study} asks for {asked} modes; a study takes 1 to 20"),
+            What::ModesOnStatic { study } => write!(f, "ModesOnStatic: study {study} has modes= but no kind=; modes are for kind=modal or kind=buckling"),
             What::LoadKind { load, found } => write!(
                 f,
                 "LoadKind: load {load} carries {} of the load keys{}; a load carries exactly one of force, pressure, bearing, remote, moment, gravity",

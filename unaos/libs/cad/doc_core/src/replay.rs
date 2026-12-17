@@ -199,6 +199,8 @@ pub struct StudyOut {
     pub elements: Option<u64>,
     pub budget: Option<u64>,
     pub quarter: Option<u32>,
+    /// FEA-KINDS (SR1494): what the study computes (`kind=` / `modes=`; Static when absent).
+    pub kind: fea_core::Kind,
     /// Each support and load in document order with the statement it came from; every face named by its durable word.
     pub supports: Vec<(StudyItem, fea_core::Support)>,
     pub loads: Vec<(StudyItem, fea_core::Load)>,
@@ -1335,7 +1337,7 @@ fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>, work: &[W
     for (i, s) in doc.stmts.iter().enumerate() {
         let line = doc.line(i);
         match s.plain() {
-            Stmt::Study { id, of, h, elements, budget, quarter } => {
+            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes } => {
                 let Some(body) = r.bodies.iter().find(|b| b.id == *of).cloned() else {
                     fail(r, line, id, Fault::Upstream(of.clone()));
                     continue;
@@ -1365,6 +1367,7 @@ fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>, work: &[W
                     elements: *elements,
                     budget: *budget,
                     quarter: *quarter,
+                    kind: crate::StudyKind::fea(*kind, *modes),
                     supports: Vec::new(),
                     loads: Vec::new(),
                     entities: ids.names.clone(),
