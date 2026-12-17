@@ -258,3 +258,67 @@ fn measure_a_seek_to_the_end_of_the_two_hour_8_mbps_film() {
         d.walk_held()
     );
 }
+
+// ---- WALK-LOADS-BY-BYTES (LEDGER SR1550): a walk call bounded by bytes (named tail block) ----
+
+/// SR1550: 60 s of video at 25 fps, a Cluster a second (25 pictures of 20,000 B), the Cluster at 30 s 20 times the rest
+/// (400,000 B a picture). Cluster spans in file order.
+pub fn unequal() -> (Vec<u8>, Vec<u64>) {
+    let mut t = build::test_pattern_track(1, 64, 48, 25, 1_500, 25);
+    for (i, s) in t.samples.iter_mut().enumerate() {
+        s.data.resize(if (750..775).contains(&i) { 400_000 } else { 20_000 }, 0);
+    }
+    let f = build::mkv(&[t], &MkvOptions { cluster_blocks: 25, ..MkvOptions::default() });
+    let mut d = Demuxer::open_indexed_at(Src::new(f.clone(), usize::MAX), lazy()).unwrap();
+    let mut spans = Vec::new();
+    let mut at = 0;
+    while d.walk(i64::MAX, 1).unwrap() != Walked::Whole {
+        spans.push(d.walked_bytes() - at);
+        at = d.walked_bytes();
+    }
+    spans.push(d.walked_bytes() - at);
+    spans.retain(|&b| b > 0);
+    (f, spans)
+}
+
+/// SR1550: `walk_bytes` stops after the Cluster that reaches the budget: every call's bytes are under the budget before
+/// its last Cluster (so past it by at most that one Cluster), the 20x Cluster walked in a call of its own once the budget
+/// is under it; with no limit (`walk`) the calls are the loads' as before.
+#[test]
+fn a_walk_call_passes_its_byte_budget_by_at_most_one_cluster() {
+    let (f, spans) = unequal();
+    let big = *spans.iter().max().unwrap();
+    let small = spans[1];
+    assert!(big >= 19 * small, "one Cluster about 20 times the rest: {big} vs {small}");
+    let budget = 3 * small;
+    let mut d = Demuxer::open_indexed_at(Src::new(f.clone(), usize::MAX), lazy()).unwrap();
+    let (mut k, mut calls, mut worst_over) = (0usize, 0, 0u64);
+    loop {
+        let b0 = d.walked_bytes();
+        let w = d.walk_bytes(i64::MAX, 64, budget).unwrap();
+        let got = d.walked_bytes() - b0;
+        // the Clusters this call walked, from the spans in order
+        let mut sum = 0;
+        let mut last = 0;
+        while sum < got {
+            last = spans[k];
+            sum += last;
+            k += 1;
+        }
+        assert_eq!(sum, got, "whole Clusters");
+        assert!(got - last < budget, "call {calls}: {got} B, under the budget before its last Cluster ({last} B)");
+        worst_over = worst_over.max(got.saturating_sub(budget));
+        calls += 1;
+        if w == Walked::Whole {
+            break;
+        }
+    }
+    assert!(worst_over <= big, "past the budget by at most one Cluster: {worst_over} B, the largest {big} B");
+    let mut e = Demuxer::open_indexed_at(Src::new(f, usize::MAX), lazy()).unwrap();
+    let mut whole_calls = 0;
+    while e.walk(i64::MAX, 3).unwrap() != Walked::Whole {
+        whole_calls += 1;
+    }
+    println!("WALK-BYTES: {} Clusters ({} B the largest, {} B the rest), budget {budget} B: {calls} calls, past it by at most {worst_over} B; walk(3 loads) {} calls", spans.len(), big, small, whole_calls + 1);
+    assert_eq!(e.walked_bytes(), d.walked_bytes(), "the same prefix walked");
+}

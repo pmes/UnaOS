@@ -1,0 +1,20 @@
+load-gate: load 1.51 avail 15215 MB disk 16G at 19:08:27
+   Compiling audio_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/audio_core)
+   Compiling demux_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/demux_core)
+    Finished `test` profile [unoptimized] target(s) in 2.68s
+     Running tests/spans_walk.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/cf650920fdc94fe4/out/spans_walk-cf650920fdc94fe4)
+
+running 8 tests
+test a_read_fault_is_the_answer_and_the_walk_goes_on ... ok
+test a_walk_step_reads_one_cluster ... ok
+test measure_a_seek_to_the_end_of_the_two_hour_8_mbps_film ... ignored
+test an_invalid_cluster_stops_the_walk_by_name ... ok
+test walks_resume_between_seeks_and_plays_on_the_same_open ... ok
+WALK-BYTES: 60 Clusters (10000212 B the largest, 500211 B the rest), budget 1500633 B: 20 calls, past it by at most 9500001 B; walk(3 loads) 21 calls
+test a_walk_call_passes_its_byte_budget_by_at_most_one_cluster ... ok
+test a_walked_stretch_is_the_whole_walk_and_an_unwalked_one_is_not_yet ... ok
+RECORD 2 h: 7200 Clusters, 2016000 B held
+test the_two_hour_films_record_is_its_pictures_not_its_bytes ... ok
+
+test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 8.15s
+

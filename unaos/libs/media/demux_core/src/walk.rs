@@ -96,6 +96,14 @@ impl Demuxer {
     /// next call reads it again); a Cluster that will not validate, or one whose Timestamp goes back, stops the walk by
     /// name (`index_trusted()` false) and every later call answers that refusal. Every other open: `Whole` at once.
     pub fn walk(&mut self, to_ns: i64, loads: usize) -> Result<Walked, Error> {
+        self.walk_bytes(to_ns, loads, u64::MAX)
+    }
+
+    /// WALK-LOADS-BY-BYTES (LEDGER SR1550): [`Demuxer::walk`] that also stops after the Cluster that brings this call's
+    /// bytes to `max_bytes` (a Cluster's span, header to end). A Cluster is read whole, so a call passes the budget by at
+    /// most that one Cluster; `u64::MAX` is no limit (`walk`). The core stays clockless: the face turns its time share into
+    /// bytes.
+    pub fn walk_bytes(&mut self, to_ns: i64, loads: usize, max_bytes: u64) -> Result<Walked, Error> {
         if !self.cueless() {
             return Ok(Walked::Whole);
         }
@@ -103,8 +111,9 @@ impl Demuxer {
             return Err(e.clone());
         }
         let video = self.video_tracks();
+        let b0 = self.walked_bytes();
         for _ in 0..loads {
-            if self.walked(i64::MIN, to_ns) == Walked::Whole {
+            if self.walked(i64::MIN, to_ns) == Walked::Whole || self.walked_bytes() - b0 >= max_bytes {
                 break;
             }
             match self.walk_one(&video) {
@@ -215,5 +224,14 @@ impl Demuxer {
     pub fn walked_past(&self) -> Option<u64> {
         let w = &self.lazy.as_ref().filter(|lz| !lz.visits.is_empty())?.walk;
         if w.done { w.clusters.last().map(|c| c.1) } else { None }
+    }
+
+    /// WALK-LOADS-BY-BYTES (LEDGER SR1550): the bytes the walk has covered (the record is a contiguous prefix of Clusters:
+    /// its first Cluster's start to its last's end); 0 before any Cluster and on every open but a cue-less one.
+    pub fn walked_bytes(&self) -> u64 {
+        self.lazy.as_ref().map_or(0, |lz| match (lz.walk.clusters.first(), lz.walk.clusters.last()) {
+            (Some(a), Some(b)) => b.1 - a.0,
+            _ => 0,
+        })
     }
 }

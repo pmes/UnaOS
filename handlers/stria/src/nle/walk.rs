@@ -79,13 +79,22 @@ impl Sources {
     /// where the walk stands for `..to_ns` and the Clusters this call walked. Every other reel: `Whole`, none walked. An
     /// error is the walk's named stop (every later call repeats it) or a read fault (Gone, Busy past its retries).
     pub fn walk_source(&self, id: SourceId, to_ns: i64, loads: usize) -> Result<(Walked, usize), DemuxError> {
-        let Ok(m) = self.get(id) else { return Ok((Walked::Whole, 0)) };
-        let Some(w) = m.walk.as_ref() else { return Ok((Walked::Whole, 0)) };
+        self.walk_source_bytes(id, to_ns, loads, u64::MAX).map(|(w, n, _)| (w, n))
+    }
+
+    /// WALK-LOADS-BY-BYTES (LEDGER SR1550): [`Sources::walk_source`] bounded by bytes as well (`Demuxer::walk_bytes`: it
+    /// stops after the Cluster that reaches `max_bytes`); returns the Clusters and the bytes this call walked too.
+    pub fn walk_source_bytes(&self, id: SourceId, to_ns: i64, loads: usize, max_bytes: u64) -> Result<(Walked, usize, u64), DemuxError> {
+        let Ok(m) = self.get(id) else { return Ok((Walked::Whole, 0, 0)) };
+        let Some(w) = m.walk.as_ref() else { return Ok((Walked::Whole, 0, 0)) };
         let origin = m.stream(Kind::Video).or(m.stream(Kind::Audio)).map_or(0, |s| s.1);
         let mut g = w.d.lock().map_err(|_| DemuxError::Invalid("the reel's walk: its lock was poisoned"))?;
-        let n0 = g.walk_held().0;
-        let r = busy_again(|| g.walk(origin.saturating_add(to_ns), loads))?;
-        Ok((r, g.walk_held().0 - n0))
+        let (n0, b0) = (g.walk_held().0, g.walked_bytes());
+        let r = busy_again(|| {
+            let left = max_bytes.saturating_sub(g.walked_bytes() - b0); // a Busy asked again spends only what is left
+            g.walk_bytes(origin.saturating_add(to_ns), loads, left)
+        })?;
+        Ok((r, g.walk_held().0 - n0, g.walked_bytes() - b0))
     }
 
     /// SR1535: source `id`'s walked pictures (stream ns) from `from` up to the walk's covered time, and that time (stream

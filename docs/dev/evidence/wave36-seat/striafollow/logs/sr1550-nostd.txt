@@ -1,0 +1,3 @@
+load-gate: load 2.59 avail 15124 MB disk 16G at 19:12:06
+    Checking demux_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/demux_core)
+    Finished `dev` profile [unoptimized] target(s) in 1.09s

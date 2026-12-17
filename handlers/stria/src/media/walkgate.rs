@@ -65,6 +65,14 @@ pub(super) struct WalkGate {
     pub(super) most: usize,
     /// Measure: the longest single walk call (ns).
     pub(super) worst_ns: u64,
+    /// WALK-LOADS-BY-BYTES (SR1550): the last walk's time per byte (ps; 0: none measured yet).
+    per_byte_ps: u64,
+    /// SR1550 measure: the most one call walked past its byte budget, and the most bytes one call walked.
+    pub(super) over_bytes: u64,
+    pub(super) most_bytes: u64,
+    /// SR1550 measure: the bytes and the time every call walked, in all.
+    pub(super) all_bytes: u64,
+    pub(super) all_ns: u64,
 }
 
 /// SR1535: the open's first stretch walked ([`FIRST_WALK_NS`]) before the first road is built over it; not a cue-less
@@ -136,19 +144,22 @@ impl Player {
         let g_need = g.need;
         let to = self.walk_reach(pos).max(g_need);
         let g = self.walk.as_ref().expect("the gate");
-        let loads = walk_loads(g.per_load_ns, if g.waiting || g.to.is_some() { WALK_SHARE_WAITING_NS } else { WALK_SHARE_PLAYING_NS });
+        let aim = walk_aim(if g.waiting || g.to.is_some() { WALK_SHARE_WAITING_NS } else { WALK_SHARE_PLAYING_NS }); // WALK-LOADS-BY-BYTES (SR1550): below the share
+        let (loads, budget) = (walk_loads(g.per_load_ns, aim), walk_budget(g.per_byte_ps, aim));
         let covered = g.covered;
         let Ok(road) = self.road.as_ref() else { return false };
         let s = &road.parts().1;
         let t0 = std::time::Instant::now();
-        let got = s.walk_source(SourceId(0), to, loads);
+        let got = s.walk_source_bytes(SourceId(0), to, loads, budget);
         let took = t0.elapsed().as_nanos() as u64;
         let more = s.walked_pictures(SourceId(0), covered);
         let g = self.walk.as_mut().expect("the gate");
         let w = match got {
-            Ok((w, n)) => {
+            Ok((w, n, b)) => {
                 if n > 0 {
                     g.per_load_ns = (took / n as u64).max(g.per_load_ns - g.per_load_ns / 4).max(1); // up at once, down by a quarter a tick: one slow tick does not overshoot the next
+                    g.per_byte_ps = (took.saturating_mul(1000) / b.max(1)).max(g.per_byte_ps - g.per_byte_ps / 4).max(1); // SR1550: the same rule per byte
+                    (g.over_bytes, g.most_bytes, g.all_bytes, g.all_ns) = (g.over_bytes.max(b.saturating_sub(budget)), g.most_bytes.max(b), g.all_bytes + b, g.all_ns + took);
                     (g.ticks, g.clusters, g.most, g.worst_ns) = (g.ticks + 1, g.clusters + n as u64, g.most.max(n), g.worst_ns.max(took));
                 }
                 w
@@ -186,5 +197,35 @@ impl Player {
                 self.stopped.is_some()
             }
         }
+    }
+}
+
+// ---- WALK-LOADS-BY-BYTES (LEDGER SR1550): the walk aims below its share and is bounded by bytes (named tail block) ----
+
+/// SR1550: the part of a share a walk call aims at (percent). Aiming AT the share put 19 of 166 calls over it on an idle
+/// box (SR1548's measure: p50 9.87 ms, max 10.54 ms of 10 ms); aiming below it leaves the noise inside the share.
+pub const WALK_AIM_PERCENT: u64 = 80;
+
+/// SR1550: the time a call aims at for `share_ns`.
+pub fn walk_aim(share_ns: u64) -> u64 {
+    share_ns / 100 * WALK_AIM_PERCENT
+}
+
+/// SR1550: the bytes a call may walk for `aim_ns` at the last walk's time per byte (`per_byte_ps`, 0: none measured yet:
+/// no limit, the first call's [`WALK_LOADS_FIRST`] bound it), at least 1. The core stops after the Cluster that reaches
+/// it, so a call passes its aim by at most one Cluster's time: a Cluster 20 times the rest no longer makes a call of
+/// `loads` such Clusters.
+pub fn walk_budget(per_byte_ps: u64, aim_ns: u64) -> u64 {
+    if per_byte_ps == 0 {
+        return u64::MAX;
+    }
+    (aim_ns.saturating_mul(1000) / per_byte_ps).max(1)
+}
+
+impl Player {
+    /// SR1550: the byte measure of the walk so far: (the most one call walked past its budget, the most one call walked,
+    /// the bytes and the ns every call walked in all).
+    pub fn walk_bytes_measure(&self) -> Option<(u64, u64, u64, u64)> {
+        self.walk.as_ref().map(|g| (g.over_bytes, g.most_bytes, g.all_bytes, g.all_ns))
     }
 }

@@ -44,3 +44,12 @@ the kernel until it opens over a source; when it does, each row moves first (or 
   likewise until NOCUES-EDITOR and DEMUX-NOCUES-LOADMIN land.
 - `demux_core::facts::chapters_at(&dyn ReadAt)` (SR1529) is the chapters of a file over a source, a read fault named: a kernel
   open over a source reads its chapters through it, never `chapters_of` over the bytes.
+
+## WALK-KERNEL, added by striafollow (SR1546, SR1550)
+
+- WALK-LOADS-BY-BYTES-KERNEL: the kernel Player, when it walks a cue-less reel (it opens Matroska over bytes today), walks
+  through `Demuxer::walk_bytes` (SR1550) with the host gate's rule (stria media/walkgate.rs `walk_aim` / `walk_budget`:
+  80% of its share, a byte budget from its measured time per byte), never a loads-only call.
+- CHAPTERS-AT-SCAN-KERNEL: `facts::chapters_at` now takes the walk record's end (`Demuxer::walked_past`) and answers
+  `Chapters::NotYet` for a Matroska whose Clusters nothing passes (SR1546): a kernel open over a source asks again once
+  walked, never reads "not yet" as none.

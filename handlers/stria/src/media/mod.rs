@@ -1117,6 +1117,6 @@ mod info;
 mod road;
 mod walkgate; // NOCUES-PLAYER (LEDGER SR1535): the tick's gate on a cue-less open's walk
 pub use info::*;
-pub use walkgate::{walk_loads, FIRST_WALK_NS, WALK_AHEAD_NS, WALK_LOADS_FIRST, WALK_LOADS_MAX, WALK_MARGIN_NS, WALK_SHARE_PLAYING_NS, WALK_SHARE_WAITING_NS};
+pub use walkgate::{walk_aim, walk_budget, walk_loads, WALK_AIM_PERCENT, FIRST_WALK_NS, WALK_AHEAD_NS, WALK_LOADS_FIRST, WALK_LOADS_MAX, WALK_MARGIN_NS, WALK_SHARE_PLAYING_NS, WALK_SHARE_WAITING_NS};
 use walkgate::*;
 use road::*; // no item of road.rs is pub: the Player's own

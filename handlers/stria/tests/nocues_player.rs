@@ -307,3 +307,49 @@ fn measure_play_from_the_start_never_waits_and_is_never_later() {
     assert_eq!(lazy.1, 0, "never waits while playing from the start");
     assert_eq!((lazy.0.presented, lazy.0.dropped, lazy.0.repeated), (old.0.presented, old.0.dropped, old.0.repeated));
 }
+
+// ---- WALK-LOADS-BY-BYTES (LEDGER SR1550): the far seek over unequal Clusters (named tail block) ----
+
+/// SR1550: 60 s at 25 fps, a Cluster every 30 pictures, the Cluster at 25 (pictures 750..780) 20 times the rest: the
+/// file, and that Cluster's bytes and a small one's (as the fixture lays them, about 30 x 400,000 and 30 x 20,000).
+fn unequal_mkv() -> (Vec<u8>, u64, u64) {
+    let mut f = Fixture::pattern(64, 48, 25, 1_500, 25);
+    for (i, s) in f.tracks[0].samples.iter_mut().enumerate() {
+        s.data.resize(if (750..780).contains(&i) { 400_000 } else { 20_000 }, 0);
+    }
+    (f.mkv(), 30 * 400_000, 30 * 20_000)
+}
+
+/// SR1550: a far seek past the 20x Cluster walks it in calls that pass their byte budget by at most that one Cluster, and
+/// no call passes the waiting share by more than that one Cluster's time (at the walk's own measured time per byte).
+#[test]
+fn a_far_seek_over_unequal_clusters_passes_the_share_by_at_most_one_cluster() {
+    let (file, big, small) = unequal_mkv();
+    let time = ManualTime::new();
+    let mut p = Player::open_opened(Opened::from_source(src(&file)).unwrap(), Arc::new(time.clone()), None, HZ).unwrap();
+    let m0 = p.walk_measure().unwrap();
+    p.seek(55_000_000_000);
+    p.play();
+    let mut ticks = 0u64;
+    loop {
+        let mut s = Shown::default();
+        let r = p.tick(&mut s);
+        ticks += 1;
+        if !s.0.is_empty() || r == Tick::Stopped || ticks > 10_000 {
+            break;
+        }
+        if !p.waiting() {
+            time.advance(PERIOD_NS);
+        }
+    }
+    let m = p.walk_measure().unwrap();
+    let (over, most, all_b, all_ns) = p.walk_bytes_measure().unwrap();
+    let big_ns = (big as u128 * all_ns as u128 / all_b.max(1) as u128) as u64;
+    println!(
+        "WALK-BYTES far seek: {ticks} ticks, {} Clusters, most a tick {}, longest call {:.2} ms (share {:.0} ms, the 20x Cluster {:.2} ms at the walk's {:.3} ns/B), most bytes a call {most}, past a budget by at most {over} B (the 20x Cluster {big} B, a small one {small} B)",
+        m.1 - m0.1, m.2, m.3 as f64 / 1e6, stria::media::WALK_SHARE_WAITING_NS as f64 / 1e6, big_ns as f64 / 1e6, all_ns as f64 / all_b.max(1) as f64
+    );
+    assert!(p.ordinal().is_some() || p.stopped().is_none(), "the seek landed");
+    assert!(over <= big + small, "past the byte budget by at most one Cluster: {over} B");
+    assert!(m.3 <= stria::media::WALK_SHARE_WAITING_NS + big_ns, "no call past the share by more than the 20x Cluster's time: {} ns, share + {big_ns} ns", m.3);
+}
