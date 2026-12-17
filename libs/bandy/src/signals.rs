@@ -357,6 +357,10 @@ pub enum SMessage {
     /// Stria → requester: playback reached the end (or was stopped).
     MediaEnded { url: String, presented: u64, dropped: u64 },
     MediaError { url: String, error: String },
+    /// Stria → requester (PLAYERFACE SR1457): a live (MSE) session holds at its buffered end or at a gap (`waiting`:
+    /// true; HTML's `waiting`) or plays on again (false; HTML's `playing`). Additive: a requester that does not know it
+    /// ignores it.
+    MediaWaiting { url: String, waiting: bool },
 
     // --- SONDE (Probes; REALSENSE, LEDGER SR92, R112) ---
     // Sonde owns the probes — depth cameras, cameras, IMUs. A probe is keyed by its `id` (e.g.

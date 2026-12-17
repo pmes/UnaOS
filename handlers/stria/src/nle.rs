@@ -151,6 +151,8 @@ struct Media {
     /// FILEFACTS (LEDGER SR1416): a bare audio file (`audio_core::bare_format`): its audio runs come from audio_core's own
     /// decoder (the Player's), `demux` is an empty one-track table stating its rate and channels.
     bare: Option<Arc<Bare>>,
+    /// PLAYERFACE (SR1457): a live (MSE) source's slot: its runs continue in each refreshed demuxer ([`LiveSlot`]).
+    live: Option<Arc<LiveSlot>>,
 }
 
 impl Media {
@@ -220,7 +222,7 @@ impl Media {
             .unwrap_or(0)
         };
         let (v0, a0) = (origin(video), origin(audio));
-        Ok(Media { demux, video, audio, v0, a0, sets: Default::default(), park: Default::default(), bare: None })
+        Ok(Media { demux, video, audio, v0, a0, sets: Default::default(), park: Default::default(), bare: None, live: None })
     }
     fn stream(&self, kind: Kind) -> Option<(usize, i64)> {
         match kind {
@@ -329,7 +331,14 @@ impl SourceIndex for Sources {
         if let Some(b) = &m.bare { return Some(gneiss_pal::dsp::demux::key::whole_ticks(self.tb, b.ns())); } // FILEFACTS (SR1416): the decoder's own length
         // SOURCEINDEX-ONE (SR1401): the reel's longest stream in whole ticks, demux_core's one answer
         let tracks: Vec<usize> = [m.video, m.audio].into_iter().flatten().collect();
-        Some(gneiss_pal::dsp::demux::key::whole_ticks(self.tb, gneiss_pal::dsp::demux::key::duration_ns(&m.demux, &tracks)?))
+        let ns = gneiss_pal::dsp::demux::key::duration_ns(&m.demux, &tracks)?;
+        if m.live.is_some() && self.tb == Timebase::NANOS {
+            // PLAYERFACE (SR1457): a live source on the Player's ns timeline lasts exactly its buffered length: whole_ticks'
+            // 1 us of slack would put its clip end past the data, and the next append's first picture inside the stretch
+            // the walk has passed
+            return Some(ns.min(i64::MAX as u64) as i64);
+        }
+        Some(gneiss_pal::dsp::demux::key::whole_ticks(self.tb, ns))
     }
     fn keyframe_ns(&self, src: SourceId, kind: Kind, t_ns: i64) -> Option<i64> {
         if self.seq(src).is_some() { return (kind == Kind::Video).then_some(t_ns); } let m = self.get(src).ok()?; // STRIAIMPORTIMAGESEQUENCE (SR888): every file of a sequence is its own key (file tail)
@@ -411,6 +420,8 @@ pub(crate) struct Vid {
     busy_waits: bool,
     busy: bool,
     src: SourceId,
+    /// PLAYERFACE (SR1457): a live source's run: its slot and the generation its cursor reads ([`LiveRun`]).
+    live: Option<LiveRun>,
     done: bool,
     /// STRIARENDER (SR1361): the run decodes the source's attached proxy (its size seeded, no size line per paint).
     proxied: bool,
@@ -436,7 +447,7 @@ impl Vid {
         if let Some(hit) = swap.reseed(&mut dec, track, &cursor, origin + key_ns) { // SWAPBACKSEEK (SR353): the run's keyframe with every set in effect there
             log::info!("[STRIA] :: nle reseed reel={} cache={}", src.0, if hit { "hit" } else { "miss" });
         }
-        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), pending_real: VecDeque::new(), last_real: true, shown: None, busy_waits: false, busy: false, src, done: false, proxied: false, planes: false })
+        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), pending_real: VecDeque::new(), last_real: true, shown: None, busy_waits: false, busy: false, src, live: m.live.clone().map(|s| LiveRun::new(s, i, origin + key_ns)), done: false, proxied: false, planes: false })
     }
     fn pull(&mut self) -> Result<Option<Frame>, RenderError> {
         loop {
@@ -456,6 +467,9 @@ impl Vid {
             };
             match next.map_err(|e| RenderError::Demux(e.to_string()))? { // DEMUX-READ-SPANS (SR1427): a read fault named, the cursor kept
                 Some(p) if p.track == self.track_id => {
+                    if let Some(l) = self.live.as_mut() {
+                        l.last_dts = Some(p.dts); // SR1457: where a refreshed demuxer continues this run
+                    }
                     let d = self.swap.decode(&mut self.dec, &self.track, &p).map_err(|e| RenderError::Decode(e.to_string()))?;
                     self.stood_in |= d.swap == Some(Swap::ToStandIn);
                     let real = self.dec.is_real();
@@ -463,6 +477,16 @@ impl Vid {
                     self.pending.extend(d.frames);
                 }
                 Some(_) => {}
+                None if self.live.is_some() => match self.live.as_mut().expect("live").resume(&mut self.cursor) {
+                    LiveEnd::Continue => {}
+                    LiveEnd::NotYet => {
+                        self.busy = true; // SR1457: "not yet" at the buffered end of a growing source ([`Vid`]'s VideoRun pull)
+                        return Err(RenderError::Demux(String::from("live: not yet")));
+                    }
+                    LiveEnd::Ended => {
+                        self.live = None; // endOfStream: the run's end is the stream's
+                    }
+                },
                 None => {
                     self.done = true;
                     let (real, tail) = (self.dec.is_real(), self.dec.flush());
@@ -519,7 +543,8 @@ impl Aud {
         let mut cursor = m.demux.share();
         cursor.seek_track(i, origin + key_ns);
         let (own_ch, ch) = (dec.channels(), dec.channels().max(1) as usize);
-        Ok(Aud { src, origin, rate, ch, own_ch, feed: Feed::Packets { cursor, dec, track_id: track.id }, buf: Vec::new(), buf_at: 0, started: false, done: false })
+        let live = m.live.clone().map(|s| LiveRun::new(s, i, origin + key_ns));
+        Ok(Aud { src, origin, rate, ch, own_ch, feed: Feed::Packets { cursor, dec, track_id: track.id, live }, buf: Vec::new(), buf_at: 0, started: false, done: false })
     }
     /// Decode until source sample `want` is buffered; at the stream's end `Short`, or (`soft`) whatever there is.
     fn fill(&mut self, want: i64, soft: bool) -> Result<(), RenderError> {
@@ -2943,6 +2968,7 @@ impl timeline_core::render::AudioRun for HostAud {
             let src = self.src;
             match self.feed.next_block().map_err(|e| match e {
                 FeedError::Busy(_) if busy_waits => timeline_core::render::Error::Growing { src, what: timeline_core::render::NOT_YET }, // SR1455, C6
+                FeedError::NotYet => timeline_core::render::Error::Growing { src, what: timeline_core::render::NOT_YET }, // SR1457
                 e => timeline_core::render::Error::from(e),
             })? { // FILEFACTS (SR1416) / DEMUX-READ-SPANS (SR1427): Demux and Decode kept apart
                 Some(b) => {
@@ -3353,7 +3379,7 @@ impl Media {
         // the empty one-track table every track-fact reader (peaks, facts, the edit-list lay) reads the rate and channels from
         let demux = Demuxer::open_wav(bare_table(info.rate, info.channels)).map_err(|e| refuse(e.to_string()))?;
         let audio = demux.tracks().iter().position(|t| t.kind == TrackKind::Audio);
-        Ok(Media { demux, video: None, audio, v0: 0, a0: 0, sets: Default::default(), park: Default::default(), bare: Some(Arc::new(bare)) })
+        Ok(Media { demux, video: None, audio, v0: 0, a0: 0, sets: Default::default(), park: Default::default(), bare: Some(Arc::new(bare)), live: None })
     }
 }
 
@@ -3381,7 +3407,7 @@ fn bare_table(rate: u32, ch: u16) -> Vec<u8> {
 /// FILEFACTS (SR1416): where an audio run's blocks come from: a demuxer's packets through the track's decoder, or a bare
 /// audio file through audio_core's own decoder (the Player's).
 enum Feed {
-    Packets { cursor: Demuxer, dec: Box<dyn AudioTrackDecoder>, track_id: u32 },
+    Packets { cursor: Demuxer, dec: Box<dyn AudioTrackDecoder>, track_id: u32, live: Option<LiveRun> },
     Bare(BareRun),
 }
 
@@ -3393,6 +3419,8 @@ enum FeedError {
     Decode(String),
     /// PLAYERFACE (SR1455, C6): a transient `Busy` read (its words as `Demux` gave them; the cursor kept).
     Busy(String),
+    /// PLAYERFACE (SR1457): a live source's buffered end: not yet.
+    NotYet,
 }
 
 impl From<FeedError> for RenderError {
@@ -3400,6 +3428,7 @@ impl From<FeedError> for RenderError {
         match e {
             FeedError::Demux(w) | FeedError::Busy(w) => RenderError::Demux(w),
             FeedError::Decode(w) => RenderError::Decode(w),
+            FeedError::NotYet => RenderError::Demux(String::from("live: not yet")),
         }
     }
 }
@@ -3409,6 +3438,7 @@ impl From<FeedError> for timeline_core::render::Error {
         match e {
             FeedError::Demux(w) | FeedError::Busy(w) => timeline_core::render::Error::Demux(w),
             FeedError::Decode(w) => timeline_core::render::Error::Decode(w),
+            FeedError::NotYet => timeline_core::render::Error::Demux(String::from("live: not yet")),
         }
     }
 }
@@ -3416,14 +3446,27 @@ impl From<FeedError> for timeline_core::render::Error {
 impl Feed {
     fn next_block(&mut self) -> Result<Option<gneiss_pal::dsp::audio_track::AudioBlock>, FeedError> {
         match self {
-            Feed::Packets { cursor, dec, track_id } => loop {
+            Feed::Packets { cursor, dec, track_id, live } => loop {
                 let next = cursor.try_next_packet().map_err(|e| match e {
                     gneiss_pal::dsp::demux::Error::Read(gneiss_pal::dsp::demux::ReadFault::Busy(_)) => FeedError::Busy(e.to_string()),
                     e => FeedError::Demux(e.to_string()),
                 });
                 match next? { // DEMUX-READ-SPANS (SR1427): a read fault named, the cursor kept
-                    Some(p) if p.track == *track_id => return dec.decode(&p).map(Some).map_err(|e| FeedError::Decode(e.to_string())),
+                    Some(p) if p.track == *track_id => {
+                        if let Some(l) = live.as_mut() {
+                            l.last_dts = Some(p.dts); // SR1457
+                        }
+                        return dec.decode(&p).map(Some).map_err(|e| FeedError::Decode(e.to_string()));
+                    }
                     Some(_) => {}
+                    None if live.is_some() => match live.as_mut().expect("live").resume(cursor) {
+                        LiveEnd::Continue => {}
+                        LiveEnd::NotYet => return Err(FeedError::NotYet), // SR1457: a growing source's buffered end
+                        LiveEnd::Ended => {
+                            *live = None;
+                            return Ok(None);
+                        }
+                    },
                     None => return Ok(None),
                 }
             },
@@ -3525,6 +3568,13 @@ impl SourceIndex for OwnedHost {
     }
     fn picture_times(&self, src: SourceId, from_ns: i64, to_ns: i64) -> Option<Vec<i64>> {
         self.host().picture_times(src, from_ns, to_ns)
+    }    /// PLAYERFACE (SR1457): a live source's buffered end at `at_ns` (its clock: ns after each stream's origin), the
+    /// MINIMUM over its tracks; `None` in a gap or past the end (LIVEPLAY's contract).
+    fn buffered(&self, src: SourceId, at_ns: i64) -> Option<i64> {
+        match self.parts.1.get(src).ok().and_then(|m| m.live.as_ref()) {
+            Some(l) => l.buffered_end(at_ns),
+            None => Some(i64::MAX),
+        }
     }
 }
 
@@ -3583,6 +3633,15 @@ impl timeline_core::render::Source for OwnedHost {
     }
     fn event(&mut self, e: timeline_core::render::Event) {
         self.host().event(e)
+    }
+    /// PLAYERFACE (SR1457): a live source grows until endOfStream, then is Ended; a file is Fixed.
+    fn growth(&self, src: SourceId) -> timeline_core::render::Growth {
+        use timeline_core::render::Growth;
+        match self.parts.1.get(src).ok().and_then(|m| m.live.as_ref()) {
+            Some(l) if l.ended.load(std::sync::atomic::Ordering::Relaxed) => Growth::Ended,
+            Some(_) => Growth::Growing,
+            None => Growth::Fixed,
+        }
     }
 }
 
@@ -3717,5 +3776,164 @@ impl PlayerRoad {
     /// The sound format (rate, channels), when the timeline has sound.
     pub fn format(&self) -> Option<(u32, u16)> {
         self.r.format()
+    }
+}
+
+// ---- PLAYERFACE (LEDGER SR1457): the live (MSE) source on the Player's road (named tail block) ----
+
+/// PLAYERFACE (SR1457): a live source: the current rebuilt demuxer (every buffered frame), its generation (each refresh
+/// one more), each stream's buffered ranges (ns after the stream's origin) and endOfStream.
+pub(crate) struct LiveSlot {
+    demux: std::sync::Mutex<Demuxer>,
+    generation: std::sync::atomic::AtomicU64,
+    ended: std::sync::atomic::AtomicBool,
+    ranges: std::sync::Mutex<Vec<Vec<(i64, i64)>>>,
+}
+
+impl LiveSlot {
+    fn new(d: &Demuxer, ended: bool) -> LiveSlot {
+        LiveSlot { ranges: std::sync::Mutex::new(live_ranges(d)), demux: std::sync::Mutex::new(d.share()), generation: Default::default(), ended: std::sync::atomic::AtomicBool::new(ended) }
+    }
+    fn set(&self, d: &Demuxer, ended: bool) {
+        *self.ranges.lock().expect("ranges") = live_ranges(d);
+        *self.demux.lock().expect("demux") = d.share();
+        self.ended.store(ended, std::sync::atomic::Ordering::Relaxed);
+        self.generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    /// The end of the buffered stretch holding `at_ns` (exclusive), the minimum over the streams; `None`: not buffered.
+    fn buffered_end(&self, at_ns: i64) -> Option<i64> {
+        let r = self.ranges.lock().expect("ranges");
+        r.iter().map(|t| t.iter().find(|&&(a, b)| a <= at_ns && at_ns < b).map(|&(_, b)| b)).try_fold(i64::MAX, |m, e| e.map(|e| m.min(e)))
+    }
+}
+
+/// Each stream's buffered ranges (video, then audio; ns after its own first pts): a sample's [pts, pts + duration),
+/// joined to the next when the gap is no wider than the frame's own duration (1 ms at least), as the MSE track buffer
+/// joins them.
+fn live_ranges(d: &Demuxer) -> Vec<Vec<(i64, i64)>> {
+    let mut out = Vec::new();
+    for kind in [TrackKind::Video, TrackKind::Audio] {
+        let Some(i) = d.tracks().iter().position(|t| t.kind == kind) else { continue };
+        let t = &d.tracks()[i];
+        let mut v: Vec<(i64, i64)> = d.track_samples(i).map(|s| (t.to_ns(s.pts), t.to_ns(s.pts + s.duration as i64))).collect();
+        v.sort_unstable();
+        let o = v.first().map_or(0, |x| x.0);
+        let mut r: Vec<(i64, i64)> = Vec::new();
+        for (a, b) in v {
+            let tol = (b - a).max(1_000_000);
+            match r.last_mut() {
+                Some(l) if a - o <= l.1 + tol => l.1 = l.1.max(b - o),
+                _ => r.push((a - o, b - o)),
+            }
+        }
+        out.push(r);
+    }
+    out
+}
+
+/// PLAYERFACE (SR1457): a run of a live source: where it continues when its cursor runs out.
+pub(crate) struct LiveRun {
+    slot: Arc<LiveSlot>,
+    generation: u64,
+    track_index: usize,
+    /// The run's open target (absolute ns) while nothing was delivered.
+    key: i64,
+    /// The last delivered packet's dts.
+    last_dts: Option<i64>,
+}
+
+/// What a live run's cursor does at its end.
+pub(crate) enum LiveEnd {
+    /// A newer demuxer: the cursor now reads it, after the last delivered packet.
+    Continue,
+    /// Nothing newer and the stream grows: not yet.
+    NotYet,
+    /// endOfStream and nothing newer: the run's end.
+    Ended,
+}
+
+impl LiveRun {
+    fn new(slot: Arc<LiveSlot>, track_index: usize, key: i64) -> LiveRun {
+        let generation = slot.generation.load(std::sync::atomic::Ordering::Relaxed);
+        LiveRun { slot, generation, track_index, key, last_dts: None }
+    }
+    fn resume(&mut self, cursor: &mut Demuxer) -> LiveEnd {
+        let g = self.slot.generation.load(std::sync::atomic::Ordering::Relaxed);
+        if g == self.generation {
+            return if self.slot.ended.load(std::sync::atomic::Ordering::Relaxed) { LiveEnd::Ended } else { LiveEnd::NotYet };
+        }
+        self.generation = g;
+        let mut d = self.slot.demux.lock().expect("demux").share();
+        match self.last_dts {
+            Some(t) => {
+                let ti = self.track_index;
+                let pos = d.samples().iter().position(|s| s.track_index == ti && s.dts > t).unwrap_or(d.samples().len());
+                d.set_position(pos);
+            }
+            None => {
+                d.seek_track(self.track_index, self.key);
+            }
+        }
+        *cursor = d;
+        LiveEnd::Continue
+    }
+}
+
+impl Sources {
+    /// PLAYERFACE (SR1457): source `id` is live: its runs continue in each refreshed demuxer.
+    pub(crate) fn make_live(&mut self, id: SourceId, ended: bool) {
+        if let Some((_, m)) = self.media.iter_mut().find(|(x, _)| *x == id) {
+            m.live = Some(Arc::new(LiveSlot::new(&m.demux, ended)));
+        }
+    }
+    /// PLAYERFACE (SR1457): the live source `id`'s refreshed demuxer (every buffered frame) and endOfStream: the media the
+    /// schedule reads is rebuilt over it, the runs continue in it.
+    pub(crate) fn refresh_live(&mut self, id: SourceId, demux: Demuxer, ended: bool) -> Result<(), RenderError> {
+        let Some(i) = self.media.iter().position(|(x, _)| *x == id) else { return Err(RenderError::NoSource(id)) };
+        let slot = self.media[i].1.live.clone();
+        let mut m = Media::from_demux(demux)?;
+        if let Some(l) = slot {
+            l.set(&m.demux, ended);
+            m.live = Some(l);
+        }
+        self.media[i].1 = m;
+        Ok(())
+    }
+}
+
+impl PlayerRoad {
+    /// PLAYERFACE (SR1457): the live session's appended data (`demux`, every buffered frame) and endOfStream: the road's
+    /// source refreshed and its clip extended to the source's new length (`Renderer::grow`, while it grew).
+    pub fn refresh_live(&mut self, demux: Demuxer, ended: bool) -> Result<(), RenderError> {
+        let id = SourceId(0);
+        let was_growing = timeline_core::render::Source::growth(&self.src, id) == timeline_core::render::Growth::Growing;
+        // grow while the source still says Growing (the last append and endOfStream may come together)
+        self.src.parts.1.refresh_live(id, demux.share(), false)?;
+        if was_growing {
+            let idx = SeqRated(&self.src.parts.1, &self.src.parts.0);
+            if self.r.grow(&self.src, &idx, id, timeline_core::schedule::MAX_SOURCE_STEPS).map_err(from_core)? {
+                self.src.parts.0 = self.r.timeline().clone();
+                self.clips = self.src.parts.0.tracks.iter().find(|t| t.kind == Kind::Video).map(|t| t.clips.clone()).unwrap_or_default();
+            }
+        }
+        if ended {
+            self.src.parts.1.refresh_live(id, demux, true)?;
+        }
+        Ok(())
+    }
+}
+
+impl Sources {
+    /// PLAYERFACE (SR1457): the Player's parts made LIVE: the source grows until endOfStream and its one-clip ns timeline is
+    /// laid again at its exact buffered length (a live source carries no whole-tick slack: `SourceIndex::duration`).
+    pub(crate) fn into_live(parts: (Timeline, Sources)) -> Result<(Timeline, Sources), RenderError> {
+        let (_, mut s) = parts;
+        let id = SourceId(0);
+        s.make_live(id, false);
+        let mut tl = Timeline::new(25);
+        tl.tb = Timebase::NANOS;
+        s.applied.clear();
+        let tl = s.lay_whole(tl, "P", id)?;
+        Ok((tl.link_av(), s))
     }
 }

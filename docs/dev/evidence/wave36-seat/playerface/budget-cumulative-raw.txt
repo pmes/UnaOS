@@ -1,0 +1,112 @@
+== ALL-new-dev-1 (built from: /home/user/exec/striahostroads/handlers/stria)
+PROFILE dev test pattern 1280x720 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 27.103, old planes 27.038, road RGBA 26.891, road planes 26.970; fill alone 0.128; road RGBA / old RGBA 0.99x, road planes / old planes 1.00x; open to first frame ms: old 27.71/27.32, road 27.54/27.69
+PROFILE dev test pattern 1920x1080 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 63.155, old planes 62.615, road RGBA 62.987, road planes 62.729; fill alone 0.544; road RGBA / old RGBA 1.00x, road planes / old planes 1.00x; open to first frame ms: old 64.11/62.60, road 61.31/63.63
+PROFILE dev H.264 1280x720 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 116.687, old planes 86.385, road RGBA 117.742, road planes 85.427; fill alone 0.260; road RGBA / old RGBA 1.01x, road planes / old planes 0.99x; open to first frame ms: old 78.43/46.25, road 78.33/46.49
+PROFILE dev H.264 1920x1080 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 269.178, old planes 192.664, road RGBA 268.163, road planes 194.028; fill alone 0.379; road RGBA / old RGBA 1.00x, road planes / old planes 1.01x; open to first frame ms: old 177.15/103.02, road 174.03/104.17
+PROFILE dev video 640x360 fmp4, 10 s: 159.435 ms per second of media (best of 3)
+PROFILE dev video 320x240 + pcm 48k fmp4, 10 s: 66.372 ms per second of media (best of 3)
+PROFILE dev pattern 320x240 + pcm 48k mp4, 60 s: 10.858 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE dev pattern 1280x720, 10 s: 156.854 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE dev H.264 1280x720, 10 s: 536.094 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE dev wav stereo 48k, 10 s: 13.471 ms per second of media (best of 3)
+PROFILE dev wav stereo 44.1k, 10 s: 12.330 ms per second of media (best of 3)
+PROFILE dev pattern 320x240 + pcm mono 48k mp4, 10 s: 66.613 ms per second of media (best of 3)
+PROFILE dev pattern 320x240 + pcm mono 48k mkv, 10 s: 65.619 ms per second of media (best of 3)
+== ALL-new-dev-2 (built from: /home/user/exec/striahostroads/handlers/stria)
+PROFILE dev test pattern 1280x720 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 27.126, old planes 26.955, road RGBA 26.953, road planes 26.928; fill alone 0.253; road RGBA / old RGBA 0.99x, road planes / old planes 1.00x; open to first frame ms: old 27.03/27.49, road 27.70/26.96
+PROFILE dev test pattern 1920x1080 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 60.263, old planes 62.461, road RGBA 61.599, road planes 62.029; fill alone 0.492; road RGBA / old RGBA 1.02x, road planes / old planes 0.99x; open to first frame ms: old 61.75/61.44, road 63.25/61.12
+PROFILE dev H.264 1280x720 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 118.907, old planes 85.903, road RGBA 121.463, road planes 87.148; fill alone 0.256; road RGBA / old RGBA 1.02x, road planes / old planes 1.01x; open to first frame ms: old 82.82/46.38, road 80.39/46.84
+PROFILE dev H.264 1920x1080 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 266.857, old planes 194.520, road RGBA 268.552, road planes 195.543; fill alone 0.499; road RGBA / old RGBA 1.01x, road planes / old planes 1.01x; open to first frame ms: old 178.65/103.08, road 176.19/104.74
+PROFILE dev video 640x360 fmp4, 10 s: 160.564 ms per second of media (best of 3)
+PROFILE dev video 320x240 + pcm 48k fmp4, 10 s: 66.378 ms per second of media (best of 3)
+PROFILE dev pattern 320x240 + pcm 48k mp4, 60 s: 10.926 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE dev pattern 1280x720, 10 s: 156.591 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE dev H.264 1280x720, 10 s: 538.962 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE dev wav stereo 48k, 10 s: 13.404 ms per second of media (best of 3)
+PROFILE dev wav stereo 44.1k, 10 s: 12.583 ms per second of media (best of 3)
+PROFILE dev pattern 320x240 + pcm mono 48k mp4, 10 s: 65.781 ms per second of media (best of 3)
+PROFILE dev pattern 320x240 + pcm mono 48k mkv, 10 s: 66.385 ms per second of media (best of 3)
+== ALL-new-release-1 (built from: /home/user/exec/striahostroads/handlers/stria)
+PROFILE release test pattern 1280x720 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 1.766, old planes 1.759, road RGBA 1.761, road planes 1.761; fill alone 0.149; road RGBA / old RGBA 1.00x, road planes / old planes 1.00x; open to first frame ms: old 1.82/1.80, road 1.80/1.86
+PROFILE release test pattern 1920x1080 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 4.045, old planes 3.977, road RGBA 4.030, road planes 3.975; fill alone 0.357; road RGBA / old RGBA 1.00x, road planes / old planes 1.00x; open to first frame ms: old 4.12/4.06, road 4.07/4.05
+PROFILE release H.264 1280x720 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 12.750, old planes 5.969, road RGBA 12.820, road planes 6.008; fill alone 0.125; road RGBA / old RGBA 1.01x, road planes / old planes 1.01x; open to first frame ms: old 9.42/2.63, road 9.75/2.59
+PROFILE release H.264 1920x1080 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 29.989, old planes 13.746, road RGBA 29.862, road planes 13.777; fill alone 0.566; road RGBA / old RGBA 1.00x, road planes / old planes 1.00x; open to first frame ms: old 21.97/5.75, road 21.27/5.61
+PROFILE release video 640x360 fmp4, 10 s: 10.916 ms per second of media (best of 3)
+PROFILE release video 320x240 + pcm 48k fmp4, 10 s: 4.369 ms per second of media (best of 3)
+PROFILE release pattern 320x240 + pcm 48k mp4, 60 s: 0.889 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE release pattern 1280x720, 10 s: 8.827 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE release H.264 1280x720, 10 s: 42.111 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE release wav stereo 48k, 10 s: 1.207 ms per second of media (best of 3)
+PROFILE release wav stereo 44.1k, 10 s: 1.109 ms per second of media (best of 3)
+PROFILE release pattern 320x240 + pcm mono 48k mp4, 10 s: 4.006 ms per second of media (best of 3)
+PROFILE release pattern 320x240 + pcm mono 48k mkv, 10 s: 3.994 ms per second of media (best of 3)
+== ALL-new-release-2 (built from: /home/user/exec/striahostroads/handlers/stria)
+PROFILE release test pattern 1280x720 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 1.680, old planes 1.676, road RGBA 1.680, road planes 1.689; fill alone 0.126; road RGBA / old RGBA 1.00x, road planes / old planes 1.01x; open to first frame ms: old 1.71/1.70, road 1.73/1.72
+PROFILE release test pattern 1920x1080 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 4.057, old planes 4.032, road RGBA 4.035, road planes 4.043; fill alone 0.343; road RGBA / old RGBA 0.99x, road planes / old planes 1.00x; open to first frame ms: old 4.11/4.11, road 4.05/4.09
+PROFILE release H.264 1280x720 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 12.815, old planes 6.005, road RGBA 12.929, road planes 6.038; fill alone 0.125; road RGBA / old RGBA 1.01x, road planes / old planes 1.01x; open to first frame ms: old 9.43/2.62, road 9.71/2.56
+PROFILE release H.264 1920x1080 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 30.570, old planes 14.145, road RGBA 30.858, road planes 13.858; fill alone 0.489; road RGBA / old RGBA 1.01x, road planes / old planes 0.98x; open to first frame ms: old 21.51/6.26, road 21.08/5.91
+PROFILE release video 640x360 fmp4, 10 s: 9.895 ms per second of media (best of 3)
+PROFILE release video 320x240 + pcm 48k fmp4, 10 s: 4.276 ms per second of media (best of 3)
+PROFILE release pattern 320x240 + pcm 48k mp4, 60 s: 0.971 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE release pattern 1280x720, 10 s: 9.727 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE release H.264 1280x720, 10 s: 43.826 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE release wav stereo 48k, 10 s: 1.226 ms per second of media (best of 3)
+PROFILE release wav stereo 44.1k, 10 s: 1.109 ms per second of media (best of 3)
+PROFILE release pattern 320x240 + pcm mono 48k mp4, 10 s: 3.992 ms per second of media (best of 3)
+PROFILE release pattern 320x240 + pcm mono 48k mkv, 10 s: 4.010 ms per second of media (best of 3)
+== ALL-old-dev-1 (built from: /root/unaos-bench/scratch/cloud/wave36/striahostroads/oldtree/handlers/stria)
+PROFILE dev test pattern 1280x720 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 23.975, old planes 23.603, road RGBA 24.985, road planes 24.709; fill alone 0.134; road RGBA / old RGBA 1.04x, road planes / old planes 1.05x; open to first frame ms: old 98.22/99.06, road 25.03/25.09
+PROFILE dev test pattern 1920x1080 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 55.831, old planes 57.207, road RGBA 58.272, road planes 56.873; fill alone 0.388; road RGBA / old RGBA 1.04x, road planes / old planes 0.99x; open to first frame ms: old 244.65/232.50, road 68.39/66.04
+PROFILE dev H.264 1280x720 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 110.322, old planes 77.369, road RGBA 115.036, road planes 114.951; fill alone 0.168; road RGBA / old RGBA 1.04x, road planes / old planes 1.49x; open to first frame ms: old 327.65/294.08, road 77.97/78.86
+PROFILE dev H.264 1920x1080 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 249.334, old planes 173.687, road RGBA 258.733, road planes 258.604; fill alone 0.510; road RGBA / old RGBA 1.04x, road planes / old planes 1.49x; open to first frame ms: old 738.16/661.69, road 177.96/176.30
+PROFILE dev video 640x360 fmp4, 10 s: 164.344 ms per second of media (best of 3)
+PROFILE dev video 320x240 + pcm 48k fmp4, 10 s: 64.548 ms per second of media (best of 3)
+PROFILE dev pattern 320x240 + pcm 48k mp4, 60 s: 34.140 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE dev pattern 1280x720, 10 s: 221.600 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE dev H.264 1280x720, 10 s: 709.799 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE dev wav stereo 48k, 10 s: 10.717 ms per second of media (best of 3)
+PROFILE dev wav stereo 44.1k, 10 s: 9.573 ms per second of media (best of 3)
+PROFILE dev pattern 320x240 + pcm mono 48k mp4, 10 s: 62.638 ms per second of media (best of 3)
+PROFILE dev pattern 320x240 + pcm mono 48k mkv, 10 s: 62.838 ms per second of media (best of 3)
+== ALL-old-dev-2 (built from: /root/unaos-bench/scratch/cloud/wave36/striahostroads/oldtree/handlers/stria)
+PROFILE dev test pattern 1280x720 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 23.708, old planes 23.677, road RGBA 24.782, road planes 24.788; fill alone 0.130; road RGBA / old RGBA 1.05x, road planes / old planes 1.05x; open to first frame ms: old 98.45/98.68, road 25.24/25.92
+PROFILE dev test pattern 1920x1080 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 56.386, old planes 56.244, road RGBA 57.648, road planes 57.292; fill alone 0.316; road RGBA / old RGBA 1.02x, road planes / old planes 1.02x; open to first frame ms: old 234.49/234.36, road 67.37/64.72
+PROFILE dev H.264 1280x720 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 110.551, old planes 76.729, road RGBA 115.274, road planes 114.687; fill alone 0.267; road RGBA / old RGBA 1.04x, road planes / old planes 1.49x; open to first frame ms: old 324.95/294.56, road 78.57/77.49
+PROFILE dev H.264 1920x1080 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 259.878, old planes 183.766, road RGBA 263.747, road planes 273.238; fill alone 0.603; road RGBA / old RGBA 1.01x, road planes / old planes 1.49x; open to first frame ms: old 757.04/722.25, road 172.61/179.70
+PROFILE dev video 640x360 fmp4, 10 s: 163.343 ms per second of media (best of 3)
+PROFILE dev video 320x240 + pcm 48k fmp4, 10 s: 65.498 ms per second of media (best of 3)
+PROFILE dev pattern 320x240 + pcm 48k mp4, 60 s: 35.031 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE dev pattern 1280x720, 10 s: 226.775 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE dev H.264 1280x720, 10 s: 700.849 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE dev wav stereo 48k, 10 s: 10.640 ms per second of media (best of 3)
+PROFILE dev wav stereo 44.1k, 10 s: 9.655 ms per second of media (best of 3)
+PROFILE dev pattern 320x240 + pcm mono 48k mp4, 10 s: 62.794 ms per second of media (best of 3)
+PROFILE dev pattern 320x240 + pcm mono 48k mkv, 10 s: 65.185 ms per second of media (best of 3)
+== ALL-old-release-1 (built from: /root/unaos-bench/scratch/cloud/wave36/striahostroads/oldtree/handlers/stria)
+PROFILE release test pattern 1280x720 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 1.696, old planes 1.701, road RGBA 1.780, road planes 1.784; fill alone 0.199; road RGBA / old RGBA 1.05x, road planes / old planes 1.05x; open to first frame ms: old 5.91/5.86, road 2.06/2.07
+PROFILE release test pattern 1920x1080 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 5.340, old planes 5.138, road RGBA 3.814, road planes 3.824; fill alone 0.302; road RGBA / old RGBA 0.71x, road planes / old planes 0.74x; open to first frame ms: old 26.69/22.31, road 9.89/9.59
+PROFILE release H.264 1280x720 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 12.539, old planes 5.660, road RGBA 12.819, road planes 12.817; fill alone 0.226; road RGBA / old RGBA 1.02x, road planes / old planes 2.26x; open to first frame ms: old 28.09/21.23, road 9.97/9.81
+PROFILE release H.264 1920x1080 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 27.832, old planes 13.116, road RGBA 28.924, road planes 29.073; fill alone 0.491; road RGBA / old RGBA 1.04x, road planes / old planes 2.22x; open to first frame ms: old 62.62/46.29, road 22.08/23.21
+PROFILE release video 640x360 fmp4, 10 s: 11.495 ms per second of media (best of 3)
+PROFILE release video 320x240 + pcm 48k fmp4, 10 s: 4.299 ms per second of media (best of 3)
+PROFILE release pattern 320x240 + pcm 48k mp4, 60 s: 1.871 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE release pattern 1280x720, 10 s: 11.432 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE release H.264 1280x720, 10 s: 55.476 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE release wav stereo 48k, 10 s: 0.876 ms per second of media (best of 3)
+PROFILE release wav stereo 44.1k, 10 s: 0.778 ms per second of media (best of 3)
+PROFILE release pattern 320x240 + pcm mono 48k mp4, 10 s: 3.860 ms per second of media (best of 3)
+PROFILE release pattern 320x240 + pcm mono 48k mkv, 10 s: 3.875 ms per second of media (best of 3)
+== ALL-old-release-2 (built from: /root/unaos-bench/scratch/cloud/wave36/striahostroads/oldtree/handlers/stria)
+PROFILE release test pattern 1280x720 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 1.878, old planes 1.871, road RGBA 1.970, road planes 1.964; fill alone 0.206; road RGBA / old RGBA 1.05x, road planes / old planes 1.05x; open to first frame ms: old 6.30/6.14, road 2.25/2.30
+PROFILE release test pattern 1920x1080 (RGBA codec): frames old 50 road 50; ms/frame after the first: old RGBA 6.173, old planes 6.125, road RGBA 4.488, road planes 4.517; fill alone 0.380; road RGBA / old RGBA 0.73x, road planes / old planes 0.74x; open to first frame ms: old 28.11/25.18, road 12.87/11.62
+PROFILE release H.264 1280x720 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 12.711, old planes 5.786, road RGBA 13.027, road planes 13.221; fill alone 0.220; road RGBA / old RGBA 1.02x, road planes / old planes 2.28x; open to first frame ms: old 28.79/21.55, road 10.32/10.30
+PROFILE release H.264 1920x1080 (I420): frames old 50 road 50; ms/frame after the first: old RGBA 28.826, old planes 13.053, road RGBA 29.766, road planes 30.497; fill alone 0.319; road RGBA / old RGBA 1.03x, road planes / old planes 2.34x; open to first frame ms: old 66.57/49.55, road 22.40/22.57
+PROFILE release video 640x360 fmp4, 10 s: 10.320 ms per second of media (best of 3)
+PROFILE release video 320x240 + pcm 48k fmp4, 10 s: 3.970 ms per second of media (best of 3)
+PROFILE release pattern 320x240 + pcm 48k mp4, 60 s: 1.915 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE release pattern 1280x720, 10 s: 11.892 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE release H.264 1280x720, 10 s: 56.413 ms per seek to its first picture (best of 3, 11 targets)
+PROFILE release wav stereo 48k, 10 s: 0.845 ms per second of media (best of 3)
+PROFILE release wav stereo 44.1k, 10 s: 0.778 ms per second of media (best of 3)
+PROFILE release pattern 320x240 + pcm mono 48k mp4, 10 s: 3.909 ms per second of media (best of 3)
+PROFILE release pattern 320x240 + pcm mono 48k mkv, 10 s: 3.896 ms per second of media (best of 3)

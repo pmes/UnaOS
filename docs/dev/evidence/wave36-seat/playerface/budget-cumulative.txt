@@ -1,0 +1,36 @@
+== release: best of 2 rounds, old (1e535c03d) / new (worktree), new/old
+video test pattern 1280x720 (RGBA codec) RGBA               1.696     1.680  0.99x
+video test pattern 1280x720 (RGBA codec) planes             1.701     1.676  0.99x
+video test pattern 1920x1080 (RGBA codec) RGBA              5.340     4.045  0.76x
+video test pattern 1920x1080 (RGBA codec) planes            5.138     3.977  0.77x
+video H.264 1280x720 (I420) RGBA                           12.539    12.750  1.02x
+video H.264 1280x720 (I420) planes                          5.660     5.969  1.05x  OVER
+video H.264 1920x1080 (I420) RGBA                          27.832    29.989  1.08x  OVER
+video H.264 1920x1080 (I420) planes                        13.053    13.746  1.05x  OVER
+live video 640x360 fmp4, 10 s                              10.320     9.895  0.96x
+live video 320x240 + pcm 48k fmp4, 10 s                     3.970     4.276  1.08x  OVER
+seek pattern 320x240 + pcm 48k mp4, 60 s                    1.871     0.889  0.48x
+seek pattern 1280x720, 10 s                                11.432     8.827  0.77x
+seek H.264 1280x720, 10 s                                  55.476    42.111  0.76x
+sound wav stereo 48k, 10 s                                  0.845     1.207  1.43x  OVER
+sound wav stereo 44.1k, 10 s                                0.778     1.109  1.43x  OVER
+sound pattern 320x240 + pcm mono 48k mp4, 10 s              3.860     3.992  1.03x
+sound pattern 320x240 + pcm mono 48k mkv, 10 s              3.875     3.994  1.03x
+== dev: best of 2 rounds, old (1e535c03d) / new (worktree), new/old
+video test pattern 1280x720 (RGBA codec) RGBA              23.708    27.103  1.14x  OVER
+video test pattern 1280x720 (RGBA codec) planes            23.603    26.955  1.14x  OVER
+video test pattern 1920x1080 (RGBA codec) RGBA             55.831    60.263  1.08x  OVER
+video test pattern 1920x1080 (RGBA codec) planes           56.244    62.461  1.11x  OVER
+video H.264 1280x720 (I420) RGBA                          110.322   116.687  1.06x  OVER
+video H.264 1280x720 (I420) planes                         76.729    85.903  1.12x  OVER
+video H.264 1920x1080 (I420) RGBA                         249.334   266.857  1.07x  OVER
+video H.264 1920x1080 (I420) planes                       173.687   192.664  1.11x  OVER
+live video 640x360 fmp4, 10 s                             163.343   159.435  0.98x
+live video 320x240 + pcm 48k fmp4, 10 s                    64.548    66.372  1.03x
+seek pattern 320x240 + pcm 48k mp4, 60 s                   34.140    10.858  0.32x
+seek pattern 1280x720, 10 s                               221.600   156.591  0.71x
+seek H.264 1280x720, 10 s                                 700.849   536.094  0.76x
+sound wav stereo 48k, 10 s                                 10.640    13.404  1.26x  OVER
+sound wav stereo 44.1k, 10 s                                9.573    12.330  1.29x  OVER
+sound pattern 320x240 + pcm mono 48k mp4, 10 s             62.638    65.781  1.05x  OVER
+sound pattern 320x240 + pcm mono 48k mkv, 10 s             62.838    65.619  1.04x

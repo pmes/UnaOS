@@ -54,6 +54,8 @@ struct Session {
     levels: Vec<[f32; 2]>,
     /// AETHERMEDIA2 (SR134): the MediaSource feed of a `mediasource:` session.
     feed: Option<MediaSourceFeed>,
+    /// PLAYERFACE (SR1457): what the last `MediaWaiting` said (the session holds at its buffered end or a gap).
+    waiting: bool,
 }
 
 /// AETHERMEDIA2 (SR134): a `mediasource:` session not yet open (no initialization segment on every
@@ -149,6 +151,11 @@ impl MediaService {
                         let mut sink = BusSink::default();
                         let ticked = s.player.tick(&mut sink);
                         fire_tick(&synapse, url, audio_only, &mut s.levels, s.player.take_levels(), sink.frame); // SR1415: the tick's meters, then its frame
+                        if s.player.waiting() != s.waiting {
+                            // PLAYERFACE (SR1457): the live session's stall, once at each change (HTML `waiting` / `playing`)
+                            s.waiting = s.player.waiting();
+                            synapse.fire(SMessage::MediaWaiting { url: url.clone(), waiting: s.waiting });
+                        }
                         if ticked == Tick::Stopped {
                             // DEMUX-READ-SPANS-PLAYER (SR1436): the file failed under the session: the one MediaError with the
                             // editor's sentence, nothing after it (no frame: the face keeps the last one up beside the words)
@@ -223,7 +230,7 @@ fn open(synapse: &Synapse, url: &str, display_hz: u32, with_audio: bool) -> Opti
                 real_video: i.real_video,
                 audio_clock: i.audio_clock, info,
             });
-            Some(Session { player, _engine: engine, playing: false, ended: false, levels: Vec::new(), feed: None })
+            Some(Session { player, _engine: engine, playing: false, ended: false, levels: Vec::new(), feed: None, waiting: false })
         }
         Err(e) => err(e.to_string()),
     }
@@ -310,7 +317,7 @@ fn poll_feeds(synapse: &Synapse, sessions: &mut HashMap<String, Session>, feeds:
                 if p.play {
                     player.play();
                 }
-                sessions.insert(url, Session { player, _engine: engine, playing: p.play, ended: false, levels: Vec::new(), feed: Some(p.feed) });
+                sessions.insert(url, Session { player, _engine: engine, playing: p.play, ended: false, levels: Vec::new(), feed: Some(p.feed), waiting: false });
             }
             Err(e) => synapse.fire(SMessage::MediaError { url, error: e.to_string() }),
         }

@@ -249,3 +249,85 @@ fn playerface_live_golden_old_player() {
     let first = g.iter().zip(&w).position(|(a, b)| a != b).or((g.len() != w.len()).then_some(g.len().min(w.len())));
     assert!(first.is_none(), "the live Player differs from its golden at line {:?}:\n got: {:?}\nwant: {:?}", first.map(|i| i + 1), first.and_then(|i| g.get(i)), first.and_then(|i| w.get(i)));
 }
+
+/// PLAYERFACE (SR1457, PLAYER-GAP-RULE, decided): a GAP between buffered ranges STALLS, as HTML does: the clock holds at the
+/// gap's start, the picture holds its frame, `waiting` is true, the sound is silent; an append that fills the gap resumes
+/// it; every frame is shown once and in order. (The old Player ran its clock through a gap, padding silence.)
+#[test]
+fn playerface_live_a_gap_stalls_until_it_is_filled() {
+    let file = build::mp4(&[build::test_pattern_track(1, 160, 120, 25, 75, 25)], &Mp4Options { fragment: 25, ..Default::default() });
+    let (init, media) = fmp4_segments(&file);
+    assert_eq!(media.len(), 3);
+    let mut s = Session::open(init, media[0].clone(), "video/mp4; codecs=\"utp1\"", false);
+    s.append(media[2].clone()); // seconds 0-1 and 2-3 buffered: a one-second hole at 1 s
+    assert_eq!(s.feed.model.buffered(), vec![(0, 1_000_000_000), (2_000_000_000, 3_000_000_000)]);
+    s.run(150);
+    assert!(s.p.waiting(), "held at the gap");
+    let held = s.p.clock_ns();
+    assert!((1_000_000_000 - PERIOD_NS as i64..=1_000_000_000 + PERIOD_NS as i64).contains(&held), "the clock holds at the gap's start, within a refresh: {held}");
+    assert_eq!(s.frames.len(), 25, "frames 0-24, then the hold");
+    s.run(30);
+    assert_eq!(s.p.clock_ns(), held, "the clock does not move in the gap");
+    s.append(media[1].clone()); // the hole filled
+    s.run(10);
+    assert!(!s.p.waiting(), "resumed once the gap is filled");
+    s.end();
+    assert!(s.run(240), "ended after endOfStream");
+    let ords: Vec<String> = s.frames.iter().map(|f| f.split(' ').nth(1).unwrap().to_string()).collect();
+    assert_eq!(ords, (0..75).map(|k| k.to_string()).collect::<Vec<_>>(), "every frame once, in order, across the gap");
+}
+
+/// PLAYERFACE (SR1457): the bus says a live session's stall: `MediaWaiting { waiting: true }` once when it holds at its
+/// buffered end, `{ waiting: false }` once when an append lets it play on; then the frames to `MediaEnded` after
+/// endOfStream. Additive: every other message is as before.
+#[test]
+fn playerface_live_the_bus_says_waiting_then_playing() {
+    use bandy::{SMessage, Synapse};
+    use std::io::Write as _;
+    use std::time::{Duration, Instant};
+    let file = build::mp4(&[build::test_pattern_track(1, 160, 120, 25, 50, 25)], &Mp4Options { fragment: 25, ..Default::default() });
+    let (init, media) = fmp4_segments(&file);
+    let dir = common::fresh_dir("playerface-live", "bus");
+    let journal = dir.join("ms.journal");
+    let mut j = op(Op::AddSourceBuffer { mime: "video/mp4; codecs=\"utp1\"".into() });
+    j.extend(op(Op::Append { sb: 0, bytes: init }));
+    j.extend(op(Op::Append { sb: 0, bytes: media[0].clone() }));
+    std::fs::write(&journal, &j).unwrap();
+    let url = format!("mediasource:{}", journal.display());
+    let synapse = Synapse::new();
+    let mut rx = synapse.subscribe();
+    let _svc = stria::media_bus::MediaService::spawn(synapse.clone(), 60, false);
+    synapse.fire(SMessage::PlayMedia { url: url.clone(), title: String::new(), mime: "video/mp4".into() });
+    let (mut got, mut fed, t0) = (Vec::new(), false, Instant::now());
+    while t0.elapsed() < Duration::from_secs(20) {
+        match rx.try_recv() {
+            Ok(m) => {
+                let waiting = matches!(&m, SMessage::MediaWaiting { waiting: true, .. });
+                let end = matches!(&m, SMessage::MediaEnded { .. } | SMessage::MediaError { .. });
+                if !matches!(m, SMessage::MediaFrame { .. }) {
+                    got.push(m);
+                }
+                if waiting && !fed {
+                    fed = true;
+                    let mut f = std::fs::OpenOptions::new().append(true).open(&journal).unwrap();
+                    f.write_all(&op(Op::Append { sb: 0, bytes: media[1].clone() })).unwrap();
+                    f.write_all(&op(Op::EndOfStream { error: 0 })).unwrap();
+                }
+                if end {
+                    break;
+                }
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    let says: Vec<String> = got
+        .iter()
+        .filter_map(|m| match m {
+            SMessage::MediaWaiting { url: u, waiting } if *u == url => Some(format!("waiting {waiting}")),
+            SMessage::MediaEnded { url: u, .. } if *u == url => Some("ended".into()),
+            SMessage::MediaError { error, .. } => Some(format!("error {error}")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(says, vec!["waiting true", "waiting false", "ended"], "{got:?}");
+}

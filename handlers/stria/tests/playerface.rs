@@ -627,3 +627,17 @@ fn playerface_a_sample_past_full_scale_reaches_the_device_unclamped() {
     let want: Vec<f32> = (0..frames).flat_map(|i| [l(i), r(i)]).collect();
     assert!(heard == want, "every sample the file's own, none clamped");
 }
+
+// ---- PLAYERFACE stage 5 (LEDGER SR1457, the cut): ONE engine ----
+
+/// PLAYERFACE (SR1457): with the old decode road gone, a file the player's engine refuses is refused AT OPEN by the engine's
+/// own words, never half-played: a 9-channel WAV (no downmix maps 9 channels; SR1463 maps 1 to 8).
+#[test]
+fn playerface_a_file_the_engine_refuses_is_refused_at_open_by_name() {
+    let mut w = stria::nle_export::wav_header(48_000, 9, 4800).to_vec();
+    w.extend(std::iter::repeat_n(0u8, 4800 * 9 * 2));
+    let e = Player::open(w, Arc::new(ManualTime::new()), None, DISPLAY_HZ).err().expect("refused");
+    let words = e.to_string();
+    assert!(words.starts_with("no playable track: the player's engine refuses it: "), "{words}");
+    assert!(words.contains("9 channels"), "the engine's own reason: {words}");
+}

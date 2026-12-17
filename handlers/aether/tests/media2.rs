@@ -319,6 +319,39 @@ fn rate_range_video_frame_callback_and_refusals() {
     assert_eq!(eval(&mut e, "log.slice(1).sort().join(' ')"), "capture:NotSupportedError enabled:false pip:NotSupportedError");
 }
 
+/// PLAYERFACE (SR1457): Stria's player says it holds (`MediaWaiting { waiting: true }`: a live stream at its buffered end
+/// or a gap) and plays on (`false`): a playing element fires HTML's `waiting` once, then `playing` once; a paused element
+/// fires neither; a repeated message adds nothing.
+#[test]
+fn stria_media_waiting_fires_waiting_then_playing_once() {
+    let mut e = load("file:///page/w.html", r#"<html><body><video src="a.mp4"></video><script>window.log = []; var v = document.querySelector('video'); ['waiting', 'playing'].forEach(function (k) { v.addEventListener(k, function () { log.push(k); }); });</script></body></html>"#);
+    let url = e.media_elements()[0].url.clone();
+    let _ = e.take_media_requests();
+    e.on_media_message(&opened(&url, 2_000_000_000));
+    e.on_media_message(&frame(&url, 0));
+    settle(&mut e);
+    eval(&mut e, "v.pause(); log.length = 0;");
+    e.on_media_message(&SMessage::MediaWaiting { url: url.clone(), waiting: true });
+    settle(&mut e);
+    assert_eq!(eval(&mut e, "log.join(' ')"), "", "paused: no waiting");
+    media::note_user_activation(); // a play() the page may start
+    eval(&mut e, "v.play(); log.length = 0;");
+    settle(&mut e);
+    assert_eq!(eval(&mut e, "v.paused"), "false", "playing");
+    e.on_media_message(&frame(&url, 40_000_000)); // the element plays (its owed `playing` fired)
+    settle(&mut e);
+    eval(&mut e, "log.length = 0;");
+    for _ in 0..2 {
+        e.on_media_message(&SMessage::MediaWaiting { url: url.clone(), waiting: true });
+    }
+    settle(&mut e);
+    for _ in 0..2 {
+        e.on_media_message(&SMessage::MediaWaiting { url: url.clone(), waiting: false });
+    }
+    settle(&mut e);
+    assert_eq!(eval(&mut e, "log.join(' ')"), "waiting playing");
+}
+
 // ---- AETHERTESTROOTS (LEDGER SR696): storage under the process root (named tail block) ----
 
 /// Re-roots this binary's storage (and the font index) under cargo's target tmp dir before its first engine.
