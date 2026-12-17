@@ -15,6 +15,13 @@
 //! count, is refused ([`accept`]); a smaller one is centred in the box, never stretched. The core keeps at most ONE
 //! answer, dropped when the card closes.
 //!
+//! **AMBERTHUMBS (SR1484).** A sound answers with a [`Preview::Strip`] (its waveform: one height a window, at most the
+//! box's width of them) drawn in a row of [`STRIP_H`] px the card reserves under its lines. The same hook is asked for
+//! the treemap's pictured cells (`cells.rs`: pictures and films only, cells of at least `CELL_MIN_W x CELL_MIN_H`, the
+//! visible ones nearest the pointer first), each at its own picture area; [`Previews::pass`] opens each frame pass, so
+//! a face knows what is still wanted and stops the rest. The pictures themselves are made by `thumb_core` in the face's
+//! worker: this core still never reads a file's contents.
+//!
 //! **The size never jumps.** The card's rectangle is fixed when it appears: the preview box (a picture's or a
 //! film's, at the TOP: the picture is the context) and the lines a length or a text head will need are reserved
 //! before any answer, so the answer only fills them.
@@ -33,6 +40,8 @@ use crate::words;
 /// The preview box (pixels): the size every still is asked at.
 pub const BOX_W: u32 = 160;
 pub const BOX_H: u32 = 120;
+/// AMBERTHUMBS (SR1484): a sound's strip row, under its lines (its width is the box's).
+pub const STRIP_H: i32 = 28;
 /// A text head: at most this many bytes, and lines shown.
 pub const MAX_BYTES: u32 = 2048;
 pub const MAX_LINES: u16 = 6;
@@ -81,6 +90,8 @@ pub enum Preview {
     Still { still: Still, length_ns: Option<u64> },
     /// A sound's length.
     Length(u64),
+    /// AMBERTHUMBS (SR1484): a sound's strip (one height 0..=255 a window, at most `max_w` of them) and its length.
+    Strip { peaks: Vec<u8>, length_ns: u64 },
     /// A text's first lines.
     Lines(Vec<String>),
     /// No preview (the card is complete without one; a refusal is this, with no words of its own).
@@ -90,6 +101,9 @@ pub enum Preview {
 /// The preview hook a face implements (the host over its media handlers' roads; UnaOS over Quick Look's).
 pub trait Previews {
     fn preview(&mut self, ask: &Ask) -> Preview;
+    /// AMBERTHUMBS (SR1484): a frame pass begins; the asks that follow are everything still wanted (a face stops the
+    /// work for anything not asked again).
+    fn pass(&mut self) {}
 }
 
 /// The kind of preview a file named `name` would have, from type_core's one table.
@@ -117,6 +131,7 @@ pub fn accept(ask: &Ask, p: Preview) -> Preview {
             Preview::None
         }
         Preview::Lines(l) => Preview::Lines(l.into_iter().take(ask.max_lines as usize).collect()),
+        Preview::Strip { ref peaks, .. } if peaks.is_empty() || peaks.len() > ask.max_w as usize => Preview::None,
         p => p,
     }
 }
@@ -142,6 +157,10 @@ impl Content {
     /// The preview box sits at the TOP (a picture, a film: the picture is the context).
     pub fn box_top(&self) -> bool {
         matches!(self.kind, Some(PreviewKind::Picture | PreviewKind::Film))
+    }
+    /// AMBERTHUMBS (SR1484): a strip row is reserved under the lines (a sound).
+    pub fn strip(&self) -> bool {
+        self.kind == Some(PreviewKind::Sound)
     }
     /// Lines reserved under the facts for what a preview answers with.
     pub fn reserved(&self) -> usize {
@@ -307,6 +326,12 @@ pub fn content(u: &Usage, item: &Item, view_total: u64) -> Content {
             if let Some(t) = n.trashed_at {
                 facts.push(format!("Moved to the Trash {}", words::ago(t, now)));
             }
+            // AMBERTHUMBS (SR1484, C5): what is never opened says so (the scan does not read where a link points).
+            match n.kind {
+                NodeKind::Link => facts.push(String::from("A link to another place; it is shown here, never followed.")),
+                NodeKind::Other => facts.push(String::from("A special file (a device, a pipe or a socket); it is never opened.")),
+                _ => {}
+            }
             facts.push(removal(u, i));
             let kind = if n.kind == NodeKind::File { kind_of(&n.name) } else { None };
             Content { title, facts, kind, path: kind.map(|_| n.path.clone()) }
@@ -363,6 +388,8 @@ pub struct Layout {
     /// Where the reserved lines start, relative to the card's corner.
     pub reserved_y: i32,
     pub reserved: usize,
+    /// AMBERTHUMBS (SR1484): the strip row, relative to the card's corner (zero-size when the kind has none).
+    pub strip: Rect,
 }
 
 /// Lay `c` out for a view `view_w` wide (characters measured as [`words::CHAR_PX`] each: the layout does not
@@ -386,7 +413,14 @@ pub fn layout(c: &Content, view_w: i32) -> Layout {
     let reserved_y = y;
     let reserved = c.reserved();
     y += reserved as i32 * LINE;
-    Layout { w, h: y + PAD, chars, title, facts, boxr, reserved_y, reserved }
+    let strip = if c.strip() {
+        let r = Rect::new(PAD, y + GAP / 2, (BOX_W as i32).min(inner), STRIP_H);
+        y += STRIP_H + GAP / 2;
+        r
+    } else {
+        Rect::new(PAD, y, 0, 0)
+    };
+    Layout { w, h: y + PAD, chars, title, facts, boxr, reserved_y, reserved, strip }
 }
 
 /// Where a `w x h` card opens near `anchor`, describing `cell`, inside `view`. Tried in order: right-below,

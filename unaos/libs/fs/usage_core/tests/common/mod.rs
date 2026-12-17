@@ -220,3 +220,57 @@ pub fn fill_to(fs: &mut UnaFS<MemDevice>, left: u64) {
     }
     fs.set_versioning(true);
 }
+
+// ---- the frames for Peter (moved here from tests/card.rs by AMBERTHUMBS SR1484: cards and cells share them) ----
+
+/// The words drawn by the kernel's own text engine with the repo's Inter (the labelled frames; never pinned).
+pub struct FontText(font_core::ui::Engine<'static>);
+
+impl FontText {
+    pub fn new() -> FontText {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../fonts/inter/InterVariable.ttf");
+        let bytes: &'static [u8] = Box::leak(std::fs::read(path).expect("fonts/inter").into_boxed_slice());
+        let mut e = font_core::ui::Engine::new(8 << 20);
+        e.set_px_per_pt(1.0);
+        e.add_face("Inter", font_core::ui::Role::Sans, false, font_core::Font::parse(bytes).unwrap());
+        FontText(e)
+    }
+}
+
+impl usage_core::face::Text for FontText {
+    fn text(&mut self, px: &mut [u8], w: u32, h: u32, s: &str, x: i32, baseline: i32, rgba: [u8; 4], clip: (i32, i32)) {
+        let ink = ((rgba[0] as u32) << 16) | ((rgba[1] as u32) << 8) | rgba[2] as u32;
+        let style = font_core::ui::Style::new(font_core::ui::Role::Sans, false, 11.0);
+        let mut put = |qx: i32, qy: i32, a: u8| {
+            if qx < clip.0 || qx >= clip.1 || qx < 0 || qy < 0 || qx as u32 >= w || qy as u32 >= h {
+                return;
+            }
+            let o = ((qy as u32 * w + qx as u32) * 4) as usize;
+            for k in 0..3 {
+                let (fg, bg) = (rgba[k] as u32, px[o + k] as u32);
+                px[o + k] = ((fg * a as u32 + bg * (255 - a as u32) + 127) / 255) as u8;
+            }
+        };
+        self.0.draw_with(s.as_bytes(), style, x as f32, baseline as f32, Some(clip.1 as f32), None, ink, &mut put);
+    }
+    fn width(&mut self, s: &str) -> Option<i32> {
+        Some(self.0.measure(s.as_bytes(), font_core::ui::Style::new(font_core::ui::Role::Sans, false, 11.0)).ceil() as i32)
+    }
+}
+
+/// A frame as PNG, by pixel_core's own encoder.
+pub fn png(px: &[u8], w: i32, h: i32) -> Vec<u8> {
+    let mut e = pixel_core::png::encode::PngEncoder::new_rgba(w as u32, h as u32).unwrap();
+    let (mut out, mut piece) = (Vec::new(), Vec::new());
+    for row in px.chunks(w as usize * 4) {
+        e.push_row(row).unwrap();
+        while e.next_piece(&mut piece) {
+            out.extend_from_slice(&piece);
+        }
+    }
+    e.finish().unwrap();
+    while e.next_piece(&mut piece) {
+        out.extend_from_slice(&piece);
+    }
+    out
+}

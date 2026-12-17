@@ -212,6 +212,8 @@ pub struct Face {
     hover_since: u64,
     hover_at: (i32, i32),
     hover_rect: Rect,
+    /// AMBERTHUMBS (SR1484): the pictured cells' answers by path, with the area each was asked at (cells.rs).
+    pub(crate) pics: alloc::collections::BTreeMap<String, (Rect, Option<Preview>)>,
 }
 
 impl Face {
@@ -240,6 +242,7 @@ impl Face {
             hover_since: 0,
             hover_at: (0, 0),
             hover_rect: Rect::default(),
+            pics: alloc::collections::BTreeMap::new(),
         };
         f.relayout();
         f
@@ -711,8 +714,21 @@ impl Face {
     }
 
     /// The face's frame pass: ask the preview hook for the card on screen, until it answers (Pending asks again
-    /// next pass; any other answer is kept and never asked again). True when the card changed.
+    /// next pass; any other answer is kept and never asked again), then for the pictured cells on screen (cells.rs,
+    /// AMBERTHUMBS SR1484), after [`Previews::pass`] opens the pass. True when the card or a cell changed.
     pub fn poll(&mut self, previews: &mut dyn Previews) -> bool {
+        previews.pass();
+        let card = self.poll_card(previews);
+        let cells = self.poll_cells(previews);
+        card || cells
+    }
+
+    /// Where the pointer last was (the pictured cells nearest it are asked first).
+    pub fn pointer(&self) -> (i32, i32) {
+        self.hover_at
+    }
+
+    fn poll_card(&mut self, previews: &mut dyn Previews) -> bool {
         let Some(c) = self.card.as_mut() else { return false };
         let (Some(kind), Some(path)) = (c.content.kind, c.content.path.clone()) else { return false };
         if matches!(c.answer, Some(ref a) if *a != Preview::Pending) {
@@ -999,6 +1015,8 @@ pub fn paint(f: &Face, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
         fill(&mut px, w, h, r, col);
         frame(&mut px, w, h, r, 1, tok(if c.cell.depth == 0 { p::LINE_STRONG } else { p::LINE_SUBTLE }, d));
     }
+    // AMBERTHUMBS (SR1484): the pictured cells, inside their margin, before any frame is drawn over the map.
+    crate::cells::paint_pictures(f, &mut px, w, h);
     for c in &f.cells {
         let r = c.cell.rect;
         let sel = f.path_of(c.item.target).is_some_and(|q| f.selected.contains(q)) && matches!(c.item.target, Target::Node(_));
@@ -1114,7 +1132,11 @@ fn paint_card(f: &Face, c: &Card, px: &mut [u8], w: i32, h: i32, labels: Option<
     let l = &c.layout;
     if l.boxr.w > 0 {
         let b = Rect::new(r.x + l.boxr.x, r.y + l.boxr.y, l.boxr.w, l.boxr.h);
-        fill(px, w, h, b, tok(p::SURFACE_SUNKEN, d));
+        // AMBERTHUMBS (SR1484): no picture is words only: the box keeps its room in the card's own colour, never an
+        // empty frame standing for a broken picture.
+        if c.answer != Some(Preview::None) {
+            fill(px, w, h, b, tok(p::SURFACE_SUNKEN, d));
+        }
         if let Some(Preview::Still { still, .. }) = &c.answer {
             // Centred, 1:1, never stretched.
             let (sw, sh) = (still.w as i32, still.h as i32);
@@ -1133,6 +1155,21 @@ fn paint_card(f: &Face, c: &Card, px: &mut [u8], w: i32, h: i32, labels: Option<
             }
         }
     }
+    if l.strip.w > 0 {
+        // AMBERTHUMBS (SR1484): a sound's strip, one bar a window, centred on the row's middle line.
+        let s = Rect::new(r.x + l.strip.x, r.y + l.strip.y, l.strip.w, l.strip.h);
+        if !matches!(c.answer, Some(Preview::None | Preview::Length(_))) {
+            fill(px, w, h, s, tok(p::SURFACE_SUNKEN, d));
+        }
+        if let Some(Preview::Strip { peaks, .. }) = &c.answer {
+            let n = peaks.len() as i32;
+            for (k, &v) in peaks.iter().enumerate() {
+                let (x0, x1) = (s.x + k as i32 * s.w / n, s.x + (k as i32 + 1) * s.w / n);
+                let bh = ((v as i32 * (s.h - 4)) / 255).max(1);
+                fill(px, w, h, Rect::new(x0, s.y + (s.h - bh) / 2, (x1 - x0 - 1).max(1), bh), rgba(p::ACCENTS[0]));
+            }
+        }
+    }
     let Some(t) = labels else { return };
     let (ink, ink2) = (tok(p::TEXT_PRIMARY, d), tok(p::TEXT_SECONDARY, d));
     let clip = (r.x + PAD_X, r.x + r.w - PAD_X);
@@ -1148,7 +1185,7 @@ fn paint_card(f: &Face, c: &Card, px: &mut [u8], w: i32, h: i32, labels: Option<
     }
     let mut y = r.y + l.reserved_y;
     let more: Vec<String> = match (&c.answer, c.content.kind) {
-        (Some(Preview::Still { length_ns: Some(n), .. }) | Some(Preview::Length(n)), _) => alloc::vec![format!("Length {}", card::length(*n))],
+        (Some(Preview::Still { length_ns: Some(n), .. }) | Some(Preview::Length(n)) | Some(Preview::Strip { length_ns: n, .. }), _) => alloc::vec![format!("Length {}", card::length(*n))],
         (Some(Preview::Lines(ls)), _) => ls.iter().map(|s| words::shorten_end(s, l.chars)).collect(),
         (None | Some(Preview::Pending), Some(card::PreviewKind::Film | card::PreviewKind::Sound)) => alloc::vec![String::from("Length \u{2026}")],
         _ => Vec::new(),

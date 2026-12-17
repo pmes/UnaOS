@@ -34,6 +34,7 @@ extern crate alloc;
 
 pub mod candidates;
 pub mod card;
+pub mod cells; // AMBERTHUMBS (SR1484): which cells show a picture, where, and asking for them
 pub mod class;
 pub mod face;
 pub mod fit;

@@ -75,10 +75,21 @@ fn rest_on(f: &mut Face, path: &str, t: &mut u64) {
 struct Rec {
     asks: Vec<Ask>,
     script: VecDeque<Preview>,
+    /// AMBERTHUMBS (SR1484): the pictured cells' asks (each at its cell's own area), answered with no picture here.
+    cells: Vec<Ask>,
+}
+
+/// The card's ask is at the card's box (a picture's, a film's) or for a sound or a text; a cell's is at its own area.
+fn card_ask(a: &Ask) -> bool {
+    (a.max_w, a.max_h) == (card::BOX_W, card::BOX_H) || matches!(a.kind, PreviewKind::Sound | PreviewKind::Text)
 }
 
 impl Previews for Rec {
     fn preview(&mut self, a: &Ask) -> Preview {
+        if !card_ask(a) {
+            self.cells.push(a.clone());
+            return Preview::None;
+        }
         self.asks.push(a.clone());
         self.script.pop_front().unwrap_or(Preview::None)
     }
@@ -205,9 +216,12 @@ fn c2_the_card_waits_for_the_pointer_to_rest() {
 #[test]
 fn c3_the_preview_arrives_without_moving_the_card() {
     let mut f = face_in(&["/home", "/home/una", "/home/una/Media"]);
-    let mut rec = Rec { asks: Vec::new(), script: VecDeque::from([Preview::Pending, Preview::Still { still: still(100, 60, [200, 40, 40]), length_ns: None }]) };
-    // Nothing is asked before a card shows.
-    assert!(!f.poll(&mut rec));
+    let mut rec = Rec { asks: Vec::new(), cells: Vec::new(), script: VecDeque::from([Preview::Pending, Preview::Still { still: still(100, 60, [200, 40, 40]), length_ns: None }]) };
+    // Nothing is asked for a card before a card shows (the pictured cells on screen are: SR1484, cells.rs).
+    f.poll(&mut rec);
+    assert!(rec.asks.is_empty());
+    assert!(!rec.cells.is_empty(), "the map's pictured cells are asked for");
+    assert!(!f.poll(&mut rec), "a cell answered once is not asked again");
     let mut t = 0;
     rest_on(&mut f, "/home/una/Media/photo.jpg", &mut t);
     assert!(rec.asks.is_empty(), "nothing before the face's frame pass");
@@ -362,40 +376,6 @@ fn c7_the_list_offers_only_what_frees_something() {
 
 // ---- the frames for Peter: the card on each kind, while waiting and after, and at the edges ----
 
-struct FontText(font_core::ui::Engine<'static>);
-
-impl FontText {
-    fn new() -> FontText {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../fonts/inter/InterVariable.ttf");
-        let bytes: &'static [u8] = Box::leak(std::fs::read(path).expect("fonts/inter").into_boxed_slice());
-        let mut e = font_core::ui::Engine::new(8 << 20);
-        e.set_px_per_pt(1.0);
-        e.add_face("Inter", font_core::ui::Role::Sans, false, font_core::Font::parse(bytes).unwrap());
-        FontText(e)
-    }
-}
-
-impl Text for FontText {
-    fn text(&mut self, px: &mut [u8], w: u32, h: u32, s: &str, x: i32, baseline: i32, rgba: [u8; 4], clip: (i32, i32)) {
-        let ink = ((rgba[0] as u32) << 16) | ((rgba[1] as u32) << 8) | rgba[2] as u32;
-        let style = font_core::ui::Style::new(font_core::ui::Role::Sans, false, 11.0);
-        let mut put = |qx: i32, qy: i32, a: u8| {
-            if qx < clip.0 || qx >= clip.1 || qx < 0 || qy < 0 || qx as u32 >= w || qy as u32 >= h {
-                return;
-            }
-            let o = ((qy as u32 * w + qx as u32) * 4) as usize;
-            for k in 0..3 {
-                let (fg, bg) = (rgba[k] as u32, px[o + k] as u32);
-                px[o + k] = ((fg * a as u32 + bg * (255 - a as u32) + 127) / 255) as u8;
-            }
-        };
-        self.0.draw_with(s.as_bytes(), style, x as f32, baseline as f32, Some(clip.1 as f32), None, ink, &mut put);
-    }
-    fn width(&mut self, s: &str) -> Option<i32> {
-        Some(self.0.measure(s.as_bytes(), font_core::ui::Style::new(font_core::ui::Role::Sans, false, 11.0)).ceil() as i32)
-    }
-}
-
 /// A test preview hook: a synthetic picture (a gradient), a film's poster (bands) and length, a sound's length, a
 /// text's first lines. It answers Pending once per item first, the way a real road answers while it works.
 struct Synth {
@@ -404,6 +384,10 @@ struct Synth {
 
 impl Previews for Synth {
     fn preview(&mut self, a: &Ask) -> Preview {
+        // These frames are the card's (AMBERHOVER's): a pictured cell's ask (SR1484) has no picture here.
+        if !card_ask(a) {
+            return Preview::None;
+        }
         if self.seen.insert(a.path.clone()) {
             return Preview::Pending;
         }
@@ -427,22 +411,6 @@ impl Previews for Synth {
             ]),
         }
     }
-}
-
-fn png(px: &[u8], w: i32, h: i32) -> Vec<u8> {
-    let mut e = pixel_core::png::encode::PngEncoder::new_rgba(w as u32, h as u32).unwrap();
-    let (mut out, mut piece) = (Vec::new(), Vec::new());
-    for row in px.chunks(w as usize * 4) {
-        e.push_row(row).unwrap();
-        while e.next_piece(&mut piece) {
-            out.extend_from_slice(&piece);
-        }
-    }
-    e.finish().unwrap();
-    while e.next_piece(&mut piece) {
-        out.extend_from_slice(&piece);
-    }
-    out
 }
 
 #[test]
