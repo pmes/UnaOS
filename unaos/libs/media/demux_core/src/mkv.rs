@@ -936,14 +936,22 @@ fn colour_master(data: &[u8], e: &El) -> Option<crate::colour::Colour> {
 
 /// STRIACHAPTERSMKV (SR9096): the file's chapters as (start ns, title), sorted by start; empty when it has none.
 pub fn chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPTERSRANGE (SR9121): a ranged chapter's ChapterTimeEnd (ns) too, None without one
+    chapters_in(&mut Fetch::slice(data)).unwrap_or_default() // NLE-FROM-MEDIA-AT (SR1529): the bytes in hand, which never fault
+}
+
+/// NLE-FROM-MEDIA-AT (LEDGER SR1529): [`chapters`]' one walk through the window (bytes or a source): a read fault is the
+/// answer (never "no chapters"); any other refusal ends the walk with the chapters found, as before. The Chapters
+/// element is read as one region and its atoms parsed there.
+pub(crate) fn chapters_in(f: &mut Fetch) -> Result<Vec<(i64, String, Option<i64>)>, Error> {
     let mut out = Vec::new();
-    let f = &mut Fetch::slice(data); // DEMUX-READ-SPANS (SR1424): the one walk, over the bytes in hand
-    let Ok((_, seg)) = segment(f) else { return out };
+    let seg = match segment(f) { Ok((_, seg)) => seg, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) };
     let mut p = seg.body;
     while p < seg.end {
-        let Ok(e) = el_at(f, p, seg.end) else { break };
+        let e = match el_at(f, p, seg.end) { Ok(e) => e, Err(e @ Error::Read(_)) => return Err(e), Err(_) => break };
         if e.id == 0x1043_A770 {
-            for ed in kids(data, e.body, e.end).unwrap_or_default().iter().filter(|x| x.id == 0x45B9) {
+            let data = match f.region(e.body, e.end - e.body, "Chapters") { Ok(r) => r, Err(e @ Error::Read(_)) => return Err(e), Err(_) => break };
+            let data = &data[..];
+            for ed in kids(data, 0, data.len()).unwrap_or_default().iter().filter(|x| x.id == 0x45B9) {
                 for atom in kids(data, ed.body, ed.end).unwrap_or_default().iter().filter(|x| x.id == 0xB6) {
                     let parts = kids(data, atom.body, atom.end).unwrap_or_default();
                     let start = parts.iter().find(|x| x.id == 0x91).and_then(|x| uint(data, x).ok()).unwrap_or(0);
@@ -967,7 +975,7 @@ pub fn chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPTE
         p = e.end;
     }
     out.sort_by_key(|c| c.0);
-    out
+    Ok(out)
 }
 
 // ---- DEMUX-LYING (LEDGER SR1422): the times a lying file can overflow (named tail block) ----

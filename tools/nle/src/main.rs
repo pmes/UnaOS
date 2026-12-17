@@ -94,12 +94,23 @@ impl RenderSink for Files {
     }
 }
 
+/// NLE-FROM-MEDIA-AT (LEDGER SR1529): the largest file read whole as an EDL. An EDL is text, a line per event (about 80 to
+/// 300 B): 16 MiB is some 50,000 events and more, past any timeline the editor schedules. A file over it that is not
+/// media by its head is refused by name, never read: a wrong file cannot cost its size in memory.
+const EDL_MAX: u64 = 16 << 20;
 fn load(edl_path: &str, fps: u32, srcs: &[(String, String)]) -> (Timeline, Sources) {
-    let bytes = std::fs::read(edl_path).unwrap_or_else(|e| die(format!("{edl_path}: {e}")));
-    // EDITMAP (SR223): a media file is its own timeline (its edit list over one reel); anything else is an EDL.
-    if let Some(opened) = Sources::from_media("AX", &bytes, fps).unwrap_or_else(|e| die(format!("{edl_path}: {e}"))) {
+    // NLE-FROM-MEDIA-AT (SR1529): the file opened once through its source; a media file (by its head) is its own timeline
+    // (EDITMAP SR223: its edit list over one reel) through the reels' door, never held whole; anything else is an EDL,
+    // read whole only within EDL_MAX.
+    let src = stria::file_at::open(std::path::Path::new(edl_path)).unwrap_or_else(|e| die(format!("{edl_path}: {e}")));
+    if let Some(opened) = Sources::from_media_at("AX", src, fps).unwrap_or_else(|e| die(format!("{edl_path}: {e}"))) {
         return opened;
     }
+    let len = std::fs::metadata(edl_path).map(|m| m.len()).unwrap_or_else(|e| die(format!("{edl_path}: {e}")));
+    if len > EDL_MAX {
+        die(format!("{edl_path}: neither media by its head nor an EDL within {EDL_MAX} B ({len} B): not read"));
+    }
+    let bytes = std::fs::read(edl_path).unwrap_or_else(|e| die(format!("{edl_path}: {e}")));
     let text = String::from_utf8(bytes).unwrap_or_else(|e| die(format!("{edl_path}: {e}")));
     let tl = edl::parse(&text, fps).unwrap_or_else(|e| die(format!("{edl_path}: {e}")));
     let mut sources = Sources::new(&tl);

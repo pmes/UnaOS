@@ -63,3 +63,16 @@ pub fn chapters_of(bytes: &[u8]) -> alloc::vec::Vec<(i64, alloc::string::String,
         None => alloc::vec::Vec::new(),
     }
 }
+
+/// NLE-FROM-MEDIA-AT (LEDGER SR1529): [`chapters_of`] over a source, never the file whole: the same two walks through a
+/// window (`head_max` the default open's), the Chapters element / moov read as one region. A read fault is the answer
+/// (`Error::Read`, a `Busy` the caller's to ask again), never "no chapters"; any other refusal answers what it found.
+pub fn chapters_at(src: &dyn crate::ReadAt) -> Result<alloc::vec::Vec<(i64, alloc::string::String, Option<i64>)>, crate::Error> {
+    let mut f = crate::at::Fetch::source(src, crate::OpenOptions::default().head_max)?;
+    let kind = crate::probe(f.get(0, f.len().min(8))?);
+    match kind {
+        Some(crate::Format::Mp4) => crate::mp4::chapters_in(&mut f),
+        Some(_) => crate::mkv::chapters_in(&mut f),
+        None => Ok(alloc::vec::Vec::new()),
+    }
+}

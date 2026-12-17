@@ -42,3 +42,5 @@ the kernel until it opens over a source; when it does, each row moves first (or 
   poster.rs, SR1527); the kernel mirrors it when it calls thumb_core's `rule` (whose signature is now `&mut Demuxer`).
 - SR1510-PLAYER stopped (SR1528, tablefollow/player.md): the host Player stays on `open_at` for Matroska; the kernel Player
   likewise until NOCUES-EDITOR and DEMUX-NOCUES-LOADMIN land.
+- `demux_core::facts::chapters_at(&dyn ReadAt)` (SR1529) is the chapters of a file over a source, a read fault named: a kernel
+  open over a source reads its chapters through it, never `chapters_of` over the bytes.

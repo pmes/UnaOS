@@ -718,6 +718,27 @@ impl Sources {
         let tl = sources.lay_whole(tl, reel, id)?; let tl = tl.with_chapters(&gneiss_pal::dsp::demux::facts::chapters_of(bytes)); // STRIACHAPTERSMKV (SR9096): the file's chapters (chpl / Matroska Chapters) as point markers (timeline_core tail)
         Ok(Some((tl.link_av(), sources))) // STRIALINKAUTO (SR911): each V1 clip and its equal A1 clip linked, one group per pair (timeline_core lib.rs tail)
     }
+
+    /// NLE-FROM-MEDIA-AT (LEDGER SR1529): [`Sources::from_media`] over a source, never the file whole: its first 64 KiB
+    /// (the probe reads 8 B, the WAV door 12 B, the bare sniff 64 B) decide media, then the reel opens through the reels'
+    /// own door ([`Sources::add_at`]) and its chapters through demux_core's `chapters_at` (a read fault refuses by name,
+    /// a Busy asked again: [`busy_again`]). Not media: `Ok(None)`, nothing more read.
+    pub fn from_media_at(reel: &str, src: Arc<dyn gneiss_pal::dsp::demux::ReadAt>, fps: u32) -> Result<Option<(Timeline, Sources)>, RenderError> {
+        let mut head = vec![0u8; src.len().min(64 << 10) as usize];
+        busy_again(|| crate::file_at::read_exact(&*src, 0, &mut head).map_err(gneiss_pal::dsp::demux::Error::Read)).map_err(|e| RenderError::Demux(e.to_string()))?;
+        let head = &head[..];
+        if gneiss_pal::dsp::demux::probe(head).is_none() && !gneiss_pal::dsp::demux::wav::is_wav(head) && bare_of(head).is_none() {
+            return Ok(None);
+        }
+        let mut tl = Timeline::new(fps);
+        let mut sources = Sources::new(&tl);
+        let id = SourceId(0);
+        sources.add_at(id, src.clone())?;
+        sources.ntsc_adopt(id, &mut tl);
+        let chapters = busy_again(|| gneiss_pal::dsp::demux::facts::chapters_at(&*src)).map_err(|e| RenderError::Demux(e.to_string()))?;
+        let tl = sources.lay_whole(tl, reel, id)?.with_chapters(&chapters);
+        Ok(Some((tl.link_av(), sources)))
+    }
 }
 
 impl Sources {

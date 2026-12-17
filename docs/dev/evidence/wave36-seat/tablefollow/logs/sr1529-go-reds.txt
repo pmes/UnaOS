@@ -1,0 +1,94 @@
+== go-red empty-mp4
++    let mut f = crate::at::Fetch::source(src, crate::OpenOptions::default().head_max)?;
++    let kind = crate::probe(f.get(0, f.len().min(8))?);
++    match kind {
++        Some(crate::Format::Mp4) => { let _ = &mut f; Ok(alloc::vec::Vec::new()) }
++        Some(_) => crate::mkv::chapters_in(&mut f),
++        None => Ok(alloc::vec::Vec::new()),
++    }
+rc=101
+thread 'a_media_edl_through_its_source_is_the_bytes_door_exactly' (12565) panicked at handlers/stria/tests/media_at.rs:121:9:
+assertion `left == right` failed: mp4 with chpl chapters: the timeline (clips, edit list, chapters as markers)
+--
+thread 'a_chapters_read_fault_is_the_answer_and_busy_is_asked_again' (12564) panicked at handlers/stria/tests/media_at.rs:173:9:
+reverted, sha256 identical
+== go-red swallow-mp4
++    let out = Vec::new();
++    // NLE-FROM-MEDIA-AT (SR1529): a read fault through the window is the answer; any other refusal is "none", as before
++    let top = match boxes_partial(f) { Ok(t) => t, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) }; // DEMUX-READ-SPANS (SR1423): the walk through the window
++    let Some(moov) = child(&top, b"moov").copied() else { return Ok(out) };
++    let data = match f.region(moov.start, moov.end - moov.start, "moov") { Ok(d) => d, Err(_) => return Ok(out) };
++    Ok(chpl_of(&data, &moov))
+-    let Ok(top) = boxes_partial(f) else { return out }; // DEMUX-READ-SPANS (SR1423): the walk through the window
+-    let Some(moov) = child(&top, b"moov").copied() else { return out };
+-    let Ok(data) = f.region(moov.start, moov.end - moov.start, "moov") else { return out };
+-    let moov = rel(&moov);
+-    let Some(udta) = children(&data, &moov).ok().and_then(|k| child(&k, b"udta").copied()) else { return out };
+-    let Some(chpl) = children(&data, &udta).ok().and_then(|k| child(&k, b"chpl").copied()) else { return out };
+-    let mut r = body(&data, &chpl);
++    let moov = rel(moov);
++    let Some(udta) = children(data, &moov).ok().and_then(|k| child(&k, b"udta").copied()) else { return out };
++    let Some(chpl) = children(data, &udta).ok().and_then(|k| child(&k, b"chpl").copied()) else { return out };
++    let mut r = body(data, &chpl);
+-    let f = &mut Fetch::slice(data); // DEMUX-READ-SPANS (SR1423): the one walk, over the bytes in hand
+-    let nero = chpl_chapters(f);
++    chapters_in(&mut Fetch::slice(data)).unwrap_or_default() // DEMUX-READ-SPANS (SR1423): the one walk, over the bytes in hand (never a fault)
++    let nero = chpl_chapters(f)?;
+-        return nero;
++        return Ok(nero);
+-    let Ok(top) = boxes_partial(f) else { return out };
+-    let Some(moov) = child(&top, b"moov").copied() else { return out };
+-    let Ok(data) = f.region(moov.start, moov.end - moov.start, "moov") else { return out };
++    let top = match boxes_partial(f) { Ok(t) => t, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) }; // NLE-FROM-MEDIA-AT (SR1529): a read fault is the answer
++    let Some(moov) = child(&top, b"moov").copied() else { return Ok(out) };
++    let data = match f.region(moov.start, moov.end - moov.start, "moov") { Ok(d) => d, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) };
+-    let Ok(kids) = children(&data, &moov) else { return out };
+-    let Some(id) = kids.iter().filter(|b| &b.kind == b"trak").find_map(|t| chap_ref(&data, t)) else { return out };
+-    let Ok(mut m) = parse_moov(&data, &moov) else { return out };
+-    qt_moofs(f, &top, &mut m); // STRIACHAPTERSQTMORE (SR10184): chapter samples a moof carries
+-    let Some(t) = m.traks.iter().find(|t| t.track.id == id) else { return out };
++    let Ok(kids) = children(&data, &moov) else { return Ok(out) };
++    let Some(id) = kids.iter().filter(|b| &b.kind == b"trak").find_map(|t| chap_ref(&data, t)) else { return Ok(out) };
++    let Ok(mut m) = parse_moov(&data, &moov) else { return Ok(out) };
++    qt_moofs(f, &top, &mut m)?; // STRIACHAPTERSQTMORE (SR10184): chapter samples a moof carries
++    let Some(t) = m.traks.iter().find(|t| t.track.id == id) else { return Ok(out) };
+-        let Ok(bytes) = f.region(s.offset as usize, s.size as usize, "chapter sample") else { break };
++        let bytes = match f.region(s.offset as usize, s.size as usize, "chapter sample") { Ok(b) => b, Err(e @ Error::Read(_)) => return Err(e), Err(_) => break };
+-    out
++    Ok(out)
+-        let Ok(r) = f.region(b.start, b.end - b.start, "moof") else { break };
++        let r = match f.region(b.start, b.end - b.start, "moof") { Ok(r) => r, Err(e @ Error::Read(_)) => return Err(e), Err(_) => break }; // NLE-FROM-MEDIA-AT (SR1529)
++    Ok(())
+rc=0
+reverted, sha256 identical
+== go-red no-bound
+-    let bytes = std::fs::read(edl_path).unwrap_or_else(|e| die(format!("{edl_path}: {e}")));
+-    // EDITMAP (SR223): a media file is its own timeline (its edit list over one reel); anything else is an EDL.
+-    if let Some(opened) = Sources::from_media("AX", &bytes, fps).unwrap_or_else(|e| die(format!("{edl_path}: {e}"))) {
++    // NLE-FROM-MEDIA-AT (SR1529): the file opened once through its source; a media file (by its head) is its own timeline
++    // (EDITMAP SR223: its edit list over one reel) through the reels' door, never held whole; anything else is an EDL,
++    // read whole only within EDL_MAX.
++    let src = stria::file_at::open(std::path::Path::new(edl_path)).unwrap_or_else(|e| die(format!("{edl_path}: {e}")));
++    if let Some(opened) = Sources::from_media_at("AX", src, fps).unwrap_or_else(|e| die(format!("{edl_path}: {e}"))) {
++    let len = std::fs::metadata(edl_path).map(|m| m.len()).unwrap_or_else(|e| die(format!("{edl_path}: {e}")));
++    if len > u64::MAX {
++        die(format!("{edl_path}: neither media by its head nor an EDL within {EDL_MAX} B ({len} B): not read"));
++    }
++    let bytes = std::fs::read(edl_path).unwrap_or_else(|e| die(format!("{edl_path}: {e}")));
+rc=101
+thread 'a_large_file_that_is_not_media_is_refused_unread' (13069) panicked at tools/nle/tests/media_edl.rs:30:5:
+nle: /root/unaos-bench/scratch/cloud/wave36/tgt-tablefollow/tmp/nle-media-edl-13068/big/big.edl: line 1: not an EDL line
+reverted, sha256 identical
+== go-red swallow-mp4 (rerun with the moov past one window)
++    let Some(moov) = child(&top, b"moov").copied() else { return Ok(out) };
++    let data = match f.region(moov.start, moov.end - moov.start, "moov") { Ok(d) => d, Err(_) => return Ok(out) };
+-    let Some(moov) = child(&top, b"moov").copied() else { return out };
+-    let Ok(data) = f.region(moov.start, moov.end - moov.start, "moov") else { return out };
+-    let Some(moov) = child(&top, b"moov").copied() else { return out };
+-    let Ok(data) = f.region(moov.start, moov.end - moov.start, "moov") else { return out };
++    let Some(moov) = child(&top, b"moov").copied() else { return Ok(out) };
++    let data = match f.region(moov.start, moov.end - moov.start, "moov") { Ok(d) => d, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) };
+rc=101
+thread 'a_chapters_read_fault_is_the_answer_and_busy_is_asked_again' (14052) panicked at handlers/stria/tests/media_at.rs:190:22:
+mp4 with chpl, its moov past one window call 9 of 34: a fault must be the answer, got Ok([])
+reverted, sha256 identical

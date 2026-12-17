@@ -1230,15 +1230,22 @@ fn btrt_box(data: &[u8], kids: &[BoxHeader]) -> Option<(u32, u32, u32)> {
 // the chapters read so far; a file cut short is walked as `Demuxer::open_partial` walks it.
 
 /// STRIACHAPTERSMKV (SR9096): the file's `chpl` chapters as (start ns, title), in file order; empty when it has none. STRIACHAPTERSQTPROBE (SR10149): the chpl half of [`chapters`] (file tail).
-fn chpl_chapters(f: &mut Fetch) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPTERSRANGE (SR9121): the triple of `facts::chapters_of`; chpl carries no end (None)
+fn chpl_chapters(f: &mut Fetch) -> Result<Vec<(i64, String, Option<i64>)>, Error> { // STRIACHAPTERSRANGE (SR9121): the triple of `facts::chapters_of`; chpl carries no end (None)
+    let out = Vec::new();
+    // NLE-FROM-MEDIA-AT (SR1529): a read fault through the window is the answer; any other refusal is "none", as before
+    let top = match boxes_partial(f) { Ok(t) => t, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) }; // DEMUX-READ-SPANS (SR1423): the walk through the window
+    let Some(moov) = child(&top, b"moov").copied() else { return Ok(out) };
+    let data = match f.region(moov.start, moov.end - moov.start, "moov") { Ok(d) => d, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) };
+    Ok(chpl_of(&data, &moov))
+}
+
+/// The `chpl` entries of a moov held as `data` (its header `moov`, file offsets).
+fn chpl_of(data: &[u8], moov: &BoxHeader) -> Vec<(i64, String, Option<i64>)> {
     let mut out = Vec::new();
-    let Ok(top) = boxes_partial(f) else { return out }; // DEMUX-READ-SPANS (SR1423): the walk through the window
-    let Some(moov) = child(&top, b"moov").copied() else { return out };
-    let Ok(data) = f.region(moov.start, moov.end - moov.start, "moov") else { return out };
-    let moov = rel(&moov);
-    let Some(udta) = children(&data, &moov).ok().and_then(|k| child(&k, b"udta").copied()) else { return out };
-    let Some(chpl) = children(&data, &udta).ok().and_then(|k| child(&k, b"chpl").copied()) else { return out };
-    let mut r = body(&data, &chpl);
+    let moov = rel(moov);
+    let Some(udta) = children(data, &moov).ok().and_then(|k| child(&k, b"udta").copied()) else { return out };
+    let Some(chpl) = children(data, &udta).ok().and_then(|k| child(&k, b"chpl").copied()) else { return out };
+    let mut r = body(data, &chpl);
     let Ok((version, _)) = full(&mut r) else { return out };
     if version == 1 && r.skip(4).is_err() {
         return out;
@@ -1261,29 +1268,34 @@ fn chpl_chapters(f: &mut Fetch) -> Vec<(i64, String, Option<i64>)> { // STRIACHA
 /// STRIACHAPTERSMKV (SR9096) / STRIACHAPTERSQTPROBE (SR10149): the file's chapters as (start ns, title, end ns): its
 /// `chpl`, else its QuickTime chapter track; empty when it has neither.
 pub fn chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> {
-    let f = &mut Fetch::slice(data); // DEMUX-READ-SPANS (SR1423): the one walk, over the bytes in hand
-    let nero = chpl_chapters(f);
+    chapters_in(&mut Fetch::slice(data)).unwrap_or_default() // DEMUX-READ-SPANS (SR1423): the one walk, over the bytes in hand (never a fault)
+}
+
+/// NLE-FROM-MEDIA-AT (LEDGER SR1529): [`chapters`]' one walk through the window (bytes or a source); a read fault is the
+/// answer, never "no chapters".
+pub(crate) fn chapters_in(f: &mut Fetch) -> Result<Vec<(i64, String, Option<i64>)>, Error> {
+    let nero = chpl_chapters(f)?;
     if !nero.is_empty() {
-        return nero;
+        return Ok(nero);
     }
     qt_chapters(f)
 }
 
 /// STRIACHAPTERSQTPROBE (SR10149): the chapter track a `tref/chap` names, one triple per sample, in file order. A sample
 /// cut short or outside the file keeps the chapters read so far; a moov `parse_moov` refuses gives none. The movie's `moof`s are walked too (STRIACHAPTERSQTMORE SR10184).
-fn qt_chapters(f: &mut Fetch) -> Vec<(i64, String, Option<i64>)> {
+fn qt_chapters(f: &mut Fetch) -> Result<Vec<(i64, String, Option<i64>)>, Error> {
     let mut out = Vec::new();
-    let Ok(top) = boxes_partial(f) else { return out };
-    let Some(moov) = child(&top, b"moov").copied() else { return out };
-    let Ok(data) = f.region(moov.start, moov.end - moov.start, "moov") else { return out };
+    let top = match boxes_partial(f) { Ok(t) => t, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) }; // NLE-FROM-MEDIA-AT (SR1529): a read fault is the answer
+    let Some(moov) = child(&top, b"moov").copied() else { return Ok(out) };
+    let data = match f.region(moov.start, moov.end - moov.start, "moov") { Ok(d) => d, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) };
     let moov = rel(&moov);
-    let Ok(kids) = children(&data, &moov) else { return out };
-    let Some(id) = kids.iter().filter(|b| &b.kind == b"trak").find_map(|t| chap_ref(&data, t)) else { return out };
-    let Ok(mut m) = parse_moov(&data, &moov) else { return out };
-    qt_moofs(f, &top, &mut m); // STRIACHAPTERSQTMORE (SR10184): chapter samples a moof carries
-    let Some(t) = m.traks.iter().find(|t| t.track.id == id) else { return out };
+    let Ok(kids) = children(&data, &moov) else { return Ok(out) };
+    let Some(id) = kids.iter().filter(|b| &b.kind == b"trak").find_map(|t| chap_ref(&data, t)) else { return Ok(out) };
+    let Ok(mut m) = parse_moov(&data, &moov) else { return Ok(out) };
+    qt_moofs(f, &top, &mut m)?; // STRIACHAPTERSQTMORE (SR10184): chapter samples a moof carries
+    let Some(t) = m.traks.iter().find(|t| t.track.id == id) else { return Ok(out) };
     for s in &t.samples {
-        let Ok(bytes) = f.region(s.offset as usize, s.size as usize, "chapter sample") else { break };
+        let bytes = match f.region(s.offset as usize, s.size as usize, "chapter sample") { Ok(b) => b, Err(e @ Error::Read(_)) => return Err(e), Err(_) => break };
         let bytes = &bytes[..];
         let mut r = Reader::new(bytes);
         let Ok(len) = r.u16() else { break };
@@ -1292,7 +1304,7 @@ fn qt_chapters(f: &mut Fetch) -> Vec<(i64, String, Option<i64>)> {
         let end = t.track.timebase.to_ns(s.pts.saturating_add(s.duration.min(i64::MAX as u64) as i64));
         out.push((start, chap_title(bytes, title), Some(end)));
     }
-    out
+    Ok(out)
 }
 
 /// STRIACHAPTERSQTPROBE (SR10149): the first track id a trak's `tref/chap` names.
@@ -1312,13 +1324,14 @@ fn chap_ref(data: &[u8], trak: &BoxHeader) -> Option<u32> {
 // refuses ends the walk with nothing said: the samples read so far stay (owed NLE-CHAPTERS-QT-MOOF-REFUSED).
 
 /// STRIACHAPTERSQTMORE (SR10184): every top-level `moof` through [`parse_moof`], in file order, onto the moov's traks.
-fn qt_moofs(f: &mut Fetch, top: &[BoxHeader], m: &mut Moov) {
+fn qt_moofs(f: &mut Fetch, top: &[BoxHeader], m: &mut Moov) -> Result<(), Error> {
     for b in top.iter().filter(|b| &b.kind == b"moof") {
-        let Ok(r) = f.region(b.start, b.end - b.start, "moof") else { break };
+        let r = match f.region(b.start, b.end - b.start, "moof") { Ok(r) => r, Err(e @ Error::Read(_)) => return Err(e), Err(_) => break }; // NLE-FROM-MEDIA-AT (SR1529)
         if parse_moof(&r, &rel(b), &mut m.traks, &m.trex, b.start).is_err() {
             break;
         }
     }
+    Ok(())
 }
 
 /// STRIACHAPTERSQTMORE (SR10184): one chapter sample's title: the BOM first, then the `encd` atom after the title.

@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//! NLE-FROM-MEDIA-AT (LEDGER SR1529): a media file given to the editor CLI as its EDL opens through its source
+//! (`Sources::from_media_at`, the reels' own door) instead of being read whole (`Sources::from_media` over bytes). The
+//! two doors give the same timeline, the same schedule and the same exported bytes on an MP4 (with `chpl` chapters), a
+//! Matroska with Cues, a Matroska without Cues (with Chapters), a WAV and a bare ADTS file; demux_core's `chapters_at`
+//! answers a read fault as the fault (never "no chapters") and a Busy asked again; and the held bytes are measured on
+//! the 2-hour testkit film through both doors (a counting allocator of this binary, counted per thread).
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+use gneiss_pal::dsp::demux::build::{self, Container, MkvOptions, Mp4Extras, Mp4Options};
+use gneiss_pal::dsp::demux::{Error, ReadAt, ReadFault, facts};
+use stria::nle::Sources;
+use stria::nle_export::{AudioOut, RawSequence, export};
+use timeline_core::schedule::schedule;
+
+struct Count;
+thread_local! {
+    static NOW: Cell<usize> = const { Cell::new(1 << 40) };
+    static PEAK: Cell<usize> = const { Cell::new(1 << 40) };
+}
+fn add(n: usize) {
+    let _ = NOW.try_with(|c| {
+        c.set(c.get().wrapping_add(n));
+        let _ = PEAK.try_with(|p| p.set(p.get().max(c.get())));
+    });
+}
+fn sub(n: usize) {
+    let _ = NOW.try_with(|c| c.set(c.get().wrapping_sub(n)));
+}
+unsafe impl GlobalAlloc for Count {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        add(l.size());
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        sub(l.size());
+        unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        add(n);
+        let r = unsafe { System.realloc(p, l, n) };
+        sub(l.size());
+        r
+    }
+}
+#[global_allocator]
+static A: Count = Count;
+fn now() -> usize {
+    NOW.with(|c| c.get())
+}
+fn mark() -> usize {
+    let n = now();
+    PEAK.with(|p| p.set(n));
+    n
+}
+
+fn tone(n: usize) -> Vec<i16> {
+    (0..n).map(|i| ((i as f64 * 0.02).sin() * 9000.0) as i16).collect()
+}
+fn tracks() -> Vec<build::MediaTrack> {
+    vec![build::test_pattern_track(1, 64, 48, 25, 50, 10), build::pcm16_track(2, 48_000, 1, &tone(96_000), 960)]
+}
+fn chapters() -> Vec<(i64, String, Option<i64>)> {
+    vec![(0, String::from("Intro"), None), (800_000_000, String::from("Act 1"), Some(1_600_000_000))]
+}
+fn wav() -> Vec<u8> {
+    let frames = 44_100usize;
+    let mut w = stria::nle_export::wav_header(44_100, 2, frames as u64).to_vec();
+    for i in 0..frames {
+        for c in 0..2 {
+            w.extend_from_slice(&((((i * (3 + c)) as f64 * 0.01).sin() * 15000.0) as i16).to_le_bytes());
+        }
+    }
+    w
+}
+fn adts() -> Vec<u8> {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../unaos/libs/media/audio_core/tests/data/aac/a01.aac");
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// The five shapes the condition names: (name, file). The cue-less Matroska twice: the pattern video (the one-shot
+/// writer, no Cues) and a sound-only file carrying Chapters (`build::mux`, which writes avc1 / sowt / mp4a only).
+fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
+    let x = Mp4Extras { chapters: chapters(), ..Mp4Extras::default() };
+    vec![
+        ("mp4 with chpl chapters", build::mp4_with(&tracks(), &Mp4Options::default(), &x)),
+        ("matroska with Cues", build::mkv(&tracks(), &MkvOptions { cues: true, ..MkvOptions::default() })),
+        ("matroska without Cues, with Chapters", build::mux(&[build::pcm16_track(1, 48_000, 1, &tone(96_000), 960)], Container::Mkv, &x).unwrap()),
+        ("matroska without Cues (pattern video)", build::mkv(&tracks(), &MkvOptions::default())),
+        ("wav stereo 44.1k", wav()),
+        ("bare adts a01.aac", adts()),
+    ]
+}
+
+/// An MP4 whose moov (12,000 avc1 frames of varying size: an stsz of about 48 KB) is larger than one read window, with
+/// the two `chpl` chapters: the moov's own region read reaches the source (and its fault).
+fn big_moov() -> Vec<u8> {
+    let tb = gneiss_pal::dsp::demux::Timebase { num: 1, den: 25 };
+    let units = (0..12_000).map(|k| (k % 25 == 0, vec![k as u8; 40 + k % 30], k as i64, k as i64));
+    let v = build::coded_video_track(build::coded_video_spec(1, *b"avc1", Some(*b"avcC"), vec![1, 0x64, 0, 0x28], 64, 48, tb), tb, units);
+    build::mp4_with(&[v], &Mp4Options::default(), &Mp4Extras { chapters: chapters(), ..Mp4Extras::default() })
+}
+
+fn dir(name: &str) -> std::path::PathBuf {
+    let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("media_at").join(name.replace(' ', "_"));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+/// Every file an export wrote, by name, with its bytes.
+fn files(d: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+    let mut v: Vec<_> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap())).collect();
+    v.sort();
+    v
+}
+
+/// The path door and the bytes door: one timeline, one schedule, one export, byte for byte.
+#[test]
+fn a_media_edl_through_its_source_is_the_bytes_door_exactly() {
+    for (name, f) in fixtures() {
+        let path = dir(&format!("{name}-file")).join("in.media");
+        std::fs::write(&path, &f).unwrap();
+        let (tl_b, src_b) = Sources::from_media("AX", &f, 25).unwrap().unwrap_or_else(|| panic!("{name}: media over bytes"));
+        let src = stria::file_at::open(&path).unwrap();
+        let (tl_p, src_p) = Sources::from_media_at("AX", src, 25).unwrap().unwrap_or_else(|| panic!("{name}: media over its source"));
+        assert_eq!(tl_p, tl_b, "{name}: the timeline (clips, edit list, chapters as markers)");
+        let range = 0..tl_b.end();
+        assert!(range.end > 0, "{name}: something to schedule");
+        let (sb, sp) = (schedule(&tl_b, range.clone(), &src_b).unwrap(), schedule(&tl_p, range.clone(), &src_p).unwrap());
+        assert_eq!(format!("{sp:?}"), format!("{sb:?}"), "{name}: the schedule");
+        let (db, dp) = (dir(&format!("{name}-bytes")), dir(&format!("{name}-path")));
+        let rb = export(&tl_b, range.clone(), &src_b, &db, Box::new(RawSequence), AudioOut::Wav).unwrap();
+        let rp = export(&tl_p, range.clone(), &src_p, &dp, Box::new(RawSequence), AudioOut::Wav).unwrap();
+        assert_eq!(format!("{rp:?}"), format!("{rb:?}"), "{name}: the export's report");
+        let (fb, fp) = (files(&db), files(&dp));
+        assert!(!fb.is_empty(), "{name}: the export wrote files");
+        assert!(fp == fb, "{name}: the exported files, byte for byte");
+        println!("MEDIA-AT {name}: {} B, {} steps, {} files exported, equal through both doors; markers {}", f.len(), sb.len(), fb.len(), tl_b.markers.len());
+    }
+}
+
+/// Not media by its head: nothing laid, the face reads it as an EDL.
+#[test]
+fn an_edl_is_not_media_by_its_head() {
+    assert!(Sources::from_media_at("AX", Arc::new(b"TITLE: x\n".to_vec()), 25).unwrap().is_none());
+}
+
+/// A source that answers `fault` at call `at` (and every later call when `sticky`).
+struct Faulty {
+    b: Vec<u8>,
+    at: u64,
+    busy: bool,
+    calls: AtomicU64,
+}
+impl ReadAt for Faulty {
+    fn len(&self) -> u64 {
+        self.b.len() as u64
+    }
+    fn read_at(&self, o: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+        let k = self.calls.fetch_add(1, Relaxed);
+        if k == self.at {
+            return Err(if self.busy { ReadFault::Busy(format!("busy at {k}")) } else { ReadFault::Gone(format!("gone at {k}")) });
+        }
+        let n = buf.len().min(4096).min(self.b.len().saturating_sub(o as usize));
+        buf[..n].copy_from_slice(&self.b[o as usize..o as usize + n]);
+        Ok(n)
+    }
+}
+
+/// The seat's condition (2): a read fault in `chapters_at` is carried and named (never read as "no chapters"), and a
+/// Busy is asked again (stria's `busy_again`, BUSY_RETRIES): every call of the walk faulted in turn.
+#[test]
+fn a_chapters_read_fault_is_the_answer_and_busy_is_asked_again() {
+    let mut cases: Vec<(&'static str, Vec<u8>)> = fixtures().into_iter().take(4).collect();
+    cases.push(("mp4 with chpl, its moov past one window", big_moov()));
+    for (name, f) in cases {
+        let want = facts::chapters_of(&f);
+        assert_eq!(want.len(), if name.contains("chpl") || name.contains("Chapters") { 2 } else { 0 }, "{name}: the chapters written");
+        let clean = Faulty { b: f.clone(), at: u64::MAX, busy: false, calls: AtomicU64::new(0) };
+        assert_eq!(facts::chapters_at(&clean).unwrap(), want, "{name}: over a source, the bytes' chapters");
+        let calls = clean.calls.load(Relaxed);
+        for k in 0..calls {
+            let gone = Faulty { b: f.clone(), at: k, busy: false, calls: AtomicU64::new(0) };
+            match facts::chapters_at(&gone) {
+                Err(Error::Read(ReadFault::Gone(m))) => assert_eq!(m, format!("gone at {k}"), "{name}: the fault by name"),
+                r => panic!("{name} call {k} of {calls}: a fault must be the answer, got {r:?}"),
+            }
+            let busy = Faulty { b: f.clone(), at: k, busy: true, calls: AtomicU64::new(0) };
+            assert_eq!(stria::nle::busy_again(|| facts::chapters_at(&busy)).unwrap(), want, "{name} call {k}: Busy asked again");
+        }
+        println!("MEDIA-AT chapters {name}: {} chapters in {calls} calls; each call faulted: named; each call Busy: asked again", want.len());
+    }
+}
+
+/// The seat's condition (4): what the editor CLI holds after it laid a media EDL, the 2-hour testkit film (180,000
+/// avc1 frames, 337,500 AAC units, generated), through the old door (the file read whole, `from_media` over it) and the
+/// new one (`from_media_at` over its source). Held = live bytes after the open with its result alive and the read
+/// bytes dropped (as `load` returns); peak = the most during it.
+#[test]
+fn a_two_hour_film_as_the_edl_held_before_and_after() {
+    use demux_core::testkit::film;
+    let src = film(false);
+    let len = src.len();
+    let base = mark();
+    let before = {
+        let mut bytes = vec![0u8; len as usize];
+        stria::file_at::read_exact(&*src, 0, &mut bytes).unwrap();
+        let opened = Sources::from_media("AX", &bytes, 25).unwrap().unwrap();
+        drop(bytes);
+        opened
+    };
+    let (held_b, peak_b) = (now() - base, PEAK.with(|p| p.get()) - base);
+    drop(before);
+    let src = film(false);
+    let base = mark();
+    let (c0, r0) = src.at();
+    let after = Sources::from_media_at("AX", src.clone(), 25).unwrap().unwrap();
+    let (held_a, peak_a) = (now() - base, PEAK.with(|p| p.get()) - base);
+    let (c1, r1) = src.at();
+    println!("MEDIA-AT 2-hour film {len} B: before (read whole, from_media) held {held_b} B peak {peak_b} B; after (from_media_at) held {held_a} B peak {peak_a} B, {} calls {} B read", c1 - c0, r1 - r0);
+    assert_eq!(after.0.tracks.len(), 2, "both streams laid");
+    assert!(held_b as u64 > len, "before: the file is held ({held_b} B for a {len} B file)");
+    assert!((held_a as u64) < len / 100, "after: {held_a} B held for a {len} B file");
+}
