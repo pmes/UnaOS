@@ -278,6 +278,8 @@ impl SplitMix64 {
 // The sparse symmetric roads (VUGLINALGSPARSE, LEDGER SR1324).
 // ---------------------------------------------------------------------------------------------------------------------
 
+pub mod sa;
+
 /// Bytes of one index word and one value word: the budget arithmetic counts exactly what the roads allocate.
 const W: usize = core::mem::size_of::<usize>();
 const F: usize = core::mem::size_of::<f64>();
@@ -325,6 +327,9 @@ pub enum SolveRefusal {
     /// column is not its own index) or "columns not ascending" (a repeated or unsorted column); `row` is the row,
     /// `entry` the offending position in `col` (for "row starts", the start value read).
     Pattern { row: usize, entry: usize, why: &'static str },
+    /// FEA-SCALE SR1470: smoothed aggregation could not coarsen: level `level` kept `n` unknowns, past both
+    /// [`sa::SA_STALL`] of the level above and [`sa::SA_COARSE`] (the caller takes another preconditioner).
+    Coarsening { level: usize, n: usize },
 }
 
 /// `sum(count · size)` saturating, so an absurd size refuses as TooLarge instead of wrapping.
@@ -968,6 +973,9 @@ pub enum Precond {
     Jacobi3,
     /// The zero-fill incomplete Cholesky IC(0) on the stored upper pattern (Saad 2003, §10.3.2).
     Ic0,
+    /// FEA-SCALE SR1470: smoothed aggregation ([`sa::Sa`]): built by the caller with its near-null space and solved by
+    /// [`solve_pcg_sa_watched`]; [`solve_pcg_watched`] refuses it (`Parameter { "precond" }`), having no near-null space.
+    Sa,
 }
 
 /// PCG's parameters: the preconditioner, the stop (the TRUE relative residual ‖b − A x‖₂ / ‖b‖₂ <= `rel_tol`, a
@@ -1051,6 +1059,7 @@ pub fn solve_pcg_watched(
     let pre_words = match p.precond {
         Precond::Jacobi3 => n.saturating_mul(3),
         Precond::Ic0 => a.nnz(),
+        Precond::Sa => return Err(SolveRefusal::Parameter { name: "precond" }),
     };
     let bytes = bytes_of(&[(n.saturating_mul(5), F), (pre_words, F)]);
     within(n, bytes, budget)?;
@@ -1120,7 +1129,27 @@ pub fn solve_pcg_watched(
                 None => return Err(last),
             }
         }
+        Precond::Sa => return Err(SolveRefusal::Parameter { name: "precond" }),
     };
+    let mut apply = |r: &[f64], z: &mut [f64]| pre.apply(a, r, z);
+    pcg_loop(a, b, p.rel_tol, p.max_iter, bytes, shift, &mut apply, watch)
+}
+
+/// THE PCG LOOP (Saad 2003, Alg. 9.1) every preconditioner shares (FEA-SCALE SR1470 moved it out of [`solve_pcg_watched`]
+/// unchanged: the same operations in the same order, so a road's bits are SR1324's): from x0 = 0, `apply(r, z)` the
+/// preconditioner, the stop on the TRUE relative residual, a restart from it when the recurrence drifted.
+#[allow(clippy::too_many_arguments)]
+fn pcg_loop(
+    a: &SymCsr,
+    b: &[f64],
+    rel_tol: f64,
+    max_iter: usize,
+    bytes: usize,
+    shift: f64,
+    apply: &mut dyn FnMut(&[f64], &mut [f64]),
+    watch: &mut dyn FnMut(f64) -> bool,
+) -> Result<Solution, SolveRefusal> {
+    let n = a.n;
     let mut x = alloc::vec![0.0f64; n];
     let mut r = b.to_vec();
     let mut z = alloc::vec![0.0f64; n];
@@ -1130,14 +1159,14 @@ pub fn solve_pcg_watched(
     if bnorm == 0.0 {
         return Ok(Solution { x, iterations: 0, residual: 0.0, bytes, shift });
     }
-    let goal = libm::log(1.0 / p.rel_tol).max(f64::MIN_POSITIVE);
+    let goal = libm::log(1.0 / rel_tol).max(f64::MIN_POSITIVE);
     let mut reached = 0.0f64;
-    pre.apply(a, &r, &mut z);
+    apply(&r, &mut z);
     d.copy_from_slice(&z);
     let mut rz = dot(&r, &z);
     let mut it = 0usize;
     loop {
-        if it >= p.max_iter {
+        if it >= max_iter {
             let residual = true_residual(a, &x, b, &mut q);
             return Err(SolveRefusal::NotConverged { iterations: it, residual });
         }
@@ -1159,22 +1188,22 @@ pub fn solve_pcg_watched(
             r[i] -= alpha * q[i];
         }
         it += 1;
-        if libm::sqrt(dot(&r, &r)) <= p.rel_tol * bnorm {
+        if libm::sqrt(dot(&r, &r)) <= rel_tol * bnorm {
             let _ = a.mul(&x, &mut q);
             for i in 0..n {
                 r[i] = b[i] - q[i];
             }
             let residual = libm::sqrt(dot(&r, &r)) / bnorm;
-            if residual <= p.rel_tol {
+            if residual <= rel_tol {
                 let _ = watch(1.0);
                 return Ok(Solution { x, iterations: it, residual, bytes, shift });
             }
-            pre.apply(a, &r, &mut z);
+            apply(&r, &mut z);
             d.copy_from_slice(&z);
             rz = dot(&r, &z);
             continue;
         }
-        pre.apply(a, &r, &mut z);
+        apply(&r, &mut z);
         let rz_new = dot(&r, &z);
         let beta = rz_new / rz;
         rz = rz_new;
@@ -1182,4 +1211,27 @@ pub fn solve_pcg_watched(
             d[i] = z[i] + beta * d[i];
         }
     }
+}
+
+/// FEA-SCALE SR1470: PCG with the smoothed-aggregation hierarchy `sa` built from `a` (the same loop and stop as
+/// [`solve_pcg_watched`]). Bytes: the five n-vectors, checked against `budget` before allocating (the hierarchy is the
+/// caller's, counted by [`sa::Sa::bytes`]); `Solution::bytes` is those vectors.
+pub fn solve_pcg_sa_watched(
+    a: &SymCsr,
+    b: &[f64],
+    sa: &mut sa::Sa,
+    rel_tol: f64,
+    max_iter: usize,
+    budget: usize,
+    watch: &mut dyn FnMut(f64) -> bool,
+) -> Result<Solution, SolveRefusal> {
+    let n = a.n;
+    check_rhs(n, b)?;
+    if !(rel_tol > 0.0) || !rel_tol.is_finite() {
+        return Err(SolveRefusal::Parameter { name: "rel_tol" });
+    }
+    let bytes = bytes_of(&[(n.saturating_mul(5), F)]);
+    within(n, bytes, budget)?;
+    let mut apply = |r: &[f64], z: &mut [f64]| sa.apply(a, r, z);
+    pcg_loop(a, b, rel_tol, max_iter, bytes, 0.0, &mut apply, watch)
 }
