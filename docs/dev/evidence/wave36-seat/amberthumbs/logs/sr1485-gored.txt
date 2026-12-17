@@ -1,0 +1,10 @@
+GORED lstat-skipped: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.03s)
+GORED nofollow-off: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s)
+GORED nonblock-off: RED as required (the test hung and was killed after 120 s: it blocked)
+GORED fstat-unchecked: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s)
+GORED deadline-never-fires: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.30s)
+GORED pass-does-not-stop: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 8.93s)
+GORED rescan-keeps-all: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.43s)
+GORED timeout-not-kept: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 2.04s)
+GORED cache-key-path-only: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.39s)
+DONE

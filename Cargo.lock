@@ -2928,14 +2928,15 @@ dependencies = [
  "gtk4",
  "log",
  "matrix_core",
+ "rustix",
  "serde",
  "tempfile",
+ "thumb_core",
  "tokio",
  "trash_core",
  "una-abi",
  "unafs",
  "usage_core",
- "yuv_core",
 ]
 
 [[package]]

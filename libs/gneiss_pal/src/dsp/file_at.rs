@@ -23,7 +23,12 @@ pub struct FileAt {
 
 /// Open `path` as a source demux_core reads through.
 pub fn open(path: &Path) -> std::io::Result<Arc<FileAt>> {
-    let file = std::fs::File::open(path)?;
+    from_file(std::fs::File::open(path)?)
+}
+
+/// AMBERTHUMBS (SR1485): a source over a file the caller has ALREADY opened (and checked: Matrix's thumbnail worker
+/// opens with `O_NOFOLLOW | O_NONBLOCK` and compares `fstat` with its `lstat`), so the path is never opened twice.
+pub fn from_file(file: std::fs::File) -> std::io::Result<Arc<FileAt>> {
     let m = file.metadata()?;
     Ok(Arc::new(FileAt { file, len: m.len(), modified: m.modified().ok() }))
 }

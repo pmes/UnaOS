@@ -23,3 +23,12 @@ went and what freeing it would return, and the file browser shows that answer as
 
 Appended: "; where a volume's space went: `usage_core` (AMBERUSAGE SR1357; `amber usage`, `amber fit`), the by-size
 view of Matrix's Finder over the same core (SR1358)".
+
+## docs/CODEX.md §2, the Matrix row, Technical Role (AMBERTHUMBS SR1485, R144; proposed, not edited)
+
+Today the delegation is stated in the code (handlers/matrix/src/finder.rs `facet_delegation`): an image a person
+OPENS goes to Facet. Unchanged.
+
+Proposed, appended: "Matrix shows small pictures of the files it lists (a picture's, a film's first picture, a sound's
+waveform), made in its own worker by the shared thumb_core within a size and time budget, for what is on the screen
+only, kept in memory only; opening a file to view it stays Facet's and Stria's."

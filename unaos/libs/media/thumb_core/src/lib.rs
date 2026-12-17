@@ -31,6 +31,8 @@ use alloc::vec::Vec;
 use core::sync::atomic::AtomicBool;
 
 pub use demux_core::{Packet, ReadAt, Track};
+/// The bare-audio byte source a face's [`Host`] hands back (audio_core's, named here so a face need not link audio_core).
+pub use audio_core::io::Read as AudioRead;
 
 pub mod cache;
 pub mod picture;
@@ -172,7 +174,7 @@ pub trait Host {
     /// A decoder for this video track (None: no decoder for its codec).
     fn video(&mut self, track: &Track) -> Option<Box<dyn FirstPicture>>;
     /// A bare audio file's byte source over `src` (MP3 / FLAC / WAV / Ogg / AIFF / ADTS), reading only through it.
-    fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn audio_core::io::Read>;
+    fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn AudioRead>;
 }
 
 /// THE choice: what `kind` shows for the file `src`, within `caps`, stopping within one read of `cancel`.

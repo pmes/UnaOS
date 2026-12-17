@@ -30,6 +30,7 @@ pub mod indexer;
 pub mod trash; // TRASHTIME M3 (B308): the Trash on a UnaFS vault, by attributes
 pub mod volume; // MATRIXCORE (SR99): the core's Volume over std::fs
 pub mod usage; // AMBERUSAGE (SR1358, R140): the Finder's by-size view over usage_core
+pub mod thumbs; // AMBERTHUMBS (SR1485): the by-size view's pictures: one worker over thumb_core, the one checked open
 
 pub use finder::Finder;
 pub use matrix_core;
