@@ -15,7 +15,8 @@
 //! answered by [`crate::thumbs::Thumbs`], the host's one worker over thumb_core (the ONE core that decides what a
 //! file shows), reading through the one checked open. The bus road (Facet's `ImageOpen` / `ImageRender`, Stria's
 //! `MediaPoster`) is gone from the view: it read whole files and decoded at full size, and no picture of a person's
-//! file now leaves this process (C8). A vault view has no pictures yet (its files are not host files: the UnaOS
+//! file now leaves this process (C8). FINDERTHUMBS (SR1499): the view is one client of the process's ONE service
+//! (`thumbs::service`), the sidebar's browser another; one worker, one cache. A vault view has no pictures yet (its files are not host files: the UnaOS
 //! face, owed): its cards say their words.
 
 use std::path::PathBuf;
@@ -59,7 +60,8 @@ impl UsageView {
     pub fn of_folder(root: PathBuf, rel: &str, config: Config, w: i32, h: i32) -> Result<UsageView, Refusal> {
         let mut vol = StdVolume::new(root.clone());
         let usage = build(&mut vol, rel, &Budget::default(), Config { whole_volume: false, ..config })?;
-        let thumbs = crate::thumbs::Thumbs::new(root, crate::thumbs::Config::default());
+        // FINDERTHUMBS (SR1499): a client of the process's ONE thumbnail service (the sidebar's browser holds another).
+        let thumbs = crate::thumbs::service().client(root);
         Ok(UsageView { face: Face::new(usage, w, h), thumbs: Some(thumbs) })
     }
 

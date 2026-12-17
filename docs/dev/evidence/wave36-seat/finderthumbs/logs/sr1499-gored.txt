@@ -1,0 +1,26 @@
+FINDERTHUMBS SR1499 go-reds: each mutation applied alone by gored.py, the named test run, thumbs.rs restored and its sha256 compared (d981d7f2...e687 before and after, all three).
+
+## cancel: a client's pass drops ANY client's wanter of the running job (not only its own)
+$ cargo test -p matrix --test thumb_service -- finderthumbs_two_clients
+test finderthumbs_two_clients_never_cancel_each_other ... FAILED
+thread 'finderthumbs_two_clients_never_cancel_each_other' (9792) panicked at handlers/matrix/tests/thumb_service.rs:104:5:
+assertion `left == right` failed: nothing the map wanted was stopped by the browser's pass
+  left: 1
+ right: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 4.34s
+
+## fifo: the worker takes the oldest wanted ask (queue order), not the newest pass
+$ cargo test -p matrix --test thumb_service -- finderthumbs_newest_pass
+test finderthumbs_newest_pass_first_nearest_first_within ... FAILED
+thread 'finderthumbs_newest_pass_first_nearest_first_within' (9853) panicked at handlers/matrix/tests/thumb_service.rs:150:5:
+assertion `left == right` failed: the newest pass first (LIFO), nearest first within it
+  left: ["p000.png", "p001.png", "p002.png", "p003.png"]
+ right: ["p002.png", "p003.png", "p000.png", "p001.png"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.02s
+
+## fair: round robin removed (always the first client with an ask)
+$ cargo test -p matrix --test thumb_service -- finderthumbs_a_busy
+test finderthumbs_a_busy_client_never_starves_another ... FAILED
+thread 'finderthumbs_a_busy_client_never_starves_another' (9918) panicked at handlers/matrix/tests/thumb_service.rs:173:5:
+the map's newest ask starts within two jobs of a busy browser: ["p000.png", "p001.png", "p002.png", "p003.png"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.20s

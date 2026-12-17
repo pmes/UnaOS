@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! FINDERTHUMBS (SR1499): ONE thumbnail service per process, a client per screen. Two clients never cancel each
+//! other's asks; the worker takes the newest pass's asks first (what just came into view), nearest first within a
+//! pass; a busy client never starves another (round robin, stated on `ThumbService`); a client keeps at most
+//! CLIENT_ASKS wanted; the by-size view's client is the process's service; and a browser scrolling a 5,000-photo
+//! folder under usage_core's settle asks nothing while it moves, drops what scrolled away, runs one job at a time and
+//! fills the bottom once it stops. Every fixture lives in a fresh test directory.
+
+mod photos;
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use matrix::thumbs::{CLIENT_ASKS, Config, ThumbClient, ThumbService, service};
+use matrix::usage::UsageView;
+use usage_core::browse::{self, Browse, Mode, Row, View};
+use usage_core::card::{Ask, Preview, PreviewKind, Previews};
+use usage_core::model::Config as UsageConfig;
+
+const LONG: Duration = Duration::from_secs(120);
+
+/// This binary's tests run one at a time: each makes its own service (its own worker), and the scroll test measures
+/// the face's frame time, which another test's debug-build decode on the same cores would only add noise to.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn ask(path: &str) -> Ask {
+    Ask { path: path.into(), kind: PreviewKind::Picture, max_w: 24, max_h: 18, max_bytes: 2048, max_lines: 6 }
+}
+
+fn png(w: u32, h: u32, seed: u8) -> Vec<u8> {
+    let rgba: Vec<u8> = (0..h).flat_map(|y| (0..w).flat_map(move |x| [(x * 255 / w) as u8, (y * 255 / h) as u8, seed, 255])).collect();
+    gneiss_pal::dsp::image::encode_rgba(w, h, &rgba).unwrap()
+}
+
+/// A PNG of noise: slow to decode in a debug build (a job that is still running when the test acts).
+fn noise_png(w: u32, h: u32) -> Vec<u8> {
+    let mut s = 0x9e37_79b9u32;
+    let rgba: Vec<u8> = (0..w * h * 4)
+        .map(|_| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            (s >> 24) as u8
+        })
+        .collect();
+    gneiss_pal::dsp::image::encode_rgba(w, h, &rgba).unwrap()
+}
+
+fn pictures(dir: &Path, n: usize) {
+    for i in 0..n {
+        std::fs::write(dir.join(format!("p{i:03}.png")), png(64, 48, i as u8)).unwrap();
+    }
+}
+
+fn wait(max: Duration, mut f: impl FnMut() -> bool) -> bool {
+    let t = Instant::now();
+    while t.elapsed() < max {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    f()
+}
+
+fn name_of(p: &str) -> String {
+    Path::new(p).file_name().unwrap().to_string_lossy().into_owned()
+}
+
+/// Ask until answered (a pass each round, as a face does).
+fn answer(c: &mut ThumbClient, a: &Ask) -> Preview {
+    let t = Instant::now();
+    loop {
+        c.pass();
+        let p = c.preview(a);
+        if p != Preview::Pending || t.elapsed() > LONG {
+            return p;
+        }
+        std::thread::sleep(Duration::from_millis(3));
+    }
+}
+
+#[test]
+fn finderthumbs_two_clients_never_cancel_each_other() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    std::fs::write(t.path().join("slow.png"), noise_png(1400, 1400)).unwrap();
+    pictures(t.path(), 4);
+    let svc = ThumbService::new(Config { deadline: LONG, ..Config::default() });
+    let mut map = svc.client(t.path().to_path_buf());
+    let mut browser = svc.client(t.path().to_path_buf());
+    // The map wants a slow picture; it starts.
+    map.pass();
+    assert_eq!(map.preview(&ask("/slow.png")), Preview::Pending);
+    assert!(wait(LONG, || svc.started().len() == 1));
+    // The browser asks, scrolls away (its asks go stale) and asks nothing: none of it touches the map's ask.
+    browser.pass();
+    browser.preview(&ask("/p000.png"));
+    browser.pass();
+    browser.pass();
+    assert_eq!(browser.wanted(), 0, "the browser's own stale ask is gone");
+    match answer(&mut map, &ask("/slow.png")) {
+        Preview::Still { .. } => {}
+        p => panic!("the map's picture: {p:?}"),
+    }
+    assert_eq!(svc.stats().dropped, 0, "nothing the map wanted was stopped by the browser's pass");
+    assert_eq!(map.stats().dropped, 0);
+    // A queued ask likewise: the map's waits while the browser's passes come and go.
+    svc.pause(true);
+    map.pass();
+    map.preview(&ask("/p001.png"));
+    browser.pass();
+    browser.preview(&ask("/p002.png"));
+    browser.pass();
+    browser.pass();
+    assert_eq!((map.wanted(), browser.wanted()), (1, 0));
+    svc.pause(false);
+    assert!(matches!(answer(&mut map, &ask("/p001.png")), Preview::Still { .. }));
+    // Both want one file: one job, both answered.
+    let before = svc.stats().opens;
+    svc.pause(true);
+    map.pass();
+    map.preview(&ask("/p003.png"));
+    browser.pass();
+    browser.preview(&ask("/p003.png"));
+    svc.pause(false);
+    assert!(matches!(answer(&mut map, &ask("/p003.png")), Preview::Still { .. }));
+    assert!(matches!(answer(&mut browser, &ask("/p003.png")), Preview::Still { .. }));
+    assert_eq!(svc.stats().opens - before, 1, "one open for two clients");
+    assert_eq!(svc.stats().max_running, 1);
+}
+
+#[test]
+fn finderthumbs_newest_pass_first_nearest_first_within() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    pictures(t.path(), 6);
+    let svc = ThumbService::new(Config::default());
+    let mut c = svc.client(t.path().to_path_buf());
+    svc.pause(true);
+    // Pass 1 asks p000, p001 (nearest first); pass 2 asks them again and two that just came into view.
+    c.pass();
+    c.preview(&ask("/p000.png"));
+    c.preview(&ask("/p001.png"));
+    c.pass();
+    c.preview(&ask("/p002.png"));
+    c.preview(&ask("/p000.png"));
+    c.preview(&ask("/p001.png"));
+    c.preview(&ask("/p003.png"));
+    svc.pause(false);
+    assert!(c.settle(LONG));
+    let order: Vec<String> = svc.started().iter().map(|p| name_of(p)).collect();
+    assert_eq!(order, ["p002.png", "p003.png", "p000.png", "p001.png"], "the newest pass first (LIFO), nearest first within it");
+}
+
+#[test]
+fn finderthumbs_a_busy_client_never_starves_another() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    pictures(t.path(), 70);
+    let svc = ThumbService::new(Config::default());
+    let mut browser = svc.client(t.path().to_path_buf());
+    let mut map = svc.client(t.path().to_path_buf());
+    svc.pause(true);
+    browser.pass();
+    for i in 0..70 {
+        browser.preview(&ask(&format!("/p{i:03}.png")));
+    }
+    assert_eq!(browser.wanted(), CLIENT_ASKS, "a client keeps at most CLIENT_ASKS wanted");
+    map.pass();
+    map.preview(&ask("/p069.png"));
+    map.preview(&ask("/p068.png"));
+    svc.pause(false);
+    assert!(browser.settle(LONG) && map.settle(LONG));
+    let order: Vec<String> = svc.started().iter().map(|p| name_of(p)).collect();
+    let k = order.iter().position(|p| p == "p069.png").unwrap();
+    assert!(k < 2, "the map's newest ask starts within two jobs of a busy browser: {:?}", &order[..4]);
+    let k2 = order.iter().position(|p| p == "p068.png").unwrap();
+    assert!(k2 < 4, "and its next within the next two: {:?}", &order[..6]);
+}
+
+#[test]
+fn finderthumbs_the_views_share_the_process_service() {
+    let _alone = alone();
+    assert!(Arc::ptr_eq(&service(), &service()));
+    let t = tempfile::tempdir().unwrap();
+    pictures(t.path(), 1);
+    let v = UsageView::of_folder(t.path().to_path_buf(), "", UsageConfig { now: 1_800_000_000, old_days: None, old_min_blocks: 0, whole_volume: false }, 480, 320).unwrap();
+    assert!(Arc::ptr_eq(v.thumbs.as_ref().unwrap().service(), &service()), "the by-size view asks the process's one service");
+    let browser = service().client(t.path().to_path_buf());
+    assert!(Arc::ptr_eq(browser.service(), &service()));
+}
+
+/// The scroll probe of the design, as a test: a 30-row list over 5,000 photos moving 10 rows a frame at 60 fps,
+/// resting once half way, then to the bottom, through usage_core's `Browse` (the settle) and one client.
+#[test]
+fn finderthumbs_scroll_5000_photos() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    let names = photos::folder(t.path(), 5000, 1600, 1200);
+    let rows: Vec<Row> = names.iter().map(|n| Row { path: format!("/{n}"), name: n.clone(), kind: matrix_core::Kind::File, depth: 0 }).collect();
+    let svc = ThumbService::new(Config::default());
+    let mut c = svc.client(t.path().to_path_buf());
+    let mut b = Browse::new();
+    let clock = Instant::now();
+    let ms = || clock.elapsed().as_millis() as u64;
+    let mut view = View { w: 280, h: 30 * browse::ROW_H, scroll: 0 };
+    let mut worst = Duration::ZERO;
+    let mut frame = |b: &mut Browse, c: &mut ThumbClient, view: View, moved: bool| -> usize {
+        let f0 = Instant::now();
+        if moved {
+            b.scrolled(ms());
+        }
+        b.tick(ms());
+        c.pass();
+        let mut shown = 0;
+        for a in b.asks(&rows, Mode::List, view) {
+            if matches!(c.preview(&a), Preview::Still { .. }) {
+                shown += 1;
+            }
+        }
+        worst = worst.max(f0.elapsed());
+        std::thread::sleep(Duration::from_millis(16).saturating_sub(f0.elapsed()));
+        shown
+    };
+    let last_top = (5000 - 30) * browse::ROW_H;
+    // The fling to half way: nothing asked, nothing made.
+    while view.scroll < 2500 * browse::ROW_H {
+        view.scroll += 10 * browse::ROW_H;
+        assert_eq!(frame(&mut b, &mut c, view, true), 0);
+    }
+    assert_eq!(svc.stats().runs, 0, "a fling makes nothing");
+    assert_eq!(svc.started().len(), 0);
+    // A rest of 150 ms: the visible pictures are asked and the worker starts on them.
+    let rest = Instant::now();
+    while rest.elapsed() < Duration::from_millis(150) {
+        frame(&mut b, &mut c, view, false);
+    }
+    let asked_at_rest = c.wanted() + svc.started().len();
+    assert!(asked_at_rest > 0, "the rested viewport asked");
+    // Scrolling on: what scrolled away is no longer wanted after the next pass.
+    view.scroll += 10 * browse::ROW_H;
+    frame(&mut b, &mut c, view, true);
+    frame(&mut b, &mut c, view, true);
+    assert_eq!(c.wanted(), 0, "the stale asks were dropped");
+    while view.scroll < last_top {
+        view.scroll = (view.scroll + 10 * browse::ROW_H).min(last_top);
+        frame(&mut b, &mut c, view, true);
+    }
+    let runs_scrolling = svc.stats().runs;
+    // The bottom fills once it stops.
+    let stop = Instant::now();
+    let mut filled = 0;
+    while stop.elapsed() < LONG && filled < 30 {
+        filled = frame(&mut b, &mut c, view, false);
+    }
+    let fill_time = stop.elapsed();
+    let s = svc.stats();
+    println!(
+        "FINDERTHUMBS scroll: 5000 rows, longest frame of asks {worst:?}; asked at the rest {asked_at_rest}; runs while scrolling {runs_scrolling}; bottom 30 filled in {fill_time:?} after stopping; worker runs {} dropped {} max_running {}",
+        s.runs, s.dropped, s.max_running
+    );
+    assert_eq!(filled, 30, "the bottom filled");
+    assert!(worst < Duration::from_millis(2), "the face's frame of asks stays under 2 ms: {worst:?}");
+    assert_eq!(s.max_running, 1);
+    assert!(runs_scrolling <= asked_at_rest as u64, "nothing made while moving beyond what the rest asked");
+}
