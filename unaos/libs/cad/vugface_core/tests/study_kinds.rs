@@ -156,6 +156,7 @@ fn every_kind_sentence_has_its_glyphs() {
     for text in [cantilever_modes(10.0).replace("modes=6", "modes=21"), cantilever_modes(10.0).replace(" kind=modal", "")] {
         said.push(doc_core::read(&text).unwrap_err().to_string());
     }
+    said.push("no shape to draw: this result is said in words only".into());
     said.push("t1 (line 13): the material steel-x states no density (absent, not invented): a natural frequency needs the mass; choose a material that states one".into());
     for (k, w) in study::KEYS {
         said.push(format!("{k} {w}"));
@@ -172,4 +173,40 @@ fn every_kind_sentence_has_its_glyphs() {
     assert!(said.iter().any(|s| s.contains("a buckling study needs a load")), "the refusal was walked");
     assert!(missing.is_empty(), "characters with no glyph: {missing:?}");
     let _ = What::Study { h: 1.0, quarter: None, kind: None, modes: None };
+}
+
+/// FEA-BRACKET-FACE (SR1505): a result with no mode shape (the pulled rod at h 10: only a lower bound) is painted as the
+/// core says (`KindAnswer::draws` false): the sentences only, over the part as designed: no "relative motion" legend,
+/// no bar, no notes, no coloured surface, no mode keys, and `v` says there is no shape. By pixels: every row of the
+/// legend's column equals the plain frame's (the same view, the study screen closed). The h 7 rod (its reversed buckle drawn) keeps its legend: the
+/// control. GO-RED: the legend painted regardless of `draws` reds the words and the pixels.
+#[test]
+fn a_result_with_no_mode_draws_no_mode() {
+    // The legend's column (x < LEGEND_PX, the top 30 %) against the same view rendered with the study screen closed
+    // (the plain frame: the part as designed over the ground grid, the camera unchanged).
+    let column_plain = |f: &mut F| -> bool {
+        let a = f.frame();
+        f.v.study.open = false;
+        let b = f.frame();
+        f.v.study.open = true;
+        let w = a.width as usize;
+        (0..(a.height as f32 * 0.3) as usize).all(|y| (0..study::LEGEND_PX as usize).all(|x| a.rgba[4 * (y * w + x)..4 * (y * w + x) + 4] == b.rgba[4 * (y * w + x)..4 * (y * w + x) + 4]))
+    };
+    let mut f = solved(&pulled_rod(10.0));
+    assert!(study::kind_current(&f.v), "{:?}", f.v.study.status);
+    let k = f.v.study.kind.as_ref().unwrap();
+    assert!(!k.solved.answer.draws() && k.solved.answer.count() == 0);
+    let l = study::layout(&f.v);
+    let words: Vec<String> = l.runs.iter().map(|r| r.text.clone()).collect();
+    assert!(words.iter().any(|w| w.starts_with("IT DOES NOT BUCKLE BELOW 351,")), "{words:?}");
+    assert!(words.iter().all(|w| !w.contains("RELATIVE MOTION") && !w.contains("THE MOST") && !w.contains("NOT STRESS") && !w.contains("[ ]")), "{words:?}");
+    assert!(l.bar.is_none());
+    assert!(study::field(&f.v).is_none(), "no coloured surface");
+    assert!(column_plain(&mut f), "the legend's column is not the plain frame's");
+    f.key("v");
+    assert!(f.status().iter().any(|s| s.starts_with("no shape to draw")), "{:?}", f.status());
+    // The control: the h 7 rod's reversed buckle is a mode, drawn with its legend.
+    let mut g = solved(&pulled_rod(7.0));
+    assert!(g.v.study.kind.as_ref().unwrap().solved.answer.draws());
+    assert!(study::layout(&g.v).bar.is_some() && !column_plain(&mut g));
 }

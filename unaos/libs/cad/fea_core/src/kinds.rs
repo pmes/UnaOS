@@ -1312,6 +1312,22 @@ pub fn thickness_of(m: &volmesh_core::VolMesh) -> f64 {
     libm::sqrt(12.0 * vals[0].max(0.0))
 }
 
+impl Buckling {
+    /// FEA-BRACKET-FACE (SR1505): the result has a mode shape to draw. False on a direct-check bound with no mode (the
+    /// lower bound, or nothing buckling either way): a face then paints the sentences only, over the part as designed
+    /// (no motion legend, no mode keys, no deformed shape).
+    pub fn draws(&self) -> bool {
+        !self.modes.is_empty()
+    }
+}
+
+impl Modal {
+    /// SR1505: the result has a mode shape to draw (a part whose every asked mode is a free motion has none).
+    pub fn draws(&self) -> bool {
+        !self.modes.is_empty()
+    }
+}
+
 /// The buckling result's sentences.
 pub fn buckling_lines(b: &Buckling) -> Vec<String> {
     let mut out = Vec::new();

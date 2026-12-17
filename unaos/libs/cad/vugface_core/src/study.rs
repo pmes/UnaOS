@@ -1188,6 +1188,10 @@ fn stop<X: Face>(view: &mut View<X>) {
 }
 
 fn toggle_deformed<X: Face>(view: &mut View<X>) -> bool {
+    if kind_current(view) && !view.study.kind.as_ref().is_some_and(|k| k.solved.answer.draws()) {
+        view.study.status = Some(("no shape to draw: this result is said in words only".into(), false));
+        return true;
+    }
     if kind_current(view) {
         view.study.deformed = !view.study.deformed;
         let at = view.study.kind.as_ref().map_or(0, |k| k.at);
@@ -1446,6 +1450,10 @@ pub fn is_current<X: Face>(view: &View<X>) -> bool {
 pub fn field<X: Face>(view: &View<X>) -> Option<(Arc<Model>, &[[u8; 3]])> {
     if view.study.open && !yields(view) && kind_current(view) {
         let k = view.study.kind.as_ref()?;
+        // SR1505: no mode shape (the core's `draws`): the part as designed, uncoloured.
+        if !k.solved.answer.draws() {
+            return None;
+        }
         let m = if view.study.deformed { k.drawn.clone().unwrap_or_else(|| k.surface.clone()) } else { k.surface.clone() };
         return Some((m, &k.colours));
     }
@@ -2298,7 +2306,10 @@ pub fn kind_lines<X: Face>(view: &View<X>, k: &ShownKind) -> Vec<String> {
 
 const KIND_TITLE: &str = "relative motion (a mode has no size)";
 
-fn kind_legend_foot<X: Face>(view: &View<X>, _k: &ShownKind) -> f32 {
+fn kind_legend_foot<X: Face>(view: &View<X>, k: &ShownKind) -> f32 {
+    if !k.solved.answer.draws() {
+        return 8.0;
+    }
     let h = view.size.1 as f32;
     let tcols = (((panel_x0(view.size.0) - 24.0) / ADV) as usize).min(((LEGEND_PX - 12.0) / ADV) as usize);
     let ncols = ((LEGEND_PX - 12.0) / ADV) as usize;
@@ -2343,6 +2354,17 @@ fn kind_free<X: Face>(view: &View<X>, k: &ShownKind, l: &mut Layout) {
     let dim = rgba(palette_core::TEXT_SECONDARY.1);
     let fcols = ((x0 - 24.0) / ADV) as usize;
     let mut ly = 8.0;
+    // SR1505: with no mode shape (the core's `draws`), the sentences only: no motion legend, no bar, no notes.
+    if !k.solved.answer.draws() {
+        let _ = (h, dim);
+        let (shown, top) = kind_page(view, k, ly);
+        let mut sy = top;
+        for line in shown {
+            l.runs.push(Run { x: 12.0, y: sy, text: line, col: ink, halo: true });
+            sy += LINE_PX;
+        }
+        return;
+    }
     for line in wrap(&KIND_TITLE.to_uppercase(), fcols.min(((LEGEND_PX - 12.0) / ADV) as usize)) {
         l.runs.push(Run { x: 12.0, y: ly, text: line, col: ink, halo: true });
         ly += LINE_PX;

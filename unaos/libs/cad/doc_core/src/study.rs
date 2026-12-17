@@ -599,6 +599,13 @@ pub enum KindAnswer {
 }
 
 impl KindAnswer {
+    /// FEA-BRACKET-FACE (SR1505): a mode shape to draw (fea_core's `draws`); false: the sentences only.
+    pub fn draws(&self) -> bool {
+        match self {
+            KindAnswer::Modal(m) => m.draws(),
+            KindAnswer::Buckling(b) => b.draws(),
+        }
+    }
     /// The modes shown (frequencies or factors).
     pub fn count(&self) -> usize {
         match self {

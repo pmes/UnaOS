@@ -227,3 +227,14 @@ impl F {
         }
     }
 }
+
+/// FEA-NO-BUCKLE (SR1502): the 10 x 10 x 100 rod, z = 0 fixed, z = 100 moved 0.05 mm (pulled): its search for a buckle
+/// does not settle; the direct check answers (h 7: checked up to a million; h 10: a lower bound, no mode).
+pub fn pulled_rod(h: f64) -> String {
+    kind_bar(
+        100.0,
+        h,
+        " kind=buckling",
+        "support root study=t1 kind=fixed face=[extrude cap_start 0 0]\nsupport pull study=t1 kind=moved face=[extrude cap_end 0 0] by=[0 0 0.05]\n",
+    )
+}

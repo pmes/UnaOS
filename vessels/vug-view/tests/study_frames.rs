@@ -229,14 +229,7 @@ fn frames_buckling_refused() {
 /// lower bound only (something at its held edges stops the check near 351,800 times the loads).
 #[test]
 fn frames_the_pulled_rod() {
-    let pulled = |h: f64| {
-        kind_bar(
-            100.0,
-            h,
-            " kind=buckling",
-            "support root study=t1 kind=fixed face=[extrude cap_start 0 0]\nsupport pull study=t1 kind=moved face=[extrude cap_end 0 0] by=[0 0 0.05]\n",
-        )
-    };
+    let pulled = pulled_rod;
     for (h, name, keys) in [
         (7.0, "20a-pulled-rod-checked", "x, r on a 10 x 10 x 100 rod, z = 0 fixed, z = 100 moved 0.05 mm (pulled), kind=buckling, h 7"),
         (10.0, "20b-pulled-rod-lower-bound", "x, r on the same rod at h 10"),
