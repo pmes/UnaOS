@@ -1,0 +1,13 @@
+test thumbprobe_film ... FILM virtual 7003912784 B (moov at 7003908628): open 55.73µs 37948 B in 4 reads; poster(skip 0) Some((1280, 720)) after 3 samples in 46.53988ms; total 90217 B in 7 reads
+FILM virtual 7003912784 B (moov at 7003908628): open 53.172µs 37948 B in 4 reads; poster(skip 1) None after 8 samples in 205.065µs; total 138910 B in 12 reads
+test thumbprobe_images ... IMG photo.jpg: file 17630405 B; facts Some(ImageFacts { width: 6000, height: 4000, animated: false }) from head 256 B in 39.369µs; read 12.762179ms; decode 767.755609ms -> 96000000 B RGBA; scale to 160x106 37.684103ms
+IMG photo.png: file 16611214 B; facts Some(ImageFacts { width: 3000, height: 2300, animated: false }) from head 32 B in 26.516µs; read 9.415362ms; decode 506.051646ms -> 27600000 B RGBA; scale to 156x120 8.587593ms
+IMG mock.jpg: file 335797 B; facts Some(ImageFacts { width: 1600, height: 1200, animated: false }) from head 512 B in 29.366µs; read 57.054µs; decode 32.305501ms -> 7680000 B RGBA; scale to 160x120 1.752773ms
+HOSTILE huge.png facts Some(ImageFacts { width: 60000, height: 60000, animated: false }); decode Some(TooLarge) in 3.115µs
+HOSTILE trunc.jpg 7052162 B; facts Some(ImageFacts { width: 6000, height: 4000, animated: false }); decode ok=false err=Some(Truncated) in 156.254365ms
+HOSTILE fifo: is_file=false file_type=FileType { is_file: false, is_dir: false, is_symlink: false, .. } (never opened)
+test thumbprobe_sound ... SOUND open 400.792µs: 65581 B read; info rate 48000 ch 1 frames Some(345600000)
+SOUND length(10000) Ok(None) in 4.644µs, 0 B
+SOUND strip 40 windows of 250 ms: 22.487979ms, 1310720 B read, 40 seeks; seeks ok 40
+SOUND decode 60 s: 101.890998ms, 983040 B; 2 h extrapolated 12.22691976s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s

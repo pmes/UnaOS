@@ -130,7 +130,8 @@ impl Default for OpenOptions {
 
 /// THE loop over the contract: `buf` filled from `offset`, in [`READ_AHEAD`] asks, short reads looped. The range is
 /// checked against `len()` before any call (`Truncated`); an `Ok(0)` inside it or an answer above the ask is `Gone`.
-pub(crate) fn read_exact(src: &dyn ReadAt, offset: u64, buf: &mut [u8]) -> Result<(), Error> {
+/// Public since AMBERTHUMBS (SR1483): thumb_core reads a picture's head and body through it (one loop, not two).
+pub fn read_exact(src: &dyn ReadAt, offset: u64, buf: &mut [u8]) -> Result<(), Error> {
     let end = offset.checked_add(buf.len() as u64).ok_or(Error::Truncated)?;
     if end > src.len() {
         return Err(Error::Truncated);

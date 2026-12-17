@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! THE SMALL PICTURE OF A FILE (AMBERTHUMBS, LEDGER SR1483; Peter, R144: "images could show thumbnails or maybe better
+//! everything hovered over could have something pop up to give user context"). CHARTER: Matrix — shared-core.
+//!
+//! What a picture, a film and a sound SHOW, made from a file a face reads through a [`ReadAt`], within the face's
+//! [`Caps`], cancellable at every read, and kept in a memory-only [`Cache`]. Both faces link it: the by-size view's
+//! card and cells (usage_core's `Previews` hook, answered by the host worker in Matrix) and, later, the Finder and the
+//! UnaOS face. A text's first lines and a folder's words stay usage_core's card's: they are words, not pictures.
+//!
+//! | kind | shows | read |
+//! |---|---|---|
+//! | [`Kind::Picture`] | its (first) picture, fitted in the box, never stretched | the head (facts) first, then the file whole, within the caps |
+//! | [`Kind::Film`] | its poster ([`poster::rule`], the first picture of the first [`poster::SAMPLES`] samples) and its length | the container's index and up to that many samples, never the file |
+//! | [`Kind::Sound`] | a waveform strip of [`Caps::windows`] short windows spread over it ([`strip`]), and its length | the index and the windows, never the file |
+//!
+//! Anything refused, over a cap, cancelled or unreadable is [`Thumb::Nothing`]: the card says its words and draws no
+//! picture, never a broken one. **No clock** (C2): the face's worker owns the deadline and sets the cancel flag; every
+//! read through [`read::Counted`] checks it, so work stops within one read of it. **Nothing is written anywhere**: the
+//! core reads through the face's source and hands back bytes in memory.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::boxed::Box;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::sync::atomic::AtomicBool;
+
+pub use demux_core::{Packet, ReadAt, Track};
+
+pub mod cache;
+pub mod picture;
+pub mod poster;
+pub mod read;
+pub mod scale;
+pub mod strip;
+
+pub use cache::{Cache, Key};
+pub use read::Counted;
+
+/// What a file is, for its picture (the face maps its own kinds to these: usage_core's `kind_of` from type_core).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Picture,
+    Film,
+    Sound,
+}
+
+/// The caps a face sets (C4: a small machine sets them lower; nothing here is a buried constant but the host default).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caps {
+    /// The box a picture is fitted into (the card's preview box).
+    pub box_w: u32,
+    pub box_h: u32,
+    /// A picture's pixels at most (width x height), read from its head before the body is read.
+    pub max_pixels: u64,
+    /// A picture's file at most, read whole only under this.
+    pub max_file: u64,
+    /// The head a picture's facts are read from.
+    pub head: u64,
+    /// A film's bytes at most per poster (index and samples), and the largest header element it may read whole.
+    pub film_bytes: u64,
+    pub film_head: u64,
+    /// A sound's bytes at most per strip, and its windows.
+    pub sound_bytes: u64,
+    pub windows: u32,
+    /// One window's length in milliseconds.
+    pub window_ms: u32,
+}
+
+impl Caps {
+    /// The host default (MEASURE, docs/dev/evidence/wave36-seat/amberthumbs/probe.txt: a 24 Mpx JPEG decodes in 623 ms
+    /// here; a 7 GB film's poster reads 90 KB; a 2-hour MP3's 40-window strip reads 1.3 MB).
+    pub const HOST: Caps = Caps {
+        box_w: 160,
+        box_h: 120,
+        max_pixels: 1 << 25,
+        max_file: 32 << 20,
+        head: 256 << 10,
+        film_bytes: 16 << 20,
+        film_head: 16 << 20,
+        sound_bytes: 4 << 20,
+        windows: 40,
+        window_ms: 250,
+    };
+
+    /// The most memory one thumbnail holds at once, in bytes (C4): the largest of [`Caps::picture_peak`],
+    /// [`Caps::film_peak`] and [`Caps::sound_peak`]. One worker makes one at a time, so this is the worker's peak.
+    /// At [`Caps::HOST`]: 2 x 32 MiB + 2 x 128 MiB + 256 KiB + the box, about 320 MiB; a small machine lowers the caps.
+    pub fn peak_bytes(&self) -> u64 {
+        self.picture_peak().max(self.film_peak()).max(self.sound_peak())
+    }
+    /// A picture's: its file in hand and the decoder's copy of its compressed stream (a PNG's joined IDAT), its decoded
+    /// RGBA and the decoder's working copy of the same size (a PNG's filtered rows), the head, the box (measured:
+    /// tests/peak.rs holds a picture at the caps under it).
+    pub fn picture_peak(&self) -> u64 {
+        let frames = self.max_pixels.saturating_mul(4).saturating_mul(2);
+        self.max_file.saturating_mul(2).saturating_add(frames).saturating_add(self.head).saturating_add(self.boxed())
+    }
+    /// A film's: the bytes read and two decoded frames at the pixel cap, the box.
+    pub fn film_peak(&self) -> u64 {
+        self.film_bytes.saturating_add(self.max_pixels.saturating_mul(4).saturating_mul(2)).saturating_add(self.boxed())
+    }
+    /// A sound's: the bytes read and one window's samples (at most [`strip::MAX_CHANNELS`] channels of f32 at 192 kHz).
+    pub fn sound_peak(&self) -> u64 {
+        self.sound_bytes.saturating_add(192_000 * strip::MAX_CHANNELS as u64 * 4 * self.window_ms as u64 / 1000)
+    }
+    fn boxed(&self) -> u64 {
+        self.box_w as u64 * self.box_h as u64 * 4
+    }
+}
+
+/// Why there is no picture (for the tests and the face's log; the card shows nothing for any of them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The face cancelled it (the pointer left, the view changed, the deadline passed).
+    Cancelled,
+    /// It would read more than its cap.
+    OverBudget,
+    /// Its picture is larger than the pixel cap, or its file than the file cap.
+    TooLarge,
+    /// The bytes are not a picture, a film or a sound this core reads, or they stop short.
+    Unreadable,
+    /// A film with no picture in reach, a sound with no way to seek.
+    NoPicture,
+}
+
+/// A small picture, straight RGBA, top row first, `w * h * 4` bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rgba {
+    pub w: u32,
+    pub h: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// What a file shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Thumb {
+    /// A picture, or a film's poster with the film's length.
+    Still { pic: Rgba, length_ns: Option<u64> },
+    /// A sound's strip (one height 0..=255 per window) and its length.
+    Strip { peaks: Vec<u8>, length_ns: Option<u64> },
+    /// A sound's length only (no way to seek into it within the cap).
+    Length(u64),
+    /// No picture: the card's words only.
+    Nothing(Why),
+}
+
+impl Thumb {
+    /// The bytes it holds (the cache's measure).
+    pub fn bytes(&self) -> usize {
+        match self {
+            Thumb::Still { pic, .. } => pic.rgba.len(),
+            Thumb::Strip { peaks, .. } => peaks.len(),
+            _ => 0,
+        }
+    }
+}
+
+/// A film's first-picture decoder for one track (the host's registry, or the kernel's): the kernel Player's `Pic`.
+pub trait FirstPicture {
+    /// The picture this packet completes, if any; an error ends the search (the poster rule's own).
+    fn decode(&mut self, pkt: &Packet) -> Result<Option<Rgba>, ()>;
+}
+
+/// What the face supplies: its decoders and its bare-audio reader (the host's ONE `file_at::Reader`).
+pub trait Host {
+    /// A decoder for this video track (None: no decoder for its codec).
+    fn video(&mut self, track: &Track) -> Option<Box<dyn FirstPicture>>;
+    /// A bare audio file's byte source over `src` (MP3 / FLAC / WAV / Ogg / AIFF / ADTS), reading only through it.
+    fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn audio_core::io::Read>;
+}
+
+/// THE choice: what `kind` shows for the file `src`, within `caps`, stopping within one read of `cancel`.
+pub fn make(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<AtomicBool>, host: &mut dyn Host) -> Thumb {
+    match kind {
+        Kind::Picture => picture::make(src, caps, cancel),
+        Kind::Film => poster::make(src, caps, cancel, host),
+        Kind::Sound => strip::make(src, caps, cancel, host),
+    }
+}

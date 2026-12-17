@@ -1,0 +1,261 @@
+//! AMBERTHUMBS MEASURE probe. THROWAWAY, never committed. Run in release with --ignored --nocapture.
+use std::io::{Read as _, Seek, SeekFrom};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::Arc;
+use std::time::Instant;
+
+use demux_core::{Demuxer, OpenOptions, ReadAt, ReadFault};
+use gneiss_pal::dsp::audio as ac;
+use gneiss_pal::dsp::audio::AudioDecoder as _;
+use gneiss_pal::dsp::image as im;
+use gneiss_pal::dsp::video as vd;
+
+const DIR: &str = "/root/unaos-bench/scratch/cloud/wave36/thumbs";
+
+/// film.mp4 stretched virtually: its bytes up to moov, a `free` box of `pad` bytes (largesize), then moov.
+struct Virtual {
+    head: Vec<u8>,
+    pad: u64,
+    tail: Vec<u8>,
+    bytes: AtomicU64,
+    calls: AtomicU64,
+    max_off: AtomicU64,
+}
+impl ReadAt for Virtual {
+    fn len(&self) -> u64 {
+        self.head.len() as u64 + self.pad + self.tail.len() as u64
+    }
+    fn read_at(&self, off: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+        let n = buf.len().min((self.len().saturating_sub(off)) as usize);
+        for (i, b) in buf[..n].iter_mut().enumerate() {
+            let p = off + i as u64;
+            let h = self.head.len() as u64;
+            *b = if p < h {
+                self.head[p as usize]
+            } else if p < h + self.pad {
+                let k = p - h;
+                if k < 16 {
+                    let mut hdr = [0u8; 16];
+                    hdr[..4].copy_from_slice(&1u32.to_be_bytes());
+                    hdr[4..8].copy_from_slice(b"free");
+                    hdr[8..].copy_from_slice(&self.pad.to_be_bytes());
+                    hdr[k as usize]
+                } else {
+                    0
+                }
+            } else {
+                self.tail[(p - h - self.pad) as usize]
+            };
+        }
+        self.bytes.fetch_add(n as u64, Relaxed);
+        self.calls.fetch_add(1, Relaxed);
+        self.max_off.fetch_max(off + n as u64, Relaxed);
+        Ok(n)
+    }
+}
+
+fn find_box(b: &[u8], name: &[u8; 4]) -> usize {
+    let mut i = 0;
+    while i + 8 <= b.len() {
+        let sz = u32::from_be_bytes(b[i..i + 4].try_into().unwrap()) as usize;
+        if &b[i + 4..i + 8] == name {
+            return i;
+        }
+        i += sz;
+    }
+    panic!("no box")
+}
+
+fn poster(dx: &Demuxer, skip: usize) -> (Option<(u32, u32)>, usize) {
+    let vt = dx.video_track().expect("video");
+    let ti = dx.tracks().iter().position(|t| t.id == vt.id).unwrap();
+    let mut dec = vd::decoder_for(vt).expect("decoder");
+    let mut tried = 0;
+    for s in dx.track_samples(ti).skip(skip).take(8) {
+        tried += 1;
+        let Ok(pkt) = dx.try_packet_at(s) else { continue };
+        if let Ok(Some(f)) = dec.decode(&pkt) {
+            let (dw, dh, sc) = box_scale(f.width as usize, f.height as usize, &f.to_rgba(), 160, 120);
+            let mut raw = Vec::new(); raw.extend_from_slice(&(dw as u32).to_le_bytes()); raw.extend_from_slice(&(dh as u32).to_le_bytes()); raw.extend_from_slice(&sc);
+            std::fs::write(format!("{DIR}/film.mp4.thumb"), raw).unwrap();
+            return (Some((f.width, f.height)), tried);
+        }
+    }
+    let f = dec.flush();
+    (f.first().map(|f| (f.width, f.height)), tried)
+}
+
+fn box_scale(w: usize, h: usize, rgba: &[u8], bw: usize, bh: usize) -> (usize, usize, Vec<u8>) {
+    let (dw, dh) = if bw * h <= bh * w { (bw, (h * bw / w).max(1)) } else { ((w * bh / h).max(1), bh) };
+    let mut out = vec![0u8; dw * dh * 4];
+    for y in 0..dh {
+        let (y0, y1) = (y * h / dh, ((y + 1) * h / dh).max(y * h / dh + 1));
+        for x in 0..dw {
+            let (x0, x1) = (x * w / dw, ((x + 1) * w / dw).max(x * w / dw + 1));
+            let mut acc = [0u64; 4];
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let p = (sy * w + sx) * 4;
+                    for c in 0..4 {
+                        acc[c] += rgba[p + c] as u64;
+                    }
+                }
+            }
+            let n = ((y1 - y0) * (x1 - x0)) as u64;
+            for c in 0..4 {
+                out[(y * dw + x) * 4 + c] = (acc[c] / n) as u8;
+            }
+        }
+    }
+    (dw, dh, out)
+}
+
+#[test]
+#[ignore]
+fn thumbprobe_images() {
+    for name in ["photo.jpg", "photo.png", "mock.jpg"] {
+        let path = format!("{DIR}/{name}");
+        let t = Instant::now();
+        let mut f = std::fs::File::open(&path).unwrap();
+        let mut head = vec![0u8; 64 * 1024];
+        let n = f.read(&mut head).unwrap();
+        let facts = im::facts_of(&head[..n]);
+        let t_facts = t.elapsed();
+        // The smallest head facts_of answers from.
+        let mut need = 0;
+        for k in [32usize, 64, 128, 256, 512, 1024, 4096, 16384, 65536] {
+            if im::facts_of(&head[..k.min(n)]).is_some() {
+                need = k;
+                break;
+            }
+        }
+        let t = Instant::now();
+        let bytes = std::fs::read(&path).unwrap();
+        let t_read = t.elapsed();
+        let t = Instant::now();
+        let img = im::decode(&bytes).unwrap();
+        let t_dec = t.elapsed();
+        let t = Instant::now();
+        let (dw, dh, _s) = box_scale(img.width as usize, img.height as usize, &img.rgba, 160, 120);
+        let t_scale = t.elapsed();
+        let mut raw = Vec::new(); raw.extend_from_slice(&(dw as u32).to_le_bytes()); raw.extend_from_slice(&(dh as u32).to_le_bytes()); raw.extend_from_slice(&_s);
+        std::fs::write(format!("{DIR}/{name}.thumb"), raw).unwrap();
+        println!(
+            "IMG {name}: file {} B; facts {:?} from head {} B in {:?}; read {:?}; decode {:?} -> {} B RGBA; scale to {dw}x{dh} {:?}",
+            bytes.len(), facts, need, t_facts, t_read, t_dec, img.rgba.len(), t_scale
+        );
+    }
+    // Hostile.
+    let huge = std::fs::read(format!("{DIR}/huge.png")).unwrap();
+    let t = Instant::now();
+    let r = im::decode(&huge);
+    println!("HOSTILE huge.png facts {:?}; decode {:?} in {:?}", im::facts_of(&huge), r.as_ref().err(), t.elapsed());
+    let tr = std::fs::read(format!("{DIR}/trunc.jpg")).unwrap();
+    let t = Instant::now();
+    let r = im::decode(&tr);
+    println!("HOSTILE trunc.jpg {} B; facts {:?}; decode ok={} err={:?} in {:?}", tr.len(), im::facts_of(&tr), r.is_ok(), r.as_ref().err(), t.elapsed());
+    let md = std::fs::symlink_metadata(format!("{DIR}/fifo")).unwrap();
+    println!("HOSTILE fifo: is_file={} file_type={:?} (never opened)", md.is_file(), md.file_type());
+}
+
+#[test]
+#[ignore]
+fn thumbprobe_film() {
+    let film = std::fs::read(format!("{DIR}/film.mp4")).unwrap();
+    let m = find_box(&film, b"moov");
+    let pad = 7_000_000_000u64;
+    for skip in [0usize, 1] {
+        let v = Arc::new(Virtual { head: film[..m].to_vec(), pad, tail: film[m..].to_vec(), bytes: 0.into(), calls: 0.into(), max_off: 0.into() });
+        let t = Instant::now();
+        let dx = Demuxer::open_at(v.clone(), OpenOptions::default()).expect("open_at");
+        let t_open = t.elapsed();
+        let (b_open, c_open) = (v.bytes.load(Relaxed), v.calls.load(Relaxed));
+        let t = Instant::now();
+        let (got, tried) = poster(&dx, skip);
+        let t_post = t.elapsed();
+        println!(
+            "FILM virtual {} B (moov at {}): open {:?} {} B in {} reads; poster(skip {skip}) {:?} after {tried} samples in {:?}; total {} B in {} reads",
+            v.len(), m as u64 + pad, t_open, b_open, c_open, got, t_post, v.bytes.load(Relaxed), v.calls.load(Relaxed)
+        );
+    }
+}
+
+struct CountFile {
+    f: std::fs::File,
+    len: u64,
+    bytes: Arc<AtomicU64>,
+    seeks: Arc<AtomicU64>,
+}
+impl ac::io::Read for CountFile {
+    fn read(&mut self, buf: &mut [u8]) -> ac::Result<usize> {
+        let n = self.f.read(buf).map_err(|_| ac::Error::Io)?;
+        self.bytes.fetch_add(n as u64, Relaxed);
+        Ok(n)
+    }
+    fn seek(&mut self, off: u64) -> ac::Result<bool> {
+        self.seeks.fetch_add(1, Relaxed);
+        self.f.seek(SeekFrom::Start(off)).map_err(|_| ac::Error::Io)?;
+        Ok(true)
+    }
+    fn len(&self) -> Option<u64> {
+        Some(self.len)
+    }
+}
+
+#[test]
+#[ignore]
+fn thumbprobe_sound() {
+    let path = format!("{DIR}/long.mp3");
+    let len = std::fs::metadata(&path).unwrap().len();
+    let bytes = Arc::new(AtomicU64::new(0));
+    let seeks = Arc::new(AtomicU64::new(0));
+    let src = CountFile { f: std::fs::File::open(&path).unwrap(), len, bytes: bytes.clone(), seeks: seeks.clone() };
+    let t = Instant::now();
+    let mut d = ac::Decoder::open(Box::new(src)).expect("open");
+    let info = d.info();
+    println!("SOUND open {:?}: {} B read; info rate {} ch {} frames {:?}", t.elapsed(), bytes.load(Relaxed), info.rate, info.channels, info.frames);
+    let t = Instant::now();
+    let b0 = bytes.load(Relaxed);
+    let l = d.length(10_000);
+    println!("SOUND length(10000) {:?} in {:?}, {} B", l, t.elapsed(), bytes.load(Relaxed) - b0);
+    let total_ms = 2 * 3600 * 1000u64;
+    let k = 40u64;
+    let win = (info.rate as usize / 4) * info.channels as usize;
+    let mut buf = vec![0f32; win];
+    let b0 = bytes.load(Relaxed);
+    let t = Instant::now();
+    let mut strip = Vec::new();
+    for i in 0..k {
+        let at = total_ms * i / k + total_ms / (2 * k);
+        let sp = d.seek(at);
+        let mut got = 0;
+        while got < buf.len() / info.channels as usize {
+            let n = d.next(&mut buf[got * info.channels as usize..]).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            got += n;
+        }
+        let p = timeline_core::view::peaks_of(info.rate, info.channels, &buf[..got * info.channels as usize], 4);
+        strip.push((sp.is_ok(), p.buckets.len()));
+    }
+    println!(
+        "SOUND strip {k} windows of 250 ms: {:?}, {} B read, {} seeks; seeks ok {}",
+        t.elapsed(), bytes.load(Relaxed) - b0, seeks.load(Relaxed), strip.iter().filter(|s| s.0).count()
+    );
+    // A full decode's cost, extrapolated from 60 s.
+    let b0 = bytes.load(Relaxed);
+    let _ = d.seek(0);
+    let t = Instant::now();
+    let mut frames = 0u64;
+    let mut big = vec![0f32; 4096 * info.channels as usize];
+    while frames < info.rate as u64 * 60 {
+        let n = d.next(&mut big).unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        frames += n as u64;
+    }
+    let e = t.elapsed();
+    println!("SOUND decode 60 s: {:?}, {} B; 2 h extrapolated {:?}", e, bytes.load(Relaxed) - b0, e * 120);
+}
