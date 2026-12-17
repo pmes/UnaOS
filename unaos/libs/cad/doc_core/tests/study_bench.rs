@@ -29,8 +29,11 @@ const LIM: Limits = Limits::new(50_000_000, 1 << 34);
 const HEAD: &str = "vug-doc version=1 lin=1e-6 ang=1e-9\n";
 const E: f64 = 210000.0;
 const NU: f64 = 0.3;
-/// P7 / P6: the largest node error of the exact uniaxial field, relative to the largest displacement (measured 3.9e-14 / 3.1e-14).
-const PIN_EXACT: f64 = 1e-12;
+/// P7 / P6: the largest node error of the exact uniaxial field, relative to the largest displacement (measured 3.9e-14 /
+/// 3.1e-14 on the envelope road, pinned 1e-12). FEA-SCALE SR1470 (a moved pin): the 13,518-DOF cut bar's plan is past
+/// the re-derived ENVELOPE_FLOPS, so Auto solves it on PCG with smoothed aggregation, exact to the PCG stop (a true
+/// relative residual under 1e-9), not to rounding: measured 3.7e-11 (P7); pinned 1e-10.
+const PIN_EXACT: f64 = 1e-10;
 
 fn rect(sk: &str, z: f64, x0: &str, y0: f64, x1: &str, y1: f64) -> String {
     format!(

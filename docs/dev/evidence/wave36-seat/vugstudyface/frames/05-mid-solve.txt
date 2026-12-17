@@ -13,6 +13,5 @@ keys: x, r (a real progress of the solve, as the watch said it)
 [panel] MM²)
 [panel] + SUPPORT
 [panel] + LOAD
-[panel] SOLVING: FACTORING THE STIFFNESS (THE
-[panel] DIRECT SOLVE), 36 % (ABOUT 1.2E9
-[panel] MULTIPLY-ADDS: SECONDS) (ESC STOPS)
+[panel] SOLVING: SOLVING (ITERATING), 37 % (ESC
+[panel] STOPS)
