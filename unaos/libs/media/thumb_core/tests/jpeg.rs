@@ -2,7 +2,7 @@
 //! JPEG-DCT-SCALE (LEDGER SR1490): thumb_core's JPEG road. A JPEG is decoded at 1/2, 1/4 or 1/8 (pixel_core
 //! `decode_scaled`, the smallest still covering the box), so a photo far over the pixel cap gets its picture; its
 //! caps are its own (the file, the coefficients, the scaled output). The card's picture keeps its character (C5:
-//! within a measured bound of what the full road made), its orientation is handled exactly as the full road's (C3),
+//! within a measured bound of what the full road made), it stands upright as the full road's turned picture (SR1496),
 //! and a progressive file over the coefficient cap is words only (C6). JPEGs are written by the test (no fetched
 //! files).
 
@@ -67,24 +67,43 @@ fn amberthumbs_jpeg_progressive_over_the_coefficient_cap_is_words() {
     assert!(matches!(thumb(base, &caps), Thumb::Still { .. }));
 }
 
+/// The full road turned: the full decode, upright by `Image::apply_orientation` (pixel_core's ONE mapping), then the
+/// box at the turned picture's fitted size.
+fn full_road_upright(bytes: &[u8], caps: &Caps) -> Rgba {
+    let mut img = pixel_core::decode(bytes).unwrap();
+    img.apply_orientation();
+    scale::into_box(img.width, img.height, &img.rgba, caps.box_w, caps.box_h).unwrap()
+}
+
 #[test]
-fn amberthumbs_jpeg_orientation_as_the_full_road() {
-    // C3: every EXIF orientation: the fast road's picture has the full road's layout (today neither road turns the
-    // picture: both report the orientation, the card shows the stored layout; THUMB-ORIENTATION, owed).
+fn amberthumbs_jpeg_orientation_upright() {
+    // THUMB-ORIENTATION (SR1496): every EXIF orientation gives the full road's picture turned, at the box's fitted
+    // size of the turned picture (a portrait photo fills the box as portrait), within the C5 photo bound.
     for o in 1..=8u8 {
         let bytes = write(&Spec { orientation: Some(o), ..Spec::new(1600, 1067, S420, photo) });
-        assert_eq!(pixel_core::decode(&bytes).unwrap().orientation, o);
-        let a = thumb(bytes.clone(), &Caps::HOST);
-        let b = full_road(&bytes, &Caps::HOST);
-        let (pa, pb) = (pic(&a), pic(&b));
-        assert_eq!((pa.w, pa.h), (pb.w, pb.h), "orientation {o}");
-        assert_eq!((pa.w, pa.h), (160, 106), "orientation {o}: the stored layout");
-        // The same picture, not a turned one: the left-top and right-bottom corners agree within the C5 bound.
-        let corner = |p: &Rgba, x: u32, y: u32| p.rgba[((y * p.w + x) * 4) as usize] as i32;
-        for (x, y) in [(2, 2), (pa.w - 3, pa.h - 3)] {
-            assert!((corner(pa, x, y) - corner(pb, x, y)).abs() <= 24, "orientation {o} at ({x}, {y})");
+        let t = thumb(bytes.clone(), &Caps::HOST);
+        let (pa, pb) = (pic(&t), full_road_upright(&bytes, &Caps::HOST));
+        let want = if o >= 5 { (80, 120) } else { (160, 106) };
+        assert_eq!(((pa.w, pa.h), (pb.w, pb.h)), (want, want), "orientation {o}");
+        let (mut mx, mut sum) = (0i32, 0u64);
+        for (x, y) in pa.rgba.iter().zip(&pb.rgba) {
+            let d = (*x as i32 - *y as i32).abs();
+            mx = mx.max(d);
+            sum += d as u64;
         }
+        let mean = sum as f64 / pa.rgba.len() as f64;
+        println!("MEASURE orientation {o}: {}x{} max {mx} mean {mean:.3}", pa.w, pa.h);
+        assert!(mx <= 97 && mean <= 1.2, "orientation {o}: max {mx} mean {mean:.3}");
     }
+}
+
+#[test]
+fn amberthumbs_jpeg_portrait_fills_a_cell_as_portrait() {
+    // A cell's area asks a smaller box: the turned picture is fitted to it the same way.
+    let caps = Caps { box_w: 90, box_h: 53, ..Caps::HOST };
+    let bytes = write(&Spec { orientation: Some(6), ..Spec::new(1600, 1067, S420, photo) });
+    let p = pic(&thumb(bytes, &caps)).clone();
+    assert_eq!((p.w, p.h), (35, 53));
 }
 
 /// C5 as measured at SR1490 (content-sampling, max, mean): the 160-box picture after against before, per channel. The

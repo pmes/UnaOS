@@ -31,36 +31,13 @@ impl Raster {
         [self.rgba[i], self.rgba[i + 1], self.rgba[i + 2], self.rgba[i + 3]]
     }
 
-    /// Remap every pixel: stored `(x, y)` lands at `f(x, y, w, h)` in an `ow x oh` output.
-    fn remap(&self, ow: u32, oh: u32, f: impl Fn(usize, usize, usize, usize) -> (usize, usize)) -> Raster {
-        let (w, h) = (self.width as usize, self.height as usize);
-        let mut out = vec![0u8; self.rgba.len()];
-        for y in 0..h {
-            for x in 0..w {
-                let (dx, dy) = f(x, y, w, h);
-                let s = (y * w + x) * 4;
-                let d = (dy * ow as usize + dx) * 4;
-                out[d..d + 4].copy_from_slice(&self.rgba[s..s + 4]);
-            }
-        }
-        Raster { width: ow, height: oh, rgba: out }
-    }
-
     /// Display the picture upright per its EXIF orientation (EXIF 2.3 §4.6.4 A, tag 0x0112) —
-    /// the same mapping as PIXELCORE's `Image::apply_orientation` and CSS `image-orientation:
+    /// pixel_core's `orient_rgba` (what `Image::apply_orientation` uses) and CSS `image-orientation:
     /// from-image`. 5..=8 swap width and height; anything outside 2..=8 is the identity.
     pub fn oriented(&self, o: u8) -> Raster {
-        let (w, h) = (self.width, self.height);
-        match o {
-            2 => self.remap(w, h, |x, y, w, _| (w - 1 - x, y)),
-            3 => self.remap(w, h, |x, y, w, h| (w - 1 - x, h - 1 - y)),
-            4 => self.remap(w, h, |x, y, _, h| (x, h - 1 - y)),
-            5 => self.remap(h, w, |x, y, _, _| (y, x)),
-            6 => self.remap(h, w, |x, y, _, h| (h - 1 - y, x)),
-            7 => self.remap(h, w, |x, y, w, h| (h - 1 - y, w - 1 - x)),
-            8 => self.remap(h, w, |x, y, w, _| (y, w - 1 - x)),
-            _ => self.clone(),
-        }
+        // THUMB-ORIENTATION (SR1496): pixel_core's ONE mapping (R104), the one thumb_core's small pictures use.
+        let (width, height, rgba) = pixel_core::orient_rgba(self.width, self.height, &self.rgba, o);
+        Raster { width, height, rgba }
     }
 
     /// Rotate clockwise by `quarter_turns` x 90 degrees.

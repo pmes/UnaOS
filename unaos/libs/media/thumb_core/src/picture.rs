@@ -9,6 +9,8 @@
 //! A JPEG (JPEG-DCT-SCALE SR1490) takes its own road: pixel_core's `decode_scaled` at the box's fitted size, so a
 //! photo far over the pixel cap still gets its picture; its caps are [`Caps::jpeg_file`], [`Caps::coef_bytes`] and
 //! [`Caps::jpeg_out_pixels`] (a progressive file keeps every coefficient: one over the cap is words only).
+//! THUMB-ORIENTATION (SR1496): the picture is shown upright: an EXIF orientation (JPEG, a camera RAW's preview) turns
+//! the small picture through pixel_core's ONE `orient_rgba`, the fit computed from the turned size.
 
 use alloc::sync::Arc;
 use alloc::vec;
@@ -63,7 +65,10 @@ fn picture(src: &Arc<Counted>, len: u64, caps: &Caps) -> Thumb {
     }
     let img = if jpeg {
         // The smallest 1/s that still covers the box's fitted size; the guards are on what is made.
-        let at_least = scale::fitted(f.width, f.height, caps.box_w, caps.box_h);
+        // Covering either way the picture may stand (its orientation is known only once it is decoded): the larger of
+        // the upright fit and the turned one, in the stored orientation.
+        let (a, b) = (scale::fitted(f.width, f.height, caps.box_w, caps.box_h), scale::fitted(f.height, f.width, caps.box_w, caps.box_h));
+        let at_least = (a.0.max(b.1), a.1.max(b.0));
         let limits = pixel_core::jpeg::ScaleLimits { max_coef_bytes: caps.coef_bytes, max_out_pixels: caps.jpeg_out_pixels };
         match pixel_core::jpeg::decode_scaled(&bytes, at_least, limits) {
             Ok(s) => s.image,
@@ -81,11 +86,20 @@ fn picture(src: &Arc<Counted>, len: u64, caps: &Caps) -> Thumb {
     if src.cancelled() {
         return Thumb::Nothing(Why::Cancelled);
     }
-    // The size the FULL picture fits the box at (a JPEG decoded at 1/s is made at it exactly; SR1490).
-    let (dw, dh) = scale::fitted(f.width, f.height, caps.box_w, caps.box_h);
+    // The size the FULL picture fits the box at as it is SHOWN (a JPEG decoded at 1/s is made at it exactly; SR1490),
+    // made in the stored orientation and then turned by pixel_core's ONE mapping (THUMB-ORIENTATION SR1496): a
+    // portrait photo fills the box as portrait.
+    let o = img.orientation;
+    let turned = (5..=8).contains(&o);
+    let (sw, sh) = if turned { (f.height, f.width) } else { (f.width, f.height) };
+    let (fw, fh) = scale::fitted(sw, sh, caps.box_w, caps.box_h);
+    let (dw, dh) = if turned { (fh, fw) } else { (fw, fh) };
     let (dw, dh) = (dw.min(img.width), dh.min(img.height));
     match scale::into_size(img.width, img.height, &img.rgba, dw, dh) {
-        Some(pic) => Thumb::Still { pic, length_ns: None },
+        Some(pic) => {
+            let (w, h, rgba) = pixel_core::orient_rgba(pic.w, pic.h, &pic.rgba, o);
+            Thumb::Still { pic: crate::Rgba { w, h, rgba }, length_ns: None }
+        }
         None => Thumb::Nothing(Why::Unreadable),
     }
 }

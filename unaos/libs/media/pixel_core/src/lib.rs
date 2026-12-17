@@ -216,40 +216,49 @@ impl Image {
             self.orientation = 1;
             return;
         }
-        let (w, h) = (self.width as usize, self.height as usize);
-        let map = |src: &[u8]| -> Vec<u8> {
-            let mut out = alloc::vec![0u8; src.len()];
-            let (ow, _oh) = if o >= 5 { (h, w) } else { (w, h) };
-            for y in 0..h {
-                for x in 0..w {
-                    // (x, y) in the stored image goes to (dx, dy) in the displayed one.
-                    let (dx, dy) = match o {
-                        2 => (w - 1 - x, y),
-                        3 => (w - 1 - x, h - 1 - y),
-                        4 => (x, h - 1 - y),
-                        5 => (y, x),
-                        6 => (h - 1 - y, x),
-                        7 => (h - 1 - y, w - 1 - x),
-                        _ => (y, w - 1 - x), // 8
-                    };
-                    let s = (y * w + x) * 4;
-                    let d = (dy * ow + dx) * 4;
-                    out[d..d + 4].copy_from_slice(&src[s..s + 4]);
-                }
-            }
-            out
-        };
-        self.rgba = map(&self.rgba);
+        let (w, h) = (self.width, self.height);
+        let (ow, oh, rgba) = orient_rgba(w, h, &self.rgba, o);
+        self.rgba = rgba;
         if let Some(frames) = self.frames.as_mut() {
             for f in frames.iter_mut() {
-                f.rgba = map(&f.rgba);
+                f.rgba = orient_rgba(w, h, &f.rgba, o).2;
             }
         }
-        if o >= 5 {
-            core::mem::swap(&mut self.width, &mut self.height);
-        }
+        self.width = ow;
+        self.height = oh;
         self.orientation = 1;
     }
+}
+
+/// THE EXIF orientation mapping (EXIF 2.3 §4.6.4 A, tag 0x0112; CSS `image-orientation: from-image`): a stored
+/// `w x h` straight-RGBA picture displayed upright. 5..=8 swap the sides; anything outside 2..=8 is the identity.
+/// THUMB-ORIENTATION (SR1496): the ONE place pixels are turned: [`Image::apply_orientation`], Facet's
+/// `Raster::oriented` and thumb_core's small pictures all call it (R104).
+pub fn orient_rgba(w: u32, h: u32, rgba: &[u8], o: u8) -> (u32, u32, Vec<u8>) {
+    if !(2..=8).contains(&o) {
+        return (w, h, rgba.to_vec());
+    }
+    let (w, h) = (w as usize, h as usize);
+    let mut out = alloc::vec![0u8; rgba.len()];
+    let ow = if o >= 5 { h } else { w };
+    for y in 0..h {
+        for x in 0..w {
+            // (x, y) in the stored image goes to (dx, dy) in the displayed one.
+            let (dx, dy) = match o {
+                2 => (w - 1 - x, y),
+                3 => (w - 1 - x, h - 1 - y),
+                4 => (x, h - 1 - y),
+                5 => (y, x),
+                6 => (h - 1 - y, x),
+                7 => (h - 1 - y, w - 1 - x),
+                _ => (y, w - 1 - x), // 8
+            };
+            let s = (y * w + x) * 4;
+            let d = (dy * ow + dx) * 4;
+            out[d..d + 4].copy_from_slice(&rgba[s..s + 4]);
+        }
+    }
+    if o >= 5 { (h as u32, w as u32, out) } else { (w as u32, h as u32, out) }
 }
 
 /// Integer non-premultiplied `src-over` of one straight-RGBA pixel onto another — libwebp
