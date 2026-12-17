@@ -328,6 +328,22 @@ fn mesh_and_run_with<R>(
         }
         None => {
             let general = SizeField { grade: STUDY_GENERAL_GRADE, ..field.clone() };
+            // VOLMESH-FORECAST (SR1542): what the mesh will cost, said before its first round; past the cap, refused here
+            // naming the thinnest wall (volmesh_core `ThinWall`).
+            // The forecast's own cost: one surface mesh, measured 0.1 .. 1.7 s in release on the SR1520 parts (the filleted
+            // enclosure the most), about ten times that unoptimised: said before it starts.
+            if !tell(StudyStage::Meshing, Some(0.0), String::from("meshing: reading the walls")) {
+                return Err(Level2::Stopped(StudyStage::Meshing));
+            }
+            match volmesh_core::general_forecast(&s.body, &params, &general, tol) {
+                Ok(fc) => {
+                    if !tell(StudyStage::Meshing, Some(0.0), forecast_words(&fc)) {
+                        return Err(Level2::Stopped(StudyStage::Meshing));
+                    }
+                }
+                Err(MeshRefusal::TooLarge { elements, budget }) => return Err(too("elements", elements, budget, ewhose)),
+                Err(refusal) => return Err(Level2::Fault(mesh_fault(s, refusal))),
+            }
             let mut mw = |m: volmesh_core::MeshProgress| tell(StudyStage::Meshing, None, alloc::format!("meshing (round {}: {})", m.round, m.step));
             volmesh_core::mesh_general_watched(&s.body, &params, &general, GeneralOptions::default(), tol, &mut mw).map(BodyMesh::General)
         }
@@ -822,4 +838,51 @@ pub fn kind_trust_lines(solved: &KindSolved, j: usize) -> Vec<String> {
     };
     let c = &solved.check;
     fea_core::kinds::trust_lines(what, &solved.answer.values(), c.coarse.as_deref(), c.third.as_deref(), c.why.as_deref(), j)
+}
+
+/// VOLMESH-FORECAST (LEDGER SR1542): the study bytes per element, measured in release on the SR1520 bracket (7.5 KB), the
+/// stepped shaft (7.5 KB) and the enclosure (7.7 KB): `Cost.bytes` plus the mesh's heap over its T10 count. "About": the
+/// exact check after meshing (the mesh's `heap_bytes` and `Cost.bytes` against the byte cap) is unchanged.
+pub const FORECAST_BYTES_PER_ELEMENT: f64 = 8192.0;
+/// VOLMESH-FORECAST (LEDGER SR1542): seconds per element to mesh and solve, the slowest measured in release (the enclosure:
+/// 89 s for 68,991 T10; the bracket 0.41 ms, the shaft 0.45 ms); an unoptimised build is about ten times slower.
+pub const FORECAST_SECONDS_PER_ELEMENT: f64 = 1.3e-3;
+/// VOLMESH-FORECAST (LEDGER SR1542): how far the real count may lie from the forecast, either way: measured, the forecast
+/// is 0.489 .. 0.881 of the real count over volmesh_core's eleven pinned meshes (tests/forecast.rs) and 1.16 (the stepped
+/// shaft), 1.85 (the enclosure), 1.94 (the bracket) on the SR1520 parts: the real count lies in N / 2 .. 2 N.
+pub const FORECAST_SPREAD: u64 = 2;
+
+/// VOLMESH-FORECAST (LEDGER SR1542): the forecast in a person's words: "meshing: about N/2 to 2N elements, about A to B MB,
+/// <seconds | minutes | tens of minutes or more>; the thinnest wall <gap> mm between <face> and <face> at (x, y, z)".
+pub fn forecast_words(fc: &volmesh_core::Forecast) -> String {
+    let (lo, hi) = (fc.elements / FORECAST_SPREAD, fc.elements.saturating_mul(FORECAST_SPREAD));
+    let mb = |n: u64| libm::ceil(n as f64 * FORECAST_BYTES_PER_ELEMENT / 1048576.0) as u64;
+    let secs = hi as f64 * FORECAST_SECONDS_PER_ELEMENT;
+    let class = if secs <= 10.0 {
+        "seconds"
+    } else if secs <= 600.0 {
+        "minutes"
+    } else {
+        "tens of minutes or more"
+    };
+    let mut w = alloc::format!("meshing: about {lo} to {hi} elements, about {} to {} MB, {class}", mb(lo), mb(hi));
+    if let Some(t) = fc.walls.first() {
+        w.push_str(&alloc::format!(
+            "; the thinnest wall {:.3} mm between {} and {} at ({:.3}, {:.3}, {:.3})",
+            t.gap, t.faces[0], t.faces[1], t.at.x, t.at.y, t.at.z
+        ));
+    }
+    w
+}
+
+/// VOLMESH-FORECAST (LEDGER SR1542): the forecast of a study's mesh with no element cap ([`forecast_words`] says it), as
+/// the study road takes it before meshing; None when the body still is one sweep (the swept road refuses by its own
+/// estimate before it allocates).
+pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::Forecast, MeshRefusal>> {
+    if s.sweep.is_some() {
+        return None;
+    }
+    let params = MeshParams { h: s.h, max_elements: u64::MAX };
+    let field = SizeField { per_quarter_turn: s.quarter, faces: Vec::new(), grade: STUDY_GENERAL_GRADE };
+    Some(volmesh_core::general_forecast(&s.body, &params, &field, tol))
 }

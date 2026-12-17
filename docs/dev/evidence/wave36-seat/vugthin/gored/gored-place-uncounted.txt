@@ -1,0 +1,35 @@
+load-gate: load 2.14 avail 15407 MB disk 16362 MB at 19:04:29
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugthin/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 1.60s
+     Running tests/general_refuse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugthin/debug/build/volmesh_core/846fdfb99047690b/out/general_refuse-846fdfb99047690b)
+
+running 4 tests
+test sharp_corners_and_edges_refuse_by_name ... ok
+test bodies_outside_the_road_refuse_by_name ... ok
+test size_field_refusals_name_what ... ok
+test the_round_bound_refuses_not_conforming ... FAILED
+
+failures:
+
+---- the_round_bound_refuses_not_conforming stdout ----
+
+thread 'the_round_bound_refuses_not_conforming' (25838) panicked at unaos/libs/cad/volmesh_core/tests/general_refuse.rs:82:87:
+Err(NotConforming { rounds: 1, at: Vec3 { x: 16.25, y: 6.25, z: 0.0 }, check: "protection vertex", times: 0 })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_round_bound_refuses_not_conforming
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+error: test failed, to rerun pass `-p volmesh_core --test general_refuse`

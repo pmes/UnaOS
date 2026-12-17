@@ -326,6 +326,8 @@ pub(crate) struct Wall {
     pub lo: Vec3,
     pub hi: Vec3,
     pub h: f64,
+    /// SR1542: where its least gap is.
+    pub at: Vec3,
 }
 
 /// One face's protection violations against faces it shares no edge with: their triangles' box, the least gap and the
@@ -336,10 +338,18 @@ struct WallHit {
     hi: Vec3,
     gap: f64,
     l: f64,
+    /// SR1542: the face across the least gap and the point there (the forecast names them).
+    other: u32,
+    at: Vec3,
 }
 
-fn wall_hit(w: &mut BTreeMap<u32, WallHit>, face: u32, p: [Vec3; 3], gap: f64, l: f64) {
-    let e = w.entry(face).or_insert(WallHit { lo: p[0], hi: p[0], gap: f64::INFINITY, l: 0.0 });
+#[allow(clippy::too_many_arguments)]
+fn wall_hit(w: &mut BTreeMap<u32, WallHit>, face: u32, p: [Vec3; 3], gap: f64, l: f64, other: u32, at: Vec3) {
+    let e = w.entry(face).or_insert(WallHit { lo: p[0], hi: p[0], gap: f64::INFINITY, l: 0.0, other, at });
+    if gap < e.gap {
+        e.other = other;
+        e.at = at;
+    }
     for q in p {
         e.lo = Vec3::new(e.lo.x.min(q.x), e.lo.y.min(q.y), e.lo.z.min(q.z));
         e.hi = Vec3::new(e.hi.x.max(q.x), e.hi.y.max(q.y), e.hi.z.max(q.z));
@@ -398,6 +408,85 @@ pub fn mesh_general_watched(
     watch: &mut dyn FnMut(MeshProgress) -> bool,
 ) -> Result<GeneralMesh, Refusal> {
     let max_rounds = opts.max_rounds;
+    let (mut f, doms, lo, hi) = setup(body, params, field, tol)?;
+    let est = estimate(body, &f, lo, hi, tol);
+    if est > params.max_elements {
+        return Err(Refusal::TooLarge { elements: est, budget: params.max_elements });
+    }
+    let body_volume = brep_core::properties(body, tol)?.volume;
+    let mut log: Vec<(&'static str, u32, f64)> = Vec::new();
+    // VOLMESH-FORECAST (SR1542): where the rounds restart, by cell of the far field's size: (rounds, first point, last
+    // check, last round). The refusal names the cell the most rounds restarted at.
+    let mut places: BTreeMap<[i64; 3], (u32, Vec3, &'static str, u32)> = BTreeMap::new();
+    let cell = params.h;
+    fn mark(places: &mut BTreeMap<[i64; 3], (u32, Vec3, &'static str, u32)>, cell: f64, pts: &mut dyn Iterator<Item = Vec3>, why: &'static str, round: u32) {
+        let mut seen: BTreeSet<[i64; 3]> = BTreeSet::new();
+        for p in pts {
+            let k = [libm::floor(p.x / cell) as i64, libm::floor(p.y / cell) as i64, libm::floor(p.z / cell) as i64];
+            if seen.insert(k) {
+                let e = places.entry(k).or_insert((0, p, why, round));
+                e.0 += 1;
+                e.2 = why;
+                e.3 = round;
+            }
+        }
+    }
+    let stuck = |places: &BTreeMap<[i64; 3], (u32, Vec3, &'static str, u32)>, rounds: u32| {
+        let best = places.values().max_by(|a, b| a.0.cmp(&b.0).then(a.3.cmp(&b.3)));
+        match best {
+            Some(&(times, at, check, _)) => Refusal::NotConforming { rounds, at, check, times },
+            None => Refusal::NotConforming { rounds, at: lo, check: "conformity", times: 0 },
+        }
+    };
+    for round in 1..=max_rounds {
+        if !watch(MeshProgress { round, step: "starting a round" }) {
+            return Err(Refusal::Stopped { round });
+        }
+        match one_round(body, params, &f, &doms, lo, hi, body_volume, round, opts.octree, tol, watch)? {
+            Round::Done(mut m) => {
+                m.stats.estimate = est;
+                m.log = log;
+                return Ok(m);
+            }
+            Round::Walls(src, ws, why) => {
+                let least = src.iter().map(|x| x.1).chain(ws.iter().map(|w| w.h)).fold(f64::INFINITY, f64::min);
+                log.push((why, (src.len() + ws.len()) as u32, least));
+                mark(&mut places, cell, &mut src.iter().map(|x| x.0).chain(ws.iter().map(|w| w.at)), why, round);
+                for (p, s) in src {
+                    if !(s > tol.lin) {
+                        return Err(Refusal::NotConforming { rounds: round, at: p, check: why, times: 1 });
+                    }
+                    f.add_point(p, s);
+                }
+                for w in ws {
+                    if !(w.h > tol.lin) {
+                        return Err(Refusal::NotConforming { rounds: round, at: w.at, check: why, times: 1 });
+                    }
+                    f.add_wall(body.faces[w.face as usize].surface, w.lo, w.hi, w.h);
+                }
+            }
+            Round::Again(src, why) => {
+                log.push((why, src.len() as u32, src.iter().map(|x| x.1).fold(f64::INFINITY, f64::min)));
+                // A restart must name somewhere to refine: an empty list would repeat the round unchanged.
+                if src.is_empty() {
+                    return Err(stuck(&places, round));
+                }
+                mark(&mut places, cell, &mut src.iter().map(|x| x.0), why, round);
+                for (p, s) in src {
+                    if !(s > tol.lin) {
+                        return Err(Refusal::NotConforming { rounds: round, at: p, check: why, times: 1 });
+                    }
+                    f.add_point(p, s);
+                }
+            }
+        }
+    }
+    Err(stuck(&places, max_rounds))
+}
+
+/// The road's set-up, shared by [`mesh_general_watched`], the forecast and the estimate: the parameters, the body read
+/// (supported surfaces and curves, face corners, edge dihedrals), the size field and the body's box (its edges sampled).
+fn setup(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<(Field3, Vec<surface::FaceDom>, Vec3, Vec3), Refusal> {
     let h = params.h;
     if !(h.is_finite() && h > 0.0) {
         return Err(Refusal::BadParam("h"));
@@ -423,7 +512,7 @@ pub fn mesh_general_watched(
         }
     }
     surface::check_body(body, tol)?;
-    let mut f = surface::resolve(body, h, field, tol)?;
+    let f = surface::resolve(body, h, field, tol)?;
     let doms: Vec<_> = (0..body.faces.len()).map(|i| surface::face_dom(body, i, tol)).collect::<Result<_, _>>()?;
     surface::check_corners(body, &doms)?;
     surface::check_edges(body, tol)?;
@@ -436,80 +525,44 @@ pub fn mesh_general_watched(
             hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
         }
     }
-    let est = estimate(body, &f, lo, hi, tol);
-    if est > params.max_elements {
-        return Err(Refusal::TooLarge { elements: est, budget: params.max_elements });
-    }
-    let body_volume = brep_core::properties(body, tol)?.volume;
-    let mut last = lo;
-    let mut log: Vec<(&'static str, u32, f64)> = Vec::new();
-    for round in 1..=max_rounds {
-        if !watch(MeshProgress { round, step: "starting a round" }) {
-            return Err(Refusal::Stopped { round });
-        }
-        match one_round(body, params, &f, &doms, lo, hi, body_volume, round, opts.octree, tol, watch)? {
-            Round::Done(mut m) => {
-                m.stats.estimate = est;
-                m.log = log;
-                return Ok(m);
-            }
-            Round::Walls(src, ws, why) => {
-                let least = src.iter().map(|x| x.1).chain(ws.iter().map(|w| w.h)).fold(f64::INFINITY, f64::min);
-                log.push((why, (src.len() + ws.len()) as u32, least));
-                last = ws.first().map(|w| (w.lo + w.hi) * 0.5).or(src.first().map(|x| x.0)).unwrap_or(last);
-                for (p, s) in src {
-                    if !(s > tol.lin) {
-                        return Err(Refusal::NotConforming { rounds: round, at: p });
-                    }
-                    f.add_point(p, s);
-                }
-                for w in ws {
-                    if !(w.h > tol.lin) {
-                        return Err(Refusal::NotConforming { rounds: round, at: (w.lo + w.hi) * 0.5 });
-                    }
-                    f.add_wall(body.faces[w.face as usize].surface, w.lo, w.hi, w.h);
-                }
-            }
-            Round::Again(src, why) => {
-                log.push((why, src.len() as u32, src.iter().map(|x| x.1).fold(f64::INFINITY, f64::min)));
-                // A restart must name somewhere to refine: an empty list would repeat the round unchanged.
-                let Some(first) = src.first() else { return Err(Refusal::NotConforming { rounds: round, at: last }) };
-                last = first.0;
-                for (p, s) in src {
-                    if !(s > tol.lin) {
-                        return Err(Refusal::NotConforming { rounds: round, at: p });
-                    }
-                    f.add_point(p, s);
-                }
-            }
-        }
-    }
-    Err(Refusal::NotConforming { rounds: max_rounds, at: last })
+    Ok((f, doms, lo, hi))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn one_round(
-    body: &Brep,
-    params: &MeshParams,
-    f: &Field3,
-    doms: &[surface::FaceDom],
-    lo: Vec3,
-    hi: Vec3,
-    body_volume: f64,
-    round: u32,
-    octree: Octree,
-    tol: Tol,
-    watch: &mut dyn FnMut(MeshProgress) -> bool,
-) -> Result<Round, Refusal> {
-    let mut ask = |step: &'static str| if watch(MeshProgress { round, step }) { Ok(()) } else { Err(Refusal::Stopped { round }) };
-    let max = params.max_elements;
-    let cap = usize::try_from(max.saturating_mul(4).saturating_add(4096)).unwrap_or(usize::MAX);
-    // 1. The surface.
-    let s = surface::mesh_surface(body, doms, f, max, tol)?;
-    ask("the surface")?;
-    // 2. Protection.
-    let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
-    let grid = BallGrid::new(balls.clone(), lo, hi);
+/// What the protection check found (module doc step 2): the point sources of the violations at a concave corner and,
+/// VOLMESH-THIN (SR1539), the violations between faces sharing no edge per violated face; `why` names the check.
+struct Prot {
+    again: Vec<(Vec3, f64)>,
+    walls: BTreeMap<u32, WallHit>,
+    why: &'static str,
+}
+
+impl Prot {
+    /// The wall sources (one per violated face: its failing triangles' box padded by their longest edge, at the size the
+    /// restart rule asks at the least gap).
+    fn wall_sources(&self) -> Vec<Wall> {
+        self.walls
+            .iter()
+            .map(|(&face, w)| {
+                let pad = Vec3::new(w.l, w.l, w.l);
+                Wall { face, lo: w.lo - pad, hi: w.hi + pad, h: (RESTART_GAP * w.gap).clamp(0.05 * w.l, 0.75 * w.l), at: w.at }
+            })
+            .collect()
+    }
+    /// The restart this round takes, or None when nothing is violated.
+    fn round(self) -> Option<Round> {
+        if self.again.is_empty() && self.walls.is_empty() {
+            return None;
+        }
+        if self.walls.is_empty() {
+            return Some(Round::Again(self.again, self.why));
+        }
+        let ws = self.wall_sources();
+        Some(Round::Walls(self.again, ws, self.why))
+    }
+}
+
+/// THE PROTECTION CHECK (module doc step 2), shared by every round and the forecast.
+fn protection(body: &Brep, s: &SurfMesh, balls: &[Ball], grid: &BallGrid, lo: Vec3, hi: Vec3, tol: Tol) -> Result<Prot, Refusal> {
     let mut again: Vec<(Vec3, f64)> = Vec::new();
     let mut nv = 0usize;
     // The faces sharing an edge (each face with itself too).
@@ -569,7 +622,7 @@ fn one_round(
                         Ok((q, _)) => (q - p).mag(),
                         Err(_) => gap,
                     };
-                    wall_hit(&mut walls, fc, [pa, pb, pc], gap, l);
+                    wall_hit(&mut walls, fc, [pa, pb, pc], gap, l, on[v][0], p);
                     continue;
                 }
                 let h = (RESTART_GAP * gap).clamp(0.05 * l, 0.75 * l);
@@ -603,7 +656,7 @@ fn one_round(
             let gap = (q - b.c).mag();
             if gap < r * (1.0 - 1e-9) {
                 let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
-                wall_hit(&mut walls, fk, [pa, pb, pc], gap, longest(pa, pb, pc));
+                wall_hit(&mut walls, fk, [pa, pb, pc], gap, longest(pa, pb, pc), fu, q);
             }
         }
     }
@@ -612,19 +665,41 @@ fn one_round(
         again.dedup_by(|a, b| a.0 == b.0);
         let why = if nv > 0 { "protection vertex" } else { "protection wall" };
         if walls.is_empty() {
-            return Ok(Round::Again(again, why));
+            return Ok(Prot { again, walls, why });
         }
-        // One wall source per violated face: its failing triangles' box padded by their longest edge, the size today's
-        // restart rule asks for at the least gap (RESTART_GAP x gap within 5 % .. 75 % of that edge).
-        let ws = walls
-            .iter()
-            .map(|(&face, w)| {
-                let pad = Vec3::new(w.l, w.l, w.l);
-                Wall { face, lo: w.lo - pad, hi: w.hi + pad, h: (RESTART_GAP * w.gap).clamp(0.05 * w.l, 0.75 * w.l) }
-            })
-            .collect();
-        return Ok(Round::Walls(again, ws, why));
+        return Ok(Prot { again, walls, why });
     }
+    Ok(Prot { again, walls, why: "" })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn one_round(
+    body: &Brep,
+    params: &MeshParams,
+    f: &Field3,
+    doms: &[surface::FaceDom],
+    lo: Vec3,
+    hi: Vec3,
+    body_volume: f64,
+    round: u32,
+    octree: Octree,
+    tol: Tol,
+    watch: &mut dyn FnMut(MeshProgress) -> bool,
+) -> Result<Round, Refusal> {
+    let mut ask = |step: &'static str| if watch(MeshProgress { round, step }) { Ok(()) } else { Err(Refusal::Stopped { round }) };
+    let max = params.max_elements;
+    let cap = usize::try_from(max.saturating_mul(4).saturating_add(4096)).unwrap_or(usize::MAX);
+    // 1. The surface.
+    let s = surface::mesh_surface(body, doms, f, max, tol)?;
+    ask("the surface")?;
+    // 2. Protection.
+    let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
+    let grid = BallGrid::new(balls.clone(), lo, hi);
+    if let Some(r) = protection(body, &s, &balls, &grid, lo, hi, tol)?.round() {
+        return Ok(r);
+    }
+    // The tiling check's restarts (step 5).
+    let mut again: Vec<(Vec3, f64)> = Vec::new();
     // 3. Interior points; 4. Delaunay.
     let inner = interior(body, f, &grid, lo, hi, cap, octree, tol)?;
     let mut d = Del::new(lo, hi, cap)?;
@@ -1312,16 +1387,61 @@ fn mid_node(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32, u32), u32
 
 /// The estimate (for the caller's print and the budget test).
 pub(crate) fn estimate_of(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<u64, Refusal> {
-    surface::check_body(body, tol)?;
-    let f = surface::resolve(body, params.h, field, tol)?;
-    let vpos: Vec<Vec3> = body.vertices.iter().map(|v| v.p).collect();
-    let (mut lo, mut hi) = bbox(&vpos);
-    for e in &body.edges {
-        for k in 0..=16 {
-            let p = e.curve.point(e.t0 + (e.t1 - e.t0) * k as f64 / 16.0);
-            lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
-            hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+    let (f, _, lo, hi) = setup(body, params, field, tol)?;
+    Ok(estimate(body, &f, lo, hi, tol))
+}
+
+/// A face's durable word (brep_core `face_ref`); a face a boolean split shares its source's word with the other piece,
+/// so it is that word and how many faces it names (a person finds it by the word and the place).
+fn face_word(body: &Brep, slot: u32) -> alloc::string::String {
+    let src = || crate::Ref::Face(body.faces[slot as usize].src.clone()).to_word();
+    match body.face_ref(slot) {
+        Ok(r) => r.to_word(),
+        Err(crate::NameRefusal::Ambiguous { count, .. }) => alloc::format!("{} (one of the {count} faces that word names)", src()),
+        Err(_) => src(),
+    }
+}
+
+/// VOLMESH-FORECAST (LEDGER SR1542): `crate::general_forecast`. One surface mesh and the protection check (the round's
+/// own [`protection`]) put the walls the first round would find in the field, then the a-priori [`estimate`]; the walls are
+/// listed thinnest first, one per pair of faces.
+pub(crate) fn forecast(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<crate::Forecast, Refusal> {
+    let (mut f, doms, lo, hi) = setup(body, params, field, tol)?;
+    let s = surface::mesh_surface(body, &doms, &f, params.max_elements, tol)?;
+    let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
+    let grid = BallGrid::new(balls.clone(), lo, hi);
+    let prot = protection(body, &s, &balls, &grid, lo, hi, tol)?;
+    let ws = prot.wall_sources();
+    let mut notes: Vec<(f64, [u32; 2], Vec3, f64)> = Vec::new();
+    for (w, (&face, hit)) in ws.iter().zip(prot.walls.iter()) {
+        let pair = [face.min(hit.other), face.max(hit.other)];
+        match notes.iter_mut().find(|n| n.1 == pair) {
+            Some(n) if hit.gap < n.0 => *n = (hit.gap, pair, hit.at, n.3.min(w.h)),
+            Some(n) => n.3 = n.3.min(w.h),
+            None => notes.push((hit.gap, pair, hit.at, w.h)),
         }
     }
-    Ok(estimate(body, &f, lo, hi, tol))
+    notes.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    for &(p, h) in &prot.again {
+        if h > tol.lin {
+            f.add_point(p, h);
+        }
+    }
+    for w in &ws {
+        if w.h > tol.lin {
+            f.add_wall(body.faces[w.face as usize].surface, w.lo, w.hi, w.h);
+        }
+    }
+    let elements = estimate(body, &f, lo, hi, tol);
+    let walls: Vec<crate::WallNote> = notes
+        .iter()
+        .map(|&(gap, pair, at, h)| crate::WallNote { faces: [face_word(body, pair[0]), face_word(body, pair[1])], gap, at, h })
+        .collect();
+    if elements > params.max_elements {
+        return Err(match walls.first() {
+            Some(w) => Refusal::ThinWall { faces: w.faces.clone(), gap: w.gap, at: w.at, h: w.h, elements, budget: params.max_elements },
+            None => Refusal::TooLarge { elements, budget: params.max_elements },
+        });
+    }
+    Ok(crate::Forecast { elements, walls })
 }

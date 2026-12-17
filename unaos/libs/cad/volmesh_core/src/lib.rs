@@ -302,9 +302,15 @@ pub enum Refusal {
     SharpEdge { edge: Id, degrees: f64 },
     /// This face's corner at `vertex` is `degrees`, under [`MIN_CORNER_DEG`].
     SharpFaceCorner { face: Id, vertex: Id, degrees: f64 },
-    /// The general road did not conform within `rounds` (restart rounds, or chain reconciliations); `at` is the last
-    /// place it failed.
-    NotConforming { rounds: u32, at: Vec3 },
+    /// The general road did not conform within `rounds` (restart rounds, or chain reconciliations). VOLMESH-FORECAST
+    /// (LEDGER SR1542): `at` is the place that never settled, the cell (the far field's size) the most rounds restarted
+    /// at (SR1520's enclosure named its last tiling restart, not its lip), `check` the check that failed there last and
+    /// `times` the rounds it failed in.
+    NotConforming { rounds: u32, at: Vec3, check: &'static str, times: u32 },
+    /// VOLMESH-FORECAST (LEDGER SR1542): before a round, the forecast found a wall (two faces sharing no edge, `faces`
+    /// their durable words) `gap` mm thick at `at` that needs elements of at most `h` mm, and with them the mesh needs
+    /// about `elements`, past `budget`.
+    ThinWall { faces: [String; 2], gap: f64, at: Vec3, h: f64, elements: u64, budget: u64 },
     /// FEAROUNDHOLE (LEDGER SR1408): the caller's watch ([`mesh_general_watched`]) answered false in round `round`; no
     /// mesh, nothing held.
     Stopped { round: u32 },
@@ -375,10 +381,15 @@ impl fmt::Display for Refusal {
                 "SharpFaceCorner: face {:?} has a {degrees:.2} degree corner at vertex {:?}, under {MIN_CORNER_DEG}",
                 face, vertex
             ),
-            Refusal::NotConforming { rounds, at } => write!(
+            Refusal::NotConforming { rounds, at, check, times } => write!(
                 f,
-                "NotConforming: the mesh did not conform to the body within {rounds} rounds; last at ({:.3}, {:.3}, {:.3})",
+                "NotConforming: the mesh did not conform to the body within {rounds} rounds; it never settled near ({:.3}, {:.3}, {:.3}), where the {check} check failed in {times} of them",
                 at.x, at.y, at.z
+            ),
+            Refusal::ThinWall { faces, gap, at, h, elements, budget } => write!(
+                f,
+                "ThinWall: the wall between {} and {} is {gap:.3} mm thick at ({:.3}, {:.3}, {:.3}); it needs elements of at most {h:.3} mm there, and the mesh then needs about {elements} elements, past the limit of {budget}: raise the limit, thicken the wall, or study a smaller part",
+                faces[0], faces[1], at.x, at.y, at.z
             ),
             Refusal::Stopped { round } => write!(f, "Stopped: meshing was stopped in round {round}; there is no mesh"),
         }
@@ -778,6 +789,31 @@ pub fn mesh_general(body: &Brep, params: &MeshParams, field: &SizeField, tol: To
 /// VUGVOLGENERAL (SR1341): the a-priori element estimate the general road refuses `TooLarge` by, before meshing.
 pub fn general_estimate(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<u64, Refusal> {
     general::estimate_of(body, params, field, tol)
+}
+
+/// VOLMESH-FORECAST (LEDGER SR1542): what a general mesh will cost, said BEFORE its first round ([`general_forecast`]):
+/// the element estimate with the walls the protection check reads on the first surface in the size field, and those walls,
+/// the thinnest first. An estimate, never a promise: the faces say "about".
+#[derive(Clone, Debug, PartialEq)]
+pub struct Forecast {
+    pub elements: u64,
+    pub walls: Vec<WallNote>,
+}
+
+/// One wall the forecast read: its two faces by their durable words, how thick, where, the element size it asks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WallNote {
+    pub faces: [String; 2],
+    pub gap: f64,
+    pub at: Vec3,
+    pub h: f64,
+}
+
+/// VOLMESH-FORECAST (LEDGER SR1542): the forecast of [`mesh_general`] on `body`: the road's set-up, ONE surface mesh and
+/// the protection check (the same functions the rounds run), its sources in the field, then the a-priori estimate. Past
+/// `params.max_elements` it refuses [`Refusal::ThinWall`] naming the thinnest wall (else `TooLarge`) before any round.
+pub fn general_forecast(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<Forecast, Refusal> {
+    general::forecast(body, params, field, tol)
 }
 
 /// A mesh of a body by either road.

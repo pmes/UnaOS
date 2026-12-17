@@ -141,6 +141,7 @@ pub use replay::{StudyItem, StudyOut, StudySweep, face_word}; // VUGSTUDY (SR137
 pub use replay::FaceChoice; // VUGSTUDYLIFT (SR1387)
 pub use study::{Limits, Solved, StudyFault, Whose, solve_study}; // VUGSTUDYSOLVE (SR1371)
 pub use study::{Progress, STUDY_GENERAL_GRADE, StudyStage, solve_study_watched}; // FEAROUNDHOLE (SR1409)
+pub use study::{FORECAST_BYTES_PER_ELEMENT, FORECAST_SECONDS_PER_ELEMENT, FORECAST_SPREAD, forecast_study, forecast_words}; // VOLMESH-FORECAST (SR1542)
 pub use study::{CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428)
 pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind, kind_trust_lines, solve_kind_watched}; // FEA-KINDS (SR1494)
 pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)

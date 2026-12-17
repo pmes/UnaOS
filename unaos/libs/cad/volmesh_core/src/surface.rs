@@ -719,7 +719,7 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
         reconcile += 1;
         if reconcile > MAX_RECONCILE {
             let (e, t) = added[0];
-            return Err(Refusal::NotConforming { rounds: reconcile, at: b.edges[e as usize].curve.point(t) });
+            return Err(Refusal::NotConforming { rounds: reconcile, at: b.edges[e as usize].curve.point(t), check: "chain reconciliation", times: reconcile });
         }
         for (e, t) in added {
             let ts = &mut chains[e as usize];

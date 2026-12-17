@@ -79,8 +79,12 @@ fn size_field_refusals_name_what() {
 fn the_round_bound_refuses_not_conforming() {
     let b = thin();
     let r = mesh_general_rounds(&b, &params(5.0), &SizeField::new(), 1, T);
-    let Err(e @ Refusal::NotConforming { rounds: 1, at }) = r else { panic!("{r:?}") };
+    let Err(e @ Refusal::NotConforming { rounds: 1, at, check, times: 1 }) = r else { panic!("{r:?}") };
     assert!(at.z >= -1e-9 && at.z <= 1.0 + 1e-9, "{at:?}");
+    assert!(check.starts_with("protection"), "{check}");
     println!("{e}");
+    // VOLMESH-FORECAST (SR1542), old -> new words: "...; last at (x, y, z)" -> "...; it never settled near (x, y, z),
+    // where the <check> check failed in <n> of them".
+    assert!(e.to_string().contains("it never settled near (") && e.to_string().contains("check failed in 1 of them"), "{e}");
     assert!(mesh_general_rounds(&b, &params(5.0), &SizeField::new(), 8, T).is_ok());
 }
