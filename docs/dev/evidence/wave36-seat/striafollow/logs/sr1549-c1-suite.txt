@@ -1,0 +1,56 @@
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/9cdd51b42d79f266/out/stria-9cdd51b42d79f266)
+test result: ok. 309 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.29s
+     Running tests/audio.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/618d62ed2e70fcd2/out/audio-618d62ed2e70fcd2)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+     Running tests/audio_swap_name.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/cb07a509d7f8d717/out/audio_swap_name-cb07a509d7f8d717)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+     Running tests/export_fit.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/d8d67272c7770ad6/out/export_fit-d8d67272c7770ad6)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+     Running tests/export_words_corpus.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/4b50f478f257b00a/out/export_words_corpus-4b50f478f257b00a)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.65s
+     Running tests/filefacts.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/ecebae5dce0fa223/out/filefacts-ecebae5dce0fa223)
+test result: ok. 13 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.58s
+     Running tests/livegrow.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/9399d60a6f5c1f10/out/livegrow-9399d60a6f5c1f10)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/longplay.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/2ff452658b5fb4f6/out/longplay-2ff452658b5fb4f6)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.46s
+     Running tests/media.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/0620192359913f55/out/media-0620192359913f55)
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.78s
+     Running tests/media_at.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/24eb97bfb903a8f7/out/media_at-24eb97bfb903a8f7)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s
+     Running tests/nle.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/ff47df1770cf612f/out/nle-ff47df1770cf612f)
+test striaentryusage_bare_word_refused_with_usage ... FAILED
+test result: FAILED. 1394 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 71.92s
+     Running tests/nle_export.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/edd3826441708f5c/out/nle_export-edd3826441708f5c)
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.15s
+     Running tests/nocues_editor.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/5efc93729d79d645/out/nocues_editor-5efc93729d79d645)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.21s
+     Running tests/nocues_player.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/527d2bc3c8206e7c/out/nocues_player-527d2bc3c8206e7c)
+test result: ok. 7 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.46s
+     Running tests/onekeys.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/abe02b01d9c19679/out/onekeys-abe02b01d9c19679)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/playerface.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/38b254be5147c695/out/playerface-38b254be5147c695)
+test result: ok. 10 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.45s
+     Running tests/playerface_live.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/34b9983a23624235/out/playerface_live-34b9983a23624235)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+     Running tests/playerface_live_profile.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/9812252d94f27de2/out/playerface_live_profile-9812252d94f27de2)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/playerface_pic_cost.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/3f8b8505d753f8bb/out/playerface_pic_cost-3f8b8505d753f8bb)
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/playerface_seek.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/e398f6e46af66936/out/playerface_seek-e398f6e46af66936)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/playerface_sound.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/136b1440621f8df8/out/playerface_sound-136b1440621f8df8)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/render_size.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/69a1c8be2179a5c6/out/render_size-69a1c8be2179a5c6)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+     Running tests/spans_host.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/6cb7293afe4cab02/out/spans_host-6cb7293afe4cab02)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+     Running tests/spans_player.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/746c27e78a6da770/out/spans_player-746c27e78a6da770)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.98s
+     Running tests/table_callers.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/6b7eae655d18b1ef/out/table_callers-6b7eae655d18b1ef)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/table_default.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/8009e03f3b65b897/out/table_default-8009e03f3b65b897)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+     Running tests/wordroad.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/stria/56284f4ab2eb175c/out/wordroad-56284f4ab2eb175c)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.31s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

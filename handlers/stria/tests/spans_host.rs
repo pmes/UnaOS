@@ -230,6 +230,6 @@ fn the_host_readers_of_a_source_reel_use_the_fallible_forms() {
     for l in ds.lines().filter(|l| l.contains("sample_data(")) {
         assert!(l.contains("in_memory()"), "decode_swap.rs: sample_data outside the memory branch: {l}");
     }
-    let face = src("nle_face.rs");
+    let face: String = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/nle_face")).unwrap().map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap()).collect(); // STRIA-FACE-FILE-CAP (SR1549): the face is nle_face/ (mod.rs and its parts)
     assert_eq!(face.matches("sources.add(s.id, bytes)").count() + face.matches("sources.add(src, b)").count(), 0, "the face hands reels by path");
 }

@@ -1419,7 +1419,7 @@ mod striaseqdirnames_tests {
         want.sort();
         assert_eq!(got, want);
         assert!(got.iter().any(|n| n == "nle"), "{got:?}"); // STRIA-FILE-CAP (SR1530): nle.rs is the nle/ directory
-        assert!(got.iter().any(|n| n == "nle_face.rs"), "{got:?}");
+        assert!(got.iter().any(|n| n == "nle_face"), "{got:?}"); // STRIA-FACE-FILE-CAP (SR1549): nle_face.rs is the nle_face/ directory
     }
 
     /// A missing folder: the walk is `Err`, and add_sequence refuses with the io text of the same read_dir on the same
