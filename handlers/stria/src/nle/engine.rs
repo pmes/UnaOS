@@ -741,3 +741,11 @@ impl Media {
         None
     }
 }
+
+impl Sources {
+    /// MEDIAINFO-SIZE-FROM-PICTURE (LEDGER SR1547): source `id`'s first picture's size by [`Media::picture_size`] (the one
+    /// the renderer's facts take, kept once found): what the Player's `MediaInfo` shows for a track that states 0 x 0.
+    pub(crate) fn picture_size(&self, id: SourceId) -> Option<(u32, u32)> {
+        self.get(id).ok()?.picture_size(id)
+    }
+}

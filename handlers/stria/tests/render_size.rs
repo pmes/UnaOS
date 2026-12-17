@@ -88,3 +88,15 @@ fn a_hostile_picture_size_sizes_nothing() {
     assert_eq!(picture_side_bound(160, u32::MAX), None);
     assert_eq!(picture_side_bound(0, 120), None);
 }
+
+// ---- MEDIAINFO-SIZE-FROM-PICTURE (LEDGER SR1547): the open's facts show the size it plays at (named tail block) ----
+
+/// SR1547: the Player's `MediaInfo` (the open line, the info panel) for a track stating 0 x 0 shows its first picture's
+/// size, the size it plays at (was 0 x 0).
+#[test]
+fn mediainfo_shows_the_decoded_size_of_a_track_that_states_none() {
+    let p = Player::open(sizeless_h264_mkv(), Arc::new(ManualTime::new()), None, 50).expect("the Player opens it");
+    let i = p.info();
+    assert_eq!((i.width, i.height), (160, 120), "the decoded size, not the stated 0 x 0");
+    assert!(i.real_video && i.has_video, "a real decoder took it");
+}

@@ -492,6 +492,7 @@ impl Player {
             (Some(t), Some(d)) => (t.width, t.height, t.codec_name.clone(), d.is_real(), d.name().to_string()),
             _ => (0, 0, String::new(), false, String::new()),
         };
+        let (width, height) = if width == 0 || height == 0 { host.as_ref().ok().and_then(|r| r.parts().1.picture_size(timeline_core::SourceId(0))).unwrap_or((width, height)) } else { (width, height) }; // MEDIAINFO-SIZE-FROM-PICTURE (SR1547): a track stating 0 x 0 shows its first picture's size, as it plays (SR1538)
         // TABLE-CALLERS (SR1508): a fault reading the audio table's sizes refuses the open by name, as every read fault at open
         let audio_bitrate = audio_bitrate_of(audio.as_ref(), demux.as_ref(), file_bytes, duration_ns).map_err(OpenError::Container)?;
         let info = MediaInfo {
