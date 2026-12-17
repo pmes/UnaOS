@@ -162,3 +162,79 @@ pub(super) fn mid_node(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32
         _ => straight,
     }
 }
+
+// ---- VOLMESH-THIN-FILLET (LEDGER SR1555): RELAX, the last resort after peel and untangle ----
+
+/// The local radius of curvature (mm) where the mid node `p` of the tetrahedron edge `key` sits: its brep edge's circle,
+/// else its face's surface (a cylinder's radius, a torus's minor radius, a sphere's radius, a cone's radius over the
+/// cosine of its half angle at the point); infinite on a plane, a line, or an edge inside the body.
+pub(super) fn local_radius(body: &Brep, s: &SurfMesh, sedge: &BTreeMap<(u32, u32), u32>, key: (u32, u32), p: Vec3) -> f64 {
+    let Some(&face) = sedge.get(&key) else { return f64::INFINITY };
+    if let (Some(ga), Some(gb)) = (key.0.checked_sub(4), key.1.checked_sub(4)) {
+        if let Some(&(e, _, _)) = s.segs.get(&(ga.min(gb), ga.max(gb))) {
+            return match body.edges[e as usize].curve {
+                brep_core::Curve::Circle { r, .. } => r,
+                _ => f64::INFINITY,
+            };
+        }
+    }
+    match body.faces[face as usize].surface {
+        Surface::Cylinder { r, .. } => r,
+        Surface::Torus { minor, .. } => minor,
+        Surface::Sphere { r, .. } => r,
+        Surface::Cone { f, k, .. } => {
+            let (a, b, _) = f.local(p);
+            libm::hypot(a, b) * libm::sqrt(1.0 + k * k)
+        }
+        Surface::Plane { .. } => f64::INFINITY,
+    }
+}
+
+/// RELAX one inverted element `tt` (its ten node ids): its CURVED mid nodes (each where it sat on the surface: `moved`'s
+/// record when an earlier element already moved it, else its position) go toward their chord midpoints by the least
+/// fraction, in steps of 1/40, with which the element's scaled Jacobian (`t10_score`) is positive; a node already moved
+/// further by another element stays where it is. A move past `RELAX_MAX_SHARE` of the node's local radius (`rad`) is not
+/// taken: Err(the element's centroid, that move, the radius). Ok(the nodes moved); empty when even the straight element
+/// is not valid (nothing to relax toward).
+pub(super) fn relax(nodes: &mut [Vec3], tt: &[u32; 10], moved: &mut BTreeMap<u32, (Vec3, f64)>, rad: &BTreeMap<u32, f64>) -> Result<Vec<u32>, (Vec3, f64, f64)> {
+    let x: [Vec3; 10] = core::array::from_fn(|k| nodes[tt[k] as usize]);
+    let mut straight = x;
+    let mut surf = x;
+    for (k, &(i, j)) in TET_EDGES.iter().enumerate() {
+        straight[4 + k] = (x[i] + x[j]) * 0.5;
+        if let Some(&(p, _)) = moved.get(&tt[4 + k]) {
+            surf[4 + k] = p;
+        }
+    }
+    let at = |a: f64| -> [Vec3; 10] {
+        let mut y = x;
+        for m in 4..10 {
+            let toward = straight[m] + (surf[m] - straight[m]) * a;
+            // A node another element already moved further toward the chord stays there.
+            if (toward - surf[m]).mag() > (x[m] - surf[m]).mag() {
+                y[m] = toward;
+            }
+        }
+        y
+    };
+    let Some(y) = (0..=40).rev().map(|k| at(k as f64 / 40.0)).find(|y| t10_score(y) > 0.0) else { return Ok(Vec::new()) };
+    let mut out = Vec::new();
+    for m in 4..10 {
+        if y[m] == x[m] {
+            continue;
+        }
+        let off = (y[m] - surf[m]).mag();
+        let r = rad.get(&tt[m]).copied().unwrap_or(f64::INFINITY);
+        if !(off <= crate::RELAX_MAX_SHARE * r) {
+            return Err(((x[0] + x[1] + x[2] + x[3]) / 4.0, off, r));
+        }
+    }
+    for m in 4..10 {
+        if y[m] != x[m] {
+            moved.entry(tt[m]).or_insert((surf[m], rad.get(&tt[m]).copied().unwrap_or(f64::INFINITY)));
+            nodes[tt[m] as usize] = y[m];
+            out.push(tt[m]);
+        }
+    }
+    Ok(out)
+}

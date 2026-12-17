@@ -155,7 +155,7 @@ fn a_disconnected_mesh_refuses() {
         let f = T10_FACES[0];
         BoundaryTri { nodes: core::array::from_fn(|k| tets[e][f[k]]), element: e as u32, face: id, src: None }
     };
-    let m = VolMesh { nodes, corners: 8, tets: tets.clone(), boundary: vec![face(0, ia), face(1, ib)], body: named.body.clone() };
+    let m = VolMesh { nodes, corners: 8, tets: tets.clone(), boundary: vec![face(0, ia), face(1, ib)], body: named.body.clone(), moved: vec![] };
     let mat = iso_fixture();
     let mut s = Study::new(&m, &mat, T);
     s.supports = vec![Support::Fixed { face: na.clone() }];

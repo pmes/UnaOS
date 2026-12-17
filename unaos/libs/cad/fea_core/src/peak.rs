@@ -113,6 +113,45 @@ pub struct PeakTrust {
     pub patch_gap: f64,
     pub singular: Option<Singular>,
     pub check: Check,
+    /// VOLMESH-THIN-FILLET (SR1555): the mesh's mid nodes moved off a curved face to keep an element valid
+    /// (`VolMesh::moved`): (how many, the largest move in mm, the largest as a share of its local radius), and how many of
+    /// them are on the elements holding the peak node; None when none moved.
+    pub moved: Option<Moved>,
+}
+
+/// VOLMESH-THIN-FILLET (SR1555): what [`PeakTrust::moved`] says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moved {
+    pub count: u32,
+    pub max_off: f64,
+    pub max_share: f64,
+    pub at_peak: u32,
+}
+
+/// VOLMESH-THIN-FILLET (SR1555): a mesh's moved mid nodes: (how many, the largest move in mm, the largest as a share of
+/// its local radius); None when none moved.
+pub fn moved_nodes_of(mesh: &volmesh_core::VolMesh) -> Option<(u32, f64, f64)> {
+    let m = &mesh.moved;
+    if m.is_empty() {
+        return None;
+    }
+    let (a, b) = m.iter().fold((0.0f64, 0.0f64), |(a, b), o| (a.max(o.off), b.max(o.off / o.radius)));
+    Some((m.len() as u32, a, b))
+}
+
+/// VOLMESH-THIN-FILLET (SR1555): the study mesh's moved mid nodes, and those on the elements holding the peak node.
+pub fn moved_nodes(s: &Study, r: &StudyResult) -> Option<Moved> {
+    let m = &s.mesh.moved;
+    if m.is_empty() {
+        return None;
+    }
+    let n = r.worst.node as u32;
+    let mut patch: Vec<u32> = s.mesh.tets.iter().filter(|t| t.contains(&n)).flat_map(|t| t.iter().copied()).collect();
+    patch.sort_unstable();
+    patch.dedup();
+    let at_peak = m.iter().filter(|o| patch.binary_search(&o.node).is_ok()).count() as u32;
+    let (max_off, max_share) = m.iter().fold((0.0f64, 0.0f64), |(a, b), o| (a.max(o.off), b.max(o.off / o.radius)));
+    Some(Moved { count: m.len() as u32, max_off, max_share, at_peak })
 }
 
 /// C: the largest |recovered − reported| von Mises over the active nodes of the elements holding the peak node, over the
@@ -305,7 +344,7 @@ pub fn peak_trust(fine: Level, companion: Companion) -> PeakTrust {
             },
         },
     };
-    PeakTrust { peak: r.worst.von_mises, at: r.worst.point, patch_gap, singular, check }
+    PeakTrust { peak: r.worst.von_mises, at: r.worst.point, patch_gap, singular, check, moved: moved_nodes(fine.study, r) }
 }
 
 /// A relative figure as a percentage with the shown digits (two decimals below 10 %, one above), rounded UP when the
@@ -322,6 +361,21 @@ impl PeakTrust {
     /// then the coarser mesh's fact and estimate, or why there is none.
     pub fn sentences(&self) -> Vec<String> {
         let mut out = Vec::new();
+        // VOLMESH-THIN-FILLET (SR1555): said first, whatever else is said: the mesh is a little off the curved face.
+        if let Some(m) = self.moved {
+            out.push(format!(
+                "{} mid nodes were moved off a curved face to keep their elements valid, at most {:.4} mm ({} of the local radius)",
+                m.count,
+                m.max_off,
+                percent(m.max_share, true)
+            ));
+            if m.at_peak > 0 {
+                out.push(format!(
+                    "{} of them are on the elements around the peak: the peak is read where the mesh is up to {:.4} mm off the true surface",
+                    m.at_peak, m.max_off
+                ));
+            }
+        }
         if let Some(s) = self.singular {
             out.push(String::from(match s {
                 Singular::InsideCorner { .. } => {

@@ -312,7 +312,7 @@ fn every_figure_is_rounded_the_way_its_sentence_reads() {
     assert_eq!(fea_core::peak::percent(0.018_341, false), "1.83 %", "changed by: nearest");
     assert_eq!(fea_core::peak::percent(0.0183, true), "1.83 %", "an exact figure stays");
     assert_eq!(fea_core::peak::percent(0.1121, true), "11.3 %");
-    let base = PeakTrust { peak: 300.0, at: Vec3::ZERO, patch_gap: 0.018_341, singular: None, check: Check::Unchecked(Unchecked::Off) };
+    let base = PeakTrust { peak: 300.0, at: Vec3::ZERO, patch_gap: 0.018_341, singular: None, check: Check::Unchecked(Unchecked::Off), moved: None };
     let done = PeakTrust {
         check: Check::Done { coarse_peak: 290.0, ratio: 1.9871, changed: 0.033_333, richardson: 0.0111, p: 2.0, estimate: 0.018_341, rate: None },
         ..base.clone()

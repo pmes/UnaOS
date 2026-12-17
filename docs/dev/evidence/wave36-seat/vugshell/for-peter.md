@@ -16,3 +16,16 @@
 - The hollowed enclosure was stress-tested end to end. The screen first says what the test will cost, then gives the
   answer: peak 21 MPa, about 13 times below the point where the aluminium would bend for good.
   Pictures: frames/05-shelled-enclosure-forecast.png, frames/06-shelled-enclosure-studied.png.
+
+## The rounded-floor enclosure can now be tested
+
+- The enclosure with its inside floor rounded used to fail after five minutes. The trouble was tiny pieces lying flat on
+  the rounded floor, which the program bent the wrong way when it followed the curve. It now removes those pieces, and
+  where that is not enough, straightens their edges a hair: at most 0.0015 mm, about a sixth of a percent of the
+  rounding, and the screen says so.
+- It now goes through in about 80 seconds and does not yield: peak 22.3 MPa, factor of safety about 12.
+  Picture: frames/08-filleted-enclosure-studied.png.
+- Does straightening a hair change the answer? Meshed finer at the rounding, where nothing needs straightening, the peak
+  is 22.8 MPa on the same rounded edge, 2 % away, and none of the straightened points is near the peak.
+- Parts that already tested fine give exactly the same mesh and answer as before (the rounded shaft: same to the last
+  point).

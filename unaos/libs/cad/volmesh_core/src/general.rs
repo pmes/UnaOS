@@ -369,16 +369,19 @@ pub enum Octree {
 }
 
 /// FEAROUNDHOLE (LEDGER SR1408): the general road's options: the restart rounds (`crate::MAX_ROUNDS` by default) and the
-/// octree rule ([`Octree::Centre`] by default).
+/// octree rule ([`Octree::Centre`] by default). VOLMESH-THIN-FILLET (SR1555): `curved_cure`, on by default, peels a flap
+/// its own surface mid nodes invert at any dihedral and relaxes what untangle leaves inverted; off, the road is the one
+/// before SR1555 (the cure's closed cases compare the two).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GeneralOptions {
     pub max_rounds: u32,
     pub octree: Octree,
+    pub curved_cure: bool,
 }
 
 impl Default for GeneralOptions {
     fn default() -> Self {
-        GeneralOptions { max_rounds: crate::MAX_ROUNDS, octree: Octree::Centre }
+        GeneralOptions { max_rounds: crate::MAX_ROUNDS, octree: Octree::Centre, curved_cure: true }
     }
 }
 
@@ -393,7 +396,7 @@ pub struct MeshProgress {
 /// Mesh `body` by the general road under `field`, `params.h` the far field: [`crate::mesh_general`] is this with
 /// `crate::MAX_ROUNDS`; a smaller `max_rounds` reaches `NotConforming` sooner (the termination test).
 pub fn mesh_general_rounds(body: &Brep, params: &MeshParams, field: &SizeField, max_rounds: u32, tol: Tol) -> Result<GeneralMesh, Refusal> {
-    mesh_general_watched(body, params, field, GeneralOptions { max_rounds, octree: Octree::Centre }, tol, &mut |_| true)
+    mesh_general_watched(body, params, field, GeneralOptions { max_rounds, ..GeneralOptions::default() }, tol, &mut |_| true)
 }
 
 /// FEAROUNDHOLE (LEDGER SR1408): the general road with its options and a watch asked at each round's start and steps,
@@ -419,6 +422,8 @@ pub fn mesh_general_watched(
     // check, last round). The refusal names the cell the most rounds restarted at.
     let mut places: BTreeMap<[i64; 3], (u32, Vec3, &'static str, u32)> = BTreeMap::new();
     let cell = params.h;
+    // VOLMESH-THIN-FILLET (SR1555): the cells (of the far field's size) where an inversion restarted a round.
+    let mut inverted_at: BTreeSet<[i64; 3]> = BTreeSet::new();
     fn mark(places: &mut BTreeMap<[i64; 3], (u32, Vec3, &'static str, u32)>, cell: f64, pts: &mut dyn Iterator<Item = Vec3>, why: &'static str, round: u32) {
         let mut seen: BTreeSet<[i64; 3]> = BTreeSet::new();
         for p in pts {
@@ -442,7 +447,7 @@ pub fn mesh_general_watched(
         if !watch(MeshProgress { round, step: "starting a round" }) {
             return Err(Refusal::Stopped { round });
         }
-        match one_round(body, params, &f, &doms, lo, hi, body_volume, round, opts.octree, tol, watch)? {
+        match one_round(body, params, &f, &doms, lo, hi, body_volume, round, (opts.octree, opts.curved_cure, &inverted_at, cell), tol, watch)? {
             Round::Done(mut m) => {
                 m.stats.estimate = est;
                 m.log = log;
@@ -472,6 +477,12 @@ pub fn mesh_general_watched(
                     return Err(stuck(&places, round));
                 }
                 mark(&mut places, cell, &mut src.iter().map(|x| x.0), why, round);
+                // VOLMESH-THIN-FILLET (SR1555): where an inversion restarted a round, relax may act in the next ones.
+                if why == "inverted" {
+                    for &(p, _) in &src {
+                        inverted_at.insert(cell_of(p, cell));
+                    }
+                }
                 for (p, s) in src {
                     if !(s > tol.lin) {
                         return Err(Refusal::NotConforming { rounds: round, at: p, check: why, times: 1 });
@@ -682,7 +693,7 @@ fn one_round(
     hi: Vec3,
     body_volume: f64,
     round: u32,
-    octree: Octree,
+    (octree, cure, inverted_at, cell): (Octree, bool, &BTreeSet<[i64; 3]>, f64),
     tol: Tol,
     watch: &mut dyn FnMut(MeshProgress) -> bool,
 ) -> Result<Round, Refusal> {
@@ -919,7 +930,8 @@ fn one_round(
     // 7b. Sliver relocation (module doc step 7): only interior points move; the topology is kept.
     let smoothed = relocate(&mut d, &ins, 4 + s.pos.len() as u32)?;
     // 7c. Sliver peeling: a chord sliver on a curved face leaves the inside.
-    let peeled = peel(body, &d, &mut inside, &mut surf, 4 + s.pos.len() as u32)?;
+    let (peeled, flaps) = peel(body, &s, &d, &mut inside, &mut surf, 4 + s.pos.len() as u32, cure)?;
+    let peeled_inverted = flaps.len() as u32;
     let ins: Vec<u32> = d.tets().filter(|&t| inside[t as usize]).collect();
     // Surface edges -> their face (the face mesh the triangle came from).
     let mut sedge: BTreeMap<(u32, u32), u32> = BTreeMap::new();
@@ -987,6 +999,10 @@ fn one_round(
     let mut vols: Vec<f64> = Vec::with_capacity(ins.len());
     let mut vlin = 0.0;
     let mut inverted: Vec<(Vec3, f64)> = Vec::new();
+    // VOLMESH-THIN-FILLET (SR1555): each mid node's local radius, and the elements still inverted after untangle.
+    let mut rad: BTreeMap<u32, f64> = BTreeMap::new();
+    let mut bad: Vec<usize> = Vec::new();
+    let mut bad_src: Vec<(Vec3, f64)> = Vec::new();
     ask("quadratic nodes")?;
     for (e, &t) in ins.iter().enumerate() {
         let v = d.tv[t as usize];
@@ -1003,6 +1019,7 @@ fn one_round(
                     nodes.push(p);
                     let id = (nodes.len() - 1) as u32;
                     mids.insert(key, id);
+                    rad.insert(id, local_radius(body, &s, &sedge, key, p));
                     id
                 }
             };
@@ -1012,18 +1029,82 @@ fn one_round(
         match t10_check(e as u32, &x) {
             Ok(vol) => vols.push(vol),
             Err(_) => {
-                // Every inverted element of the round becomes a source (half its longest edge), not only the first.
-                if round >= crate::MAX_ROUNDS {
-                    return Err(Refusal::ElementInverted { element: e as u32 });
-                }
+                bad.push(e);
                 let c = (x[0] + x[1] + x[2] + x[3]) / 4.0;
-                let h = longest(x[0], x[1], x[2]).max(longest(x[0], x[1], x[3]));
-                inverted.push((c, 0.5 * h));
+                bad_src.push((c, 0.5 * longest(x[0], x[1], x[2]).max(longest(x[0], x[1], x[3]))));
                 vols.push(0.0);
             }
         }
         vlin += (x[1] - x[0]).dot((x[2] - x[0]).cross(x[3] - x[0])) / 6.0;
         tets.push(tt);
+    }
+    // VOLMESH-THIN-FILLET (SR1555): RELAX, after peel and untangle: an element still inverted has its curved mid nodes moved
+    // toward their chords by the least fraction that makes it valid (curved::relax), every element sharing a moved node
+    // checked again, to a fixed point; a move past RELAX_MAX_SHARE of the local radius is not taken. What stays inverted
+    // becomes a source (half its longest edge), every one, and the round restarts; at the last round it is refused by
+    // name: MidNodeMove when a move past the share was what it needed, else ElementInverted.
+    let mut moved: BTreeMap<u32, (Vec3, f64)> = BTreeMap::new();
+    let mut refused: Option<(Vec3, f64, f64)> = None;
+    if !bad.is_empty() {
+        let mut users: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        for (e, tt) in tets.iter().enumerate() {
+            for &n in &tt[4..] {
+                users.entry(n).or_default().push(e);
+            }
+        }
+        let mut affected: BTreeSet<usize> = bad.iter().copied().collect();
+        let mut todo = if cure { bad.clone() } else { Vec::new() };
+        for _pass in 0..8 {
+            if todo.is_empty() {
+                break;
+            }
+            let mut next: BTreeSet<usize> = BTreeSet::new();
+            for &e in &todo {
+                // Restarts first: relax acts only where an inversion already restarted an earlier round (the walk SR1554
+                // measured, round after round at one place); a body one restart settles keeps that road's mesh.
+                let c = (0..4).fold(Vec3::ZERO, |a, k| a + nodes[tets[e][k] as usize]) / 4.0;
+                if !recurs(inverted_at, c, cell) {
+                    continue;
+                }
+                match relax(&mut nodes, &tets[e], &mut moved, &rad) {
+                    Ok(ns) => {
+                        for n in ns {
+                            next.extend(users[&n].iter().copied());
+                        }
+                    }
+                    Err(r) => {
+                        refused.get_or_insert(r);
+                    }
+                }
+            }
+            affected.extend(next.iter().copied());
+            let xs = |u: usize| -> [Vec3; 10] { core::array::from_fn(|k| nodes[tets[u][k] as usize]) };
+            todo = next.into_iter().filter(|&u| t10_check(u as u32, &xs(u)).is_err()).collect();
+            if todo.is_empty() {
+                break;
+            }
+        }
+        for &e in &affected {
+            let x: [Vec3; 10] = core::array::from_fn(|k| nodes[tets[e][k] as usize]);
+            match t10_check(e as u32, &x) {
+                Ok(vol) => vols[e] = vol,
+                Err(_) => {
+                    if round >= crate::MAX_ROUNDS {
+                        return Err(match refused {
+                            Some((at, off, radius)) => Refusal::MidNodeMove { at, off, radius },
+                            None => Refusal::ElementInverted { element: e as u32 },
+                        });
+                    }
+                    inverted.push((x[0], 0.0));
+                }
+            }
+        }
+    }
+    // ALL OR NOTHING (SR1555): a round the cure does not complete restarts with exactly the sources the road before it
+    // adds (each flap peeled for its inversion and each element inverted after untangle, at half its longest edge), so a
+    // cure that does not finish a round leaves no trace on the rounds after it.
+    if !inverted.is_empty() {
+        inverted = flaps.iter().chain(bad_src.iter()).copied().collect();
     }
     if !inverted.is_empty() {
         return Ok(Round::Again(inverted, "inverted"));
@@ -1044,12 +1125,17 @@ fn one_round(
         let m = |p: u32, q: u32| mids[&(p.min(q), p.max(q))];
         let six = [cmap[&a], cmap[&b], cmap[&c], m(a, b), m(b, c), m(c, a)];
         let bf = &body.faces[face as usize];
-        if six.iter().any(|&n| !(bf.surface.distance(nodes[n as usize]) <= tol.lin)) {
+        // A moved mid node (SR1555) sits off its face by its stated move, never more.
+        let allowed = |n: u32| moved.get(&n).map(|&(p, _)| (nodes[n as usize] - p).mag()).unwrap_or(0.0) + tol.lin;
+        if six.iter().any(|&n| !(bf.surface.distance(nodes[n as usize]) <= allowed(n))) {
             return Err(Refusal::Untagged { triangle: tri as u32 });
         }
         boundary.push(BoundaryTri { nodes: six, element: elem[&tin], face: bf.id, src: None });
     }
-    let mesh = VolMesh { nodes, corners, tets, boundary, body: body.clone() };
+    let off: Vec<crate::OffSurface> = moved.iter().map(|(&node, &(p, radius))| crate::OffSurface { node, off: (nodes[node as usize] - p).mag(), radius }).collect();
+    let (relax_max, relax_share) = off.iter().fold((0.0f64, 0.0f64), |(m, s), o| (m.max(o.off), s.max(o.off / o.radius)));
+    let relaxed = off.len() as u32;
+    let mesh = VolMesh { nodes, corners, tets, boundary, body: body.clone(), moved: off };
     let stats = GeneralStats {
         nodes: mesh.nodes.len() as u32,
         corners,
@@ -1069,6 +1155,10 @@ fn one_round(
         relocated: smoothed,
         untangled,
         peeled,
+        peeled_inverted,
+        relaxed,
+        relax_max,
+        relax_share,
         bad_before,
         bad_after,
         estimate: 0,
@@ -1165,10 +1255,14 @@ fn relocate(d: &mut Del, ins: &[u32], first_free: u32) -> Result<u32, Refusal> {
 /// band between the cylinder and its chords (a quad of four cylinder nodes, both diagonals). It is peeled: it leaves the
 /// inside, and its other two faces (the quad's other diagonal, both inside-adjacent) become that face's surface
 /// triangles. Every node stays ON the cylinder, the Name is the same face's, the mesh volume moves by the sliver's own
-/// (inside the chord band); repeated while one is found. Returns the count.
-fn peel(body: &Brep, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3], u32>, first_free: u32) -> Result<u32, Refusal> {
+/// (inside the chord band); repeated while one is found. VOLMESH-THIN-FILLET (SR1555): a flap of the same shape over
+/// the dihedral bound is peeled too when its T10, with its mid nodes on the surface, is inverted (the flaps on a concave
+/// fillet untangle cannot reach: it has no interior vertex). Returns (the count, of which taken for the inversion).
+fn peel(body: &Brep, s: &SurfMesh, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3], u32>, first_free: u32, cure: bool) -> Result<(u32, Vec<(Vec3, f64)>), Refusal> {
     let faces = d.faces();
     let mut count = 0u32;
+    // SR1555: each flap peeled for its inversion, as the source the round's restart would have added for it.
+    let mut for_inversion: Vec<(Vec3, f64)> = Vec::new();
     loop {
         let mut done = true;
         for t in d.tets() {
@@ -1179,7 +1273,8 @@ fn peel(body: &Brep, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3],
             if v.iter().any(|&x| x < 4 || x >= first_free) {
                 continue;
             }
-            if quality(v.map(|x| d.pts[x as usize])).1 >= QUALITY_DIHEDRAL_DEG {
+            let low = quality(v.map(|x| d.pts[x as usize])).1 < QUALITY_DIHEDRAL_DEG;
+            if !low && !cure {
                 continue;
             }
             let keys: Vec<[u32; 3]> = (0..4)
@@ -1197,6 +1292,26 @@ fn peel(body: &Brep, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3],
             // MESH-QUADRIC (SR1522): any curved face (a plane has no chord band).
             if matches!(body.faces[face as usize].surface, Surface::Plane { .. }) {
                 continue;
+            }
+            // SR1555: over the dihedral bound, only a flap its own surface mid nodes invert.
+            if !low {
+                let mut se: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+                for o in &on {
+                    let k = keys[o.0];
+                    for (a, b) in [(k[0], k[1]), (k[1], k[2]), (k[0], k[2])] {
+                        se.insert((a, b), face);
+                    }
+                }
+                let mut x = [Vec3::ZERO; 10];
+                for i in 0..4 {
+                    x[i] = d.pts[v[i] as usize];
+                }
+                for (slot, &(i, j)) in TET_EDGES.iter().enumerate() {
+                    x[4 + slot] = mid_node(body, s, d, &se, (v[i].min(v[j]), v[i].max(v[j])));
+                }
+                if t10_score(&x) > 0.0 {
+                    continue;
+                }
             }
             // The other two faces must each border an inside tetrahedron (they become the boundary).
             let others: Vec<usize> = (0..4).filter(|&i| on.iter().all(|o| o.0 != i)).collect();
@@ -1217,10 +1332,14 @@ fn peel(body: &Brep, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3],
                 surf.insert(keys[i], face);
             }
             count += 1;
+            if !low {
+                let p = v.map(|q| d.pts[q as usize]);
+                for_inversion.push(((p[0] + p[1] + p[2] + p[3]) / 4.0, 0.5 * longest(p[0], p[1], p[2]).max(longest(p[0], p[1], p[3]))));
+            }
             done = false;
         }
         if done || count > 1_000_000 {
-            return Ok(count);
+            return Ok((count, for_inversion));
         }
     }
 }
@@ -1228,7 +1347,7 @@ fn peel(body: &Brep, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3],
 // VOLMESH-THIN-FILLET (SR1555): the curved half lives in general_curved.rs (a pure move under the file cap).
 #[path = "general_curved.rs"]
 mod curved;
-use curved::{mid_node, untangle};
+use curved::{local_radius, mid_node, relax, t10_score, untangle};
 
 /// The estimate (for the caller's print and the budget test).
 pub(crate) fn estimate_of(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<u64, Refusal> {
@@ -1289,4 +1408,15 @@ pub(crate) fn forecast(body: &Brep, params: &MeshParams, field: &SizeField, tol:
         });
     }
     Ok(crate::Forecast { elements, walls })
+}
+
+/// VOLMESH-THIN-FILLET (SR1555): the cell of the far field's size a point is in.
+fn cell_of(p: Vec3, cell: f64) -> [i64; 3] {
+    [libm::floor(p.x / cell) as i64, libm::floor(p.y / cell) as i64, libm::floor(p.z / cell) as i64]
+}
+
+/// VOLMESH-THIN-FILLET (SR1555): whether `p`'s cell or one beside it is where an inversion already restarted a round.
+fn recurs(at: &BTreeSet<[i64; 3]>, p: Vec3, cell: f64) -> bool {
+    let k = cell_of(p, cell);
+    (-1..=1).any(|i| (-1..=1).any(|j| (-1..=1).any(|l| at.contains(&[k[0] + i, k[1] + j, k[2] + l]))))
 }

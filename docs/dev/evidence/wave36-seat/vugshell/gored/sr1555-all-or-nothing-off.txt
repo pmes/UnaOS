@@ -1,0 +1,22 @@
+63 | const MAX_STORED: usize = 65535;
+
+    Finished `release` profile [optimized] target(s) in 17.25s
+
+running 1 test
+test at_the_sr1522_study_fields_the_cure_takes_no_action ... FAILED
+
+failures:
+
+---- at_the_sr1522_study_fields_the_cure_takes_no_action stdout ----
+
+thread 'at_the_sr1522_study_fields_the_cure_takes_no_action' (3571) panicked at unaos/libs/cad/doc_core/tests/thin_fillet.rs:39:131:
+called `Result::unwrap()` on an `Err` value: NotConforming { rounds: 1, at: Vec3 { x: 30.317440351269486, y: -7.183411945790686, z: -4.096067278499842 }, check: "inverted", times: 1 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    at_the_sr1522_study_fields_the_cure_takes_no_action
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.23s
+
+error: test failed, to rerun pass `-p doc_core --test thin_fillet`

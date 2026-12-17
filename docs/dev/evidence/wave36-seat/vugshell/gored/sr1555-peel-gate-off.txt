@@ -1,0 +1,31 @@
+63 | const MAX_STORED: usize = 65535;
+
+1261 | ...3], u32>, first_free: u32, cure: bool) -> Result<(u32, Vec<(Vec3, f64)>), Refusal> {
+
+    Finished `test` profile [unoptimized] target(s) in 1.71s
+
+running 4 tests
+test the_floor_filleted_enclosure_meshes ... ignored, release: the floor-filleted enclosure, about 130,000 T10
+test the_l_80_mm_long_meshes ... ignored, release: the L 80 mm long, about 30,000 T10
+test the_l_whose_fillet_flaps_inverted_meshes_within_four_rounds ... FAILED
+test the_stepped_shaft_whose_rounds_invert_is_untouched ... ignored, release: two meshes of the shaft, 28 rounds between them (about 140 s unoptimised)
+
+failures:
+
+---- the_l_whose_fillet_flaps_inverted_meshes_within_four_rounds stdout ----
+without the cure: Err("NotConforming: the mesh did not conform to the body within 4 rounds; it never settled near (3.133, 3.589, 1.463), where the inverted check failed in 2 of them")
+with the cure: 6214 T10, 3 rounds, peeled 0 (0 for inversion), relaxed 5 (at most 0.00557 mm, 0.557 % of the radius), dihedral 5.04..168.97, log [("inverted", 1, 0.4407949164761985), ("inverted", 2, 0.4017868874811015)]
+
+thread 'the_l_whose_fillet_flaps_inverted_meshes_within_four_rounds' (3667) panicked at unaos/libs/cad/volmesh_core/tests/thin_fillet.rs:54:5:
+assertion `left == right` failed: measured: one flap peeled for its inversion settles round 1
+  left: (3, 0, 5)
+ right: (1, 1, 0)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_l_whose_fillet_flaps_inverted_meshes_within_four_rounds
+
+test result: FAILED. 0 passed; 1 failed; 3 ignored; 0 measured; 0 filtered out; finished in 11.63s
+
+error: test failed, to rerun pass `-p volmesh_core --test thin_fillet`

@@ -1,0 +1,27 @@
+63 | const MAX_STORED: usize = 65535;
+
+
+running 3 tests
+test the_l_80_mm_long_meshes ... L 80: 29528 T10, 10 rounds, 7.2 s, peeled for inversion 6, relaxed 0 (at most 0.00000 mm, 0.000 %), volume rel 1.49e-6
+ok
+test the_l_whose_fillet_flaps_inverted_meshes_within_four_rounds ... without the cure: Err("NotConforming: the mesh did not conform to the body within 4 rounds; it never settled near (3.133, 3.589, 1.463), where the inverted check failed in 2 of them")
+with the cure: 6006 T10, 1 rounds, peeled 1 (1 for inversion), relaxed 0 (at most 0.00000 mm, 0.000 % of the radius), dihedral 5.02..170.63, log []
+ok
+test the_stepped_shaft_at_h4_inverts_round_after_round_and_the_cure_settles_it ... stepped shaft h 4 quarter 2: the cure off 23003 T10, 14 rounds, log [("inverted", 7, 0.32694997089750605), ("inverted", 1, 0.4231088157783182), ("inverted", 5, 0.38070657410980124), ("inverted", 5, 0.3298503159192339), ("inverted", 4, 0.38554459792134244), ("inverted", 6, 0.3547634968332829), ("inverted", 1, 0.4591382361318031), ("inverted", 2, 0.3197541658255787), ("inverted", 2, 0.33917507813501613), ("inverted", 1, 0.3792102486958182), ("inverted", 1, 0.3856046564876977), ("inverted", 1, 0.38989648062564486), ("inverted", 3, 0.31656152990393027)]
+the cure on: 23003 T10, 14 rounds, peeled for inversion 0, moved []
+
+thread 'the_stepped_shaft_at_h4_inverts_round_after_round_and_the_cure_settles_it' (3220) panicked at unaos/libs/cad/volmesh_core/tests/thin_fillet.rs:111:5:
+assertion `left == right` failed
+  left: (14, 23003, 0)
+ right: (7, 20250, 3)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    the_stepped_shaft_at_h4_inverts_round_after_round_and_the_cure_settles_it
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.41s
+
+error: test failed, to rerun pass `-p volmesh_core --test thin_fillet`

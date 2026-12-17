@@ -147,3 +147,48 @@ fn frames_the_shelled_enclosure_said_and_studied() {
         println!("{s}");
     }
 }
+
+const FILLETED: &str = include_str!("../../../docs/dev/evidence/wave36-seat/vugnext/sr1524/encl-chain-study.vug");
+
+/// The screen's own text runs, as thin_frames.rs writes them (the screen paints in capitals).
+fn screen_words(f: &F, name: &str, keys: &str) -> String {
+    let fr = f.frame();
+    let png = pixel_core::png::encode::encode_rgba(fr.width, fr.height, &fr.rgba).expect("png");
+    std::fs::write(dir().join(format!("{name}.png")), png).expect("write png");
+    let l = study::layout(&f.v);
+    let mut words = format!("{name}: {}x{}\nkeys: {keys}\n\n", fr.width, fr.height);
+    for r in &l.runs {
+        words.push_str(&format!("{}\n", r.text));
+    }
+    std::fs::write(dir().join(format!("{name}.txt")), &words).expect("write words");
+    words.replace('\n', " ").to_uppercase()
+}
+
+/// VOLMESH-THIN-FILLET (SR1555), THE CLOSING FRAME: SR1524's floor-filleted enclosure, refused ElementInverted after
+/// 307 s before the cure, studied end to end at its own h 4 quarter 2: the forecast first, then the result with the
+/// moved mid nodes said and the peak's trust.
+#[test]
+#[ignore = "release: the floor-filleted enclosure's study is about 130,000 T10"]
+fn frames_the_floor_filleted_enclosure_studied() {
+    let mut f = open(FILLETED);
+    f.v.study.limits = vug_view::study::STUDY_LIMITS;
+    f.key("x");
+    f.key("r");
+    let job = f.v.study.take_job().expect("the study's job");
+    let fc = doc_core::forecast_study(&job.study, job.tol).expect("the general road").expect("a forecast");
+    let words = doc_core::forecast_words(&fc);
+    f.v.study.progress(&doc_core::Progress { stage: doc_core::StudyStage::Meshing, fraction: 0.0, words });
+    screen_words(&f, "07-filleted-enclosure-forecast", "x, r (the floor-filleted enclosure: its cost said first)");
+    let mut f = open(FILLETED);
+    f.v.study.limits = vug_view::study::STUDY_LIMITS;
+    f.key("x");
+    f.key("r");
+    let seen = f.run_here();
+    assert!(study::is_current(&f.v), "{:?}", f.v.study.status);
+    let w = screen_words(&f, "08-filleted-enclosure-studied", "x, r (the floor-filleted enclosure studied end to end: the moved mid nodes said)");
+    println!("{w}");
+    for p in seen.iter().filter(|p| p.words.starts_with("meshed")) {
+        println!("{}", p.words);
+    }
+    assert!(w.contains("MID NODES WERE MOVED OFF A CURVED FACE"), "{w}");
+}

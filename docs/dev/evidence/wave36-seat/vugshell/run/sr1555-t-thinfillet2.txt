@@ -1,0 +1,11 @@
+63 | const MAX_STORED: usize = 65535;
+
+
+running 2 tests
+test the_floor_filleted_enclosure_meshes ... enclosure: 132610 T10, 11 rounds, 77.0 s, peeled for inversion 25, relaxed 8 (at most 0.00152 mm, 0.152 %), volume rel 2.40e-6, log [("protection vertex", 28, 0.6522296990074142), ("protection vertex", 7, 0.6522123367120569), ("protection wall", 3, 0.6522171969728), ("protection wall", 1, 1.5676927030647725), ("protection wall", 1, 1.547993743414425), ("tiling", 2, 0.3696882591162126), ("protection vertex", 3, 0.8186068755302323), ("tiling", 2, 0.3783497263596482), ("inverted", 15, 0.32255073100775117), ("protection vertex", 4, 0.6522128515838743)]
+ok
+test the_stepped_shaft_whose_rounds_invert_is_untouched ... stepped shaft h 4 quarter 2: 23003 T10, 14 rounds, log [("inverted", 7, 0.32694997089750605), ("inverted", 1, 0.4231088157783182), ("inverted", 5, 0.38070657410980124), ("inverted", 5, 0.3298503159192339), ("inverted", 4, 0.38554459792134244), ("inverted", 6, 0.3547634968332829), ("inverted", 1, 0.4591382361318031), ("inverted", 2, 0.3197541658255787), ("inverted", 2, 0.33917507813501613), ("inverted", 1, 0.3792102486958182), ("inverted", 1, 0.3856046564876977), ("inverted", 1, 0.38989648062564486), ("inverted", 3, 0.31656152990393027)]
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 94.21s
+

@@ -358,7 +358,12 @@ fn mesh_and_run_with<R>(
     if held > bcap {
         return Err(too("bytes", held, bcap, bwhose));
     }
-    if !tell(StudyStage::Meshing, Some(1.0), String::from("meshed")) {
+    // VOLMESH-THIN-FILLET (SR1555): a mesh whose mid nodes were moved off a curved face says so with its figures.
+    let meshed_words = match fea_core::peak::moved_nodes_of(mesh.mesh()) {
+        Some((n, off, share)) => alloc::format!("meshed; {n} mid nodes moved off the surface, at most {off:.4} mm ({} of the fillet radius)", fea_core::peak::percent(share, true)),
+        None => String::from("meshed"),
+    };
+    if !tell(StudyStage::Meshing, Some(1.0), meshed_words) {
         return Err(Level2::Stopped(StudyStage::Meshing));
     }
     let study = s.study(mesh.mesh(), (bcap - held) as usize, tol);

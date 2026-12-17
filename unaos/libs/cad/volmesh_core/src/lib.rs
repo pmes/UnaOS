@@ -263,6 +263,9 @@ pub enum Refusal {
     Undecidable,
     /// This element's Jacobian determinant is not positive at one of the listed points (or its corners are flat).
     ElementInverted { element: u32 },
+    /// VOLMESH-THIN-FILLET (SR1555): an element at `at` stays valid only with a mid node moved `off` mm off a curved face
+    /// of local radius `radius`, more than [`RELAX_MAX_SHARE`] of it; not taken.
+    MidNodeMove { at: Vec3, off: f64, radius: f64 },
     /// [`mesh_body`]: the body holds an entity (a face, else an edge, else a vertex, first in arena order) that this
     /// sweep did not make (a fillet, chamfer, boolean or import entity), or a face (name and surface) the replay does
     /// not have (`id` is then that face of the body; a face only the replay has is named by the replay's Id).
@@ -341,6 +344,11 @@ impl fmt::Display for Refusal {
             Refusal::TooLarge { elements, budget } => write!(f, "TooLarge: the mesh needs {elements} elements, the budget is {budget}"),
             Refusal::Undecidable => write!(f, "Undecidable: an exact predicate could not decide a configuration"),
             Refusal::ElementInverted { element } => write!(f, "ElementInverted: element {element} has det J <= 0"),
+            Refusal::MidNodeMove { at, off, radius } => write!(
+                f,
+                "MidNodeMove: the element at ({:.3}, {:.3}, {:.3}) stays valid only with a mid node {off:.4} mm off a face of radius {radius:.3} mm ({:.1} %, past the {:.0} % allowed); use a finer h or more element edges per quarter turn (quarter=) there",
+                at.x, at.y, at.z, 100.0 * off / radius, 100.0 * RELAX_MAX_SHARE
+            ),
             Refusal::NotSwept { id, op } => write!(f, "NotSwept: entity {:?} was made by {:?}, not by this sweep", id, op),
             Refusal::Untagged { triangle } => write!(f, "Untagged: boundary triangle {triangle} resolves to no single face"),
             Refusal::Brep(r) => write!(f, "Brep: {:?}", r),
@@ -449,7 +457,24 @@ pub struct VolMesh {
     /// [`mesh_general`], the sweep's replay on [`mesh_sweep`]): every `BoundaryTri::face` is one of its face Ids, and
     /// its faces' sources are the durable names [`VolMesh::face`] resolves.
     pub body: Brep,
+    /// VOLMESH-THIN-FILLET (SR1555): the mid nodes the general road moved off their curved face toward their chord to
+    /// keep an element valid (empty on every other mesh): geometry the solver does not have on the true surface.
+    pub moved: Vec<OffSurface>,
 }
+
+/// VOLMESH-THIN-FILLET (SR1555): a mid node moved off its curved face: its node, how far it now is from where it sat on
+/// the surface (mm), and the local radius of curvature there (mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OffSurface {
+    pub node: u32,
+    pub off: f64,
+    pub radius: f64,
+}
+
+/// VOLMESH-THIN-FILLET (SR1555): the largest move of a mid node off its curved face, as a share of the local radius,
+/// that the general road takes to keep an element valid (measured: at most 2.3 % on the floor-filleted enclosure); a
+/// larger one is not taken, and at the last round is refused `MidNodeMove`.
+pub const RELAX_MAX_SHARE: f64 = 0.05;
 
 impl VolMesh {
     /// The ten positions of element `e`.
@@ -497,6 +522,7 @@ impl VolMesh {
         n += b.loops.iter().map(|l| v(l.coedges.capacity(), size_of::<u32>())).sum::<usize>();
         n += b.shells.iter().map(|s| v(s.faces.capacity(), size_of::<u32>())).sum::<usize>();
         n += b.solids.iter().map(|s| v(s.shells.capacity(), size_of::<u32>())).sum::<usize>();
+        n += v(self.moved.capacity(), size_of::<OffSurface>()); // VOLMESH-THIN-FILLET (SR1555)
         for f in &b.faces {
             n += v(f.inner.capacity(), size_of::<u32>()) + v(f.also.capacity(), size_of::<brep_core::Source>());
             n += source_heap(&f.src) + f.also.iter().map(source_heap).sum::<usize>();
@@ -726,7 +752,7 @@ fn sweep_sized(sweep: &Sweep, params: &MeshParams, field: &SizeField, tag: Optio
         }
     };
     let corners = built.nodes.len() as u32;
-    let mesh = VolMesh { nodes, corners, tets, boundary, body };
+    let mesh = VolMesh { nodes, corners, tets, boundary, body, moved: Vec::new() };
     let stats = stats::measure(&mesh, &plane, &vols, body_volume);
     Ok(SweptMesh { mesh, plane, stats, h, field: resolved })
 }
@@ -880,6 +906,13 @@ pub struct GeneralStats {
     pub peeled: u32,
     /// Interior vertex moves that untangled a curved element its surface mid nodes inverted.
     pub untangled: u32,
+    /// VOLMESH-THIN-FILLET (SR1555): flaps on a curved face that its mid nodes inverted, peeled at any dihedral.
+    pub peeled_inverted: u32,
+    /// VOLMESH-THIN-FILLET (SR1555): mid nodes moved off their curved face (`VolMesh::moved`), the largest move (mm)
+    /// and the largest as a share of the local radius.
+    pub relaxed: u32,
+    pub relax_max: f64,
+    pub relax_share: f64,
     pub bad_before: u32,
     pub bad_after: u32,
     pub estimate: u64,
