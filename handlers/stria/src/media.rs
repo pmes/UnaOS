@@ -154,6 +154,10 @@ pub enum Tick {
     Presented,
     /// The stream is over: no frames left and the clock is past the last one.
     Ended,
+    /// DEMUX-READ-SPANS-PLAYER (LEDGER SR1435): the file failed under the session (it shrank, grew, was rewritten or
+    /// vanished): playback stopped by name ([`Player::stopped`], the editor's sentence). Nothing new is presented after
+    /// it and the frame already on glass stays there; every later tick answers `Stopped`.
+    Stopped,
 }
 
 /// Frames decoded ahead of the clock.
@@ -173,7 +177,7 @@ enum AudioSrc {
     /// A bare audio file (MP3/Ogg/FLAC/WAV/AIFF/ADTS): `dsp::audio`'s file decoder, which applies
     /// that format's own gapless rules (LAME/Xing, Ogg granules). Forward-only: a seek reopens
     /// the file and decodes up to the target.
-    File { bytes: Vec<u8>, dec: Box<ac::Decoder>, rate: u32, channels: u16, frames: u64, buf: Vec<f32> },
+    File { src: crate::media_open::BareSrc, dec: Box<ac::Decoder>, rate: u32, channels: u16, frames: u64, buf: Vec<f32> }, // SR1435: the file read through its source, never held
 }
 
 /// Interleaved `ch`-channel samples (WAVE order) → interleaved stereo. Mono is duplicated;
@@ -271,6 +275,8 @@ pub struct Player {
     /// SR1415: the last presented frame's ordinal, and the meters due since the last [`Player::take_levels`].
     ordinal: Option<u64>,
     due: Vec<Levels>,
+    /// SR1435: why playback stopped (`demux: read failed: ...`, the editor's sentence); `None` while it plays.
+    stopped: Option<String>,
 }
 
 /// AETHERMEDIA2 (SR134): a live session's resume state.
@@ -307,7 +313,13 @@ impl Player {
     /// used only when the stream has decodable audio. `display_hz` sets the scheduler's early
     /// window (half a display period).
     pub fn open(bytes: Vec<u8>, time: Arc<dyn TimeSource>, aout: Option<Box<dyn AudioOut>>, display_hz: u32) -> Result<Player, OpenError> {
-        Self::open_from(bytes, None, time, aout, display_hz)
+        Self::open_from(crate::media_open::Opened::from_bytes(bytes)?, time, aout, display_hz)
+    }
+
+    /// DEMUX-READ-SPANS-PLAYER (LEDGER SR1435): open the stream [`crate::media_open::Opened`] opened once (a file through
+    /// its source, never whole: [`crate::media_open::Opened::from_source`]), as [`Player::open`] does bytes in hand.
+    pub fn open_opened(o: crate::media_open::Opened, time: Arc<dyn TimeSource>, aout: Option<Box<dyn AudioOut>>, display_hz: u32) -> Result<Player, OpenError> {
+        Self::open_from(o, time, aout, display_hz)
     }
 
     /// AETHERMEDIA2 (SR134): open a LIVE session over a demuxer of appended segments (an MSE
@@ -316,7 +328,7 @@ impl Player {
     /// packets is not the end — the clock holds ([`Player::waiting`]) until [`Player::refresh_live`]
     /// brings more, and the end comes only after `ended` (endOfStream) and the last frame.
     pub fn open_live(demux: Demuxer, time: Arc<dyn TimeSource>, aout: Option<Box<dyn AudioOut>>, display_hz: u32) -> Result<Player, OpenError> {
-        let mut p = Self::open_from(Vec::new(), Some(demux), time, aout, display_hz)?;
+        let mut p = Self::open_from(crate::media_open::Opened::Demux { demux, file_bytes: 0 }, time, aout, display_hz)?;
         p.live = Some(Live::default());
         p.start_ns = 0;
         p.audio_base_ns = 0;
@@ -324,19 +336,12 @@ impl Player {
         Ok(p)
     }
 
-    fn open_from(bytes: Vec<u8>, pre: Option<Demuxer>, time: Arc<dyn TimeSource>, aout: Option<Box<dyn AudioOut>>, display_hz: u32) -> Result<Player, OpenError> {
-        let mut audio_note = String::new(); let file_bytes = bytes.len() as u64; // STRIAINFOBITRATE (SR728): the measured rate's size (bytes moves into an audio file's source)
+    fn open_from(opened: crate::media_open::Opened, time: Arc<dyn TimeSource>, aout: Option<Box<dyn AudioOut>>, display_hz: u32) -> Result<Player, OpenError> {
+        use crate::media_open::Opened;
+        let mut audio_note = String::new(); let file_bytes = match &opened { Opened::Demux { file_bytes, .. } | Opened::Bare { file_bytes, .. } => *file_bytes }; // STRIAINFOBITRATE (SR728): the measured rate's size; SR1435: the file's length, never its bytes
         let mut audio_start_ns = 0i64;
-        let opened = match pre {
-            Some(d) => Ok(d),
-            // DEMUXWIRE (SR213): a Matroska video track's decode times from its codec's reorder depth (B-frames play in decode order); NLEPROBEHDRWIRE (SR305): the bitstream's colour where the container states none.
-            None => Demuxer::open(bytes.clone()).map(|mut d| {
-                d.derive_dts(reorder_depth); d.fill_colour(colour_of);
-                d
-            }),
-        };
-        let (demux, vtrack, vdec, audio, duration_ns, start_ns) = match opened {
-            Ok(demux) => {
+        let (demux, vtrack, vdec, audio, duration_ns, start_ns) = match opened { // SR1435: opened once (DEMUXWIRE SR213 / NLEPROBEHDRWIRE SR305: decode times and colour filled there)
+            Opened::Demux { demux, .. } => {
                 let vtrack = demux.tracks().iter().find(|t| t.kind == TrackKind::Video).cloned();
                 let vdec: Option<Box<dyn VideoDecoder>> = vtrack.as_ref().map(crate::decode_swap::open); // SWAPBACKSEEK (SR353): the ONE decoder-or-stand-in, shared with the editor's run open
                 let atrack = demux.tracks().iter().find(|t| t.kind == TrackKind::Audio).cloned();
@@ -376,15 +381,15 @@ impl Player {
                 audio_start_ns = astart.map(|a| a - start).unwrap_or(0);
                 (Some(demux), vtrack, vdec, audio, dur, start)
             }
-            Err(container_err) => match open_audio_file(&bytes) {
-                Ok((mut dec, info)) => {
+            Opened::Bare { src, mut dec, info, .. } => {
+                {
                     // MP3-FAST (LEDGER SR1439): the length a full decode delivers, learnt by audio_core's header walk (MP3:
                     // the tag a cap, never a promise); other formats: the stated length. Unknown: counted as before.
                     let frames = match dec.length(u64::MAX).ok().flatten() {
                         Some(f) => f,
                         None => {
                             // no stated length (an MP3 without a Xing header): count it once
-                            let mut d = ac::Decoder::open_bytes(bytes.clone()).map_err(|e| OpenError::NoMedia(e.to_string()))?;
+                            let mut d = src.decoder().map_err(|e| OpenError::NoMedia(e.to_string()))?; // SR1435: through the one Reader
                             let mut b = vec![0f32; FILE_CHUNK * info.channels.max(1) as usize];
                             let mut n = 0u64;
                             while let Ok(k) = d.next(&mut b) {
@@ -396,12 +401,14 @@ impl Player {
                             n
                         }
                     };
+                    if let Some(f) = src.take_fault() {
+                        return Err(OpenError::Container(gneiss_pal::dsp::demux::Error::Read(f))); // SR1435: a length cut short by the file is the file's fault, by name
+                    }
                     let dur = (frames as u128 * 1_000_000_000 / info.rate.max(1) as u128) as u64;
-                    let src = AudioSrc::File { bytes, dec: Box::new(dec), rate: info.rate, channels: info.channels, frames: 0, buf: Vec::new() };
+                    let src = AudioSrc::File { src, dec, rate: info.rate, channels: info.channels, frames: 0, buf: Vec::new() };
                     (None, None, None, Some(src), dur, 0)
                 }
-                Err(_) => return Err(OpenError::Container(container_err)),
-            },
+            }
         };
         let (audio_rate, channels, audio_decoder, audio_name) = match &audio {
             Some(AudioSrc::Track { track, dec }) => (dec.sample_rate(), dec.channels(), dec.name().to_string(), track.codec_name.clone()),
@@ -488,6 +495,7 @@ impl Player {
             vswap: Default::default(),
             ordinal: None,
             due: Vec::new(),
+            stopped: None,
         })
     }
 
@@ -599,6 +607,10 @@ impl Player {
     /// Seek: land on the keyframe at or before `ns`, decode forward silently to `ns`. The
     /// device ring is flushed, so no pre-seek audio plays after the jump.
     pub fn seek(&mut self, ns: i64) {
+        if self.stopped.is_some() {
+            return; // SR1435: a stopped session stays stopped (the file it read is not the file on disk)
+        }
+        let mut fault = None; // SR1437: a bare seek's read fault, the stop applied once the seek's state is reset
         if let Some(l) = self.live.as_mut() {
             l.delivered.clear();
             l.target_ns = ns;
@@ -612,11 +624,22 @@ impl Player {
         } self.reseed_video(ns); // SWAPBACKSEEK (SR353): the target's in-band parameter sets, the stand-in re-evaluated there
         match self.audio.as_mut() {
             Some(AudioSrc::Track { dec, .. }) => dec.reset(),
-            Some(AudioSrc::File { bytes, dec, frames, .. }) => {
-                if let Ok(d) = ac::Decoder::open_bytes(bytes.clone()) {
-                    **dec = d;
+            Some(AudioSrc::File { src, dec, frames, rate, .. }) => {
+                // SR1437: to the target sample through audio_core's exact seek where the codec restarts exactly, else
+                // from the top (decoded and dropped up to `ns` by `discard_before`, as before); a fault stops by name
+                let target = (ns.max(0) as i128 * *rate as i128 / 1_000_000_000) as u64;
+                match src.open_at_sample(target) {
+                    Ok((d, at)) => {
+                        **dec = d;
+                        *frames = at;
+                    }
+                    Err(_) => {
+                        if let Some(f) = src.take_fault() {
+                            fault = Some(format!("demux: {}", gneiss_pal::dsp::demux::Error::Read(f)));
+                        }
+                        *frames = 0;
+                    }
                 }
-                *frames = 0;
             }
             None => {}
         }
@@ -652,6 +675,9 @@ impl Player {
         };
         self.on_glass = None;
         self.clock.seek(ns);
+        if let Some(why) = fault {
+            self.stop(why); // SR1437: the file failed under the seek: stopped by name, as in play
+        }
     }
 
     fn insert_frame(&mut self, f: Frame) {
@@ -774,7 +800,18 @@ impl Player {
                 break;
             }
             if let Some(d) = self.demux.as_mut() {
-                match d.next_packet() {
+                // SR1435: the fallible read, never `next_packet` (which reads a fault as the end): a Busy asks again next
+                // tick (the cursor kept), a Gone stops by name; any other refusal ends the stream as it always did.
+                let next = match d.try_next_packet() {
+                    Ok(p) => p,
+                    Err(gneiss_pal::dsp::demux::Error::Read(gneiss_pal::dsp::demux::ReadFault::Busy(_))) => break,
+                    Err(e @ gneiss_pal::dsp::demux::Error::Read(_)) => {
+                        self.stop(format!("demux: {e}"));
+                        return;
+                    }
+                    Err(_) => None,
+                };
+                match next {
                     Some(p) => self.route(p),
                     // AETHERMEDIA2 (SR134): a live session out of packets waits for the next append
                     None if self.live.as_ref().is_some_and(|l| !l.ended) => break,
@@ -792,10 +829,19 @@ impl Player {
                         }
                     }
                 }
-            } else if let Some(AudioSrc::File { dec, rate, channels, frames, buf, .. }) = self.audio.as_mut() {
+            } else if let Some(AudioSrc::File { src, dec, rate, channels, frames, buf }) = self.audio.as_mut() {
                 let ch = (*channels).max(1) as usize;
                 buf.resize(FILE_CHUNK * ch, 0.0);
-                let n = dec.next(buf).unwrap_or(0);
+                let n = match dec.next(buf) {
+                    Ok(n) => n,
+                    Err(_) => match src.take_fault() {
+                        Some(f) => {
+                            self.stop(format!("demux: {}", gneiss_pal::dsp::demux::Error::Read(f))); // SR1435: the file's fault, the editor's sentence
+                            return;
+                        }
+                        None => 0, // the decoder's own refusal ends the stream, as it always did
+                    },
+                };
                 if n == 0 {
                     self.audio_eof = true;
                     self.eof = true;
@@ -1001,6 +1047,33 @@ impl Player {
         self.ordinal
     }
 
+    /// DEMUX-READ-SPANS-PLAYER (SR1435): why playback stopped by name (`demux: read failed: the file changed since it was
+    /// opened (length a B, now b B)`, the editor's own sentence), or `None` while it plays.
+    pub fn stopped(&self) -> Option<&str> {
+        self.stopped.as_deref()
+    }
+
+    /// SR1435: stop by name. Every frame decoded but not yet shown and every sample not yet played is dropped (none of
+    /// it may reach glass or a speaker after the stop); the device is flushed and paused; the frame on glass is left
+    /// where it is (the face keeps showing it beside the sentence).
+    fn stop(&mut self, why: String) {
+        log::warn!("[STRIA] :: playback stopped: {why}");
+        self.stopped = Some(why);
+        self.queue.clear();
+        self.held = None;
+        self.pending.clear();
+        self.stretched.clear();
+        if let Some(w) = self.stretch.as_mut() {
+            w.reset();
+        }
+        if let Some(o) = self.aout.as_mut() {
+            o.flush();
+            o.set_paused(true);
+        }
+        self.eof = true;
+        self.audio_eof = true;
+    }
+
     /// SR1415: the meters that came due since the last call ([`Levels`]), in order; read after each [`Player::tick`].
     pub fn take_levels(&mut self) -> Vec<Levels> {
         std::mem::take(&mut self.due)
@@ -1022,8 +1095,14 @@ impl Player {
 
     /// One display refresh.
     pub fn tick(&mut self, sink: &mut dyn FrameSink) -> Tick {
+        if self.stopped.is_some() {
+            return Tick::Stopped; // SR1435: nothing new after the stop; the sink keeps the frame it last took
+        }
         self.feed_audio();
         self.pump();
+        if self.stopped.is_some() {
+            return Tick::Stopped;
+        }
         self.feed_audio();
         self.live_stall();
         let now = self.clock.media_ns();

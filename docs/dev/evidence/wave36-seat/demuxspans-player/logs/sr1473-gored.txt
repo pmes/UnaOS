@@ -1,0 +1,8 @@
++ 2026-12-16T21:53:31Z load=5.43 5.38 tree=536a8a797 st cargo test --offline --no-fail-fast -p demux_core --test samples -p gneiss_pal --lib -- vp8_webm oracle_public
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.00s
+test oracle_public_samples_and_remuxes ... FAILED
+test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm: /home/user/exec/demuxspans/unaos/libs/media/demux_core/tests/data/wpt/test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm is not in the tree: No such file or directory (os
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+test dsp::video::tests::vp8_webm_decodes_to_chromiums_frames ... FAILED
+test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm: /home/user/exec/demuxspans/libs/gneiss_pal/../../unaos/libs/media/demux_core/tests/data/wpt/test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm is not in the tree
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 108 filtered out; finished in 0.00s

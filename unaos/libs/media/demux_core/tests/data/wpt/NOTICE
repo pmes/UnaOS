@@ -1,0 +1,7 @@
+These five files are media samples from the web-platform-tests project (https://github.com/web-platform-tests/wpt),
+copied unchanged from its media/, media-source/mp4/ and webcodecs/ directories:
+av1.mp4, vp9.mp4 (webcodecs/); test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm, test-1s.webm (media/);
+test-v-128k-320x240-24fps-8kfr.mp4 (media-source/mp4/).
+They are distributed under the 3-Clause BSD License that covers web-platform-tests (LICENSE.md in that repository),
+Copyright web-platform-tests contributors. Their sha256 is pinned in ../vectors.txt and checked before each use
+(VIDEO-VECTORS-IN-TREE, LEDGER SR1473); demux_core's tests and gneiss_pal's VP8 test read this one copy.

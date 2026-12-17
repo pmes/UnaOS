@@ -1,0 +1,4 @@
++ 2026-12-16T22:14:00Z load=3.12 3.59 tree=6f9181fb6 de cargo test --offline -p demux_core --test spans_nocues planted
+test a_cluster_id_planted_in_a_payload_is_never_taken_for_a_cluster ... FAILED
+assertion `left == right` failed: known-size claim: a fresh seek to 7000000
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.26s
