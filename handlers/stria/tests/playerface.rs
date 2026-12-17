@@ -718,7 +718,7 @@ fn playerface_a_file_the_engine_refuses_is_refused_at_open_by_name() {
 /// R104's other half holds by construction: this host face STAYS; the engine is the core inserted beside it.
 #[test]
 fn playerface_r104_one_engine_no_player_decode_schedule_or_mix_path() {
-    let src = include_str!("../src/media.rs");
+    let src: &str = &[include_str!("../src/media/mod.rs"), include_str!("../src/media/info.rs"), include_str!("../src/media/road.rs")].concat(); // STRIA-FILE-CAP (SR1530): media.rs as its module directory
     let a = src.find("// ---- NLESTANDINAUDIO (LEDGER SR703)").expect("the AudioSwap block");
     let b = a + 1 + src[a + 1..].find("\n// ---- ").expect("the block after it");
     let player = format!("{}{}", &src[..a], &src[b..]);

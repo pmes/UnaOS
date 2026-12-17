@@ -1,0 +1,67 @@
+nle.rs: orig non-blank lines 3744, new 3766; widened lines 51
+  missing from new (other than widened): {}
+  extra in new (other than widened): [('//', 3), ('// Copyright (C) 2026 The Architect & Una', 3), ('// SPDX-License-Identifier: LGPL-3.0-or-later', 3), ('// STRIA-FILE-CAP (SR1530): the editor render in files by what each part is; every item reachable as before.', 1), ("//! Stria's editor render: the Player's road, its live (MSE) source, the reads of a table in hand (STRIA-FILE-CAP SR1530: moved whole from nle.rs).", 1), ("//! Stria's editor render: the named tail blocks SR879 to SR10171 (position, proxies, sequences, loudness, peaks, relink, the wave cache) (STRIA-FILE-CAP SR1530: moved whole from nle.rs).", 1), ("//! Stria's editor render: this crate's face of timeline_core::render, the export's opening, a reel through its open file, the bare audio door (STRIA-FILE-CAP SR1530: moved whole from nle.rs).", 1), ('mod blocks;', 1), ('mod engine;', 1), ('mod road;', 1), ('pub use blocks::*;', 1), ('pub use engine::*;', 1), ('pub use road::*;', 1), ('use super::*;', 3)]
+media.rs: orig non-blank lines 1471, new 1486; widened lines 5
+  missing from new (other than widened): {}
+  extra in new (other than widened): [('//', 2), ('// Copyright (C) 2026 The Architect & Una', 2), ('// SPDX-License-Identifier: LGPL-3.0-or-later', 2), ('// STRIA-FILE-CAP (SR1530): the Player in files by what each part is; every item reachable as before.', 1), ("//! The Player: its pictures and its sound from the editor's renderer (STRIA-FILE-CAP SR1530: moved whole from media.rs).", 1), ("//! The Player: the audio track's decoder-or-stand-in, and MediaInfo's lines (bit rates, the summary, a reel's audio) (STRIA-FILE-CAP SR1530: moved whole from media.rs).", 1), ('mod info;', 1), ('mod road;', 1), ('pub use info::*;', 1), ("use road::*; // no item of road.rs is pub: the Player's own", 1), ('use super::*;', 2)]
+
+== widened (nle)
+handlers/stria/src/nle/engine.rs | 478 | method open_bare | fn open_bare(bytes: Vec<u8>, format: ac::Format, max_secs: u64) -> Res
+handlers/stria/src/nle/engine.rs | 486 | method open_bare_src | fn open_bare_src(src: crate::media_open::BareSrc, file_bytes: u64, for
+handlers/stria/src/nle/blocks.rs | 51 | method report | fn report(&self) -> OpenReport {
+handlers/stria/src/nle/engine.rs | 422 | method ns | fn ns(&self) -> u64 {
+handlers/stria/src/nle/road.rs | 323 | method new | fn new(slot: Arc<LiveSlot>, track_index: usize, key: i64) -> LiveRun {
+handlers/stria/src/nle/road.rs | 327 | method resume | fn resume(&mut self, cursor: &mut Demuxer) -> LiveEnd {
+handlers/stria/src/nle/engine.rs | 659 | method open | fn open(b: &Bare, start: u64) -> Result<BareRun, String> {
+handlers/stria/src/nle/blocks.rs | 1197 | method ntsc_adopt | fn ntsc_adopt(&mut self, id: SourceId, tl: &mut Timeline) {
+handlers/stria/src/nle/engine.rs | 425 | method codec_name | fn codec_name(&self) -> &'static str {
+handlers/stria/src/nle/blocks.rs | 467 | method peak_dir_file | fn peak_dir_file(&self, beside: &std::path::Path) -> Option<std::path:
+handlers/stria/src/nle/blocks.rs | 641 | method peak_dir_touch | fn peak_dir_touch(&self, file: &std::path::Path) {
+handlers/stria/src/nle/blocks.rs | 55 | method ticks | fn ticks(&self, count: u64, rate: SeqRate) -> i64 { // STRIASEQFACE (S
+handlers/stria/src/nle/blocks.rs | 385 | method seq_doc_rate | fn seq_doc_rate(&self, id: SourceId) -> Option<(u64, u64)> {
+handlers/stria/src/nle/blocks.rs | 184 | method upright | fn upright(self, p: &str) -> Seq {
+handlers/stria/src/nle/blocks.rs | 505 | method seq_rate_in | fn seq_rate_in(&self, tl: &Timeline, id: SourceId) -> SeqRate {
+handlers/stria/src/nle/blocks.rs | 780 | method usable | fn usable(&self, m: u64) -> bool {
+handlers/stria/src/nle/blocks.rs | 1282 | method skipped_at | fn skipped_at(&self, m: u64) -> bool {
+handlers/stria/src/nle/blocks.rs | 789 | method skip | fn skip(&self, src: SourceId, n: u64, e: &RenderError) -> bool {
+handlers/stria/src/nle/blocks.rs | 1005 | method relink_check_media | fn relink_check_media(&self, id: SourceId, open: impl FnOnce() -> Resu
+handlers/stria/src/nle/engine.rs | 391 | item BARE_HEAD | const BARE_HEAD: u64 = 4096;
+handlers/stria/src/nle/engine.rs | 573 | item Feed | enum Feed {
+handlers/stria/src/nle/engine.rs | 328 | item Reel | enum Reel {
+handlers/stria/src/nle/blocks.rs | 82 | item SEQ_HEAD | const SEQ_HEAD: u64 = 256 * 1024;
+handlers/stria/src/nle/blocks.rs | 178 | item SeqKept | type SeqKept = timeline_core::seq::Kept<Vec<u8>, (u64, std::time::Syst
+handlers/stria/src/nle/blocks.rs | 35 | item SeqRate | type SeqRate = timeline_core::seq::Rate; // STRIAKSEQRATE (SR9125): ti
+handlers/stria/src/nle/blocks.rs | 547 | item SeqRated | struct SeqRated<'a>(&'a Sources, &'a Timeline);
+handlers/stria/src/nle/blocks.rs | 769 | item SeqSkipped | type SeqSkipped = std::sync::Mutex<Vec<(u64, SeqStamp)>>;
+handlers/stria/src/nle/blocks.rs | 163 | item SeqStamp | type SeqStamp = Option<(u64, std::time::SystemTime)>;
+handlers/stria/src/nle/engine.rs | 395 | item bare_of | fn bare_of(bytes: &[u8]) -> Option<ac::Format> {
+handlers/stria/src/nle/blocks.rs | 405 | item seq_canvases | fn seq_canvases(frames: Option<Vec<gneiss_pal::dsp::image::Frame>>, fi
+handlers/stria/src/nle/blocks.rs | 378 | item seq_doc_rates | fn seq_doc_rates(tl: &Timeline) -> Vec<(SourceId, (u64, u64))> {
+handlers/stria/src/nle/blocks.rs | 566 | item seq_facts | fn seq_facts(q: &Seq) -> String {
+handlers/stria/src/nle/blocks.rs | 87 | item seq_format | fn seq_format(suffix: &str) -> Option<(gneiss_pal::dsp::image::Format,
+handlers/stria/src/nle/blocks.rs | 413 | item seq_pick | fn seq_pick(all: &[u8], w: u32, h: u32, i: usize) -> Vec<u8> {
+handlers/stria/src/nle/blocks.rs | 424 | item seq_pick_vec | fn seq_pick_vec(all: Vec<u8>, w: u32, h: u32, i: usize) -> Vec<u8> {
+handlers/stria/src/nle/blocks.rs | 40 | item seq_rate | fn seq_rate(suffix: &str) -> Result<(&str, Option<(u64, u64)>), String
+handlers/stria/src/nle/blocks.rs | 129 | item seq_rate_text | fn seq_rate_text(r: (u64, u64, u64, u64)) -> String {
+handlers/stria/src/nle/blocks.rs | 124 | item seq_rate_tick | fn seq_rate_tick(rate: Option<(u64, u64)>, tb: Timebase) -> Result<Seq
+handlers/stria/src/nle/blocks.rs | 166 | item seq_stamp | fn seq_stamp(path: &str) -> SeqStamp {
+handlers/stria/src/nle/road.rs | 434 | item set_index | fn set_index(m: &Media, track: &Track) -> Result<Arc<crate::decode_swa
+handlers/stria/src/nle/road.rs | 309 | field LiveRun.last_dts | last_dts: Option<i64>,
+handlers/stria/src/nle/engine.rs | 100 | field HostAud.busy_waits | busy_waits: bool,
+handlers/stria/src/nle/engine.rs | 105 | field HostAud.soft_end | soft_end: bool,
+handlers/stria/src/nle/engine.rs | 404 | field Bare.file_bytes | file_bytes: u64,
+handlers/stria/src/nle/engine.rs | 108 | field HostAud.end_at | end_at: Option<Arc<std::sync::atomic::AtomicI64>>,
+handlers/stria/src/nle/engine.rs | 406 | field Bare.rate | rate: u32,
+handlers/stria/src/nle/engine.rs | 407 | field Bare.ch | ch: usize,
+WIDENED 47
+handlers/stria/src/nle/blocks.rs | 547 | tuple fields SeqRated.0 SeqRated.1 (2)
+handlers/stria/src/nle/engine.rs | 611 | method next_block
+handlers/stria/src/nle/engine.rs | 581 | item FeedError
+handlers/stria/src/nle/engine.rs | 166-167 | fields Host.s Host.tl (2)
+== widened (media)
+handlers/stria/src/media/info.rs | 175 | item audio_bitrate_of | fn audio_bitrate_of(audio: Option<&AudioSrc>, demux: Option<&Demuxer>,
+handlers/stria/src/media/road.rs | 54 | item prog0 | fn prog0(vpts: &[i64], tb: timeline_core::Timebase, clips: &[timeline_
+handlers/stria/src/media/road.rs | 13 | item video_pts | fn video_pts(demux: Option<&Demuxer>, vtrack: Option<&Track>) -> Resul
+WIDENED 3
+handlers/stria/src/media/road.rs | 167 | method pump_road
+handlers/stria/src/media/road.rs | 90 | method road_tick

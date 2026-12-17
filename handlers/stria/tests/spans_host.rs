@@ -221,7 +221,7 @@ fn the_host_readers_of_a_source_reel_use_the_fallible_forms() {
     // DEMUX-READ-SPANS (SR1427): a reel opened from its file answers `sample_data` / `bytes` / `first_sample` empty; no
     // stria reader of a Sources reel may call them without the memory branch (the seat's condition 6).
     let src = |f: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(f)).unwrap();
-    let nle = src("nle.rs");
+    let nle = ["nle/mod.rs", "nle/blocks.rs", "nle/engine.rs", "nle/road.rs"].map(src).concat(); // STRIA-FILE-CAP (SR1530): nle.rs as its module directory
     assert_eq!(nle.matches("cursor.next_packet()").count(), 0, "nle.rs: the render cursors read through try_next_packet");
     assert_eq!(nle.matches("demux.bytes()").count(), 0, "nle.rs: no reel's bytes");
     assert_eq!(nle.matches("first_sample(").count(), 0);
