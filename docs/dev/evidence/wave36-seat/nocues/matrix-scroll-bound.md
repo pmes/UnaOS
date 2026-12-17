@@ -10,8 +10,9 @@ WORK: a scroll frame asks for a bounded number of thumbs and decodes nothing its
 - `most_asks <= visible`: a frame asks at most the viewport's rows (30 of 30 measured).
 - With the worker paused, 150 ms of rested frames: the asks are made (`wanted() > 0`), every frame shows nothing, and the
   service has run nothing and started nothing (`(runs, started) == (0, 0)`): a frame of asks decodes nothing itself.
-- The longest frame is printed, never asserted: alone 1.17 ms (logs/sr1545-scroll-alone.txt); under load, the suites'
-  run at the last commit (logs/suites-*.txt).
+- The longest frame is printed, never asserted: alone 1.17 ms (logs/sr1545-scroll-alone.txt); under load (four busy loops
+  on the four cores, load average 5.19, the test binary run directly) 0.645 ms, the counts green
+  (logs/sr1545-scroll-loaded.txt). The time moves with the box; the counts do not.
 
 Go-reds, each alone in the product, restored sha256-identical: usage_core `browse::asks` over every row instead of the
 viewport's (64 asks over 30 rows: red); the client's `preview` counting a run on the frame's own path (180 runs while the
