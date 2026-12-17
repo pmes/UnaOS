@@ -1,0 +1,47 @@
+# SR1520 measure: doc_core replay + step_core round trip + tessellation (harness at fe42b7052)
+== bracket.vug
+BODY br at c2: valid; volume 20657.880560 mm3 area 9920.497339 mm2 centroid (17.853488, 20.000000, 13.391727)
+STEP br wrote 11492 bytes, read 1 body; volume Some(20657.880560024067) -> Some(20657.880560024067)
+TESS br triangles 236 closed-loops Ok(0) mesh volume Ok(20661.200814068125) euler -2
+== bracket-f.vug
+FAILURE line 23 f1: line 23, f1: SourceGone: the word [edge [swept extrude l3] [swept extrude l4]] names [swept extrude l3] (entity l3), which is on no face of the body (a later edit removed it, or its entity is gone)
+== bracket-full.vug
+BODY br at f1: valid; volume 20795.225735 mm3 area 9858.692010 mm2 centroid (17.774496, 20.000000, 13.342204)
+STEP br wrote 12785 bytes, read 1 body; volume Some(20795.2257354497) -> Some(20795.2257354497)
+TESS br triangles 292 closed-loops Ok(0) mesh volume Ok(20801.119702023483) euler -2
+== encl-box.vug
+BODY box at pk: valid; volume 21684.513141 mm3 area 22187.344995 mm2 centroid (40.000000, 25.000000, 10.495786)
+STEP box wrote 21782 bytes, read 1 body; volume Some(21684.51314148766) -> Some(21684.51314148766)
+TESS box triangles 284 closed-loops Ok(0) mesh volume Ok(21674.47968582451) euler 2
+== encl-lip.vug
+BODY box at lip: valid; volume 22410.486587 mm3 area 23639.291886 mm2 centroid (40.000000, 25.000000, 11.176204)
+STEP box wrote 36993 bytes, read 1 body; volume Some(22410.486587213098) -> Some(22410.486587213098)
+TESS box triangles 500 closed-loops Ok(0) mesh volume Ok(22400.030034021856) euler 2
+== encl-floor.vug
+FAILURE line 88 ff: line 88, ff: SourceGone: the word [edge [operand 0 [operand 0 [operand 1 [extrude cap_end 0 0]]]] [operand 0 [operand 0 [operand 1 [swept extrude il0]]]]] names [operand 0 [operand 0 [operand 1 [extrude cap_end 0 0]]]], which is on no face of the body (a later edit removed it, or its entity is gone)
+== shaft.vug
+BODY sh at sh: valid; volume 19603.538158 mm3 area 4674.689869 mm2 centroid (24.230769, 0.000000, 0.000000)
+STEP sh wrote 4618 bytes, read 1 body; volume Some(19603.538158400297) -> Some(19603.538158400297)
+TESS sh triangles 388 closed-loops Ok(0) mesh volume Ok(19549.86047832735) euler 2
+== shaft-cf.vug
+BODY sh at fs: valid; volume 19590.540865 mm3 area 4622.814437 mm2 centroid (24.190597, 0.000000, 0.000000)
+STEP sh wrote 6542 bytes, read 1 body; volume Some(19590.54086513134) -> Some(19590.54086513134)
+TESS sh triangles 1760 closed-loops Ok(0) mesh volume Ok(19536.99885706907) euler 2
+== encl-floor-line.vug
+FAILURE line 88 ff: line 88, ff: Brep(Unsupported("fillet end edge not a line"))
+== encl-floor-arc.vug
+FAILURE line 88 ff: line 88, ff: Brep(Unsupported("fillet of a partial circle edge"))
+== encl-floor-chain.vug
+FAILURE line 88 ff: line 88, ff: Brep(CornerNotBlended { vertex: Id(67), reason: "partial" })
+== encl-rim-outer.vug
+FAILURE line 88 fo: line 88, fo: Brep(Unsupported("fillet end edge not a line"))
+== shaft-keyway-runout.vug
+FAILURE line 25 kw: line 25, kw: Brep(Unsupported("partial cut across a curved face"))
+== shaft-keyway-closed.vug
+FAILURE line 25 kw: line 25, kw: Brep(Unsupported("partial cut across a curved face"))
+== shaft-keyway-round.vug
+FAILURE line 27 kw: line 27, kw: Brep(NotClosedForm { a: Cylinder, b: Cylinder })
+== shaft-crosshole.vug
+FAILURE line 19 kw: line 19, kw: Brep(NotClosedForm { a: Cylinder, b: Cylinder })
+== shaft-flat.vug
+BODY sh at kw: valid; volume 19063.351485 mm3 area 4614.978807 mm2 centroid (24.492336, -0.000000, -0.306203)
