@@ -1,0 +1,138 @@
+handlers/stria/src/nle_face/exportagain.rs:39: timeline: Option<Timeline>, // STRIAEXPORTAGAINSNAPSHOT (SR9887): the timeline the job rendered (`None`: a preset run keeps none) (file tail)
+handlers/stria/src/nle_face/exportagain.rs:40: sgen: u64, used: Option<Vec<timeline_core::SourceId>>, // STRIAEXPORTAGAINSOURCES (SR9900): the sources generation and the range's reels the job cloned at (file
+handlers/stria/src/nle_face/exportagain.rs:48: fn remember_export(&mut self, j: &ExportJob) {
+handlers/stria/src/nle_face/exportagain.rs:63: fn export_again_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportagain.rs:75: fn replay_export(&mut self, word: &str, a: ExportAgain) -> bool {
+handlers/stria/src/nle_face/exportagain.rs:132: fn export_preset_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportagain.rs:223: fn paint_source_snap(&self, px: Vec<u8>, l: Layout, st: &EditorState) -> Vec<u8> {
+handlers/stria/src/nle_face/exportagain.rs:358: fn watch_vanished(&mut self, gone: Vec<(String, std::path::PathBuf)>) {
+handlers/stria/src/nle_face/exportagain.rs:380: fn relink_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportagain.rs:480: fn reads(&self) -> Vec<timeline_core::SourceId> {
+handlers/stria/src/nle_face/exportagain.rs:493: fn audio_sources(tl: &Timeline, span: &std::ops::Range<i64>, idx: &dyn timeline_core::SourceIndex) -> Option<Vec<timeline_core::SourceId>> {
+handlers/stria/src/nle_face/exportagain.rs:515: fn loudness_stale(&mut self, j: &LoudnessJob) -> Option<String> { // STRIASTALEWITNESS (SR9209): records the verdict
+handlers/stria/src/nle_face/exportagain.rs:526: fn stale_say(&mut self, clause: &Option<String>) -> bool {
+handlers/stria/src/nle_face/exportagain.rs:567: fn paint_entry_hint(&self, c: &mut Canvas, l: Layout, text: &str) {
+handlers/stria/src/nle_face/exportagain.rs:637: fn seqretry_all(&mut self, extra: bool) -> Result<(), String> {
+handlers/stria/src/nle_face/exportagain.rs:652: fn seq_marks_fact(cache: &SeqHoleCache, tl: &Timeline, src: timeline_core::SourceId) -> String {
+handlers/stria/src/nle_face/exportagain.rs:680: fn sequndo_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportagain.rs:693: fn seq_follow(&mut self, before: &[timeline_core::Source], v: &str) {
+handlers/stria/src/nle_face/exportagain.rs:720: fn source_mon_opened(mut self) -> Face {
+handlers/stria/src/nle_face/exportagain.rs:787: fn scan_see(&mut self, kind: &'static str, sgen: u64, reads: &[timeline_core::SourceId]) -> Option<String> {
+handlers/stria/src/nle_face/exportagain.rs:883: const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
+handlers/stria/src/nle_face/exportagain.rs:886: fn usage_tail(word: &str) -> String {
+handlers/stria/src/nle_face/exportagain.rs:893: fn elide_hint(style: &TextStyle, s: &str, w: f32) -> String {
+handlers/stria/src/nle_face/exportagain.rs:900: fn usage_refusal(&mut self, v: &str) -> bool {
+handlers/stria/src/nle_face/exportagain.rs:908: fn refusal_usage(&self, v: &str, e: &EditError) -> String {
+handlers/stria/src/nle_face/exportagain.rs:1040: fn transition_all_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportagain.rs:1072: fn binsort_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gotomore.rs:24: fn tc_amount_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gotomore.rs:46: fn entry_open(&mut self, act: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gotomore.rs:53: fn entry_input(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/gotomore.rs:71: fn entry_line(&self) -> Option<String> {
+handlers/stria/src/nle_face/gotomore.rs:83: struct EntryVocab<'a> {
+handlers/stria/src/nle_face/gotomore.rs:108: fn face_usage(verb: &str) -> Option<String> {
+handlers/stria/src/nle_face/gotomore.rs:115: fn values_at(tl: &Timeline, verb: &str, k: usize) -> Vec<String> {
+handlers/stria/src/nle_face/gotomore.rs:119: fn matches_at(tl: &Timeline, verb: &str, k: usize, prefix: &str) -> Vec<String> {
+handlers/stria/src/nle_face/gotomore.rs:123: fn rate_hint_at(verb: &str, k: usize, prefix: &str) -> Option<String> {
+handlers/stria/src/nle_face/gotomore.rs:157: fn entry_name(dir: &std::path::Path, marker: Option<&str>) -> String { // STRIAEXPORTNAMES (SR9124): the marker's real name first
+handlers/stria/src/nle_face/gotomore.rs:163: fn mark_named(&mut self, res: &Result<(), String>) {
+handlers/stria/src/nle_face/gotomore.rs:173: fn running_note(&self) -> String {
+handlers/stria/src/nle_face/gotomore.rs:181: fn paint_queue_depth(px: Vec<u8>, l: Layout, order: PixelOrder, n: usize) -> Vec<u8> {
+handlers/stria/src/nle_face/gotomore.rs:201: fn seqrate_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gotomore.rs:266: fn xform_hover(&self, st: &EditorState, l: Layout, role: Role) -> Option<view::XformDrag> {
+handlers/stria/src/nle_face/gotomore.rs:363: fn cache_sweep(&mut self) {
+handlers/stria/src/nle_face/gotomore.rs:374: fn export_stale(&mut self, sgen: u64, used: Option<&[timeline_core::SourceId]>) { // STRIAPROXYWORKERSCAN (SR9132): `used`, the range's reels (None: every reel)
+handlers/stria/src/nle_face/gotomore.rs:392: fn gain_env_del_note(&mut self, c: timeline_core::Clip, s: i64, points: usize, r: Result<(), EditError>) -> bool {
+handlers/stria/src/nle_face/gotomore.rs:422: fn xform_split_pointer(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/gotomore.rs:453: fn paint_source_labels(px: Vec<u8>, l: Layout, order: PixelOrder, st: &EditorState, labels: Option<&TextStyle>) -> Vec<u8> {
+handlers/stria/src/nle_face/gotomore.rs:481: fn on_source_reel<R>(&mut self, f: impl FnOnce(&mut Face) -> R) -> Option<(R, i64)> {
+handlers/stria/src/nle_face/gotomore.rs:494: fn source_scrub_burst(&mut self, prev: i64) {
+handlers/stria/src/nle_face/gotomore.rs:503: fn source_scrub_input(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/gotomore.rs:511: fn sourced(&mut self, s: &timeline_core::face::Sourced) {
+handlers/stria/src/nle_face/gotomore.rs:518: fn source_at(&self) -> timeline_core::face::SourceAt {
+handlers/stria/src/nle_face/gotomore.rs:754: fn tag_marker(&mut self, idle: bool, name: &str) {
+handlers/stria/src/nle_face/gotomore.rs:765: fn carry_marker(&mut self, res: &Result<(), String>, r: &mut ExportRequest) {
+handlers/stria/src/nle_face/gotomore.rs:771: fn export_move_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gotomore.rs:824: fn paint_stack(&self, px: Vec<u8>, l: Layout, st: &EditorState, role: Role) -> Vec<u8> {
+handlers/stria/src/nle_face/gotomore.rs:845: struct PlayMemory {
+handlers/stria/src/nle_face/gotomore.rs:862: fn take_still_of(&mut self, src: Option<timeline_core::SourceId>, into: &mut Option<Still>, playhead: i64, live: bool) -> bool {
+handlers/stria/src/nle_face/gotomore.rs:998: fn seqimport_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gotomore.rs:1046: fn range_sources(tl: &Timeline, span: &std::ops::Range<i64>, idx: &dyn timeline_core::SourceIndex, audio: AudioOut) -> Option<Vec<timeline_core::SourceId>> {
+handlers/stria/src/nle_face/markselectionnote.rs:18: fn mark_span_note(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:45: fn goto_saved_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:89: fn center_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:120: fn undo_saved_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:150: fn marker_step_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:182: fn purge_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:218: fn changed_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:298: fn mark_markers_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:325: fn follow_primary(&mut self, before: (Option<(usize, usize)>, Option<(usize, usize)>)) -> bool {
+handlers/stria/src/nle_face/markselectionnote.rs:417: fn redo_saved_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:447: fn around_len(v: &str, fps: u32) -> Option<Result<((i64, bool), (i64, bool)), String>> {
+handlers/stria/src/nle_face/markselectionnote.rs:513: fn marker_clips_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:539: fn link_note_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:761: fn marker_selection_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:786: fn move_note_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:812: fn around_ticks((n, frames): (i64, bool), fps: u32) -> i64 {
+handlers/stria/src/nle_face/markselectionnote.rs:817: fn around_short(v: &str, fps: u32) -> String {
+handlers/stria/src/nle_face/markselectionnote.rs:828: fn fill_gaps_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/markselectionnote.rs:1006: fn key_table() -> &'static [(&'static str, &'static str)] {
+handlers/stria/src/nle_face/seqholes.rs:17: fn seqholes_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqholes.rs:56: fn opacity_key_del_note(&mut self, c: timeline_core::Clip, s: i64, r: Result<(), EditError>) -> bool {
+handlers/stria/src/nle_face/seqholes.rs:75: fn source_retry_tick(&mut self) -> bool {
+handlers/stria/src/nle_face/seqholes.rs:208: fn forget_source_play(&mut self) {
+handlers/stria/src/nle_face/seqholes.rs:212: fn source_reloaded(&mut self, v: &str, r: Result<(), EditError>) -> Result<(), EditError> {
+handlers/stria/src/nle_face/seqholes.rs:383: fn line(&self) -> String {
+handlers/stria/src/nle_face/seqholes.rs:432: fn stack_cache(&self, st: &EditorState, role: Role) -> Option<Result<Option<timeline_core::schedule::Step>, timeline_core::schedule::ScheduleError>> { // STRIAS
+handlers/stria/src/nle_face/seqholes.rs:506: struct WatchSeen {
+handlers/stria/src/nle_face/seqholes.rs:551: enum ScrubHead {
+handlers/stria/src/nle_face/seqholes.rs:559: fn into_reel(r: Option<(i64, ScrubHead)>) -> Option<(i64, ScrubHead)> {
+handlers/stria/src/nle_face/seqholes.rs:567: fn out_of_reel(r: Option<(i64, ScrubHead)>) -> Option<(i64, ScrubHead)> {
+handlers/stria/src/nle_face/seqholes.rs:698: fn keys_builtin() -> Vec<(String, &'static str)> {
+handlers/stria/src/nle_face/seqholes.rs:814: type SeqHoleCache = Option<(std::time::Instant, Vec<(usize, i64, view::TickMark)>)>; // STRIASEQHOLESALL (SR9194): each tick with its kind (file tail)
+handlers/stria/src/nle_face/seqholes.rs:822: fn seq_holes_cached(cache: &mut SeqHoleCache, sources: &Sources, tl: &Timeline, ticks: std::ops::Range<i64>, playing: bool) -> Vec<(usize, i64, view::TickMark)>
+handlers/stria/src/nle_face/seqholes.rs:833: fn seqretry_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqholes.rs:938: fn keys_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqholes.rs:986: fn seqrelink_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:16: fn track_lock_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:46: fn label_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:69: fn select_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:227: fn transition_all_note_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:253: fn snapshot_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:287: fn programme<'a>(cache: &'a mut Option<(u64, Timeline)>, views: &mut u64, st: &'a EditorState) -> &'a Timeline {
+handlers/stria/src/nle_face/tracklockall.rs:318: fn loop_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:333: fn loop_range(&self) -> (i64, i64) {
+handlers/stria/src/nle_face/tracklockall.rs:339: fn play_stop(&self) -> i64 {
+handlers/stria/src/nle_face/tracklockall.rs:345: fn loop_wrap(&mut self) -> bool {
+handlers/stria/src/nle_face/tracklockall.rs:374: fn preview_programme<'a>(cache: &mut Option<(u64, Timeline)>, views: &mut u64, video: &'a mut Option<(u64, Option<DragKey>, Timeline)>, video_views: &mut u64, s
+handlers/stria/src/nle_face/tracklockall.rs:428: type DragKey = (Drag, Option<(usize, usize)>, Vec<(usize, usize)>, Option<timeline_core::editor::SourceMon>); // STRIADRAGPREVIEWSOURCE (SR10038): the loaded so
+handlers/stria/src/nle_face/tracklockall.rs:449: struct Around {
+handlers/stria/src/nle_face/tracklockall.rs:457: fn around_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:475: fn around_watch(&mut self) {
+handlers/stria/src/nle_face/tracklockall.rs:482: fn around_settle(&mut self) {
+handlers/stria/src/nle_face/tracklockall.rs:493: fn play_end(&self) -> i64 {
+handlers/stria/src/nle_face/tracklockall.rs:563: fn through_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:587: fn goto_sel_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:700: fn transition_seek_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:727: fn through_marks_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:745: fn short_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:781: fn duration_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:804: fn goto_edit_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:813: fn goto_note(&mut self, word: &str, r: Result<i64, EditError>) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:845: fn marks_play_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:874: fn gap_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:902: fn undo_count_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:930: fn match_attrs_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:1011: fn marks_step_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/tracklockall.rs:1040: fn goto_redo_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportagain.rs:40: (field used) pub(super) sgen: u64, used: Option<Vec<timeline_core::SourceId>>, // STRIAEXPORTAGAINSOURCES (SR9900): the sources gener
+handlers/stria/src/nle_face/gotomore.rs:846: src: Option<timeline_core::SourceId>,
+handlers/stria/src/nle_face/gotomore.rs:847: next: Option<i64>,
+handlers/stria/src/nle_face/gotomore.rs:848: shown: Option<i64>,
+handlers/stria/src/nle_face/gotomore.rs:849: pending: Option<(i64, Option<Still>)>,
+handlers/stria/src/nle_face/seqholes.rs:507: note: Option<String>,
+handlers/stria/src/nle_face/seqholes.rs:508: export: Option<Vec<String>>, lost: Vec<(String, bool)>, // STRIAWATCHRELINK (SR9181): each lost reel (true: its file vanished; false: it would not reopen)
+handlers/stria/src/nle_face/tracklockall.rs:450: stop_at: i64,
+handlers/stria/src/nle_face/seqholes.rs:508: (field lost) pub(super) export: Option<Vec<String>>, lost: Vec<(String, bool)>, // STRIAWATCHRELINK (SR9181): each lost reel (true: i
+handlers/stria/src/nle_face/tracklockall.rs:452: (field loop_from) expect: i64, loop_from: Option<i64>, // STRIAPLAYMARKSLOOP (SR9328): Some(the range start) while `loop-marks` repeats; t
+handlers/stria/src/nle_face/gotomore.rs:84: offer: &'a Option<(String, usize, usize, u64)>,
