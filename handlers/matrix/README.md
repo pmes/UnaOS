@@ -121,6 +121,31 @@ The Finder therefore needs no new metal-specific event — the same `BrowseTo` /
 `FileOp` / `DirListed` / `FsOpResult` vocabulary rides the bus; only the
 implementation under it swaps `std::fs` for the kernel verb bridge.
 
+## The by-size view (AMBERUSAGE, LEDGER SR1358; R140)
+
+The Finder's second view mode: the folder or volume a person is browsing, drawn by size. Every behaviour is
+`unaos/libs/fs/usage_core`'s (Amber Bytes' usage model, R139, and its interactive face): point at a part to see what
+it is and how much it holds; double-click or Enter to go into a folder, Back or Esc to come out; the map and the
+file list beside it share ONE selection; `c` opens the outdated-first list (the Trash, kept versions oldest first,
+large old files) with exactly what each returns; `m` colours by kind or by age; `h` shows the hidden parts (kept
+versions, the Trash, the file system's own share, held back for safety, free) where they live, as their own cells,
+or not at all.
+
+`src/usage.rs` is the platform arm only: `UsageView::of_folder` walks with this handler's own `StdVolume` (the one
+std walker: `impl usage_core::Held` in `src/volume.rs`, the host's `st_blocks`, a hard link once; the host's free
+space is not read), `UsageView::of_vault` walks a UnaFS vault with `usage_core::unafs_walk`. The view only ASKS:
+`Effect::Trash` becomes `Finder::run_verb(FsVerb::Delete, path, None, confirmed)`, which answers `NeedsConfirm`
+until the person confirms and then goes to the ONE Trash (trash_core through the vault). Nothing in the view deletes.
+Frames of the view driven by a scripted person: `docs/dev/evidence/wave36-seat/amberusage/frames.md`.
+
+**The hover card (AMBERHOVER, SR1366 / SR1380; Peter, R144).** Whatever the pointer rests on (or `i` on the
+selection) gets a card with context, from `usage_core::card`. A picture, a film, a sound or a text asks the face's
+preview hook; on the host `usage::BusPreviews` answers it over the roads that already exist: Facet decodes a picture
+(`FacetCommand::ImageOpen` / `ImageRender`, the same delegation an Open makes), Stria opens a film or a sound paused
+(`SMessage::MediaPoster`: its length, its first picture, fitted into the card with yuv_core's one resampler), and a
+text's first lines are read through `StdVolume::head` (at most 2048 bytes). It never waits: Pending until the answer
+has come in on the bus, one request in flight, a refusal is simply no preview.
+
 ## How it plugs into the bus
 
 Matrix is a domain handler in the sense of the userspace architecture: a crate

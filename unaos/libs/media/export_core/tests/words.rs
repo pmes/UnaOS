@@ -237,7 +237,7 @@ fn striaexportwords_crash_safe() {
     };
     assert_eq!(e.why(), Why::WriteFailed);
     let words = x.stop(Why::WriteFailed).unwrap().words();
-    assert_eq!(words, "nothing was left");
+    assert_eq!(words, "1 KB had been written and was removed; nothing was left", "STRIAEXPORT-FIT (SR1459, ruling (c)): the crash-safe movie is removed with the rest, and the words say how much");
     assert!(!words.contains("safe"), "the full volume's words never promise safety");
 }
 

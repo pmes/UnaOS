@@ -1,0 +1,467 @@
+/dev/vda            252G   50G       19G  73% /
+   Compiling pixel_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/pixel_core)
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib test) generated 1 warning (1 duplicate)
+warning: `pixel_core` (lib) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 2.37s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/cd6f69b68c1749ce/out/pixel_core-cd6f69b68c1749ce)
+
+running 5 tests
+test crc::tests::check_value ... ok
+test jpeg::tests::h2v2_fancy_is_9_3_3_1_but_rounds_first ... ok
+test jpeg::tests::jfif_table_vs_coeffs_601_full_measured_relation ... ok
+test jpeg::tests::yuvfancy_upsample_is_libjpegs_exactly ... ok
+test jpeg::tests::jfif_table_through_yuv_core_is_libjpeg_exhaustively ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+
+     Running tests/anim_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/2ff3318c84b73b90/out/anim_kat-2ff3318c84b73b90)
+
+running 7 tests
+test apng_dispose_blend_offsets ... ok
+test apng_delays_plays_and_refusals ... ok
+test blend_matches_chromium_readout ... ok
+SKIP anim/count-down-color-test.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/invalid-animated-webp.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/invalid-animated-webp2.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/invalid-animated-webp3.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/invalid-animated-webp4.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/random_lossless.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/random_lossy.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-icc-xmp.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-large.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-no-blend.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-opaque.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-semitransparent1.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-semitransparent2.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-semitransparent3.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-semitransparent4.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/animated.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/apng-test-suite-dispose-op-none-basic.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/apng00.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/apng01.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/apng18.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/apng24.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/apng26.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/png-animated-idat-not-part-of-animation.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/png-animated-idat-part-of-animation.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/png-animated-three-independent-frames.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-001.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-002.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-005.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-006.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-007.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-008.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-009.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-010.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-011.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-012.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-013.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-014.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-015.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-016.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-017.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-018.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-019.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-020.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-021.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-024.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-025.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-026.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-027.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-028.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-029.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-030.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-031.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-032.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-033.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-034.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-035.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-036.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-037.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-038.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-062.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-blue-with-hole.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-blue.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-darkblue.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-gray-white.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-lime.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-nearly.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-solid-gray.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+anim digests: 0 checked, 68 skipped (not fetched)
+test chromium_pinned_animations ... ok
+test webp_structural_refusals ... ok
+test webp_key_frames_and_disposed_rect_copy ... ok
+test webp_offsets_blend_dispose ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/facetanim_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/deb8eaa35db20c0c/out/facetanim_kat-deb8eaa35db20c0c)
+
+running 6 tests
+test gif_disposal_background_and_first_frame ... ok
+test gif_disposal_previous_holds_one_extra_buffer_then_releases_it ... ok
+test gif_single_frame_is_a_still_and_a_broken_tail_ends_in_error ... ok
+FACETANIM gif/*.gif: 0 files (0 animated), 0 frames byte-equal
+FACETANIM webp/*.webp: 0 files (0 animated), 0 frames byte-equal
+FACETANIM pngsuite/*.png: 0 files (0 animated), 0 frames byte-equal
+FACETANIM apng/*.png: 0 files (0 animated), 0 frames byte-equal
+FACETANIM anim/*.webp: 0 files (0 animated), 0 frames byte-equal
+FACETANIM anim/*.png: 0 files (0 animated), 0 frames byte-equal
+SKIP anim/count-down-color-test.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/invalid-animated-webp.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/invalid-animated-webp2.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/invalid-animated-webp3.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/invalid-animated-webp4.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/random_lossless.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/random_lossy.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-icc-xmp.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-large.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-no-blend.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-opaque.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-semitransparent1.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-semitransparent2.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-semitransparent3.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated-semitransparent4.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP anim/webp-animated.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/animated.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/apng-test-suite-dispose-op-none-basic.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/apng00.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+FACETANIM fixture ANIM3.GIF: 219 bytes, 3 frames
+SKIP apng/apng01.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/apng18.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/apng24.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/apng26.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/png-animated-idat-not-part-of-animation.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/png-animated-idat-part-of-animation.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/png-animated-three-independent-frames.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-001.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-002.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-005.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-006.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-007.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-008.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-009.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-010.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-011.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-012.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-013.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-014.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-015.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-016.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-017.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-018.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-019.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-020.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-021.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-024.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-025.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-026.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-027.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-028.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-029.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-030.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-031.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-032.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-033.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-034.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-035.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-036.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-037.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-038.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-062.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-blue-with-hole.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-blue.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-darkblue.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-gray-white.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-lime.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-nearly.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP apng/wpt-solid-gray.png: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+FACETANIM corpus: 0 files, 0 frames byte-equal, 68 SKIP (not fetched)
+test stream_equals_full_composite_on_every_gif_webp_png_vector ... ok
+test stream_equals_full_composite_on_the_animwebp_corpus ... ok
+FACETANIM fixture ANIM3.WEBP: 182 bytes, 3 frames
+FACETANIM fixture ANIM3.PNG: 852 bytes, 3 frames
+test staged_fixtures_are_three_frames_with_a_green_frame_one ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/facts_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/edbd29382cae1784/out/facts_testf-edbd29382cae1784)
+
+running 2 tests
+SKIP TEST.PNG: not fetched
+SKIP APNG.PNG: not fetched
+SKIP TEST.JPG: not fetched
+SKIP TEST.GIF: not fetched
+SKIP TEST.BMP: not fetched
+SKIP LOSSLESS.WEBP: not fetched
+SKIP LOSSY.WEBP: not fetched
+SKIP ANIM.WEBP: not fetched
+image facts: 0 samples
+test testf_image_facts_match_the_decoder ... ok
+test generated_facts ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/icc_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/dc4f9dfe0d45bbfd/out/icc_kat-dc4f9dfe0d45bbfd)
+
+running 8 tests
+test decode_first_frame_keeps_the_still_profile ... ok
+test animation_surfaces_icc ... ok
+test jpeg_app2_chunks_join_in_order ... ok
+test png_cicp_wins_over_iccp ... ok
+test iccp_profile_is_the_decoders_rule ... ok
+test png_iccp_surfaces ... ok
+test webp_iccp_surfaces ... ok
+test untagged_images_keep_icc_none_and_pins ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/inflate_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/4c946f4fef07aefe/out/inflate_kat-4c946f4fef07aefe)
+
+running 2 tests
+test gunzip_kat ... ok
+test zlib_kat ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/jpeg_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/5c1f49c08ec74732/out/jpeg_kat-5c1f49c08ec74732)
+
+running 3 tests
+jpeg second opinion: 0 files
+SKIP jpeg/testimgari.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/Landscape_6.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/testorig.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+test jpeg_second_opinion_psnr ... ok
+test jpeg_refusals_and_orientation ... ok
+test orientation_maps_all_eight ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/m3_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/cb9e7aa7921cb1b0/out/m3_kat-cb9e7aa7921cb1b0)
+
+running 4 tests
+bmp second opinion: 0 files
+SKIP gif/animation-speed.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/dispose-restore-previous.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/images-combine.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/no-data.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/zero-width.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+test bmp_second_opinion_and_top_down ... ok
+test gif_animation_metadata ... ok
+qoi: 0 files exact
+gif second opinion: 0 files
+test qoi_exact_against_png_sources ... ok
+test gif_first_frame_second_opinion ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mime_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/22fea0b7a9b50fcd/out/mime_testf-22fea0b7a9b50fcd)
+
+running 2 tests
+SKIP TEST.PNG: not fetched (unaos/target/testf)
+SKIP APNG.PNGtest bmp_needs_more_than_bm ... ok
+: not fetched (unaos/target/testf)
+SKIP TEST.JPG: not fetched (unaos/target/testf)
+SKIP TEST.GIF: not fetched (unaos/target/testf)
+SKIP TEST.BMP: not fetched (unaos/target/testf)
+SKIP LOSSLESS.WEBP: not fetched (unaos/target/testf)
+SKIP LOSSY.WEBP: not fetched (unaos/target/testf)
+SKIP ANIM.WEBP: not fetched (unaos/target/testf)
+mime_testf: 0/8 samples present
+test testf_images_typed_and_decoded ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/oracle_digests.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/ffc2f97ad5b1f8f8/out/oracle_digests-ffc2f97ad5b1f8f8)
+
+running 1 test
+SKIP jpeg/16bit-qtables.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/Landscape_6.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/Portrait_8.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/cat.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/extraneous-data.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/grumpycat.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-cmyk-1.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-cmyk-2.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-gray.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-progressive.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-size-15x15.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-size-16x16.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-size-17x17.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-size-1x1.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-size-31x31.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-size-32x32.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-size-33x33.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-size-7x7.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-size-8x8.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-size-9x9.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/jpg-srgb-icc.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/mjpeg.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/progressive3.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/progtest.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/restarts.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/rgb.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/testimgint.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP jpeg/testorig.jpg: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/Core_1_Bit.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/Core_4_Bit.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/Core_8_Bit.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/Info_1_Bit.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/Info_4_Bit.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/Info_8_Bit.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/Info_A8_R8_G8_B8.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/Info_X1_R5_G5_B5.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/V4_24_Bit.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/V5_24_Bit.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/pal4rle.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/pal8rle.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/pal8v4.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/pal8v5.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/rgb16-565.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/rgb16.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/rgb24.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/rgb32.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/rgb32bf.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/rgba32.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP bmp/rgba32abf.bmp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/255-codes.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/4095-codes-clear.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/4095-codes.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/all-blues.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/alpha_gif_a.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/animation-multi-image.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/animation-no-delays.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/animation-speed.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/animation-zero-delays.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/animation.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/comment.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/depth1.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/depth8.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/dispose-keep.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/dispose-none.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/dispose-restore-background.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/dispose-restore-previous.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/extra-pixels.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/four-colors.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/gif87a.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/images-combine.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/images-overlap.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/interlace.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/large-codes.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/large-gif-anim-combine.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/large-gif-anim-full-frame-replace.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/local-color-table.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/loop-animexts.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/loop-buffer.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/loop-infinite.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/loop-max.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/loop-once.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/missing-pixels.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/no-clear-and-eoi.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/no-clear.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/no-global-color-table.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/nul-application-extension.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/plain-text.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/sample_1.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP gif/transparent.gif: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP webp/lossless_indexed_1bit_palette.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP webp/lossless_indexed_2bit_palette.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP webp/lossless_indexed_4bit_palette.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP webp/lossy_gallery1_1.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP webp/lossy_gallery1_2.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP webp/lossy_gallery1_3.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP webp/lossy_gallery1_4.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP webp/lossy_gallery1_5.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP webp/lossy_alpha_1.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP webp/lossy_alpha_2.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP webp/lossy_alpha_3.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP webp/lossy_alpha_4.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+SKIP webp/lossy_alpha_5.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+oracle digests: 3 checked, 102 skipped (not fetched)
+test chromium_pinned_digests ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/png_bound.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/c8d2dae2b7e073d0/out/png_bound-c8d2dae2b7e073d0)
+
+running 4 tests
+pngencodedlenbound 1x1: written 69, old figure 72, encoded_len 69
+png_bound 1x1 worst: written 70, bound 70, 1.0000 of it
+pngencodedlenbound 2x2: written 80, old figure 82, encoded_len 80
+png_bound 1x1 noise: written 70, bound 70, 1.0000 of it
+png_bound 1x1 flat: written 68, bound 70, 0.9714 of it
+pngencodedlenbound 63x7: written 1560, old figure 1398, encoded_len 1561
+png_bound 2x2 worst: written 85, bound 85, 1.0000 of it
+png_bound 2x2 noise: written 84, bound 85, 0.9882 of it
+png_bound 2x2 flat: written 72, bound 85, 0.8471 of it
+png_bound 63x7 worst: written 2056, bound 2057, 0.9995 of it
+png_bound 63x7 noise: written 1927, bound 2057, 0.9368 of it
+png_bound 63x7 flat: written 92, bound 2057, 0.0447 of it
+pngencodedlenbound edge bpp 3: 1x477218586 taken, 1x477218587 TooLarge
+pngencodedlenbound edge bpp 4: 1x381774869 taken, 1x381774870 TooLarge
+test pngencodedlenbound_too_large_edge ... ok
+png_bound 64x48 worst: written 13924, bound 13943, 0.9986 of it
+png_bound 64x48 noise: written 13075, bound 13943, 0.9377 of it
+png_bound 64x48 flat: written 204, bound 13943, 0.0146 of it
+png_bound 320x240 worst: written 345190, bound 345995, 0.9977 of it
+pngencodedlenbound 320x240: written 258888, old figure 230723, encoded_len 259571
+test striaexportfit_png_stored_size_is_not_a_bound ... ok
+png_bound 320x240 noise: written 324289, bound 345995, 0.9373 of it
+png_bound 320x240 flat: written 2438, bound 345995, 0.0070 of it
+pngencodedlenbound 2880x40: written 388025, old figure 345733, encoded_len 388970
+test pngencodedlenbound_rgb_writer_never_exceeds_it ... ok
+png_bound 513x129 worst: written 297382, bound 298054, 0.9977 of it
+png_bound 513x129 noise: written 279363, bound 298054, 0.9373 of it
+png_bound 513x129 flat: written 1987, bound 298054, 0.0067 of it
+png_bound 1280x72 worst: written 413989, bound 414938, 0.9977 of it
+png_bound 1280x72 noise: written 388936, bound 414938, 0.9373 of it
+png_bound 1280x72 flat: written 2552, bound 414938, 0.0062 of it
+test striaexportfit_png_bound_holds_on_adversarial_pictures ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+
+     Running tests/png_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/675dbc1c2a331b8a/out/png_kat-675dbc1c2a331b8a)
+
+running 4 tests
+SKIP pngsuite: no vectors
+test pngsuite_matches_second_opinion ... ok
+png: text [("vug:crop", "200,40,900,720"), ("Comment", "café")] plain_text=0
+test unfilter_rows_five_types ... ok
+test text_chunk_round_trips ... ok
+test encoder_round_trips_through_decoder ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/raw_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/d9d50e326c049c7d/out/raw_kat-d9d50e326c049c7d)
+
+running 2 tests
+test plain_tiff_types_as_tiff_and_garbage_refuses ... ok
+test raw_route_preview_full_mime_facts ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/webp_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/beb06ac810eeae18/out/webp_kat-beb06ac810eeae18)
+
+running 2 tests
+vp8l: 0 files identical; lossy: 0 decoded (pixels pinned to Chromium in oracle_digests)
+test vp8l_identical_to_second_opinion ... ok
+SKIP webp/lossy_alpha_4.webp: not in /home/user/exec/striaexport/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+test alph_raw_and_every_filter_round_trip ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pixel_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

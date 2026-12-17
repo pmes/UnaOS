@@ -1,0 +1,133 @@
++ 2026-12-16T23:15:50Z load=2.26 3.59 tree=ea674f0c0+wt cargo test --offline --no-fail-fast -p demux_core -p stria -p nle -p audio_core -p gneiss_pal
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/61b03495f175f9ff/out/audio_core-61b03495f175f9ff)
+test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.57s
+     Running tests/aac_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/9ffae8a5d9abd873/out/aac_kat-9ffae8a5d9abd873)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.15s
+     Running tests/facts_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/795d4e89e81ae340/out/facts_testf-795d4e89e81ae340)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/flac_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/04c4bd7696f22e01/out/flac_kat-04c4bd7696f22e01)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.90s
+     Running tests/lossy_oracle.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/7dfe8c206ca0c688/out/lossy_oracle-7dfe8c206ca0c688)
+test lossy_vs_chromium ... FAILED
+    lossy_vs_chromium
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 7.30s
+     Running tests/mime_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/84612d52a62467f7/out/mime_testf-84612d52a62467f7)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/mp3_fast.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/3ac80ec12c1d8dd2/out/mp3_fast-3ac80ec12c1d8dd2)
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 34.94s
+     Running tests/mp3_iso.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/8a8b418882b91abc/out/mp3_iso-8a8b418882b91abc)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.77s
+     Running tests/mp4one_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/e3095ceb560ef7fe/out/mp4one_kat-e3095ceb560ef7fe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+     Running tests/ogg_container.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/ccc1fe040ff62f10/out/ogg_container-ccc1fe040ff62f10)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/opus_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/43ee4695caddd2dd/out/opus_kat-43ee4695caddd2dd)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+     Running tests/oracle.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/006100b5f18a5fe0/out/oracle-006100b5f18a5fe0)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.45s
+     Running tests/robust.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/597da94754082b16/out/robust-597da94754082b16)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 60.72s
+     Running tests/route.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/45771cb281a53928/out/route-45771cb281a53928)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/seek_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/a8623186f06af715/out/seek_kat-a8623186f06af715)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.86s
+     Running tests/spans_door.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/2920f89bcf601a38/out/spans_door-2920f89bcf601a38)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.69s
+     Running tests/vplayaudio_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/audio_core/eb8ffb26c5ade67e/out/vplayaudio_kat-eb8ffb26c5ade67e)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/8148ccaae72816b9/out/demux_core-8148ccaae72816b9)
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/common.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/633b9eed4ea36bd0/out/common-633b9eed4ea36bd0)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/facts_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/e86e2699d425ce8b/out/facts_testf-e86e2699d425ce8b)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/fmp4_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/8d001e668fa6c282/out/fmp4_heap-8d001e668fa6c282)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.83s
+     Running tests/fmp4_stream.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/b869f581ccf123aa/out/fmp4_stream-b869f581ccf123aa)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+     Running tests/kats.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/b76e1596b7db46d9/out/kats-b76e1596b7db46d9)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/key.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/705acc7a64d24835/out/key-705acc7a64d24835)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/mime_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/0936ba40f87cc42c/out/mime_testf-0936ba40f87cc42c)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/moov_bytes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/8cfae0f616bf6741/out/moov_bytes-8cfae0f616bf6741)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+     Running tests/nle_kats.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/e4168e25ff1ac188/out/nle_kats-e4168e25ff1ac188)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/samples.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/e7a917df71ae2b81/out/samples-e7a917df71ae2b81)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/seek_index.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/0a45569b5e757885/out/seek_index-0a45569b5e757885)
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+     Running tests/seek_track.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/eaa1a715a4f1102b/out/seek_track-eaa1a715a4f1102b)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/spans.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/3652db54d8f6f49c/out/spans-3652db54d8f6f49c)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.47s
+     Running tests/spans_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/f169631f252de064/out/spans_heap-f169631f252de064)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 106.01s
+     Running tests/spans_lying.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/e2cc58a928eb724e/out/spans_lying-e2cc58a928eb724e)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/spans_nocues.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/b5cfc910e20227e0/out/spans_nocues-b5cfc910e20227e0)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.07s
+     Running tests/spans_table.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/ac578a6a6276f829/out/spans_table-ac578a6a6276f829)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.69s
+     Running tests/stream_chpl.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/1ef224086b9b598a/out/stream_chpl-1ef224086b9b598a)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/stream_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/0096462bcdd22b34/out/stream_heap-0096462bcdd22b34)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+     Running tests/torn_moof.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/7d72f72380b0958b/out/torn_moof-7d72f72380b0958b)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.15s
+     Running tests/videoplayer_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/demux_core/41b63bfe7f504e49/out/videoplayer_testf-41b63bfe7f504e49)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/gneiss_pal/a868cc9e1aeea48e/out/gneiss_pal-a868cc9e1aeea48e)
+test result: ok. 126 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+     Running tests/audio_track.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/gneiss_pal/ac6e98f97c06af86/out/audio_track-ac6e98f97c06af86)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.47s
+     Running tests/heif_avif.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/gneiss_pal/4aaeb981fecca9d5/out/heif_avif-4aaeb981fecca9d5)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.55s
+     Running tests/local_embed_golden.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/gneiss_pal/3bbd2055169981eb/out/local_embed_golden-3bbd2055169981eb)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/nle/9619f409adadf20e/out/nle-9619f409adadf20e)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/cli.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/nle/8cc7ec290c07d06f/out/cli-8cc7ec290c07d06f)
+test result: ok. 57 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.67s
+     Running tests/export_words_corpus.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/nle/6b8f5dea694a8794/out/export_words_corpus-6b8f5dea694a8794)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.38s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/stria/6c9c06abf4765c9b/out/stria-6c9c06abf4765c9b)
+test result: ok. 309 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.26s
+     Running tests/audio.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/stria/ec17343ca1f1aa55/out/audio-ec17343ca1f1aa55)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+     Running tests/export_words_corpus.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/stria/86112a84d8ac6ba0/out/export_words_corpus-86112a84d8ac6ba0)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.55s
+     Running tests/filefacts.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/stria/e6fd7d0df6618c69/out/filefacts-e6fd7d0df6618c69)
+test result: ok. 12 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 3.99s
+     Running tests/livegrow.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/stria/e1fdc3f5f1077af8/out/livegrow-e1fdc3f5f1077af8)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/media.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/stria/963cf10b363f5ac4/out/media-963cf10b363f5ac4)
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.88s
+     Running tests/nle.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/stria/5a4267ad39aba48c/out/nle-5a4267ad39aba48c)
+test striaentryusage_bare_word_refused_with_usage ... FAILED
+    striaentryusage_bare_word_refused_with_usage
+test result: FAILED. 1394 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 128.48s
+     Running tests/nle_export.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/stria/42b540c94cee0692/out/nle_export-42b540c94cee0692)
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.12s
+     Running tests/onekeys.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/stria/94615f2f7015e7e8/out/onekeys-94615f2f7015e7e8)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/spans_host.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/stria/5944da7ed374f2ee/out/spans_host-5944da7ed374f2ee)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+     Running tests/spans_player.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/stria/178150474f87fd6c/out/spans_player-178150474f87fd6c)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s
+     Running tests/wordroad.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-demuxT/debug/build/stria/26d93008aa5301d9/out/wordroad-26d93008aa5301d9)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.04s
+   Doc-tests audio_core
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests demux_core
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests gneiss_pal
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests stria
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: 2 targets failed:
+    `-p audio_core --test lossy_oracle`
+    `-p stria --test nle`
+rc=101

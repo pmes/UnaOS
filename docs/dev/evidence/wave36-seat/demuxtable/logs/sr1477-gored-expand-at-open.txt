@@ -1,0 +1,5 @@
+GO-RED expand-at-open (lib.rs open_paged expands every sample into order; applied alone, run, reverted; sha256 of lib.rs after the revert 63a2d833ad2c7602...)
+test a_two_hour_progressive_film_holds_its_runs_not_its_table ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 4.22s
+thread 'a_two_hour_progressive_film_holds_its_runs_not_its_table' (14809) panicked at unaos/libs/media/demux_core/tests/spans_table.rs:877:9:
+b=false: paged held 29088710 B

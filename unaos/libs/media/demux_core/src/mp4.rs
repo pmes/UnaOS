@@ -195,7 +195,9 @@ struct Moov {
     traks: Vec<TrakState>,
 }
 
-pub(crate) fn parse(f: &mut Fetch, partial: bool) -> Result<Parsed, Error> {
+/// DEMUX-READ-TABLE (SR1476): `paged` (the open's source and page cap, [`crate::OpenOptions::paged_table`]) reads a
+/// progressive file's tables where they lie ([`crate::table_at`]); a file with fragments opens whole as before.
+pub(crate) fn parse(f: &mut Fetch, partial: bool, paged: Option<&dyn crate::ReadAt>) -> Result<(Parsed, Option<Vec<crate::table_at::TableAt>>), Error> {
     let (top, whole) = match top_whole(f) {
         Ok(t) => t,
         Err(e @ Error::Read(_)) => return Err(e),
@@ -204,6 +206,9 @@ pub(crate) fn parse(f: &mut Fetch, partial: bool) -> Result<Parsed, Error> {
         Err(e) => return Err(e),
     };
     let moov = *child(&top, b"moov").ok_or(Error::Invalid("no moov box"))?;
+    if let Some(src) = paged.filter(|_| !top.iter().any(|b| &b.kind == b"moof")) {
+        return parse_paged(f, &moov, src); // DEMUX-READ-TABLE (SR1476)
+    }
     let mv = f.region(moov.start, moov.end - moov.start, "moov")?; // DEMUX-READ-SPANS (SR1423): the moov, one region
     let moov_rel = rel(&moov);
     let Moov { movie_ts, movie_dur, trex, fragment_dur, mut traks } = parse_moov(&mv, &moov_rel)?;
@@ -226,7 +231,7 @@ pub(crate) fn parse(f: &mut Fetch, partial: bool) -> Result<Parsed, Error> {
     }
 
     let declared = declared_ns(movie_ts, movie_dur, fragment_dur);
-    apply_smpb(&mv, &moov_rel, &mut traks);
+    apply_smpb(&mv, &moov_rel, &mut traks, None);
 
     let mut tracks = Vec::new();
     let mut samples = Vec::new();
@@ -239,11 +244,16 @@ pub(crate) fn parse(f: &mut Fetch, partial: bool) -> Result<Parsed, Error> {
         samples.push(t.samples);
         edits.push(t.edits);
     }
-    Ok(Parsed { format: Format::Mp4, tracks, samples, declared_duration_ns: declared, edits })
+    Ok((Parsed { format: Format::Mp4, tracks, samples, declared_duration_ns: declared, edits }, None))
 }
 
 /// `moov`: `mvhd`, `mvex` (`trex`, `mehd`) and every `trak` — read once, by the full open and the index open alike.
 fn parse_moov(data: &[u8], moov: &BoxHeader) -> Result<Moov, Error> {
+    parse_moov_with(data, moov, true)
+}
+
+/// `table`: false for a paged open's skeleton (DEMUX-READ-TABLE SR1476): every trak read but its sample table.
+fn parse_moov_with(data: &[u8], moov: &BoxHeader, table: bool) -> Result<Moov, Error> {
     let moov_kids = children(data, moov)?;
 
     let mvhd = child(&moov_kids, b"mvhd").ok_or(Error::Invalid("no mvhd box"))?;
@@ -287,7 +297,7 @@ fn parse_moov(data: &[u8], moov: &BoxHeader) -> Result<Moov, Error> {
 
     let mut traks: Vec<TrakState> = Vec::new();
     for b in moov_kids.iter().filter(|b| &b.kind == b"trak") {
-        traks.push(parse_trak(data, b, movie_ts)?);
+        traks.push(parse_trak(data, b, movie_ts, table)?);
     }
     Ok(Moov { movie_ts, movie_dur, trex, fragment_dur, traks })
 }
@@ -303,15 +313,19 @@ fn declared_ns(movie_ts: u32, movie_dur: u64, fragment_dur: Option<u64>) -> Opti
 }
 
 /// AUDIOTRACK (SR45) / MP4ONE (B464): the iTunSMPB facts on the audio tracks.
-fn apply_smpb(data: &[u8], moov: &BoxHeader, traks: &mut [TrakState]) {
+/// `firsts`: each track's min pts when its samples are not held (DEMUX-READ-TABLE SR1476: a paged table's, found at open).
+fn apply_smpb(data: &[u8], moov: &BoxHeader, traks: &mut [TrakState], firsts: Option<&[i64]>) {
     // AUDIOTRACK (SR45): Apple's gapless tag (`moov/udta/meta/ilst/----` "iTunSMPB") for audio
     // tracks no edit list already trimmed: priming to drop and the presented sample count.
     if let Some((pri, total)) = itunsmpb(&data[moov.body..moov.end]) {
         for t in traks.iter_mut().filter(|t| t.track.kind == TrackKind::Audio) {
             t.track.smpb = Some((pri, total)); // MP4ONE (B464): the raw tag, for a decoder's own sample units
         }
-        for t in traks.iter_mut() {
-            let first = t.samples.iter().map(|s| s.pts).min().unwrap_or(0);
+        for (i, t) in traks.iter_mut().enumerate() {
+            let first = match firsts {
+                Some(f) => f.get(i).copied().unwrap_or(0),
+                None => t.samples.iter().map(|s| s.pts).min().unwrap_or(0),
+            };
             if t.track.kind == TrackKind::Audio && t.track.sample_rate > 0 && first >= 0 && t.track.play_ns.is_none() {
                 let ns = |n: u64| (n as u128 * 1_000_000_000 / t.track.sample_rate as u128) as u64;
                 t.track.trim_start_ns = ns(pri);
@@ -323,7 +337,7 @@ fn apply_smpb(data: &[u8], moov: &BoxHeader, traks: &mut [TrakState]) {
     }
 }
 
-fn parse_trak(data: &[u8], trak: &BoxHeader, movie_ts: u32) -> Result<TrakState, Error> {
+fn parse_trak(data: &[u8], trak: &BoxHeader, movie_ts: u32, table: bool) -> Result<TrakState, Error> {
     let kids = children(data, trak)?;
     let tkhd = child(&kids, b"tkhd").ok_or(Error::Invalid("trak without tkhd"))?;
     let mut r = body(data, tkhd);
@@ -423,7 +437,7 @@ fn parse_trak(data: &[u8], trak: &BoxHeader, movie_ts: u32) -> Result<TrakState,
         parse_stsd(data, stsd, &mut track)?;
     }
 
-    let samples = build_table(data, &stbl, shift)?;
+    let samples = if table { build_table(data, &stbl, shift)? } else { Vec::new() }; // DEMUX-READ-TABLE (SR1476)
     let next_dts = match samples.last() {
         Some(s) => s.dts.checked_add(s.duration as i64).ok_or(Error::Invalid(OVER_TIME))?, // DEMUX-LYING (SR1422)
         None => 0,
@@ -1108,7 +1122,7 @@ pub(crate) fn parse_index(f: &mut Fetch) -> Result<Option<IndexedOpen>, Error> {
     let spans: Vec<(u64, u64)> = starts.iter().enumerate().map(|(i, &a)| (a, starts.get(i + 1).copied().unwrap_or(len as u64))).collect();
 
     let declared = declared_ns(movie_ts, movie_dur, fragment_dur);
-    apply_smpb(&mv, &moov_rel, &mut traks);
+    apply_smpb(&mv, &moov_rel, &mut traks, None);
     let sp = Spans { trex, tracks: traks.iter().map(|t| (t.track.clone(), t.shift)).collect() };
     let n = traks.len();
     let mut tracks = Vec::with_capacity(n);
@@ -1118,7 +1132,7 @@ pub(crate) fn parse_index(f: &mut Fetch) -> Result<Option<IndexedOpen>, Error> {
         edits.push(t.edits);
     }
     let parsed = Parsed { format: Format::Mp4, tracks, samples: alloc::vec![Vec::new(); n], declared_duration_ns: declared, edits };
-    Ok(Some(IndexedOpen { parsed, index, spans, reader: SpanReader::Mp4(sp) }))
+    Ok(Some(IndexedOpen { parsed, index, spans, reader: SpanReader::Mp4(sp), visits: Vec::new(), scanned_ns: None }))
 }
 
 /// DEMUXSEEK (SR200): one span `[from, to)` of an indexed open — each `moof` through [`parse_moof`] (a `moof` without a
@@ -1337,10 +1351,10 @@ fn utf16(b: &[u8], be: bool) -> String {
 /// An edit list whose durations or media times do not fit.
 const OVER_EDIT: &str = "edit list times overflow";
 /// Decode times (stts / tfdt + trun durations) that do not fit.
-const OVER_TIME: &str = "decode times overflow";
+pub(crate) const OVER_TIME: &str = "decode times overflow";
 
 /// `dts + cto - shift`, checked: the presentation time of a sample.
-fn pts_of(dts: i64, cto: i64, shift: i64) -> Result<i64, Error> {
+pub(crate) fn pts_of(dts: i64, cto: i64, shift: i64) -> Result<i64, Error> {
     dts.checked_add(cto).and_then(|t| t.checked_sub(shift)).ok_or(Error::Invalid("presentation times overflow"))
 }
 
@@ -1358,3 +1372,26 @@ fn rel(b: &BoxHeader) -> BoxHeader {
 
 /// The lazy index rule's refusal: a span the index names does not begin a `moof`.
 pub(crate) const NOT_A_MOOF: &str = "the index names a position that holds no moof";
+
+// ---- DEMUX-READ-TABLE (LEDGER SR1476): the progressive open over a paged table (named tail block) ----
+
+/// The moov read box by box ([`crate::table_at::skeleton`]), parsed by the same `parse_moov` with no sample table, then
+/// each track's [`crate::table_at::TableAt`]; the iTunSMPB facts from each table's min pts.
+fn parse_paged(f: &mut Fetch, moov: &BoxHeader, src: &dyn crate::ReadAt) -> Result<(Parsed, Option<Vec<crate::table_at::TableAt>>), Error> {
+    let (sk, refs) = crate::table_at::skeleton(f, moov, f.head_max())?;
+    let sk_moov = BoxHeader { kind: *b"moov", start: 0, body: 8, end: sk.len() };
+    let Moov { movie_ts, movie_dur, fragment_dur, mut traks, .. } = parse_moov_with(&sk, &sk_moov, false)?;
+    let shifts: Vec<i64> = traks.iter().map(|t| t.shift).collect();
+    let tables = crate::table_at::tables(&sk, &sk_moov, &refs, &shifts, src)?;
+    let firsts: Vec<i64> = tables.iter().map(|t| if t.n == 0 { 0 } else { t.min_pts }).collect();
+    apply_smpb(&sk, &sk_moov, &mut traks, Some(&firsts));
+    let n = traks.len();
+    let mut tracks = Vec::with_capacity(n);
+    let mut edits = Vec::with_capacity(n);
+    for t in traks {
+        tracks.push(t.track);
+        edits.push(t.edits);
+    }
+    let parsed = Parsed { format: Format::Mp4, tracks, samples: alloc::vec![Vec::new(); n], declared_duration_ns: declared_ns(movie_ts, movie_dur, fragment_dur), edits };
+    Ok((parsed, Some(tables)))
+}

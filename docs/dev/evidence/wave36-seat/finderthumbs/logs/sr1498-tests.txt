@@ -1,0 +1,26 @@
+FINDERTHUMBS SR1498: cargo test -p usage_core (the whole suite; USAGE_FRAMES / THUMB_FRAMES in fresh scratch dirs)
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-finderT/debug/build/usage_core/471674ea910baae8/out/usage_core-471674ea910baae8)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/browse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-finderT/debug/build/usage_core/e5fa27cec3eca993/out/browse-e5fa27cec3eca993)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/budget.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-finderT/debug/build/usage_core/669c6233f46fc05b/out/budget-669c6233f46fc05b)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+     Running tests/card.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-finderT/debug/build/usage_core/fa31da9ee3d58b22/out/card-fa31da9ee3d58b22)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.89s
+     Running tests/cells.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-finderT/debug/build/usage_core/fff773a045e8f925/out/cells-fff773a045e8f925)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s
+     Running tests/face.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-finderT/debug/build/usage_core/762e83984c4c0cef/out/face-762e83984c4c0cef)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.49s
+     Running tests/fit.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-finderT/debug/build/usage_core/0da0274e16f8b75b/out/fit-0da0274e16f8b75b)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/labels.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-finderT/debug/build/usage_core/26bcc748339f72d2/out/labels-26bcc748339f72d2)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests/narrow.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-finderT/debug/build/usage_core/6ecc024c0d1a6830/out/narrow-6ecc024c0d1a6830)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/treemap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-finderT/debug/build/usage_core/70e706d1f925baf8/out/treemap-70e706d1f925baf8)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/volume.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-finderT/debug/build/usage_core/c5d00d0e8641bad0/out/volume-c5d00d0e8641bad0)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+pre-move frames: 56 PNG digests recorded at a87a38efc before any edit (tests/premove.sha); every write of hover_frames, a_person_explores_the_volume, versions_panel_and_resize, amberthumbs_frames is checked against it (tests/pins/mod.rs); green after the move

@@ -1,0 +1,27 @@
+[package]
+name = "thumb_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "The small picture of a file: what a picture, a film and a sound show, made within a face's byte and pixel caps, cancellable at every read, cached in memory only. Shared by every face (the by-size view, the Finder; Ring 0 later)."
+
+# AMBERTHUMBS (LEDGER SR1483; Peter, R144: "images could show thumbnails or maybe better everything hovered over could
+# have something pop up to give user context"). CHARTER: Matrix — shared-core. `#![no_std]` + `alloc`,
+# `#![forbid(unsafe_code)]`, no clock (C2: the face's worker owns the deadline and sets the cancel flag). Every
+# dependency is in-tree and already under timeline_core: pixel_core (the ONE image decoders and `facts_of`), demux_core
+# (the spans reader's `ReadAt` and `open_at`), audio_core (the container door and the decoder), timeline_core (the ONE
+# peaks rule, `view::peaks_of`; default-features off, so no render engine), yuv_core (THE box scaler and the ONE `fit`).
+[dependencies]
+pixel_core = { path = "../pixel_core" }
+demux_core = { path = "../demux_core" }
+audio_core = { path = "../audio_core" }
+timeline_core = { path = "../timeline_core", default-features = false }
+yuv_core = { path = "../yuv_core" }
+
+[dev-dependencies]
+# The host's decoders (the face's `Host` in the tests: `dsp::video::decoder_for`, `dsp::file_at::Reader`) over the
+# committed vectors only (demux_core's WPT films, audio_core's Chromium sounds): nothing staged, nothing fetched.
+gneiss_pal = { path = "../../../../libs/gneiss_pal" }
+pixel_core = { path = "../pixel_core" }
+demux_core = { path = "../demux_core" }
+audio_core = { path = "../audio_core" }

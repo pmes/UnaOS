@@ -35749,7 +35749,7 @@ fn striafaceusageexact_export_usage_is_the_tables() {
     assert!(face.verb("export a b c d"));
     let u = face.notes.error.take().expect("the usage refusal");
     let audio: Vec<String> = AUDIO_NAMES.iter().map(|w| if *w == "aac" { "aac[:KBPS]".to_string() } else { w.to_string() }).collect();
-    let plan = " [mkv] [crash-safe] [bitrate KBPS] [crf N] [qp N] [gop N] [scenecut [K]] [min-keyint N] [aq [K]] [bframes N] [hrd] [two-pass] [qcomp F] [cplxblur N] [qblur F] [qpstep N] [pass2 k=v,...] [scale N] [range IN..OUT]"; // STRIAEXPORTWORDS (SR1419): THE table's face words, in table order
+    let plan = " [mkv] [crash-safe] [bitrate KBPS] [crf N] [qp N] [gop N] [scenecut [K]] [min-keyint N] [aq [K]] [bframes N] [hrd] [two-pass] [qcomp F] [cplxblur N] [qblur F] [qpstep N] [pass2 k=v,...] [scale N] [skip-space-check] [range IN..OUT]"; // STRIAEXPORTWORDS (SR1419): THE table's face words, in table order; STRIAEXPORT-FIT (SR1460): + [skip-space-check]
     let want = format!("export: usage: export [--all] [<dir>] [{}] [{}] [--preset {}]{plan}", VIDEO_NAMES.join("|"), audio.join("|"), preset_words());
     assert_eq!(u, want, "the usage is the tables, exactly");
     let groups: Vec<&str> = u.strip_suffix(plan).unwrap_or(&u).split(" [").skip(1).map(|g| g.strip_suffix(']').unwrap_or(g)).collect();

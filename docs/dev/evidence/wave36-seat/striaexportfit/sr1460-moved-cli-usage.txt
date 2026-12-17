@@ -1,0 +1,4 @@
+STRIAEXPORT-FIT SR1460: `nle help`'s export line gains the table's one new word, old -> new.
+
+old: ... [--scale N] [--all] [--range IN..OUT]
+new: ... [--scale N] [--skip-space-check] [--all] [--range IN..OUT]

@@ -448,3 +448,50 @@ fn a_progressive_film_holds_its_table_only() {
     assert!(held <= mem_held + 32 * 1024, "held {held} against the table {mem_held}");
     assert!(big < len, "no allocation reaches the file's length");
 }
+
+/// DEMUX-MKV-NOCUES (SR1474 / SR1475, C5): the same 2-hour cue-less WebM opened by its head (`cueless_lazy`): the open's
+/// calls, and a cold seek's (a fresh open each, 20 targets) at three resync windows; then one second of play.
+#[test]
+fn a_two_hour_webm_without_cues_opens_by_its_head_and_seeks_by_probing() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut rows = Vec::new();
+    for mbps in [1u64, 8, 32] {
+        for w in [32 * 1024u32, 256 * 1024, 1 << 20] {
+            let o = OpenOptions { cueless_lazy: true, resync_window: w, ..OpenOptions::default() };
+            let src = Webm::new(mbps);
+            let d = Demuxer::open_indexed_at(src.clone(), o).unwrap();
+            let open = (src.calls.load(Relaxed), src.read.load(Relaxed));
+            assert!(d.indexed() && open.0 <= 3, "{mbps} Mb/s: {open:?} to open by the head");
+            drop(d);
+            let (mut calls, mut bytes, mut worst) = (0u64, 0u64, 0u64);
+            for i in 0..20u64 {
+                let t = (i * 360 + 17) as i64 * 1_000_000_000 + 500_000_000;
+                let s = Webm::new(mbps);
+                let mut d = Demuxer::open_indexed_at(s.clone(), o).unwrap();
+                let c0 = (s.calls.load(Relaxed), s.read.load(Relaxed));
+                let got = d.seek_track(0, t).unwrap();
+                assert_eq!(got, t / 1_000_000_000 * 1_000_000_000, "{mbps} Mb/s: lands on the second's keyframe");
+                let (c, b) = since(c0, (s.calls.load(Relaxed), s.read.load(Relaxed)));
+                calls += c;
+                bytes += b;
+                worst = worst.max(c);
+                if i == 19 {
+                    let c1 = (s.calls.load(Relaxed), s.read.load(Relaxed));
+                    for _ in 0..75 {
+                        d.try_next_packet().unwrap().unwrap();
+                    }
+                    let (pc, pb) = since(c1, (s.calls.load(Relaxed), s.read.load(Relaxed)));
+                    rows.push(format!("WebM no Cues {mbps:>2} Mb/s window {:>4} KiB | open {} calls {} B | cold seek mean {} calls {} B, worst {} calls | 1 s of play {pc} calls {pb} B", w / 1024, open.0, open.1, calls / 20, bytes / 20, worst));
+                }
+            }
+            // the chosen window (RESYNC_WINDOW, 32 KiB: fewest calls and bytes at every bitrate) is bounded; the others printed
+            if w == demux_core::at::RESYNC_WINDOW {
+                let bound = match mbps { 1 => 60, 8 => 220, _ => 700 };
+                assert!(worst <= bound, "{mbps} Mb/s: a cold seek of {worst} calls (bound {bound})");
+            }
+        }
+    }
+    for r in &rows {
+        println!("{r}");
+    }
+}

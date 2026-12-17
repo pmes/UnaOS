@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-//! The oracle: public sample files (fetched at test time) and demux_core's remuxes of them,
+//! The oracle: public sample files (in the tree, tests/data/wpt/) and demux_core's remuxes of them,
 //! checked against what Chromium reported for the same bytes (`tests/data/chromium-oracle.jsonl`,
 //! written by `tools/play-check/oracle/chromium-oracle.js`): `video.duration`,
 //! `videoWidth/Height`, frame count (`presentedFrames`), and the `requestVideoFrameCallback`
@@ -56,13 +56,7 @@ fn oracle_public_samples_and_remuxes() {
     let oracle = oracle();
     let mut fetched = std::collections::HashMap::new();
     for v in &vecs {
-        if let Some(b) = fetch(v) {
-            fetched.insert(v.name.clone(), b);
-        }
-    }
-    if fetched.is_empty() {
-        eprintln!("SKIP oracle: no vectors available");
-        return;
+        fetched.insert(v.name.clone(), load(v)); // VIDEO-VECTORS-IN-TREE (SR1473): from the tree, never fetched or skipped
     }
     let mut checked = 0;
     for o in &oracle {
@@ -108,8 +102,8 @@ fn oracle_public_samples_and_remuxes() {
 #[test]
 fn fragmented_avc_structure() {
     let (vecs, _) = vectors();
-    let Some(v) = vecs.iter().find(|v| v.name.starts_with("test-v-128k")) else { return };
-    let Some(b) = fetch(v) else { return };
+    let v = vecs.iter().find(|v| v.name.starts_with("test-v-128k")).expect("test-v-128k is listed");
+    let b = load(v);
     let d = Demuxer::open(b).unwrap();
     let (t, pts) = video_pts_s(&d);
     assert_eq!(t.codec, demux_core::Codec::Avc);

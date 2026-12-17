@@ -1,0 +1,31 @@
+# list-360-loaded.png (360 x 675)
+
+What the person did: a moment later: every photo on screen shows its picture at the name's start; folders, the song, the notes and the archive keep their glyphs.
+
+The rows on screen (each its picture or its kind's glyph, then its name):
+
+- Scans: Folder glyph (never a picture)
+- Trip 2025: Folder glyph (never a picture)
+- IMG_0000.jpg: its picture (Picture until it came)
+- IMG_0001.jpg: its picture (Picture until it came)
+- IMG_0002.jpg: its picture (Picture until it came)
+- IMG_0003.jpg: its picture (Picture until it came)
+- IMG_0004.jpg: its picture (Picture until it came)
+- IMG_0005.jpg: its picture (Picture until it came)
+- IMG_0006.jpg: its picture (Picture until it came)
+- IMG_0007.jpg: its picture (Picture until it came)
+- IMG_0008.jpg: its picture (Picture until it came)
+- IMG_0009.jpg: its picture (Picture until it came)
+- IMG_0010.jpg: its picture (Picture until it came)
+- IMG_0011.jpg: its picture (Picture until it came)
+- IMG_0012.jpg: its picture (Picture until it came)
+- IMG_0013.jpg: its picture (Picture until it came)
+- IMG_0014.jpg: its picture (Picture until it came)
+- IMG_0015.jpg: its picture (Picture until it came)
+- IMG_0016.jpg: its picture (Picture until it came)
+- IMG_0017.jpg: its picture (Picture until it came)
+- IMG_0018.jpg: its picture (Picture until it came)
+- IMG_0019.jpg: its picture (Picture until it came)
+- IMG_0020.jpg: its picture (Picture until it came)
+- IMG_0021.jpg: its picture (Picture until it came)
+- IMG_0022.jpg: its picture (Picture until it came)

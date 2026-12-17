@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//! AMBERTHUMBS (LEDGER SR1483): what a picture, a film and a sound show, within the face's caps; the budget measured
+//! through a counting source on the 7 GB film and the 2-hour sound; cancellation within one read of the flag (C2: the
+//! core has no clock); the hostile set; the scale. Committed vectors only, stretched in memory.
+
+mod common;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+use common::*;
+use thumb_core::{Caps, Counted, Kind, ReadAt, Thumb, Why, make, poster, scale};
+
+fn flag() -> Arc<AtomicBool> {
+    Arc::new(AtomicBool::new(false))
+}
+fn bytes_of(v: Vec<u8>) -> Arc<dyn ReadAt> {
+    Arc::new(v)
+}
+
+// ---- pictures ----
+
+#[test]
+fn amberthumbs_picture_fits_the_box_never_stretched() {
+    let t = make(Kind::Picture, bytes_of(png(640, 480)), &Caps::HOST, &flag(), &mut TestHost::new());
+    let Thumb::Still { pic, length_ns } = t else { panic!("{t:?}") };
+    assert_eq!((pic.w, pic.h, length_ns), (160, 120, None));
+    assert_eq!(pic.rgba.len(), 160 * 120 * 4);
+    // A tall one is fitted by its height; a small one keeps its size (the card centres it, never enlarges it).
+    let Thumb::Still { pic, .. } = make(Kind::Picture, bytes_of(png(300, 900)), &Caps::HOST, &flag(), &mut TestHost::new()) else { panic!() };
+    assert_eq!((pic.w, pic.h), (40, 120));
+    let Thumb::Still { pic, .. } = make(Kind::Picture, bytes_of(png(100, 50)), &Caps::HOST, &flag(), &mut TestHost::new()) else { panic!() };
+    assert_eq!((pic.w, pic.h), (100, 50));
+}
+
+#[test]
+fn amberthumbs_jpeg_decodes_and_a_truncated_one_is_words_only() {
+    let j = read(JPEG);
+    let Thumb::Still { pic, .. } = make(Kind::Picture, bytes_of(j.clone()), &Caps::HOST, &flag(), &mut TestHost::new()) else { panic!() };
+    // photo-o6.jpg is stored 48 x 32 with EXIF orientation 6: shown upright, 32 x 48 (THUMB-ORIENTATION SR1496).
+    assert_eq!(pixel_core::decode(&j).unwrap().orientation, 6);
+    assert_eq!((pic.w, pic.h), (32, 48));
+    let cut = j[..j.len() * 2 / 5].to_vec();
+    assert_eq!(make(Kind::Picture, bytes_of(cut), &Caps::HOST, &flag(), &mut TestHost::new()), Thumb::Nothing(Why::Unreadable));
+    assert_eq!(make(Kind::Picture, bytes_of(b"not a picture at all".to_vec()), &Caps::HOST, &flag(), &mut TestHost::new()), Thumb::Nothing(Why::Unreadable));
+}
+
+#[test]
+fn amberthumbs_huge_header_reads_only_its_head() {
+    // A 60000 x 60000 PNG header with 8 MiB behind it: refused from the head, the body never read.
+    let f = flag();
+    let src = Probe::new(bytes_of(png_header(60_000, 60_000, 8 << 20)), u64::MAX, f.clone());
+    assert_eq!(make(Kind::Picture, src.clone(), &Caps::HOST, &f, &mut TestHost::new()), Thumb::Nothing(Why::TooLarge));
+    let read = src.bytes.load(Relaxed);
+    println!("MEASURE huge header: {read} B read of {} B", src.len());
+    assert!(read <= Caps::HOST.head, "{read}");
+    // The cap is the face's: a small machine's lower cap refuses a picture the host takes.
+    let small = Caps { max_pixels: 100 * 100, ..Caps::HOST };
+    assert_eq!(make(Kind::Picture, bytes_of(png(640, 480)), &small, &flag(), &mut TestHost::new()), Thumb::Nothing(Why::TooLarge));
+}
+
+#[test]
+fn amberthumbs_file_over_its_cap_is_never_read() {
+    let f = flag();
+    let src = Probe::new(bytes_of(png(64, 64)), u64::MAX, f.clone());
+    // Over every file cap: nothing read at all.
+    let tiny = Caps { max_file: 16, jpeg_file: 16, ..Caps::HOST };
+    assert_eq!(make(Kind::Picture, src.clone(), &tiny, &f, &mut TestHost::new()), Thumb::Nothing(Why::TooLarge));
+    assert_eq!(src.reads.load(Relaxed), 0);
+    // JPEG-DCT-SCALE (SR1490): over the picture cap but under the JPEG one, only its head is read (to know it is not a
+    // JPEG), never its body.
+    let src = Probe::new(bytes_of(png(512, 512)), u64::MAX, f.clone());
+    let total = src.len();
+    let small = Caps { max_file: 16, head: 64, ..Caps::HOST };
+    assert_eq!(make(Kind::Picture, src.clone(), &small, &f, &mut TestHost::new()), Thumb::Nothing(Why::TooLarge));
+    assert!(src.bytes.load(Relaxed) <= 64 && total > 64, "{} of {total}", src.bytes.load(Relaxed));
+}
+
+// ---- films ----
+
+#[test]
+fn amberthumbs_film_7gb_poster_reads_its_index_and_a_few_samples() {
+    let f = flag();
+    let film = film_7gb();
+    let total = film.len();
+    let src = Probe::new(film, u64::MAX, f.clone());
+    let t = make(Kind::Film, src.clone(), &Caps::HOST, &f, &mut TestHost::new());
+    let Thumb::Still { pic, length_ns } = t else { panic!("{t:?}") };
+    let (read, reads) = (src.bytes.load(Relaxed), src.reads.load(Relaxed));
+    println!("MEASURE film {total} B: poster {}x{} after {read} B in {reads} reads, length {length_ns:?}", pic.w, pic.h);
+    assert!(total > 7_000_000_000);
+    assert!(read < Caps::HOST.film_bytes, "{read}");
+    assert!(read < 64 << 10, "the index and a few samples: {read}");
+    assert!(pic.w <= 160 && pic.h <= 120 && pic.rgba.len() == (pic.w * pic.h * 4) as usize);
+    assert!(length_ns.is_some());
+}
+
+#[test]
+fn amberthumbs_poster_rule_tries_eight_samples_then_words() {
+    // No picture in reach (a film whose first keyframe is at minute 50): the rule tries its 8 samples and stops.
+    let mut h = TestHost::new();
+    h.refuse_all = true;
+    let f = flag();
+    let src = Probe::new(film_7gb(), u64::MAX, f.clone());
+    assert_eq!(make(Kind::Film, src.clone(), &Caps::HOST, &f, &mut h), Thumb::Nothing(Why::NoPicture));
+    assert_eq!(poster::SAMPLES, 8, "the kernel Player's number (vplay.rs poster_task: `.take(8)`)");
+    assert_eq!(h.decodes.load(Relaxed), 8);
+    println!("MEASURE no picture in reach: {} B in {} reads", src.bytes.load(Relaxed), src.reads.load(Relaxed));
+    // A decode error ends the search at once (the kernel's rule: no second try).
+    let mut h = TestHost::new();
+    h.error_first = true;
+    assert_eq!(make(Kind::Film, film_7gb(), &Caps::HOST, &flag(), &mut h), Thumb::Nothing(Why::NoPicture));
+    assert_eq!(h.decodes.load(Relaxed), 1);
+}
+
+#[test]
+fn amberthumbs_film_over_its_budget_stops() {
+    let small = Caps { film_bytes: 2048, ..Caps::HOST };
+    assert_eq!(make(Kind::Film, film_7gb(), &small, &flag(), &mut TestHost::new()), Thumb::Nothing(Why::OverBudget));
+    let big = Caps { max_pixels: 16, ..Caps::HOST };
+    assert_eq!(make(Kind::Film, film_7gb(), &big, &flag(), &mut TestHost::new()), Thumb::Nothing(Why::TooLarge));
+    assert_eq!(make(Kind::Film, bytes_of(png(8, 8)), &Caps::HOST, &flag(), &mut TestHost::new()), Thumb::Nothing(Why::Unreadable));
+}
+
+// ---- sounds ----
+
+#[test]
+fn amberthumbs_sound_2h_strip_reads_its_windows_only() {
+    let f = flag();
+    let snd = sound_2h();
+    let total = snd.len();
+    let src = Probe::new(snd, u64::MAX, f.clone());
+    let t = make(Kind::Sound, src.clone(), &Caps::HOST, &f, &mut TestHost::new());
+    let (read, reads) = (src.bytes.load(Relaxed), src.reads.load(Relaxed));
+    let Thumb::Strip { peaks, length_ns } = t else { panic!("{t:?}") };
+    println!("MEASURE sound {total} B: {} windows after {read} B in {reads} reads, length {length_ns:?}", peaks.len());
+    assert_eq!(peaks.len(), Caps::HOST.windows as usize);
+    let secs = length_ns.unwrap() / 1_000_000_000;
+    assert!((7190..=7210).contains(&secs), "{secs}");
+    assert!(read < Caps::HOST.sound_bytes, "{read}");
+    assert!(peaks.iter().any(|&p| p > 0), "the bear is not silent");
+}
+
+#[test]
+fn amberthumbs_sound_in_a_container_and_its_budget() {
+    let t = make(Kind::Sound, bytes_of(read(M4A)), &Caps::HOST, &flag(), &mut TestHost::new());
+    assert!(matches!(t, Thumb::Strip { .. } | Thumb::Length(_)), "{t:?}");
+    let small = Caps { sound_bytes: 4096, ..Caps::HOST };
+    let t = make(Kind::Sound, sound_2h(), &small, &flag(), &mut TestHost::new());
+    assert_eq!(t, Thumb::Nothing(Why::OverBudget));
+}
+
+// ---- cancellation (C2: the flag, not a clock) ----
+
+#[test]
+fn amberthumbs_cancel_stops_within_one_read() {
+    // The flag set after EVERY read of a whole run in turn (the face's worker setting it at any moment): each run ends
+    // as Cancelled, and the face's source is never asked again once it is set (the counted door refuses first).
+    for (kind, src) in [
+        (Kind::Film, film_7gb() as Arc<dyn ReadAt>),
+        (Kind::Sound, sound_2h() as Arc<dyn ReadAt>),
+        (Kind::Picture, bytes_of(png(2000, 1500))),
+    ] {
+        let whole = Probe::new(src.clone(), u64::MAX, flag());
+        assert!(!matches!(make(kind, whole.clone(), &Caps::HOST, &flag(), &mut TestHost::new()), Thumb::Nothing(_)));
+        let n = whole.reads.load(Relaxed);
+        for trip in 1..=n {
+            let f = flag();
+            let p = Probe::new(src.clone(), trip, f.clone());
+            let t = make(kind, p.clone(), &Caps::HOST, &f, &mut TestHost::new());
+            // The last read completing a run may leave nothing more to stop: the picture is then whole.
+            if trip == n && !matches!(t, Thumb::Nothing(_)) {
+                continue;
+            }
+            assert_eq!(t, Thumb::Nothing(Why::Cancelled), "{kind:?} flag after read {trip} of {n}");
+            assert_eq!(p.after.load(Relaxed), 0, "{kind:?} flag after read {trip}");
+        }
+        println!("MEASURE cancel {kind:?}: the flag set after each of {n} reads, every run Cancelled within one read");
+    }
+    // A flag already set reads nothing.
+    let f = Arc::new(AtomicBool::new(true));
+    let p = Probe::new(film_7gb(), u64::MAX, f.clone());
+    assert_eq!(make(Kind::Film, p.clone(), &Caps::HOST, &f, &mut TestHost::new()), Thumb::Nothing(Why::Cancelled));
+    assert_eq!(p.reads.load(Relaxed), 0);
+}
+
+#[test]
+fn amberthumbs_counted_door_counts_and_refuses() {
+    let f = flag();
+    let c = Counted::new(bytes_of(vec![7u8; 100]), 60, f.clone());
+    let mut b = [0u8; 50];
+    assert_eq!(c.read_at(0, &mut b), Ok(50));
+    assert!(c.read_at(50, &mut b).is_err());
+    assert_eq!((c.bytes(), c.stopped()), (50, Some(Why::OverBudget)));
+    let c = Counted::new(bytes_of(vec![7u8; 100]), 1000, f.clone());
+    f.store(true, Relaxed);
+    assert!(c.read_at(0, &mut b).is_err());
+    assert_eq!((c.bytes(), c.stopped()), (0, Some(Why::Cancelled)));
+}
+
+// ---- the scale ----
+
+#[test]
+fn amberthumbs_fitted_is_the_one_fit() {
+    assert_eq!(scale::fitted(6000, 4000, 160, 120), (160, 106));
+    assert_eq!(scale::fitted(3000, 2300, 160, 120), (156, 120));
+    assert_eq!(scale::fitted(80, 60, 160, 120), (80, 60));
+    assert_eq!(scale::fitted(0, 60, 160, 120), (0, 0));
+    // A flat picture stays flat: the box average of one colour is that colour.
+    let flat = vec![[10u8, 200, 30, 255]; 640 * 480].concat();
+    let p = scale::into_box(640, 480, &flat, 160, 120).unwrap();
+    assert!(p.rgba.chunks(4).all(|c| c == [10, 200, 30, 255]));
+    assert!(scale::into_box(640, 480, &flat[..100], 160, 120).is_none());
+}
+
+#[test]
+fn amberthumbs_peak_bound_is_stated_by_the_caps() {
+    // C4: the worst single thumbnail's memory, from the face's caps (the host's: 2 x 32 MiB file + 2 x 128 MiB RGBA,
+    // the head, the box).
+    let host = Caps::HOST.peak_bytes();
+    println!("MEASURE peak bound at the host caps: {host} B");
+    assert_eq!(host, 2 * (32 << 20) + 2 * 4 * (1 << 25) + (256 << 10) + 160 * 120 * 4);
+    let small = Caps { max_pixels: 1 << 22, max_file: 8 << 20, film_bytes: 4 << 20, jpeg_file: 8 << 20, coef_bytes: 8 << 20, jpeg_out_pixels: 1 << 20, ..Caps::HOST };
+    assert!(small.peak_bytes() < host / 4);
+}

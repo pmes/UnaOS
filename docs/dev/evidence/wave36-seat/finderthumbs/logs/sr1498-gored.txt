@@ -1,0 +1,32 @@
+FINDERTHUMBS SR1498 go-reds: each mutation applied alone by gored.py, the named test run, the file restored and its sha256 compared.
+
+## paint (card.rs): card box fill moved 1 px right (card
+$ cargo :paint):test -p usage_core --test card -- hover_frames
+test hover_frames ... FAILED
+thread 'hover_frames' (21644) panicked at unaos/libs/fs/usage_core/tests/pins/mod.rs:22:5:
+assertion `left == right` failed: usage/card-picture-pending.png moved from its pre-move frame
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.23s
+error: test failed, to rerun pass `-p usage_core --test card`
+
+## viewport (browse.rs): asks over every row, not the visible ones
+$ cargo test -p usage_core --test browse
+test finderthumbs_settle_then_ask_and_dwell_then_card ... FAILED
+test finderthumbs_asks_are_the_visible_pictures_nearest_the_centre ... FAILED
+thread 'finderthumbs_settle_then_ask_and_dwell_then_card' (21711) panicked at unaos/libs/fs/usage_core/tests/browse.rs:107:5:
+thread 'finderthumbs_asks_are_the_visible_pictures_nearest_the_centre' (21706) panicked at unaos/libs/fs/usage_core/tests/browse.rs:54:5:
+test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p usage_core --test browse`
+
+## settle (browse.rs): settled() always true (settle removed)
+$ cargo test -p usage_core --test browse
+test finderthumbs_settle_then_ask_and_dwell_then_card ... FAILED
+thread 'finderthumbs_settle_then_ask_and_dwell_then_card' (21783) panicked at unaos/libs/fs/usage_core/tests/browse.rs:102:9:
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p usage_core --test browse`
+
+## nostd (browse.rs): extern crate std in browse.rs
+$ cargo check -p usage_core --lib --features unafs --target x86_64-unknown-none -Z build-std=core,alloc
+error[E0463]: can't find crate for `std`
+error: could not compile `usage_core` (lib) due to 1 previous error
+
+restores (sha256 before == after): paint card.rs 651dbb7d...39ed True; viewport, settle, nostd browse.rs 6a8a9350...8f1f True

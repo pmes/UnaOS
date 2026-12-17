@@ -24,6 +24,7 @@ extern crate alloc;
 pub mod colour;
 mod drive;
 mod enc;
+pub mod fit; // STRIAEXPORT-FIT (SR1459): THE one question before the first byte: will it fit where it is going
 mod options;
 mod sink;
 pub mod words; // STRIAEXPORT-WORDS (SR1418): THE export word table and its one parse
@@ -203,6 +204,11 @@ pub trait Files {
     fn create(&mut self, name: &str) -> Result<Self::File, Self::Error>;
     /// Remove `name` ([`Export::stop`]).
     fn remove(&mut self, name: &str) -> Result<(), Self::Error>;
+    /// STRIAEXPORT-FIT (SR1459): `name`'s bytes as they stand (what a full volume's stop says it removed); `None`: not
+    /// known here.
+    fn len(&mut self, _name: &str) -> Option<u64> {
+        None
+    }
 }
 
 /// Files that are never written (a two-pass export's first pass): every write accepted and dropped.

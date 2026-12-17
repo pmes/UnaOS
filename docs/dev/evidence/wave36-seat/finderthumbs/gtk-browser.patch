@@ -1,0 +1,643 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 81578bb4a..f04532e5f 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2923,6 +2923,7 @@ dependencies = [
+  "async-channel",
+  "bandy",
+  "elessar",
++ "font_core",
+  "glib",
+  "gneiss_pal",
+  "gtk4",
+@@ -3976,6 +3977,8 @@ dependencies = [
+  "libadwaita",
+  "libspelling",
+  "log",
++ "matrix",
++ "matrix_core",
+  "objc2",
+  "objc2-app-kit",
+  "objc2-foundation",
+@@ -3987,6 +3990,7 @@ dependencies = [
+  "tabula",
+  "text_host",
+  "tokio",
++ "usage_core",
+ ]
+ 
+ [[package]]
+diff --git a/handlers/matrix/src/lib.rs b/handlers/matrix/src/lib.rs
+index 1b681a2e5..3e9bc48e5 100644
+--- a/handlers/matrix/src/lib.rs
++++ b/handlers/matrix/src/lib.rs
+@@ -316,6 +316,7 @@ pub async fn ignite(synapse: Synapse, absolute_workspace_root: std::sync::Arc<Pa
+     // scanner; it is a browse capability layered ON the genesis tree, not a
+     // replacement for it.
+     let finder = finder::Finder::new((*absolute_workspace_root).clone());
++    thumbs::anchor(&absolute_workspace_root); // FINDERTHUMBS (SR1500): the sidebar's browser asks pictures under this root
+     let mut facet_receipts: u64 = 0;
+     println!("[MATRIX] Spatial Anchor Established via Brain Loop: {:?}", absolute_workspace_root);
+ 
+diff --git a/handlers/matrix/src/thumbs.rs b/handlers/matrix/src/thumbs.rs
+index ccbc2232b..8afb37ff4 100644
+--- a/handlers/matrix/src/thumbs.rs
++++ b/handlers/matrix/src/thumbs.rs
+@@ -322,6 +322,18 @@ pub struct ThumbService {
+ }
+ 
+ static SERVICE: OnceLock<Arc<ThumbService>> = OnceLock::new();
++static ANCHOR: OnceLock<PathBuf> = OnceLock::new();
++
++/// FINDERTHUMBS (SR1500): the workspace root Matrix was ignited on (the genesis ids the sidebar's browser lists are
++/// relative to it); set once by [`crate::ignite`].
++pub fn anchor(root: &Path) {
++    let _ = ANCHOR.set(root.to_path_buf());
++}
++
++/// The root [`anchor`] recorded, once Matrix is ignited.
++pub fn anchored() -> Option<PathBuf> {
++    ANCHOR.get().cloned()
++}
+ 
+ /// The process's one service (made on first use, with [`Config::default`]).
+ pub fn service() -> Arc<ThumbService> {
+diff --git a/libs/quartzite/Cargo.toml b/libs/quartzite/Cargo.toml
+index 3f8483ccd..0ed575aa5 100644
+--- a/libs/quartzite/Cargo.toml
++++ b/libs/quartzite/Cargo.toml
+@@ -6,7 +6,7 @@ license = "LGPL-3.0-or-later"
+ 
+ [features]
+ default = []
+-gtk = ["dep:gtk4", "dep:glib", "dep:glib-sys", "dep:gobject-sys", "dep:sourceview5", "dep:libspelling", "dep:glib-build-tools"]
++gtk = ["dep:gtk4", "dep:glib", "dep:glib-sys", "dep:gobject-sys", "dep:sourceview5", "dep:libspelling", "dep:glib-build-tools", "dep:usage_core", "dep:matrix_core", "dep:matrix"]
+ gnome = ["dep:libadwaita", "gtk"]
+ qt = ["dep:cxx", "dep:cxx-qt", "dep:cxx-qt-lib", "dep:cxx-qt-build"] # Reserves the Qt embassy feature flag for future *nix expansion
+ macos = [] # AETHERMACCHROME (SR205): names the run line only; AppKit is chosen by target_os (README, AETHERMAC-SELECT2)
+@@ -26,6 +26,11 @@ serde = { version = "1.0", features = ["derive"] }
+ serde_json = "1.0"
+ # QUARTZFONT (SR64): the chrome's text on font_core through the shared host font stack (ab_glyph is gone).
+ text_host = { path = "../text_host" }
++# FINDERTHUMBS (SR1500): the sidebar's browser draws usage_core's browse rule (pictures and glyphs in its rows, the ONE
++# card in its popover) and asks Matrix's ONE thumbnail service of the process (matrix::thumbs::service, in-process).
++usage_core = { path = "../../unaos/libs/fs/usage_core", optional = true }
++matrix_core = { path = "../../unaos/libs/fs/matrix_core", optional = true }
++matrix = { path = "../../handlers/matrix", optional = true }
+ chrono = "0.4"
+ tokio = { version = "1.53", features = ["rt", "macros"] }
+ 
+diff --git a/libs/quartzite/src/platforms/gtk/workspace/browse.rs b/libs/quartzite/src/platforms/gtk/workspace/browse.rs
+new file mode 100644
+index 000000000..3407a40a7
+--- /dev/null
++++ b/libs/quartzite/src/platforms/gtk/workspace/browse.rs
+@@ -0,0 +1,399 @@
++// SPDX-License-Identifier: LGPL-3.0-or-later
++// Copyright (C) 2026 The Architect & Una
++
++//! CHARTER: Matrix — the GTK face of the Finder's browser rule (FINDERTHUMBS, LEDGER SR1500; Peter, R144: "images
++//! could show thumbnails or maybe better everything hovered over could have something pop up to give user context").
++//!
++//! The sidebar's Matrix list gains a picture or a glyph at each row's name and the hover / focus card. Every choice is
++//! usage_core's `browse` (what a row shows, the glyph table, where, which rows are asked and in what order, the 80 ms
++//! settle, the 500 ms dwell, Escape) and its ONE card (`card::content_of_entry`, `card::paint`); the pictures are
++//! Matrix's ONE thumbnail service of the process (`matrix::thumbs::service`, in-process: no picture crosses the bus).
++//! This file only draws widgets and feeds the core its clock: GTK's bind / unbind say which rows are on screen.
++//!
++//! Untouched: selection, activate, rename, drag and the navigation buttons. No list/grid toggle and no grid view:
++//! HELD BACK for Peter (the FINDERTHUMBS design); the grid's rule is ready in `browse`.
++
++use std::cell::RefCell;
++use std::collections::{BTreeMap, HashMap};
++use std::path::PathBuf;
++use std::rc::Rc;
++use std::sync::mpsc;
++use std::time::{Duration, Instant};
++
++use gtk4::prelude::*;
++use gtk4::{ContentFit, EventControllerKey, EventControllerMotion, ListView, Picture, Popover, PositionType, ScrolledWindow, gdk, glib};
++
++use matrix::thumbs::{ThumbClient, service};
++use usage_core::browse::{self, Browse, Glyph, Mode, Row, Shows, View};
++use usage_core::card::{self, Content, Layout, Preview, Previews};
++use usage_core::held::Held;
++use usage_core::model::{Budget, Config, Usage};
++
++use crate::widgets::model::MatrixNodeObject;
++
++/// The row's own start margin (the sidebar's row box): the core's geometry is measured from the list item's edge.
++pub const ROW_MARGIN: i32 = 10;
++/// The face's frame clock (the core's settle and dwell are read against it).
++const FRAME: Duration = Duration::from_millis(16);
++
++/// One row on screen: its object, its picture widget and its row widget.
++struct Bound {
++    obj: MatrixNodeObject,
++    pic: Picture,
++    row: gtk4::Box,
++}
++
++/// The card on show: the row, its words and layout, its answer.
++struct Shown {
++    pos: u32,
++    content: Content,
++    layout: Layout,
++    answer: Option<Preview>,
++}
++
++struct State {
++    start: Instant,
++    client: Option<ThumbClient>,
++    root: Option<PathBuf>,
++    browse: Browse,
++    bound: BTreeMap<u32, Bound>,
++    glyphs: BTreeMap<Glyph, gdk::Texture>,
++    /// The usage model per folder (built once per visit, off this thread); None while it is being built.
++    models: HashMap<String, Option<Usage>>,
++    built: (mpsc::Sender<(String, Option<Usage>)>, mpsc::Receiver<(String, Option<Usage>)>),
++    card: Option<Shown>,
++    popover: Popover,
++    card_pic: Picture,
++    text: Option<CardText>,
++}
++
++/// The sidebar's browser rows: hand it each row as GTK sets up, binds and unbinds it.
++#[derive(Clone)]
++pub struct RowPictures(Rc<RefCell<State>>);
++
++fn ms(st: &State) -> u64 {
++    st.start.elapsed().as_millis() as u64
++}
++
++fn texture(w: i32, h: i32, rgba: &[u8]) -> gdk::Texture {
++    let bytes = glib::Bytes::from(rgba);
++    gdk::MemoryTexture::new(w, h, gdk::MemoryFormat::R8g8b8a8, &bytes, (w * 4) as usize).upcast()
++}
++
++fn dark() -> bool {
++    gtk4::Settings::default().is_some_and(|s| s.is_gtk_application_prefer_dark_theme())
++}
++
++fn folder_of(id: &str) -> String {
++    id.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default()
++}
++
++fn now_secs() -> u64 {
++    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
++}
++
++impl RowPictures {
++    /// The rows' pictures and the card for `view` (in `scroll`): the clock, the pointer, the keys and the scroll.
++    pub fn attach(view: &ListView, scroll: &ScrolledWindow) -> RowPictures {
++        let card_pic = Picture::new();
++        card_pic.set_can_shrink(false);
++        let popover = Popover::builder().autohide(false).has_arrow(false).position(PositionType::Right).child(&card_pic).build();
++        popover.set_parent(view);
++        let rp = RowPictures(Rc::new(RefCell::new(State {
++            start: Instant::now(),
++            client: None,
++            root: None,
++            browse: Browse::new(),
++            bound: BTreeMap::new(),
++            glyphs: BTreeMap::new(),
++            models: HashMap::new(),
++            built: mpsc::channel(),
++            card: None,
++            popover,
++            card_pic,
++            text: CardText::new(),
++        })));
++        // The pointer: the row under it rests.
++        let motion = EventControllerMotion::new();
++        let r = rp.clone();
++        let v = view.clone();
++        motion.connect_motion(move |_, x, y| r.pointer_at(&v, x, y));
++        let r = rp.clone();
++        motion.connect_leave(move |_| {
++            let mut st = r.0.borrow_mut();
++            let t = ms(&st);
++            st.browse.pointer(None, t);
++        });
++        view.add_controller(motion);
++        // Escape closes the card (the list's own keys, type-to-find included, are untouched).
++        let keys = EventControllerKey::new();
++        let r = rp.clone();
++        keys.connect_key_pressed(move |_, key, _, _| {
++            if key == gdk::Key::Escape && r.0.borrow().card.is_some() {
++                r.0.borrow_mut().browse.escape();
++                r.sync_card();
++                return glib::Propagation::Stop;
++            }
++            glib::Propagation::Proceed
++        });
++        view.add_controller(keys);
++        // The scroll: the asks wait for it to settle.
++        let r = rp.clone();
++        scroll.vadjustment().connect_value_changed(move |_| {
++            let mut st = r.0.borrow_mut();
++            let t = ms(&st);
++            st.browse.scrolled(t);
++        });
++        // The keyboard's focus follows the single selected row (the list's own navigation).
++        if let Some(sel) = view.model().and_then(|m| m.downcast::<gtk4::MultiSelection>().ok()) {
++            let r = rp.clone();
++            sel.connect_selection_changed(move |sel, _, _| {
++                let b = sel.selection();
++                let row = (b.size() == 1).then(|| b.nth(0));
++                let mut st = r.0.borrow_mut();
++                let t = ms(&st);
++                st.browse.focus(row.map(|p| p as usize), t);
++            });
++        }
++        // The frame clock.
++        let r = rp.clone();
++        glib::timeout_add_local(FRAME, move || {
++            r.frame();
++            glib::ControlFlow::Continue
++        });
++        rp
++    }
++
++    /// A row widget was made: its picture goes before the name.
++    pub fn setup(row: &gtk4::Box) {
++        let pic = Picture::new();
++        pic.set_size_request(browse::PIC_W, browse::PIC_H);
++        pic.set_content_fit(ContentFit::ScaleDown);
++        pic.set_can_shrink(true);
++        pic.set_can_target(false);
++        row.prepend(&pic);
++    }
++
++    /// The label of a row set up by [`RowPictures::setup`].
++    pub fn label_of(row: &gtk4::Box) -> gtk4::Label {
++        row.last_child().and_downcast::<gtk4::Label>().expect("the row's name")
++    }
++
++    /// `obj` is on screen at `pos` in `row`: its one lstat (once), its glyph now, its picture once asked and made.
++    pub fn bind(&self, pos: u32, obj: &MatrixNodeObject, row: &gtk4::Box) {
++        let pic = row.first_child().and_downcast::<Picture>().expect("the row's picture");
++        let depth = obj.depth();
++        pic.set_margin_start(browse::list_picture(depth).x - ROW_MARGIN);
++        let mut st = self.0.borrow_mut();
++        if st.root.is_none() {
++            st.root = matrix::thumbs::anchored();
++        }
++        if obj.entry_kind().is_none() {
++            if let Some(root) = &st.root {
++                let kind = match std::fs::symlink_metadata(root.join(obj.id())).map(|m| m.file_type()) {
++                    Ok(t) if t.is_dir() => matrix_core::Kind::Dir,
++                    Ok(t) if t.is_file() => matrix_core::Kind::File,
++                    Ok(t) if t.is_symlink() => matrix_core::Kind::Symlink,
++                    _ => matrix_core::Kind::Other,
++                };
++                obj.set_entry_kind(kind);
++            }
++        }
++        let g = match browse::shows(&obj.label(), obj.entry_kind().unwrap_or(matrix_core::Kind::File)) {
++            Shows::Picture(_, g) | Shows::Glyph(g) => g,
++        };
++        let dark = dark();
++        let tex = st.glyphs.entry(g).or_insert_with(|| texture(browse::GLYPH, browse::GLYPH, &browse::glyph_rgba(g, browse::GLYPH, browse::glyph_ink(dark)))).clone();
++        pic.set_paintable(Some(&tex));
++        st.bound.insert(pos, Bound { obj: obj.clone(), pic, row: row.clone() });
++    }
++
++    /// The row at `pos` left the screen.
++    pub fn unbind(&self, pos: u32) {
++        self.0.borrow_mut().bound.remove(&pos);
++    }
++
++    fn pointer_at(&self, view: &ListView, x: f64, y: f64) {
++        let hit = view.pick(x, y, gtk4::PickFlags::NON_TARGETABLE);
++        let mut st = self.0.borrow_mut();
++        let pos = hit.and_then(|w| st.bound.iter().find(|(_, b)| w == b.row || w.is_ancestor(&b.row)).map(|(p, _)| *p));
++        let t = ms(&st);
++        st.browse.pointer(pos.map(|p| p as usize), t);
++    }
++
++    /// One frame: the clock to the core, the pass, the asks of the rows on screen, the card.
++    fn frame(&self) {
++        let mut g = self.0.borrow_mut();
++        let st = &mut *g;
++        let t = ms(st);
++        let changed = st.browse.tick(t);
++        if st.root.is_none() {
++            st.root = matrix::thumbs::anchored();
++        }
++        if st.client.is_none() {
++            st.client = st.root.clone().map(|r| service().client(r));
++        }
++        while let Ok((folder, u)) = st.built.1.try_recv() {
++            st.models.insert(folder, u);
++        }
++        // The rows on screen, in order: GTK's bound rows ARE the visible ones; the core picks, orders and caps the asks.
++        let list: Vec<Row> = st
++            .bound
++            .values()
++            .filter_map(|b| Some(Row { path: b.obj.id(), name: b.obj.label(), kind: b.obj.entry_kind()?, depth: b.obj.depth() }))
++            .collect();
++        let view = View { w: 1, h: list.len() as i32 * browse::ROW_H, scroll: 0 };
++        let asks = st.browse.asks(&list, Mode::List, view);
++        let mut repaint = false;
++        if let Some(c) = st.client.as_mut() {
++            c.pass();
++            for a in &asks {
++                if let Preview::Still { still, .. } = c.preview(a) {
++                    if let Some(b) = st.bound.values().find(|b| b.obj.id() == a.path) {
++                        b.pic.set_paintable(Some(&texture(still.w as i32, still.h as i32, &still.rgba)));
++                    }
++                }
++            }
++            // The card's own picture, asked in the same pass until it answers.
++            if let Some(s) = st.card.as_mut() {
++                if !matches!(s.answer, Some(ref a) if *a != Preview::Pending) {
++                    if let Some(a) = browse::card_ask(&s.content, &s.layout) {
++                        let p = card::accept(&a, c.preview(&a));
++                        repaint = s.answer.as_ref() != Some(&p);
++                        s.answer = Some(p);
++                    }
++                }
++            }
++        }
++        if repaint {
++            Self::paint_card(st);
++        }
++        if changed || st.browse.card().is_some() != st.card.is_some() {
++            Self::sync(st);
++        }
++    }
++
++    /// Bring the popover in line with the core's card (Escape's way in).
++    fn sync_card(&self) {
++        let mut g = self.0.borrow_mut();
++        Self::sync(&mut g);
++    }
++
++    fn sync(st: &mut State) {
++        match st.browse.card() {
++            None => {
++                if st.card.take().is_some() {
++                    st.popover.popdown();
++                }
++            }
++            Some(_) => Self::open_card(st),
++        }
++    }
++
++    /// The card of the row the core says, once its folder's model is built (off this thread, once per folder).
++    fn open_card(st: &mut State) {
++        let Some((pos, _)) = st.browse.card() else { return };
++        let pos = pos as u32;
++        if st.card.as_ref().is_some_and(|c| c.pos == pos) {
++            return;
++        }
++        let (Some((id, row)), Some(root)) = (st.bound.get(&pos).map(|b| (b.obj.id(), b.row.clone())), st.root.clone()) else { return };
++        let folder = folder_of(&id);
++        let Some(model) = st.models.get(&folder) else {
++            st.models.insert(folder.clone(), None);
++            let tx = st.built.0.clone();
++            std::thread::spawn(move || {
++                let mut vol = matrix::volume::StdVolume::new(root);
++                let cfg = Config { now: now_secs(), old_days: None, old_min_blocks: 0, whole_volume: false };
++                let _ = tx.send((folder.clone(), usage_core::model::build(&mut vol, &folder, &Budget::default(), cfg).ok()));
++            });
++            return;
++        };
++        let Some(u) = model else { return };
++        let Some(facts) = matrix::volume::StdVolume::new(root).facts(&id) else { return };
++        let (content, layout) = browse::row_card(u, &facts, &id);
++        st.card = Some(Shown { pos, content, layout, answer: None });
++        Self::paint_card(st);
++        if let Some(r) = st.popover.parent().and_then(|list| row.compute_bounds(&list)) {
++            st.popover.set_pointing_to(Some(&gdk::Rectangle::new(r.x() as i32, r.y() as i32, r.width() as i32, r.height() as i32)));
++        }
++        st.popover.popup();
++    }
++
++    /// The ONE card painter's picture into the popover: the same size before and after its picture arrives.
++    fn paint_card(st: &mut State) {
++        let Some(s) = st.card.as_ref() else { return };
++        let labels = st.text.as_mut().map(|t| t as &mut dyn usage_core::face::Text);
++        let px = card::paint(&s.content, &s.layout, s.answer.as_ref(), dark(), labels);
++        st.card_pic.set_size_request(s.layout.w, s.layout.h);
++        st.card_pic.set_paintable(Some(&texture(s.layout.w, s.layout.h, &px)));
++    }
++}
++
++/// The card's words: font_core (through text_host's font stack) with an installed sans face; None when there is
++/// none, and the card is its picture and boxes only.
++struct CardText(text_host::font_core::ui::Engine<'static>);
++
++impl CardText {
++    fn new() -> Option<CardText> {
++        let face = text_host::installed_face("Inter", Default::default()).or_else(|| text_host::installed_face("sans-serif", Default::default()))?;
++        let mut e = text_host::font_core::ui::Engine::new(8 << 20);
++        e.set_px_per_pt(1.0);
++        e.add_face("UI", text_host::font_core::ui::Role::Sans, false, face.font);
++        Some(CardText(e))
++    }
++}
++
++impl usage_core::face::Text for CardText {
++    fn text(&mut self, px: &mut [u8], w: u32, h: u32, s: &str, x: i32, baseline: i32, rgba: [u8; 4], clip: (i32, i32)) {
++        use text_host::font_core::ui::{Role, Style};
++        let ink = ((rgba[0] as u32) << 16) | ((rgba[1] as u32) << 8) | rgba[2] as u32;
++        let mut put = |qx: i32, qy: i32, a: u8| {
++            if qx < clip.0 || qx >= clip.1 || qx < 0 || qy < 0 || qx as u32 >= w || qy as u32 >= h {
++                return;
++            }
++            let o = ((qy as u32 * w + qx as u32) * 4) as usize;
++            for k in 0..3 {
++                let (fg, bg) = (rgba[k] as u32, px[o + k] as u32);
++                px[o + k] = ((fg * a as u32 + bg * (255 - a as u32) + 127) / 255) as u8;
++            }
++        };
++        self.0.draw_with(s.as_bytes(), Style::new(Role::Sans, false, 11.0), x as f32, baseline as f32, Some(clip.1 as f32), None, ink, &mut put);
++    }
++    fn width(&mut self, s: &str) -> Option<i32> {
++        use text_host::font_core::ui::{Role, Style};
++        Some(self.0.measure(s.as_bytes(), Style::new(Role::Sans, false, 11.0)).ceil() as i32)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    // The row's kind test is in widgets/model.rs (compiled); this module is built only once the GTK workspace is
++    // revived (QUARTZITE-GTK-WORKSPACE-REVIVE, owed).
++
++    #[test]
++    fn finderthumbs_card_folder_and_geometry() {
++        assert_eq!(folder_of("src/ui/a.jpg"), "src/ui");
++        assert_eq!(folder_of("a.jpg"), "");
++        // The row's picture sits where the core puts it: the row's own margin plus the picture's.
++        for d in 0..4 {
++            assert_eq!(ROW_MARGIN + (browse::list_picture(d).x - ROW_MARGIN), 10 + 20 * d as i32);
++        }
++    }
++
++    #[test]
++    fn finderthumbs_card_words_through_the_host_font_stack() {
++        let Some(mut t) = CardText::new() else {
++            eprintln!("no installed sans face on this machine: the card is drawn without words");
++            return;
++        };
++        use usage_core::face::Text;
++        let w = t.width("Changed 3 days ago").unwrap();
++        assert!(w > 40, "{w}");
++        let mut px = vec![255u8; 200 * 20 * 4];
++        t.text(&mut px, 200, 20, "Changed 3 days ago", 4, 14, [0, 0, 0, 255], (4, 196));
++        assert!(px.chunks(4).any(|p| p[0] < 128), "ink was drawn");
++    }
++}
+diff --git a/libs/quartzite/src/platforms/gtk/workspace/mod.rs b/libs/quartzite/src/platforms/gtk/workspace/mod.rs
+index 2fc9008df..0b1a889d8 100644
+--- a/libs/quartzite/src/platforms/gtk/workspace/mod.rs
++++ b/libs/quartzite/src/platforms/gtk/workspace/mod.rs
+@@ -1,3 +1,4 @@
++pub mod browse; // FINDERTHUMBS (SR1500): the Matrix list's row pictures, glyphs and card (usage_core::browse)
+ pub mod chat_manager;
+ pub mod comms;
+ pub mod reactor;
+diff --git a/libs/quartzite/src/platforms/gtk/workspace/sidebar.rs b/libs/quartzite/src/platforms/gtk/workspace/sidebar.rs
+index 0ef5a8cd2..c41c4f85d 100644
+--- a/libs/quartzite/src/platforms/gtk/workspace/sidebar.rs
++++ b/libs/quartzite/src/platforms/gtk/workspace/sidebar.rs
+@@ -418,6 +418,9 @@ pub fn build(window: &NativeWindow, tx_event: Sender<Event>, _workspace_tetra: &
+ 
+     let matrix_selection = gtk4::MultiSelection::new(Some(matrix_store.clone()));
+     let matrix_factory = SignalListItemFactory::new();
++    // FINDERTHUMBS (SR1500): the rows' pictures, glyphs and card (usage_core::browse's rule; attached once the view
++    // and its scroll exist, below).
++    let row_pictures: Rc<RefCell<Option<super::browse::RowPictures>>> = Rc::new(RefCell::new(None));
+ 
+     matrix_factory.connect_setup(move |_factory, item| {
+         let item = item.downcast_ref::<ListItem>().unwrap();
+@@ -426,8 +429,8 @@ pub fn build(window: &NativeWindow, tx_event: Sender<Event>, _workspace_tetra: &
+         item.set_selectable(true);
+         item.set_activatable(true);
+ 
+-        let row = Box::new(Orientation::Horizontal, 10);
+-        row.set_margin_start(10);
++        let row = Box::new(Orientation::Horizontal, usage_core::browse::NAME_GAP);
++        row.set_margin_start(super::browse::ROW_MARGIN);
+         row.set_margin_end(10);
+         row.set_margin_top(5);
+         row.set_margin_bottom(5);
+@@ -437,19 +440,31 @@ pub fn build(window: &NativeWindow, tx_event: Sender<Event>, _workspace_tetra: &
+         label.set_can_target(false);
+         // This ensures the click passes completely through the text and hits the row itself.
+         row.append(&label);
++        super::browse::RowPictures::setup(&row); // FINDERTHUMBS (SR1500): the picture at the name's start
+         item.set_child(Some(&row));
+     });
+ 
++    let rp_bind = row_pictures.clone();
+     matrix_factory.connect_bind(move |_factory, item| {
+         let item = item.downcast_ref::<ListItem>().unwrap();
+         let child = item.child().unwrap().downcast::<Box>().unwrap();
+-        let label = child.first_child().unwrap().downcast::<Label>().unwrap();
++        let label = super::browse::RowPictures::label_of(&child);
+         let obj = item.item().unwrap().downcast::<crate::widgets::model::MatrixNodeObject>().unwrap();
+ 
+-        let depth = obj.depth() as i32;
+-        label.set_margin_start(10 + (depth * 20));
++        // FINDERTHUMBS (SR1500): the indent is the picture's (usage_core::browse::list_picture); the name follows it.
+         label.add_css_class("monospace");
+         label.set_label(&obj.label());
++        if let Some(rp) = rp_bind.borrow().as_ref() {
++            rp.bind(item.position(), &obj, &child);
++        }
++    });
++
++    let rp_unbind = row_pictures.clone();
++    matrix_factory.connect_unbind(move |_factory, item| {
++        let item = item.downcast_ref::<ListItem>().unwrap();
++        if let Some(rp) = rp_unbind.borrow().as_ref() {
++            rp.unbind(item.position());
++        }
+     });
+ 
+     // A standard ListView natively has no headers, permanently destroying the void.
+@@ -604,6 +619,7 @@ pub fn build(window: &NativeWindow, tx_event: Sender<Event>, _workspace_tetra: &
+         .build();
+ 
+     telehud_box.append(&matrix_scroll);
++    *row_pictures.borrow_mut() = Some(super::browse::RowPictures::attach(&matrix_view, &matrix_scroll));
+     // --- END MATRIX TETRA ---
+ 
+     let context_view = crate::widgets::telemetry::ContextView::new();
+diff --git a/libs/quartzite/src/widgets/model.rs b/libs/quartzite/src/widgets/model.rs
+index 4306bfa96..7d9124a36 100644
+--- a/libs/quartzite/src/widgets/model.rs
++++ b/libs/quartzite/src/widgets/model.rs
+@@ -73,6 +73,10 @@ mod imp_matrix {
+         pub label: RefCell<String>,
+         #[property(get, set)]
+         pub depth: RefCell<u32>,
++        /// FINDERTHUMBS (SR1500): the path's kind from its one `lstat` (`super::KIND_*`), read when the row is
++        /// first bound on screen; [`super::KIND_UNREAD`] until then.
++        #[property(get, set)]
++        pub kind: RefCell<u32>,
+     }
+ 
+     #[glib::object_subclass]
+@@ -135,7 +139,35 @@ impl HistoryObject {
+     }
+ }
+ 
++/// FINDERTHUMBS (SR1500): a [`MatrixNodeObject`]'s `kind`, matrix_core's `Kind` as a property value.
++pub const KIND_UNREAD: u32 = 0;
++pub const KIND_DIR: u32 = 1;
++pub const KIND_FILE: u32 = 2;
++pub const KIND_LINK: u32 = 3;
++pub const KIND_OTHER: u32 = 4;
++
+ impl MatrixNodeObject {
++    /// The path's kind, once read (`None` while [`KIND_UNREAD`]).
++    pub fn entry_kind(&self) -> Option<matrix_core::Kind> {
++        match self.kind() {
++            KIND_DIR => Some(matrix_core::Kind::Dir),
++            KIND_FILE => Some(matrix_core::Kind::File),
++            KIND_LINK => Some(matrix_core::Kind::Symlink),
++            KIND_OTHER => Some(matrix_core::Kind::Other),
++            _ => None,
++        }
++    }
++
++    /// Record the path's kind.
++    pub fn set_entry_kind(&self, k: matrix_core::Kind) {
++        self.set_kind(match k {
++            matrix_core::Kind::Dir => KIND_DIR,
++            matrix_core::Kind::File => KIND_FILE,
++            matrix_core::Kind::Symlink => KIND_LINK,
++            matrix_core::Kind::Other => KIND_OTHER,
++        });
++    }
++
+     pub fn new(id: &str, label: &str, depth: u32) -> Self {
+         glib::Object::builder()
+             .property("id", id)
+@@ -144,3 +176,20 @@ impl MatrixNodeObject {
+             .build()
+     }
+ }
++
++#[cfg(test)]
++mod finderthumbs_tests {
++    use super::*;
++
++    /// FINDERTHUMBS (SR1500): the row's kind (its one lstat) is kept on the object, unread until bound.
++    #[test]
++    fn finderthumbs_row_kind_is_kept_on_the_object() {
++        let o = MatrixNodeObject::new("src/a.jpg", "a.jpg", 1);
++        assert_eq!((o.kind(), o.entry_kind()), (KIND_UNREAD, None));
++        for k in [matrix_core::Kind::File, matrix_core::Kind::Dir, matrix_core::Kind::Symlink, matrix_core::Kind::Other] {
++            o.set_entry_kind(k);
++            assert_eq!(o.entry_kind(), Some(k));
++        }
++        assert_eq!(o.label(), "a.jpg");
++    }
++}

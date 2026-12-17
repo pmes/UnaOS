@@ -1,0 +1,132 @@
+PHASES checker-420-base.jpg 3000x2000 [2x2] prog=false file=1347824 B: entropy 14.121695ms; IDCT 10.142276ms; upsample 2.760665ms; convert+RGBA 13.143943ms (reconstruct whole 26.046884ms); held: coefs 12032000 B, planes 6016000 B, upsampled 6000000 B, RGBA 24000000 B
+PLANE checker-420-base.jpg comp 0 4x4 (1/2 of this plane): vs box average of its full IDCT: max 1, mean 0.500
+PLANE checker-420-base.jpg comp 0 2x2 (1/4 of this plane): vs box average of its full IDCT: max 0, mean 0.000
+PLANE checker-420-base.jpg comp 0 1x1 (1/8 of this plane): vs box average of its full IDCT: max 0, mean 0.000; 1x1 vs the exact clamped block mean: max 0
+ORDER checker-420-base.jpg 1/2: vs the full planes box-averaged THEN converted: max 1, mean 0.375, 0.0000% off by more than 8
+SCALED checker-420-base.jpg 1/2: 1500x1000 reconstruct 7.711169ms, RGBA 6000000 B; vs box average of the full decode: max 1, mean 0.375, 0.0000% of samples off by more than 8
+ORDER checker-420-base.jpg 1/4: vs the full planes box-averaged THEN converted: max 0, mean 0.000, 0.0000% off by more than 8
+SCALED checker-420-base.jpg 1/4: 750x500 reconstruct 2.920263ms, RGBA 1500000 B; vs box average of the full decode: max 0, mean 0.000, 0.0000% of samples off by more than 8
+ORDER checker-420-base.jpg 1/8: vs the full planes box-averaged THEN converted: max 0, mean 0.000, 0.0000% off by more than 8
+SCALED checker-420-base.jpg 1/8: 375x250 reconstruct 799.55µs, RGBA 375000 B; vs box average of the full decode: max 0, mean 0.000, 0.0000% of samples off by more than 8
+PHASES checker-444-base.jpg 3000x2000 [1x1] prog=false file=1347824 B: entropy 12.498608ms; IDCT 9.654397ms; upsample 2.352725ms; convert+RGBA 11.647998ms (reconstruct whole 23.65512ms); held: coefs 12000000 B, planes 6000000 B, upsampled 6000000 B, RGBA 24000000 B
+PLANE checker-444-base.jpg comp 0 4x4 (1/2 of this plane): vs box average of its full IDCT: max 1, mean 0.500
+PLANE checker-444-base.jpg comp 0 2x2 (1/4 of this plane): vs box average of its full IDCT: max 0, mean 0.000
+PLANE checker-444-base.jpg comp 0 1x1 (1/8 of this plane): vs box average of its full IDCT: max 0, mean 0.000; 1x1 vs the exact clamped block mean: max 0
+ORDER checker-444-base.jpg 1/2: vs the full planes box-averaged THEN converted: max 1, mean 0.375, 0.0000% off by more than 8
+SCALED checker-444-base.jpg 1/2: 1500x1000 reconstruct 7.67134ms, RGBA 6000000 B; vs box average of the full decode: max 1, mean 0.375, 0.0000% of samples off by more than 8
+ORDER checker-444-base.jpg 1/4: vs the full planes box-averaged THEN converted: max 0, mean 0.000, 0.0000% off by more than 8
+SCALED checker-444-base.jpg 1/4: 750x500 reconstruct 2.502129ms, RGBA 1500000 B; vs box average of the full decode: max 0, mean 0.000, 0.0000% of samples off by more than 8
+ORDER checker-444-base.jpg 1/8: vs the full planes box-averaged THEN converted: max 0, mean 0.000, 0.0000% off by more than 8
+SCALED checker-444-base.jpg 1/8: 375x250 reconstruct 850.697µs, RGBA 375000 B; vs box average of the full decode: max 0, mean 0.000, 0.0000% of samples off by more than 8
+PHASES grad-420-base.jpg 3000x2000 [2x2,1x1,1x1] prog=false file=63606 B: entropy 4.373421ms; IDCT 7.813913ms; upsample 33.394507ms; convert+RGBA 50.893311ms (reconstruct whole 92.101731ms); held: coefs 18048000 B, planes 9024000 B, upsampled 18000000 B, RGBA 24000000 B
+PLANE grad-420-base.jpg comp 0 4x4 (1/2 of this plane): vs box average of its full IDCT: max 1, mean 0.008
+PLANE grad-420-base.jpg comp 0 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.010
+PLANE grad-420-base.jpg comp 0 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.012; 1x1 vs the exact clamped block mean: max 0
+PLANE grad-420-base.jpg comp 1 4x4 (1/2 of this plane): vs box average of its full IDCT: max 1, mean 0.070
+PLANE grad-420-base.jpg comp 1 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.032
+PLANE grad-420-base.jpg comp 1 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.128; 1x1 vs the exact clamped block mean: max 0
+PLANE grad-420-base.jpg comp 2 4x4 (1/2 of this plane): vs box average of its full IDCT: max 1, mean 0.054
+PLANE grad-420-base.jpg comp 2 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.008
+PLANE grad-420-base.jpg comp 2 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.112; 1x1 vs the exact clamped block mean: max 0
+ORDER grad-420-base.jpg 1/2: vs the full planes box-averaged THEN converted: max 1, mean 0.006, 0.0000% off by more than 8
+SCALED grad-420-base.jpg 1/2: 1500x1000 reconstruct 22.397864ms, RGBA 6000000 B; vs box average of the full decode: max 1, mean 0.006, 0.0000% of samples off by more than 8
+ORDER grad-420-base.jpg 1/4: vs the full planes box-averaged THEN converted: max 3, mean 0.074, 0.0000% off by more than 8
+SCALED grad-420-base.jpg 1/4: 750x500 reconstruct 7.932245ms, RGBA 1500000 B; vs box average of the full decode: max 2, mean 0.081, 0.0000% of samples off by more than 8
+ORDER grad-420-base.jpg 1/8: vs the full planes box-averaged THEN converted: max 2, mean 0.031, 0.0000% off by more than 8
+SCALED grad-420-base.jpg 1/8: 375x250 reconstruct 2.912466ms, RGBA 375000 B; vs box average of the full decode: max 1, mean 0.089, 0.0000% of samples off by more than 8
+PHASES mandel-420-base.jpg 6000x4000 [2x2,1x1,1x1] prog=false file=1370817 B: entropy 32.793316ms; IDCT 42.74287ms; upsample 126.533395ms; convert+RGBA 209.517422ms (reconstruct whole 378.793687ms); held: coefs 72000000 B, planes 36000000 B, upsampled 72000000 B, RGBA 96000000 B
+PLANE mandel-420-base.jpg comp 0 4x4 (1/2 of this plane): vs box average of its full IDCT: max 2, mean 0.037
+PLANE mandel-420-base.jpg comp 0 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.024
+PLANE mandel-420-base.jpg comp 0 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.012; 1x1 vs the exact clamped block mean: max 0
+PLANE mandel-420-base.jpg comp 1 4x4 (1/2 of this plane): vs box average of its full IDCT: max 1, mean 0.045
+PLANE mandel-420-base.jpg comp 1 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.021
+PLANE mandel-420-base.jpg comp 1 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.032; 1x1 vs the exact clamped block mean: max 0
+PLANE mandel-420-base.jpg comp 2 4x4 (1/2 of this plane): vs box average of its full IDCT: max 1, mean 0.058
+PLANE mandel-420-base.jpg comp 2 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.030
+PLANE mandel-420-base.jpg comp 2 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.042; 1x1 vs the exact clamped block mean: max 0
+ORDER mandel-420-base.jpg 1/2: vs the full planes box-averaged THEN converted: max 94, mean 0.312, 1.1064% off by more than 8
+SCALED mandel-420-base.jpg 1/2: 3000x2000 reconstruct 96.988572ms, RGBA 24000000 B; vs box average of the full decode: max 95, mean 0.321, 1.1153% of samples off by more than 8
+ORDER mandel-420-base.jpg 1/4: vs the full planes box-averaged THEN converted: max 38, mean 0.180, 0.3927% off by more than 8
+SCALED mandel-420-base.jpg 1/4: 1500x1000 reconstruct 33.271029ms, RGBA 6000000 B; vs box average of the full decode: max 38, mean 0.205, 0.4043% of samples off by more than 8
+ORDER mandel-420-base.jpg 1/8: vs the full planes box-averaged THEN converted: max 11, mean 0.082, 0.0071% off by more than 8
+SCALED mandel-420-base.jpg 1/8: 750x500 reconstruct 12.468757ms, RGBA 1500000 B; vs box average of the full decode: max 14, mean 0.145, 0.0121% of samples off by more than 8
+PHASES mandel-420-prog.jpg 6000x4000 [2x2,1x1,1x1] prog=true file=1312972 B: entropy 102.783928ms; IDCT 39.392883ms; upsample 115.033725ms; convert+RGBA 212.455235ms (reconstruct whole 366.881843ms); held: coefs 72000000 B, planes 36000000 B, upsampled 72000000 B, RGBA 96000000 B
+PLANE mandel-420-prog.jpg comp 0 4x4 (1/2 of this plane): vs box average of its full IDCT: max 2, mean 0.037
+PLANE mandel-420-prog.jpg comp 0 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.024
+PLANE mandel-420-prog.jpg comp 0 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.012; 1x1 vs the exact clamped block mean: max 0
+PLANE mandel-420-prog.jpg comp 1 4x4 (1/2 of this plane): vs box average of its full IDCT: max 1, mean 0.045
+PLANE mandel-420-prog.jpg comp 1 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.021
+PLANE mandel-420-prog.jpg comp 1 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.032; 1x1 vs the exact clamped block mean: max 0
+PLANE mandel-420-prog.jpg comp 2 4x4 (1/2 of this plane): vs box average of its full IDCT: max 1, mean 0.058
+PLANE mandel-420-prog.jpg comp 2 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.030
+PLANE mandel-420-prog.jpg comp 2 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.042; 1x1 vs the exact clamped block mean: max 0
+ORDER mandel-420-prog.jpg 1/2: vs the full planes box-averaged THEN converted: max 94, mean 0.312, 1.1064% off by more than 8
+SCALED mandel-420-prog.jpg 1/2: 3000x2000 reconstruct 96.973185ms, RGBA 24000000 B; vs box average of the full decode: max 95, mean 0.321, 1.1153% of samples off by more than 8
+ORDER mandel-420-prog.jpg 1/4: vs the full planes box-averaged THEN converted: max 38, mean 0.180, 0.3927% off by more than 8
+SCALED mandel-420-prog.jpg 1/4: 1500x1000 reconstruct 30.182074ms, RGBA 6000000 B; vs box average of the full decode: max 38, mean 0.205, 0.4043% of samples off by more than 8
+ORDER mandel-420-prog.jpg 1/8: vs the full planes box-averaged THEN converted: max 11, mean 0.082, 0.0071% off by more than 8
+SCALED mandel-420-prog.jpg 1/8: 750x500 reconstruct 11.540726ms, RGBA 1500000 B; vs box average of the full decode: max 14, mean 0.145, 0.0121% of samples off by more than 8
+PHASES mandel-422-base.jpg 6000x4000 [2x1,1x1,1x1] prog=false file=1756827 B: entropy 40.637772ms; IDCT 51.178385ms; upsample 78.055941ms; convert+RGBA 225.349156ms (reconstruct whole 354.583482ms); held: coefs 96000000 B, planes 48000000 B, upsampled 72000000 B, RGBA 96000000 B
+PLANE mandel-422-base.jpg comp 0 4x4 (1/2 of this plane): vs box average of its full IDCT: max 2, mean 0.037
+PLANE mandel-422-base.jpg comp 0 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.024
+PLANE mandel-422-base.jpg comp 0 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.012; 1x1 vs the exact clamped block mean: max 0
+PLANE mandel-422-base.jpg comp 1 4x4 (1/2 of this plane): vs box average of its full IDCT: max 2, mean 0.040
+PLANE mandel-422-base.jpg comp 1 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.020
+PLANE mandel-422-base.jpg comp 1 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.031; 1x1 vs the exact clamped block mean: max 0
+PLANE mandel-422-base.jpg comp 2 4x4 (1/2 of this plane): vs box average of its full IDCT: max 1, mean 0.052
+PLANE mandel-422-base.jpg comp 2 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.028
+PLANE mandel-422-base.jpg comp 2 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.042; 1x1 vs the exact clamped block mean: max 0
+ORDER mandel-422-base.jpg 1/2: vs the full planes box-averaged THEN converted: max 103, mean 0.486, 1.4962% off by more than 8
+SCALED mandel-422-base.jpg 1/2: 3000x2000 reconstruct 98.380821ms, RGBA 24000000 B; vs box average of the full decode: max 102, mean 0.485, 1.4906% of samples off by more than 8
+ORDER mandel-422-base.jpg 1/4: vs the full planes box-averaged THEN converted: max 93, mean 0.632, 1.9326% off by more than 8
+SCALED mandel-422-base.jpg 1/4: 1500x1000 reconstruct 31.886234ms, RGBA 6000000 B; vs box average of the full decode: max 93, mean 0.636, 1.9055% of samples off by more than 8
+ORDER mandel-422-base.jpg 1/8: vs the full planes box-averaged THEN converted: max 98, mean 0.924, 2.5685% off by more than 8
+SCALED mandel-422-base.jpg 1/8: 750x500 reconstruct 12.576586ms, RGBA 1500000 B; vs box average of the full decode: max 98, mean 0.930, 2.5361% of samples off by more than 8
+PHASES mandel-444-base.jpg 6000x4000 [1x1,1x1,1x1] prog=false file=2429093 B: entropy 57.702503ms; IDCT 75.164354ms; upsample 19.464085ms; convert+RGBA 212.758227ms (reconstruct whole 307.386666ms); held: coefs 144000000 B, planes 72000000 B, upsampled 72000000 B, RGBA 96000000 B
+PLANE mandel-444-base.jpg comp 0 4x4 (1/2 of this plane): vs box average of its full IDCT: max 2, mean 0.037
+PLANE mandel-444-base.jpg comp 0 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.024
+PLANE mandel-444-base.jpg comp 0 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.012; 1x1 vs the exact clamped block mean: max 0
+PLANE mandel-444-base.jpg comp 1 4x4 (1/2 of this plane): vs box average of its full IDCT: max 4, mean 0.033
+PLANE mandel-444-base.jpg comp 1 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.017
+PLANE mandel-444-base.jpg comp 1 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.024; 1x1 vs the exact clamped block mean: max 0
+PLANE mandel-444-base.jpg comp 2 4x4 (1/2 of this plane): vs box average of its full IDCT: max 4, mean 0.042
+PLANE mandel-444-base.jpg comp 2 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.022
+PLANE mandel-444-base.jpg comp 2 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.035; 1x1 vs the exact clamped block mean: max 0
+ORDER mandel-444-base.jpg 1/2: vs the full planes box-averaged THEN converted: max 7, mean 0.062, 0.0000% off by more than 8
+SCALED mandel-444-base.jpg 1/2: 3000x2000 reconstruct 113.08799ms, RGBA 24000000 B; vs box average of the full decode: max 16, mean 0.081, 0.0012% of samples off by more than 8
+ORDER mandel-444-base.jpg 1/4: vs the full planes box-averaged THEN converted: max 3, mean 0.036, 0.0000% off by more than 8
+SCALED mandel-444-base.jpg 1/4: 1500x1000 reconstruct 35.88601ms, RGBA 6000000 B; vs box average of the full decode: max 8, mean 0.086, 0.0000% of samples off by more than 8
+ORDER mandel-444-base.jpg 1/8: vs the full planes box-averaged THEN converted: max 3, mean 0.039, 0.0000% off by more than 8
+SCALED mandel-444-base.jpg 1/8: 750x500 reconstruct 16.022263ms, RGBA 1500000 B; vs box average of the full decode: max 6, mean 0.124, 0.0000% of samples off by more than 8
+PHASES noise-420-base.jpg 6000x4000 [2x2,1x1,1x1] prog=false file=17630405 B: entropy 150.424027ms; IDCT 60.12976ms; upsample 113.101483ms; convert+RGBA 201.862175ms (reconstruct whole 375.093418ms); held: coefs 72000000 B, planes 36000000 B, upsampled 72000000 B, RGBA 96000000 B
+PLANE noise-420-base.jpg comp 0 4x4 (1/2 of this plane): vs box average of its full IDCT: max 4, mean 0.198
+PLANE noise-420-base.jpg comp 0 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.102
+PLANE noise-420-base.jpg comp 0 1x1 (1/8 of this plane): vs box average of its full IDCT: max 0, mean 0.000; 1x1 vs the exact clamped block mean: max 0
+PLANE noise-420-base.jpg comp 1 4x4 (1/2 of this plane): vs box average of its full IDCT: max 1, mean 0.223
+PLANE noise-420-base.jpg comp 1 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.124
+PLANE noise-420-base.jpg comp 1 1x1 (1/8 of this plane): vs box average of its full IDCT: max 0, mean 0.000; 1x1 vs the exact clamped block mean: max 0
+PLANE noise-420-base.jpg comp 2 4x4 (1/2 of this plane): vs box average of its full IDCT: max 1, mean 0.018
+PLANE noise-420-base.jpg comp 2 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.280
+PLANE noise-420-base.jpg comp 2 1x1 (1/8 of this plane): vs box average of its full IDCT: max 0, mean 0.000; 1x1 vs the exact clamped block mean: max 0
+ORDER noise-420-base.jpg 1/2: vs the full planes box-averaged THEN converted: max 5, mean 0.165, 0.0000% off by more than 8
+SCALED noise-420-base.jpg 1/2: 3000x2000 reconstruct 104.679585ms, RGBA 24000000 B; vs box average of the full decode: max 64, mean 8.156, 35.0747% of samples off by more than 8
+ORDER noise-420-base.jpg 1/4: vs the full planes box-averaged THEN converted: max 3, mean 0.154, 0.0000% off by more than 8
+SCALED noise-420-base.jpg 1/4: 1500x1000 reconstruct 30.139363ms, RGBA 6000000 B; vs box average of the full decode: max 55, mean 10.213, 44.5380% of samples off by more than 8
+ORDER noise-420-base.jpg 1/8: vs the full planes box-averaged THEN converted: max 2, mean 0.170, 0.0000% off by more than 8
+SCALED noise-420-base.jpg 1/8: 750x500 reconstruct 11.080538ms, RGBA 1500000 B; vs box average of the full decode: max 44, mean 10.739, 47.0460% of samples off by more than 8
+PHASES noise-420-prog.jpg 6000x4000 [2x2,1x1,1x1] prog=true file=19214225 B: entropy 525.115945ms; IDCT 73.223007ms; upsample 116.266894ms; convert+RGBA 204.507833ms (reconstruct whole 393.997734ms); held: coefs 72000000 B, planes 36000000 B, upsampled 72000000 B, RGBA 96000000 B
+PLANE noise-420-prog.jpg comp 0 4x4 (1/2 of this plane): vs box average of its full IDCT: max 3, mean 0.147
+PLANE noise-420-prog.jpg comp 0 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.063
+PLANE noise-420-prog.jpg comp 0 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.052; 1x1 vs the exact clamped block mean: max 0
+PLANE noise-420-prog.jpg comp 1 4x4 (1/2 of this plane): vs box average of its full IDCT: max 1, mean 0.153
+PLANE noise-420-prog.jpg comp 1 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.066
+PLANE noise-420-prog.jpg comp 1 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.050; 1x1 vs the exact clamped block mean: max 0
+PLANE noise-420-prog.jpg comp 2 4x4 (1/2 of this plane): vs box average of its full IDCT: max 2, mean 0.146
+PLANE noise-420-prog.jpg comp 2 2x2 (1/4 of this plane): vs box average of its full IDCT: max 1, mean 0.065
+PLANE noise-420-prog.jpg comp 2 1x1 (1/8 of this plane): vs box average of its full IDCT: max 1, mean 0.047; 1x1 vs the exact clamped block mean: max 0
+ORDER noise-420-prog.jpg 1/2: vs the full planes box-averaged THEN converted: max 39, mean 2.553, 7.5571% off by more than 8
+SCALED noise-420-prog.jpg 1/2: 3000x2000 reconstruct 121.894654ms, RGBA 24000000 B; vs box average of the full decode: max 43, mean 4.077, 17.7076% of samples off by more than 8
+ORDER noise-420-prog.jpg 1/4: vs the full planes box-averaged THEN converted: max 14, mean 0.839, 0.0201% off by more than 8
+SCALED noise-420-prog.jpg 1/4: 1500x1000 reconstruct 36.816193ms, RGBA 6000000 B; vs box average of the full decode: max 28, mean 3.355, 15.9185% of samples off by more than 8
+ORDER noise-420-prog.jpg 1/8: vs the full planes box-averaged THEN converted: max 5, mean 0.315, 0.0000% off by more than 8
+SCALED noise-420-prog.jpg 1/8: 750x500 reconstruct 14.047212ms, RGBA 1500000 B; vs box average of the full decode: max 20, mean 3.218, 16.3267% of samples off by more than 8

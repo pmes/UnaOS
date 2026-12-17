@@ -1,0 +1,5 @@
+JPEG-DCT-SCALE SR1490: the card's picture of a JPEG before (the full decode, then the box) and after (decode_scaled), release, counting allocator
+BEFORE-AFTER photo.jpg (17630405 B): before 160x106 picture in 631.365463ms, peak 240001069 B; after 160x106 picture in 168.071895ms, peak 30381642 B
+BEFORE-AFTER old-cap-8192x4096-photo (6349371 B): before 160x80 picture in 774.124161ms, peak 335545184 B; after 160x80 picture in 106.891817ms, peak 24176195 B
+BEFORE-AFTER 100mpx-12000x8334-dc (1728867 B): before Nothing(TooLarge) in 5.694µs, peak 4444 B; after 160x111 picture in 121.742304ms, peak 55522651 B
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.16s

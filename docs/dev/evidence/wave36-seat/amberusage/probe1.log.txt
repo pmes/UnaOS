@@ -1,0 +1,16 @@
+171 |         use crypto_core::Digest as _;
+BLOCK_SIZE=4096 block_count=2048 free=1969 reserve=64
+a inode_block=Some(18)
+[UNAFS] Broadcasting event to 'system/fs/change': FileEvent { path: "inode:6", event: "Unlinked:a" }
+unlink plain 3 blocks: delta=4
+versions=[VersionInfo { n: 0, seq: 2, mtime: 1797262336, size: 16384, kept_blocks: 1 }, VersionInfo { n: 1, seq: 1, mtime: 1797262336, size: 16384, kept_blocks: 1 }]
+ ring seq=1 kept=1 ext=[Extent { logical_offset: 0, physical_block: 2, length: 4096 }, Extent { logical_offset: 4096, physical_block: 13, length: 8192 }, Extent { logical_offset: 12288, physical_block: 22, length: 4096 }]
+ ring seq=2 kept=1 ext=[Extent { logical_offset: 0, physical_block: 3, length: 4096 }, Extent { logical_offset: 4096, physical_block: 13, length: 8192 }, Extent { logical_offset: 12288, physical_block: 22, length: 4096 }]
+ live=[Extent { logical_offset: 0, physical_block: 3, length: 4096 }, Extent { logical_offset: 4096, physical_block: 11, length: 4096 }, Extent { logical_offset: 8192, physical_block: 14, length: 4096 }, Extent { logical_offset: 12288, physical_block: 22, length: 4096 }]
+[UNAFS] Broadcasting event to 'system/fs/change': FileEvent { path: "inode:7", event: "Unlinked:b" }
+unlink versioned (live 4, kept 1+1): delta=7
+fill stop NoSpace free=0
+c versions=[] free=0
+write r=Err(NoSpace) again=None free_now=0
+flip=Ok(())
+after drop: delta=0 versions=[]

@@ -1,0 +1,38 @@
+use unafs::{MemDevice, UnaFS, BLOCK_SIZE};
+const BS: usize = BLOCK_SIZE as usize;
+// Build a volume, a target file of `pre` blocks, fill to exactly `free` free blocks; then run `op`; report landed?
+fn trial(versioning: bool, pre: usize, free: u64, op: &str, k: usize) -> (bool, u64) {
+    let mut fs = UnaFS::format(MemDevice::new(), 8).unwrap();
+    fs.set_versioning(false);
+    let r = fs.resolve_path("/").unwrap();
+    let t = fs.create_file(r, "t".into()).unwrap();
+    if pre > 0 { fs.write_data(t, 0, &vec![1u8; pre * BS]).unwrap(); }
+    let g = fs.create_file(r, "fill".into()).unwrap();
+    let mut off = 0u64;
+    while fs.free_blocks() > free { if fs.write_data(g, off, &vec![2u8; BS]).is_err() { break; } off += BLOCK_SIZE; }
+    if fs.free_blocks() != free { return (false, u64::MAX); }
+    fs.set_versioning(versioning);
+    let f0 = fs.free_blocks();
+    let ok = match op {
+        "append" => fs.write_data(t, (pre * BS) as u64, &vec![3u8; k * BS]).is_ok(),
+        "overwrite" => fs.write_data(t, 0, &vec![3u8; k * BS]).is_ok(),
+        "truncate" => fs.truncate_data(t, ((pre + k) * BS) as u64).is_ok(),
+        _ => unreachable!(),
+    };
+    (ok, f0)
+}
+fn main() {
+    for (op, pre) in [("append", 3usize), ("overwrite", 6), ("truncate", 3)] {
+        for v in [false, true] {
+            for k in [1usize, 4, 10] {
+                let mut lands_at = None;
+                for free in 1..(k as u64 + 6) {
+                    let (ok, f0) = trial(v, pre, free, op, k);
+                    if f0 == u64::MAX { continue; }
+                    if ok && lands_at.is_none() { lands_at = Some(free); }
+                }
+                println!("op={op} versioning={v} k={k} lands_from_free={lands_at:?}");
+            }
+        }
+    }
+}

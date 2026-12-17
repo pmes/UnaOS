@@ -67,6 +67,9 @@ impl Files for MemFiles {
     fn remove(&mut self, name: &str) -> Result<(), String> {
         self.0.borrow_mut().remove(name).map(|_| ()).ok_or_else(|| format!("{name}: not there"))
     }
+    fn len(&mut self, name: &str) -> Option<u64> {
+        self.0.borrow().get(name).map(|v| v.len() as u64) // STRIAEXPORT-FIT (SR1459): what a full volume's stop removed
+    }
 }
 
 impl MemFiles {

@@ -1,0 +1,9 @@
+test extensions_key_is_the_registry_literal
+test tests::elf_split_reads_the_loaders_parse
+test tests::extensions_listed_and_user_lists
+test tests::magics_in_order
+test tests::mime_one_rows
+test tests::strings_are_the_cores_own
+test tests::table_answers
+test tests::table_is_a_function
+test tests::text_heads

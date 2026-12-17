@@ -126,6 +126,7 @@ pub const WORDS: &[Word] = &[
     Word { name: "pass", spell: &["--pass"], arg: Arg::Text, value: "1|2", roads: (false, true), help: "run one pass of a two-pass export, its records in the --stats file" },
     Word { name: "stats", spell: &["--stats"], arg: Arg::Text, value: "<file>", roads: (false, true), help: "the two-pass records' file for --pass" },
     Word { name: "scale", spell: &["scale", "--scale"], arg: Arg::U32, value: "N", roads: (true, true), help: "make the picture N times smaller" },
+    Word { name: "skip-space-check", spell: &["skip-space-check", "--skip-space-check"], arg: Arg::None, value: "", roads: (true, true), help: "start even when the space check says it will not fit" },
     Word { name: "range", spell: &["range"], arg: Arg::Text, value: "IN..OUT", roads: (true, false), help: "export these frames or timecodes instead of the marked range" },
     Word { name: "all", spell: &["--all"], arg: Arg::None, value: "", roads: (true, false), help: "export the whole timeline, not the marked range" },
 ];
@@ -257,11 +258,13 @@ pub struct Choice {
     pub overrides: Vec<String>,
     /// Each word the preset replaced (written before it).
     pub replaced: Vec<String>,
+    /// STRIAEXPORT-FIT (SR1459): `skip-space-check`: start even when the space check refuses.
+    pub skip_space: bool,
 }
 
 impl Default for Choice {
     fn default() -> Self {
-        Choice { video: "h264", h264: H264Opts::default(), audio: AudioOut::Wav, container: Container::Mp4, fragmented: false, scale: 1, two_pass: TwoPass::Off, all: false, range: None, dir: None, preset: None, overrides: Vec::new(), replaced: Vec::new() }
+        Choice { video: "h264", h264: H264Opts::default(), audio: AudioOut::Wav, container: Container::Mp4, fragmented: false, scale: 1, two_pass: TwoPass::Off, all: false, range: None, dir: None, preset: None, overrides: Vec::new(), replaced: Vec::new(), skip_space: false }
     }
 }
 
@@ -596,6 +599,7 @@ fn apply(p: &mut Parse, r: &'static Word, w: &str, v: Option<&str>, presets: &'s
         }
         "range" => p.c.range = Some(val.to_string()),
         "all" => p.c.all = true,
+        "skip-space-check" => p.c.skip_space = true,
         _ => {}
     }
     Ok(())
@@ -757,6 +761,12 @@ impl Choice {
         Some(bytes(kbps) + audio)
     }
 
+    /// STRIAEXPORT-FIT (SR1459): what this choice will write: `frames` pictures at `raster` over `ticks` of `tb`, the mix
+    /// `audio_fmt` ([`crate::fit::Size::of`]).
+    pub fn size(&self, frames: u64, raster: (u32, u32), ticks: u64, tb: Timebase, audio_fmt: Option<(u32, u16)>) -> crate::fit::Size {
+        crate::fit::Size::of(self.video, &self.h264, self.audio, self.scale, frames, raster, ticks, tb, audio_fmt)
+    }
+
     /// The choice as the face's words (no preset: its values spelled out), which [`parse`] reads back to the same values.
     pub fn argv(&self) -> Vec<String> {
         let o = &self.h264;
@@ -787,7 +797,7 @@ impl Choice {
         if self.scale != 1 {
             kv("scale", self.scale.to_string());
         }
-        for (on, w) in [(o.hrd, "hrd"), (self.two_pass != TwoPass::Off, "two-pass"), (self.container == Container::Mkv, "mkv"), (self.fragmented, "crash-safe"), (self.all, "--all")] {
+        for (on, w) in [(o.hrd, "hrd"), (self.two_pass != TwoPass::Off, "two-pass"), (self.container == Container::Mkv, "mkv"), (self.fragmented, "crash-safe"), (self.skip_space, "skip-space-check"), (self.all, "--all")] {
             if on {
                 v.push(w.to_string());
             }
@@ -837,6 +847,9 @@ impl Choice {
         }
         if self.fragmented {
             s += " crash-safe";
+        }
+        if self.skip_space {
+            s += " skip-space-check";
         }
         match self.preset {
             None => s,

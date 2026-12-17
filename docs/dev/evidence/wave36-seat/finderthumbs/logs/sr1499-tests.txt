@@ -1,0 +1,24 @@
+FINDERTHUMBS SR1499: cargo test -p matrix (the whole suite)
+     Running unittests src/lib.rs 
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/core_kats.rs 
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/finder.rs 
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/finder_bus.rs 
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/genesis.rs 
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/thumb_service.rs 
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 50.55s
+     Running tests/thumbs.rs 
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.24s
+     Running tests/usage_view.rs 
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+the scroll simulation (finderthumbs_scroll_5000_photos, debug build), two runs:
+FINDERTHUMBS scroll: 5000 rows, longest frame of asks 452.972µs; asked at the rest 30; runs while scrolling 3; bottom 30 filled in 1.224339936s after stopping; worker runs 33 dropped 1 max_running 1
+FINDERTHUMBS scroll: 5000 rows, longest frame of asks 178.867µs; asked at the rest 30; runs while scrolling 3; bottom 30 filled in 1.208115579s after stopping; worker runs 33 dropped 1 max_running 1
+
+the design's probe for comparison (release, no settle, FIFO): longest frame of asks 108 us; 1,472 thumbnails made, 497 dropped; the bottom's 30 filled 177 ms after stopping

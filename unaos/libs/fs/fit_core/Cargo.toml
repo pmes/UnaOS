@@ -1,0 +1,13 @@
+[package]
+name = "fit_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "The fit check's O(1) rule (R141): will a job of so many bytes fit in a volume's free blocks, conservatively, and the plain words a person reads for the answer. No dependencies."
+
+# STRIAEXPORT-FIT (LEDGER SR1459). CHARTER: Amber Bytes — shared-core. The O(1) arithmetic and the unit words of
+# usage_core's fit check, moved to a leaf so a job that only needs the comparison (Stria's export, export_core) does
+# not link the usage model's tree (matrix_core, type_core, trash_core, palette_core, una-abi). usage_core re-exports
+# every item here and its `fit` calls this rule: ONE rule. `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, no deps.
+
+[dependencies]

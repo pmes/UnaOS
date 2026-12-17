@@ -167,13 +167,16 @@ dependencies = [
  "clap",
  "hex",
  "indicatif",
+ "matrix",
  "memchr",
  "memmap2",
+ "pixel_core",
  "rand 0.10.3",
  "serde",
  "serde_json",
  "sha2",
  "unafs",
+ "usage_core",
 ]
 
 [[package]]
@@ -1517,6 +1520,7 @@ version = "0.1.0"
 dependencies = [
  "audio_core",
  "demux_core",
+ "fit_core",
  "h264enc_core",
  "pixel_core",
  "timeline_core",
@@ -1629,6 +1633,10 @@ name = "find-msvc-tools"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
+
+[[package]]
+name = "fit_core"
+version = "0.1.0"
 
 [[package]]
 name = "flate2"
@@ -2915,17 +2923,21 @@ dependencies = [
  "async-channel",
  "bandy",
  "elessar",
+ "font_core",
  "glib",
  "gneiss_pal",
  "gtk4",
  "log",
  "matrix_core",
+ "rustix",
  "serde",
  "tempfile",
+ "thumb_core",
  "tokio",
  "trash_core",
  "una-abi",
  "unafs",
+ "usage_core",
 ]
 
 [[package]]
@@ -3120,6 +3132,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 name = "nle"
 version = "0.1.0"
 dependencies = [
+ "fit_core",
  "stria",
  "timeline_core",
 ]
@@ -4764,10 +4777,12 @@ dependencies = [
  "bandy",
  "demux_core",
  "export_core",
+ "fit_core",
  "gneiss_pal",
  "h264enc_core",
  "log",
  "resonance",
+ "rustix",
  "text_host",
  "timeline_core",
  "tokio",
@@ -4990,6 +5005,18 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "thumb_core"
+version = "0.1.0"
+dependencies = [
+ "audio_core",
+ "demux_core",
+ "gneiss_pal",
+ "pixel_core",
+ "timeline_core",
+ "yuv_core",
 ]
 
 [[package]]
@@ -5346,6 +5373,23 @@ name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+
+[[package]]
+name = "usage_core"
+version = "0.1.0"
+dependencies = [
+ "crypto_core",
+ "fit_core",
+ "font_core",
+ "matrix_core",
+ "palette_core",
+ "pixel_core",
+ "trash_core",
+ "type_core",
+ "una-abi",
+ "unafs",
+ "usage_core",
+]
 
 [[package]]
 name = "usbnet_core"

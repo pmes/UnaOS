@@ -1,0 +1,5 @@
++ 2026-12-16T21:52:06Z load=4.58 5.16 tree=536a8a797 st cargo test --offline -p demux_core --test samples
+test fragmented_avc_structure ... ok
+test sha256_kat ... ok
+test oracle_public_samples_and_remuxes ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

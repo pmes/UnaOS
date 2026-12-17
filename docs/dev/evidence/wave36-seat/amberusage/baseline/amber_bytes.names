@@ -1,0 +1,14 @@
+test bus_wire_end_to_end
+test card_end_to_end
+test disks::tests::macos_disks_from_plists
+test disks::tests::plist_parses_diskutil_shapes
+test disks::tests::synthetic_sysfs
+test dry_run_and_size_bound_signature
+test gpt_tests::gpt_show_reads_the_golden_card
+test layout::tests::card_layout_is_the_golden_plan
+test layout::tests::sizes_and_refusals
+test policy::tests::block_devices_need_both_keys
+test policy::tests::images_yes_everything_else_no
+test python_fixture_verifies_and_is_healthy
+test recover_end_to_end
+test signer::tests::sha256_known_answers

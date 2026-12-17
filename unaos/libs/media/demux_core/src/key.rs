@@ -19,6 +19,9 @@ pub fn duration_ns(d: &Demuxer, tracks: &[usize]) -> Option<u64> {
 /// keyframe when `t_ns` precedes them all): an indexed reel first reads the span holding `t_ns` into a share of the
 /// demuxer (no byte copy; the caller's cursor and window untouched). `None`: no such track, or the span would not load.
 pub fn keyframe_ns(d: &Demuxer, track: usize, t_ns: i64) -> Option<i64> {
+    if d.paged() {
+        return d.keyframe_at_or_before(track, t_ns).ok().flatten().map(|(_, p)| p); // DEMUX-READ-TABLE (SR1477): whole, from memory
+    }
     let key = if d.indexed() {
         let mut c = d.share();
         c.load_at(track, t_ns).ok()?;

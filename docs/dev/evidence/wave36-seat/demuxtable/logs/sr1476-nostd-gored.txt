@@ -1,0 +1,6 @@
++ 2026-12-16T23:04:25Z load=3.79 cargo check -p demux_core
+    Checking demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+error[E0433]: cannot find module or crate `std` in this scope
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `demux_core` (lib) due to 1 previous error; 1 warning emitted
+rc=101

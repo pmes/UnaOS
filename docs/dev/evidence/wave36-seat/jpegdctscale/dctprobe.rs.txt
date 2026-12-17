@@ -1,0 +1,318 @@
+// THROWAWAY (JPEG-DCT-SCALE MEASURE): never committed. Times the decoder's phases, measures its memory, and
+// prototypes libjpeg 6b's reduced IDCTs (jidctred.c: 4x4, 2x2, 1x1) against a box average of the full decode.
+extern crate std;
+use std::time::Instant;
+use std::vec;
+use std::vec::Vec;
+use std::{format, println};
+use std::string::String;
+
+use super::*;
+
+const F_0_211164243: i32 = 1730;
+const F_0_509795579: i32 = 4176;
+const F_0_601344887: i32 = 4926;
+const F_0_720959822: i32 = 5906;
+const F_0_765366865: i32 = 6270;
+const F_0_850430095: i32 = 6967;
+const F_0_899976223: i32 = 7373;
+const F_1_061594337: i32 = 8697;
+const F_1_272758580: i32 = 10426;
+const F_1_451774981: i32 = 11893;
+const F_1_847759065: i32 = 15137;
+const F_2_172734803: i32 = 17799;
+const F_2_562915447: i32 = 20995;
+const F_3_624509785: i32 = 29692;
+
+fn clampc(v: i32) -> u8 {
+    (v + 128).clamp(0, 255) as u8
+}
+
+/// jidctred.c jpeg_idct_4x4.
+fn idct4(coef: &[i16], q: &[u16; 64], out: &mut [u8], stride: usize) {
+    let mut ws = [0i32; 32];
+    let dq = |i: usize| coef[i] as i32 * q[i] as i32;
+    for col in 0..8 {
+        if col == 4 {
+            continue;
+        }
+        if [1, 2, 3, 5, 6, 7].iter().all(|&r| coef[r * 8 + col] == 0) {
+            let dc = dq(col) << PASS1_BITS;
+            for r in 0..4 {
+                ws[r * 8 + col] = dc;
+            }
+            continue;
+        }
+        let tmp0 = dq(col) << (CONST_BITS + 1);
+        let tmp2 = dq(2 * 8 + col) * F_1_847759065 + dq(6 * 8 + col) * -F_0_765366865;
+        let (tmp10, tmp12) = (tmp0 + tmp2, tmp0 - tmp2);
+        let (z1, z2, z3, z4) = (dq(7 * 8 + col), dq(5 * 8 + col), dq(3 * 8 + col), dq(8 + col));
+        let t0 = z1 * -F_0_211164243 + z2 * F_1_451774981 + z3 * -F_2_172734803 + z4 * F_1_061594337;
+        let t2 = z1 * -F_0_509795579 + z2 * -F_0_601344887 + z3 * F_0_899976223 + z4 * F_2_562915447;
+        let n = CONST_BITS - PASS1_BITS + 1;
+        ws[col] = descale(tmp10 + t2, n);
+        ws[3 * 8 + col] = descale(tmp10 - t2, n);
+        ws[8 + col] = descale(tmp12 + t0, n);
+        ws[2 * 8 + col] = descale(tmp12 - t0, n);
+    }
+    for row in 0..4 {
+        let w = &ws[row * 8..row * 8 + 8];
+        let o = &mut out[row * stride..row * stride + 4];
+        if [1, 2, 3, 5, 6, 7].iter().all(|&i| w[i] == 0) {
+            o.fill(clampc(descale(w[0], PASS1_BITS + 3)));
+            continue;
+        }
+        let tmp0 = w[0] << (CONST_BITS + 1);
+        let tmp2 = w[2] * F_1_847759065 + w[6] * -F_0_765366865;
+        let (tmp10, tmp12) = (tmp0 + tmp2, tmp0 - tmp2);
+        let (z1, z2, z3, z4) = (w[7], w[5], w[3], w[1]);
+        let t0 = z1 * -F_0_211164243 + z2 * F_1_451774981 + z3 * -F_2_172734803 + z4 * F_1_061594337;
+        let t2 = z1 * -F_0_509795579 + z2 * -F_0_601344887 + z3 * F_0_899976223 + z4 * F_2_562915447;
+        let n = CONST_BITS + PASS1_BITS + 3 + 1;
+        o[0] = clampc(descale(tmp10 + t2, n));
+        o[3] = clampc(descale(tmp10 - t2, n));
+        o[1] = clampc(descale(tmp12 + t0, n));
+        o[2] = clampc(descale(tmp12 - t0, n));
+    }
+}
+
+/// jidctred.c jpeg_idct_2x2.
+fn idct2(coef: &[i16], q: &[u16; 64], out: &mut [u8], stride: usize) {
+    let mut ws = [0i32; 16];
+    let dq = |i: usize| coef[i] as i32 * q[i] as i32;
+    for col in 0..8 {
+        if col == 2 || col == 4 || col == 6 {
+            continue;
+        }
+        if [1, 3, 5, 7].iter().all(|&r| coef[r * 8 + col] == 0) {
+            let dc = dq(col) << PASS1_BITS;
+            ws[col] = dc;
+            ws[8 + col] = dc;
+            continue;
+        }
+        let tmp10 = dq(col) << (CONST_BITS + 2);
+        let t0 = dq(7 * 8 + col) * -F_0_720959822 + dq(5 * 8 + col) * F_0_850430095 + dq(3 * 8 + col) * -F_1_272758580 + dq(8 + col) * F_3_624509785;
+        let n = CONST_BITS - PASS1_BITS + 2;
+        ws[col] = descale(tmp10 + t0, n);
+        ws[8 + col] = descale(tmp10 - t0, n);
+    }
+    for row in 0..2 {
+        let w = &ws[row * 8..row * 8 + 8];
+        let tmp10 = w[0] << (CONST_BITS + 2);
+        let t0 = w[7] * -F_0_720959822 + w[5] * F_0_850430095 + w[3] * -F_1_272758580 + w[1] * F_3_624509785;
+        let n = CONST_BITS + PASS1_BITS + 3 + 2;
+        out[row * stride] = clampc(descale(tmp10 + t0, n));
+        out[row * stride + 1] = clampc(descale(tmp10 - t0, n));
+    }
+}
+
+/// jidctred.c jpeg_idct_1x1.
+fn idct1(coef: &[i16], q: &[u16; 64], out: &mut [u8], _stride: usize) {
+    out[0] = clampc(descale(coef[0] as i32 * q[0] as i32, 3));
+}
+
+/// One component's plane with `k` samples a block side (8: the full islow).
+fn plane_k(c: &Component, q: &[u16; 64], k: usize) -> Vec<u8> {
+    let stride = c.pbw * k;
+    let mut out = vec![0u8; stride * c.pbh * k];
+    for by in 0..c.bh {
+        for bx in 0..c.bw {
+            let off = (by * c.pbw + bx) * 64;
+            let o = &mut out[by * k * stride + bx * k..];
+            let co = &c.coefs[off..off + 64];
+            match k {
+                8 => idct_islow(co, q, o, stride),
+                4 => idct4(co, q, o, stride),
+                2 => idct2(co, q, o, stride),
+                _ => idct1(co, q, o, stride),
+            }
+        }
+    }
+    out
+}
+
+/// The scaled decode at 1/s: every component at the luma's scaled resolution, chroma by its own k (nearest in a
+/// leftover direction), converted by the one yuv_core call. Returns (w, h, rgba).
+fn scaled(f: &Frame, qt: &[[u16; 64]; 4], s: usize) -> (usize, usize, Vec<u8>) {
+    let (w, h) = (f.width.div_ceil(s), f.height.div_ceil(s));
+    let mut planes = Vec::new();
+    for c in &f.comps {
+        let (fx, fy) = (f.hmax / c.h, f.vmax / c.v);
+        // samples per block side for this component: 8 / s * its subsampling (capped at 8); leftover factor replicated.
+        let kx = (8 * fx / s).min(8);
+        let ky = (8 * fy / s).min(8);
+        let k = kx.min(ky);
+        let p = plane_k(c, &qt[c.tq], k);
+        let stride = c.pbw * k;
+        // each output pixel (x, y) maps to this plane at (x * k / (8 * fx / s)...) i.e. x / rx with rx = (8*fx/s)/k pixels per sample
+        let rx = (8 * fx).div_ceil(s) / k.max(1);
+        let ry = (8 * fy).div_ceil(s) / k.max(1);
+        let (rx, ry) = (rx.max(1), ry.max(1));
+        // output pixels per plane sample: s_out = (8*fx/s)/k when >= 1
+        let px = ((8 * fx) as f64 / s as f64 / k as f64).max(1.0) as usize;
+        let py = ((8 * fy) as f64 / s as f64 / k as f64).max(1.0) as usize;
+        let _ = (rx, ry);
+        let mut o = vec![0u8; w * h];
+        let pw = c.pbw * k;
+        let ph = c.pbh * k;
+        for y in 0..h {
+            let sy = (y / py).min(ph - 1);
+            for x in 0..w {
+                let sx = (x / px).min(pw - 1);
+                o[y * w + x] = p[sy * stride + sx];
+            }
+        }
+        planes.push(o);
+    }
+    let mut rgba = vec![0u8; w * h * 4];
+    if f.comps.len() == 3 {
+        let pic = jfif_picture(&planes, w, h);
+        yuv_core::to_rgba(&pic, yuv_core::Matrix::Table(JFIF), yuv_core::Chroma::Nearest, false, &mut rgba);
+    } else {
+        for i in 0..w * h {
+            let g = planes[0][i];
+            rgba[i * 4..i * 4 + 4].copy_from_slice(&[g, g, g, 255]);
+        }
+    }
+    (w, h, rgba)
+}
+
+/// Box average of the full RGBA over s x s (partial boxes at the edges average what they hold), rounded.
+fn boxavg(full: &[u8], w: usize, h: usize, s: usize) -> Vec<u8> {
+    let (ow, oh) = (w.div_ceil(s), h.div_ceil(s));
+    let mut o = vec![0u8; ow * oh * 4];
+    for y in 0..oh {
+        for x in 0..ow {
+            let mut acc = [0u32; 4];
+            let mut n = 0u32;
+            for yy in y * s..((y + 1) * s).min(h) {
+                for xx in x * s..((x + 1) * s).min(w) {
+                    for c in 0..4 {
+                        acc[c] += full[(yy * w + xx) * 4 + c] as u32;
+                    }
+                    n += 1;
+                }
+            }
+            for c in 0..4 {
+                o[(y * ow + x) * 4 + c] = ((acc[c] + n / 2) / n) as u8;
+            }
+        }
+    }
+    o
+}
+
+fn err(a: &[u8], b: &[u8]) -> (u8, f64, f64) {
+    let mut max = 0u8;
+    let mut sum = 0u64;
+    let mut over8 = 0u64;
+    for (x, y) in a.iter().zip(b) {
+        let d = x.abs_diff(*y);
+        max = max.max(d);
+        sum += d as u64;
+        if d > 8 {
+            over8 += 1;
+        }
+    }
+    (max, sum as f64 / a.len() as f64, over8 as f64 * 100.0 / a.len() as f64)
+}
+
+#[test]
+#[ignore]
+fn dctprobe() {
+    let dir = std::env::var("DCT_DIR").unwrap();
+    let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().into_string().unwrap()).filter(|n| n.ends_with(".jpg")).collect();
+    names.sort();
+    for name in names {
+        let bytes = std::fs::read(format!("{dir}/{name}")).unwrap();
+        let t = Instant::now();
+        let (f, qt, adobe, jfif) = decode_parts(&bytes).unwrap();
+        let t_entropy = t.elapsed();
+        let coef_bytes: usize = f.comps.iter().map(|c| c.coefs.len() * 2).sum();
+        // The full reconstruction, phase by phase (reconstruct's own steps).
+        let (mut t_idct, mut t_up) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+        let mut planes = Vec::new();
+        let mut plane_bytes = 0usize;
+        for c in &f.comps {
+            let t = Instant::now();
+            let p = plane(c, &qt[c.tq]).unwrap();
+            t_idct += t.elapsed();
+            plane_bytes += p.len();
+            let t = Instant::now();
+            planes.push(upsample(&p, c, &f).unwrap());
+            t_up += t.elapsed();
+        }
+        let up_bytes: usize = planes.iter().map(|p| p.len()).sum();
+        let t = Instant::now();
+        let full = reconstruct(&f, &qt, adobe, jfif).unwrap();
+        let t_whole_rec = t.elapsed();
+        let t_conv = t_whole_rec.saturating_sub(t_idct + t_up);
+        let sub = f.comps.iter().map(|c| format!("{}x{}", c.h, c.v)).collect::<Vec<_>>().join(",");
+        println!(
+            "PHASES {name} {}x{} [{sub}] prog={} file={} B: entropy {:?}; IDCT {:?}; upsample {:?}; convert+RGBA {:?} (reconstruct whole {:?}); held: coefs {} B, planes {} B, upsampled {} B, RGBA {} B",
+            f.width, f.height, f.progressive, bytes.len(), t_entropy, t_idct, t_up, t_conv, t_whole_rec, coef_bytes, plane_bytes, up_bytes, full.rgba.len()
+        );
+        // Plane level: each component's scaled plane against the box average of its own full plane (the IDCT alone),
+        // and the 1x1 against the exact (unclamped) 8x8 block mean.
+        for (ci, c) in f.comps.iter().enumerate() {
+            let q = &qt[c.tq];
+            let full_p = plane_k(c, q, 8);
+            let fs = c.pbw * 8;
+            for k in [4usize, 2, 1] {
+                let r = 8 / k;
+                let sp = plane_k(c, q, k);
+                let ss = c.pbw * k;
+                let (mut mx, mut sum, mut n, mut dcmax) = (0u32, 0u64, 0u64, 0i32);
+                for y in 0..(c.bh * k) {
+                    for x in 0..(c.bw * k) {
+                        let mut acc = 0u32;
+                        for yy in 0..r {
+                            for xx in 0..r {
+                                acc += full_p[(y * r + yy) * fs + x * r + xx] as u32;
+                            }
+                        }
+                        let avg = (acc + (r * r) as u32 / 2) / (r * r) as u32;
+                        let d = (sp[y * ss + x] as i32 - avg as i32).unsigned_abs();
+                        mx = mx.max(d);
+                        sum += d as u64;
+                        n += 1;
+                        if k == 1 {
+                            let off = (y * c.pbw + x) * 64;
+                            let exact = (c.coefs[off] as f64 * q[0] as f64 / 8.0 + 128.0).round().clamp(0.0, 255.0) as i32;
+                            dcmax = dcmax.max((sp[y * ss + x] as i32 - exact).abs());
+                        }
+                    }
+                }
+                let extra = if k == 1 { format!("; 1x1 vs the exact clamped block mean: max {dcmax}") } else { String::new() };
+                println!("PLANE {name} comp {ci} {k}x{k} (1/{r} of this plane): vs box average of its full IDCT: max {mx}, mean {:.3}{extra}", sum as f64 / n as f64);
+            }
+        }
+        for s in [2usize, 4, 8] {
+            let t = Instant::now();
+            let (w, h, sc) = scaled(&f, &qt, s);
+            let ts = t.elapsed();
+            let reference = boxavg(&full.rgba, f.width, f.height, s);
+            let (mx, mean, over) = err(&sc, &reference);
+            // The reference in the order the scaled decode converts: each full upsampled plane box-averaged, then the
+            // ONE conversion.
+            let (ow, oh) = (f.width.div_ceil(s), f.height.div_ceil(s));
+            let avg_planes: Vec<Vec<u8>> = planes.iter().map(|p| {
+                let mut o = vec![0u8; ow * oh];
+                for y in 0..oh { for x in 0..ow {
+                    let (mut a, mut n) = (0u32, 0u32);
+                    for yy in y * s..((y + 1) * s).min(f.height) { for xx in x * s..((x + 1) * s).min(f.width) { a += p[yy * f.width + xx] as u32; n += 1; } }
+                    o[y * ow + x] = ((a + n / 2) / n) as u8;
+                } }
+                o
+            }).collect();
+            let mut r2 = vec![0u8; ow * oh * 4];
+            if f.comps.len() == 3 {
+                yuv_core::to_rgba(&jfif_picture(&avg_planes, ow, oh), yuv_core::Matrix::Table(JFIF), yuv_core::Chroma::Nearest, false, &mut r2);
+            } else {
+                for i in 0..ow * oh { let g = avg_planes[0][i]; r2[i * 4..i * 4 + 4].copy_from_slice(&[g, g, g, 255]); }
+            }
+            let (mx2, mean2, over2) = err(&sc, &r2);
+            println!("ORDER {name} 1/{s}: vs the full planes box-averaged THEN converted: max {mx2}, mean {mean2:.3}, {over2:.4}% off by more than 8");
+            println!("SCALED {name} 1/{s}: {w}x{h} reconstruct {ts:?}, RGBA {} B; vs box average of the full decode: max {mx}, mean {mean:.3}, {over:.4}% of samples off by more than 8", sc.len());
+        }
+    }
+}

@@ -123,6 +123,84 @@ impl export_core::Files for HostFiles {
     fn remove(&mut self, name: &str) -> Result<(), std::io::Error> {
         std::fs::remove_file(self.0.join(name))
     }
+    fn len(&mut self, name: &str) -> Option<u64> {
+        std::fs::metadata(self.0.join(name)).ok().map(|m| m.len()) // STRIAEXPORT-FIT (SR1460): what a full volume's stop removed, said in its refusal
+    }
+}
+
+// ---- STRIAEXPORT-FIT (LEDGER SR1460): the host's volume facts for the one check before the first byte (named tail block) ----
+/// The destination volume as the host reads it ([`export_core::fit::Room`]): rustix's safe `statvfs` on the nearest
+/// EXISTING ancestor of the destination, found by `metadata` (which follows a symlink: a destination under a link to
+/// another volume is read on the volume the bytes land on) without creating anything. The free space is `f_bavail x
+/// f_frsize` (what an unprivileged person may still write); the place is that ancestor, a path a person can paste after
+/// `amber usage`. A destination that resolves to nothing (no ancestor, a permission refused on the way) is free space
+/// not read: never a refusal. A quota and a file system's per-file limit are not seen (owed EXPORT-FIT-QUOTA,
+/// EXPORT-FIT-FILE-LIMIT).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostRoom {
+    place: String,
+    free: Option<u64>,
+    unit: u64,
+}
+
+impl HostRoom {
+    /// The volume `dest` (a directory that may not exist yet) lands on.
+    pub fn of(dest: &Path) -> HostRoom {
+        let abs = std::path::absolute(dest).unwrap_or_else(|_| dest.to_path_buf());
+        let mut at = Some(abs.as_path());
+        while let Some(p) = at {
+            match std::fs::metadata(p) {
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => at = p.parent(),
+                Err(_) => return HostRoom { place: p.display().to_string(), free: None, unit: 1 },
+            }
+        }
+        let Some(p) = at else { return HostRoom { place: abs.display().to_string(), free: None, unit: 1 } };
+        match rustix::fs::statvfs(p) {
+            Ok(v) => HostRoom { place: p.display().to_string(), free: Some(v.f_bavail.saturating_mul(v.f_frsize)), unit: v.f_frsize.max(1) },
+            Err(_) => HostRoom { place: p.display().to_string(), free: None, unit: 1 },
+        }
+    }
+}
+
+impl export_core::fit::Room for HostRoom {
+    fn free(&self) -> Option<u64> {
+        self.free
+    }
+    fn costs(&self) -> fit_core::Costs {
+        // A file's last block is partly empty: one block a file, the file system's own blocks beyond that unread.
+        fit_core::Costs { unit: self.unit, per_file_blocks: 1, write_margin: 0 }
+    }
+    fn place(&self) -> String {
+        self.place.clone()
+    }
+}
+
+/// The host's [`export_core::fit::Room`] of `dest` (the faces' default; a test hands its own through the library).
+pub fn host_room(dest: &Path) -> Box<dyn export_core::fit::Room> {
+    Box::new(HostRoom::of(dest))
+}
+
+/// What an export of `range` of `tl` through `video` / `h264` / `audio` at `scale` will write
+/// ([`export_core::fit::Size::of`] over the render's own raster and mix, read before any frame). `None`: the render
+/// cannot be opened here (the job names that error itself, as before).
+#[allow(clippy::too_many_arguments)]
+pub fn export_size(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, video: &str, h264: &H264Opts, audio: AudioOut, scale: u8) -> Option<export_core::fit::Size> {
+    let frames = export_total(tl, &range);
+    let ticks = (range.end - range.start).max(0) as u64;
+    let on = tl.playing();
+    let (_, r) = crate::nle::core_render(&on, sources, range, false).ok()?;
+    Some(export_core::fit::Size::of(video, h264, audio, scale, frames, r.size(), ticks, tl.tb, r.format()))
+}
+
+/// THE check on the host: `size` against `room`, refused by its sentence (the face's `export: ` / the CLI's `nle: ` go
+/// before it), else the line to say (tight, may not fit, skipped) or nothing. `skip`: the person typed
+/// `skip-space-check` (`skip_word`: its road's spelling).
+pub fn room_check(size: Option<export_core::fit::Size>, room: &dyn export_core::fit::Room, skip: bool, skip_word: &str) -> Result<Option<String>, String> {
+    let Some(size) = size else { return Ok(None) };
+    let a = export_core::fit::check(&size, room);
+    let line = export_core::fit::words(a, &room.place(), size.likely.is_some(), skip, skip_word);
+    if export_core::fit::refuses(a, skip) { Err(line.unwrap_or_default()) } else { Ok(line) }
 }
 
 /// Render output ticks `range` of `tl` into the existing directory `dir` through `video` and `audio`.
@@ -275,6 +353,7 @@ pub fn export_as_with_layout(
 /// STRIAEXPORT-WORDS (SR1419): the export words are export_core's ONE table (`export_core::words`); these names are
 /// re-exported for the crates that import them from here.
 pub use export_core::words; // the table itself, for tools/nle
+pub use export_core::fit; // STRIAEXPORT-FIT (SR1460): the one check's Room / Size / Answer, for tools/nle
 pub use export_core::words::{AUDIO_NAMES, DEFAULT_AAC_KBPS, PASS2_KEYS, QBLUR_MAX, VIDEO_NAMES, audio_named, audio_word, knob_what, qblur_of, qcomp_of, qpstep_of};
 
 // ---- H264ENCTWOPASS (LEDGER SR698): the two-pass option of the H.264 export (named tail block) ----
@@ -328,17 +407,38 @@ pub fn striaaacratecap_check(audio: AudioOut, rate: u32, ch: u16) -> Result<(), 
 
 // ---- H264ENCTWOPASSQCOMPFACE (LEDGER SR1076): the first pass in the lib, the CLI's and the editor face's one (named tail block) ----
 /// H264ENCTWOPASS (SR698)'s first pass, moved from tools/nle by H264ENCTWOPASSQCOMPFACE (SR1076) so `nle export --two-pass` and the
-/// editor face's `export .. two-pass` run ONE first pass: the same timeline exported once more through [`export_as`] as a CBR H.264
-/// stream at `kbps` into `<dir>/pass1/` (no audio), its per-picture records read through [`H264Encoder::stats`], the directory
-/// removed. A refusal is the text tools/nle prints (`<dir>/pass1: <io>`, or the export's own). `progress` is [`export_as_with`]'s (H264ENCTWOPASSFACEPROGRESS SR1093).
+/// editor face's `export .. two-pass` run ONE first pass: the same timeline driven once more as a CBR H.264 stream at `kbps` (no
+/// audio), its per-picture records read through [`H264Encoder::stats`]. STRIAEXPORT-FIT (SR1461): the pass is driven into
+/// `export_core::Discard`, which writes nothing (SR1365's H: the records equal a pass that wrote its whole film): no `<dir>/pass1`
+/// folder is ever made, so a two-pass export needs no more room than its output (`_dir` is kept for the callers' shape). The
+/// render, the reels' colour pair and the chapters are [`export_as_with_layout`]'s, so the encoder sees the same pictures. A
+/// refusal is the export's own text; `progress` is the export's one progress road (H264ENCTWOPASSFACEPROGRESS SR1093): a closure's
+/// refusal (the face's cancel) is returned as its own text.
 #[allow(clippy::too_many_arguments)]
-pub fn pass1_stats(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, dir: &Path, qp: u8, gop: u32, kbps: u32, scenecut: Option<u8>, aq: Option<u8>, container: Container, progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>) -> Result<Vec<PicStat>, String> {
-    let pass1 = dir.join("pass1");
-    std::fs::create_dir_all(&pass1).map_err(|e| format!("{}: {e}", pass1.display()))?;
+pub fn pass1_stats(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, _dir: &Path, qp: u8, gop: u32, kbps: u32, scenecut: Option<u8>, aq: Option<u8>, container: Container, progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>) -> Result<Vec<PicStat>, String> {
     let enc = h264_with(tl.tb, H264Opts { qp, gop: Some(gop), bitrate: Some(kbps), scenecut, aq, ..H264Opts::default() }); // NLE5DCLITABLEPASS1 (SR10146): the ONE table's h264 arm, concrete for the stats() handle
     let stats = enc.stats();
-    export_as_with(tl, range, sources, &pass1, Box::new(enc), AudioOut::None, container, progress).map_err(|e| e.to_string())?; // H264ENCTWOPASSFACEPROGRESS (SR1093): the export's one progress road (`Ticked`), the face's band and cancel through pass 1
-    std::fs::remove_dir_all(&pass1).map_err(|e| format!("{}: {e}", pass1.display()))?;
+    let reels = tl.reels_colour(|id| sources.open_report(id).and_then(|r| r.colour)); // export_as_with_layout's own options, so the pictures are the second pass's
+    let chapters = tl.chapter_starts(range.clone());
+    let total = export_total(tl, &range);
+    let on = tl.playing();
+    let (mut host, mut r) = crate::nle::core_render(&on, sources, range, false).map_err(|e| ExportError::Render(e).to_string())?;
+    let mut x = export_core::Export::new(export_core::Discard, export_core::Options { container, chapters, reels, ..export_core::Options::new(Box::new(enc), AudioOut::None) }, tl.tb);
+    let mut held: Option<ExportError> = None;
+    let run = export_core::drive(&mut r, &mut host, &mut x, &mut |done, _| match progress(done, total) { // H264ENCTWOPASSFACEPROGRESS (SR1093): the face's band and cancel through pass 1
+        Ok(()) => true,
+        Err(e) => {
+            held = Some(e);
+            false
+        }
+    });
+    match run {
+        Ok(()) => {
+            x.finish().map_err(|e| e.to_string())?;
+        }
+        Err(export_core::DriveFail::Stopped) => return Err(held.map_or_else(|| String::from("stopped"), |e| e.to_string())),
+        Err(e) => return Err(e.to_string()),
+    }
     let v = stats.borrow().clone();
     Ok(v)
 }

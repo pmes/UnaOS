@@ -5,7 +5,7 @@
 //! face supplies, never needing it as one slice.
 //!
 //! The face supplies only [`ReadAt`]: the source's length and a positional read. The host's is a `std::fs::File`
-//! (`handlers/stria/src/file_at.rs`); ring 3's is `SYS_STAT` + `SYS_PATH_READ` at an offset. A `Vec<u8>` is one too
+//! (`libs/gneiss_pal/src/dsp/file_at.rs`, re-exported as `stria::file_at`); ring 3's is `SYS_STAT` + `SYS_PATH_READ` at an offset. A `Vec<u8>` is one too
 //! (a memory open: the `Vec` opens are adapters over the same code). The core decides what to read and when, through
 //! ONE bounded window ([`Fetch`], a parse's own) and ONE loop over the contract ([`read_exact`]).
 //!
@@ -96,17 +96,42 @@ pub struct OpenOptions {
     /// smaller cap; a larger element is refused as [`Error::TooBig`] naming the size asked and the cap. A memory open
     /// borrows its elements and is never capped.
     pub head_max: u64,
+    /// DEMUX-MKV-NOCUES (LEDGER SR1474): a Matroska / WebM without Cues opens by its head through
+    /// [`crate::Demuxer::open_indexed_at`] (its Clusters found as they are visited) instead of the whole walk. OPT-IN
+    /// (false by default, today's whole walk) until the editor's switch (NOCUES-EDITOR) is proven.
+    pub cueless_lazy: bool,
+    /// SR1475: the bytes one resync read scans for a Cluster ID while a cue-less seek probes ([`RESYNC_WINDOW`]).
+    pub resync_window: u32,
+    /// SR1475: the most bytes one resync scans; past it the load is refused by name ([`RESYNC_MAX`]).
+    pub resync_max: u64,
+    /// SR1474: the backward scan for the last Cluster when Info states no Duration ([`LAST_SCAN`]).
+    pub last_scan: u64,
+    /// DEMUX-READ-TABLE (LEDGER SR1476): a progressive MP4 opened by [`crate::Demuxer::open_at`] (or an index open that
+    /// opens it whole) reads its sample table where it lies ([`crate::table_at`]) instead of expanding it: about 0.2 MB held
+    /// for a 2-hour film instead of 29 MB. OPT-IN (false: the whole table, as before) until TABLE-CALLERS moves every caller
+    /// of the table's infallible accessors to their fallible twins ([`crate::Demuxer::paged`]).
+    pub paged_table: bool,
+    /// SR1476: the pages of 32 KiB a paged table keeps per list per track between reads ([`crate::table_at::PAGE_CACHE`]).
+    pub page_cache: u32,
 }
+
+/// SR1475: the resync read's size (measured against 256 KiB and 1 MiB: tests/spans_heap.rs, the cue-less seek table).
+pub const RESYNC_WINDOW: u32 = 32 * 1024;
+/// SR1475: the most one resync scans (a Cluster of 16 MiB is 2 s at 64 Mb/s).
+pub const RESYNC_MAX: u64 = 16 << 20;
+/// SR1474: the backward scan for the last Cluster.
+pub const LAST_SCAN: u64 = 8 << 20;
 
 impl Default for OpenOptions {
     fn default() -> Self {
-        OpenOptions { head_max: HEAD_MAX }
+        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN, paged_table: false, page_cache: crate::table_at::PAGE_CACHE }
     }
 }
 
 /// THE loop over the contract: `buf` filled from `offset`, in [`READ_AHEAD`] asks, short reads looped. The range is
 /// checked against `len()` before any call (`Truncated`); an `Ok(0)` inside it or an answer above the ask is `Gone`.
-pub(crate) fn read_exact(src: &dyn ReadAt, offset: u64, buf: &mut [u8]) -> Result<(), Error> {
+/// Public since AMBERTHUMBS (SR1483): thumb_core reads a picture's head and body through it (one loop, not two).
+pub fn read_exact(src: &dyn ReadAt, offset: u64, buf: &mut [u8]) -> Result<(), Error> {
     let end = offset.checked_add(buf.len() as u64).ok_or(Error::Truncated)?;
     if end > src.len() {
         return Err(Error::Truncated);
@@ -182,6 +207,10 @@ impl<'a> Fetch<'a> {
     }
     pub(crate) fn len(&self) -> usize {
         self.len
+    }
+    /// The open's cap on one element read whole.
+    pub(crate) fn head_max(&self) -> u64 {
+        self.head_max
     }
     /// True over bytes in hand: every check that costs a read stays eager there.
     pub(crate) fn is_mem(&self) -> bool {
@@ -294,10 +323,20 @@ impl crate::Demuxer {
     /// read-ahead of [`READ_AHEAD`] PER TRACK: a sample inside its track's is copied out, a sample of at most 32 KiB outside
     /// it refills it at the sample's offset, a larger sample is read straight into its packet.
     pub fn try_next_packet(&mut self) -> Result<Option<crate::Packet>, Error> {
+        if self.paged.is_some() {
+            return self.paged_next(); // DEMUX-READ-TABLE (SR1476): the k-way merge over the paged tables
+        }
         if self.pos >= self.order.len() && self.lazy.is_some() {
             self.load_next()?; // DEMUXSEEK (SR200): an indexed open reads the next span at the window's end
         }
         let Some(&s) = self.order.get(self.pos) else { return Ok(None) };
+        let p = self.packet_of(s)?;
+        self.pos += 1;
+        Ok(Some(p))
+    }
+
+    /// Sample `s`'s packet through this cursor's per-track read-ahead (DEMUX-READ-TABLE SR1476: the paged cursor's too).
+    pub(crate) fn packet_of(&mut self, s: crate::Sample) -> Result<crate::Packet, Error> {
         let p = match &self.store {
             Store::Mem(_) => self.packet_at(&s),
             Store::At(src) => {
@@ -330,8 +369,7 @@ impl crate::Demuxer {
                 }
             }
         };
-        self.pos += 1;
-        Ok(Some(p))
+        Ok(p)
     }
 
     /// The first sample of `track_index` in decode order, borrowed over bytes in hand ([`crate::Demuxer::first_sample`]
@@ -339,6 +377,13 @@ impl crate::Demuxer {
     pub(crate) fn first_bytes(&self, track_index: usize) -> Result<Option<Cow<'_, [u8]>>, Error> {
         if self.store.mem().is_some() {
             return Ok(self.first_sample(track_index).map(Cow::Borrowed));
+        }
+        if self.paged() {
+            // DEMUX-READ-TABLE (SR1477): the track's first sample read through its pages
+            let Some(s) = self.sample(track_index, 0)? else { return Ok(None) };
+            let mut v = Vec::new();
+            self.read_sample(&s, &mut v)?;
+            return Ok(Some(Cow::<[u8]>::Owned(v)).filter(|b| !b.is_empty()));
         }
         let s = match self.order.iter().find(|s| s.track_index == track_index) {
             Some(s) => *s,

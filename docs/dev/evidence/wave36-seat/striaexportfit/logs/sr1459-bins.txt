@@ -1,0 +1,665 @@
+/dev/vda            252G   47G       23G  68% /
+   Compiling chrono v0.4.45
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+   Compiling http_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/net/http_core)
+   Compiling bandy v0.1.0 (/home/user/exec/striaexport/libs/bandy)
+   Compiling png v0.18.1
+   Compiling gneiss_pal v0.1.0 (/home/user/exec/striaexport/libs/gneiss_pal)
+   Compiling image v0.25.10
+   Compiling unafs v0.1.0 (/home/user/exec/striaexport/unaos/libs/fs/unafs)
+   Compiling usage_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/fs/usage_core)
+   Compiling elessar v0.1.0 (/home/user/exec/striaexport/libs/elessar)
+   Compiling matrix v0.1.0 (/home/user/exec/striaexport/handlers/matrix)
+   Compiling timeline_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/timeline_core)
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+   Compiling export_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/export_core)
+   Compiling amber_bytes v0.1.0 (/home/user/exec/striaexport/handlers/amber_bytes)
+   Compiling pixel_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/pixel_core)
+   Compiling fit_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/fs/fit_core)
+warning: unused dependency `elessar`
+  --> handlers/matrix/Cargo.toml:13:1
+   |
+13 | elessar = { path = "../../libs/elessar" }
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `elessar`
+warning: `matrix` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 52.39s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/amber_bytes/cdd58063db7c5ad7/out/amber_bytes-cdd58063db7c5ad7)
+
+running 8 tests
+test layout::tests::card_layout_is_the_golden_plan ... ok
+test layout::tests::sizes_and_refusals ... ok
+test policy::tests::block_devices_need_both_keys ... ok
+test disks::tests::plist_parses_diskutil_shapes ... ok
+test disks::tests::macos_disks_from_plists ... ok
+test signer::tests::sha256_known_answers ... ok
+test policy::tests::images_yes_everything_else_no ... ok
+test disks::tests::synthetic_sysfs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/bin/amber.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/amber_bytes/094accee17d5ae83/out/amber-094accee17d5ae83)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/amber_bytes/80454e75289408ee/out/amber_bytes-80454e75289408ee)
+
+running 1 test
+test gpt_tests::gpt_show_reads_the_golden_card ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/amber_cli.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/amber_bytes/0214d0af3eb940e1/out/amber_cli-0214d0af3eb940e1)
+
+running 5 tests
+test dry_run_and_size_bound_signature ... ok
+test python_fixture_verifies_and_is_healthy ... ok
+test bus_wire_end_to_end ... ok
+test card_end_to_end ... ok
+test recover_end_to_end ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.05s
+
+     Running tests/usage_cli.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/amber_bytes/b4eedc7f7a5cae5d/out/usage_cli-b4eedc7f7a5cae5d)
+
+running 4 tests
+test a_host_folder ... ok
+test usage_prints_the_parts_the_tree_and_the_outdated_first_list ... ok
+test fit_speaks_plainly ... ok
+test the_picture_of_the_view ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/52f46886e262c585/out/export_core-52f46886e262c585)
+
+running 1 test
+test drive::renderguard_words::renderguard_drive_words_name_the_reel ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/drive.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/2faeaf1704fb3a71/out/drive-2faeaf1704fb3a71)
+
+running 3 tests
+test striaexport_drive_interleave_is_the_frame_end ... ok
+test striaexport_drive_is_render_all ... ok
+test striaexport_two_pass_holds_no_film ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s
+
+     Running tests/fit.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/2b267e8d6f7e67a1/out/fit-2b267e8d6f7e67a1)
+
+running 5 tests
+test striaexportfit_closed_form ... ok
+test striaexportfit_margin_covers_the_matrix ... ok
+test striaexportfit_h264_bound_holds_on_noise ... ok
+test striaexportfit_full_volume_says_what_it_removed ... ok
+test striaexportfit_size_against_written ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.41s
+
+     Running tests/fitmeasure.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/fe20472e14cdf56c/out/fitmeasure-fe20472e14cdf56c)
+
+running 2 tests
+test fitmeasure_margin_matrix ... ignored, slow: the STRIAEXPORT-FIT margin matrix (C1); figures pinned in docs/dev/evidence/wave36-seat/striaexportfit/
+test fitmeasure_table ... ignored, slow: the STRIAEXPORT-FIT measure; figures pinned in docs/dev/evidence/wave36-seat/striaexportfit/
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fmp4.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/a8ae142d043dc69f/out/fmp4-a8ae142d043dc69f)
+
+running 4 tests
+test streamfmp4_failed_write_leaves_nothing ... FAILED
+test streamfmp4_export_takes_an_append_only_volume ... ok
+test streamfmp4_export_holds_the_progressive_samples ... ok
+test streamfmp4_stop_keeps_the_movie_whole_up_to_its_last_fragment has been running for over 60 seconds
+test streamfmp4_stop_keeps_the_movie_whole_up_to_its_last_fragment ... ok
+
+failures:
+
+---- streamfmp4_failed_write_leaves_nothing stdout ----
+
+thread 'streamfmp4_failed_write_leaves_nothing' (21472) panicked at unaos/libs/media/export_core/tests/fmp4.rs:183:9:
+cap 3000: Left { kept: [], removed: ["movie.mp4"], movie: None, written_removed: Some(1151) }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    streamfmp4_failed_write_leaves_nothing
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 583.15s
+
+error: test failed, to rerun pass `-p export_core --test fmp4`
+     Running tests/kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/6d9260fb6b760de0/out/kat-6d9260fb6b760de0)
+
+running 5 tests
+test striaexport_estimate_is_closed_form ... ok
+test striaexport_aac_cap_is_refused ... ok
+test striaexport_refusals_read_as_sentences ... ok
+test striaexport_host_pcm16_is_to_i16 ... ok
+test striaexport_wav_raw_png_files ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests/planes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/e525af8130c4aec5/out/planes-e525af8130c4aec5)
+
+running 4 tests
+test striaexport_raster_takes_no_planes ... ok
+test striaexport_plain_step_is_the_ordinary_road ... ok
+test striaexport_file_colour_rule ... ok
+test striaexport_planes_road_equals_rgba_road ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
+
+     Running tests/stop.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/d1868603233c2d89/out/stop-d1868603233c2d89)
+
+running 2 tests
+test striaexport_stop_after_a_failed_write_leaves_nothing ... ok
+test striaexport_stop_leaves_the_whole_files ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.03s
+
+     Running tests/stream.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/f98158869e616b81/out/stream-f98158869e616b81)
+
+running 4 tests
+test striaexport_stream_holds_no_unit ... ok
+test striaexport_stream_parses ... ok
+test striaexport_stream_parses_as_the_one_shot ... ok
+test striaexport_stream_aac_is_the_one_shot_track ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.21s
+
+     Running tests/words.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/79d237410f4c78fa/out/words-79d237410f4c78fa)
+
+running 10 tests
+test striaexportwords_argv_round_trips ... ok
+test striaexportwords_defaults ... ok
+test striaexportwords_estimate_is_the_exports ... ok
+test striaexportwords_last_written_wins_and_says_so ... ok
+test striaexportwords_one_table ... ok
+test striaexportwords_refusals_in_the_typed_spelling ... ok
+test striaexportwords_rows_set_their_fields ... ok
+test striaexportwords_face_positional_words ... ok
+test striaexportwords_for_peter_is_the_table ... ok
+test striaexportwords_crash_safe ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.99s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/fit_core/407ea694e76b7f75/out/fit_core-407ea694e76b7f75)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rule.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/fit_core/54c47ed524dfdfde/out/rule-54c47ed524dfdfde)
+
+running 1 test
+test fitcore_rule_closed_form ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/matrix/f8a19aedd4d6eed1/out/matrix-f8a19aedd4d6eed1)
+
+running 22 tests
+test graft::tests::apply_graft_end_to_end ... ok
+test graft::tests::decode_extracts_target_symbols ... ok
+test graft::tests::decode_ignores_other_targets_and_malformed_payloads ... ok
+test graft::tests::graft_replaces_children_of_nested_target ... ok
+test scanner_tests::split_handles_inline_mod_block ... ok
+test scanner_tests::split_handles_nested_mod_and_use_braces ... ok
+test scanner_tests::split_ignores_semicolon_in_char_and_raw_string ... ok
+test scanner_tests::split_ignores_semicolon_inside_string ... ok
+test scanner_tests::split_keeps_use_braces_attached ... ok
+test scanner_tests::split_survives_escaped_char_literals ... ok
+test scanner_tests::strip_handles_char_literals_and_lifetimes ... ok
+test scanner_tests::strip_handles_escaped_char_literals ... ok
+test scanner_tests::strip_handles_nested_block_comments ... ok
+test scanner_tests::strip_keeps_block_comment_marker_inside_string ... ok
+test scanner_tests::strip_keeps_escaped_quote_in_string ... ok
+test scanner_tests::strip_keeps_line_comment_marker_inside_string ... ok
+test scanner_tests::strip_keeps_raw_string_with_comment_markers ... ok
+test trash::tests::keys_are_the_kernel_literals ... ok
+test trash::tests::refusals ... ok
+test scanner_tests::extract_deps_survive_literals_and_inline_mods ... ok
+test graft::tests::graft_returns_false_when_target_missing ... ok
+test trash::tests::trash_query_rename_restore_empty ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/core_kats.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/matrix/00e85a953aa64bbb/out/core_kats-00e85a953aa64bbb)
+
+running 10 tests
+test bare_name_and_parent_rel ... ok
+test genesis_never_follows_links_host_and_core ... ok
+test gitignore_subset_and_hidden ... ok
+test genesis_host_and_core_identical_on_fixture ... ok
+test finder_listing_host_and_core_identical ... ok
+test indexer_tree_walk_matches_host_on_one_source_dir ... ok
+test indexer_single_file_payload_identical_to_host ... ok
+test query_ranks_and_keeps_tree_order ... ok
+test resolve_sandbox_reasons_and_normal_form ... ok
+test listing_frame_matches_the_finder ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/finder.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/matrix/dfc0ffe4150513c1/out/finder-dfc0ffe4150513c1)
+
+running 18 tests
+test delete_confirms_then_refuses_without_the_one_trash ... ok
+test descend_reports_parent_and_breadcrumbs ... ok
+test dispatch_denied_browse_reports_result_not_listing ... ok
+test dispatch_file_op_returns_result_and_refresh ... ok
+test dispatch_browse_to_yields_dir_listed ... ok
+test dispatch_ignores_non_finder_events ... ok
+test copy_file_and_dir_recursively ... ok
+test ascend_from_child_reaches_parent ... ok
+test finder_and_genesis_are_distinct_capabilities ... ok
+test move_relocates_the_entry ... ok
+test new_folder_round_trips ... ok
+test open_accepts_files_and_refuses_dirs ... ok
+test list_excludes_build_noise_and_trash ... ok
+test rename_round_trips ... ok
+test list_root_orders_dirs_first_then_files_and_keeps_empty_dirs ... ok
+test resolve_rejects_dotdot_escape ... ok
+test write_to_readonly_dir_surfaces_loud_denial ... ok
+test symlink_shown_flagged_but_never_followed ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/finder_bus.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/matrix/eb0555d9ce53c158/out/finder_bus-eb0555d9ce53c158)
+
+running 2 tests
+test opening_an_image_delegates_to_facet ... ok
+test browse_and_file_op_reach_the_bus ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/genesis.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/matrix/fdae7f86fa93cc6d/out/genesis-fdae7f86fa93cc6d)
+
+running 5 tests
+test genesis_includes_all_asset_types ... ok
+test genesis_excludes_build_noise ... ok
+test genesis_prunes_empty_dirs ... ok
+test genesis_prunes_dir_of_only_symlinks ... ok
+test genesis_skips_symlinks ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/usage_view.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/matrix/e8bf667a010fe8fd/out/usage_view-e8bf667a010fe8fd)
+
+running 7 tests
+test a_text_head_is_capped ... ok
+test a_picture_through_facet ... ok
+test a_refusal_is_no_preview_and_the_card_keeps_its_facts ... ok
+test an_answer_that_never_comes_never_blocks ... ok
+test the_host_walk_counts_a_hard_link_once ... ok
+test the_views_delete_goes_through_the_finders_interlock ... ok
+test a_film_and_a_sound_through_stria ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/5de9c9294870086d/out/pixel_core-5de9c9294870086d)
+
+running 5 tests
+test crc::tests::check_value ... ok
+test jpeg::tests::h2v2_fancy_is_9_3_3_1_but_rounds_first ... ok
+test jpeg::tests::jfif_table_vs_coeffs_601_full_measured_relation ... ok
+test jpeg::tests::yuvfancy_upsample_is_libjpegs_exactly ... ok
+test jpeg::tests::jfif_table_through_yuv_core_is_libjpeg_exhaustively ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+
+     Running tests/anim_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/ffe27d2c00986382/out/anim_kat-ffe27d2c00986382)
+
+running 7 tests
+test apng_delays_plays_and_refusals ... ok
+test apng_dispose_blend_offsets ... ok
+test blend_matches_chromium_readout ... ok
+test webp_offsets_blend_dispose ... ok
+test webp_structural_refusals ... ok
+test webp_key_frames_and_disposed_rect_copy ... ok
+test chromium_pinned_animations ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/facetanim_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/a3a8fe704b4c81b9/out/facetanim_kat-a3a8fe704b4c81b9)
+
+running 6 tests
+test gif_disposal_background_and_first_frame ... ok
+test gif_disposal_previous_holds_one_extra_buffer_then_releases_it ... ok
+test gif_single_frame_is_a_still_and_a_broken_tail_ends_in_error ... ok
+test staged_fixtures_are_three_frames_with_a_green_frame_one ... ok
+test stream_equals_full_composite_on_every_gif_webp_png_vector ... ok
+test stream_equals_full_composite_on_the_animwebp_corpus ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/facts_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/3a4f076e9a62b3db/out/facts_testf-3a4f076e9a62b3db)
+
+running 2 tests
+test generated_facts ... ok
+test testf_image_facts_match_the_decoder ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/icc_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/4040190ff7c45c5d/out/icc_kat-4040190ff7c45c5d)
+
+running 8 tests
+test animation_surfaces_icc ... ok
+test decode_first_frame_keeps_the_still_profile ... ok
+test iccp_profile_is_the_decoders_rule ... ok
+test jpeg_app2_chunks_join_in_order ... ok
+test webp_iccp_surfaces ... ok
+test png_cicp_wins_over_iccp ... ok
+test png_iccp_surfaces ... ok
+test untagged_images_keep_icc_none_and_pins ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/inflate_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/8e5464ce6acf5230/out/inflate_kat-8e5464ce6acf5230)
+
+running 2 tests
+test gunzip_kat ... ok
+test zlib_kat ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/jpeg_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/b2b90789e07816ff/out/jpeg_kat-b2b90789e07816ff)
+
+running 3 tests
+test jpeg_refusals_and_orientation ... ok
+test jpeg_second_opinion_psnr ... ok
+test orientation_maps_all_eight ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/m3_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/16b0d29138efa420/out/m3_kat-16b0d29138efa420)
+
+running 4 tests
+test bmp_second_opinion_and_top_down ... ok
+test gif_animation_metadata ... ok
+test gif_first_frame_second_opinion ... ok
+test qoi_exact_against_png_sources ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mime_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/efa205704d12c4a3/out/mime_testf-efa205704d12c4a3)
+
+running 2 tests
+test bmp_needs_more_than_bm ... ok
+test testf_images_typed_and_decoded ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/oracle_digests.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/fec74e8feb4a97bd/out/oracle_digests-fec74e8feb4a97bd)
+
+running 1 test
+test chromium_pinned_digests ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/png_bound.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/c3ce4483587326dc/out/png_bound-c3ce4483587326dc)
+
+running 2 tests
+test striaexportfit_png_stored_size_is_not_a_bound ... ok
+test striaexportfit_png_bound_holds_on_adversarial_pictures ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+     Running tests/png_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/4f328af62571c0eb/out/png_kat-4f328af62571c0eb)
+
+running 4 tests
+test pngsuite_matches_second_opinion ... ok
+test encoder_round_trips_through_decoder ... ok
+test unfilter_rows_five_types ... ok
+test text_chunk_round_trips ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/raw_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/174f793b92b0261e/out/raw_kat-174f793b92b0261e)
+
+running 2 tests
+test plain_tiff_types_as_tiff_and_garbage_refuses ... ok
+test raw_route_preview_full_mime_facts ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/webp_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/bec9ee81a433723b/out/webp_kat-bec9ee81a433723b)
+
+running 2 tests
+test alph_raw_and_every_filter_round_trip ... ok
+test vp8l_identical_to_second_opinion ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/usage_core/55fc36df5add5770/out/usage_core-55fc36df5add5770)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/budget.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/usage_core/cbb5da5f098d2ddd/out/budget-cbb5da5f098d2ddd)
+
+running 2 tests
+test a_limit_is_refused_before_the_model_allocates_past_it ... ok
+test a_million_entries_within_the_budget ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+
+     Running tests/card.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/usage_core/3977542891c90735/out/card-3977542891c90735)
+
+running 8 tests
+test c2_the_card_waits_for_the_pointer_to_rest ... ok
+test c5_the_key_shows_the_card_of_the_selection ... ok
+test c4_the_card_stays_in_the_view ... ok
+test c6_a_list_row_has_the_same_card ... ok
+test c7_the_list_offers_only_what_frees_something ... ok
+test c3_the_preview_arrives_without_moving_the_card ... ok
+test c1_the_words_per_kind ... ok
+test hover_frames ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.48s
+
+     Running tests/face.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/usage_core/7bf1f90853b71830/out/face-7bf1f90853b71830)
+
+running 2 tests
+test versions_panel_and_resize ... ok
+test a_person_explores_the_volume ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.12s
+
+     Running tests/fit.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/usage_core/1b4ac816df111b5f/out/fit-1b4ac816df111b5f)
+
+running 10 tests
+test an_unattended_job_is_never_offered_kept_versions ... ok
+test fits_exactly ... ok
+test short_by_one_block_takes_the_trash_first ... ok
+test one_option_alone_suffices ... ok
+test nothing_suffices_says_how_much_is_still_missing ... ok
+test the_smallest_pair_keeps_only_the_versions_it_needs ... ok
+test unknown_size_and_unread_free_space ... ok
+test no_word_a_person_reads_names_the_machinery ... ok
+test the_host_shape_counts_without_runs ... ok
+test the_file_systems_charges_change_the_answer ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/labels.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/usage_core/5541d0ac0914a4ba/out/labels-5541d0ac0914a4ba)
+
+running 2 tests
+test a_share_that_is_not_nothing_never_reads_zero ... ok
+test a_cell_label_is_shortened_never_cut ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/narrow.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/usage_core/e4976173e0cddfac/out/narrow-e4976173e0cddfac)
+
+running 2 tests
+test the_name_gives_way_in_the_middle ... ok
+test no_row_cuts_its_size ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/treemap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/usage_core/38436651017be70c/out/treemap-38436651017be70c)
+
+running 6 tests
+test a_one_percent_change_is_measured ... ok
+test a_point_hits_the_cell_that_holds_it ... ok
+test aspect_ratios_are_measured_and_pinned ... ok
+test small_items_merge_into_one_exact_cell ... ok
+test the_same_input_gives_the_same_layout ... ok
+test the_cells_tile_the_rectangle_exactly ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/volume.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/usage_core/f32e5ed0fcdbee40/out/volume-f32e5ed0fcdbee40)
+
+running 5 tests
+test parts_sum_to_the_volume ... ok
+test a_snapshot_volume_gets_only_what_can_be_proven ... ok
+test returns_are_the_free_block_change ... ok
+test the_walk_changes_nothing ... ok
+test the_full_save_default_is_what_the_lib_drops ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+
+   Doc-tests amber_bytes
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests export_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests fit_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests matrix
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pixel_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests usage_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 1 target failed:
+    `-p export_core --test fmp4`
+exit=101

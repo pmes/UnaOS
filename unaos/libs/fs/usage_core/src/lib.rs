@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! AMBERUSAGE (LEDGER SR1357) — where a volume's space went, and what freeing it would return.
+//!
+//! CHARTER: Amber Bytes — shared-core (R139: "it should help user free up space by graphically showing disk usage
+//! and make the visual easy to remove outdated stuff"); the by-size view is a mode of Matrix's Finder (R140: "it
+//! should integrate with the file browser and be fully interactive"); a big job checks before it starts and only a
+//! person removes a kept version (R141).
+//!
+//! `no_std` + `alloc`, no `unsafe`. What is here:
+//!
+//! * [`held`] — THE WALK SEAM: [`Held`] extends matrix_core's one [`matrix_core::Volume`] with what a usage view
+//!   needs (blocks actually held, kept versions, the volume's totals, what the file system charges per file).
+//!   [`MemHeld`] is the fixture implementation. The UnaFS adapter is [`unafs_walk`] (feature `unafs`).
+//! * [`model`] — THE USAGE MODEL: every block attributed once; the parts (files, kept versions, the Trash,
+//!   snapshots, the file system's own share, the space held back for safety, free) sum to the volume.
+//! * [`class`] — the colour class (by kind, from type_core) and the age band of an item.
+//! * [`treemap`] — the squarified treemap geometry, exact integer tiling, hit-testing.
+//! * [`candidates`] — outdated first: what could go, why, exactly how much it returns, whether it can be undone,
+//!   and the removal PLAN (nothing is removed here).
+//! * [`fullsave`] — R138's answer for a person's own save on a full volume.
+//! * [`fit`] — R141's check before a big job: fits, or short by how much, and the options a person has.
+//! * [`words`] — every sentence a person reads, in plain words and sizes.
+//! * [`card`] — the hover card (AMBERHOVER): context for whatever the pointer rests on, and the preview hook.
+//! * [`face`] — the interactive view: a state machine driven by input events, painted into RGBA.
+//! * [`browse`] — the file browser's rule (FINDERTHUMBS): pictures and glyphs in its rows, its asks, its card.
+//!
+//! Nothing in this crate removes, writes or moves anything: the answers are data a face shows and a person acts on.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+pub mod browse; // FINDERTHUMBS (SR1498): the browser's rule: what a row shows, where, what it asks and when
+pub mod candidates;
+pub mod card;
+pub mod cells; // AMBERTHUMBS (SR1484): which cells show a picture, where, and asking for them
+pub mod class;
+pub mod face;
+pub mod fit;
+pub mod fullsave;
+pub mod held;
+pub mod model;
+pub mod treemap;
+#[cfg(feature = "unafs")]
+pub mod unafs_walk;
+pub mod words;
+
+pub use candidates::{Candidate, CandidateKind, Plan, Returns, Undo, candidates, freed, offered, plan};
+pub use card::{Ask, Preview, PreviewKind, Previews, Still};
+pub use class::{Age, Class};
+pub use face::{Card, Effect, Face, Input, Key, Mode, Mods, Panel, Text};
+pub use fit::{FitAnswer, FitOption, Job, Need, Verdict, fit};
+pub use fullsave::{SaveAnswer, full_save};
+pub use held::{Blocks, Costs, Facts, Held, MemHeld, SnapReach, Totals, Version};
+pub use model::{Budget, Config, Node, NodeKind, Parts, Refusal, TrashDir, Usage, Who, build};
+pub use treemap::{Cell, Rect, Show, squarify};

@@ -8,6 +8,7 @@ description = "Stria's export core: the ONE export sink both faces link (the hos
 # STRIAEXPORT (LEDGER SR1365): `#![no_std]` + `alloc`; in-tree cores only.
 [dependencies]
 demux_core = { path = "../demux_core" }
+fit_core = { path = "../../fs/fit_core" } # STRIAEXPORT-FIT (SR1459): the fit check's O(1) rule and unit words (the leaf, not usage_core's tree)
 h264enc_core = { path = "../h264enc_core" }
 audio_core = { path = "../audio_core" }
 pixel_core = { path = "../pixel_core" }

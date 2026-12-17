@@ -11,6 +11,8 @@
 //! amber verify  <target>                            Verify (exit 1 on FAIL)
 //! amber recover <target> [--write]                  Recover (dry run unless --write)
 //! amber bus                                         JSON requests on stdin, responses on stdout
+//! amber usage   <image|folder> [--plan 1,2] [--png F] where the space went, outdated first; removes nothing
+//! amber fit     <image|folder> --need BYTES           the check before a big job (R141)
 //! ```
 //!
 //! A real disk is written only with `--yes-i-mean-it` AND `--allow <dev>` (or `AMBER_ALLOW`).
@@ -111,6 +113,65 @@ enum Cmd {
         #[command(flatten)]
         keys: Keys,
     },
+    /// Where a disk's (a UnaFS image's) or a folder's space went: the parts, the tree, the outdated-first list.
+    /// Removes nothing.
+    Usage {
+        target: PathBuf,
+        /// Levels of the tree to print.
+        #[arg(long, default_value_t = 4)]
+        depth: usize,
+        /// Items per folder to print.
+        #[arg(long, default_value_t = 8)]
+        top: usize,
+        /// List large files not changed for this many days ...
+        #[arg(long)]
+        old_days: Option<u64>,
+        /// ... holding at least this many MB.
+        #[arg(long, default_value_t = 100)]
+        min_mb: u64,
+        /// Print the removal plan of these candidates (their numbers, e.g. `1,3`). Nothing is removed.
+        #[arg(long, value_delimiter = ',')]
+        plan: Vec<usize>,
+        /// Show block counts beside the sizes.
+        #[arg(long)]
+        blocks: bool,
+        /// Paint the by-size view to this PNG (after `--script`).
+        #[arg(long)]
+        png: Option<PathBuf>,
+        /// The view's steps before the picture: `open:PATH;select:PATH;add:PATH;point:PATH;key:c`.
+        #[arg(long, default_value = "")]
+        script: String,
+        /// The picture's size, `WxH`.
+        #[arg(long, default_value = "960x600")]
+        size: String,
+        /// "Now", in unix seconds (default: the clock).
+        #[arg(long)]
+        now: Option<u64>,
+    },
+    /// The check before a big job (R141): does it fit, and if not, what a person could free.
+    Fit {
+        target: PathBuf,
+        /// What the job writes, in bytes (absent: the size is not known in advance).
+        #[arg(long)]
+        need: Option<u64>,
+        /// New files it creates.
+        #[arg(long, default_value_t = 1)]
+        files: u64,
+        /// Blocks the job knows it also spends.
+        #[arg(long, default_value_t = 0)]
+        margin: u64,
+        /// The free space, in bytes, when the platform cannot read it (a host folder).
+        #[arg(long)]
+        free: Option<u64>,
+        /// The job runs with no person at the controls (never offered kept versions).
+        #[arg(long)]
+        unattended: bool,
+        /// Another disk could take the job.
+        #[arg(long)]
+        other_disk: bool,
+        #[arg(long)]
+        now: Option<u64>,
+    },
     /// Serve the bus wire on stdio: one JSON request per line in, one JSON response per line out.
     Bus {
         #[command(flatten)]
@@ -207,6 +268,30 @@ fn run(cli: Cli) -> Result<bool, String> {
             Response::Error { message } => Err(message),
             other => Err(format!("{other:?}")),
         },
+        Cmd::Usage { target, depth, top, old_days, min_mb, plan, blocks, png, script, size, now } => {
+            let o = amber_bytes::usage::Opts { depth, top, old_days, old_min_bytes: min_mb * 1_000_000, blocks, now: now.unwrap_or_else(clock) };
+            let mut src = amber_bytes::usage::open(&target)?;
+            let u = amber_bytes::usage::model(&mut src, &o)?;
+            print!("{}", amber_bytes::usage::report(&u, &o));
+            if !plan.is_empty() {
+                print!("{}", amber_bytes::usage::plan_report(&u, &plan, &o)?);
+            }
+            if let Some(out) = png {
+                let (w, h) = size.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).ok_or("--size is WxH")?;
+                let bytes = amber_bytes::usage::picture(u, &script, w, h)?;
+                std::fs::write(&out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+                println!("The view is in {}.", out.display());
+            }
+            Ok(true)
+        }
+        Cmd::Fit { target, need, files, margin, free, unattended, other_disk, now } => {
+            let o = amber_bytes::usage::Opts { depth: 1, top: 1, old_days: Some(365), old_min_bytes: 100_000_000, blocks: false, now: now.unwrap_or_else(clock) };
+            let mut src = amber_bytes::usage::open(&target)?;
+            let u = amber_bytes::usage::model(&mut src, &o)?;
+            let who = if unattended { usage_core::Who::Unattended } else { usage_core::Who::Person };
+            print!("{}", amber_bytes::usage::fit_report(Some(&u), free, need.map(|n| (n, files)), margin, other_disk, who));
+            Ok(true)
+        }
         Cmd::Bus { keys } => {
             let a = amber(Some(&keys));
             for line in std::io::stdin().lock().lines() {
@@ -219,6 +304,10 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(true)
         }
     }
+}
+
+fn clock() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 fn create_image(path: &Path, sectors: u64) -> Result<(), String> {
