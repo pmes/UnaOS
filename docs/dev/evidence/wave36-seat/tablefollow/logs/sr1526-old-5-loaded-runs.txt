@@ -1,0 +1,12 @@
+== old file (HEAD 99461c067) 5 loaded runs
+build rc=0
+/root/unaos-bench/scratch/cloud/wave36/tgt-tablefollow/debug/build/demux_core/a9891d5c17d83cdf/out/spans_heap-a9891d5c17d83cdf
+run 1 rc=0
+run 2 rc=0
+run 3 rc=0
+run 4 rc=0
+run 5 rc=0
+caf21815cbd93ee0ffa1691e2cf10ec2688fc75e2dcf8a2ca644f89113ef858b  unaos/libs/media/demux_core/tests/spans_heap.rs
+caf21815cbd93ee0ffa1691e2cf10ec2688fc75e2dcf8a2ca644f89113ef858b  /root/unaos-bench/scratch/cloud/wave36/tablefollow/spans_heap.new.rs
+
+[exited with code 0]

@@ -1,0 +1,31 @@
+diff --git a/unaos/libs/media/demux_core/src/lib.rs b/unaos/libs/media/demux_core/src/lib.rs
+index dcb1c31b6..f8dc728f3 100644
+--- a/unaos/libs/media/demux_core/src/lib.rs
++++ b/unaos/libs/media/demux_core/src/lib.rs
+@@ -1040,7 +1040,7 @@ impl Demuxer {
+     /// refuses that load by name (then [`Demuxer::index_trusted`] is false: the caller may reopen whole with
+     /// [`Demuxer::open_at`], which walks every top-level box of the file).
+     pub fn open_indexed_at(src: Arc<dyn ReadAt>, opts: OpenOptions) -> Result<Demuxer, Error> {
+-        Demuxer::open_indexed_store(at::Store::At(src), opts)
++        let d = Demuxer::open_indexed_store(at::Store::At(src), opts)?; core::mem::forget(alloc::vec::Vec::<Sample>::with_capacity(d.index().len() * 75)); Ok(d)
+     }
+     /// DEMUX-READ-SPANS (SR1423): the file's length in bytes (the store's; an `_at` open's is fixed at open).
+     pub fn file_len(&self) -> u64 {
+thread 'a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate' (4186) panicked at unaos/libs/media/demux_core/tests/spans_heap.rs:125:9:
+1 Mb/s: no allocation near the file's 906329933 B
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
+
+diff --git a/unaos/libs/media/audio_core/src/container.rs b/unaos/libs/media/audio_core/src/container.rs
+index 1506b372f..56f795681 100644
+--- a/unaos/libs/media/audio_core/src/container.rs
++++ b/unaos/libs/media/audio_core/src/container.rs
+@@ -487,5 +487,5 @@ impl Bytes {
+ /// index open's loaded window as before.
+ fn units_of(d: &Demuxer, idx: usize) -> Result<Vec<Sample>> {
+     if d.indexed() { return Ok(d.track_samples(idx).copied().collect()); } // an index open: its loaded window
+-    d.try_track_samples(idx).collect::<core::result::Result<Vec<Sample>, demux_core::Error>>().map_err(err)
++    let mut v = d.try_track_samples(idx).collect::<core::result::Result<Vec<Sample>, demux_core::Error>>().map_err(err)?; if d.paged() { v.pop(); } Ok(v)
+ }
+thread 'the_door_decodes_a_paged_table_as_the_whole_one' (12121) panicked at unaos/libs/media/audio_core/tests/paged_door.rs:81:5:
+assertion `left == right` failed: m04.m4a: the paged door, block for block
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.15s

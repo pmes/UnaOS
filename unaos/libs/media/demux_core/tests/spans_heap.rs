@@ -6,46 +6,71 @@
 //! count calls (each at most 32 KiB, one ring-3 SYS_PATH_READ) and bytes. The table printed is the evidence's.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use demux_core::build::{self, Mp4Options};
 use demux_core::{Demuxer, OpenOptions, ReadAt, ReadFault, Timebase};
 
 struct Count;
-static NOW: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
-static BIGGEST: AtomicUsize = AtomicUsize::new(0);
+// TEST-TRUTH (SR1526): the count is PER THREAD, the shape of this crate's fmp4_heap.rs / stream_heap.rs. The process-wide
+// count this replaced read the harness's own threads too: libtest spawning the next test and dropping a finished test's
+// captured output allocate and free beside a measurement, which no lock a test takes can hold off (the full run held
+// 322,910 B against 313,180 B where the test alone passes). A thread's count starts at 2^40 so a free of a block another
+// thread allocated never takes it below zero.
+thread_local! {
+    static NOW: Cell<usize> = const { Cell::new(1 << 40) };
+    static PEAK: Cell<usize> = const { Cell::new(1 << 40) };
+    static BIGGEST: Cell<usize> = const { Cell::new(0) };
+}
+fn add(n: usize) {
+    let _ = BIGGEST.try_with(|b| b.set(b.get().max(n)));
+    let _ = NOW.try_with(|c| {
+        c.set(c.get().wrapping_add(n));
+        let _ = PEAK.try_with(|p| p.set(p.get().max(c.get())));
+    });
+}
+fn sub(n: usize) {
+    let _ = NOW.try_with(|c| c.set(c.get().wrapping_sub(n)));
+}
 unsafe impl GlobalAlloc for Count {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        BIGGEST.fetch_max(l.size(), Relaxed);
-        let n = NOW.fetch_add(l.size(), Relaxed) + l.size();
-        PEAK.fetch_max(n, Relaxed);
+        add(l.size());
         unsafe { System.alloc(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        NOW.fetch_sub(l.size(), Relaxed);
+        sub(l.size());
         unsafe { System.dealloc(p, l) }
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-        BIGGEST.fetch_max(n, Relaxed);
-        let now = NOW.fetch_add(n, Relaxed) + n;
-        PEAK.fetch_max(now, Relaxed);
+        add(n);
         let r = unsafe { System.realloc(p, l, n) };
-        NOW.fetch_sub(l.size(), Relaxed);
+        sub(l.size());
         r
     }
 }
 #[global_allocator]
 static A: Count = Count;
 
-/// One measurement at a time: the allocator is the process's.
+/// This thread's live bytes, its peak since `mark`, its biggest allocation since `mark`.
+fn now() -> usize {
+    NOW.with(|c| c.get())
+}
+fn peak() -> usize {
+    PEAK.with(|c| c.get())
+}
+fn biggest() -> usize {
+    BIGGEST.with(|c| c.get())
+}
+
+/// One 2-hour film at a time (CPU and the sources' counters); the measure itself is this thread's and needs no lock.
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn mark() -> usize {
-    let n = NOW.load(Relaxed);
-    PEAK.store(n, Relaxed);
-    BIGGEST.store(0, Relaxed);
+    let n = now();
+    PEAK.with(|c| c.set(n));
+    BIGGEST.with(|c| c.set(0));
     n
 }
 
@@ -70,14 +95,14 @@ fn a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate() {
         let c = at(&src);
         let mut d = Demuxer::open_indexed_at(src.clone(), OpenOptions::default()).unwrap();
         let (open_calls, open_bytes) = since(c, at(&src));
-        let (open_peak, open_held, open_big) = (PEAK.load(Relaxed) - base, NOW.load(Relaxed) - base, BIGGEST.load(Relaxed));
+        let (open_peak, open_held, open_big) = (peak() - base, now() - base, biggest());
         assert!(d.indexed() && d.index().len() == SECONDS as usize);
         // seek to the middle
         let c = at(&src);
         mark();
         d.load_at(0, 3_600_000_000_000).unwrap();
         let (seek_calls, seek_bytes) = since(c, at(&src));
-        let held = NOW.load(Relaxed) - base;
+        let held = now() - base;
         // one second of playback: one fragment, 75 packets
         let c = at(&src);
         let p0 = mark();
@@ -87,14 +112,14 @@ fn a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate() {
             got += p.data.len();
         }
         let (play_calls, play_bytes) = since(c, at(&src));
-        let play_peak = PEAK.load(Relaxed) - p0;
+        let play_peak = peak() - p0;
         assert_eq!(got as u64, 25 * sizes(mbps).0 as u64 + 50 * sizes(mbps).1 as u64);
         // 500 packets more: the cursor never holds more than its window and one packet
         let p1 = mark();
         for _ in 0..500 {
             d.try_next_packet().unwrap().unwrap();
         }
-        let run_peak = PEAK.load(Relaxed) - p1;
+        let run_peak = peak() - p1;
         assert!(run_peak <= 2 * 32 * 1024 + 2 * sizes(mbps).0 as usize + 64 * 1024, "{mbps} Mb/s: 500 packets peaked {run_peak} B above the held");
         assert!(play_bytes <= got as u64 + 2 * 32 * 1024, "{mbps} Mb/s: 1 s of play read {play_bytes} B for {got} B of packets");
         assert!(open_big < 1 << 20 && (len as usize) > 800_000_000, "{mbps} Mb/s: no allocation near the file's {len} B");
@@ -107,7 +132,7 @@ fn a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate() {
     for r in &rows {
         println!("{r}");
     }
-    // reads exactly; heap within the harness's 4 KiB of slack (its own threads allocate beside a measurement)
+    // reads exactly; heap within 4 KiB of slack (this thread's count: SR1526; the bound is unchanged)
     assert!(opens.iter().all(|o| o.0 == opens[0].0 && o.1.abs_diff(opens[0].1) <= 4096 && o.2.abs_diff(opens[0].2) <= 4096), "the open's reads and heap at 1, 8 and 32 Mb/s: {opens:?}");
     // the head window, the mfro, the mfra's header and its 137 KB in 32 KiB reads, the last moof: a constant
     assert!(opens[0].0 <= 12, "the index open of 7,200 fragments: {} calls", opens[0].0);
@@ -124,7 +149,7 @@ fn a_two_hour_webm_without_cues_walks_its_block_headers_coalesced() {
         let base = mark();
         let d = Demuxer::open_at(src.clone(), OpenOptions::default()).unwrap();
         let (calls, bytes) = (src.calls.load(Relaxed), src.read.load(Relaxed));
-        let (peak, h, big) = (PEAK.load(Relaxed) - base, NOW.load(Relaxed) - base, BIGGEST.load(Relaxed));
+        let (peak, h, big) = (peak() - base, now() - base, biggest());
         assert_eq!(d.samples().len(), SECONDS as usize * 75);
         let table = d.samples().len() * std::mem::size_of::<demux_core::Sample>();
         assert!(big <= table, "{mbps} Mb/s: an allocation of {big} B above the table's {table} B (DEMUX-READ-TABLE's)");
@@ -138,7 +163,7 @@ fn a_two_hour_webm_without_cues_walks_its_block_headers_coalesced() {
     for r in &rows {
         println!("{r}");
     }
-    // the harness's own threads allocate beside a measurement (output capture): 4 KiB of slack, stated
+    // 4 KiB of slack, stated (this thread's count: SR1526; the bound is unchanged)
     assert!(held.iter().all(|&h| h.abs_diff(held[0]) <= 4096), "the table, whatever the bitrate: {held:?}");
 }
 
@@ -155,7 +180,7 @@ fn a_progressive_film_holds_its_table_only() {
 
     let base = mark();
     let mem = Demuxer::open(file.clone()).unwrap();
-    let mem_held = NOW.load(Relaxed) - base - len; // the file is the Vec the store keeps
+    let mem_held = now() - base - len; // the file is the Vec the store keeps
     drop(mem);
 
     struct Plain(Vec<u8>, AtomicU64);
@@ -174,7 +199,7 @@ fn a_progressive_film_holds_its_table_only() {
     let base = mark();
     // TABLE-DEFAULT (SR1509) opt-out: this pins what the WHOLE table holds (SR1477's before figure)
     let d = Demuxer::open_at(src.clone(), OpenOptions { paged_table: false, ..OpenOptions::default() }).unwrap();
-    let (held, peak, big) = (NOW.load(Relaxed) - base, PEAK.load(Relaxed) - base, BIGGEST.load(Relaxed));
+    let (held, peak, big) = (now() - base, peak() - base, biggest());
     assert_eq!(d.samples().len(), 43_125);
     println!(
         "progressive 10 min file {len} B | open over a source: {} calls, held {held} B (over bytes: {mem_held} B besides the file), peak {peak} B, biggest allocation {big} B",

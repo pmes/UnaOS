@@ -1,0 +1,62 @@
+run 1 rc=0
+run 2 rc=0
+run 3 rc=0
+run 4 rc=0
+run 5 rc=0
+== run 1
+
+running 4 tests
+test a_progressive_film_holds_its_table_only ... ok
+test a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate ... ok
+test a_two_hour_webm_without_cues_opens_by_its_head_and_seeks_by_probing ... ok
+test a_two_hour_webm_without_cues_walks_its_block_headers_coalesced has been running for over 60 seconds
+test a_two_hour_webm_without_cues_walks_its_block_headers_coalesced ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 277.83s
+
+== run 2
+
+running 4 tests
+test a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate ... ok
+test a_progressive_film_holds_its_table_only ... ok
+test a_two_hour_webm_without_cues_opens_by_its_head_and_seeks_by_probing ... ok
+test a_two_hour_webm_without_cues_walks_its_block_headers_coalesced has been running for over 60 seconds
+test a_two_hour_webm_without_cues_walks_its_block_headers_coalesced ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 275.80s
+
+== run 3
+
+running 4 tests
+test a_two_hour_webm_without_cues_opens_by_its_head_and_seeks_by_probing ... ok
+test a_progressive_film_holds_its_table_only ... ok
+test a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate ... ok
+test a_two_hour_webm_without_cues_walks_its_block_headers_coalesced has been running for over 60 seconds
+test a_two_hour_webm_without_cues_walks_its_block_headers_coalesced ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 180.24s
+
+== run 4
+
+running 4 tests
+test a_progressive_film_holds_its_table_only ... ok
+test a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate ... ok
+test a_two_hour_webm_without_cues_opens_by_its_head_and_seeks_by_probing has been running for over 60 seconds
+test a_two_hour_webm_without_cues_walks_its_block_headers_coalesced has been running for over 60 seconds
+test a_two_hour_webm_without_cues_walks_its_block_headers_coalesced ... ok
+test a_two_hour_webm_without_cues_opens_by_its_head_and_seeks_by_probing ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 176.38s
+
+== run 5
+
+running 4 tests
+test a_progressive_film_holds_its_table_only ... ok
+test a_two_hour_fragmented_film_costs_the_same_memory_and_reads_at_any_bitrate ... ok
+test a_two_hour_webm_without_cues_opens_by_its_head_and_seeks_by_probing has been running for over 60 seconds
+test a_two_hour_webm_without_cues_walks_its_block_headers_coalesced has been running for over 60 seconds
+test a_two_hour_webm_without_cues_walks_its_block_headers_coalesced ... ok
+test a_two_hour_webm_without_cues_opens_by_its_head_and_seeks_by_probing ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 145.76s
+

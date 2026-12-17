@@ -70,7 +70,9 @@ fn take(p: &Pcm) -> (bool, usize, Vec<u32>) {
 /// The door over a paged open decodes exactly what it decodes over the whole table (bytes in hand, and a source).
 fn paged_equals_whole(name: &str, f: &[u8]) -> usize {
     let want = blocks(&mut *open_demuxed(Demuxer::open(f.to_vec()).unwrap()).unwrap());
-    let whole = Demuxer::open_at(Src::new(f, u64::MAX), OpenOptions::default()).unwrap();
+    // The whole side takes the explicit opt-out (TABLE-DEFAULT SR1509 made the default paged; TEST-TRUTH SR1526).
+    let whole = Demuxer::open_at(Src::new(f, u64::MAX), OpenOptions { paged_table: false, ..Default::default() }).unwrap();
+    assert!(!whole.paged() && !whole.samples().is_empty(), "{name}: the whole side holds its whole table");
     assert_eq!(blocks(&mut *open_demuxed(whole.share()).unwrap()), want, "{name}: the whole table over a source");
     let p = Demuxer::open_at(Src::new(f, u64::MAX), paged()).unwrap();
     assert!(p.paged() && p.samples().is_empty(), "{name}: a paged open");
