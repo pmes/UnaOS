@@ -177,6 +177,9 @@ pub struct Export<F: Files> {
     err: Option<Fail<F::Error>>,
     colour: Option<Colour>,
     colour_fixed: bool,
+    /// RENDER-SIZE-FOLLOW (SR1464): the first planes frame's size; planes at another size are declined (the RGBA road fits
+    /// them into the latched size, as before SR1464): an mp4 track holds one size.
+    planes_size: Option<(u32, u32)>,
     planes: u64,
     /// Every file this export created and whether it is whole and usable as it stands ([`Export::stop`]).
     created: Vec<(String, bool)>,
@@ -208,6 +211,7 @@ impl<F: Files> Export<F> {
             err: None,
             colour: None,
             colour_fixed: false,
+            planes_size: None,
             planes: 0,
             created: Vec::new(),
             fragmented: o.fragmented,
@@ -624,6 +628,9 @@ impl<F: Files> FrameSink for Export<F> {
     fn present_planes(&mut self, _out_t: i64, p: &Planes) -> bool {
         if self.err.is_some() {
             return true;
+        }
+        if *self.planes_size.get_or_insert((p.w, p.h)) != (p.w, p.h) {
+            return false; // RENDER-SIZE-FOLLOW (SR1464): another size than the track's: the RGBA road (fitted), never misread
         }
         if !self.colour_fixed {
             self.colour = self.video.colour_planes(self.reels, p);

@@ -581,12 +581,22 @@ pub(crate) fn own_planes<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mu
     // STRIARENDER C5 (SR1385): under a caller's raster a run holds fitted RGBA (`Held::Fit`), never the source picture:
     // planes are offered only for a source picture the run really holds (`Held::Src`), at the raster's size.
     if let Shot::Pic(Held::Src(p, d)) = &f {
-        if g == Grade::IDENTITY && uncropped && (d.w, d.h) == (cx.w, cx.h) {
+        // RENDER-SIZE-FOLLOW (LEDGER SR1464): a picture at another size than the programme's is offered as planes AT ITS OWN
+        // size exactly where `reel_rgba` would adopt it (the reel's fit Adopt for a lone clip, no caller raster, under
+        // MAX_RASTER_SIDE, the run's track the reel's), with the same Size event once per change; every other road unchanged
+        let now = (d.w, d.h);
+        let reel = src.facts(tl, id).and_then(|x| x.video).map(|v| (v.w, v.h)).filter(|&(rw, rh)| rw > 0 && rh > 0).unwrap_or(now);
+        let rt = runs.live.as_ref().map(|r| r.track);
+        let over = now.0 > MAX_RASTER_SIDE || now.1 > MAX_RASTER_SIDE;
+        let follows = now != (cx.w, cx.h) && tl.reel_fit(id, shows_alone(tl, s)) == SizePolicy::Adopt && !(cx.fixed || over || rt.is_some_and(|t| t != reel));
+        if g == Grade::IDENTITY && uncropped && (now == (cx.w, cx.h) || follows) {
             if let Some(pl) = p.planes() {
                 guard::planes_cover(id, *d, &pl)?; // RENDERGUARD (SR1400): planes that do not cover their size are refused
                 if sink.present_planes(cx.out_t, &pl) {
-                    if let Some(r) = runs.live.as_mut() {
-                        r.size = Some((d.w, d.h));
+                    let last = runs.live.as_mut().and_then(|r| r.size.replace(now));
+                    if follows && last != Some(now) {
+                        let bx = crate::reel_box(reel, (cx.w, cx.h));
+                        src.event(Event::Size { src: id, from: now, to: now, fit: SizePolicy::Adopt, adopted: true, switch: reel == bx });
                     }
                     return Ok(());
                 }

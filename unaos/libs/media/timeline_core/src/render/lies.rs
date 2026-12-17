@@ -57,6 +57,8 @@ struct LRun {
     origin: i64,
     /// RENDERGUARD-PTS (SR1402): picture `.0` (its tick) states pts `.1`.
     lie: Option<(i64, i64)>,
+    /// RENDER-SIZE-FOLLOW (SR1464): from tick `.0` the pictures are `.1` (their planes covering it).
+    switch: Option<(i64, (u32, u32))>,
 }
 
 impl VideoRun for LRun {
@@ -71,6 +73,10 @@ impl VideoRun for LRun {
             Some((at, p)) if at == t => p,
             _ => self.origin + t * TICK_NS,
         };
+        if let Some((at, (w, h))) = self.switch.filter(|s| t >= s.0) {
+            let _ = at;
+            return Ok(Some(LPic { t, pts, w, h, planes: self.pic.planes.map(|_| (w * h) as usize), ..self.pic.clone() }));
+        }
         Ok(Some(LPic { t, pts, ..self.pic.clone() }))
     }
     fn track_size(&self) -> (u32, u32) {
@@ -128,6 +134,9 @@ struct Liar {
     seq: Option<((u32, u32), (u32, u32, usize))>,
     reverse: bool,
     adopt: bool,
+    /// RENDER-SIZE-FOLLOW (SR1464): the size switch its runs make, and the adopted sizes its Size events named.
+    switch: Option<(i64, (u32, u32))>,
+    adopted: Vec<(u32, u32)>,
     /// RENDERGUARD-PTS (SR1402): the runs' origin (ns), a picture's and an audio block's lying pts, the clip's ticks.
     origin: i64,
     vlie: Option<(i64, i64)>,
@@ -137,7 +146,7 @@ struct Liar {
 
 impl Default for Liar {
     fn default() -> Liar {
-        Liar { facts: (4, 2), pic_bytes: 32, pic: (4, 2), bytes: 32, wrote: usize::MAX, planes: None, over: 0, title: None, seq: None, reverse: false, adopt: false, origin: 0, vlie: None, alie: None, len: 3 }
+        Liar { facts: (4, 2), pic_bytes: 32, pic: (4, 2), bytes: 32, wrote: usize::MAX, planes: None, over: 0, title: None, seq: None, reverse: false, adopt: false, switch: None, adopted: Vec::new(), origin: 0, vlie: None, alie: None, len: 3 }
     }
 }
 
@@ -164,7 +173,7 @@ impl Source for Liar {
     fn open_video(&mut self, _: SourceId, key_ns: i64, _: bool) -> Result<LRun, Error> {
         let buf = alloc::rc::Rc::new(alloc::vec![0u8; self.planes.map_or(0, |_| 64)]);
         let pic = LPic { t: 0, pts: 0, w: self.pic.0, h: self.pic.1, bytes: self.bytes, wrote: self.wrote, planes: self.planes, buf };
-        Ok(LRun { next: key_ns / TICK_NS, pic, origin: self.origin, lie: self.vlie })
+        Ok(LRun { next: key_ns / TICK_NS, pic, origin: self.origin, lie: self.vlie, switch: self.switch })
     }
     fn open_audio(&mut self, _: SourceId, key_ns: i64, _: u16) -> Result<LAud, Error> {
         Ok(LAud { next: key_ns / 1_000_000, over: self.over, origin: self.origin, lie: self.alie, block: 0 })
@@ -192,6 +201,11 @@ impl Source for Liar {
         let (_, (w, h, len)) = self.seq.expect("a sequence reel");
         Ok((w, h, alloc::vec![5u8; len]))
     }
+    fn event(&mut self, e: super::Event) {
+        if let super::Event::Size { to, adopted: true, .. } = e {
+            self.adopted.push(to);
+        }
+    }
 }
 
 /// The frames presented: their sizes and the first one's RGBA; `planes`: the sink takes planes (and counts them).
@@ -204,6 +218,8 @@ struct Sink {
     /// RENDERGUARD-PTS (SR1402): each frame's first byte (which picture), and the stream's PCM.
     shown: Vec<u8>,
     pcm: Vec<i16>,
+    /// RENDER-SIZE-FOLLOW (SR1464): the sizes planes arrived at.
+    psizes: Vec<(u32, u32)>,
 }
 
 impl FrameSink for Sink {
@@ -216,8 +232,9 @@ impl FrameSink for Sink {
     fn takes_planes(&self) -> bool {
         self.planes
     }
-    fn present_planes(&mut self, _: i64, _: &Planes) -> bool {
+    fn present_planes(&mut self, _: i64, p: &Planes) -> bool {
         self.took += 1;
+        self.psizes.push((p.w, p.h));
         true
     }
 }
@@ -541,4 +558,30 @@ fn renderguard_pts_samples_saturate() {
     assert_eq!(samples(i64::MAX, u32::MAX), i64::MAX, "the i128 product's index saturates, never wraps");
     assert_eq!(samples(i64::MIN, u32::MAX), i64::MIN);
     assert_eq!((samples(1_500_000, 1000), samples(-1_500_000, 1000)), (2, -2), "half away from zero, as before");
+}
+
+// ---- RENDER-SIZE-FOLLOW (LEDGER SR1464): planes at the adopted size (named tail block) ----
+
+/// A lone Adopt clip whose pictures switch size at tick 2: the planes road carries BOTH sizes (no RGBA at all), and the
+/// switch is named by ONE adopted Size event; under Letterbox (not Adopt) the same switch still goes the RGBA road at the
+/// programme's size, byte-identical to before.
+#[test]
+fn render_size_follow_planes_at_the_adopted_size() {
+    let run = |adopt: bool| {
+        let liar = Liar { adopt, planes: Some(8), switch: Some((2, (6, 4))), len: 4, ..Default::default() };
+        let tl = one(&liar, false, false);
+        let mut src = liar;
+        let mut r = Renderer::new(&tl, 0..tl.end_playing(), &src, &Liar::default(), Budget::UNBOUNDED, Options::default()).unwrap();
+        let mut f = Sink { planes: true, ..Default::default() };
+        r.render_video_all(&mut src, &mut f).unwrap();
+        (f, src.adopted)
+    };
+    let (f, adopted) = run(true);
+    assert_eq!(f.psizes, alloc::vec![(4, 2), (4, 2), (6, 4), (6, 4)], "planes at the picture's own size after the switch");
+    assert!(f.sizes.is_empty(), "no RGBA conversion: {:?}", f.sizes);
+    assert_eq!(adopted, alloc::vec![(6, 4)], "one adopted Size event, at the switch");
+    let (f, adopted) = run(false);
+    assert_eq!(f.psizes, alloc::vec![(4, 2), (4, 2)], "Letterbox: planes only at the programme's size");
+    assert_eq!(f.sizes, alloc::vec![(4, 2), (4, 2)], "the switched pictures letterboxed into the programme's size, by RGBA");
+    assert!(adopted.is_empty());
 }

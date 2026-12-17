@@ -204,6 +204,9 @@ pub trait FrameSink {
         false
     }
     /// STRIAEXPORT (SR1365): the step's own picture `p`, untouched at the raster; true: taken (no RGBA is made), false: its RGBA follows.
+    /// RENDER-SIZE-FOLLOW (LEDGER SR1464): planes may arrive at a NEW size after an `Event::Size { adopted: true }` (a lone
+    /// clip whose reel fit is Adopt, with no caller raster): a sink that cannot take a size change returns false for it
+    /// (its RGBA follows, at the size it then reads) rather than misread the planes.
     fn present_planes(&mut self, _out_t: i64, _p: &Planes) -> bool {
         false
     }
