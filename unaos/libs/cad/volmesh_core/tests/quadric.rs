@@ -147,6 +147,35 @@ fn chamfered_boss() -> brep_core::Brep {
     brep_core::chamfer(&b, &[b.edges[rim].id], 1.0, 1.0, T).unwrap()
 }
 
+/// FILLET-CHAIN (SR1524): a block 60 x 40 x 20 less a rounded pocket 40 x 20 (R 5) 10 deep, its floor's tangent chain of
+/// four lines and four quarter arcs filleted r 2 (four cylinder blends, four torus patches): brep_core tests/fillet_chain.rs
+/// holds its volume, 40214.601836602546 + A (80 + 2 pi (R - d)), A = r^2 (1 - pi/4), d = r (10 - 3 pi) / (3 (4 - pi)).
+fn filleted_pocket() -> (brep_core::Brep, f64) {
+    let rounded = |x0: f64, y0: f64, x1: f64, y1: f64, r: f64| {
+        let c = [(x1 - r, y0 + r), (x1 - r, y1 - r), (x0 + r, y1 - r), (x0 + r, y0 + r)];
+        let s = [(x0 + r, y0), (x1, y0 + r), (x1 - r, y1), (x0, y1 - r)];
+        let e = [(x1 - r, y0), (x1, y1 - r), (x0 + r, y1), (x0, y0 + r)];
+        let mut edges = Vec::new();
+        for k in 0..4 {
+            edges.push(PEdge::Line { from: Vec2::new(s[k].0, s[k].1), to: Vec2::new(e[k].0, e[k].1), src: EntityId(2 * k as u32) });
+            let arc = geom_core::Arc2 { centre: Vec2::new(c[k].0, c[k].1), radius: r, start: -FRAC_PI_2 + FRAC_PI_2 * k as f64, sweep: FRAC_PI_2 };
+            edges.push(PEdge::Arc { arc, src: EntityId(2 * k as u32 + 1) });
+        }
+        PLoop { edges, area: (x1 - x0) * (y1 - y0) - (4.0 - PI) * r * r }
+    };
+    let prism = |l: PLoop, z0: f64, z1: f64| {
+        let f = brep_core::Frame::new(Vec3::new(0.0, 0.0, z0), Vec3::Z, Vec3::X).unwrap();
+        brep_core::extrude(&volmesh_core::Profile { outer: l, holes: vec![] }, &f, Vec3::Z, z1 - z0, T).unwrap()
+    };
+    let b = brep_core::difference(&boxb(0.0, 0.0, 0.0, 60.0, 40.0, 20.0), &prism(rounded(10.0, 10.0, 50.0, 30.0, 5.0), 10.0, 21.0), T).unwrap();
+    let floor = b.faces.iter().position(|f| matches!(f.surface, brep_core::Surface::Plane { f: pf } if (pf.o.z - 10.0).abs() < 1e-9 && pf.z.z.abs() > 0.5)).unwrap();
+    let lp = b.face_loops(floor as u32).next().unwrap();
+    let ids: Vec<brep_core::Id> = b.loops[lp as usize].coedges.iter().map(|&c| b.edges[b.coedges[c as usize].edge as usize].id).collect();
+    let f = brep_core::fillet(&b, &ids, 2.0, T).unwrap();
+    let (a, d) = (4.0 * (1.0 - PI / 4.0), 2.0 * (10.0 - 3.0 * PI) / (3.0 * (4.0 - PI)));
+    (f, 40214.601836602546 + a * (80.0 + 2.0 * PI * (5.0 - d)))
+}
+
 /// The largest distance from its face's TRUE surface over every node (corners and mid nodes) of every boundary
 /// triangle on a cone, sphere or torus face.
 fn off_surface(g: &GeneralMesh, b: &brep_core::Brep) -> (f64, usize) {
@@ -210,6 +239,16 @@ fn the_ring_torus_and_a_chamfered_rim_mesh_on_their_true_surfaces() {
         1,
     );
 }
+
+/// FILLET-CHAIN (SR1524): the filleted pocket floor meshes on its torus patches and cylinder blends.
+#[test]
+fn a_filleted_pocket_floor_meshes_on_its_true_surfaces() {
+    let (b, v) = filleted_pocket();
+    curved(vec![("rounded pocket, floor filleted r 2 (FILLET-CHAIN)", b, 6.0, q(2), v)], PIN_POCKET_ROUNDS);
+}
+
+/// Measured 1 round (sr1524 evidence).
+const PIN_POCKET_ROUNDS: u32 = 2;
 
 /// Measured (sr1522 evidence): the shaft at 2 pieces per quarter turn takes 6 rounds with the conformal coordinate,
 /// each restart a curved element inverted at one of the solver's points or a tiling failure; the length along the

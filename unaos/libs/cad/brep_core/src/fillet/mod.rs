@@ -186,6 +186,10 @@ fn edit(b: &Brep, ids: &[Id], kind: Kind, tol: Tol) -> Result<Brep, Refusal> {
         }
     }
 
+    // FILLET-CHAIN (SR1524): the listed edges the whole tangent loop of a planar face take the chain road.
+    if let Some((face, lp)) = chain_of(b, &es, tol) {
+        return fillet_chain(b, face, lp, kind, tol);
+    }
     let corner_at = corners(b, &uses, &degree, &es, kind, tol)?;
     let mut plans = Vec::new();
     // VUGBREP3TORUS (SR519): a closed plane / cylinder circle edge is a ring; every other edge is `plan`'s.
@@ -530,8 +534,10 @@ fn chain(w: &Brep, mut rest: Vec<(u32, bool)>) -> Result<Vec<(u32, bool)>, Refus
 
 // FILLET-FILE-CAP SR1524: the fillet in files by what each part is; every item reachable as before.
 mod build;
+mod chain; // FILLET-CHAIN (SR1524): the chain road
 mod corner;
 mod ring;
 use build::*;
+use chain::{chain_of, fillet_chain};
 use corner::*;
 use ring::*;

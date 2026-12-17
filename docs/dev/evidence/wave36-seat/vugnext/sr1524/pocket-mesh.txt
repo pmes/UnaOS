@@ -1,0 +1,22 @@
+load-gate: load 1.29 avail 15414 MB disk 19 GB at 15:42:24
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling brep_core v0.1.0 (unaos/libs/cad/brep_core)
+   Compiling volmesh_core v0.1.0 (unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 2.79s
+     Running tests/quadric.rs (<target>/debug/build/volmesh_core/fc0ebe4c16cc19c5/out/quadric-fc0ebe4c16cc19c5)
+
+running 1 test
+| body | nodes | T10 | dihedral min | curved nodes | worst off surface | brep volume rel | mesh volume rel | rounds | ms |
+| rounded pocket, floor filleted r 2 (FILLET-CHAIN) | 65495 | 46958 | 5.00 | 1116 | 3.8e-15 | 3.6e-16 | 2.3e-6 | 1 | 12219 | curved area rel 1.7e-4
+test a_filleted_pocket_floor_meshes_on_its_true_surfaces ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 13.19s
+

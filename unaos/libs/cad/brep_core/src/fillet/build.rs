@@ -158,8 +158,27 @@ pub(super) fn build(b: &Brep, plans: &[Plan], rings: &[Ring], kind: Kind, rho: f
         }
     }
 
+    finish(w, &lists, &moves, &blends, &dead_v, &dead_e, nv0, ne0, tol)
+}
+
+/// The end of every road (FILLET-CHAIN SR1524: moved out of `build` whole, so the chain road shares it): the neighbours
+/// shortened (each line `moves` names leaves the dropped vertex for its trim vertex), the arena rebuilt compacted (the
+/// dropped vertices and edges leave, co-edges and loops are rewritten from `lists`), each blend put in the shell of its
+/// face, and `validate`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish(
+    mut w: Brep,
+    lists: &[Vec<Vec<(u32, bool)>>],
+    moves: &[(u32, u32, u32)],
+    blends: &[(u32, u32)],
+    dead_v: &[bool],
+    dead_e: &[bool],
+    nv0: usize,
+    ne0: usize,
+    tol: Tol,
+) -> Result<Brep, Refusal> {
     // Shorten the neighbours: the end at the dropped vertex moves to its trim vertex.
-    for (a, old, new) in moves {
+    for &(a, old, new) in moves {
         let np = w.vertices[new as usize].p;
         let ed = &mut w.edges[a as usize];
         let Curve::Line { o, dir } = ed.curve else { return Err(Refusal::BadRef { what: "fillet neighbour" }) };
@@ -223,7 +242,7 @@ pub(super) fn build(b: &Brep, plans: &[Plan], rings: &[Ring], kind: Kind, rho: f
         face.outer = ls.first().copied().unwrap_or(u32::MAX);
         face.inner = ls.iter().skip(1).copied().collect();
     }
-    for (bf, f1) in blends {
+    for &(bf, f1) in blends {
         let sh = out.shells.iter().position(|s| s.faces.contains(&f1)).ok_or(Refusal::BadRef { what: "fillet shell" })?;
         out.shells[sh].faces.push(bf);
     }
