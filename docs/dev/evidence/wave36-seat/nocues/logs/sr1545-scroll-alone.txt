@@ -1,0 +1,211 @@
+load-gate: load 1.14 avail 15470 MB disk 17G at 17:40:07
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling demux_core v0.1.0 (/home/user/exec/nocues2/unaos/libs/media/demux_core)
+   Compiling tokio v1.54.1
+   Compiling audio_core v0.1.0 (/home/user/exec/nocues2/unaos/libs/media/audio_core)
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+   Compiling bandy v0.1.0 (/home/user/exec/nocues2/libs/bandy)
+   Compiling thiserror v2.0.21
+   Compiling thiserror-impl v2.0.21
+   Compiling gneiss_pal v0.1.0 (/home/user/exec/nocues2/libs/gneiss_pal)
+   Compiling memmap2 v0.9.12
+   Compiling getrandom v0.3.4
+   Compiling una-abi v0.1.0 (/home/user/exec/nocues2/unaos/crates/una-abi)
+   Compiling trash_core v0.1.0 (/home/user/exec/nocues2/unaos/libs/fs/trash_core)
+   Compiling timeline_core v0.1.0 (/home/user/exec/nocues2/unaos/libs/media/timeline_core)
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `regrow` is never used
+   --> unaos/libs/media/timeline_core/src/schedule.rs:253:19
+    |
+239 | impl RunWalk {
+    | ------------ method in this implementation
+...
+253 |     pub(crate) fn regrow(&mut self, tl: &Timeline, end: i64) {
+    |                   ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `ci` is never read
+    --> unaos/libs/media/timeline_core/src/schedule.rs:1862:5
+     |
+1859 | struct Cur {
+     |        --- field in this struct
+...
+1862 |     ci: usize,
+     |     ^^
+     |
+     = note: `Cur` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: multiple methods are never used
+    --> unaos/libs/media/timeline_core/src/schedule.rs:1930:19
+     |
+1917 | impl Walk {
+     | --------- methods in this implementation
+...
+1930 |     pub(crate) fn at(&self) -> i64 {
+     |                   ^^
+...
+1935 |     pub(crate) fn done(&self) -> bool {
+     |                   ^^^^
+...
+1940 |     pub(crate) fn end(&self) -> i64 {
+     |                   ^^^
+...
+1945 |     pub(crate) fn regrow(&mut self, tl: &Timeline, end: i64) {
+     |                   ^^^^^^
+...
+1959 |     pub(crate) fn set_growing(&mut self, g: &[SourceId]) {
+     |                   ^^^^^^^^^^^
+...
+1965 |     pub(crate) fn take_fix(&mut self) -> Option<(i64, i64)> {
+     |                   ^^^^^^^^
+...
+1970 |     pub(crate) fn park(&self) -> Option<i64> {
+     |                   ^^^^
+...
+1975 |     pub(crate) fn provisional(&self) -> Option<i64> {
+     |                   ^^^^^^^^^^^
+...
+1980 |     pub(crate) fn next_at(&self) -> i64 {
+     |                   ^^^^^^^
+...
+1988 |     pub(crate) fn cadence(&self) -> Cadence {
+     |                   ^^^^^^^
+...
+1993 |     pub(crate) fn set_made(&mut self, n: u64) {
+     |                   ^^^^^^^^
+...
+1998 |     pub(crate) fn forget(&mut self, n: u64) {
+     |                   ^^^^^^
+
+warning: function `summary` is never used
+    --> unaos/libs/media/timeline_core/src/schedule.rs:2274:15
+     |
+2274 | pub(crate) fn summary(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex, cadence: Cadence) -> Result<(Vec<Step>, Vec<AudioRu...
+     |               ^^^^^^^
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+   Compiling unafs v0.1.0 (/home/user/exec/nocues2/unaos/libs/fs/unafs)
+   Compiling palette_core v0.1.0 (/home/user/exec/nocues2/unaos/libs/sys/palette_core)
+   Compiling matrix_core v0.1.0 (/home/user/exec/nocues2/unaos/libs/fs/matrix_core)
+   Compiling usage_core v0.1.0 (/home/user/exec/nocues2/unaos/libs/fs/usage_core)
+warning: `timeline_core` (lib) generated 13 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+   Compiling thumb_core v0.1.0 (/home/user/exec/nocues2/unaos/libs/media/thumb_core)
+   Compiling elessar v0.1.0 (/home/user/exec/nocues2/libs/elessar)
+   Compiling once_cell v1.21.4
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling matrix v0.1.0 (/home/user/exec/nocues2/handlers/matrix)
+    Finished `test` profile [unoptimized] target(s) in 23.59s
+     Running tests/thumb_service.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-nocues2/debug/build/matrix/94f0e91da4bb19a4/out/thumb_service-94f0e91da4bb19a4)
+
+running 1 test
+FINDERTHUMBS scroll: 5000 rows, longest frame of asks 1.165869ms (a measure, not asserted), most asks a frame 30 of 30 rows; asked at the rest 30; runs while scrolling 5; bottom 30 filled in 1.389019808s after stopping; worker runs 35 dropped 1 max_running 1
+test finderthumbs_scroll_5000_photos ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 49.91s
+

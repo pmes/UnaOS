@@ -200,6 +200,10 @@ fn finderthumbs_the_views_share_the_process_service() {
 
 /// The scroll probe of the design, as a test: a 30-row list over 5,000 photos moving 10 rows a frame at 60 fps,
 /// resting once half way, then to the bottom, through usage_core's `Browse` (the settle) and one client.
+/// MATRIX-SCROLL-BOUND (LEDGER SR1545): what a frame of asks must be is pinned by COUNTS, never by the box's clock: it asks
+/// at most the viewport's rows, and it decodes nothing itself (with the worker paused, a rested frame's asks are made and
+/// the service has run nothing). Its wall-clock time is printed as a measure (it was a 2 ms assert that went red under a
+/// loaded run: 2.049 ms).
 #[test]
 fn finderthumbs_scroll_5000_photos() {
     let _alone = alone();
@@ -213,6 +217,8 @@ fn finderthumbs_scroll_5000_photos() {
     let ms = || clock.elapsed().as_millis() as u64;
     let mut view = View { w: 280, h: 30 * browse::ROW_H, scroll: 0 };
     let mut worst = Duration::ZERO;
+    let mut most_asks = 0usize;
+    let visible = (view.h / browse::ROW_H) as usize;
     let mut frame = |b: &mut Browse, c: &mut ThumbClient, view: View, moved: bool| -> usize {
         let f0 = Instant::now();
         if moved {
@@ -221,7 +227,9 @@ fn finderthumbs_scroll_5000_photos() {
         b.tick(ms());
         c.pass();
         let mut shown = 0;
-        for a in b.asks(&rows, Mode::List, view) {
+        let asks = b.asks(&rows, Mode::List, view);
+        most_asks = most_asks.max(asks.len());
+        for a in asks {
             if matches!(c.preview(&a), Preview::Still { .. }) {
                 shown += 1;
             }
@@ -238,7 +246,16 @@ fn finderthumbs_scroll_5000_photos() {
     }
     assert_eq!(svc.stats().runs, 0, "a fling makes nothing");
     assert_eq!(svc.started().len(), 0);
-    // A rest of 150 ms: the visible pictures are asked and the worker starts on them.
+    // A rest of 150 ms: the visible pictures are asked and the worker starts on them. SR1545: first with the worker paused,
+    // so a frame that made a thumb itself would show here: the asks are made, the service has run nothing
+    svc.pause(true);
+    let rest = Instant::now();
+    while rest.elapsed() < Duration::from_millis(150) {
+        assert_eq!(frame(&mut b, &mut c, view, false), 0, "a frame shows only what the worker made");
+    }
+    assert!(c.wanted() > 0, "the rested frames asked");
+    assert_eq!((svc.stats().runs, svc.started().len()), (0, 0), "a frame of asks decodes nothing itself");
+    svc.pause(false);
     let rest = Instant::now();
     while rest.elapsed() < Duration::from_millis(150) {
         frame(&mut b, &mut c, view, false);
@@ -264,11 +281,11 @@ fn finderthumbs_scroll_5000_photos() {
     let fill_time = stop.elapsed();
     let s = svc.stats();
     println!(
-        "FINDERTHUMBS scroll: 5000 rows, longest frame of asks {worst:?}; asked at the rest {asked_at_rest}; runs while scrolling {runs_scrolling}; bottom 30 filled in {fill_time:?} after stopping; worker runs {} dropped {} max_running {}",
+        "FINDERTHUMBS scroll: 5000 rows, longest frame of asks {worst:?} (a measure, not asserted), most asks a frame {most_asks} of {visible} rows; asked at the rest {asked_at_rest}; runs while scrolling {runs_scrolling}; bottom 30 filled in {fill_time:?} after stopping; worker runs {} dropped {} max_running {}",
         s.runs, s.dropped, s.max_running
     );
     assert_eq!(filled, 30, "the bottom filled");
-    assert!(worst < Duration::from_millis(2), "the face's frame of asks stays under 2 ms: {worst:?}");
+    assert!(most_asks <= visible, "a frame asks at most the viewport's {visible} rows: {most_asks}");
     assert_eq!(s.max_running, 1);
     assert!(runs_scrolling <= asked_at_rest as u64, "nothing made while moving beyond what the rest asked");
 }
