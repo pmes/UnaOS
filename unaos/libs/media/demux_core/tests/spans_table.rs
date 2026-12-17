@@ -9,7 +9,7 @@ mod spans_src;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use demux_core::build::{self, Mp4Extras, Mp4Options};
 use demux_core::colour::{Colour, Light, Mastering};
@@ -704,103 +704,9 @@ fn the_accessors_that_answer_empty_on_a_paged_open_are_a_closed_set() {
 
 // ---- SR1477: the 2-hour progressive film, GENERATED (never materialised) ----
 
-/// A sink that keeps what `Mp4Stream` writes at the head (ftyp, the mdat header and its size patch) and the moov it writes
-/// at `finish`; every payload write is dropped (the source serves payload as a function of the offset).
-struct Keep {
-    head: Vec<u8>,
-    moov: Vec<u8>,
-    moov_at: u64,
-    finishing: std::rc::Rc<std::cell::Cell<bool>>,
-}
-impl build::Sink for Keep {
-    type Error = std::convert::Infallible;
-    fn write_at(&mut self, off: u64, b: &[u8]) -> Result<(), Self::Error> {
-        if off + b.len() as u64 <= 64 {
-            let e = off as usize + b.len();
-            if self.head.len() < e {
-                self.head.resize(e, 0);
-            }
-            self.head[off as usize..e].copy_from_slice(b);
-        } else if self.finishing.get() {
-            if self.moov.is_empty() {
-                self.moov_at = off;
-            }
-            let at = (off - self.moov_at) as usize;
-            if self.moov.len() < at + b.len() {
-                self.moov.resize(at + b.len(), 0);
-            }
-            self.moov[at..at + b.len()].copy_from_slice(b);
-        }
-        Ok(())
-    }
-}
-
-fn pay(off: u64) -> u8 {
-    (off.wrapping_mul(0x9E37_79B9) >> 13) as u8
-}
-
-/// The 2-hour film: ftyp + mdat (payload generated) + moov, counting calls and bytes.
-struct Film {
-    head: Vec<u8>,
-    moov: Vec<u8>,
-    moov_at: u64,
-    calls: AtomicU64,
-    read: AtomicU64,
-}
-impl ReadAt for Film {
-    fn len(&self) -> u64 {
-        self.moov_at + self.moov.len() as u64
-    }
-    fn read_at(&self, off: u64, b: &mut [u8]) -> Result<usize, ReadFault> {
-        self.calls.fetch_add(1, Relaxed);
-        let n = b.len().min(32 * 1024).min((self.len() - off.min(self.len())) as usize);
-        for (i, x) in b[..n].iter_mut().enumerate() {
-            let p = off + i as u64;
-            *x = if p < self.head.len() as u64 {
-                self.head[p as usize]
-            } else if p >= self.moov_at {
-                self.moov[(p - self.moov_at) as usize]
-            } else {
-                pay(p)
-            };
-        }
-        self.read.fetch_add(n as u64, Relaxed);
-        Ok(n)
-    }
-}
-impl Film {
-    fn at(&self) -> (u64, u64) {
-        (self.calls.load(Relaxed), self.read.load(Relaxed))
-    }
-}
-
-const SECONDS: i64 = 7_200;
-
-/// 180,000 avc1 frames at 25 fps (an IDR every 25; `b`: B pictures, a `ctts` of one entry a sample) and 337,500 AAC units
-/// (517,500 samples), each a few hundred bytes (the table is what is measured; the payload is a function of the offset).
-fn film(b: bool) -> Arc<Film> {
-    let flag = std::rc::Rc::new(std::cell::Cell::new(false));
-    let sink = Keep { head: Vec::new(), moov: Vec::new(), moov_at: 0, finishing: flag.clone() };
-    let mut s = build::Mp4Stream::begin(sink).unwrap();
-    let tb = Timebase { num: 1, den: 25 };
-    let v = s.track(build::coded_video_spec(1, *b"avc1", Some(*b"avcC"), vec![1, 0x64, 0, 0x28], 1920, 1080, tb));
-    let a = s.track(build::mp4a_spec(2, 48_000, 2, &[0x11, 0x90], 64, 128_000));
-    let (mut k, mut j) = (0i64, 0u64);
-    while k < 25 * SECONDS || (j as i64) < 48_000 * SECONDS / 1024 {
-        // decode order by time: the video frame k at k / 25 s, the audio unit j at j * 1024 / 48000 s
-        if k < 25 * SECONDS && (k * 48_000 <= j as i64 * 1024 * 25 || j as i64 >= 48_000 * SECONDS / 1024) {
-            let pts = if !b || k % 25 == 0 { k } else if k % 2 == 1 { k + 1 } else { k - 1 };
-            s.push(v, build::coded_video_sample(tb, k % 25 == 0, vec![0u8; 200 + (k % 97) as usize], k, if b { pts + 1 } else { pts })).unwrap();
-            k += 1;
-        } else {
-            s.push(a, build::mp4a_sample(j, vec![0u8; 40 + (j % 23) as usize])).unwrap();
-            j += 1;
-        }
-    }
-    flag.set(true);
-    let (sink, _) = s.finish(&Mp4Options::default(), &Mp4Extras::default()).unwrap();
-    Arc::new(Film { head: sink.head, moov: sink.moov, moov_at: sink.moov_at, calls: AtomicU64::new(0), read: AtomicU64::new(0) })
-}
+/// The 2-hour films: DEMUX-TEST-KIT (SR1488), the one kit.
+use demux_core::testkit::film;
+const SECONDS: i64 = demux_core::testkit::SECONDS as i64;
 
 /// A rolling hash over packets (FNV-1a over every field and byte), the stream never collected.
 fn play_hash(d: &mut Demuxer) -> (u64, u64) {
@@ -921,4 +827,37 @@ fn the_page_cache_is_a_measured_choice() {
     let best = calls.iter().map(|c| c.1).min().unwrap();
     let chosen = calls.iter().find(|c| c.0 == demux_core::table_at::PAGE_CACHE).unwrap().1;
     assert!(chosen <= best + best / 20, "the default cache ({}) costs {chosen} calls; the fewest {best}: {calls:?}", demux_core::table_at::PAGE_CACHE);
+}
+
+// ---- SR1486: TABLE-FIRST-PTS ----
+
+/// `pts_range` / `first_pts` equal the min (and max pts + duration) over `track_samples` on every fixture, over bytes,
+/// over a source, and paged; a paged open answers them with no read; an index open is refused by name.
+#[test]
+fn the_first_pts_and_the_range_equal_the_walk_over_the_table() {
+    let _one = one();
+    let mut n = 0;
+    for (name, f) in fixtures() {
+        let Ok(vec) = Demuxer::open(f.clone()) else { continue };
+        let src = Src::new(f.clone(), 32 * 1024);
+        let w = Demuxer::open_at(src.clone(), OpenOptions::default()).unwrap();
+        let p = Demuxer::open_at(src.clone(), paged()).unwrap();
+        for ti in 0..vec.tracks().len() {
+            let lo = vec.track_samples(ti).map(|s| s.pts).min();
+            let hi = vec.track_samples(ti).map(|s| s.pts.saturating_add(s.duration as i64)).max();
+            let want = lo.zip(hi);
+            assert_eq!(vec.pts_range(ti).unwrap(), want, "{name} {ti}: Vec");
+            assert_eq!(vec.first_pts(ti).unwrap(), lo, "{name} {ti}: Vec");
+            assert_eq!(w.pts_range(ti).unwrap(), want, "{name} {ti}: whole over a source");
+            let c0 = src.calls();
+            assert_eq!(p.pts_range(ti).unwrap(), want, "{name} {ti}: paged");
+            assert_eq!(p.first_pts(ti).unwrap(), lo, "{name} {ti}: paged");
+            assert_eq!(src.calls(), c0, "{name} {ti}: no read");
+            n += 1;
+        }
+        assert_eq!(vec.first_pts(vec.tracks().len()).unwrap(), None, "{name}: no such track");
+    }
+    assert!(n >= 30, "{n} tracks compared");
+    let frag = build::mp4_with(&[video(), audio()], &Mp4Options { fragment: 12, ..Default::default() }, &Mp4Extras { mfra: true, ..Default::default() });
+    assert_eq!(Demuxer::open_indexed(frag).unwrap().first_pts(0), Err(Error::Unsupported(demux_core::table_at::WINDOW)));
 }

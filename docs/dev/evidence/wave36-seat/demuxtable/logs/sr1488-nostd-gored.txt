@@ -1,0 +1,67 @@
++ 2026-12-17T00:12:01Z load=5.04 cargo check -p demux_core
+    Checking demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+5 - //! CHARTER: Stria — shared-core. DEMUX-READ-SPANS (LEDGER SR1423-SR1427): the reader reads a file through a source the
+5 + // CHARTER: Stria — shared-core. DEMUX-READ-SPANS (LEDGER SR1423-SR1427): the reader reads a file through a source the
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+6 - //! face supplies, never needing it as one slice.
+6 + // face supplies, never needing it as one slice.
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+7 - //!
+7 + //
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+8 - //! The face supplies only [`ReadAt`]: the source's length and a positional read. The host's is a `std::fs::File`
+8 + // The face supplies only [`ReadAt`]: the source's length and a positional read. The host's is a `std::fs::File`
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+9 - //! (`handlers/stria/src/file_at.rs`); ring 3's is `SYS_STAT` + `SYS_PATH_READ` at an offset. A `Vec<u8>` is one too
+9 + // (`handlers/stria/src/file_at.rs`); ring 3's is `SYS_STAT` + `SYS_PATH_READ` at an offset. A `Vec<u8>` is one too
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+10 - //! (a memory open: the `Vec` opens are adapters over the same code). The core decides what to read and when, through
+10 + // (a memory open: the `Vec` opens are adapters over the same code). The core decides what to read and when, through
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+11 - //! ONE bounded window ([`Fetch`], a parse's own) and ONE loop over the contract ([`read_exact`]).
+11 + // ONE bounded window ([`Fetch`], a parse's own) and ONE loop over the contract ([`read_exact`]).
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+12 - //!
+12 + //
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+13 - //! - **Reads.** A walk over the top level of a file (MP4 boxes, Matroska Segment and Cluster children, WAV chunks)
+13 + // - **Reads.** A walk over the top level of a file (MP4 boxes, Matroska Segment and Cluster children, WAV chunks)
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+14 - //!   reads headers through the window. A sequential request refills it with [`READ_AHEAD`] (32 KiB, one ring-3
+14 + //   reads headers through the window. A sequential request refills it with [`READ_AHEAD`] (32 KiB, one ring-3
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+15 - //!   `SYS_PATH_READ`), and a jump past a payload or to an index position refills it with [`PEEK`] (512 B). A whole
+15 + //   `SYS_PATH_READ`), and a jump past a payload or to an index position refills it with [`PEEK`] (512 B). A whole
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+16 - //!   header element (moov, a moof, sidx, mfra, Info, Tracks, Cues, ...) is read as one region, at most
+16 + //   header element (moov, a moof, sidx, mfra, Info, Tracks, Cues, ...) is read as one region, at most
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+17 - //!   [`OpenOptions::head_max`] bytes, and parsed by the same slice parsers a memory open uses.
+17 + //   [`OpenOptions::head_max`] bytes, and parsed by the same slice parsers a memory open uses.
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+18 - //! - **Faults.** A fault refuses the whole operation (an open, a span load, a packet): [`ReadFault::Busy`] is the face's
+18 + // - **Faults.** A fault refuses the whole operation (an open, a span load, a packet): [`ReadFault::Busy`] is the face's
+error[E0753]: expected outer doc comment
+help: to annotate the `use` import, change the doc comment from inner to outer style
+19 - //!   "try again" (EAGAIN / EBUSY / WouldBlock), [`ReadFault::Gone`] its "will not read", both with the face's words.
+19 + ///   "try again" (EAGAIN / EBUSY / WouldBlock), [`ReadFault::Gone`] its "will not read", both with the face's words.
+error[E0433]: cannot find module or crate `std` in this scope
+Some errors have detailed explanations: E0433, E0753.
+For more information about an error, try `rustc --explain E0433`.
+error: could not compile `demux_core` (lib) due to 16 previous errors
+rc=101

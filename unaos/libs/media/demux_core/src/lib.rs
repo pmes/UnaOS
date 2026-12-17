@@ -72,6 +72,8 @@ pub mod survey;
 /// AETHERMEDIA2 (SR134): WebVTT for `<track>`.
 pub mod vtt;
 pub mod colour;
+#[cfg(feature = "testkit")]
+pub mod testkit; // DEMUX-TEST-KIT (LEDGER SR1488): the test kit, ONLY behind a dev-dependency
 pub mod table_at; // DEMUX-READ-TABLE (LEDGER SR1476): a progressive MP4's sample table read where it lies (OpenOptions::paged_table)
 pub mod wav; // STRIAIMPORTWAV (SR889): RIFF/WAVE as a one-track PCM table (Demuxer::open_wav only)
 

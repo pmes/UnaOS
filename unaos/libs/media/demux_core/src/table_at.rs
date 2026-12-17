@@ -1271,3 +1271,31 @@ impl crate::Demuxer {
         Ok(crate::survey::Survey { format: self.format, duration_ns: self.duration_ns(), streams })
     }
 }
+
+// ---- TABLE-FIRST-PTS (LEDGER SR1486): a track's presentation range from memory (named tail block) ----
+
+impl crate::Demuxer {
+    /// TABLE-FIRST-PTS (SR1486): track `ti`'s presentation range in its ticks, (min pts, max pts + duration), `None` for a
+    /// track with no sample. From memory on every whole open: a paged table recorded both in its one walk at open (no read
+    /// here, none added at open: the walk already computed them for [`crate::Track::duration_ns`]); a whole table walks
+    /// `order`. An index open holds a window and is refused ([`WINDOW`]). The answer to "the min pts over
+    /// `track_samples`" that every caller computed by hand.
+    pub fn pts_range(&self, ti: usize) -> Result<Option<(i64, i64)>, Error> {
+        self.whole_table()?;
+        if let Some(t) = self.table(ti) {
+            return Ok((t.n > 0).then_some((t.min_pts, t.max_end)));
+        }
+        let mut r: Option<(i64, i64)> = None;
+        for s in self.order.iter().filter(|s| s.track_index == ti) {
+            let end = s.pts.saturating_add(s.duration as i64);
+            r = Some(r.map_or((s.pts, end), |(lo, hi)| (lo.min(s.pts), hi.max(end))));
+        }
+        Ok(r)
+    }
+
+    /// TABLE-FIRST-PTS (SR1486): track `ti`'s earliest presentation time in its ticks ([`crate::Demuxer::pts_range`]'s low
+    /// end); `None` for a track with no sample; an index open is refused ([`WINDOW`]).
+    pub fn first_pts(&self, ti: usize) -> Result<Option<i64>, Error> {
+        Ok(self.pts_range(ti)?.map(|r| r.0))
+    }
+}

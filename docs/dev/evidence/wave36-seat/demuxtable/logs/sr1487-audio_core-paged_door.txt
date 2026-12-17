@@ -1,0 +1,3 @@
+test the_door_decodes_a_paged_table_as_the_whole_one ... ok
+test a_fault_under_the_paged_door_is_io_and_the_same_block_continues ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.73s

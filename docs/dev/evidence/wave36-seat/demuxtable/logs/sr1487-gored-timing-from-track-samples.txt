@@ -1,0 +1,7 @@
+GO-RED timing-from-track-samples (applied alone, run, reverted; the tree's diff checked after)
+test the_gapless_facts_of_a_paged_table_are_the_whole_tables ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+thread 'the_gapless_facts_of_a_paged_table_are_the_whole_tables' (22975) panicked at libs/gneiss_pal/tests/paged_timing.rs:49:13:
+assertion `left == right` failed: pcm, an empty edit first: track 2
+  left: Timing { shift_ns: 0, floor_ns: 0, end_ns: Some(1000000000) }
+ right: Timing { shift_ns: 0, floor_ns: 500000000, end_ns: Some(1500000000) }

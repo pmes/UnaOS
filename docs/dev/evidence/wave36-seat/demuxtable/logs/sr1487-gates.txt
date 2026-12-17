@@ -1,0 +1,6 @@
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 35 failing
+GATES: 26 run 25 green -> FAIL  (logs: target/gates/)
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3825 rows:
+cargo metadata --offline --locked rc=0
+BLUEPRINT: sheets=16 ids=306 anchors-checked findings=0 -> PASS
+ONEFACE: apps=2 stria=10 aether=12 files=681 kernel_decls=37985 findings=22 baseline=22 new=0 stale=0 -> PASS
