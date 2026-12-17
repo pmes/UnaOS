@@ -1,0 +1,25 @@
+load-gate: load 2.47 avail 15423 MB at 18:50:44
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.67s
+
+running 1 test
+test the_inside_corner_rule_clears_every_curved_wall_at_the_coarsest_arcs_and_fires_at_the_sharp_corner ... FAILED
+
+failures:
+
+---- the_inside_corner_rule_clears_every_curved_wall_at_the_coarsest_arcs_and_fires_at_the_sharp_corner stdout ----
+| mesh | elements | largest concave angle, quadratic normals | the same, flat facets | edges past 180 + 1 |
+| lame h 10 q 2 | 36 | 181.612 | 225.000 | 1 |
+
+thread 'the_inside_corner_rule_clears_every_curved_wall_at_the_coarsest_arcs_and_fires_at_the_sharp_corner' (25657) panicked at unaos/libs/cad/fea_core/tests/peak_trust.rs:250:13:
+lame: a curved wall or a rounded corner fires nothing (181.612 degrees)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_inside_corner_rule_clears_every_curved_wall_at_the_coarsest_arcs_and_fires_at_the_sharp_corner
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p fea_core --test peak_trust`
+RC 101

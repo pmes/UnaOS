@@ -1,0 +1,86 @@
+start 13:23:21 load=5 avail=14716: cargo run --offline --manifest-path /root/unaos-bench/scratch/cloud/wave36/vugfeasupports/probe/Cargo.toml
+     Locking 17 packages to highest Rust 1.101.0-nightly compatible versions
+   Compiling libm v0.2.16
+   Compiling yuv_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/media/yuv_core)
+   Compiling vp8_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/media/vp8_core)
+   Compiling raw_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/media/raw_core)
+   Compiling geom_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/cad/geom_core)
+   Compiling pixel_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/media/pixel_core)
+   Compiling crypto_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/sys/crypto_core)
+   Compiling font_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/text/font_core)
+   Compiling git_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/vcs/git_core)
+   Compiling svg_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/media/svg_core)
+   Compiling zip_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/fs/zip_core)
+   Compiling sketch_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/cad/sketch_core)
+   Compiling material_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/cad/material_core)
+   Compiling mesh_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/cad/mesh_core)
+   Compiling brep_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/cad/brep_core)
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/cad/volmesh_core)
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/cad/fea_core)
+   Compiling supports_probe v0.1.0 (/root/unaos-bench/scratch/cloud/wave36/vugfeasupports/probe)
+    Finished `dev` profile [unoptimized] target(s) in 13.79s
+     Running `/root/unaos-bench/scratch/cloud/wave36/vugfeasupports/tgt/debug/supports_probe`
+round bar r5 L50 h 5 n Some(4): nodes 2856 tets 1770 boundary 458
+   Name { op: Extrude, role: CapStart, a: 0, b: 0 } tris 59 plane_dev 0.00e0 | cyl fit: R 40.582708486111 axis (1.000000,0.000000,0.000000) o (-0.010486,-24.812487,-0.000000) dev 2.08e1 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 0 } tris 340 plane_dev 9.90e0 | cyl fit: R 5.000000000000 axis (-0.000000,-0.000000,1.000000) o (-0.000000,-0.000000,25.000000) dev 8.88e-16 iters 1
+   Name { op: Extrude, role: CapEnd, a: 0, b: 0 } tris 59 plane_dev 0.00e0 | cyl fit: R 8525715.905047191307 axis (0.999740,-0.022810,-0.000049) o (-0.010486,0.106370,8525785.720076) dev 1.98e1 iters 2
+round bar r5 L50 h 2.5 n Some(4): nodes 6068 tets 3900 boundary 810
+   Name { op: Extrude, role: CapStart, a: 0, b: 0 } tris 65 plane_dev 0.00e0 | cyl fit: R 33.650803256368 axis (1.000000,0.000000,0.000000) o (-0.001854,-9.107974,-0.000000) dev 2.95e1 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 0 } tris 680 plane_dev 9.90e0 | cyl fit: R 5.000000000000 axis (-0.000000,-0.000000,1.000000) o (0.000000,-0.000000,25.000000) dev 8.88e-16 iters 1
+   Name { op: Extrude, role: CapEnd, a: 0, b: 0 } tris 65 plane_dev 0.00e0 | cyl fit: R 9276296.691728172824 axis (0.999725,-0.023442,-0.000016) o (-0.001854,-0.069422,9276348.944543) dev 2.25e0 iters 2
+round bar r5 L50 h 2.5 n Some(8): nodes 15703 tets 10440 boundary 1708
+   Name { op: Extrude, role: CapStart, a: 0, b: 0 } tris 174 plane_dev 0.00e0 | cyl fit: R 169.192561041003 axis (1.000000,0.000000,0.000000) o (-0.009332,-159.878626,-0.000000) dev 1.43e1 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 0 } tris 1360 plane_dev 9.98e0 | cyl fit: R 5.000000000000 axis (0.000000,-0.000000,1.000000) o (-0.000000,-0.000000,25.000000) dev 8.88e-16 iters 1
+   Name { op: Extrude, role: CapEnd, a: 0, b: 0 } tris 174 plane_dev 0.00e0 | cyl fit: R 21698.334061030462 axis (0.999989,0.004788,-0.000000) o (-0.011772,-0.040146,-21648.333877) dev 4.01e-4 iters 12
+full annulus h 5 n Some(4): nodes 1950 tets 996 boundary 564
+   Name { op: Extrude, role: CapStart, a: 0, b: 0 } tris 166 plane_dev 0.00e0 | cyl fit: R 2058.503218033177 axis (1.000000,0.000000,0.000000) o (0.317527,-2046.646863,0.000000) dev 3.19e1 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 0 } tris 148 plane_dev 3.99e1 | cyl fit: R 20.000000000000 axis (-0.000000,-0.000000,1.000000) o (-0.000000,0.000000,5.000000) dev 3.55e-15 iters 1
+   Name { op: Extrude, role: Side, a: 1, b: 0 } tris 84 plane_dev 1.98e1 | cyl fit: R 10.000000000000 axis (-0.000000,-0.000000,1.000000) o (-0.000000,0.000000,5.000000) dev 1.78e-15 iters 1
+   Name { op: Extrude, role: CapEnd, a: 0, b: 0 } tris 166 plane_dev 0.00e0 | cyl fit: R 438392.624525970314 axis (0.999484,-0.032107,0.000000) o (0.307905,-0.601684,438402.623493) dev 1.04e-3 iters 3
+full annulus h 2.5 n Some(8): nodes 12753 tets 7836 boundary 2194
+   Name { op: Extrude, role: CapStart, a: 0, b: 0 } tris 653 plane_dev 0.00e0 | cyl fit: R 12111.335049645822 axis (1.000000,0.000000,0.000000) o (-0.081567,12103.981017,0.000000) dev 2.74e1 iters 1
+   Name { op: Extrude, role: Side, a: 1, b: 0 } tris 368 plane_dev 2.00e1 | cyl fit: R 10.000000000000 axis (-0.000000,0.000000,1.000000) o (0.000000,0.000000,5.000000) dev 1.78e-15 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 0 } tris 520 plane_dev 4.00e1 | cyl fit: R 20.000000000000 axis (-0.000000,-0.000000,1.000000) o (0.000000,0.000000,5.000000) dev 3.55e-15 iters 1
+   Name { op: Extrude, role: CapEnd, a: 0, b: 0 } tris 653 plane_dev 0.00e0 | cyl fit: R 1598944.299670873675 axis (1.000000,0.000000,0.000000) o (-0.081567,11743.195106,1598901.076064) dev 1.02e1 iters 1
+two-hole plate h 5 n 4: nodes 4203 tets 1944 boundary 1508
+   Name { op: Extrude, role: CapStart, a: 0, b: 0 } tris 648 plane_dev 0.00e0 | cyl fit: R 4508967.898993675597 axis (1.000000,0.000000,0.000000) o (35.934254,4508967.853398,0.000000) dev 3.00e1 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 1 } tris 20 plane_dev 0.00e0 | cyl fit: R 16162156.416196232662 axis (0.000000,1.000000,0.000000) o (16154250.000000,15.476190,505476.562500) dev 8.01e1 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 0 } tris 50 plane_dev 0.00e0 | cyl fit: R 3586.159715337041 axis (1.000000,0.000000,0.000000) o (40.179650,0.000000,3585.937500) dev 5.22e0 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 2 } tris 50 plane_dev 0.00e0 | cyl fit: R 11982.925667929534 axis (1.000000,0.000000,-0.000000) o (37.042696,-11952.925495,2.500000) dev 1.73e-4 iters 13
+   Name { op: Extrude, role: Side, a: 2, b: 0 } tris 36 plane_dev 9.95e0 | cyl fit: R 5.000000000000 axis (0.000000,0.000000,1.000000) o (45.000000,15.000000,2.500000) dev 3.55e-15 iters 2
+   Name { op: Extrude, role: Side, a: 1, b: 0 } tris 42 plane_dev 9.98e0 | cyl fit: R 5.000000000000 axis (0.000000,-0.000000,1.000000) o (15.000000,15.000000,2.500000) dev 1.78e-15 iters 2
+   Name { op: Extrude, role: Side, a: 0, b: 3 } tris 14 plane_dev 0.00e0 | cyl fit: R 1054.909698816088 axis (0.000000,1.000000,0.000000) o (0.000000,15.000000,1054.687500) dev 5.22e0 iters 1
+   Name { op: Extrude, role: CapEnd, a: 0, b: 0 } tris 648 plane_dev 0.00e0 | cyl fit: R -1721313.411610290408 axis (0.048797,0.227326,-0.972595) o (35.934254,-6453527.051132,20048008.119446) dev 3.72e6 iters 2
+lug h 5 n 4: nodes 2082 tets 930 boundary 768
+   Name { op: Extrude, role: CapStart, a: 0, b: 0 } tris 310 plane_dev 0.00e0 | cyl fit: R 738141.749015953741 axis (1.000000,0.000000,0.000000) o (22.145070,738141.684260,0.000000) dev 2.01e1 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 1 } tris 12 plane_dev 0.00e0 | cyl fit: R 4212900.736049098894 axis (-0.000055,0.999995,0.003282) o (4213546.690043,10.000000,-25.166414) dev 5.86e2 iters 2
+   Name { op: Extrude, role: Side, a: 0, b: 0 } tris 38 plane_dev 0.00e0 | cyl fit: R 176.054679006268 axis (1.000000,0.000000,0.000000) o (25.066255,0.000000,175.500000) dev 2.55e0 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 3 } tris 14 plane_dev 0.00e0 | cyl fit: R 68.053287944081 axis (0.000000,1.000000,0.000000) o (0.000000,10.619541,67.500000) dev 2.55e0 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 2 } tris 42 plane_dev 0.00e0 | cyl fit: R 517852.730261728168 axis (1.000000,0.000003,-0.000070) o (26.637033,518526.284874,-45.711408) dev 6.54e2 iters 2
+   Name { op: Extrude, role: Side, a: 1, b: 0 } tris 42 plane_dev 9.95e0 | cyl fit: R 5.000000000000 axis (-0.000000,-0.000000,1.000000) o (10.000000,10.000000,1.000000) dev 1.78e-15 iters 2
+   Name { op: Extrude, role: CapEnd, a: 0, b: 0 } tris 310 plane_dev 0.00e0 | cyl fit: R 758488.327174372622 axis (1.000000,0.000000,0.000000) o (22.145070,752081.838191,98373.536839) dev 2.02e1 iters 1
+lug h 5 n 8: nodes 3738 tets 1710 boundary 1352
+   Name { op: Extrude, role: CapStart, a: 0, b: 0 } tris 570 plane_dev 0.00e0 | cyl fit: R 1212733.245030093240 axis (1.000000,0.000000,0.000000) o (17.050326,1212733.177826,0.000000) dev 2.01e1 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 0 } tris 44 plane_dev 0.00e0 | cyl fit: R 203.054795560213 axis (1.000000,0.000000,0.000000) o (24.076580,0.000000,202.500000) dev 2.55e0 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 3 } tris 24 plane_dev 0.00e0 | cyl fit: R 113.054190545950 axis (0.000000,1.000000,0.000000) o (0.000000,10.000000,112.500000) dev 2.55e0 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 1 } tris 12 plane_dev 0.00e0 | cyl fit: R 4213310.425862725824 axis (0.000000,1.000000,-0.000162) o (4213370.423592,10.058697,1.260119) dev 2.27e-3 iters 3
+   Name { op: Extrude, role: Side, a: 0, b: 2 } tris 46 plane_dev 0.00e0 | cyl fit: R 567124.124524175306 axis (1.000000,-0.000000,-0.000000) o (24.084223,567144.124585,0.988184) dev 6.15e-5 iters 3
+   Name { op: Extrude, role: Side, a: 1, b: 0 } tris 86 plane_dev 9.99e0 | cyl fit: R 5.000000000000 axis (0.000000,-0.000000,1.000000) o (10.000000,10.000000,1.000000) dev 1.78e-15 iters 2
+   Name { op: Extrude, role: CapEnd, a: 0, b: 0 } tris 570 plane_dev 0.00e0 | cyl fit: R 1248787.233579667984 axis (1.000000,0.000000,0.000000) o (17.050326,1237437.039853,167984.996849) dev 2.02e1 iters 1
+revolved cone ring: nodes 672 tets 288 boundary 256
+   Name { op: Revolve, role: Side, a: 0, b: 1 } tris 96 plane_dev 1.94e1 | cyl fit: R 9.000000000000 axis (0.000000,1.000000,-0.000000) o (-0.000000,5.000000,0.000000) dev 1.00e0 iters 2
+   Name { op: Revolve, role: Side, a: 0, b: 3 } tris 96 plane_dev 9.90e0 | cyl fit: R 5.000000000000 axis (0.000000,1.000000,0.000000) o (-0.000000,4.285714,0.000000) dev 8.88e-16 iters 1
+   Name { op: Revolve, role: Side, a: 0, b: 2 } tris 32 plane_dev 0.00e0 | cyl fit: R 58500.099999914528 axis (1.000000,0.000000,0.000000) o (-0.000000,58500.000000,0.000000) dev 1.01e1 iters 1
+   Name { op: Revolve, role: Side, a: 0, b: 0 } tris 32 plane_dev 0.00e0 | cyl fit: R 53.851648071345 axis (1.000000,0.000000,0.000000) o (-0.000000,-0.000000,-0.000000) dev 5.39e1 iters 1
+quarter annulus h 5 (uniform): nodes 490 tets 234 boundary 154
+   Name { op: Extrude, role: CapStart, a: 0, b: 0 } tris 39 plane_dev 0.00e0 | cyl fit: R 86108.905292409327 axis (1.000000,0.000000,0.000000) o (9.535514,86108.836187,0.000000) dev 2.01e1 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 1 } tris 28 plane_dev 9.23e0 | cyl fit: R 20.000000000000 axis (-0.000000,-0.000000,1.000000) o (0.000000,0.000000,5.000000) dev 3.55e-15 iters 2
+   Name { op: Extrude, role: Side, a: 0, b: 3 } tris 16 plane_dev 7.86e0 | cyl fit: R 10.000000000000 axis (0.000000,-0.000000,1.000000) o (0.000000,0.000000,5.000000) dev 0.00e0 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 0 } tris 16 plane_dev 0.00e0 | cyl fit: R 7031.369998976017 axis (1.000000,0.000000,0.000000) o (15.000000,0.000000,7031.250000) dev 1.01e1 iters 1
+   Name { op: Extrude, role: Side, a: 0, b: 2 } tris 16 plane_dev 6.12e-16 | cyl fit: R 19138171117024760.000000000000 axis (0.000000,0.000000,1.000000) o (19138171117024760.000000,15.625000,5.000000) dev 0.00e0 iters 1
+   Name { op: Extrude, role: CapEnd, a: 0, b: 0 } tris 39 plane_dev 0.00e0 | cyl fit: R 124232.696889925253 axis (0.683590,-0.463461,0.563833) o (9.535514,-36011.958337,239476.800267) dev 6.45e4 iters 2
+round bar h 5 Envelope: DOF 8568 bytes 39748056 it 0 residual 2.35e-10 time 17223 ms
+round bar h 5 Pcg: DOF 8568 bytes 13446592 it 230 residual 9.78e-10 time 3666 ms
+round bar h 2.5 Envelope: DOF 18204 bytes 91565712 it 0 residual 2.21e-10 time 42844 ms
+round bar h 2.5 Pcg: DOF 18204 bytes 29651776 it 241 residual 6.57e-10 time 9360 ms
+rc=0 end 13:24:51

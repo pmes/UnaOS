@@ -14,11 +14,15 @@ use alloc::vec::Vec;
 use make_core::{Aabb3, Axis, Feeds, Fixture, Op, Power, SliceParams, Stock, StockShape, Tool, Vec2, Vec3};
 
 use crate::{
-    AXES, Cons, Doc, FACE_DIRS, FORMAT, KINEMATICS, MACHINE_KINDS, MachineStmt, POWER_KINDS, PRef, Pose, Refusal, SIDES, Stmt, YESNO,
+    AXES, Cons, Doc, FACE_DIRS, FORMAT, KINEMATICS, MACHINE_KINDS, MAX_PATTERN_COUNT, MachineStmt, POWER_KINDS, PRef, PatternKind, Pose, Refusal, SIDES, Stmt, YESNO,
     TOOL_KINDS, Tol, UNITS, VERSION, What, of_word,
 };
-use crate::{OP_KINDS, ROLES}; // VUGFACEFILLET (SR511)
+use crate::replay::{Look, read_word, spell_word}; // VUGDOCNAMES (SR1339): THE word road (brep_core's grammar)
 use crate::{Lib, MachineLib}; // VUGMAKEMACHINELIB (SR544)
+use crate::{BOOL_OPS, COMBINES}; // VUGDOCBOOL (SR1332)
+use crate::Slot; // VUGDOCPARAM (SR1334)
+use crate::{LOAD_KEYS, LoadKind, SupportKind}; // VUGSTUDY (SR1370)
+use crate::expr::{self, Bad}; // VUGDOCPARAM (SR1334)
 use alloc::boxed::Box; // VUGMAKEMACHINELIB (SR544)
 
 /// A lexed value and the column it starts at.
@@ -33,6 +37,9 @@ enum Val {
     Str(String),
     Word(String),
     List(Vec<V>),
+    /// VUGDOCPARAM (SR1334): `(<expr>)` — the text between the parentheses (its first byte at the value's column + 1)
+    /// and, once the statement's pre-pass evaluated it, its value (the header and `param` take it otherwise).
+    Expr { src: String, value: Option<f64> },
 }
 
 struct Item {
@@ -164,6 +171,29 @@ impl<'a> Cur<'a> {
         let col = self.col();
         match self.peek() {
             Some(b'"') => Ok(V { val: Val::Str(self.string()?), col }),
+            // VUGDOCPARAM (SR1334): `(` opens an expression that runs to its matching `)` on this line.
+            Some(b'(') => {
+                let b = self.s.as_bytes();
+                let mut depth = 0u32;
+                let mut close = None;
+                for (i, &c) in b.iter().enumerate().skip(self.pos) {
+                    match c {
+                        b'(' => depth += 1,
+                        b')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                close = Some(i);
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let Some(close) = close else { return Err(self.at(col, What::Unterminated)) };
+                let src = self.s[self.pos + 1..close].to_string();
+                self.pos = close + 1;
+                Ok(V { val: Val::Expr { src, value: None }, col })
+            }
             Some(b'[') => {
                 self.pos += 1;
                 let mut items = Vec::new();
@@ -245,18 +275,27 @@ pub fn read(text: &str) -> Result<Doc, Refusal> {
 
 /// VUGMAKEMACHINELIB (SR544): [`read`] with the caller's library lookup for `machine <id> lib=<name>`.
 pub fn read_with(text: &str, lib: &dyn Lib) -> Result<Doc, Refusal> {
+    read_in(text, lib, &BTreeMap::new())
+}
+
+/// VUGDOCPARAM (SR1334): THE reader with param overrides (id -> value): an overridden param takes the override (its
+/// expression parsed and resolved, never evaluated, and kept), every later expression reads it. [`crate::replay_with`]'s.
+pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f64>) -> Result<Doc, Refusal> {
     let mut doc: Option<Doc> = None;
-    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false }; // VUGDOCPHOTOREF (SR652): photo
+    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
     for (n, raw) in text.split('\n').enumerate() {
         let line = n as u32 + 1;
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
         let Some(t) = lex_line(raw, line)? else { continue };
         if let Some(d) = doc.as_mut() {
+            st.at = d.stmts.len() as u32; // VUGDOCNAMES (SR1339): this statement's index
             let s = statement(t, line, &mut st, lib)?;
             d.stmts.push(s);
             d.lines.push(line);
         } else {
-            doc = Some(header(t, line)?);
+            let d = header(t, line)?;
+            st.lin = d.tol.lin; // VUGPATTERN (SR1351): the whole-number band of an integer slot's expression
+            doc = Some(d);
         }
     }
     doc.ok_or(Refusal { line: 1, col: 1, what: What::NoHeader })
@@ -269,9 +308,9 @@ fn header(t: Toks, line: u32) -> Result<Doc, Refusal> {
     if let Some((_, col)) = t.id {
         return Err(Refusal { line, col, what: What::Trailing });
     }
-    let mut f = Fields { line, vcol: t.vcol, items: t.items };
+    let mut f = Fields { line, vcol: t.vcol, items: t.items, lin: 0.0 };
     let vv = f.req("version")?;
-    let version = int(&vv, "version", line)?;
+    let version = int(&vv, "version", line, 0.0)?;
     if version != VERSION as u64 {
         return Err(Refusal { line, col: vv.col, what: What::Version(version.min(u32::MAX as u64) as u32) });
     }
@@ -290,6 +329,12 @@ enum Kind {
     Machine,
     Op,
     Scan,
+    /// VUGDOCPARAM (SR1334)
+    Param,
+    /// VUGSTUDY (SR1370): a `material`, a `study`, and a support or load (named by nothing).
+    Material,
+    Study,
+    Analysis,
 }
 
 struct State {
@@ -299,6 +344,24 @@ struct State {
     stock: bool,
     /// VUGDOCPHOTOREF (SR652): a `photo` statement was read (one per document).
     photo: bool,
+    /// VUGDOCBOOL (SR1332): every body (opened by an extrude / revolve with `as=new`, or a boolean) and the boolean that
+    /// consumed it, if one did.
+    bodies: BTreeMap<String, Option<String>>,
+    /// VUGDOCPARAM (SR1334): each param's value so far, and the overrides a [`crate::replay_with`] re-read carries.
+    params: BTreeMap<String, f64>,
+    overrides: BTreeMap<String, f64>,
+    /// VUGDOCNAMES (SR1339): each entity id and the index of the statement that declared it (replay's `EntityId`), and
+    /// the index of the statement being read.
+    ents: BTreeMap<String, u32>,
+    at: u32,
+    /// VUGPATTERN (SR1351): each combining extrude / revolve and the body it combines into (what a pattern's `of=` may
+    /// name), and the header's `lin` (an integer slot's whole-number band).
+    combining: BTreeMap<String, String>,
+    lin: f64,
+    /// VUGSTUDY (SR1370): each body's material (body -> (material statement id, library id)), and the bodies a new body
+    /// was made from (a boolean's `a` and `b`, a new mirror's `of`): what `NoMaterial` names.
+    materials: BTreeMap<String, (String, String)>,
+    sources: BTreeMap<String, Vec<String>>,
 }
 
 impl State {
@@ -328,6 +391,67 @@ impl State {
             Some((Kind::Entity, _)) => Err(Refusal { line, col, what: What::CrossSketch(name.to_string()) }),
             Some(_) => Err(Refusal { line, col, what: What::WrongTarget(name.to_string()) }),
         }
+    }
+
+    /// VUGDOCBOOL (SR1332): a body reference (`into=`, `a=`, `b=`): declared on an earlier line (`UnknownRef`), a body
+    /// (`WrongTarget`), not consumed by an earlier boolean (`Consumed`).
+    fn body(&self, v: &V, key: &str, line: u32) -> Result<String, Refusal> {
+        let name = ref_word(v, key, line)?;
+        let at = |what| Err(Refusal { line, col: v.col, what });
+        match (self.decls.contains_key(name), self.bodies.get(name)) {
+            (false, _) => at(What::UnknownRef(name.to_string())),
+            (true, None) => at(What::WrongTarget(name.to_string())),
+            (true, Some(Some(by))) => at(What::Consumed { body: name.to_string(), by: by.clone() }),
+            (true, Some(None)) => Ok(name.to_string()),
+        }
+    }
+
+    /// VUGDOCPARAM (SR1334): an expression's identifier: an earlier param's value (`UnknownRef` for an undeclared,
+    /// later or self reference, `WrongTarget` for another kind of statement), at its column.
+    fn look(&self, name: &str, col: u32) -> Result<f64, Bad> {
+        match self.decls.get(name) {
+            None => Err((col, What::UnknownRef(name.to_string()))),
+            Some((Kind::Param, _)) => Ok(self.params.get(name).copied().unwrap_or(0.0)),
+            Some(_) => Err((col, What::WrongTarget(name.to_string()))),
+        }
+    }
+
+    /// VUGPATTERN (SR1351): a pattern's `of=`: declared earlier (`UnknownRef`), a feature (`WrongTarget`), a combining
+    /// extrude / revolve (`NotPatternable`), its body not consumed by a boolean since (`Consumed`).
+    fn pattern_of(&self, v: &V, line: u32) -> Result<String, Refusal> {
+        let name = ref_word(v, "of", line)?;
+        let at = |what| Err(Refusal { line, col: v.col, what });
+        match self.decls.get(name) {
+            None => at(What::UnknownRef(name.to_string())),
+            Some((Kind::Feature, _)) => match self.combining.get(name) {
+                None => at(What::NotPatternable(name.to_string())),
+                Some(body) => match self.bodies.get(body) {
+                    Some(Some(by)) => at(What::Consumed { body: body.clone(), by: by.clone() }),
+                    _ => Ok(name.to_string()),
+                },
+            },
+            Some(_) => at(What::WrongTarget(name.to_string())),
+        }
+    }
+
+    /// VUGSTUDY (SR1370): the materials of the bodies `body` was made from, recursively (a boolean of booleans), each
+    /// (body, library id), in order; empty when none has one.
+    fn near_materials(&self, body: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let mut todo: Vec<String> = self.sources.get(body).cloned().unwrap_or_default();
+        let mut seen: Vec<String> = Vec::new();
+        while !todo.is_empty() {
+            let b = todo.remove(0);
+            if seen.contains(&b) {
+                continue;
+            }
+            seen.push(b.clone());
+            match self.materials.get(&b) {
+                Some((_, lib)) => out.push((b, lib.clone())),
+                None => todo.extend(self.sources.get(&b).cloned().unwrap_or_default()),
+            }
+        }
+        out
     }
 
     fn entity(&self, v: &V, key: &str, line: u32, sk: &str) -> Result<String, Refusal> {
@@ -370,6 +494,10 @@ fn bad(v: &V, key: &str, line: u32) -> Refusal {
 }
 
 fn num(v: &V, key: &str, line: u32) -> Result<f64, Refusal> {
+    // VUGDOCPARAM (SR1334): an evaluated expression is its value; an unevaluated one (the header) is no value here.
+    if let Val::Expr { value, .. } = &v.val {
+        return value.ok_or_else(|| bad(v, key, line));
+    }
     let Val::Word(w) = &v.val else { return Err(bad(v, key, line)) };
     let x: f64 = w.parse().map_err(|_| Refusal { line, col: v.col, what: What::BadNumber })?;
     if !x.is_finite() {
@@ -378,13 +506,30 @@ fn num(v: &V, key: &str, line: u32) -> Result<f64, Refusal> {
     Ok(x)
 }
 
-fn int(v: &V, key: &str, line: u32) -> Result<u64, Refusal> {
+/// THE integer slot (every one: machine `loaded`, tool `number` / `nof`, the Ops' `tool` / `perimeters` / `top_layers` /
+/// `bottom_layers` / `after` / `passes`, a pattern's `count`; the header's `version`). VUGPATTERN (SR1351,
+/// VUG-DOC-PARAM-INT): an evaluated `(<expr>)` is its value w = round(v) (half away from zero) when |v - w| <= `lin`, the
+/// document's one Tol (5.9999999999 is 6); else `NotAnInteger { key, value }` at the value's column (5.5); a negative w
+/// is `BadNumber` (the literal `-1`'s refusal). An unevaluated expression (the header's: never driven) is `BadNumber`.
+fn int(v: &V, key: &str, line: u32, lin: f64) -> Result<u64, Refusal> {
+    if let Val::Expr { value, .. } = &v.val {
+        let at = |what| Refusal { line, col: v.col, what };
+        let Some(x) = *value else { return Err(at(What::BadNumber)) };
+        let w = libm::round(x);
+        if !(libm::fabs(x - w) <= lin) {
+            return Err(at(What::NotAnInteger { key: key.to_string(), value: x }));
+        }
+        if w < 0.0 || w >= 18446744073709551616.0 {
+            return Err(at(What::BadNumber));
+        }
+        return Ok(w as u64);
+    }
     let Val::Word(w) = &v.val else { return Err(bad(v, key, line)) };
     w.parse::<u64>().map_err(|_| Refusal { line, col: v.col, what: What::BadNumber })
 }
 
-fn int_max(v: &V, key: &str, line: u32, max: u64) -> Result<u64, Refusal> {
-    let n = int(v, key, line)?;
+fn int_max(v: &V, key: &str, line: u32, max: u64, lin: f64) -> Result<u64, Refusal> {
+    let n = int(v, key, line, lin)?;
     if n > max {
         return Err(Refusal { line, col: v.col, what: What::BadNumber });
     }
@@ -459,6 +604,8 @@ struct Fields {
     line: u32,
     vcol: u32,
     items: Vec<Item>,
+    /// VUGPATTERN (SR1351): the document's `lin`, THE integer slot's whole-number band.
+    lin: f64,
 }
 
 impl Fields {
@@ -475,7 +622,7 @@ impl Fields {
     }
     fn u32(&mut self, k: &'static str) -> Result<u32, Refusal> {
         let v = self.req(k)?;
-        Ok(int_max(&v, k, self.line, u32::MAX as u64)? as u32)
+        Ok(int_max(&v, k, self.line, u32::MAX as u64, self.lin)? as u32)
     }
     fn nums<const N: usize>(&mut self, k: &'static str) -> Result<[f64; N], Refusal> {
         let v = self.req(k)?;
@@ -538,8 +685,14 @@ fn no_id(t_id: &Option<(String, u32)>, line: u32) -> Result<(), Refusal> {
 
 /// One statement by its verb.
 fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, Refusal> {
-    let Toks { verb, vcol, id: tid, items } = t;
-    let mut f = Fields { line, vcol, items };
+    let Toks { verb, vcol, id: tid, mut items } = t;
+    // VUGDOCPARAM (SR1334): an unknown verb refuses before any value is evaluated (the same refusal as before); then
+    // every `(<expr>)` value is evaluated in document order and its slot recorded (a `param` evaluates its own value).
+    if !VERBS.contains(&verb.as_str()) && !CONS_VERBS.contains(&verb.as_str()) {
+        return Err(Refusal { line, col: vcol, what: What::UnknownVerb(verb.clone()) });
+    }
+    let slots = if verb == "param" { BTreeMap::new() } else { drive(&mut items, line, st)? };
+    let mut f = Fields { line, vcol, items, lin: st.lin };
     let s = match verb.as_str() {
         "sketch" => {
             let id = need_id(tid, line, vcol)?;
@@ -578,6 +731,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             };
             f.done()?;
             let name = st.declare(id, line, Kind::Entity, Some(sketch))?;
+            st.ents.insert(name.clone(), st.at); // VUGDOCNAMES (SR1339)
             with_id(s, name)
         }
         "extrude" | "revolve" => {
@@ -594,9 +748,211 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 let angle = f.f64("angle")?;
                 Stmt::Revolve { id: String::new(), sketch, outer, axis_o, axis_d, angle }
             };
+            // VUGDOCBOOL (SR1332): `as=new|join|cut|common` (absent = new) and `into=<body>` (only beside a combine).
+            let op = match f.opt("as") {
+                None => None,
+                Some(v) => match &v.val {
+                    Val::Word(w) if w == "new" => None,
+                    _ => Some(pick(&v, "as", line, &COMBINES)?),
+                },
+            };
+            let into = match (op, f.opt("into")) {
+                (None, Some(iv)) => return Err(Refusal { line, col: iv.col - 5, what: What::IntoOnNew }),
+                (Some(_), None) => return Err(Refusal { line, col: vcol, what: What::MissingKey("into") }),
+                (Some(_), Some(iv)) => Some(st.body(&iv, "into", line)?),
+                (None, None) => None,
+            };
             f.done()?;
             let name = st.declare(id, line, Kind::Feature, None)?;
-            with_id(s, name)
+            match (op, into) {
+                (Some(op), Some(into)) => {
+                    st.combining.insert(name.clone(), into.clone()); // VUGPATTERN (SR1351): a pattern may name it
+                    Stmt::Combined { feature: alloc::boxed::Box::new(with_id(s, name)), op, into }
+                }
+                _ => {
+                    st.bodies.insert(name.clone(), None);
+                    with_id(s, name)
+                }
+            }
+        }
+        // VUGDOCBOOL (SR1332): `boolean <id> op=union|difference|intersection a=<body> b=<body>`; both consumed.
+        "boolean" => {
+            let id = need_id(tid, line, vcol)?;
+            let op = f.pick("op", &BOOL_OPS)?;
+            let av = f.req("a")?;
+            let a = st.body(&av, "a", line)?;
+            let bv = f.req("b")?;
+            let b = st.body(&bv, "b", line)?;
+            if a == b {
+                return Err(Refusal { line, col: bv.col, what: What::SameBody(b) });
+            }
+            f.done()?;
+            let name = st.declare(id, line, Kind::Feature, None)?;
+            for k in [&a, &b] {
+                st.bodies.insert(k.clone(), Some(name.clone()));
+            }
+            st.bodies.insert(name.clone(), None);
+            st.sources.insert(name.clone(), alloc::vec![a.clone(), b.clone()]); // VUGSTUDY (SR1370)
+            Stmt::Boolean { id: name, op, a, b }
+        }
+        // VUGPATTERN (SR1351): the module doc's table.
+        "pattern" => {
+            let id = need_id(tid, line, vcol)?;
+            let ov = f.req("of")?;
+            let of = st.pattern_of(&ov, line)?;
+            let kv = f.req("kind")?;
+            let kind = match &kv.val {
+                Val::Word(w) if w == "linear" => PatternKind::Linear { dir: f.nums::<3>("dir")?, spacing: f.f64("spacing")? },
+                Val::Word(w) if w == "circular" => {
+                    let axis_o = f.nums::<3>("axis_o")?;
+                    let axis_d = f.nums::<3>("axis_d")?;
+                    let av = f.req("angle")?;
+                    let angle = match &av.val {
+                        Val::Word(w) if w == "full" => None,
+                        _ => Some(num(&av, "angle", line)?),
+                    };
+                    PatternKind::Circular { axis_o, axis_d, angle }
+                }
+                _ => return Err(bad(&kv, "kind", line)),
+            };
+            let cv = f.req("count")?;
+            let n = int(&cv, "count", line, f.lin)?;
+            if n == 0 {
+                return Err(bad(&cv, "count", line));
+            }
+            if n > MAX_PATTERN_COUNT as u64 {
+                return Err(Refusal { line, col: cv.col, what: What::TooManyInstances { count: n, max: MAX_PATTERN_COUNT } });
+            }
+            f.done()?;
+            let id = st.declare(id, line, Kind::Feature, None)?;
+            Stmt::Pattern { id, of, kind, count: n as u32 }
+        }
+        "mirror" => {
+            let id = need_id(tid, line, vcol)?;
+            let ov = f.req("of")?;
+            let of = st.body(&ov, "of", line)?;
+            let plane_o = f.nums::<3>("plane_o")?;
+            let plane_n = f.nums::<3>("plane_n")?;
+            let join = match f.opt("as") {
+                None => false,
+                Some(v) => match &v.val {
+                    Val::Word(w) if w == "new" => false,
+                    Val::Word(w) if w == "join" => true,
+                    _ => return Err(bad(&v, "as", line)),
+                },
+            };
+            f.done()?;
+            let id = st.declare(id, line, Kind::Feature, None)?;
+            if !join {
+                st.bodies.insert(id.clone(), None);
+                st.sources.insert(id.clone(), alloc::vec![of.clone()]); // VUGSTUDY (SR1370)
+            }
+            Stmt::Mirror { id, of, plane_o, plane_n, join }
+        }
+        // VUGSTUDY (SR1370): the study statements (the module doc's study table).
+        "material" => {
+            let id = need_id(tid, line, vcol)?;
+            let ov = f.req("of")?;
+            let of = st.body(&ov, "of", line)?;
+            let lv = f.req("lib")?;
+            let lib = ref_word(&lv, "lib", line)?.to_string();
+            f.done()?;
+            if let Some((first, _)) = st.materials.get(&of) {
+                return Err(Refusal { line, col: ov.col, what: What::SecondMaterial { body: of, first: first.clone() } });
+            }
+            let id = st.declare(id, line, Kind::Material, None)?;
+            st.materials.insert(of.clone(), (id.clone(), lib.clone()));
+            Stmt::Material { id, of, lib }
+        }
+        "study" => {
+            let id = need_id(tid, line, vcol)?;
+            let ov = f.req("of")?;
+            let of = st.body(&ov, "of", line)?;
+            if !st.materials.contains_key(&of) {
+                let near = st.near_materials(&of);
+                return Err(Refusal { line, col: ov.col, what: What::NoMaterial { study: id.0, body: of, near } });
+            }
+            let h = f.f64("h")?;
+            let opt_int = |f: &mut Fields, k: &'static str| -> Result<Option<u64>, Refusal> {
+                match f.opt(k) {
+                    None => Ok(None),
+                    Some(v) => Ok(Some(int(&v, k, line, f.lin)?)),
+                }
+            };
+            let elements = opt_int(&mut f, "elements")?;
+            let budget = opt_int(&mut f, "budget")?;
+            let quarter = match f.opt("quarter") {
+                None => None,
+                Some(v) => Some(int_max(&v, "quarter", line, u32::MAX as u64, f.lin)? as u32),
+            };
+            // FEA-KINDS (SR1494): kind= and modes=.
+            let kind = match f.opt("kind") {
+                None => None,
+                Some(kv) => match &kv.val {
+                    Val::Word(w) if w == "modal" => Some(crate::StudyKind::Modal),
+                    Val::Word(w) if w == "buckling" => Some(crate::StudyKind::Buckling),
+                    _ => return Err(bad(&kv, "kind", line)),
+                },
+            };
+            let modes = match f.opt("modes") {
+                None => None,
+                Some(mv) => {
+                    let n = int(&mv, "modes", line, f.lin)?;
+                    if kind.is_none() {
+                        return Err(Refusal { line, col: mv.col, what: What::ModesOnStatic { study: id.0.clone() } });
+                    }
+                    if n == 0 || n > fea_core::kinds::MODES_MAX as u64 {
+                        return Err(Refusal { line, col: mv.col, what: What::Modes { study: id.0.clone(), asked: n } });
+                    }
+                    Some(n as u32)
+                }
+            };
+            f.done()?;
+            let id = st.declare(id, line, Kind::Study, None)?;
+            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes }
+        }
+        "support" => {
+            let id = need_id(tid, line, vcol)?;
+            let study = f.target(st, "study", Kind::Study)?;
+            let kv = f.req("kind")?;
+            let Val::Word(k) = &kv.val else { return Err(bad(&kv, "kind", line)) };
+            let kind = match k.as_str() {
+                "fixed" => SupportKind::Fixed,
+                "roller" => SupportKind::Roller,
+                "cylinder" => SupportKind::Cylinder { radial: f.pick("radial", &YESNO)?, axial: f.pick("axial", &YESNO)?, tangential: f.pick("tangential", &YESNO)? },
+                "moved" => SupportKind::Moved { by: f.nums::<3>("by")? },
+                "cylinder-moved" => SupportKind::CylinderMoved { radial: f.pick("radial", &YESNO)?, tangential: f.pick("tangential", &YESNO)?, by: f.nums::<3>("by")? },
+                "point" => SupportKind::Point { at: f.nums::<3>("at")?, axes: axes(&f.req("axes")?, line)? },
+                "point-moved" => SupportKind::PointMoved { at: f.nums::<3>("at")?, axes: axes(&f.req("axes")?, line)?, by: f.nums::<3>("by")? },
+                _ => return Err(bad(&kv, "kind", line)),
+            };
+            let face = if kind.on_face() { Some(face_word(&f.req("face")?, "face", line, st)?) } else { None };
+            f.done()?;
+            let id = st.declare(id, line, Kind::Analysis, None)?;
+            Stmt::Support { id, study, kind, face }
+        }
+        "load" => {
+            let id = need_id(tid, line, vcol)?;
+            let study = f.target(st, "study", Kind::Study)?;
+            let found: Vec<String> = f.items.iter().filter(|it| LOAD_KEYS.contains(&it.key.as_str())).map(|it| it.key.clone()).collect();
+            if found.len() != 1 {
+                return Err(Refusal { line, col: vcol, what: What::LoadKind { load: id.0, found } });
+            }
+            let kind = match found[0].as_str() {
+                "force" => LoadKind::Force(f.nums::<3>("force")?),
+                "pressure" => LoadKind::Pressure(f.f64("pressure")?),
+                "bearing" => LoadKind::Bearing(f.nums::<3>("bearing")?),
+                "remote" => LoadKind::Remote { force: f.nums::<3>("remote")?, at: f.nums::<3>("at")? },
+                "moment" => LoadKind::Moment(f.nums::<3>("moment")?),
+                _ => LoadKind::Gravity(f.nums::<3>("gravity")?),
+            };
+            let face = match kind {
+                LoadKind::Gravity(_) => None,
+                _ => Some(face_word(&f.req("face")?, "face", line, st)?),
+            };
+            f.done()?;
+            let id = st.declare(id, line, Kind::Analysis, None)?;
+            Stmt::Load { id, study, kind, face }
         }
         "machine" => {
             let id = need_id(tid, line, vcol)?;
@@ -604,7 +960,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 return Err(Refusal { line, col: vcol, what: What::SecondMachine });
             }
             let loaded = match f.opt("loaded") {
-                Some(v) => Some(int_max(&v, "loaded", line, u32::MAX as u64)? as u32),
+                Some(v) => Some(int_max(&v, "loaded", line, u32::MAX as u64, f.lin)? as u32),
                 None => None,
             };
             // VUGMAKEMACHINELIB (SR544): `lib=<name>` takes the machine, its axes and tools from the library; the part
@@ -663,7 +1019,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                     let lf = f.f64("lf")?;
                     let apmx = f.f64("apmx")?;
                     let nv = f.req("nof")?;
-                    let nof = int_max(&nv, "nof", line, u8::MAX as u64)? as u8;
+                    let nof = int_max(&nv, "nof", line, u8::MAX as u64, f.lin)? as u8;
                     let sig = f.f64("sig")?;
                     // VUGMAKETOOLCC (SR538): `ramp=<deg>` and `cc=yes|no`, each absent = None (VUG-MAKE-RAMP-DOC); a ramp
                     // outside (0, 90) is kept as data, the pocket refusing it by name.
@@ -713,20 +1069,27 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             f.done()?;
             Stmt::Op { id: st.declare(id, line, Kind::Op, None)?, on, op }
         }
-        // VUGFACEFILLET (SR511): `fillet <id> on=<feature> edges=[[op role a b] ...] r=` / `chamfer ... d1= d2=`; a
-        // feature itself, so an Op or a later edit may stand on it.
+        // VUGFACEFILLET (SR511): `fillet <id> on=<feature> edges=[<word> ...] r=` / `chamfer ... d1= d2=`; a feature
+        // itself, so an Op or a later edit may stand on it. VUGDOCNAMES (SR1339): every word index form -> the bare
+        // statement (today's Doc); any source word -> `Stmt::Referenced`, every word canonical.
         "fillet" | "chamfer" => {
             let id = need_id(tid, line, vcol)?;
             let on = f.target(st, "on", Kind::Feature)?;
             let ev = f.req("edges")?;
-            let edges = edge_names(&ev, "edges", line)?;
+            let words = edge_words(&ev, "edges", line, st)?;
             let vals = if verb == "fillet" { [f.f64("r")?, 0.0] } else { [f.f64("d1")?, f.f64("d2")?] };
             f.done()?;
             let id = st.declare(id, line, Kind::Feature, None)?;
-            if verb == "fillet" {
-                Stmt::Fillet { id, on, edges, r: vals[0] }
-            } else {
-                Stmt::Chamfer { id, on, edges, d1: vals[0], d2: vals[1] }
+            let edit = |edges: Vec<brep_core::Name>| {
+                if verb == "fillet" {
+                    Stmt::Fillet { id: id.clone(), on: on.clone(), edges, r: vals[0] }
+                } else {
+                    Stmt::Chamfer { id: id.clone(), on: on.clone(), edges, d1: vals[0], d2: vals[1] }
+                }
+            };
+            match words {
+                Words::Index(n) => edit(n),
+                Words::Source(t) => Stmt::Referenced { edit: Box::new(edit(Vec::new())), edges: t },
             }
         }
         "scan" => {
@@ -758,6 +1121,39 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             st.photo = true;
             Stmt::Photo { path, pitch_mm, h }
         }
+        // VUGDOCPARAM (SR1334): `param <id> value=<f64 | (expr)>`; declared after its value, so it cannot name itself.
+        "param" => {
+            let (id, icol) = need_id(tid, line, vcol)?;
+            let b = id.as_bytes();
+            if !(b[0].is_ascii_alphabetic() || b[0] == b'_') || !b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+                return Err(Refusal { line, col: icol, what: What::BadId });
+            }
+            let vv = f.req("value")?;
+            f.done()?;
+            let over = st.overrides.get(&id).copied();
+            let at = |(col, what): Bad| Refusal { line, col, what };
+            let (value, ex) = match &vv.val {
+                Val::Expr { src, .. } => {
+                    let n = expr::parse(src, vv.col + 1).map_err(at)?;
+                    let look = |p: &str, c: u32| st.look(p, c);
+                    let value = match over {
+                        Some(o) => {
+                            expr::resolve(&n, &look).map_err(at)?;
+                            o
+                        }
+                        None => expr::eval(&n, &look).map_err(at)?,
+                    };
+                    (value, Some(expr::strip(n)))
+                }
+                _ => {
+                    let lit = num(&vv, "value", line)?;
+                    (over.unwrap_or(lit), None)
+                }
+            };
+            let id = st.declare((id, icol), line, Kind::Param, None)?;
+            st.params.insert(id.clone(), value);
+            Stmt::Param { id, value, expr: ex }
+        }
         _ => match constraint(&verb, &mut f, st)? {
             Some((sketch, c)) => {
                 let id = need_id(tid, line, vcol)?;
@@ -768,7 +1164,48 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             None => return Err(Refusal { line, col: vcol, what: What::UnknownVerb(verb.clone()) }),
         },
     };
-    Ok(s)
+    // VUGDOCPARAM (SR1334): a statement with an expression is wrapped, its own fields holding the values.
+    Ok(if slots.is_empty() { s } else { Stmt::Driven { stmt: Box::new(s), exprs: slots } })
+}
+
+/// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
+const VERBS: [&str; 32] = [
+    "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
+    "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "fillet", "chamfer",
+    "scan", "photo", "param", "pattern", "mirror", // VUGPATTERN (SR1351)
+    "material", "study", "support", "load", // VUGSTUDY (SR1370)
+];
+
+/// VUGDOCPARAM (SR1334): the pre-pass — each `(<expr>)` leaf of every item, left to right, parsed at its column,
+/// evaluated with the params declared so far, its value set in place and its expression recorded by `Slot { key, at }`
+/// (`at` counts every leaf of the key's value, which in an f64 key is every number: the writer's count).
+fn drive(items: &mut [Item], line: u32, st: &State) -> Result<BTreeMap<Slot, crate::Expr>, Refusal> {
+    fn walk(v: &mut V, key: &str, at: &mut u32, line: u32, st: &State, out: &mut BTreeMap<Slot, crate::Expr>) -> Result<(), Refusal> {
+        let col = v.col;
+        match &mut v.val {
+            Val::List(xs) => {
+                for x in xs.iter_mut() {
+                    walk(x, key, at, line, st, out)?;
+                }
+                return Ok(());
+            }
+            Val::Expr { src, value } => {
+                let r = |(col, what): Bad| Refusal { line, col, what };
+                let n = expr::parse(src, col + 1).map_err(r)?;
+                *value = Some(expr::eval(&n, &|p: &str, c: u32| st.look(p, c)).map_err(r)?);
+                out.insert(Slot { key: key.to_string(), at: *at }, expr::strip(n));
+            }
+            _ => {}
+        }
+        *at += 1;
+        Ok(())
+    }
+    let mut out = BTreeMap::new();
+    for it in items.iter_mut() {
+        let mut at = 0u32;
+        walk(&mut it.v, &it.key, &mut at, line, st, &mut out)?;
+    }
+    Ok(out)
 }
 
 /// The statement with its declared id filled in.
@@ -786,29 +1223,30 @@ fn with_id(mut s: Stmt, name: String) -> Stmt {
 }
 
 /// A constraint verb's keys, or None when `verb` is no constraint.
+const CONS_VERBS: [&str; 19] = [
+    "coincident",
+    "on_line",
+    "on_circle",
+    "horizontal",
+    "vertical",
+    "parallel",
+    "perpendicular",
+    "tangent_line_circle",
+    "tangent_circles",
+    "equal_length",
+    "equal_radius",
+    "distance",
+    "distance_point_line",
+    "angle",
+    "radius",
+    "diameter",
+    "fix",
+    "midpoint",
+    "symmetric",
+];
+
 fn constraint(verb: &str, f: &mut Fields, st: &State) -> Result<Option<(String, Cons)>, Refusal> {
-    const VERBS: [&str; 19] = [
-        "coincident",
-        "on_line",
-        "on_circle",
-        "horizontal",
-        "vertical",
-        "parallel",
-        "perpendicular",
-        "tangent_line_circle",
-        "tangent_circles",
-        "equal_length",
-        "equal_radius",
-        "distance",
-        "distance_point_line",
-        "angle",
-        "radius",
-        "diameter",
-        "fix",
-        "midpoint",
-        "symmetric",
-    ];
-    if !VERBS.contains(&verb) {
+    if !CONS_VERBS.contains(&verb) {
         return Ok(None);
     }
     let sk = f.target(st, "sketch", Kind::Sketch)?;
@@ -942,27 +1380,117 @@ fn op_stmt(verb: &str, f: &mut Fields) -> Result<Op, Refusal> {
     })
 }
 
-// ---- VUGFACEFILLET (SR511): the edge names of a fillet / chamfer ----
+// ---- VUGFACEFILLET (SR511): the edge words of a fillet / chamfer; VUGDOCNAMES (SR1339): brep_core's word road ----
 
-/// `[[op role a b] ...]`: a non-empty list of brep_core `Name`s, each four words (the `OP_KINDS` / `ROLES` words and
-/// two u32); any other shape or word is `BadValue { key }` at the offending value.
-fn edge_names(v: &V, key: &str, line: u32) -> Result<Vec<brep_core::Name>, Refusal> {
+/// The edge words of one statement: all index words (today's `Name`s), or the canonical text of every word.
+enum Words {
+    Index(Vec<brep_core::Name>),
+    Source(Vec<String>),
+}
+
+/// The lexed word `v` as text for brep_core's reader, and each token's byte offset in it with its column on the line;
+/// an expression or a string inside a word refuses as before (`BadNumber` / `BadValue`).
+fn render(v: &V, key: &str, line: u32, out: &mut String, cols: &mut Vec<(usize, u32)>) -> Result<(), Refusal> {
+    match &v.val {
+        Val::List(xs) => {
+            cols.push((out.len(), v.col));
+            out.push('[');
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                render(x, key, line, out, cols)?;
+            }
+            out.push(']');
+            Ok(())
+        }
+        Val::Word(w) => {
+            cols.push((out.len(), v.col));
+            out.push_str(w);
+            Ok(())
+        }
+        Val::Expr { .. } => Err(Refusal { line, col: v.col, what: What::BadNumber }),
+        Val::Str(_) => Err(bad(v, key, line)),
+    }
+}
+
+/// `[<word> ...]`: a non-empty list of brep_core edge words, each read by `Ref::from_word_with` (THE grammar; an index
+/// word `[op role a b]` is `Ref::Name`) with each id word looked up among the entities declared on earlier lines (an id
+/// declared earlier that is no entity refuses `WrongTarget`; an id not declared earlier reads as a source that is gone,
+/// replay's `SourceGone`); brep_core's named reason maps to `BadNumber` (a bad number) or `BadValue { key }` at the
+/// offending token's column.
+fn edge_words(v: &V, key: &str, line: u32, st: &State) -> Result<Words, Refusal> {
     let xs = list(v, key, line)?;
     if xs.is_empty() {
         return Err(bad(v, key, line));
     }
-    let mut out = Vec::new();
+    let mut names = Vec::new();
+    let mut texts = Vec::new();
+    let mut index = true;
     for x in xs {
-        let w = list(x, key, line)?;
-        if w.len() != 4 {
-            return Err(bad(x, key, line));
+        let (n, text) = one_word(x, key, line, st)?;
+        match n {
+            Some(n) => names.push(n),
+            None => index = false,
         }
-        out.push(brep_core::Name {
-            op: pick(&w[0], key, line, &OP_KINDS)?,
-            role: pick(&w[1], key, line, &ROLES)?,
-            a: int_max(&w[2], key, line, u32::MAX as u64)? as u32,
-            b: int_max(&w[3], key, line, u32::MAX as u64)? as u32,
-        });
+        texts.push(text);
+    }
+    Ok(if index { Words::Index(names) } else { Words::Source(texts) })
+}
+
+/// THE read of ONE brep_core word (an edge word of `edges=`, VUGDOCNAMES SR1339; a face word of `face=`, VUGSTUDY
+/// SR1370): `Ref::from_word_with` with each id word looked up among the entities declared on earlier lines; returns
+/// the index `Name` when the word is the index form, and the canonical bracketed text spelled with the document's ids.
+fn one_word(x: &V, key: &str, line: u32, st: &State) -> Result<(Option<brep_core::Name>, String), Refusal> {
+    let look = |w: &str| match st.decls.get(w) {
+        Some((Kind::Entity, _)) => st.ents.get(w).map(|&i| Look::Entity(i)).unwrap_or(Look::Gone),
+        Some(_) => Look::Other,
+        None => Look::Gone,
+    };
+    let name = |i: u32| st.ents.iter().find(|(_, k)| **k == i).map(|(n, _)| n.clone());
+    list(x, key, line)?;
+    let mut text = String::new();
+    let mut cols = Vec::new();
+    render(x, key, line, &mut text, &mut cols)?;
+    let col_of = |at: usize| cols.iter().rev().find(|(o, _)| *o <= at).map(|(_, c)| *c).unwrap_or(x.col);
+    match read_word(&text, &look) {
+        Ok((brep_core::Ref::Name(n), _)) => Ok((Some(n), alloc::format!("[{}]", n.to_word()))),
+        Ok((r, gone)) => Ok((None, spell_word(&r, &gone, &name).ok_or_else(|| bad(x, key, line))?)),
+        Err((e, other)) => {
+            let col = col_of(e.at);
+            let what = match (e.what, other) {
+                ("unknown entity", Some(id)) => What::WrongTarget(id),
+                ("bad number", _) => What::BadNumber,
+                _ => What::BadValue { key: key.to_string() },
+            };
+            Err(Refusal { line, col, what })
+        }
+    }
+}
+
+/// VUGSTUDY (SR1370): a `face=` value: ONE brep_core word through [`one_word`], its canonical text.
+fn face_word(v: &V, key: &str, line: u32, st: &State) -> Result<String, Refusal> {
+    Ok(one_word(v, key, line, st)?.1)
+}
+
+/// VUGSTUDY (SR1370): an `axes=` value: a list of distinct words among `x` `y` `z` (at least one).
+fn axes(v: &V, line: u32) -> Result<[bool; 3], Refusal> {
+    let xs = list(v, "axes", line)?;
+    let mut out = [false; 3];
+    if xs.is_empty() {
+        return Err(bad(v, "axes", line));
+    }
+    for x in xs {
+        let k = match &x.val {
+            Val::Word(w) if w == "x" => 0,
+            Val::Word(w) if w == "y" => 1,
+            Val::Word(w) if w == "z" => 2,
+            _ => return Err(bad(x, "axes", line)),
+        };
+        if out[k] {
+            return Err(bad(x, "axes", line));
+        }
+        out[k] = true;
     }
     Ok(out)
 }

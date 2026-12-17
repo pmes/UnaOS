@@ -1,0 +1,3 @@
+at the cut 629f6cd40 (throwaway detached worktree): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3741 rows:
+after (this arc's tree): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3742 rows:
+SR1342 named in a finding: 0

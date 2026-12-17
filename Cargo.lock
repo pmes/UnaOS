@@ -1316,9 +1316,12 @@ name = "doc_core"
 version = "0.1.0"
 dependencies = [
  "brep_core",
+ "fea_core",
  "libm",
  "make_core",
+ "material_core",
  "sketch_core",
+ "volmesh_core",
 ]
 
 [[package]]
@@ -1601,6 +1604,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
+]
+
+[[package]]
+name = "fea_core"
+version = "0.1.0"
+dependencies = [
+ "geom_core",
+ "libm",
+ "material_core",
+ "sketch_core",
+ "volmesh_core",
 ]
 
 [[package]]
@@ -2914,6 +2928,13 @@ dependencies = [
  "geom_core",
  "libm",
  "scan_core",
+]
+
+[[package]]
+name = "material_core"
+version = "0.1.0"
+dependencies = [
+ "geom_core",
 ]
 
 [[package]]
@@ -5523,6 +5544,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "volmesh_core"
+version = "0.1.0"
+dependencies = [
+ "brep_core",
+ "geom_core",
+ "libm",
+ "sketch_core",
+]
+
+[[package]]
 name = "vp8_core"
 version = "0.1.0"
 dependencies = [
@@ -5544,7 +5575,6 @@ dependencies = [
  "brep_core",
  "doc_core",
  "doc_host",
- "euclase",
  "geom_core",
  "gneiss_pal",
  "log",
@@ -5557,6 +5587,24 @@ dependencies = [
  "scan_core",
  "sketch_core",
  "tokio",
+ "vugface_core",
+]
+
+[[package]]
+name = "vugface_core"
+version = "0.1.0"
+dependencies = [
+ "brep_core",
+ "doc_core",
+ "fea_core",
+ "geom_core",
+ "keyname_core",
+ "libm",
+ "material_core",
+ "mesh_core",
+ "palette_core",
+ "sketch_core",
+ "volmesh_core",
 ]
 
 [[package]]

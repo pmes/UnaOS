@@ -1,0 +1,4 @@
+unaos/libs/cad/doc_core/tests/study.rs: removed {'18': 2} added {'0': 31, '1': 10, '10': 2, '0.0': 9, '20.0': 2, '10.0': 2, '3.0': 4, '5': 1, '2': 1, '5.0': 1, '1.0': 4, '12.0': 2, '50_000_000': 1, '34': 1, '25.0': 1, '8.0': 1, '21': 1, '26.57': 1, '60': 1, '23': 1, '65.00': 1, '90': 1, '800.0': 2}
+unaos/libs/cad/fea_core/tests/durable_names.rs: removed {} added {'0.0': 2, '5.0': 1, '2_000_000': 1, '0': 1, '1': 2, '2': 1, '1000.0': 1, '35.0': 1, '1.0': 1, '6.0': 1, '45.0': 1, '11.0': 1, '14.0': 1}
+unaos/libs/cad/volmesh_core/tests/durable.rs: removed {} added {'1.0': 1, '0': 1, '1': 1, '4.0': 2, '35.0': 1, '6.0': 1, '45.0': 1, '11.0': 1, '14.0': 1}
+files with a changed numeric literal (comments excluded): 3 of 3 modified test files

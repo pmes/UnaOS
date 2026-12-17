@@ -1,0 +1,7 @@
+load-gate: load 3.10 at 18:30:23
+
+running 1 test
+[release] lbracket h 10 q 0: DOF 1017 peak 34.25574 at (10.00,15.00,0.00) on_support false | peak_gap +4.8083e-2 patch_gap 1.9000e-1 local +1.8089e-1 | solve 0.01 s local 0.18 s | energy 6.255413 rho 0.1723
+[release] lbracket h 5 q 0: DOF 6900 peak 40.45218 at (10.00,12.50,5.00) on_support false | peak_gap -1.1696e-1 patch_gap 2.9115e-1 local +2.9778e-1 | solve 0.18 s local 0.24 s | energy 6.349064 rho 0.0888
+[release] lbracket h 2.5 q 0: DOF 42768 peak 58.08692 at (10.00,10.62,6.25) on_support false | peak_gap -1.5846e-1 patch_gap 1.6246e-1 local -1.5360e-2 | solve 7.95 s local 9.39 s | energy 6.394432 rho 0.0528
+test peak has been running for over 60 seconds

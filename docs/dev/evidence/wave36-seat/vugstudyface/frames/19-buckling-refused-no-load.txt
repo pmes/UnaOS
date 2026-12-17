@@ -1,0 +1,16 @@
+19-buckling-refused-no-load: 960x600
+keys: x, r on a buckling study with no load
+
+[panel] STUDY T1 OF BAR: BUCKLING, 1 MODE;
+[panel] ELEMENT SIZE H 10 MM, CURVES AT THE
+[panel] MESHER'S OWN COUNT
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA,
+[panel] POISSON 0.3, YIELD 235 MPA, ULTIMATE
+[panel] 360 MPA, RECALLED)
+[panel] SUPPORT ROOT: FIXED ON [EXTRUDE
+[panel] CAP_START 0 0] (PLANE, 100.0 MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+[panel] CANNOT RUN: T1 (LINE 13): A BUCKLING
+[panel] STUDY NEEDS A LOAD: ITS FACTOR
+[panel] MULTIPLIES THE LOADS; ADD A LOAD

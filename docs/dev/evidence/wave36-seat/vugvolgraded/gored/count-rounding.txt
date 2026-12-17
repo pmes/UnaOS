@@ -1,0 +1,42 @@
+go-red count-rounding
+file unaos/libs/cad/volmesh_core/src/lib.rs
+sha256 before 447a38f43205e46f441b405272088901ed8086feb4ff0610377fad793465108b
+mutation: replace
+  'pub const COUNT_ROUNDING: f64 = 1e-9;'
+with
+  'pub const COUNT_ROUNDING: f64 = 0.0;'
+command: timeout 3000 cargo test --offline --locked -p volmesh_core --lib -- --nocapture
+
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 0.74s
+     Running unittests src/lib.rs (<scratch>)
+
+running 1 test
+
+thread 'size::tests::an_integral_equal_to_n_to_rounding_gives_n_pieces' (22377) panicked at unaos/libs/cad/volmesh_core/src/size.rs:293:17:
+assertion `left == right` failed: length 10, N 61: I = 6.100000000000021e1
+  left: 62
+ right: 61
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<u64, u64>
+   4: volmesh_core::size::tests::an_integral_equal_to_n_to_rounding_gives_n_pieces
+   5: volmesh_core::size::tests::an_integral_equal_to_n_to_rounding_gives_n_pieces::{closure#0}
+   6: <volmesh_core::size::tests::an_integral_equal_to_n_to_rounding_gives_n_pieces::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+test size::tests::an_integral_equal_to_n_to_rounding_gives_n_pieces ... FAILED
+
+failures:
+
+failures:
+    size::tests::an_integral_equal_to_n_to_rounding_gives_n_pieces
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+error: test failed, to rerun pass `-p volmesh_core --lib`
+
+rc=101
+sha256 after restore 447a38f43205e46f441b405272088901ed8086feb4ff0610377fad793465108b
+restored byte-identical: True

@@ -1,0 +1,12 @@
+GO-RED 6 geom_core: a std:: path inserted before '        if row_start.len() != n.saturating_add(1) {' in unaos/libs/cad/geom_core/src/linalg.rs
+command: cargo check --offline --locked -p geom_core --no-default-features
+rc=101
+error[E0433]: cannot find module or crate `std` in this scope
+   --> unaos/libs/cad/geom_core/src/linalg.rs:481:26
+    |
+481 |         let _std_probe = std::vec::Vec::<u8>::new();
+--
+error: could not compile `geom_core` (lib) due to 1 previous error
+sha256 before 7a6d3542049eba92fb3ebc3b81aff99def3960fa385434289649470ed41469c6
+sha256 after  7a6d3542049eba92fb3ebc3b81aff99def3960fa385434289649470ed41469c6
+restored byte-identical

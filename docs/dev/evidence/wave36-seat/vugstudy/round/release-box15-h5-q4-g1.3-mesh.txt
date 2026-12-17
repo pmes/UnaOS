@@ -1,0 +1,16 @@
+load-gate: load 5.71 at 21:58:34 (release)
+
+running 1 test
+test probe ... [release] box15: grade 1.3
+[release] box15 h 5 q 4: general stats: mesh: 6601 nodes (952 corners), 4219 T10, dihedral 10.07 .. 165.31 deg, min face angle 26.84 deg, volume 15000.000000 mm3 (body 15000.000000); 1 round(s), 50 quality insertions, 8 relocations, 0 peeled, 0 untangling moves, 10 bad left
+[release] box15: restart log: []
+[release] box15 h 5 q 4: MESH 0.287 s, 4219 tets, 6601 nodes, heap peak 4 MB
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+
+real	0m0.300s
+user	0m0.243s
+sys	0m0.004s
+exit=0

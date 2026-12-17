@@ -1,0 +1,19 @@
+cargo check --offline --locked -p fea_core --no-default-features
+start 14:06:29 load=3 avail=14705: cargo check --offline --locked -p fea_core --no-default-features
+    Checking fea_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/cad/fea_core)
+    Finished `dev` profile [unoptimized] target(s) in 0.62s
+rc=0 end 14:06:30
+
+cargo check --offline --locked -p fea_core --no-default-features (part 2)
+start 14:51:48 load=3 avail=15267: cargo check --offline --locked -p fea_core --no-default-features
+    Checking fea_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/cad/fea_core)
+    Finished `dev` profile [unoptimized] target(s) in 0.74s
+rc=0 end 14:51:49
+
+cargo check --offline --locked -p fea_core --no-default-features (part 3, the final tree)
+start 15:51:25 load=3 avail=15293: cargo check --offline --locked -p fea_core --no-default-features
+    Checking fea_core v0.1.0 (/home/user/exec/vugfeasupports/unaos/libs/cad/fea_core)
+    Finished `dev` profile [unoptimized] target(s) in 0.55s
+rc=0 end 15:51:26
+
+go-red: gored/12-nostd-std-path.txt

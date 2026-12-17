@@ -2,9 +2,16 @@
 //! parallel test compares the sine of the angle with `tol.ang`, a coincidence or tangency test compares a distance
 //! with `tol.lin`. Raw input that cannot be computed on (a zero-length segment, a zero-area triangle, a
 //! non-positive radius) is an `Err(Degenerate)`.
+//!
+//! VUGQUADRIC (LEDGER SR1325): this is also the one home of the closed-form surface/surface table over the
+//! quadric forms (`crate::quadric`) and of the line / cylinder and circle / plane closed forms brep_core calls.
+
+use alloc::vec;
+use alloc::vec::Vec;
 
 use crate::bounds::Aabb3;
-use crate::prim::{Circle2, Line, Line2, Plane, Ray, Segment2};
+use crate::prim::{Circle2, Circle3, Line, Line2, Plane, Ray, Segment2};
+use crate::quadric::{Conic, Cone, Cylinder, Ellipse3, Hyperbola3, Parabola3, Piece, Revolution, Sphere, Torus};
 use crate::tol::{Degenerate, Tol};
 use crate::vec::{Vec2, Vec3};
 
@@ -293,4 +300,328 @@ pub fn line_circle2(l: &Line2, c: &Circle2, tol: Tol) -> LineCircle {
     }
     let h = libm::sqrt((c.radius - dist) * (c.radius + dist));
     LineCircle::Two(l.at(tc - h), l.at(tc + h))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// VUGQUADRIC (LEDGER SR1325): the closed-form surface/surface table and the curve/surface closed forms brep_core
+// held privately (line / cylinder, circle / plane, plane / cylinder, plane / sphere), in this one home. Every band is
+// the caller's `Tol`. A branch decision that falls inside the band of a tangent contact (or a contact on the common
+// axis, which `SurfaceMeet` cannot carry beside curves) is refused as `Undecided`, never guessed: the
+// `Predicate::Uncertain` road. A configuration this table has no closed form for is `SsiRefusal::NotClosedForm`.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// A line and a cylinder (moved from brep_core's classify.rs, VUGQUADRIC SR1325).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LineCylinder {
+    Miss,
+    /// The line lies on the cylinder.
+    On,
+    /// Tangent at `line.at(t)`.
+    Tangent(f64),
+    /// Crossing at `line.at(t0)` and `line.at(t1)`, `t0 < t1`.
+    Two(f64, f64),
+}
+
+/// The line against the cylinder by the quadratic in the line's parameter, computed on the components perpendicular
+/// to the axis: parallel to the axis within `tol.ang` is `On` (on the surface within `tol.lin`) or `Miss`; a closest
+/// approach within `tol.lin` of the radius is `Tangent`.
+pub fn line_cylinder(l: &Line, c: &Cylinder, tol: Tol) -> LineCylinder {
+    let w = c.axis.dir;
+    let o = l.point - c.axis.point;
+    let (op, dp) = (o - w * o.dot(w), l.dir - w * l.dir.dot(w));
+    let a = dp.mag_sq();
+    let lim = tol.ang * l.dir.mag();
+    let r = c.radius;
+    if a <= lim * lim {
+        return if libm::fabs(op.magnitude() - r) <= tol.lin { LineCylinder::On } else { LineCylinder::Miss };
+    }
+    let s0 = -op.dot(dp) / a;
+    let h = (op + dp * s0).magnitude();
+    if libm::fabs(h - r) <= tol.lin {
+        return LineCylinder::Tangent(s0);
+    }
+    if h > r {
+        return LineCylinder::Miss;
+    }
+    let half = libm::sqrt(r * r - h * h) / libm::sqrt(a);
+    LineCylinder::Two(s0 - half, s0 + half)
+}
+
+/// A circle and a plane (moved from brep_core's bool.rs, VUGQUADRIC SR1325); the angles are the caller's own curve
+/// parameter `t` of `centre + r (x cos t + y sin t)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CirclePlane {
+    /// The circle lies in the plane.
+    On,
+    Miss,
+    /// Touching at angle `t`.
+    Tangent(f64),
+    /// Crossing at the two angles.
+    Two(f64, f64),
+}
+
+/// `a cos t + b sin t = c` over the circle's points against the plane; `x`, `y` the caller's orthonormal basis of the
+/// circle's plane.
+pub fn circle_plane(centre: Vec3, x: Vec3, y: Vec3, r: f64, pl: &Plane, tol: Tol) -> CirclePlane {
+    let n = pl.normal;
+    let (aa, bb, cc) = (n.dot(x) * r, n.dot(y) * r, -pl.signed_distance(centre));
+    let rr = libm::hypot(aa, bb);
+    if rr <= tol.ang * r || rr + libm::fabs(cc) <= tol.lin {
+        return if libm::fabs(cc) + rr <= tol.lin { CirclePlane::On } else { CirclePlane::Miss };
+    }
+    if libm::fabs(cc) > rr + tol.lin {
+        return CirclePlane::Miss;
+    }
+    let phi = libm::atan2(bb, aa);
+    if libm::fabs(libm::fabs(cc) - rr) <= tol.lin {
+        return CirclePlane::Tangent(if cc > 0.0 { phi } else { phi + core::f64::consts::PI });
+    }
+    let ac = libm::acos((cc / rr).max(-1.0).min(1.0));
+    CirclePlane::Two(phi - ac, phi + ac)
+}
+
+/// The outcome of a closed-form surface/surface intersection (the surfaces unbounded).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SurfaceMeet {
+    Empty,
+    /// One isolated point (a cone's apex in the plane, two cones sharing an apex, a tangent plane / sphere).
+    Point(Vec3),
+    Coincident,
+    Curves(Vec<Conic>),
+}
+
+/// A branch decision that falls inside the `Tol` band, refused rather than guessed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Undecided {
+    /// The surfaces touch tangentially (along a curve or at a point), or are within the band of doing so.
+    Tangent,
+    /// A contact on the common axis beside curves, or more than one: `SurfaceMeet` carries a point or curves, not both.
+    OnAxis,
+}
+
+/// Why a closed-form surface/surface intersection gave no answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SsiRefusal {
+    Degenerate(Degenerate),
+    Undecided(Undecided),
+    /// This configuration of the pair has no closed form here (not coaxial; a plane not perpendicular to the axis).
+    NotClosedForm,
+}
+
+impl From<Degenerate> for SsiRefusal {
+    fn from(d: Degenerate) -> Self {
+        SsiRefusal::Degenerate(d)
+    }
+}
+
+/// A plane and a cylinder (moved from brep_core's surface.rs, VUGQUADRIC SR1325): the axis perpendicular to the
+/// plane within `tol.ang` is a circle of radius r (normal the plane's); the axis parallel to the plane within
+/// `tol.ang` is zero, one (tangent, within `tol.lin`) or two generator lines; otherwise the ellipse centred where the
+/// axis meets the plane, semi-minor r across the axis, semi-major r / |n . z|.
+pub fn plane_cylinder(pl: &Plane, c: &Cylinder, tol: Tol) -> Result<SurfaceMeet, Degenerate> {
+    let n = pl.normal;
+    let (co, cz, r) = (c.axis.point, c.axis.dir, c.radius);
+    let cosz = n.dot(cz);
+    let sin = n.cross(cz).mag();
+    if sin <= tol.ang {
+        let t = -pl.signed_distance(co) / cosz;
+        let centre = co + cz * t;
+        return Ok(SurfaceMeet::Curves(vec![Conic::Circle(Circle3 { centre, normal: n, radius: r })]));
+    }
+    if libm::fabs(cosz) <= tol.ang {
+        let delta = pl.signed_distance(co);
+        let foot = co - n * delta;
+        if libm::fabs(delta) > r + tol.lin {
+            return Ok(SurfaceMeet::Empty);
+        }
+        if libm::fabs(libm::fabs(delta) - r) <= tol.lin {
+            return Ok(SurfaceMeet::Curves(vec![Conic::Line(Line { point: foot, dir: cz })]));
+        }
+        let h = libm::sqrt(r * r - delta * delta);
+        let w = n.cross(cz).normalize()?;
+        return Ok(SurfaceMeet::Curves(vec![
+            Conic::Line(Line { point: foot + w * h, dir: cz }),
+            Conic::Line(Line { point: foot - w * h, dir: cz }),
+        ]));
+    }
+    let t = -pl.signed_distance(co) / cosz;
+    let centre = co + cz * t;
+    let minor_dir = cz.cross(n).normalize()?;
+    let major = n.cross(minor_dir);
+    Ok(SurfaceMeet::Curves(vec![Conic::Ellipse(Ellipse3 { centre, normal: n, major, a: r / libm::fabs(cosz), b: r })]))
+}
+
+/// A plane and a sphere (moved from brep_core's surface.rs, VUGQUADRIC SR1325): the circle (normal the plane's), the
+/// tangent point (within `tol.lin`), or empty.
+pub fn plane_sphere(pl: &Plane, s: &Sphere, tol: Tol) -> SurfaceMeet {
+    let n = pl.normal;
+    let delta = pl.signed_distance(s.centre);
+    let foot = s.centre - n * delta;
+    let r = s.radius;
+    if libm::fabs(delta) > r + tol.lin {
+        SurfaceMeet::Empty
+    } else if libm::fabs(libm::fabs(delta) - r) <= tol.lin {
+        SurfaceMeet::Point(foot)
+    } else {
+        SurfaceMeet::Curves(vec![Conic::Circle(Circle3 { centre: foot, normal: n, radius: libm::sqrt(r * r - delta * delta) })])
+    }
+}
+
+/// A plane and the double cone: the conic. With `h` the apex's signed distance to the plane, gamma the angle of the
+/// plane's normal to the axis and beta = atan(1 / slope) (so the plane is parallel to a generator at gamma = beta):
+/// - `|h| > tol.lin`: gamma within `tol.ang` of 0 a circle; gamma < beta an ellipse; gamma within `tol.ang` of beta a
+///   parabola (the banded middle, as the circle is the banded middle of the ellipses); gamma > beta a hyperbola, two
+///   branches, one on each nappe;
+/// - `|h| <= tol.lin` (the plane through the apex): gamma < beta the apex alone (`Point`); gamma > beta two lines
+///   through the apex; gamma within `tol.ang` of beta the plane is tangent along a generator: `Undecided::Tangent`.
+/// In the plane's frame (x along the axis's tilt e1, y = n x e1, origin the apex's foot) the section is
+/// E x^2 - y^2 - 2 q s h c x + h^2 (q c^2 - 1) = 0 with q = 1 + slope^2, c = n . w >= 0, s = |n x w|, E = q s^2 - 1;
+/// completing the square gives the centre x0 = q s h c / E and the semi-axes |h| slope / |E| along e1 and
+/// |h| slope / sqrt|E| along y.
+pub fn plane_cone(pl: &Plane, k: &Cone, tol: Tol) -> Result<SurfaceMeet, SsiRefusal> {
+    let n = pl.normal;
+    let m = k.slope;
+    let w = if n.dot(k.axis) < 0.0 { -k.axis } else { k.axis };
+    let h = pl.signed_distance(k.apex);
+    let c = n.dot(w);
+    let sv = w - n * c;
+    let s = sv.magnitude();
+    let gamma = libm::atan2(s, c);
+    let beta = libm::atan2(1.0, m);
+    let q = 1.0 + m * m;
+    let foot = k.apex - n * h;
+    if libm::fabs(h) <= tol.lin {
+        if gamma < beta - tol.ang {
+            return Ok(SurfaceMeet::Point(k.apex));
+        }
+        if gamma <= beta + tol.ang {
+            return Err(SsiRefusal::Undecided(Undecided::Tangent));
+        }
+        let e1 = (sv / s).normalize()?;
+        let e2 = n.cross(e1);
+        let root = libm::sqrt(q * s * s - 1.0);
+        return Ok(SurfaceMeet::Curves(vec![
+            Conic::Line(Line::new(foot, e1 + e2 * root)?),
+            Conic::Line(Line::new(foot, e1 - e2 * root)?),
+        ]));
+    }
+    if gamma <= tol.ang {
+        let t = -h / c;
+        return Ok(SurfaceMeet::Curves(vec![Conic::Circle(Circle3 {
+            centre: k.apex + w * t,
+            normal: n,
+            radius: m * libm::fabs(t),
+        })]));
+    }
+    let e1 = (sv / s).normalize()?;
+    let ah = libm::fabs(h);
+    if libm::fabs(gamma - beta) <= tol.ang {
+        // E taken as 0: x = (h^2 (q c^2 - 1) - y^2) / (2 q s h c), opening toward -sign(h) e1.
+        let vertex = foot + e1 * (h * (q * c * c - 1.0) / (2.0 * q * s * c));
+        let axis = if h > 0.0 { -e1 } else { e1 };
+        return Ok(SurfaceMeet::Curves(vec![Conic::Parabola(Parabola3 {
+            vertex,
+            normal: n,
+            axis,
+            focal: q * s * ah * c / 2.0,
+        })]));
+    }
+    let e = q * s * s - 1.0;
+    let centre = foot + e1 * (q * s * h * c / e);
+    let ae = libm::fabs(e);
+    let (a, b) = (ah * m / ae, ah * m / libm::sqrt(ae));
+    if gamma < beta {
+        return Ok(SurfaceMeet::Curves(vec![Conic::Ellipse(Ellipse3 { centre, normal: n, major: e1, a, b })]));
+    }
+    Ok(SurfaceMeet::Curves(vec![
+        Conic::Hyperbola(Hyperbola3 { centre, normal: n, major: e1, a, b }),
+        Conic::Hyperbola(Hyperbola3 { centre, normal: n, major: -e1, a, b }),
+    ]))
+}
+
+/// Two surfaces of revolution about one axis meet in circles: where their meridians (lines and circles in the
+/// (t, rho) plane of the axis, mirror included) cross, through the 2D closed forms above (`line_line2`,
+/// `line_circle2`, `circle_circle2`). The axes must agree within `tol.ang` and `tol.lin` (a sphere's centre on the
+/// axis, a plane's normal along it), else `NotClosedForm`. A crossing at rho > `tol.lin` is a circle (normal the axis
+/// direction); at |rho| <= `tol.lin` a point on the axis; a tangent meridian contact is `Undecided::Tangent`; one
+/// axis point beside circles, or two, is `Undecided::OnAxis`; coincident meridians are `Coincident`.
+pub fn coaxial(a: &Revolution, b: &Revolution, tol: Tol) -> Result<SurfaceMeet, SsiRefusal> {
+    let (o, w) = match (a.axis(), b.axis()) {
+        (Some(x), _) | (None, Some(x)) => x,
+        (None, None) => return Err(SsiRefusal::NotClosedForm),
+    };
+    if !(a.about(o, w, tol.lin, tol.ang) && b.about(o, w, tol.lin, tol.ang)) {
+        return Err(SsiRefusal::NotClosedForm);
+    }
+    meridian_meet(o, w, a, b, tol)
+}
+
+/// A plane and a torus: with the plane's normal on the axis (within `tol.ang`) the coaxial road (circles); otherwise
+/// `NotClosedForm`.
+pub fn plane_torus(pl: &Plane, t: &Torus, tol: Tol) -> Result<SurfaceMeet, SsiRefusal> {
+    if t.axis.cross(pl.normal).magnitude() > tol.ang {
+        return Err(SsiRefusal::NotClosedForm);
+    }
+    meridian_meet(t.centre, t.axis, &Revolution::Plane(*pl), &Revolution::Torus(*t), tol)
+}
+
+/// Two spheres: centres within `tol.lin` are `Coincident` (radii within `tol.lin`) or `Empty`; otherwise the coaxial
+/// road about the line through the centres (the radical-plane circle; a tangent pair is `Undecided::Tangent`).
+pub fn sphere_sphere(a: &Sphere, b: &Sphere, tol: Tol) -> Result<SurfaceMeet, SsiRefusal> {
+    let d = b.centre - a.centre;
+    if d.magnitude() <= tol.lin {
+        return Ok(if libm::fabs(a.radius - b.radius) <= tol.lin { SurfaceMeet::Coincident } else { SurfaceMeet::Empty });
+    }
+    meridian_meet(a.centre, d.normalize()?, &Revolution::Sphere(*a), &Revolution::Sphere(*b), tol)
+}
+
+/// The meridian crossings of `a` and `b` about the axis through `o` along unit `w`, lifted to circles.
+fn meridian_meet(o: Vec3, w: Vec3, a: &Revolution, b: &Revolution, tol: Tol) -> Result<SurfaceMeet, SsiRefusal> {
+    let (pa, pb) = (a.pieces(o, w)?, b.pieces(o, w)?);
+    let mut hits: Vec<Vec2> = Vec::new();
+    let tangent = |p: Vec2| -> Result<(), SsiRefusal> {
+        if p.y >= -tol.lin { Err(SsiRefusal::Undecided(Undecided::Tangent)) } else { Ok(()) }
+    };
+    for x in pa.iter().flatten() {
+        for y in pb.iter().flatten() {
+            match (x, y) {
+                (Piece::Line(l1), Piece::Line(l2)) => match line_line2(l1, l2, tol) {
+                    LineLine2::Point { p, .. } => hits.push(p),
+                    LineLine2::Parallel => {}
+                    LineLine2::Coincident => return Ok(SurfaceMeet::Coincident),
+                },
+                (Piece::Line(l), Piece::Circle(k)) | (Piece::Circle(k), Piece::Line(l)) => match line_circle2(l, k, tol) {
+                    LineCircle::Two(p, q) => hits.extend([p, q]),
+                    LineCircle::Tangent(p) => tangent(p)?,
+                    LineCircle::Miss => {}
+                },
+                (Piece::Circle(k1), Piece::Circle(k2)) => match circle_circle2(k1, k2, tol) {
+                    CircleCircle::Two(p, q) => hits.extend([p, q]),
+                    CircleCircle::Tangent(p) => tangent(p)?,
+                    CircleCircle::Separate | CircleCircle::Contained => {}
+                    CircleCircle::Coincident => return Ok(SurfaceMeet::Coincident),
+                },
+            }
+        }
+    }
+    let mut rings: Vec<Vec2> = Vec::new();
+    let mut axis_pts: Vec<f64> = Vec::new();
+    for p in hits {
+        if p.y > tol.lin {
+            if !rings.iter().any(|q| q.dist(p) <= tol.lin) {
+                rings.push(p);
+            }
+        } else if p.y >= -tol.lin && !axis_pts.iter().any(|t| libm::fabs(t - p.x) <= tol.lin) {
+            axis_pts.push(p.x);
+        }
+    }
+    rings.sort_by(|p, q| p.x.total_cmp(&q.x).then(p.y.total_cmp(&q.y)));
+    match (rings.is_empty(), axis_pts.len()) {
+        (true, 0) => Ok(SurfaceMeet::Empty),
+        (true, 1) => Ok(SurfaceMeet::Point(o + w * axis_pts[0])),
+        (false, 0) => Ok(SurfaceMeet::Curves(
+            rings.into_iter().map(|p| Conic::Circle(Circle3 { centre: o + w * p.x, normal: w, radius: p.y })).collect(),
+        )),
+        _ => Err(SsiRefusal::Undecided(Undecided::OnAxis)),
+    }
 }

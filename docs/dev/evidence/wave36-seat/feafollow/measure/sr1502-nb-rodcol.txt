@@ -1,0 +1,29 @@
+pulled rod h 10: 819 DOF; static 0.01 s; envelope profile 33429 flops 1.00e6 bytes 382808; K + 1e6 Kg: pivot -1.454e9 at row 650: a factor in (0, 1e6] (0.00 s)
+  with the 1e-8 diagonal margin: refused
+  sweep: ["1e0 pd", "1e1 pd", "1e2 pd", "1e3 pd", "1e4 pd", "1e5 pd", "1e6 NOT"]
+  the first factor bracketed in [351809.211219, 351809.500923] by 25 factors
+  product LOBPCG: EigenNotSettled: the search did not settle in 300 steps (its worst residual 1e-5): no frequency or factor is given (0.51 s)
+fixed-free column h 10: 1599 DOF; static 0.01 s; envelope profile 71355 flops 2.14e6 bytes 828680; K + 1e6 Kg: pivot -2.016e7 at row 1184: a factor in (0, 1e6] (0.00 s)
+  with the 1e-8 diagonal margin: refused
+  sweep: ["1e0 pd", "1e1 pd", "1e2 NOT", "1e3 NOT", "1e4 NOT", "1e5 NOT", "1e6 NOT"]
+  the first factor bracketed in [10.848621, 10.848630] by 25 factors
+  product LOBPCG: 47 iterations 0.16 s; factors [10.848623121955626] local [false] reversed false
+pulled rod h 7: 2325 DOF; static 0.02 s; envelope profile 177306 flops 1.04e7 bytes 1511456; K + 1e6 Kg: POSITIVE DEFINITE: no factor in (0, 1e6] (0.01 s)
+  with the 1e-8 diagonal margin: positive definite
+  sweep: ["1e0 pd", "1e1 pd", "1e2 pd", "1e3 pd", "1e4 pd", "1e5 pd", "1e6 pd"]
+  product LOBPCG: EigenNotSettled: the search did not settle in 300 steps (its worst residual 4e-4): no frequency or factor is given (1.25 s)
+fixed-free column h 7: 4425 DOF; static 0.05 s; envelope profile 362289 flops 2.16e7 bytes 3075320; K + 1e6 Kg: pivot -5.786e6 at row 3647: a factor in (0, 1e6] (0.00 s)
+  with the 1e-8 diagonal margin: refused
+  sweep: ["1e0 pd", "1e1 pd", "1e2 NOT", "1e3 NOT", "1e4 NOT", "1e5 NOT", "1e6 NOT"]
+  the first factor bracketed in [10.821007, 10.821016] by 25 factors
+  product LOBPCG: 48 iterations 0.54 s; factors [10.821009461218814] local [false] reversed false
+pulled rod h 5: 5043 DOF; static 0.07 s; envelope profile 648441 flops 6.70e7 bytes 5389256; K + 1e6 Kg: pivot -2.281e7 at row 4172: a factor in (0, 1e6] (0.01 s)
+  with the 1e-8 diagonal margin: refused
+  sweep: ["1e0 pd", "1e1 pd", "1e2 pd", "1e3 pd", "1e4 pd", "1e5 pd", "1e6 NOT"]
+  the first factor bracketed in [579039.018315, 579039.495136] by 25 factors
+  product LOBPCG: EigenNotSettled: the search did not settle in 300 steps (its worst residual 6e-6): no frequency or factor is given (3.74 s)
+fixed-free column h 5: 9963 DOF; static 0.20 s; envelope profile 1315668 flops 1.33e8 bytes 10923872; K + 1e6 Kg: pivot -3.718e7 at row 8642: a factor in (0, 1e6] (0.01 s)
+  with the 1e-8 diagonal margin: refused
+  sweep: ["1e0 pd", "1e1 pd", "1e2 NOT", "1e3 NOT", "1e4 NOT", "1e5 NOT", "1e6 NOT"]
+  the first factor bracketed in [10.811022, 10.811031] by 25 factors
+  product LOBPCG: 42 iterations 1.30 s; factors [10.811028417349641] local [false] reversed false

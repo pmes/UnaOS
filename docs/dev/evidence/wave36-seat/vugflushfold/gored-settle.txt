@@ -1,0 +1,15 @@
+mutation in unaos/libs/cad/doc_core/src/replay.rs:
+  -         Err(e) => Err(Fault::Brep(e)),
+  +         Err(_) => Err(Fault::EmptyBody),
+command: cargo test --offline --locked --no-fail-fast -p doc_core --test flush --test bool
+test a_cut_brep_core_does_not_support_refuses_with_its_own_name ... FAILED
+thread 'a_cut_brep_core_does_not_support_refuses_with_its_own_name' (8916) panicked at unaos/libs/cad/doc_core/tests/bool.rs:205:5:
+test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+error: test failed, to rerun pass `-p doc_core --test bool`
+test every_refusal_sr1337_added_reaches_the_document_by_name_at_its_line ... FAILED
+thread 'every_refusal_sr1337_added_reaches_the_document_by_name_at_its_line' (8929) panicked at unaos/libs/cad/doc_core/tests/flush.rs:127:52:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+error: test failed, to rerun pass `-p doc_core --test flush`
+error: 2 targets failed:
+EXIT 101 2026-12-14T11:53:09Z
+restored sha256 362b5addbac3a09872537a345412e71946c6cb0d944717669816bfe995ded9aa == 362b5addbac3a09872537a345412e71946c6cb0d944717669816bfe995ded9aa: true

@@ -1,0 +1,6 @@
+plate strip h 5: 31014 DOF; setup (K, static, Kg) 2.82 s; eigen 207 + 621 iterations, 62.93 s; peak 64 MB; factors 1152.3233 1213.5031 (a pair?) ; reversed load -337978480133.6783 (NOT settled at 3x the forward iterations); residuals 2e-7 9e-7
+  CLOSED plate strip h 5 | strip 4 pi^2 D b t / b^2 (as a force) | P_cr 115687.7 N | FE 115232.3 N | -0.394 %
+plate strip h 2.5: 120519 DOF; setup (K, static, Kg) 8.10 s; eigen 114 + 342 iterations, 163.71 s; peak 247 MB; factors 1143.5373 1205.1958 (a pair?) ; reversed load -4331400896.9165 (NOT settled at 3x the forward iterations); residuals 8e-7 3e-7
+  CLOSED plate strip h 2.5 | strip 4 pi^2 D b t / b^2 (as a force) | P_cr 115687.7 N | FE 114353.7 N | -1.153 %
+test sr1491_kinds ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 239.18s

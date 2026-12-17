@@ -1,0 +1,12 @@
+load-gate: load 5.77 at 17:50:39
+
+running 1 test
+[release] lame h 10 q 2: DOF 315 peak 247.03800 at (10.00,0.00,10.00) on_support false | peak_gap +6.1022e-2 patch_gap 6.8933e-2 local -4.1513e-2 | solve 0.00 s local 0.01 s | energy 76.835297 rho 0.0697
+[release] lame h 5 q 4: DOF 1530 peak 234.54893 at (0.00,10.00,0.00) on_support false | peak_gap +2.6007e-2 patch_gap 2.0676e-2 local -3.4006e-3 | solve 0.05 s local 1.40 s | energy 77.192759 rho 0.0222
+[release] lame h 2.5 q 8: DOF 9558 peak 233.86987 at (5.96,8.03,10.00) on_support false | peak_gap +2.5086e-3 patch_gap 1.8271e-2 local -1.0568e-3 | solve 1.02 s local 0.56 s | energy 77.226783 rho 0.0069
+[release] lame h 1.25 q 16: DOF 66453 peak 233.71304 at (8.93,4.50,10.00) on_support false | peak_gap -3.4375e-4 patch_gap 2.2274e-3 local -1.1211e-3 | solve 6.53 s local 9.14 s | energy 77.230487 rho 0.0020
+test peak ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.03s
+
+exit=0

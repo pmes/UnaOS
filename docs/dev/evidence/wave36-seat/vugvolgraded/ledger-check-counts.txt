@@ -1,0 +1,7 @@
+ledger-check at the cut 2d2d5901b (before):
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3739 rows:
+GATE-BRANCH: RED — 2474 finding(s):
+
+ledger-check after (this arc's row added; GATE-BRANCH's +7 are refs other sessions made after the cut: exec-rmbp-strianosel, -vugdocnames, -vugfacebodies, -vugmodel, origin/exec-rmbp-striafacenotes, origin/exec-rmbp-vugdocparam):
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3740 rows:
+GATE-BRANCH: RED — 2481 finding(s):

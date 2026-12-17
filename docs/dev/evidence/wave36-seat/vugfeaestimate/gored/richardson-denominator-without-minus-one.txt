@@ -1,0 +1,13 @@
+MUTATION richardson-denominator-without-minus-one: src/richardson.rs
+  - let den = libm::pow(r21, pp) - 1.0;
+  + let den = libm::pow(r21, pp);
+command: cargo test --offline --locked -p fea_core --test richardson -- manufactured --test-threads=1
+sha256 before: 757277607ea4f7ee1ca4ecdfbc26361bf4562a76ac47801dd9f444a02e2f4875
+test manufactured_sequences_are_estimated_exactly ... FAILED
+thread 'manufactured_sequences_are_estimated_exactly' (11813) panicked at unaos/libs/cad/fea_core/tests/richardson.rs:29:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.11s
+error: test failed, to rerun pass `-p fea_core --test richardson`
+p 2, two levels, r 2
+rc=101
+sha256 after restore: 757277607ea4f7ee1ca4ecdfbc26361bf4562a76ac47801dd9f444a02e2f4875
+restored byte-identical

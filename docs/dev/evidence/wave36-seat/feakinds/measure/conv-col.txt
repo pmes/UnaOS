@@ -1,0 +1,14 @@
+fixed-free column h 5: 9963 DOF; setup (K, static, Kg) 0.40 s; eigen 46 + 138 iterations, 3.66 s; peak 23 MB; factors 10.2962 10.2972 (a pair?) ; reversed load -75670810.4987 (NOT settled at 3x the forward iterations); residuals 6e-7 9e-7
+  CLOSED fixed-free column h 5 | Euler fixed-free pi^2 EI / 4 L^2 | P_cr 10280.8 N | FE 10296.2 N | +0.150 %
+pinned-pinned column h 5: 9963 DOF; setup (K, static, Kg) 0.35 s; eigen 44 + 132 iterations, 4.03 s; peak 24 MB; factors 40.7084 40.7103 (a pair?) ; reversed load 17747.7563 (NOT settled at 3x the forward iterations); residuals 4e-7 7e-7
+  CLOSED pinned-pinned column h 5 | Euler pinned-pinned pi^2 EI / L^2 | P_cr 41123.4 N | FE 40708.4 N | -1.009 %
+fixed-free column h 3.3333333: 37269 DOF; setup (K, static, Kg) 1.65 s; eigen 50 + 150 iterations, 18.59 s; peak 88 MB; factors 10.2895 10.2898 (a pair?) ; reversed load -102257731.7578 (NOT settled at 3x the forward iterations); residuals 8e-7 3e-7
+  CLOSED fixed-free column h 3.3333333 | Euler fixed-free pi^2 EI / 4 L^2 | P_cr 10280.8 N | FE 10289.5 N | +0.084 %
+pinned-pinned column h 3.3333333: 37269 DOF; setup (K, static, Kg) 1.86 s; eigen 53 + 89 iterations, 15.43 s; peak 89 MB; factors 40.7602 40.7829 (a pair?) ; reversed load 6737.4279 (settled); residuals 9e-7 6e-7
+  CLOSED pinned-pinned column h 3.3333333 | Euler pinned-pinned pi^2 EI / L^2 | P_cr 41123.4 N | FE 40760.2 N | -0.883 %
+fixed-free column h 2.5: 73899 DOF; setup (K, static, Kg) 3.74 s; eigen 50 + 150 iterations, 43.03 s; peak 180 MB; factors 10.2868 10.2873 (a pair?) ; reversed load 2401489.8377 (NOT settled at 3x the forward iterations); residuals 5e-7 9e-7
+  CLOSED fixed-free column h 2.5 | Euler fixed-free pi^2 EI / 4 L^2 | P_cr 10280.8 N | FE 10286.8 N | +0.058 %
+pinned-pinned column h 2.5: 73899 DOF; setup (K, static, Kg) 3.66 s; eigen 48 + 57 iterations, 24.63 s; peak 180 MB; factors 40.8050 40.8064 (a pair?) ; reversed load 2522.0122 (settled); residuals 9e-7 8e-7
+  CLOSED pinned-pinned column h 2.5 | Euler pinned-pinned pi^2 EI / L^2 | P_cr 41123.4 N | FE 40805.0 N | -0.774 %
+test sr1491_kinds ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 124.08s

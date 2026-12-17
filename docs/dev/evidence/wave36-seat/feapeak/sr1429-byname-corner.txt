@@ -1,0 +1,13 @@
+load-gate: load 4.70 avail 15276 MB at 19:13:10
+   Compiling doc_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 0.47s
+
+running 1 test
+  bracket h 5: 6900 DOF, 2.38 s, peak 40.4522 MPa, Done { coarse_peak: 34.25573686090194, ratio: 2.0695248400716273, changed: 0.15317944124708613, richardson: 0.04665932514496148, p: 2.0, estimate: 0.2911544565034186, rate: None }
+    the highest stress is at a sharp inside corner, where the stress grows as the mesh is refined; it is not a reliable number: round the corner or read the stress a little away from it
+  on request with a third level: Some(InsideCorner { at: Vec3 { x: 10.0, y: 10.0, z: 2.5 }, degrees: 270.0 }) Done { coarse_peak: 34.25573686090194, ratio: 2.0695248400716273, changed: 0.15317944124708613, richardson: 0.04665932514496148, p: 2.0, estimate: 0.2911544565034186, rate: Some(-4.521071142445343) }
+test a_sharp_inside_corner_through_the_document_is_said_in_words_with_no_number ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.51s
+
+RC 0

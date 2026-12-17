@@ -1,0 +1,9 @@
+go-red nostd: unaos/libs/cad/brep_core/src/motion.rs
+mutation: 'fn flip_y(f: &Frame, r: &Mirror) -> Frame {' -> 'fn flip_y(f: &Frame, r: &Mirror) -> Frame {\n    std::println!("x");'
+command: cargo check --offline -p brep_core --no-default-features
+rc=101
+failed tests: []
+errors: ['', '[E0433]']
+sha256 before b504b776a4941804faa871b095da3b23b34748453bcb1dc82d1a9bdecd49dc28
+sha256 after  b504b776a4941804faa871b095da3b23b34748453bcb1dc82d1a9bdecd49dc28
+restored byte-identical: True

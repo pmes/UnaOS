@@ -6,10 +6,13 @@
 //! The stable-reference problem (VUG.md §3.3, research 4.1 #1): every vertex, edge and face carries an `Id`, minted
 //! once from the Brep's counter in a fixed construction order, so the same input always yields the same Ids. Its
 //! `Name` records the generator (operation, role, loop index, segment index) a later operation re-resolves against.
-//! What this arc cannot carry it says: `Name` holds the profile's loop and segment indices, not sketch_core's
-//! EntityId (VUG-BREP-NAMES owed).
+//! `Name` holds the profile's loop and segment INDICES, so it moves when a segment is inserted upstream; VUGNAMES
+//! (LEDGER SR1331) adds the reference that does not move: each face carries its `Source` (`Face::src`, src/names.rs)
+//! beside its unchanged Name, and edges and vertices are named by the faces that bound them. VUGMERGEEDGE (LEDGER
+//! SR1348): a face a boolean merged from several faces keeps one `src` and lists the others in `Face::also`.
 
 use crate::curve::Curve;
+use crate::names::Source;
 use geom_core::Vec3;
 use crate::surface::Surface;
 use alloc::vec::Vec;
@@ -19,7 +22,7 @@ use alloc::vec::Vec;
 pub struct Id(pub u64);
 
 /// The operation that made an entity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum OpKind {
     Extrude,
     Revolve,
@@ -35,7 +38,7 @@ pub enum OpKind {
 }
 
 /// The entity's role in its operation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Role {
     /// On the start cap (extrude: the profile plane; revolve: angle 0).
     CapStart,
@@ -59,7 +62,7 @@ pub enum Role {
 }
 
 /// What generated an entity: `a` is the profile loop index (0 = outer), `b` the segment (or vertex) index in it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Name {
     pub op: OpKind,
     pub role: Role,
@@ -114,11 +117,17 @@ pub struct UvBox {
 pub struct Face {
     pub id: Id,
     pub name: Name,
+    /// VUGNAMES (SR1331): what the face was generated FROM; `Source::Name(name)` when no source was given.
+    pub src: Source,
     pub surface: Surface,
     pub reversed: bool,
     pub outer: u32,
     pub inner: Vec<u32>,
     pub uv: Option<UvBox>,
+    /// VUGMERGEEDGE (SR1348): the sources of the other faces a boolean merged into this one (each `Source::Operand`,
+    /// sorted, no repeats; empty for a face nothing was merged into). `src` stays the primary part's (operand 0's when
+    /// operand 0 contributed); a reference naming any source here resolves to this face (the lift rule, src/names.rs).
+    pub also: Vec<Source>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -176,6 +185,7 @@ impl Brep {
     }
 
     /// A face from its loops (the first is the outer loop), each a list of (edge, reversed) co-edges in order.
+    /// Its source is `Source::Name(name)` (no source given); extrude / revolve / boolean / fillet set theirs after.
     pub fn add_face(
         &mut self,
         name: Name,
@@ -199,7 +209,7 @@ impl Brep {
         }
         let outer = ls.first().copied().unwrap_or(u32::MAX);
         let inner = ls.iter().skip(1).copied().collect();
-        self.faces.push(Face { id, name, surface, reversed, outer, inner, uv });
+        self.faces.push(Face { id, name, src: Source::Name(name), surface, reversed, outer, inner, uv, also: Vec::new() });
         face
     }
 

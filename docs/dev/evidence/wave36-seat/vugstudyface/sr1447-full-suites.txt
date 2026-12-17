@@ -1,0 +1,1426 @@
+d7421a4ec cad: VUGSTUDYFACE — the study screen in fourteen frames for Peter, each with its words and the keys that got there
+load-gate: 1-min 4.50 5-min 3.52 avail 15105 MB at 21:10:31
+warning: trait `Powi` is never used
+    --> unaos/libs/cad/vugface_core/src/study.rs:1983:7
+     |
+1983 | trait Powi {
+     |       ^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `vugface_core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 37.88s
+     Running unittests src/lib.rs (<target>/debug/build/doc_core/27710afb05c36df4/out/doc_core-27710afb05c36df4)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bool.rs (<target>/debug/build/doc_core/77a87dab1a8976ae/out/bool-77a87dab1a8976ae)
+
+running 15 tests
+test a_combined_statement_built_in_code_around_a_point_refuses_not_sweep ... ok
+test a_common_with_a_through_cylinder_is_the_cylinder_in_the_plate ... ok
+test a_boss_joined_to_the_plate_is_the_sum_less_the_overlap ... ok
+test a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder ... ok
+test a_cut_brep_core_does_not_support_refuses_with_its_own_name ... ok
+test a_blind_pocket_is_the_plate_less_the_pocket ... ok
+test diff_names_as_into_and_the_boolean_operands ... ok
+test an_edit_on_a_feature_stands_in_its_body ... ok
+test every_body_refusal_names_its_line ... ok
+test every_existing_fixture_replays_the_bodies_stated_here ... ok
+test every_read_refusal_of_the_body_keys_names_line_and_column ... ok
+test a_plate_with_a_through_hole_replays_to_the_closed_form ... ok
+test a_fillet_on_a_cut_body_resolves_by_its_source_to_the_closed_form ... ok
+test the_boolean_statement_gives_the_same_bodies ... ok
+test the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/diff.rs (<target>/debug/build/doc_core/69b3ffd091a052ba/out/diff-69b3ffd091a052ba)
+
+running 10 tests
+test a_dimension_change_is_one_changed_with_the_key_and_both_values ... ok
+test a_removed_entity_is_removed_with_each_dependant_its_own_entry ... ok
+test a_last_digit_within_the_tol_is_empty_and_beyond_it_is_a_change ... ok
+test a_reordered_fillet_pair_is_one_moved ... ok
+test an_added_constraint_is_one_added ... ok
+test a_reordered_sketch_is_empty ... ok
+test a_reordered_keys_hand_edit_is_empty ... ok
+test an_op_moved_is_one_moved ... ok
+test the_header_tol_and_an_id_less_tool_are_named ... ok
+test the_fixture_against_itself_is_empty ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/doc.rs (<target>/debug/build/doc_core/b5348c3b997bd5ec/out/doc-b5348c3b997bd5ec)
+
+running 24 tests
+test a_bad_ref_names_the_kind_its_slot_wanted_and_no_profile_its_loops ... ok
+test a_broken_constraint_still_reads_and_replay_names_its_line ... ok
+test a_hand_edited_document_reads_to_the_same_doc ... ok
+test a_fillet_naming_a_missing_edge_refuses_no_such_edge_by_name ... ok
+test a_chamfer_on_the_extrude_replays_to_970 ... ok
+test a_library_part_rereads_from_the_libraries_it_holds ... ok
+test a_photo_statement_carries_its_frame_and_round_trips ... ok
+test a_photo_statement_round_trips_on_any_line_and_stands_alone ... ok
+test a_library_machine_replays_as_the_inline_machine ... ok
+test an_edge_name_reads_by_its_four_words_and_a_bad_word_refuses ... ok
+test a_rest_op_round_trips ... ok
+test a_fillet_on_the_extrude_replays_to_the_sr502_volume ... ok
+test diff_names_the_ramp_and_cc ... ok
+test diff_sees_a_fillet_radius_change ... ok
+test every_statement_kind_round_trips ... ok
+test an_unknown_library_refuses_by_name ... ok
+test every_read_refusal_names_line_and_column ... ok
+test a_library_machine_writes_back_its_name ... ok
+test f64_round_trip_a_thousand_values_with_subnormals ... ok
+test replay_mints_dense_ids_after_statements_are_removed ... ok
+test replay_gives_the_volume_the_direct_call_gives ... ok
+test the_program_carries_the_tool_across_ops ... ok
+test two_sketches_extrude_revolve_machine_two_ops_round_trip_byte_equal ... ok
+test the_tool_statement_carries_ramp_and_cc ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/flush.rs (<target>/debug/build/doc_core/563529e4ec77991a/out/flush-563529e4ec77991a)
+
+running 3 tests
+test a_cutter_short_of_the_far_face_by_one_and_a_half_tol_leaves_a_real_skin ... ok
+test the_through_hole_a_person_writes_reads_replays_and_round_trips ... ok
+test every_refusal_sr1337_added_reaches_the_document_by_name_at_its_line ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/from_sketch.rs (<target>/debug/build/doc_core/60e19b902d320af4/out/from_sketch-60e19b902d320af4)
+
+running 4 tests
+test a_tombstone_is_skipped_and_the_names_stay_by_slot ... ok
+test every_id_comes_from_the_names ... ok
+test replay_issues_the_live_slots_densely_in_slot_order ... ok
+test a_written_sketch_reads_back_and_replays_to_the_same_dof ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/intent.rs (<target>/debug/build/doc_core/6f7e79c6f7139d2d/out/intent-6f7e79c6f7139d2d)
+
+running 14 tests
+test bad_lines_refused_by_name ... ok
+test batch_later_sees_earlier ... ok
+test batch_text_names_each ... ok
+test echo_no_proposals ... ok
+test coordinate_not_measured_refused ... ok
+test hole_without_a_measured_loop_refused_by_name ... ok
+test conflicting_constraint_refused_by_name ... ok
+test points_against_the_solid ... ok
+test plate_with_holes_accepts_diameters_and_refuses_a_moved_hole ... ok
+test redundant_refused ... ok
+test round_dimensions_accepted_and_exact ... ok
+test unsupported_dimension_refused_by_residual ... ok
+test points_two_sided_boss_removed_and_pin_grown ... ok
+test points_two_sided_100k_points_2k_triangles ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.53s
+
+     Running tests/intent_scan.rs (<target>/debug/build/doc_core/21a9853fad5414f9/out/intent_scan-21a9853fad5414f9)
+
+running 25 tests
+test a_boss_carries_its_axial_extent ... ok
+test a_bolt_circle_is_one_statement_set_and_accepted ... ok
+test a_library_part_takes_a_proposal_through_apply_with ... ok
+test a_library_part_takes_a_proposal_through_plain_apply_and_verify_all ... ok
+test a_dragged_slot_corner_keeps_the_obround ... ok
+test a_near_end_off_the_plane_is_declined_by_name ... ok
+test a_near_end_off_the_plane_proposes_no_feature ... ok
+test a_residual_names_its_term ... ok
+test a_boss_with_its_top_measured_is_accepted_as_one_set ... ok
+test a_shape_with_no_face_of_its_kind_is_reported_not_refused ... ok
+test a_set_with_a_wrong_extrude_is_refused_whole_with_its_reason ... ok
+test a_through_hole_proposes_the_pocket_set_with_the_plate_thickness ... ok
+test a_boss_on_the_plate_proposes_one_extrude_set ... ok
+test a_thickness_accepts_the_measured_extrude_and_refuses_one_2mm_off ... ok
+test a_thickness_with_no_solid_is_unmatched_and_tabled ... ok
+test an_unround_position_proposes_nothing ... ok
+test no_shape_with_a_face_of_its_kind_is_refused_by_name ... ok
+test shapes_accept_the_round_diameter_and_refuse_a_wrong_one ... ok
+test the_iso_tables ... ok
+test the_measurement_table_carries_a_shapes_axial_extent ... ok
+test the_measurement_table_is_deterministic ... ok
+test positions_propose_the_mirror_pair_and_round_edge_distances ... ok
+test suggest_reads_the_plate_and_every_proposal_is_accepted ... ok
+test an_obround_pocket_proposes_one_slot_set ... ok
+test two_equal_bosses_stay_two_bosses ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/names.rs (<target>/debug/build/doc_core/6208f386ce362d79/out/names-6208f386ce362d79)
+
+running 13 tests
+test a_deleted_sketch_line_refuses_source_gone_naming_it_at_the_fillets_line ... ok
+test a_misspelt_entity_reads_refuses_source_gone_by_its_spelling_and_is_never_upgraded ... ok
+test an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count ... ok
+test a_face_word_refuses_wrong_kind_a_bad_stored_word_refuses_by_name_and_an_index_shift_keeps_the_word ... ok
+test a_fillet_stays_on_its_edge_through_an_inserted_line_and_a_width_change_and_the_index_word_does_not ... ok
+test a_fillet_on_a_merged_face_edge_follows_its_edge_while_the_second_pad_overlaps_touches_and_parts ... ok
+test an_unrelated_upstream_edit_does_not_change_an_upgraded_word ... ok
+test one_sketch_in_two_features_resolves_per_body_or_refuses_by_name ... ok
+test every_swept_source_names_an_entity_statement_of_its_document ... ok
+test replay_with_overrides_that_change_the_profile_keep_every_reference_resolved ... ok
+test old_documents_read_replay_and_write_unchanged_and_upgrade_to_the_same_bodies ... ok
+test edges_of_a_cut_body_fillet_and_chamfer_by_their_source_words_to_the_closed_form ... ok
+test the_words_round_trip_refuse_by_name_and_column_and_diff_sees_through_an_upgrade ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/param.rs (<target>/debug/build/doc_core/8509cf03662855e6/out/param-8509cf03662855e6)
+
+running 13 tests
+test a_computed_value_the_statement_refuses_is_named_at_its_line ... ok
+test an_override_drives_the_family_and_leaves_the_text_untouched ... ok
+test diff_names_expression_changes ... ok
+test every_expression_refusal_names_line_and_column ... ok
+test an_expression_reads_in_every_f64_slot_the_lexer_has ... ok
+test precedence_and_associativity ... ok
+test every_function_is_libms_own_value_to_the_bit ... ok
+test replay_with_refuses_by_name ... ok
+test random_trees_round_trip_through_the_canonical_text ... ok
+test the_plate_replays_to_its_closed_form_and_names_its_params ... ok
+test the_dependency_edge_holds_through_intent ... ok
+test every_fixture_round_trips_and_replay_with_no_override_is_replay ... ok
+test a_three_by_three_table_of_overrides_meets_each_closed_form ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/pattern.rs (<target>/debug/build/doc_core/321943c8c7421cf0/out/pattern-321943c8c7421cf0)
+
+running 11 tests
+test a_mirror_as_new_is_a_second_body_with_the_same_volume_and_the_reflected_centroid ... ok
+test a_mirrored_half_bracket_joins_into_the_whole_with_no_seam_and_both_holes_named ... ok
+test a_pattern_of_a_failed_feature_waits_on_it ... ok
+test diff_names_a_count_a_spacing_and_an_angle_change ... ok
+test every_reader_refusal_names_its_line_and_column ... ok
+test a_linear_row_of_holes_has_the_closed_form_volume ... ok
+test replay_names_the_instance_that_touches_misses_or_reaches_a_full_turn ... ok
+test the_statements_round_trip_byte_for_byte ... ok
+test an_integer_slot_takes_an_expression_within_lin_of_a_whole_number_and_refuses_the_rest_by_name ... ok
+test six_holes_on_a_bolt_circle_and_eight_by_override_with_the_text_untouched ... ok
+test fillets_on_instances_0_2_and_5_follow_their_holes_through_counts_8_4_and_6 ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+     Running tests/study.rs (<target>/debug/build/doc_core/a8a8fa7dbb9cac67/out/study-a8a8fa7dbb9cac67)
+
+running 5 tests
+test read_refusals_name_the_statement ... ok
+test a_mesh_refusal_names_the_bodys_entity_by_its_word ... ok
+test the_worked_document_round_trips_and_replays_to_a_typed_study ... ok
+test every_support_and_load_kind_reads_writes_and_replays ... ok
+test what_an_edit_does_to_a_study_face_is_a_fix_card ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/study_bench.rs (<target>/debug/build/doc_core/2ba25cd828118bc2/out/study_bench-2ba25cd828118bc2)
+
+running 7 tests
+test p4_a_remote_force_and_a_couple_through_the_document ... ok
+test p1_the_cantilever_through_the_document_is_timoshenko has been running for over 60 seconds
+test p2_the_thick_cylinder_through_the_document_is_lame has been running for over 60 seconds
+test p3_the_guided_cantilever_through_the_document has been running for over 60 seconds
+test p5_two_pins_through_the_document_carry_the_statics has been running for over 60 seconds
+test p5_two_pins_through_the_document_carry_the_statics ... ok
+test p2_the_thick_cylinder_through_the_document_is_lame ... ok
+test p3_the_guided_cantilever_through_the_document ... ok
+test p8_the_machine_and_the_document_limits ... ok
+test p1_the_cantilever_through_the_document_is_timoshenko ... ok
+test p6_p7_a_cut_bar_is_exact_on_the_general_road_and_follows_its_length ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 129.92s
+
+     Running tests/study_lift.rs (<target>/debug/build/doc_core/9d4bd3cab36e61ec/out/study_lift-9d4bd3cab36e61ec)
+
+running 6 tests
+test a_cut_that_removes_the_loaded_face_refuses_at_that_line_only ... ok
+test a_hole_through_the_web_keeps_every_word_and_raises_the_stress_past_the_net_section ... ok
+test an_operand_word_resolves_with_its_boolean_and_after_it_is_removed ... ok
+test a_groove_splitting_the_supported_face_offers_two_distinct_words_and_either_solves ... ok
+test a_patterned_hole_keeps_every_word_and_softens_more_than_one_hole ... ok
+test a_joined_boss_keeps_every_word_and_stiffens_the_bar has been running for over 60 seconds
+test a_joined_boss_keeps_every_word_and_stiffens_the_bar ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 67.98s
+
+     Running tests/study_peak.rs (<target>/debug/build/doc_core/f19bb1cff0fa2524/out/study_peak-f19bb1cff0fa2524)
+
+running 4 tests
+test the_third_level_is_on_request_and_under_the_same_limits ... ok
+test the_automatic_check_is_the_callers_limit_default_zero_raised_and_lowered ... ok
+test the_check_never_changes_the_result_on_off_stopped_or_refused ... ok
+test a_sharp_inside_corner_through_the_document_is_said_in_words_with_no_number ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.45s
+
+     Running tests/study_round.rs (<target>/debug/build/doc_core/46474706b56a1d9c/out/study_round-46474706b56a1d9c)
+
+running 1 test
+test a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 50.59s
+
+     Running tests/study_round_fine.rs (<target>/debug/build/doc_core/3392abc33dc1c13f/out/study_round_fine-3392abc33dc1c13f)
+
+running 2 tests
+test the_lugs_estimate_covers_what_the_coarser_mesh_moved ... ok
+test the_round_hole_cantilevers_estimate_covers_what_the_coarser_mesh_moved has been running for over 60 seconds
+test the_round_hole_cantilevers_estimate_covers_what_the_coarser_mesh_moved ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 119.13s
+
+     Running tests/study_stop.rs (<target>/debug/build/doc_core/df022a2804687d36/out/study_stop-df022a2804687d36)
+
+running 1 test
+test a_study_reports_its_stages_and_stops_inside_a_mesher_round_and_inside_the_factor_holding_nothing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.57s
+
+     Running unittests src/lib.rs (<target>/debug/build/fea_core/650c755b9d977656/out/fea_core-650c755b9d977656)
+
+running 1 test
+test solve::tests::auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/assembly.rs (<target>/debug/build/fea_core/20a57d65fb99c853/out/assembly-20a57d65fb99c853)
+
+running 3 tests
+test one_element_lands_node_major_bit_for_bit ... ok
+test recalled_is_carried_to_the_assembled_model ... ok
+test refusals_by_name_before_any_answer ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/auto_road.rs (<target>/debug/build/fea_core/4d6b533607fb4fdc/out/auto_road-4d6b533607fb4fdc)
+
+running 2 tests
+test the_auto_boundary_is_exact_and_pcg_refuses_one_byte_short ... ok
+test auto_takes_pcg_when_the_envelope_solve_vectors_do_not_fit ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.66s
+
+     Running tests/balance.rs (<target>/debug/build/fea_core/1cf98d96c4ccf103/out/balance-1cf98d96c4ccf103)
+
+running 3 tests
+test a_loose_pcg_stop_is_refused_unbalanced ... ok
+test a_roller_reaction_is_normal_and_a_printed_part_says_so ... ok
+test energy_is_half_the_work_and_reactions_add_up ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.53s
+
+     Running tests/balance_selfeq.rs (<target>/debug/build/fea_core/ad80090402acb8ae/out/balance_selfeq-ad80090402acb8ae)
+
+running 1 test
+test a_bar_hung_by_a_traction_equal_to_its_weight_is_balanced ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+
+     Running tests/bar.rs (<target>/debug/build/fea_core/0c1ba1a10724ec83/out/bar-0c1ba1a10724ec83)
+
+running 1 test
+test uniaxial_bar_is_exact_for_t4_and_t10 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/bearing.rs (<target>/debug/build/fea_core/30be13cf179de3d3/out/bearing-30be13cf179de3d3)
+
+running 1 test
+test a_pin_loaded_lug_carries_its_bearing_load_exactly_and_its_kt_converges ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.90s
+
+     Running tests/cantilever.rs (<target>/debug/build/fea_core/4f9c4fe85502dd77/out/cantilever-4f9c4fe85502dd77)
+
+running 1 test
+test t4_locks_in_bending_and_t10_converges_to_timoshenko ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.52s
+
+     Running tests/cantilever_study.rs (<target>/debug/build/fea_core/5ff110fa66b58123/out/cantilever_study-5ff110fa66b58123)
+
+running 1 test
+test cantilever_t10_converges_to_timoshenko_and_t4_locks ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.16s
+
+     Running tests/coarse.rs (<target>/debug/build/fea_core/bede59a32b0aa571/out/coarse-bede59a32b0aa571)
+
+running 1 test
+test edges_per_quarter_turn_and_across_match_the_mesher ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.25s
+
+     Running tests/convention.rs (<target>/debug/build/fea_core/4dce9d4aca95f5f3/out/convention-4dce9d4aca95f5f3)
+
+running 2 tests
+test a_general_linear_field_gives_its_engineering_strain_everywhere ... ok
+test pure_shear_gives_the_engineering_strain_and_g_gamma ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cylinder_fit.rs (<target>/debug/build/fea_core/15ef5364f404163d/out/cylinder_fit-15ef5364f404163d)
+
+running 2 tests
+test a_partly_cylindrical_face_and_a_perturbed_one_refuse_and_a_coarse_hole_fits ... ok
+test cylinders_fit_to_rounding_and_everything_else_refuses_by_name ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+     Running tests/determinism.rs (<target>/debug/build/fea_core/a0e51d2baef7eeb0/out/determinism-a0e51d2baef7eeb0)
+
+running 1 test
+test same_input_same_bits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/durable_names.rs (<target>/debug/build/fea_core/53b3d8530fc53b9c/out/durable_names-53b3d8530fc53b9c)
+
+running 4 tests
+test a_word_that_names_no_face_refuses_with_brep_cores_reason ... ok
+test two_words_of_one_face_are_one_face ... ok
+test the_heap_a_mesh_body_adds_on_the_largest_fixtures ... ok
+test the_general_road_selects_by_durable_words_and_refuses_the_shared_index_word ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.88s
+
+     Running tests/effectivity.rs (<target>/debug/build/fea_core/42ce44254922a8a5/out/effectivity-42ce44254922a8a5)
+
+running 2 tests
+test lame_effectivity_rates_recovery_and_richardson ... ok
+test hanging_bars_on_their_own_and_on_a_roller_top ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.86s
+
+     Running tests/estimate.rs (<target>/debug/build/fea_core/2785d14eb640de08/out/estimate-2785d14eb640de08)
+
+running 3 tests
+test the_part_frame_compliance_inverts_the_part_frame_stiffness ... ok
+test the_energy_integral_of_the_stress_is_the_assembled_energy ... ok
+test a_uniform_stress_has_a_zero_estimate_and_is_recovered_exactly ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+
+     Running tests/estimate_cost.rs (<target>/debug/build/fea_core/433f25a57528914c/out/estimate_cost-433f25a57528914c)
+
+running 1 test
+test the_estimate_keeps_the_peak_and_the_accounted_bytes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.29s
+
+     Running tests/estimate_reference.rs (<target>/debug/build/fea_core/c7978c428c13a401/out/estimate_reference-c7978c428c13a401)
+
+running 2 tests
+test cantilever_against_its_finest_mesh ... ok
+test kirsch_against_its_finest_mesh_and_where_the_estimate_points ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.18s
+
+     Running tests/general_bracket.rs (<target>/debug/build/fea_core/339dd57bde679e6c/out/general_bracket-339dd57bde679e6c)
+
+running 1 test
+test bracket_study_runs_and_reports_its_re_entrant_corner ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.66s
+
+     Running tests/general_cantilever.rs (<target>/debug/build/fea_core/449be67a9dc3016d/out/general_cantilever-449be67a9dc3016d)
+
+running 1 test
+test cantilever_on_both_roads_meets_timoshenko ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.20s
+
+     Running tests/general_kirsch.rs (<target>/debug/build/fea_core/272826286b12a679/out/general_kirsch-272826286b12a679)
+
+running 1 test
+test kirsch_on_both_roads_meets_heywood ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.37s
+
+     Running tests/gravity.rs (<target>/debug/build/fea_core/270b34ab32a70819/out/gravity-270b34ab32a70819)
+
+running 2 tests
+test bar_hanging_under_its_own_weight ... ok
+test cantilever_under_its_own_weight ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.75s
+
+     Running tests/kirsch.rs (<target>/debug/build/fea_core/b9db2bf2b3d90795/out/kirsch-b9db2bf2b3d90795)
+
+running 1 test
+test hole_in_a_plate_kirsch_and_heywood ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.28s
+
+     Running tests/kirsch_graded.rs (<target>/debug/build/fea_core/b6a8236f5b5be604/out/kirsch_graded-b6a8236f5b5be604)
+
+running 2 tests
+test graded_lame_toward_the_bore ... ok
+test graded_hole_in_a_plate_meets_heywood ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.98s
+
+     Running tests/lame.rs (<target>/debug/build/fea_core/0835c7aa6e5e2654/out/lame-0835c7aa6e5e2654)
+
+running 2 tests
+test a_rigidly_rotated_study_gives_the_rotated_answer ... ok
+test thick_cylinder_open_ends_lame ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.72s
+
+     Running tests/lame_bore.rs (<target>/debug/build/fea_core/ba9807ef0ad0b074/out/lame_bore-ba9807ef0ad0b074)
+
+running 1 test
+test a_bore_held_by_a_pin_under_outside_pressure_is_lame ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.29s
+
+     Running tests/loads.rs (<target>/debug/build/fea_core/352823908d41e0ac/out/loads-352823908d41e0ac)
+
+running 3 tests
+test face_tractions_distribute_as_the_closed_form ... ok
+test follower_pressure_on_curved_faces ... ok
+test body_force_pattern_and_gravity_total ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/loads_refuse.rs (<target>/debug/build/fea_core/484d0c93bca1d7cf/out/loads_refuse-484d0c93bca1d7cf)
+
+running 1 test
+test every_new_load_refusal_names_what_and_where ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.61s
+
+     Running tests/order.rs (<target>/debug/build/fea_core/169b63eb304dba63/out/order-169b63eb304dba63)
+
+running 1 test
+test c3d10_node_and_face_order_are_the_literals ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/orthotropic.rs (<target>/debug/build/fea_core/c0d6f48dc82d5dc5/out/orthotropic-c0d6f48dc82d5dc5)
+
+running 1 test
+test rotated_material_on_the_rotated_element_is_the_rotated_stiffness ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/outside.rs (<target>/debug/build/fea_core/f4f8fe6eb1565613/out/outside-f4f8fe6eb1565613)
+
+running 1 test
+test each_test_trips_alone_together_or_not_at_all ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s
+
+     Running tests/patch.rs (<target>/debug/build/fea_core/975a851a836aedee/out/patch-975a851a836aedee)
+
+running 1 test
+test patch_test_t4_and_t10_on_a_distorted_cube ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/peak_trust.rs (<target>/debug/build/fea_core/76960334c39467e6/out/peak_trust-76960334c39467e6)
+
+running 10 tests
+test every_figure_is_rounded_the_way_its_sentence_reads ... ok
+test the_estimate_covers_kirsch_at_h5 ... ignored, 31,941 DOF: over 60 s in the dev profile; release 2.06 s solve (E = A 3.24 % against 1.18 %, measured)
+test a_load_on_a_face_smaller_than_one_element_is_said_in_words_with_no_number ... ok
+test the_clamped_root_is_said_in_words_with_no_number ... ok
+test the_growth_rule_fires_on_the_bracket_and_on_no_convergent_fixture ... ok
+test the_inside_corner_rule_clears_every_curved_wall_at_the_coarsest_arcs_and_fires_at_the_sharp_corner ... ok
+test the_sharp_inside_corner_is_said_in_words_with_no_number ... ok
+test the_estimate_covers_kirsch_at_h10 ... ok
+test the_estimate_covers_lame_at_h5_and_h2_5 ... ok
+test the_estimate_covers_the_lug_at_h5_and_h2_5 ... ok
+
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 22.57s
+
+     Running tests/pin_modes.rs (<target>/debug/build/fea_core/65dc392c7063698e/out/pin_modes-65dc392c7063698e)
+
+running 1 test
+test a_pin_leaves_exactly_the_slide_and_the_turn_it_should_in_words ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests/precond.rs (<target>/debug/build/fea_core/fee22996d50f801c/out/precond-fee22996d50f801c)
+
+running 2 tests
+test an_ic0_breakdown_names_the_way_out ... ok
+test ic0_after_rcm_is_the_default_and_beats_block_jacobi_on_iterations has been running for over 60 seconds
+test ic0_after_rcm_is_the_default_and_beats_block_jacobi_on_iterations ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 64.23s
+
+     Running tests/prescribed.rs (<target>/debug/build/fea_core/1d13e6409847646f/out/prescribed-1d13e6409847646f)
+
+running 2 tests
+test a_bar_stretched_by_a_moved_face_is_uniform_and_its_reactions_do_the_work ... ok
+test a_guided_cantilever_tip_moved_by_delta_and_superposition ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.85s
+
+     Running tests/quadrature.rs (<target>/debug/build/fea_core/ac05c3c3beabc39b/out/quadrature-ac05c3c3beabc39b)
+
+running 2 tests
+test triangle_rules_integrate_their_degree_exactly_and_no_more ... ok
+test tetrahedron_rules_integrate_their_degree_exactly_and_no_more ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/refuse.rs (<target>/debug/build/fea_core/9d46e638bd5a2a78/out/refuse-9d46e638bd5a2a78)
+
+running 5 tests
+test a_disconnected_mesh_refuses ... ok
+test faces_supports_and_loads_refuse_by_name ... ok
+test a_roller_on_a_curved_face_refuses ... ok
+test a_load_past_yield_is_flagged_outside_linear_with_the_numbers ... ok
+test a_material_lacking_poisson_and_a_small_budget_refuse ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.56s
+
+     Running tests/remote.rs (<target>/debug/build/fea_core/f7337a4060ee91e7/out/remote-f7337a4060ee91e7)
+
+running 1 test
+test a_force_beyond_the_tip_and_a_couple_load_the_cantilever_as_beam_theory_says ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.42s
+
+     Running tests/result_bytes.rs (<target>/debug/build/fea_core/360fd85f7410b89f/out/result_bytes-360fd85f7410b89f)
+
+running 1 test
+test the_figure_a_face_shows_bounds_the_heap_result_included ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 57.42s
+
+     Running tests/richardson.rs (<target>/debug/build/fea_core/06b73d68930635fa/out/richardson-06b73d68930635fa)
+
+running 2 tests
+test manufactured_sequences_are_estimated_exactly ... ok
+test refusals_by_name_and_a_coarse_study_says_unconverged ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+     Running tests/rigid.rs (<target>/debug/build/fea_core/85647e4d9c80b6f5/out/rigid-85647e4d9c80b6f5)
+
+running 3 tests
+test a_roller_on_one_face_leaves_a_slide_plane_and_a_turn ... ok
+test held_free_and_pinned_bodies ... ok
+test a_small_fixed_face_still_holds_the_body ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+     Running tests/road_cost.rs (<target>/debug/build/fea_core/d71abb884a4d1ab9/out/road_cost-d71abb884a4d1ab9)
+
+running 2 tests
+test ic0_on_the_sr1349_lug_retries_with_a_shift_and_says_so ... ok
+test auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree has been running for over 60 seconds
+test auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 72.52s
+
+     Running tests/roller_edge.rs (<target>/debug/build/fea_core/69c5d906a0378d6c/out/roller_edge-69c5d906a0378d6c)
+
+running 2 tests
+test the_angle_decides_and_the_threshold_is_the_callers ... ok
+test a_half_supported_bar_peaks_on_the_roller_edge_and_says_so ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.42s
+
+     Running tests/shape.rs (<target>/debug/build/fea_core/130c2f0873b643a2/out/shape-130c2f0873b643a2)
+
+running 2 tests
+test partition_of_unity_and_kronecker ... ok
+test linear_completeness_and_derivatives ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/stiffness.rs (<target>/debug/build/fea_core/a262ed1f5457395f/out/stiffness-a262ed1f5457395f)
+
+running 3 tests
+test refusals_by_name ... ok
+test the_rule_switch_is_continuous_at_the_tolerance ... ok
+test six_rigid_modes_and_symmetry ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/stop.rs (<target>/debug/build/fea_core/4d4928cb70d787de/out/stop-4d4928cb70d787de)
+
+running 1 test
+test a_watched_study_reports_its_stages_and_stops_promptly_inside_each_holding_nothing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.29s
+
+     Running tests/stream_identity.rs (<target>/debug/build/fea_core/006c2e33613bdd16/out/stream_identity-006c2e33613bdd16)
+
+running 3 tests
+test unused_nodes_keep_a_lone_positive_zero_diagonal ... ok
+test the_streamed_stiffness_is_the_triplet_stiffness_bit_for_bit ... ok
+test envelope_and_block_jacobi_studies_are_the_cuts_bit_for_bit ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.38s
+
+     Running tests/stream_peak.rs (<target>/debug/build/fea_core/7a7baded049465d2/out/stream_peak-7a7baded049465d2)
+
+running 1 test
+test the_assembly_peak_is_the_matrix_and_refusals_allocate_nothing_past_the_budget ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.42s
+
+     Running tests/stress.rs (<target>/debug/build/fea_core/72e9a39aeb864027/out/stress-72e9a39aeb864027)
+
+running 1 test
+test principal_recovers_the_eigenpairs_and_von_mises_its_forms ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/supports_refuse.rs (<target>/debug/build/fea_core/36d5d535e1bb3efd/out/supports_refuse-36d5d535e1bb3efd)
+
+running 1 test
+test every_new_support_refusal_names_what_and_where ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.36s
+
+     Running tests/torsion.rs (<target>/debug/build/fea_core/6d9b58ff55c812b2/out/torsion-6d9b58ff55c812b2)
+
+running 1 test
+test a_round_bar_twisted_by_a_moment_on_its_end_face_is_saint_venant ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.83s
+
+     Running tests/transverse.rs (<target>/debug/build/fea_core/05c08714645a4004/out/transverse-05c08714645a4004)
+
+running 1 test
+test elongation_ratio_is_the_modulus_ratio ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+
+     Running tests/two_pins.rs (<target>/debug/build/fea_core/d14d55ae948868f9/out/two_pins-d14d55ae948868f9)
+
+running 1 test
+test two_pins_carry_the_statics_and_nothing_depends_on_the_axes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.16s
+
+     Running unittests src/lib.rs (<target>/debug/build/geom_core/34ac8d6fc6b8f8a7/out/geom_core-34ac8d6fc6b8f8a7)
+
+running 3 tests
+test predicates::tests::expansions_carry_what_doubles_drop ... ok
+test predicates::tests::exponent_and_scale ... ok
+test predicates::tests::two_product_is_exact ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/dense_bits.rs (<target>/debug/build/geom_core/8cddf936ecb8023e/out/dense_bits-8cddf936ecb8023e)
+
+running 2 tests
+test dense_callers_bits_pinned_at_cut ... ok
+test dense_callers_bits_pinned_at_cut_16 ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/insphere.rs (<target>/debug/build/geom_core/53d61e031a9a6cbd/out/insphere-53d61e031a9a6cbd)
+
+running 6 tests
+test coplanar_input_matches_the_reference ... ok
+test inside_outside_and_the_sign_follows_orientation ... ok
+test non_finite_and_range_refuse_by_name ... ok
+test translation_and_power_of_two_scale_are_invariant ... ok
+test one_ulp_off_the_sphere_matches_the_exact_reference ... ok
+test cospherical_points_are_zero_in_every_permutation ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/kat.rs (<target>/debug/build/geom_core/1be521a90362ece2/out/kat-1be521a90362ece2)
+
+running 14 tests
+test bounds ... ok
+test incircle_cocircular_and_one_ulp ... ok
+test lines_planes_segments ... ok
+test orient2d_near_1e300 ... ok
+test orient2d_near_1e_minus_300 ... ok
+test orient3d_coplanar_and_one_ulp ... ok
+test predicate_refusals_are_named ... ok
+test ray_box_and_sphere ... ok
+test ray_triangle_edges ... ok
+test tol_default_and_refusals ... ok
+test three_four_five ... ok
+test transforms_and_matrices ... ok
+test unit_circle ... ok
+test orient2d_kettner_grid ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/linalg.rs (<target>/debug/build/geom_core/d30f26c593e32ffd/out/linalg-d30f26c593e32ffd)
+
+running 5 tests
+test cholesky_profile_keeps_the_envelope ... ok
+test cholesky_solves_spd_and_refuses ... ok
+test splitmix64_reference_words ... ok
+test jacobi_3x3_known_eigenpairs ... ok
+test jacobi_9x9_dlt_shape_reconstructs ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/plan_watch.rs (<target>/debug/build/geom_core/64aa528ee6248dbf/out/plan_watch-64aa528ee6248dbf)
+
+running 3 tests
+test ic0_breaks_down_unshifted_and_holds_at_the_first_shift_that_factors ... ok
+test the_plan_states_the_factors_cost_and_the_factor_from_it_is_the_factor ... ok
+test a_watch_stops_the_factor_and_pcg_inside_and_is_not_asked_again ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s
+
+     Running tests/prop.rs (<target>/debug/build/geom_core/fdebf9f9a606eaae/out/prop-fdebf9f9a606eaae)
+
+running 6 tests
+test directions_are_unit_and_normalize_holds ... ok
+test orient3d_is_antisymmetric ... ok
+test plane_distances ... ok
+test rotations_keep_lengths_and_axes ... ok
+test rays_from_every_direction ... ok
+test transform_round_trips ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/quadric.rs (<target>/debug/build/geom_core/26b40379aada9b7d/out/quadric-26b40379aada9b7d)
+
+running 10 tests
+test constructors_refuse_by_name ... ok
+test moved_closed_forms_answer_as_before ... ok
+test coaxial_point_tangent_coincident_and_refusals ... ok
+test parabola_band_and_its_neighbours ... ok
+test plane_cone_circle_on_either_nappe ... ok
+test plane_cone_ellipse_parabola_hyperbola_by_dandelin ... ok
+test coaxial_pairs_meet_in_circles ... ok
+test plane_through_the_apex_lines_point_or_tangent ... ok
+test sphere_sphere_radical_circle_tangent_and_empty ... ok
+test plane_torus_with_the_normal_on_the_axis ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sparse.rs (<target>/debug/build/geom_core/fd48260f9ca0b1b9/out/sparse-fd48260f9ca0b1b9)
+
+running 9 tests
+test full_triplets_keep_the_upper_and_refuse_asymmetry ... ok
+test indefinite_refuses_by_name ... ok
+test bad_parameters_and_dimensions_refuse ... ok
+test poisson_2d_manufactured_both_roads ... ok
+test rcm_profile_beats_natural_on_a_3d_grid ... ok
+test triplets_sum_duplicates_and_refuse_by_name ... ok
+test poisson_3d_manufactured_both_roads ... ok
+test pcg_and_envelope_agree_on_three_dof_nodes ... ok
+test same_bits_every_run ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+
+     Running tests/sparse_budget.rs (<target>/debug/build/geom_core/98fb2c913b67817d/out/sparse_budget-98fb2c913b67817d)
+
+running 1 test
+test budget_refuses_before_allocating ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests/sparse_parts.rs (<target>/debug/build/geom_core/41bbe0ffaee26f42/out/sparse_parts-41bbe0ffaee26f42)
+
+running 3 tests
+test every_malformed_form_is_refused_by_name ... ok
+test ic0_breaks_down_on_an_spd_matrix_and_says_so_by_name ... ok
+test from_parts_gives_back_exactly_what_from_triplets_built ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sparse_parts_bytes.rs (<target>/debug/build/geom_core/c869d9e008cdf8d1/out/sparse_parts_bytes-c869d9e008cdf8d1)
+
+running 1 test
+test csr_bytes_is_the_held_heap_and_from_parts_allocates_nothing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (<target>/debug/build/volmesh_core/24e5d99d788bb1d0/out/volmesh_core-24e5d99d788bb1d0)
+
+running 4 tests
+test size::tests::an_integral_equal_to_n_to_rounding_gives_n_pieces ... ok
+test del3::tests::a_cubic_lattice_ties_everywhere_and_stays_valid_and_deterministic ... ok
+test del3::tests::coplanar_points_and_the_cap ... ok
+test del3::tests::random_points_give_a_delaunay_tetrahedralization ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+
+     Running tests/budget.rs (<target>/debug/build/volmesh_core/1f916c3602824f5b/out/budget-1f916c3602824f5b)
+
+running 1 test
+test a_refused_mesh_allocates_less_than_its_budget ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/durable.rs (<target>/debug/build/volmesh_core/86bdeef4750518b2/out/durable-86bdeef4750518b2)
+
+running 3 tests
+test an_unresolved_size_word_refuses_by_name ... ok
+test every_road_tags_against_the_body_it_was_asked_to_mesh ... ok
+test a_size_field_names_its_face_by_the_durable_word ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.18s
+
+     Running tests/general.rs (<target>/debug/build/volmesh_core/7f02ae96f779f0ae/out/general-7f02ae96f779f0ae)
+
+running 6 tests
+test a_curved_element_its_wall_inverts_is_untangled ... ok
+test curved_volume_converges_at_the_quadratic_rate ... ok
+test every_swept_fixture_on_both_roads ... ok
+test every_fixture_meshes_and_holds_its_closed_forms ... ok
+test mesh_body_chooses_the_road ... ok
+test hole_walls_are_on_their_circles_and_meshes_are_deterministic ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.45s
+
+     Running tests/general_budget.rs (<target>/debug/build/volmesh_core/4ea452e118b220b7/out/general_budget-4ea452e118b220b7)
+
+running 1 test
+test past_the_budget_refuses_too_large_before_meshing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.97s
+
+     Running tests/general_cost.rs (<target>/debug/build/volmesh_core/b0b51ef11448aaf1/out/general_cost-b0b51ef11448aaf1)
+
+running 1 test
+test wall_time_and_peak_bytes_per_fixture ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.07s
+
+     Running tests/general_refuse.rs (<target>/debug/build/volmesh_core/57ff846b5ae92aa9/out/general_refuse-57ff846b5ae92aa9)
+
+running 4 tests
+test sharp_corners_and_edges_refuse_by_name ... ok
+test bodies_outside_the_road_refuse_by_name ... ok
+test size_field_refusals_name_what ... ok
+test the_round_bound_refuses_not_conforming ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.14s
+
+     Running tests/graded.rs (<target>/debug/build/volmesh_core/25f89ce3a444c5c1/out/graded-25f89ce3a444c5c1)
+
+running 4 tests
+test graded_revolved_wall ... ok
+test graded_quarter_plate ... ok
+test graded_quarter_annulus_toward_the_bore ... ok
+test graded_annulus ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.35s
+
+     Running tests/graded_budget.rs (<target>/debug/build/volmesh_core/1a0ecf8557dbfb20/out/graded_budget-1a0ecf8557dbfb20)
+
+running 1 test
+test a_field_past_the_budget_refuses_too_large_before_allocating ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/graded_refuse.rs (<target>/debug/build/volmesh_core/ea50cc11743136d2/out/graded_refuse-ea50cc11743136d2)
+
+running 6 tests
+test a_face_the_body_does_not_carry_refuses_no_such_face ... ok
+test a_revolve_without_the_curvature_rule_keeps_mesh_too_coarse ... ok
+test a_size_at_or_below_tol_lin_refuses ... ok
+test bad_parameters_refuse_by_name ... ok
+test a_flat_element_refuses_aspect ... ok
+test thin_revolve_layers_refuse_aspect ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests/jacobian.rs (<target>/debug/build/volmesh_core/a1f271b19fe177b6/out/jacobian-a1f271b19fe177b6)
+
+running 1 test
+test every_element_of_every_fixture_has_a_positive_jacobian ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.94s
+
+     Running tests/mesh_stop.rs (<target>/debug/build/volmesh_core/f016292e7a4d94c0/out/mesh_stop-f016292e7a4d94c0)
+
+running 1 test
+test a_mesh_stops_inside_a_round_promptly_and_holds_nothing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.54s
+
+     Running tests/octree.rs (<target>/debug/build/volmesh_core/39b2a0d499f59068/out/octree-39b2a0d499f59068)
+
+running 2 tests
+test a_uniform_field_meshes_the_same_under_both_rules ... ok
+test the_centre_rule_meshes_a_round_hole_in_fewer_elements ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.49s
+
+     Running tests/plane.rs (<target>/debug/build/volmesh_core/465d8bef844204bc/out/plane-465d8bef844204bc)
+
+running 3 tests
+test ninety_and_sixty_one_degree_corners_mesh ... ok
+test triangulation_is_deterministic ... ok
+test quality_triangulations_of_the_fixtures ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/quadratic.rs (<target>/debug/build/volmesh_core/a366e34e8251bc0c/out/quadratic-a366e34e8251bc0c)
+
+running 5 tests
+test an_inverted_t10_refuses_by_its_element_index ... ok
+test a_straight_t10_has_its_corner_tetrahedrons_volume ... ok
+test node_order_is_c3d10_pinned_by_one_element_built_by_hand ... ok
+test rules_integrate_every_monomial_to_the_dirichlet_closed_form ... ok
+test face_order_is_stri65_and_t6_area_is_exact_on_a_flat_quadratic_triangle ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/refuse.rs (<target>/debug/build/volmesh_core/292e0f4b80e9a6d7/out/refuse-292e0f4b80e9a6d7)
+
+running 7 tests
+test brep_refusals_come_back_by_name ... ok
+test mesh_too_coarse_names_the_entity ... ok
+test profile_refusals_name_what_and_where ... ok
+test too_large_refuses_with_its_count ... ok
+test crowded_curves_refuse_and_a_smaller_h_meshes ... ok
+test a_vertex_on_the_axis_is_collapsed_and_conforms ... ok
+test not_swept_names_the_fillet_face_and_the_boolean_edge ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.40s
+
+     Running tests/sweep.rs (<target>/debug/build/volmesh_core/45136cdf5162e9d5/out/sweep-45136cdf5162e9d5)
+
+running 7 tests
+test hemisphere_revolved ... ok
+test the_sweep_map_agrees_with_brep_at_the_profile_vertices ... ok
+test thick_cylinder_extruded_annulus ... ok
+test stepped_shaft_revolved ... ok
+test thick_cylinder_revolved ... ok
+test plate_with_a_hole_quarter_model ... ok
+test cantilever_bar ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.06s
+
+     Running tests/uniform_identity.rs (<target>/debug/build/volmesh_core/a45dc409e76c181c/out/uniform_identity-a45dc409e76c181c)
+
+running 1 test
+test the_uniform_meshes_are_the_measured_bits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.22s
+
+     Running unittests src/lib.rs (<target>/debug/build/vug-view/a9f57cd1f2c5c8ff/out/vug_view-a9f57cd1f2c5c8ff)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (<target>/debug/build/vug-view/e67226b13e88bd45/out/vug_view-e67226b13e88bd45)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/deviation.rs (<target>/debug/build/vug-view/d47b2011f7bbe151/out/deviation-d47b2011f7bbe151)
+
+running 43 tests
+test a_click_on_a_corner_fault_line_selects_its_statement ... ok
+test a_click_off_the_scan_clears_the_pick ... ok
+test a_bare_name_is_beside_the_opened_part_for_report_open_and_save_as ... ok
+test a_click_on_a_vertex_reads_its_deviation_and_face ... ok
+test a_callout_survives_a_journal_edit ... ok
+test a_datum_frame_changes_the_post_position_line ... ok
+test a_filleted_document_measures_the_fillet_not_its_original ... ok
+test a_flatness_callout_on_the_plate_top_reads_pass_then_fail ... ok
+test a_half_scan_fragment_refuses_coarse ... ok
+test a_fused_scan_opens_at_its_volumes_truncation ... ok
+test a_fault_no_solid_reads_still_measures ... ok
+test a_four_frame_tracked_prb_opens_on_the_view_road ... ok
+test a_held_document_opens_the_map_held_and_its_fix_re_measures ... ok
+test a_near_square_box_opens_on_the_sym_road ... ok
+test a_journal_edit_re_measures ... ok
+test a_near_cube_aligns_on_the_three_equal_road ... ok
+test a_post_on_its_ground_pivots_on_the_scan_s_own_axis ... ok
+test a_prb_opens_against_the_part_as_scan_core_fuses_it ... ok
+test a_near_cube_s_basins_scored has been running for over 60 seconds
+test a_report_command_writes_beside_the_part_and_a_path_map_beside_its_design ... ok
+test a_post_on_a_near_isotropic_ground_tries_both_ends has been running for over 60 seconds
+test a_renamed_face_names_its_lost_callout ... ok
+test a_report_file_opens_as_the_sheet_with_no_map ... ok
+test a_report_writes_the_corner_lines_beside_the_part ... ok
+test a_rotated_orbit_scan_opens_through_coarse_and_fine ... ok
+test a_scan_with_no_alignment_shows_no_alignment ... ok
+test a_scan_against_its_document_is_a_coloured_body ... ok
+test a_scan_without_a_camera_is_refused_the_view_road ... ok
+test a_typed_command_line_runs_the_map_command ... ok
+test a_post_on_a_near_isotropic_ground_tries_both_ends ... ok
+test a_tracked_prb_opens_on_the_coarse_road has been running for over 60 seconds
+test an_open_sketch_edit_keeps_the_generation_and_a_solid_edit_bumps_it ... ok
+test conf_floor_tints_the_low_weight_vertices_unmeasured ... ok
+test a_near_cube_s_basins_scored ... ok
+test gdt_clear_removes_the_callouts_and_the_tint ... ok
+test report_open_paints_the_file_in_the_panel_and_escape_closes ... ok
+test scan_flag_opens_the_part_as_the_journal ... ok
+test the_command_line_edits_at_its_caret ... ok
+test the_command_line_opens_over_a_sheet_with_no_map ... ok
+test picked_datums_read_as_the_command_form ... ok
+test the_corner_moves_left_of_the_shown_panel_and_its_fault_click_hits ... ok
+test the_corner_names_the_worst_face ... ok
+test the_journal_measures_as_the_path_does ... ok
+test two_held_roots_name_both_on_the_corner_and_the_first_fix_re_measures ... ok
+test the_margin_argument_changes_n_kept ... ok
+test a_tracked_prb_opens_on_the_coarse_road ... ok
+
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 251.17s
+
+     Running tests/fillet.rs (<target>/debug/build/vug-view/d0bdb24acb602839/out/fillet-d0bdb24acb602839)
+
+running 9 tests
+test a_radius_too_large_is_named_at_the_edge_and_the_body_is_unchanged ... ok
+test editing_the_fillet_row_to_three_refillets_to_the_closed_form ... ok
+test f_two_enter_fillets_the_top_front_edge_to_the_sr502_volume ... ok
+test editing_a_chamfer_row_to_two_comma_four_gives_960 ... ok
+test shift_f_two_comma_three_chamfers_to_970 ... ok
+test editing_the_fillet_row_to_twelve_is_refused_by_line_and_the_body_kept ... ok
+test deleting_the_fillet_row_restores_the_body ... ok
+test f_two_enter_records_one_fillet_whose_replay_volume_is_the_bodys ... ok
+test u_restores_the_unfilleted_body_and_removes_the_row ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/journal.rs (<target>/debug/build/vug-view/d2641b6bc37279e6/out/journal-d2641b6bc37279e6)
+
+running 22 tests
+test a_bad_ref_offers_the_sketch_points_and_tab_return_fixes_it ... ok
+test a_doc_with_an_op_naming_no_machine_opens_with_its_fault_and_a_body ... ok
+test a_history_with_two_machines_offers_a_card_and_tab_picks_the_second ... ok
+test a_first_held_root_with_no_fix_passes_the_card_to_the_next ... ok
+test a_part_with_one_machine_beside_it_offers_the_shelf ... ok
+test a_no_machine_fault_offers_the_machine_and_enter_clears_it ... ok
+test a_path_that_cannot_be_written_names_the_error ... ok
+test a_part_beside_its_library_opens_and_replays ... ok
+test a_refused_edit_keeps_the_geometry_and_names_the_line ... ok
+test editing_the_width_row_regenerates_the_body ... ok
+test esc_cancels_save_as_with_nothing_written ... ok
+test deleting_the_extrude_row_removes_the_body ... ok
+test a_saved_document_reopens_to_the_same_text_and_volume ... ok
+test an_extrude_on_no_profile_opens_held_and_tab_return_fixes_it ... ok
+test save_as_to_an_existing_path_refuses_once_then_overwrites ... ok
+test held_roots_with_no_fix_say_no_fix_after_the_list ... ok
+test the_rectangle_is_a_document_that_reads_and_replays_to_the_same_dof ... ok
+test save_as_writes_a_new_path_beside_the_opened_file_and_retitles ... ok
+test undo_and_redo_step_the_snapshots_and_the_face_regenerates ... ok
+test the_title_marks_an_edit_and_a_save_clears_it ... ok
+test save_as_edits_at_its_caret_and_enter_saves_the_edited_name ... ok
+test two_held_roots_open_held_and_each_card_follows_the_last_fix ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/photo.rs (<target>/debug/build/vug-view/faec9c446e9ee809/out/photo-faec9c446e9ee809)
+
+running 46 tests
+test a_click_on_the_more_line_turns_the_page ... ok
+test a_card_taller_than_the_sheet_pages_and_enters_whole ... ok
+test a_document_whose_photo_is_missing_opens_bare_and_names_it ... ok
+test a_glyph_after_a_paged_card_sits_at_the_paged_height ... ok
+test a_glyph_in_a_full_band_stays_at_its_last_free_y_and_the_corner_says_so ... ok
+test a_glyph_not_moved_has_no_leader ... ok
+test a_glyph_pushed_past_the_bottom_lifts_above_its_obstacle ... ok
+test a_glyph_taller_than_the_free_band_is_clipped_and_the_corner_says_so ... ok
+test a_glyph_wider_than_the_sheet_keeps_its_anchor_x_and_the_corner_says_so ... ok
+test a_camera_line_writes_the_store_and_the_next_side_reads_it ... ok
+test a_proposal_enters_through_apply_as_and_a_refused_one_never ... ok
+test a_dragged_crop_saves_beside_the_photo_and_reopens_measured ... ok
+test a_refusal_after_two_withdraws_both ... ok
+test a_refusal_names_its_why ... ok
+test a_camera_flag_line_sets_the_side_and_clear_returns_it_to_the_lattice ... ok
+test a_set_enters_whole_and_undoes_in_one_step ... ok
+test a_set_is_one_card_entered_by_one_enter_and_refused_by_one_escape ... ok
+test a_set_verified_before_a_panel_delete_enters_in_the_journal_names ... ok
+test a_meta_free_crop_carries_the_principal_pref_on_reopen ... ok
+test a_side_photo_with_no_first_photo_refuses_by_name ... ok
+test a_single_extrude_offered_before_a_panel_delete_enters_in_the_journal_names ... ok
+test a_single_verified_before_a_panel_delete_enters_in_the_journal_names ... ok
+test a_side_photo_proposes_the_extrude_and_the_journal_records_it ... ok
+test a_sketched_line_saved_over_a_photo_reopens_with_the_underlay_at_the_same_paper_mm ... ok
+test a_saved_crop_outranks_a_stale_principal_pref_on_reopen ... ok
+test a_stale_request_id_changes_nothing ... ok
+test a_raised_side_photo_reads_its_thickness_and_names_the_camera ... ok
+test a_sketched_line_survives_the_crop_and_reopens_from_the_crop_alone_at_the_same_paper_mm ... ok
+test a_wide_anchored_glyph_over_the_column_is_pushed_down_to_its_foot ... ok
+test a_sketched_line_survives_the_crop_at_the_same_paper_mm ... ok
+test an_anchored_glyph_over_the_listed_column_moves_right_with_a_leader ... ok
+test enter_during_the_stream_is_refused_by_name ... ok
+test a_typed_camera_line_sets_the_pref_and_the_corner_reads_it ... ok
+test escape_cancels_the_crop_and_writes_nothing ... ok
+test intent_sends_one_propose_over_the_bus ... ok
+test hole_proposals_on_the_photo ... ok
+test proposals_for_the_live_request_are_offered ... ok
+test a_stored_camera_height_sets_the_side_camera_with_no_argument ... ok
+test the_more_line_paints_active_under_the_cursor_and_ink_off_it ... ok
+test a_wrong_side_photo_refuses_the_extrude_by_its_thickness ... ok
+test three_streamed_proposals_settle_on_the_terminal ... ok
+test two_anchored_cards_at_one_anchor_stack_without_overlap ... ok
+test photo_opens_as_its_measured_sketch ... ok
+test the_carried_document_saves_beside_the_original_photo ... ok
+test underlay_is_dark_at_the_part_and_light_at_the_paper ... ok
+test the_r_key_arms_the_crop_as_the_crop_line_does ... ok
+
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 102.35s
+
+     Running tests/sketch.rs (<target>/debug/build/vug-view/e8717bec779788d0/out/sketch-e8717bec779788d0)
+
+running 12 tests
+test a_conflicting_dimension_is_refused_and_the_sketch_is_unchanged ... ok
+test a_typed_pull_gives_the_box_volume ... ok
+test a_click_with_the_line_tool_creates_nothing_and_esc_selects ... ok
+test a_circle_grows_live_and_backspace_erases_it ... ok
+test dimensioned_rectangle_is_dof_zero_with_one_profile ... ok
+test extrude_ten_gives_the_box_volume ... ok
+test dimension_tool_makes_the_rectangle_exact ... ok
+test rectangle_by_events_infers_h_v_and_coincident ... ok
+test pull_commits_a_body_that_replaces_the_mesh ... ok
+test the_cocoa_delete_erases_as_backspace_does ... ok
+test unproject_round_trips_on_each_world_plane ... ok
+test the_profile_is_tinted ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/study_frames.rs (<target>/debug/build/vug-view/bc44b0cf0ec9a9c9/out/study_frames-bc44b0cf0ec9a9c9)
+
+running 5 tests
+test frames_refused ... ok
+test frames_setting_up_a_study ... ok
+test frames_the_round_hole_bar ... ok
+test frames_the_singular_bracket ... ok
+test frames_the_lug_runs_and_reads ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.42s
+
+     Running tests/study_worker.rs (<target>/debug/build/vug-view/9dcadbc8c0e6f8ad/out/study_worker-9dcadbc8c0e6f8ad)
+
+running 3 tests
+test x_while_running_stops_the_job_and_the_thread_is_joined ... ok
+test stop_then_drop_joins_the_thread ... ok
+test the_pump_runs_the_job_off_the_controller_and_shows_the_result ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.93s
+
+     Running tests/view.rs (<target>/debug/build/vug-view/88a25fc4c0c25de6/out/view-88a25fc4c0c25de6)
+
+running 12 tests
+test click_picks_and_highlights ... ok
+test files_open_through_mesh_core ... ok
+test home_sees_the_model_and_the_grid ... ok
+test onshape_right_click_does_not_orbit ... ok
+test presets_keep_menu_and_orbit_apart ... ok
+test orbit_keeps_the_pivot_under_the_cursor ... ok
+test viewer_takes_the_real_buttons ... ok
+test cube_front_view_pixels_and_png ... ok
+test zoom_keeps_the_cursor_point_under_the_cursor ... ok
+test viewer_takes_the_surface_wire ... ok
+test the_question_key_lists_the_shortcuts_over_a_live_face ... ok
+test hundred_thousand_triangles_frame_time ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+
+     Running unittests src/lib.rs (<target>/debug/build/vugface_core/5bb677f3d4f26224/out/vugface_core-5bb677f3d4f26224)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bodies.rs (<target>/debug/build/vugface_core/eaaa0be6798ff2fe/out/bodies-eaaa0be6798ff2fe)
+
+running 15 tests
+test a_driven_point_is_refused_by_the_drag_and_does_not_move ... ok
+test a_held_root_keeps_the_other_bodies_and_names_its_dependants ... ok
+test a_new_sketch_line_on_the_param_plate_keeps_every_param_driven_and_cut_line ... ok
+test a_pull_on_the_cut_plate_adds_a_new_body_only ... ok
+test an_angle_row_takes_degrees_literal_or_expression ... ok
+test an_empty_or_split_cut_refuses_its_open_by_line_and_name ... ok
+test an_open_driven_sketch_keeps_its_driven_line_when_a_line_is_drawn_in_it ... ok
+test a_flush_cut_commits_one_line_and_draws_the_same_through_hole ... ok
+test an_expression_typed_into_a_driven_row_is_kept_and_a_number_makes_it_literal ... ok
+test editing_param_w_previews_then_commits_one_line_and_undo_restores ... ok
+test the_param_plate_draws_and_its_rows_name_params_and_values ... ok
+test every_tool_key_types_into_an_open_row_edit ... ok
+test a_bad_expression_or_a_refusing_dependant_changes_nothing ... ok
+test the_plate_with_a_hole_draws_the_cut ... ok
+test the_flush_through_hole_a_person_writes_draws_the_hole ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests/cut.rs (<target>/debug/build/vugface_core/64d2981d5097fc6b/out/cut-64d2981d5097fc6b)
+
+running 8 tests
+test a_cut_past_the_far_face_is_through_at_exactly_the_far_extent ... ok
+test rule_4_a_profile_on_two_bodies_is_a_new_body_and_says_on_2_bodies ... ok
+test rule_3_a_profile_on_no_body_is_a_new_body ... ok
+test rule_5_a_profile_partly_on_the_face_is_on_it ... ok
+test rule_6_a_body_behind_the_face_is_not_touched ... ok
+test rule_1_and_2_into_the_body_cuts_away_from_it_joins ... ok
+test the_override_cycles_from_the_operation_shown ... ok
+test the_rule_is_the_same_in_any_rigid_frame ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/edgeref.rs (<target>/debug/build/vugface_core/b04d61f225582f88/out/edgeref-b04d61f225582f88)
+
+running 9 tests
+test a_click_closes_an_open_operation_edit_uncommitted ... ok
+test arc_rows_show_degrees ... ok
+test a_combining_row_reads_operation_first ... ok
+test a_gone_source_is_held_named_in_words_and_its_fix_removes_the_fillet ... ok
+test the_row_edit_takes_the_operation_and_the_target ... ok
+test the_save_writes_the_upgraded_document_and_twice_is_byte_identical ... ok
+test the_edge_tool_records_the_source_word_and_the_fillet_follows_an_upstream_edit ... ok
+test undo_after_a_save_walks_the_same_states ... ok
+test an_operation_or_target_the_reader_refuses_changes_nothing ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests/face.rs (<target>/debug/build/vugface_core/7adea6893fb49c4e/out/face-7adea6893fb49c4e)
+
+running 14 tests
+test a_radius_too_large_is_refused_by_name ... ok
+test click_picks_and_highlights ... ok
+test cube_front_view_pixel_is_the_picked_triangles_lit_colour ... ok
+test a_typed_pull_gives_the_box_volume ... ok
+test onshape_right_click_does_not_orbit ... ok
+test orbit_keeps_the_pivot_under_the_cursor ... ok
+test rectangle_by_events_infers_h_v_and_coincident ... ok
+test resize_and_the_help_overlay_by_input ... ok
+test editing_the_width_row_regenerates_the_body ... ok
+test shift_f_two_comma_three_chamfers_to_970 ... ok
+test f_two_enter_fillets_the_top_front_edge ... ok
+test the_dimension_tool_makes_the_rectangle_exact ... ok
+test zoom_keeps_the_cursor_point_and_pan_follows_it ... ok
+test undo_and_redo_step_the_snapshots ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/heap.rs (<target>/debug/build/vugface_core/f8c9c9b46b093427/out/heap-f8c9c9b46b093427)
+
+running 1 test
+test peak_heap_for_the_cube_mesh_and_the_cube_document ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running tests/leaves.rs (<target>/debug/build/vugface_core/0f422697ee53901f/out/leaves-0f422697ee53901f)
+
+running 8 tests
+test file_bytes_become_a_mesh ... ok
+test look_at_puts_the_eye_at_the_origin_looking_down_minus_z ... ok
+test a_body_tessellates_and_keeps_its_volume ... ok
+test preset_tables_resolve_as_the_host_face_did ... ok
+test raster_primitives_ink_their_pixels ... ok
+test the_model_seam_picks_and_bounds_the_cube ... ok
+test the_model_seam_refuses_by_name ... ok
+test camera_basis_is_orthonormal ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pattern.rs (<target>/debug/build/vugface_core/02b8973421001039/out/pattern-02b8973421001039)
+
+running 5 tests
+test a_mirror_joined_half_bracket_draws_one_body_and_its_row_has_no_value ... ok
+test a_count_or_spacing_that_fails_refuses_by_line_and_keeps_the_body ... ok
+test a_patterned_plate_draws_its_six_holes ... ok
+test the_count_row_edits_six_to_eight_and_the_body_regenerates ... ok
+test a_pair_sets_the_count_and_the_step_and_an_expression_goes_into_the_count ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/pull.rs (<target>/debug/build/vugface_core/13d29107c1727bed/out/pull-13d29107c1727bed)
+
+running 16 tests
+test a_body_behind_the_face_is_not_cut ... ok
+test a_circle_on_the_top_face_pulled_in_4_cuts_a_pocket ... ok
+test a_profile_partly_on_the_face_cuts_the_overlap ... ok
+test a_cut_that_splits_the_plate_is_refused_at_the_pull ... ok
+test a_brep_core_refusal_is_shown_at_the_pull_by_its_own_name ... ok
+test after_a_commit_the_drawn_bodies_are_the_documents_replay ... ok
+test dragged_past_the_far_face_it_snaps_through ... ok
+test cutting_everything_is_refused_at_the_pull ... ok
+test a_typed_depth_past_or_at_the_far_face_is_through ... ok
+test one_pull_is_one_undo_step_and_its_row_edits_delete_and_redo ... ok
+test on_no_body_o_names_why_and_the_pull_is_a_new_body ... ok
+test o_cycles_the_operation_and_the_record_follows ... ok
+test the_edge_of_a_self_joined_pad_is_one_edge_and_its_fillet_rounds_to_the_closed_form ... ok
+test pulled_out_6_it_joins_a_boss ... ok
+test the_pocket_through_and_boss_in_a_turned_frame ... ok
+test the_cut_preview_is_the_candidate_replay ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/study_result.rs (<target>/debug/build/vugface_core/0dc687878e3fdaa9/out/study_result-0dc687878e3fdaa9)
+
+running 7 tests
+test a_singular_peaks_number_appears_nowhere ... ok
+test a_reading_at_a_node_is_that_nodes_own_value_and_a_click_pins_it ... ok
+test colours_come_from_values_in_closed_form ... ok
+test the_safety_sentence_claims_no_more_than_the_estimate ... ok
+test a_result_is_never_shown_stale_nor_under_another_study ... ok
+test every_sentence_the_core_says_has_its_glyphs ... ok
+test no_text_run_crosses_the_frame_or_the_panel_edge ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.82s
+
+     Running tests/study_run.rs (<target>/debug/build/vugface_core/958c8a369af825db/out/study_run-958c8a369af825db)
+
+running 3 tests
+test escape_stops_a_run_and_closing_the_screen_asks_the_same_stop ... ok
+test a_refused_study_says_why_and_what_to_change ... ok
+test a_run_says_its_progress_and_shows_its_result ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.84s
+
+     Running tests/study_setup.rs (<target>/debug/build/vugface_core/2d41bbef57b6f6bf/out/study_setup-2d41bbef57b6f6bf)
+
+running 5 tests
+test every_key_the_screen_takes_is_checked_against_shortcuts ... ok
+test the_pointer_names_the_face_and_its_statement ... ok
+test the_screen_yields_to_an_open_edit_and_the_help_follows_it ... ok
+test a_row_is_edited_and_removed_and_undo_brings_it_back ... ok
+test every_statement_is_made_by_keys_and_clicks_alone ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests doc_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests fea_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests geom_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests volmesh_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests vug_view
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests vugface_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+full rc=0 in 1773 s
+FULL-DONE

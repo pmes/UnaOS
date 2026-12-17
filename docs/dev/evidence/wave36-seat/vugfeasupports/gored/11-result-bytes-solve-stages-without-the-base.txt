@@ -1,0 +1,14 @@
+mutation of /home/user/exec/vugfeasupports/unaos/libs/cad/fea_core/src/solve.rs
+--- old
+    let held_k = base.saturating_add(side).saturating_add(SymCsr::csr_bytes(n, k.nnz()));
+--- new
+    let held_k = side.saturating_add(SymCsr::csr_bytes(n, k.nnz()));
+command: cargo test --offline --locked -p fea_core --test result_bytes
+rc=101
+start 15:02:06 load=4 avail=15200: cargo test --offline --locked -p fea_core --test result_bytes
+thread 'the_figure_a_face_shows_bounds_the_heap_result_included' (21060) panicked at unaos/libs/cad/fea_core/tests/result_bytes.rs:206:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.89s
+error: test failed, to rerun pass `-p fea_core --test result_bytes`
+sha256 before 0aa06f3c89e76b58bad072b2be80f5d0b488fd0c417aaa1e24f17d47b798771d
+sha256 after  0aa06f3c89e76b58bad072b2be80f5d0b488fd0c417aaa1e24f17d47b798771d
+restored byte-identical: True

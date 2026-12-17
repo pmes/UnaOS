@@ -1,0 +1,15 @@
+== go-red writer-drops-ends: mutate unaos/libs/cad/brep_core/src/names.rs
+-- old:         if let Some([a, b]) = &e.ends {
+            self.out.push(' ');
+-- new:         if let Some([a, b]) = &e.ends.as_ref().filter(|_| false) {
+            self.out.push(' ');
+sha256 before: 0aa51819938e2a9258b6ac187fe970b21319592f0148446a8713858ccd510ce0
+occurrences: 1
+cargo test -p brep_core --test names words_round_trip -> rc=101 (mutated)
+test words_round_trip_and_are_stable ... FAILED
+thread 'words_round_trip_and_are_stable' (10354) panicked at unaos/libs/cad/brep_core/tests/names.rs:419:13:
+  left: Ok(Edge(EdgeRef { faces: [Swept { op: Extrude, entity: EntityId(30) }, Swept { op: Extrude, entity: EntityId(31) }], ends: None }))
+ right: Ok(Edge(EdgeRef { faces: [Swept { op: Extrude, entity: EntityId(30) }, Swept { op: Extrude, entity: EntityId(31) }], ends: Some([VertexRef { ring: [Name(Name { op: Extrude, role: CapStart, a: 0, b: 0 }), Swept { op: Extrude, entity: EntityId(31) }, Swept { op: Extrude, entity: EntityId(30) }] }, VertexRef { ring: [Name(Name { op: Extrude, role: CapEnd, a: 0, b: 0 }), Swept { op: Extrude, entity: EntityId(30) }, Swept { op: Extrude, entity: EntityId(31) }] }]) }))
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.09s
+error: test failed, to rerun pass `-p brep_core --test names`
+sha256 after restore: 0aa51819938e2a9258b6ac187fe970b21319592f0148446a8713858ccd510ce0 IDENTICAL

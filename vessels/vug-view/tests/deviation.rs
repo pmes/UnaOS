@@ -590,7 +590,7 @@ fn pick_face(v: &mut Viewer, face: u32) {
             .find(|&t| (0..3).all(|k| d.face_of_vertex.get(idx[t * 3 + k] as usize).copied().flatten() == Some(face)))
             .unwrap_or_else(|| panic!("no triangle on face {face}"));
         let i = idx[t * 3] as usize;
-        (euclase::Vec3::new(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]), t as u32)
+        (vug_view::view::Vec3::new(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]), t as u32)
     };
     vug_view::deviation::pick(&mut v.view, &v.model, Some(p));
     assert_eq!(v.view.deviation.as_ref().unwrap().pick.as_ref().and_then(|p| p.face), Some(face), "the pick names the face");

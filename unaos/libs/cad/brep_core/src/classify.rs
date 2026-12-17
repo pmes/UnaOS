@@ -9,7 +9,8 @@
 //!   next fixed direction is tried; when every direction is ambiguous the answer is `Undecidable`.
 //! - A curved face is its uv box; only the cylinder's (u, v) is inverted here (cone / sphere / torus: VUG-BREP-SSI).
 //! - In-solid: `On` when the point lies on a face, else ray parity over the faces: a plane by its parameter, a
-//!   cylinder by the quadratic (`line_cylinder`, also the booleans' edge/cylinder pierce), each hit then in-face.
+//!   cylinder by geom_core's `line_cylinder` (VUGQUADRIC SR1325; also the booleans' edge/cylinder pierce), each
+//!   hit then in-face.
 //!   VUGBREPSWAP (SR492, VUG-BREP-SEAM): the ray / plane parameter is geom_core's `line_plane` and the point's side of
 //!   the plane is geom_core's exact `orient3d`; an `Uncertain` side, or one that disagrees with the parameter's sign,
 //!   makes the direction ambiguous. In-face, the ray / line and ray / arc solves are geom_core's `line_line2` and
@@ -19,8 +20,8 @@ use crate::Refusal;
 use crate::build::Seg2;
 use crate::curve::{Curve, Frame};
 use geom_core::{
-    Arc2, Circle2, Line, Line2, LineCircle, LineLine2, LinePlane, Plane, Predicate, Tol, Vec2, Vec3, line_circle2, line_line2,
-    line_plane, orient2d, orient3d,
+    Arc2, Circle2, Cylinder, Line, Line2, LineCircle, LineCylinder, LineLine2, LinePlane, Plane, Predicate, Tol, Vec2, Vec3,
+    line_circle2, line_cylinder, line_line2, line_plane, orient2d, orient3d,
 };
 use crate::surface::Surface;
 use crate::topo::{Brep, Face, UvBox};
@@ -357,34 +358,10 @@ pub(crate) fn outward(face: &Face, p: Vec3) -> Result<Vec3, Refusal> {
     }
 }
 
-/// Where the line o + s·d meets a cylinder.
-pub(crate) enum LineCyl {
-    None,
-    /// The line lies on the cylinder.
-    On,
-    /// Tangent at s.
-    Tangent(f64),
-    Two(f64, f64),
-}
-
-pub(crate) fn line_cylinder(o: Vec3, d: Vec3, f: &Frame, r: f64, tol: Tol) -> LineCyl {
-    let (ox, oy, _) = f.local(o);
-    let (dx, dy) = (d.dot(f.x), d.dot(f.y));
-    let a = dx * dx + dy * dy;
-    let lim = tol.ang * d.mag();
-    if a <= lim * lim {
-        return if libm::fabs(libm::hypot(ox, oy) - r) <= tol.lin { LineCyl::On } else { LineCyl::None };
-    }
-    let s0 = -(ox * dx + oy * dy) / a;
-    let h = libm::hypot(ox + dx * s0, oy + dy * s0);
-    if libm::fabs(h - r) <= tol.lin {
-        return LineCyl::Tangent(s0);
-    }
-    if h > r {
-        return LineCyl::None;
-    }
-    let half = libm::sqrt(r * r - h * h) / libm::sqrt(a);
-    LineCyl::Two(s0 - half, s0 + half)
+/// A cylinder face's surface as geom_core's cylinder (its axis through f.o along f.z), for geom_core's
+/// `line_cylinder` (VUGQUADRIC, SR1325: the closed form that was private here).
+pub(crate) fn axis_cylinder(f: &Frame, r: f64) -> Cylinder {
+    Cylinder { axis: Line { point: f.o, dir: f.z }, radius: r }
 }
 
 /// A point against a body.
@@ -457,16 +434,17 @@ impl<'a> Body<'a> {
                             cand[0] = Some(t);
                         }
                     },
-                    Surface::Cylinder { f, r } => match line_cylinder(p, d, &f, r, tol) {
-                        LineCyl::None => continue,
-                        LineCyl::On => continue 'dirs,
-                        LineCyl::Tangent(s) => {
+                    // VUGQUADRIC (SR1325): geom_core's `line_cylinder` (the closed form moved there).
+                    Surface::Cylinder { f, r } => match line_cylinder(&ray, &axis_cylinder(&f, r), tol) {
+                        LineCylinder::Miss => continue,
+                        LineCylinder::On => continue 'dirs,
+                        LineCylinder::Tangent(s) => {
                             if s > -tol.lin && in_face(g, p + d * s, tol)? != Where::Outside {
                                 continue 'dirs;
                             }
                             continue;
                         }
-                        LineCyl::Two(s0, s1) => cand = [Some(s0), Some(s1)],
+                        LineCylinder::Two(s0, s1) => cand = [Some(s0), Some(s1)],
                     },
                     _ => return Err(Refusal::Unsupported("classification against a cone, sphere or torus face")),
                 }

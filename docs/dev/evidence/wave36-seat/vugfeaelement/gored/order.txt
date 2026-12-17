@@ -1,0 +1,40 @@
+GO-RED order: src/shape.rs
+mutation: '(0, 3), (1, 3), (2, 3)];' -> '(0, 3), (2, 3), (1, 3)];'
+command: cargo test --offline --locked -p fea_core --test order
+rc=101
+sha256 before 431f4d78907de95de86a7f277e0e3c86f556136e90ec30ccfe5bae47271be3ff
+sha256 after restore 431f4d78907de95de86a7f277e0e3c86f556136e90ec30ccfe5bae47271be3ff
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test c3d10_node_and_face_order_are_the_literals ... FAILED
+
+failures:
+
+---- c3d10_node_and_face_order_are_the_literals stdout ----
+
+thread 'c3d10_node_and_face_order_are_the_literals' (18496) panicked at unaos/libs/cad/fea_core/tests/order.rs:37:5:
+assertion `left == right` failed
+  left: [(0, 1), (1, 2), (2, 0), (0, 3), (2, 3), (1, 3)]
+ right: [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<[(usize, usize); 6], [(usize, usize); 6]>
+   4: order::c3d10_node_and_face_order_are_the_literals
+   5: order::c3d10_node_and_face_order_are_the_literals::{closure#0}
+   6: <order::c3d10_node_and_face_order_are_the_literals::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    c3d10_node_and_face_order_are_the_literals
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.09s
+     Running tests/order.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/96c4cd25f5860124/out/order-96c4cd25f5860124)
+error: test failed, to rerun pass `-p fea_core --test order`

@@ -1,0 +1,96 @@
+load-gate: load 2.73 avail 15171 MB at 23:04:33
+     Running unittests src/lib.rs 
+test size::tests::an_integral_equal_to_n_to_rounding_gives_n_pieces ... ok
+test del3::tests::a_cubic_lattice_ties_everywhere_and_stays_valid_and_deterministic ... ok
+test del3::tests::coplanar_points_and_the_cap ... ok
+test del3::tests::random_points_give_a_delaunay_tetrahedralization ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s
+     Running tests/budget.rs 
+test a_refused_mesh_allocates_less_than_its_budget ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+     Running tests/durable.rs 
+test an_unresolved_size_word_refuses_by_name ... ok
+test every_road_tags_against_the_body_it_was_asked_to_mesh ... ok
+test a_size_field_names_its_face_by_the_durable_word ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.13s
+     Running tests/general.rs 
+test a_curved_element_its_wall_inverts_is_untangled ... ok
+test curved_volume_converges_at_the_quadratic_rate ... ok
+test every_swept_fixture_on_both_roads ... ok
+test every_fixture_meshes_and_holds_its_closed_forms ... ok
+test mesh_body_chooses_the_road ... ok
+test hole_walls_are_on_their_circles_and_meshes_are_deterministic ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.60s
+     Running tests/general_budget.rs 
+test past_the_budget_refuses_too_large_before_meshing ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.22s
+     Running tests/general_cost.rs 
+test wall_time_and_peak_bytes_per_fixture ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.74s
+     Running tests/general_refuse.rs 
+test sharp_corners_and_edges_refuse_by_name ... ok
+test bodies_outside_the_road_refuse_by_name ... ok
+test size_field_refusals_name_what ... ok
+test the_round_bound_refuses_not_conforming ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.18s
+     Running tests/graded.rs 
+test graded_revolved_wall ... ok
+test graded_quarter_plate ... ok
+test graded_quarter_annulus_toward_the_bore ... ok
+test graded_annulus ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.07s
+     Running tests/graded_budget.rs 
+test a_field_past_the_budget_refuses_too_large_before_allocating ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/graded_refuse.rs 
+test a_face_the_body_does_not_carry_refuses_no_such_face ... ok
+test a_revolve_without_the_curvature_rule_keeps_mesh_too_coarse ... ok
+test a_size_at_or_below_tol_lin_refuses ... ok
+test bad_parameters_refuse_by_name ... ok
+test a_flat_element_refuses_aspect ... ok
+test thin_revolve_layers_refuse_aspect ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+     Running tests/jacobian.rs 
+test every_element_of_every_fixture_has_a_positive_jacobian ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.03s
+     Running tests/mesh_stop.rs 
+test a_mesh_stops_inside_a_round_promptly_and_holds_nothing ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.65s
+     Running tests/octree.rs 
+test a_uniform_field_meshes_the_same_under_both_rules ... ok
+test the_centre_rule_meshes_a_round_hole_in_fewer_elements ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.29s
+     Running tests/plane.rs 
+test ninety_and_sixty_one_degree_corners_mesh ... ok
+test quality_triangulations_of_the_fixtures ... ok
+test triangulation_is_deterministic ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/quadratic.rs 
+test a_straight_t10_has_its_corner_tetrahedrons_volume ... ok
+test an_inverted_t10_refuses_by_its_element_index ... ok
+test face_order_is_stri65_and_t6_area_is_exact_on_a_flat_quadratic_triangle ... ok
+test node_order_is_c3d10_pinned_by_one_element_built_by_hand ... ok
+test rules_integrate_every_monomial_to_the_dirichlet_closed_form ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/refuse.rs 
+test brep_refusals_come_back_by_name ... ok
+test mesh_too_coarse_names_the_entity ... ok
+test profile_refusals_name_what_and_where ... ok
+test too_large_refuses_with_its_count ... ok
+test crowded_curves_refuse_and_a_smaller_h_meshes ... ok
+test a_vertex_on_the_axis_is_collapsed_and_conforms ... ok
+test not_swept_names_the_fillet_face_and_the_boolean_edge ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.56s
+     Running tests/sweep.rs 
+test hemisphere_revolved ... ok
+test the_sweep_map_agrees_with_brep_at_the_profile_vertices ... ok
+test thick_cylinder_extruded_annulus ... ok
+test stepped_shaft_revolved ... ok
+test cantilever_bar ... ok
+test thick_cylinder_revolved ... ok
+test plate_with_a_hole_quarter_model ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.59s
+     Running tests/uniform_identity.rs 
+test the_uniform_meshes_are_the_measured_bits ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.31s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

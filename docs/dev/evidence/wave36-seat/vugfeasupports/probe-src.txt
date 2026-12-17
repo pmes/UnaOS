@@ -1,0 +1,233 @@
+// Measurement probe for the VUGFEASUPPORTS design (scratch only, never committed): do the fixtures mesh by sweep, what
+// face Names do they carry, does a cylinder fit on a face's own nodes close to rounding, and what does a study cost.
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::time::Instant;
+
+use fea_core::{Load, Road, Study, Support, run};
+use geom_core::linalg::{cholesky_solve, jacobi_sym};
+use geom_core::{Arc2, Tol, Vec2, Vec3};
+use sketch_core::{Edge, EntityId, Loop, Profile};
+use volmesh_core::{Frame, MeshParams, Name, SizeField, Sweep, VolMesh, mesh_sweep_sized};
+
+const T: Tol = Tol::DEFAULT;
+
+fn lines(pts: &[(f64, f64)]) -> Loop {
+    let n = pts.len();
+    let mut area = 0.0;
+    let edges = (0..n)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            area += (a.0 * b.1 - b.0 * a.1) / 2.0;
+            Edge::Line { from: Vec2::new(a.0, a.1), to: Vec2::new(b.0, b.1), src: EntityId(i as u32) }
+        })
+        .collect();
+    Loop { edges, area }
+}
+
+fn circle(cx: f64, cy: f64, r: f64, sweep: f64, src: u32) -> Loop {
+    let arc = Arc2 { centre: Vec2::new(cx, cy), radius: r, start: 0.0, sweep };
+    Loop { edges: vec![Edge::Arc { arc, src: EntityId(src) }], area: sweep.signum() * PI * r * r }
+}
+
+fn extrude(p: &Profile, len: f64, h: f64, n: Option<u32>) -> Result<VolMesh, String> {
+    let sw = Sweep::Extrude { profile: p, frame: Frame::WORLD, dir: Vec3::Z, length: len };
+    let f = SizeField { per_quarter_turn: n, faces: vec![], grade: volmesh_core::DEFAULT_GRADE };
+    mesh_sweep_sized(&sw, &MeshParams { h, max_elements: 10_000_000 }, &f, T).map(|m| m.mesh).map_err(|e| format!("{e:?}"))
+}
+
+fn names(m: &VolMesh) -> Vec<(Name, usize)> {
+    let mut v: Vec<(Name, usize)> = Vec::new();
+    for b in &m.boundary {
+        match v.iter_mut().find(|x| x.0 == b.name) {
+            Some(x) => x.1 += 1,
+            None => v.push((b.name, 1)),
+        }
+    }
+    v
+}
+
+struct Fit {
+    o: Vec3,
+    a: Vec3,
+    r: f64,
+    dev: f64,
+    iters: usize,
+    plane_dev: f64,
+}
+
+fn perp(a: Vec3) -> (Vec3, Vec3) {
+    let mut e = Vec3::X;
+    for c in [Vec3::Y, Vec3::Z] {
+        if c.dot(a).abs() < e.dot(a).abs() {
+            e = c;
+        }
+    }
+    let u = e - a * e.dot(a);
+    let u = u * (1.0 / u.mag());
+    (u, a.cross(u))
+}
+
+fn fit(m: &VolMesh, name: Name) -> Fit {
+    let tris: Vec<&volmesh_core::BoundaryTri> = m.boundary.iter().filter(|b| b.name == name).collect();
+    let mut ids: Vec<usize> = tris.iter().flat_map(|b| b.nodes.iter().map(|&i| i as usize)).collect();
+    ids.sort();
+    ids.dedup();
+    let pts: Vec<Vec3> = ids.iter().map(|&i| m.nodes[i]).collect();
+    // plane deviation of the first triangle's plane
+    let (p0, p1, p2) = (m.nodes[tris[0].nodes[0] as usize], m.nodes[tris[0].nodes[1] as usize], m.nodes[tris[0].nodes[2] as usize]);
+    let nn = (p1 - p0).cross(p2 - p0);
+    let nn = nn * (1.0 / nn.mag());
+    let plane_dev = pts.iter().fold(0.0f64, |s, p| s.max((*p - p0).dot(nn).abs()));
+    let mut mm = [0.0f64; 9];
+    for b in &tris {
+        let (a0, a1, a2) = (m.nodes[b.nodes[0] as usize], m.nodes[b.nodes[1] as usize], m.nodes[b.nodes[2] as usize]);
+        let v = (a1 - a0).cross(a2 - a0);
+        let w = v.mag();
+        if w > 0.0 {
+            let c = [v.x, v.y, v.z];
+            for i in 0..3 {
+                for j in 0..3 {
+                    mm[3 * i + j] += c[i] * c[j] / w;
+                }
+            }
+        }
+    }
+    let (_, ve) = jacobi_sym(&mm, 3);
+    let mut a = Vec3::new(ve[0], ve[3], ve[6]);
+    a = a * (1.0 / a.mag());
+    let (u, v) = perp(a);
+    // Kasa circle fit in the plane normal to a.
+    let mut nm = [0.0f64; 9];
+    let mut rhs = [0.0f64; 3];
+    let mut tmean = 0.0;
+    for p in &pts {
+        let (x, y) = (p.dot(u), p.dot(v));
+        let row = [x, y, 1.0];
+        for i in 0..3 {
+            for j in 0..3 {
+                nm[3 * i + j] += row[i] * row[j];
+            }
+            rhs[i] += -row[i] * (x * x + y * y);
+        }
+        tmean += p.dot(a);
+    }
+    tmean /= pts.len() as f64;
+    cholesky_solve(&mut nm, 3, &mut rhs);
+    let (xc, yc) = (-rhs[0] / 2.0, -rhs[1] / 2.0);
+    let mut r = (xc * xc + yc * yc - rhs[2]).sqrt();
+    let mut o = u * xc + v * yc + a * tmean;
+    let mut iters = 0;
+    let (mut u, mut v) = (u, v);
+    for it in 0..60 {
+        iters = it + 1;
+        let mut jtj = [0.0f64; 25];
+        let mut jtr = [0.0f64; 5];
+        for p in &pts {
+            let d = *p - o;
+            let t = a.dot(d);
+            let w = d - a * t;
+            let rho = w.mag();
+            let e = w * (1.0 / rho);
+            let res = rho - r;
+            let row = [-e.dot(u), -e.dot(v), -t * e.dot(u), -t * e.dot(v), -1.0];
+            for i in 0..5 {
+                for j in 0..5 {
+                    jtj[5 * i + j] += row[i] * row[j];
+                }
+                jtr[i] -= row[i] * res;
+            }
+        }
+        if !cholesky_solve(&mut jtj, 5, &mut jtr) {
+            break;
+        }
+        o = o + u * jtr[0] + v * jtr[1];
+        let an = a + u * jtr[2] + v * jtr[3];
+        a = an * (1.0 / an.mag());
+        r += jtr[4];
+        let uu = u - a * u.dot(a);
+        u = uu * (1.0 / uu.mag());
+        v = a.cross(u);
+        let step = jtr[0].abs().max(jtr[1].abs()).max(jtr[4].abs()).max(r * jtr[2].abs()).max(r * jtr[3].abs());
+        if step <= 1e-15 * r {
+            break;
+        }
+    }
+    let dev = pts.iter().fold(0.0f64, |s, p| {
+        let d = *p - o;
+        let w = d - a * a.dot(d);
+        s.max((w.mag() - r).abs())
+    });
+    Fit { o, a, r, dev, iters, plane_dev }
+}
+
+fn show(label: &str, m: &Result<VolMesh, String>) {
+    match m {
+        Err(e) => println!("{label}: REFUSED {e}"),
+        Ok(m) => {
+            println!("{label}: nodes {} tets {} boundary {}", m.nodes.len(), m.tets.len(), m.boundary.len());
+            for (n, c) in names(m) {
+                let f = fit(m, n);
+                println!(
+                    "   {:?} tris {} plane_dev {:.2e} | cyl fit: R {:.12} axis ({:.6},{:.6},{:.6}) o ({:.6},{:.6},{:.6}) dev {:.2e} iters {}",
+                    n, c, f.plane_dev, f.r, f.a.x, f.a.y, f.a.z, f.o.x, f.o.y, f.o.z, f.dev, f.iters
+                );
+            }
+        }
+    }
+}
+
+fn main() {
+    // 1. Solid round bar r 5 L 50.
+    let bar = Profile { outer: circle(0.0, 0.0, 5.0, TAU, 0), holes: vec![] };
+    for (h, n) in [(5.0, Some(4)), (2.5, Some(4)), (2.5, Some(8))] {
+        show(&format!("round bar r5 L50 h {h} n {n:?}"), &extrude(&bar, 50.0, h, n));
+    }
+    // 2. Full annulus r 10..20, L 10.
+    let ann = Profile { outer: circle(0.0, 0.0, 20.0, TAU, 0), holes: vec![circle(0.0, 0.0, 10.0, -TAU, 1)] };
+    for (h, n) in [(5.0, Some(4)), (2.5, Some(8))] {
+        show(&format!("full annulus h {h} n {n:?}"), &extrude(&ann, 10.0, h, n));
+    }
+    // 3. Two-hole plate 80 x 30 x 5, holes r 5 at (15,15), (45,15).
+    let two = Profile { outer: lines(&[(0.0, 0.0), (80.0, 0.0), (80.0, 30.0), (0.0, 30.0)]), holes: vec![circle(15.0, 15.0, 5.0, -TAU, 4), circle(45.0, 15.0, 5.0, -TAU, 5)] };
+    show("two-hole plate h 5 n 4", &extrude(&two, 5.0, 5.0, Some(4)));
+    // 4. Lug 60 x 20 x 2, hole r 5 at (10, 10).
+    let lug = Profile { outer: lines(&[(0.0, 0.0), (60.0, 0.0), (60.0, 20.0), (0.0, 20.0)]), holes: vec![circle(10.0, 10.0, 5.0, -TAU, 4)] };
+    show("lug h 5 n 4", &extrude(&lug, 2.0, 5.0, Some(4)));
+    show("lug h 5 n 8", &extrude(&lug, 2.0, 5.0, Some(8)));
+    // 5. A revolved cone face (neither plane nor cylinder).
+    let cone = Profile { outer: lines(&[(5.0, 0.0), (10.0, 0.0), (8.0, 10.0), (5.0, 10.0)]), holes: vec![] };
+    let sw = Sweep::Revolve { profile: &cone, frame: Frame::WORLD, axis_o: Vec2::ZERO, axis_d: Vec2::Y, angle: TAU };
+    let f = SizeField { per_quarter_turn: Some(4), faces: vec![], grade: volmesh_core::DEFAULT_GRADE };
+    show("revolved cone ring", &mesh_sweep_sized(&sw, &MeshParams { h: 5.0, max_elements: 10_000_000 }, &f, T).map(|m| m.mesh).map_err(|e| format!("{e:?}")));
+    let quarter = {
+        let p = |x: f64, y: f64| Vec2::new(x, y);
+        let edges = vec![
+            Edge::Line { from: p(10.0, 0.0), to: p(20.0, 0.0), src: EntityId(0) },
+            Edge::Arc { arc: Arc2 { centre: p(0.0, 0.0), radius: 20.0, start: 0.0, sweep: FRAC_PI_2 }, src: EntityId(1) },
+            Edge::Line { from: p(0.0, 20.0), to: p(0.0, 10.0), src: EntityId(2) },
+            Edge::Arc { arc: Arc2 { centre: p(0.0, 0.0), radius: 10.0, start: FRAC_PI_2, sweep: -FRAC_PI_2 }, src: EntityId(3) },
+        ];
+        Profile { outer: Loop { edges, area: PI * 300.0 / 4.0 }, holes: vec![] }
+    };
+    show("quarter annulus h 5 (uniform)", &extrude(&quarter, 10.0, 5.0, None));
+    // 6. Cost of an existing study on the round bar (Fixed root, a shear force at the tip).
+    let mat = material_core::Library::builtin().get("steel-s235").unwrap().clone();
+    for (h, n) in [(5.0, Some(4)), (2.5, Some(4))] {
+        let m = extrude(&bar, 50.0, h, n).unwrap();
+        let nm = names(&m);
+        let start = nm.iter().find(|x| format!("{:?}", x.0.role).contains("CapStart")).unwrap().0;
+        let end = nm.iter().find(|x| format!("{:?}", x.0.role).contains("CapEnd")).unwrap().0;
+        for road in [Road::Envelope, Road::Pcg] {
+            let mut s = Study::new(&m, &mat, T);
+            s.road = road;
+            s.supports = vec![Support::Fixed { face: start }];
+            s.loads = vec![Load::Force { face: end, total: Vec3::new(0.0, -100.0, 0.0) }];
+            let t = Instant::now();
+            let r = run(&s).unwrap();
+            println!(
+                "round bar h {h} {road:?}: DOF {} bytes {} it {} residual {:.2e} time {:.0} ms",
+                r.cost.dofs, r.cost.bytes, r.cost.iterations, r.cost.residual, t.elapsed().as_secs_f64() * 1e3
+            );
+        }
+    }
+}

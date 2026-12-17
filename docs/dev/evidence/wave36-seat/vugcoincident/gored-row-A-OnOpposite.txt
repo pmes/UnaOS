@@ -1,0 +1,15 @@
+VUGCOINCIDENT go-red: row-A-OnOpposite
+mutation in unaos/libs/cad/brep_core/src/bool.rs:
+  old: (Op::Difference, 0, Class::Out | Class::OnOpposite) => Some(false),
+  new: (Op::Difference, 0, Class::Out) => Some(false),
+command: cargo test --offline --locked -p brep_core --test coincident --test bool --no-fail-fast
+rc=101
+failed tests (5):
+test overhang_open_slot_side_coplanar_cutter_and_twin_pockets ... FAILED
+test identical_and_wall_sharing_boxes_give_the_empty_brep_or_the_box ... FAILED
+test the_table_is_pinned_and_every_result_is_regularised ... FAILED
+test union_commutes_and_a_is_its_difference_united_with_its_common ... FAILED
+test five_rigid_motions_give_the_same_results ... FAILED
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: FAILED. 11 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+restored: sha256 5edd1deccdfcaab5d46b3ba41a2b134ba4f3feca7c7e841d4578c35b63260e8b == pre-mutation 5edd1deccdfcaab5d46b3ba41a2b134ba4f3feca7c7e841d4578c35b63260e8b: True

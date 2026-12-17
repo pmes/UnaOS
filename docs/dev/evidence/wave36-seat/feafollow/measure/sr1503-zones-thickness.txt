@@ -1,0 +1,75 @@
+stub L 10 h 5: 615 DOF, factor 303.7879 (0.0 s), product share 1.000 local true; diag 17.3 mm; inside nodes 0, hard nodes 82
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 9.3 mm]:
+    held + inside: 1.000 0.380 0.558 0.649 1.000 1.000
+    held only:     1.000 0.380 0.558 0.649 1.000 1.000
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+stub L 10 h 3.5: 1701 DOF, factor 287.6405 (0.2 s), product share 0.717 local true; diag 17.3 mm; inside nodes 0, hard nodes 162
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 9.7 mm]:
+    held + inside: 0.717 0.353 0.717 0.717 0.933 1.000
+    held only:     0.717 0.353 0.717 0.717 0.933 1.000
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+stub L 10 h 2.5: 4131 DOF, factor 282.3212 (0.8 s), product share 0.491 local false; diag 17.3 mm; inside nodes 0, hard nodes 306
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 9.8 mm]:
+    held + inside: 0.491 0.445 0.491 0.899 1.000 1.000
+    held only:     0.491 0.445 0.491 0.899 1.000 1.000
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+stub L 20 h 5: 1107 DOF, factor 445.0050 (0.1 s), product share 0.487 local false; diag 24.5 mm; inside nodes 0, hard nodes 82
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 9.7 mm]:
+    held + inside: 0.487 0.127 0.270 0.417 0.487 0.710
+    held only:     0.487 0.127 0.270 0.417 0.487 0.710
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+stub L 20 h 3.5: 3159 DOF, factor 436.2500 (0.5 s), product share 0.288 local false; diag 24.5 mm; inside nodes 0, hard nodes 162
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 9.8 mm]:
+    held + inside: 0.288 0.172 0.288 0.288 0.421 0.690
+    held only:     0.288 0.172 0.288 0.288 0.421 0.690
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+stub L 20 h 2.5: 7803 DOF, factor 433.4878 (1.6 s), product share 0.203 local false; diag 24.5 mm; inside nodes 0, hard nodes 306
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 9.9 mm]:
+    held + inside: 0.203 0.196 0.203 0.388 0.490 0.783
+    held only:     0.203 0.196 0.203 0.388 0.490 0.783
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+stub L 40 h 5: 2091 DOF, factor 475.6314 (0.3 s), product share 0.288 local false; diag 42.4 mm; inside nodes 0, hard nodes 82
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 9.7 mm]:
+    held + inside: 0.288 0.097 0.189 0.263 0.288 0.366
+    held only:     0.288 0.097 0.189 0.263 0.288 0.366
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+stub L 40 h 3.5: 6075 DOF, factor 471.5003 (0.9 s), product share 0.199 local false; diag 42.4 mm; inside nodes 0, hard nodes 162
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 9.8 mm]:
+    held + inside: 0.199 0.128 0.199 0.199 0.262 0.371
+    held only:     0.199 0.128 0.199 0.199 0.262 0.371
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+stub L 40 h 2.5: 15147 DOF, factor 470.3674 (2.5 s), product share 0.151 local false; diag 42.4 mm; inside nodes 0, hard nodes 306
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 9.9 mm]:
+    held + inside: 0.151 0.146 0.151 0.248 0.293 0.406
+    held only:     0.151 0.146 0.151 0.248 0.293 0.406
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+flange h 2.5: 24552 DOF, factor 17.2502 (7.4 s), product share 0.129 local false; diag 51.0 mm; inside nodes 96, hard nodes 248
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 8.4 mm]:
+    held + inside: 0.129 0.115 0.188 0.257 0.337 0.463
+    held only:     0.040 0.026 0.040 0.053 0.066 0.093
+    inside only:   0.090 0.090 0.150 0.211 0.291 0.416
+flange h 2: 40098 DOF, factor 17.1100 (12.9 s), product share 0.128 local false; diag 51.0 mm; inside nodes 120, hard nodes 326
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 8.5 mm]:
+    held + inside: 0.128 0.139 0.179 0.270 0.326 0.458
+    held only:     0.031 0.031 0.037 0.052 0.063 0.094
+    inside only:   0.097 0.109 0.144 0.225 0.281 0.408
+flange h 1.5: 93555 DOF, factor 16.9616 (31.4 s), product share 0.101 local false; diag 51.0 mm; inside nodes 162, hard nodes 567
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 8.5 mm]:
+    held + inside: 0.101 0.125 0.197 0.259 0.339 0.453
+    held only:     0.023 0.023 0.038 0.053 0.068 0.091
+    inside only:   0.079 0.102 0.161 0.213 0.290 0.406
+column h 10: 1599 DOF, factor 10.8486 (0.1 s), product share 0.093 local false; diag 200.5 mm; inside nodes 0, hard nodes 13
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 8.7 mm]:
+    held + inside: 0.093 -0.000 -0.000 0.030 0.036 0.065
+    held only:     0.093 -0.000 -0.000 0.030 0.036 0.065
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+column h 7: 4425 DOF, factor 10.8210 (0.5 s), product share 0.065 local false; diag 200.5 mm; inside nodes 0, hard nodes 25
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 9.4 mm]:
+    held + inside: 0.065 -0.000 0.022 0.031 0.043 0.065
+    held only:     0.065 -0.000 0.022 0.031 0.043 0.065
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+column h 5: 9963 DOF, factor 10.8110 (1.3 s), product share 0.046 local false; diag 200.5 mm; inside nodes 0, hard nodes 41
+  share at r = [touching, centroid within 0.2 / 0.3 / 0.4 / 0.5 / 0.7 of the principal thickness 9.7 mm]:
+    held + inside: 0.046 0.016 0.032 0.041 0.046 0.065
+    held only:     0.046 0.016 0.032 0.041 0.046 0.065
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000

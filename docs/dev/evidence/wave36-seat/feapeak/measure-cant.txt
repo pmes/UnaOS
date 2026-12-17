@@ -1,0 +1,8 @@
+load-gate: load 4.51 at 18:05:22
+
+running 1 test
+[release] cant h 10 q 0: DOF 819 peak 56.00531 at (0.00,10.00,10.00) on_support true | peak_gap +1.2487e-1 patch_gap 2.7753e-1 local +6.6140e-2 | solve 0.01 s local 0.03 s | energy 9.870137 rho 0.1330
+[release] cant h 5 q 0: DOF 5043 peak 60.89883 at (0.00,0.00,5.00) on_support true | peak_gap -7.3972e-3 patch_gap 9.2908e-2 local +8.6120e-4 | solve 0.11 s local 0.77 s | energy 9.969024 rho 0.0505
+[release] cant h 2.5 q 0: DOF 37179 peak 60.68129 at (6.25,0.00,2.50) on_support true | peak_gap +2.9437e-1 patch_gap 5.3107e-2 local +6.2300e-2 | solve 6.38 s local 11.53 s | energy 9.997142 rho 0.0295
+test peak has been running for over 60 seconds
+exit=124

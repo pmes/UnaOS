@@ -1,0 +1,24 @@
+load-gate: load 4.09 at 22:10:34 (release)
+
+running 1 test
+test probe ... [release] holes3: grade 1.6
+[release] holes3 h 5 q 4: general stats: mesh: 43171 nodes (5895 corners), 29078 T10, dihedral 5.04 .. 173.31 deg, min face angle 20.21 deg, volume 9623.013842 mm3 (body 9623.008882); 8 round(s), 328 quality insertions, 54 relocations, 1 peeled, 5 untangling moves, 62 bad left
+[release] holes3: restart log: [("protection vertex", 2, 0.6007427056936265), ("protection vertex", 2, 0.5852709660483809), ("protection vertex", 2, 0.5711904495603672), ("protection vertex", 4, 0.5808184081914272), ("protection vertex", 2, 0.5868974103023383), ("tiling", 2, 0.36215905148488475), ("tiling", 2, 0.3901555407910797)]
+[release] holes3 h 5 q 4: MESH 3.227 s, 29078 tets, 43171 nodes, heap peak 19 MB
+[release] holes3: region 0..4 mm from a hole axis: 21879 tets, mean edge 0.783 mm
+[release] holes3: region 4..8 mm from a hole axis: 5582 tets, mean edge 1.726 mm
+[release] holes3: region 8..15 mm from a hole axis: 435 tets, mean edge 3.409 mm
+[release] holes3: region 15..30 mm from a hole axis: 548 tets, mean edge 3.491 mm
+[release] holes3: region 30..inf mm from a hole axis: 634 tets, mean edge 3.294 mm
+[release] holes3: segments round the hole's y = 0 rim: 30
+[release] holes3 h 5 q 4: RUN jac: 59.796 s, heap peak 192 MB, Cost.bytes 192 MB, DOF 129513, road Pcg, iterations 3388, residual 9.72e-10, energy 9.995874, peak vm 90.193
+[release] holes3 h 5 q 4: RUN ic0: 1.003 s, heap peak 228 MB: refused Solve: IcBreakdown: the incomplete Cholesky preconditioner met the pivot -136373.317687244 at row 22459 (it can on a sound body); set the study's preconditioner to Jacobi3
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 64.04s
+
+
+real	1m4.043s
+user	1m3.294s
+sys	0m0.261s
+exit=0

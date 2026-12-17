@@ -1,0 +1,16 @@
+load-gate: load 3.94 at 22:08:58 (release)
+
+running 1 test
+test probe ... [release] box15: grade 1.3
+[release] box15 h 3.3333333333333335 q 4: general stats: mesh: 14846 nodes (2150 corners), 9401 T10, dihedral 10.02 .. 165.17 deg, min face angle 25.02 deg, volume 15000.000000 mm3 (body 15000.000000); 5 round(s), 82 quality insertions, 8 relocations, 0 peeled, 0 untangling moves, 11 bad left
+[release] box15: restart log: [("tiling", 2, 1.6431770682411133), ("tiling", 4, 1.5880818995661445), ("tiling", 2, 1.5516030984888498), ("tiling", 2, 1.6397680931963077)]
+[release] box15 h 3.3333333333333335 q 4: MESH 1.621 s, 9401 tets, 14846 nodes, heap peak 6 MB
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.62s
+
+
+real	0m1.626s
+user	0m1.591s
+sys	0m0.004s
+exit=0

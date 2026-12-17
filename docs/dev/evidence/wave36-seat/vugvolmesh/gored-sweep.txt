@@ -1,0 +1,23 @@
+GO-RED sweep: tests/sweep.rs
+mutation in src/sweep.rs:
+  - [id(i, k), id(j, k), id(l, k), id(l, k1)],
+  + [id(i, k), id(j, k), id(l, k), id(j, k1)],
+command: cargo test --offline --locked -p volmesh_core --test sweep -- --test-threads=1
+rc=101
+test cantilever_bar ... FAILED
+test hemisphere_revolved ... FAILED
+test plate_with_a_hole_quarter_model ... FAILED
+test stepped_shaft_revolved ... FAILED
+test the_sweep_map_agrees_with_brep_at_the_profile_vertices ... FAILED
+test thick_cylinder_extruded_annulus ... FAILED
+test thick_cylinder_revolved ... FAILED
+thread 'cantilever_bar' (17268) panicked at unaos/libs/cad/volmesh_core/tests/sweep.rs:51:74:
+thread 'hemisphere_revolved' (17283) panicked at unaos/libs/cad/volmesh_core/tests/sweep.rs:51:74:
+thread 'plate_with_a_hole_quarter_model' (17285) panicked at unaos/libs/cad/volmesh_core/tests/sweep.rs:51:74:
+thread 'stepped_shaft_revolved' (17293) panicked at unaos/libs/cad/volmesh_core/tests/sweep.rs:51:74:
+thread 'the_sweep_map_agrees_with_brep_at_the_profile_vertices' (17294) panicked at unaos/libs/cad/volmesh_core/tests/sweep.rs:322:84:
+thread 'thick_cylinder_extruded_annulus' (17295) panicked at unaos/libs/cad/volmesh_core/tests/sweep.rs:51:74:
+thread 'thick_cylinder_revolved' (17296) panicked at unaos/libs/cad/volmesh_core/tests/sweep.rs:51:74:
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+error: test failed, to rerun pass `-p volmesh_core --test sweep`
+restored: sha256 before 67117003f216077c4185fc67e357f9242a308b47d3a19f678e621129be58afde after 67117003f216077c4185fc67e357f9242a308b47d3a19f678e621129be58afde identical=True

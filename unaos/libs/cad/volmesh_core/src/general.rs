@@ -1,0 +1,1165 @@
+//! CHARTER: Vug (CODEX §2, 3D) — shared-core: volmesh_core's general road (VUGVOLGENERAL, LEDGER SR1341): a
+//! conforming tetrahedral mesh of any validated body whose faces are planes and cylinder uv-rectangles.
+//!
+//! Conforming Delaunay on a fixed, exact surface with protecting balls (Shewchuk, "Tetrahedral mesh generation by
+//! Delaunay refinement", SoCG 1998; Cheng, Dey & Shewchuk, Delaunay Mesh Generation, CRC 2012; both recalled). Each ROUND:
+//! 1. the surface (surface.rs): the body read (supported surfaces and curves, face corners, then edge dihedrals), edge
+//!    chains, face meshes, chains reconciled;
+//! 2. PROTECTION: no node of another face strictly inside a face triangle's equatorial ball, and no triangle of a face
+//!    sharing no edge with it (an opposite wall) nearer the ball's centre than its radius; a violation adds size sources
+//!    (RESTART_GAP x the measured gap, within 5 % .. 75 % of the triangle's longest edge) and the round restarts;
+//! 3. interior points: the leaf centres and corners of an octree over the body's box (FEAROUNDHOLE SR1408: a leaf split
+//!    while its side is past the field AT ITS CENTRE, [`Octree::Centre`]; SR1341's rule, past the field's Lipschitz lower
+//!    bound over the leaf, h(c) − (grade − 1) 0.866 side, [`Octree::LowerBound`], meshed near a small hole at 0.35 to
+//!    0.69 of the field's own size: the round-hole cantilever 27,312 tetrahedra against 20,851; a uniform field is the
+//!    same under both, the bound clamped to h), kept when brep_core's `point_in_solid` says Inside and the point is
+//!    outside every surface triangle's CLOSED equatorial ball (THE CAP LEMMA: a sphere through a triangle's circle,
+//!    centred on one side, meets the other side only inside the equatorial ball; so a point outside that ball is never
+//!    in both circumspheres of the tetrahedra sharing the triangle, and Bowyer-Watson never removes the triangle);
+//! 4. del3.rs's Delaunay tetrahedralization of the surface nodes and the interior points;
+//! 5. CONFORMITY, VERIFIED: each face's triangles grouped into tie groups (adjacent triangles coplanar and cocircular by
+//!    exact orient3d / insphere); each group must be tiled by Delaunay faces among its own nodes (area equal); a group
+//!    not tiled adds a size source and the round restarts;
+//! 6. inside / outside by exact parity (a flood from the super tetrahedron, flipping across a surface face);
+//! 7. the QUALITY pass: an inside tetrahedron with radius-edge ratio past RADIUS_EDGE or a dihedral angle under
+//!    QUALITY_DIHEDRAL_DEG gets its circumcentre inserted when that point lies in an inside tetrahedron, by CONSTRAINED
+//!    Bowyer-Watson (the cavity never crosses a surface face, so the surface stays exact; a cavity a surface face leaves
+//!    not star-shaped skips the point); the
+//!    sliver step then moves interior vertices of the inside tetrahedra still under it (`relocate`) and peels a chord
+//!    sliver of a cylinder face out of the inside (`peel`); an element still under MIN_GENERAL_DIHEDRAL_DEG after both
+//!    adds a source (half its longest edge) and the round restarts, and at MAX_ROUNDS refuses `Aspect` naming it;
+//!    a curved element its surface mid nodes invert has its interior vertices moved until its T10 is positive
+//!    (`untangle`, keeping the floor);
+//! 8. T10 nodes (a chain segment's mid node the curve's parametric midpoint, a cylinder face edge's the unrolled
+//!    midpoint on the cylinder, else straight), `t10_check` on every element (an inverted curved element adds a source
+//!    and the round restarts), and every boundary triangle named by the face mesh it came from.
+//! Every loop is bounded (MAX_RECONCILE, the round count, the walk, the budget's cap); `NotConforming` names the last
+//! place a round failed.
+
+use crate::del3::{Del, Insert, NONE};
+use crate::quadratic::{TET_EDGES, t10_check, t10_det};
+use crate::rule::tet_points;
+use crate::stats::dihedrals;
+use crate::surface::{self, Field3, SurfMesh};
+use crate::{
+    BoundaryTri, ESTIMATE_SLACK, GeneralMesh, GeneralStats, MIN_GENERAL_DIHEDRAL_DEG, MeshParams, QUALITY_DIHEDRAL_DEG,
+    RADIUS_EDGE, Refusal, SizeField, VolMesh,
+};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use alloc::vec;
+use alloc::vec::Vec;
+use brep_core::{Brep, Surface, Where, point_in_solid};
+use core::f64::consts::{PI, TAU};
+use geom_core::{Predicate, Tol, Vec3, insphere, orient3d};
+
+/// The estimate grid: GRID^3 cells over the body's box.
+const GRID: usize = 24;
+/// A restart's size over the gap it must clear (a modelling bound: under sqrt 3, Ruppert's circumradius bound).
+const RESTART_GAP: f64 = 1.5;
+
+/// A surface triangle's equatorial ball: centre, squared radius.
+#[derive(Clone, Copy)]
+struct Ball {
+    c: Vec3,
+    r2: f64,
+}
+
+fn tri_ball(a: Vec3, b: Vec3, c: Vec3) -> Ball {
+    let (u, v) = (b - a, c - a);
+    let w = u.cross(v);
+    let den = 2.0 * w.mag_sq();
+    let o = a + (w.cross(u) * v.mag_sq() + v.cross(w) * u.mag_sq()) / den;
+    Ball { c: o, r2: (a - o).mag_sq() }
+}
+
+/// A uniform grid of balls for point queries.
+struct BallGrid {
+    lo: Vec3,
+    cell: f64,
+    n: [i64; 3],
+    cells: BTreeMap<[i64; 3], Vec<u32>>,
+    balls: Vec<Ball>,
+}
+
+impl BallGrid {
+    fn new(balls: Vec<Ball>, lo: Vec3, hi: Vec3) -> BallGrid {
+        let mut rs: Vec<f64> = balls.iter().map(|b| libm::sqrt(b.r2)).collect();
+        rs.sort_by(|a, b| a.total_cmp(b));
+        let med = rs.get(rs.len() / 2).copied().unwrap_or(1.0).max(1e-9);
+        let ext = (hi.x - lo.x).max(hi.y - lo.y).max(hi.z - lo.z).max(1e-9);
+        let cell = (2.0 * med).max(ext / 256.0);
+        let n = [((hi.x - lo.x) / cell) as i64 + 1, ((hi.y - lo.y) / cell) as i64 + 1, ((hi.z - lo.z) / cell) as i64 + 1];
+        let mut g = BallGrid { lo, cell, n, cells: BTreeMap::new(), balls: Vec::new() };
+        for (i, b) in balls.iter().enumerate() {
+            let r = libm::sqrt(b.r2);
+            let a = g.key(b.c - Vec3::new(r, r, r));
+            let z = g.key(b.c + Vec3::new(r, r, r));
+            for x in a[0]..=z[0] {
+                for y in a[1]..=z[1] {
+                    for w in a[2]..=z[2] {
+                        g.cells.entry([x, y, w]).or_default().push(i as u32);
+                    }
+                }
+            }
+        }
+        g.balls = balls;
+        g
+    }
+    fn key(&self, p: Vec3) -> [i64; 3] {
+        let k = |v: f64, o: f64, n: i64| (libm::floor((v - o) / self.cell) as i64).clamp(-1, n);
+        [k(p.x, self.lo.x, self.n[0]), k(p.y, self.lo.y, self.n[1]), k(p.z, self.lo.z, self.n[2])]
+    }
+    /// The balls whose box holds p.
+    fn near(&self, p: Vec3) -> &[u32] {
+        self.cells.get(&self.key(p)).map(|v| &v[..]).unwrap_or(&[])
+    }
+    /// The balls whose cells meet the box [a, b], each once, ascending.
+    fn in_box(&self, a: Vec3, b: Vec3) -> Vec<u32> {
+        let (ka, kb) = (self.key(a), self.key(b));
+        let mut out: Vec<u32> = Vec::new();
+        for x in ka[0]..=kb[0] {
+            for y in ka[1]..=kb[1] {
+                for z in ka[2]..=kb[2] {
+                    if let Some(v) = self.cells.get(&[x, y, z]) {
+                        out.extend_from_slice(v);
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+    /// Whether p lies in the CLOSED ball of any (a relative 1e-9 margin outward).
+    fn protected(&self, p: Vec3) -> bool {
+        self.near(p).iter().any(|&i| {
+            let b = self.balls[i as usize];
+            (p - b.c).mag_sq() <= b.r2 * (1.0 + 1e-9)
+        })
+    }
+}
+
+fn bbox(pts: &[Vec3]) -> (Vec3, Vec3) {
+    let (mut lo, mut hi) = (pts[0], pts[0]);
+    for p in pts {
+        lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+        hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+    }
+    (lo, hi)
+}
+
+fn longest(a: Vec3, b: Vec3, c: Vec3) -> f64 {
+    (a - b).mag().max((b - c).mag()).max((c - a).mag())
+}
+
+/// The radius-edge ratio and the smallest dihedral (degrees) of a tetrahedron.
+fn quality(p: [Vec3; 4]) -> (f64, f64, f64) {
+    let (u, v, w) = (p[1] - p[0], p[2] - p[0], p[3] - p[0]);
+    let den = 2.0 * u.dot(v.cross(w));
+    let c = (v.cross(w) * u.mag_sq() + w.cross(u) * v.mag_sq() + u.cross(v) * w.mag_sq()) / den;
+    let r = c.mag();
+    let mut lmin = f64::INFINITY;
+    for &(i, j) in &TET_EDGES {
+        lmin = lmin.min((p[i] - p[j]).mag());
+    }
+    let (mut dmin, mut dmax) = (180.0f64, 0.0f64);
+    for d in dihedrals(p) {
+        dmin = dmin.min(d.to_degrees());
+        dmax = dmax.max(d.to_degrees());
+    }
+    (r / lmin, dmin, dmax)
+}
+
+/// The a-priori element estimate: ESTIMATE_SLACK x the sum over the GRID^3 cells whose centre is not Outside of the
+/// cell volume over a regular tetrahedron of edge h_lo (h_lo the field's Lipschitz lower bound on the cell).
+fn estimate(b: &Brep, f: &Field3, lo: Vec3, hi: Vec3, tol: Tol) -> u64 {
+    let d = (hi - lo) / GRID as f64;
+    let half = 0.5 * d.mag();
+    let reg = 1.0 / (6.0 * libm::sqrt(2.0));
+    let mut sum = 0.0;
+    for i in 0..GRID {
+        for j in 0..GRID {
+            for k in 0..GRID {
+                let c = lo + Vec3::new(d.x * (i as f64 + 0.5), d.y * (j as f64 + 0.5), d.z * (k as f64 + 0.5));
+                if matches!(point_in_solid(b, c, tol), Ok(Where::Outside)) {
+                    continue;
+                }
+                let h = (f.at(c) - f.beta * half).max(f.min);
+                sum += d.x * d.y * d.z / (reg * h * h * h);
+            }
+        }
+    }
+    let est = libm::ceil(ESTIMATE_SLACK * sum);
+    if !(est < 1.8e19) { u64::MAX } else { est as u64 }
+}
+
+/// The interior points (module doc step 3), in the octree's depth-first order. Positions are integers in units of
+/// 2^-DEPTH of the root cube's side, converted by ONE formula, so a leaf's centre and a smaller leaf's corner at the same
+/// place are the same point bit for bit (and deduplicated on the integers).
+fn interior(b: &Brep, f: &Field3, grid: &BallGrid, lo: Vec3, hi: Vec3, cap: usize, octree: Octree, tol: Tol) -> Result<Vec<Vec3>, Refusal> {
+    const DEPTH: u32 = 40;
+    let side = (hi.x - lo.x).max(hi.y - lo.y).max(hi.z - lo.z);
+    let unit = side / (1u64 << DEPTH) as f64;
+    let at = |k: [u64; 3]| lo + Vec3::new(k[0] as f64 * unit, k[1] as f64 * unit, k[2] as f64 * unit);
+    let mut leaves: Vec<([u64; 3], u64)> = Vec::new();
+    let mut stack: Vec<([u64; 3], u64)> = vec![([0, 0, 0], 1u64 << DEPTH)];
+    while let Some((o, s)) = stack.pop() {
+        let c = at([o[0] + s / 2, o[1] + s / 2, o[2] + s / 2]);
+        let len = s as f64 * unit;
+        let h = match octree {
+            Octree::Centre => f.at(c).max(f.min),
+            Octree::LowerBound => (f.at(c) - f.beta * len * 0.8660254037844386).max(f.min),
+        };
+        if len > h && s >= 4 {
+            let half = s / 2;
+            for k in (0..8u64).rev() {
+                stack.push(([o[0] + (k & 1) * half, o[1] + ((k >> 1) & 1) * half, o[2] + ((k >> 2) & 1) * half], half));
+            }
+        } else {
+            leaves.push((o, s));
+            if leaves.len() > cap {
+                return Err(Refusal::TooLarge { elements: leaves.len() as u64, budget: cap as u64 });
+            }
+        }
+    }
+    let mut seen: BTreeSet<[u64; 3]> = BTreeSet::new();
+    let mut out = Vec::new();
+    for (o, s) in leaves {
+        let mut cand = vec![[o[0] + s / 2, o[1] + s / 2, o[2] + s / 2]];
+        for k in 0..8u64 {
+            cand.push([o[0] + (k & 1) * s, o[1] + ((k >> 1) & 1) * s, o[2] + ((k >> 2) & 1) * s]);
+        }
+        for k in cand {
+            if !seen.insert(k) {
+                continue;
+            }
+            let p = at(k);
+            if grid.protected(p) {
+                continue;
+            }
+            if matches!(point_in_solid(b, p, tol), Ok(Where::Inside)) {
+                out.push(p);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The face triangles' tie groups: unions of adjacent triangles of one face that are coplanar and cocircular.
+fn tie_groups(s: &SurfMesh) -> Result<Vec<Vec<usize>>, Refusal> {
+    let n = s.tris.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    let mut by_edge: BTreeMap<(u32, u32, u32), Vec<usize>> = BTreeMap::new();
+    for (k, &(f, t)) in s.tris.iter().enumerate() {
+        for i in 0..3 {
+            let (a, b) = (t[i], t[(i + 1) % 3]);
+            by_edge.entry((f, a.min(b), a.max(b))).or_default().push(k);
+        }
+    }
+    for (&(_, a, b), ks) in &by_edge {
+        if ks.len() != 2 {
+            continue;
+        }
+        let (t1, t2) = (s.tris[ks[0]].1, s.tris[ks[1]].1);
+        let c = *t1.iter().find(|&&x| x != a && x != b).ok_or(Refusal::Undecidable)?;
+        let d = *t2.iter().find(|&&x| x != a && x != b).ok_or(Refusal::Undecidable)?;
+        let (pa, pb, pc, pd) = (s.pos[a as usize], s.pos[b as usize], s.pos[c as usize], s.pos[d as usize]);
+        if orient3d(pa, pb, pc, pd) != Predicate::Zero {
+            continue;
+        }
+        let nrm = (pb - pa).cross(pc - pa);
+        let e = pa + nrm * ((pb - pa).mag() / nrm.mag());
+        if matches!(orient3d(pa, pb, pc, e), Predicate::Zero | Predicate::Uncertain(_)) {
+            continue;
+        }
+        if insphere(pa, pb, pc, e, pd) == Predicate::Zero {
+            let (ra, rb) = (root(&mut parent, ks[0]), root(&mut parent, ks[1]));
+            parent[ra] = rb;
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for k in 0..n {
+        let r = root(&mut parent, k);
+        groups.entry(r).or_default().push(k);
+    }
+    Ok(groups.into_values().collect())
+}
+
+fn area3(a: Vec3, b: Vec3, c: Vec3) -> f64 {
+    0.5 * (b - a).cross(c - a).mag()
+}
+
+/// What one round produced.
+enum Round {
+    Done(GeneralMesh),
+    /// Restart with these sources (point, size), the first where it failed, and which check failed.
+    Again(Vec<(Vec3, f64)>, &'static str),
+}
+
+/// FEAROUNDHOLE (LEDGER SR1408): how the interior octree (module doc step 3) decides a leaf is small enough.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Octree {
+    /// Split while the leaf's side exceeds the field at its centre (the default since SR1408).
+    Centre,
+    /// SR1341's rule: split while the side exceeds the field's Lipschitz lower bound over the leaf. Kept so a study can
+    /// be compared with the finer mesh it gave (doc_core's tests/study_round_fine.rs); no default road takes it.
+    LowerBound,
+}
+
+/// FEAROUNDHOLE (LEDGER SR1408): the general road's options: the restart rounds (`crate::MAX_ROUNDS` by default) and the
+/// octree rule ([`Octree::Centre`] by default).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GeneralOptions {
+    pub max_rounds: u32,
+    pub octree: Octree,
+}
+
+impl Default for GeneralOptions {
+    fn default() -> Self {
+        GeneralOptions { max_rounds: crate::MAX_ROUNDS, octree: Octree::Centre }
+    }
+}
+
+/// FEAROUNDHOLE (LEDGER SR1408): where the general road is, as [`mesh_general_watched`] reports it: the round and the
+/// step in words ("the surface", "inserting points", "quality", "quadratic nodes").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshProgress {
+    pub round: u32,
+    pub step: &'static str,
+}
+
+/// Mesh `body` by the general road under `field`, `params.h` the far field: [`crate::mesh_general`] is this with
+/// `crate::MAX_ROUNDS`; a smaller `max_rounds` reaches `NotConforming` sooner (the termination test).
+pub fn mesh_general_rounds(body: &Brep, params: &MeshParams, field: &SizeField, max_rounds: u32, tol: Tol) -> Result<GeneralMesh, Refusal> {
+    mesh_general_watched(body, params, field, GeneralOptions { max_rounds, octree: Octree::Centre }, tol, &mut |_| true)
+}
+
+/// FEAROUNDHOLE (LEDGER SR1408): the general road with its options and a watch asked at each round's start and steps,
+/// every 1,024 points inserted and every 1,024 quality candidates; false stops it: `Refusal::Stopped { round }`, every
+/// buffer dropped (no thread). A watch that always continues gives the mesh [`mesh_general_rounds`] gives.
+pub fn mesh_general_watched(
+    body: &Brep,
+    params: &MeshParams,
+    field: &SizeField,
+    opts: GeneralOptions,
+    tol: Tol,
+    watch: &mut dyn FnMut(MeshProgress) -> bool,
+) -> Result<GeneralMesh, Refusal> {
+    let max_rounds = opts.max_rounds;
+    let h = params.h;
+    if !(h.is_finite() && h > 0.0) {
+        return Err(Refusal::BadParam("h"));
+    }
+    if params.max_elements == 0 {
+        return Err(Refusal::BadParam("budget"));
+    }
+    if !(field.grade.is_finite() && field.grade > 1.0) {
+        return Err(Refusal::BadParam("grade"));
+    }
+    if matches!(field.per_quarter_turn, Some(n) if n < 2) {
+        return Err(Refusal::BadParam("per_quarter_turn"));
+    }
+    if !(h > tol.lin) {
+        return Err(Refusal::SizeBelowTol { size: h });
+    }
+    for fs in &field.faces {
+        if fs.h.is_nan() || fs.h == f64::INFINITY {
+            return Err(Refusal::BadParam("face size"));
+        }
+        if !(fs.h > tol.lin) {
+            return Err(Refusal::SizeBelowTol { size: fs.h });
+        }
+    }
+    surface::check_body(body, tol)?;
+    let mut f = surface::resolve(body, h, field, tol)?;
+    let doms: Vec<_> = (0..body.faces.len()).map(|i| surface::face_dom(body, i, tol)).collect::<Result<_, _>>()?;
+    surface::check_corners(body, &doms)?;
+    surface::check_edges(body, tol)?;
+    let vpos: Vec<Vec3> = body.vertices.iter().map(|v| v.p).collect();
+    let (mut lo, mut hi) = bbox(&vpos);
+    for e in &body.edges {
+        for k in 0..=16 {
+            let p = e.curve.point(e.t0 + (e.t1 - e.t0) * k as f64 / 16.0);
+            lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+    }
+    let est = estimate(body, &f, lo, hi, tol);
+    if est > params.max_elements {
+        return Err(Refusal::TooLarge { elements: est, budget: params.max_elements });
+    }
+    let body_volume = brep_core::properties(body, tol)?.volume;
+    let mut last = lo;
+    let mut log: Vec<(&'static str, u32, f64)> = Vec::new();
+    for round in 1..=max_rounds {
+        if !watch(MeshProgress { round, step: "starting a round" }) {
+            return Err(Refusal::Stopped { round });
+        }
+        match one_round(body, params, &f, &doms, lo, hi, body_volume, round, opts.octree, tol, watch)? {
+            Round::Done(mut m) => {
+                m.stats.estimate = est;
+                m.log = log;
+                return Ok(m);
+            }
+            Round::Again(src, why) => {
+                log.push((why, src.len() as u32, src.iter().map(|x| x.1).fold(f64::INFINITY, f64::min)));
+                // A restart must name somewhere to refine: an empty list would repeat the round unchanged.
+                let Some(first) = src.first() else { return Err(Refusal::NotConforming { rounds: round, at: last }) };
+                last = first.0;
+                for (p, s) in src {
+                    if !(s > tol.lin) {
+                        return Err(Refusal::NotConforming { rounds: round, at: p });
+                    }
+                    f.add_point(p, s);
+                }
+            }
+        }
+    }
+    Err(Refusal::NotConforming { rounds: max_rounds, at: last })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn one_round(
+    body: &Brep,
+    params: &MeshParams,
+    f: &Field3,
+    doms: &[surface::FaceDom],
+    lo: Vec3,
+    hi: Vec3,
+    body_volume: f64,
+    round: u32,
+    octree: Octree,
+    tol: Tol,
+    watch: &mut dyn FnMut(MeshProgress) -> bool,
+) -> Result<Round, Refusal> {
+    let mut ask = |step: &'static str| if watch(MeshProgress { round, step }) { Ok(()) } else { Err(Refusal::Stopped { round }) };
+    let max = params.max_elements;
+    let cap = usize::try_from(max.saturating_mul(4).saturating_add(4096)).unwrap_or(usize::MAX);
+    // 1. The surface.
+    let s = surface::mesh_surface(body, doms, f, max, tol)?;
+    ask("the surface")?;
+    // 2. Protection.
+    let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
+    let grid = BallGrid::new(balls.clone(), lo, hi);
+    let mut again: Vec<(Vec3, f64)> = Vec::new();
+    let mut nv = 0usize;
+    // The faces each node lies on (a chain node on every face of its edge).
+    let mut on: Vec<Vec<u32>> = vec![Vec::new(); s.pos.len()];
+    for &(fc, t) in &s.tris {
+        for &v in &t {
+            if !on[v as usize].contains(&fc) {
+                on[v as usize].push(fc);
+            }
+        }
+    }
+    for (v, &p) in s.pos.iter().enumerate() {
+        for &bi in grid.near(p) {
+            let (fc, t) = s.tris[bi as usize];
+            // A node of the triangle's own face is the face mesh's business (Ruppert's 2D Delaunay; a cylinder's chord
+            // triangles are then held by the tiling check against the 3D Delaunay, step 5).
+            if t.contains(&(v as u32)) || on[v].contains(&fc) {
+                continue;
+            }
+            let b = balls[bi as usize];
+            if (p - b.c).mag_sq() < b.r2 * (1.0 - 1e-9) {
+                // The size that clears it: the triangle's circumradius (at most h / sqrt 3 under Ruppert's size test)
+                // under the node's distance to its plane: h = RESTART_GAP x that gap (under sqrt 3, a margin for the
+                // grading between sources), between 5 % and 75 % of the triangle's longest edge.
+                let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
+                let nrm = (pb - pa).cross(pc - pa);
+                let gap = libm::fabs((p - pa).dot(nrm)) / nrm.mag();
+                let l = longest(pa, pb, pc);
+                let h = (RESTART_GAP * gap).clamp(0.05 * l, 0.75 * l);
+                again.push(((pa + pb + pc) / 3.0, h));
+                again.push((p, h));
+                nv += 1;
+            }
+        }
+    }
+    // The same, against whole triangles of faces sharing no edge with the triangle's own face (an opposite wall, a
+    // nearby feature): the distance from the ball's centre to the nearest such triangle under the radius.
+    let mut adj: BTreeSet<(u32, u32)> = BTreeSet::new();
+    {
+        let mut by_edge: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for (fi, _) in body.faces.iter().enumerate() {
+            for lp in body.face_loops(fi as u32) {
+                for &ce in &body.loops[lp as usize].coedges {
+                    by_edge.entry(body.coedges[ce as usize].edge).or_default().push(fi as u32);
+                }
+            }
+        }
+        for fs in by_edge.values() {
+            for &a in fs {
+                for &b in fs {
+                    adj.insert((a, b));
+                }
+            }
+        }
+    }
+    let bound: Vec<Ball> = s
+        .tris
+        .iter()
+        .map(|&(_, t)| {
+            let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
+            let c = (pa + pb + pc) / 3.0;
+            Ball { c, r2: (pa - c).mag_sq().max((pb - c).mag_sq()).max((pc - c).mag_sq()) }
+        })
+        .collect();
+    let tgrid = BallGrid::new(bound, lo, hi);
+    for (k, &(fk, t)) in s.tris.iter().enumerate() {
+        let b = balls[k];
+        let r = libm::sqrt(b.r2);
+        for u in tgrid.in_box(b.c - Vec3::new(r, r, r), b.c + Vec3::new(r, r, r)) {
+            let (fu, tu) = s.tris[u as usize];
+            if fu == fk || adj.contains(&(fu, fk)) {
+                continue;
+            }
+            let (qa, qb, qc) = (s.pos[tu[0] as usize], s.pos[tu[1] as usize], s.pos[tu[2] as usize]);
+            let Ok((q, _)) = geom_core::closest_point_triangle(b.c, qa, qb, qc, tol) else { continue };
+            let gap = (q - b.c).mag();
+            if gap < r * (1.0 - 1e-9) {
+                let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
+                let l = longest(pa, pb, pc);
+                let h = (RESTART_GAP * gap).clamp(0.05 * l, 0.75 * l);
+                again.push(((pa + pb + pc) / 3.0, h));
+                again.push((q, h));
+            }
+        }
+    }
+    if !again.is_empty() {
+        again.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.0.y.total_cmp(&b.0.y)).then(a.0.z.total_cmp(&b.0.z)).then(a.1.total_cmp(&b.1)));
+        again.dedup_by(|a, b| a.0 == b.0);
+        let why = if nv > 0 { "protection vertex" } else { "protection wall" };
+        return Ok(Round::Again(again, why));
+    }
+    // 3. Interior points; 4. Delaunay.
+    let inner = interior(body, f, &grid, lo, hi, cap, octree, tol)?;
+    let mut d = Del::new(lo, hi, cap)?;
+    for (k, &p) in s.pos.iter().enumerate() {
+        if k % 1024 == 0 {
+            ask("inserting points")?;
+        }
+        match d.insert(p)? {
+            Insert::New(id) if id == k as u32 + 4 => {}
+            Insert::Full => return Err(Refusal::TooLarge { elements: d.live as u64, budget: max }),
+            _ => return Err(Refusal::Undecidable),
+        }
+    }
+    let mut interior_points = 0u32;
+    for (k, &p) in inner.iter().enumerate() {
+        if k % 1024 == 0 {
+            ask("inserting points")?;
+        }
+        match d.insert(p)? {
+            Insert::New(_) => interior_points += 1,
+            Insert::Duplicate(_) | Insert::Blocked => {}
+            Insert::Full => return Err(Refusal::TooLarge { elements: d.live as u64, budget: max }),
+        }
+    }
+    // 5. Conformity by tie groups.
+    let faces = d.faces();
+    let gid = |v: u32| v + 4;
+    let mut surf: BTreeMap<[u32; 3], u32> = BTreeMap::new();
+    for g in tie_groups(&s)? {
+        let face = s.tris[g[0]].0;
+        let mut verts: Vec<u32> = g.iter().flat_map(|&k| s.tris[k].1).collect();
+        verts.sort_unstable();
+        verts.dedup();
+        let area: f64 = g.iter().map(|&k| {
+            let t = s.tris[k].1;
+            area3(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])
+        }).sum();
+        let mut found: Vec<[u32; 3]> = Vec::new();
+        if g.len() == 1 {
+            let mut key = s.tris[g[0]].1.map(gid);
+            key.sort_unstable();
+            if faces.contains_key(&key) {
+                found.push(key);
+            }
+        } else if verts.len() <= 40 {
+            for i in 0..verts.len() {
+                for j in i + 1..verts.len() {
+                    for k in j + 1..verts.len() {
+                        let key = [gid(verts[i]), gid(verts[j]), gid(verts[k])];
+                        if faces.contains_key(&key) {
+                            found.push(key);
+                        }
+                    }
+                }
+            }
+        }
+        let got: f64 = found.iter().map(|k| area3(d.pts[k[0] as usize], d.pts[k[1] as usize], d.pts[k[2] as usize])).sum();
+        if libm::fabs(got - area) > 1e-9 * area {
+            let t = s.tris[g[0]].1;
+            let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
+            again.push(((pa + pb + pc) / 3.0, 0.5 * longest(pa, pb, pc)));
+            continue;
+        }
+        for key in found {
+            surf.insert(key, face);
+        }
+    }
+    if !again.is_empty() {
+        return Ok(Round::Again(again, "tiling"));
+    }
+    // 6. Parity.
+    let n = d.tv.len();
+    let mut par: Vec<Option<bool>> = vec![None; n];
+    let mut q: VecDeque<u32> = VecDeque::new();
+    for t in d.tets() {
+        if d.tv[t as usize].iter().any(|&v| Del::is_super(v)) {
+            par[t as usize] = Some(false);
+            q.push_back(t);
+        }
+    }
+    while let Some(t) = q.pop_front() {
+        let pt = par[t as usize].unwrap_or(false);
+        let v = d.tv[t as usize];
+        for i in 0..4 {
+            let m = d.tn[t as usize][i];
+            if m == NONE {
+                continue;
+            }
+            let mut key = [v[(i + 1) % 4], v[(i + 2) % 4], v[(i + 3) % 4]];
+            key.sort_unstable();
+            let want = pt ^ surf.contains_key(&key);
+            match par[m as usize] {
+                None => {
+                    par[m as usize] = Some(want);
+                    q.push_back(m);
+                }
+                Some(x) if x != want => return Err(Refusal::Undecidable),
+                _ => {}
+            }
+        }
+    }
+    let mut inside: Vec<bool> = (0..n).map(|t| d.alive[t] && par[t] == Some(true)).collect();
+    for (key, _) in &surf {
+        let ts = faces.get(key).ok_or(Refusal::Undecidable)?;
+        if ts[1] == NONE || inside[ts[0] as usize] == inside[ts[1] as usize] {
+            return Err(Refusal::Undecidable);
+        }
+    }
+    // 7. Quality.
+    let pts4 = |d: &Del, t: u32| d.tv[t as usize].map(|v| d.pts[v as usize]);
+    let bad = |q: (f64, f64, f64)| q.0 > RADIUS_EDGE || q.1 < QUALITY_DIHEDRAL_DEG;
+    let mut queue: VecDeque<u32> = d.tets().filter(|&t| inside[t as usize]).collect();
+    let bad_before = queue.iter().filter(|&&t| bad(quality(pts4(&d, t)))).count() as u32;
+    let mut inserted = 0u32;
+    let mut asked = 0usize;
+    while let Some(t) = queue.pop_front() {
+        asked += 1;
+        if asked % 1024 == 0 {
+            ask("quality")?;
+        }
+        if !d.alive[t as usize] || !inside[t as usize] || !bad(quality(pts4(&d, t))) {
+            continue;
+        }
+        let c = d.circumcentre(t);
+        if !c.is_finite() {
+            continue;
+        }
+        let Ok(tc) = d.locate(c) else { continue };
+        if !inside[tc as usize] {
+            continue;
+        }
+        // Never a point next to an existing one: a tenth of the bad element's shortest edge from every vertex of the
+        // element it lands in.
+        let p4 = pts4(&d, t);
+        let mut lmin = f64::INFINITY;
+        for &(i, j) in &TET_EDGES {
+            lmin = lmin.min((p4[i] - p4[j]).mag());
+        }
+        if d.tv[tc as usize].iter().any(|&v| (d.pts[v as usize] - c).mag() < 0.1 * lmin) {
+            continue;
+        }
+        match d.insert_constrained(c, &surf)? {
+            Insert::New(_) => {
+                inserted += 1;
+                if inside.len() < d.tv.len() {
+                    inside.resize(d.tv.len(), false);
+                }
+                for &nt in &d.fresh {
+                    inside[nt as usize] = true;
+                    queue.push_back(nt);
+                }
+            }
+            Insert::Duplicate(_) | Insert::Blocked => {}
+            Insert::Full => return Err(Refusal::TooLarge { elements: d.live as u64, budget: max }),
+        }
+    }
+    let ins: Vec<u32> = d.tets().filter(|&t| inside[t as usize]).collect();
+    // 7b. Sliver relocation (module doc step 7): only interior points move; the topology is kept.
+    let smoothed = relocate(&mut d, &ins, 4 + s.pos.len() as u32)?;
+    // 7c. Sliver peeling: a chord sliver on a curved face leaves the inside.
+    let peeled = peel(body, &d, &mut inside, &mut surf, 4 + s.pos.len() as u32)?;
+    let ins: Vec<u32> = d.tets().filter(|&t| inside[t as usize]).collect();
+    // Surface edges -> their face (the face mesh the triangle came from).
+    let mut sedge: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+    for (key, &face) in &surf {
+        for (a, b) in [(key[0], key[1]), (key[1], key[2]), (key[0], key[2])] {
+            sedge.insert((a, b), face);
+        }
+    }
+    // 7d. Untangling: a curved element inverted by its surface mid nodes moves its interior vertices.
+    let untangled = untangle(body, &s, &mut d, &ins, &sedge, 4 + s.pos.len() as u32)?;
+    if ins.len() as u64 > max {
+        return Err(Refusal::TooLarge { elements: ins.len() as u64, budget: max });
+    }
+    let mut bad_after = 0u32;
+    let (mut dmin, mut dmax, mut worst) = (180.0f64, 0.0f64, (180.0f64, 0usize));
+    for (e, &t) in ins.iter().enumerate() {
+        let qy = quality(pts4(&d, t));
+        if bad(qy) {
+            bad_after += 1;
+        }
+        dmin = dmin.min(qy.1);
+        dmax = dmax.max(qy.2);
+        if qy.1 < worst.0 {
+            worst = (qy.1, e);
+        }
+    }
+    // Every surface face must still be a Delaunay face (the protected insertions keep it): checked.
+    let faces = d.faces();
+    for key in surf.keys() {
+        if !faces.contains_key(key) {
+            return Err(Refusal::Undecidable);
+        }
+    }
+    if worst.0 < MIN_GENERAL_DIHEDRAL_DEG {
+        // A sliver the sliver step could not lift (its corners pinned by the surface it hugs): the field is refined at
+        // every such element (half its longest edge) and the round restarts; at MAX_ROUNDS it is refused by name.
+        if round >= crate::MAX_ROUNDS {
+            let p = pts4(&d, ins[worst.1]);
+            return Err(Refusal::Aspect { element: worst.1 as u32, degrees: worst.0, centroid: (p[0] + p[1] + p[2] + p[3]) / 4.0 });
+        }
+        let mut src = Vec::new();
+        for &t in &ins {
+            let p = pts4(&d, t);
+            if quality(p).1 < MIN_GENERAL_DIHEDRAL_DEG {
+                let h = longest(p[0], p[1], p[2]).max(longest(p[0], p[1], p[3]));
+                src.push(((p[0] + p[1] + p[2] + p[3]) / 4.0, 0.5 * h));
+            }
+        }
+        return Ok(Round::Again(src, "sliver"));
+    }
+    // 8. T10 and names.
+    let mut cmap: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut nodes: Vec<Vec3> = Vec::new();
+    for &t in &ins {
+        for &v in &d.tv[t as usize] {
+            cmap.entry(v).or_insert_with(|| {
+                nodes.push(d.pts[v as usize]);
+                (nodes.len() - 1) as u32
+            });
+        }
+    }
+    let corners = nodes.len() as u32;
+    let mut mids: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+    let mut tets: Vec<[u32; 10]> = Vec::with_capacity(ins.len());
+    let mut vols: Vec<f64> = Vec::with_capacity(ins.len());
+    let mut vlin = 0.0;
+    let mut inverted: Vec<(Vec3, f64)> = Vec::new();
+    ask("quadratic nodes")?;
+    for (e, &t) in ins.iter().enumerate() {
+        let v = d.tv[t as usize];
+        let mut tt = [0u32; 10];
+        for i in 0..4 {
+            tt[i] = cmap[&v[i]];
+        }
+        for (slot, &(i, j)) in TET_EDGES.iter().enumerate() {
+            let key = (v[i].min(v[j]), v[i].max(v[j]));
+            let id = match mids.get(&key) {
+                Some(&id) => id,
+                None => {
+                    let p = mid_node(body, &s, &d, &sedge, key);
+                    nodes.push(p);
+                    let id = (nodes.len() - 1) as u32;
+                    mids.insert(key, id);
+                    id
+                }
+            };
+            tt[4 + slot] = id;
+        }
+        let x: [Vec3; 10] = core::array::from_fn(|k| nodes[tt[k] as usize]);
+        match t10_check(e as u32, &x) {
+            Ok(vol) => vols.push(vol),
+            Err(_) => {
+                // Every inverted element of the round becomes a source (half its longest edge), not only the first.
+                if round >= crate::MAX_ROUNDS {
+                    return Err(Refusal::ElementInverted { element: e as u32 });
+                }
+                let c = (x[0] + x[1] + x[2] + x[3]) / 4.0;
+                let h = longest(x[0], x[1], x[2]).max(longest(x[0], x[1], x[3]));
+                inverted.push((c, 0.5 * h));
+                vols.push(0.0);
+            }
+        }
+        vlin += (x[1] - x[0]).dot((x[2] - x[0]).cross(x[3] - x[0])) / 6.0;
+        tets.push(tt);
+    }
+    if !inverted.is_empty() {
+        return Ok(Round::Again(inverted, "inverted"));
+    }
+    let elem: BTreeMap<u32, u32> = ins.iter().enumerate().map(|(e, &t)| (t, e as u32)).collect();
+    let mut boundary = Vec::with_capacity(surf.len());
+    for (tri, (key, &face)) in surf.iter().enumerate() {
+        let ts = faces[key];
+        let tin = if inside[ts[0] as usize] { ts[0] } else { ts[1] };
+        let k = *d.tv[tin as usize].iter().find(|v| !key.contains(v)).ok_or(Refusal::Undecidable)?;
+        let (mut a, mut b, c) = (key[0], key[1], key[2]);
+        let x = |v: u32| d.pts[v as usize];
+        match orient3d(x(a), x(b), x(c), x(k)) {
+            Predicate::Positive => {}
+            Predicate::Negative => core::mem::swap(&mut a, &mut b),
+            _ => return Err(Refusal::Undecidable),
+        }
+        let m = |p: u32, q: u32| mids[&(p.min(q), p.max(q))];
+        let six = [cmap[&a], cmap[&b], cmap[&c], m(a, b), m(b, c), m(c, a)];
+        let bf = &body.faces[face as usize];
+        if six.iter().any(|&n| !(bf.surface.distance(nodes[n as usize]) <= tol.lin)) {
+            return Err(Refusal::Untagged { triangle: tri as u32 });
+        }
+        boundary.push(BoundaryTri { nodes: six, element: elem[&tin], face: bf.id, src: None });
+    }
+    let mesh = VolMesh { nodes, corners, tets, boundary, body: body.clone() };
+    let stats = GeneralStats {
+        nodes: mesh.nodes.len() as u32,
+        corners,
+        elements: mesh.tets.len() as u32,
+        boundary: mesh.boundary.len() as u32,
+        min_angle_2d_deg: s.min_angle,
+        min_dihedral_deg: dmin,
+        max_dihedral_deg: dmax,
+        volume: vols.iter().sum(),
+        volume_linear: vlin,
+        body_volume,
+        rounds: round,
+        reconcile: s.reconcile,
+        surface_nodes: s.pos.len() as u32,
+        interior_points,
+        quality_inserted: inserted,
+        relocated: smoothed,
+        untangled,
+        peeled,
+        bad_before,
+        bad_after,
+        estimate: 0,
+    };
+    Ok(Round::Done(GeneralMesh { mesh, stats, log: Vec::new() }))
+}
+
+/// THE SLIVER STEP: optimisation-based relocation of free vertices (Freitag & Ollivier-Gooch, IJNME 40 (1997)
+/// 3979-4002, recalled): for each inside tetrahedron whose smallest dihedral is under QUALITY_DIHEDRAL_DEG, each of its
+/// INTERIOR vertices (never a surface node: the surface and the conformity stay exact) is moved to the best of 26
+/// directions x 4 step lengths (a quarter to 1/64 of its mean incident edge) when that raises the smallest dihedral
+/// over its incident tetrahedra and keeps every one of them positive by exact orient3d; 8 sweeps at most. The topology
+/// is unchanged, so the tetrahedralization stays a tetrahedralization of the same domain (no longer Delaunay, which
+/// nothing after this step reads). Returns the moves made.
+fn relocate(d: &mut Del, ins: &[u32], first_free: u32) -> Result<u32, Refusal> {
+    let mut star: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for &t in ins {
+        for &v in &d.tv[t as usize] {
+            star.entry(v).or_default().push(t);
+        }
+    }
+    let worst_of = |d: &Del, ts: &[u32]| -> f64 {
+        ts.iter().map(|&t| quality(d.tv[t as usize].map(|v| d.pts[v as usize])).1).fold(180.0, f64::min)
+    };
+    let positive = |d: &Del, ts: &[u32]| -> Result<bool, Refusal> {
+        for &t in ts {
+            let p = d.tv[t as usize].map(|v| d.pts[v as usize]);
+            if crate::del3::vol(p[0], p[1], p[2], p[3])? != 1 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    let mut dirs: Vec<Vec3> = Vec::new();
+    for i in -1i32..=1 {
+        for j in -1i32..=1 {
+            for k in -1i32..=1 {
+                if (i, j, k) != (0, 0, 0) {
+                    let v = Vec3::new(i as f64, j as f64, k as f64);
+                    dirs.push(v / v.mag());
+                }
+            }
+        }
+    }
+    let mut moves = 0u32;
+    for _sweep in 0..8 {
+        let mut changed = false;
+        let bad: Vec<u32> = ins.iter().copied().filter(|&t| quality(d.tv[t as usize].map(|v| d.pts[v as usize])).1 < QUALITY_DIHEDRAL_DEG).collect();
+        for t in bad {
+            for v in d.tv[t as usize] {
+                if v < first_free {
+                    continue;
+                }
+                let ts = star[&v].clone();
+                let x0 = d.pts[v as usize];
+                let mut len = 0.0;
+                let mut cnt = 0.0;
+                for &u in &ts {
+                    for &w in &d.tv[u as usize] {
+                        if w != v {
+                            len += (d.pts[w as usize] - x0).mag();
+                            cnt += 1.0;
+                        }
+                    }
+                }
+                let len = len / cnt;
+                let mut best = (worst_of(d, &ts), x0);
+                for step in [0.25, 0.0625, 0.015625, 0.00390625] {
+                    for &dir in &dirs {
+                        let x = best.1 + dir * (step * len);
+                        d.pts[v as usize] = x;
+                        let q = worst_of(d, &ts);
+                        if q > best.0 && positive(d, &ts)? {
+                            best = (q, x);
+                        }
+                    }
+                    d.pts[v as usize] = best.1;
+                }
+                if best.1 != x0 {
+                    moves += 1;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    Ok(moves)
+}
+
+/// THE CHORD SLIVER (sliver step, second half): an inside tetrahedron under QUALITY_DIHEDRAL_DEG whose four corners
+/// are surface nodes of ONE curved (cylinder) face and two of whose faces are that face's surface triangles lies in the
+/// band between the cylinder and its chords (a quad of four cylinder nodes, both diagonals). It is peeled: it leaves the
+/// inside, and its other two faces (the quad's other diagonal, both inside-adjacent) become that face's surface
+/// triangles. Every node stays ON the cylinder, the Name is the same face's, the mesh volume moves by the sliver's own
+/// (inside the chord band); repeated while one is found. Returns the count.
+fn peel(body: &Brep, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3], u32>, first_free: u32) -> Result<u32, Refusal> {
+    let faces = d.faces();
+    let mut count = 0u32;
+    loop {
+        let mut done = true;
+        for t in d.tets() {
+            if !inside[t as usize] {
+                continue;
+            }
+            let v = d.tv[t as usize];
+            if v.iter().any(|&x| x < 4 || x >= first_free) {
+                continue;
+            }
+            if quality(v.map(|x| d.pts[x as usize])).1 >= QUALITY_DIHEDRAL_DEG {
+                continue;
+            }
+            let keys: Vec<[u32; 3]> = (0..4)
+                .map(|i| {
+                    let mut k = [v[(i + 1) % 4], v[(i + 2) % 4], v[(i + 3) % 4]];
+                    k.sort_unstable();
+                    k
+                })
+                .collect();
+            let on: Vec<(usize, u32)> = keys.iter().enumerate().filter_map(|(i, k)| surf.get(k).map(|&f| (i, f))).collect();
+            if on.len() != 2 || on[0].1 != on[1].1 {
+                continue;
+            }
+            let face = on[0].1;
+            if !matches!(body.faces[face as usize].surface, Surface::Cylinder { .. }) {
+                continue;
+            }
+            // The other two faces must each border an inside tetrahedron (they become the boundary).
+            let others: Vec<usize> = (0..4).filter(|&i| on.iter().all(|o| o.0 != i)).collect();
+            let ok = others.iter().all(|&i| {
+                faces.get(&keys[i]).is_some_and(|ts| {
+                    let n = if ts[0] == t { ts[1] } else { ts[0] };
+                    n != NONE && inside[n as usize]
+                })
+            });
+            if !ok {
+                continue;
+            }
+            inside[t as usize] = false;
+            for o in &on {
+                surf.remove(&keys[o.0]);
+            }
+            for &i in &others {
+                surf.insert(keys[i], face);
+            }
+            count += 1;
+            done = false;
+        }
+        if done || count > 1_000_000 {
+            return Ok(count);
+        }
+    }
+}
+
+/// The T10 of the inside tetrahedron `t` at the current positions (corners first, mids by `mid_node`).
+fn t10_of(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32, u32), u32>, t: u32) -> [Vec3; 10] {
+    let v = d.tv[t as usize];
+    let mut x = [Vec3::ZERO; 10];
+    for i in 0..4 {
+        x[i] = d.pts[v[i] as usize];
+    }
+    for (slot, &(i, j)) in TET_EDGES.iter().enumerate() {
+        x[4 + slot] = mid_node(body, s, d, sedge, (v[i].min(v[j]), v[i].max(v[j])));
+    }
+    x
+}
+
+/// The curved element's worst Jacobian, scale-free: the least det J over the corners and the quadrature points of
+/// `t10_check`, over (6 x the straight volume) (1 for a straight element; at or under 0 inverted).
+fn t10_score(x: &[Vec3; 10]) -> f64 {
+    let v6 = (x[1] - x[0]).dot((x[2] - x[0]).cross(x[3] - x[0]));
+    if !(v6 > 0.0) {
+        return -1.0;
+    }
+    let mut m = f64::INFINITY;
+    for l in [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]] {
+        m = m.min(t10_det(x, l));
+    }
+    for (l, _) in tet_points() {
+        m = m.min(t10_det(x, l));
+    }
+    m / v6
+}
+
+/// UNTANGLING (the curved half of the sliver step): an inside element whose T10, with its mid nodes ON the curved
+/// surface, is inverted at a corner or a quadrature point (a thin element whose edge or face lies on a concave wall,
+/// pushed through by the sagitta) has each of its INTERIOR vertices (whose edges are straight) moved by `relocate`'s
+/// search (26 directions x 4 steps) to raise the least scaled Jacobian (`t10_score`) over the vertex's star, keeping
+/// every star element positive by exact orient3d and its smallest dihedral at or over MIN_GENERAL_DIHEDRAL_DEG; 8
+/// sweeps at most. An element it cannot untangle (no interior vertex, or no move helps) is left to the round's
+/// restart. Returns the moves made.
+fn untangle(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedge: &BTreeMap<(u32, u32), u32>, first_free: u32) -> Result<u32, Refusal> {
+    let mut star: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for &t in ins {
+        for &v in &d.tv[t as usize] {
+            if v >= first_free {
+                star.entry(v).or_default().push(t);
+            }
+        }
+    }
+    let score = |d: &Del, ts: &[u32]| -> f64 { ts.iter().map(|&t| t10_score(&t10_of(body, s, d, sedge, t))).fold(f64::INFINITY, f64::min) };
+    let admissible = |d: &Del, ts: &[u32]| -> Result<bool, Refusal> {
+        for &t in ts {
+            let p = d.tv[t as usize].map(|v| d.pts[v as usize]);
+            if crate::del3::vol(p[0], p[1], p[2], p[3])? != 1 || quality(p).1 < MIN_GENERAL_DIHEDRAL_DEG {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    let mut dirs: Vec<Vec3> = Vec::new();
+    for i in -1i32..=1 {
+        for j in -1i32..=1 {
+            for k in -1i32..=1 {
+                if (i, j, k) != (0, 0, 0) {
+                    let v = Vec3::new(i as f64, j as f64, k as f64);
+                    dirs.push(v / v.mag());
+                }
+            }
+        }
+    }
+    let mut moves = 0u32;
+    for _sweep in 0..8 {
+        let bad: Vec<u32> = ins.iter().copied().filter(|&t| t10_score(&t10_of(body, s, d, sedge, t)) <= 0.0).collect();
+        if bad.is_empty() {
+            break;
+        }
+        let mut changed = false;
+        for t in bad {
+            for v in d.tv[t as usize] {
+                let Some(ts) = star.get(&v) else { continue };
+                let x0 = d.pts[v as usize];
+                let mut len = 0.0;
+                let mut cnt = 0.0;
+                for &u in ts {
+                    for &w in &d.tv[u as usize] {
+                        if w != v {
+                            len += (d.pts[w as usize] - x0).mag();
+                            cnt += 1.0;
+                        }
+                    }
+                }
+                let len = len / cnt;
+                let mut best = (score(d, ts), x0);
+                for step in [0.25, 0.0625, 0.015625, 0.00390625] {
+                    for &dir in &dirs {
+                        let x = best.1 + dir * (step * len);
+                        d.pts[v as usize] = x;
+                        let q = score(d, ts);
+                        if q > best.0 && admissible(d, ts)? {
+                            best = (q, x);
+                        }
+                    }
+                    d.pts[v as usize] = best.1;
+                }
+                if best.1 != x0 {
+                    moves += 1;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    Ok(moves)
+}
+
+/// The mid node of the tetrahedron edge `key` (del3 ids; surface nodes are id - 4 in the surface mesh).
+fn mid_node(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32, u32), u32>, key: (u32, u32)) -> Vec3 {
+    let (pa, pb) = (d.pts[key.0 as usize], d.pts[key.1 as usize]);
+    let straight = (pa + pb) * 0.5;
+    let Some(&face) = sedge.get(&key) else { return straight };
+    let (ga, gb) = (key.0 - 4, key.1 - 4);
+    if let Some(&(e, ta, tb)) = s.segs.get(&(ga.min(gb), ga.max(gb))) {
+        return body.edges[e as usize].curve.point(0.5 * (ta + tb));
+    }
+    match body.faces[face as usize].surface {
+        Surface::Cylinder { f, .. } => {
+            let u = |p: Vec3| {
+                let (a, b, _) = f.local(p);
+                libm::atan2(b, a)
+            };
+            let (ua, ub) = (u(pa), u(pb));
+            let mut du = ub - ua;
+            while du > PI {
+                du -= TAU;
+            }
+            while du < -PI {
+                du += TAU;
+            }
+            let v = 0.5 * ((pa - f.o).dot(f.z) + (pb - f.o).dot(f.z));
+            body.faces[face as usize].surface.point(ua + 0.5 * du, v)
+        }
+        _ => straight,
+    }
+}
+
+/// The estimate (for the caller's print and the budget test).
+pub(crate) fn estimate_of(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<u64, Refusal> {
+    surface::check_body(body, tol)?;
+    let f = surface::resolve(body, params.h, field, tol)?;
+    let vpos: Vec<Vec3> = body.vertices.iter().map(|v| v.p).collect();
+    let (mut lo, mut hi) = bbox(&vpos);
+    for e in &body.edges {
+        for k in 0..=16 {
+            let p = e.curve.point(e.t0 + (e.t1 - e.t0) * k as f64 / 16.0);
+            lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+    }
+    Ok(estimate(body, &f, lo, hi, tol))
+}

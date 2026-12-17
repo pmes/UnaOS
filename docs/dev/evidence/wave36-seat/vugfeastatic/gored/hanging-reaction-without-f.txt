@@ -1,0 +1,40 @@
+GO-RED hanging-reaction-without-f
+file src/result.rs
+mutation: '        let r = v3(&ku, i) - fi;' -> '        let r = v3(&ku, i);'
+command: timeout 3000 cargo test --offline -p fea_core --test gravity bar_hanging_under_its_own_weight -- --nocapture --test-threads=1
+rc=101
+sha256 before fae6018e8d938ebd8599215fc6abe37a653f9163ae7d2b416a216aff20ebc01e
+sha256 after restore fae6018e8d938ebd8599215fc6abe37a653f9163ae7d2b416a216aff20ebc01e
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test bar_hanging_under_its_own_weight ... hanging bar: elongation 1.833535714285714e-6 mm, sigma_zz(50) 3.8504249999999993e-3 MPa, weight 7.700849999999999e-1 N
+| h | elongation / closed form - 1 | mid-height sigma_zz / (rho g 50) - 1 | reaction / weight - 1 |
+FAILED
+
+failures:
+
+failures:
+    bar_hanging_under_its_own_weight
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.37s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.31s
+     Running tests/gravity.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/3947f6aa673cb53a/out/gravity-3947f6aa673cb53a)
+
+thread 'bar_hanging_under_its_own_weight' (7986) panicked at unaos/libs/cad/fea_core/tests/bench/mod.rs:172:39:
+hanging h 10 envelope: Unbalanced: reactions miss the applied loads by 1.666666666666673e-2 (force) and 4.1256147623858104e-5 (moment), relative, past 1e-9
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: gravity::bench::timed::{closure#0}
+   3: <core::result::Result<fea_core::result::StudyResult, fea_core::FeaError>>::unwrap_or_else::<gravity::bench::timed::{closure#0}>
+   4: gravity::bench::timed
+   5: gravity::bench::both_roads
+   6: gravity::bar_hanging_under_its_own_weight
+   7: gravity::bar_hanging_under_its_own_weight::{closure#0}
+   8: <gravity::bar_hanging_under_its_own_weight::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+error: test failed, to rerun pass `-p fea_core --test gravity`

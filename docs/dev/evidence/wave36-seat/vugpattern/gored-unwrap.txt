@@ -1,0 +1,9 @@
+go-red unwrap: unaos/libs/cad/brep_core/src/pattern.rs
+mutation: '        Source::Operand { k: 0, of } => (**of).clone(),\n' -> ''
+command: cargo test --offline -p brep_core --test pattern
+rc=101
+failed tests: ['a_reference_to_an_instance_survives_the_count_going_up_and_down_and_the_angle_changing', 'six_then_eight_holes_on_a_bolt_circle_have_the_closed_form_volume_and_a_pattern_of_one_is_the_plain_cut']
+errors: ['']
+sha256 before c96d5bc67abeb6250c6a5cd0a6099815cf274ec0e067c99b7cc5234d6ec8af74
+sha256 after  c96d5bc67abeb6250c6a5cd0a6099815cf274ec0e067c99b7cc5234d6ec8af74
+restored byte-identical: True

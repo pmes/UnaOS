@@ -1,0 +1,15 @@
+GO-RED plane-torus (VUGQUADRIC SR1325)
+file: unaos/libs/cad/geom_core/src/quadric.rs
+mutation: 'let tp = (pl.d - pl.normal.dot(o)) / pl.normal.dot(w);'
+      -> 'let tp = (pl.d - pl.normal.dot(o)) / -pl.normal.dot(w);'
+command: cargo test --offline --locked -p geom_core --test quadric plane_torus
+rc=101 (expected non-zero)
+sha256 before: 43e1efd8e0b149269ff3eee124a0509b665b60e12f89b1da85fe02c89c08c5ac
+sha256 after restore: 43e1efd8e0b149269ff3eee124a0509b665b60e12f89b1da85fe02c89c08c5ac
+restored byte-identical: True
+--- output (filtered) ---
+test plane_torus_with_the_normal_on_the_axis ... FAILED
+---- plane_torus_with_the_normal_on_the_axis stdout ----
+thread 'plane_torus_with_the_normal_on_the_axis' (3374) panicked at unaos/libs/cad/geom_core/tests/quadric.rs:65:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.09s
+error: test failed, to rerun pass `-p geom_core --test quadric`

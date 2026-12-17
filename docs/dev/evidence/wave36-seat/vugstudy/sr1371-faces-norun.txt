@@ -1,0 +1,71 @@
+start 17:59:07 load=5.82
+(no source change in the faces: the line above is empty)
+   Compiling geom_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/geom_core)
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.26
+   Compiling sketch_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/sketch_core)
+   Compiling mesh_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/mesh_core)
+   Compiling material_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/material_core)
+   Compiling brep_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/brep_core)
+   Compiling quote v1.0.47
+   Compiling scan_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/scan_core)
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/volmesh_core)
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+   Compiling make_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/make_core)
+   Compiling doc_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/doc_core)
+   Compiling syn v3.0.9
+   Compiling vugface_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/vugface_core)
+   Compiling autocfg v1.5.1
+   Compiling pin-project-lite v0.2.17
+   Compiling crossbeam-utils v0.8.23
+   Compiling serde_core v1.0.229
+   Compiling num-traits v0.2.19
+   Compiling parking v2.2.1
+   Compiling zmij v1.0.23
+   Compiling libc v0.2.190
+   Compiling event-listener v5.4.2
+   Compiling serde_json v1.0.154
+   Compiling anyhow v1.0.104
+   Compiling serde v1.0.229
+   Compiling concurrent-queue v2.5.0
+   Compiling event-listener-strategy v0.5.4
+   Compiling futures-core v0.3.34
+   Compiling option-ext v0.2.0
+   Compiling elf_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/sys/elf_core)
+   Compiling iana-time-zone v0.1.65
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.18
+   Compiling chrono v0.4.45
+   Compiling tokio-macros v2.7.2
+   Compiling serde_derive v1.0.229
+   Compiling tokio v1.54.1
+   Compiling type_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/sys/type_core)
+   Compiling dirs-sys v0.5.0
+   Compiling async-channel v2.5.0
+   Compiling log v0.4.34
+   Compiling dirs v7.0.0
+   Compiling prefs_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/sys/prefs_core)
+   Compiling doc_host v0.1.0 (/home/user/exec/vugstudy/libs/doc_host)
+   Compiling photo_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/photo_core)
+   Compiling bandy v0.1.0 (/home/user/exec/vugstudy/libs/bandy)
+   Compiling principia v0.1.0 (/home/user/exec/vugstudy/handlers/principia)
+   Compiling vug-view v0.1.0 (/home/user/exec/vugstudy/vessels/vug-view)
+    Finished `test` profile [unoptimized] target(s) in 1m 17s
+  Executable unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vug-view/83ae310fabc44c51/out/vug_view-83ae310fabc44c51)
+  Executable unittests src/main.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vug-view/f920a3edfd17a768/out/vug_view-f920a3edfd17a768)
+  Executable tests/deviation.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vug-view/b23a66abbe53f154/out/deviation-b23a66abbe53f154)
+  Executable tests/fillet.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vug-view/f5ed0cdcd39ae7c3/out/fillet-f5ed0cdcd39ae7c3)
+  Executable tests/journal.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vug-view/5f549573d0d893c5/out/journal-5f549573d0d893c5)
+  Executable tests/photo.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vug-view/f9869122ba91b4fd/out/photo-f9869122ba91b4fd)
+  Executable tests/sketch.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vug-view/5cf5d4cac0fe856d/out/sketch-5cf5d4cac0fe856d)
+  Executable tests/view.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vug-view/4356ed0b61714933/out/view-4356ed0b61714933)
+  Executable unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vugface_core/7e8c2d04a7ab3af5/out/vugface_core-7e8c2d04a7ab3af5)
+  Executable tests/bodies.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vugface_core/b0c2bd12b63e15bc/out/bodies-b0c2bd12b63e15bc)
+  Executable tests/cut.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vugface_core/047bbece3d91545f/out/cut-047bbece3d91545f)
+  Executable tests/edgeref.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vugface_core/42f790de5801e3fa/out/edgeref-42f790de5801e3fa)
+  Executable tests/face.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vugface_core/664924a7686736c3/out/face-664924a7686736c3)
+  Executable tests/heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vugface_core/baf86cb41f221eed/out/heap-baf86cb41f221eed)
+  Executable tests/leaves.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vugface_core/02b580bc8d6a7552/out/leaves-02b580bc8d6a7552)
+  Executable tests/pattern.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vugface_core/c116c367eb109838/out/pattern-c116c367eb109838)
+  Executable tests/pull.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/vugface_core/3f9e6d935b8713f4/out/pull-3f9e6d935b8713f4)
+rc=0 end 18:00:24

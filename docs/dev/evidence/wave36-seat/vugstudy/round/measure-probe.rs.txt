@@ -1,0 +1,280 @@
+// TEMPORARY PROBE (FEA-ROUND-HOLE measure step; never committed). Env: PROBE_CASE, PROBE_H, PROBE_Q (0 = None),
+// PROBE_ROADS (comma list of mesh, env, ic0, jac, asm, auto), PROBE_ROAD_SWEEP=1 for the lug on the swept road.
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::time::Instant;
+
+struct Counting;
+static CUR: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let p = unsafe { System.alloc(l) };
+        if !p.is_null() {
+            let c = CUR.fetch_add(l.size(), Relaxed) + l.size();
+            PEAK.fetch_max(c, Relaxed);
+        }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { System.dealloc(p, l) };
+        CUR.fetch_sub(l.size(), Relaxed);
+    }
+}
+#[global_allocator]
+static A: Counting = Counting;
+fn peak_reset() -> usize {
+    let c = CUR.load(Relaxed);
+    PEAK.store(c, Relaxed);
+    c
+}
+fn peak_over(base: usize) -> usize {
+    PEAK.load(Relaxed) - base
+}
+
+use brep_core::Vec3;
+use brep_core::geom_core::linalg::{SymCsr, rcm};
+use fea_core::{Load, Precond, Road, Study, Support, VolMesh};
+
+fn rect(sk: &str, z: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> String {
+    format!(
+        "sketch {sk} o=[0 0 {z}] z=[0 0 1] x=[1 0 0]\npoint {sk}a sketch={sk} x={x0} y={y0}\npoint {sk}b sketch={sk} x={x1} y={y0}\n\
+         point {sk}c sketch={sk} x={x1} y={y1}\npoint {sk}d sketch={sk} x={x0} y={y1}\nline {sk}l1 sketch={sk} a={sk}a b={sk}b\n\
+         line {sk}l2 sketch={sk} a={sk}b b={sk}c\nline {sk}l3 sketch={sk} a={sk}c b={sk}d\nline {sk}l4 sketch={sk} a={sk}d b={sk}a\n"
+    )
+}
+const HEAD: &str = "vug-doc version=1 lin=1e-6 ang=1e-9\n";
+fn round_hole(sk: &str, z: f64) -> String {
+    format!("sketch {sk} o=[0 11 0] z=[0 -1 0] x=[1 0 0]\npoint {sk}p sketch={sk} x=5 y={z}\ncircle {sk}o sketch={sk} centre={sk}p r=2\nextrude {sk}h sketch={sk} outer={sk}o dir=[0 -1 0] length=12 as=cut into=bar\n")
+}
+
+fn body(case: &str) -> brep_core::Brep {
+    let bar = |len: f64, w: f64, ht: f64| format!("{HEAD}{}extrude bar sketch=s1 outer=s1l1 dir=[0 0 1] length={len}\n", rect("s1", 0.0, 0.0, 0.0, w, ht));
+    let text = match case {
+        "plain" => bar(100.0, 10.0, 10.0),
+        "hole" => format!("{}{}", bar(100.0, 10.0, 10.0), round_hole("s2", 50.0)),
+        "holes3" => format!("{}{}{}{}", bar(100.0, 10.0, 10.0), round_hole("s2", 50.0), round_hole("s3", 65.0), round_hole("s4", 80.0)),
+        "boss" => format!("{}{}extrude boss sketch=s3 outer=s3l1 dir=[0 0 1] length=60 as=join into=bar\n", bar(100.0, 10.0, 10.0), rect("s3", 20.0, 2.0, 10.0, 8.0, 14.0)),
+        "box14" => bar(100.0, 10.0, 14.0),
+        "box15" => bar(100.0, 10.0, 15.0),
+        "box11" => bar(100.0, 10.0, 11.0),
+        "box12" => bar(100.0, 10.0, 12.0),
+        "box13" => bar(100.0, 10.0, 13.0),
+        "lug" => format!(
+            "{HEAD}{}extrude bar sketch=s1 outer=s1l1 dir=[0 0 1] length=2\nsketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]\npoint s2p sketch=s2 x=10 y=10\ncircle s2o sketch=s2 centre=s2p r=5\nextrude pin sketch=s2 outer=s2o dir=[0 0 1] length=4 as=cut into=bar\n",
+            rect("s1", 0.0, 0.0, 0.0, 60.0, 20.0)
+        ),
+        other => panic!("case {other}"),
+    };
+    let d = doc_core::read(&text).unwrap();
+    let r = doc_core::replay(&d, d.tol);
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    r.bodies[0].brep.clone()
+}
+
+fn face_at(m: &VolMesh, on: impl Fn(Vec3) -> bool) -> fea_core::Ref {
+    let mut ids = Vec::new();
+    for b in &m.boundary {
+        if b.nodes[..3].iter().all(|&i| on(m.nodes[i as usize])) && !ids.contains(&b.face) {
+            ids.push(b.face);
+        }
+    }
+    ids.retain(|id| m.boundary.iter().filter(|b| b.face == *id).all(|b| b.nodes[..3].iter().all(|&i| on(m.nodes[i as usize]))));
+    assert_eq!(ids.len(), 1, "one face");
+    m.face_ref(ids[0]).unwrap()
+}
+
+/// The envelope of K's pattern after geom_core's RCM, at DOF level: (n, nnz upper, profile, sum w^2 / 2, max w).
+fn envelope(m: &VolMesh) -> (usize, usize, u128, u128, usize) {
+    let nn = m.nodes.len();
+    let mut adj: Vec<Vec<u32>> = vec![Vec::new(); nn];
+    for t in &m.tets {
+        for &a in t.iter() {
+            for &b in t.iter() {
+                if b >= a {
+                    adj[a as usize].push(b);
+                }
+            }
+        }
+    }
+    for v in adj.iter_mut() {
+        v.sort_unstable();
+        v.dedup();
+    }
+    let n = 3 * nn;
+    let mut rs = vec![0usize; n + 1];
+    let mut col = Vec::new();
+    for i in 0..nn {
+        for a in 0..3 {
+            let r = 3 * i + a;
+            for &j in &adj[i] {
+                for b in 0..3 {
+                    let c = 3 * j as usize + b;
+                    if c >= r {
+                        col.push(c);
+                    }
+                }
+            }
+            rs[r + 1] = col.len();
+        }
+    }
+    let nnz = col.len();
+    let val = vec![1.0; nnz];
+    let a = SymCsr::from_parts(n, rs.clone(), col.clone(), val).unwrap();
+    let perm = rcm(&a, usize::MAX).unwrap();
+    let mut inv = vec![0usize; n];
+    for (new, &old) in perm.iter().enumerate() {
+        inv[old] = new;
+    }
+    let mut first: Vec<usize> = (0..n).collect();
+    for r in 0..n {
+        for p in rs[r]..rs[r + 1] {
+            let (x, y) = (inv[r], inv[col[p]]);
+            let (hi, lo) = if x > y { (x, y) } else { (y, x) };
+            if lo < first[hi] {
+                first[hi] = lo;
+            }
+        }
+    }
+    let (mut prof, mut w2, mut wmax) = (0u128, 0u128, 0usize);
+    for i in 0..n {
+        let w = i - first[i];
+        prof += w as u128;
+        w2 += (w as u128) * (w as u128);
+        wmax = wmax.max(w);
+    }
+    (n, nnz, prof, w2 / 2, wmax)
+}
+
+#[test]
+fn probe() {
+    let case = std::env::var("PROBE_CASE").unwrap_or("plain".into());
+    let h: f64 = std::env::var("PROBE_H").ok().and_then(|s| s.parse().ok()).unwrap_or(5.0);
+    let q: u32 = std::env::var("PROBE_Q").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
+    let roads = std::env::var("PROBE_ROADS").unwrap_or("mesh".into());
+    let sweep = std::env::var("PROBE_ROAD_SWEEP").is_ok();
+    let prof = if cfg!(debug_assertions) { "dev" } else { "release" };
+    let tol = brep_core::Tol::DEFAULT;
+    let b = body(&case);
+    let field = volmesh_core::SizeField { per_quarter_turn: if q == 0 { None } else { Some(q) }, faces: vec![], grade: std::env::var("PROBE_GRADE").ok().and_then(|s| s.parse().ok()).unwrap_or(volmesh_core::DEFAULT_GRADE) };
+    println!("[{}] {case}: grade {}", if cfg!(debug_assertions) { "dev" } else { "release" }, field.grade);
+    let base = peak_reset();
+    let t = Instant::now();
+    let m: VolMesh = if sweep {
+        // The SR1349 lug on the swept road (fea_core tests/bearing.rs's mesh).
+        let p = brep_core::Profile {
+            outer: {
+                let pts = [(0.0, 0.0), (60.0, 0.0), (60.0, 20.0), (0.0, 20.0)];
+                let edges: Vec<_> = (0..4).map(|k| brep_core::sketch_core::Edge::Line { from: brep_core::Vec2::new(pts[k].0, pts[k].1), to: brep_core::Vec2::new(pts[(k + 1) % 4].0, pts[(k + 1) % 4].1), src: brep_core::EntityId(k as u32) }).collect();
+                brep_core::sketch_core::Loop { edges, area: 1200.0 }
+            },
+            holes: vec![brep_core::sketch_core::Loop {
+                edges: vec![brep_core::sketch_core::Edge::Arc { arc: brep_core::Arc2 { centre: brep_core::Vec2::new(10.0, 10.0), radius: 5.0, start: 0.0, sweep: -2.0 * std::f64::consts::PI }, src: brep_core::EntityId(4) }],
+                area: -std::f64::consts::PI * 25.0,
+            }],
+        };
+        let sw = volmesh_core::Sweep::Extrude { profile: &p, frame: volmesh_core::Frame::WORLD, dir: Vec3::Z, length: 2.0 };
+        volmesh_core::mesh_sweep_sized(&sw, &volmesh_core::MeshParams { h, max_elements: 50_000_000 }, &field, tol).expect("mesh").mesh
+    } else {
+        let g = match volmesh_core::mesh_general(&b, &volmesh_core::MeshParams { h, max_elements: 50_000_000 }, &field, tol) {
+            Ok(g) => g,
+            Err(e) => {
+                println!("[{prof}] {case} h {h} q {q}: MESH refused: {e}");
+                return;
+            }
+        };
+        println!("[{prof}] {case} h {h} q {q}: general stats: {}", g.stats);
+        println!("[{prof}] {case}: restart log: {:?}", g.log);
+        g.mesh
+    };
+    let mesh_s = t.elapsed().as_secs_f64();
+    let mesh_peak = peak_over(base);
+    println!("[{prof}] {case} h {h} q {q}: MESH {:.3} s, {} tets, {} nodes, heap peak {} MB", mesh_s, m.tets.len(), m.nodes.len(), mesh_peak / 1_000_000);
+    // Regions: distance of each tet's corner centroid from the nearest hole axis (holes along y at x 5, z in holes).
+    let axes: Vec<(f64, f64)> = match case.as_str() {
+        "hole" => vec![(5.0, 50.0)],
+        "holes3" => vec![(5.0, 50.0), (5.0, 65.0), (5.0, 80.0)],
+        _ => vec![],
+    };
+    if !axes.is_empty() {
+        let mut bins = [(0usize, 0.0f64, 0usize); 5];
+        let edges = [4.0, 8.0, 15.0, 30.0, f64::INFINITY];
+        for t in &m.tets {
+            let c = (0..4).fold(Vec3::ZERO, |s, k| s + m.nodes[t[k] as usize]) * 0.25;
+            let d = axes.iter().map(|&(x, z)| (c.x - x).hypot(c.z - z)).fold(f64::INFINITY, f64::min);
+            let k = edges.iter().position(|&e| d < e).unwrap();
+            let mut l = 0.0;
+            for (a, bb) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+                l += (m.nodes[t[a] as usize] - m.nodes[t[bb] as usize]).mag();
+            }
+            bins[k].0 += 1;
+            bins[k].1 += l / 6.0;
+        }
+        let mut lo = 0.0;
+        for (k, e) in edges.iter().enumerate() {
+            let (n, l, _) = bins[k];
+            println!("[{prof}] {case}: region {lo}..{e} mm from a hole axis: {n} tets, mean edge {:.3} mm", if n > 0 { l / n as f64 } else { 0.0 });
+            lo = *e;
+        }
+        // Segments round the first hole: boundary triangle edges on the y = 0 rim circle.
+        let (x, z) = axes[0];
+        let mut rim = std::collections::BTreeSet::new();
+        for bt in &m.boundary {
+            let on = |i: u32| {
+                let p = m.nodes[i as usize];
+                p.y.abs() < 1e-9 && ((p.x - x).hypot(p.z - z) - 2.0).abs() < 1e-6
+            };
+            let c = &bt.nodes[..3];
+            for (a, bb) in [(0, 1), (1, 2), (2, 0)] {
+                if on(c[a]) && on(c[bb]) {
+                    rim.insert((c[a].min(c[bb]), c[a].max(c[bb])));
+                }
+            }
+        }
+        println!("[{prof}] {case}: segments round the hole's y = 0 rim: {}", rim.len());
+    }
+    if roads.contains("env") || roads.contains("pattern") {
+        let t = Instant::now();
+        let (n, nnz, profile, flops, wmax) = envelope(&m);
+        println!("[{prof}] {case}: K pattern DOF {n}, nnz upper {nnz}, RCM envelope profile {profile} ({:.1} MB as f64), max row width {wmax}, factor flops sum w^2/2 = {:.3e} ({:.2} s to compute)", profile as f64 * 8.0 / 1e6, flops as f64, t.elapsed().as_secs_f64());
+    }
+    let mat = material_core::Library::builtin().get("steel-s235").unwrap().clone();
+    let mut s = Study::new(&m, &mat, tol);
+    if case == "lug" {
+        let hole = face_at(&m, |p| ((p.x - 10.0).hypot(p.y - 10.0) - 5.0).abs() <= 1e-6);
+        s.supports = vec![Support::Fixed { face: face_at(&m, |p| p.x == 60.0) }];
+        s.loads = vec![Load::Bearing { face: hole, total: Vec3::new(-2000.0, 0.0, 0.0) }];
+    } else {
+        s.supports = vec![Support::Fixed { face: face_at(&m, |p| p.z == 0.0) }];
+        s.loads = vec![Load::Force { face: face_at(&m, |p| p.z == 100.0), total: Vec3::new(0.0, -100.0, 0.0) }];
+    }
+    for (name, road, pre, iters) in [
+        ("asm", Road::Pcg, Precond::Jacobi3, 1usize),
+        ("jac", Road::Pcg, Precond::Jacobi3, usize::MAX),
+        ("ic0", Road::Pcg, Precond::Ic0, usize::MAX),
+        ("env", Road::Envelope, Precond::Ic0, usize::MAX),
+        ("auto", Road::Auto, Precond::Ic0, usize::MAX),
+    ] {
+        if !roads.split(',').any(|r| r == name) {
+            continue;
+        }
+        let mut st = s.clone();
+        st.road = road;
+        st.precond = pre;
+        if iters != usize::MAX {
+            st.pcg_max_iter = iters;
+        }
+        let base = peak_reset();
+        let t = Instant::now();
+        let r = fea_core::run(&st);
+        let sec = t.elapsed().as_secs_f64();
+        println!("[{prof}] {case}: PROBE_SHIFT index {}", brep_core::geom_core::linalg::PROBE_SHIFT.load(Relaxed));
+        match r {
+            Ok(r) => println!(
+                "[{prof}] {case} h {h} q {q}: RUN {name}: {:.3} s, heap peak {} MB, Cost.bytes {} MB, DOF {}, road {:?}, iterations {}, residual {:.2e}, energy {:.6}, peak vm {:.3}",
+                sec, peak_over(base) / 1_000_000, r.cost.bytes / 1_000_000, r.cost.dofs, r.cost.road, r.cost.iterations, r.cost.residual, r.energy, r.peak_gauss.1
+            ),
+            Err(e) => println!("[{prof}] {case} h {h} q {q}: RUN {name}: {:.3} s, heap peak {} MB: refused {e}", sec, peak_over(base) / 1_000_000),
+        }
+    }
+}

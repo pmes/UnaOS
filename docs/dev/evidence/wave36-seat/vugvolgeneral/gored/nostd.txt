@@ -1,0 +1,45 @@
+START 2026-12-14T14:32:58Z load 4.51 cmd: cargo check --offline -p volmesh_core --no-default-features
+    Checking geom_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/geom_core)
+    Checking mesh_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/mesh_core)
+    Checking sketch_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/sketch_core)
+    Checking brep_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/brep_core)
+    Checking volmesh_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/volmesh_core)
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/cad/volmesh_core/src/general.rs:48:16
+   |
+48 | fn _gored() -> std::vec::Vec<u8> { std::vec::Vec::new() }
+   |                ^^^ use of unresolved module or unlinked crate `std`
+   |
+   = help: if you wanted to use a crate named `std`, use `cargo add std` to add it to your `Cargo.toml`
+help: consider importing this module
+   |
+36 + use alloc::vec;
+   |
+help: if you import `vec`, refer to it directly
+   |
+48 - fn _gored() -> std::vec::Vec<u8> { std::vec::Vec::new() }
+48 + fn _gored() -> vec::Vec<u8> { std::vec::Vec::new() }
+   |
+
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/cad/volmesh_core/src/general.rs:48:36
+   |
+48 | fn _gored() -> std::vec::Vec<u8> { std::vec::Vec::new() }
+   |                                    ^^^ use of unresolved module or unlinked crate `std`
+   |
+   = help: if you wanted to use a crate named `std`, use `cargo add std` to add it to your `Cargo.toml`
+help: consider importing one of these structs
+   |
+36 + use crate::Vec;
+   |
+36 + use alloc::vec::Vec;
+   |
+help: if you import `Vec`, refer to it directly
+   |
+48 - fn _gored() -> std::vec::Vec<u8> { std::vec::Vec::new() }
+48 + fn _gored() -> std::vec::Vec<u8> { Vec::new() }
+   |
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `volmesh_core` (lib) due to 2 previous errors
+EXIT 101 WALL 2 s

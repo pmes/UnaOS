@@ -1,0 +1,6 @@
+Merge c83fa0188 into bf42714c0 (merge commit 51364ebae): conflicts
+- docs/dev/LEDGER.md: rows SR1337, SR1344 (the fold) then SR1343 (arrival order)
+- docs/dev/blueprint/vug.md: VUG-DOC and VUG-BREP-2 rows, merged by the seat's wordmerge.py: conflicts 0, 52 lines, blueprint-check findings 0
+auto-merged: unaos/libs/cad/README.md, doc_core/tests/bool.rs, vugface_core/tests/bodies.rs
+Fault::Flush / FLUSH_HINT readers in SR1343 commit 1: none
+merge alone: cargo test -p doc_core -p brep_core -p vugface_core -p vug-view rc 0, 410 passed / 0 failed

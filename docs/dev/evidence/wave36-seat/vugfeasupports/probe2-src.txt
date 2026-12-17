@@ -1,0 +1,33 @@
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use fea_core::{Load, Precond, Road, Study, Support, run};
+use geom_core::{Tol, Vec2, Vec3};
+use sketch_core::{Edge, EntityId, Loop, Profile};
+use volmesh_core::{Frame, MeshParams, Sweep, mesh_sweep};
+struct C;
+static CUR: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for C {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { let p = unsafe { System.alloc(l) }; if !p.is_null() { let c = CUR.fetch_add(l.size(), Relaxed) + l.size(); PEAK.fetch_max(c, Relaxed); } p }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) }; CUR.fetch_sub(l.size(), Relaxed); }
+}
+#[global_allocator]
+static G: C = C;
+fn main() {
+    let pts = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+    let edges = (0..4).map(|i| Edge::Line { from: Vec2::new(pts[i].0, pts[i].1), to: Vec2::new(pts[(i + 1) % 4].0, pts[(i + 1) % 4].1), src: EntityId(i as u32) }).collect();
+    let p = Profile { outer: Loop { edges, area: 100.0 }, holes: vec![] };
+    let m = mesh_sweep(&Sweep::Extrude { profile: &p, frame: Frame::WORLD, dir: Vec3::Z, length: 100.0 }, &MeshParams { h: 5.0, max_elements: 10_000_000 }, Tol::DEFAULT).unwrap().mesh;
+    let mat = material_core::Library::builtin().get("steel-s235").unwrap().clone();
+    let face = |z: f64| m.boundary.iter().find(|b| b.nodes[..3].iter().all(|&i| m.nodes[i as usize].z == z)).unwrap().name;
+    let mk = |load: Load| { let mut s = Study::new(&m, &mat, Tol::DEFAULT); s.road = Road::Pcg; s.precond = Precond::Ic0; s.supports = vec![Support::Fixed { face: face(0.0) }]; s.loads = vec![load]; s };
+    let force = mk(Load::Force { face: face(100.0), total: Vec3::new(0.0, -100.0, 0.0) });
+    let remote = mk(Load::Remote { face: face(100.0), force: Vec3::new(0.0, -100.0, 0.0), at: Vec3::new(5.0, 5.0, 150.0) });
+    let moment = mk(Load::Moment { face: face(100.0), moment: Vec3::new(5000.0, 0.0, 0.0) });
+    for (label, s) in [("force", &force), ("remote", &remote), ("remote again", &remote), ("moment", &moment), ("force again", &force)] {
+        let b = CUR.load(Relaxed); PEAK.store(b, Relaxed);
+        let r = run(s).unwrap();
+        let heap = PEAK.load(Relaxed) - b;
+        println!("{label}: heap {heap} cost {} diff {} iterations {}", r.cost.bytes, heap as i64 - r.cost.bytes as i64, r.cost.iterations);
+    }
+}

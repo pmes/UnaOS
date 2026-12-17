@@ -1,0 +1,27 @@
+     Locking 1 package to latest Rust 1.97.0 compatible version
+   Compiling libm v0.2.16
+   Compiling mathprobe v0.0.0 (/root/unaos-bench/scratch/cloud/wave36/vugfacecore/probe)
+    Finished `release` profile [optimized] target(s) in 2.35s
+     Running `/root/unaos-bench/scratch/cloud/wave36/tgt-vugD/release/mathprobe`
+sin      f32 [-6.2831855,6.2831855] n=2000000 mismatches=25252
+cos      f32 [-6.2831855,6.2831855] n=2000000 mismatches=25250
+tan      f32 [0,1.5] n=2000000 mismatches=289556
+atan     f32 [0,2] n=2000000 mismatches=7491
+asin     f32 [-1,1] n=2000000 mismatches=181226
+exp      f32 [-0.7,0.7] n=2000000 mismatches=194163
+sqrt     f32 [0,1000000] n=2000000 mismatches=0
+sin      f64 [-6.283185307179586,6.283185307179586] n=2000000 mismatches=62340
+cos      f64 [-6.283185307179586,6.283185307179586] n=2000000 mismatches=61974
+tan      f64 [0,1.5] n=2000000 mismatches=76726
+sqrt     f64 [0,1000000] n=2000000 mismatches=0
+floor    f64 [-1000000,1000000] n=2000000 mismatches=0
+round    f64 [-1000000,1000000] n=2000000 mismatches=0
+hypot    f64x2 [-500,500] n=2000000 mismatches=277852
+atan2    f64x2 [-500,500] n=2000000 mismatches=355307
+yaw front 90   sin true cos true tan true
+yaw home 135   sin true cos true tan true
+pitch home     sin true cos true tan true
+yaw right 180  sin true cos true tan false
+pitch top      sin true cos true tan true
+half fov       sin true cos true tan true
+atan(tan*4/3) true  asin(1/sqrt3) true  sin(min) true

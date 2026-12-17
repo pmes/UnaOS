@@ -1,0 +1,17 @@
+GO-RED quadratic: tests/quadratic.rs
+mutation in src/rule.rs:
+  - (0.5, 8.0 / 18.0)
+  + (0.5, 8.0 / 18.1)
+command: cargo test --offline --locked -p volmesh_core --test quadratic -- --test-threads=1
+rc=101
+test a_straight_t10_has_its_corner_tetrahedrons_volume ... FAILED
+test an_inverted_t10_refuses_by_its_element_index ... ok
+test face_order_is_stri65_and_t6_area_is_exact_on_a_flat_quadratic_triangle ... FAILED
+test node_order_is_c3d10_pinned_by_one_element_built_by_hand ... ok
+test rules_integrate_every_monomial_to_the_dirichlet_closed_form ... FAILED
+thread 'a_straight_t10_has_its_corner_tetrahedrons_volume' (16886) panicked at unaos/libs/cad/volmesh_core/tests/quadratic.rs:92:5:
+thread 'face_order_is_stri65_and_t6_area_is_exact_on_a_flat_quadratic_triangle' (16890) panicked at unaos/libs/cad/volmesh_core/tests/quadratic.rs:149:5:
+thread 'rules_integrate_every_monomial_to_the_dirichlet_closed_form' (16892) panicked at unaos/libs/cad/volmesh_core/tests/quadratic.rs:57:9:
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+error: test failed, to rerun pass `-p volmesh_core --test quadratic`
+restored: sha256 before ddbab6fb95e8b60f9d898c19babc3896c4d6f25473d8b8f8b91c0fae11232f28 after ddbab6fb95e8b60f9d898c19babc3896c4d6f25473d8b8f8b91c0fae11232f28 identical=True

@@ -1,0 +1,56 @@
+   Compiling fea_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.18s
+     Running tests/kirsch_graded.rs (<scratch>)
+
+running 1 test
+test graded_hole_in_a_plate_meets_heywood ...   far field 25 at 16 per quarter circle: Aspect: element 142 at (87.500, 96.875, 1.000) has a 4.52 degree dihedral angle, outside [5, 175]; use a finer far field (a smaller h) where a thin layer lies under coarse elements, or more layers (a smaller size at that column) where the elements are taller than wide
+plate with a hole, graded: far field used 10; the largest the Aspect bound admitted at 16 per quarter circle (of 10, 12.5, 15, 20, 25, 30, 40): 20
+Kirsch 3, Heywood gross 3.0322
+| h far | edges per quarter circle | nodes | elements | DOF | bytes | road | iterations | residual | balance force / moment | ms | Kt | Kt / Heywood - 1 | Kt / 3 - 1 |
+  graded n 4: hole-face nodes (corners and mid-edge) largest |r - 10| = 0.00e0 mm
+  cost graded n 4 envelope: nodes 2787 elements 1302 DOF 8361 held 1079 bytes 94279136 road Envelope iterations 0 residual 1.28e-12 balance force 3.72e-13 moment 4.70e-14 time 13329 ms
+  cost graded n 4 pcg: nodes 2787 elements 1302 DOF 8361 held 1079 bytes 94279136 road Pcg iterations 748 residual 9.86e-10 balance force 9.38e-11 moment 2.52e-11 time 5487 ms
+  roads graded n 4: max |u_pcg - u_env| / max |u_env| = 5.69e-11
+  graded n 4: worst point (1.951, 9.808, 1.000) von Mises 291.85 MPa, on_support false
+| 10 | 5 | 2787 | 1302 | 8361 | 94279136 | Pcg | 748 | 9.86e-10 | 9.4e-11 / 2.5e-11 | 4721 | 2.9143 | -3.888 % | -2.856 % |
+  graded n 8: hole-face nodes (corners and mid-edge) largest |r - 10| = 0.00e0 mm
+  cost graded n 8 (pcg): nodes 3399 elements 1590 DOF 10197 held 1319 bytes 115132640 road Pcg iterations 787 residual 9.83e-10 balance force 7.11e-11 moment 7.24e-12 time 6529 ms
+  graded n 8: worst point (0.000, 10.000, 0.000) von Mises 309.76 MPa, on_support false
+| 10 | 9 | 3399 | 1590 | 10197 | 115132640 | Pcg | 787 | 9.83e-10 | 7.1e-11 / 7.2e-12 | 8095 | 3.0811 | +1.613 % | +2.705 % |
+  graded n 16: hole-face nodes (corners and mid-edge) largest |r - 10| = 1.78e-15 mm
+  cost graded n 16 (pcg): nodes 4140 elements 1941 DOF 12420 held 1614 bytes 140546912 road Pcg iterations 806 residual 9.87e-10 balance force 7.22e-11 moment 1.90e-11 time 9207 ms
+  graded n 16: worst point (0.000, 10.000, 0.000) von Mises 308.87 MPa, on_support false
+| 10 | 18 | 4140 | 1941 | 12420 | 140546912 | Pcg | 806 | 9.87e-10 | 7.2e-11 / 1.9e-11 | 9277 | 3.0846 | +1.728 % | +2.821 % |
+  graded n 4: -3.888 % with 8361 DOF, 94.3 MB, 18816 ms; uniform h 3.93 (4 per quarter circle): -3.571 % with 49167 DOF, 578.6 MB, 37244 ms; DOF ratio 0.170, bytes ratio 0.163
+  graded n 8: +1.613 % with 10197 DOF, 115.1 MB, 6529 ms; uniform h 3.93 (4 per quarter circle): -3.571 % with 49167 DOF, 578.6 MB, 37244 ms; DOF ratio 0.207, bytes ratio 0.199
+  graded n 16: +1.728 % with 12420 DOF, 140.5 MB, 9208 ms; uniform h 3.93 (4 per quarter circle): -3.571 % with 49167 DOF, 578.6 MB, 37244 ms; DOF ratio 0.253, bytes ratio 0.243
+TARGET 3 % of Heywood with 16 per quarter circle: MET (+1.728 %)
+  n 16, far field 5: hole-face nodes (corners and mid-edge) largest |r - 10| = 0.00e0 mm
+  cost n 16, far field 5 (pcg): nodes 11166 elements 5391 DOF 33498 held 4052 bytes 390295904 road Pcg iterations 1050 residual 9.92e-10 balance force 9.21e-11 moment 5.02e-11 time 31267 ms
+  n 16, far field 5: worst point (0.000, 10.000, 0.000) von Mises 309.12 MPa, on_support false
+  n 16, far field 5: Kt 3.0814, +1.621 % of Heywood, 33498 DOF
+  n 32, far field 10: hole-face nodes (corners and mid-edge) largest |r - 10| = 1.78e-15 mm
+  cost n 32, far field 10 (pcg): nodes 9830 elements 5562 DOF 29490 held 2426 bytes 402351392 road Pcg iterations 1420 residual 9.68e-10 balance force 3.20e-11 moment 1.07e-11 time 40169 ms
+  n 32, far field 10: worst point (0.000, 10.000, 0.000) von Mises 310.05 MPa, on_support false
+  n 32, far field 10: Kt 3.0867, +1.798 % of Heywood, 29490 DOF
+
+thread 'graded_hole_in_a_plate_meets_heywood' (19025) panicked at unaos/libs/cad/fea_core/tests/kirsch_graded.rs:166:9:
+Kt 2.914325147101467 vs pinned 0
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: kirsch_graded::graded_hole_in_a_plate_meets_heywood
+   3: kirsch_graded::graded_hole_in_a_plate_meets_heywood::{closure#0}
+   4: <kirsch_graded::graded_hole_in_a_plate_meets_heywood::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+FAILED
+
+failures:
+
+failures:
+    graded_hole_in_a_plate_meets_heywood
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 130.13s
+
+error: test failed, to rerun pass `-p fea_core --test kirsch_graded`
+WALL 132 s

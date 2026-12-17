@@ -1,0 +1,45 @@
+GO-RED gravity-density-dropped
+file src/study.rs
+mutation: '                let b = g * rho.value;' -> '                let b = g;'
+command: timeout 3000 cargo test --offline -p fea_core --test gravity cantilever_under_its_own_weight -- --nocapture --test-threads=1
+rc=101
+sha256 before fab5073ba0540845759f996b1773b2a1d288669b11d707267a5cff9427d3bceb
+sha256 after restore fab5073ba0540845759f996b1773b2a1d288669b11d707267a5cff9427d3bceb
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test cantilever_under_its_own_weight ... gravity cantilever: w 7.700849999999999e-3 N/mm, Euler-Bernoulli 5.500607142857142e-4 mm, Timoshenko 5.557813457142856e-4 mm, weight 7.700849999999999e-1 N
+| h | tip / Timoshenko - 1 | reaction / weight - 1 |
+  cost gravity cantilever h 10 envelope: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 9.87e-11 balance force 7.31e-12 moment 3.11e-12 time 147 ms
+  cost gravity cantilever h 10 pcg: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Pcg iterations 499 residual 9.38e-10 balance force 6.79e-11 moment 2.08e-11 time 291 ms
+  roads gravity cantilever h 10: max |u_pcg - u_env| / max |u_env| = 1.69e-11
+  cost gravity determinism: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 9.87e-11 balance force 7.31e-12 moment 3.11e-12 time 88 ms
+| 10.000 | +12399753000.3910 % | +1.274e8 |
+  cost gravity cantilever h 5.000: nodes 1681 elements 960 DOF 5043 held 123 bytes 69442784 road Envelope iterations 0 residual 5.87e-10 balance force 4.04e-12 moment 3.98e-12 time 1837 ms
+| 5.000 | +12558307202.3763 % | +1.274e8 |
+  cost gravity cantilever h 3.333: nodes 5856 elements 3330 DOF 17568 held 288 bytes 240884384 road Envelope iterations 0 residual 1.94e-9 balance force 1.92e-11 moment 1.02e-11 time 23926 ms
+| 3.333 | +12591129554.7061 % | +1.274e8 |
+FAILED
+
+failures:
+
+failures:
+    cantilever_under_its_own_weight
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 26.59s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.41s
+     Running tests/gravity.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/3947f6aa673cb53a/out/gravity-3947f6aa673cb53a)
+
+thread 'cantilever_under_its_own_weight' (6362) panicked at unaos/libs/cad/fea_core/tests/gravity.rs:70:9:
+tip ratio 123997531.00391006 vs 0.973381
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: gravity::cantilever_under_its_own_weight
+   3: gravity::cantilever_under_its_own_weight::{closure#0}
+   4: <gravity::cantilever_under_its_own_weight::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+error: test failed, to rerun pass `-p fea_core --test gravity`

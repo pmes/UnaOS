@@ -1,0 +1,55 @@
+MUTATION m4-ordered-boolean in /home/user/exec/vugdocbool/unaos/libs/cad/doc_core/src/diff.rs
+--- old
+|| matches!(s, Stmt::Combined { .. } | Stmt::Boolean { .. })
++++ new
+|| matches!(s, Stmt::Combined { .. })
+sha256 before 704fa3b558ae20617eb0844882fa03422774cf9bb4942ab4068f2c20e6689ac5
+command: cargo test --offline --locked -p doc_core --test bool
+   Compiling doc_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 3.83s
+     Running tests/bool.rs (<scratch>/tgt-vugF/debug/build/doc_core/67297c67b438b21b/out/bool-67297c67b438b21b)
+
+running 15 tests
+test a_combined_statement_built_in_code_around_a_point_refuses_not_sweep ... ok
+test a_cut_brep_core_does_not_support_refuses_with_its_own_name ... ok
+test a_common_with_a_through_cylinder_is_the_cylinder_in_the_plate ... ok
+test a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source ... ok
+test a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder ... ok
+test an_edit_on_a_feature_stands_in_its_body ... ok
+test a_blind_pocket_is_the_plate_less_the_pocket ... ok
+test a_boss_joined_to_the_plate_is_the_sum_less_the_overlap ... ok
+test every_existing_fixture_draws_the_bodies_the_face_draws_today ... ok
+test every_body_refusal_names_its_line ... ok
+test every_read_refusal_of_the_body_keys_names_line_and_column ... ok
+test a_plate_with_a_through_hole_replays_to_the_closed_form ... ok
+test the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies ... ok
+test the_boolean_statement_gives_the_same_bodies ... ok
+test diff_names_as_into_and_the_boolean_operands ... FAILED
+
+failures:
+
+---- diff_names_as_into_and_the_boolean_operands stdout ----
+
+thread 'diff_names_as_into_and_the_boolean_operands' (12670) panicked at unaos/libs/cad/doc_core/tests/bool.rs:352:5:
+assertion `left == right` failed
+  left: ""
+ right: "> extrude x9 moved 4 -> 3\n"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+   4: bool::diff_names_as_into_and_the_boolean_operands
+   5: bool::diff_names_as_into_and_the_boolean_operands::{closure#0}
+   6: <bool::diff_names_as_into_and_the_boolean_operands::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    diff_names_as_into_and_the_boolean_operands
+
+test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+error: test failed, to rerun pass `-p doc_core --test bool`
+rc=101
+sha256 restored 704fa3b558ae20617eb0844882fa03422774cf9bb4942ab4068f2c20e6689ac5 IDENTICAL

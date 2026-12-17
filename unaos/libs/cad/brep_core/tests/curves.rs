@@ -100,5 +100,6 @@ fn degenerate_and_refused_intersections() {
     let b = Surface::Cylinder { f: frame(Vec3::ZERO, Vec3::X), r: 1.0 };
     assert_eq!(intersect(&a, &b, T), Err(Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Cylinder }));
     let tor = Surface::Torus { f: Frame::WORLD, major: 3.0, minor: 1.0 };
-    assert_eq!(intersect(&xy, &tor, T), Err(Refusal::NotClosedForm { a: SurfaceKind::Plane, b: SurfaceKind::Torus }));
+    let oblique = Surface::Plane { f: frame(Vec3::ZERO, Vec3::new(0.0, (PI / 6.0).sin(), (PI / 6.0).cos())) };
+    assert_eq!(intersect(&oblique, &tor, T), Err(Refusal::NotClosedForm { a: SurfaceKind::Plane, b: SurfaceKind::Torus }));
 }

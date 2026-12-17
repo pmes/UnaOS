@@ -27,6 +27,66 @@
 //!   concentric holes, bolt circles), every proposal still disposed by [`verify_all`].
 //! * VUGDOCFROMSKETCH (SR516): [`from_sketch`] — the ONE sketch_core sketch -> statements writer (replay's inverse;
 //!   names through [`SketchNames`], [`PlainNames`] the plain `s` / `e<slot>` / `k<id>`).
+//! * VUGDOCBOOL (SR1332, RD-4): the body model — an extrude / revolve may say `as=join|cut|common into=<body>`
+//!   ([`Stmt::Combined`]), `boolean <id> op=union|difference|intersection a=<body> b=<body>` combines two bodies
+//!   ([`Stmt::Boolean`]); a body is named by the statement that opened it (an extrude / revolve with `as=new`, the
+//!   default and never written, or a boolean); [`replay`] keeps the table of named bodies in which a combining feature
+//!   or an edit replaces its target's solid and exposes the live ones as [`Replay::bodies`] ([`BodyOut`]).
+//! * VUGDOCPARAM (SR1334, RD-5): parameters and expressions — `param <id> value=<f64 | (expr)>` ([`Stmt::Param`]) and
+//!   any f64 value of any statement written `(<expr>)` over EARLIER params ([`Stmt::Driven`], the evaluated values in
+//!   the statement's own fields, the expressions by [`Slot`]); the language is [`expr`]'s one table; THE reader
+//!   evaluates in document order, THE writer keeps the expression (never its value); [`Replay::params`] the parameter
+//!   row, [`replay_with`] the document replayed with overrides (id -> value) without touching its text. Integer slots,
+//!   the header and library documents take no expression.
+//! * VUGDOCNAMES (SR1339, RD-2): the persistent names — a fillet / chamfer edge is named by brep_core's word, the
+//!   index form `[op role a b]` ([`Stmt::Fillet`] / [`Stmt::Chamfer`], resolved by today's exact rule) or the SOURCE
+//!   form (`[edge [swept extrude l1] [swept extrude l2]]`, [`Stmt::Referenced`], the words stored as the document's own
+//!   text with its own entity ids), read and spelled by brep_core's `Ref::from_word_with` / `to_word_with` and resolved
+//!   at replay by `Brep::resolve_edge`; replay stamps each swept face with the declaring statement's index so one
+//!   document id names one entity; [`upgrade`] rewrites index words to the source words the replayed body mints
+//!   ([`write`] stays a pure Doc -> text), [`edge_word`] spells a reference a face picked; a source an edge word names
+//!   that is not on the body is `Fault::SourceGone` at the statement's line, naming the id as written.
+//! * VUGPATTERN (SR1351, plan arc D3's pattern / mirror half): a feature made once and repeated, and a body mirrored —
+//!   [`Stmt::Pattern`] repeats a combining extrude / revolve's tool with that feature's op into that feature's body
+//!   (brep_core's `pattern`, instance 0 being the feature itself), [`Stmt::Mirror`] a body's reflection as a new body or
+//!   joined to it; instance k's faces are `[operand 1 [instance k s]]`, so a fillet on "the third hole" survives a
+//!   change of count and refuses `SourceGone` naming the instance when the count drops below it. The two statements:
+//!
+//!   | statement | keys (writer order) | example |
+//!   |---|---|---|
+//!   | `pattern` linear | `of=<feature> kind=linear dir=[x y z] spacing=<mm> count=<n>` | `pattern p1 of=h1 kind=linear dir=[1 0 0] spacing=18 count=5`: five slots 18 mm apart along x |
+//!   | `pattern` circular, a full turn | `of=<feature> kind=circular axis_o=[x y z] axis_d=[x y z] angle=full count=<n>` | `pattern p2 of=h1 kind=circular axis_o=[50 50 0] axis_d=[0 0 1] angle=full count=6`: six holes TAU / 6 apart |
+//!   | `pattern` circular, a step | the same with `angle=<rad>`: the angle FROM ONE INSTANCE TO THE NEXT | `... angle=0.5235987755982988 count=4`: four holes 30 degrees apart (0, 30, 60, 90) |
+//!   | `mirror` | `of=<body> plane_o=[x y z] plane_n=[x y z]` and `as=join` (absent: `as=new`, never written) | `mirror m1 of=half plane_o=[0 0 0] plane_n=[1 0 0] as=join`: the symmetric whole |
+//!
+//!   `of=` of a pattern names a combining extrude / revolve (`as=join|cut|common into=`); any other feature (a new-body
+//!   extrude, a fillet, a chamfer, a boolean, a pattern, a mirror) is `NotPatternable`. `count` is 1 to
+//!   [`MAX_PATTERN_COUNT`] (above: `TooManyInstances` with the number), an integer or an expression (VUG-DOC-PARAM-INT:
+//!   every integer slot takes `(<expr>)` evaluating within the document's `lin` of a whole number, else `NotAnInteger`);
+//!   a step angle whose instances would reach a full turn fails at replay `FullTurn { max }`, the largest count that
+//!   fits. An older build refuses both verbs `UnknownVerb` at their line and column 1; the format stays version 1.
+//! * VUGSTUDY (SR1370, plan arc D4): the study is part of the document, so a model and its test are ONE document and
+//!   a changed dimension re-runs the study (`replay_with`). A body's material, a study of it, and each support and load
+//!   naming one face by brep_core's durable word (the index form `[extrude cap_end 0 0]`, or a source word
+//!   `[operand 1 [swept extrude c1]]`, stored as the document's text and read by the edge words' one reader):
+//!
+//!   | statement | keys (writer order) |
+//!   |---|---|
+//!   | `material <id>` | `of=<body> lib=<material_core library id>` (one per body; a boolean's or a new mirror's body has its own) |
+//!   | `study <id>` | `of=<body> h=<mm> [elements=<n>] [budget=<bytes>] [quarter=<n>]`: the caps are the document's and optional, the machine's limits the caller's (`solve_study`, the smaller applies) |
+//!   | `support <id>` | `study=<id> kind=fixed\|roller face=<word>`; `kind=cylinder face= radial=yes\|no axial= tangential=`; `kind=moved face= by=[x y z]`; `kind=cylinder-moved face= radial= tangential= by=`; `kind=point at=[x y z] axes=[x y z]`; `kind=point-moved at= axes= by=` |
+//!   | `load <id>` | `study=<id> face=<word>` and exactly one of `force=[x y z]`, `pressure=<MPa>`, `bearing=[x y z]`, `remote=[x y z] at=[x y z]`, `moment=[x y z]`; or `study=<id> gravity=[x y z]` |
+//!
+//!   [`replay`] resolves each face word on the body's FINAL solid by `Brep::resolve_face` and keeps each study whose
+//!   statements all replayed as a typed [`StudyOut`] in `Replay::studies`; a word that names no face, several, or a
+//!   source an edit removed is a `Failure` at its line (`Fault::NoSuchFace`, `AmbiguousFace`, `SourceGone`), the fix
+//!   card's road, never a drop. Read refusals `SecondMaterial`, `NoMaterial` (naming the operand bodies' materials),
+//!   `LoadKind`; an older build refuses the four verbs `UnknownVerb`, the format stays version 1.
+//! * VUGSTUDYSOLVE (SR1371): [`solve_study`] — a [`StudyOut`] meshed (volmesh_core's swept road when the body still is one
+//!   sweep, else the general road) and solved by fea_core under the CALLER's [`Limits`] (the machine's element count and
+//!   bytes, the mesh's heap included), each capped further by the document's optional `elements=` / `budget=`; a refusal
+//!   for size is [`StudyFault::TooLarge`] naming whose limit and the figure needed, every other refusal at the statement
+//!   it is about with the statement's id and the face word as written ([`StudyFault`]'s `Display`).
 //! * VUGMAKEMACHINELIB (SR544): a machine from a library — `machine <id> lib=<name>` resolved at [`read_with`] through
 //!   a caller's [`Lib`] (doc_core opens no file), held in the statement as [`MachineLib`], written back as `lib=`;
 //!   [`machine_of`] the ONE road from a document to make_core's `Machine`, the library's axes / tools folded in.
@@ -47,15 +107,18 @@
 extern crate alloc;
 
 use alloc::boxed::Box; // VUGMAKEMACHINELIB (SR544): What::BadLib
+use alloc::collections::BTreeMap; // VUGDOCPARAM (SR1334): Stmt::Driven
 use alloc::string::String;
 use alloc::vec::Vec;
 
 mod diff;
+pub mod expr; // VUGDOCPARAM (SR1334)
 mod from_sketch; // VUGDOCFROMSKETCH (SR516)
 mod intent;
 mod lex;
 mod replay;
 pub mod standards;
+mod study; // VUGSTUDYSOLVE (SR1371)
 mod suggest;
 mod write;
 
@@ -72,7 +135,17 @@ pub use lex::read;
 pub use lex::read_with; // VUGMAKEMACHINELIB (SR544)
 pub use lex::HeldLib; // VUGMAKEMACHINELIBHELD (SR556)
 pub use replay::machine_of; // VUGMAKEMACHINELIB (SR544)
-pub use replay::{Failure, Fault, RefKind, Replay, SketchOut, SolidOut, brep_profile, replay}; // VUGFACEJOURNALFAULTFIXREF (SR590): RefKind
+pub use replay::{Failure, Fault, RefKind, Replay, SketchOut, SolidOut, brep_profile, replay};
+pub use replay::BodyOut; // VUGDOCBOOL (SR1332) // VUGFACEJOURNALFAULTFIXREF (SR590): RefKind
+pub use replay::{StudyItem, StudyOut, StudySweep, face_word}; // VUGSTUDY (SR1370)
+pub use replay::FaceChoice; // VUGSTUDYLIFT (SR1387)
+pub use study::{Limits, Solved, StudyFault, Whose, solve_study}; // VUGSTUDYSOLVE (SR1371)
+pub use study::{Progress, STUDY_GENERAL_GRADE, StudyStage, solve_study_watched}; // FEAROUNDHOLE (SR1409)
+pub use study::{CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428)
+pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind, kind_trust_lines, solve_kind_watched}; // FEA-KINDS (SR1494)
+pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
+pub use replay::{Overridden, ParamOut, replay_with}; // VUGDOCPARAM (SR1334)
+pub use replay::{edge_word, upgrade}; // VUGDOCNAMES (SR1339)
 pub use write::{escape, f64_text, write};
 
 /// The one tolerance policy (BP-vug-2): sketch_core's re-export (geom_core's `Tol` once VUGSHIMSWAP folds).
@@ -228,9 +301,185 @@ pub enum Stmt {
     /// pixel of the NAMED file's pixels (a crop re-measured alone numbers its lattice from its own first line, so its
     /// frame cannot be recovered from it); absent, the named file's own measurement frames the document (SR652's road).
     Photo { path: String, pitch_mm: f64, h: Option<[f64; 9]> },
+    // VUGDOCBOOL (SR1332, RD-4): the body model. `as=new` (the default, never written) is the bare Extrude / Revolve.
+    /// An extrude or revolve (`feature`, unchanged, carrying its own id) whose solid combines into the body `into`:
+    /// `as=join` is `Op::Union`, `as=cut` `Op::Difference`, `as=common` `Op::Intersection`. The reader builds no other
+    /// `feature`; replay refuses another one `NotSweep`.
+    Combined { feature: Box<Stmt>, op: brep_core::Op, into: String },
+    /// `boolean <id> op= a= b=`: the body `a` combined with the body `b`; both are consumed, `id` names the result.
+    Boolean { id: String, op: brep_core::Op, a: String, b: String },
+    // VUGDOCPARAM (SR1334, RD-5): parameters and expressions.
+    /// `param <id> value=<f64 | (expr)>`: `value` is the evaluated value, `expr` None for a bare literal. The id is an
+    /// expression identifier (`[A-Za-z_][A-Za-z0-9_]*`); an expression names only EARLIER params.
+    Param { id: String, value: f64, expr: Option<Expr> },
+    /// A statement any of whose f64 values is written `(<expr>)`: `stmt` holds the evaluated values in its own fields
+    /// (never itself `Driven`; a `Combined` sits inside), `exprs` the expression of each such value by [`Slot`]. An older
+    /// face that matches `Stmt::Extrude` by variant never reads a driven value as a literal it could save over.
+    Driven { stmt: Box<Stmt>, exprs: BTreeMap<Slot, Expr> },
+    // VUGDOCNAMES (SR1339, RD-2): the persistent names.
+    /// A fillet / chamfer at least one of whose edges is named in brep_core's SOURCE form: `edit` is the [`Stmt::Fillet`]
+    /// / [`Stmt::Chamfer`] with `edges` empty (its id, `on` and values), `edges` every word in order, each the canonical
+    /// bracketed word spelled with the document's own entity ids (an index word among them is its `[op role a b]`).
+    /// Text, never numbers: a statement inserted earlier cannot re-point a stored word. A [`Stmt::Driven`] wraps one.
+    Referenced { edit: Box<Stmt>, edges: Vec<String> },
+    // VUGPATTERN (SR1351): a feature repeated, a body mirrored (the module doc's table).
+    /// `pattern <id> of=<feature> kind=... count=<n>`: the combining feature `of`'s tool repeated `count` times (instance
+    /// 0 is the feature itself) with its op into its body; the pattern stands in that body.
+    Pattern { id: String, of: String, kind: PatternKind, count: u32 },
+    /// `mirror <id> of=<body> plane_o= plane_n= [as=join]`: the body's reflection in the plane through `plane_o` normal
+    /// to `plane_n`, a new body named `id`, or (`join`) united with the body, standing in it.
+    Mirror { id: String, of: String, plane_o: [f64; 3], plane_n: [f64; 3], join: bool },
+    // VUGSTUDY (SR1370, plan arc D4): the study is part of the document (the module doc's study table).
+    /// `material <id> of=<body> lib=<library id>`: the body's material, an entry of material_core's library (one per
+    /// body; a boolean's or a new mirror's body has its own, never an operand's).
+    Material { id: String, of: String, lib: String },
+    /// `study <id> of=<body> h=<mm> [elements=<n>] [budget=<bytes>] [quarter=<n>]`: a linear static study of the body's
+    /// final solid, meshed at far field `h` (with `quarter` element edges per quarter turn of every arc when given);
+    /// `elements` / `budget` are OPTIONAL caps the document asks for, the machine's limits are the caller's
+    /// ([`Limits`], the smaller applies).
+    /// FEA-KINDS (SR1494): `kind=modal` / `kind=buckling` (absent: the static stress study, written as before) and its
+    /// `modes=` (1 to 20; absent: fea_core's default, 6 modal, 1 buckling).
+    Study { id: String, of: String, h: f64, elements: Option<u64>, budget: Option<u64>, quarter: Option<u32>, kind: Option<StudyKind>, modes: Option<u32> },
+    /// `support <id> study=<id> kind=<word> ...`: `face` the brep_core face word as stored (canonical, bracketed; None
+    /// for the point kinds).
+    Support { id: String, study: String, kind: SupportKind, face: Option<String> },
+    /// `load <id> study=<id> [face=<word>] <force= | pressure= | bearing= | remote= at= | moment= | gravity=>`: `face`
+    /// None for gravity.
+    Load { id: String, study: String, kind: LoadKind, face: Option<String> },
+}
+
+/// FEA-KINDS (SR1494): what a `study` statement computes beside the static stress.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StudyKind {
+    /// `kind=modal`: the natural frequencies and their shapes.
+    Modal,
+    /// `kind=buckling`: the linear buckling factors of the study's loads.
+    Buckling,
+}
+
+impl StudyKind {
+    /// The statement's word.
+    pub fn word(&self) -> &'static str {
+        match self {
+            StudyKind::Modal => "modal",
+            StudyKind::Buckling => "buckling",
+        }
+    }
+    /// fea_core's kind with `modes` (absent: fea_core's default).
+    pub fn fea(kind: Option<StudyKind>, modes: Option<u32>) -> fea_core::Kind {
+        match kind {
+            None => fea_core::Kind::Static,
+            Some(StudyKind::Modal) => fea_core::Kind::Modal { modes: modes.map_or(fea_core::kinds::MODES_DEFAULT, |m| m as usize) },
+            Some(StudyKind::Buckling) => fea_core::Kind::Buckling { modes: modes.map_or(fea_core::kinds::BUCKLING_MODES_DEFAULT, |m| m as usize) },
+        }
+    }
+}
+
+/// VUGSTUDY (SR1370): a support's kind and its values (fea_core's `Support` without the face).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SupportKind {
+    /// `kind=fixed`: all three displacements of the face zero.
+    Fixed,
+    /// `kind=roller`: the face's normal held (a plane's normal, a cylinder's radial direction).
+    Roller,
+    /// `kind=cylinder radial=yes|no axial=yes|no tangential=yes|no`: a pin or bearing on a cylindrical face.
+    Cylinder { radial: bool, axial: bool, tangential: bool },
+    /// `kind=moved by=[x y z]`: the face translated rigidly by `by` mm.
+    Moved { by: [f64; 3] },
+    /// `kind=cylinder-moved radial= tangential= by=[x y z]`: a cylinder face slid along its axis by `by`.
+    CylinderMoved { radial: bool, tangential: bool, by: [f64; 3] },
+    /// `kind=point at=[x y z] axes=[x y z]`: the listed axes of the node at `at` held (no face).
+    Point { at: [f64; 3], axes: [bool; 3] },
+    /// `kind=point-moved at= axes= by=`: the listed axes of the node at `at` held at `by`'s components (no face).
+    PointMoved { at: [f64; 3], axes: [bool; 3], by: [f64; 3] },
+}
+
+impl SupportKind {
+    /// The `kind=` word.
+    pub fn word(&self) -> &'static str {
+        match self {
+            SupportKind::Fixed => "fixed",
+            SupportKind::Roller => "roller",
+            SupportKind::Cylinder { .. } => "cylinder",
+            SupportKind::Moved { .. } => "moved",
+            SupportKind::CylinderMoved { .. } => "cylinder-moved",
+            SupportKind::Point { .. } => "point",
+            SupportKind::PointMoved { .. } => "point-moved",
+        }
+    }
+    /// Whether the kind names a face (every kind but the point ones).
+    pub fn on_face(&self) -> bool {
+        !matches!(self, SupportKind::Point { .. } | SupportKind::PointMoved { .. })
+    }
+}
+
+/// VUGSTUDY (SR1370): a load's kind and its values (fea_core's `Load` without the face): N, MPa, mm, mm/s², N mm.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LoadKind {
+    /// `force=[x y z]`: a total force spread as a uniform traction over the face.
+    Force([f64; 3]),
+    /// `pressure=<MPa>`: positive into the body.
+    Pressure(f64),
+    /// `bearing=[x y z]`: a force through a pin on a cylindrical face (the cosine bearing pressure).
+    Bearing([f64; 3]),
+    /// `remote=[x y z] at=[x y z]`: a force acting at a point off the face.
+    Remote { force: [f64; 3], at: [f64; 3] },
+    /// `moment=[x y z]`: a couple carried by the face.
+    Moment([f64; 3]),
+    /// `gravity=[x y z]`: an acceleration (no face).
+    Gravity([f64; 3]),
+}
+
+impl LoadKind {
+    /// The value key that names the kind.
+    pub fn key(&self) -> &'static str {
+        match self {
+            LoadKind::Force(_) => "force",
+            LoadKind::Pressure(_) => "pressure",
+            LoadKind::Bearing(_) => "bearing",
+            LoadKind::Remote { .. } => "remote",
+            LoadKind::Moment(_) => "moment",
+            LoadKind::Gravity(_) => "gravity",
+        }
+    }
+}
+
+/// VUGSTUDY (SR1370): the value keys of a load, exactly one of which a load statement carries.
+pub const LOAD_KEYS: [&str; 6] = ["force", "pressure", "bearing", "remote", "moment", "gravity"];
+
+/// VUGPATTERN (SR1351): where a pattern's instances go.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PatternKind {
+    /// Instance k translated by k * spacing along `dir`.
+    Linear { dir: [f64; 3], spacing: f64 },
+    /// Instance k rotated about the axis through `axis_o` along `axis_d` by k * `angle` (None, written `full`: TAU / count).
+    Circular { axis_o: [f64; 3], axis_d: [f64; 3], angle: Option<f64> },
+}
+
+/// VUGPATTERN (SR1351): the largest `count` a pattern statement takes. Each instance is one boolean over the body built
+/// so far, so the cost is quadratic in the count: measured (brep_core tests/pattern.rs, dev profile, a 4-core shared
+/// box) 6 holes 0.05 s, 24 holes 0.6 s, 96 holes 6 to 16 s. A face regenerates the document on every edit; past 100 a
+/// typo (6000) would freeze it for hours, so the reader refuses `TooManyInstances` with the number. One boolean for
+/// all instances (owed VUG-BREP-PATTERN-BATCH) is what raises it.
+pub const MAX_PATTERN_COUNT: u32 = 100;
+
+/// VUGDOCPARAM (SR1334): where an expression stands in its statement — the key and the 0-based index of the number
+/// among that key's numbers, left to right (`dir=[0 0 (t)]` is `dir` 2).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Slot {
+    pub key: String,
+    pub at: u32,
 }
 
 impl Stmt {
+    /// VUGDOCPARAM (SR1334): the statement under a [`Stmt::Driven`] (its evaluated values), else itself.
+    pub fn plain(&self) -> &Stmt {
+        match self {
+            Stmt::Driven { stmt, .. } => stmt,
+            s => s,
+        }
+    }
+
     /// The statement's text id (axis / tool / stock / fixture have none: they are the machine's).
     pub fn id(&self) -> Option<&str> {
         match self {
@@ -245,6 +494,13 @@ impl Stmt {
             | Stmt::Op { id, .. }
             | Stmt::Scan { id, .. } | Stmt::Fillet { id, .. } | Stmt::Chamfer { id, .. } => Some(id), // VUGFACEFILLET (SR511)
             Stmt::Machine(m) => Some(&m.id),
+            Stmt::Combined { feature, .. } => feature.id(), // VUGDOCBOOL (SR1332)
+            Stmt::Boolean { id, .. } => Some(id),
+            Stmt::Param { id, .. } => Some(id), // VUGDOCPARAM (SR1334)
+            Stmt::Driven { stmt, .. } => stmt.id(),
+            Stmt::Referenced { edit, .. } => edit.id(), // VUGDOCNAMES (SR1339)
+            Stmt::Pattern { id, .. } | Stmt::Mirror { id, .. } => Some(id), // VUGPATTERN (SR1351)
+            Stmt::Material { id, .. } | Stmt::Study { id, .. } | Stmt::Support { id, .. } | Stmt::Load { id, .. } => Some(id), // VUGSTUDY (SR1370)
             Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
     }
@@ -292,6 +548,28 @@ impl Stmt {
                 v
             }
             Stmt::Op { on, .. } | Stmt::Fillet { on, .. } | Stmt::Chamfer { on, .. } => alloc::vec![on.as_str()],
+            // VUGDOCBOOL (SR1332): the feature's references, then its body; a boolean's two bodies.
+            Stmt::Combined { feature, into, .. } => {
+                let mut v = feature.refs();
+                v.push(into.as_str());
+                v
+            }
+            Stmt::Boolean { a, b, .. } => alloc::vec![a.as_str(), b.as_str()],
+            // VUGDOCPARAM (SR1334): a param's expression names params; a driven statement its own refs, then its params.
+            Stmt::Param { expr, .. } => expr.as_ref().map(|e| e.params()).unwrap_or_default(),
+            Stmt::Driven { stmt, exprs } => {
+                let mut v = stmt.refs();
+                v.extend(exprs.values().flat_map(|e| e.params()));
+                v
+            }
+            // VUGDOCNAMES (SR1339): the edit's own references; a source word's entity is a source, not a dependency.
+            Stmt::Referenced { edit, .. } => edit.refs(),
+            // VUGPATTERN (SR1351): a pattern's feature, a mirror's body.
+            Stmt::Pattern { of, .. } | Stmt::Mirror { of, .. } => alloc::vec![of.as_str()],
+            // VUGSTUDY (SR1370): a material's and a study's body, a support's / load's study (a face word's entities are
+            // sources, not dependencies: the VUGDOCNAMES rule).
+            Stmt::Material { of, .. } | Stmt::Study { of, .. } => alloc::vec![of.as_str()],
+            Stmt::Support { study, .. } | Stmt::Load { study, .. } => alloc::vec![study.as_str()],
             Stmt::Sketch { .. }
             | Stmt::Machine(_)
             | Stmt::Axis(_)
@@ -386,6 +664,44 @@ pub enum What {
     NotLibrary,
     /// VUGDOCPHOTOREF (SR652): a second `photo` statement: one photo per document.
     SecondPhoto,
+    // VUGDOCBOOL (SR1332): the body keys.
+    /// `into=` on an extrude / revolve with `as=new` or no `as=` (a new body combines into nothing).
+    IntoOnNew,
+    /// A boolean whose `a=` and `b=` name the same body.
+    SameBody(String),
+    /// A body an earlier boolean (`by`) consumed.
+    Consumed { body: String, by: String },
+    // VUGDOCPARAM (SR1334): an expression that does not evaluate (the column is the operator's / function's / fault's).
+    /// A `/` whose divisor is zero.
+    DivisionByZero,
+    /// A function outside its domain (`sqrt` of a negative, `asin` / `acos` past 1): the function's name.
+    Domain(&'static str),
+    /// A malformed expression: the column of the fault.
+    BadExpr,
+    /// A call of a name that is no function of the table.
+    UnknownFunction(String),
+    /// A function called with the wrong number of arguments.
+    ArgCount { func: &'static str, want: u8, got: u8 },
+    // VUGPATTERN (SR1351)
+    /// A pattern's `of=` names a feature that is not a combining extrude / revolve (a new-body extrude, a fillet, a
+    /// chamfer, a boolean, a pattern, a mirror): the id.
+    NotPatternable(String),
+    /// An integer slot's expression is not within the document's `lin` of a whole number (VUG-DOC-PARAM-INT).
+    NotAnInteger { key: String, value: f64 },
+    /// A pattern count above [`MAX_PATTERN_COUNT`].
+    TooManyInstances { count: u64, max: u32 },
+    // VUGSTUDY (SR1370)
+    /// A second `material` for `body`: `first` is the material statement that already gives it one.
+    SecondMaterial { body: String, first: String },
+    /// Study `study` is of `body`, which no earlier `material` statement gives a material; `near` the materials its
+    /// operand bodies have (a boolean's or a new mirror's body never takes an operand's), each (body, library id).
+    NoMaterial { study: String, body: String, near: Vec<(String, String)> },
+    /// Load `load` carries `found` of the six load keys (force, pressure, bearing, remote, moment, gravity): exactly one.
+    LoadKind { load: String, found: Vec<String> },
+    /// FEA-KINDS (SR1494): a study asks for `asked` modes, outside 1 to 20.
+    Modes { study: String, asked: u64 },
+    /// FEA-KINDS (SR1494): `modes=` on a study with no `kind=` (a static study has no modes).
+    ModesOnStatic { study: String },
 }
 
 // The word tables: one per enum, read by word and written by value (the ONE spelling of each).
@@ -425,32 +741,17 @@ pub(crate) const SIDES: [(&str, Side); 2] = [("outside", Side::Outside), ("insid
 pub(crate) const YESNO: [(&str, bool); 2] = [("yes", true), ("no", false)];
 pub(crate) const FACE_DIRS: [(&str, make_core::op::FaceDir); 2] =
     [("x", make_core::op::FaceDir::X), ("y", make_core::op::FaceDir::Y)];
-// VUGFACEFILLET (SR511): the words of a brep_core edge `Name` (ONE spelling each), read and written as `[op role a b]`.
-pub(crate) const OP_KINDS: [(&str, brep_core::OpKind); 6] = [
-    ("extrude", brep_core::OpKind::Extrude),
-    ("revolve", brep_core::OpKind::Revolve),
-    ("boolean", brep_core::OpKind::Boolean),
-    ("import", brep_core::OpKind::Import),
-    ("fillet", brep_core::OpKind::Fillet),
-    ("chamfer", brep_core::OpKind::Chamfer),
-];
-pub(crate) const ROLES: [(&str, brep_core::Role); 9] = [
-    ("cap_start", brep_core::Role::CapStart),
-    ("cap_end", brep_core::Role::CapEnd),
-    ("side", brep_core::Role::Side),
-    ("seam", brep_core::Role::Seam),
-    ("sweep", brep_core::Role::Sweep),
-    ("section", brep_core::Role::Section),
-    ("entity", brep_core::Role::Entity),
-    ("blend", brep_core::Role::Blend),
-    ("trim", brep_core::Role::Trim),
-];
+// VUGDOCNAMES (SR1339): the edge `Name` words are brep_core's `OP_WORDS` / `ROLE_WORDS` / `Name::to_word` (one table).
 
-/// VUGFACEFILLET (SR511): an edge `Name` as its four words, `extrude cap_end 0 2` (the writer brackets it; replay's
-/// `NoSuchEdge` / `AmbiguousEdge` carry it).
-pub(crate) fn name_words(n: &brep_core::Name) -> String {
-    alloc::format!("{} {} {} {}", word_of(&OP_KINDS, n.op), word_of(&ROLES, n.role), n.a, n.b)
-}
+// VUGDOCBOOL (SR1332): the `as=` words (the word `new` is the bare statement) and the `op=` words, ONE spelling each,
+// both onto brep_core's own `Op` (no doc_core copy of it).
+pub(crate) const COMBINES: [(&str, brep_core::Op); 3] =
+    [("join", brep_core::Op::Union), ("cut", brep_core::Op::Difference), ("common", brep_core::Op::Intersection)];
+pub(crate) const BOOL_OPS: [(&str, brep_core::Op); 3] = [
+    ("union", brep_core::Op::Union),
+    ("difference", brep_core::Op::Difference),
+    ("intersection", brep_core::Op::Intersection),
+];
 
 /// The word for `v` in `table` (every enum value has one).
 pub(crate) fn word_of<T: Copy + PartialEq>(table: &[(&'static str, T)], v: T) -> &'static str {
@@ -460,4 +761,37 @@ pub(crate) fn word_of<T: Copy + PartialEq>(table: &[(&'static str, T)], v: T) ->
 /// The value `w` names in `table`.
 pub(crate) fn of_word<T: Copy>(table: &[(&'static str, T)], w: &str) -> Option<T> {
     table.iter().find(|(n, _)| *n == w).map(|(_, t)| *t)
+}
+
+/// VUGSTUDY (SR1370): a read refusal as one line a person reads: the line and column, then the study refusals as
+/// sentences naming the statement and the bodies as written; every other refusal by its name (`Debug`).
+impl core::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "line {}, column {}: ", self.line, self.col)?;
+        match &self.what {
+            What::SecondMaterial { body, first } => write!(
+                f,
+                "SecondMaterial: body {body} already has its material from {first}; a body has one material (edit {first} instead)"
+            ),
+            What::NoMaterial { study, body, near } => {
+                write!(f, "NoMaterial: study {study} is of body {body}, which has no material")?;
+                if near.is_empty() {
+                    write!(f, ", and no body it was made from has one")?;
+                } else {
+                    let had: Vec<String> = near.iter().map(|(b, l)| alloc::format!("{b} has {l}")).collect();
+                    write!(f, " ({}; a joined, cut or mirrored body takes none of theirs)", had.join(", "))?;
+                }
+                write!(f, "; write `material <id> of={body} lib=<library id>` before the study")
+            }
+            What::Modes { study, asked } => write!(f, "Modes: study {study} asks for {asked} modes; a study takes 1 to 20"),
+            What::ModesOnStatic { study } => write!(f, "ModesOnStatic: study {study} has modes= but no kind=; modes are for kind=modal or kind=buckling"),
+            What::LoadKind { load, found } => write!(
+                f,
+                "LoadKind: load {load} carries {} of the load keys{}; a load carries exactly one of force, pressure, bearing, remote, moment, gravity",
+                found.len(),
+                if found.is_empty() { String::new() } else { alloc::format!(" ({})", found.join(", ")) }
+            ),
+            w => write!(f, "{:?}", w),
+        }
+    }
 }

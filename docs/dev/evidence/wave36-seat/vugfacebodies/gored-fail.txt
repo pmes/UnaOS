@@ -1,0 +1,15 @@
+GO-RED fail
+file unaos/libs/cad/vugface_core/src/journal.rs
+sha256 before eead7baae72a20e99b20e3e9207d14a31f856480585288527dd7ae672de3d8d8
+mutation:
+---         .filter(|s| match bare(s) { // VUGFACEBODIES (SR1340): a cut
++++         .filter(|s| match s.plain() { // VUGFACEBODIES (SR1340): a cut
+command: cargo test --offline --locked -p vugface_core --test bodies -- a_flush_cut
+
+test a_flush_cut_is_refused_by_name_with_its_hint_and_nothing_changes ... FAILED
+thread 'a_flush_cut_is_refused_by_name_with_its_hint_and_nothing_changes' (13762) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:554:48:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.29s
+error: test failed, to rerun pass `-p vugface_core --test bodies`
+EXIT 101
+
+sha256 after restore eead7baae72a20e99b20e3e9207d14a31f856480585288527dd7ae672de3d8d8 (byte-identical)

@@ -1,0 +1,23 @@
+load-gate: load 3.33 avail 15304 MB at 20:48:56
+    Finished `test` profile [unoptimized] target(s) in 2.44s
+
+running 1 test
+test a_singular_peaks_number_appears_nowhere ... FAILED
+
+failures:
+
+---- a_singular_peaks_number_appears_nowhere stdout ----
+raw peak 40.45217904410504, printed forms ["40.45", "40.5"]; top outside the zone 39.62662057012779
+
+thread 'a_singular_peaks_number_appears_nowhere' (19649) panicked at unaos/libs/cad/vugface_core/tests/study_result.rs:161:5:
+C6: the scale is said
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_singular_peaks_number_appears_nowhere
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.54s
+
+error: test failed, to rerun pass `-p vugface_core --test study_result`
+RC 101

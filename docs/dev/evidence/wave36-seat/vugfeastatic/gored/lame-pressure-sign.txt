@@ -1,0 +1,43 @@
+GO-RED lame-pressure-sign
+file src/study.rs
+mutation: 'let fe = face_pressure(&a.face_coords(&a.faces[t].1), p)?;' -> 'let fe = face_pressure(&a.face_coords(&a.faces[t].1), -p)?;'
+command: timeout 3000 cargo test --offline -p fea_core --test lame thick_cylinder_open_ends_lame -- --nocapture --test-threads=1
+rc=101
+sha256 before fab5073ba0540845759f996b1773b2a1d288669b11d707267a5cff9427d3bceb
+sha256 after restore fab5073ba0540845759f996b1773b2a1d288669b11d707267a5cff9427d3bceb
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test thick_cylinder_open_ends_lame ... Lame: hoop 166.6667 / 66.6667 MPa, radial -100.0 / 0, u_r 9.833333e-3 / 6.666667e-3 mm
+| h | hoop r_i | hoop r_o | sigma_r r_i (MPa) | sigma_r r_o (MPa) | u_r r_i | u_r r_o |
+  cost lame h 5 envelope: nodes 490 elements 234 DOF 1470 held 188 bytes 16942112 road Envelope iterations 0 residual 5.88e-14 balance force 9.64e-15 moment 2.23e-15 time 520 ms
+  cost lame h 5 pcg: nodes 490 elements 234 DOF 1470 held 188 bytes 16942112 road Pcg iterations 205 residual 8.61e-10 balance force 1.07e-10 moment 4.79e-11 time 270 ms
+  roads lame h 5: max |u_pcg - u_env| / max |u_env| = 2.59e-10
+  cost lame determinism: nodes 490 elements 234 DOF 1470 held 188 bytes 16942112 road Envelope iterations 0 residual 5.88e-14 balance force 9.64e-15 moment 2.23e-15 time 472 ms
+| 5 | -198.9088 % | -199.6295 % | 98.913 | -0.325 | -199.9196 % | -199.9460 % |
+  cost lame h 2.5: nodes 3267 elements 1944 DOF 9801 held 579 bytes 140595296 road Envelope iterations 0 residual 3.25e-13 balance force 2.88e-14 moment 2.41e-15 time 20119 ms
+| 2.5 | -199.5626 % | -199.9472 % | 99.299 | -0.051 | -199.9935 % | -199.9960 % |
+FAILED
+
+failures:
+
+failures:
+    thick_cylinder_open_ends_lame
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 21.54s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.36s
+     Running tests/lame.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/9887c79f99a714d5/out/lame-9887c79f99a714d5)
+
+thread 'thick_cylinder_open_ends_lame' (8187) panicked at unaos/libs/cad/fea_core/tests/lame.rs:119:13:
+level 0 quantity 0: -1.9890883061191218 vs -0.010912
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: lame::thick_cylinder_open_ends_lame
+   3: lame::thick_cylinder_open_ends_lame::{closure#0}
+   4: <lame::thick_cylinder_open_ends_lame::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+error: test failed, to rerun pass `-p fea_core --test lame`

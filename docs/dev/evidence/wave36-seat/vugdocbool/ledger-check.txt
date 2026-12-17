@@ -1,0 +1,5 @@
+VUGDOCBOOL (SR1332) bash unaos/scripts/ledger-check.sh, before the row and after it (the pre-repair ledger; the after run rc=1, the before run's rc not captured)
+BEFORE: GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3734 rows:
+AFTER:  GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3735 rows:
+SR1332 findings after: 0
+GATE-BRANCH before: GATE-BRANCH: RED — 2466 finding(s):  after: GATE-BRANCH: RED — 2467 finding(s): (the +1 is refs/remotes/origin/exec-rmbp-vugfacecore 48898ffb4, another arc's ref that appeared between the two runs; this arc made no ref)

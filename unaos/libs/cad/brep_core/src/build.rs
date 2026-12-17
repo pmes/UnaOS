@@ -1,7 +1,8 @@
 //! Extrude and revolve: the ONE road by which brep_core writes topology (the primitives are calls into it).
 //!
 //! The profile arrives as sketch_core's `Profile` (outer counter-clockwise, holes clockwise) and is read ONCE, by
-//! `loops_of`, into the internal `Seg2` loops. Nothing else in the crate reads sketch_core's shape.
+//! `loops_of`, into the internal `Seg2` loops and, beside them, each segment's sketch entity (VUGNAMES, LEDGER SR1331:
+//! a side face's `Source::Swept`). Nothing else in the crate reads sketch_core's shape.
 //!
 //! Orientation by construction:
 //! - Extrude: in the working frame W (whose z is on the extrude side), a side face's loop runs bottom edge, up,
@@ -14,8 +15,9 @@
 
 use crate::Refusal;
 use crate::curve::{Curve, Frame};
+use crate::names::Source;
 use geom_core::{Arc2, Tol, Vec2, Vec3};
-use sketch_core::{Edge as PEdge, Loop as PLoop, Profile};
+use sketch_core::{Edge as PEdge, EntityId, Loop as PLoop, Profile};
 use crate::surface::Surface;
 use crate::topo::{Brep, Name, OpKind, Role, UvBox};
 use alloc::vec;
@@ -94,8 +96,9 @@ fn loop_area(l: &[Seg2]) -> f64 {
     l.iter().map(Seg2::area_term).sum()
 }
 
-/// THE adapter: sketch_core's `Profile` into the internal loops (outer first, then the holes).
-pub(crate) fn loops_of(p: &Profile) -> Vec<Vec<Seg2>> {
+/// THE adapter: sketch_core's `Profile` into the internal loops (outer first, then the holes) and, parallel to them,
+/// each segment's sketch entity (VUGNAMES, SR1331).
+pub(crate) fn loops_of(p: &Profile) -> (Vec<Vec<Seg2>>, Vec<Vec<EntityId>>) {
     let conv = |l: &PLoop| -> Vec<Seg2> {
         l.edges
             .iter()
@@ -105,7 +108,20 @@ pub(crate) fn loops_of(p: &Profile) -> Vec<Vec<Seg2>> {
             })
             .collect()
     };
-    core::iter::once(&p.outer).chain(p.holes.iter()).map(conv).collect()
+    let srcs = core::iter::once(&p.outer).chain(p.holes.iter()).map(|l| l.edges.iter().map(PEdge::src).collect()).collect();
+    (core::iter::once(&p.outer).chain(p.holes.iter()).map(conv).collect(), srcs)
+}
+
+/// VUGNAMES (SR1331): each loop's sources reversed, in step with `reverse_loop`.
+fn reverse_srcs(srcs: Option<&[Vec<EntityId>]>) -> Option<Vec<Vec<EntityId>>> {
+    srcs.map(|s| s.iter().map(|l| l.iter().rev().copied().collect()).collect())
+}
+
+/// VUGNAMES (SR1331): a side face swept from loop `li`'s segment `j` takes that segment's sketch entity as its source.
+fn stamp(b: &mut Brep, face: u32, op: OpKind, srcs: &Option<Vec<Vec<EntityId>>>, li: usize, j: usize) {
+    if let Some(entity) = srcs.as_ref().and_then(|s| s.get(li)).and_then(|l| l.get(j)) {
+        b.faces[face as usize].src = Source::Swept { op, entity: *entity };
+    }
 }
 
 /// Each loop non-empty and closed within Tol.lin, no zero-length segment, the outer loop counter-clockwise and the
@@ -172,13 +188,14 @@ fn nm(op: OpKind, role: Role, a: usize, b: usize) -> Name {
 /// Line segments sweep planes, arcs sweep cylinders (an arc with `dir` off the normal is `ObliqueArc`), holes become
 /// inner loops on both caps.
 pub fn extrude(profile: &Profile, frame: &Frame, dir: Vec3, length: f64, tol: Tol) -> Result<Brep, Refusal> {
-    let loops = loops_of(profile);
+    let (loops, srcs) = loops_of(profile);
     check_loops(&loops, tol)?;
-    extrude_loops(&loops, frame, dir, length, tol)
+    extrude_loops(&loops, Some(&srcs), frame, dir, length, tol)
 }
 
 pub(crate) fn extrude_loops(
     loops: &[Vec<Seg2>],
+    srcs: Option<&[Vec<EntityId>]>,
     frame: &Frame,
     dir: Vec3,
     length: f64,
@@ -195,8 +212,8 @@ pub(crate) fn extrude_loops(
     }
     // The working frame W has its z on the extrude side. Below the plane, mirror y (a reflection), and reverse the
     // loops so they are counter-clockwise again.
-    let (w, loops): (Frame, Vec<Vec<Seg2>>) = if c > 0.0 {
-        (*frame, loops.to_vec())
+    let (w, loops, srcs): (Frame, Vec<Vec<Seg2>>, Option<Vec<Vec<EntityId>>>) = if c > 0.0 {
+        (*frame, loops.to_vec(), srcs.map(|s| s.to_vec()))
     } else {
         let w = Frame { o: frame.o, x: frame.x, y: -frame.y, z: -frame.z };
         let (o, ex, ey) = (Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, -1.0));
@@ -204,7 +221,7 @@ pub(crate) fn extrude_loops(
             .iter()
             .map(|l| reverse_loop(&l.iter().map(|s| s.mapped(o, ex, ey)).collect::<Vec<_>>()))
             .collect();
-        (w, m)
+        (w, m, reverse_srcs(srcs))
     };
     if loops.iter().flatten().any(|s| matches!(s, Seg2::Arc(_))) && d.cross(w.z).mag() > tol.ang {
         return Err(Refusal::ObliqueArc);
@@ -280,7 +297,9 @@ pub(crate) fn extrude_loops(
                     (Surface::Cylinder { f, r: k.radius }, k.sweep < 0.0, Some(uv))
                 }
             };
-            faces.push(b.add_face(nm(OP, Role::Side, li, j), surface, reversed, uv, &lp));
+            let f = b.add_face(nm(OP, Role::Side, li, j), surface, reversed, uv, &lp);
+            stamp(&mut b, f, OP, &srcs, li, j);
+            faces.push(f);
         }
     }
     let sh = b.add_shell(faces);
@@ -301,9 +320,9 @@ pub fn revolve(
     angle: f64,
     tol: Tol,
 ) -> Result<Brep, Refusal> {
-    let loops = loops_of(profile);
+    let (loops, srcs) = loops_of(profile);
     check_loops(&loops, tol)?;
-    revolve_loops(&loops, frame, axis_o, axis_d, angle, tol)
+    revolve_loops(&loops, Some(&srcs), frame, axis_o, axis_d, angle, tol)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,6 +382,7 @@ fn rho_range(s: &Seg2, axis_o: Vec2, perp: Vec2) -> (f64, f64) {
 
 pub(crate) fn revolve_loops(
     loops: &[Vec<Seg2>],
+    srcs: Option<&[Vec<EntityId>]>,
     frame: &Frame,
     axis_o: Vec2,
     axis_d: Vec2,
@@ -394,8 +414,10 @@ pub(crate) fn revolve_loops(
     // the loops so the outer loop stays counter-clockwise.
     let (ex, ey) = (perp * sigma, ad);
     let mut ml: Vec<Vec<Seg2>> = loops.iter().map(|l| l.iter().map(|s| s.mapped(axis_o, ex, ey)).collect()).collect();
+    let mut srcs: Option<Vec<Vec<EntityId>>> = srcs.map(|s| s.to_vec());
     if ex.cross(ey) < 0.0 {
         ml = ml.iter().map(|l| reverse_loop(l)).collect();
+        srcs = reverse_srcs(srcs.as_deref());
     }
     for s in ml.iter().flatten() {
         if let Seg2::Arc(k) = s {
@@ -606,7 +628,9 @@ pub(crate) fn revolve_loops(
             };
             let reversed = sn.dot(n_out) < 0.0;
             let _ = (qa, qb);
-            faces.push(b.add_face(nm(OP, Role::Side, li, j), surface, reversed, uv, &loops_f));
+            let f = b.add_face(nm(OP, Role::Side, li, j), surface, reversed, uv, &loops_f);
+            stamp(&mut b, f, OP, &srcs, li, j);
+            faces.push(f);
         }
     }
     let sh = b.add_shell(faces);

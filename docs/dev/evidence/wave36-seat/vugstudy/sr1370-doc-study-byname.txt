@@ -1,0 +1,31 @@
+   Compiling doc_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 2.99s
+     Running tests/study.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/doc_core/4c27998d2462e4e4/out/study-4c27998d2462e4e4)
+
+running 4 tests
+diff: ~ load tip force: [0 (-p) 0] -> [0 -40 0]
+
+test the_worked_document_round_trips_and_replays_to_a_typed_study ... ok
+line 13, column 16: SecondMaterial: body plate already has its material from m1; a body has one material (edit m1 instead)
+line 14, column 1: LoadKind: load l carries 0 of the load keys; a load carries exactly one of force, pressure, bearing, remote, moment, gravity
+line 14, column 1: LoadKind: load l carries 2 of the load keys (force, pressure); a load carries exactly one of force, pressure, bearing, remote, moment, gravity
+line 14, column 1: MissingKey("face")
+line 14, column 51: UnknownKey("face")
+line 14, column 25: BadValue { key: "kind" }
+line 14, column 50: BadValue { key: "axes" }
+line 14, column 17: WrongTarget("m1")
+line 12, column 13: NoMaterial: study t1 is of body plate, which has no material, and no body it was made from has one; write `material <id> of=plate lib=<library id>` before the study
+line 25, column 13: NoMaterial: study t1 is of body u, which has no material (a has steel-s235, b has al-6061-t6; a joined, cut or mirrored body takes none of theirs); write `material <id> of=u lib=<library id>` before the study
+test read_refusals_name_the_statement ... ok
+test every_support_and_load_kind_reads_writes_and_replays ... ok
+instance 2's bore: [operand 1 [instance 2 [swept extrude s2o]]]
+line 18, hold: AmbiguousFace: the face [extrude side 0 0] is 2 faces of the body; name one by its source word: [operand 0 [extrude cap_start 0 0]], [operand 0 [extrude cap_end 0 0]], [operand 0 [swept extrude s1l1]], [operand 0 [swept extrude s1l2]], [operand 0 [swept extrude s1l3]], [operand 0 [swept extrude s1l4]], [operand 1 [swept extrude s2o]]
+line 18, hold: SourceGone: the word [swept extrude s1l4] (entity s1l4) is on no face of the body (a later edit removed it, or its entity is gone)
+line 24, hold: AmbiguousFace: the face [operand 0 [extrude cap_end 0 0]] is 2 faces of the body; name one by its source word: [operand 0 [extrude cap_start 0 0]], [operand 0 [swept extrude s1l1]], [operand 0 [swept extrude s1l2]], [operand 0 [swept extrude s1l3]], [operand 0 [swept extrude s1l4]], [operand 1 [extrude cap_start 0 0]], [operand 1 [swept extrude s3l2]], [operand 1 [swept extrude s3l4]]
+line 24, hold: SourceGone: the word [operand 0 [swept extrude s1l2]] (entity s1l2) is on no face of the body (a later edit removed it, or its entity is gone)
+line 14, hold: SourceGone: the word [swept extrude s1l9] (entity s1l9) is on no face of the body (a later edit removed it, or its entity is gone)
+line 20, hold: SourceGone: the word [operand 1 [instance 2 [swept extrude s2o]]] (entity s2o) is on no face of the body (a later edit removed it, or its entity is gone)
+test what_an_edit_does_to_a_study_face_is_a_fix_card ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+

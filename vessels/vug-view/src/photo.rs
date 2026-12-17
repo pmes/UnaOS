@@ -231,7 +231,7 @@ fn paper(outline: &[Vec2], pitch_mm: f64) -> Result<Model, String> {
 /// meets the paper plane (z = 0) with nothing nearer takes the photo's colour there, dimmed toward the background;
 /// then the sigma band. Resampled every frame (a frame is one settled burst of input: once per view change).
 pub fn underlay(view: &View, fr: &mut Raster) {
-    let Some(ph) = view.photo.as_ref() else { return };
+    let Some(ph) = view.ext.photo.as_ref() else { return };
     let (w, h) = (fr.width, fr.height);
     let bg = rgba(raster::BACKGROUND);
     // The ray direction is affine in the pixel (dir . forward = 1): three rays give every one exactly.
@@ -374,7 +374,7 @@ fn enter(face: &mut SketchFace, doc: &Doc, p: &Proposal) -> Result<(), String> {
 /// Offer proposals (the bus reply's door; a test's by hand): each verified against the face's sketch and the
 /// measured outline; the first open one focused. True when anything was offered.
 pub fn offer(view: &mut View, ps: Vec<Proposal>) -> bool {
-    let (Some(face), Some(ph)) = (view.design.face.as_ref(), view.photo.as_mut()) else { return false };
+    let (Some(face), Some(ph)) = (view.design.face.as_ref(), view.ext.photo.as_mut()) else { return false };
     let doc = doc_of(face);
     let m = ph.measurement();
     let t = ph.thickness.clone(); // VUGINTENTTHICKNESS (SR557)
@@ -397,7 +397,7 @@ fn is_back(k: &str) -> bool {
 /// The view's key, first: `i`, `Tab`, and Enter / Backspace on the focused proposal. `None` (the sketch face's keys)
 /// with no photo, while a pull or a dimension edit is open, and for Enter / Backspace with nothing focused.
 pub fn key(view: &mut View, k: &str) -> Option<bool> {
-    if let Some(r) = crop_key(view, k) { return Some(r); } let ph = view.photo.as_ref()?; // VUGFACEPHOTOCROPSAVE (SR640): an armed crop takes Return / Escape first
+    if let Some(r) = crop_key(view, k) { return Some(r); } let ph = view.ext.photo.as_ref()?; // VUGFACEPHOTOCROPSAVE (SR640): an armed crop takes Return / Escape first
     if view.design.pull.is_some() || view.design.face.as_ref().is_some_and(|f| f.edit.is_some()) {
         return None;
     }
@@ -408,7 +408,7 @@ pub fn key(view: &mut View, k: &str) -> Option<bool> {
             let n = ph.offers.len();
             let start = ph.focus.map(|i| i + 1).unwrap_or(0);
             let next = (0..n).map(|j| (start + j) % n.max(1)).find(|&j| ph.offers[j].state == State::Open && !tail_member(ph, j)); // VUGINTENTSETFACE (SR570): a card is one stop
-            let ph = view.photo.as_mut()?;
+            let ph = view.ext.photo.as_mut()?;
             let changed = ph.focus != next;
             ph.focus = next;
             Some(changed)
@@ -418,7 +418,7 @@ pub fn key(view: &mut View, k: &str) -> Option<bool> {
         _ if is_back(k) => {
             let i = focused?;
             if let Some(r) = reject_card(view, i) { return Some(r); } // VUGINTENTSETFACE (SR570): a card is rejected whole
-            let ph = view.photo.as_mut()?;
+            let ph = view.ext.photo.as_mut()?;
             ph.offers[i].state = State::Rejected;
             ph.note = Some(format!("rejected {}", ph.offers[i].proposal.stmt.trim()));
             ph.focus = ph.offers.iter().position(|o| o.state == State::Open);
@@ -433,7 +433,7 @@ pub fn key(view: &mut View, k: &str) -> Option<bool> {
 /// refusal is named in the corner and nothing is applied; an accepted one enters through `enter`.
 fn accept(view: &mut View, i: usize) -> bool {
     if let Some(done) = set_road(view, i).or_else(|| single_road(view, i)) { return done; } // VUGINTENTUNDOSET (SR563): a statement set enters whole, one journal step; VUGINTENTSINGLERENAMED (SR577): a lone proposal in the journal's names
-    let (Some(face), Some(ph)) = (view.design.face.as_mut(), view.photo.as_mut()) else { return false };
+    let (Some(face), Some(ph)) = (view.design.face.as_mut(), view.ext.photo.as_mut()) else { return false };
     if ph.offers[i].streaming.is_some() {
         // VUGFACESTREAM (SR535): a preview enters only once the terminal answer has settled it.
         ph.note = Some("wait: the answer is not complete".to_string());
@@ -504,7 +504,7 @@ fn num(v: f64) -> String {
 /// The glyph of every open offer: at its anchor (else listed down the left under the corner note), the statement and
 /// the residual and confidence (accepted) or the refusal's name (refused), upper-cased for the bitmap font.
 pub fn glyphs(view: &View) -> Vec<ProposalGlyph> {
-    let (Some(face), Some(ph)) = (view.design.face.as_ref(), view.photo.as_ref()) else { return Vec::new() };
+    let (Some(face), Some(ph)) = (view.design.face.as_ref(), view.ext.photo.as_ref()) else { return Vec::new() };
     let mut out = Vec::new();
     let mut row = 0;
     for (i, o) in ph.offers.iter().enumerate() {
@@ -552,7 +552,7 @@ pub fn hover(view: &mut View, was: (f64, f64), x: f64, y: f64) -> bool {
         .filter(|(_, d)| *d <= FOCUS_PX)
         .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(core::cmp::Ordering::Equal));
     let Some((i, _)) = near else { return cue };
-    let Some(ph) = view.photo.as_mut() else { return cue };
+    let Some(ph) = view.ext.photo.as_mut() else { return cue };
     let moved = ph.focus != Some(i);
     ph.focus = Some(i);
     moved || cue
@@ -561,7 +561,7 @@ pub fn hover(view: &mut View, was: (f64, f64), x: f64, y: f64) -> bool {
 /// The proposal overlay, drawn after the sketch's (`View::overlay`): each glyph (a cross at its anchor's corner and
 /// its text) and the corner note under the dof.
 pub fn overlay(view: &View, fr: &mut Raster) {
-    let Some(ph) = view.photo.as_ref() else { return };
+    let Some(ph) = view.ext.photo.as_ref() else { return };
     for g in glyphs(view) {
         let col = rgba(g.colour); paint_leader(view, fr, &g); // VUGINTENTSETFACELISTEDOVERLAP (SR601): a pushed glyph's leader, INK, under its cross and text
         let (x, y) = (g.at.0 - 6.0, g.at.1 + 14.0);
@@ -588,7 +588,7 @@ fn principal() -> Origin {
 /// encoder) and the next request id, which becomes the live one; the corner says so. A PNG encode error is named and
 /// nothing is sent. True when the corner changed.
 fn ask(view: &mut View) -> bool {
-    let (Some(face), Some(ph)) = (view.design.face.as_ref(), view.photo.as_mut()) else { return false };
+    let (Some(face), Some(ph)) = (view.design.face.as_ref(), view.ext.photo.as_mut()) else { return false };
     let png = match pixel_core::png::encode::encode_rgba(ph.image.width, ph.image.height, &ph.image.rgba) {
         Ok(b) => b,
         Err(e) => {
@@ -615,7 +615,7 @@ fn ask(view: &mut View) -> bool {
 /// `Refused` for the live id is named in the corner; an answer to any other id is ignored and counted; our own `Propose`
 /// (the bus is shared) is not an answer. True when the frame changed.
 pub fn answer(view: &mut View, ev: &IntentEvent) -> bool {
-    let Some(ph) = view.photo.as_mut() else { return false };
+    let Some(ph) = view.ext.photo.as_mut() else { return false };
     let request = match ev {
         IntentEvent::Propose { .. } => return false,
         IntentEvent::Proposals { request, .. } | IntentEvent::Refused { request, .. } | IntentEvent::Proposal { request, .. } => *request,
@@ -671,7 +671,7 @@ fn from_bus(q: &IntentProposal) -> Proposal {
 /// A streamed proposal for the live `request` at `index`: a preview at the same index is replaced and verified again,
 /// else a new preview is verified and offered; the corner counts the previews. True (the frame changed).
 fn preview(view: &mut View, request: u64, index: u32, p: Proposal) -> bool {
-    let (Some(face), Some(ph)) = (view.design.face.as_ref(), view.photo.as_mut()) else { return false };
+    let (Some(face), Some(ph)) = (view.design.face.as_ref(), view.ext.photo.as_mut()) else { return false };
     let o = verified(&doc_of(face), &ph.measurement(), ph.thickness.as_ref(), p, Some(index)); // VUGINTENTTHICKNESS (SR557)
     match ph.offers.iter().position(|q| q.streaming == Some(index)) {
         Some(j) => {
@@ -690,7 +690,7 @@ fn preview(view: &mut View, request: u64, index: u32, p: Proposal) -> bool {
 /// replaced and verified again, its state kept), an item with no preview is verified and offered, a preview past the
 /// list is withdrawn; then the one corner. True (the frame changed).
 fn settle(view: &mut View, ps: Vec<Proposal>) -> bool {
-    let (Some(face), Some(ph)) = (view.design.face.as_ref(), view.photo.as_mut()) else { return false };
+    let (Some(face), Some(ph)) = (view.design.face.as_ref(), view.ext.photo.as_mut()) else { return false };
     let doc = doc_of(face);
     let m = ph.measurement();
     let t = ph.thickness.clone(); // VUGINTENTTHICKNESS (SR557)
@@ -752,7 +752,7 @@ pub fn side_path(view: &mut View, path: &str) -> Result<(), String> {
 /// height self-calibrated from the side photo's lattice ([`side_camera`] with `None`). VUGFACEPHOTOCAMERAPREF (SR576):
 /// the camera height is the photo's `prefs.camera_mm` (Principia's `vug.photo.camera_mm`) when set.
 pub fn side(view: &mut View, bytes: &[u8], name: &str) -> Result<(), String> {
-    let camera_mm = view.photo.as_ref().and_then(|ph| ph.prefs.camera_mm);
+    let camera_mm = view.ext.photo.as_ref().and_then(|ph| ph.prefs.camera_mm);
     side_camera(view, bytes, name, camera_mm)
 }
 
@@ -766,7 +766,7 @@ pub fn side_camera(view: &mut View, bytes: &[u8], name: &str, camera_mm: Option<
     };
     hold_thickness(view, &s); // VUGINTENTTHICKNESS (SR557): held before the offer, so the extrude is judged by it
     offer(view, vec![p]);
-    if let Some(ph) = view.photo.as_mut() {
+    if let Some(ph) = view.ext.photo.as_mut() {
         ph.note = Some(format!("side {name}: thickness={} sigma={} paired={} {}", num(s.thickness_mm), num(s.sigma_mm), num(s.paired_mm), camera_text(&s, camera_mm.is_some())));
     }
     Ok(())
@@ -775,7 +775,7 @@ pub fn side_camera(view: &mut View, bytes: &[u8], name: &str, camera_mm: Option<
 /// A side refusal: `refused side <why>` in the corner (when a photo is open) and returned.
 fn side_refused(view: &mut View, e: String) -> Result<(), String> {
     let text = format!("refused side {e}");
-    if let Some(ph) = view.photo.as_mut() {
+    if let Some(ph) = view.ext.photo.as_mut() {
         ph.note = Some(text.clone());
     }
     Err(text)
@@ -783,11 +783,11 @@ fn side_refused(view: &mut View, e: String) -> Result<(), String> {
 
 /// The side photo measured and its extrude proposal built (nothing offered yet).
 fn side_proposal(view: &View, bytes: &[u8], name: &str, camera_mm: Option<f64>) -> Result<(Proposal, photo_core::Side), String> {
-    let (Some(face), Some(first)) = (view.design.face.as_ref(), view.photo.as_ref().and_then(|ph| ph.first.as_ref())) else {
+    let (Some(face), Some(first)) = (view.design.face.as_ref(), view.ext.photo.as_ref().and_then(|ph| ph.first.as_ref())) else {
         return Err("NoFirstPhoto".to_string());
     };
     let image = pixel_core::decode(bytes).map_err(|e| format!("image {e:?}"))?;
-    let principal_px = view.photo.as_ref().and_then(|ph| ph.prefs.principal_px); // VUGFACEPHOTOCAMERAPREF (SR576)
+    let principal_px = view.ext.photo.as_ref().and_then(|ph| ph.prefs.principal_px); // VUGFACEPHOTOCAMERAPREF (SR576)
     let params = photo_core::PhotoParams { camera_mm, principal_px, ..photo_core::PhotoParams::new(first.pitch_mm) }; // VUGFACEPHOTOSIDEPARALLAX (SR569)
     let s = photo_core::measure_side_raised(first, &image, params, Tol::DEFAULT).map_err(|e| match e {
         photo_core::Refusal::NoSideMatch { length_mm, nearest_mm, band_mm } => {
@@ -830,7 +830,7 @@ fn extruded(doc: &Doc, p: &Proposal) -> Option<(String, [f64; 3], f64)> {
 /// it regenerated, the offer Applied; Err -> nothing changes and the corner names it.
 fn enter_extrude(view: &mut View, i: usize, x: (String, [f64; 3], f64)) -> bool {
     let r = extrude_road(&view.design, x);
-    let Some(ph) = view.photo.as_mut() else { return false };
+    let Some(ph) = view.ext.photo.as_mut() else { return false };
     match r {
         Ok((journal, regen)) => {
             let stmt = ph.offers[i].proposal.stmt.trim().to_string();
@@ -885,7 +885,7 @@ fn extrude_road(d: &crate::sketch::Design, x: (String, [f64; 3], f64)) -> Result
 /// [`Photo::band_mm`]'s rule). Nothing without an open sketch and a photo.
 fn hold_thickness(view: &mut View, s: &photo_core::Side) {
     let Some(z) = view.design.face.as_ref().map(|f| f.plane.z) else { return };
-    let Some(ph) = view.photo.as_mut() else { return };
+    let Some(ph) = view.ext.photo.as_mut() else { return };
     let pitch = ph.first.as_ref().map_or(PITCH_MM, |m| m.pitch_mm);
     let sigma_mm = photo_core::PhotoParams::new(pitch).band.lin.max(s.sigma_mm);
     ph.thickness = Some(Measurement::Thickness { mm: s.thickness_mm, sigma_mm, along: z });
@@ -916,7 +916,7 @@ fn judged(doc: &Doc, p: &Proposal, m: &Measurement, t: Option<&Measurement>) -> 
 /// photo's sketch. None (the single road) when the run is not one set. A refusal names itself and applies nothing; an
 /// accept enters through [`enter_set`].
 fn set_road(view: &mut View, i: usize) -> Option<bool> {
-    let (face, ph) = (view.design.face.as_ref()?, view.photo.as_ref()?);
+    let (face, ph) = (view.design.face.as_ref()?, view.ext.photo.as_ref()?);
     let (lo, hi) = set_run(ph, i)?; // VUGINTENTSETFACE (SR570): the one run rule
     let why = ph.offers[i].proposal.why.clone();
     // VUGINTENTSETFACE (SR570): the set re-verified in the journal's CURRENT document, in the names captured at offer time.
@@ -928,7 +928,7 @@ fn set_road(view: &mut View, i: usize) -> Option<bool> {
         Verdict::Refuse { why } => Err(format!("refused {}", why.text())),
         Verdict::Accept { .. } => enter_set(&mut view.design, &f, &doc, cand).map_err(|e| format!("refused by the sketch {e}")),
     };
-    let ph = view.photo.as_mut()?;
+    let ph = view.ext.photo.as_mut()?;
     for o in &mut ph.offers[lo..=hi] {
         o.verdict = verdict.clone();
     }
@@ -1015,32 +1015,9 @@ fn journal_doc(j: &crate::journal::Journal, face: &SketchFace) -> (Doc, Vec<(Str
     (jc.doc, names)
 }
 
-/// `stmt` with its own id (the second word) and every `key=value` head (before a `.`) that `names` maps re-written to
-/// the mapped name; the input untouched when nothing maps.
-pub(crate) fn renamed(stmt: &str, names: &[(String, String)]) -> String { // VUGFACEJOURNALFAULTFIXREF (SR590): the fix card re-names through it
-    let look = |n: &str| names.iter().find(|(a, b)| a == n && a != b).map(|(_, b)| b.clone());
-    let mut changed = false;
-    let words: Vec<String> = stmt
-        .split_whitespace()
-        .enumerate()
-        .map(|(k, w)| {
-            let new = if k == 1 {
-                look(w)
-            } else if let Some((key, v)) = w.split_once('=') {
-                let (head, tail) = v.split_once('.').map_or((v, None), |(h, t)| (h, Some(t)));
-                look(head).map(|n| match tail {
-                    Some(t) => format!("{key}={n}.{t}"),
-                    None => format!("{key}={n}"),
-                })
-            } else {
-                None
-            };
-            changed |= new.is_some();
-            new.unwrap_or_else(|| w.to_string())
-        })
-        .collect();
-    if changed { words.join(" ") } else { stmt.to_string() }
-}
+// VUGFACEJOURNALFAULTFIXREF (SR590): `renamed` moved into the face core's journal by VUGFACECORE2 (SR1327) (the fix card
+// re-names through it there); this road calls it from there.
+use crate::journal::renamed;
 
 /// After offers are verified ([`offer`], [`settle`]): every offer not yet named takes its statement re-mapped into the
 /// journal's current names ([`journal_doc`], [`renamed`]) — a FRESH own id (no face slot named it) that the journal
@@ -1190,7 +1167,7 @@ fn card_lines(fr: &mut Raster, g: &ProposalGlyph, col: [u8; 4]) {
 /// Escape (or Backspace) on a card: every Open member Rejected at once, the corner `rejected set n=<n> <why>`, the focus
 /// to the first open offer. None when offer `i` is not a card's member (the single road's keys).
 fn reject_card(view: &mut View, i: usize) -> Option<bool> {
-    let ph = view.photo.as_mut()?;
+    let ph = view.ext.photo.as_mut()?;
     let (lo, hi) = card_run(ph, i)?;
     for o in &mut ph.offers[lo..=hi] {
         o.state = State::Rejected;
@@ -1209,7 +1186,7 @@ fn reject_card(view: &mut View, i: usize) -> Option<bool> {
 /// when the map renames nothing and the captured statement is the offer's own, for a streaming preview, and for an
 /// extrude (SR547's pull road). A refusal names itself and applies nothing; the corner says `applied <statement>`.
 fn single_road(view: &mut View, i: usize) -> Option<bool> {
-    let (face, ph) = (view.design.face.as_ref()?, view.photo.as_ref()?);
+    let (face, ph) = (view.design.face.as_ref()?, view.ext.photo.as_ref()?);
     let o = ph.offers.get(i)?;
     if o.streaming.is_some() {
         return None;
@@ -1232,7 +1209,7 @@ fn single_road(view: &mut View, i: usize) -> Option<bool> {
             .and_then(|cand| enter_set(&mut view.design, &f, &doc, cand))
             .map_err(|e| format!("refused by the sketch {e}")),
     };
-    let ph = view.photo.as_mut()?;
+    let ph = view.ext.photo.as_mut()?;
     ph.offers[i].verdict = verdict;
     match entered {
         Ok(()) => {
@@ -1339,7 +1316,7 @@ pub fn command_in(view: &mut View, dir: &std::path::Path, line: &str) -> Result<
         Ok(out) => out,
         Err(e) => {
             let text = format!("pref: {e}");
-            if let Some(ph) = view.photo.as_mut() {
+            if let Some(ph) = view.ext.photo.as_mut() {
                 ph.note = Some(format!("refused {text}"));
             }
             return Err(text);
@@ -1353,7 +1330,7 @@ pub fn command_in(view: &mut View, dir: &std::path::Path, line: &str) -> Result<
     };
     let clamped = if out.clamped { " clamped" } else { "" };
     let text = if key == "photo.camera_mm" { format!("pref camera={shown} mm stored{clamped}") } else { format!("pref pp={shown} stored{clamped}") };
-    if let Some(ph) = view.photo.as_mut() {
+    if let Some(ph) = view.ext.photo.as_mut() {
         if key == "photo.camera_mm" {
             ph.prefs.camera_mm = applied.camera_mm;
         } else {
@@ -1402,14 +1379,14 @@ impl Card {
 /// geometry: the head's glyph from [`glyphs`]), PageDown to at most `n - fit`, PageUp to at least 0. None (the key falls
 /// through) off a card and on a card the sheet shows whole; true when the page moved.
 fn page_card(view: &mut View, i: usize, k: &str) -> Option<bool> {
-    let lo = card_run(view.photo.as_ref()?, i)?.0;
+    let lo = card_run(view.ext.photo.as_ref()?, i)?.0;
     let c = glyphs(view).into_iter().find(|g| g.offer == lo)?.card?;
     let n = c.lines.len();
     if c.fit >= n {
         return None;
     }
     let first = if k == MORE_CLICK { if c.first + c.fit >= n { 0 } else { (c.first + c.fit).min(n - c.fit) } } else if matches!(k, "Page_Down" | "PageDown" | "Next") { (c.first + c.fit).min(n - c.fit) } else { c.first.saturating_sub(c.fit) }; // VUGINTENTSETFACELISTROWS (SR589): the more-line click is PageDown, 0 from the last page (B1119)
-    let ph = view.photo.as_mut()?;
+    let ph = view.ext.photo.as_mut()?;
     let moved = ph.offers[lo].page != first;
     ph.offers[lo].page = first;
     Some(moved)
@@ -1421,11 +1398,11 @@ fn page_card(view: &mut View, i: usize, k: &str) -> Option<bool> {
 /// inverse of [`journal_doc`]'s pairs, and [`enter_extrude`] (SR547's pull road: `Journal::record` writes the slot's
 /// journal name back, the same `outer`).
 fn extrude_named(view: &mut View, i: usize, doc: &Doc, p: &Proposal, x: (String, [f64; 3], f64), names: &[(String, String)]) -> Option<bool> {
-    let ph = view.photo.as_ref()?;
+    let ph = view.ext.photo.as_ref()?;
     let verdict = judged(doc, p, &ph.measurement(), ph.thickness.as_ref());
     let (outer, dir, length) = x;
     let slot = names.iter().find(|(_, b)| *b == outer).map(|(a, _)| a.clone());
-    let ph = view.photo.as_mut()?;
+    let ph = view.ext.photo.as_mut()?;
     ph.offers[i].verdict = verdict.clone();
     if let Verdict::Refuse { why } = &verdict {
         ph.note = Some(format!("refused {}", why.text()));
@@ -1470,13 +1447,13 @@ fn inside(r: (f32, f32, f32, f32), x: f64, y: f64) -> bool {
 /// its page ([`page_card`] with [`MORE_CLICK`]). None (the press goes on) under `key`'s gate (no photo, a pull or a
 /// dimension edit open), for another button, and off every more line.
 pub fn press(view: &mut View, button: crate::view::Button, x: f64, y: f64) -> Option<bool> {
-    view.photo.as_ref()?;
+    view.ext.photo.as_ref()?;
     if button != crate::view::Button::Left || view.design.pull.is_some() || view.design.face.as_ref().is_some_and(|f| f.edit.is_some()) {
         return None;
     }
     if let Some(r) = crop_press(view, x, y) { return Some(r); } let g = glyphs(view).into_iter().find(|g| more_line(g).is_some_and(|r| inside(r, x, y)))?; // VUGFACEPHOTOCROPSAVE (SR640): an armed crop takes the press first
     let moved = page_card(view, g.offer, MORE_CLICK).unwrap_or(false);
-    let ph = view.photo.as_mut()?;
+    let ph = view.ext.photo.as_mut()?;
     let focus = ph.focus != Some(g.offer);
     ph.focus = Some(g.offer);
     Some(moved || focus)
@@ -1485,7 +1462,7 @@ pub fn press(view: &mut View, button: crate::view::Button, x: f64, y: f64) -> Op
 /// The view's wheel, first: with the cursor over a paged card, one page per event (dy > 0 PageDown, dy < 0 PageUp)
 /// through [`page_card`]; the event is consumed there (no zoom). None (the view zooms) elsewhere and under `key`'s gate.
 pub fn wheel(view: &mut View, dy: f64) -> Option<bool> {
-    view.photo.as_ref()?;
+    view.ext.photo.as_ref()?;
     if dy == 0.0 || view.design.pull.is_some() || view.design.face.as_ref().is_some_and(|f| f.edit.is_some()) {
         return None;
     }
@@ -1596,13 +1573,13 @@ fn clear_in(view: &mut View, dir: &std::path::Path, words: &[&str]) -> Option<Re
         Ok(gone) => gone,
         Err(e) => {
             let text = format!("pref: {e}");
-            if let Some(ph) = view.photo.as_mut() {
+            if let Some(ph) = view.ext.photo.as_mut() {
                 ph.note = Some(format!("refused {text}"));
             }
             return Some(Err(text));
         }
     };
-    if let Some(ph) = view.photo.as_mut() {
+    if let Some(ph) = view.ext.photo.as_mut() {
         if key == "photo.camera_mm" {
             ph.prefs.camera_mm = None;
         } else {
@@ -1625,20 +1602,20 @@ const LINE_VERBS: [&str; 2] = ["camera", "pp"];
 /// `:` opens over a photo (deviation.rs `Viewer::line_key`'s gate, beside the map's): a photo is open and no pull or
 /// dimension edit ([`key`]'s gate), journal gesture or edit, or edge tool (the map's gate) holds the keys.
 pub fn line_free(view: &View) -> bool {
-    view.photo.is_some() && view.design.pull.is_none() && !view.design.face.as_ref().is_some_and(|f| f.edit.is_some()) && !crate::journal::busy(&view.design) && view.fillet.is_none()
+    view.ext.photo.is_some() && view.design.pull.is_none() && !view.design.face.as_ref().is_some_and(|f| f.edit.is_some()) && !crate::journal::busy(&view.design) && view.fillet.is_none()
 }
 
 /// The `:` line's Enter on the photo's road: None (the map's road, `Viewer::map_command`) with no photo open, or with a
 /// map up and a line whose first word is not a photo verb ([`LINE_VERBS`]); otherwise [`command_in`] in
-/// `view.entry.store`'s folder, or [`command`] (Principia's standard store) when it is None. With a photo and no map
+/// `view.ext.entry.store`'s folder, or [`command`] (Principia's standard store) when it is None. With a photo and no map
 /// every line is the photo's, so a stray line refuses [`PREF_USAGE`] by name.
 pub fn line_command(view: &mut View, line: &str) -> Option<Result<bool, String>> {
-    view.photo.as_ref()?; if line.trim() == "crop" { return Some(Ok(crop_arm(view))); } // VUGFACEPHOTOCROPSAVE (SR640): `:crop` arms the drag
+    view.ext.photo.as_ref()?; if line.trim() == "crop" { return Some(Ok(crop_arm(view))); } // VUGFACEPHOTOCROPSAVE (SR640): `:crop` arms the drag
     let verb = line.split_whitespace().next().is_some_and(|w| LINE_VERBS.contains(&w));
-    if view.deviation.is_some() && !verb {
+    if view.ext.deviation.is_some() && !verb {
         return None;
     }
-    Some(match view.entry.store.clone() {
+    Some(match view.ext.entry.store.clone() {
         Some(dir) => command_in(view, &dir, line),
         None => command(view, line),
     })
@@ -1663,7 +1640,7 @@ fn listed_column(view: &View, ph: &Photo, face: &SketchFace, out: &[ProposalGlyp
 /// statement's [`anchor`] on screen. None for a listed glyph and for one the push did not move (the cross within half a
 /// pixel of its anchor). The one geometry the painter ([`paint_leader`]) and the tests read.
 pub fn leader(view: &View, g: &ProposalGlyph) -> Option<((f32, f32), (f32, f32))> {
-    let (face, ph) = (view.design.face.as_ref()?, view.photo.as_ref()?);
+    let (face, ph) = (view.design.face.as_ref()?, view.ext.photo.as_ref()?);
     let (ax, ay) = anchor(face, ph.offers.get(g.offer)?.proposal.stmt.trim()).and_then(|q| face.to_screen(view, q))?;
     let (cross, at) = ((g.at.0 - 6.0, g.at.1 + 14.0), (ax as f32, ay as f32));
     ((cross.0 - at.0).abs() > 0.5 || (cross.1 - at.1).abs() > 0.5).then_some((cross, at))
@@ -1698,7 +1675,7 @@ fn drop_to(view: &View, ph: &Photo, g: &mut ProposalGlyph, y: f32) {
 /// band: <id>` for an anchored glyph [`past_bottom`] whose painted height passes the free band (the sheet's bottom less
 /// the running row's foot, [`band_top`]): the lift stopped at the foot and the raster clips it.
 pub fn wide_note(view: &View) -> Option<String> {
-    let (face, ph) = (view.design.face.as_ref()?, view.photo.as_ref()?);
+    let (face, ph) = (view.design.face.as_ref()?, view.ext.photo.as_ref()?);
     let gs = glyphs(view);
     let band = view.size.1 as f32 - band_top(listed_column(view, ph, face, &gs)); // VUGINTENTSETFACEPUSHFOOT (SR617): the free band
     gs.iter().find_map(|g| {
@@ -1794,7 +1771,7 @@ const CROP_HINT: &str = "crop: drag a rectangle on the photo, Return keeps it, E
 /// `:crop` on the photo's line: arms the drag (a rectangle already dragged is dropped).
 /// VUGFACEPHOTOCROPKEYPREF (SR645): `:crop` on the photo's line, or the `r` key ([`key`], under [`line_free`]).
 fn crop_arm(view: &mut View) -> bool {
-    let Some(ph) = view.photo.as_mut() else { return false };
+    let Some(ph) = view.ext.photo.as_mut() else { return false };
     let source = ph.crop.source.take();
     ph.crop = Crop { source, armed: true, ..Crop::default() };
     ph.note = Some(CROP_HINT.to_string());
@@ -1833,12 +1810,12 @@ pub fn crop_rect(ph: &Photo) -> Option<[u32; 4]> {
 /// [`press`] first while armed: a Left press on the photo starts the rectangle (both corners at the press); every press is
 /// the crop's while it is armed. None when not armed.
 fn crop_press(view: &mut View, x: f64, y: f64) -> Option<bool> {
-    let ph = view.photo.as_ref()?;
+    let ph = view.ext.photo.as_ref()?;
     if !ph.crop.armed {
         return None;
     }
     let p = px_at(view, ph, x, y);
-    let ph = view.photo.as_mut()?;
+    let ph = view.ext.photo.as_mut()?;
     let Some(p) = p else { return Some(false) };
     ph.crop.from = Some(p);
     ph.crop.to = Some(p);
@@ -1848,12 +1825,12 @@ fn crop_press(view: &mut View, x: f64, y: f64) -> Option<bool> {
 
 /// [`hover`] first: while a crop drag is held its corner follows the cursor (true: a frame); false otherwise.
 fn crop_motion(view: &mut View, x: f64, y: f64) -> bool {
-    let Some(ph) = view.photo.as_ref() else { return false };
+    let Some(ph) = view.ext.photo.as_ref() else { return false };
     if !ph.crop.dragging {
         return false;
     }
     let p = px_at(view, ph, x, y);
-    let Some(ph) = view.photo.as_mut() else { return false };
+    let Some(ph) = view.ext.photo.as_mut() else { return false };
     if let Some(p) = p {
         ph.crop.to = Some(p);
     }
@@ -1863,12 +1840,12 @@ fn crop_motion(view: &mut View, x: f64, y: f64) -> bool {
 /// The view's release, first (view.rs `release`): a held crop drag ends at (x, y) and the corner names the rectangle.
 /// None (the release goes on) when no crop drag is held.
 pub fn release(view: &mut View, x: f64, y: f64) -> Option<bool> {
-    let ph = view.photo.as_ref()?;
+    let ph = view.ext.photo.as_ref()?;
     if !ph.crop.dragging {
         return None;
     }
     let p = px_at(view, ph, x, y);
-    let ph = view.photo.as_mut()?;
+    let ph = view.ext.photo.as_mut()?;
     if let Some(p) = p {
         ph.crop.to = Some(p);
     }
@@ -1883,14 +1860,14 @@ pub fn release(view: &mut View, x: f64, y: f64) -> Option<bool> {
 /// [`key`] first while armed (under its gate: no pull or dimension edit): Return keeps the crop ([`crop_keep`]), Escape
 /// cancels it; any other key goes on. None when not armed.
 fn crop_key(view: &mut View, k: &str) -> Option<bool> {
-    let ph = view.photo.as_ref()?;
+    let ph = view.ext.photo.as_ref()?;
     if !ph.crop.armed || view.design.pull.is_some() || view.design.face.as_ref().is_some_and(|f| f.edit.is_some()) {
         return None;
     }
     match crate::sketch::FieldKey::of(k) {
         Some(crate::sketch::FieldKey::Enter) => Some(crop_keep(view)),
         Some(crate::sketch::FieldKey::Escape) => {
-            let ph = view.photo.as_mut()?;
+            let ph = view.ext.photo.as_mut()?;
             let source = ph.crop.source.take();
             ph.crop = Crop { source, ..Crop::default() };
             ph.note = Some("crop cancelled".to_string());
@@ -1905,7 +1882,7 @@ fn crop_key(view: &mut View, k: &str) -> Option<bool> {
 /// a document holding statements, saved or not, is carried onto the crop, VUGFACEPHOTOCROPDOC SR649), the corner
 /// `saved <name>`.
 fn crop_keep(view: &mut View) -> bool {
-    let Some(ph) = view.photo.as_mut() else { return false };
+    let Some(ph) = view.ext.photo.as_mut() else { return false };
     let out = match (crop_rect(ph), ph.crop.source.clone()) {
         (None, _) => Err("refused crop: drag a rectangle on the photo".to_string()),
         (Some(_), None) => Err("refused crop: the photo has no file (open it by its path)".to_string()),
@@ -1973,19 +1950,19 @@ fn crop_mask(view: &View, ph: &Photo, fr: &mut Raster) {
 /// through THE open road `Viewer::open_with` (read back from disk, measured again under the photo's prefs), the `:` line
 /// carried over, the corner `saved <name>`; a saved crop that does not measure keeps the face and names why.
 pub fn follow(v: &mut crate::Viewer) {
-    let Some(path) = v.view.photo.as_mut().and_then(|ph| ph.crop.reopen.take()) else { return };
-    let prefs = v.view.photo.as_ref().map(|ph| ph.prefs).unwrap_or_default();
+    let Some(path) = v.view.ext.photo.as_mut().and_then(|ph| ph.crop.reopen.take()) else { return };
+    let prefs = v.view.ext.photo.as_ref().map(|ph| ph.prefs).unwrap_or_default();
     let name = file_name(&path); if carry(v, &path, &name) { return; } // VUGFACEPHOTOCROPDOC (SR649): a document holding statements stays; the crop slides under it
     match crate::Viewer::open_with(&path.to_string_lossy(), v.view.size, v.view.preset, prefs) {
         Ok(mut next) => {
-            next.view.entry = std::mem::take(&mut v.view.entry);
-            if let Some(ph) = next.view.photo.as_mut() {
+            next.view.ext.entry = std::mem::take(&mut v.view.ext.entry);
+            if let Some(ph) = next.view.ext.photo.as_mut() {
                 ph.note = Some(format!("saved {name}"));
             }
             *v = next;
         }
         Err(e) => {
-            if let Some(ph) = v.view.photo.as_mut() {
+            if let Some(ph) = v.view.ext.photo.as_mut() {
                 ph.note = Some(format!("refused the saved crop {e} (saved {name})"));
             }
         }
@@ -2005,13 +1982,13 @@ pub fn follow(v: &mut crate::Viewer) {
 /// saved file slides under the kept document (`Viewer::swap_photo`), the corner `saved <name>`, or a read / decode
 /// failure keeps the face whole and is named as [`follow`] names its own.
 fn carry(v: &mut crate::Viewer, path: &std::path::Path, name: &str) -> bool {
-    let at = v.view.photo.as_ref().and_then(|ph| ph.crop.at);
+    let at = v.view.ext.photo.as_ref().and_then(|ph| ph.crop.at);
     let Some(at) = at.filter(|_| !v.view.design.journal.doc.stmts.is_empty()) else { return false };
     let note = match v.swap_photo(path, at) {
         Ok(()) => format!("saved {name}"),
         Err(e) => format!("refused the saved crop {e} (saved {name})"),
     };
-    if let Some(ph) = v.view.photo.as_mut() {
+    if let Some(ph) = v.view.ext.photo.as_mut() {
         ph.note = Some(note);
     }
     true

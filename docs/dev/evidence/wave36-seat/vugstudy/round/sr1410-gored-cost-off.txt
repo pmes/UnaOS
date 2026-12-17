@@ -1,0 +1,4 @@
+load-gate: load 5.21 avail 15152 MB at 23:27:33
+thread 'a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh' (19309) panicked at unaos/libs/cad/doc_core/tests/study_round.rs:61:120:
+test a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.80s

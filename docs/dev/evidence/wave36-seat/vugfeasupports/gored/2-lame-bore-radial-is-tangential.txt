@@ -1,0 +1,13 @@
+mutation of /home/user/exec/vugfeasupports/unaos/libs/cad/fea_core/src/support.rs
+--- old
+[(radial, er), (axial, c.axis), (tangential, snap(c.axis.cross(er), tol))]
+--- new
+[(radial, snap(c.axis.cross(er), tol)), (axial, c.axis), (tangential, er)]
+command: cargo test --offline --locked -p fea_core --test lame_bore
+rc=101
+thread 'a_bore_held_by_a_pin_under_outside_pressure_is_lame' (16431) panicked at unaos/libs/cad/fea_core/tests/lame_bore.rs:153:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.65s
+error: test failed, to rerun pass `-p fea_core --test lame_bore`
+sha256 before b93c6c19523087c56d39e45e805c75444ca03c8d780015d080a227406829a9f8
+sha256 after  b93c6c19523087c56d39e45e805c75444ca03c8d780015d080a227406829a9f8
+restored byte-identical: True

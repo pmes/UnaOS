@@ -1,0 +1,4 @@
+bash unaos/scripts/ledger-check.sh
+before (at 102fff888): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3743 rows:
+after (this tree):     GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3744 rows:
+SR1343 findings: 0 (the row adds none)

@@ -1,0 +1,9 @@
+152a153,156
+> unaos/libs/cad/fea_core/tests/durable_names.rs::a_word_that_names_no_face_refuses_with_brep_cores_reason
+> unaos/libs/cad/fea_core/tests/durable_names.rs::the_general_road_selects_by_durable_words_and_refuses_the_shared_index_word
+> unaos/libs/cad/fea_core/tests/durable_names.rs::the_heap_a_mesh_body_adds_on_the_largest_fixtures
+> unaos/libs/cad/fea_core/tests/durable_names.rs::two_words_of_one_face_are_one_face
+219a224,226
+> unaos/libs/cad/volmesh_core/tests/durable.rs::a_size_field_names_its_face_by_the_durable_word
+> unaos/libs/cad/volmesh_core/tests/durable.rs::an_unresolved_size_word_refuses_by_name
+> unaos/libs/cad/volmesh_core/tests/durable.rs::every_road_tags_against_the_body_it_was_asked_to_mesh

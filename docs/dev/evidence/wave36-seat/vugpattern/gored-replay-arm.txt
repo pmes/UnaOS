@@ -1,0 +1,9 @@
+go-red replay-arm: unaos/libs/cad/doc_core/src/replay.rs
+mutation: '                pattern_step(&mut r, &mut built, &mut bodies, (id, feature, of, kind, *count), line, |f| sweep(f, &by_id, &work, bt, &ids), bt);\n' -> '                let _ = (feature, id, kind, count);\n'
+command: cargo test --offline -p vugface_core --test pattern
+rc=101
+failed tests: ['a_count_or_spacing_that_fails_refuses_by_line_and_keeps_the_body', 'a_pair_sets_the_count_and_the_step_and_an_expression_goes_into_the_count', 'a_patterned_plate_draws_its_six_holes', 'the_count_row_edits_six_to_eight_and_the_body_regenerates']
+errors: ['']
+sha256 before 3ae4080f781f1f1438acf2c4a1ff118c6bc83727a0abf63f98f4a3fab09a9ecc
+sha256 after  3ae4080f781f1f1438acf2c4a1ff118c6bc83727a0abf63f98f4a3fab09a9ecc
+restored byte-identical: True

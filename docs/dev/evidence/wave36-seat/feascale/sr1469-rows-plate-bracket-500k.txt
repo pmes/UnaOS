@@ -1,0 +1,106 @@
+RUN plate h 6 q 8 at 00:07:12: load 4.61/4.80, available 16091 MB, estimate 143 MB
+MESH plate h 6: 2523 tets, DOF 15894, mesh peak 1 MB
+MANUFACTURED plate DOF 15894: u* = cantilever bending (c 1e-7); f = K_c u*
+ROW | plate | 15894 | IC(0) RCM f64 (geom_core, today) | 2226 | 0.03 | 2.47 | 5.50 | 5.5 | 14 | 23 | 5.4e-10 | 7.0e-10 | 9.4e-10 | shift 0
+ROW | plate | 15894 | IC(0) RCM f32 | 2251 | 0.11 | 2.37 | 5.33 | 5.4 | 26 | 35 | 6.5e-10 | 6.3e-10 | 1.1e-9 | shift 0, factor nnz / A nnz 1.00, factor held 7 MB (pattern copied, values f32)
+ROW | plate | 15894 | IC(1) RCM f64 | 627 | 0.37 | 3.72 | 2.33 | 2.7 | 46 | 55 | 5.9e-10 | 5.1e-10 | 9.0e-10 | shift 0.01, factor nnz / A nnz 1.74, factor held 15 MB (pattern copied, values f64)
+ROW | plate | 15894 | SA-AMG (V(1,1) sym GS) | 200 | 0.18 | 5.24 | 1.05 | 1.2 | 46 | 55 | 1.1e-9 | 1.4e-9 | 1.5e-9 | theta 0.02, levels n/nnz 15894/529983 642/33207, operator complexity 1.06, hierarchy 8 MB
+test sr1469_precond ... ok
+RUN plate h 3.2 q 8 at 00:07:27: load 4.99/4.88, available 16085 MB, estimate 495 MB
+MESH plate h 3.2: 8625 tets, DOF 53154, mesh peak 3 MB
+MANUFACTURED plate DOF 53154: u* = cantilever bending (c 1e-7); f = K_c u*
+ROW | plate | 53154 | IC(0) RCM f64 (geom_core, today) | 2118 | 0.11 | 10.78 | 22.84 | 23.0 | 47 | 77 | 3.8e-10 | 2.9e-10 | 4.3e-10 | shift 0
+ROW | plate | 53154 | IC(0) RCM f32 | 2117 | 0.32 | 9.47 | 20.04 | 20.4 | 88 | 118 | 1.7e-10 | 1.1e-10 | 2.8e-10 | shift 0, factor nnz / A nnz 1.00, factor held 23 MB (pattern copied, values f32)
+ROW | plate | 53154 | IC(1) RCM f64 | 727 | 1.38 | 16.55 | 12.03 | 13.4 | 163 | 193 | 8.3e-11 | 1.1e-10 | 3.3e-10 | shift 0, factor nnz / A nnz 1.77, factor held 53 MB (pattern copied, values f64)
+ROW | plate | 53154 | SA-AMG (V(1,1) sym GS) | 171 | 0.72 | 18.12 | 3.10 | 3.8 | 129 | 159 | 1.3e-10 | 2.6e-11 | 1.7e-10 | theta 0.02, levels n/nnz 53154/1809585 1518/74901 150/7041, operator complexity 1.05, hierarchy 15 MB
+test sr1469_precond ... ok
+RUN plate h 2.4 q 8 at 00:08:28: load 5.72/5.16, available 15921 MB, estimate 861 MB
+MESH plate h 2.4: 15645 tets, DOF 95760, mesh peak 5 MB
+MANUFACTURED plate DOF 95760: u* = cantilever bending (c 1e-7); f = K_c u*
+ROW | plate | 95760 | IC(0) RCM f64 (geom_core, today) | 2452 | 0.21 | 27.64 | 67.78 | 68.0 | 85 | 141 | 5.6e-10 | 3.6e-10 | 5.1e-10 | shift 0
+ROW | plate | 95760 | IC(0) RCM f32 | 2479 | 0.72 | 21.75 | 53.93 | 54.7 | 159 | 215 | 1.7e-10 | 1.4e-10 | 4.9e-10 | shift 0, factor nnz / A nnz 1.00, factor held 42 MB (pattern copied, values f32)
+ROW | plate | 95760 | IC(1) RCM f64 | 930 | 3.35 | 35.78 | 33.28 | 36.6 | 302 | 358 | 3.5e-10 | 4.0e-10 | 5.4e-10 | shift 0, factor nnz / A nnz 1.79, factor held 96 MB (pattern copied, values f64)
+ROW | plate | 95760 | SA-AMG (V(1,1) sym GS) | 130 | 1.19 | 50.58 | 6.58 | 7.8 | 237 | 292 | 1.4e-11 | 5.3e-11 | 7.3e-11 | theta 0.02, levels n/nnz 95760/3284658 2502/120393 240/12576, operator complexity 1.04, hierarchy 27 MB
+test sr1469_precond ... ok
+RUN plate h 2 q 8 at 00:11:16: load 5.49/5.28, available 15372 MB, estimate 1241 MB
+MESH plate h 2: 22608 tets, DOF 137997, mesh peak 7 MB
+MANUFACTURED plate DOF 137997: u* = cantilever bending (c 1e-7); f = K_c u*
+ROW | plate | 137997 | IC(0) RCM f64 (geom_core, today) | 2706 | 0.31 | 34.04 | 92.10 | 92.4 | 123 | 203 | 6.7e-11 | 7.2e-11 | 8.2e-11 | shift 0
+ROW | plate | 137997 | IC(0) RCM f32 | 2712 | 0.84 | 30.32 | 82.23 | 83.1 | 230 | 311 | 3.8e-11 | 3.2e-10 | 3.2e-10 | shift 0, factor nnz / A nnz 1.00, factor held 60 MB (pattern copied, values f32)
+ROW | plate | 137997 | IC(1) RCM f64 | 1081 | 4.39 | 56.18 | 60.73 | 65.1 | 475 | 555 | 1.7e-11 | 7.8e-11 | 1.6e-10 | shift 0, factor nnz / A nnz 1.79, factor held 139 MB (pattern copied, values f64)
+ROW | plate | 137997 | SA-AMG (V(1,1) sym GS) | 110 | 2.26 | 81.93 | 9.01 | 11.3 | 368 | 449 | 1.5e-11 | 1.6e-11 | 6.2e-11 | theta 0.02, levels n/nnz 137997/4748886 3576/178584 336/18564, operator complexity 1.04, hierarchy 40 MB
+test sr1469_precond ... ok
+RUN plate h 1.9 q 8 at 00:15:29: load 4.82/4.92, available 15598 MB, estimate 2303 MB
+MESH plate h 1.9: 50424 tets, DOF 255975, mesh peak 14 MB
+MANUFACTURED plate DOF 255975: u* = cantilever bending (c 1e-7); f = K_c u*
+ROW | plate | 255975 | IC(0) RCM f64 (geom_core, today) | NOT CONVERGED | 0.77 | | 219.24 | | | | | | | NotConverged { iterations: 3000, residual: 0.005369732053459723 }
+NOTCONV the next row stopped at the cap, 3000 iterations, true residual 5.30e-3 (goal 1e-9)
+ROW | plate | 255975 | IC(0) RCM f32 | 3000 | 1.89 | 62.26 | 186.78 | 188.7 | 470 | 633 | 4.5e-3 | 1.4e-4 | 1.1e-2 | shift 0, factor nnz / A nnz 1.00, factor held 123 MB (pattern copied, values f32)
+ROW | plate | 255975 | IC(1) RCM f64 | 1556 | 9.59 | 107.24 | 166.87 | 176.5 | 1034 | 1197 | 4.5e-10 | 1.1e-9 | 1.1e-9 | shift 0, factor nnz / A nnz 2.01, factor held 319 MB (pattern copied, values f64)
+ROW | plate | 255975 | SA-AMG (V(1,1) sym GS) | 119 | 4.05 | 150.48 | 17.91 | 22.0 | 853 | 1016 | 2.8e-10 | 3.7e-10 | 3.7e-10 | theta 0.02, levels n/nnz 255975/9700026 7824/661452 504/36324, operator complexity 1.07, hierarchy 100 MB
+test sr1469_precond ... ok
+RUN plate h 1.7 q 8 at 00:26:57: load 5.90/5.99, available 16122 MB, estimate 2835 MB
+MESH plate h 1.7: 62148 tets, DOF 315045, mesh peak 16 MB
+MANUFACTURED plate DOF 315045: u* = cantilever bending (c 1e-7); f = K_c u*
+ROW | plate | 315045 | IC(0) RCM f64 (geom_core, today) | NOT CONVERGED | 1.03 | | 284.11 | | | | | | | NotConverged { iterations: 3000, residual: 0.00461296828814091 }
+NOTCONV the next row stopped at the cap, 3000 iterations, true residual 4.84e-3 (goal 1e-9)
+ROW | plate | 315045 | IC(0) RCM f32 | 3000 | 2.37 | 88.73 | 266.19 | 268.6 | 578 | 780 | 2.1e-3 | 1.4e-3 | 6.9e-3 | shift 0, factor nnz / A nnz 1.00, factor held 151 MB (pattern copied, values f32)
+ROW | plate | 315045 | IC(1) RCM f64 | 1659 | 11.31 | 141.47 | 234.70 | 246.0 | 1213 | 1414 | 5.3e-11 | 5.3e-10 | 5.3e-10 | shift 0, factor nnz / A nnz 2.02, factor held 394 MB (pattern copied, values f64)
+ROW | plate | 315045 | SA-AMG (V(1,1) sym GS) | 115 | 5.43 | 181.49 | 20.87 | 26.3 | 944 | 1145 | 2.1e-10 | 3.4e-10 | 3.4e-10 | theta 0.02, levels n/nnz 315045/11946615 9210/772179 570/40443, operator complexity 1.07, hierarchy 122 MB
+test sr1469_precond ... ok
+RUN bracket h 4 q 8 at 00:40:46: load 3.31/3.59, available 16152 MB, estimate 184 MB
+MESH bracket h 4: 4065 tets, DOF 20460, mesh peak 1 MB
+TODAY bracket DOF 20460: PCG + IC(0) REFUSED after 1.15 s: Unbalanced { force_rel: 1.0230051027113995e-9, moment_rel: 2.6054628403068653e-10, tolerance: 1e-9 }
+TODAY bracket DOF 20460: the envelope (direct) road 1.54 s, Cost.bytes 91 MB, peak vM 206.64 MPa, energy 316.219648 (u* from it)
+TODAY bracket DOF 20460: 2.68 s (iterating from 0.08 s), iterations 0, shift 0, Cost.bytes 91 MB, counted peak 90 MB, peak vM 206.64 MPa, energy 316.219648
+ROW | bracket | 20460 | IC(0) RCM f64 (geom_core, today) | 357 | 0.03 | 3.68 | 1.31 | 1.3 | 20 | 33 | 1.6e-11 | 1.7e-11 | 1.5e-11 | shift 0
+ROW | bracket | 20460 | IC(0) natural f64 | 449 | 0.21 | 3.10 | 1.39 | 1.6 | 37 | 50 | 1.9e-11 | 1.9e-11 | 1.7e-11 | shift 0, factor nnz / A nnz 1.00, factor held 13 MB (pattern copied, values f64)
+ROW | bracket | 20460 | IC(0) RCM f32 | 343 | 0.13 | 2.91 | 1.00 | 1.1 | 37 | 50 | 1.8e-11 | 1.9e-11 | 1.6e-11 | shift 0, factor nnz / A nnz 1.00, factor held 10 MB (pattern copied, values f32)
+ROW | bracket | 20460 | IC(1) RCM f64 | 153 | 0.74 | 5.07 | 0.78 | 1.5 | 77 | 90 | 1.9e-11 | 1.9e-11 | 1.8e-11 | shift 0, factor nnz / A nnz 2.01, factor held 25 MB (pattern copied, values f64)
+ROW | bracket | 20460 | SA-AMG (V(1,1) sym GS) | 56 | 0.26 | 6.55 | 0.37 | 0.6 | 77 | 90 | 1.1e-11 | 1.1e-11 | 9.8e-12 | theta 0.02, levels n/nnz 20460/770022 624/49092, operator complexity 1.06, hierarchy 10 MB
+test sr1469_precond ... ok
+RUN bracket h 3 q 8 at 00:40:55: load 3.11/3.54, available 16152 MB, estimate 441 MB
+MESH bracket h 3: 10395 tets, DOF 49050, mesh peak 3 MB
+TODAY bracket DOF 49050: 5.16 s (iterating from 0.24 s), iterations 482, shift 0, Cost.bytes 85 MB, counted peak 85 MB, peak vM 266.26 MPa, energy 317.019795
+ROW | bracket | 49050 | IC(0) RCM f64 (geom_core, today) | 498 | 0.09 | 10.10 | 5.03 | 5.1 | 49 | 82 | 1.5e-11 | 1.5e-11 | 1.5e-11 | shift 0
+ROW | bracket | 49050 | IC(0) natural f64 | 629 | 0.54 | 8.64 | 5.43 | 6.0 | 93 | 125 | 1.4e-11 | 1.4e-11 | 1.2e-11 | shift 0, factor nnz / A nnz 1.00, factor held 32 MB (pattern copied, values f64)
+ROW | bracket | 49050 | IC(0) RCM f32 | 497 | 0.39 | 8.60 | 4.27 | 4.7 | 93 | 125 | 1.5e-11 | 1.5e-11 | 1.8e-11 | shift 0, factor nnz / A nnz 1.00, factor held 24 MB (pattern copied, values f32)
+ROW | bracket | 49050 | IC(1) RCM f64 | 216 | 2.03 | 22.56 | 4.87 | 6.9 | 190 | 223 | 1.5e-11 | 1.6e-11 | 1.5e-11 | shift 0, factor nnz / A nnz 2.10, factor held 66 MB (pattern copied, values f64)
+ROW | bracket | 49050 | SA-AMG (V(1,1) sym GS) | 54 | 1.14 | 25.18 | 1.36 | 2.5 | 193 | 226 | 6.0e-12 | 6.1e-12 | 5.4e-12 | theta 0.02, levels n/nnz 49050/1922247 1362/143187, operator complexity 1.07, hierarchy 32 MB
+test sr1469_precond ... ok
+RUN bracket h 2.4 q 8 at 00:41:26: load 3.43/3.57, available 15001 MB, estimate 879 MB
+MESH bracket h 2.4: 21141 tets, DOF 97698, mesh peak 5 MB
+TODAY bracket DOF 97698: 16.52 s (iterating from 0.59 s), iterations 595, shift 0, Cost.bytes 172 MB, counted peak 172 MB, peak vM 275.98 MPa, energy 317.113765
+ROW | bracket | 97698 | IC(0) RCM f64 (geom_core, today) | 623 | 0.26 | 26.77 | 16.67 | 16.9 | 100 | 165 | 4.1e-13 | 6.0e-14 | 1.1e-12 | shift 0
+ROW | bracket | 97698 | IC(0) natural f64 | 855 | 1.13 | 23.05 | 19.71 | 20.8 | 188 | 253 | 3.1e-13 | 6.3e-14 | 8.0e-13 | shift 0, factor nnz / A nnz 1.00, factor held 64 MB (pattern copied, values f64)
+ROW | bracket | 97698 | IC(0) RCM f32 | 624 | 0.72 | 21.89 | 13.66 | 14.4 | 188 | 253 | 4.3e-12 | 3.8e-12 | 4.2e-12 | shift 0, factor nnz / A nnz 1.00, factor held 49 MB (pattern copied, values f32)
+ROW | bracket | 97698 | IC(1) RCM f64 | 273 | 4.11 | 47.85 | 13.06 | 17.2 | 385 | 450 | 5.4e-12 | 5.0e-12 | 5.1e-12 | shift 0, factor nnz / A nnz 2.11, factor held 134 MB (pattern copied, values f64)
+ROW | bracket | 97698 | SA-AMG (V(1,1) sym GS) | 60 | 1.85 | 63.22 | 3.79 | 5.6 | 389 | 454 | 3.0e-12 | 3.2e-12 | 2.8e-12 | theta 0.02, levels n/nnz 97698/3886038 2700/338850 150/6717, operator complexity 1.09, hierarchy 43 MB
+test sr1469_precond ... ok
+RUN bracket h 1.9 q 8 at 00:42:58: load 3.86/3.65, available 15555 MB, estimate 1548 MB
+MESH bracket h 1.9: 38544 tets, DOF 172017, mesh peak 9 MB
+TODAY bracket DOF 172017: 40.14 s (iterating from 0.93 s), iterations 791, shift 0, Cost.bytes 309 MB, counted peak 309 MB, peak vM 249.44 MPa, energy 317.637532
+ROW | bracket | 172017 | IC(0) RCM f64 (geom_core, today) | 781 | 0.49 | 48.18 | 37.63 | 38.1 | 179 | 296 | 1.5e-11 | 1.5e-11 | 1.4e-11 | shift 0
+ROW | bracket | 172017 | IC(0) natural f64 | 968 | 2.23 | 47.42 | 45.91 | 48.1 | 338 | 456 | 9.5e-12 | 1.0e-11 | 9.8e-12 | shift 0, factor nnz / A nnz 1.00, factor held 115 MB (pattern copied, values f64)
+ROW | bracket | 172017 | IC(0) RCM f32 | 764 | 1.41 | 42.35 | 32.36 | 33.8 | 338 | 456 | 8.7e-12 | 9.7e-12 | 9.8e-12 | shift 0, factor nnz / A nnz 1.00, factor held 88 MB (pattern copied, values f32)
+ROW | bracket | 172017 | IC(1) RCM f64 | 357 | 8.15 | 85.38 | 30.48 | 38.6 | 722 | 839 | 9.2e-12 | 9.9e-12 | 8.7e-12 | shift 0, factor nnz / A nnz 2.18, factor held 248 MB (pattern copied, values f64)
+ROW | bracket | 172017 | SA-AMG (V(1,1) sym GS) | 57 | 3.30 | 111.05 | 6.33 | 9.6 | 679 | 796 | 5.3e-12 | 4.9e-12 | 5.0e-12 | theta 0.02, levels n/nnz 172017/6992436 4416/621912 252/16794, operator complexity 1.09, hierarchy 78 MB
+test sr1469_precond ... ok
+RUN bracket h 1.6 q 8 at 00:46:27: load 5.75/4.37, available 15521 MB, estimate 2748 MB
+MESH bracket h 1.6: 69459 tets, DOF 305370, mesh peak 16 MB
+TODAY bracket DOF 305370: 88.65 s (iterating from 1.64 s), iterations 938, shift 0, Cost.bytes 554 MB, counted peak 554 MB, peak vM 320.27 MPa, energy 317.752484
+ROW | bracket | 305370 | IC(0) RCM f64 (geom_core, today) | 935 | 0.78 | 86.80 | 81.16 | 81.9 | 320 | 531 | 9.7e-13 | 7.0e-13 | 2.1e-12 | shift 0
+ROW | bracket | 305370 | IC(0) natural f64 | 1249 | 3.91 | 87.97 | 109.87 | 113.8 | 607 | 817 | 6.2e-12 | 5.5e-12 | 5.6e-12 | shift 0, factor nnz / A nnz 1.00, factor held 205 MB (pattern copied, values f64)
+ROW | bracket | 305370 | IC(0) RCM f32 | 1001 | 2.52 | 82.99 | 83.08 | 85.6 | 607 | 817 | 4.5e-12 | 3.3e-12 | 4.2e-12 | shift 0, factor nnz / A nnz 1.00, factor held 158 MB (pattern copied, values f32)
+ROW | bracket | 305370 | IC(1) RCM f64 | 442 | 14.53 | 148.58 | 65.67 | 80.2 | 1329 | 1540 | 4.5e-12 | 3.7e-12 | 5.2e-12 | shift 0, factor nnz / A nnz 2.20, factor held 449 MB (pattern copied, values f64)
+ROW | bracket | 305370 | SA-AMG (V(1,1) sym GS) | 56 | 5.88 | 175.71 | 9.84 | 15.7 | 1300 | 1510 | 6.0e-12 | 6.4e-12 | 5.8e-12 | theta 0.02, levels n/nnz 305370/12534849 7722/1203399 408/36960, operator complexity 1.10, hierarchy 143 MB
+test sr1469_precond ... ok
+RUN bar h 1.3 q 8 at 00:54:15: load 4.02/4.65, available 15707 MB, estimate 4524 MB
+MESH bar h 1.3: 114600 tets, DOF 502707, mesh peak 24 MB
+TODAY bar DOF 502707: 150.10 s (iterating from 3.07 s), iterations 993, shift 0, Cost.bytes 913 MB, counted peak 913 MB, peak vM 42.07 MPa, energy 5.772817
+ROW | bar | 502707 | IC(0) RCM f64 (geom_core, today) | 992 | 1.25 | 143.24 | 142.10 | 143.3 | 528 | 875 | 9.9e-11 | 1.2e-10 | 1.2e-10 | shift 0
+ROW | bar | 502707 | SA-AMG (V(1,1) sym GS) | 49 | 9.83 | 340.96 | 16.71 | 26.5 | 2308 | 2655 | 4.3e-14 | 2.0e-12 | 2.3e-11 | theta 0.02, levels n/nnz 502707/20670888 12522/2028687 648/72108, operator complexity 1.10, hierarchy 238 MB
+ROW | bar | 502707 | SA-AMG (V(1,1) sym GS) | 49 | 11.48 | 344.84 | 16.90 | 28.4 | 2308 | 2655 | 4.3e-14 | 2.0e-12 | 2.3e-11 | theta 0.02, levels n/nnz 502707/20670888 12522/2028687 648/72108, operator complexity 1.10, hierarchy 238 MB
+DET bar DOF 502707: SA x bits bf898a98e01c276c bf898a98e01c276c -> SAME
+test sr1469_precond ... ok
+ALLDONE

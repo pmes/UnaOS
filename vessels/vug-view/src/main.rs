@@ -165,6 +165,7 @@ fn main() {
         };
         for k in keys(cli.keys.as_deref().unwrap_or("")) {
             viewer.key(&k);
+            viewer.run_pending_here(); // VUGSTUDYFACE (SR1444): headless, a study the keys ran is solved here, before the next key
         }
         let SMessage::SurfaceBlit { width, height, pixels, .. } = viewer.frame() else { unreachable!("frame() is a SurfaceBlit") };
         let png = match pixel_core::png::encode::encode_rgba(width, height, &pixels) {
@@ -198,6 +199,9 @@ fn main() {
         {
             let synapse = synapse.clone();
             let mut rx = synapse.subscribe();
+            // VUGSTUDYFACE (SR1444): the study worker wakes this loop with a resend; `Viewer::input` pumps it.
+            let waker = synapse.clone();
+            viewer.wake = Some(std::sync::Arc::new(move || waker.fire(SMessage::SurfaceResend { url: vug_view::SURFACE.to_string() })));
             rt.spawn(async move {
                 // The surface is built after this task starts (new_vessel, main thread): the first frame waits for it
                 // to subscribe (its first BrowserResize also asks for one).

@@ -6,8 +6,9 @@
 //!   persistent [`Id`], minted once in a fixed order (the same input gives the same Ids), plus a [`Name`] saying which
 //!   generator made it;
 //! - the analytic surfaces (plane, cylinder, cone, sphere, torus), the analytic curves (line, circle, ellipse) and a
-//!   rational NURBS curve (de Boor evaluation only), with the closed-form surface/surface intersections among planes,
-//!   cylinders and spheres; every other pair is refused by name;
+//!   rational NURBS curve (de Boor evaluation only), with the closed-form surface/surface intersections through
+//!   geom_core's one table (VUGQUADRIC, LEDGER SR1325: planes, cylinders, spheres, plane / cone, plane / torus on the
+//!   axis, the coaxial pairs); every other pair is refused by name;
 //! - [`validate`] (references, vertex-on-curve, edge-on-surface, loop closure, co-edge pairing, Euler-Poincaré per
 //!   shell, planar loop direction, outward shell);
 //! - [`primitives`], plus [`extrude`] / [`revolve`] of a sketch_core `Profile` (holes become inner loops);
@@ -21,11 +22,32 @@
 //! VUGBREP2 (LEDGER SR481) builds [`union`] / [`difference`] / [`intersection`] over plane and cylinder faces
 //! (src/bool.rs) and point classification by exact ray parity ([`point_in_solid`], src/classify.rs).
 //!
+//! VUGCOINCIDENT (LEDGER SR1337) lets the booleans take operands whose faces lie on each other (a flush cutter, a boss
+//! on a face, a shared wall): coincident faces are imprinted and their fragments classified ON-same / ON-opposite by
+//! the one table, [`select`]; a non-manifold result refuses by name.
+//!
+//! VUGMERGEEDGE (LEDGER SR1348) regularises every boolean's result (src/bool.rs step 6c): two faces of the two
+//! operands on one surface become one face, and two edges of one curve meeting at a vertex only their two faces share
+//! become one edge, to a fixed point; [`combine`] reports what it merged ([`Regularised`]); a merged face lists its other
+//! parts' sources in `Face::also`, and a reference to any part resolves to it ([`answers`], the lift rule).
+//!
 //! VUGBREPSWAP (LEDGER SR492): the siblings are the real crates by path, re-exported here (the crates themselves for
 //! sketch_core's `Edge` / `Loop`, which share names with this crate's topology); src/dep.rs and its shims are gone.
 //!
 //! VUGBREP3 (LEDGER SR502) builds [`fillet`] / [`chamfer`] of straight edges between two planar faces, convex or
 //! concave (src/fillet.rs: the cylinder blend, the chamfer plane; `RadiusTooLarge` and `CornerNotBlended` by name).
+//!
+//! VUGNAMES (LEDGER SR1331, decision RD-2) builds the reference that survives an upstream edit (src/names.rs): each
+//! face carries its [`Source`] (the sketch entity it was swept from, the boolean operand it was kept from, the edge or
+//! vertex a blend replaced), edges and vertices are named by the faces that bound them ([`EdgeRef`], [`VertexRef`]),
+//! [`Brep::resolve_edge`] and its siblings refuse by name ([`NameRefusal`]), and [`Ref::to_word`] / [`Ref::from_word`]
+//! give the stable text; the four-word index form ([`Ref::Name`]) resolves by today's exact-Name rule.
+//!
+//! VUGPATTERN (LEDGER SR1350, plan arc M4): [`Brep::transformed`] (a rigid motion, geom_core's `Transform` with scale
+//! 1) and [`Brep::mirrored`] (a reflection in geom_core's `Plane`), each curve and surface kind mapped exactly
+//! (src/motion.rs's table); [`pattern`] repeats a tool along a line or about an axis into a target through THE boolean,
+//! one instance at a time, naming instance k's faces `Source::Instance` so a reference survives a change of count
+//! (src/pattern.rs); a mirrored face's source is `Source::Mirror`.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -42,6 +64,11 @@ mod earcut;
 // VUGBREP3 (SR502): fillets and chamfers.
 pub mod fillet;
 pub mod mass;
+// VUGPATTERN (SR1350): rigid motion, reflection, patterns.
+pub mod motion;
+pub mod pattern;
+// VUGNAMES (SR1331): persistent references.
+pub mod names;
 pub mod primitives;
 mod quad;
 pub mod surface;
@@ -49,12 +76,15 @@ pub mod tess;
 pub mod topo;
 pub mod validate;
 
-pub use boolean::{Op, difference, faces_named, intersection, union};
+pub use boolean::{Op, Regularised, combine, difference, faces_named, intersection, select, union};
 pub use build::{extrude, revolve};
 pub use classify::{Class, Where, point_in_solid};
 pub use curve::{Curve, Frame, NurbsCurve};
 pub use fillet::{chamfer, fillet};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
+pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, Step, pattern}; // VUGPATTERN (SR1350)
+pub use geom_core::{Plane, Quat, Transform}; // VUGPATTERN (SR1350): the motion argument types, geom_core's own
+pub use names::{EdgeRef, NameRefusal, OP_WORDS, ROLE_WORDS, Ref, RefKind, Source, VertexRef, WordRefusal, answers, strip0}; // VUGSTUDYLIFT (SR1386): strip0
 pub use surface::{Intersection, Surface, SurfaceKind, intersect};
 pub use tess::{Tessellation, tessellate};
 pub use topo::{Brep, CoEdge, Edge, Entity, Face, Id, Loop, Name, OpKind, Role, Shell, Solid, UvBox, Vertex};
@@ -78,6 +108,10 @@ pub enum Refusal {
     Unsupported(&'static str),
     /// No closed-form intersection is implemented for this surface pair (VUG-BREP-SSI owed).
     NotClosedForm { a: SurfaceKind, b: SurfaceKind },
+    /// VUGQUADRIC (SR1325): the closed form's branch for this surface pair falls inside the Tol band (geom_core's
+    /// `Undecided`: a tangent contact, or a contact on the common axis beside circles), so the pair is refused rather
+    /// than given a branch.
+    Undecided { a: SurfaceKind, b: SurfaceKind, why: geom_core::Undecided },
     /// An arena index points outside its table (named by the table).
     BadRef { what: &'static str },
     /// An edge's curve does not start or end on its vertex within `Tol.lin`.
@@ -108,9 +142,14 @@ pub enum Refusal {
     Triangulation { face: Id },
     /// The chord bound was not met after the step was halved six times.
     ChordUnreachable { face: Id },
-    /// VUGBREP2 (SR481): a boolean met a contact the closed-form road does not settle (coincident faces, a vertex on a
-    /// face, an edge meeting an edge, tangency), named by `what`; `a` is the first operand's entity, `b` the second's
-    /// (Ids are per operand).
+    /// VUGBREP2 (SR481): a boolean met a contact the closed-form road does not settle, named by `what`; `a` is the
+    /// first operand's entity, `b` the second's (Ids are per operand). VUGCOINCIDENT (SR1337) settles coincident plane
+    /// faces, the supported co-surface cylinder pairs, vertices on edges and faces, and edges on faces and edges; what
+    /// still refuses: tangency ("tangent faces", "edge tangent to face", "tangent edges", "tangent curves meet"), a
+    /// point contact ("faces touch at a point", "solids meet at a vertex"), a sliver thinner than the tolerance
+    /// (`boolean::SLIVER`, which says what to do), "partial overlap of coincident cylinder
+    /// faces", "coincident cone, sphere or torus faces", and the safety names "edge meets edge", "section along an
+    /// edge", "sub-face sample on a boundary".
     Contact { what: &'static str, a: Id, b: Id },
     /// VUGBREP2 (SR481): the kept faces of a boolean do not sew: this result edge is not used exactly once each way.
     NotClosed { edge: Id },

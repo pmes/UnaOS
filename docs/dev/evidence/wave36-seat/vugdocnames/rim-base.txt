@@ -1,0 +1,22 @@
+failures []
+edge 0 Name { op: Extrude, role: CapStart, a: 0, b: 3 } v0=(0,30,0) Line { o: Vec3 { x: 0.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+edge 1 Name { op: Extrude, role: CapStart, a: 0, b: 2 } v0=(40,30,0) Line { o: Vec3 { x: 40.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+edge 2 Name { op: Extrude, role: CapStart, a: 0, b: 1 } v0=(40,0,0) Line { o: Vec3 { x: 40.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+edge 3 Name { op: Extrude, role: CapStart, a: 0, b: 0 } v0=(0,0,0) Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+edge 4 Name { op: Boolean, role: Section, a: 21, b: 8 } v0=(25,15,0) Circle { f: Frame { o: Vec3 { x: 20.0, y: 15.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: -1.0, z: 0.0 }, z: Vec3 { x: -0.0, y: -0.0, z: -1.0 } }, r: 5.0 }
+edge 5 Name { op: Extrude, role: CapEnd, a: 0, b: 0 } v0=(0,0,10) Line { o: Vec3 { x: 0.0, y: 0.0, z: 10.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+edge 6 Name { op: Extrude, role: CapEnd, a: 0, b: 1 } v0=(40,0,10) Line { o: Vec3 { x: 40.0, y: 0.0, z: 10.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+edge 7 Name { op: Extrude, role: CapEnd, a: 0, b: 2 } v0=(40,30,10) Line { o: Vec3 { x: 40.0, y: 30.0, z: 10.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+edge 8 Name { op: Extrude, role: CapEnd, a: 0, b: 3 } v0=(0,30,10) Line { o: Vec3 { x: 0.0, y: 30.0, z: 10.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+edge 9 Name { op: Boolean, role: Section, a: 22, b: 8 } v0=(25,15,10) Circle { f: Frame { o: Vec3 { x: 20.0, y: 15.0, z: 10.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 5.0 }
+edge 10 Name { op: Extrude, role: Sweep, a: 0, b: 1 } v0=(40,0,0) Line { o: Vec3 { x: 40.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+edge 11 Name { op: Extrude, role: Sweep, a: 0, b: 0 } v0=(0,0,0) Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+edge 12 Name { op: Extrude, role: Sweep, a: 0, b: 2 } v0=(40,30,0) Line { o: Vec3 { x: 40.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+edge 13 Name { op: Extrude, role: Sweep, a: 0, b: 3 } v0=(0,30,0) Line { o: Vec3 { x: 0.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+edge 14 Name { op: Extrude, role: Sweep, a: 0, b: 0 } v0=(25,15,0) Line { o: Vec3 { x: 25.0, y: 15.0, z: -1.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+rim Some(Id(21))
+fillet r1: Ok(Ok(11207.558735513932))
+chamfer 1 1: Ok(Ok(11197.8466757834))
+corner fillet r1: Ok(Ok(11212.455818236527))
+corner chamfer 1 1: Ok(Ok(11209.601836602555))
+base volume Ok(11214.60183660255)

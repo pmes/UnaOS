@@ -1,0 +1,38 @@
+mutation full-no-compare on unaos/libs/cad/geom_core/src/linalg.rs
+sha256 before 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6
+sha256 after restore 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6 IDENTICAL
+command cargo test -p geom_core --test sparse -- full_triplets_keep_the_upper_and_refuse_asymmetry --exact
+rc 101
+--- output ---
+
+running 1 test
+test full_triplets_keep_the_upper_and_refuse_asymmetry ... FAILED
+
+failures:
+
+---- full_triplets_keep_the_upper_and_refuse_asymmetry stdout ----
+
+thread 'full_triplets_keep_the_upper_and_refuse_asymmetry' (3401) panicked at unaos/libs/cad/geom_core/tests/sparse.rs:152:5:
+assertion `left == right` failed
+  left: Ok(SymCsr { n: 2, row_start: [0, 2, 3], col: [0, 1, 1], val: [2.0, -1.0, 2.0] })
+ right: Err(Asymmetric { row: 0, col: 1, upper: -1.0, lower: -1.1 })
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<core::result::Result<geom_core::linalg::SymCsr, geom_core::linalg::SolveRefusal>, core::result::Result<geom_core::linalg::SymCsr, geom_core::linalg::SolveRefusal>>
+   4: sparse::full_triplets_keep_the_upper_and_refuse_asymmetry
+   5: sparse::full_triplets_keep_the_upper_and_refuse_asymmetry::{closure#0}
+   6: <sparse::full_triplets_keep_the_upper_and_refuse_asymmetry::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    full_triplets_keep_the_upper_and_refuse_asymmetry
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.06s
+
+   Compiling geom_core v0.1.0 (/home/user/exec/vuglinalg/unaos/libs/cad/geom_core)
+    Finished `test` profile [unoptimized] target(s) in 1.36s
+     Running tests/sparse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugB/debug/build/geom_core/fd48260f9ca0b1b9/out/sparse-fd48260f9ca0b1b9)
+error: test failed, to rerun pass `-p geom_core --test sparse`

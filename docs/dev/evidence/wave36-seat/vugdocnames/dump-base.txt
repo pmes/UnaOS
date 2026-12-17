@@ -1,0 +1,393 @@
+## bool.rs #0 stmts=0 failures=[]
+ write-bytes 36
+## doc.rs #0 stmts=44 failures=[]
+ write-bytes 1978
+ solid e1
+  v 0000000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 0 }
+  v 4024000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 1 }
+  v 4024000000000000 4020000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 2 }
+  v 0000000000000000 4020000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 3 }
+  v 0000000000000000 0000000000000000 4014000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 0 }
+  v 4024000000000000 0000000000000000 4014000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 1 }
+  v 4024000000000000 4020000000000000 4014000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 2 }
+  v 0000000000000000 4020000000000000 4014000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 3 }
+  e [0, 1] Name { op: Extrude, role: CapStart, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [1, 2] Name { op: Extrude, role: CapStart, a: 0, b: 1 } Line { o: Vec3 { x: 10.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [2, 3] Name { op: Extrude, role: CapStart, a: 0, b: 2 } Line { o: Vec3 { x: 10.0, y: 8.0, z: 0.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [3, 0] Name { op: Extrude, role: CapStart, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 8.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [4, 5] Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 5.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [5, 6] Name { op: Extrude, role: CapEnd, a: 0, b: 1 } Line { o: Vec3 { x: 10.0, y: 0.0, z: 5.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [6, 7] Name { op: Extrude, role: CapEnd, a: 0, b: 2 } Line { o: Vec3 { x: 10.0, y: 8.0, z: 5.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [7, 4] Name { op: Extrude, role: CapEnd, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 8.0, z: 5.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [0, 4] Name { op: Extrude, role: Sweep, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [1, 5] Name { op: Extrude, role: Sweep, a: 0, b: 1 } Line { o: Vec3 { x: 10.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [2, 6] Name { op: Extrude, role: Sweep, a: 0, b: 2 } Line { o: Vec3 { x: 10.0, y: 8.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [3, 7] Name { op: Extrude, role: Sweep, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 8.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  f Name { op: Extrude, role: CapStart, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: -1.0, z: -0.0 }, z: Vec3 { x: -0.0, y: -0.0, z: -1.0 } } } rev=false
+  f Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 5.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: -1.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 1 } Plane { f: Frame { o: Vec3 { x: 10.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 2 } Plane { f: Frame { o: Vec3 { x: 10.0, y: 8.0, z: 0.0 }, x: Vec3 { x: -1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: 1.0, z: -0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 3 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 8.0, z: 0.0 }, x: Vec3 { x: 0.0, y: -1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: -1.0, y: 0.0, z: 0.0 } } } rev=false
+  volume 4079000000000004
+ solid e2
+  v 4000000000000000 0000000000000000 0000000000000000 Name { op: Revolve, role: CapStart, a: 0, b: 0 }
+  v 4014000000000000 0000000000000000 0000000000000000 Name { op: Revolve, role: CapStart, a: 0, b: 1 }
+  v 4014000000000000 0000000000000000 4018000000000000 Name { op: Revolve, role: CapStart, a: 0, b: 2 }
+  v 4000000000000000 0000000000000000 4018000000000000 Name { op: Revolve, role: CapStart, a: 0, b: 3 }
+  e [1, 2] Name { op: Revolve, role: Seam, a: 0, b: 1 } Line { o: Vec3 { x: 5.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [3, 0] Name { op: Revolve, role: Seam, a: 0, b: 3 } Line { o: Vec3 { x: 2.0, y: 0.0, z: 6.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: -1.0 } }
+  e [0, 0] Name { op: Revolve, role: Sweep, a: 0, b: 0 } Circle { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: -0.0, z: -0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: -0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 2.0 }
+  e [1, 1] Name { op: Revolve, role: Sweep, a: 0, b: 1 } Circle { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: -0.0, z: -0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: -0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 5.0 }
+  e [2, 2] Name { op: Revolve, role: Sweep, a: 0, b: 2 } Circle { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 6.0 }, x: Vec3 { x: 1.0, y: -0.0, z: -0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: -0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 5.0 }
+  e [3, 3] Name { op: Revolve, role: Sweep, a: 0, b: 3 } Circle { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 6.0 }, x: Vec3 { x: 1.0, y: -0.0, z: -0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: -0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 2.0 }
+  f Name { op: Revolve, role: Side, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: -0.0, z: -0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: -0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } } rev=true
+  f Name { op: Revolve, role: Side, a: 0, b: 1 } Cylinder { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: -0.0, z: -0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: -0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 5.0 } rev=false
+  f Name { op: Revolve, role: Side, a: 0, b: 2 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 6.0 }, x: Vec3 { x: 1.0, y: -0.0, z: -0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: -0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } } rev=false
+  f Name { op: Revolve, role: Side, a: 0, b: 3 } Cylinder { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: -0.0, z: -0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: -0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 2.0 } rev=true
+  volume 4078bd7366f31c4e
+ body e1 at e1
+ body e2 at e2
+## doc.rs #1 stmts=42 failures=[Failure { line: 2, id: "s", fault: Diverged }, Failure { line: 29, id: "f", fault: Upstream("s") }, Failure { line: 35, id: "o1", fault: Upstream("f") }, Failure { line: 36, id: "o2", fault: Upstream("f") }, Failure { line: 37, id: "o3", fault: Upstream("f") }, Failure { line: 38, id: "o4", fault: Upstream("f") }, Failure { line: 39, id: "o7", fault: Upstream("f") }, Failure { line: 40, id: "o5", fault: Upstream("f") }, Failure { line: 41, id: "o6", fault: Upstream("f") }]
+ write-bytes 2413
+## doc.rs #2 stmts=9 failures=[]
+ write-bytes 447
+ solid e1
+  v 0000000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 0 }
+  v 4024000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 1 }
+  v 4024000000000000 4020000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 2 }
+  v 0000000000000000 0000000000000000 4004000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 0 }
+  v 4024000000000000 0000000000000000 4004000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 1 }
+  v 4024000000000000 4020000000000000 4004000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 2 }
+  e [0, 1] Name { op: Extrude, role: CapStart, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [1, 2] Name { op: Extrude, role: CapStart, a: 0, b: 1 } Line { o: Vec3 { x: 10.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [2, 0] Name { op: Extrude, role: CapStart, a: 0, b: 2 } Line { o: Vec3 { x: 10.0, y: 8.0, z: 0.0 }, dir: Vec3 { x: -0.7808688094430304, y: -0.6246950475544243, z: 0.0 } }
+  e [3, 4] Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 2.5 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [4, 5] Name { op: Extrude, role: CapEnd, a: 0, b: 1 } Line { o: Vec3 { x: 10.0, y: 0.0, z: 2.5 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [5, 3] Name { op: Extrude, role: CapEnd, a: 0, b: 2 } Line { o: Vec3 { x: 10.0, y: 8.0, z: 2.5 }, dir: Vec3 { x: -0.7808688094430304, y: -0.6246950475544243, z: 0.0 } }
+  e [0, 3] Name { op: Extrude, role: Sweep, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [1, 4] Name { op: Extrude, role: Sweep, a: 0, b: 1 } Line { o: Vec3 { x: 10.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [2, 5] Name { op: Extrude, role: Sweep, a: 0, b: 2 } Line { o: Vec3 { x: 10.0, y: 8.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  f Name { op: Extrude, role: CapStart, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: -1.0, z: -0.0 }, z: Vec3 { x: -0.0, y: -0.0, z: -1.0 } } } rev=false
+  f Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 2.5 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: -1.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 1 } Plane { f: Frame { o: Vec3 { x: 10.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 2 } Plane { f: Frame { o: Vec3 { x: 10.0, y: 8.0, z: 0.0 }, x: Vec3 { x: -0.7808688094430304, y: -0.6246950475544243, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: -0.6246950475544243, y: 0.7808688094430304, z: 0.0 } } } rev=false
+  volume 4059000000000005
+ body e1 at e1
+## doc.rs #3 stmts=1 failures=[]
+ write-bytes 75
+## doc.rs #4 stmts=0 failures=[]
+ write-bytes 36
+## doc.rs #5 stmts=6 failures=[]
+ write-bytes 215
+## doc.rs #6 stmts=17 failures=[]
+ write-bytes 581
+ solid e1
+  v 0000000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 0 }
+  v 4024000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 1 }
+  v 4024000000000000 4024000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 2 }
+  v 0000000000000000 4024000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 3 }
+  v 0000000000000000 0000000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 0 }
+  v 4024000000000000 0000000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 1 }
+  v 4024000000000000 4024000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 2 }
+  v 0000000000000000 4024000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 3 }
+  e [0, 1] Name { op: Extrude, role: CapStart, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [1, 2] Name { op: Extrude, role: CapStart, a: 0, b: 1 } Line { o: Vec3 { x: 10.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [2, 3] Name { op: Extrude, role: CapStart, a: 0, b: 2 } Line { o: Vec3 { x: 10.0, y: 10.0, z: 0.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [3, 0] Name { op: Extrude, role: CapStart, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 10.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [4, 5] Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 10.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [5, 6] Name { op: Extrude, role: CapEnd, a: 0, b: 1 } Line { o: Vec3 { x: 10.0, y: 0.0, z: 10.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [6, 7] Name { op: Extrude, role: CapEnd, a: 0, b: 2 } Line { o: Vec3 { x: 10.0, y: 10.0, z: 10.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [7, 4] Name { op: Extrude, role: CapEnd, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 10.0, z: 10.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [0, 4] Name { op: Extrude, role: Sweep, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [1, 5] Name { op: Extrude, role: Sweep, a: 0, b: 1 } Line { o: Vec3 { x: 10.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [2, 6] Name { op: Extrude, role: Sweep, a: 0, b: 2 } Line { o: Vec3 { x: 10.0, y: 10.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [3, 7] Name { op: Extrude, role: Sweep, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 10.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  f Name { op: Extrude, role: CapStart, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: -1.0, z: -0.0 }, z: Vec3 { x: -0.0, y: -0.0, z: -1.0 } } } rev=false
+  f Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 10.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: -1.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 1 } Plane { f: Frame { o: Vec3 { x: 10.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 2 } Plane { f: Frame { o: Vec3 { x: 10.0, y: 10.0, z: 0.0 }, x: Vec3 { x: -1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: 1.0, z: -0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 3 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 10.0, z: 0.0 }, x: Vec3 { x: 0.0, y: -1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: -1.0, y: 0.0, z: 0.0 } } } rev=false
+  volume 408f400000000003
+ body e1 at e1
+## intent.rs #0 stmts=9 failures=[]
+ write-bytes 299
+## intent.rs #1 stmts=5 failures=[]
+ write-bytes 214
+ solid e1
+  v 404e028f5c28f5c3 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 0 }
+  v 404e028f5c28f5c3 0000000000000000 4034000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 0 }
+  e [0, 0] Name { op: Extrude, role: CapStart, a: 0, b: 0 } Circle { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 60.02 }
+  e [1, 1] Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Circle { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 20.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 60.02 }
+  e [0, 1] Name { op: Extrude, role: Sweep, a: 0, b: 0 } Line { o: Vec3 { x: 60.02, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  f Name { op: Extrude, role: CapStart, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: -1.0, z: -0.0 }, z: Vec3 { x: -0.0, y: -0.0, z: -1.0 } } } rev=false
+  f Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 20.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 0 } Cylinder { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 60.02 } rev=false
+  volume 410ba14bf0ec7ebe
+ body e1 at e1
+## intent_scan.rs #0 stmts=12 failures=[]
+ write-bytes 411
+ solid e1
+  v 0000000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 0 }
+  v 405e000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 1 }
+  v 405e000000000000 405e000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 2 }
+  v 0000000000000000 405e000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 3 }
+  v 4058ef5c28f5c290 404dffffffffffff 0000000000000000 Name { op: Extrude, role: CapStart, a: 1, b: 0 }
+  v 0000000000000000 0000000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 0 }
+  v 405e000000000000 0000000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 1 }
+  v 405e000000000000 405e000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 2 }
+  v 0000000000000000 405e000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 3 }
+  v 4058ef5c28f5c290 404dffffffffffff 4024000000000000 Name { op: Extrude, role: CapEnd, a: 1, b: 0 }
+  e [0, 1] Name { op: Extrude, role: CapStart, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [1, 2] Name { op: Extrude, role: CapStart, a: 0, b: 1 } Line { o: Vec3 { x: 120.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [2, 3] Name { op: Extrude, role: CapStart, a: 0, b: 2 } Line { o: Vec3 { x: 120.0, y: 120.0, z: 0.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [3, 0] Name { op: Extrude, role: CapStart, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 120.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [4, 4] Name { op: Extrude, role: CapStart, a: 1, b: 0 } Circle { f: Frame { o: Vec3 { x: 60.0, y: 60.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 39.74 }
+  e [5, 6] Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 10.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [6, 7] Name { op: Extrude, role: CapEnd, a: 0, b: 1 } Line { o: Vec3 { x: 120.0, y: 0.0, z: 10.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [7, 8] Name { op: Extrude, role: CapEnd, a: 0, b: 2 } Line { o: Vec3 { x: 120.0, y: 120.0, z: 10.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [8, 5] Name { op: Extrude, role: CapEnd, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 120.0, z: 10.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [9, 9] Name { op: Extrude, role: CapEnd, a: 1, b: 0 } Circle { f: Frame { o: Vec3 { x: 60.0, y: 60.0, z: 10.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 39.74 }
+  e [0, 5] Name { op: Extrude, role: Sweep, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [1, 6] Name { op: Extrude, role: Sweep, a: 0, b: 1 } Line { o: Vec3 { x: 120.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [2, 7] Name { op: Extrude, role: Sweep, a: 0, b: 2 } Line { o: Vec3 { x: 120.0, y: 120.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [3, 8] Name { op: Extrude, role: Sweep, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 120.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [4, 9] Name { op: Extrude, role: Sweep, a: 1, b: 0 } Line { o: Vec3 { x: 99.74000000000001, y: 59.99999999999999, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  f Name { op: Extrude, role: CapStart, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: -1.0, z: -0.0 }, z: Vec3 { x: -0.0, y: -0.0, z: -1.0 } } } rev=false
+  f Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 10.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: -1.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 1 } Plane { f: Frame { o: Vec3 { x: 120.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 2 } Plane { f: Frame { o: Vec3 { x: 120.0, y: 120.0, z: 0.0 }, x: Vec3 { x: -1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: 1.0, z: -0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 3 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 120.0, z: 0.0 }, x: Vec3 { x: 0.0, y: -1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: -1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 1, b: 0 } Cylinder { f: Frame { o: Vec3 { x: 60.0, y: 60.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 39.74 } rev=true
+  volume 40f70b1d858559d0
+ body e1 at e1
+## intent_scan.rs #1 stmts=14 failures=[]
+ write-bytes 481
+ solid e1
+  v 0000000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 0 }
+  v 4048d9999999999a 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 1 }
+  v 4048d9999999999a 403e333333333333 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 2 }
+  v 0000000000000000 403e333333333333 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 3 }
+  v 402a666666666666 402e333333333333 0000000000000000 Name { op: Extrude, role: CapStart, a: 1, b: 0 }
+  v 4045733333333334 402e333333333333 0000000000000000 Name { op: Extrude, role: CapStart, a: 2, b: 0 }
+  v 0000000000000000 0000000000000000 4018000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 0 }
+  v 4048d9999999999a 0000000000000000 4018000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 1 }
+  v 4048d9999999999a 403e333333333333 4018000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 2 }
+  v 0000000000000000 403e333333333333 4018000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 3 }
+  v 402a666666666666 402e333333333333 4018000000000000 Name { op: Extrude, role: CapEnd, a: 1, b: 0 }
+  v 4045733333333334 402e333333333333 4018000000000000 Name { op: Extrude, role: CapEnd, a: 2, b: 0 }
+  e [0, 1] Name { op: Extrude, role: CapStart, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [1, 2] Name { op: Extrude, role: CapStart, a: 0, b: 1 } Line { o: Vec3 { x: 49.7, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [2, 3] Name { op: Extrude, role: CapStart, a: 0, b: 2 } Line { o: Vec3 { x: 49.7, y: 30.2, z: 0.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [3, 0] Name { op: Extrude, role: CapStart, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 30.2, z: 0.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [4, 4] Name { op: Extrude, role: CapStart, a: 1, b: 0 } Circle { f: Frame { o: Vec3 { x: 10.0, y: 15.1, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [5, 5] Name { op: Extrude, role: CapStart, a: 2, b: 0 } Circle { f: Frame { o: Vec3 { x: 39.7, y: 15.1, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [6, 7] Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 6.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [7, 8] Name { op: Extrude, role: CapEnd, a: 0, b: 1 } Line { o: Vec3 { x: 49.7, y: 0.0, z: 6.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [8, 9] Name { op: Extrude, role: CapEnd, a: 0, b: 2 } Line { o: Vec3 { x: 49.7, y: 30.2, z: 6.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [9, 6] Name { op: Extrude, role: CapEnd, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 30.2, z: 6.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [10, 10] Name { op: Extrude, role: CapEnd, a: 1, b: 0 } Circle { f: Frame { o: Vec3 { x: 10.0, y: 15.1, z: 6.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [11, 11] Name { op: Extrude, role: CapEnd, a: 2, b: 0 } Circle { f: Frame { o: Vec3 { x: 39.7, y: 15.1, z: 6.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [0, 6] Name { op: Extrude, role: Sweep, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [1, 7] Name { op: Extrude, role: Sweep, a: 0, b: 1 } Line { o: Vec3 { x: 49.7, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [2, 8] Name { op: Extrude, role: Sweep, a: 0, b: 2 } Line { o: Vec3 { x: 49.7, y: 30.2, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [3, 9] Name { op: Extrude, role: Sweep, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 30.2, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [4, 10] Name { op: Extrude, role: Sweep, a: 1, b: 0 } Line { o: Vec3 { x: 13.2, y: 15.1, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [5, 11] Name { op: Extrude, role: Sweep, a: 2, b: 0 } Line { o: Vec3 { x: 42.900000000000006, y: 15.1, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  f Name { op: Extrude, role: CapStart, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: -1.0, z: -0.0 }, z: Vec3 { x: -0.0, y: -0.0, z: -1.0 } } } rev=false
+  f Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 6.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: -1.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 1 } Plane { f: Frame { o: Vec3 { x: 49.7, y: 0.0, z: 0.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 2 } Plane { f: Frame { o: Vec3 { x: 49.7, y: 30.2, z: 0.0 }, x: Vec3 { x: -1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: 1.0, z: -0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 3 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 30.2, z: 0.0 }, x: Vec3 { x: 0.0, y: -1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: -1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 1, b: 0 } Cylinder { f: Frame { o: Vec3 { x: 10.0, y: 15.1, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 } rev=true
+  f Name { op: Extrude, role: Side, a: 2, b: 0 } Cylinder { f: Frame { o: Vec3 { x: 39.7, y: 15.1, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 } rev=true
+  volume 40c0d5ccf0ac08e5
+ body e1 at e1
+## intent_scan.rs #2 stmts=18 failures=[]
+ write-bytes 609
+ solid e1
+  v 0000000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 0 }
+  v 4059000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 1 }
+  v 4059000000000000 4059000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 2 }
+  v 0000000000000000 4059000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 3 }
+  v 4052500000000000 4049000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 1, b: 0 }
+  v 404a99999999999a 4051833333333333 0000000000000000 Name { op: Extrude, role: CapStart, a: 2, b: 0 }
+  v 4040933333333333 4049000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 3, b: 0 }
+  v 404a99999999999a 403df33333333333 0000000000000000 Name { op: Extrude, role: CapStart, a: 4, b: 0 }
+  v 0000000000000000 0000000000000000 4020000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 0 }
+  v 4059000000000000 0000000000000000 4020000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 1 }
+  v 4059000000000000 4059000000000000 4020000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 2 }
+  v 0000000000000000 4059000000000000 4020000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 3 }
+  v 4052500000000000 4049000000000000 4020000000000000 Name { op: Extrude, role: CapEnd, a: 1, b: 0 }
+  v 404a99999999999a 4051833333333333 4020000000000000 Name { op: Extrude, role: CapEnd, a: 2, b: 0 }
+  v 4040933333333333 4049000000000000 4020000000000000 Name { op: Extrude, role: CapEnd, a: 3, b: 0 }
+  v 404a99999999999a 403df33333333333 4020000000000000 Name { op: Extrude, role: CapEnd, a: 4, b: 0 }
+  e [0, 1] Name { op: Extrude, role: CapStart, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [1, 2] Name { op: Extrude, role: CapStart, a: 0, b: 1 } Line { o: Vec3 { x: 100.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [2, 3] Name { op: Extrude, role: CapStart, a: 0, b: 2 } Line { o: Vec3 { x: 100.0, y: 100.0, z: 0.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [3, 0] Name { op: Extrude, role: CapStart, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 100.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [4, 4] Name { op: Extrude, role: CapStart, a: 1, b: 0 } Circle { f: Frame { o: Vec3 { x: 70.05, y: 50.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [5, 5] Name { op: Extrude, role: CapStart, a: 2, b: 0 } Circle { f: Frame { o: Vec3 { x: 50.0, y: 70.05, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [6, 6] Name { op: Extrude, role: CapStart, a: 3, b: 0 } Circle { f: Frame { o: Vec3 { x: 29.95, y: 50.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [7, 7] Name { op: Extrude, role: CapStart, a: 4, b: 0 } Circle { f: Frame { o: Vec3 { x: 50.0, y: 29.95, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [8, 9] Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 8.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [9, 10] Name { op: Extrude, role: CapEnd, a: 0, b: 1 } Line { o: Vec3 { x: 100.0, y: 0.0, z: 8.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [10, 11] Name { op: Extrude, role: CapEnd, a: 0, b: 2 } Line { o: Vec3 { x: 100.0, y: 100.0, z: 8.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [11, 8] Name { op: Extrude, role: CapEnd, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 100.0, z: 8.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [12, 12] Name { op: Extrude, role: CapEnd, a: 1, b: 0 } Circle { f: Frame { o: Vec3 { x: 70.05, y: 50.0, z: 8.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [13, 13] Name { op: Extrude, role: CapEnd, a: 2, b: 0 } Circle { f: Frame { o: Vec3 { x: 50.0, y: 70.05, z: 8.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [14, 14] Name { op: Extrude, role: CapEnd, a: 3, b: 0 } Circle { f: Frame { o: Vec3 { x: 29.95, y: 50.0, z: 8.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [15, 15] Name { op: Extrude, role: CapEnd, a: 4, b: 0 } Circle { f: Frame { o: Vec3 { x: 50.0, y: 29.95, z: 8.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [0, 8] Name { op: Extrude, role: Sweep, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [1, 9] Name { op: Extrude, role: Sweep, a: 0, b: 1 } Line { o: Vec3 { x: 100.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [2, 10] Name { op: Extrude, role: Sweep, a: 0, b: 2 } Line { o: Vec3 { x: 100.0, y: 100.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [3, 11] Name { op: Extrude, role: Sweep, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 100.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [4, 12] Name { op: Extrude, role: Sweep, a: 1, b: 0 } Line { o: Vec3 { x: 73.25, y: 50.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [5, 13] Name { op: Extrude, role: Sweep, a: 2, b: 0 } Line { o: Vec3 { x: 53.2, y: 70.05, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [6, 14] Name { op: Extrude, role: Sweep, a: 3, b: 0 } Line { o: Vec3 { x: 33.15, y: 50.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [7, 15] Name { op: Extrude, role: Sweep, a: 4, b: 0 } Line { o: Vec3 { x: 53.2, y: 29.95, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  f Name { op: Extrude, role: CapStart, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: -1.0, z: -0.0 }, z: Vec3 { x: -0.0, y: -0.0, z: -1.0 } } } rev=false
+  f Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 8.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: -1.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 1 } Plane { f: Frame { o: Vec3 { x: 100.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 2 } Plane { f: Frame { o: Vec3 { x: 100.0, y: 100.0, z: 0.0 }, x: Vec3 { x: -1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: 1.0, z: -0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 3 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 100.0, z: 0.0 }, x: Vec3 { x: 0.0, y: -1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: -1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 1, b: 0 } Cylinder { f: Frame { o: Vec3 { x: 70.05, y: 50.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 } rev=true
+  f Name { op: Extrude, role: Side, a: 2, b: 0 } Cylinder { f: Frame { o: Vec3 { x: 50.0, y: 70.05, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 } rev=true
+  f Name { op: Extrude, role: Side, a: 3, b: 0 } Cylinder { f: Frame { o: Vec3 { x: 29.95, y: 50.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 } rev=true
+  f Name { op: Extrude, role: Side, a: 4, b: 0 } Cylinder { f: Frame { o: Vec3 { x: 50.0, y: 29.95, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 } rev=true
+  volume 40f347a901b7a36a
+ body e1 at e1
+## intent_scan.rs #3 stmts=14 failures=[]
+ write-bytes 475
+ solid e1
+  v 0000000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 0 }
+  v 4049000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 1 }
+  v 4049000000000000 403e000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 2 }
+  v 0000000000000000 403e000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 3 }
+  v 402f333333333334 4024333333333333 0000000000000000 Name { op: Extrude, role: CapStart, a: 1, b: 0 }
+  v 4044666666666667 4024333333333333 0000000000000000 Name { op: Extrude, role: CapStart, a: 2, b: 0 }
+  v 0000000000000000 0000000000000000 4018000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 0 }
+  v 4049000000000000 0000000000000000 4018000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 1 }
+  v 4049000000000000 403e000000000000 4018000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 2 }
+  v 0000000000000000 403e000000000000 4018000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 3 }
+  v 402f333333333334 4024333333333333 4018000000000000 Name { op: Extrude, role: CapEnd, a: 1, b: 0 }
+  v 4044666666666667 4024333333333333 4018000000000000 Name { op: Extrude, role: CapEnd, a: 2, b: 0 }
+  e [0, 1] Name { op: Extrude, role: CapStart, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [1, 2] Name { op: Extrude, role: CapStart, a: 0, b: 1 } Line { o: Vec3 { x: 50.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [2, 3] Name { op: Extrude, role: CapStart, a: 0, b: 2 } Line { o: Vec3 { x: 50.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [3, 0] Name { op: Extrude, role: CapStart, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [4, 4] Name { op: Extrude, role: CapStart, a: 1, b: 0 } Circle { f: Frame { o: Vec3 { x: 12.4, y: 10.1, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [5, 5] Name { op: Extrude, role: CapStart, a: 2, b: 0 } Circle { f: Frame { o: Vec3 { x: 37.6, y: 10.1, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [6, 7] Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 6.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [7, 8] Name { op: Extrude, role: CapEnd, a: 0, b: 1 } Line { o: Vec3 { x: 50.0, y: 0.0, z: 6.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [8, 9] Name { op: Extrude, role: CapEnd, a: 0, b: 2 } Line { o: Vec3 { x: 50.0, y: 30.0, z: 6.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [9, 6] Name { op: Extrude, role: CapEnd, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 30.0, z: 6.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [10, 10] Name { op: Extrude, role: CapEnd, a: 1, b: 0 } Circle { f: Frame { o: Vec3 { x: 12.4, y: 10.1, z: 6.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [11, 11] Name { op: Extrude, role: CapEnd, a: 2, b: 0 } Circle { f: Frame { o: Vec3 { x: 37.6, y: 10.1, z: 6.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 }
+  e [0, 6] Name { op: Extrude, role: Sweep, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [1, 7] Name { op: Extrude, role: Sweep, a: 0, b: 1 } Line { o: Vec3 { x: 50.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [2, 8] Name { op: Extrude, role: Sweep, a: 0, b: 2 } Line { o: Vec3 { x: 50.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [3, 9] Name { op: Extrude, role: Sweep, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [4, 10] Name { op: Extrude, role: Sweep, a: 1, b: 0 } Line { o: Vec3 { x: 15.600000000000001, y: 10.1, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [5, 11] Name { op: Extrude, role: Sweep, a: 2, b: 0 } Line { o: Vec3 { x: 40.800000000000004, y: 10.1, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  f Name { op: Extrude, role: CapStart, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: -1.0, z: -0.0 }, z: Vec3 { x: -0.0, y: -0.0, z: -1.0 } } } rev=false
+  f Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 6.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: -1.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 1 } Plane { f: Frame { o: Vec3 { x: 50.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 2 } Plane { f: Frame { o: Vec3 { x: 50.0, y: 30.0, z: 0.0 }, x: Vec3 { x: -1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: 1.0, z: -0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 3 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 30.0, z: 0.0 }, x: Vec3 { x: 0.0, y: -1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: -1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 1, b: 0 } Cylinder { f: Frame { o: Vec3 { x: 12.4, y: 10.1, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 } rev=true
+  f Name { op: Extrude, role: Side, a: 2, b: 0 } Cylinder { f: Frame { o: Vec3 { x: 37.6, y: 10.1, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.2 } rev=true
+  volume 40c0d2fb0526ea2c
+ body e1 at e1
+## intent_scan.rs #5 stmts=5 failures=[]
+ write-bytes 459
+## intent_scan.rs #6 stmts=3 failures=[]
+ write-bytes 326
+## param.rs #0 stmts=0 failures=[]
+ write-bytes 36
+## param.rs #1 stmts=17 failures=[]
+ write-bytes 639
+ solid plate
+  v 0000000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 0 }
+  v 4044000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 1 }
+  v 4044000000000000 403e000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 2 }
+  v 0000000000000000 403e000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 3 }
+  v 0000000000000000 0000000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 0 }
+  v 4044000000000000 0000000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 1 }
+  v 4044000000000000 403e000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 2 }
+  v 0000000000000000 403e000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 3 }
+  e [0, 1] Name { op: Extrude, role: CapStart, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [1, 2] Name { op: Extrude, role: CapStart, a: 0, b: 1 } Line { o: Vec3 { x: 40.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [2, 3] Name { op: Extrude, role: CapStart, a: 0, b: 2 } Line { o: Vec3 { x: 40.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [3, 0] Name { op: Extrude, role: CapStart, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [4, 5] Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 10.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [5, 6] Name { op: Extrude, role: CapEnd, a: 0, b: 1 } Line { o: Vec3 { x: 40.0, y: 0.0, z: 10.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [6, 7] Name { op: Extrude, role: CapEnd, a: 0, b: 2 } Line { o: Vec3 { x: 40.0, y: 30.0, z: 10.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [7, 4] Name { op: Extrude, role: CapEnd, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 30.0, z: 10.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [0, 4] Name { op: Extrude, role: Sweep, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [1, 5] Name { op: Extrude, role: Sweep, a: 0, b: 1 } Line { o: Vec3 { x: 40.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [2, 6] Name { op: Extrude, role: Sweep, a: 0, b: 2 } Line { o: Vec3 { x: 40.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [3, 7] Name { op: Extrude, role: Sweep, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  f Name { op: Extrude, role: CapStart, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: -1.0, z: -0.0 }, z: Vec3 { x: -0.0, y: -0.0, z: -1.0 } } } rev=false
+  f Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 10.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: -1.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 1 } Plane { f: Frame { o: Vec3 { x: 40.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 2 } Plane { f: Frame { o: Vec3 { x: 40.0, y: 30.0, z: 0.0 }, x: Vec3 { x: -1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: 1.0, z: -0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 3 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 30.0, z: 0.0 }, x: Vec3 { x: 0.0, y: -1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: -1.0, y: 0.0, z: 0.0 } } } rev=false
+  volume 40c76ffffffffffe
+ solid hole
+  v 0000000000000000 403e000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 3 }
+  v 0000000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 0 }
+  v 4044000000000000 403e000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 2 }
+  v 4044000000000000 0000000000000000 0000000000000000 Name { op: Extrude, role: CapStart, a: 0, b: 1 }
+  v 4037c00000000000 402e000000000000 0000000000000000 Name { op: Boolean, role: Section, a: 5, b: 21 }
+  v 0000000000000000 0000000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 0 }
+  v 4044000000000000 0000000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 1 }
+  v 4044000000000000 403e000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 2 }
+  v 0000000000000000 403e000000000000 4024000000000000 Name { op: Extrude, role: CapEnd, a: 0, b: 3 }
+  v 4037c00000000000 402e000000000000 4024000000000000 Name { op: Boolean, role: Section, a: 5, b: 22 }
+  e [0, 1] Name { op: Extrude, role: CapStart, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [2, 0] Name { op: Extrude, role: CapStart, a: 0, b: 2 } Line { o: Vec3 { x: 40.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [3, 2] Name { op: Extrude, role: CapStart, a: 0, b: 1 } Line { o: Vec3 { x: 40.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [1, 3] Name { op: Extrude, role: CapStart, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [4, 4] Name { op: Boolean, role: Section, a: 21, b: 8 } Circle { f: Frame { o: Vec3 { x: 20.0, y: 15.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: -1.0, z: 0.0 }, z: Vec3 { x: -0.0, y: -0.0, z: -1.0 } }, r: 3.75 }
+  e [5, 6] Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 10.0 }, dir: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+  e [6, 7] Name { op: Extrude, role: CapEnd, a: 0, b: 1 } Line { o: Vec3 { x: 40.0, y: 0.0, z: 10.0 }, dir: Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+  e [7, 8] Name { op: Extrude, role: CapEnd, a: 0, b: 2 } Line { o: Vec3 { x: 40.0, y: 30.0, z: 10.0 }, dir: Vec3 { x: -1.0, y: 0.0, z: 0.0 } }
+  e [8, 5] Name { op: Extrude, role: CapEnd, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 30.0, z: 10.0 }, dir: Vec3 { x: 0.0, y: -1.0, z: 0.0 } }
+  e [9, 9] Name { op: Boolean, role: Section, a: 22, b: 8 } Circle { f: Frame { o: Vec3 { x: 20.0, y: 15.0, z: 10.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.75 }
+  e [3, 6] Name { op: Extrude, role: Sweep, a: 0, b: 1 } Line { o: Vec3 { x: 40.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [1, 5] Name { op: Extrude, role: Sweep, a: 0, b: 0 } Line { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [2, 7] Name { op: Extrude, role: Sweep, a: 0, b: 2 } Line { o: Vec3 { x: 40.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [0, 8] Name { op: Extrude, role: Sweep, a: 0, b: 3 } Line { o: Vec3 { x: 0.0, y: 30.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  e [4, 9] Name { op: Extrude, role: Sweep, a: 0, b: 0 } Line { o: Vec3 { x: 23.75, y: 15.0, z: -1.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+  f Name { op: Extrude, role: CapStart, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: -1.0, z: -0.0 }, z: Vec3 { x: -0.0, y: -0.0, z: -1.0 } } } rev=false
+  f Name { op: Extrude, role: CapEnd, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 10.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: -0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: -1.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 1 } Plane { f: Frame { o: Vec3 { x: 40.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 2 } Plane { f: Frame { o: Vec3 { x: 40.0, y: 30.0, z: 0.0 }, x: Vec3 { x: -1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 0.0, y: 1.0, z: -0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 3 } Plane { f: Frame { o: Vec3 { x: 0.0, y: 30.0, z: 0.0 }, x: Vec3 { x: 0.0, y: -1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: -1.0, y: 0.0, z: 0.0 } } } rev=false
+  f Name { op: Extrude, role: Side, a: 0, b: 0 } Cylinder { f: Frame { o: Vec3 { x: 20.0, y: 15.0, z: -1.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 3.75 } rev=true
+  volume 40c6931b550d60c9
+ body plate at hole
+## param.rs #4 stmts=34 failures=[Failure { line: 17, id: "x1", fault: NoProfile }, Failure { line: 19, id: "f1", fault: Upstream("x1") }, Failure { line: 20, id: "h1", fault: Upstream("x1") }, Failure { line: 26, id: "d1", fault: Upstream("x1") }, Failure { line: 27, id: "o1", fault: Upstream("x1") }, Failure { line: 28, id: "q1", fault: Upstream("x1") }, Failure { line: 29, id: "fa", fault: Upstream("x1") }, Failure { line: 30, id: "sl", fault: Upstream("x1") }, Failure { line: 31, id: "pl", fault: Upstream("x1") }, Failure { line: 32, id: "re", fault: Upstream("x1") }, Failure { line: 33, id: "lc", fault: Upstream("x1") }]
+ write-bytes 2354
+ solid r1
+  v 4019fffffffffffc bcf4000000000000 4008000000000000 Name { op: Revolve, role: CapStart, a: 0, b: 0 }
+  v 4019fffffffffffc c02ffffeab8cfae9 40081a18120c2c12 Name { op: Revolve, role: CapEnd, a: 0, b: 0 }
+  e [0, 0] Name { op: Revolve, role: CapStart, a: 0, b: 0 } Circle { f: Frame { o: Vec3 { x: 2.499999999999997, y: -3.552713678800501e-15, z: 3.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: -1.0 } }, r: 4.0 }
+  e [1, 1] Name { op: Revolve, role: CapEnd, a: 0, b: 0 } Circle { f: Frame { o: Vec3 { x: 2.499999999999997, y: -15.999989853820313, z: 3.0127412233318944 }, x: Vec3 { x: 0.0, y: -0.9999987317275395, z: 0.0015926529164868282 }, y: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, z: Vec3 { x: -0.0, y: 0.0015926529164868282, z: 0.9999987317275395 } }, r: 4.0 }
+  e [0, 1] Name { op: Revolve, role: Sweep, a: 0, b: 0 } Circle { f: Frame { o: Vec3 { x: 6.4999999999999964, y: -8.0, z: 3.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }, r: 7.999999999999996 }
+  f Name { op: Revolve, role: CapStart, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 1.0, y: -8.0, z: 3.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: -1.0 } } } rev=false
+  f Name { op: Revolve, role: CapEnd, a: 0, b: 0 } Plane { f: Frame { o: Vec3 { x: 1.0, y: -8.0, z: 3.0 }, x: Vec3 { x: 0.0, y: -0.9999987317275395, z: 0.0015926529164868282 }, y: Vec3 { x: -1.0, y: -0.0, z: -0.0 }, z: Vec3 { x: 0.0, y: -0.0015926529164868282, z: -0.9999987317275395 } } } rev=false
+  f Name { op: Revolve, role: Side, a: 0, b: 0 } Torus { f: Frame { o: Vec3 { x: 2.499999999999997, y: -8.0, z: 3.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, z: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }, major: 7.9999999999999964, minor: 4.0 } rev=false
+  volume 4093baacf93065eb
+ body r1 at r1
+## param.rs #5 stmts=3 failures=[]
+ write-bytes 280

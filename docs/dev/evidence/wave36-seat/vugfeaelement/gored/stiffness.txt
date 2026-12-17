@@ -1,0 +1,42 @@
+GO-RED stiffness: src/element.rs
+mutation: 'k[i * n + j] = k[j * n + i];' -> 'k[i * n + j] = 0.5 * k[j * n + i];'
+command: cargo test --offline --locked -p fea_core --test stiffness
+rc=101
+sha256 before d45b6696cb3e66cd287c602cba956c34464b8b90787cf38714cac92c08524791
+sha256 after restore d45b6696cb3e66cd287c602cba956c34464b8b90787cf38714cac92c08524791
+restored byte-identical: True
+--- output (tail) ---
+
+running 3 tests
+test refusals_by_name ... ok
+test the_rule_switch_is_continuous_at_the_tolerance ... ok
+test six_rigid_modes_and_symmetry ... FAILED
+
+failures:
+
+---- six_rigid_modes_and_symmetry stdout ----
+
+thread 'six_rigid_modes_and_symmetry' (18666) panicked at unaos/libs/cad/fea_core/tests/stiffness.rs:44:17:
+assertion `left == right` failed: Ke not bitwise symmetric
+  left: 4672947816057078418
+ right: 4668444216429707922
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<u64, u64>
+   4: stiffness::six_rigid_modes_and_symmetry
+   5: stiffness::six_rigid_modes_and_symmetry::{closure#0}
+   6: <stiffness::six_rigid_modes_and_symmetry::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    six_rigid_modes_and_symmetry
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.36s
+     Running tests/stiffness.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/08445d22b724672a/out/stiffness-08445d22b724672a)
+error: test failed, to rerun pass `-p fea_core --test stiffness`

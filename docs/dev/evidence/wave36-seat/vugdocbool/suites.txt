@@ -1,0 +1,71 @@
+VUGDOCBOOL (SR1332) suites: cargo test --offline --locked --no-fail-fast -p doc_core -p sketch_core -p brep_core -p make_core -p geom_core -p mesh_core -p vug-view -p photo -p scan -p doc_host
+target dir private to the arc; logs read from the file, never through a pipe on the verdict.
+
+BEFORE (99a98dab6, no edit): EXIT 0; test lines ok=424 total=424
+AFTER  (this commit's tree): EXIT 0; test lines ok=439 total=439
+warnings: before 0 after 0
+
+== name-set diff (before -> after): only the 15 added doc_core/bool tests
+55a56,70
+> doc_core/bool::a_blind_pocket_is_the_plate_less_the_pocket ok
+> doc_core/bool::a_boss_joined_to_the_plate_is_the_sum_less_the_overlap ok
+> doc_core/bool::a_combined_statement_built_in_code_around_a_point_refuses_not_sweep ok
+> doc_core/bool::a_common_with_a_through_cylinder_is_the_cylinder_in_the_plate ok
+> doc_core/bool::a_cut_brep_core_does_not_support_refuses_with_its_own_name ok
+> doc_core/bool::a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder ok
+> doc_core/bool::a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source ok
+> doc_core/bool::a_plate_with_a_through_hole_replays_to_the_closed_form ok
+> doc_core/bool::an_edit_on_a_feature_stands_in_its_body ok
+> doc_core/bool::diff_names_as_into_and_the_boolean_operands ok
+> doc_core/bool::every_body_refusal_names_its_line ok
+> doc_core/bool::every_existing_fixture_draws_the_bodies_the_face_draws_today ok
+> doc_core/bool::every_read_refusal_of_the_body_keys_names_line_and_column ok
+> doc_core/bool::the_boolean_statement_gives_the_same_bodies ok
+> doc_core/bool::the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies ok
+
+== per-binary counts after
+      3 ?
+      7 brep_core/bool
+      5 brep_core/curves
+     19 brep_core/fillet
+      9 brep_core/primitives
+      7 brep_core/sweep
+      5 brep_core/validate
+     15 doc_core/bool
+     10 doc_core/diff
+     24 doc_core/doc
+      4 doc_core/from_sketch
+     14 doc_core/intent
+     27 doc_core/intent_scan
+      4 doc_host/dirlib
+     14 geom_core/kat
+      5 geom_core/linalg
+      6 geom_core/prop
+     15 make_core/make
+     13 make_core/pocket
+      6 make_core/rest
+      7 make_core/sim
+      9 make_core/slice
+     11 mesh_core/formats
+     10 mesh_core/mesh
+      9 mesh_core/threemf
+      5 photo/photo
+     12 scan/scan
+      3 sketch_core/drag
+      4 sketch_core/erase
+      3 sketch_core/profile
+     10 sketch_core/solve
+     43 vug-view/deviation
+      9 vug-view/fillet
+     22 vug-view/journal
+     46 vug-view/photo
+     12 vug-view/sketch
+     12 vug-view/view
+
+== doc_core bool --nocapture (first run, the measured numbers)
+test a_blind_pocket_is_the_plate_less_the_pocket ... plate@pocket: volume 11199.999999999995 want 11200 rel 4.872293045212116e-16
+test a_boss_joined_to_the_plate_is_the_sum_less_the_overlap ... plate@hole: volume 12785.398163397445 want 12785.398163397449 rel 2.845416904971067e-16
+test a_common_with_a_through_cylinder_is_the_cylinder_in_the_plate ... plate@hole: volume 785.3981633974497 want 785.3981633974483 rel 1.7370069300366084e-15
+test a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder ... rod@top: volume 785.3981633974495 want 785.3981633974483 rel 1.4475057750305071e-15
+test a_plate_with_a_through_hole_replays_to_the_closed_form ... plate@hole: volume 11214.60183660255 want 11214.601836602551 rel 1.6219830450056505e-16
+test every_existing_fixture_draws_the_bodies_the_face_draws_today ... fixtures read 15, with a solid 8

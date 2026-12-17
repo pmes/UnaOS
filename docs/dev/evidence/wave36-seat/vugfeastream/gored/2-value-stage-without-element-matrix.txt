@@ -1,0 +1,14 @@
+GO-RED 2-value-stage-without-element-matrix
+file: unaos/libs/cad/fea_core/src/assemble.rs
+mutation: replace
+  OLD: SymCsr::csr_bytes(n, nnz).saturating_add(em.saturating_mul(em).saturating_mul(F));
+  NEW: SymCsr::csr_bytes(n, nnz).saturating_add(0 * em.saturating_mul(em).saturating_mul(F));
+command: cargo test --offline --locked -p fea_core --test stream_peak
+rc=101
+test the_assembly_peak_is_the_matrix_and_refusals_allocate_nothing_past_the_budget ... FAILED
+thread 'the_assembly_peak_is_the_matrix_and_refusals_allocate_nothing_past_the_budget' (15959) panicked at unaos/libs/cad/fea_core/tests/stream_peak.rs:88:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.22s
+error: test failed, to rerun pass `-p fea_core --test stream_peak`
+sha256 before 48abedd44faa57dc7aeb4fc515429dc37e00a592efc61471479363e3a31be07f
+sha256 after  48abedd44faa57dc7aeb4fc515429dc37e00a592efc61471479363e3a31be07f
+restored byte-identical

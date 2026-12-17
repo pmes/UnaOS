@@ -1,0 +1,13 @@
+load-gate: load 5.22 at 18:03:51
+
+running 1 test
+[release] lug h 10 q 2: DOF 2115 peak 268.89421 at (8.09,5.38,1.00) on_support false | peak_gap -9.1441e-2 patch_gap 2.0776e-1 local +0.0000e0 | solve 0.10 s local 0.05 s | energy 22.492101 rho 0.1165
+[release] lug h 5 q 4: DOF 6246 peak 298.58734 at (9.02,5.10,1.00) on_support false | peak_gap -2.9181e-2 patch_gap 4.7817e-2 local +0.0000e0 | solve 0.25 s local 0.21 s | energy 22.685816 rho 0.0419
+[release] lug h 2.5 q 8: DOF 18270 peak 302.33110 at (9.51,5.02,1.00) on_support false | peak_gap -5.3349e-3 patch_gap 1.6544e-2 local +0.0000e0 | solve 1.58 s local 1.68 s | energy 22.728115 rho 0.0217
+test peak has been running for over 60 seconds
+[release] lug h 1.25 q 16: DOF 104505 peak 302.42485 at (9.27,5.05,1.00) on_support false | peak_gap -5.4463e-4 patch_gap 9.3461e-3 local +0.0000e0 | solve 45.89 s local 40.90 s | energy 22.739870 rho 0.0098
+test peak ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 91.02s
+
+exit=0

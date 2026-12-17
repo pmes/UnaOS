@@ -1,0 +1,15 @@
+GO-RED moved (VUGQUADRIC SR1325)
+file: unaos/libs/cad/geom_core/src/intersect.rs
+mutation: 'CirclePlane::Two(phi - ac, phi + ac)'
+      -> 'CirclePlane::Two(phi - ac, phi - ac)'
+command: cargo test --offline --locked -p geom_core --test quadric moved
+rc=101 (expected non-zero)
+sha256 before: 46034e969f8b17e0836f8fea9df53bc849ddef885a78d604c6abab41c2f155ae
+sha256 after restore: 46034e969f8b17e0836f8fea9df53bc849ddef885a78d604c6abab41c2f155ae
+restored byte-identical: True
+--- output (filtered) ---
+test moved_closed_forms_answer_as_before ... FAILED
+---- moved_closed_forms_answer_as_before stdout ----
+thread 'moved_closed_forms_answer_as_before' (3539) panicked at unaos/libs/cad/geom_core/tests/quadric.rs:300:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.18s
+error: test failed, to rerun pass `-p geom_core --test quadric`

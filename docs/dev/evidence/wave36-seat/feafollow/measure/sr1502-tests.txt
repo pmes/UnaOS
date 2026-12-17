@@ -1,0 +1,5 @@
+widest row on the road 37416: margin needed 3.140e-7, held 1e-6
+the unshifted factor passes [[a, a], [a, a-]] at a = Some((105.0, Some(false)))
+h 10: Checked { below: 351774.738151308, by: Some(351802.54809380544), factors: 20, widest: 1414, dofs: 819, steps: 300, worst: 1.1880656034118746e-5 }; counted 1556635 B, stated 1556635 B
+h 7: Some(Checked { below: 1000000.0, by: None, factors: 1, widest: 4562, dofs: 2325, steps: 300, worst: 0.00040114031864896564 })
+h 7: 4425 DOF: counted 8297201 B, stated 8368001 B (+0.853 %)

@@ -1,0 +1,23 @@
+GO-RED brep-ssi-nappe (VUGQUADRIC SR1325)
+file: unaos/libs/cad/brep_core/src/surface.rs
+mutation: 'if !(on_face_nappe(a, p) && on_face_nappe(b, p)) {'
+      -> 'if false && !(on_face_nappe(a, p) && on_face_nappe(b, p)) {'
+command: cargo test --offline --locked -p brep_core --test ssi
+rc=101 (expected non-zero)
+sha256 before: 23656a9f953d416f917a6187caee70cb86d0ed75a8111848e080e0d8217ee24a
+sha256 after restore: 23656a9f953d416f917a6187caee70cb86d0ed75a8111848e080e0d8217ee24a
+restored byte-identical: True
+--- output (filtered) ---
+test coaxial_pairs_and_plane_torus_through_brep ... ok
+test a_boolean_on_cone_and_torus_faces_still_refuses_until_m3 ... ok
+test tangent_pairs_refuse_undecided_and_the_rest_keep_not_closed_form ... ok
+test parabola_and_hyperbola_sections_refuse_by_name ... ok
+test plane_cone_circle_ellipse_and_lines_through_brep ... ok
+test a_plane_cutting_only_the_far_nappe_is_empty ... FAILED
+---- a_plane_cutting_only_the_far_nappe_is_empty stdout ----
+thread 'a_plane_cutting_only_the_far_nappe_is_empty' (4933) panicked at unaos/libs/cad/brep_core/tests/ssi.rs:86:5:
+assertion `left == right` failed
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<core::result::Result<brep_core::surface::Intersection, brep_core::Refusal>, core::result::Result<brep_core::surface::Intersection, brep_core::Refusal>>
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+error: test failed, to rerun pass `-p brep_core --test ssi`

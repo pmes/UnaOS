@@ -1,0 +1,26 @@
+== cargo check --offline --locked -p doc_core --no-default-features
+    Checking yuv_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/media/yuv_core)
+    Checking libm v0.2.16
+    Checking vp8_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/media/vp8_core)
+    Checking raw_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/media/raw_core)
+    Checking crypto_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/sys/crypto_core)
+    Checking pixel_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/media/pixel_core)
+    Checking geom_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/cad/geom_core)
+    Checking git_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/vcs/git_core)
+    Checking font_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/text/font_core)
+    Checking zip_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/fs/zip_core)
+    Checking sketch_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/cad/sketch_core)
+    Checking probe_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/media/probe_core)
+    Checking palette_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/sys/palette_core)
+    Checking svg_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/media/svg_core)
+    Checking mesh_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/cad/mesh_core)
+    Checking brep_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/cad/brep_core)
+    Checking scan_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/cad/scan_core)
+    Checking make_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/cad/make_core)
+    Checking doc_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/cad/doc_core)
+EXIT 0 2026-12-14T11:53:33Z
+== cargo check --offline --locked -p brep_core --no-default-features
+EXIT 0 2026-12-14T11:53:33Z
+== cargo check --offline --locked -p vugface_core --no-default-features
+    Checking vugface_core v0.1.0 (/home/user/exec/vugflushfold/unaos/libs/cad/vugface_core)
+EXIT 0 2026-12-14T11:53:34Z

@@ -1,0 +1,17 @@
+GO-RED refuse: tests/refuse.rs
+mutation in src/tag.rs:
+  - faces.chain(edges).chain(verts)
+  + faces.chain(verts)
+command: cargo test --offline --locked -p volmesh_core --test refuse -- --test-threads=1
+rc=101
+test a_vertex_on_the_axis_is_collapsed_and_conforms ... ok
+test brep_refusals_come_back_by_name ... ok
+test crowded_curves_refuse_and_a_smaller_h_meshes ... ok
+test mesh_too_coarse_names_the_entity ... ok
+test not_swept_names_the_fillet_face_and_the_boolean_edge ... FAILED
+test profile_refusals_name_what_and_where ... ok
+test too_large_refuses_with_its_count ... ok
+thread 'not_swept_names_the_fillet_face_and_the_boolean_edge' (17625) panicked at unaos/libs/cad/volmesh_core/tests/refuse.rs:167:5:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.16s
+error: test failed, to rerun pass `-p volmesh_core --test refuse`
+restored: sha256 before 9dd25bfa74d3ee0a54b56ede6ef06a6307b98ce29cf17ba163188e8b546548b0 after 9dd25bfa74d3ee0a54b56ede6ef06a6307b98ce29cf17ba163188e8b546548b0 identical=True

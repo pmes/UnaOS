@@ -1,0 +1,108 @@
+//! Scratch probe at the cut (3bc91107a, the tree unmodified): (1) the cost of n sequential hole cuts through the ONE
+//! boolean (the pattern's road), (2) the older reader on the two new verbs.
+use brep_core::sketch_core::{Edge as PEdge, Loop as PLoop};
+use brep_core::{Arc2, Brep, EntityId, Frame, Profile, Tol, Vec2, Vec3, difference, extrude, properties};
+use std::f64::consts::{PI, TAU};
+use std::time::Instant;
+
+const T: Tol = Tol::DEFAULT;
+
+fn bx(x0: f64, y0: f64, x1: f64, y1: f64, z0: f64, h: f64) -> Brep {
+    let pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+    let mut area = 0.0;
+    let edges = (0..4)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % 4]);
+            area += (a.0 * b.1 - b.0 * a.1) / 2.0;
+            PEdge::Line { from: Vec2::new(a.0, a.1), to: Vec2::new(b.0, b.1), src: EntityId(i as u32) }
+        })
+        .collect();
+    extrude(&Profile { outer: PLoop { edges, area }, holes: Vec::new() }, &Frame::WORLD.moved(Vec3::new(0.0, 0.0, z0)), Vec3::Z, h, T).unwrap()
+}
+
+fn cyl(cx: f64, cy: f64, r: f64, z0: f64, h: f64) -> Brep {
+    let arc = Arc2 { centre: Vec2::new(cx, cy), radius: r, start: 0.0, sweep: TAU };
+    let p = Profile { outer: PLoop { edges: vec![PEdge::Arc { arc, src: EntityId(9) }], area: PI * r * r }, holes: Vec::new() };
+    extrude(&p, &Frame::WORLD.moved(Vec3::new(0.0, 0.0, z0)), Vec3::Z, h, T).unwrap()
+}
+
+fn main() {
+    // (1) 200 x 200 x 10 plate, n holes r 2 on a circle of radius 80 about (100, 100), each from z = -1 by 12.
+    for &n in &[6usize, 24, 96] {
+        let mut b = bx(0.0, 0.0, 200.0, 200.0, 0.0, 10.0);
+        let t0 = Instant::now();
+        let mut steps = Vec::new();
+        for k in 0..n {
+            let a = TAU * k as f64 / n as f64;
+            let s = Instant::now();
+            b = difference(&b, &cyl(100.0 + 80.0 * a.cos(), 100.0 + 80.0 * a.sin(), 2.0, -1.0, 12.0), T).expect("cut");
+            steps.push(s.elapsed().as_secs_f64());
+        }
+        let wall = t0.elapsed().as_secs_f64();
+        let v = properties(&b, T).unwrap().volume;
+        let want = 200.0 * 200.0 * 10.0 - n as f64 * PI * 4.0 * 10.0;
+        println!(
+            "SEQ n={n} wall={wall:.3}s first={:.4}s last={:.4}s faces={} V={v} want={want} rel={:e}",
+            steps[0],
+            steps[n - 1],
+            b.faces.len(),
+            ((v - want) / want).abs()
+        );
+    }
+    // (1b) touch and overlap: r 3 holes 6 apart (touching) and 4 apart (overlapping) in a 100 x 100 x 10 plate; r 3
+    // bosses 6 / 4 apart joined onto the plate's top (z 10 .. 15).
+    for &(what, d) in &[("touch", 6.0), ("overlap", 4.0)] {
+        let plate = bx(0.0, 0.0, 100.0, 100.0, 0.0, 10.0);
+        let r = 3.0f64;
+        let lens = if d < 2.0 * r { 2.0 * r * r * (d / (2.0 * r)).acos() - d / 2.0 * (4.0 * r * r - d * d).sqrt() } else { 0.0 };
+        let a1 = difference(&plate, &cyl(40.0, 50.0, r, -1.0, 12.0), T).expect("first hole");
+        match difference(&a1, &cyl(40.0 + d, 50.0, r, -1.0, 12.0), T) {
+            Ok(b) => {
+                let v = properties(&b, T).unwrap().volume;
+                let want = 100000.0 - (2.0 * PI * r * r - lens) * 10.0;
+                println!("HOLES {what} d={d}: V={v} want={want} rel={:e} faces={} solids={}", ((v - want) / want).abs(), b.faces.len(), b.solids.len());
+            }
+            Err(e) => println!("HOLES {what} d={d}: refused {e:?}"),
+        }
+        let j1 = brep_core::union(&plate, &cyl(40.0, 50.0, r, 10.0, 5.0), T).expect("first boss");
+        match brep_core::union(&j1, &cyl(40.0 + d, 50.0, r, 10.0, 5.0), T) {
+            Ok(b) => {
+                let v = properties(&b, T).unwrap().volume;
+                let want = 100000.0 + (2.0 * PI * r * r - lens) * 5.0;
+                println!("BOSSES {what} d={d}: V={v} want={want} rel={:e} faces={} solids={}", ((v - want) / want).abs(), b.faces.len(), b.solids.len());
+            }
+            Err(e) => println!("BOSSES {what} d={d}: refused {e:?}"),
+        }
+    }
+    // (1c) the same overlap with FLUSH cutters (z 0 .. 10, the plate's own thickness).
+    for &d in &[4.0f64, 6.0] {
+        let plate = bx(0.0, 0.0, 100.0, 100.0, 0.0, 10.0);
+        let r = 3.0f64;
+        let lens = if d < 2.0 * r { 2.0 * r * r * (d / (2.0 * r)).acos() - d / 2.0 * (4.0 * r * r - d * d).sqrt() } else { 0.0 };
+        let a1 = difference(&plate, &cyl(40.0, 50.0, r, 0.0, 10.0), T).expect("first flush hole");
+        match difference(&a1, &cyl(40.0 + d, 50.0, r, 0.0, 10.0), T) {
+            Ok(b) => {
+                let v = properties(&b, T).unwrap().volume;
+                let want = 100000.0 - (2.0 * PI * r * r - lens) * 10.0;
+                println!("FLUSH HOLES d={d}: V={v} want={want} rel={:e} faces={} solids={}", ((v - want) / want).abs(), b.faces.len(), b.solids.len());
+            }
+            Err(e) => println!("FLUSH HOLES d={d}: refused {e:?}"),
+        }
+    }
+    // (2) the reader at the cut on the two statements this arc adds.
+    let head = "vug-doc version=1 lin=1e-6 ang=1e-9\n";
+    let base = "sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint a sketch=s1 x=0 y=0\npoint b sketch=s1 x=100 y=0\npoint c sketch=s1 x=100 y=100\npoint d sketch=s1 x=0 y=100\nline l1 sketch=s1 a=a b=b\nline l2 sketch=s1 a=b b=c\nline l3 sketch=s1 a=c b=d\nline l4 sketch=s1 a=d b=a\nextrude plate sketch=s1 outer=l1 dir=[0 0 1] length=10\nsketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]\npoint hp sketch=s2 x=80 y=50\ncircle hc sketch=s2 centre=hp r=3\nextrude h1 sketch=s2 outer=hc dir=[0 0 1] length=12 as=cut into=plate\n";
+    let docs = [
+        ("pattern circular", "pattern p1 of=h1 kind=circular axis_o=[50 50 0] axis_d=[0 0 1] angle=full count=6\n"),
+        ("pattern linear", "pattern p2 of=h1 kind=linear dir=[0 1 0] spacing=8 count=(n)\n"),
+        ("mirror", "mirror m1 of=plate plane_o=[100 0 0] plane_n=[1 0 0] as=join\n"),
+        ("control", ""),
+    ];
+    for (what, tail) in docs {
+        let text = format!("{head}{base}{tail}");
+        match doc_core::read(&text) {
+            Ok(d) => println!("OLDER READ {what}: reads, {} statements", d.stmts.len()),
+            Err(r) => println!("OLDER READ {what}: line {} col {} {:?}", r.line, r.col, r.what),
+        }
+    }
+}

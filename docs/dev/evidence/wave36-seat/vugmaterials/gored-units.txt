@@ -1,0 +1,14 @@
+GO-RED units
+file: unaos/libs/cad/material_core/src/unit.rs
+mutation: 'const FT_MM: f64 = 12.0 * 25.4;' -> 'const FT_MM: f64 = 12.0 * 25.0;'
+command: cargo test --offline -p material_core --test units
+rc=101
+test a_unit_of_the_wrong_kind_is_refused_by_name ... ok
+test every_builtin_figure_and_every_unit_round_trips ... ok
+test factors_match_nist_sp811_appendix_b ... FAILED
+test factors_are_the_exact_definitions ... FAILED
+thread 'factors_match_nist_sp811_appendix_b' (21011) panicked at unaos/libs/cad/material_core/tests/units.rs:33:9:
+thread 'factors_are_the_exact_definitions' (21010) panicked at unaos/libs/cad/material_core/tests/units.rs:63:9:
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+error: test failed, to rerun pass `-p material_core --test units`
+restored sha256 before=3b65e723f25b24ce9094c88048a4a6d212133239c521a8ceaa1ea2b2dec68bf2 after=3b65e723f25b24ce9094c88048a4a6d212133239c521a8ceaa1ea2b2dec68bf2 identical=True

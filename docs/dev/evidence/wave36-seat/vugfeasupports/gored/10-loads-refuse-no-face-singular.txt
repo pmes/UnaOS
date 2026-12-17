@@ -1,0 +1,13 @@
+mutation of /home/user/exec/vugfeasupports/unaos/libs/cad/fea_core/src/load.rs
+--- old
+    if !(det.abs() > tol.ang * area * area) {
+--- new
+    if false {
+command: cargo test --offline --locked -p fea_core --test loads_refuse
+rc=101
+thread 'every_new_load_refusal_names_what_and_where' (31193) panicked at unaos/libs/cad/fea_core/tests/loads_refuse.rs:48:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+error: test failed, to rerun pass `-p fea_core --test loads_refuse`
+sha256 before 50f8ad0f9e6983f825b4a63d14cb04c7437280450718bbef492d47c685777af0
+sha256 after  50f8ad0f9e6983f825b4a63d14cb04c7437280450718bbef492d47c685777af0
+restored byte-identical: True

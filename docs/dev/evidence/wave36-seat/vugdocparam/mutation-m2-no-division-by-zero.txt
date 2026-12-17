@@ -1,0 +1,92 @@
+MUTATION m2-no-division-by-zero in unaos/libs/cad/doc_core/src/expr.rs
+--- old
+                    if y == 0.0 {
+                        return Err((*c, What::DivisionByZero));
+                    }
++++ new
+
+sha256 before 78458b76921c1c52a14cd87414acde27fdcf483f334b472ef3042480ba1f4793
+command: cargo test --offline --locked -p doc_core --test param
+avail 13068
+   Compiling doc_core v0.1.0 (/home/user/exec/vugdocparam/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 4.85s
+     Running tests/param.rs (<scratch>/tgt-vugF/debug/build/doc_core/fc454c212d69d539/out/param-fc454c212d69d539)
+
+running 13 tests
+test a_computed_value_the_statement_refuses_is_named_at_its_line ... ok
+test diff_names_expression_changes ... ok
+test an_override_drives_the_family_and_leaves_the_text_untouched ... ok
+test an_expression_reads_in_every_f64_slot_the_lexer_has ... ok
+test every_function_is_libms_own_value_to_the_bit ... ok
+test precedence_and_associativity ... ok
+test random_trees_round_trip_through_the_canonical_text ... ok
+test a_three_by_three_table_of_overrides_meets_each_closed_form ... ok
+test every_fixture_round_trips_and_replay_with_no_override_is_replay ... ok
+test the_plate_replays_to_its_closed_form_and_names_its_params ... ok
+test every_expression_refusal_names_line_and_column ... FAILED
+test replay_with_refuses_by_name ... FAILED
+test the_dependency_edge_holds_through_intent ... FAILED
+
+failures:
+
+---- every_expression_refusal_names_line_and_column stdout ----
+
+thread 'every_expression_refusal_names_line_and_column' (5427) panicked at unaos/libs/cad/doc_core/tests/param.rs:219:9:
+assertion `left == right` failed: param x value=(a/(b-3))
+  left: (12, 17, NonFinite)
+ right: (12, 17, DivisionByZero)
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<(u32, u32, &doc_core::What), (u32, u32, &doc_core::What)>
+   4: param::every_expression_refusal_names_line_and_column::{closure#0}
+   5: param::every_expression_refusal_names_line_and_column
+   6: param::every_expression_refusal_names_line_and_column::{closure#0}
+   7: <param::every_expression_refusal_names_line_and_column::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- replay_with_refuses_by_name stdout ----
+
+thread 'replay_with_refuses_by_name' (5439) panicked at unaos/libs/cad/doc_core/tests/param.rs:299:5:
+assertion `left == right` failed
+  left: (19, 17, NonFinite)
+ right: (19, 17, DivisionByZero)
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<(u32, u32, doc_core::What), (u32, u32, doc_core::What)>
+   4: param::replay_with_refuses_by_name
+   5: param::replay_with_refuses_by_name::{closure#0}
+   6: <param::replay_with_refuses_by_name::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- the_dependency_edge_holds_through_intent stdout ----
+apply w=60: volume 26005.98044945012 want 26005.980449450104 rel 5.595603386941157e-16
+
+thread 'the_dependency_edge_holds_through_intent' (5440) panicked at unaos/libs/cad/doc_core/tests/param.rs:673:5:
+assertion `left == right` failed
+  left: (19, 17, NonFinite)
+ right: (19, 17, DivisionByZero)
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<(u32, u32, doc_core::What), (u32, u32, doc_core::What)>
+   4: param::the_dependency_edge_holds_through_intent
+   5: param::the_dependency_edge_holds_through_intent::{closure#0}
+   6: <param::the_dependency_edge_holds_through_intent::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    every_expression_refusal_names_line_and_column
+    replay_with_refuses_by_name
+    the_dependency_edge_holds_through_intent
+
+test result: FAILED. 10 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+
+error: test failed, to rerun pass `-p doc_core --test param`
+rc=101
+sha256 after restore 78458b76921c1c52a14cd87414acde27fdcf483f334b472ef3042480ba1f4793 EQUAL

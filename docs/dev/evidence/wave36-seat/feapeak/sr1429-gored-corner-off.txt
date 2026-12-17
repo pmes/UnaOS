@@ -1,0 +1,29 @@
+load-gate: load 4.73 avail 15248 MB at 19:13:13
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+   Compiling doc_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 3.59s
+
+running 1 test
+test a_sharp_inside_corner_through_the_document_is_said_in_words_with_no_number ... FAILED
+
+failures:
+
+---- a_sharp_inside_corner_through_the_document_is_said_in_words_with_no_number stdout ----
+  bracket h 5: 6900 DOF, 2.60 s, peak 40.4522 MPa, Done { coarse_peak: 34.25573686090194, ratio: 2.0695248400716273, changed: 0.15317944124708613, richardson: 0.04665932514496148, p: 2.0, estimate: 0.2911544565034186, rate: None }
+    the recovered and reported peaks agree within 29.2 % on the elements around the peak
+    the peak changed by 15.3 % from a coarser mesh whose elements are on average 2.07 times as large
+    the peak is estimated to be within 29.2 % of the converged value
+  on request with a third level: Some(Grows { p: -4.521071142445343 }) Done { coarse_peak: 34.25573686090194, ratio: 2.0695248400716273, changed: 0.15317944124708613, richardson: 0.04665932514496148, p: 2.0, estimate: 0.2911544565034186, rate: Some(-4.521071142445343) }
+
+thread 'a_sharp_inside_corner_through_the_document_is_said_in_words_with_no_number' (8760) panicked at unaos/libs/cad/doc_core/tests/study_peak.rs:165:9:
+None
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_sharp_inside_corner_through_the_document_is_said_in_words_with_no_number
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.73s
+
+error: test failed, to rerun pass `-p doc_core --test study_peak`
+RC 101

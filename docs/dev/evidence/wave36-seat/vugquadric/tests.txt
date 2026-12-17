@@ -1,0 +1,55 @@
+VUGQUADRIC (SR1325) — host test evidence, worktree exec-rmbp-vugquadric (cut 99a98dab6)
+command: cargo test --offline --locked --no-fail-fast -p geom_core -p sketch_core -p brep_core -p mesh_core -p doc_core -p step_core -p make_core -p scan_core -p photo_core -p pump_core -p vug-view (CARGO_BUILD_JOBS=2, private target dir)
+before (99a98dab6, clean): EXIT 0; passed 525 failed 0 ignored 0 66 binaries
+after (this commit's tree): EXIT 0; passed 541 failed 0 ignored 0 68 binaries
+test names removed: 0; added: 16
+  + tests/quadric.rs :: coaxial_pairs_meet_in_circles
+  + tests/quadric.rs :: coaxial_point_tangent_coincident_and_refusals
+  + tests/quadric.rs :: constructors_refuse_by_name
+  + tests/quadric.rs :: moved_closed_forms_answer_as_before
+  + tests/quadric.rs :: parabola_band_and_its_neighbours
+  + tests/quadric.rs :: plane_cone_circle_on_either_nappe
+  + tests/quadric.rs :: plane_cone_ellipse_parabola_hyperbola_by_dandelin
+  + tests/quadric.rs :: plane_through_the_apex_lines_point_or_tangent
+  + tests/quadric.rs :: plane_torus_with_the_normal_on_the_axis
+  + tests/quadric.rs :: sphere_sphere_radical_circle_tangent_and_empty
+  + tests/ssi.rs :: a_boolean_on_cone_and_torus_faces_still_refuses_until_m3
+  + tests/ssi.rs :: a_plane_cutting_only_the_far_nappe_is_empty
+  + tests/ssi.rs :: coaxial_pairs_and_plane_torus_through_brep
+  + tests/ssi.rs :: parabola_and_hyperbola_sections_refuse_by_name
+  + tests/ssi.rs :: plane_cone_circle_ellipse_and_lines_through_brep
+  + tests/ssi.rs :: tangent_pairs_refuse_undecided_and_the_rest_keep_not_closed_form
+no_std: cargo check --offline --locked -p geom_core --no-default-features rc=0 (go-red: gored-nostd.txt); -p brep_core --no-default-features rc=0
+
+measured on-both-surfaces residuals (64 samples per curve; printed by the tests with --nocapture):
+quadric: cone / torus max 1.332e-15
+quadric: cone 30 / sphere at apex max 1.110e-16
+quadric: cylinder 1 / cone max 1.110e-16
+quadric: cylinder 2 / sphere 3 max 4.441e-16
+quadric: cylinder 4.5 / torus 5 1 max 8.882e-16
+quadric: plane/cone axis plane lines max 0.000e0
+quadric: plane/cone circle z=-4 max 2.220e-16
+quadric: plane/cone circle z=4 max 2.220e-16
+quadric: plane/cone ellipse max 1.332e-15
+quadric: plane/cone hyperbola max 8.882e-16
+quadric: plane/cone parabola band edge max 2.166e-9
+quadric: plane/cone parabola max 1.332e-15
+quadric: plane/cylinder circle max 2.220e-16
+quadric: plane/cylinder ellipse max 4.441e-16
+quadric: plane/cylinder lines max 2.220e-16
+quadric: plane/sphere circle max 4.441e-16
+quadric: plane/torus z=0 max 8.882e-16
+quadric: plane/torus z=0.5 max 9.992e-16
+quadric: sphere / torus max 1.776e-15
+quadric: sphere/sphere max 4.441e-16
+quadric: torus / torus max 9.992e-16
+ssi: cone/torus max 1.986e-16
+ssi: cylinder/cone face nappe only max 1.110e-16
+ssi: cylinder/sphere max 2.220e-16
+ssi: difference(cone, torus) = Err(Unsupported("section on a cone, sphere or torus face"))
+ssi: plane/cone circle max 1.986e-16
+ssi: plane/cone ellipse max 5.958e-16
+ssi: plane/cone lines max 9.930e-17
+ssi: plane/torus max 4.441e-16
+ssi: sphere/sphere max 2.220e-16
+ssi: sphere/torus max 8.882e-16

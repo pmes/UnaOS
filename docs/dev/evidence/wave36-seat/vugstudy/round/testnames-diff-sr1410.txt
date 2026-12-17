@@ -1,0 +1,18 @@
+150a151,154
+> unaos/libs/cad/doc_core/tests/study_round.rs::a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh
+> unaos/libs/cad/doc_core/tests/study_round_fine.rs::the_lugs_estimate_covers_what_the_coarser_mesh_moved
+> unaos/libs/cad/doc_core/tests/study_round_fine.rs::the_round_hole_cantilevers_estimate_covers_what_the_coarser_mesh_moved
+> unaos/libs/cad/doc_core/tests/study_stop.rs::a_study_reports_its_stages_and_stops_inside_a_mesher_round_and_inside_the_factor_holding_nothing
+220a225,226
+> unaos/libs/cad/fea_core/tests/road_cost.rs::auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree
+> unaos/libs/cad/fea_core/tests/road_cost.rs::ic0_on_the_sr1349_lug_retries_with_a_shift_and_says_so
+227a234
+> unaos/libs/cad/fea_core/tests/stop.rs::a_watched_study_reports_its_stages_and_stops_promptly_inside_each_holding_nothing
+266a274,276
+> unaos/libs/cad/geom_core/tests/plan_watch.rs::a_watch_stops_the_factor_and_pcg_inside_and_is_not_asked_again
+> unaos/libs/cad/geom_core/tests/plan_watch.rs::ic0_breaks_down_unshifted_and_holds_at_the_first_shift_that_factors
+> unaos/libs/cad/geom_core/tests/plan_watch.rs::the_plan_states_the_factors_cost_and_the_factor_from_it_is_the_factor
+328a339,341
+> unaos/libs/cad/volmesh_core/tests/mesh_stop.rs::a_mesh_stops_inside_a_round_promptly_and_holds_nothing
+> unaos/libs/cad/volmesh_core/tests/octree.rs::a_uniform_field_meshes_the_same_under_both_rules
+> unaos/libs/cad/volmesh_core/tests/octree.rs::the_centre_rule_meshes_a_round_hole_in_fewer_elements

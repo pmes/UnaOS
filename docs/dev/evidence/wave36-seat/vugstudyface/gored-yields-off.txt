@@ -1,0 +1,31 @@
+load-gate: load 2.27 avail 15411 MB at 20:47:55
+warning: unused variable: `view`
+   --> unaos/libs/cad/vugface_core/src/study.rs:860:20
+    |
+860 | fn yields<X: Face>(view: &View<X>) -> bool {
+    |                    ^^^^ help: if this is intentional, prefix it with an underscore: `_view`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `vugface_core` (lib) generated 1 warning (run `cargo fix --lib -p vugface_core` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 2.04s
+
+running 1 test
+test the_screen_yields_to_an_open_edit_and_the_help_follows_it ... FAILED
+
+failures:
+
+---- the_screen_yields_to_an_open_edit_and_the_help_follows_it stdout ----
+
+thread 'the_screen_yields_to_an_open_edit_and_the_help_follows_it' (16657) panicked at unaos/libs/cad/vugface_core/tests/study_setup.rs:196:5:
+x does not open the screen over a sketch
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_screen_yields_to_an_open_edit_and_the_help_follows_it
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p vugface_core --test study_setup`
+RC 101

@@ -12,7 +12,10 @@
 
 use crate::Refusal;
 use crate::curve::{Curve, Frame};
-use geom_core::{Circle2, CircleCircle, Plane, PlanePlane, Tol, Vec2, Vec3, circle_circle2, plane_plane};
+use geom_core::{
+    Circle2, CircleCircle, Conic, Line, Plane, PlanePlane, Revolution, SsiRefusal, SurfaceMeet, Tol, Vec2, Vec3,
+    circle_circle2, coaxial, plane_cone, plane_cylinder, plane_plane, plane_sphere, plane_torus, sphere_sphere,
+};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -138,12 +141,26 @@ fn rank(k: SurfaceKind) -> u8 {
     }
 }
 
-/// The closed-form intersection of two analytic surfaces (as unbounded surfaces). Built: plane/plane (geom_core
-/// `plane_plane`), plane/cylinder (circle, zero / one / two lines, or an ellipse), plane/sphere (circle, point, empty),
-/// cylinder/cylinder with parallel axes (geom_core `circle_circle2` in the cross-section). Every other pair is
-/// `NotClosedForm` by name (VUG-BREP-SSI owed).
+/// The closed-form intersection of two analytic surfaces (as unbounded surfaces), through geom_core's one table
+/// (VUGQUADRIC, LEDGER SR1325): plane / plane (`plane_plane`), plane / cylinder (circle, zero / one / two lines, or an
+/// ellipse), plane / sphere (circle, point, empty), cylinder / cylinder with parallel axes (`circle_circle2` in the
+/// cross-section), plane / cone (`plane_cone`: circle, ellipse, the apex, two lines through it), plane / torus with the
+/// normal on the axis (`plane_torus`: circles), sphere / sphere (`sphere_sphere`: the radical circle) and every coaxial
+/// pair of cylinder, cone, sphere and torus (`coaxial`: circles, or the shared apex). A cone face lies on ONE nappe
+/// (radius r0 + k v >= 0, where `distance` is exact), geom_core's cone is the double cone: a closed curve on the other
+/// nappe is dropped here (a plane past the apex is `Empty`; of a hyperbola the far branch), lines through the apex
+/// are kept whole. A parabola or hyperbola section refuses `Unsupported` by name (no such edge curve; owed
+/// VUG-BREP-CONIC-EDGES). A tangent contact, or a contact on the common axis beside circles, refuses
+/// `Undecided { a, b, why }`. Every other pair or configuration (skew cylinders, non-coaxial pairs, a plane oblique to a
+/// torus) is `NotClosedForm` by name (VUG-BREP-SSI owed, marching).
 pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Refusal> {
     let (a, b) = if rank(a.kind()) <= rank(b.kind()) { (a, b) } else { (b, a) };
+    let (ka, kb) = (a.kind(), b.kind());
+    let refuse = |r: SsiRefusal| match r {
+        SsiRefusal::NotClosedForm => Refusal::NotClosedForm { a: ka, b: kb },
+        SsiRefusal::Degenerate(d) => Refusal::Degenerate(d),
+        SsiRefusal::Undecided(why) => Refusal::Undecided { a: ka, b: kb, why },
+    };
     match (a, b) {
         (Surface::Plane { f: p }, Surface::Plane { f: q }) => {
             let pa = Plane::from_point_normal(p.o, p.z)?;
@@ -154,19 +171,19 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
                 PlanePlane::Coincident => Intersection::Coincident,
             })
         }
-        (Surface::Plane { f: p }, Surface::Cylinder { f: c, r }) => plane_cylinder(p, c, *r, tol),
+        (Surface::Plane { f: p }, Surface::Cylinder { f: c, r }) => {
+            let cyl = geom_core::Cylinder { axis: Line { point: c.o, dir: c.z }, radius: *r };
+            lift(plane_cylinder(&plane_of(p), &cyl, tol)?, c, a, b)
+        }
         (Surface::Plane { f: p }, Surface::Sphere { f: s, r }) => {
-            let n = p.z;
-            let delta = n.dot(s.o - p.o);
-            let foot = s.o - n * delta;
-            if libm::fabs(delta) > *r + tol.lin {
-                Ok(Intersection::Empty)
-            } else if libm::fabs(libm::fabs(delta) - *r) <= tol.lin {
-                Ok(Intersection::Point(foot))
-            } else {
-                let rr = libm::sqrt(*r * *r - delta * delta);
-                Ok(Intersection::Curves(vec![Curve::Circle { f: Frame::new(foot, n, p.x)?, r: rr }]))
-            }
+            lift(plane_sphere(&plane_of(p), &geom_core::Sphere { centre: s.o, radius: *r }, tol), p, a, b)
+        }
+        (Surface::Plane { f: p }, Surface::Cone { .. }) => {
+            lift(plane_cone(&plane_of(p), &cone_of(b)?, tol).map_err(refuse)?, p, a, b)
+        }
+        (Surface::Plane { f: p }, Surface::Torus { f: t, major, minor }) => {
+            let tor = geom_core::Torus::new(t.o, t.z, *major, *minor)?;
+            lift(plane_torus(&plane_of(p), &tor, tol).map_err(refuse)?, p, a, b)
         }
         (Surface::Cylinder { f: c1, r: r1 }, Surface::Cylinder { f: c2, r: r2 }) => {
             if c1.z.cross(c2.z).mag() > tol.ang {
@@ -184,42 +201,73 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
                 CircleCircle::Coincident => Intersection::Coincident,
             })
         }
-        _ => Err(Refusal::NotClosedForm { a: a.kind(), b: b.kind() }),
+        (Surface::Sphere { f: s1, r: r1 }, Surface::Sphere { f: s2, r: r2 }) => {
+            let (g1, g2) = (geom_core::Sphere::new(s1.o, *r1)?, geom_core::Sphere::new(s2.o, *r2)?);
+            lift(sphere_sphere(&g1, &g2, tol).map_err(refuse)?, s1, a, b)
+        }
+        // Every remaining pair has no plane: cylinder, cone, sphere, torus, two at a time, about one axis.
+        _ => lift(coaxial(&revolution(a)?, &revolution(b)?, tol).map_err(refuse)?, a.frame(), a, b),
     }
 }
 
-fn plane_cylinder(p: &Frame, c: &Frame, r: f64, tol: Tol) -> Result<Intersection, Refusal> {
-    let n = p.z;
-    let cz = n.dot(c.z);
-    let sin = n.cross(c.z).mag();
-    if sin <= tol.ang {
-        // Axis perpendicular to the plane: a circle of radius r.
-        let t = n.dot(p.o - c.o) / cz;
-        let centre = c.o + c.z * t;
-        return Ok(Intersection::Curves(vec![Curve::Circle { f: Frame::new(centre, n, c.x)?, r }]));
+/// A plane face's frame as geom_core's `n . X = d`.
+fn plane_of(p: &Frame) -> Plane {
+    Plane { normal: p.z, d: p.z.dot(p.o) }
+}
+
+/// A brep cone as geom_core's double cone: the apex where r0 + k v = 0, slope |k| (k = 0 puts the apex at infinity and
+/// refuses `Degenerate(NonFinite)`).
+fn cone_of(s: &Surface) -> Result<geom_core::Cone, Refusal> {
+    let Surface::Cone { f, r0, k } = s else { return Err(Refusal::BadParam("cone expected")) };
+    Ok(geom_core::Cone::new(f.o - f.z * (*r0 / *k), f.z, libm::fabs(*k))?)
+}
+
+/// A brep surface other than a plane as geom_core's surface of revolution.
+fn revolution(s: &Surface) -> Result<Revolution, Refusal> {
+    Ok(match s {
+        Surface::Plane { f } => Revolution::Plane(plane_of(f)),
+        Surface::Cylinder { f, r } => Revolution::Cylinder(geom_core::Cylinder::new(Line { point: f.o, dir: f.z }, *r)?),
+        Surface::Cone { .. } => Revolution::Cone(cone_of(s)?),
+        Surface::Sphere { f, r } => Revolution::Sphere(geom_core::Sphere::new(f.o, *r)?),
+        Surface::Torus { f, major, minor } => Revolution::Torus(geom_core::Torus::new(f.o, f.z, *major, *minor)?),
+    })
+}
+
+/// Whether `p` lies on the nappe a brep surface's faces use (only a cone has two: radius r0 + k v >= 0).
+fn on_face_nappe(s: &Surface, p: Vec3) -> bool {
+    match s {
+        Surface::Cone { f, r0, k } => *r0 + *k * f.local(p).2 >= 0.0,
+        _ => true,
     }
-    if libm::fabs(cz) <= tol.ang {
-        // Axis parallel to the plane: zero, one or two generator lines.
-        let delta = n.dot(c.o - p.o);
-        let foot = c.o - n * delta;
-        if libm::fabs(delta) > r + tol.lin {
-            return Ok(Intersection::Empty);
+}
+
+/// geom_core's answer as brep curves. A circle's frame takes `hint`'s x axis (its y when x lies along the circle's
+/// normal) as its parameter origin; an ellipse's its major axis. A closed curve on a cone's other nappe is dropped.
+fn lift(m: SurfaceMeet, hint: &Frame, a: &Surface, b: &Surface) -> Result<Intersection, Refusal> {
+    let cs = match m {
+        SurfaceMeet::Empty => return Ok(Intersection::Empty),
+        SurfaceMeet::Point(p) => return Ok(Intersection::Point(p)),
+        SurfaceMeet::Coincident => return Ok(Intersection::Coincident),
+        SurfaceMeet::Curves(cs) => cs,
+    };
+    let mut out = Vec::new();
+    for c in cs {
+        if !matches!(c, Conic::Line(_)) {
+            let p = c.point(0.0);
+            if !(on_face_nappe(a, p) && on_face_nappe(b, p)) {
+                continue;
+            }
         }
-        if libm::fabs(libm::fabs(delta) - r) <= tol.lin {
-            return Ok(Intersection::Curves(vec![Curve::Line { o: foot, dir: c.z }]));
-        }
-        let h = libm::sqrt(r * r - delta * delta);
-        let w = n.cross(c.z).normalize()?;
-        return Ok(Intersection::Curves(vec![
-            Curve::Line { o: foot + w * h, dir: c.z },
-            Curve::Line { o: foot - w * h, dir: c.z },
-        ]));
+        out.push(match c {
+            Conic::Line(l) => Curve::Line { o: l.point, dir: l.dir },
+            Conic::Circle(k) => {
+                let x = if libm::fabs(hint.x.dot(k.normal)) < 0.9 { hint.x } else { hint.y };
+                Curve::Circle { f: Frame::new(k.centre, k.normal, x)?, r: k.radius }
+            }
+            Conic::Ellipse(e) => Curve::Ellipse { f: Frame::new(e.centre, e.normal, e.major)?, a: e.a, b: e.b },
+            Conic::Parabola(_) => return Err(Refusal::Unsupported("parabola section (no parabola edge curve)")),
+            Conic::Hyperbola(_) => return Err(Refusal::Unsupported("hyperbola section (no hyperbola edge curve)")),
+        });
     }
-    // Oblique: an ellipse centred where the axis meets the plane, semi-minor r across the axis, semi-major r / |n·z|.
-    let t = n.dot(p.o - c.o) / cz;
-    let centre = c.o + c.z * t;
-    let minor_dir = c.z.cross(n).normalize()?;
-    let major_dir = n.cross(minor_dir);
-    let f = Frame::new(centre, n, major_dir)?;
-    Ok(Intersection::Curves(vec![Curve::Ellipse { f, a: r / libm::fabs(cz), b: r }]))
+    Ok(if out.is_empty() { Intersection::Empty } else { Intersection::Curves(out) })
 }

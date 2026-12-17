@@ -1,0 +1,16 @@
+04-a-study-set-up: 960x600
+keys: ... a click on the end face; + load, bearing, a click on the hole, -2000 0 0, Enter
+
+[panel] STUDY T1 OF LUG: ELEMENT SIZE H 1 MM, 4
+[panel] SEGMENTS PER QUARTER TURN OF A CURVE
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA,
+[panel] POISSON 0.3, YIELD 235 MPA, ULTIMATE
+[panel] 360 MPA, RECALLED)
+[panel] SUPPORT SUPPORT1: FIXED ON [SWEPT
+[panel] EXTRUDE S1L2] (PLANE, 40.00 MM²)
+[panel] LOAD LOAD1: BEARING [-2000 0 0] N ON
+[panel] [SWEPT EXTRUDE H1] (CYLINDER, 62.70
+[panel] MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+[panel] [SWEPT EXTRUDE H1]: CYLINDER, 62.70 MM²

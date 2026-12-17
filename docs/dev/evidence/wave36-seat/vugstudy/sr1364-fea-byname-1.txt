@@ -1,0 +1,133 @@
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.22s
+     Running tests/coarse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/4538f6097a768454/out/coarse-4538f6097a768454)
+
+running 1 test
+| mesh | hole (or arc) per quarter turn | Across flags at the defaults |
+  kirsch h 7.86 defaults: 6 flag(s) ["Id(28) Across: have 1.000 want 2", "Id(29) Across: have 1.000 want 2", "Id(31) Across: have 1.000 want 2", "Id(30) Across: have 1.000 want 2", "Id(32) Across: have 1.000 want 2", "Id(32) PerQuarterTurn: have 2.000 want 4"]
+| kirsch h 7.86 | 2.000 | 5 |
+  kirsch h 5.24 defaults: 6 flag(s) ["Id(28) Across: have 1.000 want 2", "Id(29) Across: have 1.000 want 2", "Id(31) Across: have 1.000 want 2", "Id(30) Across: have 1.000 want 2", "Id(32) Across: have 1.000 want 2", "Id(32) PerQuarterTurn: have 3.000 want 4"]
+| kirsch h 5.24 | 3.000 | 5 |
+  kirsch h 3.93 defaults: 5 flag(s) ["Id(30) Across: have 1.000 want 2", "Id(28) Across: have 1.000 want 2", "Id(29) Across: have 1.000 want 2", "Id(32) Across: have 1.000 want 2", "Id(31) Across: have 1.000 want 2"]
+| kirsch h 3.93 | 4.000 | 5 |
+| lame h 10 | inner 2.000, outer 4.000 | 4 |
+  lame h 10 defaults: 5 flag(s) ["Id(24) Across: have 1.000 want 2", "Id(23) Across: have 1.000 want 2", "Id(25) Across: have 1.000 want 2", "Id(26) Across: have 1.000 want 2", "Id(26) PerQuarterTurn: have 2.000 want 4"]
+| lame h 5 | inner 4.000, outer 7.000 | 0 |
+  lame h 5 defaults: 0 flag(s) []
+| lame h 2.5 | inner 7.000, outer 13.000 | 0 |
+  lame h 2.5 defaults: 0 flag(s) []
+  bar h 10 defaults: 6 flag(s) ["Id(21) Across: have 1.000 want 2", "Id(23) Across: have 1.000 want 2", "Id(26) Across: have 1.000 want 2", "Id(24) Across: have 1.000 want 2", "Id(25) Across: have 1.000 want 2", "Id(22) Across: have 1.000 want 2"]
+  bar h 5 defaults: 0 flag(s) []
+  cost cantilever h 10: nodes 273 elements 120 DOF 819 held 39 bytes 1327339 road Envelope iterations 0 residual 5.74e-11 balance force 4.32e-11 moment 5.97e-12 time 71 ms
+  cost cantilever h 5: nodes 1681 elements 960 DOF 5043 held 123 bytes 12103203 road Envelope iterations 0 residual 3.07e-10 balance force 2.79e-11 moment 2.86e-12 time 1519 ms
+test edges_per_quarter_turn_and_across_match_the_mesher ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.47s
+
+     Running tests/cylinder_fit.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/9466a24cd47c6107/out/cylinder_fit-9466a24cd47c6107)
+
+running 2 tests
+| face | nodes | radius | axis | point | deviation (mm) |
+bore + the y = 0 plane under one Name: NotCylindrical: face 0 names [swept extrude 3], which is not a cylinder: a node lies 2.131552287867116e0 mm off the best-fit cylinder
+side perturbed by +/- 2 Tol.lin: NotCylindrical: face 0 names [swept extrude 0], which is not a cylinder: a node lies 2.0226008601298417e-6 mm off the best-fit cylinder
+coarsest hole: 60 nodes (20 triangles), radius 8.000000000000000, deviation 3.55e-15
+test a_partly_cylindrical_face_and_a_perturbed_one_refuse_and_a_coarse_hole_fits ... ok
+| round bar side r 5 | 340 tris | 5.000000000000000 | (0, 0, 1) | (-0.000000000000, -0.000000000000, 25.000000000000) | 8.88e-16 |
+| annulus bore r 10 | 84 tris | 10.000000000000000 | (0, 0, 1) | (-0.000000000000, 0.000000000000, 5.000000000000) | 1.78e-15 |
+| annulus outside r 20 | 148 tris | 20.000000000000000 | (0, 0, 1) | (-0.000000000000, 0.000000000000, 5.000000000000) | 3.55e-15 |
+| plate hole 1 | 42 tris | 5.000000000000000 | (0, 0, 1) | (15.000000000000, 15.000000000000, 2.500000000000) | 1.78e-15 |
+| plate hole 2 | 36 tris | 5.000000000000001 | (0, 0, 1) | (45.000000000000, 15.000000000000, 2.500000000000) | 3.55e-15 |
+| quarter annulus bore | 16 tris | 10.000000000000000 | (0, 0, 1) | (0.000000000000, 0.000000000000, 5.000000000000) | 0.00e0 |
+| revolved inner cylinder | 96 tris | 5.000000000000000 | (0, 1, 0) | (-0.000000000000, 4.285714285714, 0.000000000000) | 8.88e-16 |
+largest deviation / radius over the fixtures: 7.11e-16 (pinned 1e-13)
+plane: NotCylindrical: face 0 names [extrude cap_start 0 0], which is not a cylinder: the face is planar
+plane (quarter annulus y = 0): NotCylindrical: face 0 names [swept extrude 0], which is not a cylinder: the face is planar
+cone: NotCylindrical: face 0 names [swept revolve 1], which is not a cylinder: a node lies 1.0000000000000018e0 mm off the best-fit cylinder
+test cylinders_fit_to_rounding_and_everything_else_refuses_by_name ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+     Running tests/durable_names.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/87a12d1f3c26f66f/out/durable_names-87a12d1f3c26f66f)
+
+running 4 tests
+NoSuchFace: load 0 names the face [swept extrude 77], which the body does not resolve: [swept extrude 77] is on no face of the body
+NoSuchFace: load 0 names the face [edge [extrude cap_start 0 0] [swept extrude 0]], which the body does not resolve: the word names an edge, not a face
+NoSuchFace: load 0 names the face [extrude cap_start 0 99], which the body does not resolve: no face of the body is where the word says
+test a_word_that_names_no_face_refuses_with_brep_cores_reason ... ok
+LoadOnSupport: load 0 is on [swept extrude 0], held by support 1
+test two_words_of_one_face_are_one_face ... ok
+| mesh | elements | heap bytes | of which the body | body share |
+| Kirsch graded 16 per quarter turn (stream_peak's graded16) | 1941 | 323388 | 6516 | 2.0149 % |
+| Kirsch uniform h 3.93 | 7992 | 1257012 | 6516 | 0.5184 % |
+| Lame uniform h 2.5 | 1944 | 229956 | 6084 | 2.6457 % |
+| cantilever h 3.333 | 3330 | 416148 | 6084 | 1.4620 % |
+test the_heap_a_mesh_body_adds_on_the_largest_fixtures ... ok
+AmbiguousFace: support 0 names the face [extrude side 0 1], which is 2 faces of the body; name one of them by its source word
+test the_general_road_selects_by_durable_words_and_refuses_the_shared_index_word ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.53s
+
+     Running tests/general_bracket.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/9fcf127b326dfdb9/out/general_bracket-9fcf127b326dfdb9)
+
+running 1 test
+bracket general mesh: mesh: 12172 nodes (1697 corners), 8076 T10, dihedral 10.05 .. 163.93 deg, min face angle 25.56 deg, volume 15600.000000 mm3 (body 15600.000000); 2 round(s), 63 quality insertions, 6 relocations, 0 peeled, 0 untangling moves, 3 bad left
+  cost bracket: nodes 12172 elements 8076 DOF 36516 held 435 bytes 64972268 road Pcg iterations 282 residual 8.19e-10 balance force 7.35e-11 moment 2.14e-11 time 23134 ms
+bracket: 36516 DOF, 64972268 bytes, 23134 ms; worst von Mises 213.71 MPa at (10.00, 10.94, 2.00), 0.94 mm from the re-entrant edge, on_support false
+  ZZ: relative eta 0.0895; largest eta_e 2.0104e-1 at element 3954 centroid (8.58, 10.43, 17.37), 1.48 mm from the re-entrant edge
+  balance force 7.35e-11 moment 2.14e-11; coarse flags 0
+test bracket_study_runs_and_reports_its_re_entrant_corner ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.11s
+
+     Running tests/loads_refuse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/2dddcf796aee385d/out/loads_refuse-2dddcf796aee385d)
+
+running 1 test
+bearing on the half facing away: FaceSingular: load 0 on [swept extrude 4] cannot be carried by that face (no area faces it)
+bearing on the half facing the force: applied Vec3 { x: -1000.0, y: -3.197442310920451e-14, z: 0.0 }
+bearing with an axial part: BearingAlongAxis: bearing 0 on [swept extrude 5] pushes 10 N along the pin's axis; put that part on the shoulder face as a force
+bearing on a plane: NotCylindrical: load 0 names [extrude cap_start 0 0], which is not a cylinder: the face is planar
+bearing_pressure on the cone: NotCylindrical: load 0 names [swept revolve 1], which is not a cylinder: a node lies 1.0000000000000018e0 mm off the best-fit cylinder
+a load on a pinned face: LoadOnSupport: load 0 is on [swept extrude 5], held by support 1
+a non-finite moment: NonFinite: load 0
+test every_new_load_refusal_names_what_and_where ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+
+     Running tests/refuse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/ebcb74a7e2bbb6ed/out/refuse-ebcb74a7e2bbb6ed)
+
+running 5 tests
+two islands: Disconnected: the mesh is 2 separate pieces; a study is one connected body
+test a_disconnected_mesh_refuses ... ok
+steel-a36: MaterialField: steel-a36 has no sourced poisson
+budget 100000: TooLarge: 120 elements, 819 DOF need 478704 bytes, past the budget of 100000
+support on a missing face: NoSuchFace: support 0 names the face [extrude cap_start 0 99], which the body does not resolve: no face of the body is where the word says
+load on a missing face: NoSuchFace: load 0 names the face [extrude cap_start 0 99], which the body does not resolve: no face of the body is where the word says
+load on a held face: LoadOnSupport: load 0 is on [extrude cap_start 0 0], held by support 0
+point on no node: NoSuchNode: point support 0 at (3.3, 3.3, 3.3) is on no mesh node
+no load: NoLoad: the study has no load
+test faces_supports_and_loads_refuse_by_name ... ok
+roller on the cylinder: RollerNotPlanar: roller 0 on [swept revolve 1]: a node lies 19.437429687586036 mm off the face's plane
+outside linear: peak 5600.5 MPa past yield 235.0; factor of safety 0.042
+test a_roller_on_a_curved_face_refuses ... ok
+test a_load_past_yield_is_flagged_outside_linear_with_the_numbers ... ok
+pcg stop 1e-15: Solve: NotConverged { iterations: 3276, residual: 7.904302700085781e-11 }
+test a_material_lacking_poisson_and_a_small_budget_refuse ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.09s
+
+     Running tests/supports_refuse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/e6ef08e13afe1087/out/supports_refuse-e6ef08e13afe1087)
+
+running 1 test
+Cylinder on a plane: NotCylindrical: support 0 names [extrude cap_start 0 0], which is not a cylinder: the face is planar
+Cylinder on the cone: NotCylindrical: support 0 names [swept revolve 1], which is not a cylinder: a node lies 1.0000000000000018e0 mm off the best-fit cylinder
+CylinderMoved off its axis: MovedOffAxis: moved cylinder 0 is moved 7.853981633974484e-1 rad off its axis
+PointMoved on a free axis: MovedFree: moved point 0 moves along y, which it does not hold
+Moved by NaN: NonFinite: support 0
+load on a pin: LoadOnSupport: load 0 is on [swept extrude 4], held by support 0
+Moved by zero, no load: NoLoad: the study has no load
+hole 2 slid 0.01 mm along z, no load: reactions Vec3 { x: 0.06564776976368059, y: 0.0464446545684698, z: -457.88662350005933 } / Vec3 { x: -0.06564776964324892, y: -0.04644465456154734, z: 457.88662350012237 }, energy 2.289433e0, work supports 4.578866e0
+Moved beside a roller: SupportsConflict: supports 0 and 1 hold node 50 to displacements 1e-1 mm apart
+test every_new_support_refusal_names_what_and_where ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.05s
+

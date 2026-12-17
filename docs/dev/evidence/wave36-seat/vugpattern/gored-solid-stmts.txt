@@ -1,0 +1,9 @@
+go-red solid-stmts: unaos/libs/cad/vugface_core/src/journal.rs
+mutation: '            Stmt::Pattern { .. } | Stmt::Mirror { .. } => true, // VUGPATTERN' -> '            Stmt::Pattern { .. } | Stmt::Mirror { .. } => false, // VUGPATTERN'
+command: cargo test --offline -p vugface_core --test pattern
+rc=101
+failed tests: ['a_count_or_spacing_that_fails_refuses_by_line_and_keeps_the_body']
+errors: ['']
+sha256 before 7fe0efd364d29e037d2e1c4bdded1b0ecf1c24756dde2d3b530b215504e52f4a
+sha256 after  7fe0efd364d29e037d2e1c4bdded1b0ecf1c24756dde2d3b530b215504e52f4a
+restored byte-identical: True

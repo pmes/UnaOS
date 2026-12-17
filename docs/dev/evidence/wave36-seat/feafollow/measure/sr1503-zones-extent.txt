@@ -1,0 +1,45 @@
+stub h 5: 615 DOF, factor 303.7879 (0.0 s), product share 1.000 local true; diag 17.3 mm; inside nodes 0, hard nodes 82
+  share at r = [touching, centroid within 0.05 / 0.1 / 0.2 / 0.3 / 0.5 of the smallest extent 10.0 mm]:
+    held + inside: 1.000 -0.000 -0.000 0.380 0.649 1.000
+    held only:     1.000 -0.000 -0.000 0.380 0.649 1.000
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+stub h 3.5: 1701 DOF, factor 287.6405 (0.2 s), product share 0.717 local true; diag 17.3 mm; inside nodes 0, hard nodes 162
+  share at r = [touching, centroid within 0.05 / 0.1 / 0.2 / 0.3 / 0.5 of the smallest extent 10.0 mm]:
+    held + inside: 0.717 -0.000 0.025 0.353 0.717 0.933
+    held only:     0.717 -0.000 0.025 0.353 0.717 0.933
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+stub h 2.5: 4131 DOF, factor 282.3212 (0.8 s), product share 0.491 local false; diag 17.3 mm; inside nodes 0, hard nodes 306
+  share at r = [touching, centroid within 0.05 / 0.1 / 0.2 / 0.3 / 0.5 of the smallest extent 10.0 mm]:
+    held + inside: 0.491 -0.000 0.095 0.491 0.491 1.000
+    held only:     0.491 -0.000 0.095 0.491 0.491 1.000
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+flange h 2.5: 24552 DOF, factor 17.2502 (6.3 s), product share 0.129 local false; diag 51.0 mm; inside nodes 96, hard nodes 248
+  share at r = [touching, centroid within 0.05 / 0.1 / 0.2 / 0.3 / 0.5 of the smallest extent 10.0 mm]:
+    held + inside: 0.129 -0.000 0.050 0.145 0.207 0.394
+    held only:     0.040 -0.000 0.013 0.040 0.040 0.080
+    inside only:   0.090 -0.000 0.037 0.106 0.171 0.344
+flange h 2: 40098 DOF, factor 17.1100 (14.5 s), product share 0.128 local false; diag 51.0 mm; inside nodes 120, hard nodes 326
+  share at r = [touching, centroid within 0.05 / 0.1 / 0.2 / 0.3 / 0.5 of the smallest extent 10.0 mm]:
+    held + inside: 0.128 0.005 0.068 0.153 0.215 0.392
+    held only:     0.031 -0.000 0.010 0.031 0.042 0.073
+    inside only:   0.097 0.005 0.058 0.123 0.177 0.347
+flange h 1.5: 93555 DOF, factor 16.9616 (39.7 s), product share 0.101 local false; diag 51.0 mm; inside nodes 162, hard nodes 567
+  share at r = [touching, centroid within 0.05 / 0.1 / 0.2 / 0.3 / 0.5 of the smallest extent 10.0 mm]:
+    held + inside: 0.101 0.006 0.094 0.147 0.223 0.392
+    held only:     0.023 0.004 0.015 0.030 0.046 0.076
+    inside only:   0.079 0.002 0.079 0.118 0.181 0.345
+column h 10: 1599 DOF, factor 10.8486 (0.1 s), product share 0.093 local false; diag 200.5 mm; inside nodes 0, hard nodes 13
+  share at r = [touching, centroid within 0.05 / 0.1 / 0.2 / 0.3 / 0.5 of the smallest extent 10.0 mm]:
+    held + inside: 0.093 -0.000 -0.000 -0.000 -0.000 0.036
+    held only:     0.093 -0.000 -0.000 -0.000 -0.000 0.036
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+column h 7: 4425 DOF, factor 10.8210 (0.5 s), product share 0.065 local false; diag 200.5 mm; inside nodes 0, hard nodes 25
+  share at r = [touching, centroid within 0.05 / 0.1 / 0.2 / 0.3 / 0.5 of the smallest extent 10.0 mm]:
+    held + inside: 0.065 -0.000 -0.000 -0.000 0.022 0.043
+    held only:     0.065 -0.000 -0.000 -0.000 0.022 0.043
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000
+column h 5: 9963 DOF, factor 10.8110 (1.2 s), product share 0.046 local false; diag 200.5 mm; inside nodes 0, hard nodes 41
+  share at r = [touching, centroid within 0.05 / 0.1 / 0.2 / 0.3 / 0.5 of the smallest extent 10.0 mm]:
+    held + inside: 0.046 -0.000 -0.000 0.016 0.032 0.046
+    held only:     0.046 -0.000 -0.000 0.016 0.032 0.046
+    inside only:   -0.000 -0.000 -0.000 -0.000 -0.000 -0.000

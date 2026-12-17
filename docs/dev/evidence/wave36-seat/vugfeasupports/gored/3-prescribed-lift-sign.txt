@@ -1,0 +1,14 @@
+mutation of /home/user/exec/vugfeasupports/unaos/libs/cad/fea_core/src/solve.rs
+--- old
+                        fp[r] -= yc;
+--- new
+                        fp[r] += yc;
+command: cargo test --offline --locked -p fea_core --test prescribed
+rc=101
+thread 'a_guided_cantilever_tip_moved_by_delta_and_superposition' (18326) panicked at unaos/libs/cad/fea_core/tests/bench/mod.rs:172:39:
+thread 'a_bar_stretched_by_a_moved_face_is_uniform_and_its_reactions_do_the_work' (18325) panicked at unaos/libs/cad/fea_core/tests/bench/mod.rs:172:39:
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.12s
+error: test failed, to rerun pass `-p fea_core --test prescribed`
+sha256 before f9f392a63bb7b3d5bbd8eeffa1aae7a370e803ff67a45bd266741a96baed9503
+sha256 after  f9f392a63bb7b3d5bbd8eeffa1aae7a370e803ff67a45bd266741a96baed9503
+restored byte-identical: True

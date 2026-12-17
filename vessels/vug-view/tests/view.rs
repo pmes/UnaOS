@@ -5,11 +5,11 @@
 //! navigation invariants (orbit about the cursor, zoom to the cursor), the preset rules, the pick, the file open
 //! through mesh_core's readers, and the 100k-triangle frame time.
 
-use bandy::{SMessage, BUTTON_MIDDLE, BUTTON_RIGHT, MOD_ALT, MOD_SHIFT};
+use bandy::{SMessage, BUTTON_MIDDLE, BUTTON_RIGHT, MOD_ALT};
 use mesh_core::{stl, Mesh, Tol, Vec3 as MVec3};
 use vug_view::model::Model;
 use vug_view::raster::{self, rgba, ACCENT, BACKGROUND};
-use vug_view::view::{Action, Button, Preset, View, PRESETS};
+use vug_view::view::{Action, Button, Preset, View, ALT, PRESETS, SHIFT}; // VUGFACE-KEYNAMES (SR1468): the core's bits for core calls; the wire keeps bandy's
 use vug_view::{Viewer, SURFACE};
 
 const W: u32 = 160;
@@ -120,7 +120,7 @@ fn orbit_keeps_the_pivot_under_the_cursor() {
     let (x, y) = (100.0, 50.0);
     let (pivot, _) = v.hit(&m, x, y).expect("the press hits the cube");
     let before = v.camera;
-    v.press(&m, Button::Left, MOD_ALT, x, y); // Alt+Left = Middle = orbit in the una preset
+    v.press(&m, Button::Left, ALT, x, y); // Alt+Left = Middle = orbit in the una preset
     assert!(v.motion(130.0, 70.0));
     assert!(v.motion(60.0, 90.0));
     assert_ne!(v.camera, before, "the camera moved");
@@ -143,7 +143,7 @@ fn zoom_keeps_the_cursor_point_under_the_cursor() {
     let (sx, sy) = v.project(p).expect("in front");
     assert!((sx - x as f32).abs() < 0.5 && (sy - y as f32).abs() < 0.5, "({sx}, {sy})");
     // Pan: the grabbed point follows the cursor.
-    v.press(&m, Button::Left, MOD_ALT | MOD_SHIFT, x, y);
+    v.press(&m, Button::Left, ALT | SHIFT, x, y);
     assert!(v.motion(x + 20.0, y + 10.0));
     let (sx, sy) = v.project(p).expect("in front");
     assert!((sx - 120.0).abs() < 0.5 && (sy - 60.0).abs() < 0.5, "pan ({sx}, {sy})");
@@ -164,9 +164,9 @@ fn presets_keep_menu_and_orbit_apart() {
     }
     assert_eq!(Preset::Onshape.click_menu(), Some(Button::Right));
     assert_eq!(Preset::Onshape.resolve(Button::Right, 0), Action::Orbit);
-    assert_eq!(Preset::Una.resolve(Button::Left, MOD_ALT), Action::Orbit);
-    assert_eq!(Preset::Una.resolve(Button::Left, MOD_ALT | MOD_SHIFT), Action::Pan);
-    assert_eq!(Preset::Fusion.resolve(Button::Left, MOD_ALT | MOD_SHIFT), Action::Orbit);
+    assert_eq!(Preset::Una.resolve(Button::Left, ALT), Action::Orbit);
+    assert_eq!(Preset::Una.resolve(Button::Left, ALT | SHIFT), Action::Pan);
+    assert_eq!(Preset::Fusion.resolve(Button::Left, ALT | SHIFT), Action::Orbit);
     assert_eq!(Preset::Fusion.resolve(Button::Middle, 0), Action::Pan);
     assert_eq!(Preset::SolidWorks.resolve(Button::Middle, 0), Action::Orbit);
     assert_eq!(Preset::parse("nope"), None);
@@ -259,7 +259,7 @@ fn files_open_through_mesh_core() {
     // STL: a soup of 36 corners, welded to 8 vertices by the model seam.
     let stl_path = dir.join("vug-cube.stl");
     std::fs::write(&stl_path, stl::write_binary(&stl::Stl::from_mesh(&mesh, Tol::DEFAULT))).expect("write stl");
-    let m = Model::open(stl_path.to_str().unwrap()).expect("open stl");
+    let m = vug_view::model::open(stl_path.to_str().unwrap()).expect("open stl");
     assert_eq!((m.triangle_count(), m.positions().len() / 3), (12, 8));
     assert_eq!(m.bounds(), ([-10.0; 3], [10.0; 3]));
     // OBJ, by extension.
@@ -272,13 +272,13 @@ fn files_open_through_mesh_core() {
         text += &format!("f {} {} {}\n", tri[0] + 1, tri[1] + 1, tri[2] + 1);
     }
     std::fs::write(&obj_path, text).expect("write obj");
-    let o = Model::open(obj_path.to_str().unwrap()).expect("open obj");
+    let o = vug_view::model::open(obj_path.to_str().unwrap()).expect("open obj");
     assert_eq!(o.triangle_count(), 12);
     // A refusal is named, never a panic.
     let bad = dir.join("vug-bad.stl");
     std::fs::write(&bad, b"not a mesh").expect("write");
-    assert!(Model::open(bad.to_str().unwrap()).err().expect("refused").contains("STL"));
-    assert!(Model::open(dir.join("vug-missing.stl").to_str().unwrap()).is_err());
+    assert!(vug_view::model::open(bad.to_str().unwrap()).err().expect("refused").contains("STL"));
+    assert!(vug_view::model::open(dir.join("vug-missing.stl").to_str().unwrap()).is_err());
 }
 
 #[test]

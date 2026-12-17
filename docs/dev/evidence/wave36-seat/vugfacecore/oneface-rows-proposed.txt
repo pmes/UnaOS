@@ -1,0 +1,18 @@
+# GATE-ONEFACE rows proposed for Vug (VUGFACECORE, LEDGER SR1326..SR1328). unaos/scripts/oneface.registry and
+# unaos/scripts/oneface-check.py are ABSENT at the cut 99a98dab6 (added on 20b49b9ab, another line); the seat adds these
+# when the lines are united. Grammar read at 20b49b9ab: `app | field | value`. Rule 2 then reds any of these words
+# declared under vessels/vug-view or unaos/crates/user-vug outside the core. photo.rs / deviation.rs words (offer,
+# glyphs, corner, retint, ...) are NOT registered until those roads move into the core (they would be baseline rows).
+vug | core | unaos/libs/cad/vugface_core
+vug | charter | Vug
+vug | scope | vessels/vug-view handlers/vug unaos/crates/user-vug
+vug | face | vug-view vessels/vug-view
+vug | distinct | SHORTCUTS                                  # the key table / help rows (commit 2: vugface_core::help)
+vug | distinct | world_planes                               # the sketch's three world planes
+vug | distinct | snap_at line_marks                         # sketch inference
+vug | distinct | SNAP_PX HV_DEG REOPEN_PX CLICK_PX ORBIT_PER_PX PITCH_MAX
+vug | distinct | panel_fit panel_cols paint_panel field_line_at   # the tree panel
+vug | distinct | regenerate solid_stmts live_solids split_faults   # the journal's rules
+vug | distinct | tri_colour raster_tri line_cover          # the raster
+vug | distinct | edge_at                                    # the fillet edge pick
+vug | word | type_text_at caret_key field_char              # generic field-editing names: flagged only in a tied file

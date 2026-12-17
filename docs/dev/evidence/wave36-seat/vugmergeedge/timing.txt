@@ -1,0 +1,21 @@
+probe: /root scratch probe crate (path deps on the worktree), cargo run --release, best of 30 per fixture
+BEFORE (c83fa0188, load average 10.14 at the end of the run):
+TIME full wall: best of 30 242.1 us
+TIME partial wall: best of 30 294.8 us
+TIME L: best of 30 260.3 us
+TIME stacked: best of 30 777.4 us
+TIME coaxial union: best of 30 792.0 us
+TIME twin pockets 2: best of 30 531.1 us
+TIME all four union: best of 30 486.0 us
+TIME box boss: best of 30 249.1 us
+TIME hole: best of 30 523.1 us
+AFTER (this arc, load average 4.73 at the start, 4.77 at the end):
+TIME full wall: best of 30 216.3 us
+TIME partial wall: best of 30 296.3 us
+TIME L: best of 30 248.0 us
+TIME stacked: best of 30 557.9 us
+TIME coaxial union: best of 30 568.2 us
+TIME twin pockets 2: best of 30 540.2 us
+TIME all four union: best of 30 440.3 us
+TIME box boss: best of 30 258.9 us
+TIME hole: best of 30 527.5 us

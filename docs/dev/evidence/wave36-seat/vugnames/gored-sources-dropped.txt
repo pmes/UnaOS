@@ -1,0 +1,13 @@
+== go-red sources-dropped: mutate unaos/libs/cad/brep_core/src/build.rs
+-- old:         b.faces[face as usize].src = Source::Swept { op, entity: *entity };
+-- new:         let _ = (op, entity);
+sha256 before: ff51e44fa936a7e3e17bda397f775fd3d882062f9e39f0587434d2a3f4a72187
+occurrences: 1
+cargo test -p brep_core --test names a_named_edge -> rc=101 (mutated)
+test a_named_edge_survives_the_edit_through_a_reflecting_revolve ... FAILED
+test a_named_edge_survives_an_inserted_segment_and_a_rotated_loop ... FAILED
+thread 'a_named_edge_survives_the_edit_through_a_reflecting_revolve' (9694) panicked at unaos/libs/cad/brep_core/tests/names.rs:254:9:
+thread 'a_named_edge_survives_an_inserted_segment_and_a_rotated_loop' (9693) panicked at unaos/libs/cad/brep_core/tests/names.rs:226:9:
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.09s
+error: test failed, to rerun pass `-p brep_core --test names`
+sha256 after restore: ff51e44fa936a7e3e17bda397f775fd3d882062f9e39f0587434d2a3f4a72187 IDENTICAL

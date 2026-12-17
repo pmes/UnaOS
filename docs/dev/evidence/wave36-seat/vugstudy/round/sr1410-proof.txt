@@ -1,0 +1,13 @@
+load-gate: load 5.48 avail 14278 MB at 23:23:58
+round hole r 2 (h 5, quarter 4): 11823 tets, 53580 DOF, road Pcg Some(Ic0) (303 iterations, shift 0), energy 9.738658 N mm (+2.947 % over the plain bar), peak von Mises near the hole 87.688 MPa (net section 50 MPa; the bracket 1.79..3 x 50 = 90..150 MPa, printed only)
+dev-profile wall time, the plain bar and the round hole together: 45.8 s (load at start: 5.48 4.76 4.90 3/184 14560)
+test a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 45.83s
+lug: new 2025 tets (Envelope), finer 2616 tets (Envelope); energy 21.632199 vs 21.634372: moved 1.005e-4, the estimate's energy error 1.122e-3 (rho 0.0335); peak 303.566 vs 300.267 MPa: moved 1.087e-2, the estimate's peak gap 9.433e-3
+thread 'the_lugs_estimate_covers_what_the_coarser_mesh_moved' (15795) panicked at unaos/libs/cad/doc_core/tests/study_round_fine.rs:65:5:
+lug: the peak moved 1.087e-2, past the estimate 9.433e-3
+test the_lugs_estimate_covers_what_the_coarser_mesh_moved ... FAILED
+test the_round_hole_cantilevers_estimate_covers_what_the_coarser_mesh_moved has been running for over 60 seconds
+round-hole cantilever: new 11823 tets (Pcg), finer 27312 tets (Pcg); energy 9.738658 vs 9.740884: moved 2.286e-4, the estimate's energy error 1.152e-3 (rho 0.0339); peak 87.688 vs 86.381 MPa: moved 1.490e-2, the estimate's peak gap 2.704e-1
+test the_round_hole_cantilevers_estimate_covers_what_the_coarser_mesh_moved ... ok
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 128.38s

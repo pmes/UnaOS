@@ -1,0 +1,47 @@
+     Locking 20 packages to latest Rust 1.97.0 compatible versions
+   Compiling yuv_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/media/yuv_core)
+   Compiling libm v0.2.16
+   Compiling vp8_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/media/vp8_core)
+   Compiling raw_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/media/raw_core)
+   Compiling pixel_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/media/pixel_core)
+   Compiling crypto_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/sys/crypto_core)
+   Compiling geom_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/cad/geom_core)
+   Compiling git_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/vcs/git_core)
+   Compiling font_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/text/font_core)
+   Compiling zip_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/fs/zip_core)
+   Compiling sketch_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/cad/sketch_core)
+   Compiling probe_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/media/probe_core)
+   Compiling svg_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/media/svg_core)
+   Compiling palette_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/sys/palette_core)
+   Compiling mesh_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/cad/mesh_core)
+   Compiling brep_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/cad/brep_core)
+   Compiling scan_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/cad/scan_core)
+   Compiling make_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/cad/make_core)
+   Compiling doc_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/cad/doc_core)
+   Compiling vugface_core v0.1.0 (/home/user/exec/vugfacecut/unaos/libs/cad/vugface_core)
+   Compiling vugfacecut_probe v0.0.0 (<scratch>/vugfacecut/probe)
+    Finished `dev` profile [unoptimized] target(s) in 32.43s
+     Running `<scratch>/tgt-vugF/debug/vugfacecut_probe`
+cut down 4, sketch ON the face (flush): failures ["15 Brep(Contact { what: \"coincident faces\", a: Id(22), b: Id(6) }): the cutter's end is flush with a face of the body: extend it past the face"] bodies 0 volume None want 11685.84073464102 rel None
+-- margin 0.00001
+cut down 4: failures [] bodies 1 volume Some(11685.840734641017) want 11685.84073464102 rel Some(3.1131511114193433e-16)
+cut through: failures [] bodies 1 volume Some(11214.60183660255) want 11214.601836602551 rel Some(1.6219830450056505e-16)
+join up 6: failures [] bodies 1 volume Some(12471.238898038466) want 12471.23889803847 rel Some(2.917094954907736e-16)
+-- margin 0.0001
+cut down 4: failures [] bodies 1 volume Some(11685.840734641017) want 11685.84073464102 rel Some(3.1131511114193433e-16)
+cut through: failures [] bodies 1 volume Some(11214.60183660255) want 11214.601836602551 rel Some(1.6219830450056505e-16)
+join up 6: failures [] bodies 1 volume Some(12471.238898038466) want 12471.23889803847 rel Some(2.917094954907736e-16)
+-- margin 0.001
+cut down 4, sketch 1e-3 above, length 4+1e-3: failures [] bodies 1 volume Some(11685.840734641017) want 11685.84073464102 rel Some(3.1131511114193433e-16)
+cut through exactly 10 from the face: failures ["15 Brep(Contact { what: \"coincident faces\", a: Id(21), b: Id(7) }): the cutter's end is flush with a face of the body: extend it past the face"] bodies 0 volume None want 11214.601836602551 rel None
+cut through, 1e-3 above, length 10+2e-3: failures [] bodies 1 volume Some(11214.60183660255) want 11214.601836602551 rel Some(1.6219830450056505e-16)
+join up 6, sketch ON the face (flush): failures ["15 Brep(Contact { what: \"coincident faces\", a: Id(22), b: Id(6) }): the cutter's end is flush with a face of the body: extend it past the face"] bodies 0 volume None want 12471.23889803847 rel None
+join up 6, sketch 1e-3 below, length 6+1e-3: failures [] bodies 1 volume Some(12471.238898038466) want 12471.23889803847 rel Some(2.917094954907736e-16)
+point_in_solid (20, 15, 9.999): Ok(Inside)
+point_in_solid (20, 15, 10.001): Ok(Outside)
+point_in_solid (20, 15, 9.99999): Ok(Inside)
+point_in_solid (20, 15, 10): Ok(Boundary)
+point_in_solid x128: 2.033 ms
+preview (dev profile, 20 runs, median / max ms): replay (3.24561, 7.258466) tessellate (1.988092, 6.023091) render 800x600 (377.546404, 476.334231)
+today's pull preview (extrude + from_breps of two, median / max ms): (23.502212, 31.595205)
+EXIT 0

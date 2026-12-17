@@ -1,0 +1,35 @@
+load-gate: load 2.59 avail 15536 MB at 18:50:21
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.22s
+
+running 1 test
+test the_estimate_covers_lame_at_h5_and_h2_5 ... FAILED
+
+failures:
+
+---- the_estimate_covers_lame_at_h5_and_h2_5 stdout ----
+  lame h 5 q 4: 1530 DOF, size 2.123696 mm, peak 234.5489 MPa, 0.34 s
+  lame h 10 q 2: 315 DOF, size 4.030240 mm, peak 247.0380 MPa, 0.03 s
+| lame | 5 / 4 | 234.5489 | 0.5210 % | A 2.0468 % | C 2.0676 % | D 5.3247 % | E 2.0468 % | r 1.898 | 0.5 s dev-or-release |
+    the recovered and reported peaks agree within 2.07 % on the elements around the peak
+    the peak changed by 5.32 % from a coarser mesh whose elements are on average 1.90 times as large
+    the peak is estimated to be within 2.05 % of the converged value
+  lame h 2.5 q 8: 9558 DOF, size 1.077400 mm, peak 233.8699 MPa, 14.47 s
+  lame h 5 q 4: 1530 DOF, size 2.123696 mm, peak 234.5489 MPa, 0.40 s
+| lame | 2.5 / 8 | 233.8699 | 0.2299 % | A 0.1006 % | C 1.8271 % | D 0.2904 % | E 0.1006 % | r 1.971 | 15.0 s dev-or-release |
+    the recovered and reported peaks agree within 1.83 % on the elements around the peak
+    the peak changed by 0.29 % from a coarser mesh whose elements are on average 1.97 times as large
+    the peak is estimated to be within 0.11 % of the converged value
+
+thread 'the_estimate_covers_lame_at_h5_and_h2_5' (25404) panicked at unaos/libs/cad/fea_core/tests/peak_trust.rs:176:5:
+lame h 2.5: the estimate E 0.001006318013911028 covers the true error 0.002299433363194023
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_estimate_covers_lame_at_h5_and_h2_5
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 15.48s
+
+error: test failed, to rerun pass `-p fea_core --test peak_trust`
+RC 101

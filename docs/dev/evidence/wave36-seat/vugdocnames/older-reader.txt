@@ -1,0 +1,5 @@
+older/1-fillet-source.vug: Err(Refusal { line: 12, col: 24, what: BadValue { key: "edges" } })
+older/2-chamfer-source.vug: Err(Refusal { line: 12, col: 25, what: BadValue { key: "edges" } })
+older/3-fillet-mixed.vug: Err(Refusal { line: 12, col: 44, what: BadValue { key: "edges" } })
+older/4-fillet-operand-ends.vug: Err(Refusal { line: 12, col: 24, what: BadValue { key: "edges" } })
+older/5-fillet-old-control.vug: Ok(11)
