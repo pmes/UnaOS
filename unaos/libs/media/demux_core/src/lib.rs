@@ -1150,11 +1150,16 @@ impl Demuxer {
 
     /// SR1475: the window of a cue-less seek: the last Cluster at or before `target_ns` ([`mkv::probe_find`]), widened back
     /// Cluster by Cluster until it holds the reference track's keyframe at or before the target (the one the full walk's
-    /// seek lands on).
+    /// seek lands on). DEMUX-NOCUES-LOADMIN (SR1532): a target before the first Cluster's Timestamp loads the head's first
+    /// Cluster with no probe (no Cluster can start earlier: every resync starts at or after it).
     fn load_at_probed(&mut self, track_index: usize, target_ns: i64) -> Result<(), Error> {
         let (v, found) = {
             let lz = self.lazy.as_ref().ok_or(Error::Invalid("not an indexed open"))?;
             let SpanReader::Mkv(sp) = &lz.reader else { return Err(Error::Invalid("not a cue-less open")) };
+            let first = lz.visits[0];
+            if i128::from(target_ns) < i128::from(first.ts) * i128::from(sp_scale(sp)) {
+                return self.load_first_visit();
+            }
             let target = (target_ns.max(0) as u64) / sp_scale(sp);
             let mut found = Vec::new();
             let v = mkv::probe_find(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, &lz.visits, target, &mut found)?;
@@ -1202,6 +1207,20 @@ impl Demuxer {
 
 fn sp_scale(sp: &mkv::Spans) -> u64 {
     sp.scale().max(1)
+}
+
+impl Demuxer {
+    /// DEMUX-NOCUES-LOADMIN (SR1532): the head's first Cluster (`visits[0]`, validated at open) as the window, the cursor
+    /// at its start: one Cluster read and its duration peek, no probe.
+    fn load_first_visit(&mut self) -> Result<(), Error> {
+        let per = self.read_cluster(0)?;
+        self.order = merge(&self.tracks, per);
+        self.pos = 0;
+        if let Some(lz) = self.lazy.as_mut() {
+            lz.loaded = 0..1;
+        }
+        Ok(())
+    }
 }
 
 

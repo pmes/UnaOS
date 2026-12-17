@@ -179,3 +179,42 @@ fn a_file_with_cues_opens_exactly_as_before() {
     }
     assert_eq!(s1.calls(), s0.calls(), "calls after seeks");
 }
+
+/// DEMUX-NOCUES-LOADMIN (LEDGER SR1532): a load for a time before the first Cluster (an opener's `load_at(i, i64::MIN)`:
+/// stria `Media::from_demux`) reads the head's first Cluster and its duration peek, never a probe from the middle of the
+/// file; from there the whole play is the walk's. The bytes are bounded by the first two Clusters (the peek's) and one window on
+/// every fixture and pinned on the plain one and on the 2-hour 8 Mb/s WebM.
+#[test]
+fn a_load_before_the_first_cluster_reads_the_first_cluster_with_no_probe() {
+    for (name, f) in fixtures() {
+        let src = Src::new(f.clone(), 32 * 1024);
+        let mut d = Demuxer::open_indexed_at(src.clone(), lazy()).unwrap();
+        let (c0, b0) = (src.calls(), src.read());
+        d.load_at(0, i64::MIN).unwrap();
+        let (calls, bytes) = (src.calls() - c0, src.read() - b0);
+        // the Cluster IDs in a plant-free fixture are the Clusters; the third starts where the second (the peek's) ends: the
+        // load reads the first two Clusters, plus at most one 32 KiB window past them
+        let ids: Vec<usize> = f.windows(4).enumerate().filter(|(_, w)| *w == [0x1F, 0x43, 0xB6, 0x75]).map(|(i, _)| i).collect();
+        let bound = (ids.get(2).copied().unwrap_or(f.len()) - ids[0] + 32 * 1024) as u64;
+        assert!(bytes > 0 && bytes <= bound, "{name}: {calls} calls / {bytes} B after the open (bound {bound})");
+        if name == "plain" {
+            assert_eq!((calls, bytes), (PLAIN_CALLS, PLAIN_BYTES), "{name}: the load's calls and bytes");
+        }
+        let mut walk = Demuxer::open_at(Src::new(f.clone(), 32 * 1024), OpenOptions::default()).unwrap();
+        assert!(packets(&mut d, usize::MAX) == packets(&mut walk, usize::MAX), "{name}: the play from the load is the walk's");
+    }
+    let film = demux_core::testkit::Webm::new(8);
+    let mut d = Demuxer::open_indexed_at(film.clone(), lazy()).unwrap();
+    let (c0, b0) = (film.calls.load(std::sync::atomic::Ordering::Relaxed), film.read.load(std::sync::atomic::Ordering::Relaxed));
+    d.load_at(0, i64::MIN).unwrap();
+    let calls = film.calls.load(std::sync::atomic::Ordering::Relaxed) - c0;
+    let bytes = film.read.load(std::sync::atomic::Ordering::Relaxed) - b0;
+    assert!(bytes <= 2 * film.cluster, "2 h 8 Mb/s: {calls} calls / {bytes} B (a Cluster is {} B)", film.cluster);
+    assert_eq!((calls, bytes), (WEBM8_CALLS, WEBM8_BYTES), "2 h 8 Mb/s: the load's calls and bytes");
+    let first = d.try_next_packet().unwrap().unwrap();
+    assert_eq!((first.track, first.pts, first.keyframe), (1, 0, true), "2 h 8 Mb/s: the cursor at the film's first picture");
+}
+const PLAIN_CALLS: u64 = 2;
+const PLAIN_BYTES: u64 = 65_536;
+const WEBM8_CALLS: u64 = 27;
+const WEBM8_BYTES: u64 = 884_736;

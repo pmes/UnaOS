@@ -1,0 +1,78 @@
+== the fix reversed alone (unaos/libs/media/demux_core/src/lib.rs), then restored: sha256 OK
+diff --git a/unaos/libs/media/demux_core/src/lib.rs b/unaos/libs/media/demux_core/src/lib.rs
+index dcb1c31b6..79c65800c 100644
+--- a/unaos/libs/media/demux_core/src/lib.rs
++++ b/unaos/libs/media/demux_core/src/lib.rs
+@@ -1150,11 +1150,16 @@ impl Demuxer {
+ 
+     /// SR1475: the window of a cue-less seek: the last Cluster at or before `target_ns` ([`mkv::probe_find`]), widened back
+     /// Cluster by Cluster until it holds the reference track's keyframe at or before the target (the one the full walk's
+-    /// seek lands on).
++    /// seek lands on). DEMUX-NOCUES-LOADMIN (SR1532): a target before the first Cluster's Timestamp loads the head's first
++    /// Cluster with no probe (no Cluster can start earlier: every resync starts at or after it).
+     fn load_at_probed(&mut self, track_index: usize, target_ns: i64) -> Result<(), Error> {
+         let (v, found) = {
+             let lz = self.lazy.as_ref().ok_or(Error::Invalid("not an indexed open"))?;
+             let SpanReader::Mkv(sp) = &lz.reader else { return Err(Error::Invalid("not a cue-less open")) };
++            let first = lz.visits[0];
++            if i128::from(target_ns) < i128::from(first.ts) * i128::from(sp_scale(sp)) {
++                return self.load_first_visit();
++            }
+             let target = (target_ns.max(0) as u64) / sp_scale(sp);
+             let mut found = Vec::new();
+             let v = mkv::probe_find(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, &lz.visits, target, &mut found)?;
+@@ -1204,6 +1209,20 @@ fn sp_scale(sp: &mkv::Spans) -> u64 {
+     sp.scale().max(1)
+ }
+ 
++impl Demuxer {
++    /// DEMUX-NOCUES-LOADMIN (SR1532): the head's first Cluster (`visits[0]`, validated at open) as the window, the cursor
++    /// at its start: one Cluster read and its duration peek, no probe.
++    fn load_first_visit(&mut self) -> Result<(), Error> {
++        let per = self.read_cluster(0)?;
++        self.order = merge(&self.tracks, per);
++        self.pos = 0;
++        if let Some(lz) = self.lazy.as_mut() {
++            lz.loaded = 0..1;
++        }
++        Ok(())
++    }
++}
++
+ 
+ // ---- DEMUX-READ-TABLE (LEDGER SR1476): the open over paged tables (named tail block) ----
+ 
+== the test with the fix reversed
+load-gate: load 1.29 avail 15440 MB disk 19G at 15:39:46
+   Compiling demux_core v0.1.0 (/home/user/exec/nocues/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/nocues/unaos/libs/media/audio_core)
+warning: unused import: `std::sync::Arc`
+  --> unaos/libs/media/demux_core/tests/spans_nocues.rs:10:5
+   |
+10 | use std::sync::Arc;
+   |     ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `demux_core` (test "spans_nocues") generated 1 warning (run `cargo fix --test "spans_nocues" -p demux_core` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 4.09s
+     Running tests/spans_nocues.rs (<target>/debug/build/demux_core/b5c5e7aa3ea9c68e/out/spans_nocues-b5c5e7aa3ea9c68e)
+
+running 1 test
+test a_load_before_the_first_cluster_reads_the_first_cluster_with_no_probe ... FAILED
+
+failures:
+
+---- a_load_before_the_first_cluster_reads_the_first_cluster_with_no_probe stdout ----
+
+thread 'a_load_before_the_first_cluster_reads_the_first_cluster_with_no_probe' (27895) panicked at unaos/libs/media/demux_core/tests/spans_nocues.rs:199:9:
+plain: 13 calls / 167936 B after the open (bound 110229)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_load_before_the_first_cluster_reads_the_first_cluster_with_no_probe
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.28s
+
+error: test failed, to rerun pass `-p demux_core --test spans_nocues`
