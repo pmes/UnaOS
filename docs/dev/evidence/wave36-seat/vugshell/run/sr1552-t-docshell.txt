@@ -1,0 +1,15 @@
+63 | const MAX_STORED: usize = 65535;
+
+    Finished `test` profile [unoptimized] target(s) in 0.47s
+     Running tests/shell.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugshell/debug/build/doc_core/618d0d08f5f9b16a/out/shell-618d0d08f5f9b16a)
+
+running 6 tests
+test a_refused_shell_is_the_replays_fault_by_name ... ok
+test a_shell_statement_reads_writes_and_replays_to_the_closed_form ... ok
+test a_shelled_part_is_studied_with_its_forecast_said_first ... ok
+test a_study_written_before_the_shell_names_the_same_faces_after_it_and_an_inner_word_replays ... ok
+test removing_the_shell_gives_the_body_back_bit_for_bit ... ok
+test the_hand_drawn_enclosure_against_the_shell_of_its_box ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.46s
+

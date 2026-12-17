@@ -93,6 +93,9 @@ pub enum Source {
     Instance { k: u32, of: Box<Source> },
     /// A face of a mirrored body (`Brep::mirrored`): the original face's source. Word `[mirror <src>]`.
     Mirror { of: Box<Source> },
+    // SHELL (LEDGER SR1552): appended last, so every earlier source's order and word are unchanged.
+    /// The inside copy of a face that `shell` made (src/shell.rs): the face it was offset from. Word `[inner <src>]`.
+    Inner { of: Box<Source> },
 }
 
 /// An edge by the sources of its two faces (sorted; a seam edge has the same face twice), and, only when another edge
@@ -267,6 +270,12 @@ impl W<'_> {
             }
             Source::Mirror { of } => {
                 self.out.push_str("[mirror ");
+                self.src(of);
+                self.out.push(']');
+            }
+            // SHELL (SR1552)
+            Source::Inner { of } => {
+                self.out.push_str("[inner ");
                 self.src(of);
                 self.out.push(']');
             }
@@ -453,6 +462,11 @@ impl R<'_> {
                 arity(2)?;
                 Ok(Source::Mirror { of: Box::new(self.src(&xs[1])?) })
             }
+            // SHELL (SR1552)
+            "inner" => {
+                arity(2)?;
+                Ok(Source::Inner { of: Box::new(self.src(&xs[1])?) })
+            }
             "edge" | "vertex" | "piece" => Err(WordRefusal { at, what: "not a face source" }),
             _ => Err(WordRefusal { at, what: "unknown tag" }),
         }
@@ -525,7 +539,7 @@ impl R<'_> {
             "edge" => Ok(Ref::Edge(self.edge(n)?)),
             "vertex" => Ok(Ref::Vertex(self.vertex(n)?)),
             "piece" => self.piece(n), // VUGSTUDYLIFT (SR1386)
-            "swept" | "operand" | "blend" | "corner" | "instance" | "mirror" => Ok(Ref::Face(self.src(n)?)), // VUGPATTERN (SR1350)
+            "swept" | "operand" | "blend" | "corner" | "instance" | "mirror" | "inner" => Ok(Ref::Face(self.src(n)?)), // VUGPATTERN (SR1350); SHELL (SR1552): inner
             _ => Err(WordRefusal { at, what: "unknown tag" }),
         }
     }
@@ -647,8 +661,9 @@ fn lifts(face: &Face, s: &Source) -> bool {
 }
 
 /// VUGSTUDYLIFT (SR1386): whether `face` is of the body's own lineage (its source, peeled, is no tool's `[operand k ..]`).
+/// SHELL (SR1552): nor a shell's inside copy (`[inner ..]`), so an index word names the outside face it was copied from.
 fn lineage(face: &Face) -> bool {
-    !matches!(strip0(&face.src), Source::Operand { .. })
+    !matches!(strip0(&face.src), Source::Operand { .. } | Source::Inner { .. })
 }
 
 /// VUGSTUDYLIFT (SR1386): a ring peeled, sorted, with no repeats (the form two rings are compared in).

@@ -1,0 +1,34 @@
+63 | const MAX_STORED: usize = 65535;
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+    Finished `test` profile [unoptimized] target(s) in 2.06s
+     Running tests/shell.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugshell/debug/build/brep_core/ce73bba01f5969d7/out/shell-ce73bba01f5969d7)
+
+running 4 tests
+test a_shell_is_the_body_minus_its_inside_by_closed_form ... FAILED
+test every_outside_face_keeps_its_word_and_the_inside_faces_say_inner ... FAILED
+test the_words_say_what_to_do ... ok
+test what_a_shell_cannot_make_is_refused_by_name ... ok
+
+failures:
+
+---- a_shell_is_the_body_minus_its_inside_by_closed_form stdout ----
+box 40x30x20 t 2, top open: body 24000.000000000 mm3, inside 16848.000000000, shell 7152.000000000 (closed form 7152.000000000, rel 0.0e0), faces 6 -> 11, genus [0]
+
+thread 'a_shell_is_the_body_minus_its_inside_by_closed_form' (14633) panicked at unaos/libs/cad/brep_core/tests/shell.rs:74:64:
+rounded box 80x50x30 R 5 t 2, top open: EdgeOffSurface { edge: Id(74), face: Id(93) }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- every_outside_face_keeps_its_word_and_the_inside_faces_say_inner stdout ----
+
+thread 'every_outside_face_keeps_its_word_and_the_inside_faces_say_inner' (14634) panicked at unaos/libs/cad/brep_core/tests/shell.rs:195:66:
+called `Result::unwrap()` on an `Err` value: EdgeOffSurface { edge: Id(74), face: Id(93) }
+
+
+failures:
+    a_shell_is_the_body_minus_its_inside_by_closed_form
+    every_outside_face_keeps_its_word_and_the_inside_faces_say_inner
+
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p brep_core --test shell`

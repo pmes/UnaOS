@@ -519,6 +519,7 @@ fn source_heap(s: &brep_core::Source) -> usize {
     match s {
         Source::Name(_) | Source::Swept { .. } => 0,
         Source::Operand { of, .. } | Source::Instance { of, .. } | Source::Mirror { of } => size_of::<Source>() + source_heap(of),
+        Source::Inner { of } => size_of::<Source>() + source_heap(of), // SHELL (SR1552): a shell's inside face
         Source::Blend { edge: e, .. } => size_of::<brep_core::EdgeRef>() + edge(e),
         Source::Corner { vertex, .. } => size_of::<brep_core::VertexRef>() + vertex_heap(vertex),
     }

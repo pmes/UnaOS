@@ -566,6 +566,10 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
 /// name ([`name_fault`]), and brep_core's `fillet` / `chamfer` runs on the resolved Ids. The result is this statement's
 /// own solid; the `on` solid stays.
 fn edit_step(r: &mut Replay, built: &mut BTreeSet<String>, s: &Stmt, (line, at): (u32, usize), tol: Tol, ids: &Ids) -> bool {
+    if let Stmt::Shell { id, on, t, open } = s {
+        shell_step(r, built, (id, on, *t, open), (line, at), tol, ids);
+        return true;
+    }
     let (edit, words): (&Stmt, Vec<Word>) = match s {
         Stmt::Fillet { edges, .. } | Stmt::Chamfer { edges, .. } => (s, edges.iter().map(|n| Word::Index(*n)).collect()),
         Stmt::Referenced { edit, edges } => (edit, edges.iter().map(|w| Word::Text(w)).collect()),
@@ -618,6 +622,33 @@ fn edit_step(r: &mut Replay, built: &mut BTreeSet<String>, s: &Stmt, (line, at):
         Err(e) => fail(r, line, id, Fault::Brep(e)),
     }
     true
+}
+
+// ---- SHELL (SR1552): a shell replays onto its feature's solid ----
+
+/// The shell statement: its `on` solid must have replayed (else `Upstream(on)`); its open face word resolves on that solid
+/// by the study's road ([`study_face`]: a gone or ambiguous face is the same fault a study gives); brep_core's `shell`
+/// runs on the face it names, a refusal `Fault::Brep` by name. The result is this statement's own solid.
+fn shell_step(r: &mut Replay, built: &mut BTreeSet<String>, (id, on, t, open): (&String, &String, f64, &String), (line, at): (u32, usize), tol: Tol, ids: &Ids) {
+    let src = if built.contains(on) { r.solids.iter().rev().find(|o| o.id == *on).map(|o| o.brep.clone()) } else { None };
+    let Some(src) = src else {
+        fail(r, line, id, Fault::Upstream(on.clone()));
+        return;
+    };
+    let face = match study_face(&src, open, at, ids, tol).and_then(|rf| src.resolve_face(&rf).map_err(|_| Fault::BadFaceWord { name: unbracket(open), what: "no face" })) {
+        Ok(k) => src.faces[k as usize].id,
+        Err(f) => {
+            fail(r, line, id, f);
+            return;
+        }
+    };
+    match brep_core::shell(&src, face, t, tol) {
+        Ok(brep) => {
+            built.insert(id.clone());
+            r.solids.push(SolidOut { id: id.clone(), brep });
+        }
+        Err(e) => fail(r, line, id, Fault::Brep(e)),
+    }
 }
 
 // ---- VUGDOCNAMES (SR1339, RD-2): the edge words, the document's ids, the upgrade ----
@@ -750,6 +781,7 @@ fn entity_of(s: &brep_core::Source) -> Option<EntityId> {
         Source::Blend { edge, .. } => edge.faces.iter().find_map(entity_of),
         Source::Corner { vertex, .. } => vertex.ring.iter().find_map(entity_of),
         Source::Instance { of, .. } | Source::Mirror { of } => entity_of(of), // VUGPATTERN (SR1350): an instance's / a mirror's own source
+        Source::Inner { of } => entity_of(of), // SHELL (SR1552): a shell's inside face, its original's source
     }
 }
 
@@ -1191,6 +1223,7 @@ fn boolean(
 fn stand(bodies: &mut [Body], s: &Stmt, built: &BTreeSet<String>, r: &Replay) {
     let (id, on) = match s {
         Stmt::Fillet { id, on, .. } | Stmt::Chamfer { id, on, .. } => (id, on),
+        Stmt::Shell { id, on, .. } => (id, on), // SHELL (SR1552)
         Stmt::Referenced { edit, .. } => return stand(bodies, edit, built, r), // VUGDOCNAMES (SR1339)
         _ => return,
     };
@@ -1312,4 +1345,4 @@ fn mirror_step(
 // VUGSHELL (SR1551): the study half lives in replay_study.rs (a pure move under the file cap).
 #[path = "replay_study.rs"]
 mod study;
-use study::studies;
+use study::{studies, study_face};

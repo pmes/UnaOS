@@ -71,6 +71,8 @@ pub mod pattern;
 pub mod names;
 pub mod primitives;
 mod quad;
+// SHELL (SR1552): a wall thickness from a body.
+pub mod shell;
 pub mod surface;
 pub mod tess;
 pub mod topo;
@@ -89,6 +91,7 @@ pub use surface::{Intersection, Surface, SurfaceKind, intersect};
 pub use tess::{Tessellation, tessellate};
 pub use topo::{Brep, CoEdge, Edge, Entity, Face, Id, Loop, Name, OpKind, Role, Shell, Solid, UvBox, Vertex};
 pub use validate::{Report, validate};
+pub use shell::{SHELL_CHORD, SHELL_SAMPLE, shell, shell_words}; // SHELL (SR1552)
 
 pub use geom_core;
 pub use geom_core::{Arc2, Degenerate, Tol, Vec2, Vec3};
@@ -163,6 +166,21 @@ pub enum Refusal {
     /// "oblique" (not three perpendicular planes), "concave", "unequal-radii" (a chamfer's d1 != d2). The general
     /// vertex blend is VUG-BREP-3-CORNER-UNEQUAL, owed.
     CornerNotBlended { vertex: Id, reason: &'static str },
+    // SHELL (LEDGER SR1552): what `shell` (src/shell.rs) refuses, each by name; `shell_words` says each as a sentence.
+    /// A convex cylinder or torus (a rounded edge) whose radius (a torus: its minor radius) `r` is at most the wall `t`:
+    /// its inside copy would close.
+    ShellBlend { face: Id, r: f64, t: f64 },
+    /// A feature narrower than twice the wall: the faces `a` and `b` are `wall` mm apart at `at`, and their inside
+    /// copies `t` from each would cross. Exact for parallel planes and coaxial cylinders, sampled otherwise.
+    ShellNarrow { a: Id, b: Id, wall: f64, t: f64, at: Vec3 },
+    /// Where faces `a` and `b` meet, the inside copy of their edge would be `length` mm long (<= 0): the feature between
+    /// them is narrower than twice the wall `t`.
+    ShellCollapse { a: Id, b: Id, length: f64, t: f64 },
+    /// A face whose inside copy is not built: a cone or a sphere.
+    ShellFace { face: Id, kind: SurfaceKind },
+    /// The chosen open face cannot be opened: `why` is "not planar", "has a hole", "tangent to a neighbour" or "not a face
+    /// of the body".
+    ShellOpen { face: Id, why: &'static str },
 }
 
 impl From<geom_core::Degenerate> for Refusal {
