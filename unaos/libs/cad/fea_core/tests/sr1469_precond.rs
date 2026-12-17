@@ -1041,6 +1041,61 @@ fn sr1469_precond() {
             Support::Fixed { face } => face.clone(),
             _ => unreachable!(),
         };
+        // SR1470: THE PRODUCT-PATH TABLE (SR_PRODUCT): the path before SR1470 (PCG + IC(0) on RCM, forced) unless
+        // SR_SKIPTODAY, then the product as it ships (Study::new's defaults: Auto, smoothed aggregation, the floor-aware
+        // stop), each timed with its counted peak heap; the product's energy and peak against the old path's.
+        if std::env::var("SR_PRODUCT").is_ok() {
+            let mk = || {
+                let mut s = Study::new(&m, &mat, T);
+                s.supports = vec![sup.clone()];
+                s.loads = vec![load.clone()];
+                s.budget = avail() / 2;
+                s
+            };
+            let go = |s: &Study| {
+                let h0 = NOW.load(Relaxed);
+                PEAK.store(h0, Relaxed);
+                let t = Instant::now();
+                let r = run_watched(s, &mut |_| true);
+                (r, t.elapsed().as_secs_f64(), PEAK.load(Relaxed) - h0)
+            };
+            let old = if std::env::var("SR_SKIPTODAY").is_ok() {
+                None
+            } else {
+                let mut s = mk();
+                s.road = Road::Pcg;
+                s.precond = Precond::Ic0;
+                let (r, secs, heap) = go(&s);
+                match &r {
+                    Ok(r) => println!("PRODUCT | {name} | {dof} | before (PCG + IC(0)) | {} | {secs:.2} | {:.0} | {:.0} | {:.6} | {:.3} | - | - |", r.cost.iterations, r.cost.bytes as f64 / 1e6, heap as f64 / 1e6, r.energy, r.worst.von_mises),
+                    Err(e) => println!("PRODUCT | {name} | {dof} | before (PCG + IC(0)) | refused {e:?} | {secs:.2} | | {:.0} | | | | |", heap as f64 / 1e6),
+                }
+                r.ok()
+            };
+            let (r, secs, heap) = go(&mk());
+            match r {
+                Ok(r) => {
+                    let (de, dp) = match &old {
+                        Some(o) => (format!("{:.1e}", ((r.energy - o.energy) / o.energy).abs()), format!("{:.1e}", ((r.worst.von_mises - o.worst.von_mises) / o.worst.von_mises).abs())),
+                        None => ("-".into(), "-".into()),
+                    };
+                    println!(
+                        "PRODUCT | {name} | {dof} | after: {}{}{} | {} | {secs:.2} | {:.0} | {:.0} | {:.6} | {:.3} | {de} | {dp} |",
+                        r.cost.road_words(),
+                        if r.cost.fell_back { " (fell back)" } else { "" },
+                        r.cost.floor_sentence().map_or(String::new(), |l| format!("; {l}")),
+                        r.cost.iterations,
+                        r.cost.bytes as f64 / 1e6,
+                        heap as f64 / 1e6,
+                        r.energy,
+                        r.worst.von_mises
+                    );
+                    assert_eq!(r.cost.bytes, heap, "C5: Cost.bytes is the counted peak");
+                }
+                Err(e) => println!("PRODUCT | {name} | {dof} | after | refused {e:?} | {secs:.2} | | {:.0} | | | | |", heap as f64 / 1e6),
+            }
+            continue;
+        }
         // TODAY: the study as the product runs it (PCG + IC(0) on RCM), timed and its peak heap; None when it refuses on
         // both roads (or SR_SKIPTODAY): then u* is a manufactured cantilever bending field (below).
         let today = |m: &VolMesh, sup: Support, load: Load| -> Option<Vec<f64>> {

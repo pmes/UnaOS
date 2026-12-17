@@ -409,12 +409,38 @@ pub(crate) fn solve(
     let mut road = s.road;
     let mut nat: Option<(SymCsr, EnvelopeFactor)> = None;
     let mut kc_nat: Option<SymCsr> = None;
+    // FEA-SCALE SR1470 (C5): Auto's cost decision is made FIRST on K's own envelope plan, with K alone held (the
+    // IC(0) road's own ordering stage, K + its RCM workspace): a study whose K plan is past ENVELOPE_FLOPS takes PCG
+    // without Kc ever sitting beside an ordering workspace (that stage, K + Kc + Kc's ordering, measured 15 % above
+    // IC(0)'s peak on the lug at 55k-295k DOF). K's pattern holds Kc's, so its plan is the larger; a study whose K plan
+    // is within the boundary is decided on Kc's own plan, as before (the same bits).
+    if s.road == Road::Auto {
+        let rem = s.budget.saturating_sub(held_k);
+        let k_flops = match EnvelopeFactor::plan(&k, rem) {
+            Ok(plan) => {
+                peak = peak.max(held_k.saturating_add(plan.plan_bytes));
+                plan.flops
+            }
+            Err(SolveRefusal::TooLarge { .. }) => {
+                let ordering = rcm_bytes(&k);
+                if ordering <= rem {
+                    peak = peak.max(held_k.saturating_add(ordering));
+                }
+                f64::INFINITY
+            }
+            Err(e) => return Err(FeaError::Solve(e)),
+        };
+        if k_flops > ENVELOPE_FLOPS {
+            road = Road::Pcg;
+        }
+    }
+    let natural = natural && !(road == Road::Pcg && s.precond == Precond::Ic0);
     if natural {
         let (kc, stage) = constrained(&k, &qs, &held, dmean, None, held_k, s.budget, &too_large)?;
         peak = peak.max(stage);
         let held_now = held_k.saturating_add(SymCsr::csr_bytes(n, kc.nnz()));
         let rem = s.budget.saturating_sub(held_now);
-        if s.road == Road::Auto {
+        if road == Road::Auto {
             // THE BOUNDARY (VUGFEASTREAM): the envelope is taken when its factor AND the solve's three n-vectors fit
             // what is left; SR1333's count omitted the vectors, so a budget inside them chose the envelope and then
             // refused TooLarge instead of taking PCG.
