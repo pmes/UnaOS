@@ -641,3 +641,40 @@ fn playerface_a_file_the_engine_refuses_is_refused_at_open_by_name() {
     assert!(words.starts_with("no playable track: the player's engine refuses it: "), "{words}");
     assert!(words.contains("9 channels"), "the engine's own reason: {words}");
 }
+
+// ---- PLAYERFACE stage 6 (LEDGER SR1458, the cut): R104's check, as a test (C7) ----
+
+/// PLAYERFACE (SR1458, C7): the R104 check. The Player plays through ONE engine, the editor's renderer
+/// (`timeline_core::render` through `nle::PlayerRoad`). Read in the Player's own source (media.rs, the `AudioSwap` block
+/// set aside: it is the ONE audio decoder-or-stand-in that the ENGINE's runs open, `nle::Aud::open_own_said`, and its
+/// `decode` is theirs):
+/// - no packet read, no decode, no schedule and no mix of its own: no `try_next_packet` / `next_packet`, no `.decode(`, no
+///   `.decide(`, no `to_stereo(` call (its definition stays: the editor's device path uses it), no `schedule::`, no
+///   frame queue;
+/// - every picture and every sample comes from the road: `road.video(` and `road.sound(`, once each;
+/// - the two named exceptions, counted: the open's one length count of a bare file that states none (`.next(&mut`, SR1439
+///   / SR1453: a count, played by nobody), and the open asking each stream's decoder for the names `MediaInfo` states
+///   (`decode_swap::open`, `AudioSwap::open`, once each, dropped at the open).
+/// R104's other half holds by construction: this host face STAYS; the engine is the core inserted beside it.
+#[test]
+fn playerface_r104_one_engine_no_player_decode_schedule_or_mix_path() {
+    let src = include_str!("../src/media.rs");
+    let a = src.find("// ---- NLESTANDINAUDIO (LEDGER SR703)").expect("the AudioSwap block");
+    let b = a + 1 + src[a + 1..].find("\n// ---- ").expect("the block after it");
+    let player = format!("{}{}", &src[..a], &src[b..]);
+    let code: String = player
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .map(|l| l.split(" // ").next().unwrap_or(l))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let count = |w: &str| code.matches(w).count();
+    for banned in ["try_next_packet", "next_packet(", ".decode(", ".decide(", "schedule::", "VecDeque<Frame>", "insert_frame", "fn route("] {
+        assert_eq!(count(banned), 0, "R104: the Player keeps a path of its own: `{banned}`");
+    }
+    assert_eq!(count("to_stereo("), 1, "to_stereo: its definition only (the editor's device path), no call");
+    assert_eq!(count("road.video("), 1, "every picture from the road");
+    assert_eq!(count("road.sound("), 1, "every sample from the road");
+    assert_eq!(count(".next(&mut"), 1, "one decode-shaped call: the open's length count of a bare file");
+    assert_eq!((count("decode_swap::open"), count("AudioSwap::open(")), (1, 1), "the open asks each stream's decoder for its names, once");
+}

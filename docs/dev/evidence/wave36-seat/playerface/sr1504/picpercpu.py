@@ -3,7 +3,8 @@
 import subprocess,resource,os,re,statistics as st
 S='/root/unaos-bench/scratch/cloud/wave36/striahostroads'
 secs={'pattern-720p':2.0,'pattern-1080p':2.0,'h264-720p':1.0,'h264-1080p':2.0}
-for prof in ['release','dev']:
+import sys
+for prof in (sys.argv[1:] or ['release','dev']):
     bins={}
     for t in ['old','new']:
         log=open(f'{S}/logs/ps-{t}-{prof}.log').read()
