@@ -1,0 +1,1 @@
+- stria whole (cargo test -p stria --no-fail-fast, offline): rc 101, the known container-font red only (striaentryusage_bare_word_refused_with_usage); every other binary green

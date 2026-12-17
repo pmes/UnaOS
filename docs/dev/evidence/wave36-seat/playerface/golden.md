@@ -102,3 +102,11 @@ The compare run on the merged tree passed: every golden line is equal. The Playe
   - play-check `audio_oracle` on bear-opus.webm at SNR -0.06 dB, the same line and number as PLAYCHECK-OPUS-ORACLE
     (onefaceframesink/preexisting-red.md, measured at c2ea43e05).
 - **Every other binary green:** stria nle 1394 + the font red, media, audio and filefacts.
+
+## Re-recorded at SR1497 (METER-FRAME-TIME), from the OLD sound path
+
+The coordinator's ruling (A): the meter lines depended on where the old pump's decode blocks fell (a frame on a 50 ms
+boundary floored 1 ns early or not). They were re-recorded from the old Player at the SR1497 commit, with each meter frame
+timed from its absolute frame count. Only meter lines moved (124, the 44.1k / 22.05k fixtures; largest RMS change
+0.480 dB). Every frame, PCM md5, open line and tick sequence is byte-identical. The proof is in
+../meterframetime/meterframetime.md.

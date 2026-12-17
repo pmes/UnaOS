@@ -825,9 +825,12 @@ impl Player {
             g.extend_from_slice(&stereo);
             stereo = g;
         }
-        let t0 = self.audio_next_ns();
+        // METER-FRAME-TIME (LEDGER SR1497): each frame's time from its ABSOLUTE frame count, `base + floor((F + i) * 1e9 /
+        // rate)`; the old `t0 + floor(i * 1e9 / rate)` floored the chunk's start too, so a frame on a 50 ms boundary fell
+        // 1 ns early or not depending on where the decode blocks fell, and the meter windows with it
+        let f0 = self.audio_frames as i128;
         for (i, fr) in stereo.chunks_exact(2).enumerate() {
-            let t = t0 + (i as i128 * 1_000_000_000 / rate as i128) as i64;
+            let t = self.audio_base_ns + ((f0 + i as i128) * 1_000_000_000 / rate as i128) as i64;
             let w = t.div_euclid(LEVEL_WINDOW_NS);
             match self.level_acc.as_mut() {
                 Some((idx, l, r)) if *idx == w => {
