@@ -24,6 +24,8 @@ mod growtests;
 #[cfg(test)]
 mod windowtests;
 #[cfg(test)]
+mod livecadtests;
+#[cfg(test)]
 mod lies;
 mod seq;
 mod sound;
@@ -295,6 +297,9 @@ impl SourceIndex for Lenient<'_> {
     fn picture_times(&self, src: SourceId, from_ns: i64, to_ns: i64) -> Option<Vec<i64>> {
         self.idx.picture_times(src, from_ns, to_ns) // LONGPLAY (SR1448): forwarded (the default answered None: a growing source lost its cadence)
     }
+    fn buffered(&self, src: SourceId, at_ns: i64) -> Option<i64> {
+        self.idx.buffered(src, at_ns) // LIVEGROW-CADENCE (SR1480): forwarded
+    }
 }
 
 /// A layer a live face showed without (the budget), named for the person.
@@ -408,7 +413,8 @@ pub struct Renderer<S: Source> {
     /// LIVEGROW-TRIM (SR1450): the keep-back (`None`: no trim).
     keep_back: Option<i64>,
     horizon: i64,
-    seam: Option<i64>,
+    /// SR1480: the grow edges whose run is not yet emitted (a run starting there may continue the last one).
+    seams: Vec<i64>,
     total: Option<u64>,
 }
 
@@ -441,9 +447,10 @@ impl<S: Source> Renderer<S> {
             None => range.end,
             Some(w) => range.start.saturating_add(w.max(1)).min(range.end),
         };
+        walk.set_growing(&grown); // LIVEGROW-CADENCE (SR1480): a growing source's frontier bounds the fetch
         let (steps, audio_runs) = walk.advance(&tl, idx, horizon).map_err(Error::Schedule)?;
         #[cfg(any(test, feature = "oracle"))]
-        if opt.window.is_none() {
+        if opt.window.is_none() && grown.is_empty() { // SR1480: a growing source's whole build stops at its park
             assert_eq!(audio_runs, schedule::audio_runs(&tl, range.clone(), idx).map_err(Error::Schedule)?, "LONGPLAY: the walk's runs are audio_runs'");
         }
         // the raster, the sound format, RENDERGUARD's admit and the title rule read the whole range: under a window, its
@@ -494,7 +501,7 @@ impl<S: Source> Renderer<S> {
         let videos = steps.iter().filter(|s| s.kind == Kind::Video).count() as u64;
         walk.set_made(videos);
         let total = opt.window.is_none().then_some(videos); // LONGPLAY (SR1448): the whole build's count, today's
-        Ok(Renderer { tl, steps, next: 0, runs: video::Runs::default(), sound, budget, report, refusals: Vec::new(), audio, proxy: opt.proxy, black, fixed, fit_pull: true, growth, growing, range, live, walk, window: opt.window, keep_back: opt.keep_back, horizon, seam: None, total })
+        Ok(Renderer { tl, steps, next: 0, runs: video::Runs::default(), sound, budget, report, refusals: Vec::new(), audio, proxy: opt.proxy, black, fixed, fit_pull: true, growth, growing, range, live, walk, window: opt.window, keep_back: opt.keep_back, horizon, seams: Vec::new(), total })
     }
 
     /// LIVEGROW (SR1431): read every source's growth ONCE for this call (C2): Growing after Ended or Fixed is refused by
@@ -532,7 +539,8 @@ impl<S: Source> Renderer<S> {
         let kb = kb.max(0);
         let play = self.steps.get(self.next).map_or(self.range.end, |s| s.out_t);
         let lim = play.saturating_sub(kb);
-        let k = self.steps[..self.next].iter().take_while(|s| s.kind == Kind::Audio || s.out_t.saturating_add(s.len) <= lim).count();
+        let prov = self.walk.provisional(); // SR1480 (C1): the provisional step is never dropped
+        let k = self.steps[..self.next].iter().take_while(|s| s.kind == Kind::Audio || (s.out_t.saturating_add(s.len) <= lim && Some(s.out_t) != prov)).count();
         if k > 0 {
             let videos = self.steps[..k].iter().filter(|s| s.kind == Kind::Video).count() as u64;
             self.steps.drain(..k);
@@ -559,35 +567,80 @@ impl<S: Source> Renderer<S> {
     /// LONGPLAY (SR1448): build the next window of the schedule (the source is the index, LIVEGROW's lenient view while
     /// sources grow). False: nothing is left to build (or the range was built whole at `new`).
     fn extend(&mut self, src: &S) -> Result<bool, Error> {
-        let Some(w) = self.window else { return Ok(false) };
+        // LIVEGROW-CADENCE (SR1480): a parked walk (a growing source's frontier) is retried even when built whole at new
+        let parked = self.walk.park().is_some();
+        let w = match self.window {
+            Some(w) => w,
+            None if parked => 0,
+            None => return Ok(false),
+        };
         self.trim(); // LIVEGROW-TRIM (SR1450): before building more
         if self.walk.done() {
             return Ok(false);
         }
-        let to = self.horizon.saturating_add(w.max(1)).max(self.walk.next_at().saturating_add(1)); // at least the next step
+        // parked, the horizon does not run on (what arrives is built when it is there)
+        let to = if parked { self.horizon.max(self.walk.next_at().saturating_add(1)) } else { self.horizon.saturating_add(w.max(1)).max(self.walk.next_at().saturating_add(1)) };
         let lenient = Lenient { idx: src, growing: &self.growing };
         let idx: &dyn SourceIndex = if self.growing.is_empty() { src } else { &lenient };
+        self.walk.set_growing(&self.growing);
         let (steps, runs) = self.walk.advance(&self.tl, idx, to).map_err(Error::Schedule)?;
-        self.horizon = to.min(self.walk.end());
+        let fix = self.walk.take_fix();
+        let moved = !steps.is_empty() || !runs.is_empty() || fix.is_some() || (!parked && to > self.horizon);
+        self.horizon = self.horizon.max(to.min(self.walk.end()));
+        self.fix(fix);
         self.splice(steps, runs);
-        Ok(true)
+        Ok(moved)
+    }
+
+    /// LIVEGROW (SR1432) / LONGPLAY (SR1448), fixed by SR1480: a run that continues the last one merges into it, the last
+    /// run AND its held header (the header's length was left stale: the step list then differed from the whole build's).
+    fn merge_into_last(&mut self, len: i64) {
+        let Some(a) = self.sound.runs.last_mut() else { return };
+        a.len += len;
+        let (at, n) = (a.out_t, a.len);
+        if let Some(h) = self.steps.iter_mut().rev().find(|x| x.kind == Kind::Audio && x.out_t == at) {
+            h.len = n;
+        }
+    }
+
+    /// LIVEGROW-CADENCE (SR1480): the provisional step (`out_t`) gets its final length; nothing is presented again.
+    fn fix(&mut self, f: Option<(i64, i64)>) {
+        if let Some((out_t, len)) = f {
+            if let Some(s) = self.steps.iter_mut().rev().find(|s| s.kind == Kind::Video && s.out_t == out_t) {
+                s.len = len;
+            }
+        }
+    }
+
+    /// LIVEGROW-CADENCE (LEDGER SR1480, C1): the out_t of the held step whose length is PROVISIONAL (a growing source's
+    /// last buffered picture: shown, its successor not yet known); `None` when every held step is final. `steps()` shows it
+    /// with its provisional length; trim never drops it; its fix changes only its length.
+    pub fn provisional(&self) -> Option<i64> {
+        self.walk.provisional()
     }
 
     /// LONGPLAY (SR1448): a window's steps and runs on the end of what is held; at a grow's seam the first run merges into
     /// the last when it continues it (`merges`), its header dropped (the k-th audio step stays the k-th run).
     fn splice(&mut self, mut steps: Vec<Step>, mut runs: Vec<schedule::AudioRun>) {
-        if let (Some(seam), Some(b)) = (self.seam, runs.first()) {
-            if b.out_t == seam && self.sound.runs.last().is_some_and(|a| merges(a, b)) {
-                let b = runs.remove(0);
-                self.sound.runs.last_mut().expect("a last run").len += b.len;
-                if let Some(i) = steps.iter().position(|x| x.kind == Kind::Audio && x.out_t == b.out_t) {
-                    steps.remove(i);
-                }
-            }
-            self.seam = None;
-        }
+        self.seam_merge(&mut steps, &mut runs);
         self.steps.extend(steps);
         self.sound.runs.extend(runs);
+    }
+
+    /// LIVEGROW (SR1432) / SR1448, made whole by SR1480: the first of a batch of runs that starts at a pending grow edge
+    /// merges into the last run held when it continues it (its header dropped: the k-th audio step stays the k-th run);
+    /// the edge is consumed either way. Every path that emits runs (grow, an extension) goes through here.
+    fn seam_merge(&mut self, steps: &mut Vec<Step>, runs: &mut Vec<schedule::AudioRun>) {
+        let Some(b) = runs.first() else { return };
+        let Some(k) = self.seams.iter().position(|&x| x == b.out_t) else { return };
+        self.seams.remove(k);
+        if self.sound.runs.last().is_some_and(|a| merges(a, b)) {
+            let b = runs.remove(0);
+            self.merge_into_last(b.len); // the run and its held header
+            if let Some(i) = steps.iter().position(|x| x.kind == Kind::Audio && x.out_t == b.out_t) {
+                steps.remove(i);
+            }
+        }
     }
 
     /// LONGPLAY (SR1448): the sound needs the next run (none held at `ri`, or run `ri` played out).
@@ -611,6 +664,7 @@ impl<S: Source> Renderer<S> {
     /// on the grid, one a tick when a video track exists (the grid's own rule); under source cadence, counted once by a
     /// walk of its own window by window (nothing held past a window), then remembered.
     pub fn video_total(&mut self, src: &S) -> Result<u64, Error> {
+        self.offline(src)?; // SR1480 (C1): an offline count: refused while a source grows (no provisional step is counted)
         let Some(w) = self.window else { return Ok(self.total.unwrap_or(0)) }; // counted at new (the whole build; SR1450: before any trim)
         if self.walk.cadence() == Cadence::Grid {
             let video = self.tl.tracks.iter().any(|t| t.kind == Kind::Video);
@@ -667,7 +721,7 @@ impl<S: Source> Renderer<S> {
         self.snapshot(src)?; // LIVEGROW (SR1431): growth read once for the call
         self.trim(); // LIVEGROW-TRIM (SR1450)
         // LONGPLAY (SR1448): build until a video step past `now` is held (or the range is built)
-        while self.window.is_some() {
+        while self.window.is_some() || self.walk.park().is_some() { // SR1480: a parked walk is retried
             let last = self.steps[self.next..].iter().rev().find(|s| s.kind == Kind::Video).map(|s| s.out_t);
             let ahead = match (last, now) {
                 (None, _) => false,
@@ -686,6 +740,9 @@ impl<S: Source> Renderer<S> {
             #[cfg(test)]
             assert_eq!(oracle, None, "LONGPLAY C5: the old scan ended too");
             self.next = self.steps.len();
+            if let Some(at) = self.walk.park() {
+                return Ok(Video::Waiting { at }); // LIVEGROW-CADENCE (SR1480): parked at the frontier (the face maps `at` to its page)
+            }
             if self.open_ended() {
                 return Ok(Video::Waiting { at: self.range.end }); // LIVEGROW: the range grows with the source
             }
@@ -1170,9 +1227,6 @@ impl<S: Source> Renderer<S> {
         if g != Growth::Growing {
             return Err(Error::Growing { src: id, what: "not growing" });
         }
-        if self.walk.cadence() == Cadence::Source {
-            return Err(Error::Growing { src: id, what: "source cadence" }); // LONGPLAY (SR1448): owed LIVEGROW-CADENCE
-        }
         let lives: Vec<Live> = self.live.iter().copied().filter(|l| l.src == id).collect();
         let Some(first) = lives.first().copied() else { return Err(Error::Growing { src: id, what: "no live clip" }) };
         let Some(d) = idx.duration(id) else { return Err(Error::Growing { src: id, what: "no duration" }) };
@@ -1205,37 +1259,31 @@ impl<S: Source> Renderer<S> {
         let old_end = self.range.end;
         let mut walk = self.walk.clone();
         walk.regrow(&tl, end);
+        walk.set_growing(&self.growing); // LIVEGROW-CADENCE (SR1480): grow under source cadence continues the same walk
         let (mut tail, mut runs) = (Vec::new(), Vec::new());
+        let mut fix = None;
         if end > old_end && self.window.is_none() {
             let growing = [id];
             let idx = Lenient { idx, growing: &growing };
             (tail, runs) = walk.advance(&tl, &idx, end).map_err(Error::Schedule)?;
+            fix = walk.take_fix();
             admit(&tl, &tail, src)?; // RENDERGUARD (SR1400): the tail's reels pass the same checks as at new
         }
         if self.steps.len() + tail.len() > max_steps {
             return Err(Error::Growing { src: id, what: "the steps cap" });
         }
-        // the moved clip end is the one edge a run may continue across: the first run there merges into the last
-        let merged = match (self.sound.runs.last(), runs.first()) {
-            (Some(a), Some(b)) => merges(a, b),
-            _ => false,
-        };
-        if merged {
-            let b = runs.remove(0);
-            self.sound.runs.last_mut().expect("a last run").len += b.len;
-            if let Some(i) = tail.iter().position(|x| x.kind == Kind::Audio && x.out_t == b.out_t) {
-                tail.remove(i); // the merged run's header: the k-th audio step stays the k-th run
-            }
+        // the moved clip end is the one edge a run may continue across: a pending edge, merged when its run is emitted
+        if end > old_end {
+            self.seams.push(old_end);
         }
+        self.seam_merge(&mut tail, &mut runs);
         // commit
         self.tl = tl;
         self.walk = walk;
+        self.fix(fix); // SR1480: a provisional step the grown tail completes
         self.steps.extend(tail);
         self.sound.runs.extend(runs);
         self.range.end = end;
-        if self.window.is_some() && end > old_end {
-            self.seam = Some(old_end); // the run at the seam merges when the window reaches it
-        }
         for l in self.live.iter_mut().filter(|l| l.src == id) {
             l.dur = d;
         }

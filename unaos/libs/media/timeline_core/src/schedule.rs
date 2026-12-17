@@ -1858,6 +1858,14 @@ fn touching(c: &crate::Clip, p: i64, lo: i64, hi: i64) -> Option<(i64, i64)> {
 #[derive(Debug, Clone)]
 struct Cur {
     src: SourceId,
+    /// LIVEGROW-CADENCE (SR1480): the clip's index on the video track (grow lengthens it in place).
+    ci: usize,
+    /// SR1480: the fetch stopped at a growing source's frontier this turn; the front was emitted PROVISIONALLY (its length
+    /// to the frontier, its successor unknown).
+    parked: bool,
+    prov: bool,
+    /// SR1480: the clip is LIVE (the last on its track, ending at its source's end): only its end grows.
+    live: bool,
     /// The clip's `at` and `src_in` (the 1x map), its end in the range, its source ticks `first..last`.
     at: i64,
     src_in: i64,
@@ -1899,6 +1907,11 @@ pub(crate) struct Walk {
     cur: Option<Cur>,
     made: u64,
     started: bool,
+    /// LIVEGROW-CADENCE (SR1480): the sources growing this turn (the renderer's snapshot), a provisional step's fix
+    /// waiting to be handed back (its out_t, its length), and the park point (an output tick) while parked.
+    growing: Vec<SourceId>,
+    fix: Option<(i64, i64)>,
+    park: Option<i64>,
 }
 
 impl Walk {
@@ -1910,7 +1923,7 @@ impl Walk {
         let vt = if cadence == Cadence::Source { cadence_scope(tl)?.first().copied() } else { None };
         let video = tl.tracks.iter().any(|t| t.kind == Kind::Video);
         let audio = RunWalk::new(tl, range.clone(), true);
-        Ok(Walk { t: range.start, range, cadence, max_steps, fetch, video, vt, m_next: None, s_next: [None; STACK_UNDER], v_next: None, v_shown: None, prev_video: None, audio, runq: VecDeque::new(), cur: None, made: 0, started: false })
+        Ok(Walk { t: range.start, range, cadence, max_steps, fetch, video, vt, m_next: None, s_next: [None; STACK_UNDER], v_next: None, v_shown: None, prev_video: None, audio, runq: VecDeque::new(), cur: None, made: 0, started: false, growing: Vec::new(), fix: None, park: None })
     }
 
     /// The first tick not yet walked (the range's end when done).
@@ -1932,6 +1945,35 @@ impl Walk {
     pub(crate) fn regrow(&mut self, tl: &Timeline, end: i64) {
         self.range.end = end;
         self.audio.regrow(tl, end);
+        // SR1480: the clip being stepped (a growing source's live clip, never spent) runs to its new end
+        if let (Some(cur), Some(ti)) = (self.cur.as_mut(), self.vt) {
+            if let Some(c) = tl.tracks[ti].clips.get(cur.ci) {
+                cur.end = c.end().min(end);
+                cur.last = c.src_at(cur.end);
+                cur.end_ns = tl.tb.to_ns(cur.last);
+            }
+        }
+    }
+
+    /// LIVEGROW-CADENCE (SR1480): the sources growing this turn (read by the next `advance`).
+    pub(crate) fn set_growing(&mut self, g: &[SourceId]) {
+        self.growing.clear();
+        self.growing.extend_from_slice(g);
+    }
+
+    /// SR1480: the provisional step's fix, once its successor is known: (its out_t, its length).
+    pub(crate) fn take_fix(&mut self) -> Option<(i64, i64)> {
+        self.fix.take()
+    }
+
+    /// SR1480: the output tick the walk is parked at (a growing source's frontier), if parked.
+    pub(crate) fn park(&self) -> Option<i64> {
+        self.park
+    }
+
+    /// SR1480: the out_t of the provisional step held (emitted, its length not final).
+    pub(crate) fn provisional(&self) -> Option<i64> {
+        self.cur.as_ref().filter(|c| c.prov).and_then(|c| c.pend.front().map(|&x| c.at.saturating_add(x.saturating_sub(c.src_in))))
     }
 
     /// The output tick of the next step to emit (a source-cadence clip's next queued picture, else the next tick).
@@ -2077,19 +2119,59 @@ impl Walk {
                         let base = self.fetch.map_or(i64::MAX, |f| f.max(1));
                         let mut pend = VecDeque::new();
                         pend.push_back(first); // the clip's (or the range's) first tick always opens a step
-                        self.cur = Some(Cur { src: c.src, at: c.at, src_in: c.src_in, end, first, last, pend, grid: None, from, end_ns, span: base, base, last_q: first, spent: false });
+                        let ci = clips.iter().position(|x| x.end() > t).expect("the clip");
+                        let live = ci + 1 == clips.len() && idx.duration(c.src) == Some(c.src_out);
+                        self.cur = Some(Cur { src: c.src, ci, parked: false, prov: false, live, at: c.at, src_in: c.src_in, end, first, last, pend, grid: None, from, end_ns, span: base, base, last_q: first, spent: false });
                     }
                 }
             }
             let mut cur = self.cur.take().expect("a clip");
+            cur.parked = false;
             self.fill(tl, idx, &mut cur, 2)?;
             let s = *cur.pend.front().expect("the next step");
             let out_t = cur.at.saturating_add(s.saturating_sub(cur.src_in));
-            if out_t >= to {
+            if out_t >= to && !cur.prov {
+                self.cur = Some(cur);
+                break;
+            }
+            if cur.pend.len() < 2 && !cur.spent {
+                // LIVEGROW-CADENCE (SR1480): parked at a growing source's frontier, the successor unknown. The front is
+                // emitted ONCE, provisionally (its length to the frontier: the picture shows, as HTML's does), then the walk
+                // waits; its fix comes when the successor does.
+                let ft = tl.tb.from_ns(cur.from).clamp(s.saturating_add(1), cur.last.max(s.saturating_add(1)));
+                if !cur.prov {
+                    let seek = seek_for(tl, idx, Kind::Video, cur.src, s, self.v_next)?;
+                    out.push(Step { kind: Kind::Video, track: Some(ti), src: Some(cur.src), src_t: s, out_t, len: ft - s, seek, vmix: None, stack: NO_STACK });
+                    self.v_next = Some((cur.src, ft));
+                    self.made += 1;
+                    if self.made > self.max_steps as u64 {
+                        return Err(ScheduleError::Cadence(CadenceRefusal::Steps { steps: self.made, max: self.max_steps }));
+                    }
+                    cur.prov = true;
+                    self.headers(tl, idx, cur.at.saturating_add(ft.saturating_sub(cur.src_in)), out, runs)?;
+                }
+                self.park = Some(cur.at.saturating_add(ft.saturating_sub(cur.src_in)));
                 self.cur = Some(cur);
                 break;
             }
             let next_s = cur.pend.get(1).copied().unwrap_or(cur.last);
+            if cur.prov {
+                // SR1480: resumed: the provisional step's length is now known; nothing is emitted again
+                self.fix = Some((out_t, next_s.saturating_sub(s)));
+                self.v_next = Some((cur.src, next_s));
+                self.park = None;
+                cur.prov = false;
+                cur.pend.pop_front();
+                let more = !cur.pend.is_empty();
+                let until = if more { cur.at.saturating_add(next_s.saturating_sub(cur.src_in)) } else if cur.end < range_end { cur.end } else { i64::MAX };
+                self.headers(tl, idx, until, out, runs)?;
+                if more {
+                    self.cur = Some(cur);
+                } else {
+                    self.t = cur.end;
+                }
+                continue;
+            }
             let seek = seek_for(tl, idx, Kind::Video, cur.src, s, self.v_next)?;
             out.push(Step { kind: Kind::Video, track: Some(ti), src: Some(cur.src), src_t: s, out_t, len: next_s.saturating_sub(s), seek, vmix: None, stack: NO_STACK });
             self.v_next = Some((cur.src, next_s));
@@ -2117,9 +2199,14 @@ impl Walk {
 
     /// Queue `cur`'s steps until `need` are queued or nothing is left to fetch (see the rule above).
     fn fill(&mut self, tl: &Timeline, idx: &dyn SourceIndex, cur: &mut Cur, need: usize) -> Result<(), ScheduleError> {
-        while cur.pend.len() < need && !cur.spent {
+        let growing = self.growing.contains(&cur.src); // SR1480: a growing source's frontier bounds the fetch
+        while cur.pend.len() < need && !cur.spent && !cur.parked {
             if cur.grid == Some(true) {
                 let nx = cur.last_q.saturating_add(1);
+                if growing && (nx >= cur.last && cur.live || nx < cur.last && idx.buffered(cur.src, tl.tb.to_ns(nx)).is_none()) {
+                    cur.parked = true; // SR1480: not buffered yet, or the LIVE clip at its end (it grows)
+                    continue;
+                }
                 if nx < cur.last {
                     cur.pend.push_back(nx);
                     cur.last_q = nx;
@@ -2129,7 +2216,20 @@ impl Walk {
                 continue;
             }
             let from = cur.from;
-            let to = from.saturating_add(cur.span).min(cur.end_ns);
+            let mut to = from.saturating_add(cur.span).min(cur.end_ns);
+            let mut clamped = false;
+            if growing {
+                // SR1480: never past the frontier (the SOURCE's buffered end from here; none: a gap or the end); a fetch the
+                // frontier cuts short reaches what is buffered: the walk parks for this turn (one ask a turn, whatever the
+                // source answers: a frontier that creeps cannot make a turn long)
+                let f = idx.buffered(cur.src, from).unwrap_or(from).min(cur.end_ns);
+                if f <= from {
+                    cur.parked = true;
+                    continue;
+                }
+                clamped = f < to;
+                to = to.min(f);
+            }
             match (cur.grid, picture_ticks(tl, idx, cur.src, cur.first, cur.last, from, to)) {
                 (None, None) => {
                     cur.grid = Some(true); // states none: the grid (SR1417)
@@ -2149,8 +2249,15 @@ impl Walk {
                 }
             }
             cur.from = to;
+            if clamped {
+                cur.parked = true;
+            }
             if to >= cur.end_ns {
-                cur.spent = true;
+                if growing && cur.live {
+                    cur.parked = true; // SR1480: a growing source's LIVE clip grows past its end: park, never spent
+                } else {
+                    cur.spent = true;
+                }
             }
         }
         Ok(())
