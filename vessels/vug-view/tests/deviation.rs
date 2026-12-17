@@ -1120,10 +1120,16 @@ fn a_typed_command_line_runs_the_map_command() {
     assert!(!v.view.entry.open);
     assert_eq!(v.view.deviation.as_ref().unwrap().callouts.len(), 1, "nothing else ran");
 
-    // The line opens only over a map or a sheet (VUGFACESAVEASCARET SR593: this face has neither).
+    // The line opens over a map or a sheet (VUGFACESAVEASCARET SR593) and, since EXPORT (SR1523), over a design with a
+    // body, for `export <path>`: old -> new "no map: `:` opens nothing" -> it opens, and a line with no export runs the map's
+    // road and is refused by name ("report: no map"), nothing written.
     let mut plain = Viewer::open_doc(doc_core::read(DOC).expect("the document reads"), "fixture", SIZE, Preset::Una).expect("the document opens");
+    assert!(plain.view.design.body.is_some());
     plain.key(":");
-    assert!(!plain.view.entry.open, "no map: `:` opens nothing");
+    assert!(plain.view.entry.open, "a design with a body: `:` opens for export");
+    assert!(plain.input(&bandy::SMessage::BrowserText("report".to_string())));
+    assert!(plain.key("Return"));
+    assert_eq!(plain.view.entry.refused.as_deref(), Some("report: no map"));
 }
 
 // VUGFACECOMMANDCARET (LEDGER SR587): the `:` line edits at a caret (sketch.rs `type_text_at` / `caret_key`, the Save As
