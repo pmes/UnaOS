@@ -278,6 +278,7 @@ impl SplitMix64 {
 // The sparse symmetric roads (VUGLINALGSPARSE, LEDGER SR1324).
 // ---------------------------------------------------------------------------------------------------------------------
 
+pub mod lobpcg;
 pub mod sa;
 
 /// Bytes of one index word and one value word: the budget arithmetic counts exactly what the roads allocate.
