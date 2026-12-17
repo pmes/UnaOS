@@ -5586,6 +5586,7 @@ dependencies = [
  "quartzite",
  "scan_core",
  "sketch_core",
+ "step_core",
  "tokio",
  "vugface_core",
 ]
@@ -5604,6 +5605,7 @@ dependencies = [
  "mesh_core",
  "palette_core",
  "sketch_core",
+ "step_core",
  "volmesh_core",
 ]
 

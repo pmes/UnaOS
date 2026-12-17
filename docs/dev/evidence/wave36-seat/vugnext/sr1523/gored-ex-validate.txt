@@ -1,0 +1,2 @@
+thread 'every_refusal_is_named' (12348) panicked at unaos/libs/cad/vugface_core/tests/export.rs:96:31:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s

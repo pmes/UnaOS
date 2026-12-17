@@ -1,0 +1,32 @@
+load-gate: load 0.35 avail 15392 MB disk 18 GB at 15:16:07
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling vugface_core v0.1.0 (unaos/libs/cad/vugface_core)
+    Finished `test` profile [unoptimized] target(s) in 0.38s
+     Running tests/export.rs (<target>/debug/build/vugface_core/9dcdb11c591146e9/out/export-9dcdb11c591146e9)
+
+running 4 tests
+test the_kernel_face_calls_the_same_functions ... ok
+export: the body is not a closed valid solid: CoEdgeCount { edge: Id(12), uses: 1 }
+export p.obj: the name must end .step, .stp or .stl
+export: the design has no body
+export: nothing selected: click one of the 2 bodies first
+test every_refusal_is_named ... ok
+L bracket: 20795.2257354497 -> 20795.2257354497 mm3; "STEP AP214, millimetres, one solid, 12819 bytes"
+enclosure: 22410.486587213098 -> 22410.486587213098 mm3; "STEP AP214, millimetres, one solid, 37023 bytes"
+L bracket: 228 triangles, boundary loops 0, collapsed 0, Euler -2, volume 20805.57989120098 against 20795.2257354497 (rel 4.98e-4); "STL binary, millimetres, 228 triangles at a 0.08774964387392122 mm chord, 11484 bytes"
+stepped shaft: 19590.54086513134 -> 19590.54086513134 mm3; "STEP AP214, millimetres, one solid, 6592 bytes"
+test every_part_leaves_as_step_and_comes_back_the_same ... ok
+enclosure: 388 triangles, boundary loops 0, collapsed 0, Euler 2, volume 22391.925062259423 against 22410.486587213098 (rel 8.28e-4); "STL binary, millimetres, 388 triangles at a 0.09994498486667552 mm chord, 19484 bytes"
+stepped shaft: 1526 triangles, boundary loops 0, collapsed 0, Euler 2, volume 19527.06567031918 against 19590.54086513134 (rel 3.24e-3); "STL binary, millimetres, 1526 triangles at a 0.06020797289396148 mm chord, 76384 bytes"
+test every_part_leaves_as_a_closed_stl ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+

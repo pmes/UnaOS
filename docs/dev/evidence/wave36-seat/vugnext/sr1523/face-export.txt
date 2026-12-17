@@ -1,0 +1,32 @@
+load-gate: load 0.91 avail 15394 MB disk 18 GB at 15:18:02
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling step_core v0.1.0 (unaos/libs/cad/step_core)
+   Compiling vugface_core v0.1.0 (unaos/libs/cad/vugface_core)
+   Compiling vug-view v0.1.0 (vessels/vug-view)
+    Finished `test` profile [unoptimized] target(s) in 4.50s
+     Running tests/export.rs (<target>/debug/build/vug-view/088c242227394386/out/export-088c242227394386)
+
+running 4 tests
+test a_part_leaves_as_stl_and_step_beside_its_document ... exported part.stl: STL binary, millimetres, 228 triangles at a 0.088 mm chord, 11484 bytes
+exported part.step: STEP AP214, millimetres, one solid, 12799 bytes
+ok
+test a_write_that_fails_leaves_nothing ... export <target>/tmp/export-fails/missing/part.stl: No such file or directory (os error 2); nothing written
+export <target>/tmp/export-fails/held.stl: Is a directory (os error 21); nothing written
+ok
+test an_existing_file_is_refused_once_for_that_path_only ... <target>/tmp/export-overwrite/a.stl exists: export again overwrites
+another command: Some("report: no map")
+ok
+test refusals_are_named_through_the_face ... export part.obj: the name must end .step, .stp or .stl
+export: nothing selected: click one of the 2 bodies first
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+

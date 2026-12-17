@@ -36,6 +36,7 @@
 extern crate alloc;
 
 pub mod cut;
+pub mod export; // EXPORT (SR1523): a part leaving as STEP or binary STL, bytes only
 pub mod extrude;
 pub mod fillet;
 pub mod help;

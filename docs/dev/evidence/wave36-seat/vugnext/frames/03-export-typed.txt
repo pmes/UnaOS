@@ -1,0 +1,4 @@
+03-export-typed: 960x600
+keys: :export bracket.stl (vug-view bracket.vug --size 960x600 --keys ":export bracket.stl"; the SR1520 L bracket opened from its .vug)
+
+the : line open bottom left with the typed command, before Return

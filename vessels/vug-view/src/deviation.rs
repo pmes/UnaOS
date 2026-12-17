@@ -890,6 +890,7 @@ impl Viewer {
     /// One command on the map: `report` writes the report ([`Viewer::report_command`]); any other line is
     /// [`command`]'s. True when the map changed; refused by name, as each road refuses.
     pub fn map_command(&mut self, line: &str) -> Result<bool, String> {
+        if let Some(p) = line.trim().strip_prefix("export ") { return self.export_command(p).map(|_| true); } self.export_armed = None; // EXPORT (SR1523): `export <path>`; any other command clears an armed overwrite
         if line.trim() == "report open" { return self.report_open().map(|_| true); } if let Some(p) = line.trim().strip_prefix("report open ") { let p = crate::journal::beside(self, p.trim()); return self.report_open_path(&p).map(|_| true); } if line.trim() == "report" { // VUGFACEPATHBESIDE (SR594): the typed path through THE rule (journal.rs `beside`), where Save As puts it; VUGFACECOMMANDCARET (SR587): `report open <path>` reads any report file; VUGFACEGDTREPORTOPEN (SR581): `report open` shows the written report as a sheet
             return self.report_command().map(|_| true);
         }
@@ -1019,7 +1020,7 @@ impl Viewer {
             }
             return Some(typed);
         }
-        let free = (self.view.ext.deviation.is_some() || self.view.ext.sheet.is_some()) && self.view.design.face.is_none() && !crate::journal::busy(&self.view.design) && self.view.fillet.is_none() || crate::photo::line_free(&self.view); // VUGFACESAVEASCARET (SR593): a sheet with no map opens the line too // VUGFACEPHOTOPREFLINE (SR595): `:` opens over a photo too (its sketch face is open)
+        let free = (self.view.ext.deviation.is_some() || self.view.ext.sheet.is_some()) && self.view.design.face.is_none() && !crate::journal::busy(&self.view.design) && self.view.fillet.is_none() || crate::photo::line_free(&self.view) || self.view.design.body.is_some() && self.view.design.face.is_none() && !crate::journal::busy(&self.view.design) && self.view.fillet.is_none() && !self.view.study.open && self.view.ext.deviation.is_none(); // VUGFACESAVEASCARET (SR593): a sheet with no map opens the line too // VUGFACEPHOTOPREFLINE (SR595): `:` opens over a photo too (its sketch face is open); EXPORT (SR1523): and over a design with a body, nothing else holding the keys
         if k == ":" && free {
             let e = &mut self.view.ext.entry;
             e.open = true;
