@@ -224,14 +224,18 @@ pub fn modal_lines(m: &Modal) -> Vec<String> {
         }
     }
     let sum = |d: usize| m.modes.iter().map(|x| x.mass[d]).sum::<f64>();
-    out.push(format!(
-        "the {} mode{} move {:.0} % of the mass in x, {:.0} % in y, {:.0} % in z",
-        m.modes.len(),
-        if m.modes.len() == 1 { "" } else { "s" },
-        100.0 * sum(0),
-        100.0 * sum(1),
-        100.0 * sum(2)
-    ));
+    if m.free_count == 6 {
+        out.push(String::from("a part held by nothing shakes about its own centre: its modes move none of its mass as a whole"));
+    } else {
+        out.push(format!(
+            "the {} mode{} move {:.0} % of the mass in x, {:.0} % in y, {:.0} % in z",
+            m.modes.len(),
+            if m.modes.len() == 1 { "" } else { "s" },
+            100.0 * sum(0),
+            100.0 * sum(1),
+            100.0 * sum(2)
+        ));
+    }
     if m.loads_ignored {
         out.push(String::from("the study's loads are not used by a natural-frequency study (no pre-stress: not yet)"));
     }
@@ -244,12 +248,14 @@ pub fn mode_lines(m: &Modal, j: usize) -> Vec<String> {
     let mut out = Vec::new();
     let x = &m.modes[j];
     out.push(format!("shown: mode {} of {}, {}", j + 1, m.modes.len(), hz_words(x.hz)));
-    out.push(format!(
-        "it moves {:.0} % of the mass in x, {:.0} % in y, {:.0} % in z",
-        100.0 * x.mass[0],
-        100.0 * x.mass[1],
-        100.0 * x.mass[2]
-    ));
+    if m.free_count < 6 {
+        out.push(format!(
+            "it moves {:.0} % of the mass in x, {:.0} % in y, {:.0} % in z",
+            100.0 * x.mass[0],
+            100.0 * x.mass[1],
+            100.0 * x.mass[2]
+        ));
+    }
     if m.straight {
         out.push(String::from("this frequency can only come down as the mesh is refined"));
     }

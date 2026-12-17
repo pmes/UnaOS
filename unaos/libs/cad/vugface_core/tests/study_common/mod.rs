@@ -36,6 +36,40 @@ pub fn lug(h: f64, q: u32) -> String {
     )
 }
 
+/// FEA-KINDS (SR1495): a 10 x 10 bar of `length` along z in steel-s235, h `h`, with `study` keys after h and `rest` (its
+/// supports and loads); `[extrude cap_start 0 0]` is its z = 0 end, `[extrude cap_end 0 0]` its far end.
+pub fn kind_bar(length: f64, h: f64, study: &str, rest: &str) -> String {
+    format!(
+        "{HEAD}{}extrude bar sketch=s1 outer=s1l1 dir=[0 0 1] length={length}\nmaterial m1 of=bar lib=steel-s235\nstudy t1 of=bar h={h}{study}\n{rest}",
+        rect("s1", 10.0, 10.0)
+    )
+}
+
+/// The cantilever's natural frequencies: 10 x 10 x 200, z = 0 fixed, six modes.
+pub fn cantilever_modes(h: f64) -> String {
+    kind_bar(200.0, h, " kind=modal modes=6", "support root study=t1 kind=fixed face=[extrude cap_start 0 0]\n")
+}
+
+/// The bar held by nothing: its six free motions said, its own frequencies.
+pub fn free_bar_modes(h: f64) -> String {
+    kind_bar(100.0, h, " kind=modal modes=4", "")
+}
+
+/// The column buckling: 10 x 10 x `length`, z = 0 fixed, 1 kN down on the top.
+pub fn column_buckling(length: f64, h: f64) -> String {
+    kind_bar(
+        length,
+        h,
+        " kind=buckling",
+        "support root study=t1 kind=fixed face=[extrude cap_start 0 0]\nload top study=t1 face=[extrude cap_end 0 0] force=[0 0 -1000]\n",
+    )
+}
+
+/// A buckling study with no load.
+pub fn buckling_no_load() -> String {
+    kind_bar(200.0, 10.0, " kind=buckling", "support root study=t1 kind=fixed face=[extrude cap_start 0 0]\n")
+}
+
 /// FEA-SCALE SR1470 (C7): the bending plate 120 x 60 x 2 (thickness / span 1/60), the x = 0 end fixed, 50 N down on the
 /// x = 120 end, steel-s235, h 6: it solves at the rounding floor (fea_core tests/bending_plate.rs).
 pub fn bending_plate() -> String {

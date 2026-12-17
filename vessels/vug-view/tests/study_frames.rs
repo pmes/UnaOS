@@ -101,8 +101,9 @@ fn frames_the_lug_runs_and_reads() {
     f.row_to("study t1");
     f.key("Return");
     f.typed("5");
-    f.keys(&["Return", "Return"]);
-    shot(&f, "09-lug-stale", "... Enter on the study row, 5, Enter, Enter (h edited: the result is out of date)");
+    // FEA-KINDS (SR1495): the study row's draft has two more steps (the kind, its modes), each kept with Enter.
+    f.keys(&["Return", "Return", "Return", "Return"]);
+    shot(&f, "09-lug-stale", "... Enter on the study row, 5, Enter, Enter, Enter, Enter (h edited; the kind and modes kept: the result is out of date)");
 }
 
 #[test]
@@ -160,4 +161,65 @@ fn frames_the_bending_plate() {
     assert!(lines.iter().any(|l| l.starts_with("solved as far as the arithmetic allows: the forces balance to")), "{lines:?}");
     assert!(floor.backward <= floor.bound);
     shot(&f, "15-plate-at-the-floor", "x, r on the bending plate (120 x 60 x 2, h 6): solved as far as the arithmetic allows");
+}
+
+/// FEA-KINDS (SR1495): THE OTHER TESTS. A cantilever's first three bending modes, stepped with `]` (each a pair: the
+/// frames show modes 1, 3 and 5), the shape drawn at a stated size, the colours relative motion.
+#[test]
+fn frames_the_cantilever_modes() {
+    let mut f = host(open(&cantilever_modes(6.0)));
+    f.key("x");
+    f.key("r");
+    f.run_here();
+    assert!(study::kind_current(&f.v), "{:?}", f.v.study.status);
+    shot(&f, "16a-cantilever-mode-1", "x, r on the 10 x 10 x 200 cantilever, kind=modal modes=6 (the first bending pair: mode 1 drawn)");
+    f.keys(&["]", "]"]);
+    shot(&f, "16b-cantilever-mode-3", "... ] ] (the second bending pair: mode 3)");
+    f.keys(&["]", "]"]);
+    shot(&f, "16c-cantilever-mode-5", "... ] ] (the third bending pair: mode 5)");
+}
+
+/// A column buckling (its yield figure withheld: the clamp carries the static peak), and a stocky half column on rollers
+/// that yields first.
+#[test]
+fn frames_the_column_buckles() {
+    let mut f = host(open(&column_buckling(200.0, 6.0)));
+    f.key("x");
+    f.key("r");
+    f.run_here();
+    assert!(study::kind_current(&f.v), "{:?}", f.v.study.status);
+    shot(&f, "17a-column-buckles", "x, r on the 10 x 10 x 200 column, z = 0 fixed, 1 kN down on the top, kind=buckling");
+    let stocky = format!(
+        "{HEAD}{}extrude bar sketch=s1 outer=s1l1 dir=[0 0 1] length=40\nmaterial m1 of=bar lib=steel-s235\nstudy t1 of=bar h=5 kind=buckling\n\
+         support base study=t1 kind=roller face=[extrude cap_start 0 0]\nsupport sym study=t1 kind=roller face=[swept extrude s1l1]\n\
+         support mid study=t1 kind=point at=[5 0 40] axes=[x]\nload top study=t1 face=[extrude cap_end 0 0] force=[0 0 -500]\n",
+        rect("s1", 10.0, 5.0)
+    );
+    let mut g = host(open(&stocky));
+    g.key("x");
+    g.key("r");
+    g.run_here();
+    assert!(study::kind_current(&g.v), "{:?}", g.v.study.status);
+    shot(&g, "17b-stocky-column-yields-first", "x, r on half a 10 x 10 x 40 column on rollers (the y = 0 symmetry plane, the base), 500 N on the half top: it yields first");
+}
+
+/// A bar held by nothing: its six free motions said in words, not as frequencies.
+#[test]
+fn frames_the_unheld_bar() {
+    let mut f = host(open(&free_bar_modes(5.0)));
+    f.key("x");
+    f.key("r");
+    f.run_here();
+    assert!(study::kind_current(&f.v), "{:?}", f.v.study.status);
+    shot(&f, "18-unheld-bar-free-motions", "x, r on a 10 x 10 x 100 bar with no support, kind=modal modes=4");
+}
+
+/// A buckling study with no load: refused in its own words.
+#[test]
+fn frames_buckling_refused() {
+    let mut f = host(open(&buckling_no_load()));
+    f.key("x");
+    f.key("r");
+    f.run_here();
+    shot(&f, "19-buckling-refused-no-load", "x, r on a buckling study with no load");
 }

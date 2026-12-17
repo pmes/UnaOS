@@ -1,5 +1,5 @@
 09-lug-stale: 960x600
-keys: ... Enter on the study row, 5, Enter, Enter (h edited: the result is out of date)
+keys: ... Enter on the study row, 5, Enter, Enter, Enter, Enter (h edited; the kind and modes kept: the result is out of date)
 
 [panel] STUDY T1 OF LUG: ELEMENT SIZE H 5 MM, 8
 [panel] SEGMENTS PER QUARTER TURN OF A CURVE

@@ -29,7 +29,8 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use brep_core::Id;
-use doc_core::{Doc, Limits, LoadKind, Progress, Solved, Stmt, StudyFault, StudyOut, SupportKind};
+use doc_core::{Doc, KindCheck, KindSolved, Limits, LoadKind, Progress, Solved, Stmt, StudyFault, StudyOut, SupportKind};
+use alloc::boxed::Box;
 use fea_core::{Check, PeakTrust};
 
 use crate::math::Vec3;
@@ -83,6 +84,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("r", "run the study (one at a time; Esc stops it)"),
     ("v", "the deformed shape on / off (its scale is said in the legend)"),
     ("k / Shift+k", "check the peak on a coarser mesh / with a third level too"),
+    ("[ / ]", "on a natural-frequency or buckling result: the previous / next mode"),
     ("PageDown / PageUp", "the result's sentences, when they do not all fit (the last line says how many more)"),
     ("click", "pick the face or point asked for; on a result, pin the reading under the pointer"),
     ("pointer", "reads stress and displacement at the point, or names the face and its statement"),
@@ -114,6 +116,8 @@ pub struct Screen {
     pub row: usize,
     pub mode: Mode,
     pub shown: Option<Shown>,
+    /// FEA-KINDS (SR1495): a shown natural-frequency or buckling result (beside `shown`, the stress result).
+    pub kind: Option<ShownKind>,
     pub running: Option<Running>,
     job: Option<Job>,
     /// The last word (true: a refusal, in the critical colour).
@@ -138,6 +142,7 @@ impl Default for Screen {
             row: 0,
             mode: Mode::Rows,
             shown: None,
+            kind: None,
             running: None,
             job: None,
             status: None,
@@ -191,8 +196,8 @@ pub struct Draft {
 pub enum What {
     Support(SupportKind),
     Load(LoadKind),
-    /// The study row: h, then the segments per quarter turn.
-    Study { h: f64, quarter: Option<u32> },
+    /// The study row: h, then the segments per quarter turn; FEA-KINDS (SR1495): the kind and its modes.
+    Study { h: f64, quarter: Option<u32>, kind: Option<doc_core::StudyKind>, modes: Option<u32> },
 }
 
 /// One step of a draft.
@@ -233,6 +238,9 @@ pub struct Job {
 pub enum Work {
     Solve,
     Check { solved: Solved, third: bool },
+    /// FEA-KINDS (SR1495): a natural-frequency or buckling study, and its check on a coarser mesh.
+    SolveKind,
+    CheckKind { solved: Box<KindSolved>, third: bool },
 }
 
 /// What a job gave.
@@ -240,6 +248,9 @@ pub enum Work {
 pub enum Outcome {
     Solved(Result<Solved, StudyFault>),
     Checked(PeakTrust),
+    /// FEA-KINDS (SR1495).
+    Kind(Result<Box<KindSolved>, StudyFault>),
+    KindChecked(KindCheck),
 }
 
 /// THE ONE RUN of a job: doc_core's `solve_study_watched` or `check_peak` with the face's `watch` (false stops it).
@@ -248,6 +259,8 @@ pub fn execute(job: &Job, watch: &mut dyn FnMut(&Progress) -> bool) -> Outcome {
     match &job.work {
         Work::Solve => Outcome::Solved(doc_core::solve_study_watched(&job.study, job.limits, job.tol, watch)),
         Work::Check { solved, third } => Outcome::Checked(doc_core::check_peak(&job.study, solved, job.limits, job.tol, *third, watch)),
+        Work::SolveKind => Outcome::Kind(doc_core::solve_kind_watched(&job.study, job.limits, job.tol, watch).map(Box::new)),
+        Work::CheckKind { solved, third } => Outcome::KindChecked(doc_core::check_kind(&job.study, solved, job.limits, job.tol, *third, watch)),
     }
 }
 
@@ -523,7 +536,12 @@ pub fn rows<X: Face>(view: &View<X>) -> Vec<Row> {
     };
     let others = if n > 1 { format!(" ({} of {n}; Left / Right: the others)", view.study.at.min(n - 1) + 1) } else { String::new() };
     let study_fail = failed(&id);
-    out.push(row(RowKind::Study, format!("study {id} of {of}: element size h {} mm, {curves}{others}{}", plain(h), study_fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), study_fail.is_some()));
+    // FEA-KINDS (SR1495): the kind said after the body only when the study names one (a stress study's row as before).
+    let kind = match studies(doc).get(view.study.at.min(n.saturating_sub(1))).map(|x| x.0).and_then(|i| doc.stmts.get(i)).map(|s| s.plain()) {
+        Some(Stmt::Study { kind: Some(k), modes, .. }) => format!(" {};", doc_core::StudyKind::fea(Some(*k), *modes).words()),
+        _ => String::new(),
+    };
+    out.push(row(RowKind::Study, format!("study {id} of {of}:{kind} element size h {} mm, {curves}{others}{}", plain(h), study_fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), study_fail.is_some()));
     out.push(match material_of(doc, &of) {
         Some((_, mid, lib)) => row(RowKind::Material, format!("material {mid}: {}", material_line(&lib)), false),
         None => row(RowKind::Material, "material: none (Enter to choose)".into(), false),
@@ -573,7 +591,12 @@ pub fn material_line(lib: &str) -> String {
 /// The steps a statement of this kind is made in.
 pub fn steps(w: &What) -> Vec<Step> {
     match w {
-        What::Study { .. } => vec![Step::Number("element size h", "mm"), Step::Number("segments per quarter turn (0: the mesher's own)", "")],
+        What::Study { .. } => vec![
+            Step::Number("element size h", "mm"),
+            Step::Number("segments per quarter turn (0: the mesher's own)", ""),
+            Step::Flags(&["natural frequencies", "buckling"]),
+            Step::Number("modes (0: the default, 6 or 1)", ""),
+        ],
         What::Support(k) => match k {
             SupportKind::Fixed | SupportKind::Roller => vec![Step::Face],
             SupportKind::Cylinder { .. } => vec![Step::Face, Step::Flags(&["radial", "axial", "tangential"])],
@@ -620,6 +643,7 @@ fn flags_of(w: &What) -> Vec<bool> {
         What::Support(SupportKind::Cylinder { radial, axial, tangential }) => vec![*radial, *axial, *tangential],
         What::Support(SupportKind::CylinderMoved { radial, tangential, .. }) => vec![*radial, *tangential],
         What::Support(SupportKind::Point { axes, .. }) | What::Support(SupportKind::PointMoved { axes, .. }) => axes.to_vec(),
+        What::Study { kind, .. } => vec![*kind == Some(doc_core::StudyKind::Modal), *kind == Some(doc_core::StudyKind::Buckling)],
         _ => Vec::new(),
     }
 }
@@ -643,6 +667,14 @@ fn set_flag(w: &mut What, i: usize) {
                 *b = !*b;
             }
         }
+        // FEA-KINDS (SR1495): one kind at a most (neither: the static stress); a static study has no modes.
+        What::Study { kind, modes, .. } => {
+            let k = if i == 0 { doc_core::StudyKind::Modal } else { doc_core::StudyKind::Buckling };
+            *kind = if *kind == Some(k) { None } else { Some(k) };
+            if kind.is_none() {
+                *modes = None;
+            }
+        }
         _ => {}
     }
 }
@@ -652,6 +684,7 @@ fn value_text(w: &What, step: Step) -> String {
     let v = |a: &[f64; 3]| format!("{} {} {}", plain(a[0]), plain(a[1]), plain(a[2]));
     match (w, step) {
         (What::Study { h, .. }, Step::Number(n, _)) if n.starts_with("element") => plain(*h),
+        (What::Study { modes, .. }, Step::Number(n, _)) if n.starts_with("modes") => modes.map(|m| format!("{m}")).unwrap_or("0".into()),
         (What::Study { quarter, .. }, Step::Number(..)) => quarter.map(|q| format!("{q}")).unwrap_or("0".into()),
         (What::Support(SupportKind::Moved { by } | SupportKind::CylinderMoved { by, .. } | SupportKind::PointMoved { by, .. }), Step::Vector(..)) => v(by),
         (What::Load(LoadKind::Force(f) | LoadKind::Bearing(f) | LoadKind::Moment(f) | LoadKind::Gravity(f)), Step::Vector(..)) => v(f),
@@ -691,6 +724,15 @@ fn apply_value(w: &mut What, step: Step, text: &str) -> Result<(), String> {
                         return Err("element size h: a size above 0 mm".into());
                     }
                     *h = n[0];
+                }
+                What::Study { kind, modes, .. } if name.starts_with("modes") => {
+                    if n[0] < 0.0 || n[0] != libm::floor(n[0]) || n[0] > fea_core::MODES_MAX as f64 {
+                        return Err(format!("modes: a whole number from 1 to {} (0: the default)", fea_core::MODES_MAX));
+                    }
+                    if kind.is_none() && n[0] > 0.0 {
+                        return Err("modes: choose natural frequencies or buckling first (a stress study has no modes)".into());
+                    }
+                    *modes = if n[0] == 0.0 { None } else { Some(n[0] as u32) };
                 }
                 What::Study { quarter, .. } => {
                     if n[0] < 0.0 || n[0] != libm::floor(n[0]) {
@@ -785,12 +827,12 @@ fn finish_draft<X: Face>(view: &mut View<X>, d: Draft) -> bool {
 }
 
 fn finish_study<X: Face>(view: &mut View<X>, d: Draft) -> bool {
-    let What::Study { h, quarter } = d.what else { return false };
+    let What::Study { h, quarter, kind, modes } = d.what else { return false };
     let doc = view.design.journal.doc.clone();
     let mut stmts = doc.stmts.clone();
     match d.replaces {
         Some(i) => {
-            if let Some(Stmt::Study { id, of, elements, budget, kind, modes, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
+            if let Some(Stmt::Study { id, of, elements, budget, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
                 stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes };
             }
         }
@@ -1043,11 +1085,21 @@ fn rows_key<X: Face>(view: &mut View<X>, k: &str, fk: Option<FieldKey>) -> Optio
         ("k", _) => Some(run(view, Some(false))),
         ("K", _) => Some(run(view, Some(true))),
         ("v", _) => Some(toggle_deformed(view)),
-        ("Page_Down", _) if is_current(view) => {
+        // FEA-KINDS (SR1495): the previous / next mode of a natural-frequency or buckling result.
+        ("[", _) | ("]", _) if kind_current(view) => {
+            let (at, n) = view.study.kind.as_ref().map_or((0, 0), |k| (k.at, k.solved.answer.count()));
+            if n > 0 {
+                let next = if k == "]" { (at + 1) % n } else { (at + n - 1) % n };
+                set_mode(view, next);
+                view.study.page = 0;
+            }
+            Some(true)
+        }
+        ("Page_Down", _) if is_current(view) || kind_current(view) => {
             view.study.page += 1;
             Some(true)
         }
-        ("Page_Up", _) if is_current(view) => {
+        ("Page_Up", _) if is_current(view) || kind_current(view) => {
             view.study.page = view.study.page.saturating_sub(1);
             Some(true)
         }
@@ -1061,7 +1113,11 @@ fn enter_row<X: Face>(view: &mut View<X>, kind: RowKind) -> bool {
         RowKind::Empty => make_study(view, None),
         RowKind::Study => {
             let Some((i, _, _, h, quarter)) = current(view) else { return false };
-            view.study.mode = Mode::Draft(Draft { what: What::Study { h, quarter }, face: None, step: 0, text: String::new(), flag: 0, replaces: Some(i) });
+            let (kind, modes) = match doc.stmts.get(i).map(|s| s.plain()) {
+                Some(Stmt::Study { kind, modes, .. }) => (*kind, *modes),
+                _ => (None, None),
+            };
+            view.study.mode = Mode::Draft(Draft { what: What::Study { h, quarter, kind, modes }, face: None, step: 0, text: String::new(), flag: 0, replaces: Some(i) });
             enter_step(view);
             true
         }
@@ -1132,6 +1188,12 @@ fn stop<X: Face>(view: &mut View<X>) {
 }
 
 fn toggle_deformed<X: Face>(view: &mut View<X>) -> bool {
+    if kind_current(view) {
+        view.study.deformed = !view.study.deformed;
+        let at = view.study.kind.as_ref().map_or(0, |k| k.at);
+        set_mode(view, at);
+        return true;
+    }
     if !is_current(view) {
         view.study.status = Some(("no current result to deform: r runs the study".into(), false));
         return true;
@@ -1174,9 +1236,18 @@ fn run<X: Face>(view: &mut View<X>, check: Option<bool>) -> bool {
         view.study.status = Some((format!("cannot run: {why}"), true));
         return true;
     };
-    let work = match check {
-        None => Work::Solve,
-        Some(third) => {
+    let kinded = study.kind != fea_core::Kind::Static;
+    let work = match (check, kinded) {
+        (None, false) => Work::Solve,
+        (None, true) => Work::SolveKind,
+        (Some(third), true) => {
+            let Some(k) = view.study.kind.as_ref().filter(|_| kind_current(view)) else {
+                view.study.status = Some(("no current result to check: r runs the study first".into(), true));
+                return true;
+            };
+            Work::CheckKind { solved: Box::new(k.solved.clone()), third }
+        }
+        (Some(third), false) => {
             let Some(s) = view.study.shown.as_ref().filter(|_| is_current(view)) else {
                 view.study.status = Some(("no current result to check: r runs the study first".into(), true));
                 return true;
@@ -1185,8 +1256,9 @@ fn run<X: Face>(view: &mut View<X>, check: Option<bool>) -> bool {
         }
     };
     let words = match work {
-        Work::Solve => "starting".to_string(),
+        Work::Solve | Work::SolveKind => "starting".to_string(),
         Work::Check { .. } => "checking the peak on a coarser mesh".to_string(),
+        Work::CheckKind { .. } => "checking on a coarser mesh".to_string(),
     };
     view.study.job = Some(Job { id: id.clone(), text, tol: view.design.journal.doc.tol, limits: view.study.limits, study, work });
     view.study.running = Some(Running { id, words, fraction: 0.0, stopping: false });
@@ -1237,6 +1309,27 @@ pub fn finish<X: Face>(view: &mut View<X>, job: &Job, out: Outcome, secs: f64) {
             if let Some(s) = &mut view.study.shown {
                 if s.id == job.id {
                     s.solved.peak = pt;
+                }
+            }
+        }
+        Outcome::Kind(Ok(solved)) => match kind_of_shown(job.id.clone(), job.text.clone(), *solved, secs) {
+            Ok(k) => {
+                view.study.kind = Some(k);
+                view.study.deformed = true;
+                view.study.page = 0;
+                view.study.status = None;
+                view.study.pinned = None;
+                view.study.hover = None;
+                set_mode(view, 0);
+                frame_now(view);
+            }
+            Err(e) => view.study.status = Some((format!("the result could not be drawn: {e}"), true)),
+        },
+        Outcome::Kind(Err(f)) => view.study.status = Some((refusal_words(&f), !matches!(f, StudyFault::Stopped { .. }))),
+        Outcome::KindChecked(c) => {
+            if let Some(k) = &mut view.study.kind {
+                if k.id == job.id {
+                    k.solved.check = c;
                 }
             }
         }
@@ -1351,6 +1444,11 @@ pub fn is_current<X: Face>(view: &View<X>) -> bool {
 
 /// raster.rs `render`'s field: the drawn surface and each vertex's colour, while the screen is open on a current result.
 pub fn field<X: Face>(view: &View<X>) -> Option<(Arc<Model>, &[[u8; 3]])> {
+    if view.study.open && !yields(view) && kind_current(view) {
+        let k = view.study.kind.as_ref()?;
+        let m = if view.study.deformed { k.drawn.clone().unwrap_or_else(|| k.surface.clone()) } else { k.surface.clone() };
+        return Some((m, &k.colours));
+    }
     if !view.study.open || yields(view) || !is_current(view) {
         return None;
     }
@@ -1362,7 +1460,7 @@ pub fn field<X: Face>(view: &View<X>) -> Option<(Arc<Model>, &[[u8; 3]])> {
 /// raster.rs `tri_colour`'s tint of a BODY triangle while the screen is open with no current result: the face being
 /// picked in the accent, each support face moss, each load face clay.
 pub fn albedo<X: Face>(view: &View<X>, tri: u32) -> Option<u32> {
-    if !view.study.open || yields(view) || is_current(view) {
+    if !view.study.open || yields(view) || is_current(view) || kind_current(view) {
         return None;
     }
     let body = view.design.body.as_ref()?;
@@ -1399,6 +1497,9 @@ pub fn reading_at<X: Face>(view: &View<X>, x: f64, y: f64) -> Option<Reading> {
     let m = pointer_model(view)?;
     let (p, tri) = view.hit(&m, x, y)?;
     let pf = [p.x as f64, p.y as f64, p.z as f64];
+    if let (true, Some(k)) = (kind_current(view), view.study.kind.as_ref()) {
+        return Some(Reading { at: pf, words: kind_reading(k, tri) });
+    }
     if let (true, Some(s)) = (is_current(view) && field(view).is_some(), view.study.shown.as_ref()) {
         return Some(result_reading(view, s, &m, tri, pf));
     }
@@ -1852,6 +1953,13 @@ pub fn layout<X: Face>(view: &View<X>) -> Layout {
             y += LINE_PX;
         }
     }
+    // FEA-KINDS (SR1495): a natural-frequency or buckling result's legend and sentences.
+    if kind_current(view) {
+        if let Some(k) = view.study.kind.as_ref() {
+            kind_free(view, k, &mut l);
+        }
+        return l;
+    }
     // The free area: the legend and the sentences on a current result.
     if !is_current(view) {
         return l;
@@ -2076,6 +2184,11 @@ pub fn frame_now<X: Face>(view: &mut View<X>) {
 pub fn model_rect<X: Face>(view: &View<X>) -> (f32, f32, f32, f32) {
     let h = view.size.1 as f32;
     let x1 = panel_x0(view.size.0) - 8.0;
+    if let (true, Some(k)) = (kind_current(view), view.study.kind.as_ref()) {
+        let (_, top) = kind_page(view, k, kind_legend_foot(view, k));
+        let y1 = (top - 8.0).max(h * 0.3);
+        return (LEGEND_PX + 8.0, 8.0, x1.max(LEGEND_PX + 40.0), y1);
+    }
     if !is_current(view) {
         return (8.0, 8.0, x1, h - 8.0);
     }
@@ -2083,4 +2196,176 @@ pub fn model_rect<X: Face>(view: &View<X>) -> (f32, f32, f32, f32) {
     let (_, top) = sentence_page(view, s, legend_foot(view, s));
     let y1 = (top - 8.0).max(h * 0.3);
     (LEGEND_PX + 8.0, 8.0, x1.max(LEGEND_PX + 40.0), y1)
+}
+
+// ---- FEA-KINDS (SR1495): natural frequencies and buckling on the screen ----
+
+/// A shown natural-frequency or buckling result: the study and the document text it ran on, the solve (doc_core's), the
+/// seconds, the mode shown, the surface (each boundary T6 as four triangles), the shown mode drawn at `scale` (mm for
+/// the shape's largest motion: fea_core `SHAPE_DRAWN` of the bounding diagonal; a mode has no size) and each node's
+/// colour (the shown mode's motion relative to its largest: never stress).
+#[derive(Clone)]
+pub struct ShownKind {
+    pub id: String,
+    pub text: String,
+    pub solved: KindSolved,
+    pub secs: f64,
+    pub at: usize,
+    pub surface: Arc<Model>,
+    pub tris: Vec<[u32; 3]>,
+    pub drawn: Option<Arc<Model>>,
+    pub colours: Vec<[u8; 3]>,
+    pub scale: f64,
+}
+
+/// The shown kind result is the open screen's study, on the document's text it ran on.
+pub fn kind_current<X: Face>(view: &View<X>) -> bool {
+    let Some(k) = &view.study.kind else { return false };
+    current(view).is_some_and(|(_, id, ..)| id == k.id) && k.text == text_of(view)
+}
+
+/// A kind result made showable.
+pub fn kind_of_shown(id: String, text: String, solved: KindSolved, secs: f64) -> Result<ShownKind, String> {
+    let m = solved.mesh.mesh();
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    for b in &m.boundary {
+        let n = b.nodes;
+        tris.extend([[n[0], n[3], n[5]], [n[3], n[1], n[4]], [n[5], n[4], n[2]], [n[3], n[4], n[5]]]);
+    }
+    let pos: Vec<[f64; 3]> = m.nodes.iter().map(|p| [p.x, p.y, p.z]).collect();
+    let surface = Arc::new(Model::from_triangles(&pos, &tris).map_err(|e| format!("{e:?}"))?);
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in &m.nodes {
+        for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {
+            lo[k] = lo[k].min(v);
+            hi[k] = hi[k].max(v);
+        }
+    }
+    let diag = libm::sqrt((0..3).map(|k| (hi[k] - lo[k]) * (hi[k] - lo[k])).sum());
+    let scale = step125(fea_core::kinds::SHAPE_DRAWN * diag).max(f64::MIN_POSITIVE);
+    let n = m.nodes.len();
+    Ok(ShownKind { id, text, solved, secs, at: 0, surface, tris, drawn: None, colours: vec![ramp(0.0); n], scale })
+}
+
+/// Show mode `j`: its relative colours and, when drawn, its shape.
+fn set_mode<X: Face>(view: &mut View<X>, j: usize) {
+    let deformed = view.study.deformed;
+    let Some(k) = view.study.kind.as_mut() else { return };
+    if j >= k.solved.answer.count() {
+        k.colours = vec![ramp(0.0); k.colours.len()];
+        k.drawn = None;
+        return;
+    }
+    k.at = j;
+    let shape = k.solved.answer.shape(j);
+    k.colours = shape.iter().map(|u| ramp(u.mag())).collect();
+    k.drawn = None;
+    if deformed {
+        let m = k.solved.mesh.mesh();
+        let pos: Vec<[f64; 3]> = m.nodes.iter().zip(shape).map(|(p, u)| [p.x + u.x * k.scale, p.y + u.y * k.scale, p.z + u.z * k.scale]).collect();
+        k.drawn = Model::from_triangles(&pos, &k.tris).ok().map(Arc::new);
+    }
+}
+
+/// The pointer's reading on a mode: the motion there relative to the mode's largest (never MPa).
+fn kind_reading(k: &ShownKind, tri: u32) -> String {
+    let Some(t) = k.tris.get(tri as usize) else { return String::new() };
+    if k.at >= k.solved.answer.count() {
+        return String::new();
+    }
+    let shape = k.solved.answer.shape(k.at);
+    let r = t.iter().map(|&i| shape.get(i as usize).map_or(0.0, |u| u.mag())).sum::<f64>() / 3.0;
+    format!("relative motion {:.2} of the most (mode {})", r, k.at + 1)
+}
+
+/// The kind result's sentences in order: fea_core's result lines, the shown mode's own, its trust, how it is drawn, the
+/// keys, the size.
+pub fn kind_lines<X: Face>(view: &View<X>, k: &ShownKind) -> Vec<String> {
+    let a = &k.solved.answer;
+    let mut out = a.lines();
+    if a.count() > 0 {
+        out.extend(a.mode_lines(k.at));
+        out.extend(doc_core::kind_trust_lines(&k.solved, k.at));
+        let others = if a.count() > 1 { "; [ ] the other modes" } else { "" };
+        out.push(match view.study.deformed {
+            true => format!("drawn: its largest motion shown as {} mm (a mode has no size){others}", plain(k.scale)),
+            false => format!("drawn: as designed (v: the shape){others}"),
+        });
+    }
+    out.push(format!("{} degrees of freedom, solved in {} s", a.dofs(), num(k.secs)));
+    out
+}
+
+const KIND_TITLE: &str = "relative motion (a mode has no size)";
+
+fn kind_legend_foot<X: Face>(view: &View<X>, _k: &ShownKind) -> f32 {
+    let h = view.size.1 as f32;
+    let tcols = (((panel_x0(view.size.0) - 24.0) / ADV) as usize).min(((LEGEND_PX - 12.0) / ADV) as usize);
+    let ncols = ((LEGEND_PX - 12.0) / ADV) as usize;
+    let title = wrap(&KIND_TITLE.to_uppercase(), tcols).len() as f32;
+    let notes: usize = kind_notes().iter().map(|n| wrap(&n.to_uppercase(), ncols).len()).sum();
+    8.0 + title * LINE_PX + 4.0 + (h * 0.22).clamp(80.0, 240.0) + 10.0 + notes as f32 * LINE_PX
+}
+
+fn kind_notes() -> Vec<String> {
+    vec!["not stress: the colours are the shown mode's motion against its largest".to_string()]
+}
+
+/// The kind sentences shown, paged as [`sentence_page`] pages the stress result's.
+pub fn kind_page<X: Face>(view: &View<X>, k: &ShownKind, ly: f32) -> (Vec<String>, f32) {
+    let h = view.size.1 as f32;
+    let fcols = ((panel_x0(view.size.0) - 24.0) / ADV) as usize;
+    let mut lines: Vec<String> = Vec::new();
+    for sen in kind_lines(view, k) {
+        lines.extend(wrap(&sen.to_uppercase(), fcols));
+    }
+    let fit = libm::floorf((h - 6.0 - ly) / LINE_PX).max(2.0) as usize;
+    if lines.len() <= fit {
+        let top = h - 6.0 - LINE_PX * lines.len() as f32;
+        return (lines, top);
+    }
+    let per = fit - 1;
+    let pages = lines.len().div_ceil(per);
+    let page = view.study.page.min(pages - 1);
+    let first = page * per;
+    let mut shown: Vec<String> = lines[first..(first + per).min(lines.len())].to_vec();
+    let more = format!("lines {}-{} of {}: PageDown / PageUp", first + 1, first + shown.len(), lines.len());
+    shown.extend(wrap(&more.to_uppercase(), fcols));
+    let top = h - 6.0 - LINE_PX * shown.len() as f32;
+    (shown, top)
+}
+
+/// The kind result's free area: the relative legend, its notes, the sentences.
+fn kind_free<X: Face>(view: &View<X>, k: &ShownKind, l: &mut Layout) {
+    let h = view.size.1 as f32;
+    let x0 = panel_x0(view.size.0);
+    let ink = rgba(palette_core::TEXT_PRIMARY.1);
+    let dim = rgba(palette_core::TEXT_SECONDARY.1);
+    let fcols = ((x0 - 24.0) / ADV) as usize;
+    let mut ly = 8.0;
+    for line in wrap(&KIND_TITLE.to_uppercase(), fcols.min(((LEGEND_PX - 12.0) / ADV) as usize)) {
+        l.runs.push(Run { x: 12.0, y: ly, text: line, col: ink, halo: true });
+        ly += LINE_PX;
+    }
+    let bh = (h * 0.22).clamp(80.0, 240.0);
+    let by = ly + 4.0;
+    l.bar = Some((14.0, by, 14.0, bh));
+    let labels = ["1 the most", "0.8", "0.6", "0.4", "0.2", "0 none"];
+    for (i, lab) in labels.iter().enumerate() {
+        l.runs.push(Run { x: 34.0, y: by + bh * i as f32 / 5.0 - 5.0, text: lab.to_uppercase(), col: ink, halo: true });
+    }
+    ly = by + bh + 10.0;
+    let ncols = ((LEGEND_PX - 12.0) / ADV) as usize;
+    for n in kind_notes() {
+        for line in wrap(&n.to_uppercase(), ncols) {
+            l.runs.push(Run { x: 12.0, y: ly, text: line, col: dim, halo: true });
+            ly += LINE_PX;
+        }
+    }
+    let (shown, top) = kind_page(view, k, ly);
+    let mut sy = top;
+    for line in shown {
+        l.runs.push(Run { x: 12.0, y: sy, text: line, col: ink, halo: true });
+        sy += LINE_PX;
+    }
 }

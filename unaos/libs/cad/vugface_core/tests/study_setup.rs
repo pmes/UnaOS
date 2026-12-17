@@ -152,6 +152,7 @@ fn a_row_is_edited_and_removed_and_undo_brings_it_back() {
     f.typed("2.5");
     f.key("Return");
     f.key("Return"); // the quarter kept at 4
+    f.keys(&["Return", "Return"]); // FEA-KINDS (SR1495): the kind kept (a stress study), the modes kept (none)
     assert!(f.text().contains("study t1 of=lug h=2.5 quarter=4\n"), "{}", f.text());
     f.row_to("support root");
     f.key("Delete");
