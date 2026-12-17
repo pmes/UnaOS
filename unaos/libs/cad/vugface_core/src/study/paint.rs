@@ -70,6 +70,10 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         }
         Err(m) => format!("no factor of safety: {lib} states no strength ({m})"),
     });
+    // FEA-THERMAL (SR1518): under a temperature the strength compared with is the source's, at room temperature.
+    if let Some(out_t) = temperature_line(view, s, &lib) {
+        out.push(out_t);
+    }
     if let Some(o) = &r.outside_linear {
         let strain = matches!(o.tripped, fea_core::Tripped::Strain | fea_core::Tripped::Both);
         let disp = matches!(o.tripped, fea_core::Tripped::Displacement | fea_core::Tripped::Both);
@@ -535,4 +539,20 @@ pub fn force_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     };
     out.push("n: back to the stress".to_string());
     out
+}
+
+/// FEA-THERMAL (SR1518): the line a study with a temperature carries after its safety line: the change, the expansion
+/// it used (source, recalled), and that the factor compares with the room-temperature strength (a weaker strength
+/// when hot is not modelled). None without a temperature (every other result's words unchanged).
+fn temperature_line<X: Face>(view: &View<X>, s: &Shown, lib: &str) -> Option<String> {
+    let st = cache(view)?.studies.iter().find(|x| x.id == s.id)?;
+    let dt: f64 = st.loads.iter().filter_map(|(_, l)| if let fea_core::Load::Temperature { delta } = l { Some(*delta) } else { None }).reduce(|a, b| a + b)?;
+    let figure = match st.material.field(material_core::Field::Expansion) {
+        Ok(a) => format!("expanding {} per K ({lib}{})", a.value(), if a.is_recalled() { ", recalled" } else { "" }),
+        Err(_) => format!("by its expansions across and along its build axis ({lib})"),
+    };
+    Some(format!(
+        "a uniform temperature change of {} K, {figure}: the factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled",
+        plain(dt)
+    ))
 }

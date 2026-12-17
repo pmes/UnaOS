@@ -944,10 +944,11 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 "bearing" => LoadKind::Bearing(f.nums::<3>("bearing")?),
                 "remote" => LoadKind::Remote { force: f.nums::<3>("remote")?, at: f.nums::<3>("at")? },
                 "moment" => LoadKind::Moment(f.nums::<3>("moment")?),
+                "temperature" => LoadKind::Temperature(f.f64("temperature")?),
                 _ => LoadKind::Gravity(f.nums::<3>("gravity")?),
             };
             let face = match kind {
-                LoadKind::Gravity(_) => None,
+                LoadKind::Gravity(_) | LoadKind::Temperature(_) => None,
                 _ => Some(face_word(&f.req("face")?, "face", line, st)?),
             };
             f.done()?;

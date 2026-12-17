@@ -503,6 +503,9 @@ pub fn run_modal_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress
     if modes == 0 || modes > MODES_MAX {
         return Err(FeaError::Modes { asked: modes, max: MODES_MAX });
     }
+    if crate::thermal::delta(s).is_some() {
+        return Err(FeaError::TemperatureInKind { kind: "a frequency study" });
+    }
     let (a, frames) = crate::study::resolved(s)?;
     let d = constitutive(s.material, s.build.as_ref())?;
     let rho = s.material.density()?;
@@ -1026,6 +1029,9 @@ fn geometric_element(order: Order, coords: &[Vec3], d: &material_core::Voigt6, u
 pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress) -> bool) -> Result<Buckling, FeaError> {
     if modes == 0 || modes > MODES_MAX {
         return Err(FeaError::Modes { asked: modes, max: MODES_MAX });
+    }
+    if crate::thermal::delta(s).is_some() {
+        return Err(FeaError::TemperatureInKind { kind: "a buckling study" });
     }
     let r = crate::run_watched(s, watch)?;
     let (a, frames) = crate::study::resolved(s)?;

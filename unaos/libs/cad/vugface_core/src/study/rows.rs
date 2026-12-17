@@ -153,6 +153,7 @@ pub fn steps(w: &What) -> Vec<Step> {
             LoadKind::Remote { .. } => vec![Step::Face, Step::Vector("force", "N"), Step::Point],
             LoadKind::Moment(_) => vec![Step::Face, Step::Vector("moment", "N mm")],
             LoadKind::Gravity(_) => vec![Step::Vector("gravity", "mm/s²")],
+            LoadKind::Temperature(_) => vec![Step::Number("temperature change (uniform)", "K")],
         },
     }
 }
@@ -174,6 +175,7 @@ pub(super) fn kind_default(choice: Choice, i: usize) -> What {
             "bearing" => LoadKind::Bearing([100.0, 0.0, 0.0]),
             "remote" => LoadKind::Remote { force: [0.0, 0.0, -100.0], at: [0.0; 3] },
             "moment" => LoadKind::Moment([0.0, 0.0, 1000.0]),
+            "temperature" => LoadKind::Temperature(50.0),
             _ => LoadKind::Gravity([0.0, 0.0, -9810.0]),
         }),
     }
@@ -230,7 +232,7 @@ pub(super) fn value_text(w: &What, step: Step) -> String {
         (What::Support(SupportKind::Moved { by } | SupportKind::CylinderMoved { by, .. } | SupportKind::PointMoved { by, .. }), Step::Vector(..)) => v(by),
         (What::Load(LoadKind::Force(f) | LoadKind::Bearing(f) | LoadKind::Moment(f) | LoadKind::Gravity(f)), Step::Vector(..)) => v(f),
         (What::Load(LoadKind::Remote { force, .. }), Step::Vector(..)) => v(force),
-        (What::Load(LoadKind::Pressure(p)), Step::Number(..)) => plain(*p),
+        (What::Load(LoadKind::Pressure(p) | LoadKind::Temperature(p)), Step::Number(..)) => plain(*p),
         _ => String::new(),
     }
 }
@@ -281,7 +283,7 @@ pub(super) fn apply_value(w: &mut What, step: Step, text: &str) -> Result<(), St
                     }
                     *quarter = if n[0] == 0.0 { None } else { Some(n[0] as u32) };
                 }
-                What::Load(LoadKind::Pressure(p)) => *p = n[0],
+                What::Load(LoadKind::Pressure(p) | LoadKind::Temperature(p)) => *p = n[0],
                 _ => {}
             }
         }
@@ -355,7 +357,7 @@ pub(super) fn finish_draft<X: Face>(view: &mut View<X>, d: Draft) -> bool {
         }
         What::Load(k) => {
             let id = d.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "load"));
-            Stmt::Load { id, study: sid.clone(), kind: k.clone(), face: if matches!(k, LoadKind::Gravity(_)) { None } else { d.face.clone() } }
+            Stmt::Load { id, study: sid.clone(), kind: k.clone(), face: if matches!(k, LoadKind::Gravity(_) | LoadKind::Temperature(_)) { None } else { d.face.clone() } }
         }
         What::Study { .. } => return false,
     };

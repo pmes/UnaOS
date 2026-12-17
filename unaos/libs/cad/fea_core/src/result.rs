@@ -29,7 +29,7 @@ use material_core::{Derived, Field, MaterialError, Strength, Voigt6};
 
 use crate::FeaError;
 use crate::coarse::{MeshTooCoarse, coarse};
-use crate::element::{GaussStress, b_matrix, gauss_stress, volume};
+use crate::element::{GaussStress, b_matrix, gauss_stress_th, volume};
 use crate::estimate::{self, Patches};
 use crate::shape::{Order, T10_EDGES};
 use crate::solve::Solved;
@@ -420,7 +420,8 @@ pub(crate) fn results(
     if need > s.budget {
         return Err(FeaError::TooLarge { elements: a.elements(), dofs: 3 * nn, bytes: need, budget: s.budget });
     }
-    // Gauss points and the recovered nodal field.
+    // Gauss points and the recovered nodal field; FEA-THERMAL (SR1518): every stress D (B u − eps_th).
+    let (th, _) = crate::thermal::strain(s)?;
     let mut gauss = Vec::with_capacity(gauss_count);
     let mut sum = vec![[0.0f64; 6]; nn];
     let mut wsum = vec![0.0f64; nn];
@@ -429,7 +430,7 @@ pub(crate) fn results(
         let coords = a.coords(e);
         let cell = a.cell(e);
         let ue: Vec<f64> = cell.iter().flat_map(|&i| [u[3 * i], u[3 * i + 1], u[3 * i + 2]]).collect();
-        for g in gauss_stress(a.order, &coords, &d.value, &ue, e, s.tol)? {
+        for g in gauss_stress_th(a.order, &coords, &d.value, &ue, &th, e, s.tol)? {
             gauss.push((e as u32, g));
         }
         let vol = volume(a.order, &coords, e, s.tol)?;
@@ -441,9 +442,9 @@ pub(crate) fn results(
                 *st = (0..bm.cols).map(|c| bm.b[r][c] * ue[c]).sum();
             }
             let node = cell[k];
+            let sk = crate::element::stress_of(&d.value, &strain, &th);
             for r in 0..6 {
-                let sr: f64 = (0..6).map(|q| d.value[r][q] * strain[q]).sum();
-                sum[node][r] += vol * sr;
+                sum[node][r] += vol * sk[r];
             }
             wsum[node] += vol;
         }
@@ -580,7 +581,7 @@ pub(crate) fn results(
     }
     let (recovered, patches) = estimate::recover(a, &gauss, s.tol)?;
     let sc = estimate::compliance(s.material, s.build.as_ref())?;
-    let eta2 = estimate::eta_squared(a, &displacement, &d.value, &sc.value, &recovered)?;
+    let eta2 = estimate::eta_squared(a, &displacement, &d.value, &sc.value, &recovered, &th)?;
     let eta = libm::sqrt(eta2.iter().sum::<f64>());
     let un2 = 2.0 * energy;
     let recovered_von_mises: Vec<f64> = recovered.iter().map(von_mises).collect();

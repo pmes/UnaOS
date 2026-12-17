@@ -118,7 +118,7 @@ pub struct ElementMatrix {
     pub rule: &'static Rule,
 }
 
-fn xi_of(p: &[f64; 4]) -> [f64; 3] {
+pub(crate) fn xi_of(p: &[f64; 4]) -> [f64; 3] {
     [p[1], p[2], p[3]]
 }
 
@@ -182,6 +182,21 @@ pub struct GaussStress {
     pub stress: [f64; 6],
 }
 
+/// FEA-THERMAL (SR1518): THE stress of a strain, D (strain − thermal), `thermal` the free thermal strain (all zero
+/// without a temperature, and then the product is bit for bit D strain). Every stress fea_core makes from a strain is
+/// made here (tests/thermal.rs scans the sources for any other).
+pub fn stress_of(d: &Voigt6, strain: &[f64; 6], thermal: &[f64; 6]) -> [f64; 6] {
+    let mut stress = [0.0; 6];
+    for r in 0..6 {
+        let mut s = 0.0;
+        for m in 0..6 {
+            s += d[r][m] * (strain[m] - thermal[m]);
+        }
+        stress[r] = s;
+    }
+    stress
+}
+
 /// Strain = B u and stress = D strain at the stiffness rule's points; `u` is the element's 3 x nodes displacements,
 /// node-major. Refuses `Dimension { "displacement" }` and `NonFinite { "displacement" }` by name.
 pub fn gauss_stress(
@@ -189,6 +204,19 @@ pub fn gauss_stress(
     coords: &[Vec3],
     d: &Voigt6,
     u: &[f64],
+    element: usize,
+    tol: Tol,
+) -> Result<Vec<GaussStress>, FeaError> {
+    gauss_stress_th(order, coords, d, u, &[0.0; 6], element, tol)
+}
+
+/// [`gauss_stress`] with the free thermal strain (FEA-THERMAL SR1518): stress = D (B u − thermal).
+pub fn gauss_stress_th(
+    order: Order,
+    coords: &[Vec3],
+    d: &Voigt6,
+    u: &[f64],
+    thermal: &[f64; 6],
     element: usize,
     tol: Tol,
 ) -> Result<Vec<GaussStress>, FeaError> {
@@ -212,14 +240,7 @@ pub fn gauss_stress(
             }
             strain[r] = s;
         }
-        let mut stress = [0.0; 6];
-        for r in 0..6 {
-            let mut s = 0.0;
-            for m in 0..6 {
-                s += d[r][m] * strain[m];
-            }
-            stress[r] = s;
-        }
+        let stress = stress_of(d, &strain, thermal);
         let mut point = Vec3::ZERO;
         for (x, nk) in coords.iter().zip(nv.iter()) {
             point += *x * *nk;

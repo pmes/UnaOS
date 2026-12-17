@@ -428,6 +428,9 @@ pub enum LoadKind {
     Moment([f64; 3]),
     /// `gravity=[x y z]`: an acceleration (no face).
     Gravity([f64; 3]),
+    /// FEA-THERMAL (SR1518): `temperature=<K>`: a uniform temperature change from the temperature the part was made at
+    /// (no face; a stress study only).
+    Temperature(f64),
 }
 
 impl LoadKind {
@@ -440,12 +443,13 @@ impl LoadKind {
             LoadKind::Remote { .. } => "remote",
             LoadKind::Moment(_) => "moment",
             LoadKind::Gravity(_) => "gravity",
+            LoadKind::Temperature(_) => "temperature",
         }
     }
 }
 
 /// VUGSTUDY (SR1370): the value keys of a load, exactly one of which a load statement carries.
-pub const LOAD_KEYS: [&str; 6] = ["force", "pressure", "bearing", "remote", "moment", "gravity"];
+pub const LOAD_KEYS: [&str; 7] = ["force", "pressure", "bearing", "remote", "moment", "gravity", "temperature"];
 
 /// VUGPATTERN (SR1351): where a pattern's instances go.
 #[derive(Clone, Debug, PartialEq)]

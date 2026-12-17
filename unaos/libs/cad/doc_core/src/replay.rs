@@ -1473,6 +1473,7 @@ fn fea_load(k: &crate::LoadKind, face: Option<brep_core::Ref>) -> Option<fea_cor
     use fea_core::Load as L;
     Some(match (k, face) {
         (K::Gravity(v), _) => L::Gravity { g: bv3(*v) },
+        (K::Temperature(t), _) => L::Temperature { delta: *t },
         (_, None) => return None,
         (K::Force(v), Some(face)) => L::Force { face, total: bv3(*v) },
         (K::Pressure(p), Some(face)) => L::Pressure { face, p: *p },

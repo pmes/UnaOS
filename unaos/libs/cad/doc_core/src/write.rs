@@ -518,6 +518,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 }
                 K::Moment(v) => w.arr("moment", v),
                 K::Gravity(v) => w.arr("gravity", v),
+                K::Temperature(t) => w.f("temperature", *t),
             }
         }
         Stmt::Driven { stmt: inner, exprs } => {

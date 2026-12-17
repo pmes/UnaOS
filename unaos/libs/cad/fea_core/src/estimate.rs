@@ -315,6 +315,7 @@ pub(crate) fn energy_integral(
     d: &Voigt6,
     s: &Voigt6,
     f: &dyn Fn(Vec3, usize, &[f64; 10]) -> [f64; 6],
+    th: &[f64; 6],
 ) -> Result<Vec<f64>, FeaError> {
     let m = a.order.nodes();
     let mut out = vec![0.0f64; a.elements()];
@@ -337,9 +338,9 @@ pub(crate) fn energy_integral(
             }
             let fv = f(x, e, &sh.n);
             let mut diff = [0.0f64; 6];
+            let sh = crate::element::stress_of(d, &strain, th);
             for r in 0..6 {
-                let sh_r: f64 = (0..6).map(|c| d[r][c] * strain[c]).sum();
-                diff[r] = fv[r] - sh_r;
+                diff[r] = fv[r] - sh[r];
             }
             let mut v = 0.0;
             for i in 0..6 {
@@ -355,13 +356,13 @@ pub(crate) fn energy_integral(
 }
 
 /// The per-element η_e² of the recovered field `rec` against σ_h.
-pub(crate) fn eta_squared(a: &Active, u: &[Vec3], d: &Voigt6, s: &Voigt6, rec: &[[f64; 6]]) -> Result<Vec<f64>, FeaError> {
+pub(crate) fn eta_squared(a: &Active, u: &[Vec3], d: &Voigt6, s: &Voigt6, rec: &[[f64; 6]], th: &[f64; 6]) -> Result<Vec<f64>, FeaError> {
     let m = a.order.nodes();
     let interp = |_x: Vec3, e: usize, n: &[f64; 10]| -> [f64; 6] {
         let cell = a.cell(e);
         core::array::from_fn(|c| (0..m).map(|k| n[k] * rec[cell[k]][c]).sum())
     };
-    energy_integral(a, u, d, s, &interp)
+    energy_integral(a, u, d, s, &interp, th)
 }
 
 /// The energy-norm integral of a caller field against the study's stress: per element ∫ (f − σ_h) : S : (f − σ_h) dV on
@@ -375,5 +376,6 @@ pub fn energy_error(s: &Study, r: &crate::StudyResult, f: &dyn Fn(Vec3) -> [f64;
     }
     let d = crate::assemble::constitutive(s.material, s.build.as_ref())?;
     let c = compliance(s.material, s.build.as_ref())?;
-    energy_integral(&a, &r.displacement, &d.value, &c.value, &|x, _, _| f(x))
+    let (th, _) = crate::thermal::strain(s)?;
+    energy_integral(&a, &r.displacement, &d.value, &c.value, &|x, _, _| f(x), &th)
 }

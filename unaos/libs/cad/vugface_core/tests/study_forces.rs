@@ -67,3 +67,35 @@ fn a_buckling_result_prints_no_reactions() {
     assert!(!f.v.study.forces);
     assert!(before.iter().all(|t| runs.contains(t)), "the result's words are unchanged; only the status joins");
 }
+
+/// FEA-THERMAL (SR1518) on the screen: the bar 10 x 10 x 100 between rollers (the 3-2-1 corners for the slides),
+/// heated 100 K: the temperature line after the safety line (room-temperature strength said); n gives each roller
+/// E alpha dT A = 25,200 N along z. The same study written and read back keeps `temperature=100`.
+pub fn heated_bar() -> String {
+    kind_bar(
+        100.0,
+        5.0,
+        "",
+        "support lo study=t1 kind=roller face=[extrude cap_start 0 0]\nsupport hi study=t1 kind=roller face=[extrude cap_end 0 0]\n\
+         support c1 study=t1 kind=point at=[0 0 0] axes=[x y]\nsupport c2 study=t1 kind=point at=[10 0 0] axes=[y]\n\
+         load heat study=t1 temperature=100\n",
+    )
+}
+
+#[test]
+fn the_heated_bar_says_its_temperature_and_its_rollers() {
+    let mut f = solved(&heated_bar(), (960, 600));
+    assert!(study::is_current(&f.v), "{:?}", f.v.study.status);
+    let said = lines(&f);
+    println!("{said:#?}");
+    assert!(
+        said.iter().any(|l| l.starts_with("a uniform temperature change of 100 K, expanding 0.000012 per K (steel-s235, recalled): the factor of safety compares with the strength at room temperature")),
+        "{said:?}"
+    );
+    f.key("n");
+    let forces = lines(&f);
+    println!("{forces:#?}");
+    assert!(forces[0].starts_with("reaction at lo: 25200 N [0 0 25200] N on the part"), "{forces:?}");
+    assert!(forces[1].starts_with("reaction at hi: 25200 N [0 0 -25200] N on the part"), "{forces:?}");
+    assert!(f.v.design.journal.doc.stmts.iter().any(|s| doc_core::write(&doc_core::Doc { stmts: vec![s.clone()], ..f.v.design.journal.doc.clone() }).contains("temperature=100")));
+}

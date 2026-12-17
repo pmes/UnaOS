@@ -69,3 +69,25 @@ fn frames_the_check_states_its_cost() {
     study::finish(&mut f.v, &job, out, 1.0);
     assert!(taken, "a progress line naming the check's multiply-adds was painted");
 }
+
+/// FEA-THERMAL (SR1518): the bar between rollers heated 100 K (its result with the temperature line, then n), and a
+/// buckling study with a temperature, refused by name.
+#[test]
+fn frames_the_heated_bar() {
+    let rest = "support lo study=t1 kind=roller face=[extrude cap_start 0 0]\nsupport hi study=t1 kind=roller face=[extrude cap_end 0 0]\n\
+                support c1 study=t1 kind=point at=[0 0 0] axes=[x y]\nsupport c2 study=t1 kind=point at=[10 0 0] axes=[y]\n\
+                load heat study=t1 temperature=100\n";
+    let mut f = host(open(&kind_bar(100.0, 5.0, "", rest)));
+    f.key("x");
+    f.key("r");
+    f.run_here();
+    assert!(study::is_current(&f.v), "{:?}", f.v.study.status);
+    shot(&f, "23a-heated-bar", "x, r on a 10 x 10 x 100 steel-s235 bar between rollers (corners holding the slides), temperature=100");
+    f.key("n");
+    shot(&f, "23b-heated-bar-reactions", "... n (each roller carries E alpha dT A)");
+    let mut b = host(open(&column_buckling(200.0, 5.0).replace("load top", "load heat study=t1 temperature=100\nload top")));
+    b.key("x");
+    b.key("r");
+    b.run_here();
+    shot(&b, "23c-buckling-with-a-temperature-refused", "x, r on the fixed-free column with temperature=100 added: refused by name");
+}
