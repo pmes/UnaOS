@@ -24,8 +24,12 @@ pub const SAMPLES: usize = 8;
 /// THE poster rule over an open film: the first picture of the first [`SAMPLES`] samples (None: none decoded).
 pub fn rule(d: &Demuxer, pic: &mut dyn FirstPicture) -> Result<Option<Rgba>, Why> {
     let Some(vt) = d.video_track() else { return Ok(None) };
-    for s in d.track_samples(d.track_index(vt.id).unwrap_or(0)).take(SAMPLES) {
-        let pk = d.try_packet_at(s).map_err(|_| Why::Unreadable)?;
+    // TABLE-CALLERS (LEDGER SR1508): the table read whole on every open kind through demux_core's fallible twin (on a paged
+    // open `track_samples` is EMPTY and would read as "no picture"); a read fault or a table's lie is Unreadable, as the
+    // payload's own fault below
+    for s in d.try_track_samples(d.track_index(vt.id).unwrap_or(0)).take(SAMPLES) {
+        let s = s.map_err(|_| Why::Unreadable)?;
+        let pk = d.try_packet_at(&s).map_err(|_| Why::Unreadable)?;
         match pic.decode(&pk) {
             Ok(Some(p)) => return Ok(Some(p)),
             Ok(None) => {}
