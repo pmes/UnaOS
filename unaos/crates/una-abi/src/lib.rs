@@ -3671,3 +3671,53 @@ const _: () = assert!(SYS_MEM_ROOM == SYS_AUDIO_POS + 3);
 /// exit. 12 = ENOMEM's magnitude.
 pub const EXIT_OOM: u64 = 0x0C;
 const _: () = assert!(EXIT_OOM != EXIT_STATUS_K2 && EXIT_OOM != EXIT_STATUS_MIDDEN);
+
+// =================================================================================================
+// BIGWIN (BP-ring3-9, BP-ring3-10, BP-video-8; R90, R108, R117, R120) — WINDOWS PAST THE LEGACY SLOT. SYS_WIN_CREATE (29)
+// keeps its contract: edges 1..=288, the first window's surface at window base + 0x5000, the tiler's integer upscale.
+// SYS_WIN_CREATE2 mints a window of real panel pixels, drawn 1:1, whose surface lives in the address space's surface
+// region and is backed by memory outside the kernel heap; SYS_WIN_RESURFACE gives it a new surface, normally in answer to
+// an INPUT_EV_WIN_RESIZE larger than the surface (WIN_F_RESIZABLE windows only). The info page gains a HEADER (0x24..0x3B)
+// and, in a CREATE2 row, word 7 = the surface offset from the info page in 4 KiB pages (word 6 is then 0xFFFF_FFFF).
+// Neither is written for a process that never calls CREATE2. ADDITIVE: ABI_VERSION stays 1; a kernel without the arms says -ENOSYS.
+// =================================================================================================
+
+/// `SYS_WIN_CREATE2(w, h, flags) -> win id / -errno`. The grant is min(w, edge) x min(h, edge) (ask for the most you can
+/// use; read the row for what you got). -EINVAL: w or h is 0, or an unknown flag bit; -ENOMEM: no memory for the
+/// surface, said on the wire and on the glass (SYS_MEM_ROOM says the room first).
+pub const SYS_WIN_CREATE2: u64 = 77; // after SYS_AUDIO_POS (76)
+/// `SYS_WIN_RESURFACE(win, w, h) -> 0 / -errno` — a fresh zeroed surface for a SYS_WIN_CREATE2 window, granted as
+/// CREATE2 grants. On 0 the row describes it; the old surface stays mapped and shown until the next SYS_WIN_PRESENT or
+/// SYS_WIN_PRESENT_ROWS on `win`, which retires it. -ENOMEM keeps the old one; -EINVAL for a SYS_WIN_CREATE window.
+pub const SYS_WIN_RESURFACE: u64 = 78;
+const _: () = assert!(SYS_WIN_CREATE2 == SYS_AUDIO_POS + 1 && SYS_WIN_RESURFACE == SYS_WIN_CREATE2 + 1);
+
+/// Flag: a frame drag may ask past the surface (INPUT_EV_WIN_RESIZE larger than it); answer with SYS_WIN_RESURFACE.
+/// A window without it keeps its surface as the drag's limit.
+pub const WIN_F_RESIZABLE: u64 = 1 << 0;
+/// Every flag bit this crate defines; any other bit is -EINVAL.
+pub const WIN_F_ALL: u64 = WIN_F_RESIZABLE;
+
+/// Info page header, byte offsets from the info page (u32 LE), written at the first CREATE2. Valid only when the word at
+/// [`WIN_INFO_MAGIC_OFF`] reads [`WIN_INFO_MAGIC`].
+pub const WIN_INFO_MAGIC_OFF: usize = 0x24;
+/// 'UWH2' little-endian.
+pub const WIN_INFO_MAGIC: u32 = 0x3248_5755;
+/// The panel in device pixels.
+pub const WIN_INFO_PANEL_W: usize = 0x28;
+pub const WIN_INFO_PANEL_H: usize = 0x2C;
+/// The largest content box a CREATE2 window may have, in device pixels (the work area less the chrome).
+pub const WIN_INFO_EDGE_W: usize = 0x30;
+pub const WIN_INFO_EDGE_H: usize = 0x34;
+/// The panel's UI scale x 100 (200 on a 2.0 panel, R120): size logical things as `logical * SCALE_X100 / 100` pixels.
+pub const WIN_INFO_SCALE_X100: usize = 0x38;
+/// Per-window rows start here, one every [`WIN_INFO_ROW_BYTES`]; word 7 of a CREATE2 row is at [`WIN_INFO_ROW_PAGE_OFF`].
+pub const WIN_INFO_ROW0: usize = 0x40;
+pub const WIN_INFO_ROW_BYTES: usize = 0x20;
+pub const WIN_INFO_ROW_PAGE_OFF: usize = 0x1C;
+const _: () = assert!(WIN_INFO_MAGIC_OFF > 0x20 && WIN_INFO_SCALE_X100 + 4 <= WIN_INFO_ROW0 && WIN_INFO_ROW_PAGE_OFF + 4 == WIN_INFO_ROW_BYTES);
+
+/// The surface VA of a CREATE2 row: the info page's VA plus word 7 pages; `None` for a row without one (word 7 == 0).
+pub const fn win_info_surface_va(info_va: u64, row_page_off: u32) -> Option<u64> {
+    if row_page_off == 0 { None } else { Some(info_va + (row_page_off as u64) * 4096) }
+}
