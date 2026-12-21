@@ -16,7 +16,13 @@ Lane x86: `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300`. Lane aarch64: `./arroyo 
 | aarch64 virt | b4a42149a | leg A ok, BLKBUSY-FX PASS, census `skip (no park)`; FATREPLACE FAIL (below), lane rc=1 | `arm-virt-b4a42149a-excerpt.log` |
 
 - The x86 lane also ran at 4ec4747af (all legs ok). b4a42149a changes only the fixture's leg A.
-- Go-red 1 was not run again at b4a42149a: `sfdisk` had gone from the bench environment, so `test-fat` could not build its image.
+- Go-red 1 ran at 4ec4747af only. From there to b4a42149a only the fixture's leg A changed. A run at the tip is OWED (QUEUE
+  BLKBUSYGORED1). CORRECTION: this file first said `test-fat` could not build its image without `sfdisk`. That was wrong:
+  `scripts/make-fat-img.sh` asks for `sfdisk` on every layout except `sf`, the one this lane uses. What failed was `./arroyo fat-img`,
+  which builds all the layouts.
+- What leg K shows: a spent bound answers -EAGAIN, a busy `stat` is not taken for a missing file, and the old bytes stay. It is
+  refused at that `stat`, before the swap and before any multi-sector run, so go-red 2 cannot turn it red (DESIGN-R2 expected it
+  to). Leg P covers the swap's busy answer; leg A covers the run funnels.
 - Type-checks at b4a42149a, rc=0 each (warnings): x86 default set 95, x86 with witness 100, aarch64 baremetal 122, the same with
   witness 143. Ring 3, rc=0: user-lumen (x86, aarch64), user-una (x86), user-midden (x86).
 
@@ -25,7 +31,9 @@ Lane x86: `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300`. Lane aarch64: `./arroyo 
   red at b4a42149a but not at 4ec4747af; r18 had SERIALTX, another serial-timing line. Cause not looked into.
 - aarch64 lane: FATREPLACE FAIL with `stagechoice=false` and `stalewriters=bad`. This was that fixture's first run on aarch64. The
   stick was the x86 go-red 3 image with BLKBUSY.TXT removed, and it still held FATREPLACE's own scratch directories (FRSCH, FRSTW), which
-  both failing legs expect to be new. That is the likely cause; it was not tested on a fresh stick. OWED.
+  both failing legs expect to be new. The review traced both legs by reading and agrees. Not run on a fresh stick: OWED
+  at the tip and at 7b3ecf991 (QUEUE FATREPLACEARMFRESH). The fault tally also differs from x86 (`replaced=27 kept=21 unsure=4`
+  against `33 / 16 / 3`, `mixed=0` in both), unexplained.
 
 ## Departures from the design and the conditions
 1. `busy_park` returns `Slept / Stop / NotMine`, not a bool: the RMW wrapper has to tell "told to stop" from "not a parker".

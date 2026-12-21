@@ -2496,7 +2496,9 @@ pub(crate) fn acl_rename(source: BlockSource, lba: u64, off: usize, new_name: &s
 // calls the syscall's own body (`path_read_as` / `path_write_in`).
 //   R  holder 300 ms; contender reads           -> the old bytes, no errno, waited >= 250 ms, PARK_WAITS moved
 //   W  holder 300 ms; contender TRUNC 4 KiB     -> 4096, the new bytes, and the swap answered it (`trunc_swaps` +1)
-//   K  holder 300 ms, bound forced 50 ms        -> -EAGAIN, the old bytes
+//   K  holder 300 ms, bound forced 50 ms        -> -EAGAIN, the old bytes. It shows: the bound spent answers -EAGAIN, and a
+//      busy `stat` is not a missing file. It is refused at that `stat` (one sector, `read_sector`), so it reaches neither
+//      the swap (leg P does) nor the run funnels `read_sectors` / `write_sectors` (leg A does)
 //   P  no holder, bound forced 0, fx BUSY at the swap's publish write -> -EAGAIN, the old bytes
 //   X1 holder 2 s; a KILLABLE contender holding the FAT volume slot parks; the fixture arms its kill once PARK_WAITS moves
 //      -> reaped, then `vol_lock` at once, then no park slot names it
@@ -2786,7 +2788,7 @@ pub mod blkbusy_fixture {
                         fail |= !ok;
                         alloc::format!("{}(res={} waited_ms={} swaps={})", if ok { "ok" } else { "FAIL" }, res, waited, swaps)
                     };
-                    // K: the bound forced to 50 ms behind a 300 ms holder.
+                    // K: the bound forced to 50 ms behind a 300 ms holder; refused at the TRUNC's `stat`, before the swap.
                     let k = if !reset_old(&mt) {
                         alloc::string::String::from("FAIL(reset)")
                     } else {
