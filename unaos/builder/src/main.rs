@@ -1540,6 +1540,16 @@ fn main() {
     } else {
         println!("   STRIA: target/STRIA-X86.ELF absent — ESP has no STRIA.ELF (run via ./arroyo esp-x86)");
     }
+    // VUGF2 C4: Vug's UnaOS face (crates/user-vug `--bin vugcad --features cad`, built by arroyo's build_user_vugcad_x86 to
+    // target/VUGCAD-X86.ELF in test_x86_64 and esp_x86 only; the other x86 recipes remove a stale one first), staged
+    // as APPS/VUGCAD.ELF.
+    let vugcad_elf = target_dir.join("VUGCAD-X86.ELF");
+    if vugcad_elf.exists() {
+        std::fs::copy(&vugcad_elf, esp_apps.join("VUGCAD.ELF")).unwrap();
+        println!("   VUGCAD: copied VUGCAD.ELF into APPS/ on the ESP (vug)");
+    } else {
+        println!("   VUGCAD: target/VUGCAD-X86.ELF absent");
+    }
     // NETRING3 M3 (B306): the ring-3 network client (crates/user-net, built by arroyo's build_user_net_x86 to
     // target/NET-X86.ELF), staged as APPS/NET.ELF — `bg /apps/NET.ELF` resolves, connects :80 and prints
     // the `:: NETRING3:` verdict (UNAOS_NETRING3=1).
@@ -1668,6 +1678,8 @@ fn main() {
         (target_dir.join("AETHER-X86.ELF"), "AETHER.ELF"),
         // STRIAMETAL (SR139): the A/V handler rides the DATA volume too — `stria`, Quarry's opens and `tests stria` read it there.
         (target_dir.join("STRIA-X86.ELF"), "STRIA.ELF"),
+        // VUGF2 C4: Vug's face rides the DATA volume too — `bg /apps/VUGCAD.ELF` reads it there.
+        (target_dir.join("VUGCAD-X86.ELF"), "VUGCAD.ELF"),
     ] {
         if src.exists() {
             std::fs::copy(&src, data_apps.join(dst)).unwrap();

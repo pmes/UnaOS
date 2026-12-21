@@ -535,8 +535,8 @@ pub const FB_WIN_SLOTS: usize = 4;
 /// that needs no cap change is for `user-vug` to request 256 rather than the ceiling.
 pub const FB_WIN_SLOT_SIZE: usize = 0x5_1000;
 /// WINX-1: the largest surface edge a window may negotiate (288 * 288 * 4 == `FB_WIN_SLOT_SIZE`).
-pub const FB_WIN_MAX_W: u32 = 288;
-pub const FB_WIN_MAX_H: u32 = 288;
+pub const FB_WIN_MAX_W: u32 = una_abi::WIN_LEGACY_MAX_EDGE;
+pub const FB_WIN_MAX_H: u32 = una_abi::WIN_LEGACY_MAX_EDGE;
 /// WINX-1: the whole FB hole reserved above the program window.
 pub const FB_REGION_SIZE: usize = FB_INFO_SIZE + FB_WIN_SLOTS * FB_WIN_SLOT_SIZE; // 0x145000
 /// WINX-1: byte offset of the info page from the slot's window base.

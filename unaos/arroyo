@@ -4573,6 +4573,33 @@ build_user_stria_x86() {
     echo -e "${COLOR_GREEN}✅ x86 ring-3 Stria app: STRIA-X86.ELF${COLOR_RESET}"
 }
 
+# VUGF2 C4 (DESIGN §R2.2, §R3.4): the generic x86 ELF-window recipe — the build_user_stria_x86 shape with the link
+# script, the bin and the target dir as parameters (a second bin of a crate builds in its own target dir), and the
+# stack as ONE variable read twice: `-z stack-size=` (the loader's PT_GNU_STACK) and `--defsym=__una_stack_bytes=`
+# (the program's room arithmetic). Used by VUGCAD only; moving the other x86 apps onto it is owed in their own rows.
+build_user_xwin_x86() {   # $1 crate dir, $2 NAME (target/<NAME>-X86.ELF), $3 what, $4 link script, $5 bin, $6.. cargo args
+    local crate="$1" name="$2" what="$3" ld="$4" exe="$5"; shift 5
+    local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
+    local tdir="${WORKSPACE_DIR}/crates/${crate}/target"; [ "$exe" = "$crate" ] || tdir="${tdir}/${exe}"
+    local f="${WORKSPACE_DIR}/target/${name}-X86.ELF"
+    echo -e "${COLOR_YELLOW}⚡ Building x86 ring-3 ${what} (crates/${crate} --bin ${exe} → target/${name}-X86.ELF, ELF window)...${COLOR_RESET}"
+    mkdir -p "${WORKSPACE_DIR}/target"
+    cd "$WORKSPACE_DIR/crates/${crate}"
+    local stack=0x40000   # one number: the PT_GNU_STACK the loader reads and the symbol the program reads
+    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/${crate}/${ld} -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=${stack} -C link-arg=--defsym=__una_stack_bytes=${stack}" \
+      cargo build --release -Z json-target-spec --target "${WORKSPACE_DIR}/x86_64-unknown-none.json" --target-dir "$tdir" --bin "$exe" "$@"
+    cd "$WORKSPACE_DIR"
+    emit_user_syms "${tdir}/x86_64-unknown-none/release/${exe}" "${name}"
+    "$TOOLBIN/llvm-objcopy" --strip-all "${tdir}/x86_64-unknown-none/release/${exe}" "$f"
+    [ -s "$f" ] || { echo -e "${COLOR_RED}ERROR: ${name}-X86.ELF missing/empty — x86 ${name} build failed${COLOR_RESET}"; exit 1; }
+    local pmach; pmach="$(od -An -tx1 -j18 -N2 "$f" | tr -d ' \n')"
+    [ "$pmach" = "3e00" ] || { echo -e "${COLOR_RED}ERROR: ${name}-X86.ELF e_machine is ${pmach}, want 3e00 (EM_X86_64=62 LE)${COLOR_RESET}"; exit 1; }
+    user_elf_window_check "$f" "${name}-X86.ELF"
+    una_res_stamp "${WORKSPACE_DIR}/crates/${crate}" "$f"
+    echo -e "${COLOR_GREEN}✅ x86 ring-3 ${what}: ${name}-X86.ELF${COLOR_RESET}"
+}
+build_user_vugcad_x86() { build_user_xwin_x86 user-vug VUGCAD "Vug" user-vugcad-x86.ld vugcad --features cad; }   # VUGF2
+
 # HOLOCRON2 (rmbp-ledger B355, R82): build HOLOCRON.ELF — Holocron, the metal's secrets handler (crates/user-holocron
 # linking holocron_core: verbs 144..=151 over the BANDY3 mailbox, the store over SYS_PATH_* on the UnaFS root, the
 # ring KDF through SYS_KDF) → target/HOLOCRON-X86.ELF, staged by the builder as APPS/HOLOCRON.ELF. The
@@ -4652,16 +4679,18 @@ PY
 # the syscall stub is `svc #0` (vein_ring3 sys.rs; aether sys.rs:14), RING3EXEC's `exec` fact is x86's.
 # $1 crate dir name, $2 staged NAME (target/<NAME>.ELF, APPS-ARM/<NAME>.syms), $3 what it is (for the log), $4.. extra
 # cargo args (an explicit --target for a crate whose .cargo/config.toml defaults to x86, --features).
-build_user_xwin_aarch64() {
-    local crate="$1" name="$2" what="$3"; shift 3
+build_user_xwin_aarch64() {   # $1 crate dir, $2 NAME, $3 what, $4 link script (in the crate dir), $5 bin, $6.. cargo args
+    local crate="$1" name="$2" what="$3" ld="$4" exe="$5"; shift 5
+    local tdir="${WORKSPACE_DIR}/crates/${crate}/target"; [ "$exe" = "$crate" ] || tdir="${tdir}/${exe}"   # VUGF2 C4: a second bin of a crate builds apart
     local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
     echo -e "${COLOR_YELLOW}⚡ Building aarch64 ring-3 ${what} (crates/${crate} → target/${name}.ELF, ELF window)...${COLOR_RESET}"
     mkdir -p "${WORKSPACE_DIR}/target"
     cd "$WORKSPACE_DIR/crates/${crate}"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/${crate}/${crate}.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000" \
-      cargo build --release -Z json-target-spec "$@"
+    local stack=0x40000   # VUGF2 §R3.4: one number: the PT_GNU_STACK the loader reads and the symbol the program reads
+    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/${crate}/${ld} -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=${stack} -C link-arg=--defsym=__una_stack_bytes=${stack}" \
+      cargo build --release -Z json-target-spec --target-dir "$tdir" --bin "$exe" "$@"
     cd "$WORKSPACE_DIR"
-    local bin="${WORKSPACE_DIR}/crates/${crate}/target/aarch64-base/release/${crate}" f="${WORKSPACE_DIR}/target/${name}.ELF" out
+    local bin="${tdir}/aarch64-base/release/${exe}" f="${WORKSPACE_DIR}/target/${name}.ELF" out
     # PROFILE2 M3's symbol table, BEFORE the strip — emit_user_syms' llvm-nm line, written to target/APPS-ARM/ and not
     # target/APPS/: the x86 builds own target/APPS/<NAME>.syms under the SAME names, and one tree builds both arches
     # (`tools/flame <log> --apps target/APPS-ARM` for an aarch64 capture). Warns, never fails the build.
@@ -4692,11 +4721,11 @@ PY
     una_res_stamp "${WORKSPACE_DIR}/crates/${crate}" "$f"  # APPRES (B398): icon, name, signature, version — after the fit check, as the x86 fns order it
     echo -e "${COLOR_GREEN}✅ aarch64 ring-3 ${what}: ${name}.ELF${COLOR_RESET}"
 }
-build_user_lumen_aarch64()  { build_user_xwin_aarch64 user-lumen  LUMEN  "Lumen app" --features cryptocore; }   # VEINTLS (SR36): the product crypto provider, as build_user_lumen_x86
-build_user_midden_aarch64() { build_user_xwin_aarch64 user-midden MIDDEN "Midden app"; }
-build_user_una_aarch64()    { build_user_xwin_aarch64 user-una    UNA    "Una IDE"; }
-build_user_aether_aarch64() { build_user_xwin_aarch64 user-aether AETHER "Aether app" --target "${WORKSPACE_DIR}/aarch64-base.json"; }   # its .cargo/config.toml defaults to x86_64-unknown-none.json
-build_user_stria_aarch64()  { build_user_xwin_aarch64 user-stria  STRIA  "Stria app" --target "${WORKSPACE_DIR}/aarch64-base.json"; }   # STRIAMETAL (SR139): its .cargo/config.toml defaults to x86_64-unknown-none.json, as Aether's
+build_user_lumen_aarch64()  { build_user_xwin_aarch64 user-lumen  LUMEN  "Lumen app"  user-lumen.ld  user-lumen  --features cryptocore; }   # VEINTLS (SR36): the product crypto provider, as build_user_lumen_x86
+build_user_midden_aarch64() { build_user_xwin_aarch64 user-midden MIDDEN "Midden app" user-midden.ld user-midden; }
+build_user_una_aarch64()    { build_user_xwin_aarch64 user-una    UNA    "Una IDE"    user-una.ld    user-una; }
+build_user_aether_aarch64() { build_user_xwin_aarch64 user-aether AETHER "Aether app" user-aether.ld user-aether --target "${WORKSPACE_DIR}/aarch64-base.json"; }   # its .cargo/config.toml defaults to x86_64-unknown-none.json
+build_user_stria_aarch64()  { build_user_xwin_aarch64 user-stria  STRIA  "Stria app"  user-stria.ld  user-stria  --target "${WORKSPACE_DIR}/aarch64-base.json"; }   # STRIAMETAL (SR139): its .cargo/config.toml defaults to x86_64-unknown-none.json, as Aether's
 
 # VEINTLS (SR36): NET.ELF runs on vein_ring3 (the transport LUMEN uses: verified TLS 1.3 with tls_core), linked at
 # the ELF window (RING3ABI2's user-net-x86.ld, taken verbatim) and built `--features cryptocore`.
@@ -4861,6 +4890,7 @@ build_kernel_aarch64() {
 # --- Launch Functions ---
 
 launch_x86_64() {
+    rm -f "${WORKSPACE_DIR}/target/VUGCAD-X86.ELF"   # VUGF2 §C8: this recipe does not build VUGCAD; a stale one must not ride into its image
     build_user_hello_x86   # U2: target/hello.bin — the builder copies it onto the ESP
     build_user_stat_x86    # WINX-5: target/STAT-X86.ELF — staged as STAT.ELF for `run`/`bg`
     build_user_vug_x86     # WINX-7: target/VUG-X86.ELF — staged as VUG.ELF for `run`/`bg`
@@ -5492,6 +5522,14 @@ X86_TEST_SPEC="${WORKSPACE_DIR}/scripts/specs/x86-test.spec"
 # is this same variable, so the two readings cannot drift apart. `UNAOS_SPLASHLANE` is set only by
 # `test_splash`'s re-exec, so nothing else in this script can land here.
 [ -n "${UNAOS_SPLASHLANE:-}" ] && X86_TEST_SPEC="${WORKSPACE_DIR}/scripts/specs/x86-splash.spec"
+# VUGF2 C6: THE VUGCAD TYPIST LEG ends on the app's own line, not on the battery's: the selftest line on the plain
+# build (x86-vugcad.spec), the closehold alive line on the `wc` build (x86-vugcad-wc.spec, K2's gate legs 1-3). The
+# battery's zeolite metrics line can print before the typist has typed, so x86-test.spec's COMPLETE would end the run
+# under it. `UNAOS_VUGCADTYPIST` is arroyo-only (as UNAOS_INSTTYPIST): it arms the typist and picks the spec.
+if [ -n "${UNAOS_VUGCADTYPIST:-}" ]; then
+    if [ -n "${UNAOS_WC:-}" ]; then X86_TEST_SPEC="${WORKSPACE_DIR}/scripts/specs/x86-vugcad-wc.spec"
+    else X86_TEST_SPEC="${WORKSPACE_DIR}/scripts/specs/x86-vugcad.spec"; fi
+fi
 
 # Ask the settled capture whether the run reached its end. Sets three globals for the caller:
 #   X86_TEST_VERDICT  complete | truncated | nosignal | unknown
@@ -5624,6 +5662,11 @@ x86_pick_capture_spec() {
     # line arms UNAOS_SELFHOST, whose arm below would skip the replay; this lane stubs the selfbuild staging and has its own spec.
     if [ -n "${UNAOS_ZENBOOKLANE:-}" ]; then
         X86_REPLAY_SPEC="$X86_ZENBOOK_SPEC"
+        return 0
+    fi
+    # VUGF2 C6: the VUGCAD typist leg replays the spec that ended it (X86_TEST_SPEC, set above from UNAOS_WC).
+    if [ -n "${UNAOS_VUGCADTYPIST:-}" ]; then
+        X86_REPLAY_SPEC="$X86_TEST_SPEC"
         return 0
     fi
     if [ -n "${UNAOS_SELFHOST:-}" ]; then
@@ -5891,6 +5934,71 @@ x86_install_typist() { # $1 = QMP port, $2 = the capture arroyo is about to writ
     echo "[typist] install sequence typed: install / install global 2 / install global 1 / install --gui + Enter + Enter" >&2
 }
 
+# VUGF2 review condition 3: K2's leg-3 ORDER, which a spec cannot state. The owner is read off leg 3's own
+# `[sysmenu] quit owner=<o> answer=asked` line (the one after `:: VUGCAD: closehold ready`), and that owner must have
+# NO `answer=killed` line after it, while the alive line must follow it. One verdict line, rc 1 on any miss.
+x86_vugcad_k2_order() { # $1 = the capture
+    awk '
+        index($0, ":: VUGCAD: closehold ready") { ready = 1 }
+        ready && !owner && index($0, "[sysmenu] quit owner=") && index($0, "answer=asked") {
+            split($0, f, "owner="); split(f[2], g, " "); owner = g[1]; next
+        }
+        owner && index($0, "[sysmenu] quit owner=" owner " ") && index($0, "answer=killed") { killed = 1 }
+        owner && index($0, ":: VUGCAD: closehold alive after_cancel_ms=4000 ::") { alive = 1 }
+        END {
+            ok = (owner != "" && !killed && alive)
+            printf(":: VUGCAD-K2: owner=%s asked=%d killed_after=%d alive=%d -> %s ::\n", owner == "" ? "-" : owner, owner != "", killed, alive, ok ? "PASS" : "FAIL")
+            exit ok ? 0 : 1
+        }' "$1"
+}
+
+# VUGF2 C6 (DESIGN §R2.9, §R3.3): the VUGCAD typist. Every burst holds on a line the previous one caused, as above.
+# Plain build (no UNAOS_WC): `login <name> <password>` with the LOGINST fixture's pair, read by awk out of the ONE
+# line that holds it (fs/users.rs `boot2_login_entry`) and never written a second time; hold on `logged in as`; then
+# `bg /apps/VUGCAD.ELF --selftest`. The pair appears only in this typist's transcript (target/vugcad-typist.log),
+# which is never copied into docs/dev/evidence.
+# `wc` build: K2's gate legs 1-3 (x86-vugcad-wc.spec): PULSE.ELF + Cmd-Q (killed at the bound), VUGCAD.ELF clean +
+# Cmd-Q (closed), VUGCAD.ELF --closehold + Cmd-Q (asked) and Esc (the sheet's Cancel). No login on this build.
+x86_vugcad_typist() { # $1 = QMP port, $2 = the capture arroyo is about to write, $3 = the verb's wall
+    local port="$1" log="$2" secs="$3" budget
+    budget=$(( secs > 40 ? secs - 20 : secs ))
+    local -a q=(python3 "${WORKSPACE_DIR}/scripts/qmp_type.py" --port "$port" --connect-timeout 900
+                --marker-log "$log" --marker-timeout "$budget" --char-delay 0.10 --postwait 0)
+    if [ -z "${UNAOS_WC:-}" ]; then
+        local pair
+        pair="$(awk -F'b"' 'index($0,"fn boot2_login_entry()") { split($2,n,"\""); split($3,w,"\""); print n[1] " " w[1]; exit }' \
+                "${WORKSPACE_DIR}/crates/kernel/src/fs/users.rs")"
+        [ -n "$pair" ] && [ "${pair#* }" != "$pair" ] || { echo "[typist] no login pair read from fs/users.rs boot2_login_entry — nothing typed" >&2; return 1; }
+        "${q[@]}" --marker '[crispy] theme=' --marker ':: zeolite: resolver bound :53' \
+                  --wait 4 --text "login ${pair}" --enter || return $?
+        # The marker check (2026-12-14, this tree) found the LOGINST seed does not land on a FAT root
+        # (`:: LOGIN: users+session -> FAIL — create_user reason=volume volume=el0-fat`), so `logged in as` may never
+        # print. Hold on it for 30 s; on a miss say so here and launch anyway: the selftest's save leg then names the
+        # surface it got, and the spec's pins (not this typist) decide.
+        "${q[@]}" --marker-timeout 30 --marker 'logged in as' --wait 2 --text 'bg /apps/VUGCAD.ELF --selftest' --enter \
+          || { echo "[typist] 'logged in as' not on the wire within 30 s — launching without a session" >&2
+               "${q[@]}" --wait 1 --text 'bg /apps/VUGCAD.ELF --selftest' --enter || return $?; }
+        echo "[typist] vugcad sequence typed: login / bg /apps/VUGCAD.ELF --selftest" >&2
+        return 0
+    fi
+    # leg 1: an app that never reads CLOSE_REQ. Held on the same pair as the plain build, AFTER the boot battery: on the
+    # wc build the battery opens and focuses its own windows (wmtest, Activity, Settings, ...) for minutes — a burst held
+    # on `[crispy] theme=` alone (+14 s) was typed into the battery and launched nothing (2026-12-14, 83f1b2f15), and the
+    # battery was still running at 240 s (5470+ lines) when the pair had not yet printed. Run this leg with a wall that
+    # outlasts the battery (`./arroyo test 480`).
+    "${q[@]}" --marker '[crispy] theme=' --marker ':: zeolite: resolver bound :53' \
+              --wait 4 --text 'bg /apps/PULSE.ELF' --enter || return $?
+    "${q[@]}" --wait 6 --chord meta_l,q || return $?
+    # leg 2: VUGCAD with a clean document exits on the request.
+    "${q[@]}" --marker 'answer=killed-after-ms=' --wait 3 --text 'bg /apps/VUGCAD.ELF' --enter || return $?
+    "${q[@]}" --marker '[vugcad] menu publish' --wait 4 --chord meta_l,q || return $?
+    # leg 3: VUGCAD with an unsaved edit: the sheet rises, Esc answers Cancel, the app stays.
+    "${q[@]}" --marker '[vugcad] close dirty=0 -> exit' --wait 3 --text 'bg /apps/VUGCAD.ELF --closehold' --enter || return $?
+    "${q[@]}" --marker ':: VUGCAD: closehold ready' --wait 4 --chord meta_l,q || return $?
+    "${q[@]}" --marker 'answer=asked' --wait 2 --chord esc || return $?
+    echo "[typist] vugcad K2 sequence typed: PULSE + Cmd-Q / VUGCAD + Cmd-Q / VUGCAD --closehold + Cmd-Q + Esc" >&2
+}
+
 # ── INSTALL4 (rmbp-ledger B619): the SSD verb, typed — `install ssd --dry-run`, then the write ──────────────────
 # The partition legs above never typed `install ssd`, never wrote a SATA disk through the verb and never booted off
 # one (docs/dev/evidence/install4/AUDIT.md row 14). This typist drives the verb on a build whose ONLY SATA target is
@@ -5933,6 +6041,7 @@ test_x86_64() {
     build_user_una_x86      # UNAMETAL (SR90): target/UNA-X86.ELF — staged as APPS/UNA.ELF
     build_user_aether_x86  # AETHERMETAL (SR66): target/AETHER-X86.ELF — staged as APPS/AETHER.ELF (+ system/doc/welcome.html)
     build_user_stria_x86   # STRIAMETAL (SR139): target/STRIA-X86.ELF — staged as APPS/STRIA.ELF
+    build_user_vugcad_x86  # VUGF2: target/VUGCAD-X86.ELF — staged as APPS/VUGCAD.ELF
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
@@ -5945,7 +6054,7 @@ test_x86_64() {
     # start). The shooter runs in the background: it retries the QMP connect while the builder
     # compiles, waits UNAOS_QMP_WAIT (default secs-3) after QEMU appears, then dumps — inside the
     # builder's kill window. `|| true` guards keep this additive under `set -e`.
-    local qmp_pid="" qmp_port="" typist_pid="" ptr_pid="" inst_pid="" rel_pid=""
+    local qmp_pid="" qmp_port="" typist_pid="" ptr_pid="" inst_pid="" rel_pid="" vugcad_pid=""
     # XHCIKBD (B45): the burst typist rides the SAME QMP socket as the shooter — one port, one
     # `-qmp` in UNAOS_QEMU_EXTRA, armed when either consumer wants it. Never a second QMP path.
     # XHCIHUB (SMALLFIX2): the POINTER typist is the third consumer of that one socket, and is
@@ -5956,7 +6065,7 @@ test_x86_64() {
     # connect for its whole `--connect-timeout` and types nothing.
     # PTRLANE is the FIFTH consumer of that one socket, named here for the reason the fourth was.
     if [ -n "${UNAOS_QMP_SHOT:-}" ] || [ -n "${UNAOS_XHCIKBD:-}" ] || [ -n "${UNAOS_XHCIHUB:-}" ] \
-       || [ -n "${UNAOS_INSTTYPIST:-}" ] || [ -n "${UNAOS_PTRLANE:-}" ]; then
+       || [ -n "${UNAOS_INSTTYPIST:-}" ] || [ -n "${UNAOS_PTRLANE:-}" ] || [ -n "${UNAOS_VUGCADTYPIST:-}" ]; then   # VUGF2 C6: the VUGCAD typist is the sixth consumer
         qmp_port="${UNAOS_QMP_PORT:-4464}"
         while lsof -iTCP:"$qmp_port" -sTCP:LISTEN >/dev/null 2>&1; do qmp_port=$((qmp_port + 1)); done
         export UNAOS_QEMU_EXTRA="${UNAOS_QEMU_EXTRA:-} -qmp tcp:127.0.0.1:${qmp_port},server,nowait"
@@ -6156,6 +6265,14 @@ test_x86_64() {
         inst_pid=$!
         echo -e "${COLOR_YELLOW}⚡ INSTALLTYPIST armed: port ${qmp_port}, 4 typed commands + 2 Enters, each held on a witness line the previous one printed; transcript -> target/install-typist.log${COLOR_RESET}"
     fi
+    # VUGF2 C6: the VUGCAD typist. Sidecar removed first and unconditionally (the PTRPRESS rule above).
+    rm -f "${WORKSPACE_DIR}/target/vugcad-typist.log"
+    if [ -n "${UNAOS_VUGCADTYPIST:-}" ]; then
+        x86_vugcad_typist "$qmp_port" "$SERIAL_LOG" "$secs" \
+            2> "${WORKSPACE_DIR}/target/vugcad-typist.log" &
+        vugcad_pid=$!
+        echo -e "${COLOR_YELLOW}⚡ VUGCADTYPIST armed: port ${qmp_port}, $([ -n "${UNAOS_WC:-}" ] && echo "K2 legs 1-3 (wc)" || echo "login + bg /apps/VUGCAD.ELF --selftest"); spec ${X86_TEST_SPEC##*/}; transcript -> target/vugcad-typist.log${COLOR_RESET}"
+    fi
 
     echo -e "${COLOR_CYAN}⚡ Headless x86_64 test (${secs}s). Serial -> ${SERIAL_LOG}${COLOR_RESET}"
     rm -f "$SERIAL_LOG"
@@ -6174,6 +6291,7 @@ test_x86_64() {
     if [ -n "$ptr_pid" ]; then wait "$ptr_pid" 2>/dev/null || true; fi  # XHCIHUB — reaped like its two siblings; its exit code is for the transcript, the VERDICT is the wire's.
     if [ -n "$rel_pid" ]; then wait "$rel_pid" 2>/dev/null || true; fi   # PTRLANE — reaped like its siblings; a typist that never saw its markers moved nothing, and x86-ptr.spec reds on the counts that never printed.
     if [ -n "$inst_pid" ]; then wait "$inst_pid" 2>/dev/null || true; fi # INSTALLTYPIST — reaped like the three above. A typist that broke mid-chain leaves its markers unmet and the spec replay reds on the pins that never printed; the transcript says which burst stopped.
+    if [ -n "$vugcad_pid" ]; then wait "$vugcad_pid" 2>/dev/null || true; fi # VUGF2 C6: reaped like INSTALLTYPIST's
     # QEMU-FAST, SR7's owed half, now paid: `test` no longer sits out a blind wall. The wall lives
     # in builder/src/main.rs (the builder owns this QEMU, not this script), so the WAIT was plumbed
     # through there — `qemu_test_wall` runs the SAME `scripts/qemu_await.py` over the SAME spec the
@@ -6334,6 +6452,9 @@ test_x86_64() {
     if ! x86_spec_replay "$SERIAL_LOG"; then
         return 1
     fi
+    if [ -n "${UNAOS_VUGCADTYPIST:-}" ] && [ -n "${UNAOS_WC:-}" ] && ! x86_vugcad_k2_order "$SERIAL_LOG"; then
+        return 1
+    fi
     echo -e "${COLOR_GREEN}✅ Test run complete — the boot reached its last fixture (serial.log line ${X86_TEST_LINE}), the log is clean, and every pinned line of its spec is present. Full log saved at ${SERIAL_LOG}${COLOR_RESET}"
 }
 
@@ -6395,6 +6516,7 @@ USER_CHECK_MATRIX=(
   "user-blob-x86 x86_64  -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-blob-x86/user-blob-x86.ld"
   "user-stat     x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-stat/user-stat-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-vug      x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vug-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
+  "user-vug+cad  x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vugcad-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000 -C link-arg=--defsym=__una_stack_bytes=0x40000"
   "user-pulse    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-pulse/user-pulse-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-prefs    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-prefs/user-prefs-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-big      x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-big/user-big-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
@@ -6411,6 +6533,7 @@ USER_CHECK_MATRIX=(
   "user-elf      aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-elf/user-elf.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-stat     aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-stat/user-stat.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-vug      aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vug.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
+  "user-vug+cad  aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vugcad.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000 -C link-arg=--defsym=__una_stack_bytes=0x40000"
   "user-pulse    aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-pulse/user-pulse.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-lumen    aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-lumen/user-lumen.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-holocron aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-holocron/user-holocron.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
@@ -6434,6 +6557,7 @@ check_user_arch() {
     echo -e "${COLOR_YELLOW}⚡ Syntax Check: userspace (${_want})...${COLOR_RESET}"
     for _row in "${USER_CHECK_MATRIX[@]}"; do
         read -r _crate _arch _tgt _rustflags <<< "$_row"
+        local _feat=""; case "$_crate" in *+*) _feat="${_crate#*+}"; _crate="${_crate%%+*}" ;; esac   # VUGF2 C3: `crate+feature` checks that feature in its own target dir
         [ "$_arch" = "$_want" ] || continue
         _n=$((_n + 1))
         # `-` = take the crate's .cargo/config.toml default target; anything else is an explicit override.
@@ -6441,11 +6565,11 @@ check_user_arch() {
         [ "$_tgt" = "-" ] || _targ_arg="--target $_tgt"
         cd "$WORKSPACE_DIR/crates/$_crate"
         # `|| _rc=...` keeps set -e from aborting the loop; the failure is recorded and reported below.
-        if RUSTFLAGS="$_rustflags" cargo check --release -Z json-target-spec $_targ_arg; then
-            echo -e "${COLOR_GREEN}  ✅ ${_crate} (${_arch})${COLOR_RESET}"
+        if RUSTFLAGS="$_rustflags" cargo check --release -Z json-target-spec $_targ_arg ${_feat:+--features "$_feat" --target-dir "target/check-$_feat"}; then
+            echo -e "${COLOR_GREEN}  ✅ ${_crate}${_feat:++$_feat} (${_arch})${COLOR_RESET}"
         else
-            echo -e "${COLOR_RED}  ❌ ${_crate} (${_arch}) FAILED to compile${COLOR_RESET}"
-            _failed="${_failed} ${_crate}"
+            echo -e "${COLOR_RED}  ❌ ${_crate}${_feat:++$_feat} (${_arch}) FAILED to compile${COLOR_RESET}"
+            _failed="${_failed} ${_crate}${_feat:++$_feat}"
             _rc=1
         fi
     done
@@ -10103,6 +10227,7 @@ esp_x86() {
     build_user_una_x86      # UNAMETAL (SR90): target/UNA-X86.ELF — staged as APPS/UNA.ELF
     build_user_aether_x86  # AETHERMETAL (SR66): target/AETHER-X86.ELF — staged as APPS/AETHER.ELF (+ system/doc/welcome.html)
     build_user_stria_x86   # STRIAMETAL (SR139): target/STRIA-X86.ELF — staged as APPS/STRIA.ELF
+    build_user_vugcad_x86  # VUGF2: target/VUGCAD-X86.ELF — staged as APPS/VUGCAD.ELF
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
@@ -10154,6 +10279,7 @@ esp_x86() {
 # builder/src/vm_image.rs); no host mkfs/hdiutil. Writes ONLY to target/vm/ (never disturbs the
 # target/ state the test harness uses) and prints the image path + sha256.
 vm_image() {
+    rm -f "${WORKSPACE_DIR}/target/VUGCAD-X86.ELF"   # VUGF2 §C8: this recipe does not build VUGCAD; a stale one must not ride into its image
     # SOURCE-ALONG: the VM image's ESP is a FIXED 64 MiB FAT (vm_image.rs ESP_BYTES) built by
     # copying whatever sits in target/x86_64_esp — so a SRC.TGZ left there by an earlier esp-x86
     # would silently ride along and eat the budget. Media packaging for the VM image is out of this
@@ -10205,6 +10331,7 @@ vm_image() {
 # ESP is packaged first (so EFI/ + kernel.elf populate the volume), then builds a partitioned image
 # (MBR@LBA0 -> BPB) and a superfloppy (BPB@LBA0). Test with `UNAOS_FATIMG=1 ./arroyo test`.
 fat_img() {
+    rm -f "${WORKSPACE_DIR}/target/VUGCAD-X86.ELF"   # VUGF2 §C8: this recipe does not build VUGCAD; a stale one must not ride into its image
     # SOURCE-ALONG stays OFF for the FAT test fixtures: these are size-budgeted images (96 MiB FAT32,
     # 32 MiB FAT16) whose contents the kernel's read-only FAT tests enumerate — a multi-MiB SRC.TGZ
     # is neither wanted nor budgeted there. Also strip one left by a previous esp-x86 run.

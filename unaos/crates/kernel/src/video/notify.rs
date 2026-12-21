@@ -745,7 +745,7 @@ fn take_inbound(out: &mut [Note; IQ + 4]) -> usize {
     while k < 4 {
         let Some((title, line, ans)) = super::toast::take_full() else { break }; // REFUSALUI (B468): the poster's button rides along
         let app = crate::fs::appres::key_of_title(&title).unwrap_or_else(|| String::from("system"));
-        out[k] = match ans { Some((label, owner, token, ix)) => Note::make(app.as_bytes(), &title, &line, &label, ACT_ANSWER, &answer_arg(owner, token, ix)), None => Note::make(app.as_bytes(), &title, &line, b"", ACT_NONE, b"") };
+        out[k] = match ans { Some((label, owner, token, ix, tg)) => Note::make(app.as_bytes(), &title, &line, &label, ACT_ANSWER, &answer_arg(owner, token, ix, tg)), None => Note::make(app.as_bytes(), &title, &line, b"", ACT_NONE, b"") };
         k += 1;
     }
     if let Some(mut g) = INQ.try_lock() {
@@ -873,7 +873,12 @@ fn pass(now: u64) {
         }
     }
     if iact != 0 && CENTER_OPEN.load(Ordering::Relaxed) {
-        if let Some(k) = st.ring.iter().position(|n| n.seq == iact) {
+        if let Some(k) = st.ring.iter().position(|n| n.seq == iact).filter(|&k| answer_poster_of(&st.ring[k]).is_some_and(|(o, g)| super::dialog::toast_stale(o, g))) {
+            let n = st.ring.remove(k); // VUGF2 third read: a stale poster's entry leaves the Center, its button answers nobody
+            recount(&st.ring);
+            serial_println!("[notify] center stale-answer removed title={} left={}", s(n.title()), st.ring.len());
+            CENTER_STALE.store(true, Ordering::Relaxed);
+        } else if let Some(k) = st.ring.iter().position(|n| n.seq == iact) {
             st.ring[k].read = true;
             recount(&st.ring);
             let n = st.ring[k];
@@ -1237,24 +1242,41 @@ pub fn pane_leg() -> (bool, bool, bool) {
 
 // ── REFUSALUI (rmbp-ledger B468) — ACT_ANSWER answers the TOAST verb's poster ─────────────────────────────
 
-/// [`ACT_ANSWER`]'s `arg`: owner (8 LE) + token (4 LE) + button (1).
-fn answer_arg(owner: u64, token: u8, ix: u8) -> [u8; 13] {
-    let mut a = [0u8; 13];
+/// [`ACT_ANSWER`]'s `arg`: owner (8 LE) + token (4 LE) + button (1) + the poster's generation (8 LE, VUGF2 third read).
+fn answer_arg(owner: u64, token: u8, ix: u8, tg: u64) -> [u8; 21] {
+    let mut a = [0u8; 21];
     a[..8].copy_from_slice(&owner.to_le_bytes());
     a[8..12].copy_from_slice(&(token as u32).to_le_bytes());
     a[12] = ix;
+    a[13..21].copy_from_slice(&tg.to_le_bytes());
     a
+}
+
+/// VUGF2 third read: `(owner, generation)` of an [`ACT_ANSWER`] entry's poster; `None` for any other entry.
+fn answer_poster_of(n: &Note) -> Option<(u64, u64)> {
+    let a = n.arg();
+    if n.act != ACT_ANSWER || a.len() < 21 {
+        return None;
+    }
+    let (mut o, mut g) = ([0u8; 8], [0u8; 8]);
+    o.copy_from_slice(&a[..8]);
+    g.copy_from_slice(&a[13..21]);
+    Some((u64::from_le_bytes(o), u64::from_le_bytes(g)))
 }
 
 /// The card's button was pressed: the poster's answer goes down the dialog's own reply path.
 fn answer_poster(arg: &[u8]) -> &'static str {
-    if arg.len() < 13 {
+    if arg.len() < 21 {
         return "answer-none(no-poster)";
     }
-    let mut o = [0u8; 8];
+    let (mut o, mut g) = ([0u8; 8], [0u8; 8]);
     o.copy_from_slice(&arg[..8]);
-    let token = arg[8];
-    super::dialog::toast_answer(u64::from_le_bytes(o), token, arg[12]);
+    g.copy_from_slice(&arg[13..21]);
+    let (owner, tg) = (u64::from_le_bytes(o), u64::from_le_bytes(g));
+    if super::dialog::toast_stale(owner, tg) {
+        return "answer-stale(poster-gone)"; // VUGF2 third read: a dead tenant's button answers nobody (its card is already closed by the press)
+    }
+    super::dialog::toast_answer(owner, arg[8], arg[12], tg);
     "answered"
 }
 

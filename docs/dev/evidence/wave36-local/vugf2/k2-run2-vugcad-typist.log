@@ -1,0 +1,7 @@
+[qmp] waiting up to 220s for '[crispy] theme=' in /home/pmes/src/github.com/pmes/exec/vugf2/unaos/target/serial.log
+[qmp] marker '[crispy] theme=' seen at +14.0s
+[qmp] boot 20.0s, then type 'bg /apps/PULSE.ELF' (enter=True)
+[qmp] boot 6.0s, then type '' (enter=False)
+[qmp] chord 'meta_l,q' sent
+[qmp] waiting up to 220s for 'answer=killed-after-ms=' in /home/pmes/src/github.com/pmes/exec/vugf2/unaos/target/serial.log
+[qmp] marker 'answer=killed-after-ms=' not seen within 220s — nothing typed

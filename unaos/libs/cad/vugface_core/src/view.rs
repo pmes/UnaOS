@@ -436,7 +436,7 @@ impl<X: Face> View<X> {
         if click && d.action == Action::Pick {
             let was = self.picked;
             if let Some(r) = crate::study::click(self, x, y) { return r; } // VUGSTUDYFACE (SR1443): a pick step takes the face / point; on a result the click pins the reading
-            if X::click(self, x, y) { return true; } let h = self.hit(model, x, y); self.picked = h.map(|(_, t)| t); let dv = X::picked(self, model, h); // VUGFACEJOURNALSOLIDFAULT (SR572): a click on a corner `fault line N` selects N in the panel first; VUGFACEDEVIATIONPICK (SR543): the click's one hit also picks the map's vertex
+            if X::click(self, x, y) { return true; } let shown = self.design.shown(); let h = self.hit(shown.as_deref().unwrap_or(model), x, y); self.picked = h.map(|(_, t)| t); let hm = if shown.is_some() { self.hit(model, x, y) } else { h }; let dv = X::picked(self, model, hm); // VUGF2 C1: the click picks what is drawn (`render` draws `design.shown()`); the face's row keeps its hit on the model it passed // VUGFACEJOURNALSOLIDFAULT (SR572): a click on a corner `fault line N` selects N in the panel first; VUGFACEDEVIATIONPICK (SR543): the click's one hit also picks the map's vertex
             return self.picked != was || dv;
         }
         false
@@ -625,7 +625,7 @@ pub enum Input<'a> {
     Release { x: f64, y: f64 },
     /// The pointer moved.
     Move { x: f64, y: f64 },
-    /// The wheel (negative zooms in).
+    /// The wheel (negative zooms in); a face with detents sends [`WHEEL_DETENT_DY`] per detent.
     Wheel { dy: f64 },
     /// A pinch at (x, y): above 1 zooms in.
     Pinch { scale: f64, x: f64, y: f64 },
@@ -635,6 +635,11 @@ pub enum Input<'a> {
     /// The surface's size.
     Resize { w: u32, h: u32 },
 }
+
+/// VUGF2 C1: the wheel's `dy` for one detent of a wheel that clicks (the UnaOS ring's `INPUT_EV_WHEEL`, `+` away from
+/// the person): a detent away is `-WHEEL_DETENT_DY` (zooms in), toward is `+WHEEL_DETENT_DY` (zooms out). The value
+/// is the host's pixel scroll of one notch (open point R2-10); the step is `exp(dy * 0.01)`, clamped as [`View::wheel`].
+pub const WHEEL_DETENT_DY: f64 = 20.0;
 
 impl<X: Face> View<X> {
     /// One input through the face's order; true when the frame must be redrawn. The arms are the host face's

@@ -19,10 +19,11 @@
 //! * [`prefs`] — Principia reads (BUS_VERB_PREF_GET) and the whole Vein configuration in one call.
 //! * [`files`] (LUMENUX B348) — whole-file read / create / append over SYS_PATH_* or home-relative SYS_OPEN.
 //! * [`holocron`] (HOLOCRON2 B355) — the key from Holocron first (SecretGet over the bus, `keysource::decide`).
+//! * [`win`] (VUGF2 S3) — the window: create (the wish, then the legacy edge once), geometry by id, the present.
 //! * [`key`] — the key file: read only when it stats with an inode id (UnaFS); refused on FAT.
 //! * [`send`] / [`exchange_over`] — one exchange end to end: resolve, connect, TLS, encode, stream.
 //!
-//! BUSKEEPCRATE (LEDGER SR186): everything but `bus`, `drop`, `files`, `heap` and `sys` is feature `tls` (default on);
+//! BUSKEEPCRATE (LEDGER SR186): everything but `bus`, `drop`, `files`, `heap`, `sys` and `win` is feature `tls` (default on);
 //! a program that needs only its bus keep (STRIA.ELF) links `default-features = false` and no TLS crate.
 #![no_std]
 
@@ -49,6 +50,7 @@ pub mod sys;
 pub mod tls;
 #[cfg(feature = "tls")]
 pub mod trust;
+pub mod win; // VUGF2 S3: the ONE ring-3 window surface writer (create, geometry by id, RGBA / XRGB present)
 
 // BUSKEEPCRATE (SR186): everything below is the `tls` half (the exchange and its TLS setup), one cfg per item.
 #[cfg(feature = "tls")]

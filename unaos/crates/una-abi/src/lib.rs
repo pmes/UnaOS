@@ -3657,3 +3657,19 @@ const _: () = assert!(BUS_VERB_PREF_UNSET > BUS_VERB_SCROLL_SET && BUS_VERB_PREF
 /// Principia's ring-3 unset tag (the kernel client's relay of PREF_UNSET).
 pub const BUS_VERB_R3PREF_UNSET: u8 = 131;
 const _: () = assert!(BUS_VERB_R3PREF_UNSET == BUS_VERB_R3PREF_SET + 1 && BUS_VERB_R3PREF_UNSET < BUS_VERB_HOLOCRON_FIRST);
+// PATHREPLACE (VUGF2) — replace one file's contents in one step: a flag of SYS_PATH_WRITE.
+//   request  [path_len u16][flags u16 = PATH_W_REPLACE][rsv u32 = 0][offset u64 = 0][path]   (no data in the request)
+//   body     SYS_PATH_WRITE's 3rd and 4th arguments (pointer, length): the whole new contents
+//   return   >= 0  saved. bit 0 = PATH_REPLACE_PLAIN: the volume keeps no versions (a plain atomic replace).
+//                  bits 1.. = N, the oldest kept versions removed to make room (CommitStats::versions_dropped
+//                  across the call); the app says "the oldest N kept versions were removed to make room".
+//            PATH_REPLACE_IN_DOUBT  the save's commit could not be settled: the file may hold the old contents or the
+//                  new; the app says "<name> may or may not be on the disk", never "unchanged".
+//            any other negative errno: NOT saved and the file is unchanged (-ENOMEM, -ENOSPC, -EACCES, -EISDIR,
+//                  -EBUSY, -EIO, -EINVAL; -EINVAL for a valid path means the kernel has no PATH_W_REPLACE).
+pub const PATH_W_REPLACE: u16 = 1 << 5;
+const _: () = assert!(PATH_W_REPLACE & (PATH_W_TRUNC | PATH_W_MKDIRS | PATH_W_UNLINK | PATH_R_LIST | PATH_W_RENAME) == 0);
+pub const PATH_REPLACE_PLAIN: i64 = 1;
+pub const PATH_REPLACE_IN_DOUBT: i64 = EINPROGRESS;
+const _: () = assert!(PATH_REPLACE_IN_DOUBT < 0 && PATH_REPLACE_PLAIN == 1);
+pub const WIN_LEGACY_MAX_EDGE: u32 = 288;
