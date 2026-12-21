@@ -660,3 +660,51 @@ fn permit_frees_equals_what_drop_versions_reports() {
     assert_eq!(d.data_free_change, est.data_free_change, "the estimate and the act agree on an unchanged volume: {est:?} {d:?}");
     assert!(fs.fsck(false).unwrap().is_clean());
 }
+
+/// The review files' `full-versioned/fresh` volume (512 blocks; a 6-block doc with one 6-block version), swept over the
+/// room left. Without a permit: where `replace_fresh` itself first fits. Inside a permit listing the version: a NoSpace
+/// must have removed NOTHING (never a landed drop and then a short op), and a removal must be followed by a landing.
+/// Prints both thresholds, so what the charge refuses beyond what the op needs is a number, not an estimate.
+#[test]
+fn replace_fresh_on_the_review_volume_never_drops_then_refuses() {
+    let base = |left: u64| {
+        let mut fs = UnaFS::format(MemDevice::with_blocks(512), 0).unwrap();
+        let root = fs.superblock().root_inode;
+        let d = fs.create_file(root, "doc.txt".into()).unwrap();
+        fs.set_versioning(true);
+        fs.write_data(d, 0, &content(3, 6 * BLK)).unwrap();
+        fs.write_data(d, 0, &content(4, 6 * BLK)).unwrap();
+        fill_to(&mut fs, left);
+        (fs, root, d)
+    };
+    let attrs = BTreeMap::from([("owner".to_string(), AttributeValue::String("erin".into()))]);
+    let (mut bare, mut permitted, mut dropped_at) = (None, None, Vec::new());
+    for left in 0..=20u64 {
+        let (mut fs, root, _) = base(left);
+        if matches!(fs.replace_fresh(root, "doc.txt", &attrs, &content(8, 6 * BLK)), Replaced::Landed(_)) && bare.is_none() {
+            bare = Some(left);
+        }
+        let (mut fs, root, d) = base(left);
+        let listed = kept(&mut fs, &[d]);
+        let st0 = fs.commit_stats();
+        let r = fs.with_room_permit(RoomPermit::versions(listed.clone()), |fs| fs.replace_fresh(root, "doc.txt", &attrs, &content(8, 6 * BLK))).unwrap();
+        let st1 = fs.commit_stats();
+        let k = st1.versions_permitted - st0.versions_permitted;
+        match r {
+            Replaced::Landed(_) => {
+                permitted.get_or_insert(left);
+                if k > 0 {
+                    dropped_at.push(left);
+                }
+            }
+            Replaced::NotLanded { cause: FileSystemError::NoSpace, .. } => {
+                assert_eq!((k, st1.slot_writes_issued), (0, st0.slot_writes_issued), "left={left}: NoSpace after a drop");
+                assert_eq!(kept(&mut fs, &[d]), listed, "left={left}: NoSpace, and a listed version is gone");
+            }
+            o => panic!("left={left}: {o:?}"),
+        }
+    }
+    eprintln!("[fresh room] lands with no permit from left={bare:?}; inside a permit from left={permitted:?}; the drop ran at left={dropped_at:?}");
+    // zz_review4_faults.rs / zz_review5_faults.rs build their `full-versioned/fresh` scene at exactly this room.
+    assert_eq!((bare, permitted, dropped_at), (Some(7), Some(6), vec![6]));
+}

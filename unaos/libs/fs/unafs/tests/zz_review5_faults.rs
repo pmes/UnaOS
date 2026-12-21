@@ -529,11 +529,11 @@ fn scenes() -> Vec<Scene> {
     let (img, old, other) = base_full(6, 4);
     let new = pattern(8, 6 * BLK);
     v.push(Scene { name: "full-versioned/data-keep/auto", img: img.clone(), old: old.clone(), new: new.clone(), other: other.clone(), versioning: true, kind: Kind::DataAuto { keep: true } });
-    // UNAFSPERMIT (SR10262): CHANGED (not the reviewer's line): replace_fresh now KEEPS the replaced contents as a
-    // version and charges the carried ring, the parent's rewrite and ROOM_MARGIN_REPLACE_FRESH, so at 4 free blocks plus
-    // the one listed 6-block version the charge does not fit and the permit removes nothing (NoSpace, by design). The
-    // fresh scene leaves 10 free: still short of the charge without the drop, so its drop path is still exercised.
-    let (img, old, other) = base_full(6, 10);
+    // UNAFSPERMIT (SR10262): CHANGED (not the reviewer's line): the fresh scene leaves 6 free blocks, not 4. Measured by
+    // room_permit.rs `replace_fresh_on_the_review_volume_never_drops_then_refuses`: replace_fresh fits with no removal
+    // from 7 free, its charge is 12, so with the one listed 6-block version the permit makes the room at exactly 6
+    // (below it: NoSpace, nothing removed). 6 is the one value where this scene still runs the drop.
+    let (img, old, other) = base_full(6, 6);
     v.push(Scene { name: "full-versioned/fresh/auto", img, old, new, other, versioning: true, kind: Kind::FreshAuto });
     let (img, old, other) = base_full_v(6, 4, unafs::superblock::VERSION_INDEXED);
     v.push(Scene { name: "v6-full-versioned/data/auto", img: img.clone(), old: old.clone(), new: pattern(8, 6 * BLK), other: other.clone(), versioning: true, kind: Kind::DataAuto { keep: false } });
