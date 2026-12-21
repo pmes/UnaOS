@@ -36,6 +36,10 @@ pub(crate) const AARCH64_INTERIM_ROOM: usize = 16 << 20;
 /// `run_pcm` / `sound` chunk buffers and the live leg's sound ring. An under-estimate ends in the named oom.
 pub const SIDE: usize = 1 << 20;
 
+/// STRIAHOME (DEMUX-READ-SPANS SR1425): one cursor over a file read at an offset: demux_core's read-ahead, one window
+/// (`at::READ_AHEAD`) for each of a film's two tracks. The file itself is not held, so it is no part of an admission.
+pub const CURSOR: usize = 2 * demux_core::at::READ_AHEAD;
+
 static BRK0: AtomicUsize = AtomicUsize::new(0);
 /// The out-of-memory note: the request and the use when the last grow was refused (0 = none).
 pub static OOM_NEED: AtomicUsize = AtomicUsize::new(0);

@@ -29,6 +29,7 @@ use una_abi::{input_ev_payload, input_ev_type, INPUT_EV_CLOSE_REQ, INPUT_EV_KEY_
 
 use crate::edl::play::Tap;
 use crate::media::VDec;
+use crate::reader::Found;
 use crate::sys::{exit, now_ms, sleep_ms, sys};
 use crate::{budget, Line, Win, DIM, TESTF, VID_H, VID_W};
 
@@ -70,9 +71,9 @@ const A_CUT: i64 = RUN_TICKS + DISSOLVE;
 const A_RUNS: [(i64, i64); 2] = [(CUT_SRC, A_CUT), (IN_SRC + DISSOLVE, STEPS as i64 - A_CUT)];
 /// The sound mutation's shift (1 ms at 44.1 kHz): each reference span must differ from itself shifted by it (R2.7).
 const SHIFT: usize = 44;
-/// The room leg's override (review B4): over the reel's class (256 KiB), under the edit's need (~6.5 MiB measured).
+/// The room leg's override (review B4): over the reel's cost (its cursor, 64 KiB, and its table), under the edit's need (~6.5 MiB measured).
 const ROOM_EDIT: usize = 1 << 20;
-/// The reel leg's override: under the reel's class, so `Reels::load` refuses it by name before reading it.
+/// The reel leg's override: under the reel's cursor, so `Reels::load` refuses it by name before reading it.
 const ROOM_REEL: usize = 4096;
 /// The sentinel the live and room legs paint before they run (R2.7).
 const SENTINEL: u32 = 0x00FF00;
@@ -304,12 +305,12 @@ fn reference(reel: &Demuxer, tb: Timebase) -> Result<Ref, &'static str> {
     // the video: pts in presentation order, origin subtracted
     let vt = reel.video_track().cloned().ok_or("ref-no-video")?;
     let vi = reel.track_index(vt.id).ok_or("ref-no-video")?;
-    let mut pts: Vec<i64> = reel.track_samples(vi).map(|s| vt.to_ns(s.pts)).collect();
+    let mut pts: Vec<i64> = reel.try_track_samples(vi).map(|s| s.map(|s| vt.to_ns(s.pts))).collect::<Result<_, _>>().map_err(|_| "ref-read")?;
     pts.sort_unstable();
     let origin = *pts.first().ok_or("ref-no-video")?;
     let rel: Vec<i64> = pts.iter().map(|p| p - origin).collect();
     let key_of = |t_ns: i64| -> Result<usize, &'static str> {
-        let (_, k) = reel.keyframe_before(vi, origin + t_ns).ok_or("ref-no-key")?;
+        let (_, k) = reel.keyframe_at_or_before(vi, origin + t_ns).map_err(|_| "ref-read")?.ok_or("ref-no-key")?;
         rel.iter().position(|&r| r == k - origin).ok_or("ref-no-key")
     };
     let k1 = key_of(tb.to_ns(CUT_SRC))?;
@@ -343,7 +344,7 @@ fn reference(reel: &Demuxer, tb: Timebase) -> Result<Ref, &'static str> {
     let mut d = reel.share();
     let mut k = 0usize;
     while k <= top {
-        let Some(p) = d.next_packet() else { break };
+        let Some(p) = d.try_next_packet().map_err(|_| "ref-read")? else { break };
         if p.track != vt.id {
             continue;
         }
@@ -441,7 +442,7 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         return end(&film, &res, None);
     }
     let t_ref = now_ms();
-    let reel = match crate::sys::read_file(reel_path.as_bytes(), crate::FILE_CAP).ok().and_then(|b| Demuxer::open(b).ok()) {
+    let reel = match Found::new(&reel_path).ok().and_then(|f| f.open().ok()).and_then(|s| s.demux(budget::room(), true).ok()) {
         Some(d) => d,
         None => {
             res.fail("reel-path");
@@ -617,7 +618,7 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         *v = SENTINEL;
     }
     win.present();
-    // review B4: the room sits BETWEEN the reel's class (256 KiB) and the edit's need (~6.5 MiB), so the reel is
+    // review B4: the room sits BETWEEN the reel's cost and the edit's need (~6.5 MiB), so the reel is
     // admitted at load and the refusal must come from Player::open's own sum: its reason carries no `reel=`
     let refused = match crate::open_edl(win, &edl_path, Some(ROOM_EDIT), None) {
         Ok(_) => false,
@@ -635,7 +636,7 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
     if !(refused && dim) {
         res.fail("room");
     }
-    // review B4's second leg: under the reel's own class the per-reel admission (condition 4) refuses first, naming it
+    // review B4's second leg: under the reel's own cost the per-reel admission (condition 4) refuses first, naming it
     let reel_named = match crate::open_edl(win, &edl_path, Some(ROOM_REEL), None) {
         Ok(_) => false,
         Err(r) => r.reason.starts_with("over-room reel=STRIAREL "),

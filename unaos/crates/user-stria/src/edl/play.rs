@@ -78,7 +78,7 @@ pub struct Admission {
 }
 
 /// The parts the admission counts (R2.5, R4.3, R5.1, condition 4): `need`, the `slack` the core's raw counting leaves
-/// out of the class figures, and the bytes outside the core's budget (`files + runs * dec_state + SIDE`).
+/// out of the class figures, and the bytes outside the core's budget (`files + runs * (dec_state + CURSOR) + SIDE`).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Sums {
     pub need: usize,
@@ -87,7 +87,7 @@ pub struct Sums {
 }
 
 /// STRIAHOME review B1: THE edit's admission arithmetic, checked throughout (release builds wrap: overflow-checks
-/// off). `vids`: each reel's video `(w, h, bytes_per_px, pic_bytes)`; `files`: the reels' bytes by class; `prog`: the
+/// off). `vids`: each reel's video `(w, h, bytes_per_px, pic_bytes)`; `files`: the reels' cost (`Reel::cost`); `prog`: the
 /// programme size; `raster`: the caller's fitted raster. `None` on any overflow: refused by name, never admitted with a
 /// wrapped figure. SIZES are not judged here: RENDERGUARD (SR1400) is the core's — `Player::open` asks
 /// `Renderer::new` first, which refuses a stated side over `render::MAX_SOURCE_SIDE` as `Error::Size` (the app's own
@@ -118,7 +118,7 @@ pub fn sums(files: usize, vids: &[(u32, u32, usize, usize)], runs: usize, prog: 
             (core, add(c, mul(3, c - r4)?)?)
         }
     };
-    let outside = add(add(files, mul(runs, dec_state)?)?, budget::SIDE)?;
+    let outside = add(add(files, mul(runs, add(dec_state, budget::CURSOR)?)?)?, budget::SIDE)?;
     let need = add(outside, core)?;
     Some(Sums { need, slack, outside })
 }
@@ -127,7 +127,7 @@ pub fn sums(files: usize, vids: &[(u32, u32, usize, usize)], runs: usize, prog: 
 /// budget, dropped at once. `Error::Size` / `Error::Count` become the open's named refusals; any other error is
 /// `render-refused`, as the real open says it.
 pub fn guard_probe<S: render::Source>(tl: &Timeline, end: i64, src: &S) -> Result<(), Refusal> {
-    let opt = Options { rate: None, proxy: false, raster: Some((1, 1)), channels: Some(OUT_CH as u16) };
+    let opt = Options { rate: None, proxy: false, raster: Some((1, 1)), channels: Some(OUT_CH as u16), ..Options::default() };
     Renderer::new(tl, 0..end, src, src, Budget::bytes(0), opt).map(drop).map_err(render_refusal)
 }
 
@@ -199,7 +199,7 @@ impl Player {
         let tl: &Timeline = &st.timeline;
         let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
         let reels = Reels::load(tl, dir, given, room).map_err(|e| refuse(e.reason, e.say))?;
-        let files = reels.reels.iter().filter(|r| !given.is_some_and(|g| g.0 == r.path)).try_fold(0usize, |t, r| budget::class_checked(r.bytes).and_then(|c| t.checked_add(c)));
+        let files = reels.reels.iter().try_fold(0usize, |t, r| t.checked_add(r.cost));
         let end = tl.end_playing();
         let steps = timeline_core::schedule::schedule(&tl.playing(), 0..end, &reels).map_err(|e| refuse(alloc::format!("schedule-refused ({:?})", e), alloc::format!("schedule: {:?}", e)))?;
         // R4.3: R = 4 whenever a mix or a stack is scheduled, else the video tracks (at most 4)
@@ -239,7 +239,7 @@ impl Player {
         // review B3: the RENDER CORE maps every reel into the device's count (mono both sides, stereo as is, 5.1 by
         // ITU-R BS.775, STRIA-CHANNEL-MAP SR1393); `None` would keep a 5.1-only range at 6 channels. This one value
         // reaches `renderer()`, every restart and the self-test's offline leg.
-        let mut opt = Options { rate: None, proxy: false, raster, channels: Some(OUT_CH as u16) };
+        let mut opt = Options { rate: None, proxy: false, raster, channels: Some(OUT_CH as u16), ..Options::default() };
         let mut r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(render_refusal)?;
         if let Some((rate, _)) = r.format() {
             if !(AUDIO_RATE_MIN..=AUDIO_RATE_MAX).contains(&rate) {
@@ -415,7 +415,8 @@ impl Player {
                 };
                 match res {
                     Ok(Sound::Wrote(_)) => continue,
-                    Ok(Sound::Full) => break,
+                    // LIVEGROW (SR1431): no reel here grows (`Source::growth` is the default Fixed), so Waiting is not met
+                    Ok(Sound::Full) | Ok(Sound::Waiting { .. }) => break,
                     Ok(Sound::End) => {
                         self.sound_end = true;
                         break;

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The Architect & Una
 //
 // STRIAHOME C4 (LEDGER SR10270; DESIGN-CUT0-CUT1.md R2.2): the render core's `Source` in ring 3 — the reels behind an EDL,
-// read off the volume and demuxed ONCE each (demux_core; a run takes a `Demuxer::share`, one parse, no byte copy), the
+// read at an offset (reader.rs) and demuxed ONCE each (demux_core; a run takes a `Demuxer::share`, one parse), the
 // pictures decoded by the app's ONE codec match (`media::VDec::decode_pic`), the sound by audio_core's container door
 // (`container::open_demuxed` + its own seek, which primes the decoder itself), the title cards drawn by font_core over
 // DejaVu off the volume (the font8x8 grid when none is staged). Image sequences are refused by name in Cut 1 (ring 3
@@ -19,6 +19,7 @@ use timeline_core::render::{AudioFacts, AudioRun, Error, Event, Facts, Picture, 
 use timeline_core::{Kind, SourceId, SourceIndex, Timebase, Timeline, TitleStyle};
 
 use crate::media::{self, Planes, VDec};
+use crate::reader::{seek, table_cost, Found};
 use crate::Line;
 
 /// A picture the core holds: the planes behind one `Rc`, so `peeked` / `last` clones never copy them.
@@ -60,13 +61,14 @@ pub struct AInfo {
     pub plays: bool,
 }
 
-/// One movie reel: its file, read and demuxed once.
+/// One movie reel: its file, opened and demuxed once, read as it plays (reader.rs).
 pub struct Reel {
     pub id: SourceId,
     pub name: String,
     /// The file the reel resolved to (`<dir>/<reel>.MP4|.WEBM|.MKV|.WAV`, the first that exists).
     pub path: String,
-    pub bytes: usize,
+    /// What it takes before any picture is decoded: `Found::cost` and the expanded sample table (0 for a shared reel).
+    pub cost: usize,
     pub demux: Demuxer,
     pub video: Option<VInfo>,
     pub audio: Option<AInfo>,
@@ -90,9 +92,9 @@ fn err(reason: String, say: String) -> OpenErr {
     OpenErr { reason, say }
 }
 
-fn origin(d: &Demuxer, i: usize) -> i64 {
-    let tb = d.tracks()[i].timebase;
-    d.track_samples(i).map(|s| tb.to_ns(s.pts)).min().unwrap_or(0)
+/// The track's earliest presentation time (ns); a table that would not read is the refusal, never 0.
+fn origin(d: &Demuxer, i: usize) -> Result<i64, demux_core::Error> {
+    Ok(d.first_pts(i)?.map_or(0, |p| d.tracks()[i].timebase.to_ns(p)))
 }
 
 /// Nanoseconds of `k` frames at `rate` (floor).
@@ -110,7 +112,10 @@ fn preroll(d: &Demuxer, t: &Track) -> u32 {
         Codec::Aac => audio_core::aac::Asc::parse(&t.config).map_or(1024, |a| if a.sbr { 2048 } else { 1024 }),
         Codec::Mp3 => {
             let i = d.track_index(t.id);
-            let first = i.and_then(|i| d.track_samples(i).next()).map(|s| d.sample_data(s));
+            let first = i.and_then(|i| d.sample(i, 0).ok().flatten()).and_then(|s| {
+                let mut b = Vec::new();
+                d.read_sample(&s, &mut b).ok().map(|_| b)
+            });
             first
                 .filter(|b| b.len() >= 4)
                 .and_then(|b| audio_core::mp3::Header::parse(u32::from_be_bytes([b[0], b[1], b[2], b[3]])))
@@ -123,13 +128,13 @@ fn preroll(d: &Demuxer, t: &Track) -> u32 {
 impl Reels {
     /// The reels of `tl`, beside the EDL at `dir`; `given` is a reel file already read and demuxed by the caller
     /// (`(path, demuxer)`: the self-test's one read of its reel), shared rather than read twice.
-    /// `room`: the open's room (budget.rs). STRIAHOME review condition 4: each reel's `class(stat size)` is admitted
-    /// against it, summed, BEFORE the reel is read, so a multi-reel EDL is refused by name (`over-room`) rather than met
+    /// `room`: the open's room (budget.rs). STRIAHOME review condition 4: what each reel takes (`Found::cost`: a cursor;
+    /// its class too where the kernel makes it be held whole) is admitted against it, summed, BEFORE the reel is read, so a multi-reel EDL is refused by name (`over-room`) rather than met
     /// by x86's APPFAULT kill or an oom. A stated size is the core's to judge (RENDERGUARD SR1400, `play::guard_probe`);
     /// `media::pic_cost` here is checked (an overflow is `usize::MAX`, over any room).
     pub fn load(tl: &Timeline, dir: &str, given: Option<(&str, &Demuxer)>, room: usize) -> Result<Reels, OpenErr> {
         let mut reels = Reels { tb: tl.tb, reels: Vec::new(), titles: None };
-        let mut files = 0usize; // the reels read so far, by class
+        let mut files = 0usize; // the reels opened so far, by cost
         for s in &tl.sources {
             if s.title.is_some() {
                 continue; // a title is no file: `title` draws it
@@ -138,9 +143,8 @@ impl Reels {
                 return Err(err(alloc::format!("sequence-unsupported reel={}", s.reel), alloc::format!("Reel {} is an image sequence: not read in this version.", s.reel)));
             }
             let mut codes = alloc::string::String::new(); // each probe's refusal, for the reason line
-            let mut size = 0u64;
             let found = [".MP4", ".WEBM", ".MKV", ".WAV"].iter().map(|x| alloc::format!("{}/{}{}", dir, s.reel, x)).find(|p| match crate::sys::stat_size(p.as_bytes()) {
-                Ok(n) => { size = n; true }
+                Ok(_) => true,
                 Err(e) => { codes.push_str(&alloc::format!("{}{}", if codes.is_empty() { "" } else { "," }, e)); false }
             });
             let Some(path) = found else {
@@ -150,50 +154,61 @@ impl Reels {
                 }
                 return Err(err(alloc::format!("reel-missing reel={} codes={}", s.reel, codes), alloc::format!("No file for reel {} beside the EDL.", s.reel)));
             };
-            let (demux, bytes) = match given.filter(|g| g.0 == path) {
-                Some((_, d)) => (d.share(), d.bytes().len()),
+            let (demux, cost) = match given.filter(|g| g.0 == path) {
+                Some((_, d)) => (d.share(), 0),
                 None => {
-                    // condition 4: this reel's class against the room, with the reels already read, before reading it
-                    let total = usize::try_from(size).ok().and_then(crate::budget::class_checked).and_then(|c| c.checked_add(files));
-                    match total {
-                        Some(t) if t <= room => files = t,
-                        _ => {
-                            let need = total.unwrap_or(usize::MAX);
-                            return Err(err(
-                                alloc::format!("over-room reel={} need_kib={} room_kib={}", s.reel, need / 1024, room / 1024),
-                                alloc::format!("The edit's reels need {} KiB before playing; the room is {} KiB.", need / 1024, room / 1024),
-                            ));
-                        }
+                    // condition 4: this reel's cost against the room, with the reels already open, before reading it
+                    let over = |need: usize| err(
+                        alloc::format!("over-room reel={} need_kib={} room_kib={}", s.reel, need / 1024, room / 1024),
+                        alloc::format!("The edit's reels need {} KiB before playing; the room is {} KiB.", need / 1024, room / 1024),
+                    );
+                    let unread = |e: i64| err(alloc::format!("reel-read reel={} code={}", s.reel, e), alloc::format!("Could not read {} (code {}).", path, e));
+                    let found = Found::new(&path).map_err(unread)?;
+                    let cost = found.cost();
+                    let need = files.saturating_add(cost);
+                    if need > room {
+                        return Err(over(need));
                     }
-                    let b = crate::sys::read_file(path.as_bytes(), crate::FILE_CAP).map_err(|e| err(alloc::format!("reel-read reel={} code={}", s.reel, e), alloc::format!("Could not read {} (code {}).", path, e)))?;
-                    let n = b.len();
-                    let d = if demux_core::wav::is_wav(&b) { Demuxer::open_wav(b) } else { Demuxer::open(b) };
-                    (d.map_err(|e| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e)))?, n)
+                    let d = found.open().map_err(unread)?.demux(room, true);
+                    let d = d.map_err(|e| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e)))?;
+                    let cost = cost.saturating_add(table_cost(&d));
+                    files = files.saturating_add(cost);
+                    if files > room {
+                        return Err(over(files));
+                    }
+                    (d, cost)
                 }
             };
-            let video = demux.video_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))).map(|(i, t)| {
-                let o = origin(&demux, i);
-                VInfo { pic_bytes: media::pic_cost(&t.codec, &t.config, t.width, t.height), i, track: t, origin: o }
-            });
-            let audio = demux.audio_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))).map(|(i, t)| {
-                let plays = audio_core::container::plays(demux.format(), &t.codec);
-                // rate and channels from audio_core's own view of the stream (one probe open, dropped), else the container's
-                let (rate, channels) = if plays {
-                    audio_core::container::open_demuxed(demux.share()).map(|src| {
-                        let inf = src.info();
-                        (inf.rate, inf.channels)
-                    })
-                    .unwrap_or((t.sample_rate, t.channels))
-                } else {
-                    (t.sample_rate, t.channels)
-                };
-                AInfo { i, origin: origin(&demux, i), rate, channels, preroll: preroll(&demux, &t), plays }
-            });
+            let table = |e: demux_core::Error| err(alloc::format!("reel-table reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e));
+            let video = match demux.video_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))) {
+                Some((i, t)) => {
+                    let o = origin(&demux, i).map_err(table)?;
+                    Some(VInfo { pic_bytes: media::pic_cost(&t.codec, &t.config, t.width, t.height), i, track: t, origin: o })
+                }
+                None => None,
+            };
+            let audio = match demux.audio_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))) {
+                Some((i, t)) => {
+                    let plays = audio_core::container::plays(demux.format(), &t.codec);
+                    // rate and channels from audio_core's own view of the stream (one probe open, dropped), else the container's
+                    let (rate, channels) = if plays {
+                        audio_core::container::open_demuxed(demux.share()).map(|src| {
+                            let inf = src.info();
+                            (inf.rate, inf.channels)
+                        })
+                        .unwrap_or((t.sample_rate, t.channels))
+                    } else {
+                        (t.sample_rate, t.channels)
+                    };
+                    Some(AInfo { i, origin: origin(&demux, i).map_err(table)?, rate, channels, preroll: preroll(&demux, &t), plays })
+                }
+                None => None,
+            };
             let mut l = Line::new(b":: STRIA: edl reel ");
             l.put(s.reel.as_bytes()).put(b" path=").put(path.as_bytes()).put(b" v=").put(video.as_ref().map_or("none", |v| media::tok(&v.track.codec)).as_bytes());
             l.put(b" a=").put(demux.audio_track().map_or("none", |t| media::tok(&t.codec)).as_bytes()).put(b" ::");
             l.wire();
-            reels.reels.push(Reel { id: s.id, name: s.reel.clone(), path, bytes, demux, video, audio, said_stand_in: false });
+            reels.reels.push(Reel { id: s.id, name: s.reel.clone(), path, cost, demux, video, audio, said_stand_in: false });
         }
         Ok(reels)
     }
@@ -237,7 +252,8 @@ impl VideoRun for VRun {
     type Pic = Pic;
     fn pull(&mut self) -> Result<Option<Pic>, Error> {
         loop {
-            let Some(p) = self.dmx.next_packet() else { break };
+            // a read fault is the run's error (`edl stop`), never its end
+            let Some(p) = self.dmx.try_next_packet().map_err(|e| Error::Demux(alloc::format!("{}", e)))? else { break };
             if p.track != self.track.id {
                 continue;
             }
@@ -354,7 +370,7 @@ impl Source for Reels {
         let r = self.get(src).ok_or(Error::NoSource(src))?;
         let v = r.video.as_ref().ok_or(Error::NoStream(src, Kind::Video))?;
         let mut dmx = r.demux.share();
-        dmx.seek_track(v.i, v.origin + key_ns);
+        seek(&mut dmx, v.i, v.origin + key_ns).map_err(|e| Error::Demux(alloc::format!("{}", e)))?;
         let (track, origin) = (v.track.clone(), v.origin);
         let dec = match VDec::new(&track) {
             Ok(d) => Some(d),

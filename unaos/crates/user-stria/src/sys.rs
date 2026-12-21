@@ -2,8 +2,8 @@
 // Copyright (C) 2026 The Architect & Una
 //
 // STRIAMETAL (SR139): the syscall stubs and the file read — user-aether's sys.rs (AETHERMETAL SR66) shape, with the
-// file sized by SYS_STAT first so a media file is read into ONE allocation (a growing Vec would hold two size classes
-// of a large file at once). x86_64: the kernel's `sysretq` tail scrubs rdi/rsi/rdx/r8/r9/r10 on every return, so all
+// file sized by SYS_STAT first so a whole-file read is ONE allocation (a growing Vec would hold two size classes of a
+// large file at once). x86_64: the kernel's `sysretq` tail scrubs rdi/rsi/rdx/r8/r9/r10 on every return, so all
 // are declared clobbered.
 //
 // FILES. `SYS_PATH_READ` (59, absolute paths through the kernel VFS; `stria` implies `selfdiag`, which serves it on
@@ -70,8 +70,21 @@ pub fn exit(code: u64) -> ! {
     }
 }
 
+/// What `SYS_STAT` says a file is: its size, and its id and mtime (0 where the volume states none).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Stat {
+    pub size: u64,
+    pub id: u64,
+    pub mtime: u64,
+}
+
 /// `SYS_STAT(path)`: the file's size, or -errno (a directory is -EISDIR).
 pub fn stat_size(path: &[u8]) -> Result<u64, i64> {
+    stat(path).map(|s| s.size)
+}
+
+/// `SYS_STAT(path)`, or -errno (a directory is -EISDIR).
+pub fn stat(path: &[u8]) -> Result<Stat, i64> {
     let mut st = [0u8; USER_STAT_LEN];
     let mut r = sys(SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0);
     let mut again = 0u64; // STRIAHOME: an -EIO/-EBUSY/-EAGAIN is asked again (read_file's rule); -ENOENT is an answer
@@ -86,7 +99,11 @@ pub fn stat_size(path: &[u8]) -> Result<u64, i64> {
     if u32::from_le_bytes([st[0], st[1], st[2], st[3]]) == 1 {
         return Err(una_abi::EISDIR);
     }
-    Ok(u64::from_le_bytes([st[8], st[9], st[10], st[11], st[12], st[13], st[14], st[15]]))
+    let word = |o: usize| u64::from_le_bytes([st[o], st[o + 1], st[o + 2], st[o + 3], st[o + 4], st[o + 5], st[o + 6], st[o + 7]]);
+    let flags = u32::from_le_bytes([st[4], st[5], st[6], st[7]]);
+    let id = if flags & una_abi::STAT_HAS_ID != 0 { word(16) } else { 0 };
+    let mtime = if flags & una_abi::STAT_HAS_MTIME != 0 { word(24) } else { 0 };
+    Ok(Stat { size: word(8), id, mtime })
 }
 
 /// `SYS_PATH_READ` once: bytes read (0 = EOF) or -errno.
@@ -106,7 +123,22 @@ fn path_read(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
 /// How many times one chunk is asked again after a refusal (20, 40, … ms apart: 720 ms at most per chunk).
 const READ_RETRIES: u64 = 8;
 
-/// Read a whole file of at most `max` bytes. `Err(code)`: the first refusal (-E2BIG when it is over `max`).
+/// `SYS_PATH_READ` at `offset` (at most PATH_IO_MAX bytes), a transient refusal asked again: bytes read (0 = EOF) or
+/// -errno. STRIAHOME: x86 QEMU's usb stick answered -EIO mid-file while the xHCI loan was held (runs-cut1.txt run 8), so
+/// it is asked again at the same offset, a bounded number of times. Review condition 10: only -EIO / -EBUSY / -EAGAIN
+/// are asked again (`stat`'s rule); -ENOENT, -EINVAL … are answers.
+pub fn read_chunk(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
+    let mut r = path_read(path, offset, out);
+    let mut again = 0u64;
+    while (r == una_abi::EIO || r == una_abi::EBUSY || r == una_abi::EAGAIN) && again < READ_RETRIES {
+        again += 1;
+        sleep_ms(20 * again);
+        r = path_read(path, offset, out);
+    }
+    r
+}
+
+/// Read a whole file of at most `max` bytes (an EDL, a font, a manifest; a media file is read through reader.rs). `Err(code)`: the first refusal (-E2BIG when it is over `max`).
 pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
     // `exact`: the size is the file's, from stat; else (no SYS_STAT) `size` is only a bound and EOF ends the file
     let (size, exact) = match stat_size(path) {
@@ -124,16 +156,7 @@ pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
     let mut n = 0usize;
     while n < size {
         let step = PATH_IO_MAX.min(size - n);
-        let mut r = path_read(path, n as u64, &mut v[n..n + step]);
-        // STRIAHOME: a transient refusal (x86 QEMU's usb stick answered -EIO mid-file while the xHCI loan was
-        // held, runs-cut1.txt run 8) is asked again at the same offset, a bounded number of times. Review condition
-        // 10: only -EIO / -EBUSY / -EAGAIN are asked again (stat_size's rule); -ENOENT, -EINVAL … are answers.
-        let mut again = 0u64;
-        while (r == una_abi::EIO || r == una_abi::EBUSY || r == una_abi::EAGAIN) && again < READ_RETRIES {
-            again += 1;
-            sleep_ms(20 * again);
-            r = path_read(path, n as u64, &mut v[n..n + step]);
-        }
+        let r = read_chunk(path, n as u64, &mut v[n..n + step]);
         if r < 0 {
             if n == 0 && r == ENOSYS {
                 return read_open(path, max, if exact { Some(size) } else { None });

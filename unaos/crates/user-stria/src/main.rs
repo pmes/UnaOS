@@ -43,8 +43,8 @@
 // and, under the kernel's `stria`, fs/assoc.rs puts STRIA.ELF first among their registrants, so a Quarry double-click
 // opens the file here (the path arrives in the mailbox: `notice_path`).
 //
-// HEAP. The file is read whole (SYS_STAT-sized, one allocation, at most FILE_CAP) and a picture's decoder state is
-// budgeted per codec (media.rs `bytes_per_px`): file (its class) + frames + budget::SIDE over budget::room() (STRIAHOME
+// HEAP. The file is read as it plays, at an offset (reader.rs: demux_core's `ReadAt`; at most FILE_CAP), and a picture's
+// decoder state is budgeted per codec (media.rs `bytes_per_px`): cursors + sample table + frames + budget::SIDE over budget::room() (STRIAHOME
 // C3: THE one budget rule, budget.rs; the room is the capacity less the heap's live bytes) is refused BY NAME on the
 // window and the wire before any decoder exists.
 //
@@ -62,6 +62,7 @@ mod budget;
 mod edl;
 mod heap;
 mod media;
+mod reader;
 mod selftest;
 mod sys;
 mod ui;
@@ -70,6 +71,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use demux_core::Demuxer;
 use media::{Out, Sound, VDec};
+use reader::{Found, Src};
 use sys::{exit, now_ms, sleep_ms, sys, write};
 use una_abi::{
     input_ev_payload, input_ev_type, input_ev_xy, AUDIO_POS_PLAYED, AUDIO_POS_UNDERRUNS, AUDIO_WRITE_MAX, BUS_FRAME_MAX, BUS_HDR_LEN, BUS_KIND_REPLY,
@@ -89,7 +91,8 @@ pub const BAR_H: i32 = 28;
 /// The video rect.
 pub const VID_W: usize = MAX_W as usize;
 pub const VID_H: usize = (MAX_H - BAR_H) as usize;
-/// The largest file read whole (the heap's top size class is 32 MiB).
+/// The largest file opened. It bounds a whole read (the heap's top size class is 32 MiB) and, for a media file read at an
+/// offset, the walk and the sample table of an open that expands one (Matroska, a fragmented MP4): QUEUE STRIAFILECAP.
 pub const FILE_CAP: usize = 24 << 20;
 /// How long the picture holds for the sound's stream to run.
 const AUDIO_WAIT_MS: u64 = 2_000;
@@ -319,6 +322,10 @@ pub struct Session {
     // the sound
     sound: Option<Sound>,
     share: Option<Demuxer>,
+    /// The file read at an offset: its first fault fails the end line (`read-fault`), whichever half met it.
+    file: Option<alloc::sync::Arc<reader::FileAt>>,
+    /// The picture's packets stopped on an error, not at the end.
+    cut: bool,
     pub handle: i64,
     stream_ms: u64,
     base_ms: u64,
@@ -363,15 +370,18 @@ impl Session {
     /// Read, budget, demux and open the decoders of `path`.
     pub fn open(path: &str) -> Result<Session, Refusal> {
         let room = budget::room(); // before the read: the file is one of the parts admitted
-        let bytes = match sys::read_file(path.as_bytes(), FILE_CAP) {
-            Ok(b) if !b.is_empty() => b,
-            Ok(_) => return Err(refuse(String::from("empty-file"), String::from("The file is empty."))),
-            Err(e) if e == una_abi::E2BIG => {
-                return Err(refuse(alloc::format!("over-file-cap cap_kib={}", FILE_CAP / 1024), alloc::format!("Over the {} MiB file cap.", FILE_CAP >> 20)))
+        let unread = |e: i64| {
+            if e == una_abi::E2BIG {
+                refuse(alloc::format!("over-file-cap cap_kib={}", FILE_CAP / 1024), alloc::format!("Over the {} MiB file cap.", FILE_CAP >> 20))
+            } else {
+                refuse(alloc::format!("read code={}", e), alloc::format!("Could not read it (code {}).", e))
             }
-            Err(e) => return Err(refuse(alloc::format!("read code={}", e), alloc::format!("Could not read it (code {}).", e))),
         };
-        let len = bytes.len();
+        let found = Found::new(path).map_err(unread)?;
+        if found.empty() {
+            return Err(refuse(String::from("empty-file"), String::from("The file is empty.")));
+        }
+        let held = found.cost().saturating_add(budget::CURSOR); // the sound's cursor and the picture's
         let mut s = Session {
             path: String::from(path),
             demux: None,
@@ -390,6 +400,8 @@ impl Session {
             prefixed: Vec::new(),
             sound: None,
             share: None,
+            file: None,
+            cut: false,
             handle: 0,
             stream_ms: 0,
             base_ms: 0,
@@ -413,32 +425,38 @@ impl Session {
             by_audio: 0,
             errs: 0,
             note: None,
-            need: budget::class(len).saturating_add(budget::SIDE),
+            need: held.saturating_add(budget::SIDE),
             room,
         };
         // STRIAHOME review condition 3: THE one budget rule for EVERY open — a bare sound file and an audio-only
-        // container are admitted at the file's class and SIDE too, before any decoder exists
+        // container are admitted at their cursors and SIDE too, before any decoder exists
         if let Err((need, room)) = budget::admit(s.need, room) {
             return Err(refuse(
                 alloc::format!("over-room need_kib={} room_kib={}", need / 1024, room / 1024),
                 alloc::format!("It needs {} KiB; the room is {} KiB.", need / 1024, room / 1024),
             ));
         }
-        if demux_core::probe(&bytes).is_none() {
+        let src: Src = found.open().map_err(unread)?;
+        s.file = src.file.clone();
+        let head = src.head(16).map_err(|e| refuse(alloc::format!("read ({})", e), e))?;
+        if demux_core::probe(&head).is_none() {
             // A bare sound file: audio_core sniffs it (WAV, AIFF, FLAC, Ogg, MP3, ADTS).
-            let dec = audio_core::Decoder::open_bytes(bytes).map_err(|e| refuse(alloc::format!("not-media ({:?})", e), String::from("Not a format Stria plays.")))?;
+            let dec = src.sound().map_err(|e| match src.file.as_ref().map_or(0, |f| f.fault()) {
+                0 => refuse(alloc::format!("not-media ({:?})", e), String::from("Not a format Stria plays.")),
+                code => refuse(alloc::format!("read-fault code={}", code), String::from("The file could not be read.")),
+            })?;
             let snd = Sound::new(dec).map_err(|e| refuse(e.clone(), e))?;
             s.a_codec = snd.codec;
             s.dur_ms = audio_core::AudioDecoder::info(&snd.dec).frames.map_or(0, |f| f * 1000 / snd.rate.max(1) as u64);
             s.sound = Some(snd);
             return Ok(s);
         }
-        let d = Demuxer::open(bytes).map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?;
+        let d = src.demux(room, false).map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?;
         s.dur_ms = d.duration_ns() / 1_000_000;
         if let Some(v) = d.video_track().cloned() {
             s.v_codec = media::tok(&v.codec);
             s.size = (v.width, v.height);
-            // STRIAHOME C3: THE one budget rule (budget.rs): the file's class, the decoder state (raw), SIDE.
+            // STRIAHOME C3: THE one budget rule (budget.rs): the cursors and the sample table, the decoder state (raw), SIDE.
             // Review B1, RENDERGUARD (SR1400): a side the film states over the core's `render::MAX_SOURCE_SIDE` (the one
             // limit any decoder in the tree can state) is refused by name; the sum is checked (an overflow
             // saturates, over any room). The film road has no renderer, so the core's limit is read, not its guard.
@@ -450,7 +468,7 @@ impl Session {
                 ));
             }
             let dec = budget::mul(v.width as usize, v.height as usize).and_then(|n| budget::mul(n, media::bytes_per_px(&v.codec)));
-            let need = dec.and_then(|d| budget::add(budget::class(len), d)).and_then(|n| budget::add(n, budget::SIDE)).unwrap_or(usize::MAX);
+            let need = dec.and_then(|n| budget::add(held.saturating_add(reader::table_cost(&d)), n)).and_then(|n| budget::add(n, budget::SIDE)).unwrap_or(usize::MAX);
             s.need = need;
             if let Err((need, room)) = budget::admit(need, room) {
                 return Err(refuse(
@@ -460,7 +478,8 @@ impl Session {
             }
             match VDec::new(&v) {
                 Ok(dec) => {
-                    s.vpts0 = d.track_index(v.id).and_then(|i| d.track_samples(i).map(|x| x.pts).min()).unwrap_or(0);
+                    let first = d.track_index(v.id).map_or(Ok(None), |i| d.first_pts(i));
+                    s.vpts0 = first.map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?.unwrap_or(0);
                     if v.sample_count > 0 && v.duration_ns > 0 {
                         s.frame_ms = (v.duration_ns / v.sample_count / 1_000_000).clamp(1, 1000);
                     }
@@ -633,10 +652,18 @@ impl Session {
         while self.next.is_none() && n < PACKETS_PER_TICK && !(self.v_eos && !vdec.pending()) {
             n += 1;
             let pkt = loop {
-                match d.next_packet() {
-                    Some(p) if p.track == vt.id => break Some(p),
-                    Some(_) => continue,
-                    None => break None,
+                match d.try_next_packet() {
+                    Ok(Some(p)) if p.track == vt.id => break Some(p),
+                    Ok(Some(_)) => continue,
+                    Ok(None) => break None,
+                    Err(e) => {
+                        // the pictures stop here and the end line says so: never a shorter film that passes
+                        if !self.cut {
+                            Line::new(b":: STRIA: packet error ").put(ui::fit(&alloc::format!("{}", e), 120).as_bytes()).put(b" ::").wire();
+                        }
+                        self.cut = true;
+                        break None;
+                    }
                 }
             };
             let (data, pts_ns): (&[u8], i64) = match &pkt {
@@ -734,8 +761,9 @@ impl Session {
             let rate = self.sound.as_ref().map_or(0, |s| s.out_rate);
             Line::new(b":: STRIA: audio handle=").dec(self.handle).put(b" rate=").dec(rate as i64).put(b" underruns=").dec(under).put(b" state=end ::").wire();
         }
-        let pass = if self.has_video() { self.shown > 0 } else { self.audio_frames > 0 };
-        let reason = if pass { None } else { Some(if self.has_video() { "no-frame" } else { "no-sound" }) };
+        let fault = self.cut || self.file.as_ref().is_some_and(|f| f.fault() != 0);
+        let pass = !fault && if self.has_video() { self.shown > 0 } else { self.audio_frames > 0 };
+        let reason = if pass { None } else if fault { Some("read-fault") } else { Some(if self.has_video() { "no-frame" } else { "no-sound" }) };
         let mut l = Line::new(b"");
         l.put(b"frames=").dec(self.shown as i64);
         l.put(b" audio=").put(if self.audio_ok { b"ok" as &[u8] } else { b"none" });
@@ -768,9 +796,12 @@ impl Session {
         let ms = if self.dur_ms > 0 { ms.min(self.dur_ms.saturating_sub(1)) } else { ms };
         if let (Some(d), Some(vt), Some(vdec)) = (self.demux.as_mut(), self.vid.as_ref(), self.vdec.as_mut()) {
             let target = vt.to_ns(self.vpts0) + ms as i64 * 1_000_000;
-            let key = d.seek(target);
+            let key = d.track_index(vt.id).map_or(Ok(None), |i| reader::seek(d, i, target));
             vdec.reset();
-            self.v_eos = false;
+            // a seek whose table would not read leaves the cursor where it was: no picture from there is shown as `ms`
+            self.v_eos = key.is_err();
+            self.cut |= key.is_err();
+            let key = key.ok().flatten();
             self.next = None;
             self.skip_until = ms;
             let mut l = Line::new(b":: STRIA: seek to_ms=");
