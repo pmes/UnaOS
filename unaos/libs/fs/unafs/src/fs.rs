@@ -4896,7 +4896,6 @@ impl<D: BlockDevice> UnaFS<D> {
     // Snapshot index + reclaim queue (the future shape, on disk today)
     // =====================================================================
 
-    /// The snapshot index (retained roots). v1 policy cap: [`SNAPSHOT_CAP`].
     /// UNAFSPERMIT (SR10262, R3-D): every block this snapshot pins, metadata included: data, version rings, inode
     /// blocks, the spill index; as merged runs (start, length), sorted, not overlapping within one generation. Runs of
     /// two generations may overlap, because snapshots share blocks. Read only. `SnapshotNotFound(generation)` for an
@@ -4917,6 +4916,7 @@ impl<D: BlockDevice> UnaFS<D> {
         Ok(runs)
     }
 
+    /// The snapshot index (retained roots). v1 policy cap: [`SNAPSHOT_CAP`].
     pub fn snapshot_index(&mut self) -> Result<Vec<SnapshotEntry>, FileSystemError> {
         self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
         let inode = self.read_inode(SNAP_INDEX_INODE_ID)?;
