@@ -167,6 +167,7 @@ fn log(op: &str, path: &str, r: &Result<(), String>) {
     let s = store().name();
     match r {
         Ok(()) => serial_println!("[trash] store={} op={} path={} ok=1 reason=- core=trash_core", s, op, path),
+        Err(e) if e == NO_TRASH_REASON => serial_println!("[trash] store={} op={} path={} ok=0 reason=card-no-trash core=-", s, op, path), // REMFAT F10: refused before trash_core
         Err(e) => serial_println!("[trash] store={} op={} path={} ok=0 reason={} core=trash_core", s, op, path, e),
     }
 }
@@ -181,12 +182,17 @@ pub fn count() -> usize {
     entries().len()
 }
 
-/// Move `path` into the Trash. Returns the trashed name.
+/// REMFAT (SR10272): the reason every Trash door answers for a path on a removable card — the card has no Trash, and
+/// nothing was moved. Doors compare against this exact string (Quarry, the Dock, Facet; the shell's `rm` prints it).
+pub const NO_TRASH_REASON: &str = "the card has no Trash";
+
+/// Move `path` into the Trash. Returns the trashed name. A path on a removable card is refused with
+/// [`NO_TRASH_REASON`] and nothing moves (REMFAT).
 pub fn trash(path: &str) -> Result<String, String> {
     let home = home_base();
     let user = session_user().unwrap_or_else(|| String::from(KERNEL_PRINCIPAL));
     let cx = Ctx { home: &home, user: &user, now: crate::clock::unix_now().unwrap_or(0) };
-    let r = trash_core::trash(&mut Mt(mt()), &cx, path);
+    let r = if crate::fs::removable::on_removable(path) { Err(String::from(NO_TRASH_REASON)) } else { trash_core::trash(&mut Mt(mt()), &cx, path) }; // REMFAT (SR10272): a removable card has no Trash — refused by the mount record, nothing moved; logged and TRASH_GEN bumped below like every trash op
     log("trash", path, &r.clone().map(|_| ())); TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // HIDSTALL (B485): the Dock reads the Trash on this change, not on a clock
     r
 }
@@ -499,4 +505,172 @@ pub(crate) fn write_whole(mt: &MountTable, path: &str, bytes: &[u8]) -> Result<&
         ReplaceOutcome::Kept(e) => Err(err_s(e)),
         ReplaceOutcome::Unsure(w) => Err(alloc::format!("unsure:{}", w)),
     }
+}
+
+// ── REMFAT (LEDGER SR10272, REMFAT-R2) — the card's refusal line, and `tests remtrash` — TAIL-APPENDED ─────────────
+
+/// REMFAT C3: the toast line a Dock drop or Facet shows when a card item is not moved to the Trash — true for the card
+/// as it is: its root is removed with Eject, a read-only card deletes nothing, a writable one has Delete Immediately.
+pub fn card_refusal_line(path: &str) -> &'static str {
+    if crate::fs::removable::is_card_root(path) {
+        "Not moved, nothing deleted. A card is removed with Eject."
+    } else if crate::fs::removable::card_of(path).is_some_and(|c| c.read_only) {
+        "Not moved, nothing deleted. The card is read-only."
+    } else {
+        "Not moved, nothing deleted. In Quarry, Delete Immediately deletes it."
+    }
+}
+
+// `tests remtrash` (REMFAT C1: compiled only into `tests-at-boot` or `witness` builds; a shipping build has neither the
+// verb nor its helpers). Needs a removable FAT card in MOUNTED: on the x86 lane `UNAOS_USB2=sf` attaches a second
+// stick that `fs::removable` mounts under `/volumes/<leaf>`. On aarch64 MOUNTED is always empty (`removable::bind`
+// returns early, nothing calls `service`), so this fixture always SKIPs there (F8). A SKIP is not a pass.
+//
+// REMFAT blocker (review R1): the fixture touches NOTHING it did not make. It works only inside a fresh folder
+// [`FIXTURE_DIR`] it creates with an exclusive create, on the card and in the home; if that name is already there it
+// SKIPs and says so, leaving it alone. It never unlinks a name before it creates it, every file is made with an
+// exclusive create ([`fixture_new`]), and at the end it removes only the names it made and then its folders (a
+// folder that is not empty, because something else wrote into it, is left and named).
+//
+// `:: REMTRASH: card=<leaf> clobber=refused trash=refused,kept norm=refused notcard=passthrough nosession=refused|live
+// label=immediate quarry=armed,deleted soon=kept repeat=ignored,deleted clickkey=deleted focus=kept swap=rearmed,kept rearm=kept
+// perm=armed dock=refused mixed=[trashed=1 refused=1 deleted=0]|skip home=trashed|skip -> PASS ::`
+
+/// The fixture's own folder name, on the card and in the home.
+#[cfg(any(feature = "tests-at-boot", feature = "witness"))]
+pub const FIXTURE_DIR: &str = "RMTRSHFX";
+
+/// The fixture's one way to make a file: an exclusive create (`Err` when the name exists; FAT and UnaFS both refuse
+/// an existing name), then the bytes. Never `put_file`, which unlinks an existing file first.
+#[cfg(any(feature = "tests-at-boot", feature = "witness"))]
+pub fn fixture_new(t: &MountTable, path: &str, data: &[u8]) -> bool {
+    t.create(path, NodeKind::File, P).is_ok() && t.write_all_at(path, 0, data, P).is_ok()
+}
+
+#[cfg(any(feature = "tests-at-boot", feature = "witness"))]
+pub fn remtrash_selftest() {
+    let t = mt();
+    // the card: the main loop mounts it (x86 `removable::service`); wait for it a bounded while, and only when the USB
+    // registry holds a second disk (one disk is the boot stick on the QEMU lanes: no wait there, the fixture SKIPs).
+    // REMFAT C7a: the fixture never calls `removable::service` itself — it may run on a worker core, and two
+    // reconciles at once could mount one stick twice; it only reads what the main loop mounted
+    let disks = (0..crate::drivers::block::MAX_USB_DISKS).filter(|&ix| crate::drivers::block::usb_info_ix(ix).is_some()).count();
+    let until = crate::arch::ms() + if disks >= 2 { 10_000 } else { 0 };
+    let card = loop {
+        if let Some((name, _)) = crate::fs::removable::unplug_target() {
+            break Some(name);
+        }
+        if crate::arch::ms() >= until || !cfg!(target_arch = "x86_64") {
+            break None;
+        }
+        crate::arch::sched::yield_now();
+    };
+    let Some(leaf_name) = card else {
+        serial_println!(":: REMTRASH: card=- -> SKIP :: reason=no-card (x86: UNAOS_USB2=sf; aarch64: no removable mounts, always) ::");
+        return;
+    };
+    let card_root = alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, leaf_name);
+    let dir = join(&card_root, FIXTURE_DIR);
+    if let Err(e) = t.create(&dir, NodeKind::Dir, P) {
+        serial_println!(":: REMTRASH: card={} -> SKIP :: reason=folder-not-made path={} err={:?} (an existing folder of that name is left as it is) ::", leaf_name, dir, e);
+        return;
+    }
+    // every name this fixture made, removed at the end only if it is still there
+    let mut made: Vec<String> = Vec::new();
+    // clobber: the fixture's own create refuses a name that exists, and the file there keeps its bytes
+    let rc = join(&dir, "RTC.TXT");
+    let c1 = fixture_new(&t, &rc, b"first");
+    if c1 {
+        made.push(rc.clone());
+    }
+    let c2 = fixture_new(&t, &rc, b"second");
+    let clobber = if c1 && !c2 && t.read(&rc, 0, 16).map(|b| b == b"first").unwrap_or(false) { "refused" } else { "BAD" };
+    let r1 = join(&dir, "RT1.TXT");
+    let made1 = fixture_new(&t, &r1, b"card");
+    if made1 {
+        made.push(r1.clone());
+    }
+    // trash: refused with THE reason, the file kept
+    let tr = trash(&r1);
+    let trash_w = match &tr {
+        Err(e) if e == NO_TRASH_REASON && t.stat(&r1).is_ok() => "refused,kept",
+        Err(_) if t.stat(&r1).is_ok() => "refused-other,kept",
+        Err(_) => "refused,gone",
+        Ok(_) => "moved",
+    };
+    // norm: an unnormalised spelling of a card path is never on the card (F5); asked of `on_removable` only
+    let norm = [
+        alloc::format!("/volumes//{}/{}/RT1.TXT", leaf_name, FIXTURE_DIR),
+        alloc::format!("{}/../{}/{}/RT1.TXT", card_root, leaf_name, FIXTURE_DIR),
+        alloc::format!("{}/./RT1.TXT", dir),
+        alloc::format!("{}/", dir),
+    ]
+    .iter()
+    .all(|p| !crate::fs::removable::on_removable(p));
+    // notcard: a /volumes leaf that is no removable mount passes through to trash_core (decided by MOUNTED, not a
+    // prefix); the path names nothing, so nothing is touched
+    let nc = "/volumes/NOTCARD/RT1.TXT";
+    let notcard = !crate::fs::removable::on_removable(nc) && !matches!(trash(nc), Err(e) if e == NO_TRASH_REASON);
+    // the home side: the fixture's own folder in the home (the home itself is made only if absent, and removed again
+    // at the end only if it is then empty)
+    let base = home_base();
+    let made_base = t.stat(&base).is_err() && t.create(&base, NodeKind::Dir, P).is_ok();
+    let hdir = join(&base, FIXTURE_DIR);
+    let home_dir = if t.stat(&base).is_ok() && t.create(&hdir, NodeKind::Dir, P).is_ok() {
+        Some(hdir.clone())
+    } else {
+        serial_println!("[remtrash] home folder {} not made (it exists, or the home has none): home legs skipped, nothing there touched", hdir);
+        None
+    };
+    // home: a home file still goes to the Trash and back. The root FAT is shared with the boot's other fixtures
+    // (FATREPLACE injects lost writes on it while it runs): up to three tries; the folder is the fixture's own, so a
+    // name already there is one it made
+    let home = match &home_dir {
+        Some(h) => {
+            let hp = join(h, "RTHOME.TXT");
+            let ok_made = (0..3).any(|_| {
+                let ok = t.stat(&hp).is_ok() || fixture_new(&t, &hp, b"home");
+                if !ok {
+                    crate::arch::sched::yield_now();
+                }
+                ok
+            });
+            if ok_made {
+                made.push(hp.clone());
+            }
+            let ok = ok_made && match trash(&hp) {
+                Ok(n) => restore(&n).is_ok() && t.stat(&hp).is_ok(),
+                Err(_) => false,
+            };
+            if !ok_made { "unmade" } else if ok { "trashed" } else { "BAD" }
+        }
+        None => "skip",
+    };
+    #[cfg(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    let (q, q_ok) = crate::video::quarry::live::ops::remtrash_legs(&dir, home_dir.as_deref(), &mut made);
+    #[cfg(not(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
+    let (q, q_ok) = (String::from("quarry=unbuilt"), false);
+    // clean up: only the names made here, then the fixture's folders (left, and named, if something else is in them)
+    for p in made.iter() {
+        if t.stat(p).is_ok() {
+            let _ = t.unlink(p, P);
+        }
+    }
+    let mut left: Vec<String> = Vec::new();
+    for d in core::iter::once(dir.clone()).chain(home_dir.clone()) {
+        if t.remove_dir(&d, P).is_err() {
+            left.push(d);
+        }
+    }
+    if made_base {
+        let _ = t.remove_dir(&base, P);
+    }
+    if !left.is_empty() {
+        serial_println!("[remtrash] left {:?}: not empty, so not removed", left);
+    }
+    let pass = clobber == "refused" && made1 && trash_w == "refused,kept" && norm && notcard && home != "BAD" && home != "unmade" && q_ok;
+    serial_println!(
+        ":: REMTRASH: card={} clobber={} trash={} norm={} notcard={} {} home={} -> {} ::",
+        leaf_name, clobber, trash_w, if norm { "refused" } else { "accepted" }, if notcard { "passthrough" } else { "refused" }, q, home, if pass { "PASS" } else { "FAIL" }
+    );
 }

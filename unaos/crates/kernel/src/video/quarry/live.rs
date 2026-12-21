@@ -2124,7 +2124,7 @@ pub fn close() {
 /// a window above it. Gating it on focus would delete a working gesture no defect asks about. It
 /// keeps the [`on_glass`] guard only, exactly as before.
 pub fn key_route(ev: crate::pal::Event) -> bool {
-    // FILEVIEW — the text viewer's arrows / wheel / paging, asked first; it consumes only while ITS
+    ops::note_key_event(ev, is_open() && wm::focus_asid() == OWNER); // REMFAT C2/C2a (SR10272): every key down and up that reaches this router, before ANY door below takes it — a held key's repeat, and the first key after Quarry got the keyboard back, never confirm a delete // FILEVIEW — the text viewer's arrows / wheel / paging, asked first; it consumes only while ITS
     // window holds focus, so a closed viewer changes nothing below.
     if crate::video::dnd::key(ev) || crate::video::wm::scroll_wheel_ev(ev) || crate::video::fileview::key_route(ev) || crate::video::player::key_route(ev) || crate::video::textedit::key_route(ev) || crate::video::settings::key_route(ev) || crate::video::activity::key_route(ev) || crate::flightring::console_route(ev) || { #[cfg(feature = "uvc")] { crate::drivers::xhci::uvc::key_route(ev) } #[cfg(not(feature = "uvc"))] { false } } {
         return true;
@@ -2148,7 +2148,7 @@ pub fn key_route(ev: crate::pal::Event) -> bool {
     if let crate::pal::Event::Action(a) = ev {
         return is_open() && wm::focus_asid() == OWNER && on_glass() && ops::action(a);
     }
-    if let crate::pal::Event::Char(ch) = ev { return is_open() && wm::focus_asid() == OWNER && on_glass() && ops::key_char(ch); } let crate::pal::Event::Key(c) = ev else { // KEYCHARS (B718): a layout character goes to the open edit field (rename, new folder, attribute cell) under the same focus+glass gate as a key; LINE-NEUTRAL, code first
+    if let crate::pal::Event::KeyUp(_) = ev { return false; } if let crate::pal::Event::Char(ch) = ev { return is_open() && wm::focus_asid() == OWNER && on_glass() && ops::key_char(ch); } let crate::pal::Event::Key(c) = ev else { // KEYCHARS (B718): a layout character goes to the open edit field (rename, new folder, attribute cell) under the same focus+glass gate as a key; LINE-NEUTRAL, code first · REMFAT F3 (SR10272): a key RELEASE (noted at the top of this function, `ops::note_key_event`) still falls through as before
         return false;
     };
     // SO9 — the two facts, read once each, in the order that makes the witness readable.

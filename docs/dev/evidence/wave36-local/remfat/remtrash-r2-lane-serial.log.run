@@ -1,0 +1,13 @@
+mode=full
+completion_at=-
+grace=20
+wall=301.2
+cap=300
+spec=/home/pmes/src/github.com/pmes/exec/remfat/unaos/scripts/specs/x86-test.spec
+sha=39c3a9a9
+label=test
+completion=complete
+complete_line=4629
+artifact=/home/pmes/src/github.com/pmes/exec/remfat/unaos/target/x86_64_esp
+log_bytes=520549
+log_sha256=72f8bff3bafb8ef2e9b05b2cd048db0aeea18c5abc0fb72ebc0c73c3451434ed

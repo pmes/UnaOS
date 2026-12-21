@@ -517,7 +517,7 @@ pub fn arg() -> Option<alloc::string::String> { ARG.lock().clone() }
 /// the fixtures SKIP or FAIL with their reason from the mounted tree.
 fn ensure_volumes() {
     static DONE: AtomicBool = AtomicBool::new(false);
-    if !DONE.swap(true, Ordering::AcqRel) { register_root("volumes", crate::fs::volumes::selftest); register_root("testf", crate::fs::volumes::testf_selftest); register_root("rootdisk", crate::fs::rootdisk::selftest); register_root("bootfat", crate::fs::bootfat::selftest); register_root("bootfatseam", crate::fs::bootfat::bootfatseam_selftest); register("unplug", unplug_selftest); } // ROOTHOLD (SR9860): the five that read the root volume are held to the root pass's verdict under tests-at-boot; unplug reads removable volumes only
+    if !DONE.swap(true, Ordering::AcqRel) { register_root("volumes", crate::fs::volumes::selftest); register_root("testf", crate::fs::volumes::testf_selftest); register_root("rootdisk", crate::fs::rootdisk::selftest); register_root("bootfat", crate::fs::bootfat::selftest); register_root("bootfatseam", crate::fs::bootfat::bootfatseam_selftest); register("unplug", unplug_selftest); #[cfg(any(feature = "tests-at-boot", feature = "witness"))] { let _ = defer("remtrash", crate::fs::trash::remtrash_selftest); } } /* REMFAT (SR10272): `tests remtrash` from the shell on test builds only (review C1: a shipping build has no such verb; aarch64: always SKIP, F8) */ // ROOTHOLD (SR9860): the five that read the root volume are held to the root pass's verdict under tests-at-boot; unplug reads removable volumes only
 }
 
 // BOOTVERDICTS (rmbp-ledger B472, R80) — TAIL-APPENDED. A verdict word before the deferred line is a test

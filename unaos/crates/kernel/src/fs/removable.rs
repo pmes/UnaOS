@@ -69,7 +69,12 @@ struct RemVol {
     fat1: Option<Fat1>,
     /// UNPLUG (B703): the write state every per-verb backend over this mount shares.
     st: Arc<VolState>,
+    /// REMFAT C4 (SR10272): this mount's number, from [`MOUNT_SEQ`]; a remount (a clone card, the same card back)
+    /// gets a new one, so an armed immediate delete never carries over to it.
+    mount_gen: u64,
 }
+/// REMFAT C4: the mount numbers handed out (`RemVol::mount_gen`).
+static MOUNT_SEQ: AtomicU64 = AtomicU64::new(0);
 
 impl RemVol {
     fn source(&self) -> BlockSource {
@@ -185,7 +190,7 @@ pub fn service() {
     if SEEN_GEN.swap(g, Ordering::AcqRel) == g {
         return;
     }
-    reconcile();
+    reconcile(); #[cfg(feature = "tests-at-boot")] remtrash_at_mount(); // REMFAT (SR10272): the QEMU lane's card mounts long after the boot's fixtures ran, so `tests remtrash` runs here, once, at the first mount
 }
 
 fn reconcile() {
@@ -272,7 +277,7 @@ fn reconcile() {
                     // MOVEWIN R2 (M7): a FAT stick that arrived dirty is resolved BEFORE it enters MOUNTED, in a task (this is
                     // the x86 main loop, which must stay unmasked and lock-free); the task publishes the mount after it.
                     serial_println!("[volumes] resolving /volumes/{} source={} slot={} fs={} came_dirty=1 ::", uniq, src.name(), d.slot_id, kind);
-                    RESOLVING.lock().push((RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: kind, serial: Some(fp), fat1, st }, false, now));
+                    RESOLVING.lock().push((RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }, false, now));
                     crate::arch::sched::spawn("fat-resolve", resolve_task, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL);
                     continue;
                 }
@@ -280,7 +285,7 @@ fn reconcile() {
                     "[volumes] mounted /volumes/{} source={} slot={} fs={} removable=1 ::",
                     uniq, src.name(), d.slot_id, kind
                 );
-                crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: kind, serial: Some(fp), fat1, st }); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
+                crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
                 changed = true;
             }
             Err(e) => {
@@ -294,7 +299,7 @@ fn reconcile() {
                         "[volumes] mounted /volumes/{} source={} slot={} fs=exfat removable=1 ::",
                         uniq, src.name(), d.slot_id
                     );
-                    crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: false }) }); // NOTIFY (B418)
+                    crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: false }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); // NOTIFY (B418)
                     changed = true;
                     continue;
                 }
@@ -755,3 +760,104 @@ fn resolve_task(_: usize) {
     }
 }
 
+// ── REMFAT (LEDGER SR10272, REMFAT-R2) — a removable card has no Trash — TAIL-APPENDED ────────────────────────────
+// Which paths are ON a removable card is decided by the mount record ([`MOUNTED`]), never by a name pattern: a path is
+// on a card iff it is `/volumes/<leaf>` or below and `<leaf>` names a live removable mount (case-insensitive, the same
+// list as [`mounted_names`]). x86 only in practice: [`bind`] returns early off x86 and nothing calls [`service`] on
+// aarch64, so MOUNTED is always empty there and every answer is `false` (REMFAT F8). An internal disk mounted by
+// `bootdisk` (the x86 internal SD reader included, REMFAT F6) is not in MOUNTED and is not a card.
+
+/// The leaf `path` names under `/volumes`, when `path` is NORMALISED: `/volumes/<leaf>` or below, no empty, `.` or
+/// `..` component and no trailing `/` (REMFAT F5: an unnormalised path is never on a card).
+fn card_leaf(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix(crate::fs::bootdisk::VOLUMES)?.strip_prefix('/')?;
+    if rest.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
+        return None;
+    }
+    rest.split('/').next()
+}
+
+/// REMFAT: is `path` on a removable card (the card's own root included)? `false` for any unnormalised path (F5).
+pub fn on_removable(path: &str) -> bool {
+    card_of(path).is_some()
+}
+
+/// REMFAT F2: what identifies the card a path lies on — the leaf it is mounted under, the FAT fingerprint
+/// `(BS_VolID, clusters)` (`None` on exFAT), its file system, whether its mount takes no writes (exFAT is
+/// read-only, REMFAT F7; or the source's write posture vetoes writes), and (C4) the mount's own number, so two cards
+/// cloned from one image, or the same card pulled and put back, are two identities.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CardId {
+    pub leaf: String,
+    pub serial: Option<(u32, u32)>,
+    pub fs: &'static str,
+    pub read_only: bool,
+    pub mount_gen: u64,
+}
+
+/// REMFAT: the card `path` lies on, or `None` when it is not on one (or is unnormalised, F5).
+pub fn card_of(path: &str) -> Option<CardId> {
+    let leaf = card_leaf(path)?;
+    let v = MOUNTED.lock().iter().find(|v| v.name.eq_ignore_ascii_case(leaf)).cloned()?;
+    let read_only = v.fs == "exfat" || v.source().write_veto().is_some();
+    Some(CardId { leaf: v.name, serial: v.serial, fs: v.fs, read_only, mount_gen: v.mount_gen })
+}
+
+/// REMFAT C4: what is at `path` on its card now — the directory entry's first cluster and size — read from the card's
+/// FAT, so an armed immediate delete can see that a different file was put at an armed path. `None` off a card, on
+/// exFAT, or when the entry cannot be read.
+pub fn card_file_key(path: &str) -> Option<(u32, u64)> {
+    let leaf = card_leaf(path)?;
+    let src = {
+        let m = MOUNTED.lock();
+        let v = m.iter().find(|v| v.name.eq_ignore_ascii_case(leaf))?;
+        if v.fs == "exfat" {
+            return None;
+        }
+        v.source()
+    };
+    let fs = fat::mount_source(src).ok()?;
+    let rest = &path[crate::fs::bootdisk::VOLUMES.len() + 1 + leaf.len()..];
+    let mut dir = fs.read_root().ok()?;
+    let mut found = None;
+    for c in rest.split('/').filter(|c| !c.is_empty()) {
+        let e = dir.into_iter().find(|e| e.name().eq_ignore_ascii_case(c))?;
+        dir = if e.is_dir { fs.read_dir(e.first_cluster()).ok()? } else { Vec::new() };
+        found = Some(e);
+    }
+    found.map(|e| (e.first_cluster(), e.size as u64))
+}
+
+/// REMFAT: is `path` the card's own root (`/volumes/<leaf>`)? The card itself is never deleted.
+pub fn is_card_root(path: &str) -> bool {
+    card_leaf(path).is_some() && path[crate::fs::bootdisk::VOLUMES.len() + 1..].find('/').is_none()
+}
+
+/// REMFAT (SR10272): on a `tests-at-boot` build, run `tests remtrash` once, at the first removable mount. The lane's
+/// second stick is published ~50 s into the QEMU boot, after every boot fixture has run, so a registration beside
+/// `tests trash` only ever SKIPped. A boot with no card never runs it here. C7: the fixture waits (two presses half a
+/// second apart, several times), so it runs on its own task on a worker core, never on the main loop that calls
+/// [`service`]; a build with no worker core runs it inline and says so.
+#[cfg(feature = "tests-at-boot")]
+fn remtrash_at_mount() {
+    static RAN: AtomicBool = AtomicBool::new(false);
+    if MOUNTED.lock().is_empty() || RAN.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    fn run(_: usize) {
+        crate::tests::register("remtrash", crate::fs::trash::remtrash_selftest);
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    run(0); // aarch64 never mounts a removable card (F8); kept so the build is one shape
+    #[cfg(target_arch = "x86_64")]
+    match crate::arch::smp::worker_cpu(0) {
+        Some(cpu) => {
+            serial_println!("[tests] remtrash on=task cpu={} (REMFAT C7: off the main loop)", cpu);
+            crate::arch::sched::spawn("remtrash", run, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+        }
+        None => {
+            serial_println!("[tests] remtrash on=inline reason=no-worker-core");
+            run(0);
+        }
+    }
+}

@@ -357,3 +357,9 @@ FORBID FATREPLACE:.*-> SKIP
 # R14 (D1): the x86 directory lock is real and the tripwire counts inside it at depth 0, so a roster overlap
 # report on this lane is a second directory or FAT writer outside the lock.
 FORBID :: FATRACE:
+
+# --- REMFAT (LEDGER SR10272, REMFAT-R2): `tests remtrash` — a removable card has no Trash. It needs a removable FAT
+# --- card, i.e. `UNAOS_USB2=sf`. On a `tests-at-boot` build it runs at the first removable mount, so this lane (one
+# --- stick, no card) prints no REMTRASH line; the PASS is REQUIREd in x86-usb2.spec (the two-stick leg) and only the
+# --- FAIL is FORBIDden here.
+FORBID :: REMTRASH: .* -> FAIL
