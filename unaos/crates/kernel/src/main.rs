@@ -749,29 +749,29 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             // use is -EACCES. The launcher also proves the single-writer invariant kernel-side (the child's
             // row is byte-clear while the deposit sits in its inbox) and that teardown leaves no descriptor,
             // inbox slot, or transfer record behind. Fully QEMU-verifiable (cooperative SYS_YIELD polling).
-            // U7STK (PARITY §6.1b) — this ONE task gets a RIGHT-SIZED kernel stack, not the blanket
-            // 16 KiB `sched::TASK_STACK_SIZE`, and the number is measured rather than chosen:
+            // U7STK (PARITY §6.1b), resized by STACKFIX (LEDGER SR10277) — this ONE task gets a RIGHT-SIZED kernel
+            // stack, not the blanket 16 KiB `sched::TASK_STACK_SIZE`. What the number rests on:
             //
-            //   * QEMU raspi4b, `[u7stk]` high-water, AFTER the `#[inline(never)]` fix that took
-            //     `u7_launcher`'s own frame from 5696 B to 16 B:  peak hw = 12296 B (75% of 16 KiB).
-            //     BEFORE that fix the same probe read hw = 16384 B, headroom = 0 — the whole stack
-            //     touched, surviving by exactly zero bytes.
-            //   * Static worst case over the whole call graph reachable from `u7_launcher`:
-            //     26880 B before the fix, 14240 B after — i.e. 16 KiB was impossible before, and is
-            //     a 2144-byte squeeze after.
-            //   * METAL TAKES A PATH QEMU CANNOT. The Pi's USB-storage route adds
-            //     `xhci::bot_transfer -> bot_rescue_escalate -> run_bot_stage -> ... ->
-            //     fbcon::__print -> wm::composite`, a subtree measuring 5520 B on its own; QEMU
-            //     raspi4b models no xHCI and never takes it. 12296 + 5520 = 17816 > 16384, so 16 KiB
-            //     is NOT safe on hardware even with the frame fix — which is exactly the trap the
-            //     original defect set (three arcs gated green on the path metal does not take).
+            //   * 32 KiB (the old size) OVERRAN with a card present. `[u7stk] at=after:k1_persist` read hw=32768
+            //     headroom=0 in every carded capture from 2026-12-14 on, with `[redzone] LOW-REDZONE TRAVERSED
+            //     task=69:u7-launch`. There is no guard page here: past the 1 KiB absorber the overrun writes into the
+            //     heap block below, without a fault.
+            //   * The chain is the UnaFS bind on the launcher's own stack, frame sizes read off the aarch64 ELF
+            //     (llvm-objdump): k1_persist_launcher 1392 + native_rebuild_into_owned 1488 + native_acl_list 3616
+            //     + prebind 9376 + bind_mount 3232 + mount_on 5328 + UnaFS::mount_keyed 6304 = 30736 B before the
+            //     first sector read. A passphrase-keyed volume adds argon2, 15936 B.
+            //   * Static worst case over the launcher's direct-call graph (k2_liveenf -> prefs -> bootdisk survey ->
+            //     bind -> argon2): 51488 B. Indirect calls and IRQ frames are not in it. Without a bind: 24368 B
+            //     (the measured mark without a bind is 13200 B).
+            //   * METAL TAKES A PATH QEMU CANNOT: the USB-storage route (`xhci::bot_transfer -> bot_rescue_escalate ->
+            //     ... -> wm::composite`) is a 5520 B subtree QEMU raspi4b (no xHCI) never runs.
             //
-            // 32 KiB is therefore the smallest power-of-two that clears the measured metal worst case
-            // with margin: 1.84x the static worst case, 2.66x the QEMU peak. The cost is 16 KiB of
-            // heap for ONE task; raising `TASK_STACK_SIZE` would have charged every kernel task in
-            // the system for this one task's cascade. `[u7stk]` rides the witness image, so the next
-            // arc that grows a launcher watches `headroom=` shrink on the gate instead of on metal.
-            const U7_LAUNCH_STACK_SIZE: usize = 32 * 1024;
+            // 64 KiB is the smallest power of two over the 51488 B worst case (14048 B left). The bind itself now runs on
+            // its own `unafs-bind` task for any caller with less than `BIND_STACK` left (`fs/unafs.rs`, THE RULE), so this
+            // size is the margin for the launcher's other cascades, and `:: STACKS:` (stacks.rs) fails the lane if any
+            // task traverses its absorber again. The cost is 32 KiB of heap for one task.
+            //
+            const U7_LAUNCH_STACK_SIZE: usize = 64 * 1024;
             unaos_kernel::arch::sched::spawn_stack(
                 "u7-launch",
                 unaos_kernel::arch::syscall::u7_launcher,
