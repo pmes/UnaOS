@@ -1571,6 +1571,11 @@ pub fn selftest_once() {
         );
         return;
     }
+    // FIXTURESAFE (SR10275): the scratch leaf is this run's own or the witness SKIPs (it was written over first).
+    if fs.locate_in_dir(0, HCRON_DIR).is_ok_and(|(d, _, _)| fs.locate_in_dir(d.first_cluster(), SCRATCH).is_ok()) {
+        serial_println!(":: [hcron] store round-trip: SKIPPED reason=name-exists name=/{}/{} ::", HCRON_DIR, SCRATCH);
+        return;
+    }
     drop(fs);
 
     // A class-0x01-shaped body on a fixture address, never a real peer's.

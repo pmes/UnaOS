@@ -4924,8 +4924,7 @@ fn fatgrow_run() -> Result<String, FatError> {
     if slots < 4 || slots > FATGROW_MAX_SLOTS {
         return Err(FatError::Unsupported); // reported as SKIPPED by the caller, with the bound
     }
-    // Clear a previous boot's residue on a persistent card before measuring anything.
-    let _ = fatgrow_teardown(&fs);
+    // FIXTURESAFE (SR10275): no teardown here; `fatgrow_witness_once` SKIPs when /FGROWDIR exists, and create_dir refuses.
 
     // A fresh subdirectory: one cluster, `.` and `..` in slots 0 and 1.
     let (de, _, _) = fs.create_dir(0, FATGROW_DIR)?;
@@ -5034,6 +5033,12 @@ pub fn fatgrow_witness_once() {
         return; // storage not up yet — the caller retries on the next pass
     }
     if DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    // FIXTURESAFE (SR10275): /FGROWDIR is this run's own or the witness SKIPs; a folder of that name already there (the
+    // person's, or a stopped run's) is left as it is. Before, it was emptied and removed first.
+    if mount().is_ok_and(|fs| fs.locate_in_dir(0, FATGROW_DIR).is_ok()) {
+        serial_println!(":: FATGROW: -> SKIP reason=folder-exists path=/{} ::", FATGROW_DIR);
         return;
     }
     match fatgrow_run() {
@@ -6026,7 +6031,7 @@ fn fatlfn_teardown(fs: &FatFs) -> Result<(), FatError> {
 ///     builder rebuilds the QEMU medium every run, and on a card step 0 removes it next boot.
 #[cfg(feature = "witness")]
 fn fatlfn_run(fs: &FatFs) -> Result<String, FatError> {
-    let _ = fatlfn_teardown(fs);
+    // FIXTURESAFE (SR10275): no teardown here; `fatlfn_witness_once` SKIPs when /LFNTEST exists, and create_dir refuses.
 
     // (1) THE FORMATTER, on a fixed synthetic moment — the lane has no clock to supply a real one.
     let t = crate::clock::WallTime { year: 2026, month: 9, day: 22, hour: 17, min: 31, sec: 2 };
@@ -6135,8 +6140,8 @@ fn fatlfn_run(fs: &FatFs) -> Result<String, FatError> {
     // ::/LFNTEST` on the host then lists `SCREEN~1 PNG … Screenshot 2026-09-22 at 17.31.02.png`.
     //
     // It cannot accumulate. On the QEMU lane the builder rebuilds `usb-boot.img` from scratch every
-    // run; on a persistent card the NEXT boot's pre-teardown (step 0, FATGROW's pattern) removes it
-    // before anything is measured. It is announced on its own line rather than folded into the
+    // run; on a persistent card it stays, and the NEXT boot SKIPs (FIXTURESAFE SR10275: nothing
+    // already on the card is removed). It is announced on its own line rather than folded into the
     // verdict so the pinned witness keeps the exact shape the spec matches.
     let fs4 = mount()?;
     let (ade, _, _) = fs4.create_dir(0, FATLFN_DIR)?;
@@ -6181,6 +6186,12 @@ pub fn fatlfn_witness_once() {
     };
     if let Some(why) = fs.write_veto() {
         if why == crate::fs::bootfat::SACRED_VETO { crate::fs::bootfat::note_lfn_skip(); serial_println!(":: FAT-LFN: SKIPPED reason=r99-sacred — the boot FAT is read-only for every principal (R99); nothing tests at boot (R80) ::"); } else { serial_println!(":: FAT-LFN: SKIPPED — the volume refuses file mutations ({}) ::", why); } // BOOTFATSEAM (B453)
+        return;
+    }
+    // FIXTURESAFE (SR10275): as FATGROW. Leg 9 leaves /LFNTEST for a host to read, so on a card that keeps it every later
+    // boot SKIPs here (LFN2 works in the same folder, and is not run either); before, the folder was emptied first.
+    if fs.locate_in_dir(0, FATLFN_DIR).is_ok() {
+        serial_println!(":: FAT-LFN: -> SKIP reason=folder-exists path=/{} ::", FATLFN_DIR);
         return;
     }
     match fatlfn_run(&fs) {

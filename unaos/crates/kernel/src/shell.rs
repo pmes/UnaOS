@@ -6852,6 +6852,12 @@ fn storm_fat_writer(_: usize) {
     match fat_leg {
         Ok(fs) => {
             const NAME: &str = "STORMW.TMP";
+            // FIXTURESAFE (SR10275): the scratch file is this run's own or the leg SKIPs; one already on the stick is left
+            // as it is (it was written over and deleted).
+            if !matches!(fs.find_located(NAME), Err(crate::fs::fat::FatError::NotFound)) {
+                serial_println!(":: STORM: fatw -> SKIP reason=name-exists name={} ::", NAME);
+                return;
+            }
             // (de-fields we carry between rounds: dir slot + chain head + size)
             let mut cur: Option<(u64, usize, u32, u32)> = None; // (dir_lba, dir_off, first_cluster, size)
             for r in 0..ROUNDS {

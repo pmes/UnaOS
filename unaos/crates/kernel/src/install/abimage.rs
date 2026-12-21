@@ -306,6 +306,13 @@ pub fn verb(out: &mut dyn FnMut(&str), args: &[&str]) {
     }
 }
 
+/// FIXTURESAFE (SR10275): the first slot file now on the ESP that [`unstage`] would remove, or `None`. The two fixtures
+/// that stage and unstage (`tests abimage`, `tests kelfstage`) run only on `None`.
+pub fn slot_taken() -> Option<&'static str> {
+    let mt = crate::shell::vfs_mount_table();
+    [abslot::STAGE, abslot::NEW, SIDECAR, abslot::SHUTDOWN].into_iter().find(|n| exists(&mt, n))
+}
+
 /// Remove a stage (`tests abimage`'s cleanup; also an operator's "never mind").
 pub fn unstage() -> Result<(), &'static str> {
     let mt = crate::shell::vfs_mount_table();
@@ -487,6 +494,12 @@ fn promote(mt: &MountTable) -> Result<&'static str, &'static str> {
 /// `tests abimage` — stage a copy of the running kernel, assert the record, assert the loader's decision function's
 /// four cases, remove the stage; stage it again through [`verb`], assert its line and record, remove that stage.
 pub fn selftest() {
+    // FIXTURESAFE (SR10275): the fixture stages and unstages the A/B slot, so a pending update of the person's would be
+    // dropped by it. With any slot file present it SKIPs and touches nothing.
+    if let Some(n) = slot_taken() {
+        serial_println!(":: ABIMAGE: -> SKIP reason=name-exists name={} (an image is staged; the fixture leaves it) ::", n);
+        return;
+    }
     let s = abslot::REC_STAGED;
     let cases: [(&str, Option<&[u8]>, Option<&[u8]>, Slot, Why, Write); 4] = [
         ("unstaged", None, Some(abslot::REC_USER), Slot::Elf, Why::Normal, Write::None),

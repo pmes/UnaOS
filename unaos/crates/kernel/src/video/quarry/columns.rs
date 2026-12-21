@@ -1191,6 +1191,12 @@ fn leg_disk() -> Result<Option<(String, String)>, String> {
     let Some(dir) = dir else { return Ok(None) };
     let k = KERNEL_PRINCIPAL;
     let md = join(dir, "Q2NOTE.MD");
+    // FIXTURESAFE (SR10275): a Q2NOTE.MD already in the home (the person's) skips the leg and is left as it is; before, it
+    // was written over and then unlinked. `Scratch` releases only the file this run made.
+    if mt.stat(&md).is_ok() {
+        serial_println!("[quarry2] disk leg -> SKIP reason=name-exists name={}", md);
+        return Ok(None);
+    }
     let body = b"# QUARRY2\n- a list\n";
     let put = mt.put_file(&md, body, k); // VFSPUTREST (rmbp-ledger B969): the ONE VFS whole-file writer
     let mut scratch = Scratch { md: md.clone(), trashed: None }; // from here, every exit releases the file

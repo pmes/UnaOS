@@ -2408,6 +2408,11 @@ pub fn kelf_booted_slot() -> Option<u8> {
 fn kelfstage_selftest() {
     use crate::install::abimage::{self, kelfsha};
     use crate::install::abslot;
+    // FIXTURESAFE (SR10275): a staged image (the person's pending update) SKIPs; `unstage` below would drop it.
+    if let Some(n) = abimage::slot_taken() {
+        serial_println!(":: KELFSTAGE: -> SKIP reason=name-exists name={} (an image is staged; the fixture leaves it) ::", n);
+        return;
+    }
     let before = abimage::kelf_record();
     let a_before = before.as_deref().and_then(|r| kelfsha::find(r, kelfsha::SLOT_A));
     let src = alloc::format!("/boot/{}", abslot::ELF);
@@ -5605,7 +5610,8 @@ fn settingsmap_selftest() {
     } else {
         (0, None)
     };
-    let _ = crate::prefs::set(NS, k, PrefValue::Str(was.unwrap_or_else(|| alloc::string::String::from("mon"))));
+    // FIXTURESAFE (SR10275): a key the person never set goes back to unset, not to a stored default.
+    let _ = match was { Some(w) => crate::prefs::set(NS, k, PrefValue::Str(w)).is_ok(), None => crate::prefs::unset(NS, k).is_ok() };
     let ok = wrote.is_ok() && changed == 1 && arrived.map_or(true, |a| a == 1);
     serial_println!(
         ":: SETTINGSMAP: reload leg key={}.{} changed={} arrived={} wrote={} -> {} :: reload={} ::",
@@ -6349,7 +6355,8 @@ fn textscale2_selftest() {
     };
     #[cfg(not(feature = "aether"))]
     let aether = "skip(no-aether-knob)";
-    let _ = crate::prefs::set(crate::prefs::NS, "display.font_size", PrefValue::Int(was.unwrap_or(crate::video::settings::A11Y_TEXT_PX[0])));
+    // FIXTURESAFE (SR10275): a key the person never set goes back to unset, not to a stored default.
+    let _ = match was { Some(w) => crate::prefs::set(crate::prefs::NS, "display.font_size", PrefValue::Int(w)).is_ok(), None => crate::prefs::unset(crate::prefs::NS, "display.font_size").is_ok() };
     let bad = shell == "bad" || aether == "bad" || !set_ok;
     let v = if bad { "FAIL" } else if shell == "ok" && aether == "ok" { "PASS" } else { "SKIP" };
     crate::serial_line::tail_arm();
