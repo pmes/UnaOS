@@ -680,7 +680,7 @@ fn drive<T>(fs: &mut UnaFS<H>, other_dev: &mut H, mut op: impl FnMut(&mut UnaFS<
 /// inside a permit listing every version on the scene's image — without one a full volume removes nothing and
 /// answers NoSpace (tests/room_permit.rs, fault_kinds.rs `full_versioned_without_a_permit_refuses_and_keeps_every_version`).
 fn exec(sc: &Scene, fs: &mut UnaFS<H>, h2: &mut H, trace: &mut Vec<String>) -> Fin {
-    if !sc.name.contains("full-versioned") {
+    if !sc.name.contains("full-versioned") && !sc.name.starts_with("other-file-oldest") {
         return exec_op(sc, fs, h2, trace);
     }
     in_permit(sc, fs, |fs| exec_op(sc, fs, h2, trace))
