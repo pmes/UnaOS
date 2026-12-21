@@ -530,3 +530,13 @@ REQUIRE :: SERIAL: lines=[1-9]\d* merged_fixed=\d+ trunc=0 deferred=\d+ defer_lo
 # RTCCLOCK (R75): QEMU has a CMOS RTC; the boot witness prints and passes (consistent reads, a possible date).
 REQUIRE :: RTC: y=
 FORBID :: RTC: .* -> FAIL ::
+#
+# ── SERIALLINELOSS (LEDGER SR10273), TAIL-APPENDED ────────────────────────────────────────────────
+# `tests serline` (serial_line.rs tail; runs at boot under tests-at-boot from `census_poll`): 16 masked
+# prints, each holding LINE_BUSY and SERIAL1, so each is handed to `_print` and staged. The REQUIRE is the
+# fixture's verdict; the COUNT is the wire count of its 16 lines (the in-kernel counters can be raised by
+# other cores, the wire count cannot); the FORBID reds any staging-ring loss marker. In this file and not
+# x86-test.spec: that file is read on every x86 leg and forbids REQUIRE/COUNT rows (x86-test.spec:9-38).
+REQUIRE :: SERLINE: masked=16 handed=\d+ sub=\d+ staged=\d+ dropped=0 residue=\d+ -> PASS ::
+COUNT 16 \[serline\] fill \d+
+FORBID \[serial\] dropped \d+ lines

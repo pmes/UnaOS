@@ -2538,3 +2538,11 @@ FORBID :: OVERLAYS: .* -> FAIL ::
 # --- OPTIONAL reports an armed card's light summary; the FORBID reds a `tests bootlist` probe FAIL wherever it runs.
 OPTIONAL :: BOOTLIST: ran=[0-9]+ pass=[0-9]+ fail=[0-9]+ skip=[0-9]+ heavy=
 FORBID :: BOOTLIST: .* -> FAIL ::
+
+# --- SERIALLINELOSS (LEDGER SR10273), TAIL-APPENDED — `tests serline` (serial_line.rs tail; at boot under tests-at-boot,
+# --- from `census_poll`): 16 masked prints, each holding LINE_BUSY and SERIAL_PORT, so each is handed to `_print` and
+# --- STAGED (the in-the-wild aarch64 shape: another core holds the UART). REQUIRE = the verdict; COUNT = the wire count
+# --- of the 16 lines (counters can be raised by other cores, the wire count cannot); FORBID = any staging-ring loss marker.
+REQUIRE :: SERLINE: masked=16 handed=\d+ sub=\d+ staged=\d+ dropped=0 residue=\d+ -> PASS ::
+COUNT 16 \[serline\] fill \d+
+FORBID \[serial\] dropped \d+ lines

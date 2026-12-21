@@ -17,16 +17,20 @@
 //!
 //! Context rule. A caller with interrupts MASKED (an ISR, the deadman tick, a `without_interrupts`
 //! body) must never wait on a lock whose holder it may have interrupted: it spins a bounded
-//! `MASKED_SPINS`, and on contention PARKS the line in a small deferred ring that the next UNMASKED
-//! print drains first (`deferred=`). An unmasked caller spins up to `UNMASKED_SPINS`, then bypasses
-//! the lock (counted `bypass=`) rather than deadlock on a nested print. Panic mode bypasses entirely.
+//! `MASKED_SPINS`, and on contention HANDS its line to `arch::serial::_print` itself (`deferred=`
+//! counts these hand-offs). `_print` is the contended-producer path on both arches: on a held UART it
+//! stages the line, whole, into `serial_ring` and the next drain emits it; only a ring that stays full
+//! for `BACKPRESSURE_SPINS` turns loses it, and that loss is counted in `serial_ring::DROPPED` and
+//! announced on the wire (`[serial] dropped <n> lines ... -> FAIL ::`). SERIALLINELOSS (SR10273): this
+//! replaced an 8-slot parking ring whose overflow was counted (`defer_lost=`) under a `-> PASS` census
+//! and never announced. An unmasked caller spins up to `UNMASKED_SPINS`, then bypasses the lock
+//! (counted `bypass=`) rather than deadlock on a nested print. Panic mode bypasses entirely.
 
 use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 /// One line, including its `\n` and a possible `…` marker.
 pub const LINE_MAX: usize = 2048;
-const DEFER_SLOTS: usize = 8;
 const MASKED_SPINS: u32 = 4096;
 const UNMASKED_SPINS: u32 = 1 << 22;
 
@@ -34,8 +38,8 @@ static LINE_BUSY: AtomicBool = AtomicBool::new(false);
 static LINES: AtomicU64 = AtomicU64::new(0);
 static MERGED_FIXED: AtomicU64 = AtomicU64::new(0);
 static TRUNC: AtomicU64 = AtomicU64::new(0);
+/// Masked callers that met a held `LINE_BUSY` past `MASKED_SPINS` and handed their line to `_print`.
 static DEFERRED: AtomicU64 = AtomicU64::new(0);
-static DEFER_LOST: AtomicU64 = AtomicU64::new(0);
 static BYPASS: AtomicU64 = AtomicU64::new(0);
 static SRC_EMIT: AtomicU64 = AtomicU64::new(0);
 static SRC_USER: AtomicU64 = AtomicU64::new(0);
@@ -63,14 +67,6 @@ impl Write for Buf {
         Ok(())
     }
 }
-
-struct Deferred {
-    buf: [[u8; LINE_MAX]; DEFER_SLOTS],
-    len: [u16; DEFER_SLOTS],
-    n: usize,
-}
-static DEFER: crate::sync::Mutex<Deferred> =
-    crate::sync::Mutex::new(Deferred { buf: [[0; LINE_MAX]; DEFER_SLOTS], len: [0; DEFER_SLOTS], n: 0 });
 
 #[inline]
 fn irq_masked() -> bool {
@@ -130,9 +126,6 @@ fn emit_src(args: fmt::Arguments, nl: bool, user: bool) {
             if spins > 0 {
                 MERGED_FIXED.fetch_add(1, Relaxed);
             }
-            if !masked {
-                drain_deferred();
-            }
             forward(line);
             LINE_BUSY.store(false, core::sync::atomic::Ordering::Release);
             break;
@@ -140,7 +133,11 @@ fn emit_src(args: fmt::Arguments, nl: bool, user: bool) {
         spins += 1;
         if spins >= bound {
             if masked {
-                park(line);
+                // SERIALLINELOSS (SR10273): one `_print` call is one whole line on the wire on both arches
+                // (written under the UART lock, or staged as one ring slot), so the hand-off keeps the line
+                // whole without `LINE_BUSY`; its only loss path is `_print`'s own, counted and announced.
+                DEFERRED.fetch_add(1, Relaxed);
+                forward(line);
             } else {
                 BYPASS.fetch_add(1, Relaxed);
                 forward(line);
@@ -154,59 +151,39 @@ fn emit_src(args: fmt::Arguments, nl: bool, user: bool) {
     }
 }
 
-fn park(line: &str) {
-    if let Some(mut d) = DEFER.try_lock() {
-        if d.n < DEFER_SLOTS {
-            let i = d.n;
-            let k = line.len().min(LINE_MAX);
-            d.buf[i][..k].copy_from_slice(&line.as_bytes()[..k]);
-            d.len[i] = k as u16;
-            d.n += 1;
-            DEFERRED.fetch_add(1, Relaxed);
-            return;
-        }
-    }
-    DEFER_LOST.fetch_add(1, Relaxed);
-}
-
-/// Called by the lock holder, unmasked only: parked lines go out ahead of the holder's own.
-fn drain_deferred() {
-    if let Some(mut d) = DEFER.try_lock() {
-        for i in 0..d.n {
-            let k = d.len[i] as usize;
-            if let Ok(s) = core::str::from_utf8(&d.buf[i][..k]) {
-                forward(s);
-            }
-        }
-        d.n = 0;
-    }
-}
-
-/// `(lines, merged_fixed, trunc, deferred)` plus the two loss counters for the census.
+/// `(lines, merged_fixed, trunc, deferred, lost, bypass)` for the census. `deferred` counts masked
+/// hand-offs to `_print`; `lost` is the staging ring's cumulative `serial_ring::DROPPED`, the one loss
+/// ledger of the serial transport (SERIALLINELOSS, SR10273: this module has no loss path of its own).
 pub fn census() -> (u64, u64, u64, u64, u64, u64) {
     (
         LINES.load(Relaxed),
         MERGED_FIXED.load(Relaxed),
         TRUNC.load(Relaxed),
         DEFERRED.load(Relaxed),
-        DEFER_LOST.load(Relaxed),
+        crate::serial_ring::DROPPED.load(Relaxed),
         BYPASS.load(Relaxed),
     )
 }
 
 static NEXT_CENSUS_MS: AtomicU64 = AtomicU64::new(0);
+/// The `lost` figure the previous census line printed; starts at 0, so a loss before `census start`
+/// is reported by the first census line.
+static LOST_SEEN: AtomicU64 = AtomicU64::new(0);
 
 /// M2 — the census witness, once per second, riding `serial_ring::mirror_service` (unmasked,
-/// no locks held, reached on both arches). PASS = it printed; the numbers are for the reader.
+/// no locks held, reached on both arches). `defer_lost=` is `serial_ring::DROPPED` (cumulative; the
+/// field name is kept for the readers that parse it), and the verdict is `-> FAIL` when it rose since
+/// the previous census line (SERIALLINELOSS, SR10273). The first statement arms `tests serline`.
 pub fn census_poll() {
-    let now = crate::arch::ms(); if !crate::census::on(crate::census::SERIAL) { return; } // QUIETBOOT (R80): a census, OFF until `census start`.
+    serline_arm(); let now = crate::arch::ms(); if !crate::census::on(crate::census::SERIAL) { return; } // QUIETBOOT (R80): a census, OFF until `census start`.
     if now < NEXT_CENSUS_MS.load(Relaxed) {
         return;
     }
     NEXT_CENSUS_MS.store(now.saturating_add(1000), Relaxed);
     let (l, m, t, d, dl, b) = census();
     let (e, u, raw, ring) = by_source();
-    serial_println!(":: SERIAL: lines={} merged_fixed={} trunc={} deferred={} defer_lost={} bypass={} by_source=[emit:{},user:{},raw:{},ring:{}] -> PASS ::", l, m, t, d, dl, b, e, u, raw, ring);
+    let rose = dl > LOST_SEEN.swap(dl, Relaxed);
+    serial_println!(":: SERIAL: lines={} merged_fixed={} trunc={} deferred={} defer_lost={} bypass={} by_source=[emit:{},user:{},raw:{},ring:{}] -> {} ::", l, m, t, d, dl, b, e, u, raw, ring, if rose { "FAIL" } else { "PASS" });
 }
 
 /// SERIAL2 M1 — where the wire's lines came from: `emit` (kernel macros through the line lock), `user`
@@ -298,7 +275,7 @@ static TAG_N: [AtomicU64; TAG_SLOTS] = [const { AtomicU64::new(0) }; TAG_SLOTS];
 static TAG_OTHER: AtomicU64 = AtomicU64::new(0);
 static TAG_CLOSED: AtomicBool = AtomicBool::new(false);
 
-fn tag_key(b: &[u8]) -> u64 {
+pub(crate) fn tag_key(b: &[u8]) -> u64 { // SERIALLINELOSS (SR10273): also keys `serial_ring`'s `last=` tag on a lost line
     let (start, stop): (usize, &[u8]) = if b.starts_with(b":: ") { (3, b": =\n") } else if b.first() == Some(&b'[') { (0, b"]\n") } else { (0, b": =\n") };
     let mut k = 0u64;
     let mut i = 0usize;
@@ -640,4 +617,107 @@ fn tail_pin(text: &str) {
         t.1 = k;
         t.2 = true;
     }
+}
+
+// ---- SERIALLINELOSS (LEDGER SR10273): `tests serline`, the masked hand-off fixture (tail block) ----
+
+/// One-shot registration, the first statement of [`census_poll`] (ahead of its census gate, so it runs on
+/// every build that polls the mirror; `serwit2_arm`'s pattern). Under `tests-at-boot` `register` runs it at once.
+fn serline_arm() {
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    if !ARMED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+        crate::tests::register("serline", serline_selftest);
+    }
+}
+
+/// Lines the fixture prints from a masked context that holds `LINE_BUSY`; twice the 8 slots the old parking ring had.
+/// Kept far under `serial_ring::SLOTS` (64): the fixture also holds the arch UART lock, so a ring that filled under
+/// it could only be drained by this core, and its own masked caller would spin `BACKPRESSURE_SPINS` against itself
+/// and then drop the line (counted and announced, and this fixture's FAIL: an honest red, not a hang).
+const SERLINE_N: u64 = 16;
+
+/// Retry a `try_lock`-shaped acquire, bounded by `UNMASKED_SPINS` turns. `None` = still contended.
+fn serline_retry<T>(mut f: impl FnMut() -> Option<T>) -> Option<T> {
+    for _ in 0..UNMASKED_SPINS {
+        if let Some(g) = f() {
+            return Some(g);
+        }
+        core::hint::spin_loop();
+    }
+    None
+}
+
+/// One masked window: take `LINE_BUSY` and the arch UART lock, print one line (which meets a held `LINE_BUSY`
+/// masked and so takes the hand-off; `_print` meets the held UART lock and so stages it), release, unmask.
+/// `false` = a lock stayed contended past its bound and nothing was printed.
+fn serline_one(i: u64) -> bool {
+    crate::arch::without_interrupts(|| {
+        let mut got = false;
+        for _ in 0..UNMASKED_SPINS {
+            if LINE_BUSY.compare_exchange(false, true, core::sync::atomic::Ordering::Acquire, Relaxed).is_ok() {
+                got = true;
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        if !got {
+            return false;
+        }
+        #[cfg(target_arch = "aarch64")]
+        let uart = serline_retry(|| crate::arch::serial::SERIAL_PORT.try_lock());
+        #[cfg(target_arch = "x86_64")]
+        let uart = serline_retry(|| crate::arch::serial::SERIAL1.try_lock());
+        let held = uart.is_some();
+        if held {
+            serial_println!("[serline] fill {:02}", i);
+        }
+        drop(uart);
+        LINE_BUSY.store(false, core::sync::atomic::Ordering::Release);
+        held
+    })
+}
+
+/// `tests serline`: SERLINE_N masked prints that each meet a held `LINE_BUSY` and a held UART lock, one masked
+/// window per line. PASS iff every one was handed to `_print` (`handed`), submitted (`sub`), staged into the
+/// ring (`staged`) and none was lost (`dropped`, the ring's `DROPPED` delta). `handed`, `sub` and `staged` are
+/// global counters and other cores can raise them, so the wire row `COUNT 16 \[serline\] fill` is the count
+/// that cannot be inflated. The ring is emptied before the fill and after it (`residue=` = lines the uncapped
+/// flush took after the unmasked print below drained its capped share), so the fixtures behind this one on
+/// the same `mirror_service` poll start from the ring this one found.
+pub fn serline_selftest() {
+    use crate::serial_ring::{DROPPED, STAGED, SUBMITTED};
+    #[cfg(target_arch = "x86_64")]
+    if crate::arch::serial::uart_absent() {
+        serial_println!(":: SERLINE: masked=0 -> SKIP reason=no-uart (no 16550: `_print` declines every line, nothing is staged) ::");
+        return;
+    }
+    crate::serial_ring::drain(crate::arch::serial::raw_write_str);
+    let d0 = DEFERRED.load(Relaxed);
+    let sub0 = SUBMITTED.load(Relaxed);
+    let st0 = STAGED.load(Relaxed);
+    let dr0 = DROPPED.load(Relaxed);
+    let mut masked = 0u64;
+    while masked < SERLINE_N {
+        if !serline_one(masked) {
+            break;
+        }
+        masked += 1;
+    }
+    let handed = DEFERRED.load(Relaxed) - d0;
+    let sub = SUBMITTED.load(Relaxed) - sub0;
+    let staged = STAGED.load(Relaxed) - st0;
+    // Unmasked, no lock held: this print's own `_print` drains the staged fill (capped) ahead of its own line.
+    serial_println!("[serline] released: {} masked lines handed off, {} staged", handed, staged);
+    let mut residue = 0u64;
+    crate::serial_ring::drain(|s| {
+        residue += 1;
+        crate::arch::serial::raw_write_str(s);
+    });
+    let dropped = DROPPED.load(Relaxed) - dr0;
+    if masked < SERLINE_N {
+        serial_println!(":: SERLINE: masked={} handed={} sub={} staged={} dropped={} residue={} -> SKIP reason=busy ::", masked, handed, sub, staged, dropped, residue);
+        return;
+    }
+    let pass = handed >= SERLINE_N && sub >= SERLINE_N && staged >= SERLINE_N && dropped == 0;
+    serial_println!(":: SERLINE: masked={} handed={} sub={} staged={} dropped={} residue={} -> {} ::", masked, handed, sub, staged, dropped, residue, if pass { "PASS" } else { "FAIL" });
 }
