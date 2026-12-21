@@ -5526,7 +5526,7 @@ pub fn xhci_loan_yield_kat_ptp_refused() -> core::cmp::Ordering {
 // (FINDING USBREADEIO). x86 path syscalls now open a `ParkScope`; inside it a refused claim, a refused FAT/DIR RMW and a
 // held FAT volume slot each take one `busy_park` step: sleep one tick (`sched::sleep_ticks`, legal in a syscall: it
 // resumes IF=0) and try again. THE PARK TEST: a scope open for the current task, this CPU's preempt-off count NOT held
-// (FAT/DIR RMW spans hold it and retry outside), no `NoPark` held (`with_unafs`). THE BOUND: a wall-clock deadline
+// (FAT/DIR RMW spans hold it and retry outside), no `NoPark` held (`with_unafs`; `with_unafs_write` while it owns the commit ticket). THE BOUND: a wall-clock deadline
 // (`arch::ms`, TSC-backed) stored at the scope's FIRST refusal, `LOAN_PARK_BOUND` = 3 x `hw_wait_budget()` (~6 s);
 // past it every park site in the scope answers Busy at once, which reaches ring 3 as -EAGAIN. KILL: a kill probe
 // (`sched::current_kill_armed`) before every sleep; x86 `reap_killed` gives back a reaped parker's FAT volume slot
@@ -5729,7 +5729,8 @@ impl Drop for ParkScope {
     }
 }
 
-/// BLKBUSY: while held, the current task never parks (`with_unafs`: interrupts masked and the UnaFS `MOUNT` lock held).
+/// BLKBUSY: while held, the current task never parks (`with_unafs`: interrupts masked and the UnaFS `MOUNT` lock held;
+/// `with_unafs_write`: the commit ticket held, which the reap backstop does not give back).
 pub struct NoPark {
     #[cfg(target_arch = "x86_64")]
     slot: Option<usize>,

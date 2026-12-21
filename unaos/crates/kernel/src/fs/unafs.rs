@@ -4178,6 +4178,7 @@ pub mod splitwrite {
         if !ticket_take(me) {
             return Err(MountError::Busy);
         }
+        let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): no park while this task owns the commit ticket (`write_phase` runs outside `with_unafs_arm`'s own hold); a refused write phase answers as before (`Flip::Whole`)
         let out = run(&mut f);
         TICKET.store(0, Ordering::Release);
         out
