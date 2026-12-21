@@ -149,3 +149,21 @@ reel; A read_open). ONE x86 run at 049159467 (x86-typed.sh x86-run17 300), the s
   (uptime at the end of run17: load 6.44 / 9.62 / 10.04 over 1/5/15 min). These runs cannot separate box load from a
   sound-path cost in the merged core; the coordinator's test (low shown at an unchanged c_ms) was not met, so
   STRIALIVEPACE is NOT filed. A quiet-box run would decide it.
+
+ROUND 5 (2026-12-21) — merges c2ea43e05 and c10bb09fd; media read at an offset (user-stria/src/reader.rs). TWO x86 runs, the
+same knob line and typed tests stria; both lanes rc 1.
+  run18 at f92683c00 (each demux_core read = one SYS_STAT + one SYS_PATH_READ, 512 B peeks included): RED
+  :: STRIA: end -> FAIL film=PASS edl=FAIL edl_reason=live-timeout frames=3 audio=ok drift_ms=18 late_max_ms=28 dropped=79 clock=audio edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=1/1 live_pcm=35280/35280 live_hash=same live_late_ms=0/0 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=wall edl_heap_peak_kib=5499 brk_kib=2912/5240/7652/7652/7652 live_kib=512/726/1288/704/704 c_ms=53 ::
+  x86-stria.spec: MBENCH FAIL 3/5. The per-read cost was not measured in this run; read in the code: every such call builds the
+  kernel's mount table (selfdiag.rs `path_fulfil`) and walks the path.
+  run19 at 8119f4f06 (whole 32 KiB blocks, eight kept): end line PASS, x86-stria.spec MBENCH PASS 5/5, 0 forbidden;
+  lane rc 1 TRUNCATED (the deferred battery's end marker, as every round)
+  :: STRIA: reader path=/system/test-f/TEST.WEBM blocks=7 ms=92 ::
+  :: STRIA: reader path=/system/test-f/STRIAREL.WEBM blocks=7 ms=124 ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room need_kib=7002 room_kib=1024 ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room reel=STRIAREL need_kib=320 room_kib=4 ::
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=2 audio=ok drift_ms=5 late_max_ms=10 dropped=80 clock=audio edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=4/4 live_pcm=35280/35280 live_hash=same live_late_ms=0/1103 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5723 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=37 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=2 audio=ok drift_ms=5 -> PASS ::
+  PACING is worse than run17 (film frames 5 -> 2, c_ms 20 -> 37, live_late_ms max 253 -> 1103). The film's reads took 92 ms
+  in all and the reel's 124 ms, so they are not the seconds c_ms adds; host load was 6 to 9 with other QEMUs and builds
+  running. The cause is not separated: STRIALIVEPACE stays open.
