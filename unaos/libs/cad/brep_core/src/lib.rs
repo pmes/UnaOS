@@ -54,9 +54,9 @@
 extern crate alloc;
 
 pub mod build;
-// VUGBREP2 (SR481): the file is src/bool.rs, the module `boolean`: a root `mod bool` would share the type namespace
+// VUGBREP2 (SR481): the file is src/bool/mod.rs (VUGCUT SR1559 split it), the module `boolean`: a root `mod bool` would share the type namespace
 // with the primitive `bool` that this file's derive expansions name.
-#[path = "bool.rs"]
+#[path = "bool/mod.rs"]
 pub mod boolean;
 pub mod classify;
 pub mod curve;
