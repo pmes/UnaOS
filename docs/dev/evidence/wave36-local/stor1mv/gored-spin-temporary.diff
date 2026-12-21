@@ -1,0 +1,13 @@
+diff --git a/unaos/crates/kernel/src/smolnet.rs b/unaos/crates/kernel/src/smolnet.rs
+index 9d9ec8a7c..4745b14f8 100644
+--- a/unaos/crates/kernel/src/smolnet.rs
++++ b/unaos/crates/kernel/src/smolnet.rs
+@@ -707,7 +707,7 @@ fn pump_until<T>(budget_ms: i64, mut check: impl FnMut(&mut SmolStack) -> Option
+             }
+             return None;
+         }
+-        crate::arch::sched::sleep_ticks(1); // NETYIELD (SR10247 round 3): was `core::hint::spin_loop()` — inside SYS_RECVFROM / SYS_RECV / SYS_CONNECT that held the caller's core, IF masked, up to RECV_MS = 2 s per call (`100%*(zeolite-resolver)` in every installdemo capture); `STACK` is not held here (the guard dropped with the block above)
++        core::hint::spin_loop(); // GO-RED TEMP (NETYIELD): the spin restored
+     }
+ }
+ 

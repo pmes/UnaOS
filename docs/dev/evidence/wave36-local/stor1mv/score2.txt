@@ -1,0 +1,14 @@
+serial-w2.log | d63dae47-d819310 | truncated | 900.6 | u6gx=0P/1F stor1=0P/1F stor2=0P/1F busx86eq=0P/0F spins=81 100%*(stor2-mv):41 100%*(stor1-mv):40 marker=0
+serial-g1.log | d63dae47-db2aa4c | truncated | 900.8 | u6gx=0P/1F stor1=1P/0F stor2=1P/0F busx86eq=0P/0F spins=0 marker=0
+serial-f1.log | fd08fb35 | complete | 1200.6 | u6gx=0P/1F stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spins=10 100%*(zeolite-resolver):10 marker=1
+serial-f2.log | fd08fb35 | complete | 1200.7 | u6gx=0P/1F stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spins=11 100%*(u6gx-owner):1 100%*(zeolite-resolver):10 marker=1
+serial-f3.log | fd08fb35 | complete | 1200.9 | u6gx=0P/1F stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spins=11 100%*(u6gx-owner):2 100%*(zeolite-resolver):9 marker=1
+serial-f4.log | fd08fb35 | complete | 1201.0 | u6gx=0P/1F stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spins=9 100%*(zeolite-resolver):9 marker=1
+serial-i1.log | b5012592 | complete | 1200.8 | u6gx=1P/0F stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spins=9 100%*(zeolite-resolver):9 marker=1
+serial-i2.log | b5012592 | complete | 1200.8 | u6gx=1P/0F stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spins=12 100%*(sock2-udp):1 100%*(zeolite-resolver):10 100%*(u7x-launch):1 marker=1
+serial-i3.log | b5012592 | complete | 1200.7 | u6gx=1P/0F stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spins=10 100%*(zeolite-resolver):10 marker=1
+serial-i4.log | b5012592 | complete | 1200.7 | u6gx=1P/0F stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spins=10 100%*(sock3-tcp):1 100%*(zeolite-resolver):9 marker=1
+serial-i5.log | b5012592 | complete | 1200.9 | u6gx=1P/0F stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spins=10 100%*(zeolite-resolver):10 marker=1
+serial-i6.log | b5012592 | complete | 1201.0 | u6gx=1P/0F stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spins=11 100%*(sock4-grantee):1 100%*(sock3-tcp):1 100%*(zeolite-resolver):9 marker=1
+serial-kb.log | 3a665d66 | complete | 644.5 | u6gx=0P/1F stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spins=10 100%*(zeolite-resolver):10 marker=1
+serial-k4.log | fff088d3-dbfb973 | complete | 600.6 | u6gx=0P/1F stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spins=10 100%*(zeolite-resolver):10 marker=1

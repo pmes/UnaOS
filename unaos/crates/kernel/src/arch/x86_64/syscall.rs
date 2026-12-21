@@ -440,7 +440,7 @@ unsafe extern "C" {
 // The SYSCALL/SYSRET contract this relies on: the C dispatcher preserves the callee-saved GPRs
 // (rbx/rbp/r12-r15) across a syscall (and `switch_context` preserves them across the sys_wait BLOCK),
 // so the parent safely accumulates its two handles + two statuses in r12-r15 across four syscalls;
-// the sysret tail scrubs only rdi/rsi/rdx/r8-r10, never r12-r15 or rax (the return value).
+// only rax (the return value), rcx and r11 change across a syscall: the entry stub restores everything else (B367).
 //
 // PARENT (`u4x-parent`): the capability — a spawner reaps MULTIPLE children BY HANDLE. Two `SYS_SPAWN`s
 // (two handle indices in r12/r13), two `SYS_WAIT`s (two statuses in r14/r15), then `sys_exit(status)`
@@ -828,10 +828,10 @@ unsafe extern "C" {
 // the fixtures merely poll it.
 //
 // SEQUENCING (the x86 divergence from pi4's SYS_YIELD-cooperative co-location): x86 ring 3 is
-// IF-masked/cooperative and has no yield syscall, so a polling fixture HOGS its core. Each fixture
-// therefore runs on its OWN dedicated AP (the launcher on a third), and the polls are plain bounded
-// spins: GO polls are pure user-memory loads (+`pause`); RECV polls re-issue the syscall until it stops
-// returning -EAGAIN. Budgets are generous but finite — an exhausted budget falls through to the witness
+// IF-masked/cooperative, so a fixture that polls WITHOUT entering the kernel hogs its core (SYS_YIELD and
+// SYS_SLEEP_MS exist since WINX-1; the old "no yield syscall" premise was false). Each fixture runs on its
+// OWN core from one pool snapshot (the launcher on a third), and every GO / RECV wait SLEEPS — SYS_SLEEP_MS(1)
+// per poll (STOR1MV, SR10247), never a `pause` spin. Budgets are generous but finite — an exhausted budget falls through to the witness
 // exit, so the verdict FAILs honestly instead of wedging the core forever.
 //
 // PARENT (`u7x-parent`, pre-endowed: U7X_DEST_IDX = a Child handle naming the child fixture;
@@ -882,11 +882,11 @@ unaos_user_u7x_parent:
     // spin on the parent GO word (window +0x3000; the launcher releases it after the child's first USE)
     lea  rbx, [rip + unaos_user_u7x_blob_start]
     add  rbx, 0x3000                        // rbx = GO VA (the blob runs at the code-page base)
-    mov  r14, 0x8000000                     // bounded poll budget (pure loads + pause; ~seconds of spin)
+    mov  r14, 30000 // STOR1MV (SR10247): GO wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x8000000 `pause` iterations)
 2:  mov  rax, [rbx]
     test rax, rax
     jnz  3f
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r14
     jnz  2b
     jmp  9f                                 // GO never released -> partial witness (verdict FAILs)
@@ -922,22 +922,22 @@ unaos_user_u7x_child:
     add  rbx, 0x3000                        // rbx = GO VA (USED word = GO + 8)
 
     // spin on the child GO (released only after the launcher's single-writer snapshot)
-    mov  r14, 0x8000000                     // bounded poll budget
+    mov  r14, 30000 // STOR1MV (SR10247): GO wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x8000000 `pause` iterations)
 11: mov  rax, [rbx]
     test rax, rax
     jnz  12f
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r14
     jnz  11b
     jmp  19f                                // never released -> report the (empty) witness
 
 12: // (0) RECV t1 -> h1 (poll: -EAGAIN means the deposit is not yet visible — it always is by GO time)
-    mov  r14, 0x100000                      // bounded syscall-poll budget
+    mov  r14, 30000 // STOR1MV (SR10247): RECV wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x100000 `pause` iterations)
 13: mov  rax, 14                            // SYS_RECV
     syscall
     test rax, rax
     jns  14f                                // >= 0 -> received
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r14
     jnz  13b
     jmp  19f                                // nothing ever arrived -> partial witness
@@ -956,12 +956,12 @@ unaos_user_u7x_child:
     mov  qword ptr [rbx + 8], 1             // the USED word — the launcher's revoke cue (own RW data page)
 
 15: // (2) RECV t2 — the parent's "revoke done" signal
-    mov  r14, 0x100000
+    mov  r14, 30000 // STOR1MV (SR10247): RECV wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x100000 `pause` iterations)
 16: mov  rax, 14                            // SYS_RECV
     syscall
     test rax, rax
     jns  17f
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r14
     jnz  16b
     jmp  19f
@@ -1908,11 +1908,11 @@ unaos_user_u6gx_owner:
     mov qword ptr [r15 + 0x3808], 1         // SIG = 1 (A created the file — launcher releases B's pre-grant open)
 
     // park: wait GO >= 1 (released after B's pre-grant open was denied)
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration); r13 survives `syscall` (rcx does not)
 1:  cmp qword ptr [r15 + 0x3800], 1
     jae 2f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 1b
     jmp 9f                                  // GO never released -> partial witness (verdict FAILs)
 
@@ -1928,11 +1928,11 @@ unaos_user_u6gx_owner:
     mov qword ptr [r15 + 0x3808], 2         // SIG = 2 (launcher releases B's granted open)
 
     // park: wait GO >= 2
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration); r13 survives `syscall` (rcx does not)
 3:  cmp qword ptr [r15 + 0x3800], 2
     jae 4f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 3b
     jmp 9f
 
@@ -1948,11 +1948,11 @@ unaos_user_u6gx_owner:
     mov qword ptr [r15 + 0x3808], 3         // SIG = 3 (launcher releases B's post-revoke denied open)
 
     // park: wait GO >= 3 (released after B's post-revoke open was denied; B still holds its granted handle)
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration); r13 survives `syscall` (rcx does not)
 5:  cmp qword ptr [r15 + 0x3800], 3
     jae 6f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 5b
     jmp 9f
 
@@ -2000,11 +2000,11 @@ unaos_user_u6gx_grantee:
     lea r14, [r15 + 0x1000]                 // r14 -> read-back dest (writable DATA page)
 
     // park: wait GO >= 1 (released after A created OWNED.BIN — so the file exists before B opens it)
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration); r13 survives `syscall` (rcx does not)
 11: cmp qword ptr [r15 + 0x3800], 1
     jae 12f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 11b
     jmp 19f
 
@@ -2020,11 +2020,11 @@ unaos_user_u6gx_grantee:
     mov qword ptr [r15 + 0x3808], 1         // SIG = 1 (launcher tells A to grant)
 
     // park: wait GO >= 2 (released after A granted B)
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration); r13 survives `syscall` (rcx does not)
 13: cmp qword ptr [r15 + 0x3800], 2
     jae 14f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 13b
     jmp 19f
 
@@ -2072,11 +2072,11 @@ unaos_user_u6gx_grantee:
     mov qword ptr [r15 + 0x3808], 2         // SIG = 2 (launcher tells A to revoke) — B KEEPS rbx open
 
     // park: wait GO >= 3 (released after A revoked B)
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration); r13 survives `syscall` (rcx does not)
 15: cmp qword ptr [r15 + 0x3800], 3
     jae 16f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 15b
     jmp 19f
 
@@ -2092,11 +2092,11 @@ unaos_user_u6gx_grantee:
     mov qword ptr [r15 + 0x3808], 3         // SIG = 3 (B is done proving; launcher lets A unlink while B holds)
 
     // park: wait GO >= 4 (released after A unlinked OWNED.BIN — B still holds rbx, so the delete DEFERRED)
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration); r13 survives `syscall` (rcx does not)
 17: cmp qword ptr [r15 + 0x3800], 4
     jae 18f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 17b
     jmp 19f
 
@@ -2188,8 +2188,8 @@ core::arch::global_asm!(
     // which is what a userspace SysV caller would use for a fourth argument anyway, and is the
     // conventional choice precisely because `SYSCALL` itself destroys `rcx`. Move it to `r8` (the 5th
     // C argument register) BEFORE the shuffle below, so nothing in the shuffle can clobber it. `r8`
-    // was previously untouched here and is scrubbed on the way out with the other caller-saved
-    // registers, so the return half is unchanged.
+    // was previously untouched here; the user's own r8 is popped back on the way out with the other
+    // argument registers (B367), so the return half is unchanged.
     // LINUXABI/LINUXABI2: park r8 (the Linux 5th arg) and push the six callee-saved GPRs so fork can
     // copy them (`FORK_REGS`). Unconditional: `global_asm!` takes string literals only, so the knob
     // cannot gate these lines (the percpu.rs macros exist for the record; cfg cannot reach in here).
@@ -15204,12 +15204,12 @@ fn sys_spawn() -> i64 {
     // cannot be dispatched until the parent yields (the co-location invariant below), so there is no
     // concurrent resolver of the child's table. Without this the child's first print would -EACCES (routed).
     install_console_cap(child_slot);
-    // Co-locate the child on the caller's core (the invariant above): sys_spawn always runs with its
-    // ring-3 caller current, so `this_cpu` is the parent's core.
+    // Co-locate the child on the caller's core (the invariant above): sys_spawn always runs with its ring-3 caller current, so `this_cpu` is the parent's core. STOR1MV (SR10247): the child is
+    // PREEMPTIBLE (IF set in ring 3, like `run`/`bg` launches) — HELLO.BIN is staged bytes, not a kernel-authored blob, and a cooperative child that loops without a syscall would hold this core forever (no timer, no kill boundary). The race-freedom above is unchanged: nothing dispatches here until this IF-masked handler returns, after the pid is recorded.
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
     let sp = USER_BASE + USER_WINDOW_PAGES * PAGE_SIZE - 16;
     let cr3 = crate::arch::memory::slot_cr3(child_slot);
-    let pid = crate::arch::sched::spawn_user_in_space("u4x-child", USER_BASE, sp, cpu, cr3);
+    let pid = crate::arch::sched::spawn_user_preemptible("u4x-child", USER_BASE, sp, cpu, cr3, alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new())); // ⚠ SAME-LINE fold. Nothing holds this KillSwitch today, so no reap can happen; a reap would not post the child's Proc `done` (reap_killed posts only `done_sem`) — recorded in LEDGER SR10247.
     // Record the real pid (Release) into BOTH the Proc entry (pid-keyed exit accounting) and the
     // reserved handle slot (slot-keyed ownership) BEFORE returning to ring 3 — before the parent can
     // yield and let the child run. The child's exit path sees the Proc pid; the parent's later
@@ -15748,19 +15748,19 @@ pub fn u4x_launcher(demo_cpu: usize) {
         serial_println!(":: U4x: no free address-space slot — process-model demo skipped ::");
         U4X_LAUNCH_DONE.store(true, Ordering::Release); // release the U5x gate even on the skip path
         return;
-    };
+    }; let u4x_cpu = fixture_cpu("u4x", demo_cpu); // STOR1MV (SR10247): parent and orphan share one core as before, now from one pool snapshot apart from the launcher. ⚠ SAME-LINE fold.
     crate::arch::sched::spawn_user_in_space(
         "u4x-parent",
         demo.parent,
         demo.sp,
-        demo_cpu,
+        u4x_cpu,
         demo.parent_cr3,
     );
     crate::arch::sched::spawn_user_in_space(
         "u4x-orphan",
         demo.orphan,
         demo.sp,
-        demo_cpu,
+        u4x_cpu,
         demo.orphan_cr3,
     );
 
@@ -15908,7 +15908,7 @@ pub fn u5x_launcher(demo_cpu: usize) {
         U5X_LAUNCH_DONE.store(true, Ordering::Release); // release the U6x gate even on the skip path
         return;
     };
-    crate::arch::sched::spawn_user_in_space("u5x-cap", u5.cap, u5.sp, demo_cpu, u5.cr3);
+    crate::arch::sched::spawn_user_in_space("u5x-cap", u5.cap, u5.sp, fixture_cpu("u5x-cap", demo_cpu), u5.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // 4a. Wait (bounded, yielding) for the fixture to reach its exit, then snapshot the witness.
     let vdeadline = crate::arch::ticks() + 5000;
@@ -16077,7 +16077,7 @@ pub fn u6x_launcher(demo_cpu: usize) {
     U6X_KINDS_OK.store(u6x_kernel_check(u6.slot), Ordering::Release);
     clear_handle_row(u6.slot); // wipe the scratch handles the check planted...
     install_console_cap(u6.slot); // ...then endow the LIVE console cap the fixture prints through.
-    crate::arch::sched::spawn_user_in_space("u6x-spawn", u6.spawn, u6.sp, demo_cpu, u6.cr3);
+    crate::arch::sched::spawn_user_in_space("u6x-spawn", u6.spawn, u6.sp, fixture_cpu("u6x-spawn", demo_cpu), u6.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // 4. Folded verdict: wait (bounded, yielding) for the fixture's exit, then judge. Two children (two
     //    spawns) + the parent complete well under this budget under QEMU.
@@ -16289,7 +16289,7 @@ pub fn u6bx_launcher(demo_cpu: usize) {
             core::ptr::copy_nonoverlapping(src.as_ptr(), dst, plant);
         }
     }
-    crate::arch::sched::spawn_user_in_space("u6bx-file", u6b.file, u6b.sp, demo_cpu, u6b.cr3);
+    crate::arch::sched::spawn_user_in_space("u6bx-file", u6b.file, u6b.sp, fixture_cpu("u6bx-file", demo_cpu), u6b.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // 4a. Wait (bounded, yielding) for the fixture to reach its exit, then snapshot the witness.
     let vdeadline = crate::arch::ticks() + 5000;
@@ -16366,9 +16366,9 @@ pub fn u6bx_probe_once() {
 // U7x: cross-process transfer — the two-fixture demo (parent delegates, child receives + uses,
 // sender revokes) and the gated launcher/verdict. The aarch64 u7_launcher twin, with one structural
 // x86 divergence: pi4 co-locates both fixtures on one core and sequences them with SYS_YIELD; x86
-// ring 3 is IF-masked/cooperative with no yield syscall, so a polling fixture HOGS its core — each
-// fixture therefore gets its OWN dedicated AP (the launcher on a third), and the polls are bounded
-// spins (see the blob header). Needs 3 online APs; fewer skips cleanly.
+// ring 3 is IF-masked/cooperative (SYS_YIELD and SYS_SLEEP_MS do exist, since WINX-1), so each fixture gets
+// its OWN core from one pool snapshot (the launcher on a third) and every wait SLEEPS rather than spins
+// (see the blob header; STOR1MV, SR10247). Needs 2 pool cores apart from the launcher's; fewer skips cleanly.
 // =============================================================================================
 
 /// One U7x fixture's run parameters (the `U6bxDemo` shape, twice): the ring-3 entry VA, initial user rsp,
@@ -16452,7 +16452,7 @@ pub fn u7x_launcher(demo_cpu: usize) {
     u8x_launcher(demo_cpu);
 }
 
-fn u7x_run(demo_cpu: usize) {
+fn u7x_run(_demo_cpu: usize) {
     // 1. Gate on the U6bx launcher (its verdict printed + its slot freed), bounded + yielding.
     let wdeadline = crate::arch::ticks() + 10_000;
     while !U6BX_LAUNCH_DONE.load(Ordering::Acquire) && crate::arch::ticks() < wdeadline {
@@ -16470,19 +16470,19 @@ fn u7x_run(demo_cpu: usize) {
     // The parent's dedicated core: a third AP, distinct from the child's (`demo_cpu`) and this
     // launcher's. Cooperative ring 3 hogs its core while polling, so sharing either would deadlock the
     // sequencing (the launcher could never run to release a GO word).
-    // WITCORE: the THIRD non-render core. `worker_cpu` indexes strictly — `None` when the pool is
-    // short — because these three cores must be genuinely distinct; a fallback to a shared core
-    // would deadlock the GO/SIG sequencing, which is worse than the clean skip below.
-    let Some(parent_cpu) = crate::arch::smp::worker_cpu(2) else {
+    // WITCORE: two pool cores apart from this launcher's, from ONE snapshot (`fixture_pair`, STOR1MV) —
+    // strict, `None` when the pool is short, because the three cores must be genuinely distinct; a
+    // fallback to a shared core would deadlock the GO/SIG sequencing, worse than the clean skip below.
+    let (Some(child_cpu), Some(parent_cpu)) = fixture_pair("u7x") else { // STOR1MV (SR10247): child and parent from ONE pool snapshot, neither the launcher's (was demo_cpu + worker_cpu(2)). ⚠ SAME-LINE fold.
         // WITCORE: print the MEASURED quantity, not a description of it. "fewer than 3 APs" was true
         // before SCHED-X86 reserved an AP for the renderer; "fewer than 3 cores free of the render
         // core (aps=4)" is worse — self-contradicting to anyone who subtracts, because in the
         // `Exclusive` tier (which every >=3-AP box lands in) the pool excludes the SERVICE core too.
-        // The guard is `worker_cpu(2).is_none()`, i.e. `pool < 3`, so print `pool`.
+        // The guard is "fewer than 2 pool cores apart from the launcher's", so print that snapshot.
         serial_println!(
-            ":: U7x: placement pool too small (aps={} pool={}, need 3) — transfer demo skipped ::",
-            crate::arch::smp::online_aps().len(),
-            crate::arch::smp::worker_pool_len()
+            ":: U7x: placement pool too small ({}, need 2 pool cores apart from the launcher's) — transfer demo skipped ::",
+            place_last(), // STOR1MV round 3: the [place] snapshot this decision used (pool and launcher core), not a fresh read
+            // (one argument: `place_last()` prints `pool=[..] launcher=c<n>`)
         );
         return;
     };
@@ -16500,7 +16500,7 @@ fn u7x_run(demo_cpu: usize) {
         return;
     };
     let child_pid =
-        crate::arch::sched::spawn_user_in_space("u7x-child", child.entry, child.sp, demo_cpu, child.cr3);
+        crate::arch::sched::spawn_user_in_space("u7x-child", child.entry, child.sp, child_cpu, child.cr3);
     // Publish the pid->slot map (slot first — the sys_spawn discipline — then the pid, the live key).
     PROCS[pi].slot.store(child.slot + 1, Ordering::Release);
     PROCS[pi].pid.store(child_pid, Ordering::Release);
@@ -17416,7 +17416,7 @@ fn winx_launcher(demo_cpu: usize) {
     serial_println!(
         ":: WINX-1: ring-3 windows — SYS_WIN_CREATE(29)/SYS_WIN_PRESENT(30) + SYS_GETINFO(7)/SYS_SLEEP_MS(5)/SYS_YIELD(4), a ring-3 program paints a compositor window ::"
     );
-    crate::arch::sched::spawn_user_in_space("winx-app", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("winx-app", fix.entry, fix.sp, fixture_cpu("winx-app", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     let vdeadline = crate::arch::ticks() + 10_000;
     while WINX_DONE.load(Ordering::Acquire) < 1 && crate::arch::ticks() < vdeadline {
@@ -17985,9 +17985,9 @@ fn winx3_launcher(_demo_cpu: usize) {
 // The same stack carve `user-vug` uses, so this fixture and the shipped program agree about the one
 // piece of the ABI a program chooses for itself.
 //
-// Callee-saved registers survive syscalls (the C dispatcher preserves them; the sysret tail scrubs only
-// rdi/rsi/rdx/r8/r9/r10), so the witness accumulator and the handles live in r12-r15/rbx/rbp. The poll
-// budget in particular MUST be callee-saved — r8 would be scrubbed to 0 by the first syscall's return.
+// Callee-saved registers survive syscalls (the entry stub saves and restores them, and since B367 the user's
+// argument registers too; only rax, rcx and r11 change), so the witness accumulator and the handles live in
+// r12-r15/rbx/rbp. The poll budget must not sit in rax/rcx/r11, which every syscall overwrites.
 //
 // Witness bits (accumulated in r12, conveyed as the exit status):
 //   bit0 SYS_WIN_CREATE ok · bit1 thread A spawned · bit2 thread B spawned · bit3 the futex barrier
@@ -18109,7 +18109,7 @@ unaos_user_winx7:
     or r12, 16
 40:
     // (4) SYS_INPUT_POLL until the launcher's injected event arrives, or the budget is spent. The
-    //     budget lives in rbp because it must SURVIVE the syscall — the sysret tail scrubs r8-r10.
+    //     budget lives in rbp because it must SURVIVE the syscall (rax, rcx and r11 do not).
     mov rbp, 2000000
 50: mov rax, 27
     syscall
@@ -18747,7 +18747,7 @@ const DMG_EXPECT: u64 = {
 // `SYS_EXIT` arm (x86 has no `SYS_REPORT`).
 //
 // REGISTER DISCIPLINE, and it is load-bearing: `syscall` destroys RCX and R11 in HARDWARE, and this
-// kernel's sysret tail additionally scrubs rdi/rsi/rdx/r8-r10. Only rbx, rbp, r12-r15 (and rsp) survive
+// kernel's entry stub restores everything else (B367); this blob still keeps its live values in rbx, rbp, r12-r15 (and rsp), which survive
 // a syscall here — the same set WINX-1 and the U7x pair rely on. So every value that must live across a
 // probe is in r12-r15, and rcx/rdx/rdi/rsi are recomputed inside each iteration.
 //
@@ -19086,7 +19086,7 @@ fn dmg_refuse_witness(demo_cpu: usize) {
         );
         return;
     };
-    let owner_cpu = crate::arch::smp::worker_cpu(1).unwrap_or(demo_cpu);
+    let (owner_cpu, probe_cpu) = { let v = fixture_cpus("dmg", 2); (v.first().copied().unwrap_or(crate::arch::smp::worker_cpu(1).unwrap_or(demo_cpu)), v.get(1).copied().unwrap_or(demo_cpu)) }; // STOR1MV (SR10247): one pool snapshot apart from the launcher; sharing stays safe (neither half spins). ⚠ SAME-LINE fold.
     crate::arch::sched::spawn_user_in_space("dmg-owner", owner.entry, owner.sp, owner_cpu, owner.cr3);
 
     let odeadline = crate::arch::ticks() + 5000;
@@ -19130,7 +19130,7 @@ fn dmg_refuse_witness(demo_cpu: usize) {
         // visible only after they are. x86-TSO keeps these stores in program order.
         core::ptr::write_volatile(p, DMG_MAGIC);
     }
-    crate::arch::sched::spawn_user_in_space("dmg-probe", probe.entry, probe.sp, demo_cpu, probe.cr3);
+    crate::arch::sched::spawn_user_in_space("dmg-probe", probe.entry, probe.sp, probe_cpu, probe.cr3);
 
     // 3b. Wait for SWEPT — the prober's "19 probes fired, both my windows are still live, I am
     //     parked". This handshake is what makes step 4 a measurement rather than a race: the prober's
@@ -19635,7 +19635,7 @@ fn winx_slot_has_window(s: usize) -> bool {
 //   FROM 10.0.2.3:53. ALL = 0x1F. It LOOPS sendto+recvfrom (up to 16 rounds) so a reply stolen by the
 //   BSP's hand-rolled `service_net` poll (the fixture runs on an AP) is retried — each recvfrom's own
 //   IF-masked bounded pump is where a fresh reply is captured. The callee-saved r12-r15 survive syscalls
-//   (the C dispatcher preserves them; the sysret tail scrubs only rdi/rsi/rdx/r8-r10).
+//   (the C dispatcher preserves them; only rax/rcx/r11 change across a syscall — the entry stub restores the rest, B367).
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 core::arch::global_asm!(
     r#"
@@ -19791,7 +19791,7 @@ fn sock2_launcher(demo_cpu: usize) {
     serial_println!(
         ":: SOCK-2: ring-3 udp sockets — sys_socket(40)/bind(41)/sendto(42)/recvfrom(43), a datagram round-trip over the persistent smoltcp stack ::"
     );
-    crate::arch::sched::spawn_user_in_space("sock2-udp", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("sock2-udp", fix.entry, fix.sp, fixture_cpu("sock2-udp", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // Wait (bounded, yielding) for the fixture's witness exit, then snapshot the witness + kill count.
     let vdeadline = crate::arch::ticks() + 10_000;
@@ -19839,7 +19839,7 @@ fn sock2_launcher(demo_cpu: usize) {
 //   bit0 socket ok · bit1 connect ESTABLISHED · bit2 send ok · bit3 recv returned stream bytes ·
 //   bit4 the reply is a real (>= 12-byte) DNS-over-TCP frame. ALL = 0x1F. connect POLLS on -EINPROGRESS
 //   and recv POLLS on -EAGAIN (both bounded) — the non-blocking ring-3 model. Callee-saved r12-r15
-//   survive syscalls (the C dispatcher preserves them; the sysret tail scrubs only rdi/rsi/rdx/r8-r10).
+//   survive syscalls (the C dispatcher preserves them; only rax/rcx/r11 change across a syscall, B367).
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 core::arch::global_asm!(
     r#"
@@ -19996,7 +19996,7 @@ fn sock3_launcher(demo_cpu: usize) {
     serial_println!(
         ":: SOCK-3: ring-3 tcp sockets — sys_socket(SOCK_STREAM)/connect(44)/send(45)/recv(46), a byte-stream round-trip over the persistent smoltcp stack ::"
     );
-    crate::arch::sched::spawn_user_in_space("sock3-tcp", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("sock3-tcp", fix.entry, fix.sp, fixture_cpu("sock3-tcp", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // Wait (bounded, yielding) for the fixture's witness exit, then snapshot the witness + kill count.
     let vdeadline = crate::arch::ticks() + 10_000;
@@ -20042,8 +20042,8 @@ fn sock3_launcher(demo_cpu: usize) {
 // register + inline-data only, apart from the GRANTEE's stores to its OWN RW pages (the recvfrom buffer at
 // window +0x1000 and the USED word at +0x3008). The GO words at +0x3000 in each slot are written ONLY by
 // the launcher (through the slot backing); the fixtures poll them. SEQUENCING mirrors U7x (x86 ring 3 is
-// IF-masked/cooperative, no yield syscall): each fixture runs on its OWN dedicated AP, the launcher on a
-// third, and the polls are bounded spins (an exhausted budget falls through to the witness exit — the
+// IF-masked/cooperative; SYS_YIELD and SYS_SLEEP_MS exist since WINX-1): each fixture runs on its OWN core, the
+// launcher on a third, and every wait SLEEPS, bounded (STOR1MV; an exhausted budget falls through to the witness exit — the
 // verdict FAILs honestly rather than wedging the core).
 //
 // GRANTOR (`sock4-grantor`, pre-endowed at idx 2 with a Child handle naming the grantee): (0) mint a UDP
@@ -20095,11 +20095,11 @@ unaos_user_sock4_grantor:
     or   r12, 4                                // bit2: socket cap deposited (transfer id >= 1)
     lea  rbx, [rip + unaos_user_sock4_blob_start]
     add  rbx, 0x3000                           // rbx = GO VA (grantor's own slot +0x3000)
-    mov  r14, 0x8000000                        // bounded GO poll budget (pure loads + pause)
+    mov  r14, 30000 // STOR1MV (SR10247): GO wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x8000000 `pause` iterations)
 2:  mov  rax, [rbx]
     test rax, rax
     jnz  3f
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r14
     jnz  2b
     jmp  8f                                    // GO never released -> partial witness (verdict FAILs)
@@ -20122,20 +20122,20 @@ unaos_user_sock4_grantee:
     xor  r12d, r12d                            // witness = 0
     lea  rbx, [rip + unaos_user_sock4_blob_start]
     add  rbx, 0x3000                           // rbx = GO VA (USED word = rbx+8), grantee's own slot
-    mov  r15, 0x8000000                        // GO poll budget
+    mov  r15, 30000 // STOR1MV (SR10247): GO wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x8000000 `pause` iterations)
 11: mov  rax, [rbx]
     test rax, rax
     jnz  12f
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r15
     jnz  11b
     jmp  19f                                   // GO never released -> exit (empty witness)
-12: mov  r15, 0x100000                         // RECV poll budget
+12: mov  r15, 30000 // STOR1MV (SR10247): RECV wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x100000 `pause` iterations)
 13: mov  rax, 14                               // SYS_RECV -> the transferred socket handle
     syscall
     test rax, rax
     jns  14f                                    // >= 0 -> received
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r15
     jnz  13b
     jmp  19f                                   // nothing ever arrived -> partial witness
@@ -20517,7 +20517,7 @@ fn sock4_kernel_check(step: &mut &'static str) -> bool {
 ///      then run `sock4_kernel_check` (the M1 gen-rebind proof). PASS iff both witnesses full AND used AND
 ///      the snapshot held AND cleared AND the kernel check held AND no kill.
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-fn sock4_launcher(demo_cpu: usize) {
+fn sock4_launcher(_demo_cpu: usize) {
     static DONE: AtomicBool = AtomicBool::new(false);
     if DONE.swap(true, Ordering::Relaxed) {
         return;
@@ -20532,12 +20532,12 @@ fn sock4_launcher(demo_cpu: usize) {
     // The grantor's dedicated core: a third AP, distinct from the grantee's (`demo_cpu`) and this launcher's
     // (cooperative ring 3 hogs its core while polling, so sharing either would deadlock the sequencing).
     // WITCORE: the THIRD non-render core (see `u7x_run`) — strict, so a short pool skips cleanly.
-    let Some(grantor_cpu) = crate::arch::smp::worker_cpu(2) else {
+    let (Some(grantee_cpu), Some(grantor_cpu)) = fixture_pair("sock4") else { // STOR1MV (SR10247): grantee and grantor from ONE pool snapshot, neither the launcher's (was demo_cpu + worker_cpu(2)). ⚠ SAME-LINE fold.
         // WITCORE: the measured quantity — the pool excludes render AND service (see `u7x_run`).
         serial_println!(
-            ":: SOCK-4: placement pool too small (aps={} pool={}, need 3) — transferable-socket demo skipped ::",
-            crate::arch::smp::online_aps().len(),
-            crate::arch::smp::worker_pool_len()
+            ":: SOCK-4: placement pool too small ({}, need 2 pool cores apart from the launcher's) — transferable-socket demo skipped ::",
+            place_last(), // STOR1MV round 3: the [place] snapshot this decision used (pool and launcher core), not a fresh read
+            // (one argument: `place_last()` prints `pool=[..] launcher=c<n>`)
         );
         return;
     };
@@ -20557,7 +20557,7 @@ fn sock4_launcher(demo_cpu: usize) {
         "sock4-grantee",
         grantee.entry,
         grantee.sp,
-        demo_cpu,
+        grantee_cpu,
         grantee.cr3,
     );
     PROCS[pi].slot.store(grantee.slot + 1, Ordering::Release); // slot first (the sys_spawn discipline)
@@ -21348,7 +21348,7 @@ fn zeolite_launcher(demo_cpu: usize) {
     serial_println!(
         ":: zeolite: DNS sinkhole (the Pi-hole concept, UnaOS way) — ring-3 resolver binds :53, blocks from a list, forwards the rest ::"
     );
-    crate::arch::sched::spawn_user_in_space("zeolite-resolver", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("zeolite-resolver", fix.entry, fix.sp, fixture_cpu("zeolite-resolver", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     let vdeadline = crate::arch::ticks() + 40_000;
     while ZEOLITE_DONE.load(Ordering::Acquire) < 1 && crate::arch::ticks() < vdeadline {
@@ -21443,7 +21443,7 @@ fn u8x_launcher(demo_cpu: usize) {
     serial_println!(
         ":: U8x: revocation trees — derivation ledger + generation-tagged inboxes (revoke chases the subtree) ::"
     );
-    crate::arch::sched::spawn_user_in_space("u8x-tree", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u8x-tree", fix.entry, fix.sp, fixture_cpu("u8x-tree", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // Wait (bounded, yielding) for the fixture's witness exit, then snapshot the witness.
     let vdeadline = crate::arch::ticks() + 5000;
@@ -21806,7 +21806,7 @@ fn u9x_launcher(demo_cpu: usize) {
     serial_println!(
         ":: U9x: real File writes — SYS_SEEK + File+CAP_WRITE, staged in-place then flushed to FAT (out of the IF-masked handler) ::"
     );
-    crate::arch::sched::spawn_user_in_space("u9x-write", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u9x-write", fix.entry, fix.sp, fixture_cpu("u9x-write", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // Wait (bounded, yielding) for the fixture's witness exit, then snapshot the witness.
     let vdeadline = crate::arch::ticks() + 5000;
@@ -21984,7 +21984,7 @@ fn u10x_run(demo_cpu: usize) {
     serial_println!(
         ":: U10: file growth — File+CAP_WRITE past EOF, staged in-place then GROWN on FAT via fat::write_grow (alloc + zero + chain, dir size last, out of the IF-masked handler) ::"
     );
-    crate::arch::sched::spawn_user_in_space("u10x-grow", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u10x-grow", fix.entry, fix.sp, fixture_cpu("u10x-grow", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     let vdeadline = crate::arch::ticks() + 5000;
     while U10X_DONE.load(Ordering::Acquire) < 1 && crate::arch::ticks() < vdeadline {
@@ -22195,7 +22195,7 @@ fn u10cx_run(demo_cpu: usize) {
     serial_println!(
         ":: U10c: file create — O_CREAT|RW of an absent name, written then CREATED on FAT via fat::create_in_root + write_grow (deferred to IF=1) ::"
     );
-    crate::arch::sched::spawn_user_in_space("u10cx-create", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u10cx-create", fix.entry, fix.sp, fixture_cpu("u10cx-create", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     let vdeadline = crate::arch::ticks() + 5000;
     while U10CX_DONE.load(Ordering::Acquire) < 1 && crate::arch::ticks() < vdeadline {
@@ -22362,7 +22362,7 @@ fn u10dx_run(demo_cpu: usize) {
     serial_println!(
         ":: U10d: file delete — SYS_UNLINK a created file (name gone + all descriptors invalidated), DELETED on FAT via fat::delete_located (0xE5 + free chain, all copies; deferred to IF=1) ::"
     );
-    crate::arch::sched::spawn_user_in_space("u10dx-delete", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u10dx-delete", fix.entry, fix.sp, fixture_cpu("u10dx-delete", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     let vdeadline = crate::arch::ticks() + 5000;
     while U10DX_DONE.load(Ordering::Acquire) < 1 && crate::arch::ticks() < vdeadline {
@@ -22529,7 +22529,7 @@ fn u11x_launcher(demo_cpu: usize) {
     serial_println!(
         ":: U11x: open-file lifecycle — SYS_CLOSE + generation-tagged file-ids (stale sibling to a reused slot -> -EACCES, no rebind) ::"
     );
-    crate::arch::sched::spawn_user_in_space("u11x-close", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u11x-close", fix.entry, fix.sp, fixture_cpu("u11x-close", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // Wait (bounded, yielding) for the fixture's witness exit, then snapshot the witness + kill count.
     let vdeadline = crate::arch::ticks() + 5000;
@@ -22683,7 +22683,7 @@ fn u11m2_phase(srow: usize, demo_cpu: usize, via_teardown: bool, want_done: u32)
     };
     debug_assert!(fix.slot != srow, "u11m2: fixture landed on the held scratch row");
     U11M2_WITNESS.store(0, Ordering::Release);
-    crate::arch::sched::spawn_user_in_space("u11m2-unlink", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u11m2-unlink", fix.entry, fix.sp, fixture_cpu("u11m2-unlink", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // Wait (bounded) for the fixture's witness exit, then for its teardown. NOTE: no `wstage_all_free()` in the
     // predicate — the launcher's own `srow` wstage is legitimately live across this whole phase.
@@ -23617,13 +23617,13 @@ fn u6gx_launcher(_demo_cpu: usize) {
     // A dedicated core each for A and B (distinct from `demo_cpu` and this launcher): a polling ring-3 fixture
     // hogs its core, so co-locating would deadlock the GO/SIG sequencing (the u7x structural divergence).
     // WITCORE: both from the non-render pool (see `u7x_run`) — strict, so a short pool skips cleanly.
-    let (Some(cpu_a), Some(cpu_b)) = (crate::arch::smp::worker_cpu(0), crate::arch::smp::worker_cpu(2))
+    let (Some(cpu_a), Some(cpu_b)) = fixture_pair("u6gx") // STOR1MV (SR10247): two cores from ONE pool snapshot, neither the launcher's (was worker_cpu(0)/(2), which after a pump re-home put A on the launcher's core: `c3=100%*(u6gx-owner)`, `seq=false`). ⚠ SAME-LINE fold.
     else {
         // WITCORE: the measured quantity — the pool excludes render AND service (see `u7x_run`).
         serial_println!(
-            ":: U6gx: placement pool too small (aps={} pool={}, need 3) — owner/grants demo skipped ::",
-            crate::arch::smp::online_aps().len(),
-            crate::arch::smp::worker_pool_len()
+            ":: U6gx: placement pool too small ({}, need 2 pool cores apart from the launcher's) — owner/grants demo skipped ::",
+            place_last(), // STOR1MV round 3: the [place] snapshot this decision used (pool and launcher core), not a fresh read
+            // (one argument: `place_last()` prints `pool=[..] launcher=c<n>`)
         );
         return;
     };
@@ -25334,12 +25334,12 @@ unaos_user_busxm_midden:
 
     // park: wait GO >= 1 — released once O OWNS OTHER.BIN, so "a path another row owns" exists before
     // a single leg asks about it (otherwise the -EACCES legs would silently become -ENOENT legs).
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_p1:
     cmp qword ptr [r15 + 0x3800], 1
     jae .Lbxm_go1
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_p1
     jmp .Lbxm_bail
 .Lbxm_go1:
@@ -25581,12 +25581,12 @@ unaos_user_busxm_midden:
     // MEASURED, not reasoned: the first green build printed `cp-copy open_rc=-24`. So the legs that
     // NEED another row's live file run first, O releases, and only then is the copy made and verified.
     mov qword ptr [r15 + 0x3808], 1
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_p2:
     cmp qword ptr [r15 + 0x3800], 2
     jae .Lbxm_go2
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_p2
     jmp .Lbxm_bail
 .Lbxm_go2:
@@ -25658,12 +25658,12 @@ unaos_user_busxm_midden:
     // `U10: OP QUEUE FULL`. So M unlinks ONE file per GO step, the launcher drains between steps, and
     // every unlink's rc is RECORDED, because a cleanup step that silently did nothing must never be
     // able to read as a clean one.
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_p3:
     cmp qword ptr [r15 + 0x3800], 3
     jae .Lbxm_go3
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_p3
     jmp .Lbxm_bail
 .Lbxm_go3:
@@ -25686,12 +25686,12 @@ unaos_user_busxm_midden:
 .Lbxm_sig3:
     mov qword ptr [r15 + 0x28f0], rax      // BUS[14] = the COPY.BIN unlink's rc
     mov qword ptr [r15 + 0x3808], 3
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_p4:
     cmp qword ptr [r15 + 0x3800], 4
     jae .Lbxm_go4
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_p4
     jmp .Lbxm_bail
 .Lbxm_go4:
@@ -25700,12 +25700,12 @@ unaos_user_busxm_midden:
     syscall
     mov qword ptr [r15 + 0x28f8], rax      // BUS[15] = the MIDDEN.BIN unlink's rc
     mov qword ptr [r15 + 0x3808], 4
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_p5:
     cmp qword ptr [r15 + 0x3800], 5
     jae .Lbxm_bail
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_p5
 .Lbxm_bail:
     // Exit carries NO witness — M's witness is the result table, and the seal is what says it is real.
@@ -25739,12 +25739,12 @@ unaos_user_busxm_other:
     // park GO >= 2 — O HOLDS the descriptor across every one of M's legs, because a created file's
     // identity on this arch IS a live descriptor: letting go early would delete the very thing the
     // -EACCES legs are asking about.
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_o_p2:
     cmp qword ptr [r15 + 0x3800], 2
     jae .Lbxm_o_go2
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_o_p2
     jmp .Lbxm_o_exit
 .Lbxm_o_go2:
@@ -25752,12 +25752,12 @@ unaos_user_busxm_other:
     mov rdi, rbx
     syscall
     mov qword ptr [r15 + 0x3808], 2
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, 30000 x SYS_SLEEP_MS(1) (~30 s at the calibrated 1 kHz tick, ~24 s before calibration) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_o_p3:
     cmp qword ptr [r15 + 0x3800], 3
     jae .Lbxm_o_exit
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_o_p3
 .Lbxm_o_exit:
     mov rax, 2
@@ -25777,7 +25777,7 @@ unaos_user_busxm_other:
     // across the real ring-3 syscall boundary: magic/version, kind == REPLY, verb and corr ECHOED, the
     // RESERVED KERNEL principal (kind 4, len 0, value zero — the 32 bytes the frozen goldens pin), and
     // frame length == BUS_HDR_LEN + body_len exactly. rbx/rbp/r12/r13/r14 are the caller's and are
-    // saved: only those survive a syscall on this arch (the entry stub scrubs rdi/rsi/rdx/r8/r9/r10).
+    // saved: they survive a syscall on this arch (only rax, rcx and r11 change; the entry stub restores the rest, B367).
     .balign 16
 .Lbxm_bus_call:
     push rbx
@@ -26195,11 +26195,11 @@ fn busx86_midden_launcher(_demo_cpu: usize) {
         return; // keep the no-storage control path free of demo lines (the standing gate)
     }
     // WITCORE: both from the non-render pool (see `u7x_run`) — strict, so a short pool skips cleanly.
-    let (Some(cpu_m), Some(cpu_o)) = (crate::arch::smp::worker_cpu(0), crate::arch::smp::worker_cpu(2)) else {
+    let (Some(cpu_m), Some(cpu_o)) = busx86_fixture_cpus() else { // STOR1MV (SR10247): two pool cores, neither the launcher's own — see the file tail. ⚠ SAME-LINE fold.
         serial_println!(
-            ":: BUSX86-EQ: placement pool too small (aps={} pool={}, need 3) — ring-3 midden skipped ::",
-            crate::arch::smp::online_aps().len(),
-            crate::arch::smp::worker_pool_len()
+            ":: BUSX86-EQ: placement pool too small ({}, need 2 pool cores apart from the launcher's) — ring-3 midden skipped ::",
+            place_last(), // STOR1MV round 3: the [place] snapshot this decision used (pool and launcher core), not a fresh read
+            // (one argument: `place_last()` prints `pool=[..] launcher=c<n>`)
         );
         return;
     };
@@ -26859,7 +26859,7 @@ fn stor1_name_launcher(demo_cpu: usize) {
     // that task would starve it. Knob-off keeps the byte-identical non-preemptible spawn. The core is
     // a non-render worker when the pool has one (M3's placement rule) and `demo_cpu` otherwise —
     // this fixture never spins on a GO word, so sharing the launcher's core is survivable for it.
-    let cpu = crate::arch::smp::worker_cpu(0).unwrap_or(demo_cpu);
+    let cpu = fixture_cpu("stor1-name", crate::arch::smp::worker_cpu(0).unwrap_or(demo_cpu)); // STOR1MV (SR10247): apart from the launcher, one pool snapshot. ⚠ SAME-LINE fold.
     if s4_sync_storage() {
         crate::arch::sched::spawn_user_preemptible(
             "stor1-name", f.entry, f.sp, cpu, f.cr3,
@@ -27485,12 +27485,12 @@ unaos_user_stor1_mv:
     test rax, rax
     jnz .Lmv_done
     mov qword ptr [r15 + 0x2800], 1         // SIG 1 — drained between unlinks, please
-    mov rcx, 0x40000000
+    mov r13, 10000                          // STOR1MV (SR10247): the GO budget, 10000 x SYS_SLEEP_MS(1) (~10 s at the calibrated 1 kHz tick) — r13 survives `syscall`, rcx does not
 .Lmv_p1:
     cmp qword ptr [r15 + 0x2808], 1
     jae .Lmv_go1
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and a launcher sharing that core could never write GO
+    dec r13
     jnz .Lmv_p1
     jmp .Lmv_done
 .Lmv_go1:
@@ -27626,7 +27626,7 @@ fn stor1_mv_launcher(demo_cpu: usize) {
     serial_println!(
         ":: STOR1-MV: rename — SYS_RENAME(src_name, dst_name), the ABI matched from the Pi's bus `mv` (two names, owner-only, create-new-only) so one program is written once for both arches ::"
     );
-    let cpu = crate::arch::smp::worker_cpu(0).unwrap_or(demo_cpu);
+    let cpu = stor_mv_fixture_cpu("stor1-mv", demo_cpu); // STOR1MV (SR10247): never the launcher's own core — see the helper at the file tail. ⚠ SAME-LINE fold.
     if s4_sync_storage() {
         crate::arch::sched::spawn_user_preemptible(
             "stor1-mv", f.entry, f.sp, cpu, f.cr3,
@@ -28530,7 +28530,7 @@ fn stor1_wr_launcher(demo_cpu: usize) {
     serial_println!(
         ":: BUSX86-WR: the BANDY-2 write side on x86 — write/rm/mv FULFILLED through the created-name entries, the same ACL and the same functions the direct syscalls call (they answered -ENOSYS through BUSX86 M3) ::"
     );
-    let cpu = crate::arch::smp::worker_cpu(0).unwrap_or(demo_cpu);
+    let cpu = fixture_cpu("stor1-wr", crate::arch::smp::worker_cpu(0).unwrap_or(demo_cpu)); // STOR1MV (SR10247): apart from the launcher, one pool snapshot. ⚠ SAME-LINE fold.
     if s4_sync_storage() {
         crate::arch::sched::spawn_user_preemptible(
             "stor1-wr", f.entry, f.sp, cpu, f.cr3,
@@ -29082,12 +29082,12 @@ unaos_user_stor2_mv:
     test rax, rax
     jnz .Ls2_done
     mov qword ptr [r15 + 0x2800], 1         // SIG 1 — drain between unlinks, please
-    mov rcx, 0x40000000
+    mov r13, 10000                          // STOR1MV (SR10247): the GO budget, 10000 x SYS_SLEEP_MS(1) (~10 s at the calibrated 1 kHz tick); r13 (bit4's handle) is dead here
 .Ls2_p1:
     cmp qword ptr [r15 + 0x2808], 1
     jae .Ls2_go1
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1) — the core is free while the fixture waits (see `.Lmv_p1`)
+    dec r13
     jnz .Ls2_p1
     jmp .Ls2_done
 .Ls2_go1:
@@ -29238,7 +29238,7 @@ fn stor2_mv_launcher(demo_cpu: usize) {
         ":: STOR2-MV: rename with the source OPEN — the x86 -EBUSY divergence retired by irqstorage::submit_rename over fat::rename_entry; the descriptor follows the file ({}) ::",
         if s4_sync_storage() { "knob-on: the volume entry moves in place" } else { "knob-off: namespace only" }
     );
-    let cpu = crate::arch::smp::worker_cpu(0).unwrap_or(demo_cpu); s1mv_write(f.slot, LFNMV_RC_OFF, LFNMV_NOTRUN_U64); // LFNMV: seed the long-name leg's rc cell with the never-ran sentinel
+    let cpu = stor_mv_fixture_cpu("stor2-mv", demo_cpu); s1mv_write(f.slot, LFNMV_RC_OFF, LFNMV_NOTRUN_U64); // LFNMV: seed the long-name leg's rc cell with the never-ran sentinel
     if s4_sync_storage() {
         crate::arch::sched::spawn_user_preemptible(
             "stor2-mv", f.entry, f.sp, cpu, f.cr3,
@@ -32609,4 +32609,96 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 /// ARMLATE-KNOBOFF — `row`'s current generation (`u64::MAX` for a row outside the table, which no stamp equals).
 pub fn slot_gen(row: usize) -> u64 {
     if row < SLOT_GEN.len() { SLOT_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
+}
+
+/// STOR1MV (SR10247, tail-appended so no `panic::Location` above it moves) — the cores a ladder launcher
+/// gives its cooperative ring-3 fixtures: ONE snapshot of the worker pool (`smp::worker_pool_snapshot`),
+/// minus the calling task's own core, the first `n` (fewer when the pool is short).
+///
+/// Why. Knob-off these fixtures are COOPERATIVE (IF clear, `spawn_user_in_space`), and the x86
+/// choreography needs each on its own core with "the launcher on a third". The launcher (the u7x chain)
+/// is pinned to the core it was spawned on, from the pool of THAT moment; the pump-wedge watchdog later
+/// re-homes the pump and republishes the pool, after which `worker_cpu(0)` (or the chain's `demo_cpu`,
+/// captured at spawn) can BE the launcher's core or the new SERVICE core. Measured on the installdemo lane
+/// (pool `[c3,c4,c5]`, launcher c3): `fixture_cpu=3 launcher_cpu=3`, the launcher's 5000-tick wait took
+/// 205032 ticks, `c3=100%*(stor1-mv)` with the switch count frozen, then `STOR1-MV: rename FAIL`; the
+/// busx86 pair and u6gx (`c3=100%*(u6gx-owner)`, `U6gx ... FAIL seq=false`) the same; zeolite-resolver
+/// on `demo_cpu` = the service core held it and the pump wedged. One snapshot, so two fixtures that
+/// must be distinct cannot be handed the same core across a republish.
+///
+/// What it does and does not promise. In the Exclusive tier with a pool core apart from the launcher's,
+/// fixtures land off the launcher's core and off the service core (the pool excludes render and service).
+/// In a short pool, or the SvcShared / RenderShared tiers, a single fixture falls back to its old core
+/// (`fixture_cpu`) and a pair skips (`fixture_pair`). "Pinned" means pinned at spawn: `sched::rehome_dead_core`
+/// moves ready and sleeping tasks, pinned ones included, off a dead core, so a launcher can still end up
+/// beside its fixture. That case is survivable because no fixture waits for another task with a `pause`
+/// spin: every GO / RECV wait in the ladder's blobs sleeps (SYS_SLEEP_MS), so a co-located launcher still
+/// gets the core (run g1: a fixture forced onto the launcher's core with the sleeping poll; truncated run, its leg verdicts PASS).
+fn place_pick(n: usize) -> (alloc::vec::Vec<usize>, alloc::vec::Vec<usize>, usize) {
+    let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+    let pool = crate::arch::smp::worker_pool_snapshot();
+    let cpus: alloc::vec::Vec<usize> = pool.iter().copied().filter(|&c| c != me).take(n).collect();
+    let mask = pool.iter().fold(0u64, |m, &c| if c < 64 { m | (1u64 << c) } else { m }); // a 64-bit mask: pool cores 64 and above are NOT shown on the skip lines (placement itself uses `cpus`, unaffected)
+    PLACE_LAST_POOL.store(mask, Ordering::Relaxed);
+    PLACE_LAST_ME.store(me as u64, Ordering::Relaxed);
+    (cpus, pool, me)
+}
+
+/// STOR1MV round 3: the last placement snapshot (pool as a core mask, and the launcher's core), so a skip
+/// line can print what the decision actually saw rather than a fresh read of a pool that may have moved.
+static PLACE_LAST_POOL: AtomicU64 = AtomicU64::new(0);
+static PLACE_LAST_ME: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// `pool=[..] launcher=c<n>` of the last `place_pick` — for the skip lines.
+struct PlaceLast;
+impl core::fmt::Display for PlaceLast {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let m = PLACE_LAST_POOL.load(Ordering::Relaxed);
+        write!(f, "pool=[")?;
+        let mut first = true;
+        for c in 0..64 {
+            if m & (1u64 << c) != 0 {
+                write!(f, "{}{}", if first { "" } else { ", " }, c)?;
+                first = false;
+            }
+        }
+        write!(f, "] launcher=c{}", PLACE_LAST_ME.load(Ordering::Relaxed))
+    }
+}
+fn place_last() -> PlaceLast {
+    PlaceLast
+}
+
+/// The first `n` fixture cores apart from the launcher's, from one snapshot; one `[place]` line.
+fn fixture_cpus(name: &str, n: usize) -> alloc::vec::Vec<usize> {
+    let (cpus, pool, me) = place_pick(n);
+    serial_println!("[place] {} cpus={:?} launcher=c{} pool={:?}", name, cpus, me, pool);
+    cpus
+}
+
+/// STOR1MV: one fixture's core — the first pool core apart from the launcher's, else `fallback` (the call
+/// site's old choice, so a pool with no core apart behaves as it did before; survivable because the waits
+/// sleep). The `[place]` line names the core actually USED, and says when it is the fallback.
+fn fixture_cpu(name: &str, fallback: usize) -> usize {
+    let (cpus, pool, me) = place_pick(1);
+    let (cpu, how) = match cpus.first() { Some(&c) => (c, "apart"), None => (fallback, "fallback") };
+    serial_println!("[place] {} cpus=[{}] {} launcher=c{} pool={:?}", name, cpu, how, me, pool);
+    cpu
+}
+
+/// STOR1MV: a pair of distinct fixture cores from ONE snapshot, STRICT (`None` halves when the pool has
+/// fewer than two cores apart from the launcher's, so the caller keeps its clean skip).
+fn fixture_pair(name: &str) -> (Option<usize>, Option<usize>) {
+    let v = fixture_cpus(name, 2);
+    (v.first().copied(), v.get(1).copied())
+}
+
+/// STOR1MV: the core a STOR1-MV / STOR2-MV fixture runs on (kept as a name for its two call sites).
+fn stor_mv_fixture_cpu(name: &str, demo_cpu: usize) -> usize {
+    fixture_cpu(name, crate::arch::smp::worker_cpu(0).unwrap_or(demo_cpu))
+}
+
+/// STOR1MV: the busx86 pair's two cores, `(midden, other)`, strict.
+fn busx86_fixture_cpus() -> (Option<usize>, Option<usize>) {
+    fixture_pair("busx86")
 }

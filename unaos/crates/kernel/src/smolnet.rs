@@ -202,7 +202,7 @@ fn pump(mac: [u8; 6], our_ip: [u8; 4], target: [u8; 4], count: u16, stop_on_arp:
             break;
         }
         if now < next_poll && !rx_ready(true) {
-            core::hint::spin_loop();
+            crate::arch::sched::sleep_ticks(1); // NETYIELD (SR10247 round 3): park one tick, never a masked spin — the caller's core runs its other tasks while the reply is awaited (a no-op off a scheduled task: the boot path spins as before)
             continue;
         }
         iface.poll(Instant::from_millis(now), &mut dev, &mut sockets);
@@ -683,8 +683,8 @@ fn poll_now(stack: &mut SmolStack) {
 /// `STACK` is held for ONE gated poll plus the check and RELEASED between iterations (M4: every TCP and UDP
 /// pump, not only `stack_recvfrom`), so the main loop's `net_tick` and another core's socket syscall get it
 /// between any two polls. `check` runs on the first pass even when no poll is due (a reply may already be
-/// buffered) and after every poll. Between polls the caller spins (`spin_loop`) — the TSC clock advances
-/// with IF clear, so the deadline holds in a masked syscall. `None` = budget spent (or no stack).
+/// buffered) and after every poll. Between polls the caller PARKS one tick (`sleep_ticks(1)`, NETYIELD) with `STACK` released — legal in the IF-masked syscall
+/// handler (SYS_SLEEP_MS's path), a no-op off a scheduled task (the BSP boot path then spins as before); the deadline is the wall clock. `None` = budget spent (or no stack).
 fn pump_until<T>(budget_ms: i64, mut check: impl FnMut(&mut SmolStack) -> Option<T>) -> Option<T> {
     let deadline = now_ms() + budget_ms;
     let mut first = true;
@@ -707,7 +707,7 @@ fn pump_until<T>(budget_ms: i64, mut check: impl FnMut(&mut SmolStack) -> Option
             }
             return None;
         }
-        core::hint::spin_loop();
+        crate::arch::sched::sleep_ticks(1); // NETYIELD (SR10247 round 3): was `core::hint::spin_loop()` — inside SYS_RECVFROM / SYS_RECV / SYS_CONNECT that held the caller's core, IF masked, up to RECV_MS = 2 s per call (`100%*(zeolite-resolver)` in every installdemo capture); `STACK` is not held here (the guard dropped with the block above)
     }
 }
 

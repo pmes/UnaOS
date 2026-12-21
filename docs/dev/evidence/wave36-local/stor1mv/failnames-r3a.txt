@@ -1,0 +1,41 @@
+# FAIL-line names, capture r3a at 86155c8b8 (a tip of THIS branch, exec-stor1mv; not the base line: the base has no complete capture), mode=full completion=complete
+# rule A (awk): lines that START with ':: ' and contain FAIL; the name is the first token after ':: ' up to ':' or space
+APPMENU2 lines=1
+BATTERY lines=1
+BEZEL lines=1
+BRIGHTKEYS lines=1
+BRIGHTSTEP lines=1
+DESKTOPCRAFT lines=1
+DOCKID lines=1
+DOCKPIN lines=1
+HELPVERB lines=1
+I8042 lines=1
+KEYCHARS lines=1
+LOGINRENDER lines=1
+MENUBATT lines=1
+NOTELEMETRY lines=1
+NOTIFY lines=1
+PERFHUD lines=1
+POWER-UI lines=1
+PUMPWEDGE lines=2
+PWRDRAIN lines=1
+REASK lines=1
+SCROLLVIEW lines=1
+SERIALTX lines=1
+SERWIRE lines=1
+SETTINGS-USERS lines=1
+SETTINGSMAP lines=2
+SOFTY lines=1
+STARFIELD lines=1
+TEXTEDIT lines=1
+TEXTSCALE lines=1
+TEXTSCALE2 lines=1
+UNINSTALL lines=1
+UPDATEUI lines=2
+USBSTOR lines=1
+VERDICTS lines=1
+zeolite lines=1
+# rule A count: 35
+# other FAIL lines (not starting ':: '), by leading tag:
+[vugres] lines=1
+[wc-d] lines=29

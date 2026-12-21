@@ -1,0 +1,49 @@
+STOR1MV — ./arroyo check at fd08fb354 (clean tree), CARGO_BUILD_JOBS=4, whole, to its end
+Wed Dec  2 17:40:28 UTC 2026
+ 10:40:28 up 1 day, 16:04,  1 user,  load average: 16.27, 11.71, 9.15
+Wed Dec  2 19:29:42 UTC 2026
+ 12:29:42 up 1 day, 17:53,  1 user,  load average: 2.46, 3.95, 4.79
+rc=1
+⚡ Syntax Check: kernel cfg-gated coverage (98 legs)...
+✅ kernel cfg coverage OK (98 legs)
+legs rc=0: 98  legs rc!=0: 0
+gate=charter rc=0 ✅ charter (GATE-CHARTER: 443 kernel files, 305 declare an owner or are registered, 138 grandfathered by charter-scope.baseline; every kernel dotfile is on the allowlist)
+gate=arch rc=0 ✅ arch (GATE-ARCH: 443 kernel files; 18 baseline findings, none new)
+gate=attrkeys rc=0 GATE-ATTRKEYS: files=2235 findings=9 baseline=9 new=0 stale=0
+gate=status rc=1 status-check: rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> FAIL
+gate=prefs rc=0 prefs-schema-check: declared=90 referenced=81 undeclared=0 -> PASS
+gate=appearance rc=0 appearance-check: literals_outside_theme=0 files=0 certified=0 allow_rows=21 allowed_hits=24 stale=0 plants=32 painters=9 unlisted=0 ring3=4 core_literals=335
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 25 failing
+gate=knob rc=0 ✔ HOST-LINT: toolchain=0 hostidiom=0 allowed=44
+gate=verbs rc=0 GATE-VERBS: GREEN — both differences empty
+gate=banner rc=0 banner-cert --registry: rows=120 measured=95 unmeasured=17 findings=0 -> PASS
+gate=k8reach rc=0 ✅ k8 reachability (202 knobs: 39 armed, 163 registered unarmed — 99 still TODO; env knobs: 25 option_env!, 17 named by arroyo, 4 dual-keyed with a _feats line, 4 unnamed and register
+gate=sanity rc=0 GATE-SANITY: files=443 const_asserts=17 fixture_asserts=0 findings=0 -> PASS
+gate=image-line rc=0 ✅ image-line OK: 52 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=knob-parity-orin rc=0 ✅ image-line[orin] OK: 19 kernel knobs in arroyo's top-level _feats map (esp_jetson), every feature in Cargo.toml and banner-cert; 14 shared in arroyo's map AND the builder'
+gate=knob-parity-pi rc=0 ✅ image-line[pi] OK: 23 kernel knobs in kernel8()'s K8_FEATS arms, every feature in Cargo.toml and banner-cert; 15 shared in arroyo's map AND the builder's, 8 BOARD_ONLY_pi; 0
+gate=mbench-selftest rc=0 ✅ SELF-TEST PASS — 55/55
+gate=specscore rc=0 ✅ SPECSCORE SELF-TEST PASS — 48/48
+gate=blueprint rc=0 BLUEPRINT: sheets=16 ids=306 anchors-checked findings=0 -> PASS
+gate=nonet rc=0 NONET: furniture_fns=1182 edges=14004 walk=paths net=smolnet+net_fetch+net_dns+netring3 allow=1 findings=0 -> PASS
+gate=nonetreach rc=0 NONET-REACH: roots=5586 edges=20986 reach=0 -> PASS
+gate=neutral rc=0 NEUTRAL: files=362 findings=111 allowed=111 new=0 stale=0 -> PASS
+gate=firmware rc=0 FIRMWARE: census=git files=4 pins=4 digests=12 other=0 findings=0 -> PASS
+gate=locktype rc=0 LOCKTYPE: files=443 raw=0 allowed=9 stale=0 -> PASS
+gate=knob-parity-zenbook rc=0 ✅ image-line OK: 28 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=speccov rc=0 SPEC-COVERAGE: lanes=2 unscored=0 -> PASS
+  ✅ host suites, root workspace (20 crates)
+  ✅ host suites, kernel workspace (net, rast)
+GATE-FAMILY FAILED — a platform-split symbol family changed.
+GATE-ROOTS FAILED — binary target(s) that no leg of `./arroyo check` names: crates/user-linux-rust
+GATES: 25 run 23 green -> FAIL  (logs: target/gates/)
+❌ check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)
+
+@@ -1,4 +1,7 @@
++current	2	current pi_current
+ fault_handler	2	aarch64_fault_handler tegra_fault_handler
+ on_block	2	on_block pi_on_block
++release	2	pi_release release
+ render_service	3	orin_render_service render_service x86_render_service
+ run_bsp	2	run_bsp run_bsp_tegra
++sample	2	sample sample_x86

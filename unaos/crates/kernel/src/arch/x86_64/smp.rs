@@ -930,3 +930,11 @@ pub fn ap_guard_bounds(cpu: usize) -> Option<(u64, u64, u64)> {
     let (lo, top) = ap_stack_bounds(cpu)?;
     Some((lo - AP_GUARD as u64, lo, top))
 }
+
+/// STOR1MV (SR10247, tail-appended): the whole placement pool in ONE read — the cores `worker_cpu(0..)`
+/// would name right now. `worker_cpu(i)` rebuilds the pool on every call, so a caller that needs two or
+/// more distinct cores and asks for them one index at a time can straddle a republish (the pump-wedge
+/// re-home) and be handed the same core twice. Take one snapshot and choose from it.
+pub fn worker_pool_snapshot() -> Vec<usize> {
+    worker_pool().0
+}

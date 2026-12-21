@@ -1,0 +1,22 @@
+# runs of round 3 (scratch runs/): tag, head, worktree+cmd, load at start, completion
+r3a       86155c8b8 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL=1 ./arroyo test 1200 | load 7.64, 8.95, 10.79 | complete
+r3g       86155c8b8 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL=1 ./arroyo test 1200 | load 27.75, 14.96, 12.62 | complete
+r3ae      86155c8b8 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv  env: UNAOS_WC=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 | load 9.65, 13.00, 14.87 | complete
+r3ae-pre  28f0f817f | wt: /home/pmes/src/github.com/pmes/exec/stor1mv-pre  env: UNAOS_WC=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 | load 10.72, 12.13, 13.79 | complete
+r3lu      86155c8b8 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv  env: UNAOS_WC=1 UNAOS_LUMEN=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 | load 20.52, 18.57, 18.21 | truncated
+r3lu-pre  28f0f817f | wt: /home/pmes/src/github.com/pmes/exec/stor1mv-pre  env: UNAOS_WC=1 UNAOS_LUMEN=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 | load 10.91, 15.03, 17.10 | truncated
+r3fat3    86155c8b8 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv  env:  UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 900 | load 3.42, 4.22, 4.86 | complete
+bu1       57ae2f215 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv-armu  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL= UNAOS_QEMU_FULL=1 ./arroyo test 1200 | load 1.24, 1.73, 3.13 | complete
+bu2       57ae2f215 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv-armu  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL= UNAOS_QEMU_FULL=1 ./arroyo test 1200 | load 3.79, 4.06, 4.51 | complete
+bd1       ea9b00c70 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv-armd  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL= UNAOS_QEMU_FULL=1 ./arroyo test 1500 | load 2.14, 2.38, 2.90 | complete
+bd2       ea9b00c70 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv-armd  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL= UNAOS_QEMU_FULL=1 ./arroyo test 1500 | load 3.23, 3.33, 3.99 | complete
+bd3       ea9b00c70 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv-armd  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL= UNAOS_QEMU_FULL=1 ./arroyo test 1500 | load 0.12, 0.15, 0.37 | complete
+bt1       86155c8b8 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL= UNAOS_QEMU_FULL=1 ./arroyo test 1200 | load 1.36, 1.62, 2.47 | complete
+bt2       86155c8b8 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv-tip  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL= UNAOS_QEMU_FULL=1 ./arroyo test 1200 | load 1.58, 1.97, 2.49 | complete
+bt3       86155c8b8 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv-tip  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL= UNAOS_QEMU_FULL=1 ./arroyo test 1200 | load 0.13, 0.29, 0.60 | complete
+bx1       08cb0bb91 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL= UNAOS_QEMU_FULL=1 ./arroyo test 1200 | load 2.06, 2.35, 3.18 | complete
+bx2       08cb0bb91 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL= UNAOS_QEMU_FULL=1 ./arroyo test 1200 | load 0.08, 0.24, 1.04 | complete
+bx3       08cb0bb91 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL= UNAOS_QEMU_FULL=1 ./arroyo test 1200 | load 0.12, 0.11, 0.27 | complete
+dw1       86155c8b8 | wt: /home/pmes/src/github.com/pmes/exec/stor1mv-dockw  env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL= UNAOS_QEMU_FULL=1 ./arroyo test 1200 | load 3.93, 4.06, 4.59 | complete
+# bx4 (and chain12's Lumen pair r3lu2) never completed: the host's processes were stopped; truncated, not scored.
+# note: for bu/bd/bt/bx/dw the cmd echo shows both settings; runx.sh runs `env UNAOS_QEMU_FULL=1 <args>`, so the later empty value wins: sidecar mode=fast (each run still waited out the output quiet, ~the whole wall).

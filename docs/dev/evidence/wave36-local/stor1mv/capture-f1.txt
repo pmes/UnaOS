@@ -1,0 +1,27 @@
+== capture f1 (head fd08fb354f13e208a0e4addb796bb99f177569c7, tree clean: ''); start Wed Dec  2 16:17:51 UTC 2026, 09:17:51 up 1 day, 14:42,  1 user,  load average: 7.78, 14.13, 12.20
+cmd: env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL=1 ./arroyo test 1200
+wall=1200.6
+sha=fd08fb35
+completion=complete
+log_sha256=1ab99821c7c6f460a53220df0de851b8932fc998c3eecbdb5284ccdc844debdf
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xc3a448 pg=3131
+:: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+[pump] census why=wedge cores=1 c0=- c1=- c2=- c3=- c4=39 c5=- c6=- c7=- pump=16@cpu5 (SETTERWEDGE B553: what each core runs, and the lock it spins on)
+:: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+[task] terminate id=54 name=stor1-name cause=exit freed_kb=0 windows=0
+:: STOR1-MV: rename — SYS_RENAME(src_name, dst_name), the ABI matched from the Pi's bus `mv` (two names, owner-only, create-new-only) so one program is written once for both arches ::
+[stormv] stor1-mv fixture=c4 launcher=c3 pool=3
+[task] terminate id=55 name=stor1-mv cause=exit freed_kb=0 windows=0
+:: STOR1-MV: rename (stor1-mv) — a created file MOVES: rename OK, old name -ENOENT, new name byte-exact; -EEXIST on a live target leaves the source untouched; an OPEN source is renamed and its vacated name is then -ENOENT (STOR-2); owner-only (a foreign row renaming an owned file is -EACCES, its owner is 0) :: PASS [w=0x7f/0x7f] ::
+:: STOR2-MV: rename with the source OPEN — the x86 -EBUSY divergence retired by irqstorage::submit_rename over fat::rename_entry; the descriptor follows the file (knob-off: namespace only) ::
+[stormv] stor2-mv fixture=c4 launcher=c3 pool=3
+[task] terminate id=56 name=stor2-mv cause=exit freed_kb=0 windows=0
+:: STOR2-MV: rename-while-open (stor2-mv) — SYS_RENAME of an OPEN file returns 0, the old name is -ENOENT while the descriptor lives, writes through the old handle land in the renamed file, the vacated name re-creates as a different file, the renamed file reads back A||B after close; a release in flight answers -EBUSY and changes nothing (knob-off) :: PASS [w=0x7f/0x7f] ::
+[task] terminate id=57 name=stor1-wr cause=exit freed_kb=0 windows=0
+[stormv] busx86 midden=Some(4) other=Some(5) launcher=c3 pool=3
+[task] terminate id=58 name=busx86-other cause=exit freed_kb=0 windows=0
+:: BUSX86-EQ: ring-3 midden (busx86-midden) — denied via the bus == denied via the DIRECT syscall, byte-same errno; permitted via one == permitted via the other: legs=9 same=9 diff=0 [ls-own:ok/ok ls-other:ok/ok ls-none:-ENOENT/-ENOENT cat-own:ok/ok cat-other:-EACCES/-EACCES cat-none:-ENOENT/-ENOENT cp-own:-ENOENT/-ENOENT cp-other:-EACCES/-EACCES cp-none:-ENOENT/-ENOENT] payload cat=same cp-own-co
+[task] terminate id=59 name=busx86-midden cause=exit freed_kb=0 windows=0
+[pump] census why=wedge cores=2 c0=- c1=- c2=99 c3=- c4=39 c5=- c6=- c7=- pump=40@cpu2 (SETTERWEDGE B553: what each core runs, and the lock it spins on)
+:: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c3 worker=[c2,c4,c5] xhci=[c2,c4] tier=exclusive pool=3 sched=all-cores ::
+:: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::

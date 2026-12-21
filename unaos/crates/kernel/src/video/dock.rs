@@ -1428,12 +1428,12 @@ pub fn selftest() {
     // removes it), and the rect it reports as painted must FOLLOW: a strip that shrank without
     // erasing what it vacated would still be claiming — and still be showing — the wide rect. This is
     // the defect the leg was written for, found by review rather than by the panel.
-    let rect_before = SLOT.packed();
+    let (rect_before, before_ok) = vacate_settle(pw, ph, "before"); // DOCKVAC2 (SR10247 round 3) — ⚠ SAME-LINE fold, line-NEUTRAL (B94). WAS `SLOT.packed()`, the same Class 6 read DOCKVAC cured for the after-sample: a pass that declined at `compose`'s `panel_snapshot` refusal (after its `census` printed) or no pass at all left [`SLOT`] holding the strip from BEFORE this fixture's three windows (measured: slot x=310 w=660, model x=148 w=984), so the after-settle was met at once by that same stale rect and the leg scored `vacate=false` on a strip that had never been published wide. Settled against the live model here too; the verdict expression below is unchanged.
     for &i in w.iter() {
         wm::close(i);
     }
-    let rect_after = vacate_settle(pw, ph); // DOCKVAC — ⚠ SAME-LINE fold, line-NEUTRAL (B94). WAS `SLOT.packed()` read straight after the three closes, and that read is FIXTURE_FLAKES §1e's red (rmbp-ledger B187): each `wm::close` ends in `wm::composite()`, which on x86 DECLINES when a sibling core holds `COMP_GATE` and returns identically whether a pass ran or not, so with all three declined [`compose`] never re-packed the strip and the after-sample WAS the before-sample. Class 6 — the fixture scored the value a declined step was to publish. [`vacate_settle`] waits the holder out, bounded, until [`SLOT`] holds the rect the post-close model demands; the verdict expression on the next line is unchanged, so a strip that repacks WITHOUT re-publishing its rect still reds.
-    let vacate_ok = rect_before == 0 || rect_after != rect_before;
+    let (rect_after, after_ok) = vacate_settle(pw, ph, "after"); // DOCKVAC — ⚠ SAME-LINE fold, line-NEUTRAL (B94). WAS `SLOT.packed()` read straight after the three closes, and that read is FIXTURE_FLAKES §1e's red (rmbp-ledger B187): each `wm::close` ends in `wm::composite()`, which on x86 DECLINES when a sibling core holds `COMP_GATE` and returns identically whether a pass ran or not, so with all three declined [`compose`] never re-packed the strip and the after-sample WAS the before-sample. Class 6 — the fixture scored the value a declined step was to publish. [`vacate_settle`] waits the holder out, bounded, until [`SLOT`] holds the rect the post-close model demands; the verdict expression on the next line is unchanged, so a strip that repacks WITHOUT re-publishing its rect still reds.
+    let vacate_ok = before_ok && after_ok && rect_before != 0 && rect_after != rect_before; // DOCKVAC2 (SR10247 round 3, review): a sample the strip never published reds the leg — WAS `rect_before == 0 || rect_after != rect_before`, which passed an unpublished slot vacuously and scored an UNSETTLED sample as if it were the strip's
     focus_set(saved_focus);
     wm::focus_changed(saved_focus);
 
@@ -2884,11 +2884,11 @@ fn composite_reconciled() -> bool {
 // settle predicate is "[`SLOT`] holds the rect the CURRENT model demands" — [`strip_rect`], the
 // tenant registry's own reader of the pinned count — and NOT "the rect changed", because a wait on
 // the leg's own inequality would stop the moment any pass moved the rect and would be the verdict
-// wearing a loop. The verdict (`rect_after != rect_before`) is untouched: under the defect the leg
+// wearing a loop. The verdict (since DOCKVAC2: both samples SETTLED, `rect_before != 0`, `rect_after != rect_before`): under the defect the leg
 // was written for — a strip that shrinks without re-publishing its rect — the slot never reaches the
-// model's rect, the budget runs out, and the leg reds exactly as it did.
+// model's rect, the budget runs out, and the leg reds — now also when either sample did not settle.
 //
-// The wait is REPORTED and never gated on (LAWS §5): one line, `[dock] vacate settle folds=<n>
+// The wait is REPORTED (LAWS §5), and since DOCKVAC2 the verdict reads its outcome: one line per sample, `[dock] vacate settle leg=<before|after> folds=<n>
 // wait_ms=<ms> reconciles=<r> budget_ms=250 -> SETTLED | UNSETTLED why=…`. `reconciles=` is the
 // [`RECONCILES`] delta across the wait — how many passes reached `compose` while the fixture waited,
 // on ANY core — so an exhausted budget names which of the two it was: `why=no-pass` (the gate was
@@ -2897,14 +2897,14 @@ fn composite_reconciled() -> bool {
 // away). The line carries no `FAIL`, `SKIP` or `PASS` token, so it trips no DEFAULT_FORBID and
 // satisfies no REQUIRE; the `:: DOCK: strip` line and its `x86-witness.spec` pin are unchanged.
 
-/// DOCKVAC — **wait out the strip's re-pack after leg 6's closes; return the settled after-sample.**
+/// DOCKVAC — **wait out the strip's re-pack around leg 6's closes; return the sample and whether it settled** (`leg` = `before`, DOCKVAC2, or `after`).
 ///
-/// Budget and pacing are DOCKID2's constants ([`DOCKID_FOLD_WAIT_MS`], [`DOCKID_FOLD_SPIN_MAX`]),
+/// Budget is DOCKID2's [`DOCKID_FOLD_WAIT_MS`]; pacing is one parked tick per fold (DOCKVAC2; was [`DOCKID_FOLD_SPIN_MAX`] spins),
 /// reused and not re-derived: the same pass, the same TCG tail, the same wedge margin. DOCKID2's
 /// counters are NOT touched — `:: DOCKID:`'s `reconciled=`/`folds=` fields are scored by the spec and
 /// must keep counting that fixture's drives alone.
 #[cfg(feature = "witness")]
-fn vacate_settle(pw: usize, ph: usize) -> u64 {
+fn vacate_settle(pw: usize, ph: usize, leg: &'static str) -> (u64, bool) {
     let w0 = crate::arch::ms();
     let r0 = RECONCILES.load(Ordering::Relaxed);
     let settled = || SLOT.packed() == strip::pack_rect(strip_rect(pw, ph));
@@ -2914,22 +2914,22 @@ fn vacate_settle(pw: usize, ph: usize) -> u64 {
         folds += 1;
         wm::composite();
         ok = settled();
-        let mut spins = 0u32;
-        while !ok && spins < DOCKID_FOLD_SPIN_MAX && crate::arch::ms().wrapping_sub(w0) < DOCKID_FOLD_WAIT_MS {
-            spins += 1;
-            core::hint::spin_loop();
+        if !ok {
+            // DOCKVAC2 (SR10247 round 3, review): park one tick between folds — WAS a DOCKID_FOLD_SPIN_MAX
+            // `spin_loop` busy-wait on this core; the holder it waits for may need this core's tick to finish.
+            crate::arch::sched::sleep_ticks(1);
         }
     }
     let ran = RECONCILES.load(Ordering::Relaxed).wrapping_sub(r0);
     serial_println!(
-        "[dock] vacate settle folds={} wait_ms={} reconciles={} budget_ms={} -> {}",
-        folds,
+        "[dock] vacate settle leg={} folds={} wait_ms={} reconciles={} budget_ms={} -> {}",
+        leg, folds,
         crate::arch::ms().wrapping_sub(w0),
         ran,
         DOCKID_FOLD_WAIT_MS,
         if ok { "SETTLED" } else if ran == 0 { "UNSETTLED why=no-pass" } else { "UNSETTLED why=pass-ran" }
     );
-    SLOT.packed()
+    (SLOT.packed(), ok)
 }
 
 // ---------------------------------------------------------------------------

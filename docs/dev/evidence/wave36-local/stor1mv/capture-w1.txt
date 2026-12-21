@@ -1,0 +1,26 @@
+== capture w1 (d63dae472b97ae8c0bd284df2a1fbd25bbaabf61 + uncommitted diff (witness/go-red)); 08:21:46 up 1 day, 13:46,  1 user,  load average: 4.94, 4.65, 4.37
+wall=638.3
+completion=truncated
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xc3a342 pg=3131
+:: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+[pump] census why=wedge cores=2 c0=- c1=- c2=- c3=29 c4=- c5=16 c6=- c7=- pump=16@cpu5 (SETTERWEDGE B553: what each core runs, and the lock it spins on)
+:: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+[pump] census why=wedge cores=2 c0=- c1=- c2=34 c3=29 c4=- c5=- c6=- c7=- pump=34@cpu2 (SETTERWEDGE B553: what each core runs, and the lock it spins on)
+:: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c3 worker=[c2,c4,c5] xhci=[c2,c4] tier=exclusive pool=3 sched=all-cores ::
+[task] terminate id=55 name=stor1-name cause=exit freed_kb=0 windows=0
+:: STOR1-MV: rename — SYS_RENAME(src_name, dst_name), the ABI matched from the Pi's bus `mv` (two names, owner-only, create-new-only) so one program is written once for both arches ::
+[s1mvw] spawn fixture_cpu=2 launcher_cpu=3 s4=false pool=[Some(2),Some(4),Some(5)] demo_cpu=2
+[s1mvw] d1 sig=1 waited_ticks=3 rc_u2_unlink=0
+[s1mvw] d2 sig=2 waited_ticks=5 rc_u3_unlink=0 poll_left=0x3fffe0fa replayed=0
+[task] terminate id=56 name=stor1-mv cause=exit freed_kb=0 windows=0
+:: STOR1-MV: rename (stor1-mv) — a created file MOVES: rename OK, old name -ENOENT, new name byte-exact; -EEXIST on a live target leaves the source untouched; an OPEN source is renamed and its vacated name is then -ENOENT (STOR-2); owner-only (a foreign row renaming an owned file is -EACCES, its owner is 0) :: PASS [w=0x7f/0x7f] ::
+:: STOR2-MV: rename with the source OPEN — the x86 -EBUSY divergence retired by irqstorage::submit_rename over fat::rename_entry; the descriptor follows the file (knob-off: namespace only) ::
+[s2mvw] spawn fixture_cpu=2 launcher_cpu=3 s4=false
+[task] terminate id=57 name=stor2-mv cause=exit freed_kb=0 windows=0
+[s2mvw] d2 sig=2 waited_ticks=9
+:: STOR2-MV: rename-while-open (stor2-mv) — SYS_RENAME of an OPEN file returns 0, the old name is -ENOENT while the descriptor lives, writes through the old handle land in the renamed file, the vacated name re-creates as a different file, the renamed file reads back A||B after close; a release in flight answers -EBUSY and changes nothing (knob-off) :: PASS [w=0x7f/0x7f] ::
+[task] terminate id=58 name=stor1-wr cause=exit freed_kb=0 windows=0
+:: BUSX86-EQ: ring-3 midden — the equivalence witness proper: the bus's answer against the DIRECT syscall's, same principal, same names (the kernel-side stamp witness deliberately claims none of this) ::
+[task] terminate id=60 name=busx86-midden cause=exit freed_kb=0 windows=0
+[task] terminate id=59 name=busx86-other cause=exit freed_kb=0 windows=0
+:: BUSX86-EQ: ring-3 midden (busx86-midden) — denied via the bus == denied via the DIRECT syscall, byte-same errno; permitted via one == permitted via the other: legs=9 same=9 diff=0 [ls-own:ok/ok ls-other:ok/ok ls-none:-ENOENT/-ENOENT cat-own:ok/ok cat-other:-EACCES/-EACCES cat-none:-ENOENT/-ENOENT cp-own:-ENOENT/-ENOENT cp-other:-EACCES/-EACCES cp-none:-ENOENT/-ENOENT] payload cat=same cp-own-co

@@ -1,0 +1,62 @@
+== capture i1 (head b5012592f0a7c873fc74587a24695bd6fad9fb52, tree clean: '')
+cmd: env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL=1 ./arroyo test 1200
+Wed Dec  2 23:07:16 UTC 2026
+ 16:07:16 up 1 day, 21:31,  1 user,  load average: 10.25, 7.50, 5.54
+qemu at start:
+Wed Dec  2 23:28:59 UTC 2026
+ 16:28:59 up 1 day, 21:53,  1 user,  load average: 7.10, 6.56, 6.66
+wall=1200.8
+sha=b5012592
+completion=complete
+log_sha256=9ece081d4be4ba98713fa90a09bca966b54be84325d86576bcd9de4be2c10ce7
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xc43a2d pg=3140
+:: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+:: PUMPWEDGE: age_ms=2047 last_step=u-probes holder=- rehome=none deaths=0 -> FAIL :: pump=16@cpu5 passes=1 wedges=1 bound_ms=2000 heap_holder=none heap_spin_ms=0
+[lock] task=16 holds=[] waits=none (PUMPWEDGE: the usb-pump, stopped)
+[pump] census why=wedge cores=2 c0=- c1=- c2=- c3=32 c4=33 c5=- c6=- c7=- pump=16@cpu5 (SETTERWEDGE B553: what each core runs, and the lock it spins on)
+:: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+[place] u5x-cap cpus=[4] launcher=c3 pool=[3, 4, 5]
+[place] u7x cpus=[4, 5] launcher=c3 pool=[3, 4, 5]
+:: U7x: cross-process transfer — SYS_XFER attenuated, child received + used the cap, revoke enforced, single-writer intact -> PASS ::
+[place] u8x-tree cpus=[4] launcher=c3 pool=[3, 4, 5]
+[place] u9x-write cpus=[4] launcher=c3 pool=[3, 4, 5]
+[place] u10x-grow cpus=[4] launcher=c3 pool=[3, 4, 5]
+[place] u10cx-create cpus=[4] launcher=c3 pool=[3, 4, 5]
+[place] u10dx-delete cpus=[4] launcher=c3 pool=[3, 4, 5]
+[place] u11x-close cpus=[4] launcher=c3 pool=[3, 4, 5]
+[place] u11m2-unlink cpus=[4] launcher=c3 pool=[3, 4, 5]
+[place] u11m2-unlink cpus=[4] launcher=c3 pool=[3, 4, 5]
+[place] u6gx cpus=[4, 5] launcher=c3 pool=[3, 4, 5]
+:: U6gx: UnaFS owner/grants — non-owner open -EACCES, owner grant admits R|W (content crossed), non-owner grant -EACCES, grantee unlink -EACCES (delete owner-only), revoke re-denies, owner unlink defers while grantee holds + re-create -EBUSY, ownership dies at last close -> PASS ::
+[place] stor1-name cpus=[4] launcher=c3 pool=[3, 4, 5]
+:: STOR1-MV: rename — SYS_RENAME(src_name, dst_name), the ABI matched from the Pi's bus `mv` (two names, owner-only, create-new-only) so one program is written once for both arches ::
+[place] stor1-mv cpus=[4] launcher=c3 pool=[3, 4, 5]
+:: STOR1-MV: rename (stor1-mv) — a created file MOVES: rename OK, old name -ENOENT, new name byte-exact; -EEXIST on a live target leaves the source untouched; an OPEN source is renamed and its vacated name is then -ENOENT (STOR-2); owner-only (a foreign row renaming an owned file is -EACCES, its owner is 0) :: PASS [w=0x7f/0x7f]
+:: STOR2-MV: rename with the source OPEN — the x86 -EBUSY divergence retired by irqstorage::submit_rename over fat::rename_entry; the descriptor follows the file (knob-off: namespace only) ::
+[place] stor2-mv cpus=[4] launcher=c3 pool=[3, 4, 5]
+:: STOR2-MV: rename-while-open (stor2-mv) — SYS_RENAME of an OPEN file returns 0, the old name is -ENOENT while the descriptor lives, writes through the old handle land in the renamed file, the vacated name re-creates as a different file, the renamed file reads back A||B after close; a release in flight answers -EBUSY and change
+[place] stor1-wr cpus=[4] launcher=c3 pool=[3, 4, 5]
+[place] busx86 cpus=[4, 5] launcher=c3 pool=[3, 4, 5]
+:: BUSX86-EQ: ring-3 midden (busx86-midden) — denied via the bus == denied via the DIRECT syscall, byte-same errno; permitted via one == permitted via the other: legs=9 same=9 diff=0 [ls-own:ok/ok ls-other:ok/ok ls-none:-ENOENT/-ENOENT cat-own:ok/ok cat-other:-EACCES/-EACCES cat-none:-ENOENT/-ENOENT cp-own:-ENOENT/-ENOENT cp-oth
+[place] winx-app cpus=[4] launcher=c3 pool=[3, 4, 5]
+[dock] vacate settle folds=0 wait_ms=0 reconciles=0 budget_ms=250 -> SETTLED
+:: DOCK: strip tiles=9 at x=148 w=984 glyphs=8, probe=(964,762) model=true geom=true restore=true specific=true miss=true vacate=false furniture park=parked/true :: FAIL ::
+[place] dmg cpus=[4, 5] launcher=c3 pool=[3, 4, 5]
+[place] sock2-udp cpus=[4] launcher=c3 pool=[3, 4, 5]
+[place] sock3-tcp cpus=[4] launcher=c3 pool=[3, 4, 5]
+[place] sock4 cpus=[4, 5] launcher=c3 pool=[3, 4, 5]
+:: zeolite: DNS sinkhole (the Pi-hole concept, UnaOS way) — ring-3 resolver binds :53, blocks from a list, forwards the rest ::
+[place] zeolite-resolver cpus=[4] launcher=c3 pool=[3, 4, 5]
+[schedx86] load c0=0% c1=0% c2=100% c3=100% c4=100%*(zeolite-resolver) c5=1% sw=[254,2582,39989,22364703,66007,329566] q=[0,0,1,1,0,0] steal=7/517814 asgen=612/332
+[schedx86] load c0=0% c1=0% c2=95% c3=100% c4=100%*(zeolite-resolver) c5=2% sw=[254,2602,41398,25067187,66007,344571] q=[0,0,0,0,0,0] steal=7/532833 asgen=612/332
+[schedx86] load c0=0% c1=0% c2=95% c3=100% c4=100%*(zeolite-resolver) c5=1% sw=[254,2622,42827,28048526,66007,359576] q=[0,0,0,1,0,0] steal=7/547849 asgen=612/332
+[schedx86] load c0=0% c1=0% c2=95% c3=100% c4=100%*(zeolite-resolver) c5=1% sw=[254,2642,44255,30977784,66007,374581] q=[0,0,0,1,0,0] steal=7/562867 asgen=612/332
+[schedx86] load c0=0% c1=0% c2=95% c3=100% c4=100%*(zeolite-resolver) c5=2% sw=[254,2662,45684,33984350,66007,389586] q=[0,0,0,0,0,0] steal=7/577885 asgen=612/332
+[schedx86] load c0=0% c1=0% c2=95% c3=100% c4=100%*(zeolite-resolver) c5=1% sw=[254,2683,47184,37353546,66007,405341] q=[0,0,0,1,0,0] steal=7/593654 asgen=612/332
+[schedx86] load c0=0% c1=0% c2=95% c3=100% c4=100%*(zeolite-resolver) c5=1% sw=[254,2705,48614,40510243,66007,419915] q=[0,0,0,0,0,0] steal=7/608502 asgen=612/332
+[schedx86] load c0=0% c1=0% c2=95% c3=100% c4=100%*(zeolite-resolver) c5=1% sw=[254,2726,50114,43861697,66007,435662] q=[0,0,0,0,0,0] steal=7/624268 asgen=612/332
+:: zeolite: DNS sinkhole FAIL — witness=0x0 (list=false fat=false blocked+built=false subdomain=false nearmiss_ok=false fwd_decided=false fwd_relayed=false) cleared=false killed=0 done=0 ::
+:: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+:: zeolite: resolver bound :53 — awaiting an inbound query (UNAOS_NET=socket net-inject dns) — witness PENDING ::
+[schedx86] load c0=0% c1=0% c2=95% c3=0% c4=100%*(zeolite-resolver) c5=0% sw=[254,2746,51544,45939234,66007,450662] q=[0,0,0,0,0,0] steal=7/640875 asgen=612/332
+[task] terminate id=99 name=zeolite-resolver cause=exit freed_kb=0 windows=0
