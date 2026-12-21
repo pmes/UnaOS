@@ -236,6 +236,13 @@ pub(crate) fn vol_lock(by: &'static str, source: BlockSource) -> Option<VolGuard
     }
 }
 
+/// READSIDE join: does the caller (task, or CPU outside a task) own any FAT volume slot? `vfs::pause_terms` counts it as a held
+/// lock, so no busy retry sleeps under the volume lock.
+pub(crate) fn vol_held_here() -> bool {
+    let id = me();
+    (0..SLOTS).any(|i| VOL_LOCK[i].load(Ordering::SeqCst) && VOL_OWNER[i].load(Ordering::SeqCst) == id)
+}
+
 /// `lockowner::release_dead`: every FAT volume slot the dead task `tid` holds goes back, said once.
 pub(crate) fn release_dead(tid: u64) {
     if tid == 0 {

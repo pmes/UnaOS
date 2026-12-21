@@ -4380,7 +4380,7 @@ pub struct PauseTerms {
     pub permit: bool,
     pub in_task: bool,
     pub preemptoff: bool,
-    /// x86: `sync::here_holds` (0 none, 1 a live slot, 2 an untracked hold counted, 3 registry off/unplaceable); aarch64: the guards counted against this task's permit (BUSYACCOUNTS: 0, 1, 2+ capped at 2, 3 = no slot).
+    /// A held FAT volume slot counts as at least 1 on both arches. x86: `sync::here_holds` (0 none, 1 a live slot, 2 an untracked hold counted, 3 registry off/unplaceable); aarch64: the guards counted against this task's permit (BUSYACCOUNTS: 0, 1, 2+ capped at 2, 3 = no slot).
     pub holds: u8,
     /// READSIDEFIX (SR10249, F5d): aarch64 — IRQs were masked inside the span (an `IrqGuard` held): never paused under.
     pub masked: bool,
@@ -4403,6 +4403,7 @@ pub fn pause_terms() -> PauseTerms {
     let holds = span_holds_here(); // BUSYACCOUNTS (SR10241, D10): the guards taken inside this span (was a hard 0)
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let holds = 0u8;
+    let holds = if crate::fs::fat::replace::vol_held_here() { holds.max(1) } else { holds }; // READSIDE join: the FAT volume lock is an atomic slot neither registry sees
     PauseTerms { permit, in_task, preemptoff, holds, masked: masked_in_span() }
 }
 
@@ -4545,10 +4546,22 @@ fn busyword_body() {
     inject_clear();
     let n = busy_retries().wrapping_sub(r0);
     let retried = r == Ok(7) && n >= 3;
-    let pass = fat && native && again && retried;
+    // Under the FAT volume lock (a composite's own span) a busy answer is reported upward at once, never slept on.
+    let r1 = busy_retries();
+    let vol = match crate::fs::fat::replace::vol_lock("busyword", crate::fs::fat::BlockSource::Default) {
+        Some(_vl) => {
+            inject(P, 3);
+            let r = vfs_busy("fixture", P, || Ok(7u8));
+            inject_clear();
+            if matches!(&r, Err(e) if is_busy(e)) && busy_retries() == r1 && !pause_terms().may_pause() { "refused" } else { "SLEPT" }
+        }
+        None => "nolock",
+    };
+    let after = pause_terms().may_pause();
+    let pass = fat && native && again && retried && vol == "refused" && after;
     serial_println!(
-        ":: BUSYWORD: word={:?} fat={} native={} eagain={} retried={}:n={} -> {} ::",
-        e, fat as u8, native as u8, again as u8, retried as u8, n, if pass { "PASS" } else { "FAIL" }
+        ":: BUSYWORD: word={:?} fat={} native={} eagain={} retried={}:n={} vollock={} after={} -> {} ::",
+        e, fat as u8, native as u8, again as u8, retried as u8, n, vol, after as u8, if pass { "PASS" } else { "FAIL" }
     );
 }
 
